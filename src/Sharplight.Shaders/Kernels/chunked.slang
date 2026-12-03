@@ -709,7 +709,7 @@ groupshared float fDtMax[G_BUFS * 2];
         for (uint i_ = 0; i_ < V_PER; i_++)                                                                          \
         {                                                                                                             \
             uint e_ = tid + i_ * NTC, t_ = e_ / BV, j_ = e_ % BV;                                                     \
-            vr[i_] = t_ < nv_ ? p.v[uint64_t(r0_ + t_) * VS0 + uint64_t(h / KV_REP) * VS1 + j0 + j_] : 0.0;         \
+            vr[i_] = t_ < nv_ ? v_load(p.v, p.T, uint64_t(r0_ + t_), uint64_t(h / KV_REP) * VS1 + j0 + j_) : 0.0;   \
         }                                                                                                             \
     }
 // Stores the state accumulators S^T into the state rows at dst (S^T(i, j) at dst[j * DK + i]); a 16-bit state goes through the f32

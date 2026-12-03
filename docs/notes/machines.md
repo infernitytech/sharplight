@@ -28,5 +28,5 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   initialize (the loader finds `libGLX_nvidia.so.0` but gets no `vkCreateInstance`), so Vulkan work goes to fedora-blackwell / fedora-ws.
   `LLAMA_ROOT=~/.local/share/llama.cpp` holds the b12948 `runtime.llama-b12948-cuda12` (release build plus its cudart; the CUDA 13.5 build
   needs a newer driver than 595) and `-vulkan` builds. Qwen3.8-27B GGUFs (lmstudio Q4_K_M / Q8_0, unsloth UD-Q4_K_M) are in `~/models/gguf/Qwen3.8-27B/`,
-  `unsloth/Qwen3.8-27B-NVFP4` in `~/models/hfsnap/`, wikitext-2 in `~/data/wikitext2_test.txt`. Context-matrix harness: `bench/s1251_matrix.sh`
+  `unsloth/Qwen3.8-27B-NVFP4` in `~/models/hfsnap/`, Qwen3.5-0.8B (bf16) and its block-128 FP8 copy `Qwen3.5-0.8B-FP8` in `~/models/hf/` (#1248), wikitext-2 in `~/data/wikitext2_test.txt`. Context-matrix harness: `bench/s1251_matrix.sh`
   (docs/benchmarks.md section 364).

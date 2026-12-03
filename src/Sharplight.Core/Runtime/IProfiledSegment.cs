@@ -16,7 +16,11 @@ public interface IProfiledSegment : ICompiledSegment
     /// <summary>GPU time of the most recent non-profiled execution, in milliseconds (waits for it to finish).</summary>
     public double LastGpuMs { get; }
 
-    /// <summary>Accumulated GPU time per launch kind while <see cref="Profile"/> is on: total and shortest time in milliseconds, launch count.</summary>
+    /// <summary>
+    /// Accumulated GPU time per launch kind while <see cref="Profile"/> is on: total and shortest time in milliseconds, launch count.
+    /// A key can take several launches per execution (launches of one kind merge, and a launch split by a submission budget counts
+    /// each piece), so the shortest time is per launch, not per execution: <c>MinMs * Count / executions</c> is no execution time.
+    /// </summary>
     public IReadOnlyDictionary<string, (double Ms, int Count, double MinMs)> ProfileData { get; }
 
     /// <summary>Clears <see cref="ProfileData"/>.</summary>

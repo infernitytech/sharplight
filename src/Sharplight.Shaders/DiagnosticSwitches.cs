@@ -129,7 +129,7 @@ namespace Sharplight.Shaders;
 /// for the row-invariant 2-8-row buckets (SPIR-V default 8 for single matrices and 2 for dual pairs from 1024 rows, else the single-row count).</item>
 /// <item><c>SHARPLIGHT_MV_XSUM=0|1</c>: split-K matvecs sum each accumulator over the subgroup with its own WaveActiveSum (0) or all of a
 /// thread's accumulators in one transposed butterfly (1; bit-identical, #77). Default 1 on CUDA and on Vulkan devices with
-/// <c>subgroup_sum_tree</c> (NVIDIA Blackwell, #510), else 0.</item>
+/// <c>subgroup_sum_tree</c> (NVIDIA Ada and Blackwell, #510 / #616), else 0.</item>
 /// <item><c>SHARPLIGHT_FP8_DUAL_TALL=0</c>: the dual fp8 gate / up GEMM keeps 64-row tiles above 64 rows.</item>
 /// <item><c>SHARPLIGHT_NORM_HALF_COPY=0</c>: row norms and dual GEMMs feeding matmuls do not also write the f16 activation copy the
 /// tensor-core GEMMs read; a separate conversion launch makes it.</item>
@@ -472,8 +472,8 @@ internal static class DiagnosticSwitches
     public static string? NativeMmq { get; } = Read("SHARPLIGHT_NATIVE_MMQ");
 
     /// <summary>
-    /// <c>SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q6_k,q8_0</c>: the weight formats the hand-written int8 MMA GEMM serves, or null
-    /// (the default: all four where it is preferred — <c>DeviceFeatures.NativeGemmInt8Preferred</c> or <c>SHARPLIGHT_NATIVE_MMQ=1</c> — else all but Q6_K).
+    /// <c>SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q6_k,q8_0,iq4_nl,iq4_xs</c>: the weight formats the hand-written int8 MMA GEMM serves, or null
+    /// (the default: all six where it is preferred — <c>DeviceFeatures.NativeGemmInt8Preferred</c> or <c>SHARPLIGHT_NATIVE_MMQ=1</c> — else all but Q6_K).
     /// </summary>
     public static IReadOnlySet<string>? NativeMmqFormats { get; } = Read("SHARPLIGHT_NATIVE_MMQ_FORMATS") is { } v
         ? v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(f => f.ToLowerInvariant()).ToHashSet()
@@ -1202,6 +1202,13 @@ internal static class DiagnosticSwitches
     public static bool ConvQkPlanes { get; } = IsNotZero("SHARPLIGHT_CONV_QK_PLANES");
 
     /// <summary>
+    /// Whether, under <c>MatrixPrecision.Reduced</c>, the causal conv1d feeding a gated delta rule's v stores those channels as bf16 at
+    /// prefill sizes, and every delta rule kernel loads them so (#1248: halves the conv's v stores and the rule's v loads).
+    /// <c>SHARPLIGHT_CONV_V_BF16=0</c> keeps them f32.
+    /// </summary>
+    public static bool ConvValueBf16 { get; } = IsNotZero("SHARPLIGHT_CONV_V_BF16");
+
+    /// <summary>
     /// Whether a row norm writes the E4M3 rows of fp8 GEMMs that read several of its rows as one row of theirs through a reshape (#1117:
     /// the per-head gated RmsNorm of a gated DeltaNet layer before its output projection; <c>SHARPLIGHT_NORM_GROUPED_COPY=0</c> disables).
     /// </summary>
@@ -1221,6 +1228,14 @@ internal static class DiagnosticSwitches
     /// keeps the f32 output.
     /// </summary>
     public static bool GemmOutputBf16 { get; } = IsNotZero("SHARPLIGHT_GEMM_OUT_BF16");
+
+    /// <summary>
+    /// Whether, under <c>MatrixPrecision.Reduced</c>, a weight matmul whose output only a causal conv1d reads (as its input x) stores that
+    /// output as bf16 at prefill sizes, and every conv kernel loads it so (#1305: the gated DeltaNet layer's q / k / v in-projection; on the
+    /// CUDA FP8 GEMM of Ada, gemm_fp8_native.cu <c>Y16_MIN</c>; the conv reads 2 bytes per input instead of 4). Needs
+    /// <see cref="GemmOutputBf16"/> too. <c>SHARPLIGHT_CONV_IN_BF16=0</c> keeps the f32 input.
+    /// </summary>
+    public static bool ConvInputBf16 { get; } = IsNotZero("SHARPLIGHT_CONV_IN_BF16");
 
     /// <summary>
     /// Whether a row norm read by fp8 GEMMs and f16 tensor-core GEMMs at once writes the E4M3 rows of the former and the f16 copy of the
@@ -1556,7 +1571,7 @@ internal static class DiagnosticSwitches
     /// <summary>
     /// <c>SHARPLIGHT_FP4_PLANAR=0</c> keeps NVFP4 / NVFP4_GS matrices in their stored blocks where the FP4 GEMM serves them (default: the
     /// planar 128-row groups of <c>WeightRepack.Nvfp4Planar</c>, #1188: K-contiguous codes and a scale plane, read like the FP4 activation
-    /// rows; the same results bit for bit).
+    /// rows; the same results bit for bit; expert stacks with N % 128 == 0 per expert since #1267).
     /// </summary>
     public static bool Fp4Planar { get; } = IsNotZero("SHARPLIGHT_FP4_PLANAR");
 

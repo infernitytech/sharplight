@@ -31,6 +31,7 @@ internal sealed class DiskExpertTensor
         SlotOf = new int[experts];
         Array.Fill(SlotOf, -1);
         Frequency = new int[experts];
+        OnDevice = new bool[experts];
     }
 
     private static long RoundUp(long value, long unit) => (value + unit - 1) / unit * unit;
@@ -82,6 +83,12 @@ internal sealed class DiskExpertTensor
     /// the frequency-aware eviction keeps the experts routing picks most often.
     /// </summary>
     public int[] Frequency { get; }
+
+    /// <summary>
+    /// Per expert, whether a device holds it for decode passes (<see cref="DeviceExpertTier"/>): the CPU's share of those passes never selects
+    /// it, so next-layer predictions do not read it ahead.
+    /// </summary>
+    public bool[] OnDevice { get; }
 
     /// <summary>Where expert <paramref name="expert"/>'s aligned read starts in the file and where its bytes start within that read.</summary>
     public (long ReadOffset, long Skip, long ReadBytes) ReadRange(int expert)

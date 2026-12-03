@@ -360,10 +360,18 @@ internal sealed unsafe class PhysicalDeviceInfo
             feats.Add(DeviceFeatures.MatrixMmaLayout);
         }
 
-        // Blackwell (GB20x, PCI ids from 2B80 on): checked bit for bit there only (#510, benchmarks §283). Vulkan does not report the architecture.
-        if (VendorId == 0x10DE && DeviceId is >= 0x2B80 and <= 0x2FFF && SubgroupSize == 32)
+        // Vulkan does not report the architecture, so NVIDIA families go by PCI id: Ada (AD10x, 2680-28FF) and Blackwell (GB20x, from 2B80 on).
+        bool ada = VendorId == 0x10DE && DeviceId is >= 0x2680 and <= 0x28FF && SubgroupSize == 32;
+        bool blackwell = VendorId == 0x10DE && DeviceId is >= 0x2B80 and <= 0x2FFF && SubgroupSize == 32;
+
+        // The transposed subgroup sums: checked bit for bit and timed on Blackwell (#510, benchmarks §283) and Ada (#616, benchmarks §377).
+        if (ada || blackwell)
         {
             feats.Add(DeviceFeatures.SubgroupSumTree);
+        }
+
+        if (blackwell)
+        {
             // Measured there only too (#517, benchmarks §287).
             feats.Add(DeviceFeatures.AlignedVectorLoads);
             // And the register split of 16-column chunked scan state plans (#556, benchmarks §308).
