@@ -34,6 +34,7 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
     private readonly PreTokenizer _splitter;
     private readonly bool _ignoreMerges;
     private readonly bool _normalizeNfc;
+    private readonly bool _prefixSpace; // ByteLevel add_prefix_space: " " before every text fragment that does not start with one
     private readonly (string Text, int Id)[] _specials; // longest first
     private readonly int[] _eogIds;
     private readonly HashSet<int> _eogSet;
@@ -58,6 +59,7 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
         _splitter = preset.Splitter;
         _ignoreMerges = preset.IgnoreMerges;
         _normalizeNfc = preset.NormalizeNfc;
+        _prefixSpace = data.ByteLevelPrefixSpace ?? false;
 
         int vocab = data.Tokens.Length;
         _tokens = new string[vocab];
@@ -294,6 +296,12 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
                 else
                 {
                     var raw = text.AsSpan(f.Start, f.Length);
+                    if (_prefixSpace && raw[0] != ' ')
+                    {
+                        // Hugging Face's ByteLevel pre-tokenizer prepends the space to each split left after the added tokens.
+                        raw = string.Concat(" ", raw).AsSpan();
+                    }
+
                     if (_normalizeNfc && !UnicodeNormalizer.IsStable(raw, NormalizationForm.FormC))
                     {
                         EncodeRaw(UnicodeNormalizer.Normalize(raw.ToString(), NormalizationForm.FormC), ref output);

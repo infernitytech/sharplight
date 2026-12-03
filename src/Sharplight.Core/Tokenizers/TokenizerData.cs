@@ -35,6 +35,9 @@ public sealed record TokenizerData
     /// <summary>SentencePiece and unigram: prepend a space to the text (default depends on the tokenizer model).</summary>
     public bool? AddSpacePrefix { get; init; }
 
+    /// <summary>Byte-level BPE: prepend a space to every text fragment that does not start with one (<see cref="CanonicalKeys.TokenizerByteLevelPrefixSpace"/>).</summary>
+    public bool? ByteLevelPrefixSpace { get; init; }
+
     /// <summary>SentencePiece-style: where the space prefix goes (<see cref="CanonicalKeys.TokenizerSpacePrefixScheme"/>); null = llama.cpp's placement.</summary>
     public string? SpacePrefixScheme { get; init; }
 
@@ -150,6 +153,7 @@ public sealed record TokenizerData
             Merges = TokenizerMetadataReader.GetStringArray(md, KeyMerges),
             Scores = TokenizerMetadataReader.GetFloatArray(md, CanonicalKeys.TokenizerScores),
             AddSpacePrefix = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerAddSpacePrefix),
+            ByteLevelPrefixSpace = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerByteLevelPrefixSpace),
             SpacePrefixScheme = TokenizerMetadataReader.GetString(md, CanonicalKeys.TokenizerSpacePrefixScheme),
             SplitAtSpaceMarker = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerSplitAtSpaceMarker),
             Lowercase = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerLowercase),
