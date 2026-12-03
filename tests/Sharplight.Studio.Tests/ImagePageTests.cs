@@ -80,7 +80,7 @@ public sealed class ImagePageTests
         Assert.Equal(5f, options.GuidanceScale);
         Assert.Equal(7, options.Seed);
         Assert.Equal(2, options.Count);
-        Assert.Equal(Samplers.Euler, options.Scheduler);
+        Assert.Equal(Samplers.Euler, options.Sampler);
         Assert.Equal((128, 128), (options.Width, options.Height));
         Assert.True(options.PreviewInterval > 0);
         Assert.NotEmpty(previews);
@@ -160,7 +160,7 @@ public sealed class ImagePageTests
         await page.Queue.Items.Single().Completion.WaitAsync(TestContext.Current.CancellationToken);
         var (first, _) = client.Requests[0];
         Assert.Equal(48, first.Image!.Width);
-        Assert.Equal(0.4f, first.Strength, 3);
+        Assert.Equal(0.4f, first.Strength!.Value, 3);
         Assert.Null(first.Mask);
         Assert.Contains("mode: image to image", page.Gallery.Items[0].Facts);
 
@@ -211,7 +211,7 @@ public sealed class ImagePageTests
         Assert.Equal(["Fast", "Quality"], page.Panel.Presets.Select(preset => preset.Name));
         page.Panel.SelectedPreset = page.Panel.Presets.Single(preset => preset.Name == "Quality");
         Assert.Equal(35, page.Panel.Options.Steps);
-        Assert.Equal(Samplers.DpmPlusPlus2MKarras, page.Panel.Options.Scheduler);
+        Assert.Equal(Samplers.DpmPlusPlus2MKarras, page.Panel.Options.Sampler);
         page.Panel.SelectedPreset = page.Panel.Presets.Single(preset => preset.Name == "Fast");
         Assert.Equal(12, page.Panel.Options.Steps);
 

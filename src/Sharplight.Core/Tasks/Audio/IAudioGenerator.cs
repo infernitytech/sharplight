@@ -9,8 +9,11 @@ namespace Sharplight.Audio;
 /// </summary>
 public interface IAudioGenerator : ITaskClient
 {
-    /// <summary>The model's own defaults (steps, guidance) and what it supports, which the <see langword="null"/> values of the per-request options resolve to.</summary>
+    /// <summary>The model's own defaults (steps, guidance), which the <see langword="null"/> values of the per-request options resolve to.</summary>
     public AudioGenerationDefaults Defaults { get; }
+
+    /// <summary>What the model accepts beyond a prompt and a duration (lyrics, a negative prompt, a schedule shift).</summary>
+    public AudioGenerationCapabilities Capabilities { get; }
 
     /// <summary>The sample rate of the generated audio.</summary>
     public int SampleRate { get; }

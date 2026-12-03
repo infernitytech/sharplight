@@ -29,8 +29,8 @@ public class PackageTests
             using var packaged = AudioModels.Load(AudioModels.Open(gpu: false), path);
             using var a = AudioModels.Client<IAudioEmbedder>(original);
             using var b = AudioModels.Client<IAudioEmbedder>(packaged);
-            Assert.Equal(await a.EmbedAudioAsync(audio), await b.EmbedAudioAsync(audio));
-            Assert.Equal(await a.EmbedTextAsync("a dog barking"), await b.EmbedTextAsync("a dog barking"));
+            Assert.Equal((await a.EmbedAudioAsync(audio)).Embedding, (await b.EmbedAudioAsync(audio)).Embedding);
+            Assert.Equal((await a.EmbedTextAsync("a dog barking")).Embedding, (await b.EmbedTextAsync("a dog barking")).Embedding);
         }
         finally
         {

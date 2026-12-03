@@ -126,14 +126,14 @@ public sealed class SeedVr2Tests
         var stopwatch = Stopwatch.StartNew();
         var result = await enhancer.EnhanceAsync(new VideoEnhancementRequest { Frames = frames, FramesPerSecond = 24 }, options, TestContext.Current.CancellationToken);
         double seconds = stopwatch.Elapsed.TotalSeconds;
-        Assert.Equal(frames.Count, result.Frames.Count);
+        Assert.Equal(frames.Count, result.Video.Frames.Count);
         var expected = File.ReadAllBytes(Path.Combine(Reference(reference), "output.u8"));
         int frameBytes = 3 * width * height;
         double worst = double.MaxValue;
         var perFrame = new List<string>();
-        for (int f = 0; f < result.Frames.Count; f++)
+        for (int f = 0; f < result.Video.Frames.Count; f++)
         {
-            double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), expected.AsSpan(f * frameBytes, frameBytes).ToArray());
+            double psnr = Env.Psnr(result.Video.Frames[f].Rgb.AsArray(), expected.AsSpan(f * frameBytes, frameBytes).ToArray());
             perFrame.Add($"{psnr:F1}");
             worst = Math.Min(worst, psnr);
         }
@@ -153,9 +153,9 @@ public sealed class SeedVr2Tests
         Assert.SkipWhen(!Available(reference), "SeedVR2-3B or the tiny reference missing");
         using var model = Env.Load(ModelPath(reference), Env.Cpu());
         using var enhancer = Env.Clients.Create<IVideoEnhancer>(model);
-        var defaults = enhancer.Defaults;
-        Assert.Equal(16, defaults.SizeMultiple);
-        Assert.Equal(4, defaults.FrameMultiple);
+        var capabilities = enhancer.Capabilities;
+        Assert.Equal(16, capabilities.SizeMultiple);
+        Assert.Equal(4, capabilities.FrameMultiple);
         var frames = new ReferenceRun(Reference(reference)).InputFrames();
         var token = TestContext.Current.CancellationToken;
         var batches = new List<int>();
@@ -172,14 +172,14 @@ public sealed class SeedVr2Tests
         }
 
         Assert.Equal(Enumerable.Repeat(1, frames.Count), batches);
-        Assert.All(perFrame!.Frames, f => Assert.True(f.Width == 210 && f.Height == 115));
-        Assert.Equal(12, perFrame.FramesPerSecond);
+        Assert.All(perFrame!.Video.Frames, f => Assert.True(f.Width == 210 && f.Height == 115));
+        Assert.Equal(12, perFrame.Video.FramesPerSecond);
         foreach (var correction in new[] { VideoColorCorrection.AdaIn, VideoColorCorrection.None })
         {
             var whole = await enhancer.EnhanceAsync(new VideoEnhancementRequest { Frames = frames },
                 new VideoEnhancementOptions { Height = 112, ColorCorrection = correction, Seed = 3 }, token);
-            Assert.Equal(frames.Count, whole.Frames.Count);
-            Assert.True(whole.Width == 208 && whole.Height == 112, $"{whole.Width}x{whole.Height}");
+            Assert.Equal(frames.Count, whole.Video.Frames.Count);
+            Assert.True(whole.Video.Width == 208 && whole.Video.Height == 112, $"{whole.Video.Width}x{whole.Video.Height}");
         }
 
         var image = await enhancer.EnhanceImageAsync(frames[0], new VideoEnhancementOptions { Scale = 1.5f, Seed = 3 }, token);

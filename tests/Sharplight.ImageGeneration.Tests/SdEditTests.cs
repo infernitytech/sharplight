@@ -140,7 +140,7 @@ public sealed class SdEditTests
             Steps = index.GetProperty("steps").GetInt32(),
             GuidanceScale = index.GetProperty("guidance_scale").GetSingle(),
             ImageGuidanceScale = kind == "instruct-pix2pix" ? index.GetProperty("image_guidance_scale").GetSingle() : null,
-            Scheduler = kind == "inpaint" ? Samplers.Ddim : Samplers.Euler,
+            Sampler = kind == "inpaint" ? Samplers.Ddim : Samplers.Euler,
             InitialNoise = Tensor(kind, "noise"),
         }, TestContext.Current.CancellationToken);
         var expected = PlanarImage.FromPlanar(Tensor(kind, "image"), size, size, 0f, 1f);
@@ -179,7 +179,7 @@ public sealed class SdEditTests
                 Mask = Inpainting(kind) ? PngCodec.Read(Path.Combine(Reference(kind), "mask.png")) : null,
                 Strength = 1f,
             };
-            var options = new ImageGenerationOptions { Steps = 3, Seed = 5, Width = 256, Height = 256, Scheduler = Samplers.Euler };
+            var options = new ImageGenerationOptions { Steps = 3, Seed = 5, Width = 256, Height = 256, Sampler = Samplers.Euler };
             var ct = TestContext.Current.CancellationToken;
             byte[] expected;
             using (var folderModel = Env.Load(Model(kind), slot!))

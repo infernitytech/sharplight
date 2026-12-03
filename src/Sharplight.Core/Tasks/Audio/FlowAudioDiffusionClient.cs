@@ -61,8 +61,8 @@ internal sealed class FlowAudioDiffusionClient : IAudioGenerator
         float guidance = (float)denoiser.ConfigValue(TimedAudioDiffusionGraphs.DefaultGuidanceKey, 1.0);
         float? defaultGuidance = _objective == PingPong && guidance == 1f ? null : guidance;
         // The guided models (the base models) take a negative prompt; the post-trained ones sample without guidance.
-        Defaults = new AudioGenerationDefaults(denoiser.ConfigValue(AudioGenerationGraphs.DefaultStepsKey, 50), defaultGuidance,
-            SupportsNegativePrompt: defaultGuidance is not null);
+        Defaults = new AudioGenerationDefaults(denoiser.ConfigValue(AudioGenerationGraphs.DefaultStepsKey, 50), defaultGuidance);
+        Capabilities = new AudioGenerationCapabilities { SupportsNegativePrompt = defaultGuidance is not null };
         _memoryTokens = denoiser.ConfigValue(TimedAudioDiffusionGraphs.MemoryTokensKey, 0);
         _frameAlign = denoiser.ConfigValue(TimedAudioDiffusionGraphs.FrameAlignKey, 1);
         _headroomSeconds = denoiser.ConfigValue(TimedAudioDiffusionGraphs.HeadroomSecondsKey, 6.0);
@@ -95,6 +95,8 @@ internal sealed class FlowAudioDiffusionClient : IAudioGenerator
     public int LatentChannels { get; }
 
     public AudioGenerationDefaults Defaults { get; }
+
+    public AudioGenerationCapabilities Capabilities { get; }
 
     public TimeSpan MaxDuration { get; }
 

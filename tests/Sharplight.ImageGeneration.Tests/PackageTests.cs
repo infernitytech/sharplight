@@ -33,7 +33,7 @@ public sealed class PackageTests
             Assert.Contains(info.Attachments, a => a.Name == "scheduler/source-config.json");
 
             var request = new ImageGenerationRequest { Prompt = "a red cube", NegativePrompt = "blurry" };
-            var options = new ImageGenerationOptions { Steps = 3, Seed = 5, Scheduler = Samplers.DpmPlusPlus2MKarras };
+            var options = new ImageGenerationOptions { Steps = 3, Seed = 5, Sampler = Samplers.DpmPlusPlus2MKarras };
             var ct = TestContext.Current.CancellationToken;
             byte[] expected;
             using (var folder = Env.Load(diffusers, Env.Cpu()))

@@ -61,7 +61,8 @@ internal sealed class AudioGeneratorClient : IAudioGenerator
         _chunkMask = (float)denoiser.ConfigValue(AudioGenerationGraphs.ChunkMaskValueKey, 1.0);
         _patch = denoiser.ConfigValue(AudioGenerationGraphs.PatchSizeKey, 1);
         _maxFrames = denoiser.ConfigValue(AudioGenerationGraphs.MaxFramesKey, 0);
-        Defaults = new AudioGenerationDefaults(denoiser.ConfigValue(AudioGenerationGraphs.DefaultStepsKey, 8), null, SupportsLyrics: true, SupportsShift: true);
+        Defaults = new AudioGenerationDefaults(denoiser.ConfigValue(AudioGenerationGraphs.DefaultStepsKey, 8), null);
+        Capabilities = new AudioGenerationCapabilities { SupportsLyrics = true, SupportsShift = true };
         _defaultShift = (float)denoiser.ConfigValue(AudioGenerationGraphs.DefaultShiftKey, 1.0);
         _referenceFrames = encoder.ConfigValue(AudioGenerationGraphs.ReferenceFramesKey, 0);
         _decodeFrames = vae.ConfigValue(AudioGenerationGraphs.DecodeFramesKey, 256);
@@ -88,6 +89,8 @@ internal sealed class AudioGeneratorClient : IAudioGenerator
     public int LatentChannels { get; }
 
     public AudioGenerationDefaults Defaults { get; }
+
+    public AudioGenerationCapabilities Capabilities { get; }
 
     public TimeSpan MaxDuration => TimeSpan.FromSeconds(_maxFrames / LatentFrameRate);
 

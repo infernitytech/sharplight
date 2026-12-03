@@ -61,21 +61,21 @@ internal sealed class AudioEmbedderClient : IAudioEmbedder
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<ReadOnlyMemory<float>> EmbedAudioAsync(AudioBuffer audio, AudioEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<AudioEmbeddingResult> EmbedAudioAsync(AudioBuffer audio, AudioEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
         options ??= new AudioEmbeddingOptions();
-        return BackgroundCompute.RunAsync<ReadOnlyMemory<float>>(_gate, () => EmbedAudio(audio, options.LongAudio, options.Normalize, cancellationToken), cancellationToken);
+        return BackgroundCompute.RunAsync(_gate, () => new AudioEmbeddingResult(EmbedAudio(audio, options.LongAudio, options.Normalize, cancellationToken)), cancellationToken);
     }
 
-    public Task<ReadOnlyMemory<float>> EmbedTextAsync(string text, AudioEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<AudioEmbeddingResult> EmbedTextAsync(string text, AudioEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(text);
         ObjectDisposedException.ThrowIf(_disposed, this);
         RequireText();
         bool normalize = options?.Normalize ?? true;
-        return BackgroundCompute.RunAsync<ReadOnlyMemory<float>>(_gate, () => Normalized(EmbedText(text), normalize), cancellationToken);
+        return BackgroundCompute.RunAsync(_gate, () => new AudioEmbeddingResult(Normalized(EmbedText(text), normalize)), cancellationToken);
     }
 
     public Task<AudioClassification> ClassifyZeroShotAsync(AudioBuffer audio, IReadOnlyList<string> candidates, AudioClassificationOptions? options = null,

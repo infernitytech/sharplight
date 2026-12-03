@@ -3129,7 +3129,7 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | TAESD tiny autoencoders (madebyollin/taesd, taesdxl, taesd3, taef1) | diffusers `AutoencoderTiny` folder / file, the original `taesd*_decoder` / `_encoder` files | **supported since 2026-11-26** (role `tiny-vae`: full-size previews, optional fast decode / encode; SD 1.x / 2.x / XL, SD3, FLUX.1, Chroma, Z-Image) | [below](#taesd) |
 | ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end; multi-ControlNet since 2026-12-02, #841: roles `controlnet:2`, ..., tiny checks only) | [below](#controlnet) |
 | FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models) | [below](#flux-controlnet) |
-| FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ImageGenerationOptions.ControlMode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; tiny checks only) | [below](#flux-controlnet-kinds) |
+| FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ControlCondition.Mode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; tiny checks only) | [below](#flux-controlnet-kinds) |
 | SD3 / SD3.5 ControlNet (InstantX/SD3-Controlnet-Canny / -Pose / -Tile, stabilityai/stable-diffusion-3.5-large-controlnet-{canny,depth,blur}, alimama-creative/SD3-Controlnet-Inpainting), multi-ControlNet | diffusers `SD3ControlNetModel` folder or file | **supported since 2026-12-02** (#784: role `controlnet` on SD3 models, roles `controlnet:2`, ...; inpainting ControlNet #842; tiny checks only) | [below](#sd3-controlnet) |
 
 Verification (tools/make-diffusion-references.py writes the diffusers references; tests in `tests/Sharplight.ImageGeneration.Tests`):
@@ -3512,7 +3512,7 @@ Editing (2026-11-17): FLUX.2 (Klein and Dev) and FLUX.1 Kontext take reference i
 - Core contract: the denoiser component's `DiffusionConfigKeys.ReferenceImages` (how many), the graph dimension `DiffusionGraphs.References`
   and the input `DiffusionGraphs.ReferenceLatent` [R, C, h, w]; `LatentDiffusionGenerator` resizes each reference to the output size (the output
   size defaults to the first reference's, rounded to the token size), encodes it with the VAE and passes the latents to every denoiser
-  evaluation (both rows of a guided step). `ImageGenerationDefaults.ReferenceImages` tells front ends that a model edits.
+  evaluation (both rows of a guided step). `ImageGenerationCapabilities.MaxReferenceImages` tells front ends that a model edits.
 - `FluxTransformerGraphBuilder`: the reference tokens follow the image's in the image stream (same `img_in`, no noise, the step's modulation),
   at the first position axis `reference_index_base` + `reference_index_step` · i (FLUX.2: 10 + 10 i as `Flux2Pipeline._prepare_image_ids`;
   Kontext: 1); only the image's tokens are projected out.
@@ -3523,7 +3523,7 @@ Editing (2026-11-17): FLUX.2 (Klein and Dev) and FLUX.1 Kontext take reference i
   companions CLIP-L, T5-XXL Q8_0 and the VAE; tools/make-flux-kontext-references.py, `FluxKontextTests`): the transformer with a reference
   3.0e-4 relative RMS from diffusers; an edit at 1024 ("turn the horse into a zebra", 20 steps, embedded guidance 2.5, same latents) 23.9 dB
   from `FluxKontextPipeline` on the same files, the same picture (the zebra's stripe edges drift apart; 14 dB from the input), 45 s warm.
-- Studio: the Image page shows an "Image to edit" input when the loaded model edits (`ImageGenerationDefaults.ReferenceImages`), hides image to
+- Studio: the Image page shows an "Image to edit" input when the loaded model edits (`ImageGenerationCapabilities.MaxReferenceImages`), hides image to
   image and inpainting while a picture is set, and keeps the picture's size (`ImageEditModeTests` with the tiny FLUX.2 pipeline).
 - GGUF text encoders (2026-11-17): the encoders of Z-Image and FLUX.2 Klein 4B are exactly Qwen/Qwen3-4B, Krea 2's exactly
   Qwen/Qwen3-VL-4B-Instruct (tensor hashes), so unsloth's Q8_0 GGUFs serve as companions: against the pipelines' encoders 5.7e-3 (Z-Image),
@@ -3615,7 +3615,7 @@ on OpenCLIP bigG alone and on an aesthetic score instead of the target size.
   `UNetHyperParameters.SizeConditions`, nothing new stored in the `.slm`). With five the generator passes `[height, width, 0, 0, score]` per row:
   the negative prompt's row 2.5, the prompt's 6 (diffusers' `negative_aesthetic_score` / `aesthetic_score`; `ImageGenerationOptions.AestheticScore`,
   `NegativeAestheticScore`, `ImageGenerationDefaults.AestheticScore`).
-- Ensemble: `ImageGenerationOptions.Refiner` (another latent-diffusion generator, e.g. the refiner's) and `RefinerStart` (default 0.8). The
+- Ensemble: `generator.WithRefiner(refiner)` (another latent-diffusion generator, e.g. the refiner's) and `ImageGenerationOptions.RefinerStart` (default 0.8). The
   first generator runs its schedule down to the switch timestep `round(T − start · T)` (diffusers' `denoising_end`: the timesteps at or above it),
   hands its latents to the refiner, which runs the timesteps of its own schedule below it (`denoising_start`) on its own text conditioning and
   decodes with its VAE. The steps of both stages are reported as one run. The refiner alone does image to image as any SDXL model (diffusers'
@@ -3773,7 +3773,7 @@ FLUX.1's 16-channel latents) are an add-on: the auxiliary role `tiny-vae` (a dif
   ops). The latent channels and downscale must match the model's VAE (a taesd for FLUX fails naming TAEF1). LatentDiffusion, SD3, FLUX.1,
   Chroma and Z-Image adapters attach it.
 - Generator: previews (`PreviewInterval`) are decoded by it at the full size when the model has one (otherwise the latent colours at latent
-  resolution); `ImageGenerationOptions.TinyAutoencoder` decodes the result (and encodes an input image) with it; `ImageGenerationDefaults.TinyAutoencoder`.
+  resolution); `ImageGenerationOptions.TinyAutoencoder` decodes the result (and encodes an input image) with it; `ImageGenerationCapabilities.SupportsTinyAutoencoder`.
 
 Verification (tools/make-taesd-references.py: diffusers `AutoencoderTiny` in float32 on CUDA, 512×512, seeded latents and a test picture, the
 pipelines' scaling; `TinyAutoencoderTests`): decoder / encoder relative RMS on the CPU, Vulkan and CUDA: taesd 2.3e-6 / 9e-7, taesdxl 1.6e-6 /
@@ -3797,9 +3797,9 @@ restricted unpickler and configured from the shapes) adds the `controlnet` compo
   through its zero convolution, scales them per row by `control_scale` and adds them to the UNet's skip features and middle output (diffusers'
   `down_block_additional_residuals` / `mid_block_additional_residual`); SDXL's ControlNet takes the same pooled and size conditioning. One graph,
   no host round trip of the residuals. A ControlNet of another family fails on load.
-- Generator: `ImageGenerationRequest.ControlImage` (resized to the output size with Lanczos, as diffusers' image processor; the output size defaults
-  to its size), `ImageGenerationOptions.ControlScale` (1), `ControlStart` / `ControlEnd` (diffusers' `control_guidance_start` / `_end`: the scale is 0
-  outside); both rows of a guided step see the control image (no guess mode). `ImageGenerationDefaults.ControlNet`.
+- Generator: a `ControlCondition` in `ImageGenerationRequest.Controls` (resized to the output size with Lanczos, as diffusers' image processor; the output size defaults
+  to its size), its `Scale` (1), `Start` / `End` (diffusers' `control_guidance_start` / `_end`: the scale is 0
+  outside); both rows of a guided step see the control image (no guess mode). `ImageGenerationCapabilities.SupportsControl`.
 
 Verification (tools/make-controlnet-references.py: diffusers' StableDiffusionControlNetPipeline / StableDiffusionXLControlNetPipeline in float32
 (fp16 files upcast) on CUDA, Euler, 20 steps, the same initial noise, the bird Canny map of the model card resized to the output size;
@@ -3864,8 +3864,8 @@ More FLUX.1 ControlNet kinds (2026-12-02, #721):
 - Union ControlNets (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs/FLUX.1-dev-ControlNet-Union-Pro: `controlnet_mode_embedder`, `num_mode`):
   the mode table maps to `controlnet.mode_embedding.weight` (metadata `controlnet.flux.modes`); `denoise_control` gets the input `control_mode`
   (i32 per condition), whose embedding row is prepended to the ControlNet's text tokens at the first text token's RoPE position (diffusers'
-  `txt_ids[:1]`; a positions constant of its own, text rows + 1 inside the ControlNet). `ImageGenerationOptions.ControlMode` (or a condition's
-  `Mode`) is required for union ControlNets, numbered as the model card does; `ImageGenerationDefaults.ControlModes` lists each ControlNet's
+  `txt_ids[:1]`; a positions constant of its own, text rows + 1 inside the ControlNet). The condition's
+  `Mode` is required for union ControlNets, numbered as the model card does; `ImageGenerationCapabilities.ControlModes` lists each ControlNet's
   mode count. Union-Pro 2.0 (6 dual / 0 single-stream blocks, no mode embedding) is a plain ControlNet without single-stream residuals: the
   zero-single path is exercised by the XLabs case.
 - XLabs ControlNets (XLabs-AI/flux-controlnet-{canny,depth,hed}-v3): diffusers' layout (`input_hint_block.{conv_in, blocks.{i}, conv_out}`,
