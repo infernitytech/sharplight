@@ -11,18 +11,20 @@
 //    Requires K % 256 == 0.
 //
 // Tile (cp.async form): F4_BM tokens x F4_BN weight rows per block of F4_WM x F4_WN warps, F4_STAGES stages of one 256-value K step:
-// [F4_BM rows of 128 code bytes, 16-byte chunks XOR-swizzled by row for ldmatrix][F4_BM rows of 16 scale bytes][F4_BN rows of
-// 160 weight bytes]. Copies keep the two 16-byte halves of every 32-byte global sector in one 32-byte granule of shared memory
-// (benchmarks.md section 97): activation codes are sector-aligned, NVFP4_GS steps (160 bytes) too, and NVFP4 steps (144 bytes, which
-// start on either half of a sector) land 16 bytes into their row when they start on the second half. A warp owns
+// [F4_BM rows of 128 code bytes, 16-byte chunks XOR-swizzled by row for ldmatrix][the rows' scales: F4_XS16 per 128-value half the
+// F4_BM rows' 8 bytes, else F4_BM rows of 16 bytes][F4_BN rows of 160 weight bytes]. Copies keep the two 16-byte halves of every
+// 32-byte global sector in one 32-byte granule of shared memory (benchmarks.md section 97): activation codes are sector-aligned,
+// NVFP4_GS steps (160 bytes) too, and NVFP4 steps (144 bytes, which start on either half of a sector) land 16 bytes into their row
+// when they start on the second half. A warp owns
 // (F4_BM / F4_WM) x (F4_BN / F4_WN) outputs as m16n8k64 fragments: A by ldmatrix, B and both scale words by 32-bit shared loads.
 //
 // DUAL: two weight matrices of the same shape (w, w2; gate and up) share x; the B tile's 8-row groups alternate between them, so each
 // thread holds both results of an output and stores F4N_EPI2(a, b) (the generated epilogue); a block covers F4_BN / 2 outputs.
 //
 // Activation codes are read with cp.async.cg (through L2, coherent with the launch that wrote them), their scales (8 bytes per 128
-// values, in the scale plane) with cp.async.ca and the per-row factors with plain loads, all after griddepcontrol.wait; the weight
-// codes are copied before the wait (no launch of a step writes them).
+// values, in the scale plane; F4_XS16, the dense forms: two adjacent rows' per 16-byte copy, #1268; else one row's per 8-byte copy;
+// both cp.async.ca: every block of a decode batch reads the same rows, so L1 serves its SM's other blocks) and the per-row factors
+// with plain loads, all after griddepcontrol.wait; the weight codes are copied before the wait (no launch of a step writes them).
 //
 // F4_PERSIST: gridDim.x persistent blocks (a 1-D grid of at most the tile count) walk the tiles blockIdx.x, + gridDim.x, ... as one
 // pipeline over all their K steps, so a tile's first stages load under the previous tile's last products and store. Without it a block
@@ -129,6 +131,14 @@ typedef unsigned long long f4n_u64;
 #endif
 #ifndef F4_WP
 #define F4_WP 0
+#endif
+// The cp.async form's activation scales by 16-byte copies of two adjacent rows' (#1268; the dense forms, whose tiles are adjacent rows of
+// one group; the grouped form gathers its rows and copies 8 bytes per row). 0 keeps the 8-byte copies (A/B in the harness).
+#ifndef F4_XS16
+#define F4_XS16 (!F4_MOE && !F4_TMA)
+#endif
+#if F4_XS16 && F4_MOE
+#error "gemm_fp4_native: F4_XS16 needs the dense forms' adjacent rows"
 #endif
 #if F4_WP && N % 128 != 0
 #error "gemm_fp4_native: F4_WP needs N % 128 == 0"
@@ -268,6 +278,11 @@ static __device__ __forceinline__ f4n_u32 f4n_smem(const void* p)
 static __device__ __forceinline__ void f4n_cp16(f4n_u32 dst, const void* src)
 {
     asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" :: "r"(dst), "l"(src));
+}
+
+static __device__ __forceinline__ void f4n_cp16ca(f4n_u32 dst, const void* src)
+{
+    asm volatile("cp.async.ca.shared.global [%0], [%1], 16;\n" :: "r"(dst), "l"(src));
 }
 
 static __device__ __forceinline__ void f4n_cp8(f4n_u32 dst, const void* src)
@@ -688,6 +703,33 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
     // 128-value halves.
     auto loadX = [&](f4n_u32 s, f4n_u32 kb, const F4nTile& t) {
         const f4n_u32 base = f4n_smem(smem + s * F4_STAGE_BYTES);
+#if F4_XS16
+        // The tile's rows are adjacent in one activation group (tiles never cross one), so their scales are too: per 128-value half h of
+        // the step, 16-byte copies of two rows' scales into [half][row] (F4_XS16), as the planar weights' (#1268). The second row of a
+        // pair past T lies inside the group's allocation (buffers hold whole groups); its products are never stored. Through L1 (.ca) as
+        // the 8-byte form: .cg cost the 2-stage dual 32 x 64 tiles 2 % (RTX 5090).
+#pragma unroll
+        for (f4n_u32 i = 0; i < (F4_BM * 9 + F4_THREADS - 1) / F4_THREADS; i++)
+        {
+            f4n_u32 idx = tid + i * F4_THREADS;
+            if (idx < F4_BM * 8)
+            {
+                f4n_u32 r = idx >> 3, c = idx & 7;
+                if (xlive(t, r))
+                {
+                    f4n_cp16(base + f4n_swz(r, c), f4n_xcodes(p.x, t.t0 + r) + kb * 128 + c * 16);
+                }
+            }
+            else if (idx < F4_BM * 9)
+            {
+                const f4n_u32 q = idx - F4_BM * 8, h = q / (F4_BM / 2), r2 = (q % (F4_BM / 2)) * 2;
+                if (xlive(t, r2))
+                {
+                    f4n_cp16ca(base + F4_BM * 128 + h * (F4_BM * 8) + r2 * 8, f4n_xscales(p.x, t.t0 + r2, kb * 2 + h));
+                }
+            }
+        }
+#else
 #pragma unroll
         for (f4n_u32 i = 0; i < (F4_BM * 10 + F4_THREADS - 1) / F4_THREADS; i++)
         {
@@ -705,6 +747,7 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                 }
             }
         }
+#endif
     };
 
 #if F4_PERSIST
@@ -1049,6 +1092,9 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                 // The codes as copied: 64-byte rows whose 16-byte chunks the 64-byte swizzle XORs with bits 1-2 of the row.
                 f4n_ldsm4(sa + r * 64 + (((kk * 2 + (lane >> 4)) ^ ((r >> 1) & 3u)) << 4), a[i]);
                 scaleA[i] = f4n_lds(sx + (wm * F4_TM + i * 16 + g + (c4 & 1) * 8) * 8 + kk * 4);
+#elif F4_XS16
+                f4n_ldsm4(sa + f4n_swz(r, kk * 2 + (lane >> 4)), a[i]);
+                scaleA[i] = f4n_lds(sx + (kk >> 1) * (F4_BM * 8) + (wm * F4_TM + i * 16 + g + (c4 & 1) * 8) * 8 + (kk & 1) * 4);
 #else
                 f4n_ldsm4(sa + f4n_swz(r, kk * 2 + (lane >> 4)), a[i]);
                 scaleA[i] = f4n_lds(sx + (wm * F4_TM + i * 16 + g + (c4 & 1) * 8) * 16 + kk * 4);
