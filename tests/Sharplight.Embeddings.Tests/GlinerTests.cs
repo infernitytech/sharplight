@@ -15,7 +15,9 @@ namespace Sharplight.Embeddings.Tests;
 /// compare the start / end / inside logits of every word and type instead of span logits.
 /// Bi-encoders (issue #832): tiny-random-gliner-bi (its label tokenizer in <c>labels_tokenizer</c>) and
 /// knowledgator/gliner-bi-small-v1.0 (label encoder sentence-transformers/all-MiniLM-L6-v2 in the sibling folder <c>all-MiniLM-L6-v2</c>), with
-/// the label encoder's tokens and the type embeddings checked too.
+/// the label encoder's tokens and the type embeddings checked too; issue #1018: knowledgator/gliner-bi-base-v1.0 and
+/// gretelai/gretel-gliner-bi-base-v1.0, Ihor/gliner-biomed-bi-base-v1.0 (BAAI/bge-small-en-v1.5 in <c>bge-small-en-v1.5</c>) and
+/// knowledgator/gliner-bi-large-v1.0 (BAAI/bge-base-en-v1.5 in <c>bge-base-en-v1.5</c>), each with its own tokenizer.json.
 /// </summary>
 public class GlinerTests
 {
@@ -31,12 +33,20 @@ public class GlinerTests
         { "gliner-multitask-large-v0.5", "cpu" }, { "gliner-multitask-large-v0.5", "vulkan" },
         { "tiny-random-gliner-bi", "cpu" }, { "tiny-random-gliner-bi", "vulkan" }, { "tiny-random-gliner-bi.slm", "cpu" },
         { "gliner-bi-small-v1.0", "cpu" }, { "gliner-bi-small-v1.0", "vulkan" },
+        { "gliner-bi-base-v1.0", "cpu" }, { "gliner-bi-base-v1.0", "vulkan" },
+        { "gliner-bi-large-v1.0", "cpu" }, { "gliner-bi-large-v1.0", "vulkan" },
+        { "gliner-biomed-bi-base-v1.0", "cpu" }, { "gliner-biomed-bi-base-v1.0", "vulkan" },
+        { "gretel-gliner-bi-base-v1.0", "cpu" }, { "gretel-gliner-bi-base-v1.0", "vulkan" },
     };
 
     public static TheoryData<string, string> BiEncoders => new()
     {
         { "tiny-random-gliner-bi", "cpu" }, { "tiny-random-gliner-bi", "vulkan" }, { "tiny-random-gliner-bi.slm", "cpu" },
         { "gliner-bi-small-v1.0", "cpu" }, { "gliner-bi-small-v1.0", "vulkan" },
+        { "gliner-bi-base-v1.0", "cpu" }, { "gliner-bi-base-v1.0", "vulkan" },
+        { "gliner-bi-large-v1.0", "cpu" }, { "gliner-bi-large-v1.0", "vulkan" },
+        { "gliner-biomed-bi-base-v1.0", "cpu" }, { "gliner-biomed-bi-base-v1.0", "vulkan" },
+        { "gretel-gliner-bi-base-v1.0", "cpu" }, { "gretel-gliner-bi-base-v1.0", "vulkan" },
     };
 
     private static readonly Dictionary<(string, string), (TaskModel Model, IEntityExtractor Client)> s_loaded = [];
@@ -330,6 +340,55 @@ public class GlinerTests
         public bool Equals(float x, float y) => Math.Abs(x - y) <= tolerance * Math.Max(1f, Math.Abs(y));
 
         public int GetHashCode(float obj) => 0;
+    }
+
+    public static TheoryData<string, string> BatchModels => new()
+    {
+        { "tiny-random-gliner", "cpu" }, { "tiny-random-gliner", "vulkan" }, { "tiny-random-gliner-noent", "cpu" },
+        { "gliner_small-v2.1", "cpu" }, { "gliner_small-v2.1", "vulkan" },
+        { "tiny-random-gliner-token", "cpu" }, { "tiny-random-gliner-token", "vulkan" },
+        { "tiny-random-gliner-bi", "cpu" }, { "tiny-random-gliner-bi", "vulkan" },
+    };
+
+    /// <summary>
+    /// Several texts (and the word windows of a long one) share the passes of the extraction graph (#1015): every text's entities and scores are
+    /// those of the text extracted alone (CPU: equal to 1e-5; GPUs: f16 GEMMs over other row counts, so spans within 0.01 of the threshold
+    /// may flip; the tiny random models' near-tied types may swap).
+    /// </summary>
+    [Theory, MemberData(nameof(BatchModels))]
+    public async Task Batched_texts_give_the_entities_of_one_by_one(string model, string device)
+    {
+        Env.RequireModel(Path(model));
+        var client = Load(model, device);
+        var ct = TestContext.Current.CancellationToken;
+        string[] types = ["person", "organization", "location", "date", "city"];
+        string[] texts =
+        [
+            "Apple Inc. hired Tim Cook as CEO in 2011; the company is based in Cupertino, California.",
+            "",
+            "no entities here at all",
+            string.Concat(Enumerable.Repeat("Cristiano Ronaldo was born in Funchal, Portugal, and played for Manchester United. ", 30)),
+            "Angela Merkel met Emmanuel Macron in Berlin on 3 May 2019.",
+            "?!",
+            .. Enumerable.Range(0, 40).Select(i => $"Report {i}: Marie Curie worked in Paris for the University of Paris in {1900 + i}."),
+        ];
+        var options = new EntityExtractionOptions { Threshold = 0.3f, Flat = false };
+        var batched = await client.ExtractAsync(texts, types, options, ct);
+        for (int i = 0; i < texts.Length; i++)
+        {
+            var alone = (await client.ExtractAsync([texts[i]], types, options, ct))[0];
+            Assert.Equal(alone.TokenCount, batched[i].TokenCount);
+            var expected = alone.Entities.Where(e => device == "cpu" || Math.Abs(e.Score - options.Threshold) > 0.01f).ToList();
+            var actual = batched[i].Entities.Where(e => device == "cpu" || Math.Abs(e.Score - options.Threshold) > 0.01f).ToList();
+            Assert.Equal(expected.Select(e => (e.Start, e.End)), actual.Select(e => (e.Start, e.End)));
+            for (int k = 0; k < expected.Count; k++)
+            {
+                Assert.Equal(expected[k].Score, actual[k].Score, device == "cpu" ? 1e-5f : 1e-2f);
+                // The tiny random models' types score alike (~1e-4 apart), so the type of a span may flip between two of them.
+                Assert.True(expected[k].Label == actual[k].Label || model.StartsWith("tiny-random", StringComparison.Ordinal),
+                    $"'{texts[i]}' [{expected[k].Start}, {expected[k].End}): {expected[k].Label} alone, {actual[k].Label} batched");
+            }
+        }
     }
 
     [Fact]

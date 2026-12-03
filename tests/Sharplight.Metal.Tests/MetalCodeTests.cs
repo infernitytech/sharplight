@@ -102,6 +102,46 @@ public sealed class MetalCodeTests
         }
     }
 
+    /// <summary>
+    /// The workgroup FFT of Dft (#1022) compiles to MSL: Whisper's 400-point one-sided spectrum (radices 4, 4, 5, 5), an 840-point complex
+    /// transform (4, 2, 3, 5, 7) and a vocoder's 1024-point inverse with real output, with the row in threadgroup memory and the double-f32
+    /// products on fma.
+    /// </summary>
+    [Fact]
+    public async Task ProfileDeviceCompilesTheDftFft()
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(true), DftWorkload), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
+            .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).Where(source => source.Contains("fma(", StringComparison.Ordinal)).ToList();
+        Assert.Equal(3, sources.Count);
+        Assert.All(sources, source => Assert.Contains("threadgroup", source));
+    }
+
+    private static void DftWorkload(IComputeDevice device, CompilationArtifacts artifacts, CancellationToken cancellationToken)
+    {
+        using var model = CompiledModel.Compile(BuildDfts(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For },
+            DeviceReserveBytes = 0,
+        });
+    }
+
+    /// <summary>Dfts the workgroup FFT takes: a one-sided 400-point spectrum, an 840-point complex transform, a 1024-point inverse with real output.</summary>
+    private static ComputeGraph BuildDfts()
+    {
+        var tg = new TG("dft-fft");
+        var frames = tg.InF("frames", TG.T, 400, 1);
+        var complex = tg.InF("complex", TG.T, 840, 2);
+        var spectrum = tg.InF("spectrum", TG.T, 513, 2);
+        tg.B.Output("bins", tg.B.Emit1("Dft", [frames], Attributes.From(("length", 400L), ("out_bins", 201L))));
+        tg.B.Output("transform", tg.B.Emit1("Dft", [complex], Attributes.From(("length", 840L), ("out_bins", 840L))));
+        tg.B.Output("signal", tg.B.Emit1("Dft", [spectrum], Attributes.From(("length", 1024L), ("out_bins", 1024L), ("inverse", true), ("real_output", true))));
+        return tg.B.Build();
+    }
+
     private static (int A, int B) StagingSizes(string source)
     {
         static int Size(string source, string name)

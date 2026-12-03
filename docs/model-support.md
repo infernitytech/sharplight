@@ -2677,7 +2677,8 @@ How it is built (2026-11-15):
   the `GraphFeatures…` theories of the Whisper / Parakeet / GigaAM parity classes; on CUDA, Vulkan and Metal within the same bounds, #817 /
   #818). The default `Auto` (#817) takes the graph when the model's first device is a CUDA GPU (1.3-9x faster than the host on an RTX 4090)
   and the host otherwise: Vulkan's graph is 0.7-3.2x (long Whisper recordings lose in 2 of 5 rounds), Metal's is slower than the CPU graph, and on the CPU
-  the graph does not win every case (benchmarks §301-301.4).
+  the graph does not win every case (benchmarks §301-301.4; those GPU rows predate the FFT form of the GPU `Dft`, #1022 / §301.5, 9.6-10x faster
+  on a Radeon iGPU, not yet measured on discrete Vulkan / Metal GPUs).
   Recognition: `EncoderDecoderSpeechRecognizer`: language detection,
   transcribe / translate, greedy, sampled or beam-search decoding with the timestamp rules (`SpeechRecognitionOptions.BeamSize`;
   `SpeechBeamSearch` follows transformers' `num_beams` selection and length normalization, and evaluates the beams on the single KV
@@ -6775,15 +6776,22 @@ GLiNER models (the `gliner` package's span models: urchade/gliner_small-v2.1, -m
   the model folder, `model_name` as a local path, a sibling folder named like the repository (`deberta-v3-small` or `microsoft--deberta-v3-small`)
   and the Hugging Face hub cache. GLiNER's added tokens (`[FLERT]`, `<<ENT>>`, `<<SEP>>`) follow the vocabulary; their ids come from the
   tokenizer when it has them, else `class_token_index` (+1), else the last two embedding rows (`gliner.entity_token_id`, `gliner.separator_token_id`).
-- **Graph** (`extract_entities`, one sequence per pass): the encoder's final rows, the optional projection to the head width, the rows of every
-  word's first token and of every type (`word_rows` [W], `type_rows` [64], fixed capacity, `WellKnown.ExtractEntitiesGraph`), the optional
-  bidirectional LSTM over the words (two `Lstm` ops, `bias_hh` added to the gates), the markerV0 span representation
-  `out(relu(start(w[i]) ‖ end(w[j])))` of every candidate span (`spans` [N, 2], N = W x max_width less those past the end), the prompt MLP on
-  the types and the dot products → logits [N, 64].
+- **Graph** (`extract_entities`, packed sequences since #1015): the encoder's final rows, the optional projection to the head width, the rows of
+  every word's first token and of every sequence's types (`word_rows` [W], the words of all sequences one after the other; `type_rows` [64 · B],
+  fixed capacity per sequence, `WellKnown.ExtractEntitiesGraph`), the optional bidirectional LSTM over the words (two `Lstm` ops, `bias_hh` added
+  to the gates; the op's `spans` input `word_spans` [B, 2] runs one recurrence per sequence: zero state at each start, the reverse direction from
+  each sequence's last word), the markerV0 span representation `out(relu(start(w[i]) ‖ end(w[j])))` of every candidate span, the prompt MLP on
+  the types and the dot products of every span with its own sequence's types. Spans come in groups of 32 of one sequence (`spans` [32 · G, 2],
+  `group_sequences` [G], unused rows of a sequence's last group repeat its first span): the grouped spans [G, 32, D] times the group's prompt rows
+  [G, 64, D] (one `BatchMatMul`) → logits [32 · G, 64]. Bi-encoders take the shared type embeddings [64, D] (no `group_sequences`).
 - **Host** (`EntityExtractorClient`): GLiNER's prompt `[CLS] <<ENT>> type ... <<SEP>> words [SEP]`, every type and word tokenized on its own;
   words from the whitespace splitter `\w+(?:[-_]\w+)*|\S` with Python's `\w` (letters, numbers, `_`; offsets are UTF-16 indices, GLiNER's
   are code points); sigmoid scores; `greedy_search` (flat: no overlap; nested: overlap only by nesting; `MultiLabel`). Texts longer than
-  `max_len` words (384) or the token limit are read in consecutive word windows (GLiNER truncates).
+  `max_len` words (384) or the token limit are read in consecutive word windows (GLiNER truncates). The windows of all texts of a request are
+  packed into passes (#1015): up to 64 windows, the model's batch tokens (`TaskLoadOptions.MaxBatchTokens`, 8192 by default) and the span groups
+  of one full window (384 · max_width spans; token-level models: 384 words), so the head's buffers stay those of a single window. Batched results
+  equal one-by-one results (`Batched_texts_give_the_entities_of_one_by_one`, CPU to 1e-5). Throughput on the Mac mini CPU (M6, gliner_small-v2.1,
+  64 texts of ~20 words, 4 types, a loaded machine): 5.9-6.4 texts/s one window per pass → 22.5-23.8 texts/s.
 - **HTTP**: `POST /v1/classify/entities` (`model`, `input`, `labels`, `threshold`, `flat_ner`, `multi_label` → `entities`
   `[{"label", "score", "text", "start", "end"}]`); a hosted `task` model without a `task` is detected as `entity-extraction` by its graph (#833).
 - **Catalog and Studio** (#833): urchade/gliner_small-v2.1, -medium, -large and gliner_multi-v2.1 are verified catalog entries; the released
@@ -6794,7 +6802,8 @@ GLiNER models (the `gliner` package's span models: urchade/gliner_small-v2.1, -m
   the same prompt, words, projection and LSTM, no prompt MLP; the `Scorer` (`scorer.proj_token` / `proj_label` [2D, D], `out_mlp` [4D, 3D] →
   ReLU → [3, 4D]) gives start / end / inside logits per word and type. The importer stores `out_mlp.0`'s three column blocks (token, label,
   pair) as separate [4D, D] weights (`gliner.scorer.in.{token,label,pair}.weight`), so the graph runs the token and label blocks once per word /
-  type and only the pair block (`p1 ⊙ l1`) per (word, type): no [W · 64, 3D] concatenation. Graph output [W, 3 · 64] (no `spans` input).
+  type and only the pair block (`p1 ⊙ l1`) per (word, type): no [W · 64, 3D] concatenation. The words are scored in groups of 32 of one
+  sequence (`group_words` [32 · G] instead of `spans`, against the group's types): graph output [32 · G, 3 · 64].
   The host port of `TokenDecoder` (`EntityExtractorClient.DecodeTokens`) pairs every start above the threshold with every same-type end at or
   after it (both in (word, type) order), drops spans with an inside score below the threshold, scores a span by its minimum of start, end and
   inside scores, then `greedy_search` as for span models. `max_width` (100 there) bounds nothing: `MaxEntityWords` is the window (`MaxWords`).
@@ -6840,7 +6849,7 @@ models: the sigmoid of the recorded span logit) now applies to span models too; 
 ### 44.1 Bi-encoders (2026-12-02, issue #832)
 
 GLiNER bi-encoders (`labels_encoder` in gliner_config.json, a BERT-family label encoder; e.g. knowledgator/gliner-bi-small-v1.0 with
-sentence-transformers/all-MiniLM-L6-v2; gliner's `BiEncoderSpanModel`; only gliner-bi-small-v1.0 is verified) read the text alone,
+sentence-transformers/all-MiniLM-L6-v2; gliner's `BiEncoderSpanModel`; the verified releases are in the table below) read the text alone,
 `[CLS] word1 … [SEP]`, and every entity type through the separate label encoder: `[CLS] type [SEP]` with its own tokenizer, the mean of its rows,
 the label projection to the head width when the widths differ, then the prompt MLP. A type's representation does not depend on the text or the
 other types, so it can be computed once.
@@ -6869,6 +6878,27 @@ same entities as names, and a type's embedding is the same whatever it is packed
 |---|---|---|---|---|---|
 | tiny random (DeBERTa 32 → projection 24, random BERT label encoder 16 → 24; also as `.slm`) | 2.7e-6 | 4.4e-7 | 3.7e-6 | 5.6e-3 / 6.0e-4 | 5.6e-3 / 6.0e-4 |
 | knowledgator/gliner-bi-small-v1.0 (deberta-v3-small + all-MiniLM-L6-v2) | 2.4e-6 | 1.8e-7 | 8.8e-7 | 1.1e-3 / 8.2e-5 | 6.2e-4 / 5.9e-5 |
+| knowledgator/gliner-bi-base-v1.0 (deberta-v3-base + BAAI/bge-small-en-v1.5; #1018) | 1.8e-6 | 1.8e-7 | 1.4e-6 | | |
+| knowledgator/gliner-bi-large-v1.0 (deberta-v3-large + BAAI/bge-base-en-v1.5; #1018) | 1.7e-6 | 7.8e-7 | 2.3e-6 | | |
+| Ihor/gliner-biomed-bi-base-v1.0 (biomedical fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 1.3e-6 | 2.4e-7 | 1.9e-6 | | |
+| gretelai/gretel-gliner-bi-base-v1.0 (PII / PHI fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 4.9e-6 | 3.7e-7 | 4.7e-6 | | |
+
+Releases (#1018; `labels_encoder` and `span_mode` of each gliner_config.json, Hub listing of 2026-12-03). gliner 0.2.30 on transformers 5.22.2;
+CPU and Vulkan on llvmpipe (every logits, type embedding and entity check passes; the RTX columns are #1168); models in `~/models/hf/gliner`
+with the label encoder folders `bge-small-en-v1.5` / `bge-base-en-v1.5` (config.json, tokenizer.json, tokenizer_config.json, vocab.txt) beside
+them. The five verified bi-encoders also pass with nothing but the catalog's files (the variant's gliner_config.json, pytorch_model.bin,
+tokenizer.json, tokenizer_config.json and the companion folder; no Hugging Face cache).
+
+- Same architecture, not run: the other sizes of the fine-tunes (Ihor/gliner-biomed-bi-small / -large-v1.0, gretelai/gretel-gliner-bi-small /
+  -large-v1.0: deberta-v3-small / -large with all-MiniLM-L6-v2 / bge-base-en-v1.5). All are span (`markerV0`) models with a BERT label encoder.
+- Not supported (text encoder not DeBERTa): knowledgator/gliner-bi-{edge,small,base,large}-v2.0 (Ettin, i.e. ModernBERT, encoders
+  jhu-clsp/ettin-encoder-32m to -400m, with all-MiniLM-L6-v2 / -L12-v2, bge-small / bge-base), modern-gliner-bi-base / -large-v1.0
+  (answerdotai/ModernBERT-base / -large with bge-small / bge-base) and gliner-bi-llama-v1.0 (Sheared-LLaMA encoder). Their label encoders are
+  BERT models, so the ModernBERT ones only need a ModernBERT text encoder in `GlinerImporter` (#1167).
+- Catalog (#1018): gliner-bi-small / -base / -large-v1.0, gliner-biomed-bi-base-v1.0 and gretel-gliner-bi-base-v1.0 are verified entries. The
+  releases ship the text tokenizer (tokenizer.json) and the label encoder's weights and config, but not its tokenizer, so each entry installs
+  the label encoder's config.json, tokenizer.json, tokenizer_config.json and vocab.txt as a companion folder beside the model folder, named like
+  the `labels_encoder` repository (`besideVariantFolder`: `all-MiniLM-L6-v2`, `bge-small-en-v1.5`, `bge-base-en-v1.5`).
 
 ## 45. Speech to speech: Moshi (2026-12-02, issue #21)
 

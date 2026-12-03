@@ -45053,6 +45053,627 @@
       ]
     },
     {
+      "id": "gliner-bi-small-v1.0",
+      "name": "GLiNER bi small v1.0",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Knowledgator",
+        "url": "https://knowledgator.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1272643246,
+          "companions": [
+            "all-MiniLM-L6-v2"
+          ],
+          "repository": "knowledgator/gliner-bi-small-v1.0",
+          "revision": "0d52139208e57f28d9caa9fd375dec4f736277fd",
+          "include": [
+            "gliner_config.json",
+            "pytorch_model.bin",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 5884,
+              "gitOid": "81ba2f1fb8eff5c98a1c9d39abb4de0aa1af7afb"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 756513098,
+              "sha256": "35dc537205997fdcf5d9ced0ce976a62faacb84c1f3d6dec492e3fe0be333f75"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 8648864,
+              "gitOid": "91cf6343ed019104bdb2f55473543ee1ce7e79ed"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1284,
+              "gitOid": "13d6406af565bd9e59dd649afd4c2b48bddb6a4c"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "all-MiniLM-L6-v2",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "all-MiniLM-L6-v2 tokenizer and config (the label encoder\u0027s; the release has its weights but not its tokenizer)",
+          "repository": "sentence-transformers/all-MiniLM-L6-v2",
+          "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+          "include": [
+            "config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 612,
+              "gitOid": "72b987fd805cfa2b58c4c8c952b274a11bfd5a00"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 466247,
+              "gitOid": "cb202bfe2e3c98645018a6d12f182a434c9d3e02"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 350,
+              "gitOid": "c79f2b6a0cea6f4b564fed1938984bace9d30ff0"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 231508,
+              "gitOid": "fb140275c155a9c7c5a3b3e0e77a9e839594a938"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 1.8e-7 and span logits within 2.4e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-03",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities",
+          "GlinerTests.Bi_encoder_label_tokens_and_type_embeddings_match_gliner"
+        ]
+      },
+      "notes": "Zero-shot entity extraction, bi-encoder (span mode markerV0 on a deberta-v3-small text encoder, label encoder sentence-transformers/all-MiniLM-L6-v2): entity types are encoded separately from the text, so a fixed set of types can be encoded once (IEntityExtractor.PrepareEntityTypesAsync) and reused for any number of texts. The label encoder\u0027s weights are in the checkpoint; its tokenizer installs as the folder all-MiniLM-L6-v2 beside the model, where the importer looks for it.",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER bi small v1.0",
+            "repositories": "knowledgator/gliner-bi-small-v1.0",
+            "task": "zero-shot entity extraction (any entity types; bi-encoder, entity types encoded once)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gliner-bi-base-v1.0",
+      "name": "GLiNER bi base v1.0",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Knowledgator",
+        "url": "https://knowledgator.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1517326373,
+          "companions": [
+            "bge-small-en-v1.5"
+          ],
+          "repository": "knowledgator/gliner-bi-base-v1.0",
+          "revision": "5ff380f7f81d5891bc4499bf16cf8300f5418296",
+          "include": [
+            "gliner_config.json",
+            "pytorch_model.bin",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 5778,
+              "gitOid": "a8bd64775f17bbc828bcb2e5578e57ad7786a23a"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 969281034,
+              "sha256": "a6cb700ac9dea5cbf48738d6281ae64b096d1661df32e2a81a6ab3980afd349b"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 8648864,
+              "gitOid": "91cf6343ed019104bdb2f55473543ee1ce7e79ed"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1284,
+              "gitOid": "13d6406af565bd9e59dd649afd4c2b48bddb6a4c"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "bge-small-en-v1.5",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "bge-small-en-v1.5 tokenizer and config (the label encoder\u0027s; the release has its weights but not its tokenizer)",
+          "repository": "BAAI/bge-small-en-v1.5",
+          "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+          "include": [
+            "config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 743,
+              "gitOid": "3992bf890728a92476c700e6e657fd696eb94160"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 711396,
+              "gitOid": "688882a79f44442ddc1f60d70334a7ff5df0fb47"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 366,
+              "gitOid": "37fca74771bc76a8e01178ce3a6055a0995f8093"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 231508,
+              "gitOid": "fb140275c155a9c7c5a3b3e0e77a9e839594a938"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 1.8e-7 and span logits within 1.8e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-03",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities",
+          "GlinerTests.Bi_encoder_label_tokens_and_type_embeddings_match_gliner"
+        ]
+      },
+      "notes": "Zero-shot entity extraction, bi-encoder (span mode markerV0 on a deberta-v3-base text encoder, label encoder BAAI/bge-small-en-v1.5): entity types are encoded separately from the text, so a fixed set of types can be encoded once (IEntityExtractor.PrepareEntityTypesAsync) and reused for any number of texts. The label encoder\u0027s weights are in the checkpoint; its tokenizer installs as the folder bge-small-en-v1.5 beside the model, where the importer looks for it.",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER bi base v1.0",
+            "repositories": "knowledgator/gliner-bi-base-v1.0",
+            "task": "zero-shot entity extraction (any entity types; bi-encoder, entity types encoded once)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gliner-bi-large-v1.0",
+      "name": "GLiNER bi large v1.0",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Knowledgator",
+        "url": "https://knowledgator.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 3020662971,
+          "companions": [
+            "bge-base-en-v1.5"
+          ],
+          "repository": "knowledgator/gliner-bi-large-v1.0",
+          "revision": "0a3f74369c0f2c8e52db82224012a0fdf5420fc2",
+          "include": [
+            "gliner_config.json",
+            "pytorch_model.bin",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 5819,
+              "gitOid": "01d81562b7cab94d1b97f24586287255c1cec775"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 2276530250,
+              "sha256": "7bd9e897a8e77b48d7e4d168454b46c70594862ee0f1a8d2983f0c8bd8fafe44"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 8648864,
+              "gitOid": "91cf6343ed019104bdb2f55473543ee1ce7e79ed"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1284,
+              "gitOid": "13d6406af565bd9e59dd649afd4c2b48bddb6a4c"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "bge-base-en-v1.5",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "bge-base-en-v1.5 tokenizer and config (the label encoder\u0027s; the release has its weights but not its tokenizer)",
+          "repository": "BAAI/bge-base-en-v1.5",
+          "revision": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a",
+          "include": [
+            "config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 777,
+              "gitOid": "09a8200d8a549a3b9dba53b67156ca26810cc720"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 711396,
+              "gitOid": "688882a79f44442ddc1f60d70334a7ff5df0fb47"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 366,
+              "gitOid": "37fca74771bc76a8e01178ce3a6055a0995f8093"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 231508,
+              "gitOid": "fb140275c155a9c7c5a3b3e0e77a9e839594a938"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 7.8e-7 and span logits within 1.7e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-03",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities",
+          "GlinerTests.Bi_encoder_label_tokens_and_type_embeddings_match_gliner"
+        ]
+      },
+      "notes": "Zero-shot entity extraction, bi-encoder (span mode markerV0 on a deberta-v3-large text encoder, label encoder BAAI/bge-base-en-v1.5): entity types are encoded separately from the text, so a fixed set of types can be encoded once (IEntityExtractor.PrepareEntityTypesAsync) and reused for any number of texts. The label encoder\u0027s weights are in the checkpoint; its tokenizer installs as the folder bge-base-en-v1.5 beside the model, where the importer looks for it.",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER bi large v1.0",
+            "repositories": "knowledgator/gliner-bi-large-v1.0",
+            "task": "zero-shot entity extraction (any entity types; bi-encoder, entity types encoded once)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gliner-biomed-bi-base-v1.0",
+      "name": "GLiNER-BioMed bi base v1.0",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Ihor Stepanov",
+        "url": "https://huggingface.co/Ihor"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1517326373,
+          "companions": [
+            "bge-small-en-v1.5"
+          ],
+          "repository": "Ihor/gliner-biomed-bi-base-v1.0",
+          "revision": "75ae331f66c75336c5ec9cd806528e34e4f4db0d",
+          "include": [
+            "gliner_config.json",
+            "pytorch_model.bin",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 6018,
+              "gitOid": "4bf0d63eab72e8db0dc80d70bb44d6fbaf737593"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 969281034,
+              "sha256": "81658fd6bf23cb8e369c4fc7c52ff01ea2c2008099ba56d0f2dfacda06f44737"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 8648864,
+              "gitOid": "91cf6343ed019104bdb2f55473543ee1ce7e79ed"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1314,
+              "gitOid": "83d9028af5f9126ad3b12b80d886d035dcee952e"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "bge-small-en-v1.5",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "bge-small-en-v1.5 tokenizer and config (the label encoder\u0027s; the release has its weights but not its tokenizer)",
+          "repository": "BAAI/bge-small-en-v1.5",
+          "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+          "include": [
+            "config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 743,
+              "gitOid": "3992bf890728a92476c700e6e657fd696eb94160"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 711396,
+              "gitOid": "688882a79f44442ddc1f60d70334a7ff5df0fb47"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 366,
+              "gitOid": "37fca74771bc76a8e01178ce3a6055a0995f8093"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 231508,
+              "gitOid": "fb140275c155a9c7c5a3b3e0e77a9e839594a938"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 2.4e-7 and span logits within 1.3e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-03",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities",
+          "GlinerTests.Bi_encoder_label_tokens_and_type_embeddings_match_gliner"
+        ]
+      },
+      "notes": "Zero-shot entity extraction, bi-encoder (span mode markerV0 on a deberta-v3-base text encoder, label encoder BAAI/bge-small-en-v1.5): entity types are encoded separately from the text, so a fixed set of types can be encoded once (IEntityExtractor.PrepareEntityTypesAsync) and reused for any number of texts. The label encoder\u0027s weights are in the checkpoint; its tokenizer installs as the folder bge-small-en-v1.5 beside the model, where the importer looks for it. Fine-tuned for biomedical text (GLiNER-BioMed, Knowledgator / Ihor Stepanov).",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER-BioMed bi base v1.0",
+            "repositories": "Ihor/gliner-biomed-bi-base-v1.0",
+            "task": "zero-shot entity extraction, biomedical (bi-encoder, entity types encoded once)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gretel-gliner-bi-base-v1.0",
+      "name": "Gretel GLiNER bi base v1.0",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Gretel",
+        "countryOfOrigin": "US",
+        "url": "https://gretel.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1517320667,
+          "companions": [
+            "bge-small-en-v1.5"
+          ],
+          "repository": "gretelai/gretel-gliner-bi-base-v1.0",
+          "revision": "f8f94d6a3cd102e875308cb5581f365c9e9f4be9",
+          "include": [
+            "gliner_config.json",
+            "pytorch_model.bin",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 5836,
+              "gitOid": "1dec4230dd9582ec7429705588c61aae99cc3723"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 969276073,
+              "sha256": "23837493eb30652a95482928e5563d867d347fdf8ed43ed2cfbd08429aa18365"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 8649019,
+              "gitOid": "d954755acb7f17d487932a78d3152a03bca2c522"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1389,
+              "gitOid": "a2af09fd90329de9b6ccd3d13a4be76be68861a4"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "bge-small-en-v1.5",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "bge-small-en-v1.5 tokenizer and config (the label encoder\u0027s; the release has its weights but not its tokenizer)",
+          "repository": "BAAI/bge-small-en-v1.5",
+          "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+          "include": [
+            "config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.txt"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 743,
+              "gitOid": "3992bf890728a92476c700e6e657fd696eb94160"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 711396,
+              "gitOid": "688882a79f44442ddc1f60d70334a7ff5df0fb47"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 366,
+              "gitOid": "37fca74771bc76a8e01178ce3a6055a0995f8093"
+            },
+            {
+              "path": "vocab.txt",
+              "size": 231508,
+              "gitOid": "fb140275c155a9c7c5a3b3e0e77a9e839594a938"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: text tokens, word rows and the label encoder\u0027s tokens identical, type embeddings within 3.7e-7 and span logits within 4.9e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-03",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities",
+          "GlinerTests.Bi_encoder_label_tokens_and_type_embeddings_match_gliner"
+        ]
+      },
+      "notes": "Zero-shot entity extraction, bi-encoder (span mode markerV0 on a deberta-v3-base text encoder, label encoder BAAI/bge-small-en-v1.5): entity types are encoded separately from the text, so a fixed set of types can be encoded once (IEntityExtractor.PrepareEntityTypesAsync) and reused for any number of texts. The label encoder\u0027s weights are in the checkpoint; its tokenizer installs as the folder bge-small-en-v1.5 beside the model, where the importer looks for it. Fine-tuned by Gretel for personally identifiable and protected health information (types such as \u0022name\u0022, \u0022email\u0022, \u0022ssn\u0022).",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "Gretel GLiNER bi base v1.0",
+            "repositories": "gretelai/gretel-gliner-bi-base-v1.0",
+            "task": "zero-shot entity extraction, PII / PHI detection (bi-encoder, entity types encoded once)"
+          }
+        }
+      ]
+    },
+    {
       "id": "roberta-base-go-emotions",
       "name": "roberta-base go_emotions",
       "kind": "text-classification",
