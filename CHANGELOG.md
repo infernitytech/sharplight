@@ -15,6 +15,15 @@ Fused decode combine on Metal (#934, docs/benchmarks.md section 354): on macOS 1
   a separate `decode_combine` launch per layer: Qwen3-0.6B batched decode steps −0.5 to −1.6 % at 8-64 rows on an M6.
   `SHARPLIGHT_DISABLE_FEATURES=coherent_device_memory` keeps the separate launch.
 
+Short-row norms and the token-parallel conv1d (#1215, docs/benchmarks.md section 353): CUDA row norms over rows of up to 256 values (a gated DeltaNet
+  layer's per-head gated norm) run one subgroup per row, four rows per workgroup, with no barriers, and quantize their E4M3 copy from
+  registers. `conv1d_tokens` loads its rows before the first store. Qwen3.8-27B-shaped gated norm at 512 rows: 24.4 → 14.0 µs (RTX 4090);
+  Qwen3.5-0.8B `conv1d_tokens` 98-100 → 96 µs. `SHARPLIGHT_NORM_SUBGROUP_ROWS=0` restores the old norm layout.
+
+Per-request voice libraries for chat models' own voices (#1222, docs/api-overview.md "Saved voices over HTTP"): `IChatSpeechOutput.GetVoicesAsync` /
+  `BeginAnswerAsync` / `CreateVoiceAsync` take a `VoiceLibrary` per call, so `/v1/audio/voices` and chat `audio.voice` with MiniCPM-o 4.5 use the
+  request's library (a tenant's) instead of refusing (400); token2wav reads saved voices per answer instead of registering them by name.
+
 Added tokens' `single_word` and GGUF strip attributes (#1226): the Hugging Face importer stores `single_word` as `tokenizer.single_word_token_ids`
   (`TokenizerData.SingleWordIds`; such a token only matches where no letter, digit or `_` touches it, as in tokenizers), and the GGUF importer
   derives `tokenizer.lstrip_token_ids` / `rstrip_token_ids` with llama.cpp's name rules (`<mask>` lstrip for jina-v2-de/es/code, mmbert,
