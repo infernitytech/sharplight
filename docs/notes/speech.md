@@ -170,7 +170,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Conversations have no frame limit (#872): `decoder.attention.sliding_window` 3000 + `LlmModel.CreateUnboundedSession` (window-only ring layout; the session's
   cache positions move back by one ring at the block table's end, `InferenceSession.WrapsCachePositions`, rotary positions go on). Long reference:
   `tools/make_moshi_long_reference.py` (artifact `refs/tiny-moshi-long-ref-issue-872.tar.gz`, into `~/models/s2s`). fedora-blackwell has `~/models/s2s/` (moshiko,
-  tiny, refs) and the moshi package in `~/venvs/moshi-pkgs` (torch from `~/venvs/diffusers`). Streaming Mimi state: #955.
+  tiny, refs) and the moshi package in `~/venvs/moshi-pkgs` (torch from `~/venvs/diffusers`). Streaming Mimi state: #955. fedora-ws has the same set plus `moshika-pytorch-bf16` / `moshika-ref` (#873; `SHARPLIGHT_MOSHI` / `SHARPLIGHT_MOSHI_REF` point `MoshiTests` at another
+  release) and the package in `~/venvs/moshi-pkgs` (torch from `~/venvs/diffusers-cuda`; install with `uv pip install --python <venv python> --target ...`, else the
+  sentencepiece wheel is for the wrong Python).
   Kyutai's delayed-streams STT (#875, section 45.1): folders with the package's `config.json` (`MoshiConfig`) import through `MoshiImporter`; `dep_q` 0 gives a
   `speech-recognition` model served by `MoshiSpeechRecognizer` (shared helpers in `MoshiStreams`). The Mac mini has `~/models/s2s/stt-1b-en_fr` + `stt-1b-en_fr-ref`
   (`tools/make_moshi_stt_reference.py`, moshi package in `~/venvs/moshi-pkgs`, torch from `~/venvs/diffusers`) and `~/models/audio/jfk.wav`; `MoshiSttTests`; refs artifact `refs/moshi-stt-1b-ref-issue-875.tar.gz` (into `~/models/s2s`).
