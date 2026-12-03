@@ -1,0 +1,106 @@
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0       2968   C+G      0      2      -      -      -      -    kwin_wayland   
+    0       3062     G      -      -      -      -      -      -    plasma-keyboard
+    0       3070     G      -      -      -      -      -      -    Xwayland       
+    0       3135     G      -      -      -      -      -      -    plasmashell    
+    0       3244     G      -      -      -      -      -      -    polkit-kde-auth
+    0       3613     G      -      -      -      -      -      -    xdg-desktop-por
+    0     392372     G      -      -      -      -      -      -    plasma-systemmo
+    0     446559     G      -      -      -      -      -      -    thunderbird    
+    0     615404   C+G      0      0      -      -      -      -    renderD129 --cr
+    0     646121   C+G      -      -      -      -      -      -    sharplight-stud
+    0       2968   C+G      0      3      -      -      -      -    kwin_wayland   
+    0       3062     G      -      -      -      -      -      -    plasma-keyboard
+    0       3070     G      -      -      -      -      -      -    Xwayland       
+    0       3135     G      -      -      -      -      -      -    plasmashell    
+    0       3244     G      -      -      -      -      -      -    polkit-kde-auth
+    0       3613     G      -      -      -      -      -      -    xdg-desktop-por
+    0     392372     G      -      -      -      -      -      -    plasma-systemmo
+    0     446559     G      -      -      -      -      -      -    thunderbird    
+    0     615404   C+G      -      -      -      -      -      -    renderD129 --cr
+    0     646121   C+G      -      -      -      -      -      -    sharplight-stud
+    0       2968   C+G      0      3      -      -      -      -    kwin_wayland   
+    0       3062     G      -      -      -      -      -      -    plasma-keyboard
+    0       3070     G      -      -      -      -      -      -    Xwayland       
+    0       3135     G      -      -      -      -      -      -    plasmashell    
+    0       3244     G      -      -      -      -      -      -    polkit-kde-auth
+    0       3613     G      -      -      -      -      -      -    xdg-desktop-por
+    0     392372     G      -      -      -      -      -      -    plasma-systemmo
+    0     446559     G      -      -      -      -      -      -    thunderbird    
+    0     615404   C+G      -      -      -      -      -      -    renderD129 --cr
+    0     646121   C+G      -      -      -      -      -      -    sharplight-stud
+    0       2968   C+G      0      3      -      -      -      -    kwin_wayland   
+    0       3062     G      -      -      -      -      -      -    plasma-keyboard
+    0       3070     G      -      -      -      -      -      -    Xwayland       
+    0       3135     G      -      -      -      -      -      -    plasmashell    
+    0       3244     G      -      -      -      -      -      -    polkit-kde-auth
+    0       3613     G      -      -      -      -      -      -    xdg-desktop-por
+    0     392372     G      -      -      -      -      -      -    plasma-systemmo
+    0     446559     G      -      -      -      -      -      -    thunderbird    
+    0     615404   C+G      -      -      -      -      -      -    renderD129 --cr
+    0     646121   C+G      -      -      -      -      -      -    sharplight-stud
+    0       2968   C+G      0      3      -      -      -      -    kwin_wayland   
+    0       3062     G      -      -      -      -      -      -    plasma-keyboard
+    0       3070     G      -      -      -      -      -      -    Xwayland       
+    0       3135     G      -      -      -      -      -      -    plasmashell    
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0       3244     G      -      -      -      -      -      -    polkit-kde-auth
+    0       3613     G      -      -      -      -      -      -    xdg-desktop-por
+    0     392372     G      -      -      -      -      -      -    plasma-systemmo
+    0     446559     G      -      -      -      -      -      -    thunderbird    
+    0     615404   C+G      -      -      -      -      -      -    renderD129 --cr
+    0     646121   C+G      -      -      -      -      -      -    sharplight-stud
+    0       2968   C+G      0      3      -      -      -      -    kwin_wayland   
+    0       3062     G      -      -      -      -      -      -    plasma-keyboard
+    0       3070     G      -      -      -      -      -      -    Xwayland       
+    0       3135     G      -      -      -      -      -      -    plasmashell    
+    0       3244     G      -      -      -      -      -      -    polkit-kde-auth
+    0       3613     G      -      -      -      -      -      -    xdg-desktop-por
+    0     392372     G      -      -      -      -      -      -    plasma-systemmo
+    0     446559     G      -      -      -      -      -      -    thunderbird    
+    0     615404   C+G      -      -      -      -      -      -    renderD129 --cr
+    0     646121   C+G      -      -      -      -      -      -    sharplight-stud
+    0       2968   C+G      0      3      -      -      -      -    kwin_wayland   
+    0       3062     G      -      -      -      -      -      -    plasma-keyboard
+    0       3070     G      -      -      -      -      -      -    Xwayland       
+    0       3135     G      -      -      -      -      -      -    plasmashell    
+    0       3244     G      -      -      -      -      -      -    polkit-kde-auth
+    0       3613     G      -      -      -      -      -      -    xdg-desktop-por
+    0     392372     G      -      -      -      -      -      -    plasma-systemmo
+    0     446559     G      -      -      -      -      -      -    thunderbird    
+    0     615404   C+G      -      -      -      -      -      -    renderD129 --cr
+    0     646121   C+G      -      -      -      -      -      -    sharplight-stud
+    0       2968   C+G      0      3      -      -      -      -    kwin_wayland   
+    0       3062     G      -      -      -      -      -      -    plasma-keyboard
+    0       3070     G      -      -      -      -      -      -    Xwayland       
+    0       3135     G      -      -      -      -      -      -    plasmashell    
+    0       3244     G      -      -      -      -      -      -    polkit-kde-auth
+    0       3613     G      -      -      -      -      -      -    xdg-desktop-por
+    0     392372     G      -      -      -      -      -      -    plasma-systemmo
+    0     446559     G      -      -      -      -      -      -    thunderbird    
+    0     615404   C+G      -      -      -      -      -      -    renderD129 --cr
+    0     646121   C+G      -      -      -      -      -      -    sharplight-stud
+    0       2968   C+G      0      3      -      -      -      -    kwin_wayland   
+    0       3062     G      -      -      -      -      -      -    plasma-keyboard
+    0       3070     G      -      -      -      -      -      -    Xwayland       
+    0       3135     G      -      -      -      -      -      -    plasmashell    
+    0       3244     G      -      -      -      -      -      -    polkit-kde-auth
+    0       3613     G      -      -      -      -      -      -    xdg-desktop-por
+    0     392372     G      -      -      -      -      -      -    plasma-systemmo
+    0     446559     G      -      -      -      -      -      -    thunderbird    
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    0     615404   C+G      -      -      -      -      -      -    renderD129 --cr
+    0     646121   C+G      -      -      -      -      -      -    sharplight-stud
+    0       2968   C+G      0      3      -      -      -      -    kwin_wayland   
+    0       3062     G      -      -      -      -      -      -    plasma-keyboard
+    0       3070     G      -      -      -      -      -      -    Xwayland       
+    0       3135     G      -      -      -      -      -      -    plasmashell    
+    0       3244     G      -      -      -      -      -      -    polkit-kde-auth
+    0       3613     G      -      -      -      -      -      -    xdg-desktop-por
+    0     392372     G      -      -      -      -      -      -    plasma-systemmo
+    0     446559     G      -      -      -      -      -      -    thunderbird    
+    0     615404   C+G      -      -      -      -      -      -    renderD129 --cr
+    0     646121   C+G      -      -      -      -      -      -    sharplight-stud
