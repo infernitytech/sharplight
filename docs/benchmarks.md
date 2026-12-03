@@ -28686,7 +28686,7 @@ RTX PRO 6000 Blackwell Max-Q (driver 610.57), Ryzen 9950X (32 threads, host load
   equal the device's dense product bit for bit on NVIDIA, the other four differ by ≤ 3.4e-7 (RADV: 202 of 210, ≤ 3.4e-8). RADV removes
   `f16tof32(f32tof16(v))`, so the rounding is done on the bits (`cb_round`). `SHARPLIGHT_CODEBOOK_PANEL_MIN_ROWS=n` (0 off).
 - CPU (`CodebookMatMulOp` → `MatMulOp` with a `WeightRowDecoder`): GEMM panels of NR weight rows are decoded and interleaved per K block; nothing
-  is stored. From 24 rows on x86 vector tiers; never on the scalar tier (slower); 128 on NEON, not measured.
+  is stored. From 24 rows on x86 vector tiers; never on the scalar tier (slower); 128 on NEON, not measured (24 since #1320, §383).
   `SHARPLIGHT_CPU_CODEBOOK_GEMM_MIN_ROWS=n` (0 off). Interleaving eight rows by register transposes (`Gemm.InterleaveEight`, every `MatMulOp` GEMM that
   does not prepack) took [2048 x 5632] at 32 rows from 785 to 423 µs; before it the GEMM only won above 32 rows.
 
@@ -38347,3 +38347,47 @@ itself: ~2.3 ms of f16 stores per pass that the dense path never does. Decode st
 2.95 ms per TinyLlama step at 5-8 rows (skinny GEMMs, weight-read bound; BatchBench, CUDA), so the panel would cost that plus its ~2.3 ms of
 decoding, against the codebook kernels' 2.76 (5 rows) to 3.29 ms (8 rows). The first panel row stays 9 (`CodebookPanelRows`). Note for
 `SHARPLIGHT_CODEBOOK_PANEL_MIN_ROWS` below 9: it is clamped to 9, since the GEMM-only plan has no launch below that.
+
+## 383. AQLM on the CPU, NEON (#1320, follow-up of §243.5): the GEMM on decoded panels wins from 24 rows on the Apple M6 as on x86 — `CodebookMatMulOp`'s NEON threshold 128 → 24; [2048 x 5632] 1.07x at 24 rows, 1.72x at 128; TinyLlama AQLM decode steps of 48 / 64 rows 0.77x / 0.73x the time; prompt 512 unchanged (Apple M6, CPU) (2026-12-03)
+
+§243.5 moved CPU codebook products to `MatMulOp` GEMM panels (`WeightRowDecoder`) from `CodebookMatMulOp.s_gemmMinRows` rows: 24 on the x86
+vector tiers, never on the scalar tier, and an unmeasured 128 on NEON. Measured on the Mac mini (Apple M6, 12 cores, `neondot`, 12 threads; host
+load 9-13 from other agents' slots, so rounds interleave the arms). The default is now 24 on every vector tier (`CpuIsa.Use128`), still 0 (never)
+on the scalar tier; `SHARPLIGHT_CPU_CODEBOOK_GEMM_MIN_ROWS=n` overrides it.
+
+One product by rows (`CodebookMatMulTests.OneRowTime`, [2048 x 5632] 1x65536 f16, best of 50 µs per process, median over six interleaved rounds,
+`cpu-rows-2.txt`; `=0` row-block dots, `=1` the GEMM from `MatMulOp.GemmMinRows` (8), so 1-4 rows are dots in both):
+
+| rows | 8 | 13 | 16 | 24 | 32 | 40 | 48 | 64 | 96 | 128 | 256 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| dots µs | 774 | 1164 | 1431 | 2033 | 2562 | 3099 | 3812 | 4950 | 7276 | 9613 | 19322 |
+| GEMM µs | 1555 | 1747 | 1755 | 1903 | 2310 | 2644 | 2846 | 3439 | 4436 | 5601 | 9820 |
+| dots / GEMM | 0.50 | 0.67 | 0.82 | 1.07 | 1.11 | 1.17 | 1.34 | 1.44 | 1.64 | 1.72 | 1.97 |
+
+Per round the GEMM wins at 24 rows in six of six (1.03-1.42x) and loses at 16 rows in five of six; an earlier set of six rounds
+(`cpu-rows-1.txt`, rows 40 / 96 not in it) puts the medians' crossing at the same place (16 rows 0.86, 24 1.11). Unlike AVX-512 (dots
+and GEMM level at 16 rows, §243.5), the panels cost 2x the dots at 8 rows on NEON, so the crossing lies a little higher, but still at 24.
+
+TinyLlama-1.1B-Chat AQLM 2-bit 1x16 (BlackSamorez checkpoint), BatchBench decode steps (`--provider cpu`, which BatchBench now accepts when it is
+named; depth 64), wall ms, best of three interleaved rounds' minimum (`batch.txt`):
+
+| step rows | 16 | 24 | 32 | 48 | 64 |
+|---|---|---|---|---|---|
+| dots only (`=0`) | 150.6 | 211.0 | 272.0 | 389.8 | 511.8 |
+| before: GEMM from 128 | 151.6 | 212.4 | 267.9 | 392.0 | 510.5 |
+| after: GEMM from 24 | 148.5 | 201.9 | 253.5 | 301.1 | 374.1 |
+| after / before | 0.98 | 0.95 | 0.95 | 0.77 | 0.73 |
+
+`--bench 512 --provider cpu` (`cli.txt`, three interleaved rounds; 512-row prompt steps take the GEMM under both thresholds, so the prompt rate
+does not change; round 1 of `=128` / `=0` was disturbed): prefill best 271.4-271.5 tok/s before, 279.3-283.9 after (median of 5:
+266-268 / 264-279), dots only 132.5-138.7 (0.49x; the GEMM's gain at 512 rows is larger than on x86, 1.82x there). Decode (one row) is unchanged.
+
+`AqlmCodebookTests` with `SHARPLIGHT_TEST_PROVIDER=cpu`: 8 passed, 1 skipped (`FusedPanelFormsMatchTheDensePath`, GPU only); Cpu.Tests whole
+2688 (117 skipped; `CodebookMatMulTests.MatchesScalarReference` now runs the GEMM path at 33 rows on NEON too).
+
+```bash
+dotnet build tests/Sharplight.Cpu.Tests -c Release; dotnet build bench/BatchBench -c Release; dotnet build samples/Sharplight.Cli -c Release
+bench/results/s1320/rows.sh 6
+bench/results/s1320/batch.sh 3 0 24 128
+bench/results/s1320/cli.sh 3 128 24 0
+```
