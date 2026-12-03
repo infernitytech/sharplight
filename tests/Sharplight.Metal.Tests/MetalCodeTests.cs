@@ -754,15 +754,24 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
-    /// The single-row matvec layout is chosen per Apple GPU family (#1051, <see cref="MetalMatvecTuning"/>): family 10 (M5 / M6, measured on
-    /// the M6) takes Q4_0 half-block steps and 8 SIMD-groups per row from K = 2048, families 7-9 keep the layout of before until measured,
-    /// so the known profiles' <c>matvec_sk</c> kernels of a Q4_0 [3840 → 2048] matmul differ between apple10 and the others only.
+    /// The single-row matvec layout is chosen per Apple GPU family (#1051, #1104, <see cref="MetalMatvecTuning"/>): family 10 (M5 / M6, measured
+    /// on the M6) takes Q4_0 half-block steps and 8 SIMD-groups per row from K = 2048, family 7 (M1, measured on an M1 Pro) llama.cpp's
+    /// rows-per-SIMD-group <c>matvec_nr</c> for every format, families 8-9 keep the layout of before until measured. So the known profiles'
+    /// single-row matvec kernels of a Q4_0 [3840 → 2048] matmul differ between apple7, apple9 and apple10, and only apple7 compiles
+    /// <c>matvec_nr</c>, in plain and row-invariant compiles alike.
     /// </summary>
     [Fact]
     public async Task SingleRowMatvecLayoutFollowsTheGpuFamily()
     {
-        Assert.Equal(MatvecTuning.Default, MetalMatvecTuning.FamilyDefault(7));
+        Assert.Equal(MatvecTuning.Default, MetalMatvecTuning.FamilyDefault(8));
         Assert.Equal(MatvecTuning.Default, MetalMatvecTuning.FamilyDefault(9));
+        var m1 = MetalMatvecTuning.FamilyDefault(7);
+        Assert.True(m1.RowsPerSubgroupFor(DataType.Q4_0));
+        Assert.True(m1.RowsPerSubgroupFor(DataType.Q6_K));
+        Assert.Equal(4, m1.RowsPerSubgroup);
+        Assert.Equal(2, m1.RowsPerSubgroupSubgroups);
+        Assert.False(m1.Q4HalfSteps);
+        Assert.Null(m1.SplitKSubgroups);
         var m6 = MetalMatvecTuning.FamilyDefault(10);
         Assert.True(m6.Q4HalfSteps);
         Assert.Equal(8, m6.SplitKSubgroups);
@@ -770,7 +779,7 @@ public sealed class MetalCodeTests
         Assert.Empty(m6.RowsPerSubgroupFormats);
 
         var provider = new MetalProvider();
-        async Task<string> SingleRowKernel(string family)
+        async Task<string> SingleRowKernel(string family, int rowInvariantRows = 0)
         {
             var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(provider.CreateKnownProfile(family), (device, artifacts, _) =>
             {
@@ -780,20 +789,27 @@ public sealed class MetalCodeTests
                 using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
                 {
                     Devices = [new DeviceSlot { Device = device }],
-                    Compile = new CompileOptions { MaxTokens = 1, ContextLength = 16, CacheFor = artifacts.For },
+                    Compile = new CompileOptions { MaxTokens = Math.Max(1, rowInvariantRows), ContextLength = 16, CacheFor = artifacts.For, RowInvariantRows = rowInvariantRows },
                     DeviceReserveBytes = 0,
                 });
             }), TestContext.Current.CancellationToken);
             var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
                 .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span))
-                .Where(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_sk\(")).Order(StringComparer.Ordinal).ToList();
+                .Where(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_(sk|nr)\(")).Order(StringComparer.Ordinal).ToList();
             Assert.NotEmpty(sources);
             return string.Join("\n----\n", sources);
         }
 
+        static bool RowsPerSimdgroup(string sources) => System.Text.RegularExpressions.Regex.IsMatch(sources, @"\bmatvec_nr\(");
         string apple7 = await SingleRowKernel("apple7");
-        Assert.Equal(apple7, await SingleRowKernel("apple9"));
-        Assert.NotEqual(apple7, await SingleRowKernel("apple10"));
+        string apple9 = await SingleRowKernel("apple9");
+        string apple10 = await SingleRowKernel("apple10");
+        Assert.True(RowsPerSimdgroup(apple7));
+        Assert.False(RowsPerSimdgroup(apple9));
+        Assert.False(RowsPerSimdgroup(apple10));
+        Assert.NotEqual(apple9, apple10);
+        Assert.True(RowsPerSimdgroup(await SingleRowKernel("apple7", rowInvariantRows: 4)));
+        Assert.False(RowsPerSimdgroup(await SingleRowKernel("apple9", rowInvariantRows: 4)));
     }
 
     /// <summary>

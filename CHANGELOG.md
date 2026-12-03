@@ -10,15 +10,25 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
-CUDA IQ4_XS / IQ4_NL prompt GEMMs (#1291, benchmarks §372): from 65 rows on Ada (Blackwell: as Q4_K) they run the hand-written
+CUDA IQ4_XS / IQ4_NL prompt GEMMs (#1291, benchmarks §373): from 65 rows on Ada (Blackwell: as Q4_K) they run the hand-written
   int8 MMA GEMM (`gemm_mmq_native.cu`) with its dual gate / up and q / k / v forms instead of the generic `mmq.slang` GEMM. RTX 4090:
   IQ4_XS [5120→17408] at 512 rows 637 → 458 µs (Q4_K 436), gate / up with SiLU 1,418 → 815 µs; unsloth Qwen3.8-27B-UD-Q4_K_M prefill
   2,974 → 3,442 tok/s at 512 tokens, 3,291 → 3,846 at 4,096. `SHARPLIGHT_NATIVE_MMQ_FORMATS` without iq4_nl / iq4_xs restores the old path.
+
+Metal decode on M1 (Apple7) GPUs (#1104, benchmarks §332.1): single decode rows of every weight format run llama.cpp's mul_mv layout
+  (`matvec_nr`, 4 rows per SIMD-group) by default. A customer's M1 Pro decodes Gemma 4 12B QAT q4_0 at 19.05 instead of 12.88 tok/s
+  (depth 512, KV f16; llama.cpp b12774 20.5), +42-48 % at depth 512 / 2048 with KV f16 and q8_0. Speculative verification rows take the
+  same kernel (its new multi-row form), so they still reproduce plain decoding bit for bit. M2-M4 are unchanged (not measured);
+  `SHARPLIGHT_MTL_MV_NR=0` restores the previous layout on an M1.
 
 Narrow f16 products at prompt sizes on CUDA (#1283, benchmarks §371): products of at most 128 outputs (the merged β / α of gated DeltaNet
   layers, routers) run their prompt batches on the hand-written f16 GEMM's 64 x 32 decode tiles with no K split, where estimated faster than the
   split-K GEMM and its reduction. RTX 4090 at 2,048 rows: [5120 → 96] 34.1 → 27.6 µs, [1024 → 32] 15.1 → 7.2 µs; Qwen3.5-0.8B 2,048-row step
   19.79 → 19.70 ms GPU. `SHARPLIGHT_NATIVE_F16_NARROW=0` turns it off.
+
+Gated DeltaNet v at prefill sizes under `MatrixPrecision.Reduced` (#1248, benchmarks §372): the causal conv stores the delta rule's v as bf16
+  from 17-row steps on and every delta rule kernel loads it so; the chunked rule also takes one f16 part under every Reduced activation
+  precision. Qwen3.8-27B layer at 2,048 rows on the RTX 5090: `conv1d_tokens` 90 → 76 µs, state pass 96 → 93 µs. `SHARPLIGHT_CONV_V_BF16=0` turns it off.
 
 Gated DeltaNet z gate at prefill sizes (#1247, benchmarks §370): on CUDA FP8 (Ada) the in-projection's z GEMM stores z as bf16 from 65-row
   steps on where only the gated output norm's group reads it and the norm writes an fp8 output projection's E4M3 rows. Qwen3.5-0.8B-FP8: gated

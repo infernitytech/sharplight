@@ -141,7 +141,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   logits on Ada and Blackwell carry 8-bit activation noise (Qwen3-8B Q4_K_M: 0.05-0.09 RMS from the CPU's f32 GEMM, f16 path 0.01-0.02); tests that pin prompt logits tightly on CUDA must
   disable `native_gemm_int8`. A/B: `SHARPLIGHT_NATIVE_MMQ=0` off; `=1` the Ada rules on any GPU from 8.0; `SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,...`
   / `_MIN_ROWS=n` override formats / rows; `SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_DEBUG_NOEPI=1,...` strips kernel parts for timing.
-  IQ4_NL / IQ4_XS (#1291, §372; `MQN_FMT` 20 / 23, their common.slang ids) run its staged form with Q4_K's row rules (they were on the
+  IQ4_NL / IQ4_XS (#1291, §373; `MQN_FMT` 20 / 23, their common.slang ids) run its staged form with Q4_K's row rules (they were on the
   generic `mmq.slang` before, which still serves them at 33-64 rows): the codebook (`mq_iq4_pair`, 7 `__byte_perm` per 4 code bytes)
   is applied once per weight value while staging, no minimum term. IQ4_XS rows are only 8-byte aligned when K % 512 != 0 (136-byte
   superblocks), so its staging loads 8 bytes at a time; IQ4_NL's 18-byte blocks load as aligned words plus a funnel shift.

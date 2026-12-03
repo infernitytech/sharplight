@@ -258,7 +258,7 @@ internal sealed partial class GraphLowerer
         {
             if (!plane.Read)
             {
-                throw new InvalidOperationException($"{value.Name}: its writer stores bf16 at prefill sizes, but no row norm reads it so.");
+                throw new InvalidOperationException($"{value.Name}: its writer stores bf16 at prefill sizes, but no reader loads it so.");
             }
         }
     }

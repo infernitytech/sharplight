@@ -1071,13 +1071,16 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
 #endif
 
 // ---------------------------------------------------------------------------------------------
-// Rows-per-SIMD-group matvec (#1051, one row of x; Metal behind SHARPLIGHT_MTL_MV_NR): llama.cpp's mul_mv layout. Each SIMD-group computes
-// MV_NR_R0 whole output rows (no K split across SIMD-groups, so no threadgroup memory and no barrier; one simd_sum per row), MV_NR_SG
-// SIMD-groups per workgroup. Every activation value a lane loads is applied to all MV_NR_R0 rows. Q4_0 runs llama.cpp's
+// Rows-per-SIMD-group matvec (#1051, #1104; Metal: the Apple7 default, SHARPLIGHT_MTL_MV_NR elsewhere): llama.cpp's mul_mv layout. Each SIMD-group
+// computes MV_NR_R0 whole output rows (no K split across SIMD-groups, so no threadgroup memory and no barrier; one simd_sum per row), MV_NR_SG
+// SIMD-groups per workgroup. Every activation value a lane loads is applied to all MV_NR_R0 rows, and every weight it loads to all MV_COLS rows
+// of x (1 for single rows; 2-8 in the row-invariant buckets, which serve up to p.T rows). Q4_0 runs llama.cpp's
 // kernel_mul_mv_q4_0_f32 step: a lane takes half a block (16 weights: 8 code bytes as four 16-bit loads, low nibbles = values il..il + 7,
 // high nibbles = values il + 16..il + 23), multiplies the masked nibbles in place by x pre-scaled by 1 / 16, 1 / 256, 1 / 4096 (exact powers
 // of two) and applies the -8 offset once through the sum of x; 16 lanes cover 16 blocks per iteration. Other formats walk 8-weight groups
-// (load8) lane by lane. Sums in another order than matvec_sk: plain compiles only (never row-invariant rows).
+// (load8) lane by lane. It sums in another order than matvec_sk, so where a compile picks it for a format, its single rows and its
+// row-invariant buckets both run this kernel: every product and partial sum is an explicit fma or a plain add (no contraction left to the
+// compiler), in the same order at every MV_COLS, so a row of a bucket equals that row alone (RowInvarianceTests with SHARPLIGHT_MTL_MV_NR=all).
 #ifdef KERNEL_MATVEC_NR
 #ifndef MV_NR_R0
 #define MV_NR_R0 4
@@ -1095,11 +1098,11 @@ void matvec_nr(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
     if (row0 >= N) return;
     uint rows[MV_NR_R0];
     [ForceUnroll] for (int r = 0; r < MV_NR_R0; r++) rows[r] = min(row0 + uint(r), uint(N) - 1);   // rows past N read the last row, not stored
-    float acc[MV_NR_R0];
-    [ForceUnroll] for (int r = 0; r < MV_NR_R0; r++) acc[r] = 0;
+    float acc[MV_NR_R0][MV_COLS];
+    [ForceUnroll] for (int r = 0; r < MV_NR_R0; r++) [ForceUnroll] for (int c = 0; c < MV_COLS; c++) acc[r][c] = 0;
 #if DUAL
-    float acc2[MV_NR_R0];
-    [ForceUnroll] for (int r = 0; r < MV_NR_R0; r++) acc2[r] = 0;
+    float acc2[MV_NR_R0][MV_COLS];
+    [ForceUnroll] for (int r = 0; r < MV_NR_R0; r++) [ForceUnroll] for (int c = 0; c < MV_COLS; c++) acc2[r][c] = 0;
 #endif
 #if WFMT == FMT_Q4_0
     uint ix = lane / 2;          // block of the lane within 16
@@ -1107,82 +1110,113 @@ void matvec_nr(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
     [unroll(MV_UNROLL)]
     for (uint ib = ix; ib < K / 32; ib += SG / 2)
     {
-        float* xb = p.x + ib * 32 + il;
-        float4 x0 = MV_F4((float4*)xb), x1 = MV_F4((float4*)(xb + 4)), x2 = MV_F4((float4*)(xb + 16)), x3 = MV_F4((float4*)(xb + 20));
-        float sumy = (x0.x + x0.y + x0.z + x0.w) + (x1.x + x1.y + x1.z + x1.w) + (x2.x + x2.y + x2.z + x2.w) + (x3.x + x3.y + x3.z + x3.w);
-        // yl[2i], yl[2i + 1]: values il + 2i, il + 2i + 1 (low nibbles of 16-bit word i: bits 0-3, 8-11);
-        // yl[8 + 2i], yl[9 + 2i]: values il + 16 + 2i, il + 17 + 2i (high nibbles: bits 4-7, 12-15).
-        float yl[16] = {
-            x0.x, x0.y / 256.0, x0.z, x0.w / 256.0, x1.x, x1.y / 256.0, x1.z, x1.w / 256.0,
-            x2.x / 16.0, x2.y / 4096.0, x2.z / 16.0, x2.w / 4096.0, x3.x / 16.0, x3.y / 4096.0, x3.z / 16.0, x3.w / 4096.0 };
+        // yl[c][2i], yl[c][2i + 1]: values il + 2i, il + 2i + 1 of row c of x (low nibbles of 16-bit word i: bits 0-3, 8-11);
+        // yl[c][8 + 2i], yl[c][9 + 2i]: values il + 16 + 2i, il + 17 + 2i (high nibbles: bits 4-7, 12-15). Columns past p.T read row 0.
+        float sumy[MV_COLS];
+        float yl[MV_COLS][16];
+        [ForceUnroll]
+        for (int c = 0; c < MV_COLS; c++)
+        {
+            float* xb = p.x + uint64_t(c < p.T ? c : 0) * X_STRIDE + ib * 32 + il;
+            float4 x0 = MV_F4((float4*)xb), x1 = MV_F4((float4*)(xb + 4)), x2 = MV_F4((float4*)(xb + 16)), x3 = MV_F4((float4*)(xb + 20));
+            sumy[c] = (x0.x + x0.y + x0.z + x0.w) + (x1.x + x1.y + x1.z + x1.w) + (x2.x + x2.y + x2.z + x2.w) + (x3.x + x3.y + x3.z + x3.w);
+            yl[c][0] = x0.x; yl[c][1] = x0.y / 256.0; yl[c][2] = x0.z; yl[c][3] = x0.w / 256.0;
+            yl[c][4] = x1.x; yl[c][5] = x1.y / 256.0; yl[c][6] = x1.z; yl[c][7] = x1.w / 256.0;
+            yl[c][8] = x2.x / 16.0; yl[c][9] = x2.y / 4096.0; yl[c][10] = x2.z / 16.0; yl[c][11] = x2.w / 4096.0;
+            yl[c][12] = x3.x / 16.0; yl[c][13] = x3.y / 4096.0; yl[c][14] = x3.z / 16.0; yl[c][15] = x3.w / 4096.0;
+        }
         [ForceUnroll]
         for (int r = 0; r < MV_NR_R0; r++)
         {
             uint8_t* blk = p.w + ROW_BYTES * rows[r] + uint64_t(ib) * 18;
             float d = h2f(*(uint16_t*)blk);
-            uint16_t* qs = (uint16_t*)(blk + 2 + il);
-            float a0 = 0, a1 = 0, a2 = 0, a3 = 0;
-            [ForceUnroll]
-            for (int i = 0; i < 4; i++)
-            {
-                uint q = uint(qs[i]);
-                a0 += yl[2 * i] * float(q & 0x000Fu);
-                a1 += yl[2 * i + 1] * float(q & 0x0F00u);
-                a2 += yl[8 + 2 * i] * float(q & 0x00F0u);
-                a3 += yl[9 + 2 * i] * float(q & 0xF000u);
-            }
-            acc[r] += d * (sumy * -8.0 + a0 + a1 + a2 + a3);
+            uint16_t* qsp = (uint16_t*)(blk + 2 + il);
+            uint qs[4];
+            [ForceUnroll] for (int i = 0; i < 4; i++) qs[i] = uint(qsp[i]);
 #if DUAL
             uint8_t* blk2 = p.w2 + ROW_BYTES * rows[r] + uint64_t(ib) * 18;
             float d2 = h2f(*(uint16_t*)blk2);
-            uint16_t* qs2 = (uint16_t*)(blk2 + 2 + il);
-            float b0 = 0, b1 = 0, b2 = 0, b3 = 0;
-            [ForceUnroll]
-            for (int i = 0; i < 4; i++)
-            {
-                uint q = uint(qs2[i]);
-                b0 += yl[2 * i] * float(q & 0x000Fu);
-                b1 += yl[2 * i + 1] * float(q & 0x0F00u);
-                b2 += yl[8 + 2 * i] * float(q & 0x00F0u);
-                b3 += yl[9 + 2 * i] * float(q & 0xF000u);
-            }
-            acc2[r] += d2 * (sumy * -8.0 + b0 + b1 + b2 + b3);
+            uint16_t* qsp2 = (uint16_t*)(blk2 + 2 + il);
+            uint qs2[4];
+            [ForceUnroll] for (int i = 0; i < 4; i++) qs2[i] = uint(qsp2[i]);
 #endif
+            [ForceUnroll]
+            for (int c = 0; c < MV_COLS; c++)
+            {
+                float a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+                [ForceUnroll]
+                for (int i = 0; i < 4; i++)
+                {
+                    a0 = fma(yl[c][2 * i], float(qs[i] & 0x000Fu), a0);
+                    a1 = fma(yl[c][2 * i + 1], float(qs[i] & 0x0F00u), a1);
+                    a2 = fma(yl[c][8 + 2 * i], float(qs[i] & 0x00F0u), a2);
+                    a3 = fma(yl[c][9 + 2 * i], float(qs[i] & 0xF000u), a3);
+                }
+                acc[r][c] = fma(d, fma(sumy[c], -8.0, a0) + a1 + a2 + a3, acc[r][c]);
+#if DUAL
+                float b0 = 0, b1 = 0, b2 = 0, b3 = 0;
+                [ForceUnroll]
+                for (int i = 0; i < 4; i++)
+                {
+                    b0 = fma(yl[c][2 * i], float(qs2[i] & 0x000Fu), b0);
+                    b1 = fma(yl[c][2 * i + 1], float(qs2[i] & 0x0F00u), b1);
+                    b2 = fma(yl[c][8 + 2 * i], float(qs2[i] & 0x00F0u), b2);
+                    b3 = fma(yl[c][9 + 2 * i], float(qs2[i] & 0xF000u), b3);
+                }
+                acc2[r][c] = fma(d2, fma(sumy[c], -8.0, b0) + b1 + b2 + b3, acc2[r][c]);
+#endif
+            }
         }
     }
 #else
     [unroll(MV_UNROLL)]
     for (uint g = lane; g < K / 8; g += SG)
     {
-        float4* xp = (float4*)(p.x + g * 8);
-        float4 a = MV_F4(xp), b = MV_F4(xp + 1);
+        float4 a[MV_COLS], b[MV_COLS];
+        [ForceUnroll]
+        for (int c = 0; c < MV_COLS; c++)
+        {
+            float4* xp = (float4*)(p.x + uint64_t(c < p.T ? c : 0) * X_STRIDE + g * 8);
+            a[c] = MV_F4(xp);
+            b[c] = MV_F4(xp + 1);
+        }
         [ForceUnroll]
         for (int r = 0; r < MV_NR_R0; r++)
         {
             float w[8];
             load8(p.w, ROW_BYTES, rows[r], g, w);
-            acc[r] += dot8(w, a, b);
 #if DUAL
             float w2[8];
             load8(p.w2, ROW_BYTES, rows[r], g, w2);
-            acc2[r] += dot8(w2, a, b);
 #endif
+            [ForceUnroll]
+            for (int c = 0; c < MV_COLS; c++)
+            {
+                acc[r][c] += dot8_chain(w, a[c], b[c]);
+#if DUAL
+                acc2[r][c] += dot8_chain(w2, a[c], b[c]);
+#endif
+            }
         }
     }
 #endif
     [ForceUnroll]
     for (int r = 0; r < MV_NR_R0; r++)
     {
-        float s = WaveActiveSum(acc[r]);
-#if DUAL && !MOE
-        s = epi2(s, WaveActiveSum(acc2[r]));
-#endif
-        if (lane == 0 && row0 + uint(r) < N)
+        [ForceUnroll]
+        for (int c = 0; c < MV_COLS; c++)
         {
-#if BIAS
-            s = s + p.bias[row0 + uint(r)];
+            float s = WaveActiveSum(acc[r][c]);
+#if DUAL && !MOE
+            s = epi2(s, WaveActiveSum(acc2[r][c]));
 #endif
-            p.y[row0 + uint(r)] = s;
+            if (lane == 0 && row0 + uint(r) < N && c < p.T)
+            {
+#if BIAS
+                s = s + p.bias[row0 + uint(r)];
+#endif
+                p.y[uint64_t(c) * Y_STRIDE + row0 + uint(r)] = s;
+            }
         }
     }
 }
