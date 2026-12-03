@@ -15,6 +15,12 @@ Pocket TTS voice cloning (#739, docs/model-support.md 12.4): checkpoints with th
   continuous latent, `MimiGraph.BuildLatentEncoder`, and the speaker projection); saved voices hold the projected frames, `SpeechVoice.FromRecording` clones per request.
   Also fixes the safetensors import of Pocket TTS, which since #1089 named the architecture `pocket-tts` (the format id) and found no adapter.
 
+Metal few-row matmuls, per-block form round 2 (#949, docs/benchmarks.md section 357): `matvec_mma` builds half A fragments from the raw quants
+  now also in its one-tile form (3-8 rows) for Q4_0 and Q4_K. Q4_K folds its 6-bit sub-block scales into the fragments, so one tile covers a
+  sub-block pair. Q4_0's 4-row steps run this kernel instead of the single-row bucket, which keeps 3 rows. Q8_0 weights that are not repacked
+  take the two-tile form (9-16 rows). Per step on an M6: Gemma 4 12B QAT 4 / 8 rows −10 % / −2 %, Llama-3.1-8B Q4_K_M 3-4 rows −3 %,
+  Qwen3-0.6B Q4_K_M 3-8 rows −2.5 %. Per-format A/B: `SHARPLIGHT_MV_MACROS=MM_BLK_ONE=n,MM_BLK_TWO=n`.
+
 Studio credits third-party software (#1243): *Settings > Data and about* lists the libraries Studio ships or is built on (use,
   license, website) and links the repository's notices; the About dialog has a *Credits* button.
 
