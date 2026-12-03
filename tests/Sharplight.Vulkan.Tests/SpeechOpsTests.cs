@@ -58,6 +58,30 @@ public sealed class SpeechOpsTests
         Diff.Check("Lstm", tg.B.Build(), steps, 5e-4, 1e-4, maxTokens: 64, what: $"h{hidden} reverse={reverse}");
     }
 
+    /// <summary>Lstm with spans (#1015): one workgroup per packed sequence, each from a zero state.</summary>
+    [Theory]
+    [InlineData(16, false)]
+    [InlineData(300, true)]
+    public void Lstm_WithSpans_MatchesTheCpu(int hidden, bool reverse)
+    {
+        Gpu.Require();
+        var tg = new TG();
+        var gates = tg.InF("g", TG.T, 4 * hidden);
+        var spans = tg.B.Input("spans", Models.InputRole.Other, DataType.I32, new Shape(Dim.Sym(Models.WellKnown.RunSymbol), 2));
+        var w = tg.RandW("w", DataType.F32, 0.3f, 4 * hidden, hidden);
+        tg.B.Output("y", tg.B.Emit1("Lstm", [gates, w, spans], Attributes.From(("reverse", reverse))));
+        int[][] lengths = [[11], [5, 1, 12, 7, 15]];
+        var steps = lengths.Select((l, i) =>
+        {
+            var spanData = l.SelectMany((n, s) => new[] { l.Take(s).Sum(), n }).ToArray();
+            return new Step(l.Sum(), 0, (gates, Rnd.F((long)l.Sum() * 4 * hidden, 30 + i)), (spans, spanData))
+            {
+                Symbols = new Dictionary<string, long> { [Models.WellKnown.RunSymbol] = l.Length },
+            };
+        }).ToList();
+        Diff.Check("Lstm", tg.B.Build(), steps, 5e-4, 1e-4, maxTokens: 64, what: $"spans h{hidden} reverse={reverse}");
+    }
+
     [Fact]
     public void Conv1d_ReflectPadding_MatchesTheCpu()
     {

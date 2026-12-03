@@ -379,15 +379,19 @@ internal sealed partial class GraphLowerer
         EmitGen($"interp1d {n.Output.Name}", [n], y.Shape, y.Symbol, [x], [y], body, scalars: [("tin", tin)]);
     }
 
-    /// <summary>Lstm (see <c>StandardOps.Lstm</c>): one workgroup walks the time steps (<c>lstm.slang</c>).</summary>
+    /// <summary>
+    /// Lstm (see <c>StandardOps.Lstm</c>): one workgroup walks the time steps (<c>lstm.slang</c>); with spans one workgroup per sequence.
+    /// </summary>
     private void LowerLstm(Node n)
     {
         var gates = AsDenseF32(Ref(n.Inputs[0]), "lstm-gates");
         var w = AsDenseF32(Ref(n.Inputs[1]), "lstm-w");
+        var spans = n.Inputs.Length > 2 ? DenseInput(n.Inputs[2], "lstm-spans") : null;
         var y = Produce(n.Output);
         long h = w.Shape[1];
-        var macros = Macros(("H", h), ("REVERSE", n.Attributes.Get("reverse", false)), ("PER", (h + 255) / 256));
-        Emit($"lstm {n.Output.Name}", [n], [Always(Lib("lstm.slang", "lstm", macros), _ => new Grid(1))],
-            [Pointer(gates), Pointer(w), Pointer(y), TokenArg(gates)], [gates, w], [y]);
+        var macros = Macros(("H", h), ("REVERSE", n.Attributes.Get("reverse", false)), ("PER", (h + 255) / 256), ("SPANS", spans is not null));
+        Emit($"lstm {n.Output.Name}", [n], [Always(Lib("lstm.slang", "lstm", macros), b => new Grid(spans is null ? 1u : (uint)Rows(b, spans)))],
+            [Pointer(gates), Pointer(w), Pointer(y), .. spans is null ? [] : (KernelArg[])[Pointer(spans)], TokenArg(gates)],
+            spans is null ? [gates, w] : [gates, w, spans], [y]);
     }
 }
