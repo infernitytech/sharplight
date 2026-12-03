@@ -31,6 +31,7 @@ def main():
     ap.add_argument("--kv", help="kv_cache_dtype (default: vLLM's auto)")
     ap.add_argument("--tokenizer")
     ap.add_argument("--attn", help="vLLM attention backend, e.g. FLASH_ATTN (FlashInfer's JIT kernels need ninja / nvcc)")
+    ap.add_argument("--engine", default="vllm", help="label in the JSON (vllm = CUDA, vllm-metal = the MLX plugin)")
     ap.add_argument("--out")
     a = ap.parse_args()
     ctxs = [int(c) for c in a.ctxs.split(",") if c]
@@ -53,7 +54,7 @@ def main():
         llm.generate(p, sp, use_tqdm=False)
         return time.perf_counter() - t
 
-    res = {"name": a.name, "engine": "vllm", "load_s": load_s, "batch": a.batch, "results": {}}
+    res = {"name": a.name, "engine": a.engine, "load_s": load_s, "batch": a.batch, "results": {}}
     for _ in range(3):
         timed(512, 8)  # warm-up (CUDA graphs, autotune)
     for n in ctxs:
