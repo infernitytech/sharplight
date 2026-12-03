@@ -112,7 +112,11 @@ public sealed class ByteLevelPrefixSpaceTests
         { "two  spaces and     five", [767, 50276, 8470, 285, 50273, 2620] },
         { "Hello<|padding|>there", [24387, 1, 627] },
         { "\tTab", [209, 186, 10297] },
-        { "[CLS]Hello[SEP]world[MASK]x", [50281, 24387, 50282, 1533, 50284, 1269] }, // no space before [MASK]: its lstrip is not supported (#1224)
+        { "[CLS]Hello[SEP]world[MASK]x", [50281, 24387, 50282, 1533, 50284, 1269] },
+        { "[CLS]Hello[SEP]world [MASK] x", [50281, 24387, 50282, 1533, 50284, 1269] }, // [MASK] is lstrip (#1224, #1226)
+        { "a [MASK]  b", [247, 50284, 50276, 270] },
+        { "x  [MASK]", [1269, 50284] },
+        { "[MASK]   y", [50284, 50275, 340] },
     };
 
     /// <summary>
