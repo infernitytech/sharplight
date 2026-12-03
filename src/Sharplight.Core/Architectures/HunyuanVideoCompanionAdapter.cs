@@ -10,7 +10,7 @@ namespace Sharplight.Architectures;
 /// from complete or configuration-and-encoder <c>hunyuan_video</c> sources (a HunyuanVideo diffusers folder serves both roles). The parts are
 /// merged into the canonical source, which <see cref="HunyuanVideoAdapter"/> builds.
 /// </summary>
-public sealed class HunyuanVideoCompanionAdapter : ICompositeModelAdapter
+internal sealed class HunyuanVideoCompanionAdapter : ICompositeModelAdapter
 {
     private const string Prefix = HunyuanVideoAdapter.Architecture + ".";
 
@@ -58,7 +58,7 @@ public sealed class HunyuanVideoCompanionAdapter : ICompositeModelAdapter
             OwnedResources = resources,
             Path = primary.Path,
             FormatData = primary.FormatData,
-            CompilationCaches = primary.CompilationCaches,
+            Artifacts = primary.Artifacts,
         };
         return new HunyuanVideoAdapter().Build(new ModelSourceSet { Primary = merged }, options);
     }

@@ -6,7 +6,7 @@ namespace Sharplight.Graph.Optimization;
 /// <c>Where</c>, <c>Fill</c> and exact f32 elementwise arithmetic, see <see cref="MaxOutputBytes"/> for the size cap); other ops,
 /// symbolic shapes, graph outputs and nodes with side effects are left alone.
 /// </summary>
-public sealed class ConstantFolding : IGraphPass
+internal sealed class ConstantFolding : IGraphPass
 {
     /// <summary>Default for <see cref="MaxOutputBytes"/>: 256 KiB.</summary>
     public const long DefaultMaxOutputBytes = 256 * 1024;

@@ -369,7 +369,7 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   profiles of the models that can have it), and device profile JSON files exported on other machines (`sharplight-convert profile`;
   Vulkan GPUs need one, their code depends on the driver; files no provider of this Studio compiles for are refused when added).
   Optionally the devices of this machine are compiled in the same run. For the absent devices the portable stage runs
-  (`PackagePrecompiler`'s overload with `DeviceProfileTarget`s), for CUDA also the per-architecture cubins (`cubin-arch`, #250); their
+  (`PackageTools.PrecompileAsync` with `PrecompileTarget.Profile` targets), for CUDA also the per-architecture cubins (`cubin-arch`, #250); their
   rows on the card are named `<device> (not present)` and, for the other providers, say that the device code needs the device, and the stored sets show in the inspector's *Artifacts* tab with what they were built
   for (code target, subgroup size, shared memory, features). *Load* opens the load options:
 
@@ -387,6 +387,8 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     `SHARPLIGHT_MATRIX_PRECISION` toggle still overrides it);
   - **Package graphs** (only for `.slm` packages, #688): *Automatic* (default), *Stored* or *Rebuild*
     (`TaskLoadOptions.Adapter.PackageGraphs`, docs/model-format.md "Rebuilding packages"); other files send the default.
+  - **Audio features** (only for speech recognition models, #819): *Automatic* (default; the GPU on CUDA devices, the CPU elsewhere),
+    *CPU* or *Model's device* (`TaskLoadOptions.AudioFeatureExtraction`); other kinds send the default.
 
   Below the options, a memory estimate follows every change: the engine's footprint (weights, KV cache, activations) computed
   from the model's graph for these settings (`LlmModel.EstimateFootprint`, as the load sizes itself: with one slot the single-sequence

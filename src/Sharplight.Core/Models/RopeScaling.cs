@@ -5,7 +5,7 @@ namespace Sharplight.Models;
 /// into the canonical per-frequency divisors <c>rope.freq_factors</c> (θᵢ = position · base^(-2i/dim) / factorᵢ, the
 /// convention of the <c>Rope</c> op's third input) plus an attention scale that folds yarn's cos/sin magnitude scaling.
 /// </summary>
-public static class RopeScaling
+internal static class RopeScaling
 {
     /// <summary>Result of a scaling computation: <see cref="Factors"/> has dim/2 entries.</summary>
     public sealed record Result(float[] Factors, float AttentionScale);

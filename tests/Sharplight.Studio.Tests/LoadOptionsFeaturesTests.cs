@@ -117,33 +117,6 @@ public sealed class LoadOptionsFeaturesTests
     }
 
     [Fact]
-    public async Task StepBudget_AppliesWithSeveralSlots_Only()
-    {
-        using var services = new TestServices();
-        var panel = await OpenAsync(services);
-        Assert.Equal(1, panel.Slots);
-        Assert.False(panel.CanTuneSteps);
-        Assert.Contains("two or more parallel slots", panel.StepTuningHint, StringComparison.Ordinal);
-        panel.StepFloor = panel.StepFloorChoices.Single(choice => choice.Value == StepFloorPolicy.Full);
-        panel.StepRowsPerSequence = 96;
-        Assert.Null(panel.ToRequest().Settings.StepFloor);
-        Assert.Null(panel.ToRequest().Settings.StepRowsPerSequence);
-
-        panel.Slots = 8;
-        Assert.True(panel.CanTuneSteps);
-        var settings = panel.ToRequest().Settings;
-        Assert.Equal(StepFloorPolicy.Full, settings.StepFloor);
-        Assert.Equal(96, settings.StepRowsPerSequence);
-
-        // 0 rows and the default choice keep the engine's defaults.
-        panel.StepRowsPerSequence = 0;
-        panel.StepFloor = panel.StepFloorChoices[0];
-        settings = panel.ToRequest().Settings;
-        Assert.Null(settings.StepFloor);
-        Assert.Null(settings.StepRowsPerSequence);
-    }
-
-    [Fact]
     public async Task KvAdmission_AppliesWithSeveralSlots_Only()
     {
         using var services = new TestServices();
@@ -213,6 +186,24 @@ public sealed class LoadOptionsFeaturesTests
     }
 
     [Fact]
+    public async Task AudioFeatures_ReachTheRequest_ForSpeechRecognizersOnly()
+    {
+        using var services = new TestServices();
+        var speech = await OpenAsync(services, Entry() with { Path = "/models/speech/whisper.slm", Kind = Sharplight.Models.ModelKinds.SpeechRecognition });
+        Assert.True(speech.IsSpeechRecognizer);
+        Assert.Equal(Sharplight.Tasks.AudioFeatureExtraction.Auto, speech.ToRequest().Settings.AudioFeatureExtraction);
+
+        speech.AudioFeatures = speech.AudioFeaturesChoices.Single(choice => choice.Value == Sharplight.Tasks.AudioFeatureExtraction.Host);
+        Assert.Equal(Sharplight.Tasks.AudioFeatureExtraction.Host, speech.ToRequest().Settings.AudioFeatureExtraction);
+
+        // Other models have no log-mel front end: the choice is hidden and sent as the default.
+        var llm = await OpenAsync(services);
+        Assert.False(llm.IsSpeechRecognizer);
+        llm.AudioFeatures = llm.AudioFeaturesChoices.Single(choice => choice.Value == Sharplight.Tasks.AudioFeatureExtraction.Graph);
+        Assert.Equal(Sharplight.Tasks.AudioFeatureExtraction.Auto, llm.ToRequest().Settings.AudioFeatureExtraction);
+    }
+
+    [Fact]
     public async Task MatrixPrecisionAndExpertReads_ReachTheRequest()
     {
         using var services = new TestServices();
@@ -258,16 +249,12 @@ public sealed class LoadOptionsFeaturesTests
             var view = window.GetVisualDescendants().OfType<LoadOptionsView>().Single();
             var fp8 = view.FindControl<ToggleSwitch>("BlockScaledFp8Toggle")!;
             var fp4 = view.FindControl<ToggleSwitch>("Fp4ActivationsToggle")!;
-            var floor = view.FindControl<ComboBox>("StepFloorPicker")!;
-            var rows = view.FindControl<NumericUpDown>("StepRowsInput")!;
             var admission = view.FindControl<ComboBox>("KvAdmissionPicker")!;
             var kv = view.FindControl<ComboBox>("KvCachePicker")!;
             Assert.True(fp8.IsEffectivelyEnabled);
             Assert.True(fp8.IsChecked);
             Assert.False(fp4.IsEffectivelyEnabled);
             Assert.Equal(panel.Fp4ActivationsHint, ToolTip.GetTip(fp4));
-            Assert.False(floor.IsEffectivelyEnabled);
-            Assert.False(rows.IsEffectivelyEnabled);
             Assert.False(admission.IsEffectivelyEnabled);
             Assert.Equal(panel.KvAdmissionHint, ToolTip.GetTip(admission));
             kv.SelectedItem = panel.KvCacheChoices.Single(choice => choice.Value == "f8e4m3_b32");
@@ -277,10 +264,6 @@ public sealed class LoadOptionsFeaturesTests
             Assert.False(panel.BlockScaledFp8);
             panel.Slots = 4;
             await HeadlessApp.RenderAsync(window);
-            Assert.True(floor.IsEffectivelyEnabled);
-            Assert.True(rows.IsEffectivelyEnabled);
-            floor.SelectedIndex = 3;
-            Assert.Equal(StepFloorPolicy.Full, panel.StepFloor.Value);
             Assert.True(admission.IsEffectivelyEnabled);
             admission.SelectedIndex = 1;
             Assert.Equal(KvAdmissionPolicy.Preempt, panel.KvAdmission.Value);

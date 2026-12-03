@@ -9,8 +9,8 @@ public static class PackageServiceCollectionExtensions
     {
         /// <summary>
         /// Adds the <c>.slm</c> package importer (<see cref="ModelPackageImporter"/>), so the model loader opens saved packages (their
-        /// prebuilt definitions need no architecture adapter). Writing packages needs no registration of its own: the
-        /// <see cref="ModelConverter"/> comes with the model loader that every importer and architecture registration adds. Idempotent.
+        /// prebuilt definitions need no architecture adapter), and the package operations (<see cref="PackageTools"/>: convert, optimize,
+        /// quantize, rebuild, precompile, edit artifact sets) with the model loader they build with. Idempotent.
         /// </summary>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddPackageImporter() => services.AddModelImporter<ModelPackageImporter>();

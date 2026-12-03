@@ -1,4 +1,3 @@
-using Sharplight.Llm.Embeddings;
 
 namespace Sharplight.Embeddings.Tests;
 
@@ -50,7 +49,7 @@ public class RetrievalReferenceTests
                     string package = Path.Combine(Path.GetTempPath(), $"sharplight-retrieval-{model}.slm");
                     if (!File.Exists(package))
                     {
-                        TestHost.Converter.Convert(path, package);
+                        TestHost.Packages.Convert(path, package);
                     }
 
                     path = package;
@@ -74,8 +73,8 @@ public class RetrievalReferenceTests
         var queries = reference.GetProperty("queries").EnumerateArray().Select(t => t.GetString()!).ToList();
         var documents = reference.GetProperty("documents").EnumerateArray().Select(t => t.GetString()!).ToList();
         var ct = TestContext.Current.CancellationToken;
-        var q = await m.EmbedQueriesAsync(queries, cancellationToken: ct);
-        var d = await m.EmbedDocumentsAsync(documents, cancellationToken: ct);
+        var q = await m.EmbedAsync(queries, new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query }, ct);
+        var d = await m.EmbedAsync(documents, cancellationToken: ct);
 
         double minCos = Compare(q.Embeddings, reference.GetProperty("query_tokens"), reference.GetProperty("query_vectors"), "query");
         minCos = Math.Min(minCos, Compare(d.Embeddings, reference.GetProperty("document_tokens"), reference.GetProperty("document_vectors"), "document"));
@@ -86,7 +85,7 @@ public class RetrievalReferenceTests
         {
             for (int j = 0; j < documents.Count; j++)
             {
-                maxScoreError = Math.Max(maxScoreError, Math.Abs(Llm.Embeddings.LateInteraction.MaxSim(q.Embeddings[i], d.Embeddings[j]) - scores[i][j]));
+                maxScoreError = Math.Max(maxScoreError, Math.Abs(Embeddings.LateInteraction.MaxSim(q.Embeddings[i], d.Embeddings[j]) - scores[i][j]));
             }
         }
 
@@ -146,17 +145,17 @@ public class RetrievalReferenceTests
         // Pruning keeps the largest weights.
         var pruned = await m.EmbedAsync([texts[0]], new SparseEmbeddingOptions { MaxEntries = 5 }, TestContext.Current.CancellationToken);
         var full = await m.EmbedAsync([texts[0]], cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(full.Vectors[0].Top(5).Select(t => t.Index).Order(), pruned.Vectors[0].Indices.ToArray());
+        Assert.Equal(full.Embeddings[0].Top(5).Select(t => t.Index).Order(), pruned.Embeddings[0].Indices.ToArray());
     }
 
     private static async Task<(double MinCos, double MaxError, int Nnz0)> CompareSparse(ISparseEmbedder m, List<string> texts, System.Text.Json.JsonElement tokens,
         System.Text.Json.JsonElement vectors, bool query)
     {
-        var options = new SparseEmbeddingOptions { Query = query };
+        var options = new SparseEmbeddingOptions { InputType = query ? EmbeddingInputType.Query : EmbeddingInputType.Document };
         var refTokens = tokens.EnumerateArray().Select(Env.Ints).ToList();
         for (int i = 0; i < texts.Count; i++)
         {
-            var actualTokens = m.Tokenize(texts[i], options);
+            var actualTokens = ((SparseEmbedderClient)m).Tokenize(texts[i], options);
             Assert.True(actualTokens.SequenceEqual(refTokens[i]), $"{(query ? "query" : "document")} {i} tokenizes differently: [{string.Join(",", actualTokens)}] vs [{string.Join(",", refTokens[i])}]");
         }
 
@@ -167,7 +166,7 @@ public class RetrievalReferenceTests
         foreach (var e in vectors.EnumerateArray())
         {
             var expected = new SparseVector(Env.Ints(e.GetProperty("indices")), Env.Floats(e.GetProperty("values")));
-            var actual = r.Vectors[i0++];
+            var actual = r.Embeddings[i0++];
             foreach (int index in expected.Indices.ToArray().Union(actual.Indices.ToArray()))
             {
                 maxError = Math.Max(maxError, Math.Abs(expected[index] - actual[index]));
@@ -176,6 +175,6 @@ public class RetrievalReferenceTests
             minCos = Math.Min(minCos, actual.Dot(expected) / Math.Sqrt(actual.Dot(actual) * expected.Dot(expected)));
         }
 
-        return (minCos, maxError, r.Vectors[0].Count);
+        return (minCos, maxError, r.Embeddings[0].Count);
     }
 }

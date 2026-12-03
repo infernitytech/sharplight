@@ -1,5 +1,5 @@
 #!/bin/bash
-# Isolated FP4 GEMM of docs/benchmarks.md section 336 (#1106): the four Qwen3-8B prompt shapes at 2,048 rows, per-thread cp.async copies
+# Isolated FP4 GEMM of docs/benchmarks.md section 338 (#1106): the four Qwen3-8B prompt shapes at 2,048 rows, per-thread cp.async copies
 # against the tensor-copy form (F4_TMA). Replace <tree> in wrap_*.cu with the repository root first; needs nvcc (CUDA 12.8+) and -lcuda.
 # Output: "sustained" = mean of 400 back-to-back launches, "best" = min of 5 after a 256 MB L2 flush.
 cd "$(dirname "$0")"; export NOCHECK=1

@@ -82,6 +82,9 @@ public sealed record HostedModelSettings
     /// <summary>What loading an <c>.slm</c> package does with its stored graphs (<see cref="Models.AdapterOptions.PackageGraphs"/>).</summary>
     public Models.PackageGraphs PackageGraphs { get; init; }
 
+    /// <summary>Where speech recognizers compute their log-mel features (<see cref="Tasks.TaskLoadOptions.AudioFeatureExtraction"/>).</summary>
+    public Tasks.AudioFeatureExtraction AudioFeatureExtraction { get; init; } = Tasks.AudioFeatureExtraction.Auto;
+
     /// <summary>Unload after it served nothing for this long, or null for never.</summary>
     public TimeSpan? IdleTimeout { get; init; }
 
@@ -106,17 +109,8 @@ public sealed record HostedModelSettings
     /// <summary>Smallest token budget of the load-adaptive engine step, or null (the engine's default).</summary>
     public int? MinStepTokens { get; init; }
 
-    /// <summary>When the floor of the adaptive step budget applies, or null (the engine's default).</summary>
-    public Llm.Serving.StepFloorPolicy? StepFloor { get; init; }
-
-    /// <summary>Rows per sequence holding a slot that the adaptive step budget allows, or null (the engine's default).</summary>
-    public int? StepRowsPerSequence { get; init; }
-
     /// <summary>How a paged KV cache admits requests when it runs short, or null (the engine's default: queue).</summary>
     public Llm.Serving.KvAdmissionPolicy? KvAdmission { get; init; }
-
-    /// <summary>Whether prompt-bearing steps may be padded to shape buckets, or null (the engine's default: on where it pays).</summary>
-    public bool? StepShapeBuckets { get; init; }
 
     /// <summary>Prompt-lookup draft length (0 = off).</summary>
     public int NgramDraftTokens { get; init; }
@@ -175,6 +169,7 @@ public sealed record HostedModelSettings
             MicroBatches = Math.Max(0, model.MicroBatches ?? defaults.MicroBatches ?? 0),
             MatrixPrecision = model.MatrixPrecision ?? defaults.MatrixPrecision ?? Runtime.MatrixPrecision.Strict,
             PackageGraphs = model.PackageGraphs ?? defaults.PackageGraphs ?? Models.PackageGraphs.Auto,
+            AudioFeatureExtraction = model.AudioFeatureExtraction ?? defaults.AudioFeatureExtraction ?? Tasks.AudioFeatureExtraction.Auto,
             IdleTimeout = idle > TimeSpan.Zero ? idle : null,
             MaxQueue = model.MaxQueue ?? defaults.MaxQueue ?? 64,
             PrefillChunk = model.PrefillChunk ?? defaults.PrefillChunk ?? 0,
@@ -183,10 +178,7 @@ public sealed record HostedModelSettings
             KvWindowSlots = model.KvWindowSlots ?? defaults.KvWindowSlots,
             StepTokens = model.StepTokens ?? defaults.StepTokens,
             MinStepTokens = model.MinStepTokens ?? defaults.MinStepTokens,
-            StepFloor = model.StepFloor ?? defaults.StepFloor,
-            StepRowsPerSequence = model.StepRowsPerSequence ?? defaults.StepRowsPerSequence,
             KvAdmission = model.KvAdmission ?? defaults.KvAdmission,
-            StepShapeBuckets = model.StepShapeBuckets ?? defaults.StepShapeBuckets,
             NgramDraftTokens = model.NgramDraftTokens ?? defaults.NgramDraftTokens ?? 0,
             MtpDraftTokens = model.MtpDraftTokens ?? defaults.MtpDraftTokens ?? 0,
             DraftMinConfidence = model.DraftMinConfidence ?? defaults.DraftMinConfidence ?? 0,

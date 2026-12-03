@@ -8,7 +8,7 @@ namespace Sharplight.Architectures;
 /// (<see cref="AuxiliaryRoles.TextEncoder"/>, an LTX-Video diffusers folder) and the VAE (<see cref="AuxiliaryRoles.Vae"/>, a stand-alone
 /// VAE file or a folder), taken from <c>ltx</c> sources and merged into the canonical source, which <see cref="LtxAdapter"/> builds.
 /// </summary>
-public sealed class LtxCompanionAdapter : ICompositeModelAdapter
+internal sealed class LtxCompanionAdapter : ICompositeModelAdapter
 {
     private const string Prefix = LtxAdapter.Architecture + ".";
 
@@ -54,7 +54,7 @@ public sealed class LtxCompanionAdapter : ICompositeModelAdapter
             OwnedResources = resources,
             Path = primary.Path,
             FormatData = primary.FormatData,
-            CompilationCaches = primary.CompilationCaches,
+            Artifacts = primary.Artifacts,
         };
         return new LtxAdapter().Build(new ModelSourceSet { Primary = merged }, options);
     }

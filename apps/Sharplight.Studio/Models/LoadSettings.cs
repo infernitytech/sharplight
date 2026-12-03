@@ -74,6 +74,9 @@ internal sealed record LoadSettings
     /// <summary>What loading an <c>.slm</c> package does with its stored graphs (<c>AdapterOptions.PackageGraphs</c>); other files ignore it.</summary>
     public Sharplight.Models.PackageGraphs PackageGraphs { get; init; }
 
+    /// <summary>Where a speech recognizer computes its log-mel features (<c>TaskLoadOptions.AudioFeatureExtraction</c>); other models ignore it.</summary>
+    public Sharplight.Tasks.AudioFeatureExtraction AudioFeatureExtraction { get; init; } = Sharplight.Tasks.AudioFeatureExtraction.Auto;
+
     /// <summary>Draft length of prompt-lookup (n-gram) speculative decoding; 0 disables it.</summary>
     public int NgramDraftTokens { get; init; }
 
@@ -100,12 +103,6 @@ internal sealed record LoadSettings
     /// and on other devices.
     /// </summary>
     public bool Fp4Activations { get; init; } = true;
-
-    /// <summary>When the floor of the engine's load-adaptive step budget applies, or null for the engine's default (several slots only).</summary>
-    public StepFloorPolicy? StepFloor { get; init; }
-
-    /// <summary>Rows per sequence holding a slot that the adaptive step budget allows, or null for the engine's default (several slots only).</summary>
-    public int? StepRowsPerSequence { get; init; }
 
     /// <summary>What happens to new requests when the KV cache is full, or null for the engine's default, queueing (several slots only).</summary>
     public KvAdmissionPolicy? KvAdmission { get; init; }

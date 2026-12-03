@@ -6,7 +6,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Activation rows from which the FP4 GEMM (<c>gemm_fp4_native.cu</c>) serves matmuls of NVFP4 weights: right above the integer-dot
@@ -156,7 +156,7 @@ public sealed partial class GraphLowerer
     /// per SM). Up to 64 rows (decode batches) one token tile and narrow weight tiles, so the weights stream from many blocks; above, 64-
     /// and 128-row token tiles over 128 weight rows. RTX PRO 4500, [4096 → 12288] NVFP4_GS after an L2 flush: 16 rows 43 µs (733 GB/s),
     /// 64 rows 49 µs, 256 rows 100 µs, 2,048 rows 497 µs (415 TFLOPS). The prompt tiles run with tensor copies where the device has them
-    /// (<see cref="NativeFp4TensorCopies"/>; RTX 5090, 2,048 rows: 245 → 207 µs, benchmarks.md section 336).
+    /// (<see cref="NativeFp4TensorCopies"/>; RTX 5090, 2,048 rows: 245 → 207 µs, benchmarks.md section 338).
     /// </summary>
     private static (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) NativeFp4Tile(long rows, bool dual) => rows switch
     {

@@ -3,7 +3,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     // ---- normalization -----------------------------------------------------------------------
     private void LowerNorm(Node n, int mode)

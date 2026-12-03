@@ -17,13 +17,13 @@ public sealed class StorageEnvironment
     public required string HomeDirectory { get; init; }
 
     /// <summary>Reads an environment variable; null when it is not set. Default: none is set.</summary>
-    public Func<string, string?> GetVariable { get; init; } = _ => null;
+    public Func<string, string?> GetVariable { get; internal init; } = _ => null;
 
     /// <summary>
     /// True when files can be written into a directory, creating it (see <see cref="StorageWriteProbe.CanWrite"/>). Replaced by tests
     /// to simulate read-only locations.
     /// </summary>
-    public Func<string, bool> CanWrite { get; init; } = StorageWriteProbe.CanWrite;
+    public Func<string, bool> CanWrite { get; internal init; } = StorageWriteProbe.CanWrite;
 
     /// <summary>The environment of the running process.</summary>
     public static StorageEnvironment Process => new()

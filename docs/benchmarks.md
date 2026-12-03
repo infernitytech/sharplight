@@ -34748,14 +34748,100 @@ decoder layers make decoding the larger share — a follow-up profiles it. Trans
 (`CanaryGgufParityTests`, encoder within 5.5e-3 of the largest value); every Q8_0 transcript equals transcribe.cpp's except canary-1b-flash on the
 29 s clip ("up guards" for "Up Guards", a near tie; ggml multiplies Q8_0 weights with Q8_0-quantized activations).
 
-## 336. FP4 prompt GEMM with tensor copies (#1106, follow-up of §333): a copy warp, persistent blocks and record-wide TMA boxes — 2,048-row Qwen3-8B-FP4 prompt step 48.8 → 42.9 ms, prefill 0.78 → 0.88x of vLLM 0.34 CUTLASS at 2,048 tokens and 0.73 → 0.78x at 8,192; the isolated GEMMs 1.24-1.41x of CUTLASS (were 1.42-1.64x) (RTX 5090, CUDA) (2026-12-03)
+## 336. Chunked gated delta rule prep (#1108, follow-up of §333): a key head's value heads share one prep workgroup — `delta_chunk_prep` 202 → 110 µs per Qwen3.8-27B layer at 2,048 rows (two-part), 87 → 70 µs (one-part); the state pass unchanged at 419 µs (8 x 256) and named as the remaining gap (RTX 4090, CUDA) (2026-12-03)
+
+§333 (#1021) left the chunked delta rule of Qwen3.8-27B-FP8 at 29.9 ms per 2,048-row prompt step (48 layers; `delta_chunk_state` 19.8,
+`delta_chunk_prep` 8.8, `delta_chunk_qk` 1.3 ms on the RTX PRO 6000) against FlashInfer's fused sm_120 GDN kernel at 7.2 ms. This
+round makes the prep pass about twice as fast and measures why the state pass is slow. The state pass itself is left to #1116, the
+hybrid layer's norm / conv / gate launches to #1117.
+
+**Change.** The 27B has 16 key heads and 48 value heads, so three value heads read the same q / k rows. K Kᵀ and Q Kᵀ depend only
+on the key head. Until now each value head's prep workgroup computed them again: two 64 x 64 x 128 products in the two-part split,
+i.e. six f16 MMAs per tile and three times the q / k fragment reads. Now one workgroup serves `PREP_HPW` value heads of a key head
+(`DeltaChunkPrepHeads`: the largest divisor of the repeats up to four whose 64 x 68 f32 tiles fit the shared memory; 3 on CUDA for the
+27B, 1 on Vulkan's 48 KB, 2 there for two repeats). The workgroup computes both products once. The heads' triangular solves then run
+side by side, 64 threads each, and every thread writes its column of Tb straight from registers (no X tile in shared memory). P is
+written with four columns per 8-byte store, without the tiles above the diagonal, as the SSD prep already did.
+`SHARPLIGHT_DELTA_CHUNK_PREP_HEADS=1` restores one workgroup per value head. Gated delta rule only: LinearAttention keeps `KV_SHARED`.
+
+**Kernel times.** `BenchTests.ChunkedDeltaRule` (one run) and the new `BenchTests.ChunkedDeltaRuleMultiSequence` (2,048 rows as
+8 x 256 / 4 x 512 / 1 x 2048 fresh prompts; 8 x 256 is the serving benchmark's prompt step). Per-launch minimum of 20 profiled runs, µs:
+
+| batch | parts | state | prep before → after | qk |
+|---|---|---:|---:|---:|
+| 1 x 512 | 2 | 130 | 53 → 26 | 8 |
+| 1 x 2048 | 2 | 516 | 202 → 110 | 57 |
+| 1 x 8192 | 2 | 2135 | 792 → 417 | 274 |
+| 8 x 256 | 2 | 419 | 208 (heads=1) → 113 | 60 |
+| 4 x 512 | 2 | 427 | → 116 | 56 |
+| 1 x 512 | 1 | 63 | 28 → 18 | 6 |
+| 1 x 2048 | 1 | 252 | 87 → 65-70 | 52 |
+| 1 x 8192 | 1 | 989 | 341 → 264 | 210 |
+| 8 x 256 | 1 | 226 | → 72 | 54 |
+
+The 4090's 8 x 256 numbers are close to the RTX PRO 6000's per-layer profile in §333 (state 412, prep 183, qk 27 µs). So a Qwen3.8-27B
+prompt step should drop by about 48 x 90 µs ≈ 4.3 ms of the 29.9 ms (not re-measured against vLLM here; #1116 re-measures on
+fedora-blackwell).
+
+**Where prep time goes now** (8 x 256, two-part; a timing experiment that dropped one phase at a time): the triangular solves
+~33 µs, the P stores ~17, L ~12, the products and fragment loads ~50. Things that did not help (within ±3 %, not kept): four or eight
+partial sums in the forward substitution, letting the subgroup of columns 32-63 start at row 32 (the solve's time is set by the
+subgroup holding columns 0-31), and skipping the upper Tb tiles.
+
+**State pass.** A plan sweep (`SHARPLIGHT_DELTA_CHUNK_BV` 16 / 32 / 64 x `SHARPLIGHT_DELTA_CHUNK_THREADS` 128 / 256) at 8 x 256,
+4 x 512 and 1 x 2048 found the default plan fastest everywhere (two-part 8 x 256: 32 x 4 419 µs, 64 x 8 448, 32 x 8 536, 16 x 8 601,
+64 x 4 732). The two-part split costs three f16 MMAs per product. The 4090 accumulates in f32 at half rate, so the 8 x 256 batch
+needs at least ~210 µs of tensor time: the pass runs at about half of the tensor-core peak. Each of a head's four column-block workgroups
+also re-loads the same K (twice), Q, Tb and P fragments for every chunk: ~830 MB of L2 reads per layer. #1116 describes a
+register-resident design (S rows per warp as the MMA A operand, operands staged once per chunk), the shape of FlashInfer's kernel.
+
+The precision differs too. vLLM's kernel runs bf16 operands. Ours runs the two-part split (~22 mantissa bits) for f32 activations
+unless reduced precision with half activations is allowed. The one-part form already halves the state pass (419 → 226 µs at 8 x 256).
+
+Reproduce (any CUDA GPU):
+
+```bash
+dotnet build tests/Sharplight.Vulkan.Tests -c Release
+SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll \
+  -method "*BenchTests.ChunkedDeltaRule*"                       # SHARPLIGHT_DELTA_CHUNK_PREP_HEADS=1: the previous prep
+```
+
+## 337. Grouped MoE GEMM on Metal 4 tensor operations (#855): `moe_gemm_cm` multiplies on `matmul2d` — OLMoE-1B-7B Q4_K_M pp512 1501 → 3039 tok/s (llama.cpp tensor API 3237-3447), pp2048 1678 → 3224 (2817-3155) (Apple M6, Metal) (2026-12-03)
+
+Mac mini (Apple M6, Metal 4), `allenai/OLMoE-1B-7B-0924-Instruct-GGUF` q4_k_m (64 experts, top 8, Q4_K / Q6_K experts). Sharplight
+`Sharplight.Cli <gguf> --provider metal --ctx 8192 --kv-type q8_0 --batch N --bench N` (prefill median of 5), `SHARPLIGHT_MOE_TM=0|1`
+interleaved, three rounds; llama.cpp b12774 `llama-bench -fa 1 -ctk q8_0 -ctv q8_0 -p 512,2048 -n 0 -r 3` (two runs, its tensor kernels).
+The machine was shared with other agents' builds: whole runs vary ~10 %.
+
+| prefill tok/s | `MOE_TM=0` (simdgroup matrices) | `MOE_TM=1` (matmul2d) | llama.cpp (tensor API) |
+|---|---:|---:|---:|
+| OLMoE-1B-7B Q4_K_M, 512 | 1471-1502 | 2971-3039 | 3237-3447 |
+| OLMoE-1B-7B Q4_K_M, 2048 | 1551-1678 | 2964-3224 | 2817-3155 |
+
+Decode is unchanged (157-159 tok/s at 512 context; the expert matvecs). Greedy output of a ~300-token prompt is identical with either form.
+
+- **Kernel.** The 8x8 form's double-buffered f16 staging (32-wide K steps, rows of 40 halves) is kept; each step's product is one `matmul2d`
+  executed by all SIMD-groups, its destination cooperative tensor carried in a thread array between steps (as `gemm_sg` `GEMM_TM`, §305). The
+  store scatters each element to its item row by its tile coordinates (no 32 x 32 shared staging), which leaves room for 64 x 128 tiles.
+- **Tiles** (per-kernel GPU time, `SHARPLIGHT_MTL_PROFILE=1`, sum of the 27 listed expert GEMMs' minimums): simdgroup 32 x 128 164 ms at 512
+  rows / 522 ms at 2048; `matmul2d` 32 x 128 on 4 SIMD-groups 64 / 211; 64 x 128 on 8 SIMD-groups 63 / 197 (kept: the routing's usual tile
+  choice, 64 items once experts average more than 24 rows); 64 x 128 on 4 SIMD-groups was slower than 32 x 128 end to end. A single-buffer
+  K loop (load, stage, barrier, product) was even with the double-buffered one within the noise and was not kept.
+- **What is left at 512 rows.** The 48 expert GEMMs take ~115 of 177 ms GPU (~6.9 TFLOPS each); the rest is mostly the unfused routing
+  weight `fused[Mul]` (16 x 0.46 ms) and `fused[Silu,Mul]` (16 x 0.35 ms) — gate and up run as two grouped GEMMs on Metal (the CUDA / Vulkan
+  `gemm_cm2` has the dual form and the epilogues).
+- **Tests on the M6.** `Sharplight.Metal.Tests` `MetalCodeTests` 79 / 0 failed / 2 skipped (new: `TensorOpsExpertGemmMatchesTheSimdgroupMatrixForm`,
+  32- and 64-item tiles, partial expert widths and item tiles); `SHARPLIGHT_TEST_PROVIDER=metal` Sharplight.Vulkan.Tests `MoeTests`, `F16RangeTests`,
+  `QuantFormatTests`, `RowInvarianceTests`, `MatMulTests`, `SplitHalfGemmTests` and the affected-tests smoke classes 1441 / 0 / 108.
+
+## 338. FP4 prompt GEMM with tensor copies (#1106, follow-up of §333): a copy warp, persistent blocks and record-wide TMA boxes — 2,048-row Qwen3-8B-FP4 prompt step 48.8 → 42.9 ms, prefill 0.78 → 0.88x of vLLM 0.34 CUTLASS at 2,048 tokens and 0.73 → 0.78x at 8,192; the isolated GEMMs 1.24-1.41x of CUTLASS (were 1.42-1.64x) (RTX 5090, CUDA) (2026-12-03)
 
 Issue #1106. RTX 5090 (170 SMs, 575 W), CUDA 13.2 driver, vLLM 0.34.0 in `~/.venvs/vllm` (`--linear-backend cutlass`), one GPU reserved for
 this session; the host's other agents kept its load average at 20-30 of 120 CPUs. Raw data: [`bench/results/s1106/`](../bench/results/s1106)
 (`gap/`, `prof/`, `harness/`, `micro/`). Checkpoint `nvidia/Qwen3-8B-FP4` (ModelOpt NVFP4_GS, loaded from its Hugging Face folder; vLLM uses the
 checkpoint's FP8 KV cache, we use f16).
 
-### 336.1 Why `gemm_fp4_native` trailed CUTLASS
+### 338.1 Why `gemm_fp4_native` trailed CUTLASS
 
 Isolated GEMMs, [4096 → 12288] NVFP4_GS at 2,048 rows. Without performance counters (none on this machine), the split comes from ablations of the
 128 x 128 tile (8 warps, 2 stages of 40 KB):
@@ -34781,7 +34867,7 @@ other block orders (no change), persistent blocks alone (no change with cp.async
 a block barrier per stage instead of empty barriers (compute 141 → 176 µs), and 128-value half steps with 4 stages (80-byte weight rows: loads
 280 µs, total 294 µs).
 
-### 336.2 What changed
+### 338.2 What changed
 
 `F4_TMA` (all prompt tiles above 64 rows, where the device has `tensor_copies`; `SHARPLIGHT_NATIVE_FP4_TMA=0` for the old copies):
 * persistent blocks (a 1-D grid of at most one per SM) walk the tiles, with one pipeline over all of a block's K steps;
@@ -34795,7 +34881,7 @@ a block barrier per stage instead of empty barriers (compute 141 → 176 µs), a
 The products and the order of every sum are unchanged: the results are the same bit for bit. Tensor maps take an optional sixth field `0`
 for unswizzled boxes (`CudaTensorMapSpec.Swizzled`). The cp.async form now loads only the 16 scale bytes of each record, not the padding.
 
-### 336.3 Results
+### 338.3 Results
 
 Isolated, 2,048 rows, µs sustained (`harness/run.sh`):
 
@@ -34824,7 +34910,7 @@ Prefill and decode (`bench/s42_gap.sh`, single stream, tok/s, median of 5; `gap/
 Correctness: `Fp4GemmTests` on CUDA, 33 cases, among them the new `PersistentTiles` (2,100 rows: more tiles than SMs in the single, dual
 and q / k / v forms, NVFP4 and NVFP4_GS, K = 1,280 with sector-shifted NVFP4 steps), all equal to the CPU oracle at f32 rounding.
 
-### 336.4 Left
+### 338.4 Left
 
 * The GEMMs are still 1.24-1.41x of CUTLASS: two 40 KB stages cannot absorb load jitter when loads ≈ compute. CUTLASS's four 18 KB stages need
   K-contiguous codes with a separate scale layout, and our 40-byte NVFP4_GS blocks make 128-value steps slow TMA rows. Options (load-time
@@ -34832,7 +34918,7 @@ and q / k / v forms, NVFP4 and NVFP4_GS, K = 1,280 with sector-shifted NVFP4 ste
 * The FP4 activation quantization fused into the producing norm / SiLU·mul (§106.8 item 2; 4.0 vs ~1.6 ms per prompt step): #1126.
 * Serving against vLLM at 16 / 64 streams was not re-run here; the 64-stream gap of §333 (0.89x) was in the prompt rows this changes.
 
-### 336.5 Reproduce
+### 338.5 Reproduce
 
 ```bash
 export CUDA_VISIBLE_DEVICES=0 VLLM_VENV=~/.venvs/vllm VLLM_USE_DEEP_GEMM=0 VLLM_USE_FLASHINFER_SAMPLER=0 M=~/models/hfsnap/Qwen3-8B-FP4

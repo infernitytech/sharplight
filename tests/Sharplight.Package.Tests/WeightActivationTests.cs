@@ -47,6 +47,6 @@ public class WeightActivationTests
         Assert.Equal(128, f.Weights["w"].ScaleRowBlock);
         Assert.Equal(ActivationScheme.Quantized, f.Weights["q"].Activations);
         Assert.Equal(ActivationScheme.Unspecified, f.Weights["u"].Activations);
-        Assert.Contains(ModelPackageReader.Open(p).Sections, s => s.Kind == "WACT");
+        Assert.Contains(ModelPackage.Inspect(p).Sections, s => s.Kind == "WACT");
     }
 }

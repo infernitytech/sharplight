@@ -90,7 +90,7 @@ public interface IExecutionProvider : IDisposable
     /// <param name="stored">Artifact sets stored with the model, or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancels between kernels.</param>
     /// <returns><paramref name="portable"/> with the added entries (the same instance when nothing was added).</returns>
-    public Task<PortableCodeSet> CompletePortableCodeAsync(IComputeDevice device, PortableCodeSet portable, ICompilationCacheStore? stored = null,
+    public Task<PortableCodeSet> CompletePortableCodeAsync(IComputeDevice device, PortableCodeSet portable, IArtifactSetStore? stored = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(device);
@@ -123,7 +123,7 @@ public interface IExecutionProvider : IDisposable
     /// <param name="cancellationToken">Cancels between kernels; what was compiled is not kept then.</param>
     /// <returns>What was compiled and reused.</returns>
     /// <exception cref="ArgumentException">The device belongs to another provider, or the portable code was generated for another profile.</exception>
-    public async Task<DeviceCodeStorage> StoreDeviceCodeAsync(IComputeDevice device, PortableCodeSet portable, ICompilationCacheStore? stored = null,
+    public async Task<DeviceCodeStorage> StoreDeviceCodeAsync(IComputeDevice device, PortableCodeSet portable, IArtifactSetStore? stored = null,
         IProgress<LoadProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(device);

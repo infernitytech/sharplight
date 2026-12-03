@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using System.Text.Json;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Models;
@@ -34,29 +35,30 @@ internal static class StableAudioFolder
 
     /// <summary>Opens the folder as a canonical source.</summary>
     /// <param name="path">The pipeline folder.</param>
-    public static ModelSource Open(string path)
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch)
     {
         var resources = new List<IDisposable>();
         try
         {
             var weights = new CanonicalWeights();
-            var t5 = FluxSource.AddT5Folder(Path.Combine(path, "text_encoder"), Path.Combine(path, "tokenizer"), weights, resources, "text.");
+            var t5 = FluxSource.AddT5Folder(Path.Combine(path, "text_encoder"), Path.Combine(path, "tokenizer"), weights, resources, torch, "text.");
 
-            var projection = SafetensorsCheckpoint.Open(Path.Combine(path, "projection_model"));
+            var projection = SafetensorsCheckpoint.Open(Path.Combine(path, "projection_model"), torch);
             resources.Add(projection);
             foreach (var (name, tensor) in projection.Tensors)
             {
                 AddTiming(name, tensor.ToWeightInfo(), weights);
             }
 
-            var transformer = SafetensorsCheckpoint.Open(Path.Combine(path, "transformer"));
+            var transformer = SafetensorsCheckpoint.Open(Path.Combine(path, "transformer"), torch);
             resources.Add(transformer);
             foreach (var (name, tensor) in transformer.Tensors)
             {
                 AddTransformer(name, tensor.ToWeightInfo(), weights);
             }
 
-            var vae = SafetensorsCheckpoint.Open(Path.Combine(path, "vae"));
+            var vae = SafetensorsCheckpoint.Open(Path.Combine(path, "vae"), torch);
             resources.Add(vae);
             OobleckDecoderWeights.Map(vae.Tensors, "vae.", w => weights.Add(w.Name, w));
 

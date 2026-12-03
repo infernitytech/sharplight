@@ -25,7 +25,7 @@ namespace Sharplight.Architectures;
 /// optional <c>rope.freq_factors</c>, optional <c>centroids.weight</c> [C, H] with <c>centroid_of_token</c> (i32 [V]).
 /// </para>
 /// </remarks>
-public static class SharedKvDraftHead
+internal static class SharedKvDraftHead
 {
     /// <summary>Canonical architecture id of shared-KV drafter sources.</summary>
     public const string Architecture = "shared_kv_draft";

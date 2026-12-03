@@ -25,6 +25,12 @@ internal sealed partial class HfConfig : IDisposable
     /// </summary>
     public bool IsMistralFormat { get; }
 
+    /// <summary>
+    /// The pickle limits the importer reads this checkpoint's <c>pytorch_model*.bin</c> shards with (the container's
+    /// <see cref="Sharplight.Import.PyTorch.TorchCheckpointOptions"/>), for mappings that open the checkpoint themselves; <see langword="null"/>: the defaults.
+    /// </summary>
+    public Sharplight.Import.PyTorch.TorchCheckpointOptions? Torch { get; set; }
+
     private HfConfig(JsonDocument doc, string directory, bool mistral = false)
     {
         _doc = doc;
@@ -213,6 +219,7 @@ internal sealed partial class HfConfig : IDisposable
         _flat = config._flat;
         Directory = config.Directory;
         IsMistralFormat = config.IsMistralFormat;
+        Torch = config.Torch;
         _modelType = modelType;
         _ownsDocument = false;
     }

@@ -15,7 +15,7 @@ public class IrListingTests
         var p = tmp.File("small.slm");
         var def = PackageTests.SmallDefinition();
         ModelPackage.Save(p, def, []);
-        var graph = ModelPackageReader.Open(p).Definition.Graphs.Single();
+        var graph = ModelPackage.Inspect(p).Definition.Graphs.Single();
 
         var dump = def.Graph("decode").Dump().Split('\n', StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(dump, graph.Ir.Select(l => new string(' ', 2 * l.Depth) + l.Text));

@@ -3,7 +3,7 @@ using Sharplight.Graph;
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>Lowering of <see cref="StandardOps.Sample"/>: one workgroup per logits row (<c>sample.slang</c>).</summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Threads per workgroup of the sampling kernel (the CPU reference mirrors its candidate order).</summary>
     private const int SampleWorkgroup = 256;

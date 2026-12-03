@@ -24,7 +24,7 @@ namespace Sharplight.Architectures;
 /// <c>qwen_image.default_guidance</c>. A transformer-only source (as the GGUF files are distributed) gets the text encoder (any decoder
 /// source, such as a Qwen2.5-VL-7B GGUF) and the VAE as auxiliary sources (<see cref="QwenImageCompanionAdapter"/>).
 /// </remarks>
-public sealed class QwenImageAdapter : IModelAdapter
+internal sealed class QwenImageAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "qwen_image";

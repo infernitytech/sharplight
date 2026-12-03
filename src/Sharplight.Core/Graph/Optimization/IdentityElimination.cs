@@ -9,7 +9,7 @@ namespace Sharplight.Graph.Optimization;
 /// node becomes dead and is removed by <see cref="DeadNodeElimination"/>. Graph outputs are never bypassed, and a weight or state
 /// operand never takes the place of a computed value.
 /// </summary>
-public sealed class IdentityElimination : IGraphPass
+internal sealed class IdentityElimination : IGraphPass
 {
     /// <inheritdoc/>
     public string Name => "identities";

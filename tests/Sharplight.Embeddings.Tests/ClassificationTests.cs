@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
-using Sharplight.Llm.Classification;
-using Sharplight.Llm.Embeddings;
+using Sharplight.Classification;
 using Sharplight.Models;
 using Sharplight.Tasks;
 using Sharplight.Tokenizers;
@@ -48,7 +47,7 @@ public class ClassificationTests
                     string package = Path.Combine(Path.GetTempPath(), $"sharplight-classification-{model}.slm");
                     if (!File.Exists(package))
                     {
-                        TestHost.Converter.Convert(path, package);
+                        TestHost.Packages.Convert(path, package);
                     }
 
                     path = package;

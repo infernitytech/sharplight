@@ -2,6 +2,13 @@
 <!-- https://learn.microsoft.com/dotnet/fundamentals/package-validation/diagnostic-ids -->
 <Suppressions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Metal.MetalSegment</Target>
+    <Left>lib/net11.0/Sharplight.Metal.dll</Left>
+    <Right>lib/net11.0/Sharplight.Metal.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Metal.MetalProviderOptions.get_UnifiedMemoryOnly</Target>
     <Left>lib/net11.0/Sharplight.Metal.dll</Left>

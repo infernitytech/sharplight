@@ -11,7 +11,7 @@ namespace Sharplight.Architectures;
 /// <c>kl_autoencoder</c>), renamed into the <c>flux</c> vocabulary of <see cref="FluxAdapter"/>; a FLUX.1 ControlNet (role <see cref="AuxiliaryRoles.ControlNet"/>)
 /// joins as on the complete checkpoint.
 /// </summary>
-public sealed class FluxCompanionAdapter : DiffusionCompanionAdapter
+internal sealed class FluxCompanionAdapter : DiffusionCompanionAdapter
 {
     private static readonly Dictionary<string, CompanionSlot> s_slots = new(StringComparer.Ordinal)
     {

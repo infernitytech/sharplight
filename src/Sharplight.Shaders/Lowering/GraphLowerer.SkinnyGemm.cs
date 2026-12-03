@@ -5,7 +5,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Smallest activation row count served by the skinny GEMM: 2 (single rows stay on the bandwidth-bound matvec), or above

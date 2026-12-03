@@ -15,7 +15,7 @@ namespace Sharplight.Shaders;
 /// text, macros, compiler and target: the package's artifact sets, then the per-user <see cref="Runtime.ArtifactStore"/>, see
 /// <see cref="Runtime.CompilationArtifacts"/>) and only then compiled. Shared by all providers.
 /// </summary>
-public sealed class SlangCompiler : IDisposable
+internal sealed class SlangCompiler : IDisposable
 {
     private static long s_compileTicks;
     private static int s_compiled;

@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using System.Text.RegularExpressions;
 using Sharplight.Models;
 using Sharplight.Tensors;
@@ -56,9 +57,10 @@ internal static partial class CogVideoXCheckpoint
 
     /// <summary>Opens the file as a transformer-only canonical <c>cogvideox</c> source (configured from the tensor shapes).</summary>
     /// <param name="path">The checkpoint.</param>
-    public static ModelSource Open(string path)
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch)
     {
-        var tensors = new CheckpointTensors();
+        var tensors = new CheckpointTensors(torch);
         try
         {
             tensors.Add(path);

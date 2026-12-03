@@ -154,7 +154,7 @@ public sealed class ChatWarmUpTests
     {
         var decoder = new FakeBatchDecoder(1);
         using var engine = new InferenceEngine(decoder, new FakeTokenizer());
-        var service = new ModelService(engine, "{% for m in messages %}{{ m.role }};{% endfor %}");
+        var service = new ModelService(engine, "{% for m in messages %}{{ m.role }};{% endfor %}", null);
         var error = await Assert.ThrowsAsync<EngineException>(() => service.WarmUpAsync(Prefix(), Ct));
         Assert.Equal("invalid_request", error.Code);
     }

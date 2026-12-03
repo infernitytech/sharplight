@@ -31,7 +31,7 @@ internal static class ModelInspector
 
         try
         {
-            var package = ModelPackageReader.Open(path);
+            var package = ModelPackage.Inspect(path);
             var definition = package.Definition;
             var graphs = definition.Graphs.Select(graph => graph.Name).ToHashSet(StringComparer.Ordinal);
             var template = definition.Metadata.TryGetValue(CanonicalKeys.ChatTemplate, out var value) ? value as string : null;
@@ -518,7 +518,7 @@ internal static class ModelInspector
         return names.Any(ClassifierLabelInfo.IsEntailment) ? ModelKinds.ZeroShotClassification : ModelKinds.TextClassification;
     }
 
-    /// <summary>The classifier labels of a package: the names of its <see cref="CanonicalKeys.ClassifierLabels"/> metadata, else the count of its <see cref="WellKnown.ClassifierLabels"/> property, or null.</summary>
+    /// <summary>The classifier labels of a package: the names of its <see cref="CanonicalKeys.ClassifierLabels"/> metadata, else the count of its <see cref="WellKnown.ClassifierLabelCount"/> property, or null.</summary>
     private static ClassifierLabelInfo? ClassifierLabelsOf(Sharplight.Package.DefinitionInfo definition)
     {
         if (definition.Metadata.TryGetValue(CanonicalKeys.ClassifierLabels, out var value) && value is System.Collections.IEnumerable list && value is not string)
@@ -530,7 +530,7 @@ internal static class ModelInspector
             }
         }
 
-        return definition.Properties.TryGetValue(WellKnown.ClassifierLabels, out var count) && ToInt(count) is { } labels ? new ClassifierLabelInfo(labels, false) : null;
+        return definition.Properties.TryGetValue(WellKnown.ClassifierLabelCount, out var count) && ToInt(count) is { } labels ? new ClassifierLabelInfo(labels, false) : null;
     }
 
     private static int LabelCount(System.Text.Json.JsonElement root)

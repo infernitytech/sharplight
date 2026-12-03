@@ -74,7 +74,7 @@ public class RegistrationTests
     {
         using var provider = new ServiceCollection().AddGgufImporter().BuildServiceProvider();
         Assert.NotNull(provider.GetRequiredService<ModelLoader>());
-        Assert.NotNull(provider.GetRequiredService<ModelConverter>());
+        Assert.NotNull(provider.GetRequiredService<PackageTools>());
     }
 
     /// <summary>
@@ -89,11 +89,11 @@ public class RegistrationTests
         services.AddOptions<TaskLoadOptions>(TaskLoadOptions.NameFor<ITextGenerator>())
             .Configure<ExecutionProviderCatalog>((o, providers) => o.ModelPath = o.ModelPath + "|" + providers.Providers.Count);
         services.AddTextEmbedder(serviceKey: "embed");
-        services.AddOptions<TaskLoadOptions>(TaskLoadOptions.NameFor<Sharplight.Llm.Embeddings.ITextEmbedder>("embed")).Configure(o => o.ModelPath = "embed.gguf");
+        services.AddOptions<TaskLoadOptions>(TaskLoadOptions.NameFor<Sharplight.Embeddings.ITextEmbedder>("embed")).Configure(o => o.ModelPath = "embed.gguf");
         using var provider = services.BuildServiceProvider();
         var monitor = provider.GetRequiredService<IOptionsMonitor<TaskLoadOptions>>();
         Assert.Equal("first.gguf|1", monitor.Get(TaskLoadOptions.NameFor<ITextGenerator>()).ModelPath);
-        Assert.Equal("embed.gguf", monitor.Get(TaskLoadOptions.NameFor<Sharplight.Llm.Embeddings.ITextEmbedder>("embed")).ModelPath);
+        Assert.Equal("embed.gguf", monitor.Get(TaskLoadOptions.NameFor<Sharplight.Embeddings.ITextEmbedder>("embed")).ModelPath);
     }
 
     /// <summary>#1054: when no importer opens a file of a well-known format, the error names the registration that is missing.</summary>

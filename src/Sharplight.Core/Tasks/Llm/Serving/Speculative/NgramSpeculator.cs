@@ -10,7 +10,7 @@ namespace Sharplight.Llm.Serving.Speculative;
 /// <param name="maxNgram">Longest suffix that is matched.</param>
 /// <param name="minNgram">Shortest suffix that is matched (1 proposes after any repeated token; 2 is more precise).</param>
 /// <param name="maxLookback">Tokens of context searched, counting back from the end (bounds the cost on long contexts).</param>
-public sealed class NgramSpeculator(int maxDraftTokens = 4, int maxNgram = 4, int minNgram = 2, int maxLookback = 4096) : ISpeculator
+internal sealed class NgramSpeculator(int maxDraftTokens = 4, int maxNgram = 4, int minNgram = 2, int maxLookback = 4096) : ISpeculator
 {
     /// <inheritdoc/>
     public int MaxDraftTokens { get; } = Math.Max(1, maxDraftTokens);

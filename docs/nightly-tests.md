@@ -60,18 +60,47 @@ label `nightly` (for the GPU classes, `requires` = the class's capabilities). `-
 Install on Linux (systemd user units, no root):
 
 ```
-git clone <origin> ~/sharplight-nightly/repo                     # a clone of its own, not an agent workspace
+# a clone of its own, not an agent workspace. It fetches origin with the enrolled machine's token (agent sessions
+# authenticate through GIT_CONFIG_* variables that a systemd unit doesn't have), kept in the clone's own .git/config:
+T=$(python3 -c "import json,os;print(json.load(open(os.path.expanduser('~/.multiclaude/credentials.json')))['token'])")
+H="http.<origin scheme://host:port>/.extraHeader"
+git -c "$H=Authorization: Bearer $T" clone <origin> ~/sharplight-nightly/repo
+git -C ~/sharplight-nightly/repo config "$H" "Authorization: Bearer $T" && chmod 600 ~/sharplight-nightly/repo/.git/config
 mkdir -p ~/.config/sharplight ~/.config/systemd/user
 cat > ~/.config/sharplight/nightly.env <<'ENV'
 SHARPLIGHT_REPO=/home/<user>/sharplight-nightly/repo
 SHARPLIGHT_SCRATCH=/home/<user>/scratch
-PATH=/home/<user>/.local/share/dotnetup/dotnet:/usr/local/bin:/usr/bin
+PATH=/home/<user>/.local/share/dotnetup/dotnet:/home/<user>/.multiclaude/bin:/usr/local/bin:/usr/bin:/bin
 DOTNET_ROOT=/home/<user>/.local/share/dotnetup/dotnet
+# --upload runs `mgent artifact put` outside a session: it needs these two (credentials: the enrolled machine's)
+MGENT_SERVER=<mgent server URL>
+MGENT_PROJECT=sharplight
 ENV
 cp ~/sharplight-nightly/repo/tools/nightly/sharplight-nightly@.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now sharplight-nightly@cpu.timer
 loginctl enable-linger "$USER"
 ```
+
+Where it runs:
+
+- **fedora-ws, `cpu`, daily at 02:00** (+ up to 15 min random delay), installed by #1078.
+  - Clone: `~/sharplight-nightly/repo`. Scratch and state: `~/scratch/nightly/cpu` (btrfs). Each run uploads `nightly/cpu-<date>.tar.gz`.
+  - `SHARPLIGHT_NIGHTLY_FILE_ISSUE` is unset (Q58 open), so an agent files `new-failures.json`.
+  - Logs: `journalctl --user -u sharplight-nightly@cpu`.
+
+  First run (the baseline), main 1e969b0c7 on 2026-12-03: 79 min wall clock, about 4.5 min of it building 28 test projects, 21 GB peak RSS, beside a busy swarm.
+
+  | suite | min | suite | min | suite | min |
+  |---|---|---|---|---|---|
+  | Vision | 23.3 | Families | 7.3 | Speech | 2.5 |
+  | Vulkan (code tests) | 20.5 | Embeddings | 4.2 | TimeSeries | 1.4 |
+  | Studio | 11.1 | Serving | 1.1 | Metal (code tests) | 0.6 |
+  | Import.HuggingFace | 0.5 | Distributed, Extensions.AI, Import.Onnx | 0.4 each | the other 14 | ≤ 0.2 each |
+
+  - Its 8 failures (11 cases) are on the board: #1103 (StorageWriters / OpenCodeTool), #1008 (compatible-models table), #1097 (live Whisper latency under load), #1128 (FIEMAP on btrfs), #1070 (MiniCPM mmproj ×4), #1129 (Pixtral-12B CPU placement).
+  - About 2,350 cases skip because their assets aren't in fedora-ws's `~/models` (#1130): all of `audio-models`, most tiny image-generation references, several TTS checkpoints. The GPU rows skip as well, by design (GPUs hidden).
+  - The big suites (Families, Vision, Speech, ImageGeneration) run in a `MemoryMax=24G` scope, which the CPU device reports as its total memory: models larger than that don't place on the CPU, and the Pixtral-12B CPU case (23.1 GiB of BF16 weights) skips with the memory figures (#1129).
+  - The FIEMAP test only runs where the scratch dir is a real filesystem: agent sessions use the tmpfs `/tmp`.
 
 GPU classes need the GPU to themselves while they run. The board hands GPUs to agent sessions exclusively, so pin the class's GPU with
 `CUDA_VISIBLE_DEVICES` / `SHARPLIGHT_TEST_DEVICE` in the env file. Run it only where the runner leaves that GPU alone at night (fewer

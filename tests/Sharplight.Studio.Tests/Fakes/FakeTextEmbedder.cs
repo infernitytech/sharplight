@@ -1,6 +1,7 @@
-using Sharplight.Llm.Embeddings;
+using Sharplight.Embeddings;
 using Sharplight.Models;
 using Sharplight.Tasks;
+using Sharplight.Tokenizers;
 
 namespace Sharplight.Studio.Tests.Fakes;
 
@@ -23,7 +24,7 @@ internal sealed class FakeTextEmbedder : ITextEmbedder
     /// <summary>Every text embedded so far.</summary>
     public List<string> Texts { get; } = [];
 
-    public int[] Tokenize(string text, TextEmbeddingOptions? options = null) => [.. text.Select(c => (int)c)];
+    public ITokenizer Tokenizer => throw new NotSupportedException("The fake has no tokenizer.");
 
     public Task<TextEmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
         => Task.FromResult(Embed(texts, options));

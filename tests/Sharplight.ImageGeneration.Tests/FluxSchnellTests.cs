@@ -191,7 +191,7 @@ public sealed class FluxSchnellTests
         var parameters = new Runtime.RunParameters();
         parameters.Symbols[DiffusionGraphs.BatchSymbol] = 1;
         compiled.Run(parameters);
-        var segments = compiled.Segments.OfType<Vulkan.VulkanSegment>().ToList();
+        var segments = compiled.Segments.OfType<Runtime.IProfiledSegment>().ToList();
         foreach (var segment in segments)
         {
             segment.ResetProfile();

@@ -7,7 +7,7 @@ namespace Sharplight.Shaders.Lowering;
 /// (with hazard info), and where segment inputs/outputs/states live. Vulkan/CUDA/Metal providers
 /// only allocate buffers, create pipelines and replay the launches.
 /// </summary>
-public sealed class KernelProgram
+internal sealed class KernelProgram
 {
     /// <summary>All buffers; <see cref="BufferDecl.Id"/> is the index.</summary>
     public required IReadOnlyList<BufferDecl> Buffers { get; init; }

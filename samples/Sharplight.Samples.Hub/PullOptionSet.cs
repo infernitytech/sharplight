@@ -48,7 +48,7 @@ public sealed class PullOptionSet(bool explicitPull)
 
     /// <param name="parseResult">The parsed command line.</param>
     /// <param name="precompile">Creates the precompile target when precompiling is enabled; receives the log callback.</param>
-    public PullSettings Read(ParseResult parseResult, Func<Action<string>, PrecompileTarget?> precompile)
+    public PullSettings Read(ParseResult parseResult, Func<Action<string>, PullPrecompile?> precompile)
     {
         bool enabled = !parseResult.GetValue(_noPrecompile);
         return new PullSettings(

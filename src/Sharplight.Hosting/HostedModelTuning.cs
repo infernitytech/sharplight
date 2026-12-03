@@ -84,6 +84,13 @@ public class HostedModelTuning
     public Models.PackageGraphs? PackageGraphs { get; set; }
 
     /// <summary>
+    /// Where speech recognizers with a log-mel front end compute their features: <c>auto</c> (built-in default; the graph when the model's
+    /// first device is a CUDA GPU, otherwise the host), <c>host</c> or <c>graph</c> (on the model's devices); see
+    /// <see cref="Tasks.TaskLoadOptions.AudioFeatureExtraction"/>. Other models ignore it. The toggle <c>SHARPLIGHT_AUDIO_FEATURES</c> overrides it.
+    /// </summary>
+    public Tasks.AudioFeatureExtraction? AudioFeatureExtraction { get; set; }
+
+    /// <summary>
     /// Unload the model after it served nothing for this long (it reloads on demand); zero = never, as is unset (the built-in default). JSON: a number
     /// of seconds, or a span such as <c>"90s"</c>, <c>"10m"</c>, <c>"1h"</c> or <c>"00:10:00"</c>.
     /// </summary>
@@ -115,29 +122,10 @@ public class HostedModelTuning
     public int? MinStepTokens { get; set; }
 
     /// <summary>
-    /// When the floor of the adaptive step budget (<see cref="MinStepTokens"/>) applies (<see cref="Llm.Serving.EngineOptions.StepFloor"/>:
-    /// <c>waves</c>, <c>always</c>, <c>full</c>); unset = the engine's default (<c>waves</c>).
-    /// </summary>
-    public Llm.Serving.StepFloorPolicy? StepFloor { get; set; }
-
-    /// <summary>
-    /// Rows per sequence holding a slot that the adaptive step budget allows (<see cref="Llm.Serving.EngineOptions.BatchTokensPerSequence"/>); unset =
-    /// the engine's default (48).
-    /// </summary>
-    public int? StepRowsPerSequence { get; set; }
-
-    /// <summary>
     /// Paged KV cache: how requests are admitted when the pool runs short (<see cref="Llm.Serving.EngineOptions.KvAdmission"/>: <c>queue</c> waits for
     /// room, <c>preempt</c> admits and preempts the newest running sequences); unset = the engine's default (<c>queue</c>).
     /// </summary>
     public Llm.Serving.KvAdmissionPolicy? KvAdmission { get; set; }
-
-    /// <summary>
-    /// Whether prompt-bearing steps may be padded to shape buckets so that recorded steps are reused (<see cref="Llm.Serving.EngineOptions.StepShapeBuckets"/>;
-    /// the engine pads only on devices that record step shapes and where the pad rows cost less than a recording,
-    /// <see cref="Llm.Serving.EngineOptions.PricedStepShapes"/>); unset = the engine's default (on).
-    /// </summary>
-    public bool? StepShapeBuckets { get; set; }
 
     /// <summary>Draft length of prompt-lookup speculation; 0 (built-in default) disables it.</summary>
     public int? NgramDraftTokens { get; set; }

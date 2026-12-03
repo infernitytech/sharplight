@@ -33,9 +33,9 @@ public sealed class SpeechPackageTests : IDisposable
         }
 
         string package = Path.Combine(_directory, name + ".slm");
-        TestHost.Converter.Convert(source, package);
+        TestHost.Packages.Convert(source, package);
 
-        var info = ModelPackageReader.Open(package);
+        var info = ModelPackage.Inspect(package);
         Assert.True(info.Definition.HasDescription);
         var description = info.Definition.Description;
         Assert.Equal(ModelKinds.SpeechRecognition, description.Kind);
@@ -75,8 +75,8 @@ public sealed class SpeechPackageTests : IDisposable
         }
 
         string package = Path.Combine(_directory, name + ".slm");
-        TestHost.Converter.Convert(source, package);
-        var description = ModelPackageReader.Open(package).Definition.Description;
+        TestHost.Packages.Convert(source, package);
+        var description = ModelPackage.Inspect(package).Definition.Description;
         Assert.Equal(ModelKinds.SpeechRecognition, description.Kind);
         Assert.Contains(description.Components, c => c.Role == ModelComponentRoles.FeatureExtractor);
 
@@ -103,8 +103,8 @@ public sealed class SpeechPackageTests : IDisposable
         }
 
         string package = Path.Combine(_directory, "cohere-transcribe.slm");
-        TestHost.Converter.Convert(source, package);
-        var definition = ModelPackageReader.Open(package).Definition;
+        TestHost.Packages.Convert(source, package);
+        var definition = ModelPackage.Inspect(package).Definition;
         Assert.Equal(ModelKinds.SpeechRecognition, definition.Description.Kind);
         Assert.True(definition.Metadata.ContainsKey(SpeechKeys.ChunkSeconds));
 
@@ -129,16 +129,16 @@ public sealed class SpeechPackageTests : IDisposable
         }
 
         string package = Path.Combine(_directory, "tiny.en.slm");
-        TestHost.Converter.Convert(source, package);
+        TestHost.Packages.Convert(source, package);
         var logs = new List<string>();
         var vulkan = new VulkanProvider();
         var devices = vulkan.GetDevices();
         var device = devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0];
-        await PackagePrecompiler.PrecompileAsync(package, vulkan, device, new PrecompileOptions { Log = logs.Add },
-            cancellationToken: TestContext.Current.CancellationToken);
+        await TestHost.Packages.PrecompileAsync(package, [PrecompileTarget.Device(vulkan, device)], new PrecompileOptions(), new MessageLog(logs),
+            TestContext.Current.CancellationToken);
         Assert.Contains(logs, l => l.Contains("Component 'encoder'", StringComparison.Ordinal));
         Assert.Contains(logs, l => l.Contains("Component 'decoder'", StringComparison.Ordinal));
-        Assert.NotEmpty(ModelPackageReader.Open(package).ArtifactSets);
+        Assert.NotEmpty(ModelPackage.Inspect(package).ArtifactSets);
 
         var result = await Transcribe(package, "vulkan", WavFile.Read(SpeechEnvironment.Jfk), new SpeechRecognitionOptions());
         Assert.Contains("ask not what your country can do for you", result.Text, StringComparison.Ordinal);
@@ -164,5 +164,17 @@ public sealed class SpeechPackageTests : IDisposable
             });
         await using var provider = services.BuildServiceProvider();
         return await provider.GetRequiredService<ISpeechRecognizer>().TranscribeAsync(audio, options);
+    }
+
+    /// <summary>Collects the plain messages of a package operation, synchronously.</summary>
+    private sealed class MessageLog(List<string> lines) : IProgress<PackageProgress>
+    {
+        public void Report(PackageProgress value)
+        {
+            if (value is not PrecompileProgress)
+            {
+                lines.Add(value.Message);
+            }
+        }
     }
 }

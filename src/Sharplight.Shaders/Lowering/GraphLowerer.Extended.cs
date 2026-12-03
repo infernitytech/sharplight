@@ -9,7 +9,7 @@ namespace Sharplight.Shaders.Lowering;
 /// Registry of the ops whose kernels are generated per node from their attributes: linear attention, deformable convolution, Unique,
 /// TF-IDF n-gram counting and the classical machine-learning ops (decision forests, one-vs-one voting, numeric label encoding) and long DFTs.
 /// </summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     private static string[] ExtendedOpNames => ["LinearAttention", "DeformConv", "Unique", "TfIdf", "TreeEnsemble", "OneVsOne", "LabelEncode", "Dft", "Conv1d", "ConvTranspose1d", "Interpolate1d", "Lstm", "SequenceConv2d", "RelativeAttention", "RoundNvfp4"];
     private static readonly HashSet<string> s_extendedOps = [.. ExtendedOpNames];

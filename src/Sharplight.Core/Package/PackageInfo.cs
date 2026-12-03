@@ -2,7 +2,7 @@ namespace Sharplight.Package;
 
 /// <summary>
 /// Everything about a package file short of its weight bytes and artifact entry bytes: produced by
-/// <see cref="ModelPackageReader.Open"/>. A snapshot: the file is closed when it is returned. Thread-safe.
+/// <see cref="ModelPackage.Inspect"/>. A snapshot: the file is closed when it is returned. Thread-safe.
 /// </summary>
 public sealed class PackageInfo
 {
@@ -78,6 +78,6 @@ public sealed class PackageInfo
     /// </summary>
     public IReadOnlyList<UnreadableArtifactSetInfo> UnreadableArtifactSets { get; }
 
-    /// <summary>Bytes <see cref="ModelPackage.Compact"/> would remove (superseded or stripped sets, old section tables).</summary>
+    /// <summary>Bytes <see cref="PackageTools.Compact"/> would remove (superseded or stripped sets, retired sections, old section tables).</summary>
     public long ReclaimableBytes { get; }
 }

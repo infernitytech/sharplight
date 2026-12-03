@@ -7,7 +7,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Cache of <see cref="HasGroupedFp8Weights"/>.</summary>
     private bool? _groupedFp8Weights;

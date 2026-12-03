@@ -1,5 +1,4 @@
 using Sharplight.Imaging;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Vision;
 
 namespace Sharplight.Embeddings.Tests;
@@ -69,7 +68,7 @@ public class VisualRetrievalTests
             if (format == "slm")
             {
                 package = Path.Combine(Path.GetTempPath(), $"sharplight-visual-{model}-{Guid.NewGuid():N}.slm");
-                TestHost.Converter.Convert(path, package);
+                TestHost.Packages.Convert(path, package);
                 path = package;
             }
 
@@ -79,7 +78,7 @@ public class VisualRetrievalTests
             var m = Assert.IsAssignableFrom<IVisualDocumentEmbedder>(client);
             Assert.DoesNotContain(Sharplight.Models.WellKnown.DecodeGraph, loaded.Definition.Graphs.Keys);
             var queries = reference.GetProperty("queries").EnumerateArray().Select(t => t.GetString()!).ToList();
-            var q = await m.EmbedQueriesAsync(queries, cancellationToken: ct);
+            var q = await m.EmbedAsync(queries, new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query }, ct);
             var p = await m.EmbedImagesAsync([Page(0), Page(1), Page(2), Page(3)], ct);
 
             var (queryCos, _, _, _) = Compare(q.Embeddings, reference.GetProperty("query_tokens"), reference.GetProperty("query_vectors"), 1, "query");
@@ -88,7 +87,7 @@ public class VisualRetrievalTests
             if (reference.TryGetProperty("document_tokens", out var documentTokens))
             {
                 // Text documents that are not encoded like queries.
-                var d = await m.EmbedDocumentsAsync(queries, cancellationToken: ct);
+                var d = await m.EmbedAsync(queries, cancellationToken: ct);
                 var (documentCos, _, _, _) = Compare(d.Embeddings, documentTokens, reference.GetProperty("document_vectors"), 1, "document");
                 Assert.True(documentCos > 0.999, $"text document min cosine {documentCos:F6}");
             }

@@ -23,7 +23,7 @@ namespace Sharplight.Architectures;
 /// <c>enc_output.{weight,bias}</c>, <c>enc_output_norm</c>, <c>enc_class_head</c>, <c>enc_box_head.j</c>, <c>query_feat</c> and <c>reference_embed</c> ([queries, ..]), and the
 /// decoder's as for <c>rt_detr</c> (<c>decoder.layers.i.*</c>, <c>decoder.norm</c>, <c>decoder.query_pos.j</c>, <c>class_head</c>, <c>box_head.j</c>).
 /// </remarks>
-public sealed class RfDetrAdapter : IModelAdapter
+internal sealed class RfDetrAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "rf_detr";

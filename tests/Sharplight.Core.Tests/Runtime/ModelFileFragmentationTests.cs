@@ -41,6 +41,41 @@ public sealed class ModelFileFragmentationTests : IDisposable
     }
 
     [Fact]
+    public void FreshFileNotYetWrittenBackIsMeasured()
+    {
+        // #1128: a file still in the page cache was one DELALLOC extent on btrfs (no extents counted) until Measure passed FIEMAP_FLAG_SYNC.
+        Assert.SkipUnless(ModelFileFragmentation.IsSupported, "extents are counted on macOS and Linux only");
+        string path = Path.Combine(_dir, "unsynced.bin");
+        var bytes = new byte[8 << 20];
+        new Random(1128).NextBytes(bytes);
+        File.WriteAllBytes(path, bytes);
+
+        var result = ModelFileFragmentation.Measure(path);
+        Assert.SkipWhen(result is null, "the test folder's filesystem has no FIEMAP");
+        Assert.NotNull(result);
+        Assert.Equal(8L << 20, result.ScannedBytes);
+        Assert.InRange(result.Extents, 1, 64);
+        Assert.False(result.IsFragmented);
+    }
+
+    [Fact]
+    public void CompressibleFreshFileIsNullOrWhole()
+    {
+        // btrfs with compress= stores compressible data as 128 KiB ENCODED extents: such a file says nothing about the disk and gives null;
+        // filesystems without compression measure it like any other file.
+        Assert.SkipUnless(ModelFileFragmentation.IsSupported, "extents are counted on macOS and Linux only");
+        string path = Path.Combine(_dir, "compressible.bin");
+        File.WriteAllBytes(path, new byte[8 << 20]);
+
+        var result = ModelFileFragmentation.Measure(path);
+        if (result is not null)
+        {
+            Assert.False(result.IsFragmented);
+            Assert.True(result.ScannedBytes == 0 || result.Extents >= 1);
+        }
+    }
+
+    [Fact]
     public void ScanStopsAtMaxBytes()
     {
         Assert.SkipUnless(ModelFileFragmentation.IsSupported, "extents are counted on macOS and Linux only");

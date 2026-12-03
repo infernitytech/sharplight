@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using System.Text.Json;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Models;
@@ -35,9 +36,10 @@ internal static class WanFolder
 
     /// <summary>Opens the folder as a canonical source.</summary>
     /// <param name="path">The pipeline folder.</param>
-    public static ModelSource Open(string path)
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch)
     {
-        var tensors = new CheckpointTensors();
+        var tensors = new CheckpointTensors(torch);
         var resources = new List<IDisposable>();
         try
         {
@@ -78,7 +80,7 @@ internal static class WanFolder
 
             resources.AddRange(tensors.Resources);
             var t5 = HasWeights(path, "text_encoder")
-                ? FluxSource.AddT5Folder(Path.Combine(path, "text_encoder"), Path.Combine(path, "tokenizer"), weights, resources, TextEncoderPrefix)
+                ? FluxSource.AddT5Folder(Path.Combine(path, "text_encoder"), Path.Combine(path, "tokenizer"), weights, resources, torch, TextEncoderPrefix)
                 : new Dictionary<string, object>();
             string schedulerPath = Path.Combine(path, "scheduler", "scheduler_config.json");
             string indexPath = Path.Combine(path, "model_index.json");

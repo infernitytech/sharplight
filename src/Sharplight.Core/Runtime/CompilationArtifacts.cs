@@ -8,16 +8,16 @@ namespace Sharplight.Runtime;
 /// Thread-safe.
 /// </summary>
 /// <param name="stored">Artifact sets stored with the model, or <see langword="null"/>.</param>
-public sealed class CompilationArtifacts(ICompilationCacheStore? stored = null)
+public sealed class CompilationArtifacts(IArtifactSetStore? stored = null)
 {
     private readonly Lock _lock = new();
     private readonly Dictionary<IComputeDevice, ICompilationCache?> _devices = new(ReferenceEqualityComparer.Instance);
     /// <summary>Recording sets by target id; devices with equal descriptors (two identical GPUs' code tier) share one.</summary>
-    private readonly Dictionary<string, CompilationCache> _sets = new(StringComparer.Ordinal);
-    private readonly List<CompilationCache> _order = [];
+    private readonly Dictionary<string, ArtifactSet> _sets = new(StringComparer.Ordinal);
+    private readonly List<ArtifactSet> _order = [];
 
     /// <summary>The stored sets the caches are seeded from, or <see langword="null"/>.</summary>
-    public ICompilationCacheStore? Stored => stored;
+    public IArtifactSetStore? Stored => stored;
 
     /// <summary>
     /// The cache <paramref name="device"/> compiles with; <see langword="null"/> when the device declares no
@@ -45,9 +45,9 @@ public sealed class CompilationArtifacts(ICompilationCacheStore? stored = null)
 
     /// <summary>
     /// The sets recorded so far, as they are (without device-level state, see <see cref="Export"/>): e.g. to report how many entries
-    /// came from the stored sets (<see cref="CompilationCache.FallbackHits"/>).
+    /// came from the stored sets (<see cref="ArtifactSet.FallbackHits"/>).
     /// </summary>
-    public IReadOnlyList<CompilationCache> Recorded
+    public IReadOnlyList<ArtifactSet> Recorded
     {
         get
         {
@@ -64,7 +64,7 @@ public sealed class CompilationArtifacts(ICompilationCacheStore? stored = null)
     /// (the device-specific stage of each device's provider).
     /// </summary>
     /// <param name="tiers">Only sets of these tiers (<see cref="ArtifactTiers"/>), or <see langword="null"/> for all.</param>
-    public IReadOnlyList<CompilationCache> Export(IReadOnlySet<string>? tiers = null)
+    public IReadOnlyList<ArtifactSet> Export(IReadOnlySet<string>? tiers = null)
     {
         lock (_lock)
         {
@@ -106,7 +106,7 @@ public sealed class CompilationArtifacts(ICompilationCacheStore? stored = null)
     {
         ArgumentNullException.ThrowIfNull(providers);
         var byName = providers.GroupBy(p => p.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
-        List<(IComputeDevice Device, CompilationCache Set)> work = [];
+        List<(IComputeDevice Device, ArtifactSet Set)> work = [];
         lock (_lock)
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -188,28 +188,24 @@ public sealed class CompilationArtifacts(ICompilationCacheStore? stored = null)
     }
 
     /// <summary>
-    /// Stored sets <paramref name="device"/> may consult for <paramref name="target"/>: those whose descriptor matches
-    /// (<see cref="ArtifactTarget.Matches"/>), plus legacy kernel sets (<see cref="ArtifactTiers.Mixed"/>) stored for the device's
-    /// <see cref="IComputeDevice.CompilationTarget"/>. Newest first.
+    /// Stored sets a device may consult for <paramref name="target"/>: those whose descriptor matches (<see cref="ArtifactTarget.Matches"/>).
+    /// Newest first.
     /// </summary>
-    public static IReadOnlyList<StoredArtifactSet> Matching(ICompilationCacheStore store, IComputeDevice device, ArtifactTarget target)
-        => [.. store.ArtifactSets.Where(s => target.Matches(s.Descriptor) || IsLegacyFor(s, device, target))];
+    /// <param name="store">The stored sets (e.g. a package's).</param>
+    /// <param name="target">One of the device's <see cref="IComputeDevice.ArtifactTargets"/>.</param>
+    public static IReadOnlyList<StoredArtifactSet> Matching(IArtifactSetStore store, ArtifactTarget target)
+        => [.. store.ArtifactSets.Where(s => target.Matches(s.Descriptor))];
 
-    private static bool IsLegacyFor(StoredArtifactSet set, IComputeDevice device, ArtifactTarget target)
-        => set.Tier == ArtifactTiers.Mixed
-            && ArtifactDescriptor.Get(set.Descriptor, ArtifactDescriptorKeys.Provider) == target.Provider
-            && ArtifactDescriptor.Get(set.Descriptor, ArtifactDescriptorKeys.Target) == device.CompilationTarget;
-
-    private CompilationCache SetFor(IComputeDevice device, ArtifactTarget target)
+    private ArtifactSet SetFor(IComputeDevice device, ArtifactTarget target)
     {
         if (!_sets.TryGetValue(target.Id, out var set))
         {
             // Lookup order: the model's own sets, then the device's artifact store, then compile (recorded into both). Only portable
             // code goes through the store here: device code in the store (driver state such as a pipeline cache covering every model
             // used on the device) is consulted by the device itself and never recorded into, or exported with, a model's sets.
-            var fallbacks = stored is null ? [] : Matching(stored, device, target).Select(s => s.Entries);
+            var fallbacks = stored is null ? [] : Matching(stored, target).Select(s => s.Entries);
             var shared = target.Tier == ArtifactTiers.Code ? device.ArtifactStore?.SetFor(target).Entries : null;
-            set = new CompilationCache(target.Descriptor, fallbacks, shared);
+            set = new ArtifactSet(target.Descriptor, fallbacks, shared);
             _sets[target.Id] = set;
             _order.Add(set);
         }

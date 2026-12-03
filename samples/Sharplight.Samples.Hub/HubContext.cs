@@ -16,7 +16,7 @@ public sealed class HubContext : IDisposable
         _http = HubClientOptions.CreateHttpClient();
         Hub = new HubClient(_http, options);
         Store = new ModelStore(storeRoot);
-        Puller = new ModelPuller(Hub, new FileDownloader(_http, options), Store, runtime.Converter);
+        Puller = new ModelPuller(Hub, new FileDownloader(_http, options), Store, runtime.Packages);
     }
 
     public HubClient Hub { get; }

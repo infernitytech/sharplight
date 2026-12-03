@@ -4,7 +4,6 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
-using Sharplight.Llm.Serving.Speculative;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -72,6 +71,7 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             Experts = settings.Experts.Clone(),
             MatrixPrecision = settings.MatrixPrecision,
             Adapter = { PackageGraphs = settings.PackageGraphs },
+            AudioFeatureExtraction = settings.AudioFeatureExtraction,
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
             Slots = Math.Max(1, settings.Slots),
@@ -102,14 +102,11 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
                 PrefixCache = settings.PrefixCache,
                 MaxBatchTokens = settings.StepTokens ?? 0,
                 MinBatchTokens = settings.MinStepTokens ?? new EngineOptions().MinBatchTokens,
-                StepFloor = settings.StepFloor ?? new EngineOptions().StepFloor,
-                BatchTokensPerSequence = settings.StepRowsPerSequence ?? new EngineOptions().BatchTokensPerSequence,
                 KvAdmission = settings.KvAdmission ?? new EngineOptions().KvAdmission,
-                StepShapeBuckets = settings.StepShapeBuckets ?? new EngineOptions().StepShapeBuckets,
                 SpeculationMaxBatch = settings.SpeculationMaxBatch,
                 RequestFinished = LogFailures(context),
             },
-            Speculator = settings.NgramDraftTokens > 0 ? _ => new NgramSpeculator(settings.NgramDraftTokens) : null,
+            NgramDraftTokens = settings.NgramDraftTokens,
             MtpDraftTokens = settings.MtpDraftTokens,
             DraftMinConfidence = settings.DraftMinConfidence,
             Service = new ModelServiceOptions

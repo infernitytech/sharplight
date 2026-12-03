@@ -9,9 +9,9 @@ namespace Sharplight.Package;
 /// Rebuilds the graphs of an existing package with this engine's architecture adapters from the package's stored weights and canonical
 /// metadata (the registered architecture adapters), and writes the result, in place or as a new package: graph corrections of a newer
 /// Sharplight reach a package without its original source file, and the KV cache type or context length can be changed. Weights and
-/// attachments are carried over unchanged; precompiled artifact sets are kept unless <see cref="PackageRebuildOptions.KeepArtifacts"/> is off.
+/// attachments are carried over unchanged; precompiled artifact sets are kept unless <see cref="PackageWriteOptions.KeepArtifacts"/> is off.
 /// </summary>
-public static class PackageRebuilder
+internal static class PackageRebuilder
 {
     /// <summary>Rebuilds <paramref name="path"/> and writes the result.</summary>
     /// <param name="loader">The model loader whose registered architectures rebuild the graphs.</param>
@@ -21,14 +21,19 @@ public static class PackageRebuilder
     /// place; the input is only replaced after the new package was written completely.
     /// </param>
     /// <param name="options">Options, or <see langword="null"/> for the defaults.</param>
+    /// <param name="progress">Receives messages, or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Cancels before the write and between weights.</param>
     /// <exception cref="FileNotFoundException">The package does not exist.</exception>
     /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
     /// <exception cref="NotSupportedException">The package cannot be rebuilt (built from format-specific data packages do not store, such as an ONNX graph, or no adapter builds its architecture).</exception>
-    public static PackageRebuildResult Rebuild(ModelLoader loader, string path, string? destinationPath = null, PackageRebuildOptions? options = null)
+    public static PackageRebuildResult Rebuild(ModelLoader loader, string path, string? destinationPath, PackageBuildOptions? options, IProgress<PackageProgress>? progress,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        var log = PackageProgress.Log(progress);
         ArgumentNullException.ThrowIfNull(loader);
         ArgumentException.ThrowIfNullOrEmpty(path);
-        options ??= new PackageRebuildOptions();
+        options ??= new PackageBuildOptions();
         if (!File.Exists(path))
         {
             throw new FileNotFoundException($"Package '{path}' does not exist.", path);
@@ -47,9 +52,9 @@ public static class PackageRebuilder
                 ContextLength = options.ContextLength,
                 OptimizeGraphs = options.OptimizeGraphs,
             };
-            var rebuilt = GraphOptimizer.PrepareForLoad(loader.Architectures.Rebuild(file.Definition, adapterOptions), options.OptimizeGraphs, options.Log);
+            var rebuilt = GraphOptimizer.PrepareForLoad(loader.Architectures.Rebuild(file.Definition, adapterOptions), options.OptimizeGraphs, log);
             var rebuildTime = stopwatch.Elapsed;
-            var artifacts = ReadArtifacts(path, file.ArtifactSets.Count, options);
+            var artifacts = ReadArtifacts(path, file.ArtifactSets.Count, options, log);
             stopwatch.Restart();
             var finalPath = inPlace ? path : destinationPath!;
             if (inPlace)
@@ -58,7 +63,7 @@ public static class PackageRebuilder
                 var temporary = path + ".rebuilt";
                 try
                 {
-                    ModelPackage.Save(temporary, rebuilt, artifacts, options.Log);
+                    ModelPackage.Save(temporary, rebuilt, artifacts, progress, cancellationToken);
                     file.Dispose();
                     File.Move(temporary, path, overwrite: true);
                 }
@@ -70,7 +75,7 @@ public static class PackageRebuilder
             }
             else
             {
-                ModelPackage.Save(destinationPath!, rebuilt, artifacts, options.Log);
+                ModelPackage.Save(destinationPath!, rebuilt, artifacts, progress, cancellationToken);
             }
 
             return new PackageRebuildResult(finalPath, rebuilt.Graphs.Count, previous, rebuilt.BuildRecord!, artifacts.Count,
@@ -83,7 +88,7 @@ public static class PackageRebuilder
     }
 
     /// <summary>The package's artifact sets, read into memory so they survive closing the mapping, unless dropped.</summary>
-    private static IReadOnlyList<CompilationCache> ReadArtifacts(string path, int stored, PackageRebuildOptions options)
+    private static IReadOnlyList<ArtifactSet> ReadArtifacts(string path, int stored, PackageWriteOptions options, Action<string>? log)
     {
         if (stored == 0)
         {
@@ -92,7 +97,7 @@ public static class PackageRebuilder
 
         if (!options.KeepArtifacts)
         {
-            options.Log?.Invoke($"Dropping the {stored} artifact set(s) of the package.");
+            log?.Invoke($"Dropping the {stored} artifact set(s) of the package.");
             return [];
         }
 

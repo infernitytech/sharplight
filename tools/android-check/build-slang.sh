@@ -20,11 +20,10 @@
 # the kernel compiler unavailable (precompiled kernels only), as before. libc++ is linked statically: the libraries need only
 # libc / libm / libdl (checked below).
 #
-# slang-glslang is optional at run time: it holds SPIRV-Tools, which Slang loads for spirv-opt (default optimization level), linking and
-# validation, and without it Slang emits its own SPIR-V and logs "failed to load downstream compiler 'spirv-opt'". Slang opens it as
-# libslang-glslang-<version>.so, but the SlangShaderSharp package ships libslang-glslang.so, so the desktop never loads it either (#849):
-# leaving it out gives the device the desktop's SPIR-V byte for byte (tools/android-check/slang-compare.sh) and saves 7 MB. WITH_GLSLANG=1
-# builds it under the name Slang opens, for the day the desktop loads it too.
+# slang-glslang is not needed at run time: it holds SPIRV-Tools, which Slang loads for spirv-opt (default optimization level), linking and
+# validation. Sharplight compiles SPIR-V at optimization level 0, which never loads it, and no package ships it (#1112): leaving it out
+# gives the device the desktop's SPIR-V byte for byte (tools/android-check/slang-compare.sh) and saves 7 MB. Slang opens it as
+# libslang-glslang-<version>.so; WITH_GLSLANG=1 builds it under that name, for experiments with spirv-opt.
 #
 # Needs git, cmake >= 3.26, ninja, a host C++ compiler (gcc / clang), curl + unzip for the NDK; ~8 min on 48 cores (generators
 # ~3 min, each ABI ~3 min).

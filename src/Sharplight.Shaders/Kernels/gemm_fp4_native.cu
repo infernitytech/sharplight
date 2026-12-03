@@ -26,7 +26,7 @@
 // F4_PERSIST: gridDim.x persistent blocks (a 1-D grid of at most the tile count) walk the tiles blockIdx.x, + gridDim.x, ... as one
 // pipeline over all their K steps, so a tile's first stages load under the previous tile's last products and store.
 //
-// F4_TMA (implies F4_PERSIST; prompt tiles, DeviceFeatures.TensorCopies, benchmarks.md section 335): one thread of an extra copy warp
+// F4_TMA (implies F4_PERSIST; prompt tiles, DeviceFeatures.TensorCopies, benchmarks.md section 338): one thread of an extra copy warp
 // fills the stages by tensor copies (cp.async.bulk.tensor) instead of cp.async copies of every thread: per stage one box of the tile's
 // activation records (160-byte rows: codes, scales and padding, unswizzled) and one of each weight matrix's steps (160-byte rows from
 // the 32-byte boundary at or before the step: an NVFP4 step starting on a sector's second half lands 16 bytes into its row, as above).

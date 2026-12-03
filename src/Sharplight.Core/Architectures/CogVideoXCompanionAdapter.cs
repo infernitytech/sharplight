@@ -13,7 +13,7 @@ namespace Sharplight.Architectures;
 /// which a transformer-only file does not record. The parts are merged into the canonical source, which <see cref="CogVideoXAdapter"/> builds,
 /// so the model is rebuilt for other sizes and saved as one <c>.slm</c> like a complete checkpoint.
 /// </summary>
-public sealed class CogVideoXCompanionAdapter : ICompositeModelAdapter
+internal sealed class CogVideoXCompanionAdapter : ICompositeModelAdapter
 {
     private const string Prefix = CogVideoXAdapter.Architecture + ".";
     private const string Transformer = Prefix + "transformer.";
@@ -81,7 +81,7 @@ public sealed class CogVideoXCompanionAdapter : ICompositeModelAdapter
             OwnedResources = resources,
             Path = primary.Path,
             FormatData = primary.FormatData,
-            CompilationCaches = primary.CompilationCaches,
+            Artifacts = primary.Artifacts,
         };
         return new CogVideoXAdapter().Build(new ModelSourceSet { Primary = merged }, options);
     }

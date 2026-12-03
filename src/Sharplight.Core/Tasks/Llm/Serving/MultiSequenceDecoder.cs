@@ -20,7 +20,7 @@ namespace Sharplight.Llm.Serving;
 /// <see cref="Truncate"/> then keeps any prefix of it, and the slot's next step replays the kept rows before its own.
 /// Create with <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>. Not thread-safe.
 /// </summary>
-public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
+internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
 {
     private static readonly SamplingRow?[] s_noSampling = [];
     private readonly CompiledModel _compiled;

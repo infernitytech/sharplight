@@ -23,7 +23,7 @@ namespace Sharplight.Architectures;
 /// patch convolution, kernel patch × 3 patch) and the attentional feature fusion's 1 × 1 convolutions with their batch norms folded,
 /// <c>audio.fusion.{local,global}.{1,2}.{weight,bias}</c>.
 /// </remarks>
-public sealed class ClapAdapter : IModelAdapter
+internal sealed class ClapAdapter : IModelAdapter
 {
     /// <summary>The attachment holding the mel filter bank.</summary>
     public const string MelFiltersAttachment = "feature-extractor/mel-filters";

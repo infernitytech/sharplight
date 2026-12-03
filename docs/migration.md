@@ -32,6 +32,10 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
 
 ### Changed behavior and defaults
 
+- **Version 1 kernel sets are no longer read** (#1094): the KSET sections of version 1 packages held only recompilable kernels. They are now
+  skipped like an unknown section kind (inspection lists them as kind `4`), never used by loads, and dropped from the section table by
+  the next rewrite (appending artifact sets, stripping, compacting). Weights, graphs and metadata of version 1 packages stay readable;
+  precompile such a package again to store its kernels as artifact sets.
 - **CPU threads on Arm64 big.LITTLE processors** (#32): on Linux / Android Arm64 hosts whose cores differ in capacity (phones, some
   Arm laptops and boards), CPU devices opened without `DeviceOptions.Threads` now use one thread per performance core instead of one
   per logical processor; homogeneous hosts (Arm servers, x86, macOS) are unchanged. Set `SHARPLIGHT_CPU_THREADS` or `DeviceOptions.Threads`
@@ -54,9 +58,12 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   string literal or registers its own importer under one of the old ids updates the string.
 - **Pickle limits reach every importer** (#1089): `TorchCheckpointOptions` configured in the container (`services.Configure<TorchCheckpointOptions>`)
   now apply to every importer that reads PyTorch pickles (Chatterbox, ACE-Step, XTTS, Kokoro, SNAC, SeedVR, CosyVoice, VoxCpm, F5-TTS / Vocos,
-  Hugging Face, GLiNER, Qwen2.5-Omni token2wav, Hunyuan3D, super-resolution, TripoSR); before, several built their own defaults, and
+  Hugging Face, GLiNER, Qwen2.5-Omni token2wav, Hunyuan3D, super-resolution, TripoSR, Diffusers (#1122: single-file `.ckpt` / `.pt` / `.pth`
+  checkpoints, `pytorch_model*.bin` components of diffusers folders, Stable Audio)); before, several built their own defaults, and
   `AddHuggingFaceImporter()` overwrote a user's `HuggingFaceImportOptions.PyTorch` with the container's value. XTTS's inert module prefixes are
-  added to the configured ones. The Diffusers importer's pickle path still uses the defaults (#1122).
+  added to the configured ones, and so are the Diffusers importer's (Lightning, numpy). `DiffusersImporter` takes the limits as a constructor
+  parameter (`new DiffusersImporter(TorchCheckpointOptions? torch = null)`; `AddDiffusersImporter()` passes the container's value), so the
+  parameterless constructor is gone as a binary signature (source-compatible).
 - **`AddHuggingFaceImporter()` registers only the Hugging Face importers** (#1089): it no longer adds the super-resolution and TripoSR importers
   (`AddSharplightImporters()` still registers them; alone: `AddSuperResolutionImporter()` / `AddTripoSrImporter()`).
 - **Speech log-mel features on the GPU under CUDA** (#817): `TaskLoadOptions.AudioFeatureExtraction` has a new default,
@@ -125,6 +132,13 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   `ChatOptions.AdditionalProperties["enable_thinking"]`: thinking comes from `ChatOptions.Reasoning` (effort `None` = off, any other = on)
   or `SharplightChatClientOptions.DefaultReasoning`, and stays off without either. On a Gemma 4 chat template the built-in tool-call parsing
   uses only the Gemma 4 parser (before, the JSON and XML parsers were also tried on Gemma 4 blocks).
+
+- **Serving engine tuning keys** (#1093): the hosting JSON keys `stepFloor`, `stepRowsPerSequence` and `stepShapeBuckets` (defaults and
+  per model), the CLI's serve options for the step floor and rows per sequence and Studio's *Step floor* / *Step rows* load options are
+  gone. Their engine settings are measurement switches now and are set process-wide through feature toggles (hosting `featureToggles`, CLI
+  `--toggle`): `SHARPLIGHT_STEP_FLOOR_WAVES` (`1` waves, `0` always, `full`), `SHARPLIGHT_STEP_ROWS_PER_SEQUENCE=n` and the new
+  `SHARPLIGHT_STEP_SHAPE_BUCKETS=0|1`. The defaults are unchanged. A configuration file that still has one of the keys fails to bind
+  where unknown keys are rejected; remove the key.
 
 ### C API (ABI 2)
 
@@ -236,7 +250,7 @@ Collections on options (#1081): options classes that bind from configuration exp
 | `UltralyticsAdapter` | internal; `AddUltralyticsImporter()` registers it | source / binary |
 
 **Sharplight.Core: one model type, one load path** (#1080, docs/api-review-0.6.md area 1). `TaskModel` is the only loaded-model type;
-`LlmModel` and `SpanScorer` are views constructed from it. The model path is `TaskLoadOptions.ModelPath` (no separate path parameter).
+`LlmModel` is a view constructed from it (the span scorer became a task client in #1086, below). The model path is `TaskLoadOptions.ModelPath` (no separate path parameter).
 
 | Old (0.5) | New (0.6) | Kind |
 |---|---|---|
@@ -245,9 +259,9 @@ Collections on options (#1081): options classes that bind from configuration exp
 | `LlmModel.Load(loader, ModelSourceSet sources, options, token)` | `new LlmModel(TaskModel.Load(loader, sources, options, token))` | source / binary |
 | `LlmModel.LoadHeader(loader, path, options, token)` | `new LlmModel(TaskModel.Load(loader, loader.OpenHeader(path, options.Auxiliary), options, token))` | source / binary |
 | `LlmModel.FromTaskModel(model)` | `new LlmModel(model, leaveOpen: true)` (the view shares `TaskModel.Artifacts` now, also when the options set none) | source / binary |
-| — | `LlmModel.Model`, `SpanScorer.Model`: the `TaskModel` behind the view | addition |
-| `LlmModel.ExportCompilation(tiers)`, `TaskModel.ExportCompilation(tiers)`, `SpanScorer.ExportCompilation(tiers)` | `model.Artifacts.Export(tiers)` (`TaskModel.Artifacts`; `LlmModel.Artifacts` is the same object) | source / binary |
-| `SpanScorer.Load(loader, path, SpanScorerLoadOptions)` | `new SpanScorer(TaskModel.Load(loader, options))` with `options.ModelPath = path` | source / binary |
+| — | `LlmModel.Model`: the `TaskModel` behind the view | addition |
+| `LlmModel.ExportCompilation(tiers)`, `TaskModel.ExportCompilation(tiers)`, `SpanScorer.ExportCompilation(tiers)` (`SpanScorer`: see #1086 below) | `model.Artifacts.Export(tiers)` (`TaskModel.Artifacts`; `LlmModel.Artifacts` is the same object) | source / binary |
+| `SpanScorer.Load(loader, path, SpanScorerLoadOptions)` | an `ISpanScorer` task client (#1086 below) | source / binary |
 | `TaskModel.Compile(graph, bounds, maxTokens, contextLength)` and the overload with a `CancellationToken` | one method: `Compile(graph, symbolBounds = null, maxTokens = null, contextLength = null, cancellationToken = default)` | binary; source where the token was passed positionally after fewer arguments |
 | `TaskModel.CompileComponent` (4 overloads) | one method: `CompileComponent(role, graph = null, symbolBounds = null, dimensions = null, cancellationToken = default)`; pass a token by name (`cancellationToken: token`) when `dimensions` is not given | binary; source for `CompileComponent(role, graph, bounds, token)` |
 | `ModelLoader.Build(path, auxiliary, options)` | `loader.Build(loader.Open(path, auxiliary), options)` | source / binary |
@@ -365,8 +379,45 @@ Left for after 0.6: the positional `Fit` records (`MachineProfile`, `FitConfigur
 | `InferenceEngine.GenerateAsync(GenerationRequest, …)` (streams) | `InferenceEngine.GenerateStreamingAsync` | source / binary |
 | `ModelService.StartChat(ChatRequest, …)`, `ModelService.StartCompletion(CompletionRequest, …)` | `ModelService.Submit(ChatRequest, …)` / `Submit(CompletionRequest, …)` (the verb of `InferenceEngine.Submit`) | source / binary |
 
+**Embeddings, reranking, classification, span scoring** (#1086, the 0.6 API review area 7). The task kinds that are not text generation
+leave `Sharplight.Llm`: `Sharplight.Llm.Embeddings` → `Sharplight.Embeddings` (text embedding, reranking, multi-vector and sparse
+embedding), `Sharplight.Llm.Classification` → `Sharplight.Classification`, `Sharplight.Llm.Scoring` → `Sharplight.Scoring` (type names
+unchanged unless listed). Results are `{Kind}Result`; a result's item list is named after its items (`Embeddings`, `Predictions`,
+`Entities`, `Scores`); a result for one input has `TokenCount`, a batch result `TokenCounts` (per input) and `TotalTokens`. Queries vs
+documents is one option on every embedder: `InputType` (`EmbeddingInputType.Query` / `Document`). Signatures that take the moved types
+change with them (source compatible with the new `using`, binary breaks): `PromptSegment`, `PromptSegmentRole` (now `Sharplight.Scoring`),
+AspNetCore's `AddSharplightEmbeddings(ITextEmbedder, ...)`, `AddSharplightReranker(ITextReranker, ...)`, `RetrievalModels.Embedders` /
+`Rerankers`, the classification registrations and `ClassificationModels`, and Extensions.AI's `SharplightEmbeddingGenerator(ITextEmbedder, ...)`.
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `using Sharplight.Llm.Embeddings;` / `.Classification;` / `.Scoring;` | `using Sharplight.Embeddings;` / `Sharplight.Classification;` / `Sharplight.Scoring;` | source / binary |
+| `TextClassification`, `TokenClassification`, `EntityExtraction` (the per-text results of `ITextClassifier`, `IZeroShotTextClassifier`, `ITokenClassifier`, `IEntityExtractor`) | `TextClassificationResult`, `TokenClassificationResult`, `EntityExtractionResult` | source / binary |
+| `TokenEntity` (token classification) and `ExtractedEntity` (entity extraction) | one record `TextEntity(Label, Score, Text, Start, End, int? TokenIndex = null)`; `TokenIndex` is null for extracted entities | source / binary |
+| `TextEmbeddingResult.Vectors`, `SparseEmbeddingResult.Vectors` | `.Embeddings` (as `MultiVectorEmbeddingResult.Embeddings`) | source / binary |
+| `TextEmbeddingOptions.Prefix` (literal text instead of a named prompt) | removed: put literal text in the input (`"query: " + text`); `Prompt` names one of the model's prompts | source / binary |
+| `TextEmbeddingOptions { Prompt = "query" }` for queries | `TextEmbeddingOptions { InputType = EmbeddingInputType.Query }` (the model's "query" prompt; `Document` picks "document", else "passage"); `Prompt` still names any prompt and takes precedence | addition |
+| `SparseEmbeddingOptions.Query` (bool) | `SparseEmbeddingOptions.InputType` (`EmbeddingInputType?`, null = documents) | source / binary |
+| `IMultiVectorEmbedder.EmbedQueriesAsync(queries, options, token)` / `EmbedDocumentsAsync(documents, options, token)` | `EmbedAsync(texts, new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query }, token)` (null / `Document` = documents) | source / binary |
+| `ITextEmbedder.Tokenize(text, options)`, `ISparseEmbedder.Tokenize(text, options)` / `TokenText(index)`, `IMultiVectorEmbedder.Tokenize(text, query, options)` (synchronous, on async clients) | `Tokenizer` (`ITokenizer`) on the three interfaces: `embedder.Tokenizer.Encode(text)` (without the client's prompt / marker), `TokenText(i)` → `Tokenizer.TokenString(i)` | source / binary |
+| `SparseVector(int[] indices, float[] values)` kept the caller's arrays | `SparseVector(ReadOnlySpan<int>, ReadOnlySpan<float>)` copies them (arrays and collection expressions convert) | binary; behavior |
+| `TextEmbeddingLoadDefaults.Apply(options)` / `TextEmbeddingLoadDefaults.MaxBatchTokens` | the registrations (`AddTextEmbedder`, ...) and the hosting loader apply the encoder defaults themselves; for a load by hand `var options = TaskLoadOptions.ForKind(ModelKinds.TextEmbedding)` (8192 tokens per batch, F16 matrices on GPUs) | source / binary |
+| `PackedModelLoadOptions` | removed (no users; its batch settings are the encoder defaults of `TaskLoadOptions.ForKind`) | source / binary |
+| `SpanScorer` (a synchronous class: `new SpanScorer(model)`, `Score(segments)`, `Score(SpanPrompt)`, `Encode`, `Tokenizer`, `HeadType`, `Model`, `Definition`) | the task client `ISpanScorer` (kind `ModelKinds.SpanScoring`, `"span-scoring"`): `services.AddSpanScorer(o => ...)`, or `TaskClientProvider.Create<ISpanScorer>(model)`; `await scorer.ScoreAsync(segments, options, token)`; the model through `GetService(typeof(TaskModel))`. Hosted as a `TaskModel` model with `"task": "span-scoring"` (detected from its graphs when no task is named) | source / binary |
+| `SpanScorerLoadOptions` (`MaxQuestions` 64, `MaxOptions` 512) | removed: `TaskLoadOptions` (`TaskLoadOptions.ForKind(ModelKinds.SpanScoring)`); the graph is compiled for 64 questions and 512 options (`ISpanScorer.MaxQuestions` / `MaxOptions`) | source / binary |
+| `SpanScoreResult` | `SpanScoringResult` | source / binary |
+| `SpanQuestionKind` | `QuestionKind` | source / binary |
+| `SpanPrompt`, `SpanQuestion`, `SpanOption` (the tokenized prompt) | internal: pass `PromptSegment`s to `ScoreAsync`; `SpanScoringOptions.ParseSpecialTokens` replaces `Encode(segments, parseSpecial)` | source / binary |
+| `TaskKindClients.UsesEncoderDefaults(kind)` (Sharplight.Hosting) | `TaskLoadOptions.ForKind(kind)` | source / binary |
+
+New: `EmbeddingInputType`, `TextEmbeddingOptions.InputType`, `MultiVectorEmbeddingOptions.InputType`, `ITextEmbedder.Tokenizer`,
+`ISparseEmbedder.Tokenizer`, `IMultiVectorEmbedder.Tokenizer` / `EmbedAsync`, `TaskLoadOptions.ForKind`, `ModelKinds.SpanScoring`,
+`ISpanScorer`, `SpanScoringOptions`, `AddSpanScorer`. Behavior: `input_type` on `/v1/embeddings` and the Extensions.AI embedding
+generator now sets `InputType` (a "passage" prompt counts as the document prompt; another `input_type` that names one of the model's
+prompts still selects it).
+
 Since 0.5 (not in a published version before): `TimeSeriesColumn.Values` (`ReadOnlyMemory<float>`), `SparseVector.Indices` / `Values`
-(`ReadOnlyMemory<int>` / `ReadOnlyMemory<float>`; the constructor still takes arrays), `EncodedMedia.Embeddings` (`ReadOnlyMemory<float>`)
+(`ReadOnlyMemory<int>` / `ReadOnlyMemory<float>`; the constructor takes spans and copies them since #1086), `EncodedMedia.Embeddings` (`ReadOnlyMemory<float>`)
 and `Sharplight.ImageCodecs.DecodedImage.Pixels` (`ReadOnlyMemory<byte>`) changed the same way.
 
 **HTTP server, Microsoft.Extensions.AI, Distributed** (#1088, area 9 of docs/api-review-0.6.md: one way to serve a model, registrations
@@ -460,6 +511,71 @@ The native loaders are process-wide and load once: a library option takes effect
 first load; a different value afterwards throws `InvalidOperationException`. Toggles parse alike (#1091): `SHARPLIGHT_FP8_BLOCK_SCALED`
 takes `on` / `off` (an empty value is unset everywhere), `SHARPLIGHT_SSD_SEGMENTS=off` turns the segments off instead of failing,
 `SHARPLIGHT_COMPILE_THREADS` and `SHARPLIGHT_EXPERT_PREDICT_RANKS` / `_MASS` ignore malformed values.
+
+**Package API** (#1094, area 15 of the 0.6 API review: one name for artifact sets, the package operations as one service with progress and
+cancellation, `ModelPackage.Inspect`, version 1 kernel sets retired)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `ModelConverter` | `PackageTools`: the one service of every package operation (singleton of `AddPackageImporter()` and every importer / architecture registration); `Convert(...)` gains `IProgress<PackageProgress>? progress` and a `CancellationToken` | source / binary |
+| `PackageOptimizer.Optimize(path, dst, options)` | `packages.Optimize(path, dst, options, progress, ct)` (`PackageOptimizer` is internal) | source / binary |
+| `PackageQuantizer.Quantize(path, dst, options)`, `PackageQuantizer.Plan(definition, options)` | `packages.Quantize(path, dst, options, progress, ct)`; the plan: `PackageQuantizeOptions.DryRun` (`PackageQuantizer` is internal) | source / binary |
+| `PackageRebuilder.Rebuild(loader, path, dst, PackageRebuildOptions)`, `PackageRebuildOptions` | `packages.Rebuild(path, dst, PackageBuildOptions, progress, ct)` (the loader is the service's) | source / binary |
+| `PackagePrecompiler.PrecompileAsync` (four overloads: providers / providers + `DeviceProfileTarget`s / provider + device / provider + profile), `DeviceProfileTarget` | `packages.PrecompileAsync(path, targets, options, progress, ct)` with `PrecompileTarget.AllDevices(provider)`, `PrecompileTarget.Device(provider, device)`, `PrecompileTarget.Profile(provider, profile)` (`PackagePrecompiler` is internal) | source / binary |
+| `PackagePrecompileException` (a single device or profile that failed) | removed: every failed target is in `PackagePrecompileResult.Skipped` with `Failed = true`, its error a progress message; a profile its provider does not compile for is skipped instead of throwing `NotSupportedException` | source / binary |
+| `PackagePrecompileReport`, `PackagePrecompileReport.Failures` | `PackagePrecompileResult`; `Skipped.Where(s => s.Failed)` | source / binary |
+| `CodeSetSummary` (also the type of `DevicePrecompileResult.Portable` / `DeviceCode` and its constructor) | `ArtifactSetSummary` | source / binary |
+| `ModelPackage.AddArtifacts`, `Strip`, `RemoveArtifactSets`, `Compact` | `packages.AddArtifacts`, `Strip`, `RemoveArtifactSets`, `Compact` (each with `progress` and a `CancellationToken`) | source / binary |
+| `ModelPackage.Save(path, definition, artifacts, Action<string>? log)` | `Save(path, definition, artifacts, IProgress<PackageProgress>? progress, CancellationToken)` | source / binary |
+| `ModelPackageReader.Open(path)`, `ModelPackageReader.SectionKinds` | `ModelPackage.Inspect(path)`, `ModelPackage.SectionKinds` | source / binary |
+| `ConversionOptions.Log`, `PackageOptimizeOptions.Log`, `PackageQuantizeOptions.Log`, `PrecompileOptions.Log`, `PrecompileOptions.Progress` | the operation's `IProgress<PackageProgress>`; precompilation reports `PrecompileProgress` (now a `PackageProgress`, with the kernel counts in `Kernels`) and plain messages | source / binary |
+| `ConversionOptions.KvCacheType` (`DataType`, default f16) | `DataType?` on the new base `PackageBuildOptions` (null = f16, or the package source's own); `ConversionOptions : PackageBuildOptions : PackageWriteOptions` (`KeepArtifacts`); `PackageOptimizeOptions` and `PackageQuantizeOptions` derive from `PackageWriteOptions` | source / binary |
+| `CompilationCache` | `ArtifactSet` (`ModelPackage.ReadArtifactSets`, `CompilationArtifacts.Recorded` / `Export`, `CodeSet.ToArtifactSet()` return it); `ICompilationCache` / `FileCompilationCache` keep their names (the driver-level key/value cache) | source / binary |
+| `ICompilationCacheStore` | `IArtifactSetStore` (`ArtifactStore`, `CompilationArtifacts.Stored`, `PortableCompilationRequest.Stored`, `IExecutionProvider.CompletePortableCodeAsync` / `StoreDeviceCodeAsync`, `ArtifactCompatibility.Check`) | source / binary |
+| `ModelSource.CompilationCaches` | `ModelSource.Artifacts` | source / binary |
+| `PortableCodeSet.FromArtifactSet(CompilationCache)`, `new ModelPuller(hub, downloader, store, ModelConverter)` | the same with `ArtifactSet` / `PackageTools` | source / binary |
+| `CompilationArtifacts.Matching(store, device, target)` | `Matching(store, target)` | source / binary |
+| `ArtifactCompatibility.IdOf(descriptor)` | `ArtifactDescriptor.Id(descriptor)` | source / binary |
+| `ArtifactTiers.Mixed`, `ArtifactDescriptorKeys.LegacyKernelSetKind`, `ArtifactSetInfo.IsLegacy`, `IComputeDevice.CompilationTarget` | removed with the version 1 kernel sets (see "Changed behavior") | source / binary |
+| `Sharplight.Hub.PrecompileTarget(providers, options, progress)`, `PullOptions.Precompile` | `PullPrecompile(targets, options, progress)` (`IReadOnlyList<PrecompileTarget>`, `IProgress<PackageProgress>`) | source / binary |
+
+**Serving engine surface** (#1093, area 14 of docs/api-review-0.6.md: one way to build an engine, the decoders, speculators and prompt
+assembly internal). The engine comes from `LlmModel.CreateEngine(ChatModelOptions)` (slots, KV cache, `EngineOptions`, speculation,
+micro-batches, image / audio input), the same engine a hosted chat model serves. Custom speculators and the token-level media path are no
+longer public.
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `new InferenceEngine(model.CreateBatchDecoder(slots, ...), model.Tokenizer, options)`, `new InferenceEngine(IReadOnlyList<IBatchDecoder>, ...)` | `model.CreateEngine(new ChatModelOptions { Slots = slots, KvCacheTokens = ..., MicroBatches = ..., Engine = options })` | source / binary |
+| `LlmModel.CreateBatchDecoder(...)`, `IBatchDecoder`, `MultiSequenceDecoder`, `SessionBatchDecoder`, `SequenceInput`, `EmbeddingRun` | internal (`LlmModel.CreateEngine`) | source / binary |
+| `new ModelService(engine, chatTemplate, options, images[, audio])` | `new ModelService(engine, options)`: the model's chat template and the image / audio prompts come with an engine from `CreateEngine` (`ModelServiceOptions.ChatTemplate` still overrides the template) | source / binary |
+| `LlmModel.CreateSession`, `InferenceSession`, `Generator` (single-sequence generation over raw logits) | `LlmModel.CreateTextGenerator()` (`ITextGenerator.GenerateAsync` / `GenerateStreamingAsync`), or `CreateEngine` | source / binary |
+| `ChatModelOptions.Speculator` (`Func<LlmModel, ISpeculator?>`), `EngineOptions.Speculator` | `ChatModelOptions.NgramDraftTokens` (n-gram drafts; `MtpDraftTokens` keeps precedence for models with a draft head). A `SpeculationMode` enum as the review suggested would have needed a second draft count for the fallback that hosting, the CLI and Studio all use, so the two counts stay | source / binary |
+| `NgramSpeculator`, `MtpSpeculator`, `BlockDraftSpeculator`, `ISpeculator`, `SpeculationRequest`, `LlmModel.CreateMtpSpeculator` | internal (`ChatModelOptions.NgramDraftTokens`, `MtpDraftTokens`, `DraftMinConfidence`) | source / binary |
+| `EngineOptions.StepFloor`, `BatchTokensPerSequence`, `BatchTokensGranule`, `TileAwarePrompts`, `PricedPromptChunks`, `SmallChunkRowsPerSequence`, `StepShapeBuckets`, `PricedStepShapes`, `PrepareDecodeSteps`, `FairShareHalfLife`; `StepFloorPolicy` | internal (defaults unchanged; process-wide toggles, see "Changed behavior") | source / binary |
+| `GenerationRequest.PromptContent`, `PromptMedia`, `PromptPositions`, `NextPosition`, `PromptMediaWeights`, `PromptLookahead`, `BypassPrefixCache`; `PromptLayout`, `PromptMedia`, `PromptContentKey`, `MediaContent`, `EncodedMedia`, `IMediaEncoder`, `ImagePrompts`, `AudioPrompts`, `LlmModel.CreateAudioPrompts` | internal: image and audio input go through `ModelService` (chat parts) over an engine created with `ChatModelOptions.ImageInput` / `AudioInput` | source / binary |
+| `HostedModelTuning.StepFloor`, `StepRowsPerSequence`, `StepShapeBuckets` (`Sharplight.Hosting`) | removed (toggles, see "Changed behavior") | source / binary |
+| `ChatOutputParser`, `ChatOutputParserOptions`, `Gemma4Values`, `JsonClr` | internal (used by `ModelService`, `Sharplight.Extensions.AI` and `Sharplight.AspNetCore`) | source / binary |
+
+**Core internals sweep** (#1096, API review area 17): types only the engine's own packages use became internal (with
+`InternalsVisibleTo` for the providers, importers and tests that need them). Third-party execution providers and architectures are not
+a 0.x goal; the extension interfaces (`IExecutionProvider`, `IComputeDevice`, `ICompiledSegment`, `IModelAdapter`, `ICompositeModelAdapter`,
+`IMultimodalArchitecture`) stay public.
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| Architectures: `AceStepAdapter`, `BiRefNetAdapter`, `ChromaAdapter`, `ChromaCompanionAdapter`, `ClapAdapter`, `CompanionSlot`, `ConformerAsrAdapter`, `ConvNextClassifierAdapter`, `Da3DepthAdapter`, `DacAdapter`, `DecoderAdapter`, `DemucsAdapter`, `DepthEstimationAdapter`, `DepthMemoryAdapter`, `DetrAdapter`, `DiffusionCompanionAdapter`, `Eagle3DraftHead`, `EncodecAdapter`, `EncoderAdapter`, `EncoderDecoderAdapter`, `Flux2Adapter`, `Flux2CompanionAdapter`, `FluxAdapter`, `FluxCompanionAdapter`, `HiggsAudioCodecAdapter`, `HunyuanVideoAdapter`, `HunyuanVideoCompanionAdapter`, `HybridAdapter`, `ImageEncoderAdapter`, `ImageTextAdapter`, `Krea2Adapter`, `Krea2CompanionAdapter`, `LatentDecoderAdapter`, `LatentDiffusionAdapter`, `LtxAdapter`, `LtxCompanionAdapter`, `MbConvClassifierAdapter`, `MimiAdapter`, `MusicGenAdapter`, `NemotronHAdapter`, `PpDocLayoutAdapter`, `Qwen35Adapter`, `Qwen35Multimodal`, `Qwen3TtsCodecAdapter`, `QwenImage21Adapter`, `QwenImage21CompanionAdapter`, `QwenImageAdapter`, `QwenImageCompanionAdapter`, `ResNetClassifierAdapter`, `RfDetrAdapter`, `RrdbNetAdapter`, `RtDetrAdapter`, `Rwkv6Adapter`, `Rwkv7Adapter`, `Sam2Adapter`, `Sd3Adapter`, `Sd3CompanionAdapter`, `SegformerAdapter`, `SharedKvDraftHead`, `SileroVadAdapter`, `StableAudio3Adapter`, `StableAudioAdapter`, `SwinIrAdapter`, `WanAdapter`, `WanCompanionAdapter`, `Wav2Vec2CtcAdapter`, `YolosAdapter`, `ZImageAdapter`, `ZImageCompanionAdapter` | internal; `services.AddBuiltinArchitectures()` registers them, models load through the importers | source / binary |
+| Graph passes: `ConstantFolding`, `CommonSubexpressionElimination`, `DeadNodeElimination`, `IdentityElimination`, `ViewChainSimplification`, `IGraphPass`; `GraphOptimizer` constructor, `Passes`, `CreateDefaultPasses`, `PipelineId`, `OptimizedProperty`, `DisableEnvironmentVariable`, `MaxRounds` | internal; `GraphOptimizer.Default`, `Optimize`, `IsOptimized`, `PrepareForLoad` stay (`SHARPLIGHT_NO_GRAPH_OPT` still disables the phase) | source / binary |
+| `MultiSequence`, `SamplingHead`, `RecurrentRollback`, `RecurrentSnapshots` | internal (graph helpers of the batch decoders) | source / binary |
+| Jinja: `JinjaEnvironment`, `JinjaTemplate`, `JinjaDict`, `JinjaJson`, `JinjaValue`, `CallArgs`, `FilterFunction`, `TestFunction`; `ChatTemplate(source, bos, eos, JinjaEnvironment? environment)`, `ChatTemplate.Environment`, `ChatTemplate.CreateDefaultEnvironment()` | internal; `new ChatTemplate(source, bosToken, eosToken)` (custom filters and tests are no longer registrable) | source / binary |
+| Provider helpers: `SharedArena<T>`, `SharedArenaBuffer<T>`, `SharedWeights`, `SharedWeightLease<T>`, `WeightBufferKey`, `LoadProgressCounter`, `SegmentIoPlan`, `ExpertReadTuning`, `ExpertAdmission`, `ActivationRangeProbe`; `CompileOptions.SharedWeights` / `SegmentIo`, `LlmModel.SharedWeights`, `TaskModel.SharedWeights` | internal (the models share weights between their compilations themselves) | source / binary |
+| `VulkanSegment`, `MetalSegment`, `CudaSegment` (public for profiling) | internal; profile through `IProfiledSegment` (`compiled.Segments.OfType<IProfiledSegment>()`: `Profile`, `LastGpuMs`, `ProfileData`, `ResetProfile()`, `ProfileReport(top)`, `Stats(tokens)`, `Schedule(tokens)`) | source / binary |
+| `CudaException` (raw `CUresult`) | internal; failed work of a CUDA segment throws `DeviceExecutionException` (device losses stay `DeviceLostException`), the driver's code is in the inner exception | source / behavior |
+| Sharplight.Shaders: `SlangCompiler`, `KernelCompiler`, `Bindings`, `BufferDecl`, `BufferKind`, `BufferRange`, `CompileStatistics`, `CompiledKernel`, `FloatArg`, `Grid`, `KernelArg`, `KernelCompilationException`, `KernelLaunch`, `KernelProgram`, `KernelVariant`, `LibraryKernel`, `LoweringOptions`, `PointerArg`, `ShaderTarget`, `ShaderTypes`, `SymbolArg`, `TensorRef`, `UIntArg`, `WeightRepack`, `WeightRepacker` and the rest of `Sharplight.Shaders.Lowering` | internal (used by the GPU providers only); `KernelCompilerUnavailableException` stays public | source / binary |
+| Importer helpers: `LatentAttentionWeights`, `AdapterTokenTable`, `CodebookWeight` (and `WeightInfo.Codebook`), `RopeScaling`, `IStoredBlockEncoding` (and `IWeightSource.TryGetEncodedFileRange`), `OcrRecognitionTasks`, `WeightPatches` | internal | source / binary |
+| DSP and graph builders: `OverlapAdd`, `Window`, `HtkMelFilterBank`, `SlaneyMelFilterBank`, `PositionGridResampling`, `DiffusionGraphs`, `VideoDiffusionGraphs` | internal (the graph contracts are documented in api-overview.md / model-support.md by their names and values) | source / binary |
+| Storage seams: `StorageSelection`, `StoragePointer`, `StorageWriteProbe`; `StorageEnvironment.GetVariable` / `CanWrite` setters | internal (the getters stay public; tests set them through `InternalsVisibleTo`) | source / binary |
+| `WellKnown.ClassifierLabels` (`"classifier_labels"`, the label count) | `WellKnown.ClassifierLabelCount` (same key; `CanonicalKeys.ClassifierLabels` is the label names) | source |
 
 ## 0.4 → 0.5
 

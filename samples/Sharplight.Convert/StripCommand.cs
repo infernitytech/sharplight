@@ -1,11 +1,10 @@
 using System.CommandLine;
-using Sharplight.Package;
 using Sharplight.Samples;
 
 namespace Sharplight.Convert;
 
 /// <summary><c>strip &lt;slm&gt; [--provider] [--tier]</c>: removes artifact sets from a package.</summary>
-internal sealed class StripCommand
+internal sealed class StripCommand(SampleRuntime runtime)
 {
     private readonly Argument<string> _package = PackageArgument.Create();
 
@@ -33,11 +32,11 @@ internal sealed class StripCommand
         command.SetAction(CommandRunner.Guard((parseResult, _) =>
         {
             var path = PackageArgument.Require(parseResult.GetValue(_package)!);
-            int removed = ModelPackage.Strip(path, parseResult.GetValue(_provider), parseResult.GetValue(_tier));
+            int removed = runtime.Packages.Strip(path, parseResult.GetValue(_provider), parseResult.GetValue(_tier));
             Console.WriteLine($"Removed {removed} artifact set(s) from {path}.");
             if (parseResult.GetValue(_compact))
             {
-                CompactCommand.Compact(path, Console.Out);
+                CompactCommand.Compact(runtime.Packages, path, Console.Out);
             }
 
             return Task.FromResult(ExitCodes.Success);

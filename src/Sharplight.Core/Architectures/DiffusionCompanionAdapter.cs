@@ -9,7 +9,7 @@ namespace Sharplight.Architectures;
 /// such as the VAE's latent scaling, stay the primary's). The merged source is built by the family's adapter, so the model is rebuilt for
 /// other sizes and saved as one package like a complete checkpoint.
 /// </summary>
-public abstract class DiffusionCompanionAdapter : ICompositeModelAdapter
+internal abstract class DiffusionCompanionAdapter : ICompositeModelAdapter
 {
     /// <summary>Canonical architecture of a stand-alone CLIP text encoder source (weights without prefix, metadata <c>clip_text_encoder.*</c>).</summary>
     public const string ClipTextArchitecture = "clip_text_encoder";
@@ -110,7 +110,7 @@ public abstract class DiffusionCompanionAdapter : ICompositeModelAdapter
             OwnedResources = resources,
             Path = primary.Path,
             FormatData = primary.FormatData,
-            CompilationCaches = primary.CompilationCaches,
+            Artifacts = primary.Artifacts,
         };
         // Add-ons (a tiny autoencoder, a ControlNet) are namespaced and join the merged source as they are.
         return BuildMerged(DiffusionAddOns.Merge(merged, sources.Auxiliary, AcceptsControlNet), options);

@@ -23,7 +23,6 @@ internal sealed partial class ArtifactSetViewModel : ObservableObject
         Provider = set.Provider;
         Tier = set.Tier;
         Kind = set.Kind;
-        IsLegacy = set.IsLegacy;
         EntryCount = set.EntryCount;
         TotalBytes = set.TotalBytes;
         SectionOffset = set.Offset;
@@ -41,20 +40,17 @@ internal sealed partial class ArtifactSetViewModel : ObservableObject
         EntrySummary = ByteFormat.Count(_allEntries.Count, "entry", "entries");
     }
 
-    /// <summary>Section name (descriptor id, or the device target of a version 1 kernel set).</summary>
+    /// <summary>Section name (descriptor id).</summary>
     public string Id { get; }
 
     /// <summary>Execution provider.</summary>
     public string Provider { get; }
 
-    /// <summary>Tier (<c>code</c>, <c>binary</c>, <c>mixed</c>).</summary>
+    /// <summary>Tier (<c>code</c>, <c>binary</c>, or one a provider defines).</summary>
     public string Tier { get; }
 
     /// <summary>Artifact kind (e.g. <c>spirv</c>, <c>pipeline-cache</c>).</summary>
     public string Kind { get; }
-
-    /// <summary>Whether this is a version 1 kernel set (KSET).</summary>
-    public bool IsLegacy { get; }
 
     /// <summary>Number of entries.</summary>
     public int EntryCount { get; }
@@ -70,27 +66,25 @@ internal sealed partial class ArtifactSetViewModel : ObservableObject
 
     /// <summary>
     /// The precompilation stage the set holds: portable code (code tier, generated for a device profile), device code (binary tier,
-    /// compiled by one device's driver) or the mixed kernel sets of version 1 packages.
+    /// compiled by one device's driver), or the tier itself for one a provider defines.
     /// </summary>
     public string Stage => Tier switch
     {
         ArtifactTiers.Code => "Portable code",
         ArtifactTiers.Binary => "Device code",
-        ArtifactTiers.Mixed => "Legacy kernels",
         _ => Tier,
     };
 
-    /// <summary>Sort order of <see cref="Stage"/>: portable, device, legacy, others.</summary>
+    /// <summary>Sort order of <see cref="Stage"/>: portable, device, others.</summary>
     public int StageOrder => Tier switch
     {
         ArtifactTiers.Code => 0,
         ArtifactTiers.Binary => 1,
-        ArtifactTiers.Mixed => 2,
-        _ => 3,
+        _ => 2,
     };
 
     /// <summary><c>provider · stage</c> for the list.</summary>
-    public string Heading => IsLegacy ? $"{Provider} · {Stage} · version 1" : $"{Provider} · {Stage}";
+    public string Heading => $"{Provider} · {Stage}";
 
     /// <summary>Kind, entry count and size for the list.</summary>
     public string Label => $"{Kind} · {ByteFormat.Count(EntryCount, "entry", "entries")} · {ByteFormat.Format(TotalBytes)}";

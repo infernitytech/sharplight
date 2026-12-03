@@ -27,7 +27,7 @@ public sealed class DiffusersDownloadRealTests
         using var http = HubClientOptions.CreateHttpClient();
         var options = HubClientOptions.FromEnvironment();
         var store = new ModelStore(directory.Path);
-        var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), store, EngineServices.From(TestHost.Services).Converter);
+        var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), store, EngineServices.From(TestHost.Services).Packages);
 
         var result = await puller.PullAsync(ModelReference.Parse(Repository), cancellationToken: ct);
 

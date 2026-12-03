@@ -22,7 +22,7 @@ namespace Sharplight.Architectures;
 /// (1 − <c>hidden_dropout_prob</c>) into the head's weight. The input planes are in the checkpoint's channel order (the importer reverses the stem's input
 /// channels where the model was trained on BGR).
 /// </remarks>
-public sealed class PpLcNetClassifierAdapter : IModelAdapter
+internal sealed class PpLcNetClassifierAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "pp_lcnet_cls";

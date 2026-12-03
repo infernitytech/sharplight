@@ -94,21 +94,33 @@ internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
     {
         // When the emulated drive finished this thread's previous read (Stopwatch ticks), on its own clock.
         long free = 0;
-        foreach (var (read, batch, submitted) in _queue.GetConsumingEnumerable())
+        // macOS: a kqueue for timers the kernel does not coalesce (MacTimerNative), only where the drive is emulated.
+        int kq = OperatingSystem.IsMacOS() && (_ticksPerByte > 0 || _latencyTicks > 0) ? MacTimerNative.KQueue() : -1;
+        try
         {
-            try
+            foreach (var (read, batch, submitted) in _queue.GetConsumingEnumerable())
             {
-                long done = ReadFully(read);
-                if (_ticksPerByte > 0 || _latencyTicks > 0)
+                try
                 {
-                    free = Throttle(Math.Max(submitted, free), done);
-                }
+                    long done = ReadFully(read);
+                    if (_ticksPerByte > 0 || _latencyTicks > 0)
+                    {
+                        free = Throttle(Math.Max(submitted, free), done, kq);
+                    }
 
-                batch.CompleteRead(done);
+                    batch.CompleteRead(done);
+                }
+                catch (Exception e)
+                {
+                    batch.FailRead(e);
+                }
             }
-            catch (Exception e)
+        }
+        finally
+        {
+            if (kq >= 0)
             {
-                batch.FailRead(e);
+                MacTimerNative.Close(kq);
             }
         }
     }
@@ -116,8 +128,9 @@ internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
     /// <summary>
     /// Holds a read of <paramref name="bytes"/> that the emulated drive started at <paramref name="started"/> (its submission, or its thread's
     /// previous read's due time) until the emulated channel has delivered it and its latency has passed; returns that due time.
+    /// <paramref name="kq"/> is the thread's kqueue on macOS (-1: none).
     /// </summary>
-    private long Throttle(long started, long bytes)
+    private long Throttle(long started, long bytes, int kq)
     {
         long due = started + _latencyTicks;
         if (_ticksPerByte > 0)
@@ -131,11 +144,18 @@ internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
 
         // Sleep to the due time (a real read blocks its thread): spinning the last milliseconds of every read on 32-64 threads took the
         // cores the compute needs, and yielding on a loaded host gave the time slice away for milliseconds (docs/benchmarks.md section 156).
-        // Thread.Sleep has whole milliseconds; Linux sleeps to the microsecond.
+        // Thread.Sleep has whole milliseconds; Linux sleeps to the microsecond. macOS coalesces the sleeps of a process at utility or
+        // background QoS (an agent runner, a launchd job) by up to ~150 ms, which made a 20 ms read take 45 ms or more (issue #1142); a
+        // critical kqueue timer keeps to the microsecond.
         long* request = stackalloc long[2];
         while (Stopwatch.GetTimestamp() is var now && now < due)
         {
             long ticks = due - now;
+            if (kq >= 0 && MacTimerNative.Sleep(kq, (long)(ticks * (1e9 / Stopwatch.Frequency))))
+            {
+                continue;
+            }
+
             if (OperatingSystem.IsLinux() && Environment.Is64BitProcess)
             {
                 long ns = (long)(ticks * (1e9 / Stopwatch.Frequency));
