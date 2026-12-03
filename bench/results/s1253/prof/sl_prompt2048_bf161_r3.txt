@@ -1,0 +1,39 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 10 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+256x8: 281.4 ms; recorded True replayed False record 7.0 submit 0.0 wait 268.2 gpu 275.6
+[run 2] 0+256x8: 273.8 ms; recorded False replayed True record 0.0 submit 3.6 wait 269.9 gpu 270.2
+[run 3] 0+256x8: 276.3 ms; recorded False replayed True record 0.0 submit 0.1 wait 276.0 gpu 276.0
+[run 4] 0+256x8: 277.5 ms; recorded False replayed True record 0.0 submit 0.1 wait 277.1 gpu 277.1
+| 0 | 2048 (8) | 281.4 | 758 / 0 | 276.11 / 278.29, 275.95; mean 278.73 ± 2.52 |  |
+--- profile mixed 0+256x8 (greedy)
+GPU time 2767.13 ms
+  1144.386 ms  41.4%    640x  min   1708.6 us  matmul2 [5120→17408]x2 f8e4m3_b128g fused[Silu,Mul] fp8 e4m3 out gemm_fp8_tma T=2048,U=8,R=8,empty_runs=0|2,3
+   584.392 ms  21.1%    640x  min    863.7 us  matmul [17408→5120] f8e4m3_b128g fp8 gemm_fp8_tma T=2048,U=8,R=8,empty_runs=0|2,3
+   384.201 ms  13.9%    480x  min    726.5 us  matmul [5120→10240+6144] f8e4m3_b128g fp8 native gemm_fp8_tma T=2048,U=8,R=8,empty_runs=0|2,3
+   205.568 ms   7.4%    640x  min    289.5 us  matmul [6144→5120] f8e4m3_b128g fp8 gemm_fp8_tma T=2048,U=8,R=8,empty_runs=0|2,3
+   114.234 ms   4.1%    160x  min    672.4 us  matmul [5120→12288+1024+1024] f8e4m3_b128g fp8 native gemm_fp8_tma T=2048,U=8,R=8,empty_runs=0|2,3
+    83.200 ms   3.0%   1280x  min     50.4 us  fused[Add]+RmsNorm main T=2048,U=8,R=8,empty_runs=0|2,3
+    57.561 ms   2.1%    480x  min    104.0 us  delta_chunk delta_chunk_rows T=2048,U=8,R=8,empty_runs=0|2,3
+    46.113 ms   1.7%    480x  min     92.4 us  conv1d conv1d_tokens T=2048,U=8,R=8,empty_runs=0|2,3
+    39.102 ms   1.4%    480x  min     64.8 us  delta_chunk delta_chunk_prep T=2048,U=8,R=8,empty_runs=0|2,3
+    22.469 ms   0.8%    480x  min     40.2 us  RmsNorm+fused[Silu,Mul] main T=2048,U=8,R=8,empty_runs=0|2,3
+    17.788 ms   0.6%    480x  min     31.2 us  matmul [5120→96] f16 split-k gemm_cm2 T=2048,U=8,R=8,empty_runs=0|2,3
+    16.656 ms   0.6%     10x  min   1655.6 us  matmul [5120→248320] f16 skinny gemm_sk T=2048,U=8,R=8,empty_runs=0|2,3
+    14.439 ms   0.5%    160x  min     78.3 us  attention attn_prefill_native T=2048,U=8,R=8,empty_runs=0|2,3
+    11.192 ms   0.4%    160x  min     60.3 us  fused[Sigmoid,Mul] main T=2048,U=8,R=8,empty_runs=0|2,3
+     8.932 ms   0.3%    160x  min     53.6 us  rope+qkv+cache_write rope_qkv T=2048,U=8,R=8,empty_runs=0|2,3
+     3.915 ms   0.1%    160x  min     20.9 us  matmul [6144→5120] f8e4m3_b128g x→fp8 quantize_fp8 T=2048,U=8,R=8,empty_runs=0|2,3
+     3.184 ms   0.1%    480x  min      6.0 us  delta_rule delta_rule T=2048,U=8,R=8,empty_runs=0|2,3
+     3.063 ms   0.1%    480x  min      4.9 us  matmul split-k reduce splitk_reduce T=2048,U=8,R=8,empty_runs=0|2,3
+     2.463 ms   0.1%    480x  min      3.8 us  batch[fused[Sigmoid] fused[Add,Softplus,Mul]] main T=2048,U=8,R=8,empty_runs=0|2,3
+     2.463 ms   0.1%    480x  min      4.0 us  conv1d conv1d_state T=2048,U=8,R=8,empty_runs=0|2,3
+     0.813 ms   0.0%     20x  min      4.0 us  gather gather T=2048,U=8,R=8,empty_runs=0|2,3
+     0.584 ms   0.0%     10x  min     54.2 us  sample sample T=2048,U=8,R=8,empty_runs=0|2,3
+     0.351 ms   0.0%     10x  min     32.7 us  RmsNorm main T=2048,U=8,R=8,empty_runs=0|2,3
+     0.062 ms   0.0%     10x  min      4.9 us  matmul [5120→248320] f16 x→ranged f16 to_f16_ranged T=2048,U=8,R=8,empty_runs=0|2,3
+

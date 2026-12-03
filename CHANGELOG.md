@@ -10,6 +10,25 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Lossless block-scaled FP8 for per-channel checkpoints (#1339, benchmarks §403): the block-scaled FP8 GEMM (`gemm_fp8_tma.cu`,
+  `F8N_BLOCK_SCALED`) no longer requantizes weight rows whose 128-value blocks share one scale (per-channel / per-tensor FP8, e.g. the FP8
+  layers of unsloth/Qwen3.8-27B-NVFP4) to power-of-two scales: they keep their codes, the MMA applies the scale's exponent and the epilogue
+  its mantissa. Qwen3.8-27B-NVFP4 wikitext-2 PPL 6.3432 → 6.2849 on the RTX 5090 (+0.82 % → −0.10 % against `SHARPLIGHT_FP8_BLOCK_SCALED=0`),
+  prefill unchanged; 128 x 128 block checkpoints (Qwen3-8B-FP8) are bit-identical.
+
+Int4 group-scale weights on CUDA's int8 MMA GEMM (#1330, benchmarks §399): GPTQ / AWQ / compressed-tensors int4 weights (`q4z_g32` /
+  `q4z_g128`, e.g. W4A16 checkpoints) run their prompt matmuls on `gemm_mmq_native` (group 32 on its raw ring) instead of the f16 GEMM
+  over decoded weights, with the zero point as the minimum term. Qwen3.8-27B AWQ-INT4 prefill on the RTX 5090 1.48-1.70x at 512-32K
+  tokens (3,557 → 6,062 tok/s at 512), Gemma 4 E4B QAT W4A16 1.38-1.54x; decode unchanged. `mmq.slang` reads both formats too.
+  `SHARPLIGHT_NATIVE_MMQ_FORMATS` lists without `q4z_g32` / `q4z_g128` restore the old path.
+
+Quantized safetensors checkpoints decode faster (#1314, benchmarks §401): when a Hugging Face checkpoint's matrix weights are quantized
+  (W4A16, FP8, NVFP4, GPTQ, AWQ, ...) and it keeps `lm_head` (or the tied embedding) in 16 bits, the importer now stores the head as Q8_0,
+  as llama.cpp's converted GGUFs do (`HuggingFaceImportOptions.QuantizeOutputHead`, default true; `SHARPLIGHT_HF_QUANTIZED_HEAD=0` keeps it).
+  On Metal, symmetric int4 / int8 weights (compressed-tensors without a zero point, GPTQ `sym`) run as Q4_0 / Q8_0 blocks, the same
+  values in fewer bytes. Gemma 4 E4B decode on the M6: W4A16 35.2 → 44.7 tok/s (1.07x Q4_K_M), FP8-dynamic 25.4 → 28.4 (1.05x Q8_0);
+  PPL unchanged.
+
 Metal reads only 16-byte aligned weights in place (#1344): the zero-copy wrap of memory-mapped model files (#940) bound every weight at
   its file offset, and safetensors does not align tensors (a 2-byte bf16 scalar shifts every tensor behind it), so the kernels' vector loads
   read misaligned weights wrong without an error. unsloth/gemma-4-E4B-it-NVFP4 gave garbage on Metal (prompt top-1 " designed" 6.2 instead

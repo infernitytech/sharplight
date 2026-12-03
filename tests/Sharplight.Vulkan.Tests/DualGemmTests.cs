@@ -27,6 +27,9 @@ public sealed class DualGemmTests
     [InlineData("iq4_xs", 300, 1024, 1024)]
     [InlineData("iq4_xs", 200, 97, 768)]
     [InlineData("iq4_nl", 160, 1001, 1024)]
+    [InlineData("q4z_g32", 300, 1024, 1024)]
+    [InlineData("q4z_g32", 200, 97, 768)]
+    [InlineData("q4z_g128", 160, 1001, 1024)]
     public void DualMatchesSeparateBitwise(string fmt, int t, int n, int k = 1024, string activation = "Silu")
     {
         Gpu.Require();
@@ -80,6 +83,8 @@ public sealed class DualGemmTests
     [InlineData("q5_k", 200, 1536, 2048)]
     [InlineData("iq4_xs", 300, 2048, 1024)]
     [InlineData("iq4_nl", 200, 1024, 2048)]
+    [InlineData("q4z_g32", 300, 2048, 1024)]
+    [InlineData("q4z_g128", 200, 1024, 2048)]
     public void DownProjectionOfDualMatchesSeparateBitwise(string fmt, int t, int n, int k)
     {
         Gpu.Require();
@@ -135,6 +140,8 @@ public sealed class DualGemmTests
     [InlineData("q4_k", 1024, 1024, true, "q6_k")]
     [InlineData("iq4_xs", 2048, 1024)]
     [InlineData("iq4_xs", 1024, 1024, false, "q5_k")]
+    [InlineData("q4z_g32", 2048, 1024)]
+    [InlineData("q4z_g32", 1024, 1024, true, "q4z_g128")]
     public void DownProjectionOfDualAcrossStepSizes(string fmt, int n, int k, bool exposeProduct = false, string? downFmt = null)
     {
         Gpu.Require();

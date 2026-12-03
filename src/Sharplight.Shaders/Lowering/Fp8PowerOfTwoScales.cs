@@ -7,7 +7,8 @@ namespace Sharplight.Shaders.Lowering;
 /// (<see cref="WeightRepack.Fp8B128GroupedUe8m0"/>): each block of 128 values with f32 scale d gets the scale
 /// d' = 2^ceil(log2(amax / 448)) of its largest value, and each code c becomes the E4M3 code of e4m3(c) * d / d', rounded to nearest
 /// even as the kernels' <c>e4m3_code</c> rounds (e4m3.slang). vLLM's DeepGEMM path does the same per 128 x 128 block; here the blocks
-/// are 128 values of one row, so rows of a block that do not reach its maximum keep more of their precision.
+/// are 128 values of one row, so rows of a block that do not reach its maximum keep more of their precision. Rows whose blocks share one
+/// scale are kept exactly instead (<see cref="Requantize"/>).
 /// </summary>
 internal static class Fp8PowerOfTwoScales
 {
@@ -65,7 +66,12 @@ internal static class Fp8PowerOfTwoScales
 
     /// <summary>
     /// Requantizes one unit of the grouped layout in place: [<paramref name="rows"/> rows of <paramref name="blocks"/> x 128 codes]
-    /// followed by [<paramref name="blocks"/>][<paramref name="rows"/>] f32 scales.
+    /// followed by [<paramref name="blocks"/>][<paramref name="rows"/>] f32 scales. A row whose blocks all share one scale
+    /// (per-channel and per-tensor checkpoints, <see cref="KeepsRow"/>) keeps its codes and its exact scale s: the block-scaled GEMM
+    /// takes s's exponent field as the UE8M0 scale (2^floor(log2(s))) and multiplies each output column by the rest, s with a zero
+    /// exponent (in [1, 2); 1 for the power-of-two scales of requantized rows), in its epilogue (#1339). Every other reader of the
+    /// layout multiplies by the f32 scales and so sees s itself. Rows with differing block scales (128 x 128 block checkpoints) are
+    /// requantized block by block.
     /// </summary>
     internal static void Requantize(Span<byte> unit, int blocks, int rows)
     {
@@ -73,12 +79,44 @@ internal static class Fp8PowerOfTwoScales
         var scales = MemoryMarshal.Cast<byte, float>(unit[(rows * blocks * 128)..]);
         for (int row = 0; row < rows; row++)
         {
+            if (KeepsRow(scales, blocks, rows, row))
+            {
+                continue;
+            }
+
             for (int b = 0; b < blocks; b++)
             {
                 RequantizeBlock(codes.Slice((row * blocks + b) * 128, 128), ref scales[b * rows + row]);
             }
         }
     }
+
+    /// <summary>
+    /// True when row <paramref name="row"/> of a unit's [<paramref name="blocks"/>][<paramref name="rows"/>] scales keeps its codes and
+    /// scale: every block has the same positive normal f32 scale (the residual s / 2^floor(log2(s)) is then one factor per row).
+    /// </summary>
+    internal static bool KeepsRow(ReadOnlySpan<float> scales, int blocks, int rows, int row)
+    {
+        float s = scales[row];
+        uint exponent = (BitConverter.SingleToUInt32Bits(s) >> 23) & 0xFF;
+        if (!(s > 0) || exponent is 0 or 255)
+        {
+            return false;
+        }
+
+        for (int b = 1; b < blocks; b++)
+        {
+            if (BitConverter.SingleToUInt32Bits(scales[b * rows + row]) != BitConverter.SingleToUInt32Bits(s))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The epilogue factor of a weight row with scale <paramref name="scale"/> in the block-scaled GEMM: its mantissa (exponent field 127).</summary>
+    internal static float Residual(float scale) => BitConverter.UInt32BitsToSingle((BitConverter.SingleToUInt32Bits(scale) & 0x7FFFFFu) | 0x3F800000u);
 
     /// <summary>Requantizes the 128 codes of one block with scale <paramref name="scale"/> to its power-of-two scale (updated).</summary>
     internal static void RequantizeBlock(Span<byte> block, ref float scale)

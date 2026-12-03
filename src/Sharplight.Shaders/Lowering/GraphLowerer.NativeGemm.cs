@@ -490,8 +490,8 @@ internal sealed partial class GraphLowerer
     /// <see cref="DeviceFeatures.BlockScaledFp8"/>):
     /// the products accumulate in the tensor cores over the whole of K, with the scales as UE8M0 exponents. That needs power-of-two scales,
     /// so in this mode every E4M3 activation row gets them (<c>E4M3_UE8M0</c>, e4m3.slang) and the grouped E4M3 weights are requantized to
-    /// them at load (<see cref="WeightRepack.Fp8B128GroupedUe8m0"/>); every other kernel reads the same values, so decode and prompt steps
-    /// agree. A numerics change (benchmarks.md sections 86.3 and 89.4), on by default since 2026-11-23 wherever it applies: a device with
+    /// them at load (<see cref="WeightRepack.Fp8B128GroupedUe8m0"/>; rows whose blocks share one scale keep it exactly and the GEMM's
+    /// epilogue applies its mantissa, #1339); every other kernel reads the same values, so decode and prompt steps agree. A numerics change (benchmarks.md sections 86.3 and 89.4), on by default since 2026-11-23 wherever it applies: a device with
     /// the feature and the hand-written FP8 GEMM, and a segment with matrices of block-scaled E4M3 weights in 128-value scale groups that
     /// the GEMM reads (<see cref="NativeFp8GroupedWeight"/>); segments without such weights compile as before. Turned off per load by
     /// disabling the feature (<c>TaskLoadOptions.BlockScaledFp8</c> = false) or for the process by <c>SHARPLIGHT_FP8_BLOCK_SCALED=0</c>.
