@@ -134,6 +134,17 @@ public static class CanonicalKeys
     public const string SpanHeadType = "span_head.type";
     /// <summary>LayerNorm epsilon of the span scoring head (float, default 1e-5).</summary>
     public const string SpanHeadNormEps = "span_head.norm_eps";
+    /// <summary>
+    /// Prefix of the answer temperatures of a decision model (float, &gt; 0; llama.cpp <c>&lt;arch&gt;.decision.temperature.&lt;name&gt;</c>):
+    /// <c>span_head.temperature.&lt;kind&gt;</c> or <c>span_head.temperature.&lt;kind&gt;.&lt;bucket&gt;</c> (kind "choice", "score", "noul";
+    /// buckets of the option count "2", "3_5", "6_10", "11"), <c>span_head.temperature.image</c> for requests with media.
+    /// </summary>
+    public const string SpanHeadTemperaturePrefix = "span_head.temperature.";
+    /// <summary>
+    /// Prefix of the score biases of a decision model (float[n]; llama.cpp <c>&lt;arch&gt;.decision.score_bias.&lt;n&gt;.&lt;level&gt;</c>, Decision 2.0's
+    /// <c>score_bias.json</c>): <c>span_head.score_bias.&lt;n&gt;</c> holds the offsets added to the scores of a score question with n levels.
+    /// </summary>
+    public const string SpanHeadScoreBiasPrefix = "span_head.score_bias.";
     /// <summary>Attention heads of the layers of a "joint_schema" span scoring head (int).</summary>
     public const string SpanHeadHeadCount = "span_head.head_count";
     /// <summary>Routing layers (options attending to the prompt) of a "joint_schema" span scoring head (int).</summary>

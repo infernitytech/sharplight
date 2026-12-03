@@ -1,4 +1,5 @@
 using Sharplight.Models;
+using Sharplight.Scoring;
 using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
@@ -437,6 +438,7 @@ internal sealed class DecoderAdapter : IModelAdapter
         if (SpanScoring.IsPresent(src))
         {
             props[WellKnown.SpanHeadType] = SpanScoring.HeadType(src);
+            DecisionCalibration.CopyToProperties(src.Metadata, props);
         }
 
         if (graphBuilder.IsDiffusion)
