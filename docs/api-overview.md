@@ -1065,7 +1065,7 @@ var chat = lease.As<IChatModel>().Service;
 
 ## 4. Serve over HTTP
 
-`Sharplight.AspNetCore` maps OpenAI-compatible (`/v1/chat/completions`, `/v1/completions`, `/v1/models`) and Anthropic-compatible
+`Sharplight.AspNetCore` maps OpenAI-compatible (`/v1/chat/completions`, `/v1/responses`, `/v1/completions`, `/v1/models`) and Anthropic-compatible
 (`/v1/messages`, `/v1/messages/count_tokens`) endpoints, `/v1/embeddings` and `/v1/rerank` for registered retrieval models, `/v1/audio/transcriptions` and `/v1/audio/translations` for
 registered speech recognizers (`services.AddSharplightSpeechRecognizer(name: "whisper-1")` serves the container's `ISpeechRecognizer`; multipart
 upload of any format the registered `IAudioFileDecoder` reads (`AddSharplightServer` registers the WAV one), `json`, `text`, `srt`, `vtt` and `verbose_json` responses (its `tokens` array is always empty); `timestamp_granularities[]=word` adds `words` to `verbose_json`, and
@@ -1078,6 +1078,30 @@ upload of any format the registered `IAudioFileDecoder` reads (`AddSharplightSer
 tenant; else the API key), `response_format` (`json_object`, `json_schema`), strict tools (`tools[].function.strict`), the
 vLLM guided-decoding fields (`guided_json`, `guided_regex`, `guided_grammar`, `guided_choice`, `structured_outputs`) and,
 on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 429 with `Retry-After`.
+
+### OpenAI Responses API
+
+`POST /v1/responses` (#1007) is the OpenAI Responses API over the same chat engine as `/v1/chat/completions` (mapped with the OpenAI API,
+`SharplightEndpointOptions.OpenAi`; usage records name it `openai.responses`), so clients that prefer it, such as Codex CLI
+(`wire_api = "responses"`, what Studio's *Settings > Coding tools* writes), need no chat wire API:
+
+- `input` is a string (one user message) or an item list: messages (`user`, `assistant`, `system`, `developer` = system; `input_text`,
+  `output_text`, `input_image` with an `image_url`), `reasoning` (its `reasoning_text` content, else its summary, is replayed as the next assistant
+  turn's reasoning), `function_call` and `function_call_output`. Assistant text, reasoning and function calls in a row form one assistant turn;
+  `instructions` and the system / developer messages before the conversation form one system message.
+- `tools` (function tools; hosted tools such as `web_search` are left out), `tool_choice` (`auto` / `none` / `required` / `{"type": "function", "name"}`),
+  `max_output_tokens`, `temperature`, `top_p` (and the sampling extensions of the chat endpoint), `text.format` (`text`, `json_object`, `json_schema`),
+  `reasoning.effort` (the request's thinking, as `reasoning_effort` on chat completions), `safety_identifier` / `user` (the fair-share tenant).
+- The answer is a `response` object whose `output` holds a `reasoning` item (the raw reasoning as `reasoning_text`; no summary, no encrypted
+  content), a `message` item (`output_text`) and `function_call` items (`call_id` is the chat API's tool-call id). The token limit ends it as
+  `status: "incomplete"` with `incomplete_details.reason = "max_output_tokens"`; a failed generation answers with the chat endpoint's error status.
+- `stream: true` sends OpenAI's named events, each with a `sequence_number`: `response.created`, `response.in_progress`, per item
+  `response.output_item.added` / `.done` with `response.content_part.added` / `.done` and `response.output_text.delta` / `.done` or
+  `response.reasoning_text.delta` / `.done`, `response.function_call_arguments.delta` / `.done` (the arguments arrive as one delta), and
+  `response.completed`, `response.incomplete` or `response.failed` (with `response.error`) at the end.
+- Stateless: no response is stored (`store` is answered as false), so `previous_response_id`, `conversation`, `item_reference` items and
+  `background` are refused with 400, and there is no `GET /v1/responses/{id}`. Send the whole conversation in `input`, as Codex does
+  (`store: false`).
 
 ### Live transcription over HTTP
 

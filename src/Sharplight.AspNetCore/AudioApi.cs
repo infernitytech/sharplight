@@ -123,6 +123,8 @@ internal static class AudioApi
             audio = ServerAudioFiles.Decode(http, buffer);
         }
 
+        // Metered as the uploaded recording's length (the response's 'duration'), also when the recognition fails or the client goes away.
+        SharplightRequestFeature.Of(http)?.AddInputAudio(audio.Duration);
         bool stream = form["stream"].FirstOrDefault() is { Length: > 0 } streamText
             && (bool.TryParse(streamText, out bool streamOn) ? streamOn : throw ApiException.BadRequest("'stream' must be true or false.", "stream"));
         if (stream && format is not ("json" or "text"))
@@ -265,11 +267,13 @@ internal static class AudioApi
         using (lease)
         {
             var options = new SpeechSynthesisOptions { Voice = body.Str("voice"), Speed = body.Float("speed") ?? 1f, Instructions = body.Str("instructions") is { Length: > 0 } instructions ? instructions : null };
+            var usage = SharplightRequestFeature.Of(http);
             if (format == "pcm")
             {
                 http.Response.ContentType = "audio/L16; rate=" + synthesizer.SampleRate.ToString(CultureInfo.InvariantCulture) + "; channels=1";
                 await foreach (var chunk in synthesizer.SynthesizeStreamingAsync(input, options, http.RequestAborted))
                 {
+                    usage?.AddOutputAudio(chunk.Duration);
                     var bytes = Pcm16(chunk.Samples.Span);
                     await http.Response.Body.WriteAsync(bytes, http.RequestAborted);
                     await http.Response.Body.FlushAsync(http.RequestAborted);
@@ -279,6 +283,7 @@ internal static class AudioApi
             }
 
             var result = await synthesizer.SynthesizeAsync(input, options, http.RequestAborted);
+            usage?.AddOutputAudio(result.Audio.Duration);
             byte[] wav = ServerAudioFiles.Wav(http, result.Audio);
             http.Response.ContentType = "audio/wav";
             http.Response.ContentLength = wav.Length;

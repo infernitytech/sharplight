@@ -88,8 +88,11 @@ return new SharplightRequestContext
 After every API request (also failed ones) each observer gets a `SharplightUsage`: the operation as a short stable name
 (`Api`: `openai.chat.completions`, `openai.completions`, `anthropic.messages`, `anthropic.messages.count_tokens`, `openai.embeddings`,
 `rerank`, `openai.audio.transcriptions`, ..., see `SharplightApiNames`), the route pattern with its group prefix (`Route`), model alias, scope, principal, the
-context, input / cached input / output tokens (streaming and non-streaming; embeddings and rerank count their input tokens), whether
-it streamed, the HTTP status, the duration and the time to the first streamed token.
+context, input / cached input / output tokens (streaming and non-streaming; embeddings and rerank count their input tokens), the input / output
+audio seconds of speech requests (`InputAudioSeconds` / `OutputAudioSeconds`, #1038: the uploaded recording of transcriptions, translations and a posted
+conversation, the speech of `/v1/audio/speech` and of spoken chat answers, the reply of a conversation; a live transcription or conversation WebSocket counts
+the client's audio and the model's reply and reports them when the socket ends; speech requests report no tokens), whether it streamed, the HTTP status
+(an accepted WebSocket reports 200, not the HTTP/1.1 upgrade's 101), the duration and the time to the first streamed token.
 
 The same data feeds `System.Diagnostics.Metrics` instruments on the meter `Sharplight.AspNetCore` (collect them with OpenTelemetry's
 `AddMeter("Sharplight.AspNetCore")` or `dotnet-counters`):
@@ -98,6 +101,7 @@ The same data feeds `System.Diagnostics.Metrics` instruments on the meter `Sharp
 |---|---|---|
 | `sharplight.server.requests` (counter) | request | `sharplight.api`, `sharplight.model`, `sharplight.scope`, `http.response.status_code` |
 | `sharplight.server.tokens` (counter) | token | `sharplight.api`, `sharplight.model`, `sharplight.scope`, `sharplight.token.type` (`input`, `cached_input`, `output`) |
+| `sharplight.server.audio` (counter) | s | `sharplight.api`, `sharplight.model`, `sharplight.scope`, `sharplight.audio.direction` (`input`, `output`) |
 | `sharplight.server.request.duration` (histogram) | s | as requests |
 | `sharplight.server.time_to_first_token` (histogram) | s | `sharplight.api`, `sharplight.model`, `sharplight.scope` |
 

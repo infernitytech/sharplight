@@ -8,7 +8,7 @@ namespace Sharplight.AspNetCore;
 /// </summary>
 public sealed class SharplightEndpointOptions
 {
-    /// <summary>Map the OpenAI-compatible API (<c>/v1/chat/completions</c>, <c>/v1/completions</c>, <c>/v1/models</c>). Default on.</summary>
+    /// <summary>Map the OpenAI-compatible API (<c>/v1/chat/completions</c>, <c>/v1/responses</c>, <c>/v1/completions</c>, <c>/v1/models</c>). Default on.</summary>
     public bool OpenAi { get; set; } = true;
 
     /// <summary>Map the Anthropic-compatible API (<c>/v1/messages</c>, <c>/v1/messages/count_tokens</c>). Default on.</summary>
