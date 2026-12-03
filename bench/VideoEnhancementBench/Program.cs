@@ -9,6 +9,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight;
 using Sharplight.Bench;
@@ -117,17 +118,9 @@ if (options.OutputU8 is { } raw)
 
 if (options.Json is { } json)
 {
-    File.WriteAllText(json, JsonSerializer.Serialize(new Dictionary<string, object>
-    {
-        ["model"] = model.Definition.Name,
-        ["provider"] = provider.Name,
-        ["device"] = device.Info.Name,
-        ["load_seconds"] = loadSeconds,
-        ["frames"] = last!.Video.Frames.Count,
-        ["output"] = $"{last.Video.Width}x{last.Video.Height}",
-        ["runs"] = runs,
-        ["median"] = median,
-    }, new JsonSerializerOptions { WriteIndented = true }));
+    var report = new VideoEnhancementReport(
+        model.Definition.Name, provider.Name, device.Info.Name, loadSeconds, last!.Video.Frames.Count, $"{last.Video.Width}x{last.Video.Height}", runs, median);
+    File.WriteAllText(json, JsonSerializer.Serialize(report, VideoEnhancementJson.Default.VideoEnhancementReport));
 }
 
 return 0;
@@ -159,3 +152,12 @@ static async Task<(List<RgbImage> Frames, double Fps)> ReadAsync(VideoDecoderCat
     var clip = await decoders.ReadClipAsync(options.Input);
     return ([.. clip.Frames], clip.FramesPerSecond);
 }
+
+/// <summary>The --json report: medians and every run's per-stage seconds.</summary>
+internal sealed record VideoEnhancementReport(
+    string Model, string Provider, string Device, double LoadSeconds, int Frames, string Output, List<Dictionary<string, double>> Runs, Dictionary<string, double> Median);
+
+/// <summary>Source-generated JSON for <see cref="VideoEnhancementReport"/> (snake_case keys as before, indented).</summary>
+[JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
+[JsonSerializable(typeof(VideoEnhancementReport))]
+internal sealed partial class VideoEnhancementJson : JsonSerializerContext;
