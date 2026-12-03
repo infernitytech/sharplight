@@ -12,8 +12,8 @@ namespace Sharplight.Speech.Tests;
 
 /// <summary>
 /// The transcribe.cpp Canary GGUFs (handy-computer/canary-1b-v2-gguf F16 and Q8_0, canary-1b-flash-gguf and canary-180m-flash-gguf Q8_0) against the
-/// transformers fixture of the Hugging Face checkpoint (<c>canary-1b-v2.json</c>, see <see cref="CanaryParityTests"/>) on jfk.wav and a
-/// 29 s LibriSpeech recording: the F16 file's encoder output and token-exact greedy decoding; the Q8_0 files' text (the flash models: aggregate tokenizers, 180m-flash with an encoder projection;
+/// fixture of the Hugging Face checkpoint (<c>canary-1b-v2.json</c>, see <see cref="CanaryParityTests"/>: transformers' encoder output, NeMo's
+/// prompt and greedy ids) on jfk.wav and a 29 s LibriSpeech recording: the F16 file's encoder output and token-exact greedy decoding; the Q8_0 files' text (the flash models: aggregate tokenizers, 180m-flash with an encoder projection;
 /// canary-1b: the older <c>canary</c> prompt format) against transcribe.cpp's own (CPU) transcript of the same file. The <c>vulkan</c> cases run on the GPU under test
 /// (tests/Shared/TestGpu.cs: <c>SHARPLIGHT_TEST_PROVIDER</c>).
 /// </summary>
@@ -94,10 +94,10 @@ public sealed class CanaryGgufParityTests
         Assert.True(error < 2e-2 * scale, $"encoder max abs error {error:G3} of max |value| {scale:G3} on {device}");
     }
 
-    /// <summary>Greedy decoding of the F16 file through the task client gives transformers' tokens and text.</summary>
+    /// <summary>Greedy decoding of the F16 file through the task client gives NeMo's tokens and text.</summary>
     [Theory]
     [MemberData(nameof(Cases))]
-    public async Task GreedyTokensMatchTransformers(string clip, string device)
+    public async Task GreedyTokensMatchNeMo(string clip, string device)
     {
         string path = SpeechEnvironment.SpeechGguf(F16);
         Skip(path, clip, device);
@@ -158,6 +158,38 @@ public sealed class CanaryGgufParityTests
         }
     }
 
+    /// <summary>
+    /// The aggregate-tokenizer canary2 files (canary-1b-flash, canary-180m-flash) start the prompt with the start of context: NeMo's
+    /// canary2 formatter writes the "▁" piece only for single-SentencePiece vocabularies (canary-1b-v2, #1100).
+    /// </summary>
+    [Theory]
+    [InlineData("canary-1b-flash-Q8_0.gguf")]
+    [InlineData("canary-180m-flash-Q8_0.gguf")]
+    public void AggregateTokenizerPromptStartsWithTheStartOfContext(string file)
+    {
+        string path = SpeechEnvironment.SpeechGguf(file);
+        if (!File.Exists(path))
+        {
+            Assert.Skip($"{path} is missing.");
+        }
+
+        var source = GgufImporter.Open(path);
+        try
+        {
+            var metadata = source.Metadata;
+            int[] template = (int[])metadata[SpeechKeys.PromptTemplateIds];
+            Assert.Equal(9, template.Length);
+            Assert.Equal(Convert.ToInt32(metadata[SpeechKeys.StartId], CultureInfo.InvariantCulture), template[0]);
+        }
+        finally
+        {
+            foreach (var resource in source.OwnedResources)
+            {
+                resource.Dispose();
+            }
+        }
+    }
+
     private static string[] Words(string text) => text.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
     // Levenshtein distance over words.
@@ -205,7 +237,7 @@ public sealed class CanaryGgufParityTests
 
             // The stored decoder positions are NeMo's FixedPositionalEncoding buffer: sin and cos interleaved (even / odd channels), scaled by
             // 1 / √hidden. transformers' Canary (and so the Hugging Face import) concatenates [sin | cos] with the same frequencies instead; the
-            // greedy tokens agree either way on both clips (GreedyTokensMatchTransformers).
+            // greedy tokens agree either way on both clips (GreedyTokensMatchNeMo).
             var positions = source.Weights["decoder.position_embedding.weight"];
             int channels = (int)positions.Shape[1].Fixed;
             var bytes = new byte[positions.Source!.ByteLength];

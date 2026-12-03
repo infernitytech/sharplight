@@ -10,6 +10,10 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Canary prompt as in NeMo (#1100, docs/model-support.md section 13): canary-1b-v2 (Hugging Face and single-SentencePiece GGUF files) starts
+  the decoder prompt with the piece `▁` that NeMo's `canary2` formatter writes and transformers' processor leaves out; near-tie words now
+  follow NeMo (LibriSpeech "atom paintings", not "Adam"). Aggregate-tokenizer GGUFs (canary-1b-flash, canary-180m-flash) are unchanged.
+
 Feature toggles parse alike everywhere (#1121, #1091 follow-up): the remaining on / off switches accept `1|true|on|yes` / `0|false|off|no`
   (`FeatureToggles.ReadBool`, each switch keeps its default), and numeric switches (e.g. `SHARPLIGHT_COMPILE_IDLE_MS`, `SHARPLIGHT_MMVQ_*_MAX_ROWS`,
   `SHARPLIGHT_SSD_PREP_HEADS`) parse in the invariant culture and ignore a malformed value instead of throwing on the first read
