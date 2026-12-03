@@ -100,8 +100,12 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
     {
         ["qwen3vl_merger"] = new("qwen3_5", TemporalPatchSize: 2, MinPixels: 65536, MaxPixels: 16777216, RopeBase: 10000f),
         // llama.cpp's default MLP activation (neither clip.use_gelu nor clip.use_silu) is the quick GELU of Qwen2-VL.
-        ["qwen2vl_merger"] = new("decoder", TemporalPatchSize: 2, MinPixels: 3136, MaxPixels: 12845056, RopeBase: 10000f, DefaultActivation: "quick_gelu", LearnedPositions: false),
-        ["qwen2.5vl_merger"] = new("decoder", TemporalPatchSize: 2, MinPixels: 3136, MaxPixels: 12845056, RopeBase: 10000f, DefaultActivation: "quick_gelu", NormType: "rms", LearnedPositions: false),
+        // Video (#1068): the text model's <|video_pad|>; Qwen2-VL's time position is the slice index, Qwen2.5-VL's tokens_per_second is not in the
+        // file and is 2 in every release. Frame bounds: the video processor's defaults (VisionParameters.DefaultVideoMinPixels / MaxPixels).
+        ["qwen2vl_merger"] = new("decoder", TemporalPatchSize: 2, MinPixels: 3136, MaxPixels: 12845056, RopeBase: 10000f, DefaultActivation: "quick_gelu", LearnedPositions: false,
+            Extra: new Dictionary<string, object> { ["video.token"] = "<|video_pad|>", ["video.positions_per_second"] = 0f }),
+        ["qwen2.5vl_merger"] = new("decoder", TemporalPatchSize: 2, MinPixels: 3136, MaxPixels: 12845056, RopeBase: 10000f, DefaultActivation: "quick_gelu", NormType: "rms", LearnedPositions: false,
+            Extra: new Dictionary<string, object> { ["video.token"] = "<|video_pad|>", ["video.positions_per_second"] = 2f }),
         // PaddleOCR-VL: v.post_ln is the trunk's final norm, the projector is mm.input_norm / mm.1 / mm.2 (LayerNorm epsilon 1e-5 in the reference).
         ["paddleocr"] = new("decoder", TemporalPatchSize: 1, MinPixels: 147456, MaxPixels: 2359296, RopeBase: 10000f,
             Names: new Dictionary<string, string>(StringComparer.Ordinal)
