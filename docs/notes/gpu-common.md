@@ -100,7 +100,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   rows the conv still writes are never overlapped. `conv1d_tokens` and `delta_chunk_rows` have a variant per form (`V16_ALL`); the
   runtime branch cost ~4 us on the state pass. `DeltaValueBf16MinRows` throws when the rule reads another view than the conv wrote.
   `SHARPLIGHT_CONV_V_BF16=0` off; `ConvQkPlanesTests` (reduced cases, `ReducedPrecisionStoresValueAsBf16`),
-  `RecurrentFormInvarianceTests.ConvIntoGatedDeltaRuleReduced`. The conv input (in-projection writer) is #1305.
+  `RecurrentFormInvarianceTests.ConvIntoGatedDeltaRuleReduced`.
+  The conv input (#1305; `MatrixPrecision.Reduced` only): a weight matmul whose only reader is a `CausalConv1d` reading it as x (the
+  value itself, no view; `ConvInputReader`, a branch of `GemmOutputBf16MinRows`) stores bf16 where its GEMM can (same writer rules as
+  the z gate: Ada's single-matrix gemm_fp8_native.cu tiles, from 65 rows), dense word layout as the z gate (element (t, c) = word
+  t C + c). Every conv kernel loads x through `x_load` in recurrent.slang (`X16_MIN`; walk with its rollback records, `conv1d_tokens`,
+  `conv1d_state` / `conv_in`); `ConvTokenForms` makes one `conv1d_tokens` variant per interval of the V16 / X16 thresholds (`*_ALL`).
+  `ConvInputBf16` throws when the conv reads another view than the GEMM wrote (e.g. a `DenseTemp`). `SHARPLIGHT_CONV_IN_BF16=0` off;
+  `ConvInputBf16Tests`, `RecurrentFormInvarianceTests.ConvIntoGatedDeltaRuleReduced(projected: true)`. Blackwell's in-projection is the
+  merged [qkv | z] multi-output `gemm_fp8_tma` launch, which has no bf16 store yet, so there the plan is not made.
   Narrow sibling products (#1214): `NarrowProductMerging` (Core, run by `CompiledModel.CompilePlaced` before weight splitting) joins
   `MatMul`s of one x over F32 / F16 / BF16 weights of one K, each under 128 rows (a GDN layer's β / α), into one product over the
   concatenated rows plus a `Slice` per member (merged weights cached per source tuple, so prompt / decode compilations share one buffer;

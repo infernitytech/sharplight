@@ -836,12 +836,17 @@ public sealed class BenchTests
     /// The gated DeltaNet mixer's conv and delta rule at Qwen3.8-27B's shapes (16 key / 48 value heads of 128: a 10,240-channel conv, v 6,144
     /// channels of it) under <see cref="MatrixPrecision.Reduced"/> (#1248): per-launch minima of <c>conv1d_tokens</c> and the rule's state
     /// pass at T = 512 / 2048. From the prefill copy rows on the conv stores v as bf16 and the rule loads it so;
-    /// <c>SHARPLIGHT_CONV_V_BF16=0</c> for "before".
+    /// <c>SHARPLIGHT_CONV_V_BF16=0</c> for "before". With <paramref name="projected"/> (#1305) the conv input is the product of the 27B
+    /// layer's fp8 in-projection [5120 → 10240], which (on the CUDA FP8 GEMM of Ada) stores it as bf16 from 65 rows on; the GEMM's µs are
+    /// printed too. <c>SHARPLIGHT_CONV_IN_BF16=0</c> for "before".
     /// </summary>
-    [Fact]
-    public void ConvIntoDeltaRule()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ConvIntoDeltaRule(bool projected)
     {
         RequireBenchVulkanOrCuda();
+        const int hidden = 5120;
         const int hk = 16;
         const int hv = 48;
         const int d = 128;
@@ -850,7 +855,10 @@ public sealed class BenchTests
         int keyWidth = hk * d, channels = (2 * keyWidth) + (hv * d);
         var tg = new TG();
         var b = tg.B;
-        var x = tg.InF("x", TG.T, channels);
+        var input = tg.InF(projected ? "h" : "x", TG.T, projected ? hidden : channels);
+        var x = projected
+            ? b.MatMul(input, tg.W("wqkv", DataType.F8E4M3_B128, new Shape(channels, hidden), Rnd.WeightBytes(DataType.F8E4M3_B128, (long)channels * hidden, 71, 0.05f)))
+            : input;
         var g = tg.InF("g", TG.T, hv);
         var beta = tg.InF("beta", TG.T, hv);
         var cs = tg.State("cs", DataType.F32, StateKind.Recurrent, taps - 1, channels);
@@ -866,7 +874,7 @@ public sealed class BenchTests
             Compile = new CompileOptions { MaxTokens = maxRows, MatrixPrecision = MatrixPrecision.Reduced },
             DeviceReserveBytes = 0,
         });
-        Feed(m, x, (long)maxRows * channels);
+        Feed(m, input, (long)maxRows * (projected ? hidden : channels));
         Feed(m, g, (long)maxRows * hv);
         Feed(m, beta, (long)maxRows * hv);
         foreach (int rows in new[] { 512, 2048 })
@@ -876,7 +884,8 @@ public sealed class BenchTests
             m.Run(p);
             var (data, report) = ProfileRuns(m.Segments[0], () => m.Run(p), 20);
             string Us(string kernel) => string.Join(" / ", data.Where(e => e.Key.Contains(kernel, StringComparison.Ordinal)).Select(e => $"{e.Value.MinMs * 1e3:F1}"));
-            Console.WriteLine($"BENCH conv_delta {TestSwitches.Provider} T={rows}: conv1d_tokens {Us("conv1d_tokens")} us, state {Us("delta_chunk_state")}{Us("delta_chunk_rows")} us\n{report}");
+            Console.WriteLine($"BENCH conv_delta {TestSwitches.Provider} T={rows}{(projected ? " projected" : "")}: conv1d_tokens {Us("conv1d_tokens")} us, "
+                + $"state {Us("delta_chunk_state")}{Us("delta_chunk_rows")} us{(projected ? $", in-projection {Us("gemm_fp8_native")} us" : "")}\n{report}");
         }
     }
 

@@ -121,17 +121,37 @@ internal sealed partial class GraphLowerer
     /// group's head (the gated DeltaNet layer's z gate, read by the Silu / Sigmoid of <c>RmsNorm+fused[Silu,Mul]</c>), and the group's
     /// output is read only by fp8 GEMMs, so that the norm writes their E4M3 rows (as <see cref="DeltaOutputBf16MinRows"/>), from
     /// <see cref="NormCopyPrefillMinRows"/> rows on. The norm loads it so (<see cref="Bf16NormInputs"/>); every other launch of the matmul
-    /// that writes the output is checked not to run at those steps (<see cref="GuardBf16Writers"/>). <c>SHARPLIGHT_GEMM_OUT_BF16=0</c>
-    /// disables it.
+    /// that writes the output is checked not to run at those steps (<see cref="GuardBf16Writers"/>). Also (#1305, under
+    /// <see cref="MatrixPrecision.Reduced"/>) when the output's only reader is a causal conv1d reading it as its input x (the gated DeltaNet
+    /// layer's q / k / v in-projection), from <paramref name="storeMin"/> rows on: every conv kernel loads it so (<see cref="ConvInputBf16"/>).
+    /// <c>SHARPLIGHT_GEMM_OUT_BF16=0</c> disables both, <c>SHARPLIGHT_CONV_IN_BF16=0</c> the conv input.
     /// </summary>
     private long GemmOutputBf16MinRows(MatMulPlan p, long storeMin)
     {
         var y = p.Node.Output;
-        if (!DiagnosticSwitches.GemmOutputBf16 || !DiagnosticSwitches.NormGroupedCopy || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32
+        if (!DiagnosticSwitches.GemmOutputBf16 || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32
             || p.Y.Type != DataType.F32 || !p.Y.IsDense || p.Y.Buffer != _arena || p.RowsPerLead != 1 || p.Y.Rank != 2 || p.Y.Shape[1] != p.N
             || _segmentOutputs.Contains(y) || _columnSlices.Contains(y) || _opt.MatMulInputStatistics is not null || _bf16Planes.ContainsKey(y)
             || p.Macros.GetValueOrDefault("Y_STRIDE") != p.N.ToString(System.Globalization.CultureInfo.InvariantCulture)
             || !_refs.TryGetValue(y, out var stored) || stored.Buffer != p.Y.Buffer || stored.ByteOffset != p.Y.ByteOffset)
+        {
+            return 0;
+        }
+
+        // The conv input of a causal conv1d (#1305): from the rows the caller's kernels store bf16 on, read by every conv kernel.
+        if (ConvInputReader(y) is { } conv)
+        {
+            if (storeMin > p.X.Shape[0] * p.RowsPerLead)
+            {
+                return 0;
+            }
+
+            _bf16Planes[y] = new Bf16Plane { Ref = p.Y, MinRows = storeMin, Writer = p.Node, Rows = p.RowCount };
+            _convInputPlanes[conv] = y;
+            return storeMin;
+        }
+
+        if (!DiagnosticSwitches.NormGroupedCopy)
         {
             return 0;
         }

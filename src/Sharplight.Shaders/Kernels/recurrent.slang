@@ -62,6 +62,27 @@ struct ConvParams
 #ifndef V16_ALL
 #define V16_ALL 0
 #endif
+// X16_MIN (#1305, MatrixPrecision.Reduced): from steps of X16_MIN rows (p.T, every run) on, x is bf16 (written so by the in-projection
+// GEMM, gemm_fp8_native.cu Y16_MIN): element (t, c) is the 16-bit word t C + c of x's bytes (XS == C). Every conv kernel (the walk with
+// its records, conv1d_tokens, conv1d_state) loads through x_load, so the forms see the same values. X16_ALL: at every step (a
+// conv1d_tokens variant the lowering launches only from X16_MIN rows on).
+#ifndef X16_MIN
+#define X16_MIN 0
+#endif
+#ifndef X16_ALL
+#define X16_ALL 0
+#endif
+#if X16_MIN && XS != C
+#error "recurrent.slang: X16_MIN needs a dense x (XS == C)"
+#endif
+float x_load(ConvParams p, uint t, uint c)
+{
+#if X16_MIN
+    if (X16_ALL || p.T >= X16_MIN) return bf2f(((uint16_t*)p.x)[uint64_t(t) * C + c]);
+#endif
+    return p.x[uint64_t(t) * XS + c];
+}
+
 void conv_store(ConvParams p, uint t, uint c, float s)
 {
 #if V16_MIN
@@ -129,7 +150,7 @@ void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
 
     for (uint t = tBeg; t < tEnd; t++)
     {
-        win[KS - 1] = p.x[uint64_t(t) * XS + c];
+        win[KS - 1] = x_load(p, t, c);
 #if ROLLBACK
         if (tentative) recOut[uint64_t(t - tBeg) * RW] = win[KS - 1];
 #endif
@@ -168,7 +189,7 @@ void conv1d(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
 // Input of channel c at run-local index i (negative: from the carried state, zero for a fresh sequence).
 float conv_in(ConvParams p, float* state, uint tBeg, bool fresh, int i, uint c)
 {
-    if (i >= 0) return p.x[uint64_t(tBeg + uint(i)) * XS + c];
+    if (i >= 0) return x_load(p, tBeg + uint(i), c);
     return fresh ? 0.0 : state[uint64_t(KS - 1 + i) * C + c];
 }
 
@@ -236,7 +257,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
         // between the stores would wait for them, one memory round trip per row. A run starting inside the block refills its window
         // from the state only (its earlier rows are the previous run's).
         float xv[TOK];
-        [ForceUnroll] for (uint i = 0; i < TOK; i++) xv[i] = r0 + i < p.T ? p.x[uint64_t(r0 + i) * XS + c] : 0.0;
+        [ForceUnroll] for (uint i = 0; i < TOK; i++) xv[i] = r0 + i < p.T ? x_load(p, r0 + i, c) : 0.0;
         [ForceUnroll]
         for (uint i = 0; i < TOK; i++)
         {
@@ -296,7 +317,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
 #endif
         // The block's rows of x before the first store (as in the multi-sequence form).
         float xv[TOK];
-        [ForceUnroll] for (uint i = 0; i < TOK; i++) xv[i] = i0 + i < n ? p.x[uint64_t(tBeg + i0 + i) * XS + c] : 0.0;
+        [ForceUnroll] for (uint i = 0; i < TOK; i++) xv[i] = i0 + i < n ? x_load(p, tBeg + i0 + i, c) : 0.0;
         [ForceUnroll]
         for (uint i = 0; i < TOK; i++)
         {
