@@ -120,7 +120,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
             var result = Run(full, Settings(options), prompt, null, null, null, cancellationToken);
             return Decode(DiaDelay.Revert(result.Rows, _delays, result.Start, result.End), cancellationToken);
         }, cancellationToken).ConfigureAwait(false);
-        return new SpeechSynthesisResult(audio, options?.Voice ?? "");
+        return new SpeechSynthesisResult(audio, options?.Voice?.Name ?? "");
     }
 
     /// <inheritdoc/>
@@ -231,7 +231,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <param name="cancellationToken">Stops before the encoder runs.</param>
     internal List<int[]> EncodePrompt(AudioBuffer recording, CancellationToken cancellationToken = default)
     {
-        var mono = recording.ToModelInput(SampleRate).Samples;
+        var mono = recording.ConvertTo(SampleRate, 1).Samples;
         int frames = (mono.Length + _frameSamples - 1) / _frameSamples;
         if (frames < 1)
         {
@@ -292,7 +292,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
     // The audio prompt's frames and the text to speak (the voice's transcript in front).
     private (List<int[]>? Prompt, string Text) Prepare(string text, SpeechSynthesisOptions? options, CancellationToken cancellationToken)
     {
-        var profile = options?.VoiceProfile;
+        var profile = options?.Voice?.Profile;
         if (profile is not null)
         {
             profile.RequireArchitecture(VoiceArchitecture);
@@ -301,9 +301,9 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
             return (frames, Join(profile.ReferenceText ?? "", text));
         }
 
-        if (options?.ReferenceAudio is { } audio)
+        if (options?.Voice?.Recording is { } audio)
         {
-            string transcript = options.ReferenceText ?? throw new ArgumentException("Dia needs the transcript of the reference recording (SpeechSynthesisOptions.ReferenceText).", nameof(options));
+            string transcript = options.Voice?.RecordingText ?? throw new ArgumentException("Dia needs the transcript of the reference recording (the text of SpeechVoice.FromRecording).", nameof(options));
             return (EncodePrompt(audio, cancellationToken), Join(DiaText.EnsureSpeaker(transcript), text));
         }
 

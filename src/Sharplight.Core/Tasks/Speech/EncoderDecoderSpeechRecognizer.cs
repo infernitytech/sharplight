@@ -34,7 +34,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
 
     /// <summary>Creates the recognizer; nothing is compiled until the first request.</summary>
     /// <param name="model">A speech-recognition model with encoder, decoder, tokenizer and feature-extractor components.</param>
-    /// <param name="services">The container a voice activity detector is resolved from for <see cref="SpeechRecognitionOptions.UseVoiceActivityDetection"/>, or <see langword="null"/>.</param>
+    /// <param name="services">The container a voice activity detector is resolved from for <see cref="SpeechRecognitionOptions.VoiceActivity"/>, or <see langword="null"/>.</param>
     public EncoderDecoderSpeechRecognizer(TaskModel model, IServiceProvider? services = null)
     {
         _model = model;
@@ -66,7 +66,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     }
 
     /// <inheritdoc/>
-    public async Task<Transcription> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(audio);
         var segments = new List<TranscriptionSegment>();
@@ -77,7 +77,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
 
         string text = string.Concat(segments.Select(s => s.Text)).Trim();
         string? language = options?.Language ?? segments.FirstOrDefault()?.Language;
-        return new Transcription(text, language, segments, audio.Duration);
+        return new SpeechRecognitionResult(text, language, segments, audio.Duration);
     }
 
     /// <inheritdoc/>
@@ -94,8 +94,8 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= SpeechRecognitionOptions.Default;
-        if (options.UseVoiceActivityDetection)
+        options ??= new SpeechRecognitionOptions();
+        if (options.VoiceActivity is not null)
         {
             await foreach (var segment in VoiceActivityPresegmentation.TranscribeAsync(this, _services, audio, options, cancellationToken).ConfigureAwait(false))
             {
@@ -115,7 +115,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
                 throw new InvalidDataException($"The encoder takes {network.FeatureChannels} feature channels, the feature extractor makes {_features.Channels}.");
             }
 
-            var samples = audio.ToModelInput(SampleRate).Samples;
+            var samples = audio.ConvertTo(SampleRate, 1).Samples;
             if (_chunking is not null)
             {
                 await foreach (var segment in TranscribeChunksAsync(network, samples.AsArray(), _chunking, options, cancellationToken).ConfigureAwait(false))

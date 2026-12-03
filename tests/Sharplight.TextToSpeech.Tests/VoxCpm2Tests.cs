@@ -50,15 +50,11 @@ public class VoxCpm2Tests
     private static SpeechSynthesisOptions Options(string kind)
     {
         var info = Info(kind);
-        var options = new SpeechSynthesisOptions { NormalizeText = false };
+        var options = new SpeechSynthesisOptions { TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None };
         if (info.GetProperty("reference").ValueKind == JsonValueKind.String)
         {
-            options = options with { ReferenceAudio = WavFile.Read(Path.Combine(TtsModels.VoxCpm2Reference, info.GetProperty("reference").GetString()!)) };
-        }
-
-        if (info.GetProperty("prompt_text").ValueKind == JsonValueKind.String)
-        {
-            options = options with { ReferenceText = info.GetProperty("prompt_text").GetString() };
+            string? transcript = info.GetProperty("prompt_text").ValueKind == JsonValueKind.String ? info.GetProperty("prompt_text").GetString() : null;
+            options = options with { Voice = SpeechVoice.FromRecording(WavFile.Read(Path.Combine(TtsModels.VoxCpm2Reference, info.GetProperty("reference").GetString()!)), transcript) };
         }
 
         return options;
@@ -82,11 +78,11 @@ public class VoxCpm2Tests
         var options = Options(kind);
         float[]? reference = null;
         (string, float[])? continuation = null;
-        if (options.ReferenceAudio is { } recording)
+        if (options.Voice?.Recording is { } recording)
         {
             var samples = recording.Samples.ToArray();
             reference = synthesizer.EncodeAudio(samples, padStart: false);
-            if (options.ReferenceText is { } transcript)
+            if (options.Voice.RecordingText is { } transcript)
             {
                 continuation = (transcript, synthesizer.EncodeAudio(samples, padStart: true));
             }
@@ -248,13 +244,13 @@ public class VoxCpm2Tests
         using var model = TtsModels.Load(TtsModels.Open(false), TtsModels.VoxCpm2);
         using var synthesizer = (VoxCpm2Synthesizer)TtsModels.Synthesizer(model);
         var options = Options("ultimate");
-        var profile = await synthesizer.CreateVoiceAsync("jfk", options.ReferenceAudio!, options.ReferenceText, TestContext.Current.CancellationToken);
+        var profile = await synthesizer.CreateVoiceAsync("jfk", options.Voice!.Recording!, options.Voice.RecordingText, TestContext.Current.CancellationToken);
         Assert.Equal(VoxCpm2Adapter.Family, profile.Architecture);
-        Assert.Equal(options.ReferenceText, profile.ReferenceText);
+        Assert.Equal(options.Voice.RecordingText, profile.ReferenceText);
         var info = Info("ultimate");
         var forcing = new VoxCpm2Forcing { Noise = Rows(Floats("ultimate", "noise"), Patch * Feature), Patches = Patches("ultimate"), Steps = 2 };
         var fromRecording = synthesizer.GeneratePatches(info.GetProperty("text").GetString()!, options, CancellationToken.None, forcing).SelectMany(p => p.Audio).ToArray();
-        var fromProfile = synthesizer.GeneratePatches(info.GetProperty("text").GetString()!, new SpeechSynthesisOptions { NormalizeText = false, VoiceProfile = profile },
+        var fromProfile = synthesizer.GeneratePatches(info.GetProperty("text").GetString()!, new SpeechSynthesisOptions { TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None, Voice = profile },
             CancellationToken.None, forcing).SelectMany(p => p.Audio).ToArray();
         Assert.Equal(fromRecording, fromProfile);
     }

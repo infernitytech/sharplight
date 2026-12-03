@@ -27,6 +27,10 @@
     <InternalsVisibleTo Include="Sharplight.Speech.Tests" />
     <InternalsVisibleTo Include="BatchBench" />
     <InternalsVisibleTo Include="Sharplight.Distributed" />
+    <!-- The built-in WAV reader / writer (WavFile): the native encoder falls back to it, the MEAI clients read and write WAV without a container. -->
+    <InternalsVisibleTo Include="Sharplight.Audio" />
+    <InternalsVisibleTo Include="Sharplight.Extensions.AI" />
+    <InternalsVisibleTo Include="Sharplight.Audio.Tests" />
     <InternalsVisibleTo Include="Sharplight.Architectures.VideoEnhancement" />
     <InternalsVisibleTo Include="Sharplight.Distributed.Tests" />
   </ItemGroup>

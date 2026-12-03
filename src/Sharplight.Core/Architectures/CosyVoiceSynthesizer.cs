@@ -13,8 +13,8 @@ namespace Sharplight.Architectures;
 
 /// <summary>
 /// The <see cref="ISpeechSynthesizer"/> of CosyVoice 3 (<see cref="CosyVoiceAdapter"/>), following <c>CosyVoice3.inference_zero_shot</c>,
-/// <c>inference_cross_lingual</c> and <c>inference_instruct2</c>. The voice is taken from <see cref="SpeechSynthesisOptions.ReferenceAudio"/> (its speech
-/// tokens, prompt mel and x-vector); with <see cref="SpeechSynthesisOptions.ReferenceText"/> the language model continues the recording (zero-shot:
+/// <c>inference_cross_lingual</c> and <c>inference_instruct2</c>. The voice is taken from <see cref="SpeechVoice.FromRecording"/> (its speech
+/// tokens, prompt mel and x-vector); with its text (<see cref="SpeechVoice.RecordingText"/>) the language model continues the recording (zero-shot:
 /// the system prompt and the reference text before the text, the recording's speech tokens after the task row), without it the recording only sets
 /// the flow's voice (cross-lingual), and <see cref="SpeechSynthesisOptions.Instructions"/> replaces the reference text by an instruction (instruct).
 /// Per utterance of the text front end: the language model's speech tokens by repetition-aware sampling; the flow's mel after the recording's prompt
@@ -116,7 +116,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public int SampleRate { get; }
 
     /// <inheritdoc/>
-    /// <remarks>The release has no built-in voices: every request takes its voice from <see cref="SpeechSynthesisOptions.ReferenceAudio"/>.</remarks>
+    /// <remarks>The release has no built-in voices: every request takes its voice from <see cref="SpeechVoice.FromRecording"/>.</remarks>
     public IReadOnlyList<string> Voices => [];
 
     /// <summary>Replaces the flow's standard-normal starting noise (<c>count</c> values, time-major).</summary>
@@ -568,15 +568,15 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
     private CosyVoiceVoice VoiceFor(SpeechSynthesisOptions? options, CancellationToken cancellationToken)
     {
-        if (options?.VoiceProfile is { } profile)
+        if (options?.Voice?.Profile is { } profile)
         {
             profile.RequireArchitecture(VoiceArchitecture);
             return new CosyVoiceVoice(profile.Tensor("speech_tokens").ToInts(), profile.Tensor("prompt_mel").ToFloats(), profile.Tensor("xvector").ToFloats());
         }
 
-        if (options?.ReferenceAudio is not { } recording)
+        if (options?.Voice?.Recording is not { } recording)
         {
-            throw new InvalidOperationException("CosyVoice 3 has no built-in voices: pass a recording of the voice in SpeechSynthesisOptions.ReferenceAudio or a saved voice in VoiceProfile.");
+            throw new InvalidOperationException("CosyVoice 3 has no built-in voices: pass a recording of the voice (SpeechVoice.FromRecording) or a saved voice (SpeechVoice.FromProfile) in SpeechSynthesisOptions.Voice.");
         }
 
         if (_lastClone is { } last && ReferenceEquals(last.Recording, recording))
@@ -632,7 +632,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
             promptText = TextTokens(WithEndOfPrompt($"{SystemPrompt} {instructions}"));
             promptSpeech = [];
         }
-        else if ((options?.ReferenceText ?? options?.VoiceProfile?.ReferenceText) is { Length: > 0 } referenceText)
+        else if ((options?.Voice?.RecordingText ?? options?.Voice?.Profile?.ReferenceText) is { Length: > 0 } referenceText)
         {
             promptText = TextTokens(WithEndOfPrompt(referenceText.Contains(EndOfPrompt, StringComparison.Ordinal) ? referenceText : SystemPrompt + EndOfPrompt + referenceText));
             promptSpeech = voice.SpeechTokens;

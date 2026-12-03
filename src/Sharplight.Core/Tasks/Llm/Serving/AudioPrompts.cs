@@ -432,7 +432,7 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
     private AudioRecording Prepare(AudioBuffer audio)
     {
         ArgumentNullException.ThrowIfNull(audio);
-        var samples = audio.ToModelInput(SampleRate).Samples.ToArray();
+        var samples = audio.ConvertTo(SampleRate, 1).Samples.ToArray();
         int rows = _encoder.RowsFor(samples.Length);
         if (rows == 0)
         {

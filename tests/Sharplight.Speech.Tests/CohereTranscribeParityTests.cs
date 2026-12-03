@@ -63,7 +63,7 @@ public sealed class CohereTranscribeParityTests
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] });
         using var fixture = SpeechEnvironment.Fixture(Fixture);
         var expected = fixture.RootElement.GetProperty(clip);
-        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
+        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         var window = new float[features.Channels * features.Frames];
         features.CopyWindow(0, features.Frames, window);
@@ -108,7 +108,7 @@ public sealed class CohereTranscribeParityTests
             [SpeechKeys.ChunkSearchSeconds] = 5.0,
             [SpeechKeys.ChunkEnergyWindow] = 1600,
         }, 16000)!;
-        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
+        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1).Samples.ToArray();
         Assert.Equal(expected, chunking.Split(samples).ToArray());
     }
 

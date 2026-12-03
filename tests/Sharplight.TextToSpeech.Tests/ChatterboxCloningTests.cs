@@ -107,7 +107,7 @@ public class ChatterboxCloningTests
         const string Text = "The weather today is sunny with a light breeze.";
         var sampling = new Sharplight.Llm.SamplingOptions { Seed = 7 };
         var builtIn = await synthesizer.SynthesizeAsync(Text, new Sharplight.Speech.SpeechSynthesisOptions { Sampling = sampling }, TestContext.Current.CancellationToken);
-        var options = new Sharplight.Speech.SpeechSynthesisOptions { ReferenceAudio = recording, Sampling = sampling };
+        var options = new Sharplight.Speech.SpeechSynthesisOptions { Voice = Sharplight.Speech.SpeechVoice.FromRecording(recording), Sampling = sampling };
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         var cloned = await synthesizer.SynthesizeAsync(Text, options, TestContext.Current.CancellationToken);
         double elapsed = stopwatch.Elapsed.TotalSeconds;

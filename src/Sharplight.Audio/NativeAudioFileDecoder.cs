@@ -1,10 +1,10 @@
 namespace Sharplight.Audio;
 
 /// <summary>
-/// <see cref="IAudioDecoder"/> over the native library: WAV (16/24/32-bit integer, float), FLAC, MP3, Ogg Vorbis and Ogg Opus, detected from
+/// <see cref="IAudioFileDecoder"/> over the native library: WAV (16/24/32-bit integer, float), FLAC, MP3, Ogg Vorbis and Ogg Opus, detected from
 /// the content. Opus is always decoded at 48 kHz (the codec's native rate).
 /// </summary>
-public sealed class NativeAudioDecoder : IAudioDecoder
+internal sealed class NativeAudioFileDecoder : IAudioFileDecoder
 {
     private const int ChunkFrames = 16384;
 

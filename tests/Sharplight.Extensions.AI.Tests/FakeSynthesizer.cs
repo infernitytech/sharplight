@@ -27,7 +27,7 @@ internal sealed class FakeSynthesizer : ISpeechSynthesizer
             samples.AddRange(chunk.Samples.Span);
         }
 
-        return new SpeechSynthesisResult(new AudioBuffer(samples.ToArray(), SampleRate), options?.Voice);
+        return new SpeechSynthesisResult(new AudioBuffer(samples.ToArray(), SampleRate), options?.Voice?.ToString());
     }
 
     public async IAsyncEnumerable<AudioBuffer> SynthesizeStreamingAsync(string text, SpeechSynthesisOptions? options = null,

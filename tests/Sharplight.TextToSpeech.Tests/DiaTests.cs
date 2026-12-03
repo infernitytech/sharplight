@@ -218,7 +218,7 @@ public class DiaTests
         var recording = new AudioBuffer(Floats("b", "prompt_audio.bin"), 44100);
         var voice = await cloner.CreateVoiceAsync("jfk", recording, "[S1] And so my fellow Americans.", TestContext.Current.CancellationToken);
         Assert.Equal("dia", voice.Architecture);
-        var options = new SpeechSynthesisOptions { VoiceProfile = voice, Sampling = new SamplingOptions { Seed = 3 } };
+        var options = new SpeechSynthesisOptions { Voice = voice, Sampling = new SamplingOptions { Seed = 3 } };
         var result = await synthesizer.SynthesizeAsync("[S1] Short test. [S2] Yes.", options, TestContext.Current.CancellationToken);
         Assert.Equal(44100, result.Audio.SampleRate);
         Assert.InRange(result.Audio.Samples.Length, 44100 / 2, 44100 * 40);

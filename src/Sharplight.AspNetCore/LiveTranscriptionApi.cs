@@ -123,7 +123,7 @@ internal static class LiveTranscriptionApi
 
         public string? Prompt { get; init; }
 
-        public LiveTranscriptionOptions Live { get; init; } = LiveTranscriptionOptions.Default;
+        public LiveTranscriptionOptions Live { get; init; } = new LiveTranscriptionOptions();
 
         /// <summary>These settings with the ones <paramref name="get"/> gives (by parameter name; <see langword="null"/> = unchanged).</summary>
         public LiveSettings With(Func<string, string?> get)

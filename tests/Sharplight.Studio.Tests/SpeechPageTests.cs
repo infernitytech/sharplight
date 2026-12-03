@@ -16,7 +16,7 @@ public sealed class SpeechPageTests
     {
         string path = services.Directory + "/" + name;
         int rate = 16000;
-        WavFile.Write(path, new AudioBuffer(Enumerable.Range(0, (int)(rate * seconds)).Select(i => 0.2f * MathF.Sin(2 * MathF.PI * 220 * i / rate)).ToArray(), rate));
+        TestWav.Write(path, new AudioBuffer(Enumerable.Range(0, (int)(rate * seconds)).Select(i => 0.2f * MathF.Sin(2 * MathF.PI * 220 * i / rate)).ToArray(), rate));
         return path;
     }
 
@@ -179,7 +179,7 @@ public sealed class SpeechPageTests
     {
         using var services = new TestServices();
         Recognizer(services, out _);
-        services.Audio.OnRecorded = path => WavFile.Write(path, new AudioBuffer(new float[16000], 16000));
+        services.Audio.OnRecorded = path => TestWav.Write(path, new AudioBuffer(new float[16000], 16000));
         var page = new TranscribePageViewModel(services.Services, new FakeNavigator());
         await page.ActivateAsync();
         Assert.True(page.CanRecord);
@@ -323,7 +323,7 @@ public sealed class SpeechPageTests
 
         public int SampleRate => 24000;
 
-        public Task<Transcription> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+        public Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
         public IAsyncEnumerable<TranscriptionSegment> TranscribeStreamingAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
@@ -383,7 +383,7 @@ public sealed class SpeechPageTests
         Assert.Contains("audio: 1.0 s", page.ResultSummary, StringComparison.Ordinal);
         var output = Assert.Single(page.Gallery.Items);
         Assert.Equal("speech.wav", output.Files[0].Name);
-        var stored = WavFile.Read(output.Files[0].Path);
+        var stored = TestWav.Read(output.Files[0].Path);
         Assert.Equal(24000, stored.SampleRate);
         Assert.Equal(24000, stored.FrameCount);
 
@@ -396,7 +396,7 @@ public sealed class SpeechPageTests
 
         services.Platform.SaveTo = services.Directory + "/saved.wav";
         await page.SaveCommand.ExecuteAsync(null);
-        Assert.Equal(24000, WavFile.Read(services.Platform.SaveTo).SampleRate);
+        Assert.Equal(24000, TestWav.Read(services.Platform.SaveTo).SampleRate);
 
         // Restoring a history entry shows its text, options and audio again.
         var other = new SpeakPageViewModel(services.Services, new FakeNavigator());
@@ -440,7 +440,7 @@ public sealed class SpeechPageTests
         var page = new SpeakPageViewModel(services.Services, new FakeNavigator());
         await page.ActivateAsync();
         string reference = Path.Combine(services.Directory, "reference.wav");
-        Sharplight.Audio.WavFile.Write(reference, client.Tone(1));
+        TestWav.Write(reference, client.Tone(1));
         page.Panel.Parameters.OfType<Sharplight.Studio.ViewModels.Inference.Parameters.TextParameterViewModel>().First(parameter => parameter.Key == "reference").Deserialize(reference);
         page.Panel.Parameters.OfType<Sharplight.Studio.ViewModels.Inference.Parameters.TextParameterViewModel>().First(parameter => parameter.Key == "referencetext").Deserialize("some words");
 
@@ -460,8 +460,8 @@ public sealed class SpeechPageTests
         page.RunCommand.Execute(null);
         await page.Queue.Items.Single().Completion.WaitAsync(TestContext.Current.CancellationToken);
         var (_, options, _) = Assert.Single(client.Requests);
-        Assert.Equal("Anna", options!.VoiceProfile!.Name);
-        Assert.Equal([1f, 2f, 3f], options.VoiceProfile.Tensors["speaker"].ToFloats());
+        Assert.Equal("Anna", options!.Voice!.Profile!.Name);
+        Assert.Equal([1f, 2f, 3f], options.Voice.Profile.Tensors["speaker"].ToFloats());
 
         await page.DeleteVoiceCommand.ExecuteAsync(null);
         Assert.Empty(page.VoiceLibrary.List());

@@ -78,7 +78,7 @@ public sealed class GigaAmParityTests
         using var model = Load(name, clip, "cpu");
         using var fixture = SpeechEnvironment.Fixture(name + ".json");
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("features");
-        float[] samples = WavFile.Read(SpeechEnvironment.Audio(Recording(clip))).ToModelInput(16000).Samples.ToArray();
+        float[] samples = WavFile.Read(SpeechEnvironment.Audio(Recording(clip))).ConvertTo(16000, 1).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         Assert.Equal(expected.GetProperty("rows").GetInt32(), features.Frames);
         double error = SpeechEnvironment.MaxError(TimeMajor(features, features.Frames), expected, out double scale);
@@ -97,7 +97,7 @@ public sealed class GigaAmParityTests
         using var model = Load(name, clip, device);
         using var fixture = SpeechEnvironment.Fixture(name + ".json");
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("features");
-        float[] samples = WavFile.Read(SpeechEnvironment.Audio(Recording(clip))).ToModelInput(16000).Samples.ToArray();
+        float[] samples = WavFile.Read(SpeechEnvironment.Audio(Recording(clip))).ConvertTo(16000, 1).Samples.ToArray();
         var extractor = AudioFeatureExtractors.Create(model, ModelComponentRoles.FeatureExtractor, AudioFeatureExtraction.Graph);
         using var _ = extractor as IDisposable;
         Assert.IsType<GraphLogMelSpectrogram>(extractor);
@@ -143,7 +143,7 @@ public sealed class GigaAmParityTests
         using var model = Load(name, clip, device, precision, disabledFeatures);
         using var fixture = SpeechEnvironment.Fixture(name + ".json");
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("encoder");
-        float[] samples = WavFile.Read(SpeechEnvironment.Audio(Recording(clip))).ToModelInput(16000).Samples.ToArray();
+        float[] samples = WavFile.Read(SpeechEnvironment.Audio(Recording(clip))).ConvertTo(16000, 1).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         int frames = features.Frames;
         int rows = expected.GetProperty("rows").GetInt32();

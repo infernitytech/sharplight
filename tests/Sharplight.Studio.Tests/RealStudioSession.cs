@@ -1,4 +1,3 @@
-using Sharplight.Audio;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services;
 using Sharplight.Studio.Services.Audio;
@@ -23,11 +22,11 @@ internal sealed class RealStudioSession : IDisposable
         Audio = new FakeAudioDevicesAccess(_fakes);
         Runtime = new EngineModelRuntime(EngineServices.From(services ?? TestHost.Services), () => new ResidencySettings());
         Assert.SkipWhen(Runtime.Devices.Count == 0, "no compute device");
-        var decoder = new WavAudioDecoder();
+        var decoder = TestAudioFiles.WavDecoder;
         Services = _fakes.Services with
         {
             Runtime = Runtime,
-            Recorder = new EngineAudioRecorder(_fakes.AudioDevices, new WavAudioEncoder(), _fakes.Settings),
+            Recorder = new EngineAudioRecorder(_fakes.AudioDevices, TestAudioFiles.WavEncoder, _fakes.Settings),
             Player = new EngineAudioPlayer(_fakes.AudioDevices, _fakes.Settings, new AudioPlaybackHub()),
         };
     }

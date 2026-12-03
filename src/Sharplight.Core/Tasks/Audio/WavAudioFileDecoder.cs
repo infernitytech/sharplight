@@ -1,7 +1,7 @@
 namespace Sharplight.Audio;
 
-/// <summary>The built-in <see cref="IAudioDecoder"/>: WAV only (<see cref="WavFile"/>). Used when no native decoder is registered.</summary>
-public sealed class WavAudioDecoder : IAudioDecoder
+/// <summary>The built-in <see cref="IAudioFileDecoder"/>: WAV only (<see cref="WavFile"/>). Used when no native decoder is registered.</summary>
+internal sealed class WavAudioFileDecoder : IAudioFileDecoder
 {
     /// <inheritdoc />
     public AudioBuffer Decode(string path) => WavFile.Read(path);

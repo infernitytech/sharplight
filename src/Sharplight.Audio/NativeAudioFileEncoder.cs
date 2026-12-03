@@ -3,10 +3,10 @@ using Sharplight.Audio.Native;
 namespace Sharplight.Audio;
 
 /// <summary>
-/// <see cref="IAudioEncoder"/> over the native library: WAV (16/24-bit integer, 32-bit float) and Ogg Opus. Opus supports 1 or 2 channels;
+/// <see cref="IAudioFileEncoder"/> over the native library: WAV (16/24/32-bit integer, 32-bit float; 32-bit integer written by the built-in WAV writer) and Ogg Opus. Opus supports 1 or 2 channels;
 /// audio at another sample rate than 8, 12, 16, 24 or 48 kHz is resampled to 48 kHz first.
 /// </summary>
-public sealed unsafe class NativeAudioEncoder : IAudioEncoder
+internal sealed unsafe class NativeAudioFileEncoder : IAudioFileEncoder
 {
     private const int ChunkFrames = 65536;
 
@@ -16,6 +16,11 @@ public sealed unsafe class NativeAudioEncoder : IAudioEncoder
     /// <inheritdoc />
     public byte[] Encode(AudioBuffer audio, AudioEncodeOptions? options = null)
     {
+        if (options?.Format == AudioEncodingFormat.WavPcm32)
+        {
+            return new WavAudioFileEncoder().Encode(audio, options);
+        }
+
         using NativeEncoderHandle handle = Run(audio, options);
         using HandleLease lease = handle.Lease();
         NativeException.ThrowIfFailed(NativeMethods.sla_encoder_data(lease.Value, out byte* data, out nuint size), "Reading the encoded audio");
@@ -26,6 +31,12 @@ public sealed unsafe class NativeAudioEncoder : IAudioEncoder
     public void Save(AudioBuffer audio, string path, AudioEncodeOptions? options = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
+        if (options?.Format == AudioEncodingFormat.WavPcm32)
+        {
+            new WavAudioFileEncoder().Save(audio, path, options);
+            return;
+        }
+
         using NativeEncoderHandle handle = Run(audio, options);
         using HandleLease lease = handle.Lease();
         NativeException.ThrowIfFailed(NativeMethods.sla_encoder_save(lease.Value, Path.GetFullPath(path)), $"Writing '{path}'");
@@ -54,7 +65,16 @@ public sealed unsafe class NativeAudioEncoder : IAudioEncoder
             }
         }
 
-        int result = NativeMethods.sla_encoder_open((int)format + 1, (uint)audio.SampleRate, (uint)audio.Channels, options?.BitrateBitsPerSecond ?? 0, out nint encoder);
+        int nativeFormat = format switch
+        {
+            AudioEncodingFormat.WavPcm16 => 1,
+            AudioEncodingFormat.WavPcm24 => 2,
+            AudioEncodingFormat.WavFloat32 => 3,
+            AudioEncodingFormat.OggOpus => 4,
+            _ => throw new NotSupportedException($"The native encoder cannot write {format}."),
+        };
+        int bitrate = options?.BitrateKilobitsPerSecond is int kilobits and > 0 ? checked(kilobits * 1000) : 0;
+        int result = NativeMethods.sla_encoder_open(nativeFormat, (uint)audio.SampleRate, (uint)audio.Channels, bitrate, out nint encoder);
         if (result == (int)NativeResult.Unsupported)
         {
             throw new NotSupportedException($"{format} does not support {audio.SampleRate} Hz with {audio.Channels} channel(s).");

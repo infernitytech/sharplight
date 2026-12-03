@@ -18,7 +18,7 @@ internal sealed class TestServices : IDisposable
 {
     private readonly TempDir _dir = new();
 
-    public TestServices(AppSettings? settings = null, IUiDispatcher? dispatcher = null, IAudioDecoder? decoder = null)
+    public TestServices(AppSettings? settings = null, IUiDispatcher? dispatcher = null, IAudioFileDecoder? decoder = null)
     {
         Settings = new FakeSettings(settings, _dir.File("models"));
         var database = new StudioDatabase(_dir.File("studio.db"));
@@ -32,7 +32,7 @@ internal sealed class TestServices : IDisposable
         CodingTools = new Services.CodingTools.CodingToolsService(_dir.File("coding-tools.json"), _dir.File("home"), _ => null, _ => false);
         Maintenance = new ModelMaintenanceService(Settings, Storage, Runtime, Library, Usage, Precompiler, Fragmentation);
         Services = new StudioServices(Settings, Runtime, Hub, Library, Conversations, Stats, Server, new DocumentExtractor(), Platform,
-            Platform, dispatcher ?? Platform, Platform, Updates, Precompiler, new FilePageStorage(_dir.File("pages")), Audio, Audio, decoder ?? new WavAudioDecoder(), AudioDevices,
+            Platform, dispatcher ?? Platform, Platform, Updates, Precompiler, new FilePageStorage(_dir.File("pages")), Audio, Audio, decoder ?? TestAudioFiles.WavDecoder, TestAudioFiles.WavEncoder, AudioDevices,
             Storage, Feed, Usage, Maintenance, Licenses, Memory, CodingTools);
     }
 

@@ -7,15 +7,15 @@ namespace Sharplight.Core.Tests.Audio;
 public class WavFileTests
 {
     [Theory]
-    [InlineData(WavSampleFormat.Pcm16, 1, 1.0 / 32767)]
-    [InlineData(WavSampleFormat.Pcm16, 2, 1.0 / 32767)]
-    [InlineData(WavSampleFormat.Pcm24, 1, 1.0 / 8388607)]
-    [InlineData(WavSampleFormat.Pcm24, 2, 1.0 / 8388607)]
-    [InlineData(WavSampleFormat.Pcm32, 1, 1e-7)]
-    [InlineData(WavSampleFormat.Pcm32, 2, 1e-7)]
-    [InlineData(WavSampleFormat.Float32, 1, 0)]
-    [InlineData(WavSampleFormat.Float32, 2, 0)]
-    public void RoundTripKeepsRateChannelsAndSamples(WavSampleFormat format, int channels, double tolerance)
+    [InlineData(AudioEncodingFormat.WavPcm16, 1, 1.0 / 32767)]
+    [InlineData(AudioEncodingFormat.WavPcm16, 2, 1.0 / 32767)]
+    [InlineData(AudioEncodingFormat.WavPcm24, 1, 1.0 / 8388607)]
+    [InlineData(AudioEncodingFormat.WavPcm24, 2, 1.0 / 8388607)]
+    [InlineData(AudioEncodingFormat.WavPcm32, 1, 1e-7)]
+    [InlineData(AudioEncodingFormat.WavPcm32, 2, 1e-7)]
+    [InlineData(AudioEncodingFormat.WavFloat32, 1, 0)]
+    [InlineData(AudioEncodingFormat.WavFloat32, 2, 0)]
+    public void RoundTripKeepsRateChannelsAndSamples(AudioEncodingFormat format, int channels, double tolerance)
     {
         var audio = Sine(sampleRate: 22050, channels, frames: 1001);
         using var stream = new MemoryStream();
@@ -39,7 +39,7 @@ public class WavFileTests
     {
         var audio = new AudioBuffer(new[] { 1.5f, -2f, 0.5f }, 8000);
         using var stream = new MemoryStream();
-        WavFile.Write(stream, audio, WavSampleFormat.Pcm16);
+        WavFile.Write(stream, audio, AudioEncodingFormat.WavPcm16);
         stream.Position = 0;
         var read = WavFile.Read(stream);
         var samples = read.Samples.Span;
@@ -103,7 +103,7 @@ public class WavFileTests
     public void WritesTheCanonicalHeader()
     {
         using var stream = new MemoryStream();
-        WavFile.Write(stream, new AudioBuffer(new float[6], 48000, 2), WavSampleFormat.Pcm24);
+        WavFile.Write(stream, new AudioBuffer(new float[6], 48000, 2), AudioEncodingFormat.WavPcm24);
         var bytes = stream.ToArray();
         Assert.Equal(44 + 18, bytes.Length);
         Assert.Equal(1, BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(20)));

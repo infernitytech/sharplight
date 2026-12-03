@@ -26,7 +26,7 @@ public sealed class WhisperLongFormTests
         using var recognizer = (ISpeechRecognizer)new EncoderDecoderSpeechRecognizerFactory().Create(model);
         var audio = Repeated(Copies);
         string? language = name.Contains(".en", StringComparison.Ordinal) ? null : "en";
-        var texts = new Dictionary<TimestampGranularity, Transcription>();
+        var texts = new Dictionary<TimestampGranularity, SpeechRecognitionResult>();
         foreach (var granularity in new[] { TimestampGranularity.Segment, TimestampGranularity.None, TimestampGranularity.Word })
         {
             texts[granularity] = await recognizer.TranscribeAsync(audio, new SpeechRecognitionOptions { Language = language, Timestamps = granularity },
@@ -86,7 +86,7 @@ public sealed class WhisperLongFormTests
 
     private static AudioBuffer Repeated(int copies)
     {
-        float[] jfk = WavFile.Read(SpeechEnvironment.Jfk).ToModelInput(16000).Samples.ToArray();
+        float[] jfk = WavFile.Read(SpeechEnvironment.Jfk).ConvertTo(16000, 1).Samples.ToArray();
         return new AudioBuffer(Enumerable.Repeat(jfk, copies).SelectMany(s => s).ToArray(), 16000);
     }
 

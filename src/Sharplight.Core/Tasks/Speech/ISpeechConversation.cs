@@ -34,6 +34,6 @@ public interface ISpeechConversation : ITaskClient
     /// <param name="input">The user's audio, in order.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Stops between steps; the enumeration ends.</param>
-    public IAsyncEnumerable<SpeechConversationUpdate> ConverseAsync(IAsyncEnumerable<AudioBuffer> input, SpeechConversationOptions? options = null,
+    public IAsyncEnumerable<SpeechConversationUpdate> RespondStreamingAsync(IAsyncEnumerable<AudioBuffer> input, SpeechConversationOptions? options = null,
         CancellationToken cancellationToken = default);
 }

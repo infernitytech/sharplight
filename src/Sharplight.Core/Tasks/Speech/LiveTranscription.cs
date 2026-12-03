@@ -26,7 +26,7 @@ internal static class LiveTranscription
     {
         ArgumentNullException.ThrowIfNull(recognizer);
         ArgumentNullException.ThrowIfNull(audio);
-        return RunAsync(recognizer, audio, options ?? SpeechRecognitionOptions.Default, cancellationToken);
+        return RunAsync(recognizer, audio, options ?? new SpeechRecognitionOptions(), cancellationToken);
     }
 
     /// <summary>Reads <paramref name="audio"/> into a channel of mono samples at <paramref name="sampleRate"/> on a task of its own.</summary>
@@ -45,7 +45,7 @@ internal static class LiveTranscription
                 {
                     if (buffer.FrameCount > 0)
                     {
-                        channel.Writer.TryWrite(buffer.ToModelInput(sampleRate).Samples.ToArray());
+                        channel.Writer.TryWrite(buffer.ConvertTo(sampleRate, 1).Samples.ToArray());
                     }
                 }
 
@@ -92,7 +92,7 @@ internal static class LiveTranscription
     private static async IAsyncEnumerable<SpeechRecognitionUpdate> RunAsync(ISpeechRecognizer recognizer, IAsyncEnumerable<AudioBuffer> audio, SpeechRecognitionOptions options,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var live = options.Live ?? LiveTranscriptionOptions.Default;
+        var live = options.Live ?? new LiveTranscriptionOptions();
         int rate = recognizer.SampleRate;
         long interval = Math.Max(1, (long)(live.UpdateInterval.TotalSeconds * rate));
         var state = new LiveTranscriptionState(live, rate);

@@ -17,7 +17,7 @@ namespace Sharplight.Architectures;
 /// each time revealing the positions it is most confident about (scores penalized by codebook index) under classifier-free guidance against the target alone; the tokenizer's decoder
 /// turns the codes into 24 kHz audio, which is trimmed of long silences, matched to the reference's loudness and faded. Long text is cut at punctuation and spoken chunk by chunk.
 /// </summary>
-internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner, ISpeechLanguageList, IDisposable
+internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner, IDisposable
 {
     private const double LongTextSeconds = 30;
     private const double ChunkSeconds = 15;
@@ -63,11 +63,11 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
     /// <summary>OmniVoice has no built-in speakers: it speaks with the voice of a reference recording, a designed voice (<see cref="SpeechSynthesisOptions.Instructions"/>) or one it chooses.</summary>
     public IReadOnlyList<string> Voices => [];
 
-    /// <summary>The languages a request can name (<see cref="SpeechSynthesisOptions.Language"/>), as ids; names are accepted too (<see cref="LanguageNames"/>).</summary>
+    /// <summary>The languages a request can name (<see cref="SpeechSynthesisOptions.Language"/>), as ids; names are accepted too (<see cref="SupportedLanguages"/>).</summary>
     public IReadOnlyList<string> Languages => OmniVoiceLanguages.Ids;
 
     /// <summary>The language names a request can use.</summary>
-    public IReadOnlyList<string> LanguageNames => OmniVoiceLanguages.Names;
+    public IReadOnlyList<string> SupportedLanguages => OmniVoiceLanguages.Names;
 
     /// <summary>Whether <paramref name="model"/> is an OmniVoice model (<see cref="OmniVoiceAdapter"/>).</summary>
     /// <param name="model">A loaded speech-synthesis model.</param>
@@ -93,7 +93,7 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         string normalized = options.NormalizedText(text);
         var audio = await BackgroundCompute.RunAsync(_gate, () => Synthesize(normalized, options, cancellationToken), cancellationToken).ConfigureAwait(false);
-        return new SpeechSynthesisResult(audio, options?.Voice ?? "");
+        return new SpeechSynthesisResult(audio, options?.Voice?.Name ?? "");
     }
 
     /// <inheritdoc/>
@@ -114,14 +114,14 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
         string? language = OmniVoiceLanguages.Resolve(options?.Language);
         string? instruct = OmniVoiceInstruct.Resolve(options?.Instructions, OmniVoiceInstruct.HasIdeograph(text));
         OmniVoiceReference? reference = null;
-        if (options?.VoiceProfile is { } profile)
+        if (options?.Voice?.Profile is { } profile)
         {
             reference = ReferenceOf(profile);
         }
-        else if (options?.ReferenceAudio is { } recording)
+        else if (options?.Voice?.Recording is { } recording)
         {
-            string transcript = options.ReferenceText
-                ?? throw new ArgumentException("OmniVoice clones a voice from a recording together with its transcript (SpeechSynthesisOptions.ReferenceText).", nameof(options));
+            string transcript = options.Voice?.RecordingText
+                ?? throw new ArgumentException("OmniVoice clones a voice from a recording together with its transcript (the text of SpeechVoice.FromRecording).", nameof(options));
             reference = EncodeReference(recording, transcript, cancellationToken);
         }
 
@@ -221,7 +221,7 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
     {
         ArgumentNullException.ThrowIfNull(recording);
         ArgumentNullException.ThrowIfNull(transcript);
-        var samples = recording.ToModelInput(SampleRate).Samples.ToArray();
+        var samples = recording.ConvertTo(SampleRate, 1).Samples.ToArray();
         double sum = 0;
         foreach (float s in samples)
         {

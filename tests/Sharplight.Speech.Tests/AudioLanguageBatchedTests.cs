@@ -42,7 +42,7 @@ public sealed class AudioLanguageBatchedTests
         var prompts = new List<(int[] Tokens, float[] Embeddings, int Start)>();
         foreach (string clip in new[] { SpeechEnvironment.JfkName, SpeechEnvironment.LibriSpeechName })
         {
-            var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(extractor.SampleRate).Samples.ToArray();
+            var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(extractor.SampleRate, 1).Samples.ToArray();
             var features = extractor.Extract(samples);
             int frames = Math.Min(features.Frames, 10 * extractor.SampleRate / extractor.HopLength);
             var embeddings = recognizer.Encode(features, 0, frames);

@@ -21,7 +21,7 @@ internal sealed class FakeRecognizer : ISpeechRecognizer
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
-    public async Task<Transcription> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         var segments = new List<TranscriptionSegment>();
         await foreach (var segment in TranscribeStreamingAsync(audio, options, cancellationToken))
@@ -29,7 +29,7 @@ internal sealed class FakeRecognizer : ISpeechRecognizer
             segments.Add(segment);
         }
 
-        return new Transcription(string.Concat(segments.Select(s => s.Text)), options?.Language, segments, audio.Duration);
+        return new SpeechRecognitionResult(string.Concat(segments.Select(s => s.Text)), options?.Language, segments, audio.Duration);
     }
 
     public async IAsyncEnumerable<TranscriptionSegment> TranscribeStreamingAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null,

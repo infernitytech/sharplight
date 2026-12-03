@@ -26,7 +26,7 @@ internal sealed record SpeechModelTraits(bool MultiSpeaker, bool ScriptInOneRequ
     public static SpeechModelTraits For(ISpeechSynthesizer client)
     {
         ArgumentNullException.ThrowIfNull(client);
-        var languages = (client as ISpeechLanguageList ?? client.GetService(typeof(ISpeechLanguageList)) as ISpeechLanguageList)?.LanguageNames ?? [];
+        var languages = client.SupportedLanguages;
         return client.Metadata.Architecture switch
         {
             "vibevoice" => new SpeechModelTraits(true, true, true, false, languages),
