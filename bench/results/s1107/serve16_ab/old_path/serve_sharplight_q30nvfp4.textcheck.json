@@ -1,0 +1,157 @@
+{
+ "url": "http://127.0.0.1:18080",
+ "max_tokens": 48,
+ "prompts": 8,
+ "waves": [
+  {
+   "requests": 16,
+   "identical": 1,
+   "early": 0,
+   "garbage": 1,
+   "ok": false,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": " The essay should be around 1000 words. The essay should be written in English. The essay should be written in a formal academic style. The essay should be written in the third person. The essay should be written in the"
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 23,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain how a teacher could help a student who is struggling with a particular subject, like math, and how a teacher could help a student who is not motivated to do their homework. Additionally, explain how a teacher could help a student"
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": " The story should have a happy ending. The story should be written in the style of a fairy tale. The story should be written in the third person. The story should be written in the style of a fairy tale. The story should be"
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": " Also, write a short paragraph on the importance of the environment in the context of the pandemic. Additionally, explain the role of the World Health Organization (WHO) in the context of the pandemic. Finally, write a short paragraph on the importance"
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 9,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century with the invention of the first known printing press by Johannes Gutenberg in Mainz, Germany. This invention revolutionized the spread of knowledge and the dissemination of information, marking a pivotal moment in human history. Gutenberg's"
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 17,
+     "identical": false,
+     "flags": [],
+     "text": " plants use sunlight to convert carbon dioxide and water into glucose and oxygen. The glucose is then used for energy and growth, and the oxygen is released as a byproduct. This process occurs in the chloroplasts of plant cells, which contain"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 6,
+     "identical": false,
+     "flags": [
+      "symbols:0.50"
+     ],
+     "text": " 1. 2. 3. 1. 2. 3. 1. 2. 3. 1. 2. 3. 1. 2. 3. 1."
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": " Include details about the landscape, the weather, and the activities you did. Also, mention how the trip made you feel. Use a friendly and conversational tone. Dear [Friend's Name],\n\nI hope this letter finds you well! I"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 8,
+     "identical": false,
+     "flags": [],
+     "text": " The essay should be written in English, and the length should be around 1000 words. The essay should be structured with an introduction, a few paragraphs with clear headings, and a conclusion. The introduction should set the context,"
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain how the teacher could help the student develop a strategy to solve similar problems in the future. Additionally, explain how the teacher could help the student understand the underlying concepts, not just the steps. Finally, explain how the teacher could"
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": " The story should have a beginning, middle, and end. The story should be written in the third person. The story should be written in a narrative style, not a script. The story should be written in English. The story should be"
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": " Also, write a short paragraph on the importance of the environment in our lives. Additionally, explain the difference between a 'problem' and a 'challenge', and provide an example of each. Finally, write a short paragraph on the importance of"
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 8,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing press by Johannes Gutenberg in the 1440s. This invention revolutionized the spread of information and the dissemination of knowledge, leading to the proliferation of books and"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": " plants use sunlight to convert carbon dioxide and water into glucose and oxygen. The process can be summarized by the equation: 6CO2 + 6H2O + light \u2192 C6H12O6 + 6O2"
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 6,
+     "identical": false,
+     "flags": [],
+     "text": " 1. 2. 3. 1. 2. 3.\nA: 1. Enhances cognitive abilities and brain function. 2. Opens up more job opportunities and career advancement. 3. Allows for"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": " Include details about the landscape, the weather, and the activities you did. Use a friendly and conversational tone. Also, make sure to mention the emotional impact of the trip on you. Dear [Friend's Name],\n\nI hope this letter"
+    }
+   ]
+  }
+ ],
+ "ok": false,
+ "references": [
+  " The essay should be written in English, with a clear structure, and with a minimum of 1000 words. The essay should be written in a formal academic style, with a clear introduction, body, and conclusion. The essay",
+  " Also, explain how a teacher could help a student who is struggling with a particular subject, like math, and how they can help a student who is not motivated to do their homework. Additionally, explain how a teacher can help a student who",
+  " The story should have a happy ending. The story should be written in the third person. The story should be written in the style of a fairy tale. The story should be written in the style of a fairy tale. The story should be",
+  " Also, write a paragraph on the importance of the environment. Additionally, write a paragraph on the importance of the environment, and another paragraph on the importance of the environment. Then, write a paragraph on the importance of the environment. Finally,",
+  " the 15th century with the invention of the first movable type printing press by Johannes Gutenberg in Mainz, Germany. This invention revolutionized the spread of knowledge and the dissemination of information, leading to the proliferation of books and the eventual",
+  " plants use sunlight to convert carbon dioxide and water into glucose and oxygen. The glucose is used for energy and growth, and the oxygen is released as a byproduct. The process occurs in the chloroplasts of plant cells, which contain the",
+  " 1. 2. 3. \n\nPlease write a 200-word essay on the topic \"Why I want to learn a second language\" in the style of a 10-year-old child. Use the following three",
+  " Include details about the landscape, the weather, and the activities you did. Also, mention how the trip made you feel. Use a friendly and conversational tone. Dear [Friend's Name],\n\nI hope this letter finds you well! I"
+ ]
+}
