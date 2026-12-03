@@ -1,4 +1,5 @@
 using Sharplight.Graph;
+using Sharplight.Tensors;
 
 namespace Sharplight.Cpu.Tests;
 
@@ -130,14 +131,53 @@ public class SpeechOpsTests
         var p = Kit.P(time);
         m.Run(p);
         var actual = Kit.Out(m, "y", p);
-
         var expected = new float[time * hidden];
+        Recurrence(input, weights, hidden, 0, time, reverse, expected);
+        Kit.AssertClose(expected, actual, 1e-4, 1e-4);
+    }
+
+    /// <summary>Lstm with spans (#1015): every packed sequence runs its own recurrence from a zero state, in either direction.</summary>
+    [Theory]
+    [InlineData(16, false)]
+    [InlineData(16, true)]
+    [InlineData(70, true)]
+    public void Lstm_WithSpans_RunsEachSequenceAlone(int hidden, bool reverse)
+    {
+        int[] lengths = [5, 1, 12, 7];
+        int time = lengths.Sum();
+        var tg = new TestGraph();
+        var gates = tg.InF("g", TestGraph.T, 4 * hidden);
+        var spans = tg.In("spans", DataType.I32, Dim.Sym("S"), 2);
+        var weights = Kit.Rand(4 * hidden * hidden, 3).Select(v => v * 0.3f).ToArray();
+        var w = tg.WF("w", weights, 4 * hidden, hidden);
+        tg.B.Output("y", tg.B.Emit1("Lstm", [gates, w, spans], Attributes.From(("reverse", reverse))));
+        using var m = Kit.Compile(tg.B.Build(), symbols: new Dictionary<string, long> { ["S"] = 8 });
+        var input = Kit.Rand(time * 4 * hidden, 5);
+        var spanData = new int[lengths.Length * 2];
+        var expected = new float[time * hidden];
+        for (int s = 0, first = 0; s < lengths.Length; first += lengths[s], s++)
+        {
+            spanData[s * 2] = first;
+            spanData[(s * 2) + 1] = lengths[s];
+            Recurrence(input, weights, hidden, first, lengths[s], reverse, expected);
+        }
+
+        Kit.Set(m, gates, input);
+        Kit.Set(m, spans, spanData);
+        var p = Kit.P(time, 0, ("S", lengths.Length));
+        m.Run(p);
+        Kit.AssertClose(expected, Kit.Out(m, "y", p), 1e-4, 1e-4);
+    }
+
+    // PyTorch's LSTM recurrence over rows [first, first + steps) of the gates from a zero state, in double precision.
+    private static void Recurrence(float[] input, float[] weights, int hidden, int first, int steps, bool reverse, float[] expected)
+    {
         var h = new double[hidden];
         var c = new double[hidden];
         static double Sig(double v) => 1 / (1 + Math.Exp(-v));
-        for (int s = 0; s < time; s++)
+        for (int s = 0; s < steps; s++)
         {
-            int t = reverse ? time - 1 - s : s;
+            int t = first + (reverse ? steps - 1 - s : s);
             var z = new double[4 * hidden];
             for (int r = 0; r < 4 * hidden; r++)
             {
@@ -157,8 +197,6 @@ public class SpeechOpsTests
                 expected[(t * hidden) + j] = (float)h[j];
             }
         }
-
-        Kit.AssertClose(expected, actual, 1e-4, 1e-4);
     }
 
     [Fact]
