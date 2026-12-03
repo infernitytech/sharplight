@@ -18885,7 +18885,7 @@
           "FluxDevControlNetTests"
         ]
       },
-      "notes": "Takes a control image (a Canny edge map; ImageGenerationRequest.ControlImage); ControlScale 0.6 as on the model card. FLUX.1-dev non-commercial license: accept its terms on the Hub. Other InstantX-layout FLUX.1 ControlNets load the same way; only Canny was compared with diffusers.",
+      "notes": "Takes a control image (a Canny edge map; a ControlCondition in ImageGenerationRequest.Controls); a Scale of 0.6 as on the model card. FLUX.1-dev non-commercial license: accept its terms on the Hub. Other InstantX-layout FLUX.1 ControlNets load the same way; only Canny was compared with diffusers.",
       "licenseNotice": "FLUX non-commercial licence: the weights are for non-commercial use only; commercial use needs a licence from Black Forest Labs.",
       "doc": [
         {
@@ -34919,7 +34919,7 @@
       "companions": [],
       "verification": {
         "reference": "diffusers",
-        "summary": "Second stage after the SDXL base (ImageGenerationOptions.Refiner, switch 0.8): base \u002B refiner 48.3 dB vs diffusers\u0027 StableDiffusionXLPipeline (denoising_end) and StableDiffusionXLImg2ImgPipeline (denoising_start) on the same fp16 files (upcast to f32), 1024, 20 Euler steps, guidance 5, same latents; refiner UNet 4.4e-5 and OpenCLIP bigG 5.7e-4 relative RMS",
+        "summary": "Second stage after the SDXL base (generator.WithRefiner(refiner), switch 0.8): base \u002B refiner 48.3 dB vs diffusers\u0027 StableDiffusionXLPipeline (denoising_end) and StableDiffusionXLImg2ImgPipeline (denoising_start) on the same fp16 files (upcast to f32), 1024, 20 Euler steps, guidance 5, same latents; refiner UNet 4.4e-5 and OpenCLIP bigG 5.7e-4 relative RMS",
         "providers": [
           "Vulkan"
         ],
@@ -34928,7 +34928,7 @@
           "SdxlRefinerTests"
         ]
       },
-      "notes": "A refiner, not a text-to-image model on its own: load it next to the SDXL base and choose it as the refiner (Studio\u0027s Image page; ImageGenerationOptions.Refiner), or use it alone for image to image at a low strength (diffusers\u0027 default 0.3).",
+      "notes": "A refiner, not a text-to-image model on its own: load it next to the SDXL base and choose it as the refiner (Studio\u0027s Image page; WithRefiner), or use it alone for image to image at a low strength (diffusers\u0027 default 0.3).",
       "licenseNotice": "OpenRAIL licence: free to use, also commercially, but it bans listed harmful uses and passes those restrictions on to anything you share. Read it on the model page.",
       "doc": [
         {
@@ -38676,7 +38676,7 @@
           "ControlNetTests"
         ]
       },
-      "notes": "Takes a control image (a Canny edge map; ImageGenerationRequest.ControlImage, Studio does not show it yet); ControlScale 1 by default. Other v1.1 SD 1.5 ControlNets (depth, openpose, lineart, ...) share the layout and load the same way; only Canny was compared with diffusers.",
+      "notes": "Takes a control image (a Canny edge map; a ControlCondition in ImageGenerationRequest.Controls, Studio does not show it yet); Scale 1 by default. Other v1.1 SD 1.5 ControlNets (depth, openpose, lineart, ...) share the layout and load the same way; only Canny was compared with diffusers.",
       "licenseNotice": "OpenRAIL licence: free to use, also commercially, but it bans listed harmful uses and passes those restrictions on to anything you share. Read it on the model page.",
       "doc": [
         {
@@ -38892,7 +38892,7 @@
           "ControlNetTests"
         ]
       },
-      "notes": "Takes a control image (a Canny edge map; ImageGenerationRequest.ControlImage, Studio does not show it yet); the model card recommends ControlScale 0.5.",
+      "notes": "Takes a control image (a Canny edge map; a ControlCondition in ImageGenerationRequest.Controls, Studio does not show it yet); the model card recommends a Scale of 0.5.",
       "licenseNotice": "OpenRAIL licence: free to use, also commercially, but it bans listed harmful uses and passes those restrictions on to anything you share. Read it on the model page.",
       "doc": [
         {
