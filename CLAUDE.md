@@ -52,7 +52,9 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
 - Build: the affected projects (`tools/affected-tests.py`, see "Test policy"); the whole solution is `dotnet build Sharplight.slnx -c Release`.
   Keep builds niced on shared machines (`nice -n 10`).
   The solution builds without compiler warnings (#852, #919): Directory.Build.props makes those kinds errors (ambiguous / unresolved crefs:
-  write the overload's signature or the `M:` form; nullable CS860x: `!` where non-null is known). xUnit analyzer warnings remain (#1031).
+  write the overload's signature or the `M:` form; nullable CS860x: `!` where non-null is known). The test projects too (#1031): xUnit analyzer
+  rules are errors — pass `TestContext.Current.CancellationToken` to every call that takes a token (xUnit1051; `dotnet format analyzers <csproj>
+  --diagnostics xUnit1051 --severity info` applies the fix, check its overload choice), no `.Result` / `.Wait()` in tests (async test + `await`).
   The bench tools (`bench/BatchBench`, `bench/SpecBench`, ...) are not in the solution: build them on their own
   (`dotnet build bench/BatchBench -c Release`) or they run stale engine DLLs.
 - Tests are xunit v3 executables: `dotnet run --project tests/<Suite> -c Release --no-build` (or `dotnet test`).
@@ -109,7 +111,8 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   provider / codec constructor, a different value after the first load throws). Overrides of typed options are read only in `Runtime/ProcessOverrides.cs` (never in an option's
   initializer); a load resolves them in `TaskLoadOptions` (`CompileMatrixPrecision()`, `PlacementSegmentReserveBytes()`, `CompileTimingLog()`,
   ...) and `CompiledModel.Compile` applies them once more (`PlacementOptions.WithProcessOverrides()`). On / off toggles parse with
-  `FeatureToggles.ReadBool`, numbers with `ReadInt` / `ReadDouble` (malformed = unset, never `int.Parse`). Per-model options carry no toggles and no `CancellationToken` (the load's token is the model's lifetime token). A new `CompileOptions` property must also be copied where `MultiSequenceDecoder.Create` rebuilds
+  `FeatureToggles.ReadBool`, numbers with `ReadInt` / `ReadLong` / `ReadDouble` (malformed = unset, never `int.Parse`; the CI check flags it, #1121).
+  Text-valued or tri-state switches (`VK_PROFILE=1|2`, `CONV_CL_SHARED=0|stage|both`, lists like `1,2,3`) keep their own parsing. Per-model options carry no toggles and no `CancellationToken` (the load's token is the model's lifetime token). A new `CompileOptions` property must also be copied where `MultiSequenceDecoder.Create` rebuilds
   the options and, if remote segments need it, in `CompileOptionsCodec`.
   Exposed where loads are configured (#497): hosting JSON `matrixPrecision` / `experts: { readDepth, predictionLayers, reader, ... }`
   (defaults and per model, `HostedExpertOptions`) and host `cpuThreads`, CLI `--matrix-precision` / `--expert-read-depth` / `--expert-predict` / `--threads` / `--segment-timing`

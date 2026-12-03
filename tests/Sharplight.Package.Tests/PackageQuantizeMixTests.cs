@@ -311,10 +311,9 @@ public class PackageQuantizeMixTests
     {
         using var tmp = new TempDir();
         var p = tmp.File("tiny.slm");
-        ModelPackage.Save(p, Decoder(2, tied: true), []);
+        ModelPackage.Save(p, Decoder(2, tied: true), [], cancellationToken: TestContext.Current.CancellationToken);
         var mix = QuantizationMix.TryGet("Q2_K_S")!;
-        Assert.Throws<InvalidOperationException>(() => TestHost.Packages.Quantize(p, tmp.File("out.slm"),
-            new PackageQuantizeOptions { Type = mix.Type, Mix = mix, Requantizer = CpuWeightRequantizer.Instance }));
+        Assert.Throws<InvalidOperationException>(() => TestHost.Packages.Quantize(p, tmp.File("out.slm"), new PackageQuantizeOptions { Type = mix.Type, Mix = mix, Requantizer = CpuWeightRequantizer.Instance }, cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -329,9 +328,9 @@ public class PackageQuantizeMixTests
         using var tmp = new TempDir();
         var p = tmp.File("tiny.slm");
         var q = tmp.File("tiny-q4k.slm");
-        ModelPackage.Save(p, definition, []);
+        ModelPackage.Save(p, definition, [], cancellationToken: TestContext.Current.CancellationToken);
         var options = new PackageQuantizeOptions { Type = DataType.Q4_K, Requantizer = CpuWeightRequantizer.Instance, Importance = importance };
-        var result = TestHost.Packages.Quantize(p, q, options);
+        var result = TestHost.Packages.Quantize(p, q, options, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Contains("imatrix", result.Weights.Single(w => w.Name == "layers.0.attention.q.weight").Reason);
         Assert.DoesNotContain("imatrix", result.Weights.Single(w => w.Name == "layers.1.attention.q.weight").Reason);
 
@@ -375,7 +374,7 @@ public class PackageQuantizeMixTests
 
         // A wrong-sized entry is an error, as in llama-quantize.
         options.Importance = new Dictionary<string, float[]>(StringComparer.Ordinal) { ["layers.0.attention.q.weight"] = new float[Hidden + 1] };
-        Assert.Throws<InvalidDataException>(() => TestHost.Packages.Quantize(p, tmp.File("bad.slm"), options));
+        Assert.Throws<InvalidDataException>(() => TestHost.Packages.Quantize(p, tmp.File("bad.slm"), options, cancellationToken: TestContext.Current.CancellationToken));
     }
 
     /// <summary>Importance vectors (squared values plus a floor, like mean squared activations) for every product weight of <paramref name="definition"/>.</summary>
@@ -467,17 +466,17 @@ public class PackageQuantizeMixTests
         using var tmp = new TempDir();
         var definition = Decoder(2, tied: true);
         var p = tmp.File("tiny.slm");
-        ModelPackage.Save(p, definition, []);
+        ModelPackage.Save(p, definition, [], cancellationToken: TestContext.Current.CancellationToken);
         var mix = QuantizationMix.TryGet("IQ2_XXS")!;
         Assert.True(mix.RequiresImportance);
         Assert.False(QuantizationMix.TryGet("IQ3_S")!.RequiresImportance);
         var options = new PackageQuantizeOptions { Type = mix.Type, Mix = mix, Requantizer = CpuWeightRequantizer.Instance };
-        Assert.Throws<InvalidOperationException>(() => TestHost.Packages.Quantize(p, tmp.File("out.slm"), options));
+        Assert.Throws<InvalidOperationException>(() => TestHost.Packages.Quantize(p, tmp.File("out.slm"), options, cancellationToken: TestContext.Current.CancellationToken));
 
         // A dry run lists the plan (as llama-quantize --dry-run) and logs the weights that would need data.
         var log = new List<string>();
         options.DryRun = true;
-        var dry = TestHost.Packages.Quantize(p, tmp.File("out.slm"), options, new SyncProgress<PackageProgress>(update => log.Add(update.Message)));
+        var dry = TestHost.Packages.Quantize(p, tmp.File("out.slm"), options, new SyncProgress<PackageProgress>(update => log.Add(update.Message)), TestContext.Current.CancellationToken);
         Assert.Equal(DataType.IQ2_XXS, dry.Weights.Single(w => w.Name == "layers.0.attention.q.weight").To);
         Assert.Contains(log, l => l.Contains("need importance matrix data", StringComparison.Ordinal));
 
@@ -486,14 +485,14 @@ public class PackageQuantizeMixTests
         var importance = FullImportance(definition);
         importance.Remove("layers.1.mlp.up.weight");
         options.Importance = importance;
-        var error = Assert.Throws<InvalidOperationException>(() => TestHost.Packages.Quantize(p, tmp.File("out.slm"), options));
+        var error = Assert.Throws<InvalidOperationException>(() => TestHost.Packages.Quantize(p, tmp.File("out.slm"), options, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Contains("layers.1.mlp.up.weight", error.Message, StringComparison.Ordinal);
 
         // A plain (--pure) iq2_xs target needs the data as well; with it the package is written and decodes.
         options.Importance = FullImportance(definition);
-        var result = TestHost.Packages.Quantize(p, tmp.File("iq2m.slm"), options);
+        var result = TestHost.Packages.Quantize(p, tmp.File("iq2m.slm"), options, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(DataType.IQ2_XXS, result.Weights.Single(w => w.Name == "layers.1.mlp.up.weight").To);
         var pure = new PackageQuantizeOptions { Type = DataType.IQ2_XS, Requantizer = CpuWeightRequantizer.Instance };
-        Assert.Throws<InvalidOperationException>(() => TestHost.Packages.Quantize(p, tmp.File("pure.slm"), pure));
+        Assert.Throws<InvalidOperationException>(() => TestHost.Packages.Quantize(p, tmp.File("pure.slm"), pure, cancellationToken: TestContext.Current.CancellationToken));
     }
 }

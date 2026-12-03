@@ -41,7 +41,7 @@ public class PipelineTests
         // the default must not enlarge the budget (Gemma 4: 280 tokens, not ~1000).
         var def = Tiny.Build(visionInPrimary: true, visionAuxiliary: false);
         var image = Image(640, 488);
-        using (var enc = VisionEncoder.Create(def, [Env.Cpu()]))
+        using (var enc = VisionEncoder.Create(def, [Env.Cpu()], cancellationToken: TestContext.Current.CancellationToken))
         {
             Assert.Equal(256 * Tiny.Vision.MergeUnit, enc.MaxPatches);
             Assert.Equal(new VisionPreprocessor(Tiny.Vision).Process(image).TokenCount, enc.Preprocess(image).TokenCount);
@@ -49,7 +49,7 @@ public class PipelineTests
         }
 
         // An explicit limit still overrides the model's budget, upwards too.
-        using (var enc = VisionEncoder.Create(def, [Env.Cpu()], limits: new ImageTokenLimits(null, 1024)))
+        using (var enc = VisionEncoder.Create(def, [Env.Cpu()], limits: new ImageTokenLimits(null, 1024), cancellationToken: TestContext.Current.CancellationToken))
         {
             Assert.Equal(1024 * Tiny.Vision.MergeUnit, enc.MaxPatches);
             Assert.True(enc.Preprocess(image).TokenCount > 256);
@@ -173,7 +173,7 @@ public class PipelineTests
         var tmp = Path.Combine(Path.GetTempPath(), "slvision-" + Guid.NewGuid().ToString("N")[..8] + ModelPackage.Extension);
         try
         {
-            ModelPackage.Save(tmp, def, []);
+            ModelPackage.Save(tmp, def, [], cancellationToken: TestContext.Current.CancellationToken);
             var src = new ModelPackageImporter().Open(tmp);
             using var _ = new Disposer(src.OwnedResources);
             var def2 = TestHost.Loader.Build(new ModelSourceSet { Primary = src });

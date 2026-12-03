@@ -64,6 +64,7 @@ public sealed class SegmentWorker : IDisposable
             ? Runtime.Experts.ExpertStore.Create(options.Experts, options.Log)
             : null;
         InstanceId = Guid.NewGuid().ToString("N");
+        ConcurrentSegments = ProcessOverrides.WorkerConcurrentSegments ?? options.ConcurrentSegments;
     }
 
     /// <summary>The bound address once started (with the port the system chose when 0 was asked for).</summary>
@@ -80,6 +81,9 @@ public sealed class SegmentWorker : IDisposable
     public string InstanceId { get; }
 
     internal SegmentWorkerOptions Options => _options;
+
+    /// <summary><see cref="SegmentWorkerOptions.ConcurrentSegments"/>, or the process override <c>SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS</c> (#1118).</summary>
+    internal bool ConcurrentSegments { get; }
 
     internal PeerMailbox Mailbox { get; }
 

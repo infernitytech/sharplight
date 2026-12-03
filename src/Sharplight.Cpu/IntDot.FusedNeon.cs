@@ -135,7 +135,7 @@ internal static unsafe partial class IntDot
         }
 
         // The emulation runs on the v128 tier only (slow; for checking the Arm64 kernels' logic end to end on x86).
-        if (FeatureToggles.Read("SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT") == "1" && Ssse3.IsSupported
+        if (FeatureToggles.ReadBool("SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT") is true && Ssse3.IsSupported
             && Vector128.IsHardwareAccelerated && CpuIsa.Level == CpuIsaLevel.Vector128)
         {
             return SdotEmulated;

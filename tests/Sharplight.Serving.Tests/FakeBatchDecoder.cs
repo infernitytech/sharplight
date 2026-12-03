@@ -68,6 +68,27 @@ internal sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
     public int MaxBatchTokens { get; }
     public int MaxLogitsRows { get; }
     public int VocabSize => 262;
+
+    /// <summary>
+    /// Width of the fake hidden states (0: none, the default). With capture on, each row's hidden state is [token, position in the slot, slot, 0, ...] (#1058).
+    /// </summary>
+    public int HiddenSize { get; set; }
+
+    /// <inheritdoc/>
+    public bool CaptureHiddenStates { get; set; }
+
+    private readonly List<float[]> _hiddenRows = [];
+
+    /// <inheritdoc/>
+    public ReadOnlyMemory<float> HiddenStates(int input, int rows)
+    {
+        if (!CaptureHiddenStates || HiddenSize == 0)
+        {
+            throw new InvalidOperationException("Hidden states are not captured.");
+        }
+
+        return _hiddenRows[input].AsMemory(0, rows * HiddenSize);
+    }
     /// <summary>Rows of the "embedding table" (#611): the engine rejects prompt ids at or above it; default unbounded.</summary>
     public int EmbeddingRows { get; set; } = int.MaxValue;
     public bool BatchesSequences { get; }
@@ -424,8 +445,23 @@ internal sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
             }
 
             Steps.Add([.. inputs.Select(i => (i.Slot, i.Tokens.Length, i.WantLogits))]);
+            _hiddenRows.Clear();
             foreach (var input in inputs)
             {
+                if (CaptureHiddenStates && HiddenSize > 0)
+                {
+                    var rows = new float[input.Tokens.Length * HiddenSize];
+                    int start = _ctx[input.Slot].Count;
+                    for (int row = 0; row < input.Tokens.Length; row++)
+                    {
+                        rows[row * HiddenSize] = input.Tokens.Span[row];
+                        rows[row * HiddenSize + 1] = start + row;
+                        rows[row * HiddenSize + 2] = input.Slot;
+                    }
+
+                    _hiddenRows.Add(rows);
+                }
+
                 RecordRows(input);
                 SteeringScales.Add((input.Slot, input.SteeringScale));
             }

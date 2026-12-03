@@ -10,6 +10,58 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Studio Classify shows GLiNER bi-encoders (#1169, docs/studio.md "Classify"): in entity mode a model whose extractor reports
+  `PrecomputesEntityTypes` gets the hint that its entity types are encoded once and reused.
+
+Typed decisions on decision models (#1150, docs/api-overview.md "Typed decisions"): llama.cpp's `POST /v1/systemone` (`{state, questions: {id:
+  {type, instructions, criteria}}}` → `answers`, 400 / 501 like llama-server) renders Clef and vLLM Decision 2.0 prompts from typed questions, and
+  `GET /v1/models` marks decision models with `"output_modalities": ["decisions"]`. New API: `ISpanScorer.DecideAsync(DecisionRequest)` /
+  `DecisionFormat`, `DecisionPrompts`, `DecisionQuestion`, `DecisionAnswer`, `SharplightEndpointOptions.Decisions`.
+
+Slang for Android, opt-in (#1114, docs/android.md "Shipping the Android Slang"): CI builds Slang for bionic (android.yml `slang` job, cached)
+  and checks its SPIR-V against the desktop's in Android's user space; it ships as release assets `sharplight-c-<version>-linux-bionic-<arch>-slang.tar.gz`
+  and the NuGet package `Sharplight.Native.KernelCompiler.Android`, so the Vulkan provider can compile kernels on the device. Sharplight.Shaders
+  drops SlangShaderSharp's glibc `libslang-*.so` from `android-*` builds (the .NET 11 Android SDK already keeps them out of the APK).
+
+Image inputs and model info over HTTP (#1151, docs/api-overview.md "Image generation"): `POST /v1/images/edits` (OpenAI's multipart form
+  with `image` / `image[]` + `mask`; transparent mask pixels are regenerated) beside `/v1/images/generations`, and on both routes (JSON or
+  multipart) `image`, `mask`, `strength`, `reference_images`, `controls` / `control_image` with scale, mode and step range, and the inpainting
+  ControlNet's image + mask. Loaded image generators show their defaults and capabilities as `image_generation` in `/v1/models` and
+  `/admin/models`. `ImageApiOptions.MaxRequestBodyBytes` now defaults to 32 MB.
+
+Canary prompt as in NeMo (#1100, docs/model-support.md section 13): canary-1b-v2 (Hugging Face and single-SentencePiece GGUF files) starts
+  the decoder prompt with the piece `▁` that NeMo's `canary2` formatter writes and transformers' processor leaves out; near-tie words now
+  follow NeMo (LibriSpeech "atom paintings", not "Adam"). Aggregate-tokenizer GGUFs (canary-1b-flash, canary-180m-flash) are unchanged.
+
+Feature toggles parse alike everywhere (#1121, #1091 follow-up): the remaining on / off switches accept `1|true|on|yes` / `0|false|off|no`
+  (`FeatureToggles.ReadBool`, each switch keeps its default), and numeric switches (e.g. `SHARPLIGHT_COMPILE_IDLE_MS`, `SHARPLIGHT_MMVQ_*_MAX_ROWS`,
+  `SHARPLIGHT_SSD_PREP_HEADS`) parse in the invariant culture and ignore a malformed value instead of throwing on the first read
+  (`ReadInt` / `ReadLong` / `ReadDouble`). `tools/check-feature-toggles.py` flags `int.Parse` / `long.Parse` / `double.Parse` of a toggle.
+
+MiniCPM-o 4.5 speaks its own answers (#1058, docs/api-overview.md "Spoken chat answers"): with `tts/*.gguf` and `token2wav-gguf/` beside the text
+  GGUF, `/v1/chat/completions` with `modalities: ["text", "audio"]` and no `audio.model` speaks in the model's own voice, from the answer tokens' hidden
+  states (TTS → S3 tokens → streamed token2wav chunks). New API: `IChatSpeechOutput`, `ChatSpokenAnswer`, `ChatRequest.Speech`,
+  `ModelServiceOptions.SpeechOutput`, `IModelImporter.FindPairedModels`, `AuxiliaryRoles.SpeechGenerator` / `SpeechDecoder`.
+
+Kyutai TTS 0.75B in the catalog and Studio (#1069): verified catalog entry `kyutai-tts-0.75b-en-public` (kyutai/tts-0.75b-en-public, CC-BY-4.0; #1042's
+  CPU check). `ISpeechSynthesizer.GuidanceScales` (default empty) lists the only guidance values a distilled model takes (Kyutai tts-1.6b-en_fr: 1 to 4 in
+  steps of 0.5); Studio's Speak page shows *Guidance* for Kyutai TTS (default 2), limited to those values or open to any, and lists saved voices only for
+  models that offer a voice cloner (docs/studio.md).
+
+Sharplight.Native alphas on nuget.org (#1074, docs/releasing.md "Prerelease feed"): the C API package gets the managed packages' daily
+  `0.6.0-alpha.<height>` (c-api.yml's schedule repacks the newest green `main` run's seven runtime archives; no build).
+
+Video files in chat (#1067, docs/api-overview.md "Serve over HTTP"): `ChatVideoDecoder` turns video files into model input with the bundled
+  FFmpeg, sampled as qwen-omni-utils does (`ChatVideoSampling`: 2 frames per second, multiples of 2, Qwen's resize) plus the audio track; hosting
+  sets it as `ModelServiceOptions.VideoDecoder`. `/v1/chat/completions` takes `video_url` parts (base64 data URLs) and `use_audio_in_video`
+  (`VideoData.UseAudio`), the CLI `--video FILE` (also `run --video`, `/video FILE`), Studio video attachments for models with
+  `ModelCapabilities.VideoInput`. `VideoDecodeOptions.FrameIndices` decodes chosen frames only.
+
+Studio KV cache Auto (#1056, docs/studio.md): the load panel and *Settings* offer *Auto (model's default)*, the new default; it loads with no
+  KV cache type, so checkpoints that declare an FP8 KV cache (ModelOpt `kv_cache_quant_algo: FP8`, compressed-tensors 8-bit float) get
+  `f8e4m3_b32` as with `serve` and the CLI (#1023). Saved explicit choices stay. Estimates size Auto with the type the model gets, and a loaded
+  model's line shows the type it built.
+
 NVFP4 MoE experts on CUDA (#1107, docs/benchmarks.md section 346): the down projection (with the router weights or expert bias rows in its
   store) runs on the grouped FP4 GEMM instead of the dequantizing `gemm_cm2`, and prompt batches use 128-row routing tiles.
   Qwen3-30B-A3B-NVFP4 on an RTX PRO 6000: 2,048-row prompt step 70.9 → 43.3 ms, prefill 1.07-1.11x of vLLM's CUTLASS backend (was 0.68-0.85x).
@@ -70,11 +122,11 @@ Inpainting ControlNets in front ends (#986): `ImageGenerationCapabilities.Suppor
   the request's image + mask instead of a control image (SD3's alimama-creative/SD3-Controlnet-Inpainting); Studio's Image page then hides the
   control image and runs the ControlNet on the input image and mask, its control scale and step range sent as one condition repeating the image.
 
-Latency-bounded serving steps (#1024, docs/hosting.md "Streaming latency or throughput", benchmarks.md §347): `EngineOptions.MaxInterTokenLatency`
+Latency-bounded serving steps (#1024, docs/hosting.md "Streaming latency or throughput", benchmarks.md §348): `EngineOptions.MaxInterTokenLatency`
   (hosting `maxInterTokenLatency`, `serve --max-itl-ms`, off by default) caps a step's rows while some sequence decodes, so the steps
   prompts ride stay within the target on the engine's measured step prices (Poisson arrivals at 16 / 64 streams: ITL p99 0.43-0.79x of vLLM's).
 
-Serving default wave policy re-measured (#1138, benchmarks.md §348): unchanged. §347's 6 % throughput gap of the defaults at 16 closed-loop
+Serving default wave policy re-measured (#1138, benchmarks.md §349): unchanged. §348's 6 % throughput gap of the defaults at 16 closed-loop
   streams (Qwen3-8B-FP8) was host load; the defaults are level with every step setting in tokens per second and keep the lowest TTFT, and
   no setting improves the closed-loop ITL p99 without giving TTFT up.
 

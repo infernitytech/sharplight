@@ -23,7 +23,7 @@ public class CreateEngineTests
         Assert.SkipUnless(File.Exists(ModelPath), "model not found: " + ModelPath);
         var cpu = TestHost.Providers.Discover().First(x => x.Provider.Name == "cpu").Provider;
         using var device = cpu.OpenDevice(TestHost.DefaultDevice(cpu)!, new DeviceOptions());
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = ModelPath, Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 128 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = ModelPath, Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 128 }, cancellationToken: TestContext.Current.CancellationToken));
         var prompt = model.Tokenizer.Encode("Repeat after me: one two three, one two three, one two three,", addSpecial: true, parseSpecial: false);
         var request = new GenerationRequest { PromptTokens = prompt, MaxTokens = 24, Sampling = SamplingOptions.Greedy, StopAtEog = false };
 

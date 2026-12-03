@@ -101,6 +101,67 @@ public sealed class GgufImporter : IModelImporter
         return companions;
     }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// A text model with openbmb's MiniCPM-o 4.5 speech models beside it (the Hub repo's layout) speaks itself (#1058): the first <c>tts/*.gguf</c> that is MiniCPM-o's TTS
+    /// (<c>llama</c> with the code embedding and head, not a <c>*projector*</c> file: the TTS GGUF holds the projector) becomes the
+    /// <see cref="Vision.AuxiliaryRoles.SpeechGenerator"/>, the <c>token2wav-gguf/</c> folder (all five files) the <see cref="Vision.AuxiliaryRoles.SpeechDecoder"/>.
+    /// Both or neither.
+    /// </remarks>
+    public IReadOnlyDictionary<string, string> FindPairedModels(string path)
+    {
+        var paired = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            if (!File.Exists(path) || Path.GetDirectoryName(Path.GetFullPath(path)) is not { } folder)
+            {
+                return paired;
+            }
+
+            string ttsFolder = Path.Combine(folder, "tts");
+            string token2wav = Path.Combine(folder, "token2wav-gguf");
+            if (!Directory.Exists(ttsFolder) || MiniCpmoToken2WavImporter.Folder(token2wav) is null
+                || ReadMetadataPrefix(path).GetValueOrDefault("general.architecture") is not string architecture || architecture is "clip" or "whisper")
+            {
+                return paired;
+            }
+
+            foreach (string candidate in Directory.EnumerateFiles(ttsFolder, "*.gguf").Order(StringComparer.Ordinal))
+            {
+                if (!Path.GetFileName(candidate).Contains("projector", StringComparison.OrdinalIgnoreCase) && IsMiniCpmoTts(candidate))
+                {
+                    paired[Vision.AuxiliaryRoles.SpeechGenerator] = candidate;
+                    paired[Vision.AuxiliaryRoles.SpeechDecoder] = token2wav;
+                    break;
+                }
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+        catch (InvalidDataException)
+        {
+        }
+
+        return paired;
+    }
+
+    /// <summary>Whether a GGUF file is MiniCPM-o 4.5's TTS (<see cref="MiniCpmoTtsGgufMapping.Matches"/>), from its header.</summary>
+    private static bool IsMiniCpmoTts(string path)
+    {
+        if (ReadMetadataPrefix(path).GetValueOrDefault("general.architecture") as string != "llama")
+        {
+            return false;
+        }
+
+        using var file = GgufFile.OpenHeader(path);
+        var names = file.Tensors.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        return MiniCpmoTtsGgufMapping.TensorNames.All(names.Contains);
+    }
+
     /// <summary>
     /// The <c>*mmproj*.gguf</c> in <paramref name="folder"/> whose metadata (the start of it) passes <paramref name="accepts"/>; of several, the one whose name without
     /// "mmproj" shares the longest prefix with the text model's (mmproj-qwen3-tts-0.6b-base-f32 for qwen3-tts-0.6b-base-f32 / -q8_0), the first in name order on a tie.

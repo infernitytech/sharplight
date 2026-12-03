@@ -8,7 +8,6 @@
     0       3450     G      -      -      -      -      -      -    danywhere      
     0       3613     G      -      -      -      -      -      -    xdg-desktop-por
     0       4759   C+G      -      -      -      -      -      -    renderD129 --cr
-    0       5328     G      -      -      -      -      -      -    kscreenlocker_g
     0     105988   C+G      -      -      -      -      -      -    com.visu       
     0     189680     G      -      -      -      -      -      -    steam          
     0     189707     G      -      -      -      -      -      -    steamwebhelper 
@@ -24,7 +23,6 @@
     0       3450     G      -      -      -      -      -      -    danywhere      
     0       3613     G      -      -      -      -      -      -    xdg-desktop-por
     0       4759   C+G      -      -      -      -      -      -    renderD129 --cr
-    0       5328     G      -      -      -      -      -      -    kscreenlocker_g
     0     105988   C+G      -      -      -      -      -      -    com.visu       
     0     189680     G      -      -      -      -      -      -    steam          
     0     189707     G      -      -      -      -      -      -    steamwebhelper 
@@ -40,17 +38,16 @@
     0       3450     G      -      -      -      -      -      -    danywhere      
     0       3613     G      -      -      -      -      -      -    xdg-desktop-por
     0       4759   C+G      -      -      -      -      -      -    renderD129 --cr
-    0       5328     G      -      -      -      -      -      -    kscreenlocker_g
     0     105988   C+G      -      -      -      -      -      -    com.visu       
     0     189680     G      -      -      -      -      -      -    steam          
     0     189707     G      -      -      -      -      -      -    steamwebhelper 
+    0     189737     G      -      -      -      -      -      -    steamwebhelper 
+    0    1010009     G      -      -      -      -      -      -    thunderbird    
+    0    1124722     G      -      -      -      -      -      -    systemsettings 
 # gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
 # Idx           #    C/G      %      %      %      %      %      %    name 
-    0     189737     G      -      -      -      -      -      -    steamwebhelper 
-    0    1010009     G      -      -      -      -      -      -    thunderbird    
-    0    1124722     G      -      -      -      -      -      -    systemsettings 
     0    3487567   C+G      -      -      -      -      -      -    sharplight-stud
-    0       2968   C+G      -      -      -      -      -      -    kwin_wayland   
+    0       2968   C+G      1     30      -      -      -      -    kwin_wayland   
     0       3062     G      -      -      -      -      -      -    plasma-keyboard
     0       3070     G      -      -      -      -      -      -    Xwayland       
     0       3135     G      -      -      -      -      -      -    plasmashell    
@@ -58,7 +55,21 @@
     0       3450     G      -      -      -      -      -      -    danywhere      
     0       3613     G      -      -      -      -      -      -    xdg-desktop-por
     0       4759   C+G      -      -      -      -      -      -    renderD129 --cr
-    0       5328     G      -      -      -      -      -      -    kscreenlocker_g
+    0     105988   C+G      -      -      -      -      -      -    com.visu       
+    0     189680     G      -      -      -      -      -      -    steam          
+    0     189707     G      -      -      -      -      -      -    steamwebhelper 
+    0     189737     G      -      -      -      -      -      -    steamwebhelper 
+    0    1010009     G      -      -      -      -      -      -    thunderbird    
+    0    1124722     G      -      -      -      -      -      -    systemsettings 
+    0    3487567   C+G      -      -      -      -      -      -    sharplight-stud
+    0       2968   C+G      0     15      -      -      -      -    kwin_wayland   
+    0       3062     G      -      -      -      -      -      -    plasma-keyboard
+    0       3070     G      2     16      -      -      -      -    Xwayland       
+    0       3135     G      -      -      -      -      -      -    plasmashell    
+    0       3244     G      -      -      -      -      -      -    polkit-kde-auth
+    0       3450     G      -      -      -      -      -      -    danywhere      
+    0       3613     G      -      -      -      -      -      -    xdg-desktop-por
+    0       4759   C+G      -      -      -      -      -      -    renderD129 --cr
     0     105988   C+G      -      -      -      -      -      -    com.visu       
     0     189680     G      -      -      -      -      -      -    steam          
     0     189707     G      -      -      -      -      -      -    steamwebhelper 
@@ -74,25 +85,23 @@
     0       3450     G      -      -      -      -      -      -    danywhere      
     0       3613     G      -      -      -      -      -      -    xdg-desktop-por
     0       4759   C+G      -      -      -      -      -      -    renderD129 --cr
-    0       5328     G      -      -      -      -      -      -    kscreenlocker_g
     0     105988   C+G      -      -      -      -      -      -    com.visu       
     0     189680     G      -      -      -      -      -      -    steam          
     0     189707     G      -      -      -      -      -      -    steamwebhelper 
     0     189737     G      -      -      -      -      -      -    steamwebhelper 
     0    1010009     G      -      -      -      -      -      -    thunderbird    
-    0    1124722     G      -      -      -      -      -      -    systemsettings 
-    0    3487567   C+G      -      -      -      -      -      -    sharplight-stud
-    0       2968   C+G      -      -      -      -      -      -    kwin_wayland   
-    0       3062     G      -      -      -      -      -      -    plasma-keyboard
-    0       3070     G      -      -      -      -      -      -    Xwayland       
-    0       3135     G      -      -      -      -      -      -    plasmashell    
-    0       3244     G      -      -      -      -      -      -    polkit-kde-auth
-    0       3450     G      -      -      -      -      -      -    danywhere      
-    0       3613     G      -      -      -      -      -      -    xdg-desktop-por
-    0       4759   C+G      -      -      -      -      -      -    renderD129 --cr
 # gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
 # Idx           #    C/G      %      %      %      %      %      %    name 
-    0       5328     G      -      -      -      -      -      -    kscreenlocker_g
+    0    1124722     G      -      -      -      -      -      -    systemsettings 
+    0    3487567   C+G      -      -      -      -      -      -    sharplight-stud
+    0       2968   C+G      -      -      -      -      -      -    kwin_wayland   
+    0       3062     G      -      -      -      -      -      -    plasma-keyboard
+    0       3070     G      -      -      -      -      -      -    Xwayland       
+    0       3135     G      -      -      -      -      -      -    plasmashell    
+    0       3244     G      -      -      -      -      -      -    polkit-kde-auth
+    0       3450     G      -      -      -      -      -      -    danywhere      
+    0       3613     G      -      -      -      -      -      -    xdg-desktop-por
+    0       4759   C+G      -      -      -      -      -      -    renderD129 --cr
     0     105988   C+G      -      -      -      -      -      -    com.visu       
     0     189680     G      -      -      -      -      -      -    steam          
     0     189707     G      -      -      -      -      -      -    steamwebhelper 
@@ -108,7 +117,6 @@
     0       3450     G      -      -      -      -      -      -    danywhere      
     0       3613     G      -      -      -      -      -      -    xdg-desktop-por
     0       4759   C+G      -      -      -      -      -      -    renderD129 --cr
-    0       5328     G      -      -      -      -      -      -    kscreenlocker_g
     0     105988   C+G      -      -      -      -      -      -    com.visu       
     0     189680     G      -      -      -      -      -      -    steam          
     0     189707     G      -      -      -      -      -      -    steamwebhelper 
@@ -124,29 +132,12 @@
     0       3450     G      -      -      -      -      -      -    danywhere      
     0       3613     G      -      -      -      -      -      -    xdg-desktop-por
     0       4759   C+G      -      -      -      -      -      -    renderD129 --cr
-    0       5328     G      -      -      -      -      -      -    kscreenlocker_g
     0     105988   C+G      -      -      -      -      -      -    com.visu       
     0     189680     G      -      -      -      -      -      -    steam          
     0     189707     G      -      -      -      -      -      -    steamwebhelper 
     0     189737     G      -      -      -      -      -      -    steamwebhelper 
-    0    1010009     G      -      -      -      -      -      -    thunderbird    
-    0    1124722     G      -      -      -      -      -      -    systemsettings 
-    0    3487567   C+G      -      -      -      -      -      -    sharplight-stud
-    0       2968   C+G      -      -      -      -      -      -    kwin_wayland   
-    0       3062     G      -      -      -      -      -      -    plasma-keyboard
-    0       3070     G      -      -      -      -      -      -    Xwayland       
-    0       3135     G      -      -      -      -      -      -    plasmashell    
 # gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
 # Idx           #    C/G      %      %      %      %      %      %    name 
-    0       3244     G      -      -      -      -      -      -    polkit-kde-auth
-    0       3450     G      -      -      -      -      -      -    danywhere      
-    0       3613     G      -      -      -      -      -      -    xdg-desktop-por
-    0       4759   C+G      -      -      -      -      -      -    renderD129 --cr
-    0       5328     G      -      -      -      -      -      -    kscreenlocker_g
-    0     105988   C+G      -      -      -      -      -      -    com.visu       
-    0     189680     G      -      -      -      -      -      -    steam          
-    0     189707     G      -      -      -      -      -      -    steamwebhelper 
-    0     189737     G      -      -      -      -      -      -    steamwebhelper 
     0    1010009     G      -      -      -      -      -      -    thunderbird    
     0    1124722     G      -      -      -      -      -      -    systemsettings 
     0    3487567   C+G      -      -      -      -      -      -    sharplight-stud
@@ -158,7 +149,6 @@
     0       3450     G      -      -      -      -      -      -    danywhere      
     0       3613     G      -      -      -      -      -      -    xdg-desktop-por
     0       4759   C+G      -      -      -      -      -      -    renderD129 --cr
-    0       5328     G      -      -      -      -      -      -    kscreenlocker_g
     0     105988   C+G      -      -      -      -      -      -    com.visu       
     0     189680     G      -      -      -      -      -      -    steam          
     0     189707     G      -      -      -      -      -      -    steamwebhelper 

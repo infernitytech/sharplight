@@ -136,6 +136,46 @@ public sealed class HostModelApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ModelInfoCarriesTheLoadedImageGeneratorsDefaultsAndCapabilities()
+    {
+        Add("sd", HostedModelKind.TaskModel, () => new FakeTaskLoaded(_generator));
+        using (var unloaded = await _client.GetAsync("/v1/models/sd", TestContext.Current.CancellationToken))
+        {
+            using var body = JsonDocument.Parse(await unloaded.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            Assert.False(body.RootElement.GetProperty("sharplight").TryGetProperty("image_generation", out _));   // not known before the load
+        }
+
+        await _host.LoadAsync("sd", TestContext.Current.CancellationToken);
+        using (var model = await _client.GetAsync("/v1/models/sd", TestContext.Current.CancellationToken))
+        {
+            using var body = JsonDocument.Parse(await model.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            var image = body.RootElement.GetProperty("sharplight").GetProperty("image_generation");
+            Assert.Equal(64, image.GetProperty("width").GetInt32());
+            Assert.Equal(20, image.GetProperty("steps").GetInt32());
+            Assert.Equal(7.5f, image.GetProperty("guidance_scale").GetSingle());
+            Assert.Equal("euler", image.GetProperty("sampler").GetString());
+            Assert.True(image.GetProperty("classifier_free_guidance").GetBoolean());
+            Assert.False(image.GetProperty("controlnet").GetBoolean());
+            Assert.False(image.GetProperty("inpainting_controlnet").GetBoolean());
+            Assert.Equal(0, image.GetProperty("reference_images").GetInt32());
+        }
+
+        using (var list = await _client.GetAsync("/v1/models", TestContext.Current.CancellationToken))
+        {
+            using var body = JsonDocument.Parse(await list.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            var sd = body.RootElement.GetProperty("data").EnumerateArray().Single(m => m.GetProperty("id").GetString() == "sd");
+            Assert.Equal(64, sd.GetProperty("sharplight").GetProperty("image_generation").GetProperty("height").GetInt32());
+        }
+
+        using (var admin = await _client.GetAsync("/admin/models", TestContext.Current.CancellationToken))
+        {
+            using var body = JsonDocument.Parse(await admin.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            var sd = body.RootElement.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("id").GetString() == "sd");
+            Assert.Equal("euler", sd.GetProperty("image_generation").GetProperty("sampler").GetString());
+        }
+    }
+
+    [Fact]
     public async Task EmbedsWithAHostEmbeddingModel()
     {
         Add("embed", HostedModelKind.Embedding, () => new TaskClientInstance([_embedder], 0, HostedModelKind.Embedding, ownsClients: false));
@@ -212,7 +252,7 @@ public sealed class HostModelApiTests : IAsyncLifetime
         Add("sd", HostedModelKind.TaskModel, () => new FakeTaskLoaded(_generator));
         using var first = await Json("/v1/images/generations", """{"model":"sd","prompt":"x"}""");
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
-        await _host.UnregisterAsync("sd", TimeSpan.FromSeconds(1), force: true);
+        await _host.UnregisterAsync("sd", TimeSpan.FromSeconds(1), force: true, cancellationToken: TestContext.Current.CancellationToken);
         using var gone = await Json("/v1/images/generations", """{"model":"sd","prompt":"x"}""");
         Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
     }

@@ -6,8 +6,10 @@ using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Storage;
 using Sharplight.Tasks;
 using Sharplight.Tensors;
+using Sharplight.Video;
 using Sharplight.Vision;
 
 namespace Sharplight.Hosting.Loaders;
@@ -113,8 +115,10 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             Service = new ModelServiceOptions
             {
                 ChatTemplate = settings.ChatTemplate is { } path ? ReadTemplate(path) : null, ImageDecoder = ImageDecoder(context),
+                VideoDecoder = VideoDecoder(context),
                 ResponseFormatHint = settings.ResponseFormatHint ?? true,
             },
+            VoiceLibrary = context.Services.GetService<StorageLayout>() is { } storage ? new Speech.VoiceLibrary(storage) : null,
         };
         context.Options.ConfigureChat?.Invoke(settings, chat);
         return chat;
@@ -126,6 +130,16 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
     /// </summary>
     private static Func<ImageData, RgbImage>? ImageDecoder(HostedModelLoadContext context) =>
         context.Services.GetService<IImageDecoder>() is { } decoder ? image => decoder.DecodeRgb(image.Bytes.Span) : null;
+
+    /// <summary>
+    /// Chat video parts with file bytes decode through the registered <see cref="IVideoDecoder"/> (<c>services.AddSharplightVideo()</c>, which
+    /// <c>AddSharplight()</c> includes; the bundled FFmpeg), sampled as Qwen does (<see cref="ChatVideoDecoder"/>, 2 frames per second); without an
+    /// available decoder only decoded frames are accepted.
+    /// </summary>
+    private static Func<VideoData, VideoClip>? VideoDecoder(HostedModelLoadContext context) =>
+        context.Services.GetService<VideoDecoderCatalog>() is { } catalog && catalog.TryFind(out IVideoDecoder? decoder)
+            ? new ChatVideoDecoder(decoder, storage: context.Services.GetService<StorageLayout>()).Decode
+            : null;
 
     /// <summary>Writes requests that failed, timed out or ended without a token to the host's log (<c>ConfigureChat</c> can set another callback).</summary>
     private static Action<FinishedRequest>? LogFailures(HostedModelLoadContext context)

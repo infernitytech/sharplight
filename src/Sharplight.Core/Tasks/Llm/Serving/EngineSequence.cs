@@ -44,6 +44,8 @@ internal sealed class EngineSequence
     public volatile bool CancelRequested;
     /// <summary>1 once the final chunk was written (set with <see cref="Interlocked.Exchange(ref int, int)"/>).</summary>
     public int Finished;
+    /// <summary>Whether the sequence ended on a stop token (not counted in <see cref="Generated"/>), so every counted token was fed.</summary>
+    public bool StoppedByToken;
 
     public EngineSlot? Slot { get; set; }
     /// <summary>Prompt tokens already in the slot's context.</summary>

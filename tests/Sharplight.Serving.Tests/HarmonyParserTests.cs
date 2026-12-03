@@ -47,7 +47,7 @@ public class HarmonyParserTests
     public void Recipient_before_channel_and_plain_output_are_handled()
     {
         var ps = Parse("<|start|>assistant to=functions.get_weather<|channel|>commentary json<|message|>{\"city\":\"Rome\"}<|call|>", 3);
-        Assert.Equal("get_weather", Assert.Single(ps.Where(p => p.Kind == ChatOutputPieceKind.ToolCall)).Call!.Name);
+        Assert.Equal("get_weather", Assert.Single(ps, p => p.Kind == ChatOutputPieceKind.ToolCall).Call!.Name);
 
         var plain = Parse("Just text without channels.", 2);
         Assert.Equal("Just text without channels.", Join(plain, ChatOutputPieceKind.Content));

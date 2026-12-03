@@ -35,7 +35,7 @@ public class Gemma4TowerTests
         }
 
         var reference = Env.ReadFloats(prefix + ".emb.bin");
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = gguf, Devices = [Env.Cpu()], ContextLength = 64, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj } }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = gguf, Devices = [Env.Cpu()], ContextLength = 64, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj } }, cancellationToken: TestContext.Current.CancellationToken));
         using var encoder = model.CreateVisionEncoder();
         var pre = encoder.Preprocessor.Patchify(image, width, height);
         Assert.Equal(tokens, pre.TokenCount);

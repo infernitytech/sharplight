@@ -24,14 +24,14 @@ public class HiggsAudioCodecTests
         Assert.Equal(8, codec.CodebookCount);
         var input = new AudioBuffer(AudioModels.Floats("mimi_in.f32"), 24000);
 
-        var codes = await codec.EncodeAsync(input);
+        var codes = await codec.EncodeAsync(input, cancellationToken: TestContext.Current.CancellationToken);
         var expected = AudioModels.Ints("higgs_codes.i32");
         Assert.Equal(expected.Length, codes.Values.Length);
         int wrong = expected.Where((v, i) => v != codes.Values.Span[i]).Count();
         ParityReport.Write($"Higgs Audio tokenizer {(gpu ? "vulkan" : "cpu")}: {wrong} of {expected.Length} codes differ");
         Assert.True(wrong == 0, $"{wrong} of {expected.Length} codes differ");
 
-        var decoded = await codec.DecodeAsync(codes);
+        var decoded = await codec.DecodeAsync(codes, TestContext.Current.CancellationToken);
         var reference = AudioModels.Floats("higgs_dec.f32");
         Assert.Equal(reference.Length, decoded.Samples.Length);
         double error = AudioModels.RelativeRms(decoded.Samples.Span, reference);

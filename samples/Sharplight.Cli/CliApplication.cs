@@ -27,6 +27,7 @@ internal static class CliApplication
         // Image decoding happens before the (slow) model load so a bad path fails fast.
         var images = ImageLoader.Load(settings.ImagePaths);
         var recordings = AudioChat.LoadRecordings(settings.AudioPaths);
+        var videos = VideoFiles.Load(settings.VideoPaths, cancellationToken);
         using var loaded = CliModelLoader.Load(runtime, settings, modelPath, cancellationToken);
 
         if (settings.SavePath is { } savePath)
@@ -47,9 +48,10 @@ internal static class CliApplication
         {
             GreedyTracer.Run(loaded, settings.Generation, images, tracePath, Console.Out, Console.Error, cancellationToken);
         }
-        else if (recordings.Count > 0)
+        else if (recordings.Count > 0 || videos.Count > 0)
         {
-            AudioChat.Run(loaded, settings.Generation, settings.Runtime.ContextLength, settings.ImagePaths, recordings, Console.Out, Console.Error, cancellationToken);
+            AudioChat.Run(loaded, settings.Generation, settings.ImagePaths, recordings, videos, Console.Out, Console.Error,
+                cancellationToken);
         }
         else
         {

@@ -86,7 +86,7 @@ public class Qwen25OmniToken2WavTests
         Require(model);
         using var loaded = TtsModels.Load(TtsModels.Open(gpu), Speakers(model));
         using var codec = Codec(loaded);
-        var conditions = codec.Conditions("Chelsie");
+        var conditions = codec.Conditions("Chelsie", TestContext.Current.CancellationToken);
         var reference = Floats(model, "speaker.f32");
         int embedding = reference.Length / 2;
         int width = conditions.Length / 2;
@@ -105,7 +105,7 @@ public class Qwen25OmniToken2WavTests
         using var loaded = TtsModels.Load(TtsModels.Open(gpu), Speakers(model));
         using var codec = Codec(loaded);
         var codes = Ints(model, "codes.i32");
-        var (conditional, unconditional) = codec.Velocity(Floats(model, "noise.f32"), codes, codec.Conditions("Chelsie"), 0f);
+        var (conditional, unconditional) = codec.Velocity(Floats(model, "noise.f32"), codes, codec.Conditions("Chelsie", cancellationToken: TestContext.Current.CancellationToken), 0f, TestContext.Current.CancellationToken);
         var reference = Floats(model, "velocity0.f32");
         int half = reference.Length / 2;
         double error = RelativeError(reference[..half], conditional);
@@ -192,7 +192,7 @@ public class Qwen25OmniToken2WavTests
         string path = Path.Combine(folder, $"qwen25-omni-t2w-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<PackageTools>().Convert(Speakers("tiny"), path);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(Speakers("tiny"), path, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(ModelKinds.AudioCodec, ModelPackage.Inspect(path).Definition.Description.Kind);
             var codes = Ints("tiny", "codes.i32");
             var noise = Floats("tiny", "noise.f32");

@@ -27,8 +27,11 @@ public sealed class PhoneAllocationLimitTests
 {
     private static readonly string Models = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "gguf");
 
-    /// <summary>Rows per pass: automatic (bounded by the largest buffer, #766) and explicit ones up to where the arena exceeds 1 GiB.</summary>
-    private static readonly int[] s_batchTokens = [0, 2048, 4096, 8192];
+    /// <summary>
+    /// Rows per pass: automatic (bounded by the largest buffer, #766) and explicit ones up to the last where every model's arena fits;
+    /// 8192 rows exceed 1 GiB for Llama-3.2-3B and Qwen3-4B and fail at compile time (<see cref="ExplicitRowsAboveTheLimitFailClearly"/>).
+    /// </summary>
+    private static readonly int[] s_batchTokens = [0, 2048, 4096];
 
     /// <summary>More memory than a phone has (16 GiB of RAM shared with the system).</summary>
     private const long PhoneMemory = 16L << 30;
@@ -75,7 +78,7 @@ public sealed class PhoneAllocationLimitTests
                     MaxBatchTokens = batchTokens,
                     DeviceReserveBytes = 0,
                     Log = log.Add,
-                }));
+                }, cancellationToken: TestContext.Current.CancellationToken));
                 foreach (int slots in new[] { 1, 4, 8 })
                 {
                     foreach (bool paged in new[] { true, false })
@@ -119,6 +122,68 @@ public sealed class PhoneAllocationLimitTests
         Assert.True(autoArenaOverLimit.Count == 0, "the automatic rows per pass exceed the largest allocation:\n" + string.Join("\n", autoArenaOverLimit));
         // The arena estimate tracks the lowered arena (#1153): the automatic choice is the automatic maximum, not the 512 floor.
         Assert.All(automaticRows, l => Assert.Contains($"Rows per forward pass: {LlmModel.AutomaticMaxBatchTokens} ", l, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// An explicit 8192 rows per pass (#1154): the arena of Llama-3.2-3B / Qwen3-4B (1.12 / 1.20 GiB) exceeds the profile's 1 GiB largest
+    /// allocation, so compiling fails with an error naming the rows per pass and the largest that fits (4096); Gemma 3 1B's 828 MiB fits.
+    /// </summary>
+    [Theory]
+    [InlineData("Llama-3.2-3B/Llama-3.2-3B-Instruct-Q4_K_M.gguf", true)]
+    [InlineData("Qwen3-4B/Qwen3-4B-Q4_K_M.gguf", true)]
+    [InlineData("gemma-3-1b/gemma-3-1b-it-Q4_K_M.gguf", false)]
+    public void ExplicitRowsAboveTheLimitFailClearly(string name, bool exceeds)
+    {
+        string path = Path.Combine(Models, name);
+        Assert.SkipUnless(File.Exists(path), $"{path} not present.");
+        var known = new KnownDeviceOptions();
+        known.OptionalFeatures.Add(DeviceFeatures.Float16);
+        var profile = new VulkanProvider().CreateKnownProfile("android-adreno", known);
+        using var device = new VulkanProfileDevice(profile, new DeviceOptions());
+        long limit = ((IComputeDevice)device).LargestWeightBuffer;
+
+        void Compile()
+        {
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
+            {
+                ModelPath = path,
+                Devices = [new DeviceSlot { Device = device }],
+                ContextLength = 32768,
+                MaxBatchTokens = 8192,
+                DeviceReserveBytes = 0,
+            }, cancellationToken: TestContext.Current.CancellationToken));
+            using var decoder = model.CreateBatchDecoder(1, 32768, null, null, null, 0, null, false, singleSlotSession: false);
+            long arena = Buffers(decoder).Where(b => b.Kind == BufferKind.Activations).Max(b => b.Bytes);
+            Assert.True(arena <= limit, $"arena {Mib(arena)} compiled above the limit");
+        }
+
+        if (!exceeds)
+        {
+            Compile();
+            return;
+        }
+
+        var error = Assert.Throws<DeviceOutOfMemoryException>(Compile);
+        TestContext.Current.TestOutputHelper?.WriteLine(error.Message);
+        Assert.Contains("activation arena", error.Message, StringComparison.Ordinal);
+        Assert.Contains("at 8192 rows per forward pass", error.Message, StringComparison.Ordinal);
+        Assert.Contains("at most 4096 rows per pass", error.Message, StringComparison.Ordinal);
+        Assert.Contains("MaxBatchTokens", error.Message, StringComparison.Ordinal);
+        Assert.True(error.RequestedBytes > limit && error.RequestedBytes < 2 * limit, Mib(error.RequestedBytes));
+    }
+
+    /// <summary>The rows per pass the error names (#1154): halved until the arena, scaled with the rows, is within the limit.</summary>
+    [Fact]
+    public void FittingRowsHalveUntilTheArenaFits()
+    {
+        const long gib = 1L << 30;
+        Assert.Equal(4096, ActivationArenaLimit.FittingRows(1152L << 20, gib, 8192));
+        Assert.Equal(2048, ActivationArenaLimit.FittingRows(3 * gib, gib, 8192));
+        Assert.Equal(1, ActivationArenaLimit.FittingRows(long.MaxValue / 2, gib, 8));
+        string message = ActivationArenaLimit.Details(1152L << 20, gib, 8192, dependsOnRows: true);
+        Assert.Contains("at 8192 rows per forward pass", message, StringComparison.Ordinal);
+        Assert.Contains("at most 4096 rows per pass", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("rows", ActivationArenaLimit.Details(1152L << 20, gib, 8192, dependsOnRows: false), StringComparison.Ordinal);
     }
 
     /// <summary>The buffers of every compiled segment of the decoder (main and context pass); the arena is shared by name, the largest counts.</summary>

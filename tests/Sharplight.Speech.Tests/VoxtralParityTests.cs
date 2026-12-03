@@ -54,13 +54,13 @@ public sealed class VoxtralParityTests
     {
         string path = SpeechEnvironment.HuggingFace(Model);
         Skip(path, clip, device);
-        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] });
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] }, TestContext.Current.CancellationToken);
         using var fixture = SpeechEnvironment.Fixture(Fixture);
         var expected = fixture.RootElement.GetProperty(clip);
         var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         using var recognizer = new AudioLanguageSpeechRecognizer(model);
-        var embeddings = recognizer.Encode(features, 0, Math.Min(features.Frames, 3000));
+        var embeddings = recognizer.Encode(features, 0, Math.Min(features.Frames, 3000), TestContext.Current.CancellationToken);
         double error = SpeechEnvironment.MaxError(embeddings, expected.GetProperty("embeddings"), out double scale);
         TestContext.Current.TestOutputHelper?.WriteLine($"{clip} {device}: embeddings max abs error {error:G3} of max abs {scale:G3}");
         // The checkpoint's bf16 weights: the device's matrix products round differently from the CPU's (7e-3 to 1.2e-2 of the largest value on

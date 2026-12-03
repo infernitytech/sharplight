@@ -174,6 +174,8 @@ public sealed class InferenceEngine : IDisposable
     private readonly ISpeculator? _speculator;
     private readonly List<SpeculationRequest> _specBatch = [];
     private int[] _observeTokens = new int[64];
+    /// <summary>Whether the last step turned on hidden-state capture for a <see cref="GenerationRequest.HiddenStates"/> sink (turned off again when none is left).</summary>
+    private bool _sinkCapture;
     private readonly SpeculationRequest[] _specRequests;
     private readonly ContextView[] _specViews;
 
@@ -525,6 +527,12 @@ public sealed class InferenceEngine : IDisposable
         {
             Metrics.Rejected();
             throw new PromptTooLongException(n, OwnContextLength - 1);
+        }
+
+        if (request.HiddenStates is not null && (_decoder.HiddenSize == 0 || _diffusion is not null))
+        {
+            Metrics.Rejected();
+            throw new EngineException("This model's decoder does not expose hidden states, which the request needs (a spoken answer in the model's own voice).", "invalid_request");
         }
 
         float? steering = SteeringScale(request);
@@ -2217,9 +2225,11 @@ public sealed class InferenceEngine : IDisposable
 
         // A draft head reads the target's hidden states, while speculation is on (small batches).
         bool observe = _speculator is { UsesHiddenStates: true } && _active.Count <= _opt.SpeculationMaxBatch;
-        if (_speculator is { UsesHiddenStates: true })
+        bool sinks = StepHasHiddenSinks();
+        if (_speculator is { UsesHiddenStates: true } || sinks || _sinkCapture)
         {
-            _decoder.CaptureHiddenStates = observe;
+            _decoder.CaptureHiddenStates = observe || sinks;
+            _sinkCapture = sinks;
         }
 
         long t0 = Stopwatch.GetTimestamp();
@@ -2262,6 +2272,12 @@ public sealed class InferenceEngine : IDisposable
 
         long processStart = Stopwatch.GetTimestamp();
         var profileRows = _profiler is null ? default : ProfileRows();
+        if (sinks)
+        {
+            // Before the results are processed: a sequence that samples its stop token now still gets the rows it fed.
+            DeliverHiddenStates();
+        }
+
         ProcessResults(results);
         if (observe)
         {
@@ -2444,6 +2460,60 @@ public sealed class InferenceEngine : IDisposable
             }
 
             _speculator!.Observe(slot.Index, start, _observeTokens.AsSpan(0, kept), _decoder.HiddenStates(i, kept).Span);
+        }
+    }
+
+    /// <summary>Whether a sequence of this step wants its hidden states (<see cref="GenerationRequest.HiddenStates"/>).</summary>
+    private bool StepHasHiddenSinks()
+    {
+        if (_decoder.HiddenSize == 0)
+        {
+            return false;
+        }
+
+        foreach (var s in _stepSeqs)
+        {
+            if (s.Request.HiddenStates is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Hands each sequence with a <see cref="GenerationRequest.HiddenStates"/> sink the rows it fed at and after its prompt (all of them: a speculative input's
+    /// rejected drafts are overwritten by later rows or cut by <see cref="IHiddenStateSink.Complete"/>).
+    /// </summary>
+    private void DeliverHiddenStates()
+    {
+        int width = _decoder.HiddenSize;
+        for (int i = 0; i < _inputs.Count; i++)
+        {
+            var s = _stepSeqs[i];
+            if (s.Request.HiddenStates is not { } sink || s.Finished != 0)
+            {
+                continue;
+            }
+
+            var tokens = _inputs[i].Tokens.Span;
+            int start = _stepBaseLength[i];
+            int skip = Math.Max(0, s.Prompt.Length - start);
+            if (skip >= tokens.Length)
+            {
+                continue;
+            }
+
+            var hidden = _decoder.HiddenStates(i, tokens.Length).Span;
+            try
+            {
+                sink.Rows(start + skip - s.Prompt.Length, tokens[skip..], hidden[(skip * width)..]);
+            }
+            catch
+            {
+                // Observers must not break the scheduler.
+            }
         }
     }
 
@@ -3404,6 +3474,7 @@ public sealed class InferenceEngine : IDisposable
         if (s.StopIds.Contains(tok) || (s.Request.StopAtEog && _eog.Contains(tok)))
         {
             s.Generated--;   // the stop token itself is not part of the completion
+            s.StoppedByToken = true;
             return new Ending(FinishReason.Stop, null, true);
         }
 
@@ -3587,6 +3658,20 @@ public sealed class InferenceEngine : IDisposable
         var usage = new GenerationUsage(s.Prompt.Length, s.Generated, s.Cached);
         var timings = Timings(s, Stopwatch.GetTimestamp());
         failure ??= error is null ? null : reason == FinishReason.Timeout ? new TimeoutException(error) : new EngineException(error, "engine_error");
+        // The sink hears the end before the request's reader sees the finish (a consumer may rely on the sink being complete then).
+        if (s.Request.HiddenStates is { } sink)
+        {
+            try
+            {
+                // The last committed token was fed unless it is the one sampled at the end (length, stop string); a stop token is not counted.
+                sink.Complete(reason, s.StoppedByToken ? s.Generated : Math.Max(0, s.Generated - 1), failure);
+            }
+            catch
+            {
+                // Observers must not break the scheduler.
+            }
+        }
+
         s.Writer.TryWrite(new GenerationChunk("", null, reason, usage, failure, stopSeq, timings));
         s.Writer.TryComplete();
         s.Registration.Dispose();

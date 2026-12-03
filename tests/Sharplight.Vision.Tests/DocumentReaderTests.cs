@@ -48,8 +48,8 @@ public class DocumentReaderTests
         Assert.SkipUnless(File.Exists(Path.Combine(layoutDir, "sharplight-sample.png")) && File.Exists(Path.Combine(ocrDir, "model.safetensors")), "PP-DocLayoutV3 or GLM-OCR is not available");
         var slot = Env.Vulkan() ?? Env.Cpu();
         var page = PngCodec.Read(Path.Combine(layoutDir, "sharplight-sample.png"));
-        using var layoutModel = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = layoutDir, Devices = [slot] });
-        using var ocrModel = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = ocrDir, Devices = [slot], ContextLength = 2048 });
+        using var layoutModel = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = layoutDir, Devices = [slot] }, TestContext.Current.CancellationToken);
+        using var ocrModel = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = ocrDir, Devices = [slot], ContextLength = 2048 }, TestContext.Current.CancellationToken);
         var provider = new TaskClientProvider([.. Env.TaskFactories()]);
         using var layout = provider.Create<IObjectDetector>(layoutModel);
         using var recognizer = provider.Create<ITextRecognizer>(ocrModel);

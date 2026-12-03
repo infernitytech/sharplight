@@ -20,7 +20,7 @@ internal sealed class SegmentIoPlan
     }
 
     /// <summary><c>SHARPLIGHT_SHARED_SEGMENT_IO=0</c>: every segment keeps input and output buffers of its own (for comparison).</summary>
-    private static readonly bool s_enabled = FeatureToggles.Read("SHARPLIGHT_SHARED_SEGMENT_IO") is not ("0" or "false");
+    private static readonly bool s_enabled = FeatureToggles.ReadBool("SHARPLIGHT_SHARED_SEGMENT_IO") is not false;
 
     /// <summary>Copies of the shared memory a device holds (<see cref="IComputeDevice.SharedSegmentIoCopies"/>), 0 when it shares none.</summary>
     internal static int CopiesOn(IComputeDevice device) => s_enabled ? device.SharedSegmentIoCopies : 0;

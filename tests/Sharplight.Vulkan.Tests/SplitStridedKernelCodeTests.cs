@@ -35,7 +35,7 @@ public sealed class SplitStridedKernelCodeTests
         var compiler = new SlangCompiler();
         foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource })
         {
-            var kernel = compiler.CompileLibrary("data.slang", "split_strided", target, macros);
+            var kernel = compiler.CompileLibrary("data.slang", "split_strided", target, macros, null, TestContext.Current.CancellationToken);
             Assert.True(kernel.Code.Length > 0, $"{target}");
         }
     }

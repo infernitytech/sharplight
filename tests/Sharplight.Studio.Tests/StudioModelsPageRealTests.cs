@@ -103,7 +103,7 @@ public sealed class StudioModelsPageRealTests
         Assert.Contains(page.Resident.Models, model => model.Model.Kind == ModelKinds.SpeechRecognition && model.IsReady);
         Assert.All(page.Resident.Models, model => Assert.NotEmpty(model.MemoryText));
         Assert.NotEmpty(page.Resident.Devices);
-        Assert.True(page.Resident.Devices.Any(device => device.ModelBytes > 0));
+        Assert.Contains(page.Resident.Devices, device => device.ModelBytes > 0);
         Assert.All(runtime.LoadedModels, model => Assert.True(model.ResidentBytes > 0));
         Assert.Contains("MiB kept free", page.Resident.PolicyText, StringComparison.Ordinal);
 

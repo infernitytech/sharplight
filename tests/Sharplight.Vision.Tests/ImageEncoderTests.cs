@@ -67,7 +67,7 @@ public class ImageEncoderTests
             using var model = Load(name, slot);
             Assert.Equal("image-classification", model.Description.Kind);
             using var classifier = new TaskClientProvider([.. Env.TaskFactories()]).Create<IImageClassifier>(model);
-            var result = await classifier.ClassifyAsync(image, new ImageClassificationOptions { TopK = 0 });
+            var result = await classifier.ClassifyAsync(image, new ImageClassificationOptions { TopK = 0 }, TestContext.Current.CancellationToken);
             var logits = new float[expected.Length];
             foreach (var p in result.Predictions)
             {
@@ -97,10 +97,10 @@ public class ImageEncoderTests
         try
         {
             string package = Path.Combine(dir, "model.slm");
-            TestHost.Packages.Convert(Model(name), package);
+            TestHost.Packages.Convert(Model(name), package, cancellationToken: TestContext.Current.CancellationToken);
             foreach (var (backend, slot) in Backends())
             {
-                using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] });
+                using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] }, TestContext.Current.CancellationToken);
                 using var classifier = new TaskClientProvider([.. Env.TaskFactories()]).Create<IImageClassifier>(model);
                 var result = await classifier.ClassifyAsync(image, new ImageClassificationOptions { TopK = 0 }, TestContext.Current.CancellationToken);
                 var logits = new float[expected.Length];
@@ -142,7 +142,7 @@ public class ImageEncoderTests
             using var model = Load(name, slot);
             Assert.Equal("image-embedding", model.Description.Kind);
             using var embedder = new TaskClientProvider([.. Env.TaskFactories()]).Create<IImageEmbedder>(model);
-            var embedding = (await embedder.EmbedImageAsync(image, new ImageEmbeddingOptions { Normalize = false })).Embedding;
+            var embedding = (await embedder.EmbedImageAsync(image, new ImageEmbeddingOptions { Normalize = false }, TestContext.Current.CancellationToken)).Embedding;
             Assert.Equal(expected.Length, embedder.Dimensions);
             var (maxAbs, _, rms) = Env.Compare(embedding.ToArray(), expected);
             Assert.True(rms < 2e-3, $"{backend}: embedding relative rms {rms}, max abs {maxAbs}");
@@ -165,10 +165,10 @@ public class ImageEncoderTests
         try
         {
             string package = Path.Combine(dir, "model.slm");
-            TestHost.Packages.Convert(Model(name), package);
+            TestHost.Packages.Convert(Model(name), package, cancellationToken: TestContext.Current.CancellationToken);
             foreach (var (backend, slot) in Backends())
             {
-                using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] });
+                using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] }, TestContext.Current.CancellationToken);
                 using var embedder = new TaskClientProvider([.. Env.TaskFactories()]).Create<IImageEmbedder>(model);
                 var embedding = (await embedder.EmbedImageAsync(image, new ImageEmbeddingOptions { Normalize = false }, TestContext.Current.CancellationToken)).Embedding;
                 var (maxAbs, _, rms) = Env.Compare(embedding.ToArray(), expected);

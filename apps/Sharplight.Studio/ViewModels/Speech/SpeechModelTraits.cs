@@ -15,8 +15,17 @@ internal sealed record SpeechModelTraits(bool MultiSpeaker, bool ScriptInOneRequ
     /// <summary>The text is a dialogue written with speaker tags (<c>[S1]</c>, <c>[S2]</c>) and non-verbal sounds in parentheses (Dia); the model has no separate voice per speaker.</summary>
     public bool SpeakerTags { get; init; }
 
-    /// <summary>The model's default guidance scale, which the page sets when the model is chosen (with <see cref="DiffusionOptions"/>).</summary>
+    /// <summary>The model takes a guidance scale without a diffusion head (Kyutai TTS); <see cref="DiffusionOptions"/> brings one too.</summary>
+    public bool Guidance { get; init; }
+
+    /// <summary>The page shows the guidance scale.</summary>
+    public bool ShowsGuidance => DiffusionOptions || Guidance;
+
+    /// <summary>The model's default guidance scale, which the page sets when the model is chosen (with <see cref="ShowsGuidance"/>).</summary>
     public double DefaultGuidance { get; init; } = 1.3;
+
+    /// <summary>The only guidance scales the model takes, ascending (<see cref="ISpeechSynthesizer.GuidanceScales"/>), or empty when any value works.</summary>
+    public IReadOnlyList<float> GuidanceScales { get; init; } = [];
 
     /// <summary>A model with no special features.</summary>
     public static SpeechModelTraits None { get; } = new(false, false, false, false, []);
@@ -34,6 +43,9 @@ internal sealed record SpeechModelTraits(bool MultiSpeaker, bool ScriptInOneRequ
             "omnivoice" => new SpeechModelTraits(false, false, false, true, languages),
             "dia" => None with { SpeakerTags = true },
             "voxcpm2" => new SpeechModelTraits(false, false, true, true, languages) { DefaultGuidance = 2.0 },
+
+            // Kyutai TTS: guidance without a diffusion head, distilled for a few values (tts-1.6b-en_fr) or real CFG with any value (tts-0.75b-en-public).
+            "moshi" => None with { Languages = languages, Guidance = true, DefaultGuidance = 2.0, GuidanceScales = client.GuidanceScales },
 
             // Qwen3-TTS: the voice-design model has neither built-in speakers nor a speaker encoder (the custom-voice and voice-cloning models have one of them).
             "qwen3_tts" => new SpeechModelTraits(false, false, false, client.Voices.Count == 0 && client.GetService(typeof(IVoiceCloner)) is null, languages),

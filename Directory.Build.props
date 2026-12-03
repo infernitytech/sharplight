@@ -12,6 +12,9 @@
     <!-- Compiler warnings the solution was cleaned of (#852, #919): unresolved / ambiguous crefs and doc tags, hidden members,
          sign-extended bitwise operands, nullable conversions, stackalloc in loops. -->
     <WarningsAsErrors>$(WarningsAsErrors);CS0108;CS0114;CS0419;CS0675;CS1574;CS1580;CS1734;CS8600;CS8601;CS8602;CS8603;CS8604;CS8778;CA2014</WarningsAsErrors>
+    <!-- xUnit analyzer warnings the test projects were cleaned of (#1031): TestContext.Current.CancellationToken on calls that take a token,
+         no blocking task operations, assertion forms; obsolete API use, source types shadowing referenced ones, never-assigned fields, nullability mismatches in tuples and generics. -->
+    <WarningsAsErrors>$(WarningsAsErrors);xUnit1031;xUnit1051;xUnit2000;xUnit2002;xUnit2012;xUnit2013;xUnit2017;xUnit2029;xUnit2031;CS0618;CS0436;CS0649;CS8619</WarningsAsErrors>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsAotCompatible Condition="'$(OutputType)' != 'Exe'">true</IsAotCompatible>

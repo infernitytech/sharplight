@@ -148,7 +148,7 @@ public class Llama4ScoutTests
     public void Scout_answers_a_text_prompt_like_llama_cpp()
     {
         Assert.SkipUnless(File.Exists(Gguf), "Llama 4 Scout Q4_K_M not available");
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Gguf, Devices = [MappedSlot()], ContextLength = 2048 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Gguf, Devices = [MappedSlot()], ContextLength = 2048 }, cancellationToken: TestContext.Current.CancellationToken));
         string prompt = Render(model, "Explain in two sentences why the sky is blue.");
         using var session = model.CreateSession(WellKnown.DecodeGraph);
         var gen = new Generator(session, model.Tokenizer);

@@ -39,9 +39,9 @@ public class Lfm2VlCheckpointTests
 
         var image = new RgbImage(width, height, rgb);
         const string prompt = "<|startoftext|><|im_start|>user\n<image>Describe this image.<|im_end|>\n<|im_start|>assistant\n";
-        var (hfEmbeddings, hfTiles, hfGreedy, hfText) = Run(new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = hf, Devices = [Env.Cpu()], ContextLength = 2048 })), image, prompt);
+        var (hfEmbeddings, hfTiles, hfGreedy, hfText) = Run(new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = hf, Devices = [Env.Cpu()], ContextLength = 2048 }, cancellationToken: TestContext.Current.CancellationToken)), image, prompt);
         var (ggufEmbeddings, ggufTiles, ggufGreedy, ggufText) = Run(
-            new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = gguf, Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj } })),
+            new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = gguf, Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj } }, cancellationToken: TestContext.Current.CancellationToken)),
             image, prompt);
         Console.Error.WriteLine($"safetensors: {hfText}");
         Console.Error.WriteLine($"GGUF:        {ggufText}");

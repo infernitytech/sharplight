@@ -14,6 +14,7 @@ sharplight Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M -p "Hi"  # pulled when not sto
 sharplight list
 sharplight run qwen3-0.6b:q8_0                  # chat in the terminal (Ctrl+C stops an answer, /clear, /bye); -p "..." answers once
                                                 # --audio FILE / "/audio FILE" attach a recording (MiniCPM-o 4.5)
+                                                # --video FILE / "/video FILE" attach a video (Qwen2.5-Omni, 2 frames per second + its sound)
 sharplight serve qwen3-0.6b:q8_0 --listen http://127.0.0.1:8080
 ```
 
@@ -72,6 +73,7 @@ dotnet run -c Release --project samples/Sharplight.Cli -- $M --save qwen3-0.6b.s
 | `-p`, `-n`, `--temp`, `--chat`, `--think` | Prompt, token limit, temperature (0 = greedy), chat template, thinking mode. |
 | `--image`, `--mmproj`, `--image-min-tokens`, `--image-max-tokens` | Image input. |
 | `--audio FILE`, `--audio-tower FILE` | Chat audio input (WAV; repeatable) for models with a chat audio tower (MiniCPM-o 4.5), put after the prompt in one user message and run through the serving engine; `--audio-tower` names the tower file (auxiliary `audio`) when it is not found beside the model. `run` takes both too, and `/audio FILE` in its chat attaches a recording to the next message. |
+| `--video FILE` | Chat video input (MP4, WebM, MOV, MKV, ...; repeatable) for models with video input (Qwen2.5-Omni, which also hears the audio track): decoded with the bundled FFmpeg and sampled as qwen-omni-utils does (2 frames per second, `ChatVideoSampling`), put before the prompt in one user message and run through the serving engine. `run` takes it too, and `/video FILE` in its chat attaches a video to the next message. |
 | `--bench N`, `--logits FILE`, `--save FILE` | Benchmark, logits dump (raw float32), package export. |
 | `--trace FILE` | Greedy decoding token by token, written as JSON (prompt ids, generated ids, each step's runner-up and logit gap, the rendered prompt) in the form `tests/Sharplight.Families.Tests/tools/llamacpp_greedy.c` prints, for comparisons with llama.cpp. |
 | `--models-dir DIR`, `--no-pull`, `--revision`, `--keep-source`, `--no-precompile` | Model store and how missing models are pulled. |

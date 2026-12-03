@@ -37,12 +37,12 @@ public sealed class VoxtralRealtimeParityTests
     {
         string path = SpeechEnvironment.HuggingFace(Model);
         Skip(path, clip, device);
-        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] });
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] }, TestContext.Current.CancellationToken);
         using var fixture = SpeechEnvironment.Fixture(Fixture);
         var expected = fixture.RootElement.GetProperty(clip);
         var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1).Samples.ToArray();
         using var recognizer = new CausalAudioSpeechRecognizer(model);
-        var embeddings = recognizer.Encode(samples);
+        var embeddings = recognizer.Encode(samples, TestContext.Current.CancellationToken);
         double error = SpeechEnvironment.MaxError(embeddings, expected.GetProperty("embeddings"), out double scale);
         TestContext.Current.TestOutputHelper?.WriteLine($"{clip} {device}: embeddings max abs error {error:G3} of max abs {scale:G3}");
         // bf16 weights: the device's matrix products round differently (measured 2e-6 of the largest value on the CPU, 1.6e-4 on Vulkan).

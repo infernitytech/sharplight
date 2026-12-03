@@ -36,8 +36,8 @@ public sealed class ConvChannelsLastCodeTests
         };
         foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource })
         {
-            Assert.True(compiler.CompileLibrary("conv_cl.slang", "conv_cl", target, conv).Code.Length > 0, $"conv_cl {target}");
-            Assert.True(compiler.CompileLibrary("conv_cl.slang", "conv_cl_stage", target, stage).Code.Length > 0, $"conv_cl_stage {target}");
+            Assert.True(compiler.CompileLibrary("conv_cl.slang", "conv_cl", target, conv, null, TestContext.Current.CancellationToken).Code.Length > 0, $"conv_cl {target}");
+            Assert.True(compiler.CompileLibrary("conv_cl.slang", "conv_cl_stage", target, stage, null, TestContext.Current.CancellationToken).Code.Length > 0, $"conv_cl_stage {target}");
         }
     }
 
@@ -97,10 +97,10 @@ public sealed class ConvChannelsLastCodeTests
 
         foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource })
         {
-            Assert.True(compiler.CompileLibrary("conv_cl.slang", "conv_cl", target, conv).Code.Length > 0, $"conv_cl {target}");
-            Assert.True(compiler.CompileLibrary("conv.slang", "conv_splitk_reduce", target, reduce).Code.Length > 0, $"conv_splitk_reduce {target}");
-            Assert.True(compiler.CompileLibrary("conv.slang", "conv_dw", target, dw).Code.Length > 0, $"conv_dw {target}");
-            Assert.True(compiler.CompileLibrary("spatial.slang", "pool", target, pool).Code.Length > 0, $"pool {target}");
+            Assert.True(compiler.CompileLibrary("conv_cl.slang", "conv_cl", target, conv, null, TestContext.Current.CancellationToken).Code.Length > 0, $"conv_cl {target}");
+            Assert.True(compiler.CompileLibrary("conv.slang", "conv_splitk_reduce", target, reduce, null, TestContext.Current.CancellationToken).Code.Length > 0, $"conv_splitk_reduce {target}");
+            Assert.True(compiler.CompileLibrary("conv.slang", "conv_dw", target, dw, null, TestContext.Current.CancellationToken).Code.Length > 0, $"conv_dw {target}");
+            Assert.True(compiler.CompileLibrary("spatial.slang", "pool", target, pool, null, TestContext.Current.CancellationToken).Code.Length > 0, $"pool {target}");
         }
     }
 }

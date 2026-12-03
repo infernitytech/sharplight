@@ -39,14 +39,14 @@ public class AceStepTests
         Assert.Equal(25, generator.LatentFrameRate);
         Assert.Equal(8, generator.Defaults.Steps);
 
-        var latents = await generator.GenerateLatentsAsync(Request(), Options());
+        var latents = await generator.GenerateLatentsAsync(Request(), Options(), TestContext.Current.CancellationToken);
         var expected = AudioModels.Floats("acestep_latent.f32");
         Assert.Equal(expected.Length, latents.Values.Length);
         double latentError = AudioModels.RelativeRms(latents.Values.Span, expected);
         ParityReport.Write($"acestep gpu={gpu} latent relative RMS {latentError:E2}");
         Assert.True(latentError < tolerance, $"latent relative RMS {latentError}");
 
-        var audio = (await generator.GenerateAsync(Request(), Options())).Audio;
+        var audio = (await generator.GenerateAsync(Request(), Options(), TestContext.Current.CancellationToken)).Audio;
         var reference = AudioModels.Floats("acestep_wav.f32");
         Assert.Equal(reference.Length, audio.Samples.Length);
         double audioError = AudioModels.RelativeRms(audio.Samples.Span, reference);
@@ -64,13 +64,13 @@ public class AceStepTests
         var options = new AudioGenerationOptions { Steps = 2, Seed = 7 };
         var steps = new List<int>();
         AudioBuffer? first = null;
-        await foreach (var update in generator.GenerateStreamingAsync(request, options))
+        await foreach (var update in generator.GenerateStreamingAsync(request, options, TestContext.Current.CancellationToken))
         {
             steps.Add(update.Step);
             first = update.Result?.Audio ?? first;
         }
 
-        var second = (await generator.GenerateAsync(request, options)).Audio;
+        var second = (await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken)).Audio;
         Assert.Equal([1, 2, 2], steps);
         Assert.NotNull(first);
         Assert.Equal(48000 * 2.4, first.FrameCount, 1);
@@ -87,7 +87,7 @@ public class AceStepTests
         string path = Path.Combine(folder, $"acestep-{Guid.NewGuid():N}.slm");
         try
         {
-            AudioModels.Services.GetRequiredService<PackageTools>().Convert(AudioModels.Model(Model), path);
+            AudioModels.Services.GetRequiredService<PackageTools>().Convert(AudioModels.Model(Model), path, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(ModelKinds.AudioGeneration, ModelPackage.Inspect(path).Definition.Description.Kind);
             var request = new AudioGenerationRequest { Prompt = Caption, Duration = TimeSpan.FromSeconds(1.2) };
             var options = new AudioGenerationOptions { Steps = 2, Seed = 3 };
@@ -95,7 +95,7 @@ public class AceStepTests
             using var packaged = AudioModels.Load(AudioModels.Open(gpu: false), path);
             using var a = AudioModels.Client<IAudioGenerator>(original);
             using var b = AudioModels.Client<IAudioGenerator>(packaged);
-            Assert.Equal((await a.GenerateAsync(request, options)).Audio.Samples, (await b.GenerateAsync(request, options)).Audio.Samples);
+            Assert.Equal((await a.GenerateAsync(request, options, TestContext.Current.CancellationToken)).Audio.Samples, (await b.GenerateAsync(request, options, TestContext.Current.CancellationToken)).Audio.Samples);
         }
         finally
         {

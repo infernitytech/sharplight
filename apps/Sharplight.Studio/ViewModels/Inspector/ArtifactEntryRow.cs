@@ -6,8 +6,7 @@ namespace Sharplight.Studio.ViewModels.Inspector;
 /// <summary>One entry of an artifact set.</summary>
 /// <param name="Key">Entry key (e.g. <c>kernel/&lt;content hash&gt;</c>).</param>
 /// <param name="Bytes">Size in bytes.</param>
-/// <param name="Offset">Absolute file offset.</param>
-internal sealed record ArtifactEntryRow(string Key, long Bytes, long Offset) : IFilterableRow
+internal sealed record ArtifactEntryRow(string Key, long Bytes) : IFilterableRow
 {
     private const int MinHashLength = 8;
 
@@ -26,9 +25,6 @@ internal sealed record ArtifactEntryRow(string Key, long Bytes, long Offset) : I
 
     /// <summary>The size for display.</summary>
     public string Size => ByteFormat.Format(Bytes);
-
-    /// <summary>The offset for display.</summary>
-    public string OffsetText => ByteFormat.Number(Offset);
 
     /// <inheritdoc/>
     public bool Matches(string[] terms) => TextFilter.Matches(terms, Key);

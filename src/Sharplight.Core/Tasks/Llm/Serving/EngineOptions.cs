@@ -87,7 +87,7 @@ public sealed class EngineOptions
     /// <summary>
     /// Latency-bounded steps (null, the default: off): while some sequence decodes, a step carries no more rows than the step prices
     /// measured on this engine predict to run within this time, so prompts that arrive while others stream are prefilled in steps that
-    /// keep the streams' inter-token latency near the target instead of riding one long step (benchmarks.md §347). Bounds the budget
+    /// keep the streams' inter-token latency near the target instead of riding one long step (benchmarks.md §348). Bounds the budget
     /// that the other step settings give (<see cref="BatchTokensPerSequence"/>, <see cref="StepFloor"/>, <see cref="MaxBatchTokens"/>);
     /// a step always carries its decode rows and a few prompt rows, so set it above the decode-only step time of the expected load.
     /// Steps of an idle engine's prompt wave (no sequence decodes) are not bounded, and neither are the first steps before prices exist.

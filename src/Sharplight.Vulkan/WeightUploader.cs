@@ -39,15 +39,18 @@ internal sealed unsafe class WeightUploader : IDisposable
     private int _slot;
     private ulong _fill;
     private int _created;
+    private readonly Action<string>? _timingLog;
 
     /// <summary>Prepares an upload of <paramref name="totalBytes"/> bytes; staging memory is allocated on the first copy that needs it.</summary>
     /// <param name="dev">The device.</param>
     /// <param name="pool">The command pool of the copies.</param>
     /// <param name="totalBytes">Bytes of all buffers to upload (bounds the staging size).</param>
     /// <param name="largestRow">The largest repacked row, which must fit one staging buffer.</param>
-    internal WeightUploader(VulkanDevice dev, VkCommandPool pool, long totalBytes, long largestRow)
+    /// <param name="timingLog">Receives the uploader's timing lines (<see cref="DiagnosticSwitches.TimingLog"/>), or null for none.</param>
+    internal WeightUploader(VulkanDevice dev, VkCommandPool pool, long totalBytes, long largestRow, Action<string>? timingLog)
     {
         _dev = dev;
+        _timingLog = timingLog;
         _pool = pool;
         _totalBytes = totalBytes;
         _largestRow = Math.Max(1, largestRow);
@@ -253,9 +256,9 @@ internal sealed unsafe class WeightUploader : IDisposable
             }
         }
 
-        if (failure is not null && DiagnosticSwitches.LoadTiming)
+        if (failure is not null && _timingLog is { } timingLog)
         {
-            Console.Error.WriteLine($"[load] upload staging reduced to {_created} x {size >> 20} MiB: {failure.Message}");
+            timingLog($"[load] upload staging reduced to {_created} x {size >> 20} MiB: {failure.Message}");
         }
     }
 

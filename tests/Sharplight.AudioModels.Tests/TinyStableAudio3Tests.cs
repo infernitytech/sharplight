@@ -63,7 +63,7 @@ public class TinyStableAudio3Tests
             options = options with { StepNoise = [.. Enumerable.Range(0, stepNoise.Length / count).Select(i => new ReadOnlyMemory<float>(stepNoise, i * count, count))] };
         }
 
-        var latents = await client.GenerateLatentsAsync(request, options, pingPong);
+        var latents = await client.GenerateLatentsAsync(request, options, pingPong, TestContext.Current.CancellationToken);
         double latentError = AudioModels.RelativeRms(latents.Values.Span, Floats($"{tag}_latent.f32"));
         ParityReport.Write($"tiny-stable-audio-3 {tag} gpu={gpu} latent relative RMS {latentError:E2}");
         Assert.True(latentError < (gpu ? 1e-3 : 1e-4), $"latent relative RMS {latentError}");

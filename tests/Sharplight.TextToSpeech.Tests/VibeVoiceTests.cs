@@ -51,8 +51,8 @@ public class VibeVoiceTests
         using var model = TtsModels.Load(TtsModels.Open(gpu), TtsModels.VibeVoice);
         using var synthesizer = (VibeVoiceSynthesizer)TtsModels.Synthesizer(model);
         var audio = Floats("tokenizers", "audio");
-        var (acoustic, semantic) = synthesizer.EncodeBoth(audio);
-        var decoded = synthesizer.DecodeLatents(Floats("tokenizers", "acoustic_latents"), scaled: false);
+        var (acoustic, semantic) = synthesizer.EncodeBoth(audio, TestContext.Current.CancellationToken);
+        var decoded = synthesizer.DecodeLatents(Floats("tokenizers", "acoustic_latents"), scaled: false, cancellationToken: TestContext.Current.CancellationToken);
         double acousticError = RelativeRms(acoustic, Floats("tokenizers", "acoustic_latents"));
         double semanticError = RelativeRms(semantic, Floats("tokenizers", "semantic_latents"));
         double waveformError = RelativeRms(decoded, Floats("tokenizers", "decoded"));
@@ -227,7 +227,7 @@ public class VibeVoiceTests
         string path = Path.Combine(folder, $"vibevoice-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.VibeVoice, path);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.VibeVoice, path, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackage.Inspect(path).Definition.Description.Kind);
             var options = new SpeechSynthesisOptions { TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None, Sampling = new SamplingOptions { Seed = 7 } };
             using var original = TtsModels.Load(TtsModels.Open(false), TtsModels.VibeVoice);

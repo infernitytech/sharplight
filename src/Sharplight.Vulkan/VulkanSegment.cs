@@ -352,9 +352,9 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
             {
                 UploadWeights();
             }
-            if (DiagnosticSwitches.LoadTiming)
+            if (DiagnosticSwitches.TimingLog(options) is { } timingLog)
             {
-                Console.Error.WriteLine($"[load] upload segment {segment.Index}: {swUp.ElapsedMilliseconds} ms, {program.Buffers.Where(b => b.Kind == BufferKind.Weight).Sum(b => b.Bytes) / 1e9:F2} GB");
+                timingLog($"[load] upload segment {segment.Index}: {swUp.ElapsedMilliseconds} ms, {program.Buffers.Where(b => b.Kind == BufferKind.Weight).Sum(b => b.Bytes) / 1e9:F2} GB");
             }
 
             KernelLaunch.WaitForKernels(program.ResetLaunches, options.CancellationToken);
@@ -604,7 +604,7 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
         if (weights.Count > 0)
         {
             long largestRow = weights.Where(b => b.Repack != WeightRepack.None).Select(b => WeightRepacker.RowBytes(b.Repack, b.RepackRowElements)).DefaultIfEmpty(1).Max();
-            using var uploader = new WeightUploader(_dev, _pool, weights.Sum(b => b.Bytes), largestRow);
+            using var uploader = new WeightUploader(_dev, _pool, weights.Sum(b => b.Bytes), largestRow, DiagnosticSwitches.TimingLog(_options));
             var materialized = WeightCopier.MaterializeInBackground(weights, ct);
             var progress = new LoadProgressCounter(_options.Progress, LoadStage.Uploading, weights.Sum(b => b.Bytes), _dev.Info.Name);
             try
@@ -804,10 +804,10 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
             bytes += experts.Length * expertBytes;
         });
 
-        if (DiagnosticSwitches.LoadTiming)
+        if (DiagnosticSwitches.TimingLog(_options) is { } timingLog)
         {
             bool imported = _streamedDisk.TrueForAll(b => _options.DiskExperts!.IsPinnedFor(_dev, b.Tensor));
-            Console.Error.WriteLine($"[stream] segment {Segment.Index}: {bytes / 1e9:F2} GB in {timer.Elapsed.TotalMilliseconds:F1} ms, "
+            timingLog($"[stream] segment {Segment.Index}: {bytes / 1e9:F2} GB in {timer.Elapsed.TotalMilliseconds:F1} ms, "
                 + $"{mostExperts} experts of {_streamedDisk.Max(b => b.Tensor.Experts)}, {_streamedDisk.Count} banks from the expert cache{(imported ? "" : " (staged)")}");
         }
     }
@@ -914,10 +914,10 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
             uploader.Complete();
         }
 
-        if (DiagnosticSwitches.LoadTiming)
+        if (DiagnosticSwitches.TimingLog(_options) is { } timingLog)
         {
             string selected = usedExperts is null ? "" : $", {usedExperts.Count(u => u)} experts of {usedExperts.Length} selected";
-            Console.Error.WriteLine($"[stream] segment {Segment.Index}: {total / 1e9:F2} GB in {timer.Elapsed.TotalMilliseconds:F1} ms{selected}");
+            timingLog($"[stream] segment {Segment.Index}: {total / 1e9:F2} GB in {timer.Elapsed.TotalMilliseconds:F1} ms{selected}");
         }
     }
 
@@ -1247,10 +1247,10 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
             _dev.CheckDevice(_dev.Api.vkEndCommandBuffer(cb));
         }
 
-        if (DiagnosticSwitches.LoadTiming)
+        if (DiagnosticSwitches.TimingLog(_options) is { } timingLog)
         {
             double pipelineMs = (double)(_dev.PipelineTicks - pipelineTicksBefore) / Stopwatch.Frequency * 1000;
-            Console.Error.WriteLine($"[load] record {key}: {recordTimer.ElapsedMilliseconds} ms in {count} command buffer(s), of which {_dev.PipelinesCreated - pipelinesBefore} pipelines {pipelineMs:F0} ms");
+            timingLog($"[load] record {key}: {recordTimer.ElapsedMilliseconds} ms in {count} command buffer(s), of which {_dev.PipelinesCreated - pipelinesBefore} pipelines {pipelineMs:F0} ms");
         }
 
         return cbs;
