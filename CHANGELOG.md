@@ -10,6 +10,16 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Chunked gated delta rule in one f16 part for bf16 / FP8 / quantized checkpoints (#1228, docs/benchmarks.md section 356): the rule takes one f16
+  product per step (two at `MatrixPrecision.Full` and for f32 checkpoints) when its values come from a projection on non-f32 weights. Its
+  state pass and prep take half the time (Qwen3.5-0.8B 2,048-row prompt step 22.25 → 19.80 ms GPU on an RTX 4090), at no measurable
+  quality cost (wikitext-2 PPL over 8,192-token contexts within the noise of a different prompt step size). `SHARPLIGHT_DELTA_CHUNK_PARTS=2`
+  restores the two-part split.
+
+GPU `Dft` FFT above 1024 points (#1172): the workgroup FFT takes every 2 / 3 / 5 / 7-smooth length whose row fits the device's
+  workgroup memory (up to 2048 on Metal and llvmpipe, 3072 on NVIDIA) instead of stopping at 1024, so WavTokenizer's 1280-point iSTFT,
+  2048-point vocoders and 1500-point ONNX DFTs leave the direct O(L²) kernel.
+
 Images in typed decisions for Clef (#1204): `POST /v1/systemone` takes `"images"` / `"files"` (up to 8 data URLs, llama.cpp's shape) for Clef
   loaded with its vision tower (Clef-Flash's HF checkpoint, or a GGUF with its mmproj), instead of answering 501; `DecisionRequest.Images`,
   `ISpanScorer.SupportsImages` / `ScoreWithImagesAsync`, `PromptSegmentRole.Media`. The Qwen3.5 adapter builds a `score_spans_multimodal` graph

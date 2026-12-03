@@ -1373,7 +1373,8 @@ Behaviour, limits and switches:
   DK, DV % 16 = 0, DK ≤ 256 and the tiles within shared memory (47 KB at 32 columns and two parts). Otherwise the
   token-by-token kernel runs everywhere (`SHARPLIGHT_DELTA_CHUNK=0` forces that). The CPU provider is unchanged.
 * **Precision.**
-  * `PARTS = 2` (default unless `CompileOptions.AllowReducedPrecision`) splits every operand into f16 hi + lo, with lo
+  * `PARTS = 2` (default for f32 checkpoints and at `MatrixPrecision.Full`; since #1228, §356, rules whose values come from a projection
+    on bf16 / f16 / FP8 / quantized weights and reduced precision take `PARTS = 1`) splits every operand into f16 hi + lo, with lo
     scaled by 2048 so it does not flush as a subnormal. It runs three MMAs per product, about 22 mantissa bits.
   * `PARTS = 1` runs one f16 product with f32 accumulation, the precision class of FLA's bf16 / f16 kernels in vLLM.
   * `SHARPLIGHT_DELTA_CHUNK_PARTS=1|2` overrides the choice.
@@ -36386,3 +36387,49 @@ slow beside the reads (1.1 s), Gemma waited 0.98 s instead of 1.82 s. Variants m
 **Left.** The import (0.6 s for Gemma) still runs before the placement is known. Starting the reads when the `.slm` is opened would need
 the Metal placement guessed before compiling.
 
+## 356. Chunked gated delta rule in one f16 part for bf16 / FP8 / quantized checkpoints (#1228, follow-up of §351 / §340): the second part costs no measurable quality on real hybrid models (wikitext-2 over 8,192-token contexts: Qwen3.5-0.8B bf16 PPL 15.9500 → 15.9497, KL to the two-part logits 5.3e-6 = the noise of a different prompt step size; Qwen3.6-35B-A3B Q4_K_M within the step-size noise too), so rules fed by non-f32 weights now take one part by default — Qwen3.5-0.8B 2,048-row prompt step 22.25 → 19.80 ms GPU, Qwen3.6-35B-A3B 512-row step 49.64 → 48.37 ms (RTX 4090, CUDA) (2026-12-03)
+
+#1155 (§351) measured the two-part split (hi·hi + (hi·lo + lo·hi), ~22 mantissa bits; strict CPU-oracle error 1.8e-6 against 5e-4 for one
+part, §340) at half of the chunked rule's time on Qwen3.8-27B-FP8 (18.3 → 9.3 ms per 2,048-row step with `SHARPLIGHT_DELTA_CHUNK_PARTS=1`);
+vLLM's FlashInfer GDN prefill takes bf16 q / k / v with an f32 state, one product per step. The question was what the second part buys on a
+real model, where q / k / v come out of a projection whose weights (bf16, FP8, 4-bit) and whose activation rounding (f16 / FP8 at
+`Strict` for 16-bit and 8-bit weights) already bound what they carry.
+
+**Quality.** PplBench, wikitext-2 test (`~/data/wikitext2_test.txt`, `Salesforce/wikitext` `wikitext-2-raw-v1`), contexts of 8,192 tokens
+(the error of the one-part form would accumulate over 128 chunks), prompt path; logits of the first context compared with
+`bench/results/s1228/cmp.py` (mean KL(two parts ‖ x) over its 8,192 rows, in quarters to see growth with position). The noise reference is
+the same two-part model with a different prompt step size (a different reduction order everywhere, no precision change).
+
+| model (RTX 4090, CUDA, `Strict`) | tokens | two parts PPL | one part PPL | KL one part (quarters) | top-1 | noise: other step size, KL / top-1 / PPL |
+|---|---:|---:|---:|---|---:|---|
+| Qwen3.5-0.8B bf16 (HF), 2,048-row steps | 65,536 | 15.9500 | 15.9497 | 5.3e-6 (4.6 / 5.5 / 5.8 / 5.5e-6) | 99.91 % | 512-row steps: 4.8e-6 / 99.93 % / 15.9500 |
+| Qwen3.6-35B-A3B UD-Q4_K_M (GGUF), 512-row steps | 32,768 | 5.5305 | 5.5332 | 3.3e-3 (3.6 / 5.5 / 2.4 / 1.7e-3) | 97.89 % | 256-row steps: 3.1e-3 / 97.83 % / 5.5311 (one part: 5.5295) |
+
+* On the dense-mixer 0.8B the one-part logits differ from the two-part ones exactly as much as a different step size makes them differ, and
+  the KL does not grow over the context (the first quarter 4.6e-6, the last 5.5e-6). Perplexity moves in the fifth digit.
+* On the MoE the KL of *any* change is ~3e-3 (routing flips amplify every rounding difference); one part is inside that band, and its PPL
+  spread over two step sizes (5.5332 / 5.5295) brackets the two-part values (5.5305 / 5.5311).
+* For scale: `MatrixPrecision.Reduced` (16-bit products, bf16 recurrent state) on the 0.8B gives KL 3.4e-5 growing over the context
+  (1.2e-5 → 5.8e-5 per quarter), top-1 99.65 %, PPL 15.9483 — the bf16 state, not the operand parts, is what accumulates.
+* The Qwen3.8-27B-FP8 (Blackwell, vLLM reference) re-measure with the new default is #1238.
+
+**Decision.** The parts follow the projection, not the model (`GraphLowerer.DeltaChunkParts` / `DeltaRuleFromRoundedWeights`): one f16 part
+when the rule's value input comes (through views, the causal conv1d and activations) from a `MatMul` / `MatMulId` on non-f32 weights
+(bf16, f16, FP8, quantized) and the precision is not `Full`, or at `Reduced` as before; two parts for f32 weights, values without a projection
+in reach (graph inputs: the kernel tests keep their strict tolerances) and the SSD form (not measured here). `MatrixPrecision.Full` keeps two
+parts for every checkpoint, so the typed option for the old behaviour is the existing precision setting; `SHARPLIGHT_DELTA_CHUNK_PARTS=1|2`
+stays the A/B override. Tests: `DeltaChunkPartsTests` (the rule on f32 / bf16 / f16 / q8_0 projections and without one).
+
+**Speed.** BatchBench `--batch 2048 --mixed 0+256x8 --profile 0` (0.8B) and `--batch 512 --mixed 0+256x2 --profile 0` (35B-A3B, 24 GB:
+512-row steps), `SHARPLIGHT_DELTA_CHUNK_PARTS=2` against the new default (`bench/results/s1228/prof/`), per step:
+
+| (RTX 4090, CUDA) | `delta_chunk_rows` two / one part | `delta_chunk_prep` two / one part | step GPU min two / one part |
+|---|---:|---:|---:|
+| Qwen3.5-0.8B bf16, 2,048 rows (8 x 256), 18 GDN layers | 1.87 / 0.75 ms | 1.42 / 0.59 ms | 22.25 / 19.80 ms (−11 %) |
+| Qwen3.6-35B-A3B Q4_K_M, 512 rows (2 x 256), 30 GDN layers | 1.99 / 0.93 ms | 0.82 / 0.57 ms | 49.64 / 48.37 ms (−2.6 %) |
+
+```
+PplBench <model> --provider cuda --text wikitext2_test.txt --seq 8192 --chunk 2048 --tokens 65536 --dump q08_pN.f16   # 35B-A3B: --chunk 512 --tokens 32768
+python bench/results/s1228/cmp.py q08_p2.f16 q08_p1.f16 248320 8192
+BatchBench ~/models/hf/Qwen3.5-0.8B --provider cuda --slots 16 --ctx 640 --depth 256 --batch 2048 --modes greedy --reps 5 --mixed 0+256x8 --profile 0
+```
