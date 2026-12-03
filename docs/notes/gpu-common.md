@@ -249,7 +249,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   for A/Bs; `bench/VerifyStep ... plain <runs>` + `bench/results/s546/run.sh` time such steps.
   The same holds between a kernel's single-sequence, multi-sequence and rollback compiles: NVRTC contracted `conv1d_tokens`' plain tap sum
   differently in each (#438: session vs decoder prompt logits of the 27B), so recurrent kernels' sums of products need explicit `fma`;
-  `RecurrentFormInvarianceTests` compares the forms bit for bit (add new recurrent ops to it). A program compiled with `RowInvariantRows`
+  `RecurrentFormInvarianceTests` compares the forms bit for bit (add new recurrent ops to it). AQLM `codebook_matmul` (1-8 rows per tile) likewise multiplies each
+  input group as an explicit `fma` chain (#1290: the RTX 4090's NVRTC fused another product of the plain sum in the 2-row tile than in the 1-row one;
+  `AqlmCodebookTests` checks each row against its single-row product). A program compiled with `RowInvariantRows`
   holds two lowerings of each GPU segment (#794, `RowInvariantSteps.Merge`, `KernelProgram.PlainStepLaunches`): the row-invariant one for steps
   binding `WellKnown.RowInvariantStepSymbol` 1 or not at all, the plain one (`GraphLowerer` with `plainRows`) over the same buffers for steps binding 0;
   `MultiSequenceDecoder.Step` binds 1 only when an input is `Speculative`, so its 2-8 row prompt chunks equal a session's (#536 was that limit;

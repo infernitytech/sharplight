@@ -231,9 +231,13 @@ internal sealed partial class GraphLowerer
         // The wide workgroups take rows of 4096 values and more, the subgroup rows rows of up to 256: never both.
         int wideThreads = RowNormWideThreads(rowLength);
         long wideMaxRows = Math.Max(_opt.ComputeUnits, 1);
-        // The FP4 rows only above the wide workgroups' steps (decode batches): a 1024-thread workgroup per row codes its row's groups on a
-        // quarter of its threads, slower than the separate quantize_fp4 launches (RTX 5090, Qwen3-8B-FP4 at 64 rows: 3.3 → 6.9 µs per norm).
-        long fp4MinRows = wideThreads > 0 ? Math.Max(prefillRows, wideMaxRows + 1) : prefillRows;
+        // The FP4 rows only above the wide workgroups' steps (decode batches) by default. #1126: a 1024-thread workgroup per row coded its
+        // row's groups on a quarter of its threads (RTX 5090, Qwen3-8B-FP4 at 64 rows: norm 3.3 → 6.9 µs). #1209 codes them on all threads,
+        // four per group (Fp4QuadCoding): the norm's fastest launches stay at 3.6-3.8 µs, but the decode steps gain nothing measurable
+        // over the two quantize_fp4 launches they save (RTX PRO 6000, 16-128 rows within ±1 %; benchmarks.md section 366), so it stays
+        // opt-in (SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS).
+        long fp4MinRows = wideThreads > 0 ? Math.Max(prefillRows, DiagnosticSwitches.NormFp4WideMinRows ?? wideMaxRows + 1) : prefillRows;
+        bool fp4WideCoding = wideThreads > 0 && fp4MinRows <= wideMaxRows;
         int? fp4Output = fp8Output is null ? AddFp4CopyOutput(pass2Values, pass2Outputs, valueOutputs, prefill, fp4MinRows) : null;
         var q8Output = fp8Output is null && fp4Output is null ? AddQ8CopyOutput(pass2Values, pass2Outputs, valueOutputs) : null;
         int subgroupRows = RowNormSubgroupRows(rowLength, fp8Output is not null, q8Output is not null || fp4Output is not null);
@@ -254,6 +258,7 @@ internal sealed partial class GraphLowerer
             Fp8DenseScaleCapacity = fp8Output is { } dense ? DenseScaleCapacityOf(pass2Outputs[dense].Ref) : 0,
             Q8Output = q8Output,
             Fp4Output = fp4Output is { } fp4Index ? (fp4Index, fp4MinRows) : null,
+            Fp4QuadCoding = fp4WideCoding && threads == wideThreads,
             HasWeight = w is not null,
             Mode = mode,
             Epsilon = eps,

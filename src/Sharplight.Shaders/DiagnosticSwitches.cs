@@ -1546,6 +1546,13 @@ internal static class DiagnosticSwitches
     public static bool NormFp4Copy { get; } = IsNotZero("SHARPLIGHT_NORM_FP4_COPY");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS=n</c>: the 1024-thread "wide" row norms of decode batches (up to the SM count) write the FP4
+    /// GEMM's activation rows from n rows on (at least the norm copies' prefill steps), coding each 16-value group on four threads (#1209);
+    /// unset: only above the SM count, smaller steps keep the f32 rows and <c>quantize_fp4</c> (#1126; no measurable gain on the RTX PRO 6000).
+    /// </summary>
+    public static long? NormFp4WideMinRows { get; } = ReadLong("SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS");
+
+    /// <summary>
     /// <c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=n</c>: the dual gate / up FP4 GEMM stores its readers' FP4 activation rows (<c>F4_QOUT</c> of
     /// gemm_fp4_native.cu and <c>fp4_rescale.cu</c>) from n rows on (0: never; default and minimum 65, the 128-column tiles; #1126).
     /// </summary>

@@ -37096,9 +37096,9 @@ This was measured before the decision to drop the MoE, kept here because it cost
 `Qwen3.8-27B-UD-IQ3_XXS.gguf` (10.9 GB, 3.06 bpw: IQ3_XXS / IQ3_S with IQ2_XXS / IQ2_S / IQ4_XS / Q3_K / Q4_K mixed in). Treat it as
 the 16 GB stand-in, not a 4-bit number. A 27B at 4 or 8 bits needs a 32 GB+ Mac, which this fleet doesn't have.
 
-**Setup.** Mac mini M6 (16 GB), Sharplight main 9f2e130af plus this branch's script fix (`dotnet build samples/Sharplight.Cli -c Release`),
+**Setup.** Mac mini M6 (16 GB), Sharplight main 9f2e130af with the bash 3.2 fix below (`dotnet build samples/Sharplight.Cli -c Release`),
 llama.cpp b12774 Metal (`~/src/llama.cpp-b12774/build/bin`). Same protocol as above. N = 512, 4,096, 16,384; 32K doesn't fit. Load
-average 0.5-2 during the runs. `s1251_matrix.sh` failed on macOS bash 3.2 without extra engine args (empty array under `set -u`); fixed.
+average 0.5-2 during the runs. `s1251_matrix.sh` failed on macOS bash 3.2 without extra engine args (empty array under `set -u`); #1292 fixed that on main.
 
 **Quality gate** (wikitext-2 `wiki.test.raw`, 4 x 2,048 tokens, second half scored): Sharplight **6.5614** (`PplBench --score-from 1024
 --chunk 256`: on this machine the decoder caps a logits-for-every-row step at 256 rows, #1297), llama.cpp **6.5589 ± 0.246**
@@ -37178,3 +37178,106 @@ and keep the largest that fits, so #1153's phone fix stands (`PhoneAllocationLim
 
 That is −644 MiB resident and −650 MB footprint, the customer's 0.68 GB / 650 MB. Short prompts take the same time; the 2,000-token prompt
 is 9 % faster.
+
+## 366. Fused FP4 quantization, round 2 (#1209, follow-up of §352): the dual gate / up GEMM's FP4 store epilogue in phases with a two-shuffle scale choice — 591-597 → 570-575 µs per layer at 2,048 rows (the f32 store ~560), prompt step −0.2 to −0.8 ms; quad-coded FP4 rows in the 1024-thread decode norms gain nothing measurable and stay opt-in (Qwen3-8B-FP4, RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+Issue #1209. RTX PRO 6000 Blackwell Max-Q (GPU 0 of fedora-blackwell, 188 SMs), CUDA 13.3 driver, nvidia/Qwen3-8B-FP4 (ModelOpt NVFP4_GS).
+"main" = a worktree of origin/main at b03180d45 (with #1126), "off" = this branch with `SHARPLIGHT_NORM_FP4_COPY=0 SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0`.
+The Max-Q card heats up over a round (every variant 1-1.5 ms slower in the third round of a prompt series), so variants alternate and
+are compared within a round. Raw data: [`bench/results/s1209/`](../bench/results/s1209).
+
+### 366.1 What changed
+
+* **`F4_QOUT` epilogue** (gemm_fp4_native.cu). §352's form ran per (fragment, row half): products, amax (2 quad shuffles), two scale
+  candidates of 2 E2M1 conversions, 4 software decodes and 2 shuffles each, then 2 shuffles gathering the quad's 8 code bytes into lane 0.
+  The SASS showed the 8 rows of a lane strictly one after the other (`BRA.DIV` checks around every shuffle, the SiLU's IEEE division with
+  its slow-path branches between them). Now: (1) phases over all F4_FM x 2 rows — products and local maxima, the quads' maxima, codes and
+  errors of both candidates, the quads' choices, stores — so the rows' shuffles and conversions overlap (136 registers, no spills, 2
+  `BRA.DIV` left instead of 16); (2) one reciprocal of the group maximum gives both candidates' inverse scales, and the errors are summed
+  in units of each scale: amax / 4 wins when 9 s4 < 4 s6, so the quad sums 4 s6 − 9 s4 (2 shuffles instead of 4); (3) decodes by
+  `cvt.rn.f16x2.e2m1x2`; (4) each lane stores its own 2 code bytes (no gathers; the quad's four stores fill the group's 8 bytes).
+* **Quad-coded FP4 rows in the wide norms** (`RowNormKernelSource.Fp4QuadCoding`, `fp4_quad` in e4m3.slang): a 1024-thread decode
+  workgroup codes a 4096-value row with four threads per 16-value group (values 2j, 2j + 1, 2j + 8, 2j + 9; amax and the candidates'
+  error difference over the quad), all 1024 threads in one round instead of 256. Opt-in: `SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS=n` writes the
+  wide steps' FP4 rows from n rows on; by default they keep #1126's limit (rows > SM count), and the quad form is only compiled into the
+  wide kernel when it is used (compiled in but unused it cost the 16-row step 0.03 ms). The 256-thread prefill norms keep one thread per
+  group (four quad rounds there made the 2,048-row norm slower).
+
+### 366.2 Results
+
+Dual gate / up `[4096 → 12288] x 2` at 2,048 rows, µs per launch (BatchBench `--mixed 0+256x8 --profile 0`, 360 launches per run, three
+alternated rounds; "exact choice" = the phased form with §352's arithmetic and four shuffles, bit-identical to main):
+
+| | round 1 | round 2 | round 3 | min |
+|---|---:|---:|---:|---:|
+| main | 591.1 | 594.0 | 597.3 | 561.0-565.9 |
+| exact choice | 579.5 | 583.9 | 587.3 | 551.5-558.1 |
+| **#1209** | **569.7** | **570.8** | **574.7** | 524.2-545.0 |
+| off (f32 store + quantize_fp4) | 559.6 | 562.5 | | 520.7-534.9 |
+
+2,048-row prompt step (`--mixed 0+256x8`, 20 steps, GPU ms min), alternated: main 52.10 / 53.19 / 53.71, **#1209 51.90 / 52.78 / 52.92**,
+off 54.40 / 55.19 / 55.83.
+
+After merging main with #1188 (planar FP4 weights, §361; main at 378e92864), two more alternated rounds: dual gate / up 551.0 / 555.6
+→ **530.3 / 534.3** µs per launch on average (min 527.0 / 531.0 → 508.5 / 503.7), 2,048-row prompt step 49.51 / 50.43 → **49.37 / 49.74**
+ms GPU (`m2_*` in the raw data).
+
+Decode steps (`--sizes 16,32,64,128 --reps 30`, GPU ms min, three alternated rounds; "wide on" = `SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS=17`):
+
+| rows | main | #1209 | wide on | off |
+|---:|---|---|---|---|
+| 16 | 5.42 / 5.43 / 5.43 | 5.44 / 5.43 / 5.43 | 5.46 / 5.46 / 5.47 | 5.43 / 5.44 / 5.45 |
+| 32 | 5.97 / 6.04 / 6.03 | 5.97 / 6.03 / 6.05 | 5.98 / 6.05 / 6.04 | 6.00 / 6.02 / 6.05 |
+| 64 | 7.46 / 7.57 / 7.72 | 7.57 / 7.64 / 7.74 | 7.57 / 7.71 / 7.72 | 7.59 / 7.52 / 7.69 |
+| 128 | 9.94 / 10.12 / 10.23 | 9.99 / 10.12 / 10.10 | 10.07 / 10.16 / 10.18 | 10.12 / 10.31 / 10.19 |
+
+The wide norms' quad coding works as intended per launch (64 rows: fastest norm 3.5 → 3.6-3.8 µs, where #1126's one-thread-per-group
+form went 3.3 → 6.9 µs on the RTX 5090), and two `quantize_fp4` launches per layer go (`--profile 64`: norm + quantize 15.5 → 14.6 ms per
+20 steps), but the steps gain nothing measurable: the per-launch profile shows the norm's average at 7.8 µs against 4.3 (its slow launches
+are not explained; the step times agree with no gain). So the default stays.
+
+### 366.3 Perplexity
+
+PplBench, wikitext-2 (test split of Salesforce/wikitext `wikitext-2-raw-v1`), 3,072-token sequences in 1,024-row prompt chunks. "Exact
+choice" (§352's arithmetic in the phased form) reproduces main bit for bit (9.3318, same argmax hash); "other tie-break" = #1209's criterion
+with §352's inverse scales (`1 / (amax / 6)` instead of `6 / amax`):
+
+| variant | 16 x 3,072 tokens | 94 x 3,072 tokens (whole text) |
+|---|---:|---:|
+| off (f32 store + quantize_fp4, no norm-written rows) | 9.3211 | 9.2992 |
+| main (#1126) = exact choice | 9.3318 | 9.2954 |
+| other tie-break | 9.3551 | 9.2958 |
+| **#1209** | 9.3446 | **9.3000** |
+
+The criterion picks the candidate with the smaller squared error in both forms; they differ only in the rounding of near ties, which
+moves the 16-sequence PPL by ±0.1-0.2 % in either direction and the whole text by at most 0.05 % (off, without any fusion, lands in the
+same range). Main's bit-identical exact-choice form keeps half of the gain (579-587 µs, 366.2), so #1209 keeps the cheaper criterion.
+
+Wide norms with quad coding (`SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS=17`), 64-row prompt chunks (every step on the wide norms), 4 x 3,072
+tokens: 9.0215 against 9.0661 with `quantize_fp4` (default and off are identical there). The codes are right (366.4); the gap is larger
+than the tie-break noise above and is not explained — one more reason the form stays opt-in.
+
+### 366.4 Correctness and tests
+
+* `Fp4GemmTests.NormWrittenWideRows` (new): add + RmsNorm over 4096-value rows in front of q / k and gate / up at 24 / 64 rows, FP4-exact
+  activations, oracle to f32 rounding: by default the wide steps' `quantize_fp4` path, with `SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS=17` set for
+  the process the quad-coded norm rows (both pass; with the quad's nibble order swapped both fail).
+* `Fp4GemmTests` on CUDA 45 / 45 (with and without the toggle); `StoredFp4Rows` covers the new F4_QOUT epilogue.
+* The affected Vulkan.Tests classes on CUDA (`tools/affected-tests.py`, plus `InputStatisticsTests`): 629, 2 failed (`MatMulTests.
+  FewRowSiblingProjections` q8_0 T=5 / 8, failing on main too: #1190), 30 skipped; Core.Tests 1890 and Cpu.Tests 2653 whole, 0 failed;
+  Cuda.Tests / Metal.Tests code classes 21 / 85, 0 failed.
+
+### 366.5 Left
+
+* The o projection's input (attention output) still runs `quantize_fp4` (16 µs per layer here): #1276.
+* The quad-coded wide norms: no step gain on the RTX PRO 6000 and an unexplained 0.5 % PPL difference at 64-row steps (366.3); the
+  RTX 5090 (where #1126's form doubled the norm) is unmeasured.
+
+### 366.6 Reproduce
+
+```bash
+M=~/models/hfsnap/Qwen3-8B-FP4; B=bench/BatchBench/bin/Release/net11.0/BatchBench
+bench/results/s1209/scripts/ab.sh e3 3          # main worktree / branch / wide on / off, prompt and decode steps
+$B $M --provider cuda --slots 64 --ctx 512 --batch 2048 --modes greedy --reps 10 --text --mixed 0+256x8 --profile 0 --profile-top 3
+bench/PplBench/bin/Release/net11.0/PplBench $M --provider cuda --text wikitext2_test.txt --seq 3072 --chunk 1024 --tokens 288768
+```
