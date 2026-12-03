@@ -35587,7 +35587,7 @@ Settings: `base` (defaults), `rows16` / `rows96` (`--step-rows-per-sequence`), `
 the step floor and the rows per sequence are no CLI options any more: the same runs take `--toggle SHARPLIGHT_STEP_FLOOR_WAVES=full` and
 `--toggle SHARPLIGHT_STEP_ROWS_PER_SEQUENCE=16|96` (what `sweep.sh` passes now).
 
-### 340.1 What the closed-loop tail is
+### 347.1 What the closed-loop tail is
 
 In the closed loop all streams start together, and with equal output lengths they finish together, so the next requests arrive as a wave.
 vLLM prefills a wave in steps of 8,192 rows: at 16 streams (~4,000 prompt rows) in one step, at 64 (~16,000) in two, so its streams start
@@ -35597,7 +35597,7 @@ of vLLM's). The streams then start at different times, finish at different times
 steps of the others: a few percent of all gaps carry prompt rows, which is the p99. No kernel is slower; the steps are scheduled differently
 (§100.1, §114.7).
 
-### 340.2 Closed loop (passes a, b; ms; ratio to vLLM in brackets)
+### 347.2 Closed loop (passes a, b; ms; ratio to vLLM in brackets)
 
 | model, streams | setting | tok/s | TTFT p50 / p95 | ITL p50 / p95 | ITL p99 |
 |---|---|---:|---:|---:|---:|
@@ -35638,10 +35638,10 @@ one hold.
   p99 160-265 ms). This is the vLLM point of the trade, reachable with existing settings.
 - `base` at 16 streams on Qwen3-8B-FP8 is 6 % below every other setting in tok/s (1,540 against 1,601-1,642; both base passes): the small
   steps of its first-wave spreading cost throughput there (§234.2's 0.95x at 16 streams).
-- `--max-itl-ms` (340.4) bounds the tail at every point (16.8-20.7 ms at 20 ms) but costs throughput in the closed loop at 64 streams
+- `--max-itl-ms` (347.4) bounds the tail at every point (16.8-20.7 ms at 20 ms) but costs throughput in the closed loop at 64 streams
   (-11 % Qwen, -20 % Llama at 20 ms; a 20 ms target leaves Llama's 15 ms decode step 5 ms of prompt rows), so it is not the closed-loop answer.
 
-### 340.3 Poisson arrivals (pass c; open loop, `RATES` Qwen 16:10 / 64:26, Llama 16:7 / 64:17 requests per second, ~75-80 % of capacity, 8 requests per stream)
+### 347.3 Poisson arrivals (pass c; open loop, `RATES` Qwen 16:10 / 64:26, Llama 16:7 / 64:17 requests per second, ~75-80 % of capacity, 8 requests per stream)
 
 | model, streams | vLLM: TTFT p50 / ITL p99 | base | wave8k | step512 | itl30 | itl20 |
 |---|---|---|---|---|---|---|
@@ -35658,7 +35658,7 @@ TTFT p50 / ITL p99 in ms; throughput is the arrival rate for every setting (with
   throughput; TTFT p50 stays at or below vLLM's except Llama bf16 (16 streams 1.07x; 64 streams 1.61x, where 20 ms is too close to its
   16 ms decode step — 30 ms there: p99 0.51x at 0.82x TTFT).
 
-### 340.4 The latency-bounded mode (`EngineOptions.MaxInterTokenLatency`)
+### 347.4 The latency-bounded mode (`EngineOptions.MaxInterTokenLatency`)
 
 New (off by default): while some sequence decodes, `InferenceEngine.LatencyBound` cuts a step's token budget (whatever the other step settings
 gave) to the most rows whose predicted time is within the target, rounded down to whole 128-row token tiles, but never below the decode rows
@@ -35672,7 +35672,7 @@ scheduler trace marks bounded steps `itl-bound`. Tests: `Sharplight.Serving.Test
 It stays off by default: it wins the open-loop tail and TTFT on three of four points, but costs closed-loop throughput at 64 streams and
 TTFT where the target sits near the decode step. Which setting for which service: docs/hosting.md "Streaming latency or throughput".
 
-### 340.5 Reproduce
+### 347.5 Reproduce
 
 ```bash
 bench/results/s347/sweep.sh a                       # vllm + the existing knobs, both models, closed loop

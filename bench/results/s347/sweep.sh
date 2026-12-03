@@ -1,5 +1,5 @@
 #!/bin/bash
-# Issue #1024 (docs/benchmarks.md section 340): TTFT / ITL Pareto of the serving step-budget knobs against vLLM, gated runs of
+# Issue #1024 (docs/benchmarks.md section 347): TTFT / ITL Pareto of the serving step-budget knobs against vLLM, gated runs of
 # bench/s234_gate.sh serve. usage: sweep.sh <pass name> [variant ...]   env: MODELS (default "qwen3-8b-fp8 llama-3.1-8b-bf16")
 # A variant is name=server args ("vllm" runs vLLM; itl<ms> = --max-itl-ms <ms>). Results:
 # bench/results/s347/<pass>/<variant>/serve_<engine>_<model>_c<N>_r<R>.json. SHARPLIGHT_SERVER: the server build (default this checkout's).
