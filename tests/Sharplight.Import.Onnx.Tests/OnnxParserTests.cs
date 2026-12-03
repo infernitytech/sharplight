@@ -190,7 +190,7 @@ public class OnnxParserTests : IDisposable
     {
         var path = Path.Combine(_dir, "r.onnx");
         File.WriteAllBytes(path, new TestModel().Input("x", "N", 4).Output("y", "N", 4).Node("Relu", ["x"], ["y"]).ToBytes());
-        var src = TestHost.Loader.Importers.Open(path);
+        var src = TestHost.Loader.Open(path).Primary;
         try
         {
             var def = TestHost.Loader.Build(new ModelSourceSet { Primary = src });

@@ -4,6 +4,7 @@ using Sharplight.Models;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Runtime;
 using Sharplight.Studio.Models;
+using Sharplight.Tasks;
 using Sharplight.Tensors;
 
 namespace Sharplight.Studio.Services.Runtime;
@@ -51,7 +52,7 @@ internal sealed class FootprintEstimator(ModelLoader loader) : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             var source = GgufImporter.OpenHeader(header);
-            using var model = LlmModel.Load(loader, new ModelSourceSet { Primary = source }, Options(settings, cancellationToken), cancellationToken);
+            using var model = new LlmModel(TaskModel.Load(loader, new ModelSourceSet { Primary = source }, Options(settings, cancellationToken), cancellationToken));
             return Footprint(model, settings);
         }
     }
@@ -149,7 +150,9 @@ internal sealed class FootprintEstimator(ModelLoader loader) : IDisposable
             return hit.Model;
         }
 
-        var model = LlmModel.Load(loader, request.Path, Options(settings, cancellationToken));
+        var options = Options(settings, cancellationToken);
+        options.ModelPath = request.Path;
+        var model = new LlmModel(TaskModel.Load(loader, options));
         _models.Insert(0, (key, model));
         while (_models.Count > CachedModels)
         {

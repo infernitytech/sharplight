@@ -3,12 +3,13 @@ using Sharplight.Import.Gguf;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Tensors;
 
 namespace Sharplight.Hosting.Tests;
 
 /// <summary>
-/// <see cref="IModelHostManager.PlanFit(HostedModelOptions, CancellationToken)"/> and <see cref="LlmModel.LoadHeader"/> size a GGUF model from its
+/// <see cref="IModelHostManager.PlanFit(HostedModelOptions, CancellationToken)"/> size a GGUF model from its
 /// start as from the complete file.
 /// </summary>
 public sealed class HeaderPlanFitTests : IDisposable
@@ -130,8 +131,9 @@ public sealed class HeaderPlanFitTests : IDisposable
         var options = new LlmLoadOptions { Devices = [], ContextLength = 256 };
         var bytes = TinyLlama();
 
-        using var complete = LlmModel.Load(loader, full, options);
-        using var start = LlmModel.Load(loader, new ModelSourceSet { Primary = GgufImporter.OpenHeader([bytes.AsMemory(0, header)]) }, options);
+        options.ModelPath = full;
+        using var complete = new LlmModel(TaskModel.Load(loader, options));
+        using var start = new LlmModel(TaskModel.Load(loader, new ModelSourceSet { Primary = GgufImporter.OpenHeader([bytes.AsMemory(0, header)]) }, options));
 
         Assert.Equal(complete.EstimateFootprint(3), start.EstimateFootprint(3));
         Assert.Throws<GgufHeaderOnlyDataException>(() => start.Definition.Weights.Values.First().Source.Read(0, new byte[4]));

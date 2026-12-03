@@ -141,7 +141,7 @@ public static class TaskServiceCollectionExtensions
             return services;
         }
 
-        /// <summary>Adds a task client factory made of delegates (<see cref="TaskClientFactory{TClient}"/>).</summary>
+        /// <summary>Adds a task client factory made of delegates (a factory with a kind and a creation function).</summary>
         /// <typeparam name="TClient">The client interface produced.</typeparam>
         /// <param name="kind">The model kind served (<see cref="ModelKinds"/>; open-ended).</param>
         /// <param name="create">Creates a client for a model of that kind.</param>
@@ -186,6 +186,12 @@ public static class TaskServiceCollectionExtensions
             services.AddKeyedSingleton(modelKey, static (provider, key) =>
             {
                 var options = provider.GetRequiredService<IOptionsMonitor<TaskLoadOptions>>().Get(((TaskModelKey)key!).OptionsName);
+                if (options.Devices.Count == 0)
+                {
+                    // A client runs its model: refuse the load up front (a model that is only inspected is loaded with TaskModel.Load).
+                    throw new ArgumentException("TaskLoadOptions.Devices is empty: give at least one device in the registration's configure callback.", nameof(options));
+                }
+
                 return TaskModel.Load(provider.GetRequiredService<ModelLoader>(), options);
             });
             if (serviceKey is null)

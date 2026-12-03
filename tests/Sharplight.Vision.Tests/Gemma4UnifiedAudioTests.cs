@@ -2,6 +2,7 @@ using Sharplight.Audio;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
+using Sharplight.Tasks;
 
 namespace Sharplight.Vision.Tests;
 
@@ -34,10 +35,11 @@ public class Gemma4UnifiedAudioTests
     {
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        return LlmModel.Load(TestHost.Loader, Gguf, new LlmLoadOptions
+        return new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = Gguf,
             Devices = [slot!], ContextLength = 1024, Auxiliary = { [AuxiliaryRoles.Mmproj] = Mmproj },
-        });
+        }));
     }
 
     [Theory]

@@ -1,6 +1,7 @@
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Serving.Tests;
 
@@ -32,7 +33,7 @@ public class TokenIdRangeRealTests
     }
 
     private static LlmModel Load(IComputeDevice device)
-        => LlmModel.Load(TestHost.Loader, ModelPath, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 32 });
+        => new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = ModelPath, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 32 }));
 
     [Theory]
     [MemberData(nameof(Providers))]

@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace Sharplight.Llm.Serving;
 
 /// <summary>Counters and histograms the engine updates; read them as an <see cref="EngineMetricsSnapshot"/>.</summary>
-public sealed class EngineMetrics
+internal sealed class EngineMetrics
 {
     private long _submitted, _rejected, _promptTokens, _cachedTokens, _completionTokens, _lookups, _hits, _steps, _drafted, _accepted, _preemptions, _sharedPrefixTokens, _sharedPrefixBlocks, _stateSnapshots, _forks, _mediaEncoded, _mediaCacheHits, _mediaEncodeTicks;
     private readonly long[] _finished = new long[Enum.GetValues<FinishReason>().Length];

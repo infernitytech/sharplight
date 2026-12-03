@@ -20,8 +20,11 @@ internal sealed class MetalCodeGenerator
     /// <summary>Threads per SIMD-group of every Apple GPU, the subgroup size the kernels are specialized for.</summary>
     public const int SimdWidth = 32;
 
-    public MetalCodeGenerator(long maxSharedMemory, IReadOnlySet<string> enabledFeatures, double submissionBudgetMs, int concurrentWorkgroups, int computeUnits, StorageLayout? storage = null)
+    /// <summary>Code generation settings; <paramref name="appleFamily"/> is the GPU's <c>MTLGPUFamilyApple*</c> generation (0: unknown), which picks the matvec layout (<see cref="MetalMatvecTuning"/>).</summary>
+    public MetalCodeGenerator(long maxSharedMemory, IReadOnlySet<string> enabledFeatures, double submissionBudgetMs, int concurrentWorkgroups, int computeUnits,
+        int appleFamily, StorageLayout? storage = null)
     {
+        Matvec = MetalMatvecTuning.For(appleFamily);
         MaxSharedMemory = maxSharedMemory;
         EnabledFeatures = enabledFeatures;
         SubmissionBudgetMs = submissionBudgetMs;
@@ -34,6 +37,9 @@ internal sealed class MetalCodeGenerator
     public static string CodeTarget => SlangCompiler.TargetProfile(ShaderTarget.Metal);
 
     public long MaxSharedMemory { get; }
+
+    /// <summary>The single-row matvec choices of the GPU family (#1051).</summary>
+    public MatvecTuning Matvec { get; }
 
     public IReadOnlySet<string> EnabledFeatures { get; }
 
@@ -84,6 +90,7 @@ internal sealed class MetalCodeGenerator
             ConcurrentWorkgroups = ConcurrentWorkgroups,
             ComputeUnits = ComputeUnits,
             CrossWorkgroupFences = false,
+            Matvec = Matvec,
             Cache = cache,
             MatMulInputStatistics = (device as MetalDevice)?.Options.MatMulInputStatistics,
         });

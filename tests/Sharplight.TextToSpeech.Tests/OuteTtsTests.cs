@@ -74,7 +74,7 @@ public class OuteTtsTests
     {
         TtsModels.Require(TtsModels.OuteTts, TtsModels.WavTokenizer);
         using var model = TtsModels.LoadOuteTts(TtsModels.Open(gpu));
-        var llm = LlmModel.FromTaskModel(model);
+        using var llm = new LlmModel(model, leaveOpen: true);
         using var session = llm.CreateSession();
         var prompt = llm.Tokenizer.Encode(OuteTtsPrompt.Build(OuteTtsPrompt.Words(Text), null), addSpecial: true, parseSpecial: true);
         var reference = File.ReadAllLines(TtsModels.Fixture("outetts02-hello-greedy-q8.txt"))

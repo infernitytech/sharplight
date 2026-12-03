@@ -690,6 +690,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool GemmSplitCopy { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_COPY");
 
+    /// <summary>
+    /// <see cref="GemmSplitCopy"/> under fast matrix precision: the single-product GEMMs write block-scaled rows (hi parts, one scale per 32
+    /// values) for the next one (#835); <c>SHARPLIGHT_GEMM_SCALED_COPY=0</c> keeps the split pass there only.
+    /// </summary>
+    public static bool GemmScaledCopy { get; } = IsNotZero("SHARPLIGHT_GEMM_SCALED_COPY");
+
     /// <summary>False (<c>SHARPLIGHT_F16_RANGE=0</c>) when f16 activation copies are plain f16 rows even for values no norm bounds.</summary>
     public static bool F16RangeGuard { get; } = IsNotZero("SHARPLIGHT_F16_RANGE");
 

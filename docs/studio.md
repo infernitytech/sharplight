@@ -314,7 +314,7 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   generous share of the weights.
   A GGUF variant whose header and tensor table (of every shard) were fetched, i.e. the recommended one and any variant selected
   afterwards, is then sized by the engine itself from those bytes (`IModelRuntime.EstimateHeaderFootprintAsync`: `GgufImporter.OpenHeader`
-  + `LlmModel.Load`, off the UI thread, ~0.2 s and ~50 MB for Gemma 4 12B, one at a time), exactly as the downloaded file would be (#666);
+  + `TaskModel.Load` / `LlmModel`, off the UI thread, ~0.2 s and ~50 MB for Gemma 4 12B, one at a time), exactly as the downloaded file would be (#666);
   its badge is then not marked approximate and a vision projector counts as weights by its file size. Other variants, and models the
   engine cannot size from the header, keep the estimate above.
 - Discover also says whether a model is likely to import and run, from the same metadata reads (nothing extra is downloaded). The
@@ -559,8 +559,11 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
   differ slightly.
 
 - **Coding tools** (#1003): points command-line coding agents at a model in Studio, for first steps with local models without
-  editing their settings by hand. Pick the model (the loaded text generation models are offered; any id the server answers works,
-  e.g. a library model with on-demand loading), then *Use Studio* on a tool; the server is started when it is stopped. Connecting
+  editing their settings by hand. Pick the model from the dropdown (#1066): it offers only resident (loaded or
+  sleeping) text generation models whose chat template renders tools and that are loaded with a context of at least
+  32,768 tokens (`CodingTool.MinimumContextLength`; Claude Code's prompt alone is about 20,000 tokens). A note under it names the
+  loaded models it leaves out and why (no tool calls, context too short: reload with a longer context); a saved model that is not
+  resident is kept but not connected. Then *Use Studio* on a tool; the server is started when it is stopped. Connecting
   again (*Update*) applies a changed model, address or key. Start a new session of the tool afterwards.
 
   | Tool | File edited | What is set |

@@ -36,8 +36,12 @@ public class EngineMicroBatchTests
         using (var cpu = TestModels.Cpu())
         using (var single = TestModels.Load(path, [cpu]))
         {
-            // One lane per prompt in one process: each sequence decodes alone, as on the lanes below (batched rows may round differently).
-            using var reference = new InferenceEngine([.. Prompts.Select(_ => single.CreateBatchDecoder(1, 256))], single.Tokenizer);
+            // One lane per prompt in one process: each sequence decodes alone, as on the lanes below (batched rows may round differently),
+            // on the decoder the hosted lanes compile: a one-slot multi-sequence decoder (prefix cache on), not the single-sequence session
+            // the public overload gives one slot. The two graphs round differently (step-0 log-probabilities ~0.07 apart on SmolLM2), enough
+            // to flip "Water boils at"'s 0.027 margin at step 1 once #1019 changed the CPU's scalar exp (#1077).
+            using var reference = new InferenceEngine(
+                [.. Prompts.Select(_ => single.CreateBatchDecoder(1, 256, null, null, null, 0, null, false, singleSlotSession: false))], single.Tokenizer);
             expected = await Generate(reference, single);
         }
 

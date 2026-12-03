@@ -462,7 +462,7 @@ internal sealed class GroupEncoderForecasterClient : ITimeSeriesForecaster
         {
             [TimeSeriesGraphs.PatchSymbol] = Math.Max(rows, _defaultRows),
             [TimeSeriesGraphs.ReadSymbol] = reads,
-        }, cancellationToken);
+        }, cancellationToken: cancellationToken);
         _rowBound = Math.Max(rows, _defaultRows);
         _readBound = reads;
     }

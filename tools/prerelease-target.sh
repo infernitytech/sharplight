@@ -6,7 +6,7 @@
 #   workflow_dispatch without it                → no feed (pack only: a dry run whose artifact holds the nuget.org packages)
 #
 # nuget.org versions are permanent and listed, so they get a clean ordered SemVer 2 prerelease: <major.minor>.0-<tag>.<height>
-# sorts above every 0.5.x / 0.3.x and below 0.6.0 and every later 0.6.N release. nbgv's own form 0.6.<height>-alpha.g<commit>
+# sorts above every 0.3.x and below 0.6.0 and every later 0.6.N release. nbgv's own form 0.6.<height>-alpha.g<commit>
 # would sort above the release branch's 0.6.N for N < height, so it stays on GitHub Packages.
 #
 # Input (environment): EVENT_NAME, REF (github.ref), PUBLISH_NUGET_ORG (dispatch input, true/false), MAJOR_MINOR, HEIGHT,

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Sharplight.Cpu;
 using Sharplight.Llm;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -89,7 +90,7 @@ public class DiffusionGenerationTests
 
         try
         {
-            using var llm = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [slot], ContextLength = 64, MaxBatchTokens = 64 });
+            using var llm = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [slot], ContextLength = 64, MaxBatchTokens = 64 }));
             Assert.True(llm.IsDiffusion);
             using var generator = llm.CreateDiffusionGenerator();
             var ids = generator.Generate(prompt, options);

@@ -14,13 +14,13 @@ public sealed record PlacementOptions
     /// <see cref="SplitExperts"/>, their streamed or sparse compilations, whole layers): a compiled segment's streams, launch recordings and
     /// graphs, and library workspace (its input and output buffers are counted apart). Null (the default): the largest
     /// <see cref="IComputeDevice.SegmentOverheadBytes"/> of the devices, or <see cref="DefaultReservePerSegment"/> when none estimates it.
-    /// The default is <see cref="ReservePerSegmentOverride"/> (<c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c>); loads take
+    /// The default is the value of the feature toggle <c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c> (MiB), if set; loads take
     /// <see cref="Tasks.TaskLoadOptions.ReservePerSegment"/>, which the toggle overrides.
     /// </summary>
     public long? ReservePerSegment { get; init; } = ReservePerSegmentOverride();
 
     /// <summary>The reserve per device segment forced for the process (feature toggle <c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c>, in MiB), or null.</summary>
-    public static long? ReservePerSegmentOverride()
+    internal static long? ReservePerSegmentOverride()
         => long.TryParse(FeatureToggles.Read("SHARPLIGHT_SEGMENT_RESERVE_MIB"), out long mib) && mib >= 0 ? mib << 20 : null;
 
     /// <summary>The reserve per device segment when <see cref="ReservePerSegment"/> is not set and no device estimates its overhead: 8 MiB.</summary>

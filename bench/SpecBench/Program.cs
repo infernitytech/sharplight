@@ -20,6 +20,7 @@ using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Speculative;
 using Sharplight.Runtime;
 using Sharplight.Samples;
+using Sharplight.Tasks;
 
 const string Text = "Write a detailed essay about the history of the printing press and its influence on science, religion and politics in Europe. "
     + "Explain the technical inventions involved, name the most important people and give concrete examples of books that changed the world.\n\n";
@@ -58,15 +59,16 @@ if (draftFile is not null)
     auxiliary[Sharplight.Vision.AuxiliaryRoles.Draft] = draftFile;
 }
 
-using var model = LlmModel.Load(loader, argv[0], new LlmLoadOptions
+using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
 {
+    ModelPath = argv[0],
     Devices = [.. devices.Select(d => new DeviceSlot { Device = d })],
     Fallback = cpuDevice is null ? null : new DeviceSlot { Device = cpuDevice },
     ContextLength = ctx,
     MaxBatchTokens = 512,
     Auxiliary = auxiliary,
     ExactSingleRowActivations = Opt("--exact-q8") is { } eq ? eq == "1" : null,
-});
+}));
 var textIds = model.Tokenizer.Encode(Text, addSpecial: false);
 var rng = new Random(1);
 int[] Prompt(int n, bool text)

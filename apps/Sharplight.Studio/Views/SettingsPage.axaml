@@ -534,11 +534,20 @@
                          Text="Let command-line coding agents such as Claude Code, Codex CLI and OpenCode use a model running in Studio. Studio changes their settings files to point at its server; resetting puts their own values back." />
               <Grid ColumnDefinitions="200,*">
                 <TextBlock Classes="label" Text="Model" VerticalAlignment="Center" />
-                <AutoCompleteBox x:Name="CodingToolsModel" Grid.Column="1" ItemsSource="{Binding Models}" Text="{Binding Model}"
-                                 FilterMode="Contains" MinimumPrefixLength="0" PlaceholderText="Model id (load a model on the Models page)" />
+                <ComboBox x:Name="CodingToolsModel" Grid.Column="1" ItemsSource="{Binding Models}" SelectedItem="{Binding SelectedModel}"
+                          MinWidth="320" HorizontalAlignment="Left" PlaceholderText="Load a model on the Models page">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="setvm:CodingModelChoice">
+                      <TextBlock Text="{Binding Label}" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
               </Grid>
               <TextBlock Classes="caption" TextWrapping="Wrap"
-                         Text="Coding agents send long prompts with many tools (Claude Code about 20,000 tokens): load the model with a context of at least 32,768 tokens, and prefer a model trained for tool calls." />
+                         Text="Coding agents send long prompts with many tools (Claude Code about 20,000 tokens): only loaded models that support tool calls and have a context of at least 32,768 tokens are offered." />
+              <Border Classes="hint" IsVisible="{Binding ModelsText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock x:Name="CodingToolsModelsText" Text="{Binding ModelsText}" TextWrapping="Wrap" />
+              </Border>
               <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ServerText}" />
               <ItemsControl ItemsSource="{Binding Tools}">
                 <ItemsControl.ItemsPanel>

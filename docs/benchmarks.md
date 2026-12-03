@@ -34254,3 +34254,202 @@ Qwen3-8B-FP8 34.1 against 9.5 ms at 16 streams, Llama-3.1-8B 142.5 against 33.7 
 | #1025 | vLLM baseline on Ada (RTX 4090, fedora-ws): §234's tables plus Qwen3-30B-A3B | gpu, ada |
 
 Kernel issues are to come out of #1021 / #1025's profiles, named by kernel and shape rather than by model.
+
+## 330. Block-scaled activations of GELU outputs under fast matrix precision, written by the producing GEMM (#835, follow-up of §303): convnext-tiny b8 2.383 → 2.307 ms (-3.2 %), vit-base b8 4.426 → 4.332 ms (-2.1 %), error at TF32's level; strict convnext-tiny b8 3.892 → 3.845 ms (RTX 4090, CUDA) (2026-12-02)
+
+Issue #835. §303 removed the split pass of GELU outputs under strict precision on CUDA; fast matrix precision (`MatrixPrecision.Fast`,
+the single-product GEMM, `SPLIT_PARTS 1`) still ran `split_rows` / `split_rows_narrow` for them.
+
+What changed:
+
+- **Block-scaled rows** (`ActivationCode.ScaledF16Blocks`, common.slang `SCALED_BLOCK_ROW_BYTES`): §303's block-split form without the lo
+  halves (per row K hi halves, then K / 32 f32 inverse block scales padded to 16 bytes). The producing single-product gemm_cm2 store and
+  `splitk_reduce` write them (`Y_SPLIT` with `Y_SPLIT_PARTS 1`, the hi words only; same 32-value blocks as §303), `split_blocks` with
+  `SPLIT_PARTS 1` covers the other row counts.
+- **The reader** (`X_BLOCKS` with `SPLIT_PARTS 1`): the fast GEMM's 64-value, double-buffered K steps accumulate straight into the f32
+  accumulators, so each 32-value block's two 16-value slices now sum from zero in a slice accumulator `t`, which is added to the
+  accumulators times the rows' inverse block scales (`XB_ACC_ADD`, shared with the strict form). The scales are staged per buffer and
+  block (`gXS[GNBUF][GBK / 32][GBM]`) by the thread loading each block's first 8 values. Keeping one scale per row and only rescaling the
+  accumulators between blocks (no `t`) was rejected: a zero block's scale is 2^126, so the rescale overflows f32.
+- **Store cost, also for the strict form**: the register store (`Y_SPLIT`) reloaded the epilogue's bias for every row (the block stores in
+  between may alias it), 4 µs of a 45 µs [384→1536] GELU GEMM at 1568 rows; the bias columns are now loaded once (`ysa`). The split-K
+  reduction with `Y_SPLIT` takes four columns per thread (8 lanes per block, three exchanges, 8-byte stores): one column per thread cost
+  9.0 against 6.4 µs for the f32 reduction of [768→3072] at 392 rows.
+- Switches: `SHARPLIGHT_GEMM_SCALED_COPY=0` restores the pass under fast precision only, `SHARPLIGHT_GEMM_SPLIT_COPY=0` both.
+
+Accuracy: `GemmSplitCopyTests.FastChainErrorLikeTf32` (two chained f32-weight matmuls with a bias + ReLU epilogue against f64; store,
+split-K, 32- and 64-value reader steps, matvec rows, hidden rows spanning 2^±20): relative RMS 3.2-3.7e-4, equal to three digits to the
+chain with TF32-rounded inputs and hidden rows. OnnxBench fast-precision parity against ORT (rms): convnext-tiny b8 7.49e-4 → 8.26e-4,
+vit-base b8 4.83e-4 → 4.44e-4 (other rounding of the same 11 bits). Strict outputs are unchanged (convnext 3.354786e-6, vit 1.082826e-6
+before and after).
+
+### 330.1 Models
+
+`bench/results/s835/ab.sh 3` (OnnxBench CUDA, base = origin/main 6425b55f, 60 runs / 6 s, three alternated rounds; GPU-timestamp
+minima in ms; RTX 4090, shared with the desktop, so the clock moves between runs):
+
+| model | precision | base | #835 |
+|---|---|---|---|
+| convnext-tiny b8 | fast | 2.383-2.553 | 2.307-2.315 |
+| vit-base-patch16-224 b8 | fast | 4.426-4.648 | 4.332-4.335 |
+| convnext-tiny b8 | strict | 3.892-3.991 | 3.845-3.849 |
+| vit-base-patch16-224 b8 | strict | 9.404-9.460 | 9.421-9.423 |
+
+Per-kernel minima, convnext-tiny b8 fast (`onoff.sh` / `cmp.py`, `--profile` runs at a lower clock than the timing runs; µs, on → off =
+`SHARPLIGHT_GEMM_SCALED_COPY=0`, `bench/results/s835/profile-convnext-b8-on-off.txt`):
+
+| launch | on | off |
+|---|---|---|
+| producers [384→1536] / [96→384] / [192→768] + GELU | 46.1 / 63.2 / 49.4 | 45.1 / 61.4 / 47.1 |
+| [768→3072] + GELU split-k reduce | 7.1 | 6.1 |
+| readers [1536→384] / [384→96] / [768→192] / [3072→768] | 38.9 / 37.9 / 37.9 / 38.9 | 35.9 / 39.8 / 35.8 / 37.9 |
+| split passes [1536→384] / [384→96] / [768→192] / [3072→768] | — | 6.1 / 17.2 / 11.2 / 4.1 |
+
+The passes cost ~150 µs per batch-8 run; the readers' block scaling (a slice accumulator and one multiply-add per accumulator element
+per 32 values) gives back ~40 µs, the producers ~15 µs. One scale per 64 values (one multiply-add per K step) took 1 µs off the
+[1536→384] reader in a timing-only experiment; the producer would need a maximum across two warps for it, not done.
+
+### 330.2 Tests
+
+`GemmSplitCopyTests` (16 cases, CUDA and Vulkan), `GemmSplitCopyCodeTests` (NVRTC: the fast form writes and reads the block-scaled rows,
+SPIR-V keeps the pass); `SplitHalfGemmTests`, `MatMulEpilogueTests`, `NormSplitCopyTests`, `MatMulTests`, `FusionTests`, `SplitKVariantTests`,
+`RowOpTests` on CUDA: 620 / 1 failed / 27 skipped, the failure (`MatMulTests.FewRowsExactActivations` q6_k T = 8, |d| at its tolerance)
+fails the same way on origin/main (#1036). Raw data: `bench/results/s835/`.
+
+## 331. MoE experts on disk, round 18: spare VRAM as a second cache tier is bounded by the idle streamed bank (0.49 GB on Qwen3.6-35B-A3B) — a replay gives 22 % fewer reads at a 0.8 GiB host cache, 5 % at 4.2 GiB; GPUDirect Storage and DeepSeek-V3.1 not possible on any machine yet (RTX 4090, Ryzen 9 7950X, shared host) (2026-12-03)
+
+Issue #474, on top of round 17 (§230) and #471 (§233, the GPU segments' I/O buffers in one shared memory). Analysis and replay only: no engine
+code changed. Host: fedora-ws (RTX 4090 24 GB, 16 cores, 62 GB, NVMe, io_uring; other agents' builds and tests ran throughout, load
+average 17-36, so the absolute times below are not comparable with §230's). Logs, the 4G run's expert trace and the script are in
+[`bench/results/s331`](../bench/results/s331).
+
+### 331.1 Where spare VRAM is
+
+Qwen3.6-35B-A3B UD-Q4_K_M with experts on disk, the placement of §203 / §230 (`--provider cuda --cpu-offload --gpu-mem 6 --ctx 4096`,
+2048-row passes, `SHARPLIGHT_LOAD_TIMING=1`):
+
+- The GPU holds 45 groups (3.94 GiB: all 40 layers' attention / shared parts and three layers' experts); 37 expert layers (16.8 GiB) stay on
+  disk. The device holds 5596 MiB after compiling decode (nvidia-smi peak 6298 MiB), 80 MiB of it the values that cross segments (#471).
+- The disk layers' prompt passes stream from the expert cache into **one 0.49 GB bank** that all 37 streamed segments share
+  (`[stream] segment N: 0.49 GB queued ..., 3 banks from the expert cache`). Decode runs those layers on the CPU, so during decode that bank
+  is the only VRAM the placement leaves unused; everything else beyond `--gpu-mem` is what the user kept free.
+- Without a VRAM limit the planner fills the GPU with whole expert layers first (since #471 with I/O, activations and banks counted), so the
+  rest is below one expert layer (0.45 GiB here) plus the 512 MiB reserve.
+
+So a "second tier" is at most one expert layer's worth of slots, and it lives in memory that every prompt pass overwrites.
+
+### 331.2 What that tier could save
+
+The 4G run's trace (`SHARPLIGHT_EXPERT_TRACE`) replayed with `bench/expert_cache_sim.py --policies frequency --predict 5` (the store's
+policy and admission), the cache as the runs made it (0.8 GiB for `--expert-cache 0.6G`, 4.2 GiB for 4G, of 16.8 GiB) and grown by the
+bank's 0.46 GiB:
+
+| host cache | reads, cache alone | reads, + 0.46 GiB bank | Belady misses, alone / + bank |
+|---|---:|---:|---:|
+| 0.8 GiB (4.8 %) | 56.4 % of accesses | **44.1 % (-22 %)** | 32.5 / 22.0 % |
+| 4.2 GiB (25 %) | 20.1 % | 19.0 % (-5 %) | 8.0 / 6.7 % |
+
+Measured runs on the loaded host (one each, 1705-token prompt, 64 tokens):
+
+| cache | prompt | decode | hit rate | read | waited |
+|---|---:|---:|---:|---:|---:|
+| 0.6G (0.8 GiB) | 3.86 s | 11.1 tok/s | 25.4 % | 38.8 GB | 3.44 s |
+| 4G (4.2 GiB) | 3.53 s | 16.2 tok/s | 55.8 % | 23.0 GB | 1.51 s |
+
+- At a 4 GiB cache the tier is not worth building: 5 % fewer reads, and the waits are a tenth of the run.
+- At a sub-GiB cache (host memory scarce) it could cut a fifth of the reads, but the experts in the bank would have to be **computed on the
+  GPU** for the selected experts it holds, with the CPU computing the rest: the split decode that lost 5-12 % on every host (§230.2) and was
+  removed in #473, now without the host→device copies. Whether that wins at small caches, and how to refill the bank after the prompt
+  passes that overwrite it (serving interleaves them), is #1099 (backlog).
+
+### 331.3 Not possible here
+
+- **GPUDirect Storage:** fedora-ws has no `/dev/nvidia-fs` and no libcufile either (fedora-blackwell neither, §230). A human has to provision
+  a GDS host (nvidia-fs + cuFile, ext4 / xfs): #1101 (backlog).
+- **DeepSeek-V3.1 Q4_K_M (405 GB) on a read-bound host:** no machine has the file; the download waits for a human's decision: #1102 (backlog).
+
+### 331.4 Reproduce
+
+```bash
+bench/results/s331/tier.sh ~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf bench/results/s144/prompt.txt
+zcat bench/results/s331/trace_4G.txt.gz > t.txt && python3 bench/expert_cache_sim.py t.txt --fractions 0.048,0.075,0.25,0.277 --policies frequency --predict 5
+```
+
+## 332. Metal decode by GPU family (#1051): per-kernel profile of Gemma 4 12B QAT q4_0 on the M6, the single-row matvec layout chosen per Apple GPU family — M6 (Apple10) Q4_0 half-block steps + 8 SIMD-groups per row from K = 2048, decode 18.8 → 19.5 tok/s (1.08x llama.cpp b12774); M1-M4 unchanged until the M1 Pro bench measures the `SHARPLIGHT_MTL_MV_*` variants, among them llama.cpp's own mul_mv layout (Apple M6, Metal) (2026-12-03)
+
+A customer's M1 Pro (16 GB, G13) decodes Gemma 4 12B QAT q4_0 at 12.2-12.9 tok/s (77 ms per step, all of it GPU time) where llama.cpp
+b12774 `-fa on` reaches 19.3-21.2 with an f16 KV cache: 0.63x, ~83 against ~133 GB/s of weight streaming (M1 Pro peak 200 GB/s). On the M6
+§327 had 1.07x. So this section profiles the M6 and puts the candidate layouts behind switches the M1 Pro can measure without a rebuild.
+
+Setup: Mac mini M6 (Apple10, 12 GPU cores, 143-145 GB/s read peak, §323), macOS 27.2, branch `issue-1051` on main `acf2903d`; other agents'
+builds ran beside it (load 2-3), and runs where a whole step came out 10-60 % slower were repeated. `--provider metal --ctx 8192 --bench N`
+(N-token prefill, then 64 decode steps; median), `SHARPLIGHT_MTL_PROFILE=1` for per-kernel GPU times (one command buffer per launch,
+summed per kernel class and divided by the 64 steps). Scripts: `~/scratch/i1051/{run1,prof}.sh` on the Mac mini, `bench/results/s332/matvec-ab.sh`
+(variants interleaved per round; the M1 Pro run).
+
+**Per-kernel profile of a decode step** (depth 512, KV f16; bytes = weight bytes the kernel streams per step):
+
+| kernel (launches per step) | bytes / step | before: ms (GB/s) | after: ms (GB/s) | `matvec_nr` (llama.cpp layout): ms |
+|---|---:|---:|---:|---:|
+| gate / up dual matvec q4_0 [3840 → 15360] x2 + GeluTanh (48) | 3.19 GB | 23.16 (138) | 21.54 (148) | 24.15 |
+| ffn_out q4_0 [15360 → 3840] (48) | 1.59 GB | 11.59 (137) | 11.02 (145) | 11.61 |
+| logits q6_k [3840 → 262144] (1) | 0.83 GB | 5.76-5.97 (139-143) | 5.65 (146) | 5.71 |
+| q / k / v multi-output matvec q4_0 (48) | 0.86 GB | 6.23 (138) | 5.90 (146) | 6.53 (three launches) |
+| attn_out q4_0 [4096 / 8192 → 3840] (48) | 0.48 GB | 3.68 (130) | 3.48 (138) | 3.71 |
+| attention + combine (48 + 48) | KV | 2.13 | 2.07 | 2.06 |
+| norms, rope, cache writes, other | — | 1.3 | 1.3 | 1.3 |
+| **sum of kernel times** | 6.95 GB | **53.8-54.1** | **50.9-52.2** | 55.2 |
+
+Every weight matvec already streamed at 130-143 GB/s on the M6, near its read peak, so the M6 gap is small and the M1 Pro's loss is in how the
+same kernels run on G13 (~83 GB/s of 200). Attention, norms and rope are 6 % of the step.
+
+**Which path each family takes for a single decode row** (all Apple7+ families before this change; `GraphLowerer.MatvecVariants`):
+
+| rows of x | kernel | layout |
+|---|---|---|
+| 1 | `matvec_sk` (and `matvec_sk_multi` for q / k / v) | split K: 4 SIMD-groups per output row (8 up to 2048 rows or from K = 12288), 2 rows per threadgroup (dual pairs 1), 8-weight steps (Q4_0: scale + four 16-bit code loads per 8 weights), threadgroup-memory reduction |
+| 2 (Q8_0: 2-4) | `mmvq` int-dot matvec | no packed int8 dot on Apple GPUs (emulated, §302) |
+| 3-16 | `matvec_mma` | 8x8 simdgroup matrices (every family has them); Q4_0's 3-4 rows the split-K kernel with 4 columns (§319) |
+| prefill | `gemm_sg` | simdgroup matrices; Metal 4 tensor ops on Apple10 (§305), single-buffered off Apple10 (#915) |
+
+llama.cpp's Q4_0 decode (`kernel_mul_mv_q4_0_f32`, `N_R0_Q4_0` = 4, `N_SG_Q4_0` = 2) is the other end: 4 whole rows per SIMD-group, 2 SIMD-groups
+(64 threads) per threadgroup, no K split across SIMD-groups (one `simd_sum` per row, no threadgroup memory or barrier), each lane half a
+block (16 weights from four 16-bit loads, nibbles multiplied in place by x / 16, / 256, / 4096) applied to all 4 rows. That is now
+`matvec_nr` (matmul.slang; Q4_0 the same step, other formats 8-weight groups), behind `SHARPLIGHT_MTL_MV_NR`.
+
+**M6 variants** (sum of kernel times, ms per step; decode tok/s at depth 512 in brackets where run end to end):
+
+| variant | Gemma 4 12B q4_0 | notes |
+|---|---:|---|
+| before (Apple7-9 default) | 53.8-54.1 [18.75-18.80] | |
+| Q4_0 half-block steps (`SHARPLIGHT_MTL_MV_Q4_HALF=1`) | 51.6 | the CUDA step (§212): one 8-byte code load + one scale per 16 weights |
+| 8 SIMD-groups per row (`SHARPLIGHT_MTL_MV_SK_SG=8`) | 52.0 | also the Q6_K logits 5.76 → 5.66 |
+| both = **Apple10 default** | **50.9-52.2 [19.46-19.49]** | |
+| `matvec_nr` q4_0, 4 rows x 2 SIMD-groups (llama.cpp) | 55.2 [17.93-18.04] | 2 x 2: 54.2, 2 x 8: 54.5, 8 x 2-8: 55.6-55.7 (GPU ms per step, end to end) |
+| 2 SIMD-groups per row | 55.2 | |
+| 1 / 4 rows per threadgroup (`SHARPLIGHT_MV_ROWS`) | 52.6 / 54.8 (GPU ms) | |
+
+At K = 1024 eight SIMD-groups leave half the threads without a step (Qwen3-0.6B Q4_K_M gate / up 0.84 → 1.04 ms, the step 4.39 → 4.59 ms), so
+the Apple10 default takes them from K = 2048 only. Other models with the Apple10 default against before (sum of kernel times, best of 2-3
+rounds): Llama-3.1-8B Q4_K_M 35.7 / 36.4, Qwen3-0.6B Q4_K_M 4.39 / 4.40, Q8_0 5.59 / 5.59, Qwen2.5-0.5B Q4_K_M 5.00 / 4.99 ms — neutral.
+
+**End to end on the M6, against llama.cpp b12774** (`llama-bench -fa 1 -p 0 -n 64 -d 512,2048 -ctk X -ctv X -r 3`; Sharplight decode median,
+the cleaner of two interleaved rounds):
+
+| decode tok/s | depth 512 | depth 2048 |
+|---|---:|---:|
+| llama.cpp, KV f16 | 18.07-18.09 | 17.41-17.55 |
+| llama.cpp, KV q8_0 | 17.82 | 17.22 |
+| Sharplight before, KV f16 / q8_0 | 18.80 / 18.71 | 18.24 / 18.30 |
+| Sharplight after, KV f16 / q8_0 | **19.47 / 19.49** (1.08x / 1.09x) | **18.90 / 19.00** (1.08x / 1.10x) |
+
+GPU ms per step after: 51.0-51.1 (depth 512), 52.4-52.6 (2048). Greedy text of a chat prompt is the same with `matvec_nr` and the default;
+`Sharplight.Vulkan.Tests` RowInvarianceTests / PlainMatvecRowsTests / MatMulTests / DualGemmTests / QuantFormatTests / MatvecStepKernelCodeTests pass
+on Metal with the Apple10 default (976) and with `SHARPLIGHT_MTL_MV_FAMILY=7 SHARPLIGHT_MTL_MV_SK_SG=2`. `matvec_nr` sums in another order
+than `matvec_sk`, so with it a speculative (row-invariant) compile's single rows no longer equal plain decoding bit for bit
+(`RowInvarianceTests.SharedInputMatMul` fails by 1 ulp): it is a measurement switch, and a family default would need the same layout in the
+row-invariant buckets first.
+
+**Defaults** (`MetalMatvecTuning`, Sharplight.Metal; the lowering only reads `LoweringOptions.Matvec`): Apple10 the M6's winner above; Apple7-9
+the layout of before, since nothing has been measured there. The M1 Pro numbers of `bench/results/s332/matvec-ab.sh` (decode at depth 512 /
+2048, KV f16 / q8_0, GPU ms per step, per variant) decide the Apple7 default; they go here as §332.1 (follow-up #1104).
