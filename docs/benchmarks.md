@@ -39709,7 +39709,7 @@ Issue #1253. fedora-blackwell, RTX PRO 6000 Blackwell Max-Q (300 W, driver 610.5
 rounds on first, even rounds off first (the Max-Q clocks drift the step within a round, §395). Raw data: [`bench/results/s1253/`](../bench/results/s1253)
 (`prof/`: 2,048-row step, 8 rounds; `rows/`: 512 / 1,024 / 4,096 rows, 4 rounds; `bench/`: BenchTests, 4 rounds; `parse.py` makes the tables below).
 
-### 399.1 The model: per-layer kernels and the step
+### 400.1 The model: per-layer kernels and the step
 
 BatchBench `--mixed 0+<len>x<seqs> --profile 0` as `s1021/profile.sh` (ONLY=sl). Per-launch means over 48 GDN layers x 10 steps, µs, off → on, and the
 median of the paired on − off differences over the rounds (spread in brackets). Step: unprofiled GPU min.
@@ -39728,7 +39728,7 @@ Against §351 (norm 110-120 µs per layer, vLLM's fused norm + quant 26 µs): th
 came from #1215's subgroup rows (§395: 129 → 55 µs) and #1247's bf16 z, not from this switch. The remaining 1.8x to vLLM is not plane width: at
 2,048 rows the norm reads 25 MB of bf16 output + 25 MB of bf16 z and writes 12.6 MB of E4M3, which at 46.6 µs is 1.35 TB/s, from L2.
 
-### 399.2 The kernel bench
+### 400.2 The kernel bench
 
 BenchTests `DeltaRuleIntoGatedNorm` (now T = 256 / 512 / 1,024 / 2,048 / 4,096). Per-launch minima, µs, ranges over 4 alternated runs, off / on:
 
@@ -39745,7 +39745,7 @@ serial chain of chunks, latency-bound, so the stores hide. The model's 8 sequenc
 there the bf16 form is +2-5 µs per layer. The bench's norm gains 10 µs at 2,048 rows because its z is an f32 input: o + z are 100 MB in f32 and
 75 MB with bf16 o. In the model z is already bf16 (#1247), so the norm's inputs are 75 → 50 MB, both inside the 128 MB L2.
 
-### 399.3 When bf16 pays: the L2, not the row count
+### 400.3 When bf16 pays: the L2, not the row count
 
 The norm gains only once its input planes (delta-rule output + z) no longer fit in the L2 (sizes in 10^6 bytes, L2 72 MiB = 75.5 MB, 128 MiB = 134 MB). The measured points fit that rule on both GPUs:
 
