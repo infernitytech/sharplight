@@ -79,6 +79,8 @@ public sealed class PagedAttentionTests
     [InlineData("q8_0", 512, 512, 16, 2, 0)]
     [InlineData("q4_0", 288, 256, 8, 1, 0)]
     [InlineData("f8e4m3_b32", 64, 64, 8, 2, 17)]
+    [InlineData("f8e4m3_b32", 256, 256, 8, 2, 40)]   // Gemma 4 E4B's window / global layers over FP8 rows: fe (#1325)
+    [InlineData("f8e4m3_b32", 512, 512, 16, 2, 0)]
     public void PagedSingleRunPrompts(string cacheType, int D, int valueDims, int Hq, int Hkv, int window)
     {
         var script = new List<(int Slot, int Tokens)[]>

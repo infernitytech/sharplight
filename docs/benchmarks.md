@@ -38632,3 +38632,38 @@ SHARPLIGHT_DEVICE_RESERVE_MIB=512 BATCH=512 CTXS=16384 bench/s1251_matrix.sh sha
 LLAMA_DIR=~/src/llama.cpp-b12774/build/bin BATCH=512 CTXS="512 4096 16384" bench/s1251_matrix.sh llama-metal 27b-ud-iq3xxs-b512 $M
 sharplight $M --provider metal --bench 4096 --ctx 4224 --batch 512 --segment-timing     # per-pass host vs device time
 ```
+
+## 387. Vulkan prompt attention over FP8 KV caches at head size 512 (#1325, #1293 finding): `fe` takes f8e4m3_b32 rows as it takes q8_0 — Gemma 4 E4B NVFP4 prefill at 32K tokens 1,625 → 20,829 tok/s (12.8x), 0.98x of the f16-KV run; PPL unchanged (RTX 4090, Vulkan) (2026-12-03)
+
+unsloth/gemma-4-E4B-it-NVFP4 declares an FP8 `kv_cache_scheme`, so its KV cache is f8e4m3_b32. On Vulkan its prefill fell with context
+(RTX PRO 6000, #1293: 13.4K tok/s at 512 tokens, 944 at 32K) while the f16-KV checkpoints held. Cause: the only Vulkan flash kernel for
+head sizes above 256 (Gemma 4's global layers, 512) is the register-softmax `fe` with split head dimensions, and `FlashTileFits` let it
+take f16 / f32 and q8_0 caches only. f8e4m3_b32 rows at 512 fell to the per-(head, query) kernel `main` (time ∝ queries × keys); at 256
+(the window layers) they ran `fa`. `fe`'s loads already handle every `KV_FMT` (`Kv8` / `unpack_kv8`), so the lowering now takes both
+byte-per-value block formats (q8_0, f8e4m3_b32; `SHARPLIGHT_ATTN_FE_Q8=0` restores the old kernels for both). CUDA is unchanged: there the
+hand-written `attn_prefill_native.cu` reads FP8 rows and is chosen before `fe`.
+
+**Prefill, tok/s** (`sharplight <model> --provider vulkan --bench N --ctx N+128 --batch 2048`, median of 5; RTX 4090, driver 610.57; main
+f5411479b with #1317's row pruning; raw: bench/results/s387/rtx4090-e4b-nvfp4.txt):
+
+| KV cache | pp512 | pp4K | pp16K | pp32K |
+|---|---:|---:|---:|---:|
+| f8e4m3_b32, before (`SHARPLIGHT_ATTN_FE_Q8=0`) | 15,422 | 10,744 | 3,096 | 1,625 |
+| f8e4m3_b32, `fe` | 17,548 | 27,831 | 24,178 | 20,829 |
+| f16 (`--kv-type f16`) | 17,666 | 27,870 | 24,445 | 21,310 |
+
+Before merging #1317 (every row through the KV-shared layers): f8e4m3_b32 32K 928 → 11,976 tok/s, f16 12,245. Decode unchanged
+(144-160 tok/s, the decode kernels were not touched).
+
+**Quality** (PplBench, wikitext-2, `--score-from 1024`, before #1317's merge; absolute values are high without a BOS token, compare rows):
+
+| KV cache | 8 × 2,048 tokens | 2 × 8,192 tokens (2,048-row steps) |
+|---|---:|---:|
+| f8e4m3_b32, before | 167.34 | 110.12 |
+| f8e4m3_b32, `fe` | 164.22 | 111.20 |
+| f16 | 164.25 | 110.48 |
+
+**Tests** (RTX 4090, Vulkan): `QuantizedKvFlashPrefillTests` (new, lowering only: prompt rows over f8e4m3_b32 at 256 / 512, q8_0 and f16 at
+512 select `fe`; failed before the change with `main` / `fa`), `StatefulTests` 101/101 (new `CachedAttentionLongPrefill` f8e4m3_b32 512),
+`PagedAttentionTests` 31/32 (new `PagedSingleRunPrompts` f8e4m3_b32 256 + window 40 and 512; the failure is
+`ManySequencesLongContextsDecode(f8e4m3_b32)`, #1287, the same index and values as before the change).
