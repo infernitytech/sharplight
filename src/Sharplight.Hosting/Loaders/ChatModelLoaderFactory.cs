@@ -108,6 +108,7 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
                 MinBatchTokens = settings.MinStepTokens ?? new EngineOptions().MinBatchTokens,
                 StepFloor = settings.StepFloor ?? new EngineOptions().StepFloor,
                 BatchTokensPerSequence = settings.StepRowsPerSequence ?? new EngineOptions().BatchTokensPerSequence,
+                MaxInterTokenLatency = settings.MaxInterTokenLatency,
                 KvAdmission = settings.KvAdmission ?? new EngineOptions().KvAdmission,
                 StepShapeBuckets = settings.StepShapeBuckets ?? new EngineOptions().StepShapeBuckets,
                 SpeculationMaxBatch = settings.SpeculationMaxBatch,

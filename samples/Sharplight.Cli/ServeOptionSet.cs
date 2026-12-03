@@ -114,6 +114,13 @@ internal sealed class ServeOptionSet
     private readonly Option<int?> _stepRowsPerSequence = OptionFactory.OptionalInteger("--step-rows-per-sequence", "Prompt rows per sequence holding a slot "
         + "that a step may carry while some sequence decodes (default 48; larger: fewer, longer prompt steps, lower ITL p95, higher TTFT). "
         + "SHARPLIGHT_STEP_ROWS_PER_SEQUENCE overrides it.", minimum: 1, helpName: "rows");
+    private readonly Option<double?> _maxItl = new("--max-itl-ms")
+    {
+        Description = "Latency-bounded steps (default off): while some sequence decodes, a step carries no more rows than the engine's measured step "
+            + "prices fit into this many milliseconds, so arriving prompts stall the running streams less (lower ITL p99) and wait longer for "
+            + "their first token. For chat streaming; set it above the decode-only step time of the expected load.",
+        HelpName = "ms",
+    };
     private readonly Option<string?> _kvAdmission = new("--kv-admission")
     {
         Description = "When the paged KV cache runs short: queue (default: a request waits until its prompt and some room to grow fit) or "
@@ -213,6 +220,7 @@ internal sealed class ServeOptionSet
         command.Options.Add(_minStepTokens);
         command.Options.Add(_stepFloor);
         command.Options.Add(_stepRowsPerSequence);
+        command.Options.Add(_maxItl);
         command.Options.Add(_kvAdmission);
         command.Options.Add(_kvTokens);
         command.Options.Add(_allowCacheSalt);
@@ -279,6 +287,7 @@ internal sealed class ServeOptionSet
             parseResult.GetValue(_minStepTokens),
             ParseStepFloor(parseResult.GetValue(_stepFloor)),
             parseResult.GetValue(_stepRowsPerSequence),
+            parseResult.GetValue(_maxItl),
             ParseKvAdmission(parseResult.GetValue(_kvAdmission)),
             parseResult.GetValue(_kvTokens),
             parseResult.GetValue(_draftTokens),

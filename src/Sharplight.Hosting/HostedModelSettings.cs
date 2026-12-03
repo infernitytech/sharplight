@@ -127,6 +127,9 @@ public sealed record HostedModelSettings
     /// <summary>Rows per sequence holding a slot that the adaptive step budget allows, or null (the engine's default).</summary>
     public int? StepRowsPerSequence { get; init; }
 
+    /// <summary>The inter-token latency engine steps are bounded to while some sequence decodes, or null (off).</summary>
+    public TimeSpan? MaxInterTokenLatency { get; init; }
+
     /// <summary>How a paged KV cache admits requests when it runs short, or null (the engine's default: queue).</summary>
     public Llm.Serving.KvAdmissionPolicy? KvAdmission { get; init; }
 
@@ -213,6 +216,7 @@ public sealed record HostedModelSettings
             MinStepTokens = defaults.MinStepTokens,
             StepFloor = defaults.StepFloor,
             StepRowsPerSequence = defaults.StepRowsPerSequence,
+            MaxInterTokenLatency = defaults.MaxInterTokenLatencyMs is > 0 ? TimeSpan.FromMilliseconds(defaults.MaxInterTokenLatencyMs.Value) : null,
             KvAdmission = defaults.KvAdmission,
             StepShapeBuckets = defaults.StepShapeBuckets,
             NgramDraftTokens = defaults.NgramDraftTokens,

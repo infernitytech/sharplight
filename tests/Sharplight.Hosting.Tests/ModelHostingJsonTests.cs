@@ -151,6 +151,24 @@ public sealed class ModelHostingJsonTests
     }
 
     [Fact]
+    public void MaxInterTokenLatencyRoundTripsAndReachesTheEngine()
+    {
+        var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelDefaults(), false);
+        Assert.Null(unset.MaxInterTokenLatency);
+        Assert.Null(EngineOf(unset).MaxInterTokenLatency);
+
+        var options = ModelHostingJson.Parse("""{ "defaults": { "maxInterTokenLatencyMs": 20 }, "models": [ { "name": "a", "path": "/a.slm" } ] }""");
+        Assert.Equal(20, options.Defaults.MaxInterTokenLatencyMs);
+        var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults, false);
+        Assert.Equal(TimeSpan.FromMilliseconds(20), a.MaxInterTokenLatency);
+        Assert.Equal(TimeSpan.FromMilliseconds(20), EngineOf(a).MaxInterTokenLatency);
+        Assert.Equal(20, ModelHostingJson.Parse(ModelHostingJson.Serialize(options)).Defaults.MaxInterTokenLatencyMs);
+
+        var off = ModelHostingJson.Parse("""{ "defaults": { "maxInterTokenLatencyMs": 0 }, "models": [ { "name": "a", "path": "/a.slm" } ] }""");
+        Assert.Null(EngineOf(HostedModelSettings.Resolve(off.Models[0], off.Defaults, false)).MaxInterTokenLatency);
+    }
+
+    [Fact]
     public void KvAdmissionRoundTripsAndReachesTheEngine()
     {
         var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelDefaults(), false);

@@ -113,6 +113,13 @@ public sealed class HostedModelDefaults
     public int? StepRowsPerSequence { get; set; }
 
     /// <summary>
+    /// Latency-bounded engine steps (<see cref="Llm.Serving.EngineOptions.MaxInterTokenLatency"/>), in milliseconds: while some sequence
+    /// decodes, a step carries no more rows than the engine's measured step prices fit into this time, so arriving prompts stall the
+    /// running streams less (lower ITL tail) at the cost of their own time to first token; null or 0 = off (the default).
+    /// </summary>
+    public double? MaxInterTokenLatencyMs { get; set; }
+
+    /// <summary>
     /// Paged KV cache: how requests are admitted when the pool runs short (<see cref="Llm.Serving.EngineOptions.KvAdmission"/>:
     /// <c>queue</c> waits for room, <c>preempt</c> admits and preempts the newest running sequences); null = the engine's default (<c>queue</c>).
     /// </summary>
