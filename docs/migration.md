@@ -58,9 +58,12 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   string literal or registers its own importer under one of the old ids updates the string.
 - **Pickle limits reach every importer** (#1089): `TorchCheckpointOptions` configured in the container (`services.Configure<TorchCheckpointOptions>`)
   now apply to every importer that reads PyTorch pickles (Chatterbox, ACE-Step, XTTS, Kokoro, SNAC, SeedVR, CosyVoice, VoxCpm, F5-TTS / Vocos,
-  Hugging Face, GLiNER, Qwen2.5-Omni token2wav, Hunyuan3D, super-resolution, TripoSR); before, several built their own defaults, and
+  Hugging Face, GLiNER, Qwen2.5-Omni token2wav, Hunyuan3D, super-resolution, TripoSR, Diffusers (#1122: single-file `.ckpt` / `.pt` / `.pth`
+  checkpoints, `pytorch_model*.bin` components of diffusers folders, Stable Audio)); before, several built their own defaults, and
   `AddHuggingFaceImporter()` overwrote a user's `HuggingFaceImportOptions.PyTorch` with the container's value. XTTS's inert module prefixes are
-  added to the configured ones. The Diffusers importer's pickle path still uses the defaults (#1122).
+  added to the configured ones, and so are the Diffusers importer's (Lightning, numpy). `DiffusersImporter` takes the limits as a constructor
+  parameter (`new DiffusersImporter(TorchCheckpointOptions? torch = null)`; `AddDiffusersImporter()` passes the container's value), so the
+  parameterless constructor is gone as a binary signature (source-compatible).
 - **`AddHuggingFaceImporter()` registers only the Hugging Face importers** (#1089): it no longer adds the super-resolution and TripoSR importers
   (`AddSharplightImporters()` still registers them; alone: `AddSuperResolutionImporter()` / `AddTripoSrImporter()`).
 - **Speech log-mel features on the GPU under CUDA** (#817): `TaskLoadOptions.AudioFeatureExtraction` has a new default,

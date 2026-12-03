@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using System.Text.Json;
 using Sharplight.Models;
 
@@ -25,9 +26,10 @@ internal static class ChromaFolder
 
     /// <summary>Opens the folder as a canonical source.</summary>
     /// <param name="path">The pipeline folder.</param>
-    public static ModelSource Open(string path)
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch)
     {
-        var tensors = new CheckpointTensors();
+        var tensors = new CheckpointTensors(torch);
         var resources = new List<IDisposable>();
         try
         {
@@ -51,7 +53,7 @@ internal static class ChromaFolder
 
             FluxNames.AddDiffusers(transformer, weights);
             resources.AddRange(tensors.Resources);
-            var t5 = FluxSource.AddT5Folder(Path.Combine(path, "text_encoder"), Path.Combine(path, "tokenizer"), weights, resources, ChromaSource.T5Prefix);
+            var t5 = FluxSource.AddT5Folder(Path.Combine(path, "text_encoder"), Path.Combine(path, "tokenizer"), weights, resources, torch, ChromaSource.T5Prefix);
             string schedulerPath = Path.Combine(path, "scheduler", "scheduler_config.json");
             var config = ChromaConfig.FromWeights(weights.Weights)
                 .WithDiffusers(File.Exists(schedulerPath) ? File.ReadAllText(schedulerPath) : null, ReadJson(path, "transformer"));

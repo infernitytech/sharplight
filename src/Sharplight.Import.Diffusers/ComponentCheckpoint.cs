@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using System.Globalization;
 using System.Text.Json;
 using Sharplight.Import.HuggingFace;
@@ -104,10 +105,11 @@ internal static class ComponentCheckpoint
 
     /// <summary>Opens a component file.</summary>
     /// <param name="path">The safetensors file.</param>
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
     /// <exception cref="NotSupportedException">The file is not a known component.</exception>
-    public static ModelSource Open(string path)
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch)
     {
-        var tensors = new CheckpointTensors();
+        var tensors = new CheckpointTensors(torch);
         try
         {
             tensors.Add(path);
@@ -230,7 +232,7 @@ internal static class ComponentCheckpoint
         {
             // One shard of a sharded encoder (a diffusers text_encoder_3 folder): the whole checkpoint.
             tensors.DisposeAll();
-            var checkpoint = SafetensorsCheckpoint.Open(folder);
+            var checkpoint = SafetensorsCheckpoint.Open(folder, tensors.Torch);
             stored = checkpoint.Tensors;
             resources = [checkpoint];
         }

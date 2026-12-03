@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Models;
 
@@ -68,15 +69,16 @@ internal static class FluxSource
     /// <param name="tokenizerFolder">The <c>tokenizer_2</c> folder (tokenizer.json).</param>
     /// <param name="weights">The canonical set the weights are added to.</param>
     /// <param name="resources">Receives the opened checkpoint.</param>
+    /// <param name="torch">The configured pickle limits for <c>pytorch_model*.bin</c> shards, or <see langword="null"/> for the defaults.</param>
     /// <param name="prefix">The canonical weight prefix (FLUX: <see cref="T5Prefix"/>; SD3: <c>text_encoder_3.</c>).</param>
     /// <returns>The canonical <c>encoder_decoder.*</c> and <c>tokenizer.*</c> keys.</returns>
     public static IReadOnlyDictionary<string, object> AddT5Folder(string encoderFolder, string tokenizerFolder, CanonicalWeights weights, List<IDisposable> resources,
-        string prefix = T5Prefix)
+        TorchCheckpointOptions? torch, string prefix = T5Prefix)
     {
         var config = HfConfig.Load(encoderFolder);
         var options = new HuggingFaceImportOptions();
         var mapping = new T5HfMapping();
-        var checkpoint = SafetensorsCheckpoint.Open(encoderFolder);
+        var checkpoint = SafetensorsCheckpoint.Open(encoderFolder, torch);
         resources.Add(checkpoint);
         foreach (var (name, weight) in mapping.MapWeights(config, checkpoint.Tensors, options))
         {
