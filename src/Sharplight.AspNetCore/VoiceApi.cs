@@ -35,7 +35,17 @@ internal static class VoiceApi
 
     private static bool SavedVoicesDisabled(HttpContext http) => SharplightRequestFeature.Of(http)?.Context.SavedVoicesDisabled == true;
 
-    private static VoiceLibrary? RequestLibrary(HttpContext http) => SharplightRequestFeature.Of(http)?.Context.VoiceLibrary;
+    /// <summary>
+    /// The request's own voice library (<see cref="SharplightRequestContext.VoiceLibrary"/>, a tenant's), or <see langword="null"/>: what a chat model's own voice
+    /// gets per call (<see cref="Llm.Serving.Chat.IChatSpeechOutput"/>, #1222); without one it uses the model's library (<see cref="Llm.Serving.Hosting.ChatModelOptions.VoiceLibrary"/>).
+    /// </summary>
+    public static VoiceLibrary? RequestLibrary(HttpContext http) => SharplightRequestFeature.Of(http)?.Context.VoiceLibrary;
+
+    /// <summary>
+    /// The library a chat model's own voice speaks saved voices from (<see cref="Llm.Serving.Chat.IChatSpeechOutput.BeginAnswerAsync"/>): the request's own
+    /// (<see cref="RequestLibrary"/>), an empty one when the request has saved voices off (built-in voices only, #1225), else <see langword="null"/> (the model's).
+    /// </summary>
+    public static VoiceLibrary? OwnVoiceLibrary(HttpContext http) => SavedVoicesDisabled(http) ? VoiceLibrary.Empty : RequestLibrary(http);
 
     /// <summary>
     /// <paramref name="voice"/> as a saved voice profile when <paramref name="synthesizer"/> clones voices, has no voice of that name and the library holds one of its
@@ -134,16 +144,21 @@ internal static class VoiceApi
                 throw ApiException.BadRequest($"The model '{model}' takes no voices from recordings.", "model");
             }
 
-            if (RequestLibrary(http) is not null)
+            // A request library (a tenant's) gets the voice; else the model's own voice saves to its library (ChatModelOptions.VoiceLibrary, the host's).
+            var own = RequestLibrary(http);
+            try
             {
-                // The model's own voice keeps the voices it takes in the model's library, which every request of the model shares: not the request's.
-                throw ApiException.BadRequest($"The model '{model}' keeps its voices for all users of the model; this server takes voices only with voice-cloning speech models.", "model");
+                profile = await speech.CreateVoiceAsync(name, recording, own, http.RequestAborted);
+            }
+            catch (VoiceLibraryFullException)
+            {
+                // The bounds were checked before the model pass (EnsureRoomFor above), so this is the save's refusal: the model has taken the voice.
+                SharplightRequestFeature.Of(http)?.AddInputAudio(recording.Duration);
+                throw;
             }
 
-            // The model's own voice saves to the same library (ChatModelOptions.VoiceLibrary) and streams the voice from there.
-            profile = await speech.CreateVoiceAsync(name, recording, http.RequestAborted);
             SharplightRequestFeature.Of(http)?.AddInputAudio(recording.Duration);
-            if (!library.Contains(profile.Name))
+            if (own is null && !library.Contains(profile.Name))
             {
                 await Task.Run(() => library.Save(profile), CancellationToken.None);
             }

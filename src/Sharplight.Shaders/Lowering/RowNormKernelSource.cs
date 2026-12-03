@@ -19,6 +19,19 @@ internal sealed class RowNormKernelSource
     /// <summary>Unrolling (all loads issued first) is used up to this many elements per thread.</summary>
     private const long MaxUnrolledIterations = 32;
 
+    /// <summary>
+    /// Rows per workgroup of the subgroup-row layout (#1215), or 0 for one workgroup per row. Each 32-lane subgroup owns one row, lane l
+    /// holding its values l + 32 j in registers: the sums of squares are subgroup sums (no shared memory, no barriers), and the E4M3 rows
+    /// of <see cref="Fp8Output"/> are quantized from those registers (each 128-value group is four of a lane's values, its scale a
+    /// subgroup maximum, so the codes and scales are quantize_fp8's) and stored a byte per value. <see cref="Threads"/> must be
+    /// 32 x this. Requires subgroup operations with 32 lanes (CUDA), a row length that is a multiple of 32 (of 128 with
+    /// <see cref="Fp8Output"/>) and at most <see cref="MaxSubgroupRowLength"/>, and no <see cref="Q8Output"/> or <see cref="Fp4Output"/>.
+    /// </summary>
+    public int SubgroupRows { get; init; }
+
+    /// <summary>Longest row of the subgroup-row layout: eight values per lane.</summary>
+    public const long MaxSubgroupRowLength = 256;
+
     private readonly StringBuilder _sb = new();
     private long[] _pitches = [];
     private long _rowLength;
@@ -132,12 +145,21 @@ internal sealed class RowNormKernelSource
         // unrolled with every load issued before any store: inputs and outputs are plain pointers that may alias, so
         // an interleaved load/store loop would serialize one memory round trip per element. The loaded values stay in
         // registers for the second pass.
-        _iterations = (_rowLength + Threads - 1) / Threads;
-        _unroll = _iterations <= MaxUnrolledIterations;
+        _iterations = SubgroupRows > 0 ? _rowLength / 32 : (_rowLength + Threads - 1) / Threads;
+        _unroll = SubgroupRows > 0 || _iterations <= MaxUnrolledIterations;
+        if (SubgroupRows > 0 && (Threads != 32 * SubgroupRows || !UseSubgroupOps || _rowLength % (Fp8Output is null ? 32 : 128) != 0
+            || _rowLength > MaxSubgroupRowLength || Q8Output is not null || Fp4Output is not null))
+        {
+            throw new InvalidOperationException($"Row norm: no subgroup-row layout for {_rowLength}-value rows on {Threads} threads.");
+        }
 
         AppendParams();
-        _sb.AppendLine($"groupshared float red[{(UseSubgroupOps && CompactReduction ? Math.Max(1, Threads / 4) : Threads)}];");
-        if (Fp8Output is not null || Q8Output is not null || Fp4Output is not null)
+        if (SubgroupRows == 0)
+        {
+            _sb.AppendLine($"groupshared float red[{(UseSubgroupOps && CompactReduction ? Math.Max(1, Threads / 4) : Threads)}];");
+        }
+
+        if (SubgroupRows == 0 && (Fp8Output is not null || Q8Output is not null || Fp4Output is not null))
         {
             // One padding word per 32 values: the quantization's lanes read four consecutive values each (a stride of four words),
             // which without it fall into the same banks four ways.
@@ -146,7 +168,10 @@ internal sealed class RowNormKernelSource
 
         _sb.AppendLine($"[shader(\"compute\")] [numthreads({Threads}, 1, 1)]");
         _sb.AppendLine("void main(uint3 gid : SV_GroupID, uint3 lt : SV_GroupThreadID, uniform Params p) {");
-        _sb.AppendLine("  uint row = gid.x; if (row >= p.rows) return;");
+        // Subgroup rows: every lane of a subgroup has the same row, so a subgroup past the last row leaves as a whole (no barriers follow).
+        _sb.AppendLine(SubgroupRows > 0
+            ? $"  uint row = gid.x * {SubgroupRows}u + (lt.x >> 5); if (row >= p.rows) return; uint lane = lt.x & 31u;"
+            : "  uint row = gid.x; if (row >= p.rows) return;");
         if (_unroll)
         {
             AppendUnrolledLoads();
@@ -160,7 +185,10 @@ internal sealed class RowNormKernelSource
             _sb.AppendLine(HeadMode == 0
                 ? $"  float hscale = rsqrt(toth / {GraphLowerer.F((float)_rowLength)} + {GraphLowerer.F(HeadEpsilon)});"
                 : $"  float hscale = rsqrt(toth + {GraphLowerer.F(HeadEpsilon)});");
-            _sb.AppendLine("  GroupMemoryBarrierWithGroupSync();");   // every thread has read the head sums before red is reused
+            if (SubgroupRows == 0)
+            {
+                _sb.AppendLine("  GroupMemoryBarrierWithGroupSync();");   // every thread has read the head sums before red is reused
+            }
         }
 
         _sb.AppendLine("  float ss = 0;");
@@ -169,6 +197,11 @@ internal sealed class RowNormKernelSource
         _sb.AppendLine(Mode == 0
             ? $"  float scale = rsqrt(tot / {GraphLowerer.F((float)_rowLength)} + {GraphLowerer.F(Epsilon)});"
             : $"  float scale = rsqrt(tot + {GraphLowerer.F(Epsilon)});");
+        if (SubgroupRows > 0 && Fp8Output is not null)
+        {
+            _sb.AppendLine($"  float qv[{_iterations}];");
+        }
+
         AppendPass(second: true);
         AppendFp8Quantization();
         AppendQ8Quantization();
@@ -229,6 +262,12 @@ internal sealed class RowNormKernelSource
         long readerLength = _rowLength * group;
         long words = readerLength / 4 + readerLength / 128;
         int output = Pass1Outputs.Count + fp8.Index;
+        if (SubgroupRows > 0)
+        {
+            AppendSubgroupFp8Quantization(fp8, readerLength, words, output);
+            return;
+        }
+
         _sb.AppendLine($"  if (p.rows >= {fp8.MinRows}u) {{");
         _sb.AppendLine("    GroupMemoryBarrierWithGroupSync();");
         _sb.AppendLine($"    uint readerRow = row / {group}u, part = row % {group}u;");
@@ -247,6 +286,33 @@ internal sealed class RowNormKernelSource
             long dense = Fp8DenseScaleCapacity * words;
             _sb.AppendLine($"      if ((c & 31u) == 0) ((uint*)p.out{output})[{dense}u + (part * {_rowLength / 128}u + c / 32u) * {Fp8DenseScaleCapacity}u + readerRow] = asuint(d);");
         }
+        _sb.AppendLine("    }");
+        _sb.AppendLine("  }");
+    }
+
+    /// <summary>
+    /// The E4M3 rows of <see cref="Fp8Output"/> in the subgroup-row layout from the lanes' values <c>qv</c>: group g of 128 values is
+    /// qv[4g .. 4g + 3] of every lane (value lane + 32 j), its scale e4m3_group_scale's subgroup maximum and its codes e4m3_pack4's
+    /// arithmetic, one byte store per value (32 consecutive bytes per store of a subgroup).
+    /// </summary>
+    private void AppendSubgroupFp8Quantization((int Index, long MinRows, long Group) fp8, long readerLength, long words, int output)
+    {
+        long groups = _rowLength / 128;
+        _sb.AppendLine($"  if (p.rows >= {fp8.MinRows}u) {{");
+        _sb.AppendLine($"    uint readerRow = row / {fp8.Group}u, part = row % {fp8.Group}u;");
+        _sb.AppendLine($"    uint* qr = (uint*)p.out{output} + readerRow * {words}u;");
+        _sb.AppendLine($"    uint8_t* qb = (uint8_t*)qr + part * {_rowLength}u;");
+        _sb.AppendLine($"    [ForceUnroll] for (uint g = 0; g < {groups}u; g++) {{");
+        _sb.AppendLine("      float d = e4m3_group_scale(float4(qv[g * 4], qv[g * 4 + 1], qv[g * 4 + 2], qv[g * 4 + 3]));");
+        _sb.AppendLine("      float id = d > 0 ? 1.0 / d : 0.0;");
+        _sb.AppendLine("      [ForceUnroll] for (uint k = 0; k < 4; k++) qb[g * 128u + k * 32u + lane] = uint8_t(e4m3_code(qv[g * 4 + k] * id));");
+        _sb.AppendLine($"      if (lane == 0) qr[{readerLength / 4}u + part * {groups}u + g] = asuint(d);");
+        if (Fp8DenseScaleCapacity > 0)
+        {
+            long dense = Fp8DenseScaleCapacity * words;
+            _sb.AppendLine($"      if (lane == 0) ((uint*)p.out{output})[{dense}u + (part * {groups}u + g) * {Fp8DenseScaleCapacity}u + readerRow] = asuint(d);");
+        }
+
         _sb.AppendLine("    }");
         _sb.AppendLine("  }");
     }
@@ -325,6 +391,12 @@ internal sealed class RowNormKernelSource
     /// <summary>Workgroup sum of <paramref name="partial"/> into <paramref name="total"/>.</summary>
     private void AppendReduction(string partial, string total)
     {
+        if (SubgroupRows > 0)
+        {
+            _sb.AppendLine($"  float {total} = WaveActiveSum({partial});");
+            return;
+        }
+
         if (UseSubgroupOps)
         {
             // Subgroup sums, then one barrier and a short serial sum over the subgroups.
@@ -438,8 +510,8 @@ internal sealed class RowNormKernelSource
     private void AppendUnrolledLoop(string body)
     {
         _sb.AppendLine($"  [ForceUnroll] for (uint j = 0; j < {_iterations}u; j++) {{");
-        _sb.AppendLine($"    uint i = lt.x + j * {Threads}u;");
-        bool guarded = _rowLength % Threads != 0;
+        _sb.AppendLine(SubgroupRows > 0 ? "    uint i = lane + j * 32u;" : $"    uint i = lt.x + j * {Threads}u;");
+        bool guarded = SubgroupRows == 0 && _rowLength % Threads != 0;
         if (guarded)
         {
             _sb.AppendLine($"    if (i < {_rowLength}u) {{");
@@ -497,7 +569,7 @@ internal sealed class RowNormKernelSource
             var (output, expression) = Pass2Outputs[i];
             if (Fp8Output is { } fp8 && fp8.Index == i)
             {
-                sb.AppendLine($"    if (p.rows >= {fp8.MinRows}u) qrow[i + (i >> 5)] = {expression};");
+                sb.AppendLine(SubgroupRows > 0 ? $"    qv[j] = {expression};" : $"    if (p.rows >= {fp8.MinRows}u) qrow[i + (i >> 5)] = {expression};");
                 continue;
             }
 

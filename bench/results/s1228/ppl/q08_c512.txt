@@ -1,0 +1,2 @@
+8 sequences of 8192 tokens (65536 tokens of text), steps of 512 rows: 65528 predictions, mean NLL 2.76946, PPL 15.9500
+argmax hash 9d72261698dcd81c

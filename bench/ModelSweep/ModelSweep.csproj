@@ -26,4 +26,8 @@
   <ItemGroup>
     <None Include="hf_tokenize.py" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- SharplightDefaults.CreateServiceProvider returns ServiceProvider: reference its assembly directly (#1255). -->
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+  </ItemGroup>
 </Project>

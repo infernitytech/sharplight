@@ -68,6 +68,20 @@ public sealed class KnownFamilyProfileTests
     }
 
     [Theory]
+    [InlineData("apple7", "14.5", false)]
+    [InlineData("apple7", "15.0", true)]
+    [InlineData("apple10", "26", true)]
+    public void CoherentDeviceMemoryNeedsMacOS15(string id, string driver, bool coherent)
+    {
+        // MSL 3.2 (coherent(device), device-scope fences) compiles from macOS 15 on: split-K decode attention merges its key ranges in
+        // the decode launch there (#934), and such profiles get their own code tier.
+        var provider = new MetalProvider();
+        var profile = provider.CreateKnownProfile(id, new KnownDeviceOptions { Driver = driver });
+
+        Assert.Equal(coherent, profile.Features.Contains(DeviceFeatures.CoherentDeviceMemory));
+    }
+
+    [Theory]
     [InlineData("apple7", "26", false)]
     [InlineData("apple9", "27.1", false)]
     [InlineData("apple10", "15.4", false)]
@@ -82,7 +96,8 @@ public sealed class KnownFamilyProfileTests
         Assert.Equal(tensorOps, profile.Features.Contains(DeviceFeatures.MatrixTensorOps));
         Assert.Equal(tensorOps.ToString(), profile.Properties["tensor_ops"]);
         using var device = new MetalProfileDevice(profile, new DeviceOptions());
-        using var plain = new MetalProfileDevice(provider.CreateKnownProfile(id), new DeviceOptions());
+        // macOS 15 without Metal 4: the same coherent device memory as every driver above (#934), no tensor operations.
+        using var plain = new MetalProfileDevice(provider.CreateKnownProfile(id, new KnownDeviceOptions { Driver = "15.0" }), new DeviceOptions());
         Assert.Equal(tensorOps, Assert.Single(device.ArtifactTargets).ToString() != Assert.Single(plain.ArtifactTargets).ToString());
     }
 

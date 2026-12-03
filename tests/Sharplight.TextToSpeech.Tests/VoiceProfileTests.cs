@@ -54,6 +54,26 @@ public class VoiceProfileTests
         }
     }
 
+    [Fact]
+    public void Empty_library_holds_no_voice_and_refuses_saves()
+    {
+        // Saved voices off (#1225, #1236): no folder, nothing listed, nothing saved.
+        var library = VoiceLibrary.Empty;
+        Assert.Equal(string.Empty, library.Root);
+        Assert.Empty(library.List());
+        Assert.False(library.Contains("Anna"));
+        Assert.Null(library.ArchitectureOf("Anna"));
+        Assert.Equal(0, library.SizeInBytes());
+        Assert.Equal(0, library.SizeOf("Anna"));
+        Assert.False(library.Delete("Anna"));
+        Assert.Throws<FileNotFoundException>(() => library.Load("Anna"));
+        Assert.Throws<FileNotFoundException>(() => library.Rename("Anna", "Other"));
+        Assert.Throws<VoiceLibraryFullException>(() => library.EnsureRoomFor("Anna"));
+        var voice = new VoiceProfile { Name = "Anna", Architecture = "xtts", Tensors = new Dictionary<string, VoiceTensor>() };
+        Assert.Throws<VoiceLibraryFullException>(() => library.Save(voice));
+        Assert.False(File.Exists("Anna") || Directory.Exists("Anna"));
+    }
+
     [Theory]
     [InlineData("XTTS-v2", "mel_stats.pth", true)]
     [InlineData("chatterbox", "ve.safetensors", true)]

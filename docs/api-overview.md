@@ -1183,8 +1183,11 @@ library's `minicpmo-token2wav` voices among its voices and streams them from the
 Multi-tenant hosts (#1206) give each request a library of its own with `SharplightRequestContext.VoiceLibrary` (from their `IModelEndpointResolver`): the three
 routes, `/v1/audio/speech` and chat `audio.voice` then use only that library, so a tenant cannot list, use or delete another's voices. A library can be bounded
 (`VoiceLibrary.MaxVoices`, `MaxBytes`; `Save` throws `VoiceLibraryFullException`, a voice of the same name is replaced and does not count twice): `POST` checks
-the bounds before the model pass and again at the save, and answers 409 `voice_library_full`. With a request library, chat models whose own voice keeps its
-voices in the model's library (MiniCPM-o 4.5, shared by every request of the model) take no voices (400). Usage is reported as `audio.voices`
+the bounds before the model pass and again at the save, and answers 409 `voice_library_full`. Chat models with their own voice (MiniCPM-o 4.5, #1222) take
+part too: `IChatSpeechOutput.CreateVoiceAsync` / `GetVoicesAsync` / `BeginAnswerAsync` take the caller's `VoiceLibrary` per call (null: the model's,
+`ChatModelOptions.VoiceLibrary`), so a voice is saved in the request's library and chat `audio.voice` finds saved names there only. token2wav keeps no
+saved voice in its voice table: each answer reads the voice's prompt cache from its library (the small parts once per answer, the estimator's caches streamed
+from the file), so two libraries' voices of the same name neither collide nor leak. With saved voices off (`SavedVoicesDisabled`) the own voice speaks its built-in voices only. Usage is reported as `audio.voices`
 (`SharplightApiNames.AudioVoices`, all three routes); a creation carries the recording as input audio once the model has taken the voice.
 `SharplightRequestContext.SavedVoicesDisabled` (#1225) turns saved voices off for a request: the three routes are 404 and `/v1/audio/speech` / chat
 `audio.voice` resolve no saved names, also not from the application's library (`VoiceLibrary = null` alone falls back to it). A chat model's own voice
@@ -1549,9 +1552,18 @@ Over HTTP (Sharplight.AspNetCore `DecisionApi`) the same request is llama.cpp's 
 "choice", "probabilities", "confidence"} | {"type", "score", "legend", "probabilities", "confidence"} | {"type", "noul"}}, "usage": {"input_tokens",
 "output_tokens": 0}}`, answers in request order. Errors: 400 for an invalid request (llama.cpp's rules, `param` `state`, `questions` or
 `questions.<id>`; Decision 2.0 also wants text / object / array payloads), 501 for a model that is not a decision model (no known prompt format,
-or a host model of another kind) and for `files` / `images` (no media yet). Served for the same models as `/v1/score/spans`;
+or a host model of another kind), for images to a model that takes none and for `audio` / `videos`. Images (#1204) come as llama.cpp takes them:
+`"images"` (alias `"files"`) is an array of data URLs, at most 8 in all (`DecisionPrompts.MaxImages`; 400 for more, for an entry that is not a
+data URL or an image that does not decode, `SpanScoringApiOptions.MaxImagePixels` bounds the decoded size). Only Clef loaded with its vision
+tower takes them (`ISpanScorer.SupportsImages`: Clef-Flash's HF checkpoint keeps `model.visual.*`, a GGUF needs its mmproj as the `mmproj`
+auxiliary file); in C# they are `DecisionRequest.Images` (`RgbImage`s). The Clef prompt puts one `<|vision_start|><|image_pad|><|vision_end|>`
+per image and a newline after `STATE:\n` (a `PromptSegmentRole.Media` segment, encode_record's `_encode_media`); `ISpanScorer.ScoreWithImagesAsync`
+expands each placeholder into the image's rows (M-RoPE positions of the model's image layout) and scores on the model's
+`score_spans_multimodal` graph; image rows count as input tokens. Decision 2.0 takes no images (501). Served for the same models as `/v1/score/spans`;
 `SharplightEndpointOptions.Decisions` switches the route. `GET /v1/models` marks the host's decision models (task kind `span-scoring`, or loaded
-with an `ISpanScorer`) as llama.cpp does: `"architecture": {"input_modalities": ["text"], "output_modalities": ["decisions"]}`.
+with an `ISpanScorer`) as llama.cpp does: `"architecture": {"input_modalities": ["text"], "output_modalities": ["decisions"]}`; a loaded one
+whose scorer takes images (`ISpanScorer.SupportsImages`, Clef with its tower, #1250) lists `"input_modalities": ["text", "image"]` (a model not
+loaded yet is listed as text: whether it has a tower is known only once loaded).
 
 ## 6. Microsoft.Extensions.AI
 

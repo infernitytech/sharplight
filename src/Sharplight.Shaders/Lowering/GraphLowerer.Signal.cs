@@ -9,13 +9,13 @@ internal sealed partial class GraphLowerer
     private const long MaxDeviceDftLength = 1 << 16;
 
     /// <summary>
-    /// Dft (see <c>StandardOps.Dft</c>): the workgroup FFT (<see cref="LowerDftFft"/>) for lengths up to <see cref="MaxFftDftLength"/>
-    /// whose prime factors are 2, 3, 5 and 7, the direct transform (<see cref="LowerDftDirect"/>) otherwise.
+    /// Dft (see <c>StandardOps.Dft</c>): the workgroup FFT (<see cref="LowerDftFft"/>) for lengths up to <see cref="FftMaxLength"/> (the
+    /// row fits the device's workgroup memory, #1172) whose prime factors are 2, 3, 5 and 7, the direct transform (<see cref="LowerDftDirect"/>) otherwise.
     /// </summary>
     private void LowerDft(Node n)
     {
         var x = AsDenseF32(Ref(n.Inputs[0]), "dft");
-        if (!DiagnosticSwitches.DirectDft && FftRadices(n.Attributes.Get<long>("length")) is { } radices
+        if (!DiagnosticSwitches.DirectDft && FftRadices(n.Attributes.Get<long>("length"), _opt.MaxSharedMemory) is { } radices
             && n.Attributes.Get<long>("out_bins") <= n.Attributes.Get<long>("length") && (x.Symbol is null || x.Rank > 2))
         {
             LowerDftFft(n, x, radices);

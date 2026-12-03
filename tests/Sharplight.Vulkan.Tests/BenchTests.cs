@@ -749,6 +749,42 @@ public sealed class BenchTests
     }
 
     /// <summary>
+    /// The per-head gated RmsNorm of a gated DeltaNet layer before its fp8 output projection at Qwen3.8-27B's shapes (48 value heads of
+    /// 128, out projection 6144 → 5120 E4M3; #1215): per-launch minima of the norm (it writes the projection's E4M3 rows from the prefill
+    /// copy rows on) and the GEMM at T = 16 / 512 / 2048. Both providers (<c>SHARPLIGHT_TEST_PROVIDER=cuda</c>).
+    /// </summary>
+    [Fact]
+    public void GatedNormIntoFp8Projection()
+    {
+        RequireBenchVulkanOrCuda();
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.MatrixFp8), "The device has no fp8 matrices.");
+        const int heads = 48;
+        const int headDim = 128;
+        const int n = 5120;
+        const int maxRows = 2048;
+        var tg = new TG();
+        var b = tg.B;
+        var x = tg.InF("x", TG.T, heads * headDim);
+        var z = tg.InF("z", TG.T, heads * headDim);
+        var normed = b.RmsNorm(b.Reshape(x, 0, heads, headDim), tg.RandW("nw", DataType.F32, 1f, headDim), 1e-6f);
+        var gated = b.Mul(normed, b.Silu(b.Reshape(z, 0, heads, headDim)));
+        var w = tg.W("wo", DataType.F8E4M3_B128, new Shape(n, heads * headDim), Rnd.WeightBytes(DataType.F8E4M3_B128, (long)n * heads * headDim, 61, 0.05f));
+        b.Output("y", b.MatMul(b.Reshape(gated, 0, (long)heads * headDim), w));
+        using var m = Compile(b.Build(), maxRows);
+        Feed(m, x, (long)maxRows * heads * headDim);
+        Feed(m, z, (long)maxRows * heads * headDim);
+        foreach (int rows in new[] { 16, 512, 2048 })
+        {
+            var p = new RunParameters();
+            p.Symbols["T"] = rows;
+            m.Run(p);
+            var (data, report) = ProfileRuns(m.Segments[0], () => m.Run(p), 20);
+            string Us(string kernel) => string.Join(" / ", data.Where(e => e.Key.Contains(kernel, StringComparison.Ordinal)).Select(e => $"{e.Value.MinMs * 1e3:F1}"));
+            Console.WriteLine($"BENCH gated_norm {TestSwitches.Provider} T={rows}: norm {Us("RmsNorm")} us\n{report}");
+        }
+    }
+
+    /// <summary>
     /// <see cref="ChunkedDeltaRule"/> on multi-sequence batches (#1108): prompts of 256 / 512 / 2048 rows, 8 / 4 / 1 of them per step
     /// (2,048 rows; the serving benchmark's prompt step is 8 x 256), each from a fresh state. 4 key / 16 value heads size the grids of a smaller
     /// model, where the state pass's form changes with the batch (#1116, <c>DeltaChunkRowsWarps</c>).

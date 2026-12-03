@@ -2,7 +2,12 @@
 kyutai/pocket-tts-without-voice-cloning): the chunks and token ids of the text, every flow-LM step's noise, hidden state (out_norm output),
 EOS logit and latent, and the audio.
 
-Usage: python make_pocket_tts_reference.py <output dir> [text] [voice] [seed] [temperature]
+Usage: python make_pocket_tts_reference.py <output dir> [text] [voice] [seed] [temperature] [language or config .yaml] [voice seconds]
+A voice ending in .wav is cloned (issue #739; needs weights with the Mimi encoder, e.g. a config whose weights_path is a local copy of the
+gated kyutai/pocket-tts file): the recording goes through the package's convert_audio to 24 kHz mono, is cut to [voice seconds] (default 10),
+and get_state_for_audio_prompt takes it as a tensor. Then also written:
+  voice_24k.bin [samples]       the 24 kHz recording given to get_state_for_audio_prompt (before end_on_pause)
+  voice_frames.bin [frames, 1024] the speaker-projected latents (_encode_audio's output, before bos_before_voice)
 Writes info.json (chunks: text, token ids, frames, eos_step, frames_after_eos), and per chunk c:
   c{c}_noise.bin [steps, 32]   the noise of every flow-LM call (step 0 is the text prompt's call, whose latent is discarded)
   c{c}_hidden.bin [steps, 1024] the out_norm output of the call's last row
@@ -25,11 +30,31 @@ out = sys.argv[1]
 text = sys.argv[2] if len(sys.argv) > 2 else "Hello world. I am Kyutai's Pocket TTS. I'm fast enough to run on small CPUs."
 voice = sys.argv[3] if len(sys.argv) > 3 else "alba"
 seed = int(sys.argv[4]) if len(sys.argv) > 4 else 1234
-temperature = float(sys.argv[5]) if len(sys.argv) > 5 else None
+temperature = float(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] else None
+language = sys.argv[6] if len(sys.argv) > 6 else "english"
+voice_seconds = float(sys.argv[7]) if len(sys.argv) > 7 else 10.0
 os.makedirs(out, exist_ok=True)
 
-model = TTSModel.load_model(language="english", temp=temperature)
-state = model.get_state_for_audio_prompt(voice)
+if language.endswith(".yaml"):
+    model = TTSModel.load_model(config=language, temp=temperature)
+else:
+    model = TTSModel.load_model(language=language, temp=temperature)
+if voice.endswith(".wav"):
+    from pathlib import Path
+    from pocket_tts.data.audio import audio_read
+    from pocket_tts.data.audio_utils import convert_audio
+
+    wav, rate = audio_read(Path(voice))
+    wav = convert_audio(wav, rate, model.config.mimi.sample_rate, 1)[..., : int(voice_seconds * model.config.mimi.sample_rate)]
+    wav[0].numpy().astype('<f4').tofile(f"{out}/voice_24k.bin")
+    encode = model._encode_audio
+    frames = []
+    model._encode_audio = lambda audio: frames.append(encode(audio)) or frames[-1]
+    state = model.get_state_for_audio_prompt(wav)
+    frames[0][0].numpy().astype('<f4').tofile(f"{out}/voice_frames.bin")
+    print("voice frames", tuple(frames[0].shape))
+else:
+    state = model.get_state_for_audio_prompt(voice)
 calls = []
 
 
@@ -59,7 +84,7 @@ tok = model.flow_lm.conditioner.tokenizer
 chunks = split_into_best_sentences(tok, text, 50, model.pad_with_spaces_for_short_inputs, remove_semicolons=model.remove_semicolons,
                                    append_terminal_punctuation=model.append_terminal_punctuation, capitalize_first_letter=model.capitalize_first_letter,
                                    replace_characters=model.replace_characters)
-info = {"text": text, "voice": voice, "seed": seed, "temperature": model.temp, "eos_threshold": model.eos_threshold, "sample_rate": model.sample_rate,
+info = {"text": text, "voice": os.path.basename(voice), "seed": seed, "temperature": model.temp, "eos_threshold": model.eos_threshold, "sample_rate": model.sample_rate,
         "audio_samples": int(audio.shape[-1]), "chunks": []}
 start = 0
 for c, chunk in enumerate(chunks):

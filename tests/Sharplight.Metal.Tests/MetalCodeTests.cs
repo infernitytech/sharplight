@@ -103,8 +103,46 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
+    /// The offline toolchain is found where an installed Xcode has the Metal compiler even when <c>xcode-select</c> points at the Command
+    /// Line Tools (#1235): Find retries <c>xcrun</c> with <c>DEVELOPER_DIR</c> set to the Xcode's developer directory, and the compiles
+    /// use the same environment.
+    /// </summary>
+    [Fact]
+    public void ToolchainFallsBackToAnInstalledXcode()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        Assert.SkipUnless(DiagnosticSwitches.Metallibs, "SHARPLIGHT_MTL_METALLIB=0.");
+        Assert.SkipWhen(!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DEVELOPER_DIR")), "DEVELOPER_DIR is set; the fallback only runs without it.");
+        string? xcode = MetalToolchain.XcodeDeveloperDirectories().FirstOrDefault(HasMetal);
+        Assert.SkipWhen(xcode is null && MetalToolchain.Default is null, "No installed Xcode has the Metal toolchain.");
+
+        var toolchain = MetalToolchain.Default;
+        Assert.True(toolchain is not null, MetalToolchain.MissingReason);
+        Assert.Equal("", MetalToolchain.MissingReason);
+        var library = toolchain.Compile("kernel void k(device float* a [[buffer(0)]]) { a[0] = 1.0f; }", out string? error, TestContext.Current.CancellationToken);
+        Assert.True(library is { Length: > 0 }, error);
+    }
+
+    private static bool HasMetal(string developerDirectory)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("xcrun", ["-sdk", "macosx", "-f", "metal"])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        start.Environment["DEVELOPER_DIR"] = developerDirectory;
+        using var process = System.Diagnostics.Process.Start(start)!;
+        process.StandardOutput.ReadToEnd();
+        process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode == 0;
+    }
+
+    /// <summary>
     /// The workgroup FFT of Dft (#1022) compiles to MSL: Whisper's 400-point one-sided spectrum (radices 4, 4, 5, 5), an 840-point complex
-    /// transform (4, 2, 3, 5, 7) and a vocoder's 1024-point inverse with real output, with the row in threadgroup memory and the double-f32
+    /// transform (4, 2, 3, 5, 7) and vocoders' 1024- and 2048-point inverses with real output (2048 fills the 32 KiB of threadgroup memory,
+    /// #1172), with the row in threadgroup memory and the double-f32
     /// products on fma.
     /// </summary>
     [Fact]
@@ -115,7 +153,7 @@ public sealed class MetalCodeTests
 
         var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
             .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).Where(source => source.Contains("fma(", StringComparison.Ordinal)).ToList();
-        Assert.Equal(3, sources.Count);
+        Assert.Equal(4, sources.Count);
         Assert.All(sources, source => Assert.Contains("threadgroup", source));
     }
 
@@ -129,16 +167,18 @@ public sealed class MetalCodeTests
         });
     }
 
-    /// <summary>Dfts the workgroup FFT takes: a one-sided 400-point spectrum, an 840-point complex transform, a 1024-point inverse with real output.</summary>
+    /// <summary>Dfts the workgroup FFT takes: a one-sided 400-point spectrum, an 840-point complex transform, 1024- and 2048-point inverses with real output.</summary>
     private static ComputeGraph BuildDfts()
     {
         var tg = new TG("dft-fft");
         var frames = tg.InF("frames", TG.T, 400, 1);
         var complex = tg.InF("complex", TG.T, 840, 2);
         var spectrum = tg.InF("spectrum", TG.T, 513, 2);
+        var wide = tg.InF("wide", TG.T, 1025, 2);
         tg.B.Output("bins", tg.B.Emit1("Dft", [frames], Attributes.From(("length", 400L), ("out_bins", 201L))));
         tg.B.Output("transform", tg.B.Emit1("Dft", [complex], Attributes.From(("length", 840L), ("out_bins", 840L))));
         tg.B.Output("signal", tg.B.Emit1("Dft", [spectrum], Attributes.From(("length", 1024L), ("out_bins", 1024L), ("inverse", true), ("real_output", true))));
+        tg.B.Output("wide_signal", tg.B.Emit1("Dft", [wide], Attributes.From(("length", 2048L), ("out_bins", 2048L), ("inverse", true), ("real_output", true))));
         return tg.B.Build();
     }
 
@@ -417,7 +457,8 @@ public sealed class MetalCodeTests
             });
         }), TestContext.Current.CancellationToken);
 
-        var sources = portable.Entries.Values.Select(code => System.Text.Encoding.UTF8.GetString(code.Span)).ToList();
+        // MSL only: where the Metal toolchain is installed the set also holds each kernel's metallib, whose symbol table names fm_kv16 (#1254).
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
         var flash = sources.Where(source => source.Contains("thread_elements", StringComparison.Ordinal)).ToList();
         var tensor = sources.Where(source => source.Contains("sl_fmt_pv(", StringComparison.Ordinal)).ToList();
         Assert.Equal(simdgroupMatrix && !tensorOps, flash.Count > 0);
@@ -568,8 +609,8 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
-    /// Plain Metal steps of 3-4 rows of Q4_0 weights run the f32 split-K single-row kernel with 4 columns (#904, the row-invariant buckets'
-    /// kernel; <c>GraphLowerer.MetalPlainMatvecRows</c>) ahead of the few-row MMA kernel: one more <c>matvec_sk</c> source than the K-quants,
+    /// Plain Metal steps of 3 rows of Q4_0 weights run the f32 split-K single-row kernel with 4 columns (#904, the row-invariant buckets'
+    /// kernel; <c>GraphLowerer.MetalPlainMatvecRows</c>; 4 rows take the few-row MMA kernel since #949) ahead of the few-row MMA kernel: one more <c>matvec_sk</c> source than the K-quants,
     /// which keep 3-8 rows on the MMA kernel, and none for 2 columns (2-row steps stay on the int-dot matvec).
     /// </summary>
     [Theory]
@@ -783,6 +824,78 @@ public sealed class MetalCodeTests
         Assert.Null(MetalLibraries.Find(portable, "kernel/a"));
         Assert.Equal([1], MetalLibraries.Find(storedOnly, "kernel/a")?.ToArray());
     }
+
+    /// <summary>
+    /// MSL 3.2's cross-threadgroup accesses (#934's <c>SL_METAL_COHERENT</c>: <c>coherent(device)</c> pointers, device-scope fences) are
+    /// rejected at the macOS 13 deployment target's default language version, so such kernels compile with <c>-std=metal3.2</c> at macOS 15
+    /// (#1233), tensor-operations kernels at 4.0 / macOS 26, every other kernel at <see cref="MetalToolchain.DeploymentTarget"/>.
+    /// </summary>
+    [Fact]
+    public void CoherentDeviceKernelsCompileAtMetal32()
+    {
+        Assert.True(MetalToolchain.UsesCoherentDevice(CoherentKernel));
+        Assert.True(MetalToolchain.UsesCoherentDevice("atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);"));
+        Assert.False(MetalToolchain.UsesCoherentDevice("kernel void k(device float* p [[buffer(0)]]) { p[0] = 1; }"));
+        Assert.Equal(["-c", "-fno-fast-math", "-std=metal3.2", "-mmacosx-version-min=15.0", "-w"], MetalToolchain.CompilerArguments(CoherentKernel));
+        Assert.Equal(["-c", "-fno-fast-math", $"-mmacosx-version-min={MetalToolchain.DeploymentTarget}", "-w"], MetalToolchain.CompilerArguments("kernel void k() {}"));
+        Assert.Contains("-std=metal4.0", MetalToolchain.CompilerArguments("#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>\n" + CoherentKernel));
+
+        var toolchain = MetalToolchain.Default;
+        Assert.SkipWhen(toolchain is null, $"No Metal toolchain: {MetalToolchain.MissingReason}");
+        byte[]? library = toolchain.Compile(CoherentKernel, out string? error, TestContext.Current.CancellationToken);
+        Assert.True(library is { Length: > 0 }, error);
+    }
+
+    /// <summary>
+    /// On a profile with coherent device memory (macOS 15+, #934) the batched decode attention merges its key ranges in the kernel
+    /// (<c>DEC_FUSED_COMBINE</c>); where the Metal toolchain is installed, that kernel gets a metallib like every other (#1233).
+    /// </summary>
+    [Fact]
+    public async Task FusedDecodeCombineGetsAMetallib()
+    {
+        var profile = Profile(true, coherentDeviceMemory: true);
+
+        var portable = await new MetalProvider().CompilePortableAsync(new PortableCompilationRequest(profile, CachedAttentionWorkload), TestContext.Current.CancellationToken);
+
+        var coherent = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)
+            && MetalToolchain.UsesCoherentDevice(System.Text.Encoding.UTF8.GetString(e.Value.Span))).Select(e => e.Key).ToList();
+        Assert.NotEmpty(coherent);
+        Assert.SkipWhen(MetalToolchain.Default is null, $"No Metal toolchain: {MetalToolchain.MissingReason}");
+        Assert.All(coherent, key => Assert.True(portable.Entries.ContainsKey(MetalLibraries.KeyPrefix + key[SlangCompiler.KernelKeyPrefix.Length..]), key));
+    }
+
+    // Batched decode over a KV cache with Qwen3-0.6B's attention shape (16 query heads on 8 KV heads of 128), the split-K decode kernel's case.
+    private static void CachedAttentionWorkload(IComputeDevice device, CompilationArtifacts artifacts, CancellationToken cancellationToken)
+    {
+        const int D = 128, Hq = 16, Hkv = 8;
+        var tg = new TG("metal-cached-attention");
+        var qi = tg.InF("q", TG.T, Hq, D);
+        var ki = tg.InF("k", TG.T, Hkv, D);
+        var vi = tg.InF("v", TG.T, Hkv, D);
+        var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+        var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+        tg.B.CacheWrite(kc, ki);
+        tg.B.CacheWrite(vc, vi);
+        tg.B.Output("o", tg.B.CachedAttention(qi, kc, vc, 1f / MathF.Sqrt(D)));
+        using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 16, ContextLength = 4096, CacheFor = artifacts.For },
+            DeviceReserveBytes = 0,
+        });
+    }
+
+    // The accesses common.slang's xwg_load_metal / xwg_store_metal / xwg_fence_metal emit (#934).
+    private const string CoherentKernel = """
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void xwg(device float* p [[buffer(0)]], uint i [[thread_position_in_grid]])
+        {
+            float v = (*((coherent(device) device float*)(p + i)));
+            (*((coherent(device) device float*)(p + i + 1)) = (v + 1));
+            atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);
+        }
+        """;
 
     [Fact]
     public async Task CompletingALoadsRecordingGivesThePortableStagesCode()
@@ -1141,8 +1254,12 @@ public sealed class MetalCodeTests
     public void QueryMemoryTakesTheSmallerOfTheWorkingSetLeftAndTheHostsFreeMemory()
     {
         const long WorkingSet = 12L << 30;
-        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 0, true), MetalProvider.Memory(WorkingSet, 2L << 30, 20L << 30));
+        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 0, true) { StableAvailable = 10L << 30 }, MetalProvider.Memory(WorkingSet, 2L << 30, 20L << 30));
         Assert.Equal((5L << 30), MetalProvider.Memory(WorkingSet, 2L << 30, 5L << 30).Available);
+        // The stable figure leaves the host's free pages out (#1263): what a load may place, whatever the moment's free memory.
+        Assert.Equal(10L << 30, MetalProvider.Memory(WorkingSet, 2L << 30, 5L << 30).StableAvailable);
+        Assert.Equal(10L << 30, MetalProvider.Memory(WorkingSet, 2L << 30, 5L << 30).PlanningAvailable);
+        Assert.Equal(0, MetalProvider.Memory(WorkingSet, 13L << 30, 5L << 30).StableAvailable);
         Assert.Equal(0, MetalProvider.Memory(WorkingSet, 13L << 30, 5L << 30).Available);
         Assert.Equal(WorkingSet, MetalProvider.Memory(WorkingSet, 0, 64L << 30).Capacity);
     }
@@ -1153,12 +1270,14 @@ public sealed class MetalCodeTests
         const long WorkingSet = 12L << 30;
         // The host has more free memory than the budget leaves: the budget bounds it.
         var roomy = MetalDevice.Memory(WorkingSet, WorkingSet, 1L << 30, 2L << 30, 20L << 30);
-        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 1L << 30, true), roomy);
+        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 1L << 30, true) { StableAvailable = 10L << 30 }, roomy);
         // Other processes hold most of the RAM: available = the host's free memory, budget = what we hold plus it.
         var busy = MetalDevice.Memory(WorkingSet, WorkingSet, 1L << 30, 2L << 30, 5L << 30);
         Assert.Equal(5L << 30, busy.Available);
         Assert.Equal(7L << 30, busy.Budget);
-        Assert.Equal(6L << 30, busy.Capacity);
+        // The stable budget is the working set less our usage; the capacity counts it, not the host's free pages (#1263).
+        Assert.Equal(10L << 30, busy.StableAvailable);
+        Assert.Equal(11L << 30, busy.Capacity);
         Assert.True(busy.IsExact);
         // A configured budget (--gpu-mem) below both stays the bound; over-allocation gives 0, never a negative figure.
         Assert.Equal(1L << 30, MetalDevice.Memory(WorkingSet, 3L << 30, 0, 2L << 30, 5L << 30).Available);
@@ -1351,7 +1470,7 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>The profile of an Apple GPU as the provider reports it.</summary>
-    private static DeviceProfile Profile(bool simdgroupMatrix, bool tensorOps = false) => new()
+    private static DeviceProfile Profile(bool simdgroupMatrix, bool tensorOps = false, bool coherentDeviceMemory = false) => new()
     {
         Provider = "metal",
         Name = "Apple GPU (profile)",
@@ -1361,7 +1480,8 @@ public sealed class MetalCodeTests
         SubgroupSize = 32,
         MaxSharedMemory = 32768,
         Features = simdgroupMatrix
-            ? [DeviceFeatures.Float16, DeviceFeatures.SubgroupOps, DeviceFeatures.MatrixF16Small, DeviceFeatures.IntDot, .. tensorOps ? new[] { DeviceFeatures.MatrixTensorOps } : []]
+            ? [DeviceFeatures.Float16, DeviceFeatures.SubgroupOps, DeviceFeatures.MatrixF16Small, DeviceFeatures.IntDot, .. tensorOps ? new[] { DeviceFeatures.MatrixTensorOps } : [],
+                .. coherentDeviceMemory ? new[] { DeviceFeatures.CoherentDeviceMemory } : []]
             : [DeviceFeatures.Float16, DeviceFeatures.SubgroupOps],
         ConcurrentWorkgroups = 64,
     };

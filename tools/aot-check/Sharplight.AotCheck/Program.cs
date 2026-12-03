@@ -60,7 +60,9 @@ if (modelPath is not null)
     CheckStructured(schemaAnswer, content => content.ValueKind == JsonValueKind.Object
         && content.TryGetProperty("city", out var city) && city.ValueKind == JsonValueKind.String
         && content.TryGetProperty("population", out var population) && population.ValueKind == JsonValueKind.Number, "json_schema answer matches the schema");
-    const string ObjectRequest = "{\"model\":\"model\",\"max_tokens\":256,\"temperature\":0,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with a JSON object with one key, city, naming a large city.\"}]";
+    // json_object only constrains the answer to some JSON object, so the prompt shows the object's shape: since the chat grammar also allows a
+    // ```json fence (#753), SmolLM2-135M's fenced path for "a JSON object with one key, city" keeps adding keys until max_tokens (#1264).
+    const string ObjectRequest = "{\"model\":\"model\",\"max_tokens\":256,\"temperature\":0,\"messages\":[{\"role\":\"user\",\"content\":\"Name a large city as a JSON object like {\\\"city\\\": \\\"Paris\\\"}.\"}]";
     string? objectAnswer = await CheckAsync(HttpMethod.Post, "/v1/chat/completions", ObjectRequest + ",\"response_format\":{\"type\":\"json_object\"}}", HttpStatusCode.OK, "choices");
     CheckStructured(objectAnswer, content => content.ValueKind == JsonValueKind.Object, "json_object answer is a JSON object");
 
@@ -91,19 +93,21 @@ void Expect(bool ok, string what)
     failures += ok ? 0 : 1;
 }
 
-// The message content of a chat completion parsed as JSON (unless finish_reason is "length", which may cut it) and checked.
+// The message content of a chat completion parsed as JSON and checked; the output names finish_reason ("length": cut at max_tokens).
 void CheckStructured(string? response, Func<JsonElement, bool> valid, string what)
 {
     bool ok = false;
     string? content = null;
+    string? finish = null;
     if (response is not null && Json(response) is { } root)
     {
         var choice = root.GetProperty("choices")[0];
         content = choice.GetProperty("message").GetProperty("content").GetString();
+        finish = choice.TryGetProperty("finish_reason", out var reason) ? reason.GetString() : null;
         ok = content is not null && Json(content) is { } parsed && valid(parsed);
     }
 
-    Expect(ok, $"{what}: {content}");
+    Expect(ok, $"{what} (finish_reason {finish}): {content}");
 }
 
 // A text endpoint (Prometheus metrics) answering 200 with `expected` in its body.

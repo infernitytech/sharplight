@@ -142,7 +142,7 @@ internal sealed partial class GraphLowerer
         long hk = q.Shape[1];
         long dk = q.Shape[2];
         var vShape = target.Delta.Inputs[2].Shape;
-        if (dk % 32 != 0 || dk > 1024 || vShape.Rank != 3 || vShape[2].IsSymbolic || ChunkedDeltaPlan(dk, vShape[2].Fixed) is not { } plan)
+        if (dk % 32 != 0 || dk > 1024 || vShape.Rank != 3 || vShape[2].IsSymbolic || ChunkedDeltaPlan(dk, vShape[2].Fixed, values: target.Delta.Inputs[2]) is not { } plan)
         {
             return null;
         }

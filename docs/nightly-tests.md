@@ -54,7 +54,8 @@ and is not filed.
 
 Filing: with `SHARPLIGHT_NIGHTLY_FILE_ISSUE` set, the script runs that command once per draft: the title is the last argument and the
 body arrives on stdin. Without it, an agent session files the drafts from `new-failures.json` with `create_issue`, priority high,
-label `nightly` (for the GPU classes, `requires` = the class's capabilities). `--upload` puts the run folder into the artifact store as
+label `nightly` (for the GPU classes, `requires` = the class's capabilities). Each draft carries these fields (`priority`,
+`labels`, `requires`), so the session passes them through as they are. `--upload` puts the run folder into the artifact store as
 `nightly/<class>-<date>.tar.gz`.
 
 Install on Linux (systemd user units, no root):
@@ -85,7 +86,7 @@ Where it runs:
 
 - **fedora-ws, `cpu`, daily at 02:00** (+ up to 15 min random delay), installed by #1078.
   - Clone: `~/sharplight-nightly/repo`. Scratch and state: `~/scratch/nightly/cpu` (btrfs). Each run uploads `nightly/cpu-<date>.tar.gz`.
-  - `SHARPLIGHT_NIGHTLY_FILE_ISSUE` is unset (Q58 open), so an agent files `new-failures.json`.
+  - `SHARPLIGHT_NIGHTLY_FILE_ISSUE` is unset (machines have no CLI for creating issues), so an agent files `new-failures.json`.
   - Logs: `journalctl --user -u sharplight-nightly@cpu`.
 
   First run (the baseline), main 1e969b0c7 on 2026-12-03: 79 min wall clock, about 4.5 min of it building 28 test projects, 21 GB peak RSS, beside a busy swarm.
@@ -102,9 +103,57 @@ Where it runs:
   - The big suites (Families, Vision, Speech, ImageGeneration) run in a `MemoryMax=24G` scope, which the CPU device reports as its total memory: models larger than that don't place on the CPU, and the Pixtral-12B CPU case (23.1 GiB of BF16 weights) skips with the memory figures (#1129).
   - The FIEMAP test only runs where the scratch dir is a real filesystem: agent sessions use the tmpfs `/tmp`.
 
-GPU classes need the GPU to themselves while they run. The board hands GPUs to agent sessions exclusively, so pin the class's GPU with
-`CUDA_VISIBLE_DEVICES` / `SHARPLIGHT_TEST_DEVICE` in the env file. Run it only where the runner leaves that GPU alone at night (fewer
-runner slots), or as a board issue with `requires gpu` whose session runs `tools/nightly/run.py --class cuda` and files the drafts.
-On macOS use a launchd agent with the same command (`StartCalendarInterval` hour 2).
+- **Mac-mini (M6, 16 GB), `metal`, daily board issue** (see below). Work folder `/tmp/sharplight/nightly/metal`, baseline
+  `nightly/state/metal-Mac-mini.json`, each run uploads `nightly/metal-<date>.tar.gz`.
+
+  First run (the baseline, #1241), main 9cc51c765 on 2026-12-03: 60 min wall clock, about 1.5 min of it building 13 test projects,
+  beside two other agent sessions on the same Mac. 10,193 cases: 4,453 skipped, 20 failed (first run, so not filed by the script).
+
+  | suite | min | suite | min | suite | min |
+  |---|---|---|---|---|---|
+  | Vulkan (shared GPU tests on Metal) | 20.6 | Families | 1.4 | ImageGeneration | 1.0 |
+  | TextToSpeech | 16.6 | Embeddings | 1.0 | Serving | 0.5 |
+  | Vision | 13.6 | Metal | 0.4 | the other 4 | ≤ 0.1 each |
+  | Speech | 2.5 | | | | |
+
+  - Its 20 failures are on the board, grouped by cause: #1270 (12 cases: GLiNER bi-edge, tiny-random-GPTNeoX, Qwen3.5-0.8B and
+    Qwen3-0.6B folders in the Mac's `~/models/hf` hold only tokenizers, and the tests gate on the folder), #1271 (5 cases: Mistral Large 4
+    tiny fixtures from before #927 without `[IMG_BREAK]`, and a missing mmproj asserts instead of skipping), #1272
+    (SpeechPackageTests.PrecompiledPackageLoadsWithStoredKernels builds a plain VulkanProvider on macOS), #1273 (OneFormer DiNAT-L asks
+    Metal for a 57 GB activation arena).
+  - Memory: everything else fits the 16 GB; the one case that doesn't is OneFormer DiNAT-L (#1273). Metal's 10 `GemmThroughput` cases are
+    explicit benchmarks (Not Run).
+  - Notable skips (assets not in the Mac's `~/models`): 353 + ~60 CUDA / Vulkan-only rows by design; `hf/quant` (250), almost all of
+    AudioModels (140 of 145), GLiNER (64), GigaAM ×7, nemotron / parakeet / Voxtral / cohere / Qwen3-ASR speech checkpoints, encodec /
+    stable-audio audio models, most TTS checkpoints (chatterbox, pocket-tts, Dia, omnivoice, VoxCPM2, qwen3-tts 1.7B), tiny SD 1.5 /
+    LoRA / LyCORIS / ControlNet / qwen-image-edit references, tiny-random-qwen3.5-mtp, SmolLM2-135M gguf.
+
+GPU classes (`cuda`, `vulkan`, `metal`) run as **a daily board issue per class** (Q58 answer, #1111), not from a timer: the board hands
+GPUs to agent sessions exclusively and around the clock, so a 02:00 timer would share its GPU with whatever session holds it (wrong
+timings, OOMs, flaky failures), and outside a session there is no way to file issues. The session gets the GPU to itself, runs the
+script and files the drafts with `create_issue`.
+
+- **Templates:** `tools/nightly/board-issues.json` holds the three issues (title with `{date}`, body with the session's steps,
+  `requires`, priority high, labels `nightly`, `tests`). The mgent server's scheduler creates one of each daily at 02:00 server time.
+  The swarm claims them like any issue. Since they need special capabilities, the GPU machines take them before plain issues as soon as a
+  GPU frees up, so a run starts between 02:00 and the end of the longest running GPU session.
+
+  | class | `requires` | machines that take it |
+  |---|---|---|
+  | `cuda` | `gpu`, `cuda` | fedora-ws (RTX 4090), fedora-blackwell (RTX PRO 6000), 9031898e6dc8 (RTX 5090) |
+  | `vulkan` | `gpu`, `nvidia` | the same three |
+  | `metal` | `gpu`, `macos` | Mac-mini (M6) |
+
+- **Session steps** (the issue body): `python3 tools/nightly/run.py --class <class> --upload --state-store`, then
+  `create_issue` for each draft in the printed `new-failures.json` (each draft carries `title`, `body`, `priority`, `labels` and
+  `requires`; skip tests that already have an open issue), `report.md` as a comment, no commits, `complete_work`.
+- **Baseline per host:** `--state-store` keeps `state.json` in the artifact store as `nightly/state/<class>-<host>.json`. It is
+  fetched before the run and put back after it, because an agent session's work folder (`$SHARPLIGHT_SCRATCH`, else `/tmp/sharplight`)
+  may not survive until the class next lands on that host. The baseline is per host, not per class, because the GPUs differ (an
+  sm_89-only failure such as #1230 must not flip between "new" and "fixed" as the issue moves between machines). A host's first run is
+  its baseline: its failures go into the report and are not filed. A host that last ran several nights ago bisects over all the
+  merges since then.
+- The `cpu` class stays on fedora-ws's systemd timer: it needs no GPU. Its drafts still wait for an agent to file them, because
+  `SHARPLIGHT_NIGHTLY_FILE_ISSUE` is unset. Folding it into the daily issues (requires empty) is possible if that turns out simpler.
 
 Try it without touching the real state: `--workdir <dir> --suites Sharplight.Core.Tests`, or `--dry-run` for the plan.
