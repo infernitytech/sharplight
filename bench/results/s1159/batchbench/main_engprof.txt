@@ -1,0 +1,20 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 16, vocab 151936, device sampling: True, KV paged 512 x 16
+--- engine profile
+GPU time 1193.96 ms
+   205.056 ms  17.2%   5856x  min     20.2 us  matmul-id [128x2048→768] nvfp4_gs fp4 gemm_fp4_native T=16,U=16,R=16,empty_runs=0|2,3
+   203.993 ms  17.1%   5856x  min     28.2 us  matmul-id [128x768→2048] nvfp4_gs skinny +epilogue gemm_sk T=16,U=16,R=16,empty_runs=0|2,3
+    71.344 ms   6.0%   5856x  min      9.8 us  attention attn_decode_native T=16,U=16,R=16,empty_runs=0|2,3
+    56.321 ms   4.7%  11712x  min      2.8 us  fused[Add]+RmsNorm main T=16,U=16,R=16,empty_runs=0|2,3
+    48.449 ms   4.1%  11712x  min      3.2 us  moe-route [128 experts] moe_route T=16,U=16,R=16,empty_runs=0|2,3
+    48.248 ms   4.0%   5856x  min      7.2 us  matmul [2048→4096+512+512] nvfp4_gs fp4 gemm_fp4_native T=16,U=16,R=16,empty_runs=0|2,3
+    48.178 ms   4.0%    122x  min    390.7 us  matmul [2048→151936] f16 skinny gemm_sk T=16,U=16,R=16,empty_runs=0|2,3
+    48.160 ms   4.0%   5856x  min      7.0 us  matmul [4096→2048] nvfp4_gs fp4 gemm_fp4_native T=16,U=16,R=16,empty_runs=0|2,3
+    36.089 ms   3.0%   5856x  min      5.2 us  matmul [2048→128] f16 split-k gemm_cm2 T=16,U=16,R=16,empty_runs=0|2,3
+    27.361 ms   2.3%   5856x  min      3.8 us  rope+qkv+cache_write rope_qkv T=16,U=16,R=16,empty_runs=0|2,3
+    25.681 ms   2.2%   5856x  min      3.6 us  attention combine decode_combine T=16,U=16,R=16,empty_runs=0|2,3
+    24.663 ms   2.1%   5856x  min      3.6 us  moe-gather x→ranged f16 moe_gather_x16 T=16,U=16,R=16,empty_runs=0|2,3
+    24.276 ms   2.0%   5856x  min      3.4 us  matmul [4096→2048] nvfp4_gs x→fp4 quantize_fp4 T=16,U=16,R=16,empty_runs=0|2,3
+    23.759 ms   2.0%   5856x  min      2.6 us  matmul-id [128x2048→768] nvfp4_gs x→fp4 quantize_fp4 T=16,U=16,R=16,empty_runs=0|2,3
+
+engine: 16 chats x (250 prompt + 128 generated), concurrent: 1.9 s, 1054.3 completion tok/s, 3114 tok/s with prompts, 0 errors, preemptions 0, steps 133, cached prompt tokens 0
