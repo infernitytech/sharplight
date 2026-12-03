@@ -471,7 +471,7 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
     }
 
 #if F4_TMA
-    // A copy warp (the last; one thread) fills every stage of the ring by tensor copies (codes: 128-byte swizzled rows; scales; weight
+    // A copy warp (the last; one thread) fills every stage of the ring by tensor copies (activation records: unswizzled 160-byte rows; weight
     // steps), counted by the stage's full barrier; the computing warps arrive on its empty barrier as soon as they hold their last
     // fragments of the stage, and the copy thread refills it after all of them. The weight copies of the first stages are issued
     // before the wait for the launch that wrote x.
