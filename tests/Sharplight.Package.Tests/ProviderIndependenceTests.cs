@@ -14,9 +14,9 @@ public class ProviderIndependenceTests
 {
     private const uint FutureSectionKind = 99;
 
-    private static CompilationCache Set(IReadOnlyDictionary<string, string> descriptor, params (string Key, byte[] Data)[] entries)
+    private static ArtifactSet Set(IReadOnlyDictionary<string, string> descriptor, params (string Key, byte[] Data)[] entries)
     {
-        var set = new CompilationCache(descriptor);
+        var set = new ArtifactSet(descriptor);
         foreach (var (key, data) in entries)
         {
             set.Put(key, data);
@@ -42,7 +42,7 @@ public class ProviderIndependenceTests
     }
 
     /// <summary>Sets as the GPU providers write them, plus a provider, tier and kind no version of Sharplight knows.</summary>
-    private static List<CompilationCache> ForeignSets() =>
+    private static List<ArtifactSet> ForeignSets() =>
     [
         Set(Descriptor("vulkan", ArtifactTiers.Code, "spirv", (ArtifactDescriptorKeys.Target, "spirv_1_6")), ("kernel/v", [1, 2])),
         Set(Descriptor("metal", ArtifactTiers.Code, "msl", (ArtifactDescriptorKeys.Target, "metal")), ("kernel/m", [3]), ("metallib/m", [4, 4])),
@@ -114,7 +114,7 @@ public class ProviderIndependenceTests
         using var tmp = new TempDir();
         var p = WritePackageWithForeignContent(tmp);
 
-        var info = ModelPackageReader.Open(p);
+        var info = ModelPackage.Inspect(p);
         Assert.Equal(["cuda", "metal", "npu", "vulkan"], info.ArtifactSets.Select(s => s.Provider).Order());
         var npu = info.ArtifactSets.Single(s => s.Provider == "npu");
         Assert.Equal(("weights-layout", "tiles", "64x64"), (npu.Tier, npu.Kind, npu.Descriptor["tile"]));
@@ -128,7 +128,7 @@ public class ProviderIndependenceTests
         Assert.Contains("outside", info.UnreadableArtifactSets[1].Reason);
 
         Assert.Contains(info.Sections, s => s.Kind == FutureSectionKind.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        Assert.DoesNotContain(FutureSectionKind.ToString(System.Globalization.CultureInfo.InvariantCulture), ModelPackageReader.SectionKinds);
+        Assert.DoesNotContain(FutureSectionKind.ToString(System.Globalization.CultureInfo.InvariantCulture), ModelPackage.SectionKinds);
         Assert.Equal("test_arch", info.Definition.Architecture);
     }
 
@@ -144,14 +144,14 @@ public class ProviderIndependenceTests
             Assert.Equal(PackageTests.SmallDefinition().Weights["w"].ReadAll(), source.Weights["w"].ReadAll());
             Assert.True(source.Definition!.Graphs.ContainsKey("decode"));
             // Readable sets are offered to devices as they are; the undecodable ones are skipped.
-            Assert.Equal(4, source.CompilationCaches!.ArtifactSets.Count);
+            Assert.Equal(4, source.Artifacts!.ArtifactSets.Count);
 
             // No device here asks for any of them: the CPU declares no targets, and a GPU-like device of another provider matches none.
-            var artifacts = new CompilationArtifacts(source.CompilationCaches);
+            var artifacts = new CompilationArtifacts(source.Artifacts);
             var cpu = new Cpu.CpuProvider();
             Assert.Null(artifacts.For(cpu.OpenDevice(cpu.GetDevices()[0])));
             var device = new FakeArtifactDevice();
-            Assert.All(device.ArtifactTargets, t => Assert.Empty(CompilationArtifacts.Matching(source.CompilationCaches, device, t)));
+            Assert.All(device.ArtifactTargets, t => Assert.Empty(CompilationArtifacts.Matching(source.Artifacts, t)));
             var cache = artifacts.For(device)!;
             Assert.False(cache.TryGet("kernel/v", out _));
             Assert.False(cache.TryGet("kernel/m", out _));
@@ -169,9 +169,9 @@ public class ProviderIndependenceTests
         var p = WritePackageWithForeignContent(tmp);
 
         // Appending a set and compacting keep foreign sets, unreadable sets and unknown sections.
-        ModelPackage.AddArtifacts(p, [Set(FakeArtifactDevice.Code(), ("kernel/new", [9]))]);
-        ModelPackage.Compact(p);
-        var info = ModelPackageReader.Open(p);
+        TestHost.Packages.AddArtifacts(p, [Set(FakeArtifactDevice.Code(), ("kernel/new", [9]))]);
+        TestHost.Packages.Compact(p);
+        var info = ModelPackage.Inspect(p);
         Assert.Equal(["cuda", "fake", "metal", "npu", "vulkan"], info.ArtifactSets.Select(s => s.Provider).Order());
         Assert.Equal(2, info.UnreadableArtifactSets.Count);
         var future = info.Sections.Single(s => s.Kind == FutureSectionKind.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -187,10 +187,10 @@ public class ProviderIndependenceTests
         Assert.Equal(["cuda", "fake", "metal", "npu", "vulkan"], ModelPackage.ReadArtifactSets(p).Select(s => s.Descriptor[ArtifactDescriptorKeys.Provider]).Order());
 
         // Stripping selects readable sets by descriptor and unreadable ones by what their id names.
-        Assert.Equal(2, ModelPackage.Strip(p, "vulkan"));
-        Assert.Equal(1, ModelPackage.Strip(p, "quantum"));
-        Assert.Equal(1, ModelPackage.Strip(p, "npu", "weights-layout"));
-        info = ModelPackageReader.Open(p);
+        Assert.Equal(2, TestHost.Packages.Strip(p, "vulkan"));
+        Assert.Equal(1, TestHost.Packages.Strip(p, "quantum"));
+        Assert.Equal(1, TestHost.Packages.Strip(p, "npu", "weights-layout"));
+        info = ModelPackage.Inspect(p);
         Assert.Equal(["cuda", "fake", "metal"], info.ArtifactSets.Select(s => s.Provider).Order());
         Assert.Empty(info.UnreadableArtifactSets);
         Assert.Equal("test_arch", info.Definition.Architecture);

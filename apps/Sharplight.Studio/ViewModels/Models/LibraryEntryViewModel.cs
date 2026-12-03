@@ -288,7 +288,7 @@ internal sealed partial class LibraryEntryViewModel : ObservableObject
     }
 
     /// <summary>Shows the result of a finished precompile: per device, skipped providers, and a summary line.</summary>
-    public void CompletePrecompile(PackagePrecompileReport report)
+    public void CompletePrecompile(PackagePrecompileResult report)
     {
         foreach (var device in report.Devices)
         {
@@ -312,7 +312,7 @@ internal sealed partial class LibraryEntryViewModel : ObservableObject
     }
 
     /// <summary><c>Stored 3 artifact sets (14.2 MB) for 3 devices in 41 s · failed: metal Apple M1 Pro (...) · skipped: cpu (nothing to precompile)</c>.</summary>
-    public static string Summarize(PackagePrecompileReport report)
+    public static string Summarize(PackagePrecompileResult report)
     {
         int devices = report.Devices.Count(d => d.Portable is not null || d.DeviceCode is not null);
         var stored = report.StoredSets.Count == 0
@@ -320,7 +320,7 @@ internal sealed partial class LibraryEntryViewModel : ObservableObject
             : $"Stored {ByteFormat.Count(report.StoredSets.Count, "artifact set", "artifact sets")} ({ByteFormat.Format(report.StoredBytes)}) for {ByteFormat.Count(devices, "device", "devices")}";
         var skipped = report.Devices.Where(d => d.Portable is null && d.DeviceCode is null).Select(d => $"{d.Provider} ({d.Note ?? "nothing to precompile"})")
             .Concat(report.Skipped.Where(s => !s.Failed).Select(Describe)).ToList();
-        var failed = report.Failures.Select(Describe).ToList();
+        var failed = report.Skipped.Where(s => s.Failed).Select(Describe).ToList();
         var text = $"{stored} in {ByteFormat.Duration(report.Elapsed)}";
         if (failed.Count > 0)
         {

@@ -322,8 +322,8 @@ public class MoshiTests
         string path = Path.Combine(folder, $"moshi-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<ModelConverter>().Convert(TtsModels.TinyMoshi, path);
-            Assert.Equal(ModelKinds.SpeechToSpeech, ModelPackageReader.Open(path).Definition.Description.Kind);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.TinyMoshi, path);
+            Assert.Equal(ModelKinds.SpeechToSpeech, ModelPackage.Inspect(path).Definition.Description.Kind);
             var options = new SpeechConversationOptions { AudioSampling = new SamplingOptions { Seed = 3 }, ListenAfter = TimeSpan.FromSeconds(0.5) };
             var input = new AudioBuffer(Floats("input.f32", TtsModels.TinyMoshiReference), 24000);
             using var original = TtsModels.Load(TtsModels.Open(false), TtsModels.TinyMoshi);

@@ -201,8 +201,8 @@ public class StableAudio3Tests
         string path = Path.Combine(folder, $"stable-audio-3-{Guid.NewGuid():N}.slm");
         try
         {
-            AudioModels.Services.GetRequiredService<ModelConverter>().Convert(AudioModels.Model(Model), path);
-            Assert.Equal(ModelKinds.AudioGeneration, ModelPackageReader.Open(path).Definition.Description.Kind);
+            AudioModels.Services.GetRequiredService<PackageTools>().Convert(AudioModels.Model(Model), path);
+            Assert.Equal(ModelKinds.AudioGeneration, ModelPackage.Inspect(path).Definition.Description.Kind);
             var request = new AudioGenerationRequest { Prompt = Prompt, Duration = TimeSpan.FromSeconds(1) };
             var options = new AudioGenerationOptions { Steps = 2, Seed = 3 };
             using var original = AudioModels.Load(AudioModels.Open(gpu: false), AudioModels.Model(Model));

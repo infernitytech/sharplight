@@ -1,6 +1,6 @@
 namespace Sharplight.Package;
 
-/// <summary>What <see cref="PackagePrecompiler"/> is doing for a provider and device (see <see cref="PrecompileProgress"/>).</summary>
+/// <summary>What <see cref="PackageTools.PrecompileAsync"/> is doing for a provider and device (see <see cref="PrecompileProgress"/>).</summary>
 public enum PrecompileStage
 {
     /// <summary>Opening the device and reading its profile.</summary>

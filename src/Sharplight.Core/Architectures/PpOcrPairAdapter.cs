@@ -78,7 +78,7 @@ internal sealed class PpOcrPairAdapter : ICompositeModelAdapter
             Weights = weights,
             Path = detector.Path,
             FormatData = detector.FormatData,
-            CompilationCaches = detector.CompilationCaches,
+            Artifacts = detector.Artifacts,
             Attachments = detector.Attachments,
             OwnedResources = [.. detector.OwnedResources, .. recognizer.OwnedResources],
         };

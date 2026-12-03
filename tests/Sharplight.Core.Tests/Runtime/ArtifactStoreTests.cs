@@ -82,10 +82,10 @@ public sealed class ArtifactStoreTests : IDisposable
         var target = CodeTarget("spirv_1_6");
         var store = new ArtifactStore(_directory).SetFor(target).Entries;
         store.Put("kernel/stored", new byte[] { 2 });
-        var package = new CompilationCache(target.Descriptor);
+        var package = new ArtifactSet(target.Descriptor);
         package.Put("kernel/stored", new byte[] { 1 });
 
-        var cache = new CompilationCache(target.Descriptor, [package], store);
+        var cache = new ArtifactSet(target.Descriptor, [package], store);
         Assert.True(cache.TryGet("kernel/stored", out var first));
         Assert.Equal(new byte[] { 1 }, first.ToArray());
         Assert.Equal(1, cache.FallbackHits);

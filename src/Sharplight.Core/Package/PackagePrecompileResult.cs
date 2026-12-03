@@ -1,15 +1,16 @@
 namespace Sharplight.Package;
 
-/// <summary>What <see cref="PackagePrecompiler"/> compiled and stored.</summary>
+/// <summary>What <see cref="PackageTools.PrecompileAsync"/> compiled and stored.</summary>
 /// <param name="PackagePath">The package.</param>
 /// <param name="Devices">Per device: the portable and device-specific stage.</param>
-/// <param name="Skipped">Providers and devices that were skipped, with the reason; failed devices are among them (<see cref="Failures"/>).</param>
+/// <param name="Skipped">Providers, devices and profiles that were skipped, with the reason; those whose compilation failed have
+/// <see cref="SkippedProvider.Failed"/> set (a run with any did not do all it was asked).</param>
 /// <param name="StoredSets">Descriptors (formatted) of the artifact sets written into the package.</param>
 /// <param name="UnchangedSets">Descriptors of produced sets the package already held unchanged.</param>
 /// <param name="StoredBytes">Bytes of artifact entries written.</param>
 /// <param name="PackageBytes">Size of the package afterwards.</param>
 /// <param name="Elapsed">Total time.</param>
-public sealed record PackagePrecompileReport(
+public sealed record PackagePrecompileResult(
     string PackagePath,
     IReadOnlyList<DevicePrecompileResult> Devices,
     IReadOnlyList<SkippedProvider> Skipped,
@@ -17,8 +18,4 @@ public sealed record PackagePrecompileReport(
     IReadOnlyList<string> UnchangedSets,
     long StoredBytes,
     long PackageBytes,
-    TimeSpan Elapsed)
-{
-    /// <summary>The devices and profiles whose compilation failed (<see cref="SkippedProvider.Failed"/>): a run with any did not do all it was asked.</summary>
-    public IReadOnlyList<SkippedProvider> Failures => [.. Skipped.Where(s => s.Failed)];
-}
+    TimeSpan Elapsed);

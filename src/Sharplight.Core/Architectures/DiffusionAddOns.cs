@@ -144,7 +144,7 @@ internal static class DiffusionAddOns
             OwnedResources = resources,
             Path = primary.Path,
             FormatData = primary.FormatData,
-            CompilationCaches = primary.CompilationCaches,
+            Artifacts = primary.Artifacts,
         };
     }
 

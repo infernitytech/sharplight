@@ -108,7 +108,7 @@ public class InklingFamilyServingTests
         string package = Path.Combine(folder, $"inkling2-{Guid.NewGuid():N}.slm");
         try
         {
-            TestHost.Converter.Convert(hf, package);
+            TestHost.Packages.Convert(hf, package);
             int[] prompt = [.. Enumerable.Range(0, 40).Select(i => 10 + (i * 37 % 900))];
             float[] Logits(string path)
             {

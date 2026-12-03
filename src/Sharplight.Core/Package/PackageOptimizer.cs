@@ -8,10 +8,10 @@ namespace Sharplight.Package;
 /// Runs the device-independent graph optimization phase (<see cref="GraphOptimizer"/>) over the stored definition of an existing
 /// package and writes the result, in place or as a new package: for packages converted with an older pipeline (or with the phase
 /// disabled), so loading them no longer repeats the work. Weights, states, metadata, the model description and attachments are
-/// carried over unchanged; precompiled artifact sets are kept unless <see cref="PackageOptimizeOptions.KeepArtifacts"/> is off.
+/// carried over unchanged; precompiled artifact sets are kept unless <see cref="PackageWriteOptions.KeepArtifacts"/> is off.
 /// A package that already carries the pipeline's id is left as it is unless <see cref="PackageOptimizeOptions.Force"/> is set.
 /// </summary>
-public static class PackageOptimizer
+internal static class PackageOptimizer
 {
     /// <summary>Optimizes <paramref name="path"/> and writes the result.</summary>
     /// <param name="path">The existing package.</param>
@@ -20,11 +20,16 @@ public static class PackageOptimizer
     /// input package in place; the input is only replaced after the new package was written completely.
     /// </param>
     /// <param name="options">Options, or <see langword="null"/> for the defaults.</param>
+    /// <param name="progress">Receives messages, or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Cancels before the write and between weights.</param>
     /// <exception cref="FileNotFoundException">The package does not exist.</exception>
     /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
-    public static PackageOptimizeResult Optimize(string path, string? destinationPath = null, PackageOptimizeOptions? options = null)
+    public static PackageOptimizeResult Optimize(string path, string? destinationPath, PackageOptimizeOptions? options, IProgress<PackageProgress>? progress,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         options ??= new PackageOptimizeOptions();
+        var log = PackageProgress.Log(progress);
         var optimizer = options.Optimizer ?? GraphOptimizer.Default;
         bool inPlace = destinationPath is null || Path.GetFullPath(destinationPath) == Path.GetFullPath(path);
         var file = new PackageFile(path);
@@ -38,7 +43,7 @@ public static class PackageOptimizer
             }
 
             var optimization = optimizer.Optimize(file.Definition);
-            var artifacts = ReadArtifacts(path, file.ArtifactSets.Count, options);
+            var artifacts = ReadArtifacts(path, file.ArtifactSets.Count, options, log);
             var stopwatch = Stopwatch.StartNew();
             var finalPath = inPlace ? path : destinationPath!;
             if (inPlace)
@@ -48,7 +53,7 @@ public static class PackageOptimizer
                 var temporary = path + ".optimized";
                 try
                 {
-                    ModelPackage.Save(temporary, optimization.Definition, artifacts, options.Log);
+                    ModelPackage.Save(temporary, optimization.Definition, artifacts, progress, cancellationToken);
                     file.Dispose();
                     File.Move(temporary, path, overwrite: true);
                 }
@@ -60,7 +65,7 @@ public static class PackageOptimizer
             }
             else
             {
-                ModelPackage.Save(destinationPath!, optimization.Definition, artifacts, options.Log);
+                ModelPackage.Save(destinationPath!, optimization.Definition, artifacts, progress, cancellationToken);
             }
 
             return new PackageOptimizeResult(finalPath, Optimized: true, optimizer.Id,
@@ -74,7 +79,7 @@ public static class PackageOptimizer
     }
 
     /// <summary>The package's artifact sets, read into memory so they survive closing the mapping, unless dropped.</summary>
-    private static IReadOnlyList<CompilationCache> ReadArtifacts(string path, int stored, PackageOptimizeOptions options)
+    private static IReadOnlyList<ArtifactSet> ReadArtifacts(string path, int stored, PackageWriteOptions options, Action<string>? log)
     {
         if (stored == 0)
         {
@@ -83,14 +88,14 @@ public static class PackageOptimizer
 
         if (!options.KeepArtifacts)
         {
-            options.Log?.Invoke($"Dropping the {stored} artifact set(s) of the package.");
+            log?.Invoke($"Dropping the {stored} artifact set(s) of the package.");
             return [];
         }
 
         var sets = ModelPackage.ReadArtifactSets(path);
         foreach (var set in sets)
         {
-            options.Log?.Invoke($"Keeping {ArtifactDescriptor.Format(set.Descriptor)} ({set.Entries.Count} entries)");
+            log?.Invoke($"Keeping {ArtifactDescriptor.Format(set.Descriptor)} ({set.Entries.Count} entries)");
         }
 
         return sets;

@@ -13,11 +13,11 @@ public static class ArtifactCompatibility
     private static readonly HashSet<ArtifactMismatchReason> s_staleReasons =
         [ArtifactMismatchReason.Driver, ArtifactMismatchReason.KernelAbi, ArtifactMismatchReason.Compiler];
 
-    /// <summary>Checks the artifact sets stored with a model (e.g. <c>ModelSource.CompilationCaches</c>) and the device's artifact store.</summary>
+    /// <summary>Checks the artifact sets stored with a model (e.g. <c>ModelSource.Artifacts</c>) and the device's artifact store.</summary>
     /// <param name="device">An opened device.</param>
     /// <param name="model">The model's stored sets, or <see langword="null"/> (a GGUF, Hugging Face or ONNX model: the store only).</param>
     /// <param name="includeStore">Whether to check the sets of the device's <see cref="IComputeDevice.ArtifactStore"/> too.</param>
-    public static ArtifactCompatibilityReport Check(IComputeDevice device, ICompilationCacheStore? model, bool includeStore = true)
+    public static ArtifactCompatibilityReport Check(IComputeDevice device, IArtifactSetStore? model, bool includeStore = true)
         => Check(device, model?.ArtifactSets.Select(s => s.Descriptor), includeStore);
 
     /// <summary>Checks artifact sets given by their descriptors (e.g. a package's <c>ArtifactSetInfo.Descriptor</c>) and the device's artifact store.</summary>
@@ -47,7 +47,7 @@ public static class ArtifactCompatibility
         }
 
         var outlook = targets.Select(t => new ArtifactTargetOutlook(t,
-            [.. sets.Where(s => s.Source == ArtifactSetSource.Model && s.Status == ArtifactSetStatus.Usable && UsedFor(device, s, t)).Select(s => s.Id).Reverse()],
+            [.. sets.Where(s => s.Source == ArtifactSetSource.Model && s.Status == ArtifactSetStatus.Usable && UsedFor(s, t)).Select(s => s.Id).Reverse()],
             storeIds.Contains(t.Id))).ToList();
         return new ArtifactCompatibilityReport(device.Info, sets, outlook);
     }
@@ -65,31 +65,11 @@ public static class ArtifactCompatibility
         return model.Where(s => s.Status == ArtifactSetStatus.Stale && !usable.Contains(s.Id)).Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
     }
 
-    /// <summary>The id a package gives a set: <see cref="ArtifactDescriptor.Id"/>, or the device target of a version 1 kernel set.</summary>
-    /// <param name="descriptor">The set's descriptor.</param>
-    public static string IdOf(IReadOnlyDictionary<string, string> descriptor)
-        => IsLegacy(descriptor) ? ArtifactDescriptor.Get(descriptor, ArtifactDescriptorKeys.Target) : ArtifactDescriptor.Id(descriptor);
-
-    private static bool IsLegacy(IReadOnlyDictionary<string, string> descriptor)
-        => ArtifactDescriptor.Get(descriptor, ArtifactDescriptorKeys.Tier) == ArtifactTiers.Mixed;
-
-    private static bool UsedFor(IComputeDevice device, ArtifactSetCompatibility set, ArtifactTarget target)
-        => set.Target == target || (set.Target is null && set.Tier == ArtifactTiers.Mixed && set.Provider == target.Provider && target.Provider == device.Info.Provider);
+    private static bool UsedFor(ArtifactSetCompatibility set, ArtifactTarget target) => set.Target == target;
 
     private static ArtifactSetCompatibility CheckModelSet(IComputeDevice device, IReadOnlyDictionary<string, string> descriptor)
     {
-        string id = IdOf(descriptor);
-        if (IsLegacy(descriptor))
-        {
-            // Version 1 kernel sets: consulted for every tier when their target is the device's v1 compilation target.
-            string target = ArtifactDescriptor.Get(descriptor, ArtifactDescriptorKeys.Target);
-            bool ours = ArtifactDescriptor.Get(descriptor, ArtifactDescriptorKeys.Provider) == device.Info.Provider && device.ArtifactTargets.Count > 0;
-            return ours && target == device.CompilationTarget
-                ? new(ArtifactSetSource.Model, id, descriptor, ArtifactSetStatus.Usable, null, [])
-                : new(ArtifactSetSource.Model, id, descriptor, ArtifactSetStatus.OtherDevice, null,
-                    [new ArtifactKeyMismatch(ArtifactDescriptorKeys.Target, ArtifactMismatchReason.CodeTarget, target, device.CompilationTarget)]);
-        }
-
+        string id = ArtifactDescriptor.Id(descriptor);
         return Classify(ArtifactSetSource.Model, id, device, descriptor, t => t.Matches(descriptor) && !CompilerDiffers(t, descriptor) ? [] : Differences(t, descriptor, ModelKeys(t)));
     }
 

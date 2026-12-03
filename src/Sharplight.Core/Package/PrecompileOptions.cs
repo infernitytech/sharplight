@@ -4,7 +4,7 @@ using Sharplight.Storage;
 
 namespace Sharplight.Package;
 
-/// <summary>How <see cref="PackagePrecompiler"/> compiles a package.</summary>
+/// <summary>How <see cref="PackageTools.PrecompileAsync"/> compiles a package.</summary>
 public sealed record PrecompileOptions
 {
     /// <summary>Default <see cref="ContextLength"/>.</summary>
@@ -75,14 +75,11 @@ public sealed record PrecompileOptions
     /// <summary>Device features never to use (see <c>DeviceFeatures</c>, case-insensitive); the stored code is keyed by the features in use.</summary>
     public IReadOnlySet<string> DisabledFeatures { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Receives progress messages, or <see langword="null"/>.</summary>
-    public Action<string>? Log { get; init; }
+    /// <summary>Receives the session's messages (set by the session from its progress receiver).</summary>
+    internal Action<string>? Log { get; init; }
 
-    /// <summary>
-    /// Receives structured progress of each graph's compilation (<see cref="LoadStage.Placing"/>, <see cref="LoadStage.Compiling"/>
-    /// with kernel counts); counts restart for every graph of the package (<see cref="LoadProgress.Detail"/> names the device).
-    /// </summary>
-    public IProgress<LoadProgress>? Progress { get; init; }
+    /// <summary>Receives each graph's kernel compilation progress (set by the session).</summary>
+    internal IProgress<LoadProgress>? Progress { get; init; }
 
     /// <summary>A copy with <see cref="Progress"/> replaced.</summary>
     internal PrecompileOptions WithProgress(IProgress<LoadProgress>? progress) => this with { Progress = progress };

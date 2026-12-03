@@ -90,7 +90,7 @@ public sealed class PackageInspectorTests
         Assert.Equal(SectionViews.HeaderKind, sections.Rows[0].Kind);
         Assert.Contains(sections.Rows, r => r.Kind == SectionViews.TableKind);
         Assert.Equal(["ARTS", "ARTS", "DEFN", "WDAT", "WIDX"],
-            sections.Rows.Where(r => ModelPackageReader.SectionKinds.Contains(r.Kind)).Select(r => r.Kind).Order(StringComparer.Ordinal));
+            sections.Rows.Where(r => ModelPackage.SectionKinds.Contains(r.Kind)).Select(r => r.Kind).Order(StringComparer.Ordinal));
         Assert.Equal(package.Info.FileSize, sections.Rows.Sum(r => r.Length));
         for (int i = 1; i < sections.Rows.Count; i++)
         {
@@ -115,7 +115,7 @@ public sealed class PackageInspectorTests
 
         using var tmp = new TempDir();
         var path = tmp.File("whisper.slm");
-        TestHost.Converter.Convert(source, path);
+        TestHost.Packages.Convert(source, path);
         var inspector = new PackageInspectorViewModel(path, null, () => { });
         Assert.True(await inspector.LoadAsync(), inspector.Error);
         var overview = inspector.Package!.Overview;
@@ -170,8 +170,8 @@ public sealed class PackageInspectorTests
     [Fact]
     public void EverySectionKindOfTheFormat_HasAView()
     {
-        Assert.NotEmpty(ModelPackageReader.SectionKinds);
-        foreach (var kind in ModelPackageReader.SectionKinds)
+        Assert.NotEmpty(ModelPackage.SectionKinds);
+        foreach (var kind in ModelPackage.SectionKinds)
         {
             var view = SectionViews.For(kind);
             Assert.True(view.IsDecoded, kind);

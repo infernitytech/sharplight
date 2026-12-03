@@ -42,7 +42,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `models/tiny-marlin-exllama-issue-184.tar.gz` (into `~/models/hf/quant/`). `QuantizedImportTests` / `QuantizedFormatsImportTests` run their GPU
   cases on `SHARPLIGHT_TEST_PROVIDER` (tests/Shared/TestGpu.cs), so `=cuda` checks them where Vulkan is unavailable.
 
-- Re-quantizing packages (#44, #245): `sharplight-convert quantize <slm> -t q4_k` (`PackageQuantizer`, rows by `CpuWeightRequantizer`) is
+- Re-quantizing packages (#44, #245): `sharplight-convert quantize <slm> -t q4_k` (`PackageTools.Quantize`, rows by `CpuWeightRequantizer`) is
   byte-identical to `llama-quantize --pure --allow-requantize`; `-t Q4_K_M` (mix names, `--mix` for names that are also types such as
   q6_k / q2_k / iq4_xs) applies `llama_tensor_get_type`'s rules (`QuantizationMix` / `QuantizationMixRules` on canonical names) and
   `--imatrix` (llama-imatrix GGUF or `.dat`, `ImportanceMatrixFile`) ggml's importance-weighted encoders. Checked byte for byte against

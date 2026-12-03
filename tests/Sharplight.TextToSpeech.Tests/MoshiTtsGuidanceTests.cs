@@ -271,7 +271,7 @@ public class MoshiTtsGuidanceTests
             var unguided = await synthesizer.SynthesizeAsync(text, seeded with { Voice = byPath.Voice == "reference" ? null : byPath.Voice, GuidanceScale = 1f }, ct);
             Assert.True(unguided.Audio.Samples.Length > 0);
 
-            TtsModels.Services.GetRequiredService<ModelConverter>().Convert(model, package);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(model, package);
             using var packaged = TtsModels.Load(TtsModels.Open(false), package);
             using var fromPackage = TtsModels.Synthesizer(packaged);
             var again = await fromPackage.SynthesizeAsync(text, seeded with { Voice = byPath.Voice == "reference" ? Path.Combine(model, "voice.wav") : byPath.Voice }, ct);
