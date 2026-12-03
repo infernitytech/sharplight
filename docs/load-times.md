@@ -2,7 +2,9 @@
 
 Wall-clock time of `sharplight <model> -p hi -n 1` (GGUF) and `sharplight-onnxrun <model> --provider vulkan --runs 1` (ONNX),
 including process start, on an RTX PRO 6000 (Vulkan), 32 logical CPUs, a GPU shared with other applications (so single numbers
-carry +-20 % noise). Phase timings come from `SHARPLIGHT_LOAD_TIMING=1`.
+carry +-20 % noise). Phase timings come from `SHARPLIGHT_LOAD_TIMING=1` (standard error) or `TaskLoadOptions.LoadTiming` (the load's `Log`;
+since #1105 also the providers' per-segment lines: lowering, kernels / pipelines, upload, record, streamed weights; device-level lines
+without compile options stay on standard error).
 
 - **Cold**: kernel cache empty (a temporary `XDG_DATA_HOME`, so the user's kernel cache (since 2026-11-15 the artifact store `~/.local/share/sharplight/artifacts`) is untouched; the
   driver's own shader cache stays warm because the SPIR-V is byte-identical to earlier runs).

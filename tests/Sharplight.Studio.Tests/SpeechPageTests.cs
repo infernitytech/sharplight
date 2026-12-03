@@ -5,6 +5,7 @@ using Sharplight.Studio.Models;
 using Sharplight.Studio.Tests.Fakes;
 using Sharplight.Studio.ViewModels;
 using Sharplight.Studio.ViewModels.Inference;
+using Sharplight.Studio.ViewModels.Inference.Parameters;
 using Sharplight.Studio.ViewModels.Speech;
 
 namespace Sharplight.Studio.Tests;
@@ -36,6 +37,13 @@ public sealed class SpeechPageTests
         model.Clients[typeof(ISpeechSynthesizer)] = client;
         services.Runtime.Add(model);
         return model;
+    }
+
+    private static void AddModel(TestServices services, string name, FakeSynthesizer client)
+    {
+        var model = new FakeModel(name) { Kind = ModelKinds.SpeechSynthesis };
+        model.Clients[typeof(ISpeechSynthesizer)] = client;
+        services.Runtime.Add(model);
     }
 
     private static async Task WaitFor(Func<bool> condition)
@@ -466,6 +474,83 @@ public sealed class SpeechPageTests
         await page.DeleteVoiceCommand.ExecuteAsync(null);
         Assert.Empty(page.VoiceLibrary.List());
         Assert.False(page.HasSavedVoices);
+    }
+
+    [Fact]
+    public async Task Speak_KyutaiTtsWithAudioPrefixVoices_RecordsAndSavesVoices_AndTakesAnyGuidance()
+    {
+        using var services = new TestServices();
+        var kyutai = new FakeSynthesizer("moshi") { VoiceArchitecture = "moshi-tts" };
+        AddModel(services, "tts-0.75b-en-public", kyutai);
+        services.Audio.OnRecorded = path => TestWav.Write(path, kyutai.Tone(2));
+        var page = new SpeakPageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        var guidance = page.Panel.Parameters.OfType<NumberParameterViewModel>().First(parameter => parameter.Key == "guidance");
+        await WaitFor(() => guidance.IsVisibleNow);
+
+        // Real CFG: any value from 1 (off), 2 by default; no diffusion steps.
+        Assert.True(page.Traits.Guidance);
+        Assert.False(page.Panel.Parameters.First(parameter => parameter.Key == "diffsteps").IsVisibleNow);
+        Assert.Equal(2.0, guidance.Value);
+        Assert.Equal((1.0, 5.0, 0.1), (guidance.Minimum, guidance.Maximum, guidance.Step));
+
+        // The voice: a recording of the microphone (the reference), saved as a voice of the model's family.
+        Assert.True(page.CanRecord);
+        await page.ToggleReferenceRecordingCommand.ExecuteAsync(null);
+        Assert.True(page.IsRecordingReference);
+        await page.ToggleReferenceRecordingCommand.ExecuteAsync(null);
+        string reference = page.Panel.GetText("reference");
+        Assert.True(File.Exists(reference));
+        page.VoiceName = "Me";
+        await WaitFor(() => page.SaveVoiceCommand.CanExecute(null));
+        await page.SaveVoiceCommand.ExecuteAsync(null);
+        Assert.Equal(48000, Assert.Single(kyutai.Cloned).Recording.FrameCount);
+        Assert.Equal(["Me"], page.VoiceLibrary.List("moshi-tts"));
+        Assert.True(page.HasSavedVoices);
+        Assert.True(page.Panel.Parameters.First(parameter => parameter.Key == "savedvoice").IsVisibleNow);
+
+        guidance.Value = 3.7;
+        page.InputText = "hello";
+        page.RunCommand.Execute(null);
+        await page.Queue.Items.Single().Completion.WaitAsync(TestContext.Current.CancellationToken);
+        var (_, options, _) = Assert.Single(kyutai.Requests);
+        Assert.Equal(3.7f, options!.GuidanceScale);
+        Assert.Equal("Me", options.Voice!.Profile!.Name);
+
+        // Without the saved voice the reference recording is the voice.
+        page.Panel.Parameters.OfType<ChoiceParameterViewModel>().First(parameter => parameter.Key == "savedvoice").Deserialize("");
+        page.RunCommand.Execute(null);
+        await WaitFor(() => kyutai.Requests.Count == 2);
+        Assert.Equal(48000, kyutai.Requests[1].Options!.Voice!.Recording!.FrameCount);
+    }
+
+    [Fact]
+    public async Task Speak_DistilledKyutaiTts_OffersOnlyItsGuidanceScales_AndNoSavedVoices()
+    {
+        using var services = new TestServices();
+        var kyutai = new FakeSynthesizer("moshi")
+        {
+            VoiceArchitecture = "moshi-tts",
+            OffersCloner = false,
+            GuidanceScales = [1f, 1.5f, 2f, 2.5f, 3f, 3.5f, 4f],
+            Voices = ["expresso/ex03-ex01_happy_001_channel1_334s.wav"],
+        };
+        AddModel(services, "tts-1.6b-en_fr", kyutai);
+        var page = new SpeakPageViewModel(services.Services, new FakeNavigator());
+        page.VoiceLibrary.Save(await kyutai.CreateVoiceAsync("Other", kyutai.Tone(1), cancellationToken: TestContext.Current.CancellationToken));
+        await page.ActivateAsync();
+        var guidance = page.Panel.Parameters.OfType<NumberParameterViewModel>().First(parameter => parameter.Key == "guidance");
+        await WaitFor(() => guidance.IsVisibleNow);
+
+        Assert.Equal((1.0, 4.0, 0.5), (guidance.Minimum, guidance.Maximum, guidance.Step));
+        Assert.Equal(2.0, guidance.Value);
+        guidance.Deserialize("9");
+        Assert.Equal(4.0, guidance.Value);
+
+        // Its voice encoder is not released: a saved voice of the family is not offered.
+        Assert.False(page.HasSavedVoices);
+        Assert.False(page.Panel.Parameters.First(parameter => parameter.Key == "savedvoice").IsVisibleNow);
+        Assert.True(page.Panel.Parameters.First(parameter => parameter.Key == "voice").IsVisibleNow);
     }
 
     [Fact]

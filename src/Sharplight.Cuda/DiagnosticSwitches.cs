@@ -53,6 +53,14 @@ internal static class DiagnosticSwitches
     public static bool LoadTiming { get; } = FeatureToggles.ReadBool("SHARPLIGHT_LOAD_TIMING") == true;
 
     /// <summary>
+    /// Where a compilation's [load] / [stream] lines go (#1105): the load's <see cref="CompileOptions.TimingLog"/> when it asks for them
+    /// (<see cref="Sharplight.Tasks.TaskLoadOptions.LoadTiming"/>), otherwise standard error with <c>SHARPLIGHT_LOAD_TIMING</c>, otherwise null.
+    /// </summary>
+    internal static Action<string>? TimingLog(CompileOptions? options) => options?.TimingLog ?? (LoadTiming ? StandardError : null);
+
+    private static readonly Action<string> StandardError = line => Console.Error.WriteLine(line);
+
+    /// <summary>
     /// <c>SHARPLIGHT_CUDA_NVRTC_SASS</c>: which kernels NVRTC also compiles to machine code (see NvrtcTranslator.CompilesSass): unset, the
     /// kernels that ask for it; <c>0</c> none (the driver compiles every kernel's PTX); <c>all</c> every kernel; <c>if:text</c> the kernels whose source contains the text
     /// (<c>if:a|b</c>: one of the texts).
