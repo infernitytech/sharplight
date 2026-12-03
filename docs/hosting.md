@@ -12,27 +12,37 @@ placement, fit planning and a status snapshot that health checks, dashboards and
 builder.Services.AddSharplight();                       // formats, architectures, execution providers, task layer
 builder.Services.AddSharplightHosting(options =>
 {
-    options.Reserve = 2L << 30;                          // keep 2 GiB free on every device
+    options.ReserveBytes = 2L << 30;                     // keep 2 GiB free on every device
     options.MaxLoadedModels = 3;                         // LRU eviction beyond three resident models
-    options.IdleTimeoutSeconds = 600;
+    options.Defaults.IdleTimeout = TimeSpan.FromMinutes(10);
     options.Models.Add(new HostedModelOptions { Name = "qwen3", Path = "/models/qwen3-4b.slm", Pinned = true });
-    options.Models.Add(new HostedModelOptions { Name = "bge", Path = "/models/bge-small.slm", Kind = ModelKind.Embedding, Lazy = true });
-    options.Models.Add(new HostedModelOptions { Name = "rerank", Path = "/models/bge-reranker.slm", Kind = ModelKind.Reranker, Lazy = true });
+    options.Models.Add(new HostedModelOptions { Name = "bge", Path = "/models/bge-small.slm", Kind = HostedModelKind.Embedding, Lazy = true });
+    options.Models.Add(new HostedModelOptions { Name = "rerank", Path = "/models/bge-reranker.slm", Kind = HostedModelKind.Reranker, Lazy = true });
 });
 builder.Services.AddSharplightServer();                 // optional: the OpenAI / Anthropic endpoints over the same host
 ```
 
-Or from a file: `services.AddSharplightHosting("hosting.json", options => options.Log = ...)`.
+Or from configuration, in the JSON form below (the keys of a `hosting` section of appsettings.json, environment variables such as
+`hosting__reserve=2G`, or a file of its own):
+
+```csharp
+builder.Services.AddSharplightHosting(builder.Configuration.GetSection("hosting"), options => options.Log = ...);
+builder.Services.AddSharplightHosting(new ConfigurationBuilder().AddJsonFile("hosting.json").Build());
+```
+
+The section is read when the options are first built (not at registration); its values keep their JSON meaning (`"2G"`, `"10m"`, enum names), a
+key it does not name keeps the value earlier configurations set, and an unknown key is an error naming it (so a key removed in 0.6 does not
+pass silently). `ModelHostingJson.Load/Parse/Serialize` read and write the same form for tools.
 
 | Service | What it is |
 |---|---|
-| `IModelHostManager` (`ModelHostManager`) | owns the `ModelHost`; `Register`, `LoadAsync`, `UnloadAsync`, `RemoveAsync`, `GetStatus`, `PlanFit` |
+| `IModelHostManager` | owns the `ModelHost`; `Register`, `LoadAsync`, `UnloadAsync`, `UnregisterAsync`, `GetStatus`, `PlanFit` |
 | `ModelHost` | the host itself: `AcquireAsync(name, kind)` returns a lease that keeps the model loaded while a request uses it |
 | `DeviceInventory` | the devices of the available execution providers (GPUs first), each opened once with the host's budget and disabled features |
 | `IModelPlacementPolicy` (`DefaultModelPlacementPolicy`) | picks the devices of a model each time it loads; replace it for other placement rules |
 | `IHostedModelLoaderFactory` (chat, embedding, reranker, task) | creates the loader of a model by kind; register another one to add a kind or override a built-in one (the last registered is asked first) |
 | `IHostedModelResolver` (optional) | on-demand models (`OnDemand = true`): names that are not registered are looked up here, e.g. every model of a local store |
-| hosted service | loads the non-lazy models when the application starts (`LoadStartupModels`) |
+| hosted service | loads the models that are not `lazy` when the application starts (`ModelHost.LoadStartupModelsAsync`) |
 
 The manager is a singleton: the container disposes it (unloading every model) before the device inventory (closing the devices).
 
@@ -40,14 +50,14 @@ The manager is a singleton: the container disposes it (unloading every model) be
 
 ```csharp
 var host = services.GetRequiredService<ModelHost>();
-using (var lease = await host.AcquireAsync("qwen3", ModelKind.Chat, cancellationToken))     // loads it if needed
+using (var lease = await host.AcquireAsync("qwen3", HostedModelKind.Chat, cancellationToken))     // loads it if needed
 {
-    var chat = ((IChatModel)lease.As<LoadedModel>()).Service;                              // ModelService
+    var chat = lease.As<IChatModel>().Service;                                             // ModelService
 }
 
-using (var lease = await host.AcquireAsync("bge", ModelKind.Embedding, cancellationToken))
+using (var lease = await host.AcquireAsync("bge", HostedModelKind.Embedding, cancellationToken))
 {
-    var embedder = ((ITaskClientModel)lease.As<LoadedModel>()).FindClient<ITextEmbedder>();  // ITextEmbedder
+    var embedder = lease.As<ITaskClientModel>().FindClient<ITextEmbedder>();               // ITextEmbedder
 }
 ```
 
@@ -59,7 +69,7 @@ can name it (`text-embedding`, `multi-vector-embedding`, `sparse-embedding`). A 
 one ColBERT file both as embedder and reranker, register it twice (an `embedding` and a `reranker` entry). A lease on any of them is an `ITaskClientModel`
 (`FindClient<ITextReranker>()`, `FindClient<ISpeechRecognizer>()` and the like). `TaskClientInstance` registers clients an application
 created itself. `task` models of kind `text-classification`, `zero-shot-classification` and `token-classification` (`ITextClassifier`,
-`IZeroShotTextClassifier`, `ITokenClassifier`) stay `Task` models and load with the same `TextEmbeddingLoadDefaults`; the server serves them on
+`IZeroShotTextClassifier`, `ITokenClassifier`) stay `TaskModel` models and load with the same `TextEmbeddingLoadDefaults`; the server serves them on
 `/v1/classify`, `/v1/classify/zero-shot` and `/v1/classify/tokens` (a model hosts one kind: register an NLI checkpoint twice to use it for
 both `text-classification` and `zero-shot-classification`); `entity-extraction` (GLiNER, `IEntityExtractor`) likewise on `/v1/classify/entities`.
 A `task` model without a `task` gets the kind its graphs prove (`TaskKindClients.DetectTaskKind`, #833): `entity-extraction` for a model with
@@ -68,16 +78,15 @@ and has to name its kind (text and zero-shot classifiers share the `classify` gr
 
 ## Options and the JSON form
 
-`ModelHostingOptions` binds from code or from JSON (`ModelHostingJson.Load/Parse/Serialize`: camelCase names, comments and
-trailing commas allowed, sizes as bytes or `"2G"`):
+`SharplightHostingOptions` binds from code, from configuration (above) or from JSON (`ModelHostingJson.Load/Parse/Serialize`: camelCase
+names, comments and trailing commas allowed, sizes as bytes or `"2G"`, spans as seconds or `"90s"` / `"10m"` / `"1h"` / `"00:10:00"`, unknown
+keys are errors):
 
 ```json
 {
   "reserve": "2G",
   "budget": null,
   "maxLoadedModels": 3,
-  "idleTimeoutSeconds": 600,
-  "lazy": false,
   "onDemand": false,
   "disabledFeatures": [],
   "defaults": {
@@ -88,11 +97,10 @@ trailing commas allowed, sizes as bytes or `"2G"`):
     "kvCacheTokens": null,
     "kvCacheType": null,
     "cpuOffload": false,
+    "lazy": false,
+    "idleTimeout": "10m",
     "experts": { "onDisk": false, "readDepth": null, "predictionLayers": 1 },
-    "stepFloor": "waves",
-    "stepRowsPerSequence": 48,
     "kvAdmission": "queue",
-    "stepShapeBuckets": true,
     "maxQueue": 64
   },
   "models": [
@@ -106,32 +114,33 @@ trailing commas allowed, sizes as bytes or `"2G"`):
 
 | Host setting | Meaning |
 |---|---|
-| `reserve` | memory kept free on every device for other applications (default 1 GiB); a model loads only when it fits with this to spare |
-| `budget` | cap on what the host uses of each GPU (default: what the driver reports as available) |
+| `reserve` | memory kept free on every device for other applications (`ReserveBytes`, default 1 GiB); a model loads only when it fits with this to spare |
+| `budget` | cap on what the host uses of each GPU (`BudgetBytes`, default: what the driver reports as available) |
 | `fitMemory` | which memory `PlanFit` counts as usable when the call gives no mode: `Installed` (default: the device's capacity, the whole RAM / VRAM where nothing else is known) or `Available` (only what is free now) |
 | `maxLoadedModels` | resident model limit (0 = none); loading another evicts the least recently used idle, unpinned model |
-| `idleTimeoutSeconds` | unload models idle this long (they reload on demand) |
-| `lazy` | models without their own `lazy` load on the first request instead of at startup |
 | `onDemand` | also serve the models of the registered `IHostedModelResolver` |
-| `restartExitCode` | exit the process with this code a few seconds (`restartExitDelaySeconds`, default 3) after a device loss that needs a process restart (CUDA sticky errors, below; default: keep serving) |
+| `restartExitCode` | exit the process with this code a few seconds (`restartExitDelay`, seconds or a span, default 3 s) after a device loss that needs a process restart (CUDA sticky errors, below; default: keep serving) |
 | `disabledFeatures` | device features no model may use (fallback testing, broken drivers) |
 | `cpuThreads` | threads of the CPU kernels (`DeviceOptions.Threads` of the CPU device the host opens, shared by its models and CPU offload; default one per logical processor or `SHARPLIGHT_CPU_THREADS`) |
-| `defaults` | per-model settings for models that do not set their own: device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type (`kvCacheType`; unset = the model's: f16, or `f8e4m3_b32` for checkpoints that declare an FP8 KV cache, docs/kv-cache.md), CPU offload, routed experts (`experts`, below), matrix precision (`matrixPrecision`, below; `reduced` is the old `reducedPrecision`), package graphs (`packageGraphs`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, `stepFloor`, `stepRowsPerSequence`, below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), step shape buckets (`stepShapeBuckets`, below), n-gram and MTP speculation, projector, chat template, JSON format hint (`responseFormatHint`, below) |
+| `defaults` | the tuning keys of the models that do not set their own (every key of a model entry except `name`, `path`, `kind`, `task`, `auxiliary`, `workers`, `description`, `disabledFeatures`; `HostedModelTuning`): load on the first request (`lazy`), idle unload (`idleTimeout`: seconds or a span, unset or 0 = never), `pinned`, device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type (`kvCacheType`; unset = the model's: f16, or `f8e4m3_b32` for checkpoints that declare an FP8 KV cache, docs/kv-cache.md), CPU offload, routed experts (`experts`, below; a model's `experts` overrides the defaults' member by member), matrix precision (`matrixPrecision`, below; `reduced` is the old `reducedPrecision`), package graphs (`packageGraphs`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), n-gram and MTP speculation, projector, chat template, JSON format hint (`responseFormatHint`, below) |
 
-Per model: `name`, `path`, `kind` (`chat` default, `embedding`, `reranker`, `task` with `task` = the task kind; optional for `embedding` /
-`reranker`, see above), `device`,
-`contextLength`, `batchTokens`, `slots`, `kvCacheTokens`, `kvCacheType`, `projector`, `chatTemplate`, `responseFormatHint`, `auxiliary` (files by role),
-`lazy`, `pinned`, `cpuOffload`, `experts` (below; each member it leaves null comes from the defaults' `experts`), `disabledFeatures` (device features this model must not use, on top of the host's), `matrixPrecision`, `packageGraphs`, `idleTimeoutSeconds`, `workers` (segment workers for the later pipeline stages), `description`. `HostedModelSettings.Resolve` merges a model with the defaults.
+Per model (`HostedModelOptions`): `name`, `path`, `kind` (`chat` default, `embedding`, `reranker`, `task` (`HostedModelKind.TaskModel`) with `task` = the
+task kind; optional for `embedding` / `reranker`, see above), `auxiliary` (files by role), `workers` (segment workers for the later pipeline stages),
+`description`, `disabledFeatures` (device features this model must not use, on top of the host's; e.g. `block_scaled_fp8`, was `blockScaledFp8: false`), and every tuning key of `defaults` (one shape, `HostedModelTuning`: `device`, `contextLength`, `batchTokens`, `slots`, `microBatches`,
+`kvCacheTokens`, `kvCacheType`, `projector`, `chatTemplate`, `responseFormatHint`, `lazy`, `pinned`, `cpuOffload`, `experts`, `matrixPrecision`, `packageGraphs`, `idleTimeout`,
+`maxQueue`, `prefillChunk`, `prefixCache`, `kvStateSnapshots`, `kvWindowSlots`, `stepTokens`, `minStepTokens`,
+`kvAdmission`, `ngramDraftTokens`, `mtpDraftTokens`, `draftMinConfidence`, `speculationMaxBatch`). A model's unset key takes the
+default's, an unset default the built-in value; `HostedModelSettings.Resolve` merges them into the resolved, read-only settings.
 
-`slots` of a `task` model with `task` `speech-to-speech` (Moshi; #876) is its number of concurrent conversations, default 1 (the defaults' `slots` do not
-apply): the loader creates that many `ISpeechConversation` clients over the one loaded model (shared weights; each holds its own temporal-transformer
+`slots` of a `task` model with `task` `speech-to-speech` (Moshi; #876) is its number of concurrent conversations: the model's `slots`, else the defaults' `slots`,
+else 1: the loader creates that many `ISpeechConversation` clients over the one loaded model (shared weights; each holds its own temporal-transformer
 state and codec graphs, so memory grows per slot). `/v1/audio/conversation` takes a free client per request and refuses
-with 429 `model_busy` when none frees up within `AudioModels.ConversationQueueTimeout` (default 30 s).
+with 429 `model_busy` when none frees up within `AudioApiOptions.ConversationQueueTimeout` (default 30 s).
 
-`slots` of a `task` model with `task` `speech-recognition` (#979) is likewise its number of concurrent live transcriptions, default 1 (the defaults'
-`slots` do not apply): that many `ISpeechRecognizer` clients over the one loaded model. They share the weights; each compiles its own graphs on its first
+`slots` of a `task` model with `task` `speech-recognition` (#979) is likewise its number of concurrent live transcriptions (the model's `slots`, else
+the defaults', else 1): that many `ISpeechRecognizer` clients over the one loaded model. They share the weights; each compiles its own graphs on its first
 request (encoder, decoder with its KV caches, feature front end) and holds its own decoding state. The `/v1/audio/transcriptions` WebSocket takes a free
-client per connection (429 `model_busy` after `AudioModels.LiveTranscriptionQueueTimeout`); uploads take no client of their own but run on the least busy
+client per connection (429 `model_busy` after `AudioApiOptions.LiveTranscriptionQueueTimeout`); uploads take no client of their own but run on the least busy
 one (no live transcription and the fewest uploads in flight; sequential uploads stay on the first client, so idle slots compile nothing). For both
 kinds the file-size estimate of the footprint (weights plus a quarter for activations and state plus 256 MiB) counts the activation part once per slot.
 
@@ -146,8 +155,8 @@ Typed load options (#497, #1081; `TaskLoadOptions` properties of the same names,
 |---|---|---|
 | `matrixPrecision` (defaults or per model) | `strict` | products of f32-weight matmuls, convolutions and attention: `strict` as accurate as f32, `fast` TF32-class accuracy for speed (opt-in), `reduced` plain f16 products, quantized activations everywhere and 16-bit caches / recurrent states where models support them (opt-in; was `reducedPrecision: true`), `full` f32-accurate activations on f16 / bf16 weights too. `SHARPLIGHT_MATRIX_PRECISION` overrides it |
 | `experts.onDisk` (defaults or per model; `TaskLoadOptions.Experts.OnDisk`) | `false` | with `cpuOffload`: routed experts that fit neither the GPU nor host memory stay in the model file and are read on demand (was `expertsOnDisk`) |
-| `experts.cacheGiB` (defaults or per model) | sized from free memory | with `experts.onDisk`: GiB of host memory for the expert cache (was the per-model `expertCacheGiB`) |
-| `experts.hostReserveGiB` (defaults or per model) | `4` | with `experts.onDisk`: host memory kept free beside the cache. `SHARPLIGHT_EXPERT_HOST_RESERVE_MIB` overrides it |
+| `experts.cache` (defaults or per model; bytes or `"24G"`) | sized from free memory | with `experts.onDisk`: host memory for the expert cache (was the per-model `expertCacheGiB`, in GiB) |
+| `experts.hostReserve` (defaults or per model; bytes or `"4G"`) | `4G` | with `experts.onDisk`: host memory kept free beside the cache. `SHARPLIGHT_EXPERT_HOST_RESERVE_MIB` overrides it |
 | `experts.readDepth` (defaults or per model) | reader's own | with `experts.onDisk`: reads of experts in flight at most (32 with io_uring, 8 threads; the store widens it up to 64 on high-latency storage, a depth set here is kept; was `expertReadDepth`). `SHARPLIGHT_EXPERT_READ_DEPTH` overrides it |
 | `experts.reader` (defaults or per model) | `auto` | with `experts.onDisk`: `auto` (io_uring on Linux, else threads), `ioUring` or `threads`. `SHARPLIGHT_EXPERT_READER` overrides it |
 | `experts.cachePolicy` (defaults or per model) | `frequency` | with `experts.onDisk`: which cached expert is evicted, `frequency` or `segmentedLru`. `SHARPLIGHT_EXPERT_CACHE_POLICY` overrides it |
@@ -161,9 +170,7 @@ Engine defaults that changed on 2026-11-23 (all can be set back):
 | Setting | Default | Meaning |
 |---|---|---|
 | block-scaled FP8 (device feature `block_scaled_fp8`; turn it off with the host's or a model's `disabledFeatures`, was `blockScaledFp8`) | on | models with block-scaled E4M3 weights run their prompt-sized products on the block-scaled MMA with power-of-two scales where the device has it (CUDA, compute capability 12.x): about 2 % more serving throughput at 64 streams, perplexity +0.3 to +0.8 % against the checkpoints' f32 scales, the form vLLM uses by default. Disabling the feature keeps the f32 scales. No effect on other models and devices (docs/cuda.md, "Block-scaled FP8 by default"). `SHARPLIGHT_FP8_BLOCK_SCALED=1\|0` overrides it for the process |
-| `stepFloor` (defaults; `EngineOptions.StepFloor`) | `waves` | when the `minStepTokens` floor of the load-adaptive step budget applies: `waves` only while no sequence decodes (at 16 closed-loop streams TTFT p50 -22 to -28 %, ITL p99 -20 to -28 %, throughput unchanged for a dense FP8 model and -1.7 % for gpt-oss-20b; neutral at 64 streams; benchmarks.md §93.4), `always` every step (the earlier default), `full` the whole budget while some sequence decodes (lowest ITL tail, longest TTFT). `SHARPLIGHT_STEP_FLOOR_WAVES=1\|0\|full` overrides it for the process |
-| `stepRowsPerSequence` (defaults; `EngineOptions.BatchTokensPerSequence`) | `48` (was 32) | prompt rows per sequence holding a slot that a step may carry while some sequence decodes (rounded up to a 128-row token tile: 768 rows at 16 slots). At 16 closed-loop streams against 32: ITL p95 about halved (gpt-oss-20b 20-22 → 12 ms, Qwen3-8B-FP8 25 → 15 ms), throughput +1 % on gpt-oss-20b and unchanged on Qwen3-8B-FP8, TTFT p50 +20 ms and closed-loop ITL p99 +25 % (benchmarks.md §100.1, §101). At 64 streams the budget is the whole step either way. `SHARPLIGHT_STEP_ROWS_PER_SEQUENCE=n` overrides it for the process |
-| `EngineOptions.PricedPromptChunks` (engine option, no hosting key yet) | on (2026-11-26) | while some sequence decodes, the engine prices the prompt rows of its own steps (their time over the decode-only step of the same decode rows, per row, measured per token-tile count of the step) and takes `EngineOptions.SmallChunkRowsPerSequence` (16, 256 rows at 16 slots) instead of `stepRowsPerSequence` rows per slot when those rows cost at least 10 % less per row in steps of the smaller budget's tile count than in steps of the larger one's (both measured; until then, and at 64 streams where both sizes are compute-bound, it stays at `stepRowsPerSequence`). Dense models, whose prompt rows ride the decode step's weight reads (Qwen3-8B-FP8: 33 µs per prompt row at 16 + 240 rows against 52 µs at 16 + 752), get shorter prompt-bearing steps: at 16 closed-loop streams ITL p99 ~48 → ~23 ms at equal throughput and lower TTFT (benchmarks.md §113). Mixture-of-experts models, whose larger chunks are as cheap or cheaper per row, keep `stepRowsPerSequence` |
+| `EngineOptions.PricedPromptChunks` (engine option, no hosting key yet) | on (2026-11-26) | while some sequence decodes, the engine prices the prompt rows of its own steps (their time over the decode-only step of the same decode rows, per row, measured per token-tile count of the step) and takes `EngineOptions.SmallChunkRowsPerSequence` (16, 256 rows at 16 slots) instead of the `SHARPLIGHT_STEP_ROWS_PER_SEQUENCE` rows per slot when those rows cost at least 10 % less per row in steps of the smaller budget's tile count than in steps of the larger one's (both measured; until then, and at 64 streams where both sizes are compute-bound, it stays at that size). Dense models, whose prompt rows ride the decode step's weight reads (Qwen3-8B-FP8: 33 µs per prompt row at 16 + 240 rows against 52 µs at 16 + 752), get shorter prompt-bearing steps: at 16 closed-loop streams ITL p99 ~48 → ~23 ms at equal throughput and lower TTFT (benchmarks.md §113). Mixture-of-experts models, whose larger chunks are as cheap or cheaper per row, keep that size |
 
 `kvAdmission` (defaults; `EngineOptions.KvAdmission`, `serve --kv-admission`, `SHARPLIGHT_KV_ADMISSION=queue|preempt`): what a paged KV cache
 does when it runs short. `queue` (default) admits a request only with room for its prompt and up to 64 tokens of growth, so new requests wait
@@ -172,13 +179,7 @@ need blocks, as vLLM does: at KV saturation a lower time to first token for some
 100,480 tokens: TTFT p50 1.9 against 3.9 s, -4 % tok/s; docs/kv-cache.md 2.5, benchmarks.md §109). Both admit the same requests while the pool
 has room.
 
-`stepShapeBuckets` (defaults; `EngineOptions.StepShapeBuckets`, default on): prompt-bearing steps may be padded to 64-row shape buckets so
-that the device replays a recorded step (a CUDA graph, Vulkan command buffers) instead of recording a new shape (benchmarks.md §114). The engine
-pads only on devices that record step shapes (`ICompiledSegment.RecordsShapes`: not the CPU) and, with `EngineOptions.PricedStepShapes`
-(default on, `SHARPLIGHT_STEP_SHAPE_PRICED=0|1`), only where the pad rows cost no more than a recording, both measured on its own steps (#651:
-on a GPU that prefills ~60 tokens per second, 4 new prompt tokens after a prefix-cache hit padded to 64 rows cost about a second of TTFT).
-`false` runs every step at its exact shape. The step profile (`SHARPLIGHT_STEP_PROFILE`) shows each step's `pad_rows` and the
-price after it (`shape_row_ms` per row, `shape_record_ms` per recording; empty until both were measured).
+The step floor policy, the prompt rows per sequence and the shape buckets are not hosting keys; they are process-wide feature toggles (the `featureToggles` section, or `--toggle NAME=VALUE` on the CLI and bench tools): `SHARPLIGHT_STEP_FLOOR_WAVES=1|0|full` (`waves`, `always`, `full`; default `waves`), `SHARPLIGHT_STEP_ROWS_PER_SEQUENCE=n` (default 48) and `SHARPLIGHT_STEP_SHAPE_BUCKETS=0|1` (default on: prompt-bearing steps may be padded to 64-row shape buckets so that the device replays a recorded step; the pad rows are priced, `SHARPLIGHT_STEP_SHAPE_PRICED=0|1`). The step profile (`SHARPLIGHT_STEP_PROFILE`) shows each step's `pad_rows` and the price after it (`shape_row_ms` per row, `shape_record_ms` per recording; empty until both were measured).
 
 Delegates that are not part of the JSON form: `Log` (load, unload and eviction messages; default the manager's `ILogger`),
 `ConfigureLoad` (adjust each model's load options: progress, logging, compilation artifacts) and `ConfigureChat` (adjust each chat
@@ -207,7 +208,7 @@ per pipeline stage over workers or several local GPUs while each lane keeps at l
 §274.1, §286); `1` forces one lane.
 
 A model whose device was lost (`LoadedModel.DeviceLost`, #668) is unloaded by the host at its next request or idle sweep, pinned or not;
-`ModelHostManager` then retires the lost device from the `DeviceInventory` (`ModelHostOptions.DeviceLost` → `DeviceInventory.Retire`), so the
+the manager then retires the lost device from the `DeviceInventory` (`ModelHostOptions.DeviceLost` → `DeviceInventory.Retire`), so the
 reload opens a new one. The requests that ran on it ended with `DeviceLostException` (HTTP 503); the model's status keeps the loss as its
 `error` until it loads again. Other models on the same device find out with their own next step, fail those requests and are reloaded the same
 way. Adopted models (`ModelHost.Adopt`) cannot be reloaded by the host: they stay and keep rejecting requests with the loss until their owner
@@ -221,7 +222,7 @@ quickly and the model's status `error` says to restart; a supervisor should rest
 working, and the status / metrics leave the lost device's memory out. Other processes are not affected.
 
 Such a loss is machine-readable (#744): the exception has `DeviceLostException.RequiresRestart` set, and the host records it once per device
-(`ModelHost.RestartRequired` / `RestartRequiredLosses`, `ModelHostOptions.RestartRequired` callback). `ModelHostManager` opens a retired device
+(`ModelHost.RestartRequired`: the losses, one per device, empty while none; `ModelHostOptions.RestartRequired` callback). The manager opens a retired device
 again right after the loss, so the signal appears also when the idle sweep (not a request) unloaded the model. It shows in
 
 - `HostStatus.RestartRequired` / `RestartReason` and `DeviceStatus.RestartRequired` (JSON `restartRequired`, `restartReason`);
@@ -229,8 +230,8 @@ again right after the loss, so the signal appears also when the idle sweep (not 
   the `device` (`cuda:0`) and the `error`. Liveness fails on purpose, so that Kubernetes restarts the pod;
 - the metric `sharplight_restart_required` (0 / 1).
 
-With `"restartExitCode": 75` (`ModelHostingOptions.RestartExitCode`, `serve --restart-exit-code 75`) the process exits with that code
-`restartExitDelaySeconds` (default 3) after the loss, so that systemd (`Restart=on-failure`) or another supervisor starts it again; the delay
+With `"restartExitCode": 75` (`SharplightHostingOptions.RestartExitCode`, `serve --restart-exit-code 75`) the process exits with that code
+`restartExitDelay` (seconds or a span, default 3 s) after the loss, so that systemd (`Restart=on-failure`) or another supervisor starts it again; the delay
 lets the requests that failed with the loss be answered first. Without it (default) the server keeps serving the models of other devices.
 
 The placement is decided each time a model loads, so `auto` follows the memory that is free at that moment. With `cpuOffload` a
@@ -248,14 +249,14 @@ embedding, reranker and task models are sized from their files (weights plus a q
   depth, active sequences, slots, recent tokens per second, requests and token counts;
 - totals: loaded models, queue depth, active sequences, tokens per second; the reserve and the resident model limit.
 
-`PlanFit(footprint, device, cpuOffload)` answers whether a model of a given footprint would load on the named devices now, as the
+`PlanFit(footprint, placement)` (`FitPlacement`: device, CPU offload, experts on disk, memory mode) answers whether a model of a given footprint would load on the named devices now, as the
 host admits a load: fits, fits after unloading idle models (which ones), needs CPU offload (which share) or does not fit. It is the
 same `FitPlanner` Studio uses for its fit badges.
 
 Devices the host has not opened yet are read live through `IExecutionProvider.QueryMemory` (#642), without opening them: the CPU's
 available memory (Linux: MemAvailable within the process's cgroup limit; macOS: free, inactive and purgeable pages; Windows: free physical
 memory within the job object's limit), CUDA GPUs' free memory from NVML (no CUDA context), Vulkan's VK_EXT_memory_budget of the
-largest device-local heap; Metal and remote providers return null, which falls back to the installed memory. `PlanFit(..., memoryMode)` /
+largest device-local heap; Metal and remote providers return null, which falls back to the installed memory. `FitPlacement.MemoryMode` /
 `fitMemory` choose what `DeviceMemory.UsableBytes` (the "fits this machine" figure, also the `auto` GPU choice) counts:
 `FitMemoryMode.Installed` the capacity once the host's own models are unloaded (the installed RAM / VRAM where nothing else is known),
 `FitMemoryMode.Available` only the free memory, what other applications hold taken off. Where the free
@@ -267,8 +268,8 @@ Residency* ("Fit estimates count only free memory").
 registering anything. Of a GGUF model the start of the file is enough (metadata and tensor table, usually a few MB; the starts of every
 shard and of the projector where there are any), so a partial download, or the first bytes of a file saved under its name, can be planned:
 the footprint equals the complete file's. Rows per step chosen automatically (`batchTokens` 0) count at their minimum, as a load
-shrinks to it before it fails. Without a file, plan the bytes of a range request (`GgufHeaderProbe.ReadTensorTable`
-returns null while a prefix is too short):
+shrinks to it before it fails. Without a file, plan the bytes of a range request (the GGUF importer's `Inspect` on
+`ModelInspectionSource.FromFiles` reports no `WeightTypes` while a prefix is too short):
 
 ```csharp
 var source = GgufImporter.OpenHeader([prefix]);   // the first bytes of every shard
@@ -296,11 +297,11 @@ smaller model on a weaker Windows or Linux PC. It is what Studio's welcome flow 
   `ContextHeadroom` add KV cache room to figures without a context part. The result lists the models with their device, memory, download
   (dependencies counted once) and time, a reason text, or why nothing fits (`DiskTooSmall`).
 - `FootprintEstimate.Approximate(...)` turns a download size (and dimensions when known) into a conservative `ModelFootprint` for
-  `PlanFit(footprint, ...)`; `ContextSizer` searches the longest context that fits; `FitAdvice` reads expert offload and experts on disk
+  `PlanFit(footprint, new FitPlacement { Device = ..., CpuOffload = ... })`; `ContextSizer` searches the longest context that fits; `FitAdvice` reads expert offload and experts on disk
   out of a `FitReport`.
 - `FitSuggestions(devices, residents, reserveBytes)` (#742) finds what makes a model fit. Devices are `FitDevice`s (id, GPU, split choice
   with its member ids, unified memory; the first is the default), residents `ResidentUsage`s; footprints come from the caller's estimator
-  `Func<FitSettings, CancellationToken, Task<ModelFootprint>>` over a `FitSettings` (device, context, KV cache type, slots, CPU offload,
+  `Func<FitConfiguration, CancellationToken, Task<ModelFootprint>>` over a `FitConfiguration` (device, context, KV cache type, slots, CPU offload,
   experts on disk). `Query` / `Plan` / `PlanDownload` (single device or the split, whichever fits better) / `GpuBytes`; `SuggestAsync`
   returns `FitChange`s (CPU offload, experts on disk, the smallest shorter context, a smaller KV cache, one slot, the split; each the
   smallest change that fits, else the one that improves the verdict most), `SizeContextAsync` the longest contexts on the device and with
@@ -309,9 +310,9 @@ smaller model on a weaker Windows or Linux PC. It is what Studio's welcome flow 
 
 ```csharp
 var fit = new FitSuggestions([new FitDevice("vulkan:0", IsGpu: true), new FitDevice("cpu:0", IsGpu: false)], reserveBytes: 512L << 20);
-var settings = new FitSettings("vulkan:0", ContextLength: 32768, KvCacheType: "f16", Slots: 4);
+var settings = new FitConfiguration("vulkan:0", ContextLength: 32768, KvCacheType: "f16", Slots: 4);
 // Options(s): the HostedModelOptions the model would be hosted with, with s's context, KV cache type and slots.
-Func<FitSettings, CancellationToken, Task<ModelFootprint>> estimate = (s, ct) => Task.FromResult(manager.PlanFit(Options(s), ct).Footprint);
+Func<FitConfiguration, CancellationToken, Task<ModelFootprint>> estimate = (s, ct) => Task.FromResult(manager.PlanFit(Options(s), ct).Footprint);
 var report = fit.Plan(await estimate(settings, default), settings, memory);
 foreach (var change in await fit.SuggestAsync(settings, report, memory, estimate, default))
     Console.WriteLine($"{change.Kind}: {change.Verdict}, {change.Footprint.Total >> 20} MiB");

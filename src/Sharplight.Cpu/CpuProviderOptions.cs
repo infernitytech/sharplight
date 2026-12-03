@@ -4,9 +4,10 @@ namespace Sharplight.Cpu;
 public sealed class CpuProviderOptions
 {
     /// <summary>
-    /// The degree of parallelism of the CPU kernels set when the provider opens its device, or <see langword="null"/> (default) to keep
-    /// the current one (<c>SHARPLIGHT_CPU_THREADS</c>, otherwise the logical processor count). A device opened with a <c>threads</c>
-    /// entry in <see cref="Runtime.DeviceOptions.Settings"/> uses that instead. The degree of parallelism is process-wide.
+    /// The provider's default degree of parallelism of the CPU kernels, set when it opens its device, or <see langword="null"/> (default)
+    /// to keep the current one (<c>SHARPLIGHT_CPU_THREADS</c>, otherwise the logical processor count). <see cref="Runtime.DeviceOptions.Threads"/>
+    /// of a device open takes precedence: this is the per-provider default (e.g. from configuration), that the per-open choice (e.g. a
+    /// host's <c>cpuThreads</c>). The degree of parallelism is process-wide.
     /// </summary>
     public int? Threads { get; set; }
 }

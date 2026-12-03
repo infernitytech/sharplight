@@ -1,4 +1,3 @@
-using System.Globalization;
 using Sharplight.Storage;
 
 namespace Sharplight.Runtime;
@@ -27,7 +26,7 @@ public sealed class DeviceOptions
     /// Features (see <see cref="DeviceFeatures"/>) the device must not use, even if detected. Disabled
     /// features are not enabled in the driver at all (e.g. no extension is requested).
     /// </summary>
-    public ISet<string> DisabledFeatures { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public ISet<string> DisabledFeatures { get; set; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     /// <summary>
     /// Caps on the device's memory below the hardware's (device heap, host-visible device memory, largest allocation, pinned host
     /// memory), combined with the <c>SHARPLIGHT_LIMIT_*</c> environment variables; see <see cref="DeviceMemoryLimits"/>.
@@ -41,43 +40,50 @@ public sealed class DeviceOptions
     /// </summary>
     public MatMulInputStatistics? MatMulInputStatistics { get; set; }
     /// <summary>
-    /// Feature toggles (switch name, with or without the <c>SHARPLIGHT_</c> prefix, and value, e.g. <c>NO_DUAL</c> = <c>1</c>) set for the
-    /// process when a provider opens the device (<see cref="Runtime.FeatureToggles.Apply"/>); they take precedence over the environment
-    /// variables of the same names. Toggles are process-wide: a toggle already read with another value makes the open fail.
-    /// </summary>
-    public IDictionary<string, string> FeatureToggles { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-    /// <summary>
-    /// CPU devices: worker threads of the CPU kernels, or null for the <see cref="Settings"/> key <c>threads</c>, else the provider's
-    /// default (the feature toggle <c>SHARPLIGHT_CPU_THREADS</c>, else one per logical processor). The kernels' thread count is process-wide:
-    /// the CPU device opened last sets it. Other providers ignore it.
+    /// CPU devices: worker threads of the CPU kernels, or null for the provider's default (<c>CpuProviderOptions.Threads</c>, else the
+    /// feature toggle <c>SHARPLIGHT_CPU_THREADS</c>, else one per logical processor). The kernels' thread count is process-wide: the CPU
+    /// device opened last sets it. Other providers ignore it.
     /// </summary>
     public int? Threads { get; set; }
-    /// <summary>Free-form provider settings (e.g. CPU "threads"; prefer the typed properties such as <see cref="Threads"/>).</summary>
-    public Dictionary<string, string> Settings { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// The longest stretch of GPU work handed to the device in one submission (see <see cref="DeviceInfo.SubmissionBudgetMs"/>), or null for
+    /// the budget the provider detected (the process override <c>SHARPLIGHT_SUBMISSION_BUDGET_MS</c> applies then). <see cref="TimeSpan.Zero"/>
+    /// turns the splitting off; negative values count as zero.
+    /// </summary>
+    public TimeSpan? SubmissionBudget { get; set; }
+    /// <summary>
+    /// The number of workgroups the device runs at once, a hint for kernels that size their grid by it (see
+    /// <see cref="DeviceInfo.ConcurrentWorkgroups"/>), or null for the value the provider detected (the process override
+    /// <c>SHARPLIGHT_CONCURRENT_WORKGROUPS</c> applies then); negative values count as zero.
+    /// </summary>
+    public int? ConcurrentWorkgroups { get; set; }
+    /// <summary>
+    /// Vulkan devices: the subgroup size the kernels are specialized for and the pipelines pinned to, or null for the driver's default. A
+    /// diagnostic (#748) to run the kernels of another GPU class (e.g. 32 on RADV, whose default is 64); it must be a power of two within the
+    /// device's range and needs <see cref="DeviceFeatures.SubgroupSizeControl"/>, or the open fails. Other providers ignore it.
+    /// </summary>
+    public int? SubgroupSize { get; set; }
+    /// <summary>
+    /// Vulkan devices: the workgroup (shared) memory in bytes kernels may use, capped at the device's limit, or null for the limit. A
+    /// diagnostic (#748) to mirror a GPU class with less shared memory (e.g. 16384 for PowerVR). Other providers ignore it.
+    /// </summary>
+    public int? MaxSharedMemoryBytes { get; set; }
 
     /// <summary>
-    /// The submission budget in milliseconds of the device: <paramref name="detected"/> unless the <see cref="Settings"/> key
-    /// <c>submission_budget_ms</c> or, without it, <c>SHARPLIGHT_SUBMISSION_BUDGET_MS</c> overrides it (negative values clamp to 0).
+    /// The submission budget in milliseconds of the device: <paramref name="detected"/> unless <see cref="SubmissionBudget"/> or, without it,
+    /// <c>SHARPLIGHT_SUBMISSION_BUDGET_MS</c> overrides it (negative values clamp to 0).
     /// </summary>
     /// <param name="detected">The budget the provider detected for the device.</param>
-    public double ResolveSubmissionBudgetMs(double detected)
-    {
-        string? text = Setting("submission_budget_ms", "SHARPLIGHT_SUBMISSION_BUDGET_MS");
-        return text is not null && double.TryParse(text, CultureInfo.InvariantCulture, out double ms) ? Math.Max(0, ms) : detected;
-    }
+    internal double ResolveSubmissionBudgetMs(double detected)
+        => SubmissionBudget is { } budget ? Math.Max(0, budget.TotalMilliseconds)
+            : Runtime.FeatureToggles.ReadDouble("SHARPLIGHT_SUBMISSION_BUDGET_MS") is { } ms ? Math.Max(0, ms) : detected;
 
     /// <summary>
-    /// The concurrent-workgroup hint of the device: <paramref name="detected"/> unless the <see cref="Settings"/> key
-    /// <c>concurrent_workgroups</c> or, without it, <c>SHARPLIGHT_CONCURRENT_WORKGROUPS</c> overrides it (negative values clamp to 0).
+    /// The concurrent-workgroup hint of the device: <paramref name="detected"/> unless <see cref="ConcurrentWorkgroups"/> or, without it,
+    /// <c>SHARPLIGHT_CONCURRENT_WORKGROUPS</c> overrides it (negative values clamp to 0).
     /// </summary>
     /// <param name="detected">The hint the provider detected for the device.</param>
-    public int ResolveConcurrentWorkgroups(int detected)
-    {
-        string? text = Setting("concurrent_workgroups", "SHARPLIGHT_CONCURRENT_WORKGROUPS");
-        return text is not null && int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int workgroups) ? Math.Max(0, workgroups) : detected;
-    }
-
-    private string? Setting(string key, string environmentVariable)
-        => Settings.TryGetValue(key, out var setting) ? setting
-            : global::Sharplight.Runtime.FeatureToggles.Read(environmentVariable) is { Length: > 0 } value ? value : null;
+    internal int ResolveConcurrentWorkgroups(int detected)
+        => ConcurrentWorkgroups is { } workgroups ? Math.Max(0, workgroups)
+            : Runtime.FeatureToggles.ReadInt("SHARPLIGHT_CONCURRENT_WORKGROUPS") is { } value ? Math.Max(0, value) : detected;
 }

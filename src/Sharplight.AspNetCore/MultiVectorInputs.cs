@@ -22,7 +22,7 @@ internal sealed class MultiVectorInputs
 
     /// <summary>Reads <c>input</c> for <paramref name="model"/>; the images stay encoded.</summary>
     /// <exception cref="ApiException">The input is malformed, has too many items or has images the model or the request cannot take (HTTP 400).</exception>
-    public static MultiVectorInputs Parse(JsonElement body, IMultiVectorEmbedder model, RetrievalModels models, bool query)
+    public static MultiVectorInputs Parse(JsonElement body, IMultiVectorEmbedder model, RetrievalApiOptions models, bool query)
     {
         var input = body.Get("input") ?? throw ApiException.BadRequest("'input' is required.", "input");
         var inputs = new MultiVectorInputs();
@@ -75,7 +75,7 @@ internal sealed class MultiVectorInputs
 
     /// <summary>Embeds the texts in one call and the images in groups of bounded decoded size; the results are in request order.</summary>
     /// <exception cref="ApiException">An image cannot be decoded (HTTP 400).</exception>
-    public async Task<MultiVectorEmbeddingResult> EmbedAsync(IMultiVectorEmbedder model, RetrievalModels models, MultiVectorEmbeddingOptions options, bool query,
+    public async Task<MultiVectorEmbeddingResult> EmbedAsync(IMultiVectorEmbedder model, RetrievalApiOptions models, MultiVectorEmbeddingOptions options, bool query,
         CancellationToken cancellationToken)
     {
         var embeddings = new MultiVectorEmbedding[_items.Count];

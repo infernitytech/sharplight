@@ -126,6 +126,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
 
 - `IModelImporter.Format` must be unique: `ModelImporterCatalog` keeps only the last importer per format name (#851: a second "gguf" importer
   dropped `GgufImporter` from every host). Importers sharing a container claim files through `Priority` + `CanOpen`, under a name of their own.
+- Importer conventions after #1089: format ids are kebab-case (`ModelFormats` in Core for the containers; a family importer names its own, e.g.
+  `pocket-tts`); renaming an id needs a `ModelFormats.Normalize` entry (packages record the id in their build record). The entry point is the
+  instance `IModelImporter.Open`; only `GgufImporter` / `HuggingFaceImporter` / `OnnxImporter` keep a static `Open`. Importer classes only DI
+  constructs are internal (tests via IVT). What Studio shows before a load comes from `IModelImporter.Inspect` (`ModelInspection`): a new importer
+  that recognizes a layout reports at least its `Kind`. Importers that read pickles take the container's `TorchCheckpointOptions` and change
+  per-file settings on a `TorchCheckpointOptions.CopyOf` copy, never on a private `new TorchCheckpointOptions()`.
 
 - Vision towers (mmproj): `ClipGgufMapping` maps each `clip.projector_type` onto the canonical `VisionParameters` keys that
   `VisionTowerGraph` / `VisionPreprocessor` / `Qwen35Multimodal` interpret; a new projector is usually a table entry plus a few keys.

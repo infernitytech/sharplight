@@ -17,7 +17,7 @@ public class RealModelTextGeneratorTests
 {
     private const string Prompt = "The capital of France is";
     private static readonly string ModelPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf");
-    private static readonly TextGenerationOptions Greedy = new() { MaxNewTokens = 12, Sampling = SamplingOptions.Greedy };
+    private static readonly TextGenerationOptions Greedy = new() { MaxTokens = 12, Sampling = SamplingOptions.Greedy };
 
     [Fact]
     public async Task TextGeneratorMatchesTheGeneratorThroughEveryEntryPoint()

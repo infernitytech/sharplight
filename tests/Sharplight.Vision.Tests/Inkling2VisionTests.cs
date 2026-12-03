@@ -92,7 +92,7 @@ public class Inkling2VisionTests
 
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         var generated = new Generator(session, model.Tokenizer, vision)
-            .Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = 4, Sampling = SamplingOptions.Greedy }).ToList();
+            .Generate(prompt, [image], new TextGenerationOptions { MaxTokens = 4, Sampling = SamplingOptions.Greedy }).ToList();
         Assert.Equal(4, generated.Count);
     }
 

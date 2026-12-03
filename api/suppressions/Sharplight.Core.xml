@@ -3,13 +3,6 @@
 <Suppressions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <Suppression>
     <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Architectures.Qwen35Multimodal</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
     <Target>T:Sharplight.Audio.AudioCodecGraphs</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -115,6 +108,27 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.DiffusionGenerator</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.DiffusionOptions</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.DiffusionUnmasking</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
     <Target>T:Sharplight.Llm.Embeddings.EmbeddingResult</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -143,6 +157,48 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Generator</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.InferenceSession</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.Chat.ChatFinishReason</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.Chat.ChatOutputParser</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.Chat.ChatOutputParserOptions</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.Chat.JsonClr</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
     <Target>T:Sharplight.Llm.Serving.DiffusionBatchDecoder</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -150,7 +206,154 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.EmbeddingRun</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.EncodedMedia</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
     <Target>T:Sharplight.Llm.Serving.EngineMetrics</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.Hosting.ChatModelInstance</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.Hosting.ModelKind</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.IBatchDecoder</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.ImagePrompts</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.IMediaEncoder</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.MediaContent</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.MultiSequenceDecoder</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.PromptContentKey</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.PromptLayout</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.PromptMedia</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.SamplingParams</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.SequenceInput</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.SessionBatchDecoder</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.Speculative.BlockDraftSpeculator</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.Speculative.ISpeculator</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.Speculative.MtpSpeculator</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.Speculative.NgramSpeculator</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.Speculative.SpeculationRequest</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Llm.Serving.StepFloorPolicy</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -185,34 +388,6 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Video.ApngVideoEncoder</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Video.GifVideoEncoder</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Vision.IImageSegmenter</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Vision.ImageClassification</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
     <Target>T:Sharplight.Vision.ImageLabelScore</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -220,84 +395,7 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Vision.ImageSegmentation</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Vision.IMultimodalArchitecture</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Vision.MultimodalContext</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Vision.MultimodalPrompt</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Vision.ObjectDetection</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Vision.PreprocessedImage</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Vision.SamParameters</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
     <Target>T:Sharplight.Vision.SegmentationOptions</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Vision.SemanticSegmentation</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Vision.TextRecognition</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Vision.VisionParameters</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0001</DiagnosticId>
-    <Target>T:Sharplight.Vision.VisionPreprocessor</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -353,6 +451,13 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>F:Sharplight.Runtime.FileCompilationCache.EnvironmentVariable</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>F:Sharplight.Runtime.PlacementOptions.DefaultReservePerSegment</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -395,21 +500,7 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Microsoft.Extensions.DependencyInjection.ModelServiceCollectionExtensions.&lt;G&gt;$7B30185E57B8298C6754F16C0BCF4773.AddMultimodalArchitecture``1</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Microsoft.Extensions.DependencyInjection.ModelServiceCollectionExtensions.AddModelLoader(Microsoft.Extensions.DependencyInjection.IServiceCollection)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Microsoft.Extensions.DependencyInjection.ModelServiceCollectionExtensions.AddMultimodalArchitecture``1(Microsoft.Extensions.DependencyInjection.IServiceCollection)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -473,13 +564,6 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Microsoft.Extensions.DependencyInjection.TaskServiceCollectionExtensions.&lt;G&gt;$7B30185E57B8298C6754F16C0BCF4773.AddImageSegmenter(System.Action{Sharplight.Tasks.TaskLoadOptions,System.IServiceProvider},System.Object)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Microsoft.Extensions.DependencyInjection.TaskServiceCollectionExtensions.&lt;G&gt;$7B30185E57B8298C6754F16C0BCF4773.AddImageSegmenter(System.Action{Sharplight.Tasks.TaskLoadOptions},System.Object)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -648,13 +732,6 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Microsoft.Extensions.DependencyInjection.TaskServiceCollectionExtensions.AddImageSegmenter(Microsoft.Extensions.DependencyInjection.IServiceCollection,System.Action{Sharplight.Tasks.TaskLoadOptions,System.IServiceProvider},System.Object)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Microsoft.Extensions.DependencyInjection.TaskServiceCollectionExtensions.AddImageSegmenter(Microsoft.Extensions.DependencyInjection.IServiceCollection,System.Action{Sharplight.Tasks.TaskLoadOptions},System.Object)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -864,62 +941,6 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Audio.AudioGenerationDefaults.#ctor(System.Int32,System.Nullable{System.Single},System.Boolean,System.Boolean,System.Boolean)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Audio.AudioGenerationDefaults.Deconstruct(System.Int32@,System.Nullable{System.Single}@,System.Boolean@,System.Boolean@,System.Boolean@)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Audio.AudioGenerationDefaults.get_SupportsLyrics</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Audio.AudioGenerationDefaults.get_SupportsNegativePrompt</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Audio.AudioGenerationDefaults.get_SupportsShift</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Audio.AudioGenerationDefaults.set_SupportsLyrics(System.Boolean)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Audio.AudioGenerationDefaults.set_SupportsNegativePrompt(System.Boolean)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Audio.AudioGenerationDefaults.set_SupportsShift(System.Boolean)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Audio.AudioGenerationOptions.get_DecoderNoise</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -963,20 +984,6 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Audio.AudioGenerationOptions.set_StepNoise(System.Collections.Generic.IReadOnlyList{System.ReadOnlyMemory{System.Single}})</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Audio.AudioGenerationUpdate.get_Audio</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Audio.AudioGenerationUpdate.set_Audio(Sharplight.Audio.AudioBuffer)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -1102,84 +1109,7 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.ImageGeneration.ImageGenerationDefaults.get_ClassifierFreeGuidance</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.ImageGeneration.ImageGenerationDefaults.get_ReferenceImages</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.ImageGeneration.ImageGenerationDefaults.set_ClassifierFreeGuidance(System.Boolean)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.ImageGeneration.ImageGenerationDefaults.set_ReferenceImages(System.Int32)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.ImageGeneration.ImageGenerationOptions.get_InitialNoise</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.ImageGeneration.ImageGenerationOptions.get_Refiner</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.ImageGeneration.ImageGenerationOptions.get_Scheduler</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.ImageGeneration.ImageGenerationOptions.set_Refiner(Sharplight.ImageGeneration.IImageGenerator)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.ImageGeneration.ImageGenerationOptions.set_Scheduler(System.String)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.ImageGeneration.ImageGenerationRequest.get_Strength</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Imaging.PngCodec.Decode(System.ReadOnlySpan{System.Byte})</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Imaging.PngCodec.Read(System.String)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -1207,20 +1137,6 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Llm.DiffusionGenerator.Generate(System.ReadOnlySpan{System.Int32},Sharplight.Llm.GenerationOptions,System.Action{System.ReadOnlyMemory{System.Int32}})</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Llm.DiffusionGenerator.Generate(System.String,Sharplight.Llm.GenerationOptions,System.Boolean)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Llm.Embeddings.ITextEmbedder.EmbedAsync(System.Collections.Generic.IReadOnlyList{System.String},Sharplight.Llm.Embeddings.TextEmbeddingOptions,System.Threading.CancellationToken)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -1236,34 +1152,6 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Llm.Embeddings.ITextReranker.RerankAsync(System.String,System.Collections.Generic.IReadOnlyList{System.String},Sharplight.Llm.Embeddings.RerankOptions,System.Threading.CancellationToken)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Llm.Generator.Generate(System.Int32[],Sharplight.Llm.GenerationOptions)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Llm.Generator.Generate(System.String,Sharplight.Llm.GenerationOptions,System.Boolean)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Llm.Generator.Generate(System.String,System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageInput},Sharplight.Llm.GenerationOptions,System.Boolean)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Llm.InferenceSession.Process(Sharplight.Vision.MultimodalPrompt,System.Collections.Generic.IReadOnlyList{System.Single[]})</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -1291,6 +1179,13 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.LlmLoadOptions.get_Sequences</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Llm.LlmLoadOptions.set_CancellationToken(System.Threading.CancellationToken)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -1298,7 +1193,35 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.LlmLoadOptions.set_Sequences(System.Int32)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.LlmModel.CreateDiffusionGenerator</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.LlmModel.CreateMtpSpeculator(System.Int32,System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.LlmModel.CreateSession(System.String,System.Nullable{System.Int64})</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -1403,7 +1326,210 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatChoice.get_Content</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatChoice.get_Error</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatChoice.get_Finish</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatChoice.set_Content(System.String)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatChoice.set_Error(System.String)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatEvent.#ctor(System.Int32,System.String,System.String,Sharplight.Llm.Serving.Chat.ToolCall,System.Collections.Generic.IReadOnlyList{Sharplight.Llm.Serving.TokenLogprob},System.Nullable{Sharplight.Llm.Serving.Chat.ChatFinishReason},System.Nullable{Sharplight.Llm.Serving.GenerationUsage},System.String,System.String,System.Nullable{Sharplight.Llm.Serving.GenerationTimings})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatEvent.Deconstruct(System.Int32@,System.String@,System.String@,Sharplight.Llm.Serving.Chat.ToolCall@,System.Collections.Generic.IReadOnlyList{Sharplight.Llm.Serving.TokenLogprob}@,System.Nullable{Sharplight.Llm.Serving.Chat.ChatFinishReason}@,System.Nullable{Sharplight.Llm.Serving.GenerationUsage}@,System.String@,System.String@,System.Nullable{Sharplight.Llm.Serving.GenerationTimings}@)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatEvent.get_Content</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatEvent.get_Error</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatEvent.get_Finish</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatEvent.set_Content(System.String)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatEvent.set_Error(System.String)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatRequest.get_Diffusion</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatRequest.get_EnableThinking</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatRequest.get_IgnoreEos</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatRequest.get_JsonMode</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatRequest.get_Sampling</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatRequest.get_ToolChoice</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatRequest.get_ToolChoiceFunction</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatRequest.set_Diffusion(Sharplight.Llm.DiffusionOptions)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatRequest.set_EnableThinking(System.Nullable{System.Boolean})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatRequest.set_IgnoreEos(System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatRequest.set_JsonMode(System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ChatRequest.set_ToolChoiceFunction(System.String)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.CompletionRequest.get_Diffusion</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.CompletionRequest.get_IgnoreEos</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Llm.Serving.Chat.CompletionRequest.get_PromptTokens</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.CompletionRequest.get_Sampling</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.CompletionRequest.set_Diffusion(Sharplight.Llm.DiffusionOptions)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.CompletionRequest.set_IgnoreEos(System.Boolean)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -1431,6 +1557,27 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ModelService.#ctor(Sharplight.Llm.Serving.InferenceEngine,System.String,Sharplight.Llm.Serving.Chat.ModelServiceOptions,Sharplight.Llm.Serving.ImagePrompts)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ModelService.StartChat(Sharplight.Llm.Serving.Chat.ChatRequest,System.Threading.CancellationToken)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Chat.ModelService.StartCompletion(Sharplight.Llm.Serving.Chat.CompletionRequest,System.Threading.CancellationToken)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Llm.Serving.Chat.ModelServiceOptions.{Clone}$</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -1452,14 +1599,56 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Llm.Serving.EncodedMedia.get_Embeddings</Target>
+    <Target>M:Sharplight.Llm.Serving.EngineOptions.{Clone}$</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Llm.Serving.EngineOptions.{Clone}$</Target>
+    <Target>M:Sharplight.Llm.Serving.EngineOptions.get_BatchTokensGranule</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.EngineOptions.get_BatchTokensPerSequence</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.EngineOptions.get_FairShareHalfLife</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.EngineOptions.get_PrepareDecodeSteps</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.EngineOptions.get_Speculator</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.EngineOptions.get_StepFloor</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.EngineOptions.get_TileAwarePrompts</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -1474,6 +1663,118 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Llm.Serving.EngineOptions.op_Inequality(Sharplight.Llm.Serving.EngineOptions,Sharplight.Llm.Serving.EngineOptions)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.EngineOptions.set_BatchTokensGranule(System.Int32)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.EngineOptions.set_BatchTokensPerSequence(System.Int32)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.EngineOptions.set_FairShareHalfLife(System.TimeSpan)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.EngineOptions.set_PrepareDecodeSteps(System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.EngineOptions.set_Speculator(Sharplight.Llm.Serving.Speculative.ISpeculator)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.EngineOptions.set_StepFloor(Sharplight.Llm.Serving.StepFloorPolicy)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.EngineOptions.set_TileAwarePrompts(System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationChunk.#ctor(System.String,System.Collections.Generic.IReadOnlyList{Sharplight.Llm.Serving.TokenLogprob},System.Nullable{Sharplight.Llm.Serving.FinishReason},System.Nullable{Sharplight.Llm.Serving.GenerationUsage},System.String,System.String,System.Nullable{Sharplight.Llm.Serving.GenerationTimings})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationChunk.Deconstruct(System.String@,System.Collections.Generic.IReadOnlyList{Sharplight.Llm.Serving.TokenLogprob}@,System.Nullable{Sharplight.Llm.Serving.FinishReason}@,System.Nullable{Sharplight.Llm.Serving.GenerationUsage}@,System.String@,System.String@,System.Nullable{Sharplight.Llm.Serving.GenerationTimings}@)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationChunk.get_Error</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationChunk.set_Error(System.String)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationRequest.get_BypassPrefixCache</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationRequest.get_Diffusion</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationRequest.get_NextPosition</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationRequest.get_PromptContent</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationRequest.get_PromptMedia</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -1495,6 +1796,76 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Llm.Serving.GenerationRequest.get_PromptTokens</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationRequest.get_Sampling</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationRequest.set_BypassPrefixCache(System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationRequest.set_Diffusion(Sharplight.Llm.DiffusionOptions)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationRequest.set_NextPosition(System.Nullable{System.Int32})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationRequest.set_PromptContent(System.Collections.Generic.IReadOnlyList{Sharplight.Llm.Serving.PromptContentKey})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationRequest.set_PromptMedia(System.Collections.Generic.IReadOnlyList{Sharplight.Llm.Serving.PromptMedia})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationRequest.set_PromptMediaWeights(System.Boolean[])</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationRequest.set_PromptPositions(System.Int32[])</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationResult.get_Error</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.GenerationResult.set_Error(System.String)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -1536,6 +1907,13 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ChatModelOptions.get_Speculator</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Llm.Serving.Hosting.ChatModelOptions.op_Equality(Sharplight.Llm.Serving.Hosting.ChatModelOptions,Sharplight.Llm.Serving.Hosting.ChatModelOptions)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -1544,6 +1922,76 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Llm.Serving.Hosting.ChatModelOptions.op_Inequality(Sharplight.Llm.Serving.Hosting.ChatModelOptions,Sharplight.Llm.Serving.Hosting.ChatModelOptions)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ChatModelOptions.set_Speculator(System.Func{Sharplight.Llm.LlmModel,Sharplight.Llm.Serving.Speculative.ISpeculator})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.IHostedModelLoader.get_Kind</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.IPreparedModel.Load(System.Nullable{System.Int64})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.LlmChatModelLoader.get_Kind</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.LoadedModel.get_Kind</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ModelHost.AcquireAsync(System.String,System.Nullable{Sharplight.Llm.Serving.Hosting.ModelKind},System.Threading.CancellationToken)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ModelHost.DefaultName(Sharplight.Llm.Serving.Hosting.ModelKind)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ModelHost.Describe</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ModelHost.DrainAsync(System.TimeSpan,System.Threading.CancellationToken)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ModelHost.SweepIdle</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -1571,7 +2019,77 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Llm.Serving.ImagePrompts.WithImages(Sharplight.Llm.Serving.GenerationRequest,System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageInput})</Target>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ModelInfo.#ctor(System.String,Sharplight.Llm.Serving.Hosting.ModelKind,Sharplight.Llm.Serving.Hosting.ModelState,System.Boolean,System.Boolean,System.Int64,System.Int64,System.Int32,System.Nullable{System.DateTimeOffset},System.Nullable{System.DateTimeOffset},System.String,System.String,System.Collections.Generic.IReadOnlyList{System.String})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ModelInfo.Deconstruct(System.String@,Sharplight.Llm.Serving.Hosting.ModelKind@,Sharplight.Llm.Serving.Hosting.ModelState@,System.Boolean@,System.Boolean@,System.Int64@,System.Int64@,System.Int32@,System.Nullable{System.DateTimeOffset}@,System.Nullable{System.DateTimeOffset}@,System.String@,System.String@,System.Collections.Generic.IReadOnlyList{System.String}@)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ModelInfo.get_Kind</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ModelInfo.get_LoadAtStartup</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ModelInfo.set_LoadAtStartup(System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ModelKindMismatchException.#ctor(System.String,Sharplight.Llm.Serving.Hosting.ModelKind,Sharplight.Llm.Serving.Hosting.ModelKind)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ModelRegistration.get_Kind</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ModelRegistration.get_LoadAtStartup</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ModelRegistration.set_LoadAtStartup(System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.InferenceEngine.#ctor(Sharplight.Llm.Serving.IBatchDecoder,Sharplight.Tokenizers.ITokenizer,Sharplight.Llm.Serving.EngineOptions)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.InferenceEngine.GenerateAsync(Sharplight.Llm.Serving.GenerationRequest,System.Threading.CancellationToken)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -1585,35 +2103,56 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Llm.VisionEncoder.Encode(Sharplight.Vision.PreprocessedImage)</Target>
+    <Target>M:Sharplight.Llm.Serving.TokenAlternative.get_Token</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Llm.VisionEncoder.get_Multimodal</Target>
+    <Target>M:Sharplight.Llm.Serving.TokenAlternative.get_TokenId</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Llm.VisionEncoder.get_Parameters</Target>
+    <Target>M:Sharplight.Llm.Serving.TokenAlternative.set_Token(System.String)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Llm.VisionEncoder.get_Preprocessor</Target>
+    <Target>M:Sharplight.Llm.Serving.TokenAlternative.set_TokenId(System.Int32)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Llm.VisionEncoder.Preprocess(Sharplight.Vision.ImageInput)</Target>
+    <Target>M:Sharplight.Llm.Serving.TokenLogprob.get_Token</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.TokenLogprob.get_TokenId</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.TokenLogprob.set_Token(System.String)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.TokenLogprob.set_TokenId(System.Int32)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -1662,21 +2201,7 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Models.ArchitectureCatalog.#ctor(System.Collections.Generic.IEnumerable{Sharplight.Models.IModelAdapter},System.Collections.Generic.IEnumerable{Sharplight.Vision.IMultimodalArchitecture},System.Collections.Generic.IEnumerable{Sharplight.Models.AuxiliaryArchitecture},System.Collections.Generic.IEnumerable{Sharplight.Models.ICompositeModelAdapter})</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Models.ArchitectureCatalog.Build(Sharplight.Models.ModelSourceSet,Sharplight.Models.AdapterOptions,System.Action{System.String})</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Models.ArchitectureCatalog.TryFindMultimodal(System.String,Sharplight.Vision.IMultimodalArchitecture@)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -1698,6 +2223,13 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Models.ModelLoader.Build(System.String,System.Collections.Generic.IEnumerable{System.Collections.Generic.KeyValuePair{System.String,System.String}},Sharplight.Models.AdapterOptions)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Package.PrecompileOptions.get_DisabledFeatures</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -1726,6 +2258,34 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Runtime.DeviceCodeSet.#ctor(System.String,System.String,System.Collections.Generic.IReadOnlyDictionary{System.String,System.String},System.Collections.Generic.IReadOnlyDictionary{System.String,System.ReadOnlyMemory{System.Byte}})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Runtime.DeviceFeatures.get_DisabledByEnvironment</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Runtime.DeviceOptions.get_Settings</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Runtime.DeviceOptions.ResolveConcurrentWorkgroups(System.Int32)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Runtime.DeviceOptions.ResolveSubmissionBudgetMs(System.Double)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -1761,6 +2321,13 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Runtime.Experts.ExpertReaders.TryCreateIoUring(System.Int32,System.String@)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Runtime.FileCompilationCache.ResolveDirectory(System.String)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -2124,69 +2691,6 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Video.VideoDecoderCatalog.TryGet(Sharplight.Video.IVideoDecoder@)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Video.VideoEncoderCatalog.FindForPath(System.String)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Video.VideoFrame.get_Data</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementDefaults.#ctor(System.Single,System.Int32,System.Int32,Sharplight.VideoEnhancement.VideoColorCorrection,System.Int32)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementDefaults.Deconstruct(System.Single@,System.Int32@,System.Int32@,Sharplight.VideoEnhancement.VideoColorCorrection@,System.Int32@)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementDefaults.get_FrameMultiple</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementDefaults.get_SizeMultiple</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementDefaults.set_FrameMultiple(System.Int32)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementDefaults.set_SizeMultiple(System.Int32)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.VideoEnhancement.VideoEnhancementOptions.get_EncoderNoise</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -2195,69 +2699,6 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.VideoEnhancement.VideoEnhancementOptions.get_InitialNoise</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementResult.#ctor(System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageInput},System.Double,System.Int64)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementResult.Deconstruct(System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageInput}@,System.Double@,System.Int64@)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementResult.get_Frames</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementResult.get_FramesPerSecond</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementResult.get_Height</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementResult.get_Width</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementResult.set_Frames(System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageInput})</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementResult.set_FramesPerSecond(System.Double)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoEnhancement.VideoEnhancementResult.ToClip</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -2278,182 +2719,7 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationDefaults.get_FrameStep</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationDefaults.get_RequiresImage</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationDefaults.get_SizeMultiple</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationDefaults.get_SupportsImage</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationDefaults.get_SupportsLastImage</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationDefaults.set_FrameStep(System.Int32)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationDefaults.set_RequiresImage(System.Boolean)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationDefaults.set_SizeMultiple(System.Int32)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationDefaults.set_SupportsImage(System.Boolean)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationDefaults.set_SupportsLastImage(System.Boolean)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.VideoGeneration.VideoGenerationOptions.get_InitialNoise</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationOptions.get_Scheduler</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationOptions.set_Scheduler(System.String)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationResult.#ctor(System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageInput},System.Double,System.Int64)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationResult.Deconstruct(System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageInput}@,System.Double@,System.Int64@)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationResult.get_Duration</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationResult.get_Frames</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationResult.get_FramesPerSecond</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationResult.set_Frames(System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageInput})</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationResult.set_FramesPerSecond(System.Double)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationResult.ToClip</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationUpdate.#ctor(Sharplight.VideoGeneration.VideoGenerationPhase,System.Int32,System.Int32,Sharplight.VideoGeneration.VideoGenerationResult,System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageInput},System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageInput})</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationUpdate.Deconstruct(Sharplight.VideoGeneration.VideoGenerationPhase@,System.Int32@,System.Int32@,Sharplight.VideoGeneration.VideoGenerationResult@,System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageInput}@,System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageInput}@)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationUpdate.get_Frames</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationUpdate.get_Preview</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.VideoGeneration.VideoGenerationUpdate.set_Frames(System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageInput})</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -2475,27 +2741,6 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Vision.DepthMap.get_Values</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.DocumentReaderOptions.get_MaxTokensPerRegion</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.DocumentReaderOptions.get_Padding</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.DocumentReaderOptions.get_ScoreThreshold</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -2537,34 +2782,6 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.DocumentRegion.get_Task</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.DocumentRegion.set_Task(System.String)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.IImageClassifier.ClassifyAsync(Sharplight.Vision.ImageInput,Sharplight.Vision.ImageClassificationOptions,System.Threading.CancellationToken)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.IImageEmbedder.ClassifyZeroShotAsync(Sharplight.Vision.ImageInput,System.Collections.Generic.IReadOnlyList{System.String},Sharplight.Vision.ImageClassificationOptions,System.Threading.CancellationToken)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Vision.IImageEmbedder.EmbedImageAsync(Sharplight.Vision.ImageInput,Sharplight.Vision.ImageEmbeddingOptions,System.Threading.CancellationToken)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -2579,7 +2796,42 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.ImageClassificationOptions.get_TopK</Target>
+    <Target>M:Sharplight.Vision.IImageSegmenter.SegmentAsync(Sharplight.Vision.ImageInput,Sharplight.Vision.SegmentationPrompt,Sharplight.Vision.SegmentationOptions,System.Threading.CancellationToken)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Vision.IImageSegmenter.SegmentAsync(Sharplight.Vision.SegmentationImage,Sharplight.Vision.SegmentationPrompt,Sharplight.Vision.SegmentationOptions,System.Threading.CancellationToken)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Vision.ImageClassification.#ctor(System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageLabelScore})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Vision.ImageClassification.Deconstruct(System.Collections.Generic.IReadOnlyList{Sharplight.Vision.ImageLabelScore}@)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Vision.ImageClassification.get_Predictions</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Vision.ImageClassification.get_Top</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -2607,91 +2859,49 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.ImageUpscalingOptions.get_TilePadding</Target>
+    <Target>M:Sharplight.Vision.SemanticSegmentation.#ctor(System.Int32,System.Int32,System.Int32[],System.Collections.Generic.IReadOnlyList{System.String})</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.ImageUpscalingOptions.get_TileSize</Target>
+    <Target>M:Sharplight.Vision.SemanticSegmentation.Deconstruct(System.Int32@,System.Int32@,System.Int32[]@,System.Collections.Generic.IReadOnlyList{System.String}@)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.IObjectDetector.DetectAsync(Sharplight.Vision.ImageInput,Sharplight.Vision.ObjectDetectionOptions,System.Threading.CancellationToken)</Target>
+    <Target>M:Sharplight.Vision.SemanticSegmentation.get_Alpha</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.ISemanticSegmenter.SegmentAsync(Sharplight.Vision.ImageInput,Sharplight.Vision.SemanticSegmentationOptions,System.Threading.CancellationToken)</Target>
+    <Target>M:Sharplight.Vision.SemanticSegmentation.get_Labels</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.ITextRecognizer.get_Tasks</Target>
+    <Target>M:Sharplight.Vision.SemanticSegmentation.get_Logits</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.ITextRecognizer.RecognizeAsync(Sharplight.Vision.ImageInput,Sharplight.Vision.TextRecognitionOptions,System.Threading.CancellationToken)</Target>
+    <DiagnosticId>CP0005</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.LoadedModel.get_Kind</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.ObjectDetectionOptions.get_MaxDetections</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.ObjectDetectionOptions.get_ScoreThreshold</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.SegmentMask.#ctor(System.Int32,System.Int32,System.Boolean[],System.Single)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.SegmentMask.get_Pixels</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.TextRecognitionOptions.get_MaxTokens</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.TextRecognitionOptions.get_Task</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:Sharplight.Vision.TextRecognitionOptions.set_Task(System.String)</Target>
+    <DiagnosticId>CP0005</DiagnosticId>
+    <Target>P:Sharplight.Llm.Serving.Hosting.LoadedModel.Kind</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -2761,21 +2971,14 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0006</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.IPreparedModel.Load(System.Nullable{System.Int64},System.Threading.CancellationToken)</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0006</DiagnosticId>
     <Target>M:Sharplight.Speech.ISpeechRecognizer.TranscribeAsync(Sharplight.Audio.AudioBuffer,Sharplight.Speech.SpeechRecognitionOptions,System.Threading.CancellationToken)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0006</DiagnosticId>
-    <Target>M:Sharplight.Vision.IImageClassifier.ClassifyAsync(Sharplight.Vision.ImageInput,Sharplight.Vision.ImageClassificationOptions,System.Threading.CancellationToken)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0006</DiagnosticId>
-    <Target>M:Sharplight.Vision.IImageEmbedder.ClassifyZeroShotAsync(Sharplight.Vision.ImageInput,System.Collections.Generic.IReadOnlyList{System.String},Sharplight.Vision.ImageClassificationOptions,System.Threading.CancellationToken)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -2796,49 +2999,21 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0006</DiagnosticId>
-    <Target>M:Sharplight.Vision.IObjectDetector.DetectAsync(Sharplight.Vision.ImageInput,Sharplight.Vision.ObjectDetectionOptions,System.Threading.CancellationToken)</Target>
+    <Target>M:Sharplight.Vision.IImageSegmenter.SegmentAsync(Sharplight.Vision.SegmentationImage,Sharplight.Vision.SegmentationPrompt,Sharplight.Vision.ImageSegmentationOptions,System.Threading.CancellationToken)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0006</DiagnosticId>
-    <Target>M:Sharplight.Vision.ISemanticSegmenter.SegmentAsync(Sharplight.Vision.ImageInput,Sharplight.Vision.SemanticSegmentationOptions,System.Threading.CancellationToken)</Target>
+    <Target>P:Sharplight.Llm.Serving.Hosting.IChatModel.Model</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0006</DiagnosticId>
-    <Target>M:Sharplight.Vision.ITextRecognizer.RecognizeAsync(Sharplight.Vision.ImageInput,Sharplight.Vision.TextRecognitionOptions,System.Threading.CancellationToken)</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0006</DiagnosticId>
-    <Target>P:Sharplight.Audio.IAudioGenerator.Capabilities</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0006</DiagnosticId>
-    <Target>P:Sharplight.ImageGeneration.IImageGenerator.Capabilities</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0006</DiagnosticId>
-    <Target>P:Sharplight.VideoEnhancement.IVideoEnhancer.Capabilities</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0006</DiagnosticId>
-    <Target>P:Sharplight.VideoGeneration.IVideoGenerator.Capabilities</Target>
+    <Target>P:Sharplight.Llm.Serving.Hosting.IHostedModelLoader.Kind</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -2901,20 +3076,6 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0017</DiagnosticId>
-    <Target>M:Sharplight.Audio.AudioGenerationUpdate.#ctor(System.Int32,System.Int32,Sharplight.Audio.AudioGenerationResult,Sharplight.Audio.AudioBuffer)$3</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0017</DiagnosticId>
-    <Target>M:Sharplight.Audio.AudioGenerationUpdate.Deconstruct(System.Int32@,System.Int32@,Sharplight.Audio.AudioGenerationResult@,Sharplight.Audio.AudioBuffer@)$3</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0017</DiagnosticId>
     <Target>M:Sharplight.Llm.Serving.Chat.ChatRun.CompleteAsync(System.Threading.CancellationToken)$0</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -2923,20 +3084,6 @@
   <Suppression>
     <DiagnosticId>CP0017</DiagnosticId>
     <Target>M:Sharplight.Llm.Serving.Chat.ChatRun.ReadAllAsync(System.Threading.CancellationToken)$0</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0017</DiagnosticId>
-    <Target>M:Sharplight.Llm.Serving.Chat.ModelService.StartChat(Sharplight.Llm.Serving.Chat.ChatRequest,System.Threading.CancellationToken)$1</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0017</DiagnosticId>
-    <Target>M:Sharplight.Llm.Serving.Chat.ModelService.StartCompletion(Sharplight.Llm.Serving.Chat.CompletionRequest,System.Threading.CancellationToken)$1</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -2971,13 +3118,6 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0017</DiagnosticId>
-    <Target>M:Sharplight.Llm.Serving.Hosting.ModelHost.AcquireAsync(System.String,System.Nullable{Sharplight.Llm.Serving.Hosting.ModelKind},System.Threading.CancellationToken)$2</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0017</DiagnosticId>
     <Target>M:Sharplight.Llm.Serving.Hosting.ModelHost.LoadAsync(System.String,System.Threading.CancellationToken)$1</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
@@ -2992,14 +3132,63 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0017</DiagnosticId>
-    <Target>M:Sharplight.Llm.Serving.InferenceEngine.GenerateAsync(Sharplight.Llm.Serving.GenerationRequest,System.Threading.CancellationToken)$1</Target>
+    <Target>M:Sharplight.Llm.Serving.InferenceEngine.Submit(Sharplight.Llm.Serving.GenerationRequest,System.Threading.CancellationToken)$1</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0017</DiagnosticId>
-    <Target>M:Sharplight.Llm.Serving.InferenceEngine.Submit(Sharplight.Llm.Serving.GenerationRequest,System.Threading.CancellationToken)$1</Target>
+    <Target>M:Sharplight.Llm.Serving.TokenAlternative.#ctor(System.Int32,System.String,System.Single)$0</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0017</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.TokenAlternative.#ctor(System.Int32,System.String,System.Single)$1</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0017</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.TokenAlternative.Deconstruct(System.Int32@,System.String@,System.Single@)$0</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0017</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.TokenAlternative.Deconstruct(System.Int32@,System.String@,System.Single@)$1</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0017</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.TokenLogprob.#ctor(System.Int32,System.String,System.Single,System.Collections.Generic.IReadOnlyList{Sharplight.Llm.Serving.TokenAlternative})$0</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0017</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.TokenLogprob.#ctor(System.Int32,System.String,System.Single,System.Collections.Generic.IReadOnlyList{Sharplight.Llm.Serving.TokenAlternative})$1</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0017</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.TokenLogprob.Deconstruct(System.Int32@,System.String@,System.Single@,System.Collections.Generic.IReadOnlyList{Sharplight.Llm.Serving.TokenAlternative}@)$0</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0017</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.TokenLogprob.Deconstruct(System.Int32@,System.String@,System.Single@,System.Collections.Generic.IReadOnlyList{Sharplight.Llm.Serving.TokenAlternative}@)$1</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
@@ -3012,15 +3201,8 @@
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
-    <DiagnosticId>CP0017</DiagnosticId>
-    <Target>M:Sharplight.Vision.DocumentRegion.#ctor(System.Int32,System.String,Sharplight.Vision.BoundingBox,System.Single,System.String,System.String)$5</Target>
-    <Left>lib/net11.0/Sharplight.Core.dll</Left>
-    <Right>lib/net11.0/Sharplight.Core.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0017</DiagnosticId>
-    <Target>M:Sharplight.Vision.DocumentRegion.Deconstruct(System.Int32@,System.String@,Sharplight.Vision.BoundingBox@,System.Single@,System.String@,System.String@)$5</Target>
+    <DiagnosticId>CP0021</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ModelLease.As``1``0:class</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>

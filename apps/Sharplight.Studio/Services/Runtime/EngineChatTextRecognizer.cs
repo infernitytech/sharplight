@@ -1,5 +1,5 @@
 using System.Text;
-using Sharplight.Llm.Serving;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Tasks;
 using Sharplight.Vision;
@@ -60,7 +60,7 @@ internal sealed class EngineChatTextRecognizer : ITextRecognizer
         return new ChatRequest
         {
             Messages = [new ChatTurn("user", Parts: parts)],
-            Sampling = new SamplingParams { Temperature = 0, Greedy = true },
+            Sampling = new SamplingOptions { Temperature = 0 },
             MaxTokens = Math.Max(1, options.MaxTokens ?? DefaultMaxTokens),
             Tenant = ChatRequestMapper.StudioTenant,
         };
@@ -72,15 +72,15 @@ internal sealed class EngineChatTextRecognizer : ITextRecognizer
         ArgumentNullException.ThrowIfNull(image);
         var request = ToChatRequest(image, options ?? new TextRecognitionOptions());
         // Building the prompt (template, image decoding and preprocessing) can take a while: not on the caller's thread.
-        var run = await Task.Run(() => _service.StartChat(request, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var run = await Task.Run(() => _service.Submit(request, cancellationToken), cancellationToken).ConfigureAwait(false);
         var text = new StringBuilder();
         await foreach (var chatEvent in run.ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
-            if (chatEvent.Content is { Length: > 0 } content)
+            if (chatEvent.Text is { Length: > 0 } content)
             {
                 text.Append(content);
             }
-            else if (chatEvent.Finish is not null && chatEvent.Error is { } error)
+            else if (chatEvent.Finish is not null && chatEvent.Failure?.Message is { } error)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 throw chatEvent.Failure ?? new InvalidOperationException(error);

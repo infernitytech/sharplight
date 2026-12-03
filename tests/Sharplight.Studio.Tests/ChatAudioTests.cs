@@ -230,11 +230,11 @@ public sealed class ChatAudioTests
     public void AStandaloneAudioTowerGguf_IsJudgedAProjector_NotAModel()
     {
         var tower = new Dictionary<string, object> { ["general.architecture"] = "whisper", ["audio_pool_step"] = 5u };
-        var verdict = CompatibilityChecker.FromGguf(tower, null);
+        var verdict = CompatibilityChecker.FromInspection(Sharplight.Import.Gguf.GgufInspector.FromHeader(tower, null, null));
         Assert.Equal(CompatibilityState.Projector, verdict.State);
         Assert.Contains("audio tower", verdict.Reason);
 
         var whisper = new Dictionary<string, object> { ["general.architecture"] = "whisper" };
-        Assert.NotEqual(CompatibilityState.Projector, CompatibilityChecker.FromGguf(whisper, null).State);
+        Assert.NotEqual(CompatibilityState.Projector, CompatibilityChecker.FromInspection(Sharplight.Import.Gguf.GgufInspector.FromHeader(whisper, null, null)).State);
     }
 }

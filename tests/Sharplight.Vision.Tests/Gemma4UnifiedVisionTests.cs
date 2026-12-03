@@ -97,7 +97,7 @@ public class Gemma4UnifiedVisionTests
 
         // Free-running greedy through the Generator.
         var gen = new Generator(session, model.Tokenizer, vision);
-        var ids = gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = 48, Sampling = SamplingOptions.Greedy }).Select(t => t.Id).ToArray();
+        var ids = gen.Generate(prompt, [image], new TextGenerationOptions { MaxTokens = 48, Sampling = SamplingOptions.Greedy }).Select(t => t.Id).ToArray();
         string text = model.Tokenizer.Decode(ids);
         // The CPU tier decides the near ties (#897): name it, since SHARPLIGHT_CPU_ISA may cap it below the host's.
         string tier = device.Capabilities.TryGetValue("isa", out var isa) ? $", isa {isa}" : "";

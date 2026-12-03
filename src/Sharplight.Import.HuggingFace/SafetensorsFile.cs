@@ -123,7 +123,7 @@ internal sealed unsafe class SafetensorsFile : IDisposable
     /// <c>Sharplight.Import.PyTorch</c> and presents its tensors like safetensors entries (offsets are absolute file offsets).
     /// </summary>
     /// <param name="path">The checkpoint file.</param>
-    /// <param name="options">Unpickler settings, or <see langword="null"/> for <see cref="TorchCheckpointOptions.Default"/>.</param>
+    /// <param name="options">Unpickler settings, or <see langword="null"/> for the defaults.</param>
     /// <returns>The opened file.</returns>
     /// <exception cref="UnsafePickleException">The pickle uses an opcode or global outside the tensor state-dict subset.</exception>
     public static SafetensorsFile OpenTorch(string path, TorchCheckpointOptions? options = null) => new(TorchCheckpointFile.Open(path, options));

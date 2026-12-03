@@ -21,11 +21,14 @@ internal sealed class FfmpegVideoEncoder : IVideoEncoder
 
     /// <summary>Creates the encoder of one format.</summary>
     /// <param name="format">The format id (<see cref="VideoFormats"/>).</param>
-    /// <param name="options">Whether hardware encoders are offered; <see langword="null"/> uses the defaults.</param>
+    /// <param name="options">Whether hardware encoders are offered, and where FFmpeg is (<see cref="SharplightVideoOptions.FfmpegDirectory"/>);
+    /// <see langword="null"/> uses the defaults.</param>
     /// <exception cref="ArgumentException">The format is not one of the bundled formats.</exception>
+    /// <exception cref="InvalidOperationException">FFmpeg was already loaded from another directory than <see cref="SharplightVideoOptions.FfmpegDirectory"/>.</exception>
     public FfmpegVideoEncoder(string format, IOptions<SharplightVideoOptions>? options = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(format);
+        FfmpegLoader.Configure(options?.Value.FfmpegDirectory);
         _container = FfmpegContainers.ForFormat(format);
         _hardware = options?.Value.EnableHardwareEncoders ?? true;
     }

@@ -14,7 +14,7 @@ namespace Sharplight.Llm;
 /// the source sequence, runs the encoder over it and starts the decoder with the model's start token; later calls continue the
 /// decoder (generated tokens). <see cref="Position"/> counts decoder rows.</para>
 /// </summary>
-public sealed class InferenceSession : IDisposable
+internal sealed class InferenceSession : IDisposable
 {
     private readonly CompiledModel _compiled;
     private readonly ComputeGraph _graph;

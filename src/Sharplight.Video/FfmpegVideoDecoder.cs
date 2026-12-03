@@ -14,6 +14,14 @@ internal sealed class FfmpegVideoDecoder : IVideoDecoder
 {
     private const int FrameQueueLength = 4;
 
+    /// <summary>Creates the decoder.</summary>
+    /// <param name="options">Where FFmpeg is (<see cref="SharplightVideoOptions.FfmpegDirectory"/>); <see langword="null"/> uses the defaults.</param>
+    /// <exception cref="InvalidOperationException">FFmpeg was already loaded from another directory than <see cref="SharplightVideoOptions.FfmpegDirectory"/>.</exception>
+    public FfmpegVideoDecoder(Microsoft.Extensions.Options.IOptions<SharplightVideoOptions>? options = null)
+    {
+        FfmpegLoader.Configure(options?.Value.FfmpegDirectory);
+    }
+
     /// <inheritdoc />
     public bool IsAvailable => BundledFfmpeg.IsAvailable;
 

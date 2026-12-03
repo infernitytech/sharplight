@@ -14,34 +14,34 @@ namespace Sharplight.AspNetCore;
 /// OpenAI-compatible image generation: <c>POST /v1/images/generations</c> with <c>prompt</c>, <c>n</c>, <c>size</c> ("512x512") and
 /// <c>response_format</c> <c>b64_json</c> (PNG; <c>url</c> is not supported), plus the extensions <c>negative_prompt</c>,
 /// <c>steps</c>, <c>guidance_scale</c>, <c>seed</c> and <c>sampler</c>. Generators are registered with
-/// <c>services.AddSharplightImageGeneration(...)</c>; <c>MapSharplightServer</c> maps the endpoint when one is registered. Requests to one generator
+/// <c>services.AddSharplightImageGenerator(...)</c>; <c>MapSharplightServer</c> maps the endpoint when one is registered. Requests to one generator
 /// run one at a time.
 /// </summary>
 /// <example>
 /// <code>
 /// builder.Services.AddImageGenerator(o => { o.ModelPath = "sd15.slm"; o.Devices = [slot]; });
-/// builder.Services.AddSharplightImageGeneration(name: "sd15");   // the container's IImageGenerator
+/// builder.Services.AddSharplightImageGenerator(name: "sd15");   // the container's IImageGenerator
 /// var app = builder.Build();
 /// app.UseSharplightServer();
-/// app.MapSharplightImages();   // POST /v1/images/generations with {"model": "sd15", "prompt": "a lighthouse"}
+/// app.MapSharplightServer();   // POST /v1/images/generations with {"model": "sd15", "prompt": "a lighthouse"}
 /// </code>
 /// </example>
-public static class ImageApi
+internal static class ImageApi
 {
     extension(IEndpointRouteBuilder routes)
     {
         /// <summary>Maps <c>/v1/images/generations</c> for the registered generators (nothing when none are registered).</summary>
-        public IEndpointRouteBuilder MapSharplightImages()
+        internal IEndpointRouteBuilder MapSharplightImages()
         {
             ArgumentNullException.ThrowIfNull(routes);
             bool host = HostTaskModels.Enabled(routes.ServiceProvider);
-            var models = routes.ServiceProvider.GetService<ImageModels>();
+            var models = routes.ServiceProvider.GetService<ImageApiOptions>();
             if (models is null && !host)
             {
                 return routes;
             }
 
-            models ??= new ImageModels();
+            models ??= new ImageApiOptions();
 
             foreach (var pending in routes.ServiceProvider.GetServices<PendingImageGenerator>())
             {
@@ -73,7 +73,7 @@ public static class ImageApi
         }
     }
 
-    private static async Task Generate(HttpContext http, ImageModels models)
+    private static async Task Generate(HttpContext http, ImageApiOptions models)
     {
         using var document = await HttpJson.ReadBodyAsync(http, models.MaxRequestBodyBytes);
         var body = document.RootElement;
@@ -129,7 +129,7 @@ public static class ImageApi
         });
     }
 
-    private static async Task<Leased> Pick(HttpContext http, ImageModels models, string? requested)
+    private static async Task<Leased> Pick(HttpContext http, ImageApiOptions models, string? requested)
     {
         if (requested is not null && models.Generators.TryGetValue(requested, out var named))
         {

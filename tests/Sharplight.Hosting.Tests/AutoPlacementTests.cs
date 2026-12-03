@@ -91,7 +91,7 @@ public sealed class AutoPlacementTests
                 info => new FakeMemoryDevice(info, new DeviceMemoryInfo(64 * Gib, 64 * Gib, 0, 0, true)));
             var services = new ServiceCollection();
             services.AddSingleton(new ExecutionProviderCatalog([Vulkan, cpu]));
-            services.AddSharplightHosting(options => options.Reserve = Gib);
+            services.AddSharplightHosting(options => options.ReserveBytes = Gib);
             _services = services.BuildServiceProvider();
         }
 
@@ -100,7 +100,7 @@ public sealed class AutoPlacementTests
         /// <summary>The index of the GPU an <c>auto</c> model is placed on.</summary>
         public int Place(long bytes, bool offload = false)
         {
-            var settings = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.gguf", CpuOffload = offload }, new HostedModelDefaults(), true);
+            var settings = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.gguf", CpuOffload = offload }, new HostedModelTuning());
             var placement = _services.GetRequiredService<IModelPlacementPolicy>().Place(settings, bytes);
             Assert.Equal(offload, placement.Fallback is not null);
             return Assert.Single(placement.Devices).Device.Info.Index;
@@ -108,7 +108,7 @@ public sealed class AutoPlacementTests
 
         /// <summary>The id of the device the fit estimate of an <c>auto</c> model names.</summary>
         public string Plan(long bytes, bool offload = false)
-            => _services.GetRequiredService<IModelHostManager>().PlanFit(new ModelFootprint(bytes, 0, 0), "auto", offload).Devices[0].Device.Id;
+            => _services.GetRequiredService<IModelHostManager>().PlanFit(new ModelFootprint(bytes, 0, 0), new() { Device = "auto", CpuOffload = offload }).Devices[0].Device.Id;
 
         public void Dispose() => _services.Dispose();
 

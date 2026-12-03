@@ -27,7 +27,7 @@ public sealed class EngineOptions
     /// the whole budget while some sequence decodes. The environment variable <c>SHARPLIGHT_STEP_FLOOR_WAVES</c> (<c>1</c>, <c>0</c>,
     /// <c>full</c>) overrides it for the process.
     /// </summary>
-    public StepFloorPolicy StepFloor { get; set; } = StepFloorPolicy.Waves;
+    internal StepFloorPolicy StepFloor { get; set; } = StepFloorPolicy.Waves;
     /// <summary>
     /// Rows per sequence holding a slot that the adaptive step budget allows (see <see cref="MinBatchTokens"/>), rounded up to
     /// <see cref="BatchTokensGranule"/>: while some sequence decodes, a step of 16 slots carries at most 768 rows by default. Larger values
@@ -35,13 +35,13 @@ public sealed class EngineOptions
     /// MoE models) at the cost of TTFT and the ITL p99 of the prompts admitted first (benchmarks.md §100.1). Default 48. The environment
     /// variable <c>SHARPLIGHT_STEP_ROWS_PER_SEQUENCE</c> overrides it for the process.
     /// </summary>
-    public int BatchTokensPerSequence { get; set; } = 48;
+    internal int BatchTokensPerSequence { get; set; } = 48;
     /// <summary>
     /// The adaptive step budget (see <see cref="MinBatchTokens"/>) is rounded up to a multiple of this many rows (1: no rounding). A
     /// prompt-sized GEMM's time follows the count of its token tiles (128 rows on the CUDA provider's FP8 and f16 GEMMs), so a budget
     /// of 1,824 rows costs what 1,920 would (benchmarks.md §90).
     /// </summary>
-    public int BatchTokensGranule { get; set; } = 128;
+    internal int BatchTokensGranule { get; set; } = 128;
     /// <summary>
     /// Prompt rows scheduled around token tiles (<see cref="BatchTokensGranule"/>) on measured prices (default on): a step whose rows would
     /// end a few rows past a tile holds those prompt rows back for a later step's decode rows, and a prompt that the budget cuts a few
@@ -49,7 +49,7 @@ public sealed class EngineOptions
     /// another token tile against what the rows add to a decode step; benchmarks.md §101). The environment variable
     /// <c>SHARPLIGHT_STEP_TILE_AWARE=0|1</c> overrides it for the process.
     /// </summary>
-    public bool TileAwarePrompts { get; set; } = true;
+    internal bool TileAwarePrompts { get; set; } = true;
     /// <summary>
     /// Prompt chunk sizes chosen on measured prices while some sequence decodes (default on): when the prompt rows of the steps measured
     /// on this engine cost less per row in smaller chunks (their price over the decode-only step grows with the chunk, as where prompt
@@ -59,12 +59,12 @@ public sealed class EngineOptions
     /// chunks are measured, a few steps of the smaller ones run to measure them too, and the switch back needs a clearer difference than
     /// the switch to them (benchmarks.md §290).
     /// </summary>
-    public bool PricedPromptChunks { get; set; } = true;
+    internal bool PricedPromptChunks { get; set; } = true;
     /// <summary>
     /// Rows per sequence holding a slot of a decoding step's budget when <see cref="PricedPromptChunks"/> chooses the smaller chunks
     /// (default 16: 256 rows at 16 slots; at most <see cref="BatchTokensPerSequence"/>).
     /// </summary>
-    public int SmallChunkRowsPerSequence { get; set; } = 16;
+    internal int SmallChunkRowsPerSequence { get; set; } = 16;
     /// <summary>
     /// Steps that carry prompt rows run in shape buckets (default on): their rows are padded up to a multiple of 64 on the last prompt
     /// chunk (positions the sequence has not reached yet), their logits rows up to a multiple of 8 and their run table to the slot count,
@@ -74,7 +74,7 @@ public sealed class EngineOptions
     /// step shape (<see cref="Runtime.ICompiledSegment.RecordsShapes"/>), and with <see cref="PricedStepShapes"/> only where the pad rows
     /// cost less than the recording they may save.
     /// </summary>
-    public bool StepShapeBuckets { get; set; } = true;
+    internal bool StepShapeBuckets { get; set; } = true;
     /// <summary>
     /// With <see cref="StepShapeBuckets"/>, pad a step only where its pad rows cost no more than recording a new step shape (default on): the
     /// engine measures both on its own steps (a step's time per row, pad rows included; the recording time the device reports) and runs a
@@ -83,7 +83,7 @@ public sealed class EngineOptions
     /// tokens to 64 rows cost about a second of time to first token, #651) stop. False pads wherever the caches allow, as before #651.
     /// The environment variable <c>SHARPLIGHT_STEP_SHAPE_PRICED</c> (<c>0</c>, <c>1</c>) overrides it for the process.
     /// </summary>
-    public bool PricedStepShapes { get; set; } = true;
+    internal bool PricedStepShapes { get; set; } = true;
     /// <summary>
     /// Paged KV cache: what happens when the pool runs short of blocks. <see cref="KvAdmissionPolicy.Queue"/> (default) admits a request only
     /// with room for its prompt and some growth, so new requests wait while the pool is full; <see cref="KvAdmissionPolicy.Preempt"/> admits on
@@ -98,7 +98,7 @@ public sealed class EngineOptions
     public int PrefillChunk { get; set; }
     /// <summary>
     /// Prefix caching: reuse the KV blocks (and, for models with recurrent state, state snapshots) of earlier prompts that share a
-    /// prefix with a new one, within the same cache namespace (<see cref="GenerationRequest.CachePartition"/>, <see cref="GenerationRequest.CacheSalt"/>).
+    /// prefix with a new one, within the same cache namespace (<see cref="GenerationRequestBase.CachePartition"/>, <see cref="GenerationRequestBase.CacheSalt"/>).
     /// </summary>
     public bool PrefixCache { get; set; } = true;
     /// <summary>
@@ -114,7 +114,7 @@ public sealed class EngineOptions
     /// records their command buffers), so the first steps of a load do not wait for it. Costs start-up time (Qwen3.5-0.8B at 64 slots:
     /// see docs/kv-cache.md section 2.6). Default on.
     /// </summary>
-    public bool PrepareDecodeSteps { get; set; } = true;
+    internal bool PrepareDecodeSteps { get; set; } = true;
     /// <summary>
     /// Image and audio prompts (<see cref="GenerationRequest.PromptMedia"/>): bytes of encoder outputs kept by content hash, so a repeated
     /// image whose KV blocks are no longer cached skips the encoder (default 256 MiB; 0 keeps none).
@@ -127,12 +127,12 @@ public sealed class EngineOptions
     public int MediaEncodeRowsPerStep { get; set; }
     /// <summary>The step cost estimate the engine starts from and keeps learning (null: defaults); tests pass a frozen one.</summary>
     internal StepCostModel? StepCost { get; set; }
-    /// <summary>Applied to requests without their own <see cref="GenerationRequest.Timeout"/>.</summary>
+    /// <summary>Applied to requests without their own <see cref="GenerationRequestBase.Timeout"/>.</summary>
     public TimeSpan? DefaultTimeout { get; set; }
-    /// <summary>Applied to requests without their own <see cref="GenerationRequest.QueueTimeout"/>.</summary>
+    /// <summary>Applied to requests without their own <see cref="GenerationRequestBase.QueueTimeout"/>.</summary>
     public TimeSpan? DefaultQueueTimeout { get; set; }
-    /// <summary>Half-life of the per-tenant usage that fair queuing compares (see <see cref="GenerationRequest.Tenant"/>).</summary>
-    public TimeSpan FairShareHalfLife { get; set; } = TimeSpan.FromSeconds(60);
+    /// <summary>Half-life of the per-tenant usage that fair queuing compares (see <see cref="GenerationRequestBase.Tenant"/>).</summary>
+    internal TimeSpan FairShareHalfLife { get; set; } = TimeSpan.FromSeconds(60);
     /// <summary>
     /// Speculative decoding: proposes draft tokens that the target model verifies in one pass (the engine takes ownership).
     /// Used only when the decoder can roll back the rows of rejected drafts (<see cref="IBatchDecoder.MaxSpeculativeRows"/> above 1:
@@ -140,7 +140,7 @@ public sealed class EngineOptions
     /// <c>draftTokens</c>), returns more than one logits row per step (<c>maxLogitsRows</c>) and, for a speculator that reads
     /// hidden states, exposes them; it is disposed and ignored otherwise.
     /// </summary>
-    public ISpeculator? Speculator { get; set; }
+    internal ISpeculator? Speculator { get; set; }
     /// <summary>
     /// Speculate only while at most this many sequences decode: large batches are compute bound, where verifying drafts costs
     /// more than it saves.

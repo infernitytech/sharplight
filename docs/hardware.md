@@ -18,6 +18,11 @@ exercises the fallbacks on a capable GPU.
 | Metal | macOS with an Apple GPU ([macos.md](macos.md)) |
 | CPU | any x64 or arm64 CPU; wider SIMD (AVX2 / AVX-512, NEON) is used when present |
 
+Provider options choose which devices are listed (#1091): `VulkanProviderOptions.VisibleDevices` (enumeration indices; else
+`SHARPLIGHT_VK_DEVICES`) and `IncludeIntegrated`, `CudaProviderOptions.IncludeIntegrated`, `MetalProviderOptions.IncludeDiscrete` (Intel
+Macs' discrete GPUs, off by default). Where a provider's native libraries live is an option too: `VulkanProviderOptions.LibraryPath`
+(macOS / Android), `CudaProviderOptions.RuntimeDirectory` / `BlasDirectory`; the environment variables of the same meaning are the fallback.
+
 A device the provider rejects is reported by `CheckAvailability()` / `GetDevices()` with what it lacks; placement then uses the
 other devices, and the CPU always remains.
 
@@ -153,7 +158,7 @@ exists, else 92 % of the device-local heap. Switches: `SHARPLIGHT_SPLIT_EXPERTS=
 `TaskLoadOptions.DeviceReserveBytes` / `SegmentReserveBytes` (reserves; `SHARPLIGHT_DEVICE_RESERVE_MIB` / `SHARPLIGHT_SEGMENT_RESERVE_MIB` override them).
 
 **Routed experts on disk** (opt-in: `TaskLoadOptions.Experts.OnDisk`, CLI `--cpu-offload --experts-on-disk [--expert-cache 24G]`, hosting
-`experts.onDisk` / `experts.cacheGiB` per model or `HostedModelDefaults.Experts.OnDisk`, Studio's load toggle "Read experts from disk"): for
+`experts.onDisk` / `experts.cache` (bytes or `"24G"`) per model or in `defaults`, Studio's load toggle "Read experts from disk"): for
 mixture-of-experts models larger than RAM and VRAM together. When the routed experts the placement puts on the CPU fallback do not fit the
 host memory beside the CPU's other weights and state (`DeviceSlot.MemoryLimit` of the fallback, else the free memory of the process,
 cgroup-aware, minus 4 GiB, `Experts.HostReserveBytes`, `SHARPLIGHT_EXPERT_HOST_RESERVE_MIB`), or the cache asked for is smaller than they are, they stay in the model
@@ -235,7 +240,8 @@ environment sets process-wide caps (sizes in bytes or with K/M/G/T):
 Unified memory and the limits of a CPU implementation are best tested on llvmpipe itself: extract Mesa's `mesa-vulkan-drivers`
 package into a folder (no installation needed), set `"library_path"` in its `lvp_icd.json` to the extracted `libvulkan_lvp.so`, and
 run with `VK_DRIVER_FILES=<folder>/lvp_icd.json` (only llvmpipe is then visible; it has one 2 GB-allocation, unified heap, sparse
-binding and 8-lane subgroups). Missing features are simulated with `SHARPLIGHT_DISABLE_FEATURES`.
+binding and 8-lane subgroups). Missing features are simulated with `DeviceOptions.DisabledFeatures` or `SHARPLIGHT_DISABLE_FEATURES`; other
+GPU classes with `DeviceOptions.SubgroupSize` / `MaxSharedMemoryBytes` (Vulkan), `ConcurrentWorkgroups` and `SubmissionBudget`.
 
 Tests: `MemoryLimitsTests` (Vulkan kernel suite: no or a tiny BAR window, a 1 MB largest allocation with sparse buffers, a 2 MB
 device), `WeightSplittingTests` (Vulkan kernel suite: sparse binding disabled, a 1 MB largest allocation, split products, lookups, expert banks and convolutions;

@@ -16,6 +16,7 @@ internal static class FeatureTogglesCodec
         "SHARPLIGHT_DUMP_KERNELS",
         "SHARPLIGHT_EXPERT_TRACE",
         "SHARPLIGHT_MTL_DUMP_SOURCE",
+        "SHARPLIGHT_COMPILATION_CACHE",
         "SHARPLIGHT_CPU_ISA",
         "SHARPLIGHT_CPU_THREADS",
         "SHARPLIGHT_DEVICE_RESERVE_MIB",
@@ -30,6 +31,7 @@ internal static class FeatureTogglesCodec
         "SHARPLIGHT_SEGMENT_RESERVE_MIB",
         "SHARPLIGHT_SEGMENT_TRANSPORT",
         "SHARPLIGHT_VK_DEVICES",
+        "SHARPLIGHT_VULKAN_LIBRARY",
         "SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS",
     }.ToFrozenSet(StringComparer.Ordinal);
 

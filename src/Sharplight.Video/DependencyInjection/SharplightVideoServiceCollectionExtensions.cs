@@ -16,7 +16,7 @@ public static class SharplightVideoServiceCollectionExtensions
         /// to the managed encoders. Resolve <see cref="VideoEncoderCatalog"/> / <see cref="VideoDecoderCatalog"/> to pick by format or file.
         /// Idempotent.
         /// </summary>
-        /// <param name="configure">Optional settings (hardware encoders).</param>
+        /// <param name="configure">Optional settings (hardware encoders, the FFmpeg directory).</param>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddSharplightVideo(Action<SharplightVideoOptions>? configure = null)
         {

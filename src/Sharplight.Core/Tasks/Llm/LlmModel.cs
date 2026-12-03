@@ -30,7 +30,7 @@ namespace Sharplight.Llm;
 /// using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions { ModelPath = "qwen3-4b-q4_k_m.gguf", Devices = [new DeviceSlot { Device = gpu }] }));
 /// using var session = model.CreateSession();
 /// var generator = new Generator(session, model.Tokenizer);
-/// var options = new TextGenerationOptions { MaxNewTokens = 128, Sampling = SamplingOptions.Greedy };
+/// var options = new TextGenerationOptions { MaxTokens = 128, Sampling = SamplingOptions.Greedy };
 /// foreach (var token in generator.Generate("The capital of France is", options))
 /// {
 ///     Console.Write(token.Text);
@@ -117,7 +117,6 @@ public sealed class LlmModel : IDisposable
             ContextLength = load.ContextLength > 0 ? load.ContextLength : Math.Min(8192, model.Definition.Property(WellKnown.ContextLength, 8192)),
             MaxBatchTokens = load.MaxBatchTokens,
             Adapter = load.Adapter,
-            DisabledFeatures = new HashSet<string>(load.DisabledFeatures, StringComparer.Ordinal),
             MatrixPrecision = load.MatrixPrecision,
             KvCacheType = load.KvCacheType,
             RecurrentStateType = load.RecurrentStateType,
@@ -133,6 +132,10 @@ public sealed class LlmModel : IDisposable
             Artifacts = model.Artifacts,
             Experts = load.Experts,
         };
+        if (!ReferenceEquals(options, load))
+        {
+            options.DisabledFeatures.UnionWith(load.DisabledFeatures);
+        }
         Model = model;
         _leaveOpen = leaveOpen;
         // The task model's token already holds its options' token: the view's compilations are cancelled with the task model's.
@@ -181,7 +184,7 @@ public sealed class LlmModel : IDisposable
     /// </summary>
     /// <param name="graph">The graph to compile: <see cref="WellKnown.DecodeGraph"/> (text) or <see cref="WellKnown.DecodeMultimodalGraph"/> (text and images).</param>
     /// <param name="memoryLimit">Caps the bytes of the primary device used by this session (null: the devices as configured).</param>
-    public InferenceSession CreateSession(string graph = WellKnown.DecodeGraph, long? memoryLimit = null)
+    internal InferenceSession CreateSession(string graph = WellKnown.DecodeGraph, long? memoryLimit = null)
     {
         var definition = Definition.Graph(graph);
         var layout = SessionLayout(definition, _options.ContextLength, BatchTokens);
@@ -279,7 +282,7 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>
     /// True for masked-diffusion language models (Dream, LLaDA; the model has a <see cref="WellKnown.DenoiseGraph"/>): they generate with a
-    /// <see cref="DiffusionGenerator"/> (<see cref="CreateDiffusionGenerator"/>) instead of a token-by-token session.
+    /// <see cref="TextDiffusionGenerator"/> (<see cref="CreateTextDiffusionGenerator"/>) instead of a token-by-token session.
     /// </summary>
     public bool IsDiffusion => Definition.Graphs.ContainsKey(WellKnown.DenoiseGraph);
 
@@ -288,14 +291,14 @@ public sealed class LlmModel : IDisposable
     /// (prompt plus generated span).
     /// </summary>
     /// <exception cref="InvalidOperationException">The model is not a diffusion model or its vocabulary has no mask token.</exception>
-    public DiffusionGenerator CreateDiffusionGenerator()
+    public TextDiffusionGenerator CreateTextDiffusionGenerator()
     {
         int maskToken = DiffusionMaskToken();
         int context = DiffusionContext(null);
         var runner = PackedBatchRunner.Compile(Definition, WellKnown.DenoiseGraph, WellKnown.LogitsOutput, [.. _options.Devices], _options.Fallback, context, 1,
             _options.CompileDisabledFeatures(), CacheFor, _options.Log, _options.CompileMatrixPrecision(), _cancellation.Token);
         ReportReady(WellKnown.DenoiseGraph);
-        return new DiffusionGenerator(runner, Tokenizer, maskToken, Definition.Property(WellKnown.DiffusionShiftLogits, false));
+        return new TextDiffusionGenerator(runner, Tokenizer, maskToken, Definition.Property(WellKnown.DiffusionShiftLogits, false));
     }
 
     /// <summary>
@@ -337,6 +340,40 @@ public sealed class LlmModel : IDisposable
     /// the source sequence and generates the decoder's output from the start token (see <see cref="InferenceSession.IsEncoderDecoder"/>).
     /// </summary>
     public bool IsEncoderDecoder => Definition.Graphs.ContainsKey(WellKnown.EncodeGraph);
+
+    /// <summary>
+    /// Creates a continuous-batching <see cref="Serving.InferenceEngine"/> over this model, sized and configured by <paramref name="options"/>:
+    /// <see cref="Serving.Hosting.ChatModelOptions.Slots"/> sequences per forward pass (each with the load option's context length), the paged
+    /// KV cache, scheduler settings (<see cref="Serving.Hosting.ChatModelOptions.Engine"/>), speculative decoding
+    /// (<see cref="Serving.Hosting.ChatModelOptions.MtpDraftTokens"/>, <see cref="Serving.Hosting.ChatModelOptions.NgramDraftTokens"/>), decode
+    /// micro-batches and image / audio input for models with a vision or audio tower. This is what a hosted chat model
+    /// (<see cref="Serving.Hosting.LlmChatModelLoader"/>) serves; a <see cref="Serving.Chat.ModelService"/> over the engine adds the chat layer
+    /// with the model's chat template. The engine does not own the model: dispose the engine first.
+    /// </summary>
+    /// <param name="options">Slots, cache, engine, speculation and media settings (defaults when null; <see cref="Serving.Hosting.ChatModelOptions.Service"/> is not used).</param>
+    /// <example>
+    /// <code>
+    /// using var engine = model.CreateEngine(new ChatModelOptions { Slots = 4 });
+    /// await foreach (var chunk in engine.GenerateAsync(new GenerationRequest
+    /// {
+    ///     PromptTokens = model.Tokenizer.Encode("Once upon a time", addSpecial: true, parseSpecial: false),
+    ///     MaxTokens = 64,
+    /// }))
+    /// {
+    ///     Console.Write(chunk.Text);
+    /// }
+    /// </code>
+    /// </example>
+    public Serving.InferenceEngine CreateEngine(Serving.Hosting.ChatModelOptions? options = null)
+    {
+        var chat = options ?? new();
+        bool media = Serving.Hosting.ChatEngineBuilder.TakesMedia(this, chat);
+        int lanes = Serving.Hosting.ChatEngineBuilder.Lanes(chat, Serving.Hosting.ChatEngineBuilder.Speculates(this, chat),
+            [.. _options.Devices.Select(d => d.Device.Info)], _options.Log);
+        var (speculator, engineOptions, decoders) = Serving.Hosting.ChatEngineBuilder.CreateDecoders(this, chat, _options.ContextLength, null,
+            chat.KvCacheTokens, media, lanes, CancellationToken.None);
+        return Serving.Hosting.ChatEngineBuilder.Start(this, chat, speculator, engineOptions, decoders, media, CancellationToken.None);
+    }
 
     /// <summary>
     /// Creates the decoder the serving layer batches requests over: with <paramref name="slots"/> &gt; 1 and a graph whose
@@ -385,7 +422,7 @@ public sealed class LlmModel : IDisposable
     /// admits, schedules and preempts by free window blocks too, so more sequences than that run at once only while some of them are
     /// shorter than a window (<see cref="Serving.IBatchDecoder.KvWindowBlocksFree"/>).
     /// </param>
-    public Serving.IBatchDecoder CreateBatchDecoder(int slots, int? contextLength = null, long? memoryLimit = null, int? maxLogitsRows = null,
+    internal Serving.IBatchDecoder CreateBatchDecoder(int slots, int? contextLength = null, long? memoryLimit = null, int? maxLogitsRows = null,
         long? kvCacheTokens = null, int draftTokens = 0, int? stateSnapshots = null, bool mediaInput = false, int? windowSlots = null)
         => CreateBatchDecoder(slots, contextLength, memoryLimit, maxLogitsRows, kvCacheTokens, draftTokens, stateSnapshots, mediaInput, singleSlotSession: true, windowSlots);
 
@@ -680,7 +717,7 @@ public sealed class LlmModel : IDisposable
     /// <see cref="WellKnown.DraftMultimodalGraph"/> where the model has it, so rows before an image or audio row see that row's embedding.
     /// </param>
     /// <exception cref="NotSupportedException">The model has no draft head.</exception>
-    public Serving.Speculative.ISpeculator CreateMtpSpeculator(int slots, int draftTokens, int? contextLength = null, long? kvCacheTokens = null, bool mediaInput = false)
+    internal Serving.Speculative.ISpeculator CreateMtpSpeculator(int slots, int draftTokens, int? contextLength = null, long? kvCacheTokens = null, bool mediaInput = false)
     {
         kvCacheTokens ??= DefaultKvCacheTokens(slots, contextLength);
         if (!HasDraftHead)
@@ -781,7 +818,7 @@ public sealed class LlmModel : IDisposable
     /// Rows per forward pass of this model's sessions and batch decoders (prompts are prefilled in chunks of this many tokens):
     /// <see cref="TaskLoadOptions.MaxBatchTokens"/>, or when that is 0 (the default of <see cref="LlmLoadOptions"/>) the largest of
     /// <c>AutomaticMaxBatchTokens</c>, 1024 and <c>AutomaticMinBatchTokens</c> (at most the context length times
-    /// <see cref="LlmLoadOptions.Sequences"/>) whose
+    /// <see cref="LlmLoadOptions.Slots"/>) whose
     /// estimated footprint (<see cref="PlacementPlanner.Estimate"/>: weights, one sequence's state, activations) fits the devices'
     /// available memory and whose activations fit the devices' largest buffer (<see cref="IComputeDevice.LargestWeightBuffer"/>: the activation
     /// arena is one buffer). With routed experts that may stay on disk (<see cref="DiskExperts"/>) on a placement that offloads anyway (CPU only,
@@ -814,7 +851,7 @@ public sealed class LlmModel : IDisposable
         var devices = _options.Devices.Where(slot => slot.Device.Info.Kind != DeviceKind.Cpu).ToList();
         int context = _options.ContextLength > 0 ? _options.ContextLength : AutomaticMaxBatchTokens;
         // Rows of one step may come from every sequence decoded together (serving slots), each up to its context.
-        long stepRows = (long)context * Math.Max(1, _options.Sequences);
+        long stepRows = (long)context * Math.Max(1, _options.Slots);
         int rows = (int)Math.Max(floor, Math.Min(AutomaticMaxBatchTokens, stepRows));
         long reserve = _options.DeviceReserveBytes ?? DefaultReserve;
         long capacity = devices.Sum(slot => Math.Max(0, (slot.MemoryLimit ?? slot.Device.AvailableMemory) - reserve));
@@ -1200,7 +1237,7 @@ public sealed class LlmModel : IDisposable
     /// <see cref="Serving.InferenceEngine"/> runs as the media encoder of audio requests.
     /// </summary>
     /// <exception cref="NotSupportedException">The model takes no audio (<see cref="SupportsAudio"/>).</exception>
-    public Serving.AudioPrompts CreateAudioPrompts()
+    internal Serving.AudioPrompts CreateAudioPrompts()
     {
         if (!SupportsAudio)
         {

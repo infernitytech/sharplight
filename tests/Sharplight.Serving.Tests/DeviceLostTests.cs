@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.Extensions.AI;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
@@ -17,7 +18,7 @@ public sealed class DeviceLostTests
 
     private static GenerationRequest Req(string prompt, int max = 100) => new()
     {
-        PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = SamplingParams.GreedyDefault,
+        PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = SamplingOptions.Greedy,
     };
 
     private static Action<int> LoseAfter(int steps) => attempt =>
@@ -53,7 +54,7 @@ public sealed class DeviceLostTests
         {
             var r = await handle.CompleteAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
             Assert.Equal(FinishReason.Error, r.Finish);
-            Assert.Contains("VK_ERROR_DEVICE_LOST", r.Error);
+            Assert.Contains("VK_ERROR_DEVICE_LOST", r.Failure?.Message);
             Assert.IsType<DeviceLostException>(r.Failure);
         }
 
@@ -145,7 +146,7 @@ public sealed class DeviceLostTests
         static ChatResponseUpdate Create(IList<AIContent> contents) => new(ChatRole.Assistant, contents);
         var lost = new DeviceLostException("fake GPU", "gone");
         var thrown = Assert.Throws<DeviceLostException>(() => Sharplight.Extensions.AI.ServingChatClient.ToUpdate(
-            new ChatEvent(0, Finish: Sharplight.Llm.Serving.Chat.ChatFinishReason.Error, Error: lost.Message) { Failure = lost }, Create));
+            new ChatEvent(0, Finish: Sharplight.Llm.Serving.FinishReason.Error, Failure: lost), Create));
         Assert.Same(lost, thrown.InnerException);
     }
 

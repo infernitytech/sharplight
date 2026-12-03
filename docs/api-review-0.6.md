@@ -81,7 +81,7 @@ duplicates the `path` parameter. api-overview.md promises "one model concept, on
 - **Naming decision (made here):** the task is "text generation" everywhere else (`ITextGenerator`, `ModelKinds.TextGeneration`). Keep the
   `Llm` names (`LlmModel`, `LlmLoadOptions`, namespace `Sharplight.Llm`) — they are what users search for and every doc uses them — but
   move the non-generation task kinds out of `Sharplight.Llm` (`Sharplight.Llm.Embeddings`, `.Classification`, `.Scoring` → area 7).
-- The hosting enum `Sharplight.Llm.Serving.Hosting.ModelKind` (`Chat`, `Embedding`, `Reranker`, `Task`) is easily confused with
+- The hosting enum `Sharplight.Llm.Serving.Hosting.HostedModelKind` (`Chat`, `Embedding`, `Reranker`, `Task`) is easily confused with
   `Sharplight.Models.ModelKinds` (area 8 renames it).
 
 ### 2. Load options (#1081, high)
@@ -148,6 +148,10 @@ The same knobs under different names on `TextGenerationOptions`, `GenerationRequ
 - Text diffusion: `DiffusionGenerator` / `DiffusionOptions` / `ChatRequest.Diffusion` read like image diffusion → `TextDiffusion*`.
 
 Server: `EngineChatModelProvider`, `ServingChatClient` users and the gateway build these requests; AspNetCore and Extensions.AI map them.
+
+Done in #1082 (migration.md, 0.5 → 0.6, "Text generation requests and results"): `GenerationRequestBase`, one `SamplingOptions`,
+`ToolChoice`, `ChatReasoning`, `OutputFormat.WithPromptHint`, one `FinishReason`, `Failure`, `Text`, `TokenLogprob(Id, Text, ...)`,
+`InferenceEngine.GenerateStreamingAsync`, `ModelService.Submit`, `TextDiffusion*`; `SkipSpecialTokens` defaults to true everywhere.
 
 ### 4. Registration (#1083, high)
 
@@ -248,6 +252,10 @@ is a composition (`generator.WithRefiner(refiner)`), the video update's preview 
 
 ### 8. Hosting (#1087, high for custom hosts; touches sharplight-server)
 
+Done in #1087 (old → new in migration.md "Hosting"): `SharplightHostingOptions`, one tuning shape `HostedModelTuning` for a model and the
+defaults, `TimeSpan` spans and byte sizes, `Lazy` only, `HostedModelKind`, `AddSharplightHosting(IConfiguration)`, `IPreparedModel.Load` with a
+defaulted token; `IChatModel` is the public chat model (`ChatModelInstance` internal). The positional `Fit` records stay for after 0.6.
+
 - `ModelHostingOptions` (Hosting) vs `ModelHostOptions` (Core) differ by one letter and map fields (`Reserve` → `ReserveBytes`,
   `IdleTimeoutSeconds` → `IdleTimeout`).
 - Four settings types for one model: `HostedModelOptions` (per model), `HostedModelDefaults` (~14 keys that cannot be set per model, and
@@ -257,7 +265,7 @@ is a composition (`generator.WithRefiner(refiner)`), the video update's preview 
   `"4G"` sizes everywhere else.
 - `Lazy` vs `LoadStartupModels` (two switches for one behavior); Core `ModelRegistration.LoadAtStartup` vs Hosting `Lazy` (opposite
   polarity); `HostedModelSettings.ConversationSlots` (= `Slots` for any task model).
-- `HostedModelOptions.Kind` (`ModelKind.Chat` / `Embedding` / `Reranker` / `Task`) + `Task` (the task kind string): rename the enum
+- `HostedModelOptions.Kind` (`HostedModelKind.Chat` / `Embedding` / `Reranker` / `Task`) + `Task` (the task kind string): rename the enum
   (`HostedModelKind`) and its `Task` member at least; one kind string is the long-term form.
 - `ModelHostingJson.CopyTo` is public, replaces `Models` and misses `FitMemory` (bug: `"fitMemory"` in a hosting file is ignored);
   `AddSharplightHosting(string configurationFile)` reads the file at registration → `IConfiguration` binding as the file route.
@@ -273,6 +281,13 @@ Server files named by the review: `Modules.Inference/InferenceModule.cs`, `Hosti
 `Hosting/KvPoolPlanner.cs`, `Hosting/MultiNodePlacementPolicy.cs`, the inference test fakes, `docs/inference.md`.
 
 ### 9. HTTP server, Microsoft.Extensions.AI, Distributed (#1088, medium; touches sharplight-server)
+
+Done in #1088 (migration.md "HTTP server, Microsoft.Extensions.AI, Distributed"). Decisions: `AddSharplightServer(ModelHost, ...)` stays (an
+application-owned host, as in Studio; a single `ModelService` is adopted into one); the endpoint switches are plain `bool`s on
+`SharplightEndpointOptions` only (`Media` dropped, `Metrics` split from `Operations`); the option classes are `{Kind}ApiOptions` and keep their
+own `MaxRequestBodyBytes` (the defaults differ: 64 MB audio, 1 MB images); `ISharplightUsageObserver` → `IUsageObserver`; both chat-client
+options are classes with `ModelId`, `DefaultMaxOutputTokens`, `DefaultSampling`, `DefaultReasoning`, `ResponseFormatHint`; the Extensions.AI
+backend pair is `TextGenerationBackendRequest` / `TextGenerationBackendResult`; `ISegmentTransport` stays public with internal members.
 
 - `AddSharplightServer` has three overloads (`ModelService`, `ModelHost`, container host); the `ModelService` one is the single-model
   compatibility path → remove (a single model is adopted into a `ModelHost`).
@@ -313,7 +328,23 @@ Server files named by the review: `Modules.Inference/InferenceModule.cs`, `Hosti
   there is none) → a decoder service passed through the container.
 - `UltralyticsAdapter` (DI only) was made internal by #1062. `OnnxImporter.NodeParameters` stays public for now (Import.CosyVoice uses it); #1089 decides whether it becomes internal with an `InternalsVisibleTo`.
 
+Done in #1089 (migration.md "Importers", format ids under "Changed behavior and defaults"). Decisions: `IModelImporter.Inspect(ModelInspectionSource)`
+→ `ModelInspection` in Core, with three sources (a path, the first bytes of files read before a download, an architecture name alone) so
+Studio's Hub probes use it too; Studio asks the catalog of `AddSharplightImporters()` (`Services/Compatibility/ModelInspections.cs`). Format ids:
+`ModelFormats` in Core (the HF importer is `safetensors`), Hub's `ModelFormat` enum stays as the store's typed view (`ModelFormat.FromId` / `.Id`);
+packages' build records with old ids are read through `ModelFormats.Normalize`. `OnnxOpsetScanner` stays public as the reduced surface for
+probing an ONNX file by ranges (it seeks over the graph, which a prefix cannot do). `OnnxGraphAdapter` keeps its static `Build`; `OnnxOutputLayout`
+stays public (documented for dynamic shapes). IVT: bench/ModelSweep and samples/Sharplight.GgufDump (`sharplight-ggufdump`) reach the GGUF readers.
+Open: the Diffusers importer's pickle path still uses default `TorchCheckpointOptions` (#1122).
+
 ### 11. C API (#1090, medium; ABI 2)
+
+Done in #1090 (migration.md "C API (ABI 2)"). Decisions: `engine_prepare` → `engine_precompile` (the .NET name), `model_warm_up` stays
+(`ModelService.WarmUpAsync`); queries are `get_` (`engine_get_devices`, `engine_get_restart_required`; `model_info` would clash with the
+struct's name in C); one translate flag (`SHARPLIGHT_TRANSCRIBE_TRANSLATE`) for both transcription kinds; `drain_ms` stays a parameter; CUDA
+text removed (the C API keeps Metal, Vulkan, CPU; adding CUDA is #1120); the environment-only settings are engine option fields
+applied as process-wide feature toggles (`SHARPLIGHT_VULKAN_LIBRARY` is now read through `FeatureToggles`), to be moved onto area 12's typed
+options when they land.
 
 Breaks are allowed until 1.0, so do them once with `SHARPLIGHT_ABI_VERSION` 2 in 0.6:
 
@@ -351,6 +382,12 @@ Renamed in one mechanical change after areas 5-7 land (to avoid conflicts); `Pla
 `ToPlanar`. ~190 files.
 
 ### 14. Serving engine surface (#1093, medium)
+
+Done in #1093 (old → new in migration.md "Serving engine surface"): `LlmModel.CreateEngine(ChatModelOptions)` is the one way to build an
+engine; decoders, engine constructors, speculators, prompt assembly, `Generator` / `InferenceSession` and the single-consumer chat helpers are
+internal; the ten tuning members of `EngineOptions` are internal (process-wide toggles where they had one); `ModelService(engine, options)`.
+Deviation: `ChatModelOptions.NgramDraftTokens` instead of a `SpeculationMode` (hosting, CLI and Studio already configure two draft counts with
+the draft-head-else-n-gram fallback). `Sampler` stays public (`Sharplight.Import.Diffusers` uses it).
 
 - `IBatchDecoder` (~45 KV-block members), `MultiSequenceDecoder`, `SessionBatchDecoder` are public with users only in tests and bench tools;
   `LlmModel.CreateBatchDecoder` has 9 parameters and `new InferenceEngine(decoder, ...)` is the documented way to serve. Target:

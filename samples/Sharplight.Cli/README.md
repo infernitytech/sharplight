@@ -133,7 +133,7 @@ Python: `openai.OpenAI(base_url="http://localhost:8080/v1", api_key="x")` or `an
 | `--config FILE` | Hosting JSON ([docs/hosting.md](../../docs/hosting.md)). Command-line options win over file values. |
 | `--listen URL` (`--urls`), `--api openai\|anthropic\|both`, `--api-key K`, `--cors ORIGIN` | HTTP surface; keys also protect `/admin`. |
 | `--cpu`, `--device N`, `--ctx`, `--batch`, `--cpu-offload`, `--experts-on-disk`, `--expert-read-depth`, `--expert-predict`, `--expert-reader`, `--expert-cache-policy`, `--expert-host-reserve`, `--split-experts`, `--matrix-precision`, `--package-graphs`, `--disable-features`, `--fp8-block-scaled` | Defaults for models without their own setting (`--threads` sets the host's `cpuThreads`). |
-| `--step-tokens N`, `--min-step-tokens N`, `--step-floor waves\|always\|full`, `--step-rows-per-sequence N` | Token budget of an engine step (default: the model's batch size); the floor of the load-adaptive budget while few sequences run (768; 0: always the whole budget); when the floor applies: `waves` (default) only while no sequence decodes, so the first prompts of a wave decode through shorter steps (lower TTFT and ITL tail at light load), `always` every step (the earlier default), `full` the whole budget while some sequence decodes; prompt rows per sequence holding a slot while some sequence decodes (48; larger: fewer, longer prompt steps, lower ITL p95, higher TTFT). |
+| `--step-tokens N`, `--min-step-tokens N` | Token budget of an engine step (default: the model's batch size); the floor of the load-adaptive budget while few sequences run (768; 0: always the whole budget). The floor policy and the prompt rows per sequence are feature toggles: `--toggle SHARPLIGHT_STEP_FLOOR_WAVES=1\|0\|full`, `--toggle SHARPLIGHT_STEP_ROWS_PER_SEQUENCE=N`. |
 | `--slots N`, `--max-queue N`, `--prefill-chunk N` | Concurrent sequences per model (4), waiting requests before HTTP 429 (64), prompt rows per step (512). |
 | `--kv-tokens N`, `--kv-type T` | Paged KV cache: one pool of N tokens (K/M suffixes) shared by all slots, each growing to `--ctx` as needed, so many short chats fit in the memory of a few long ones; requests are admitted by free cache blocks, the newest running sequences are preempted and recomputed when the pool runs out, and common prompt prefixes are shared between requests. Default: each slot reserves `--ctx` tokens. KV element type f16 (default), f32, q8_0 or q4_0. See [docs/kv-cache.md](../../docs/kv-cache.md). |
 | `--vram-reserve SIZE`, `--vram-budget SIZE`, `--max-loaded N` | Memory kept free (1G), total cap, resident model limit with LRU eviction. |
@@ -147,16 +147,14 @@ idle models are evicted least-recently-used first to make room for the one reque
 
 ### Configuration file
 
-`--config` takes the JSON form of `Sharplight.Hosting`'s options (comments and trailing commas allowed), the same file a server reads
-with `services.AddSharplightHosting("hosting.json")`; see [docs/hosting.md](../../docs/hosting.md):
+`--config` takes the JSON form of `Sharplight.Hosting`'s options (comments and trailing commas allowed), the same keys a server binds
+with `services.AddSharplightHosting(configuration)`; see [docs/hosting.md](../../docs/hosting.md):
 
 ```json
 {
   "reserve": "2G",
   "maxLoadedModels": 2,
-  "idleTimeoutSeconds": 600,
-  "lazy": true,
-  "defaults": { "device": "auto", "contextLength": 4096, "slots": 4 },
+  "defaults": { "device": "auto", "contextLength": 4096, "slots": 4, "lazy": true, "idleTimeout": "10m" },
   "models": [
     { "name": "qwen", "path": "/models/Qwen3-0.6B-Q8_0.gguf", "device": 0, "lazy": false, "pinned": true, "cpuOffload": true },
     { "name": "bge", "path": "/models/bge-small-en-v1.5.gguf", "kind": "embedding" }

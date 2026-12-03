@@ -51,7 +51,7 @@ public sealed class DeviceInventoryTests
         using var provider = services.BuildServiceProvider();
         var manager = provider.GetRequiredService<IModelHostManager>();
 
-        var report = manager.PlanFit(new ModelFootprint(1, 1, 1), "auto");
+        var report = manager.PlanFit(new ModelFootprint(1, 1, 1), new() { Device = "auto" });
 
         Assert.Equal("cpu:0", Assert.Single(report.Devices).Device.Id);
     }
@@ -105,7 +105,7 @@ public sealed class DeviceInventoryTests
     }
 
     private static DeviceInventory Inventory(params IExecutionProvider[] providers) =>
-        new(new ExecutionProviderCatalog(providers), Options.Create(new ModelHostingOptions()));
+        new(new ExecutionProviderCatalog(providers), Options.Create(new SharplightHostingOptions()));
 
     private static DeviceInfo Device(string provider, int index, string name, DeviceKind kind) =>
         new() { Provider = provider, Index = index, Name = name, Kind = kind };

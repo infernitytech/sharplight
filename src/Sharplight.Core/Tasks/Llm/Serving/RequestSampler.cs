@@ -8,7 +8,7 @@ internal sealed class RequestSampler
     /// <summary>Candidates a top-p or min-p cut considers when no top-k bounds the set.</summary>
     private const int DefaultCandidateLimit = 1024;
 
-    private readonly SamplingParams _p;
+    private readonly SamplingOptions _p;
     private readonly Random _rng;
     private readonly bool _hasPenalties;
     private readonly uint _deviceSeed;
@@ -19,7 +19,7 @@ internal sealed class RequestSampler
     private readonly Dictionary<int, int> _winCounts = [];
     private readonly Queue<int> _win = new();
 
-    public RequestSampler(SamplingParams p, ReadOnlySpan<int> prompt)
+    public RequestSampler(SamplingOptions p, ReadOnlySpan<int> prompt)
     {
         _p = p;
         _rng = Tasks.Seeds.CreateRandom(p.Seed);
@@ -376,7 +376,7 @@ internal sealed class RequestSampler
         var top = new List<(int, float)>();
         if (topN > 0)
         {
-            var s = new RequestSampler(SamplingParams.GreedyDefault, []);
+            var s = new RequestSampler(SamplingOptions.Greedy, []);
             s.SelectTop(logits, Math.Min(topN, logits.Length), out int c);
             for (int i = 0; i < c; i++)
             {

@@ -122,7 +122,7 @@ public class GlmOcrTests
             new Dictionary<string, object?>());
         var sb = new StringBuilder();
         var ids = new List<int>();
-        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxTokens = 64, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
             ids.Add(t.Id);

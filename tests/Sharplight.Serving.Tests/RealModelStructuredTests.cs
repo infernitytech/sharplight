@@ -76,30 +76,30 @@ public class RealModelStructuredTests
         using var engine = new InferenceEngine(new SessionBatchDecoder(model.CreateSession()), model.Tokenizer);
         var svc = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen3" });
         sw.Restart();
-        var r = await svc.StartChat(new ChatRequest
+        var r = await svc.Submit(new ChatRequest
         {
-            Messages = [new ChatTurn("user", "Describe Paris as JSON.")], Sampling = SamplingParams.GreedyDefault, MaxTokens = 200,
-            EnableThinking = false, ResponseFormat = OutputFormat.JsonSchema(Schema),
+            Messages = [new ChatTurn("user", "Describe Paris as JSON.")], Sampling = SamplingOptions.Greedy, MaxTokens = 200,
+            Reasoning = ChatReasoning.Off, ResponseFormat = OutputFormat.JsonSchema(Schema),
         }).CompleteAsync();
-        log.WriteLine($"json answer in {sw.Elapsed.TotalMilliseconds:F0} ms ({r.Usage.CompletionTokens} tokens): {r.Choices[0].Content}");
-        using (var doc = JsonDocument.Parse(r.Choices[0].Content))
+        log.WriteLine($"json answer in {sw.Elapsed.TotalMilliseconds:F0} ms ({r.Usage.CompletionTokens} tokens): {r.Choices[0].Text}");
+        using (var doc = JsonDocument.Parse(r.Choices[0].Text))
         {
             Assert.Equal(4, doc.RootElement.EnumerateObject().Count());
             Assert.True(doc.RootElement.GetProperty("population").GetInt64() >= 0);
         }
 
         // Without the prompt hint (#650) the prompt equals the plain one and the grammar alone keeps the answer in the schema.
-        var plainRequest = new ChatRequest { Messages = [new ChatTurn("user", "Describe Paris as JSON.")], EnableThinking = false };
+        var plainRequest = new ChatRequest { Messages = [new ChatTurn("user", "Describe Paris as JSON.")], Reasoning = ChatReasoning.Off };
         var noHint = new ChatRequest
         {
-            Messages = plainRequest.Messages, Sampling = SamplingParams.GreedyDefault, MaxTokens = 200,
-            EnableThinking = false, ResponseFormat = OutputFormat.JsonSchema(Schema), ResponseFormatHint = false,
+            Messages = plainRequest.Messages, Sampling = SamplingOptions.Greedy, MaxTokens = 200,
+            Reasoning = ChatReasoning.Off, ResponseFormat = OutputFormat.JsonSchema(Schema).WithPromptHint(false),
         };
         Assert.Equal(svc.CountTokens(plainRequest), svc.CountTokens(noHint));
         Assert.True(svc.CountTokens(noHint) < r.Usage.PromptTokens);
-        var unhinted = await svc.StartChat(noHint).CompleteAsync();
-        log.WriteLine($"json answer without hint ({unhinted.Usage.PromptTokens} vs {r.Usage.PromptTokens} prompt tokens): {unhinted.Choices[0].Content}");
-        using (var doc = JsonDocument.Parse(unhinted.Choices[0].Content))
+        var unhinted = await svc.Submit(noHint).CompleteAsync();
+        log.WriteLine($"json answer without hint ({unhinted.Usage.PromptTokens} vs {r.Usage.PromptTokens} prompt tokens): {unhinted.Choices[0].Text}");
+        using (var doc = JsonDocument.Parse(unhinted.Choices[0].Text))
         {
             Assert.Equal(4, doc.RootElement.EnumerateObject().Count());
             Assert.True(doc.RootElement.GetProperty("population").GetInt64() >= 0);
@@ -107,10 +107,10 @@ public class RealModelStructuredTests
 
         var tool = new ToolSpec("get_weather", "Get the current weather for a city",
             """{"type":"object","properties":{"city":{"type":"string"},"unit":{"enum":["celsius","fahrenheit"]}},"required":["city","unit"]}""");
-        var t = await svc.StartChat(new ChatRequest
+        var t = await svc.Submit(new ChatRequest
         {
-            Messages = [new ChatTurn("user", "Tell me a joke.")], Tools = [tool], ToolChoice = ToolChoiceMode.Required,
-            Sampling = SamplingParams.GreedyDefault, MaxTokens = 100, EnableThinking = false,
+            Messages = [new ChatTurn("user", "Tell me a joke.")], Tools = [tool], ToolChoice = ToolChoice.Required,
+            Sampling = SamplingOptions.Greedy, MaxTokens = 100, Reasoning = ChatReasoning.Off,
         }).CompleteAsync();
         var call = Assert.Single(t.Choices[0].ToolCalls);
         log.WriteLine($"forced call: {call.Name} {call.ArgumentsJson}");

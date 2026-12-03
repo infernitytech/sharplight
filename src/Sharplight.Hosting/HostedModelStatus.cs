@@ -9,7 +9,7 @@ public sealed record HostedModelStatus
     public required string Name { get; init; }
 
     /// <summary>What it does.</summary>
-    public required ModelKind Kind { get; init; }
+    public required HostedModelKind Kind { get; init; }
 
     /// <summary>The task kind of a task model, else null.</summary>
     public string? Task { get; init; }

@@ -26,9 +26,11 @@ internal static class PromptBuilder
             tools = MapTools(options!.Tools!);
         }
 
+        // Thinking is one option (#1082, #1088): the call's ChatOptions.Reasoning, else the client's default; without either it is off.
+        var thinking = ServingChatClient.Reasoning(options) ?? clientOptions.DefaultReasoning;
         var extra = new Dictionary<string, object?>(clientOptions.TemplateVariables)
         {
-            ["enable_thinking"] = options?.AdditionalProperties?.TryGetValue("enable_thinking", out var et) == true && et is bool b ? b : clientOptions.EnableThinking,
+            ["enable_thinking"] = false,
         };
         if (options?.AdditionalProperties is { } ap)
         {
@@ -39,6 +41,12 @@ internal static class PromptBuilder
                     extra[kv.Key["template.".Length..]] = kv.Value;
                 }
             }
+        }
+
+        // As in ModelService, a reasoning option wins over an enable_thinking among the template variables.
+        if (thinking is not null)
+        {
+            extra["enable_thinking"] = thinking.Enabled;
         }
 
         string prompt = template.Render(msgs, addGenerationPrompt: true, extra, tools);
@@ -55,7 +63,7 @@ internal static class PromptBuilder
 
     public static TextGenerationOptions MapOptions(ChatOptions? o, SharplightChatClientOptions client)
     {
-        var s = client.Sampling;
+        var s = client.DefaultSampling;
         if (o is not null)
         {
             if (o.Temperature is { } t)
@@ -80,7 +88,7 @@ internal static class PromptBuilder
         }
         return new TextGenerationOptions
         {
-            MaxNewTokens = Math.Max(1, o?.MaxOutputTokens ?? client.DefaultMaxOutputTokens),
+            MaxTokens = Math.Max(1, o?.MaxOutputTokens ?? client.DefaultMaxOutputTokens),
             Sampling = s,
             StopStrings = o?.StopSequences is { Count: > 0 } ss ? [.. ss] : [],
             // The backend keeps the control tokens the chat template and the stop strings name (#677).
@@ -95,7 +103,7 @@ internal static class PromptBuilder
         string? system = options?.Instructions;
         bool hint = options?.AdditionalProperties?.TryGetValue(ServingChatClient.ResponseFormatHintProperty, out var flag) == true && flag is bool on
             ? on
-            : clientOptions.ResponseFormatHint;
+            : clientOptions.ResponseFormatHint ?? true;
         if (hint && options?.ResponseFormat is ChatResponseFormatJson json)
         {
             // The serving layer's wording (ModelService), so both clients render the same prompt for the same request.

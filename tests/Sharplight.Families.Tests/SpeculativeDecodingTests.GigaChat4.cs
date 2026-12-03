@@ -1,4 +1,4 @@
-using Sharplight.Llm.Serving;
+using Sharplight.Llm;
 using Sharplight.Models;
 
 namespace Sharplight.Families.Tests;
@@ -32,7 +32,7 @@ public partial class SpeculativeDecodingTests
     [InlineData("gguf", false)]
     [InlineData("gguf", true)]
     public async Task GigaChat4MtpHead_GreedyOutput_Matches_NonSpeculativeDecoding(string variant, bool vulkan)
-        => await Matches_NonSpeculativeDecoding(GigaChat4MtpVariant(variant), vulkan, "mtp", vulkan, SamplingParams.GreedyDefault,
+        => await Matches_NonSpeculativeDecoding(GigaChat4MtpVariant(variant), vulkan, "mtp", vulkan, SamplingOptions.Greedy,
             m => Assert.Equal(1, m.Definition.Properties[WellKnown.DraftLayers]), slots: vulkan ? 1 : Slots);
 
     /// <summary>

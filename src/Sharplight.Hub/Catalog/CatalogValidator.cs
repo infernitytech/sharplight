@@ -144,7 +144,7 @@ public static partial class CatalogValidator
                 Problem($"variant id '{variant.Id}' is invalid or used twice");
             }
 
-            if (!CatalogFormats.All.Contains(variant.Format))
+            if (!ModelFormats.All.Contains(variant.Format))
             {
                 Problem($"variant {variant.Id}: unknown format '{variant.Format}'");
             }

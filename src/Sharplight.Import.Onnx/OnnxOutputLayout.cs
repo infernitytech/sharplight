@@ -9,7 +9,7 @@ namespace Sharplight.Import.Onnx;
 /// </summary>
 /// <param name="LeadingUnits">Unit dims in front of the IR shape.</param>
 /// <param name="Permutation">ONNX axis <c>i</c> is axis <c>Permutation[i]</c> of the IR shape with the unit dims prepended; empty: no transpose.</param>
-public sealed record OnnxOutputLayout(int LeadingUnits, int[] Permutation)
+public sealed record OnnxOutputLayout(int LeadingUnits, IReadOnlyList<int> Permutation)
 {
     /// <summary>
     /// Dynamic symbols whose product is the outermost IR dimension and whose values are the leading ONNX dimensions (an ImageDecoder of
@@ -31,7 +31,7 @@ public sealed record OnnxOutputLayout(int LeadingUnits, int[] Permutation)
         }
 
         long[] expanded = Expanded(irShape);
-        return Permutation.Length == 0 ? expanded : [.. Permutation.Select(p => expanded[p])];
+        return Permutation.Count == 0 ? expanded : [.. Permutation.Select(p => expanded[p])];
     }
 
     /// <summary>The ONNX shape of an output whose IR tensor has shape <paramref name="irShape"/>, for any layout.</summary>
@@ -57,7 +57,7 @@ public sealed record OnnxOutputLayout(int LeadingUnits, int[] Permutation)
     public T[] ToOnnx<T>(ReadOnlySpan<T> data, ReadOnlySpan<long> irShape)
     {
         long[] expanded = Expanded(irShape);
-        if (Permutation.Length == 0)
+        if (Permutation.Count == 0)
         {
             return data.ToArray();
         }

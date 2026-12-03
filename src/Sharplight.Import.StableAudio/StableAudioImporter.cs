@@ -16,7 +16,7 @@ namespace Sharplight.Import.StableAudio;
 /// variations) is not imported.</para>
 /// <para>Register with <c>services.AddStableAudioImporter()</c> so that the <see cref="ModelLoader"/> opens the folders, or call <see cref="Open"/>.</para>
 /// </remarks>
-public sealed class StableAudioImporter : IModelImporter
+internal sealed class StableAudioImporter : IModelImporter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "stable_audio_3";
@@ -49,14 +49,11 @@ public sealed class StableAudioImporter : IModelImporter
         }
     }
 
-    /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
-
     /// <summary>Opens a Stable Audio 3 checkpoint folder.</summary>
     /// <param name="path">The folder with <c>model_config.json</c>, <c>model.safetensors</c> and the T5Gemma folder.</param>
     /// <exception cref="InvalidDataException">The folder is not a Stable Audio 3 checkpoint.</exception>
     /// <exception cref="NotSupportedException">The checkpoint uses a part of the stable-audio-3 format that is not supported.</exception>
-    public static ModelSource Open(string path)
+    public ModelSource Open(string path)
     {
         using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(path, ConfigFile)));
         var root = config.RootElement;

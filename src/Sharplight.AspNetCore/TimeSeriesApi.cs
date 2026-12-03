@@ -23,13 +23,13 @@ namespace Sharplight.AspNetCore;
 /// builder.Services.AddTimeSeriesForecaster(o => { o.ModelPath = "chronos-bolt-small"; o.Devices = [slot]; });
 /// builder.Services.AddSharplightTimeSeriesForecaster(name: "chronos-bolt-small");   // the container's ITimeSeriesForecaster
 /// var app = builder.Build();
-/// app.MapSharplightTimeSeries();
+/// app.MapSharplightServer();
 /// // POST /v1/timeseries/forecast {"model": "chronos-bolt-small", "series": [[1, 2, null, 4, 5]], "horizon": 12, "quantile_levels": [0.1, 0.5, 0.9]}
 /// // → {"object": "timeseries.forecast", "model": ..., "horizon": 12, "quantile_levels": [0.1, 0.5, 0.9],
 /// //    "forecasts": [{"index": 0, "mean": [...], "quantiles": [[...], [...], [...]]}], "usage": {"series": 1, "observations": 4}}
 /// </code>
 /// </example>
-public static class TimeSeriesApi
+internal static class TimeSeriesApi
 {
     extension(IEndpointRouteBuilder routes)
     {
@@ -37,17 +37,17 @@ public static class TimeSeriesApi
         /// Maps <c>/v1/timeseries/forecast</c> for the registered forecasters, and for the host's when the server serves its models
         /// (<see cref="SharplightServerOptions.ServeHostModels"/>); nothing when there are none.
         /// </summary>
-        public IEndpointRouteBuilder MapSharplightTimeSeries()
+        internal IEndpointRouteBuilder MapSharplightTimeSeries()
         {
             ArgumentNullException.ThrowIfNull(routes);
             bool host = HostTaskModels.Enabled(routes.ServiceProvider);
-            var models = routes.ServiceProvider.GetService<TimeSeriesModels>();
+            var models = routes.ServiceProvider.GetService<TimeSeriesApiOptions>();
             if (models is null && !host)
             {
                 return routes;
             }
 
-            models ??= new TimeSeriesModels();
+            models ??= new TimeSeriesApiOptions();
             foreach (var pending in routes.ServiceProvider.GetServices<PendingTimeSeriesForecaster>())
             {
                 models.Forecasters[pending.Name] = routes.ServiceProvider.GetRequiredService<ITimeSeriesForecaster>();
@@ -78,7 +78,7 @@ public static class TimeSeriesApi
         }
     }
 
-    private static async Task Forecast(HttpContext http, TimeSeriesModels models)
+    private static async Task Forecast(HttpContext http, TimeSeriesApiOptions models)
     {
         using var document = await HttpJson.ReadBodyAsync(http, models.MaxRequestBodyBytes);
         var body = document.RootElement;
@@ -239,7 +239,7 @@ public static class TimeSeriesApi
         return values;
     }
 
-    private static TimeSeriesForecastOptions ParseOptions(JsonElement body, TimeSeriesModels models)
+    private static TimeSeriesForecastOptions ParseOptions(JsonElement body, TimeSeriesApiOptions models)
     {
         int? horizon = body.Int("horizon");
         if (horizon is int h && (h < 1 || h > models.MaxHorizon))
@@ -299,7 +299,7 @@ public static class TimeSeriesApi
                 : throw ApiException.BadRequest("'patch_size' must be an integer or \"auto\".", "patch_size")
             : body.Int("patch_size");
 
-    private static async Task<Leased> Pick(HttpContext http, TimeSeriesModels models, string? requested)
+    private static async Task<Leased> Pick(HttpContext http, TimeSeriesApiOptions models, string? requested)
     {
         if (requested is not null && models.Forecasters.TryGetValue(requested, out var named))
         {

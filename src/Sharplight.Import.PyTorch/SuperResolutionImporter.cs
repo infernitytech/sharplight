@@ -10,14 +10,22 @@ namespace Sharplight.Import.PyTorch;
 /// canonical <c>rrdbnet</c> model source documented on <c>RrdbNetAdapter</c>; the net scale follows from the input channels of the first convolution
 /// (3: ×4, 12: ×2, 48: ×1, the networks that pixel-unshuffle their input).
 /// </summary>
-public sealed partial class SuperResolutionImporter : IModelImporter
+internal sealed partial class SuperResolutionImporter : IModelImporter
 {
     /// <summary>The format id.</summary>
-    public const string FormatName = "esrgan";
+    public const string FormatName = "super-resolution";
 
     private static readonly string[] s_wrappers = ["params_ema.", "params."];
 
-    private static readonly TorchCheckpointOptions s_options = new() { StateDictKey = null };
+    private readonly TorchCheckpointOptions _options;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public SuperResolutionImporter(TorchCheckpointOptions? torch = null)
+    {
+        _options = TorchCheckpointOptions.CopyOf(torch);
+        _options.StateDictKey = null;
+    }
 
     /// <inheritdoc/>
     public string Format => FormatName;
@@ -37,7 +45,7 @@ public sealed partial class SuperResolutionImporter : IModelImporter
 
         try
         {
-            using var file = TorchCheckpointFile.Open(path, s_options);
+            using var file = TorchCheckpointFile.Open(path, _options);
             return file.Tensors.Keys.Any(k => k.EndsWith("conv_first.weight", StringComparison.Ordinal))
                 && file.Tensors.Keys.Any(k => k.EndsWith("body.0.rdb1.conv1.weight", StringComparison.Ordinal) || k.EndsWith("layers.0.residual_group.blocks.0.attn.qkv.weight", StringComparison.Ordinal));
         }
@@ -66,7 +74,7 @@ public sealed partial class SuperResolutionImporter : IModelImporter
     public ModelSource Open(string path)
     {
         path = CheckpointOf(path);
-        var file = TorchCheckpointFile.Open(path, s_options);
+        var file = TorchCheckpointFile.Open(path, _options);
         try
         {
             string prefix = s_wrappers.FirstOrDefault(w => file.Tensors.Keys.Any(k => k.StartsWith(w, StringComparison.Ordinal))) ?? "";

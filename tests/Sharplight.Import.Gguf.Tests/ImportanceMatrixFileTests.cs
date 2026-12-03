@@ -49,7 +49,9 @@ public class ImportanceMatrixFileTests
             var values = ImportanceMatrixFile.Load(path);
             Assert.Equal([2f, 0.5f], values["blk.0.attn_v.weight"]);
             Assert.Equal([3f], values["output.weight"]);
-            var canonical = ImportanceMatrixFile.ToCanonical(values, out var unmapped);
+            var canonicalMapping = ImportanceMatrixFile.ToCanonical(values);
+            var canonical = canonicalMapping.Canonical;
+            var unmapped = canonicalMapping.Unmapped;
             Assert.Empty(unmapped);
             Assert.Equal([2f, 0.5f], canonical["layers.0.attention.v.weight"]);
             Assert.Equal([3f], canonical["lm_head.weight"]);
@@ -109,7 +111,8 @@ public class ImportanceMatrixFileTests
 
             var values = ImportanceMatrixFile.Load(path);
             Assert.Equal([2f, 3f, 1f, 1f], values["blk.3.ffn_down_exps.weight"]);
-            var canonical = ImportanceMatrixFile.ToCanonical(values, out _);
+            var canonicalMapping = ImportanceMatrixFile.ToCanonical(values);
+            var canonical = canonicalMapping.Canonical;
             Assert.True(canonical.ContainsKey("layers.3.mlp.experts.down.weight"));
         }
         finally
@@ -126,7 +129,9 @@ public class ImportanceMatrixFileTests
             ["layers.1.mlp.up.weight"] = [1f],
             ["blk.1.some_new_tensor.weight"] = [1f],
         };
-        var canonical = ImportanceMatrixFile.ToCanonical(values, out var unmapped);
+        var canonicalMapping = ImportanceMatrixFile.ToCanonical(values);
+        var canonical = canonicalMapping.Canonical;
+        var unmapped = canonicalMapping.Unmapped;
         Assert.True(canonical.ContainsKey("layers.1.mlp.up.weight"));
         Assert.Equal(["blk.1.some_new_tensor.weight"], unmapped);
     }
@@ -161,7 +166,9 @@ public class ImportanceMatrixFileTests
             Assert.Equal([1f, 1f, 2f, 1f], values["blk.1.ffn_up_exps.weight"]);   // expert 0 without rows gets weight 1
             Assert.Equal(dense.Importance(), values["blk.3.ffn_down.weight"]);
             Assert.Equal(experts.Importance(), values["blk.1.ffn_up_exps.weight"]);
-            var canonical = ImportanceMatrixFile.ToCanonical(values, out var unmapped);
+            var canonicalMapping = ImportanceMatrixFile.ToCanonical(values);
+            var canonical = canonicalMapping.Canonical;
+            var unmapped = canonicalMapping.Unmapped;
             Assert.Empty(unmapped);
             Assert.Contains("layers.3.mlp.down.weight", canonical.Keys);
         }
@@ -182,7 +189,8 @@ public class ImportanceMatrixFileTests
         Assert.Equal(gguf, ImportanceMatrixFile.ToGgufName(canonical));
         if (gguf != canonical)
         {
-            var back = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [gguf] = [1f] }, out _);
+            var backMapping = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [gguf] = [1f] });
+            var back = backMapping.Canonical;
             Assert.Equal(canonical, Assert.Single(back.Keys));
         }
     }

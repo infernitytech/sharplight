@@ -5,20 +5,34 @@ using Sharplight.Llm.Serving.Chat;
 namespace Sharplight.Extensions.AI;
 
 /// <summary>
-/// The tool-call format of a <see cref="SharplightChatClient"/> request for the shared <see cref="ChatOutputParser"/>: blocks between
-/// <see cref="SharplightChatClientOptions.ToolCallStart"/> and <see cref="SharplightChatClientOptions.ToolCallEnd"/>, read by the
-/// configured <see cref="IToolCallParser"/>s (which coerce arguments to the request's tool schemas).
+/// The tool-call format of a <see cref="SharplightChatClient"/> request for the shared <see cref="ChatOutputParser"/>: blocks between the
+/// first parser's <see cref="IToolCallParser.StartMarker"/> and <see cref="IToolCallParser.EndMarker"/>, read by every parser with those
+/// same markers, in order (the parsers coerce arguments to the request's tool schemas).
 /// </summary>
 internal sealed class ToolCallParserFormat : IToolCallFormat
 {
-    private readonly IList<IToolCallParser> _parsers;
+    private readonly IReadOnlyList<IToolCallParser> _parsers;
     private readonly ToolSchemas _tools;
 
-    public ToolCallParserFormat(string startMarker, string endMarker, IList<IToolCallParser> parsers, ToolSchemas tools)
+    /// <exception cref="ArgumentException"><paramref name="parsers"/> is empty, or the first parser has an empty marker.</exception>
+    public ToolCallParserFormat(IEnumerable<IToolCallParser> parsers, ToolSchemas tools)
     {
-        StartMarker = startMarker;
-        EndMarker = endMarker;
-        _parsers = parsers;
+        ArgumentNullException.ThrowIfNull(parsers);
+        var list = parsers.ToList();
+        if (list.Count == 0)
+        {
+            throw new ArgumentException("At least one tool-call parser is needed.", nameof(parsers));
+        }
+
+        var first = list[0];
+        if (string.IsNullOrEmpty(first.StartMarker) || string.IsNullOrEmpty(first.EndMarker))
+        {
+            throw new ArgumentException($"The tool-call parser {first.GetType().Name} has an empty start or end marker.", nameof(parsers));
+        }
+
+        StartMarker = first.StartMarker;
+        EndMarker = first.EndMarker;
+        _parsers = [.. list.Where(p => p.StartMarker == first.StartMarker && p.EndMarker == first.EndMarker)];
         _tools = tools;
     }
 

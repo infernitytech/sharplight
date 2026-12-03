@@ -31,7 +31,7 @@ public sealed class ServerRegistrationTests
             .AddSharplightSpeechRecognizer(recognizer, configure: m => m.MaxRequestBodyBytes = 1234)
             .AddSharplightSpeechSynthesizer(synthesizer);
         using var provider = services.BuildServiceProvider();
-        var models = provider.GetRequiredService<AudioModels>();
+        var models = provider.GetRequiredService<AudioApiOptions>();
         Assert.Same(recognizer, models.Recognizers["fake-whisper"]);
         Assert.Same(synthesizer, models.Synthesizers["fake-tts"]);
         Assert.Equal("fake-whisper", models.DefaultRecognizer);

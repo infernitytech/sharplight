@@ -15,7 +15,8 @@ namespace Sharplight.Llm.Serving.Chat;
 /// </summary>
 /// <example>
 /// <code>
-/// var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen3" });
+/// using var engine = model.CreateEngine(new ChatModelOptions { Slots = 4 });
+/// var service = new ModelService(engine, new ModelServiceOptions { ModelName = "qwen3" });
 /// var request = new ChatRequest
 /// {
 ///     Messages = [new ChatTurn("user", "Name three primary colours.")],
@@ -42,7 +43,7 @@ public sealed class ModelService
     private readonly string? _templateSource;
     /// <summary>Every special token of the vocabulary with its text (built on first use).</summary>
     private (int Id, string Text)[]? _specialTokens;
-    /// <summary>Special tokens chat outputs keep with <see cref="ChatRequest.SkipSpecialTokens"/> (built on first use).</summary>
+    /// <summary>Special tokens chat outputs keep with <see cref="GenerationRequestBase.SkipSpecialTokens"/> (built on first use).</summary>
     private IReadOnlySet<int>? _chatProtocolTokens;
 
     /// <summary>The engine requests are submitted to.</summary>
@@ -67,29 +68,24 @@ public sealed class ModelService
     /// <summary>False when the model has no chat template and a plain <c>Role: text</c> transcript is used.</summary>
     public bool HasChatTemplate => _template is not null;
 
-    /// <summary>Creates the chat layer over <paramref name="engine"/>; the caller keeps ownership of the engine.</summary>
+    /// <summary>
+    /// Creates the chat layer over <paramref name="engine"/> (<see cref="LlmModel.CreateEngine"/>): the model's chat template and, for an engine
+    /// built with image or audio input, its image and audio prompts come with the engine. The caller keeps ownership of the engine.
+    /// </summary>
     /// <param name="engine">The scheduler that runs the generations.</param>
-    /// <param name="chatTemplate">The model's Jinja chat template (<see cref="LlmModel.ChatTemplate"/>); <see cref="ModelServiceOptions.ChatTemplate"/> overrides it.</param>
-    /// <param name="options">Name and defaults; library defaults when null.</param>
-    /// <param name="images">
-    /// Image prompts for a model whose engine takes media rows (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> with media input); null rejects image
-    /// parts. The caller keeps ownership.
-    /// </param>
-    public ModelService(InferenceEngine engine, string? chatTemplate, ModelServiceOptions? options = null, ImagePrompts? images = null)
-        : this(engine, chatTemplate, options, images, null)
+    /// <param name="options">Name, defaults and overrides (<see cref="ModelServiceOptions.ChatTemplate"/> replaces the model's template); library defaults when null.</param>
+    public ModelService(InferenceEngine engine, ModelServiceOptions? options = null)
+        : this(engine, engine.ChatTemplate, options, engine.Images, engine.Audio)
     {
     }
 
-    /// <summary>Creates the chat layer over <paramref name="engine"/> with image and / or audio input; the caller keeps ownership of the engine.</summary>
+    /// <summary>Creates the chat layer over an engine built without a model (tests); <see cref="ModelServiceOptions.ChatTemplate"/> overrides <paramref name="chatTemplate"/>.</summary>
     /// <param name="engine">The scheduler that runs the generations.</param>
-    /// <param name="chatTemplate">The model's Jinja chat template (<see cref="LlmModel.ChatTemplate"/>); <see cref="ModelServiceOptions.ChatTemplate"/> overrides it.</param>
+    /// <param name="chatTemplate">The Jinja chat template, or null for a plain transcript.</param>
     /// <param name="options">Name and defaults; library defaults when null.</param>
-    /// <param name="images">Image prompts (see the other constructor), or null to reject image parts. The caller keeps ownership.</param>
-    /// <param name="audio">
-    /// Audio prompts for a model with chat audio input (<see cref="LlmModel.CreateAudioPrompts"/>) whose engine takes media rows; null rejects audio
-    /// parts. The caller keeps ownership.
-    /// </param>
-    public ModelService(InferenceEngine engine, string? chatTemplate, ModelServiceOptions? options, ImagePrompts? images, AudioPrompts? audio)
+    /// <param name="images">Image prompts for an engine that takes media rows, or null to reject image parts. The caller keeps ownership.</param>
+    /// <param name="audio">Audio prompts for an engine that takes media rows, or null to reject audio parts. The caller keeps ownership.</param>
+    internal ModelService(InferenceEngine engine, string? chatTemplate, ModelServiceOptions? options, ImagePrompts? images = null, AudioPrompts? audio = null)
     {
         Engine = engine;
         _images = images;
@@ -132,8 +128,8 @@ public sealed class ModelService
             throw new EngineException("Video inputs are not supported by this serving configuration.", "invalid_request");
         }
 
-        bool useTools = r.Tools.Count > 0 && r.ToolChoice != ToolChoiceMode.None;
-        var tools = useTools ? r.Tools.Where(t => r.ToolChoice != ToolChoiceMode.Function || t.Name == r.ToolChoiceFunction).Select(ToDefinition).ToList() : null;
+        bool useTools = r.Tools.Count > 0 && r.ToolChoice.Mode != ToolChoiceMode.None;
+        var tools = useTools ? r.Tools.Where(t => r.ToolChoice.Mode != ToolChoiceMode.Function || t.Name == r.ToolChoice.FunctionName).Select(ToDefinition).ToList() : null;
         if (useTools && tools!.Count == 0)
         {
             tools = [.. r.Tools.Select(ToDefinition)];
@@ -150,8 +146,7 @@ public sealed class ModelService
             msgs = [.. msgs.Select(m => m.FlattenParts(imageToken))];
         }
 
-        var hintFormat = r.ResponseFormat ?? (r.JsonMode ? OutputFormat.JsonObject : null);
-        if (hintFormat?.PromptHint is { } hint && (r.ResponseFormatHint ?? Options.ResponseFormatHint))
+        if (r.ResponseFormat?.PromptHint is { } hint && (r.ResponseFormat.AddsPromptHint ?? Options.ResponseFormatHint))
         {
             int sys = msgs.FindIndex(m => m.Role == "system");
             if (sys >= 0)
@@ -172,17 +167,18 @@ public sealed class ModelService
             }
         }
 
-        if ((r.EnableThinking ?? (r.ReasoningEffort == ReasoningEffortSteering.None ? false : null)) is bool et)
-        {
-            (ctx ??= [])["enable_thinking"] = et;
-        }
-
         if (r.TemplateContext is not null)
         {
             foreach (var kv in r.TemplateContext)
             {
                 (ctx ??= [])[kv.Key] = kv.Value;
             }
+        }
+
+        // Thinking is one option (#1082): ChatRequest.Reasoning wins over an enable_thinking in the template context.
+        if (r.Reasoning is { } reasoning)
+        {
+            (ctx ??= [])["enable_thinking"] = reasoning.Enabled;
         }
 
         string text = _template is not null
@@ -418,18 +414,17 @@ public sealed class ModelService
     /// <param name="r">The conversation and settings.</param>
     /// <param name="cancellationToken">Cancels all choices.</param>
     /// <exception cref="EngineException">The request was not admitted (see <see cref="InferenceEngine.Submit"/>).</exception>
-    public ChatRun StartChat(ChatRequest r, CancellationToken cancellationToken = default)
+    public ChatRun Submit(ChatRequest r, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(r);
         var prompt = BuildPrompt(r);
-        bool useTools = r.Tools.Count > 0 && r.ToolChoice != ToolChoiceMode.None;
+        bool useTools = r.Tools.Count > 0 && r.ToolChoice.Mode != ToolChoiceMode.None;
         var names = r.Tools.Select(t => t.Name).ToList();
-        var template = new GenerationRequest
+        var template = EngineRequest(r, prompt.Tokens, r.MaxTokens) with
         {
-            PromptTokens = prompt.Tokens, Sampling = r.Sampling, MaxTokens = r.MaxTokens, MinTokens = r.MinTokens, StopAtEog = !r.IgnoreEos,
-            StopStrings = r.StopStrings, StopTokenIds = r.StopTokenIds, Priority = r.Priority, Tenant = r.Tenant, CachePartition = r.CachePartition, CacheSalt = r.CacheSalt, Timeout = r.Timeout,
-            Logprobs = r.Logprobs, TopLogprobs = r.TopLogprobs, Constraint = BuildConstraint(r, prompt), Diffusion = r.Diffusion,
+            Constraint = BuildConstraint(r, prompt),
             ReasoningEffort = ReasoningEffort(r),
-            SkipSpecialTokens = r.SkipSpecialTokens, KeepSpecialTokens = r.SkipSpecialTokens ? KeptSpecialTokens(ChatProtocolTokens, r.StopStrings) : null,
+            KeepSpecialTokens = r.SkipSpecialTokens ? KeptSpecialTokens(ChatProtocolTokens, r.StopStrings) : null,
         };
         template = WithAudio(WithImages(template, prompt), prompt);
         var parserOptions = new ChatOutputParserOptions
@@ -442,7 +437,7 @@ public sealed class ModelService
             ToolCallsEndReasoning = _reasoning.EndsAtToolCall,
             Harmony = _harmony,
             // The grammar lets a JSON answer come inside a Markdown fence (#753, OutputFormat.AddChatAnswerTo).
-            StripJsonFence = (r.ResponseFormat?.IsJson ?? false) || (r.ResponseFormat is null && r.JsonMode),
+            StripJsonFence = r.ResponseFormat?.IsJson ?? false,
         };
         return Start(template, r.N, () => new ChatOutputParser(parserOptions), cancellationToken);
     }
@@ -453,11 +448,23 @@ public sealed class ModelService
     /// </summary>
     private static string? ReasoningEffort(ChatRequest r)
     {
-        // The template context's enable_thinking wins over EnableThinking (BuildPrompt applies it last).
-        bool? thinking = r.TemplateContext?.TryGetValue("enable_thinking", out var et) == true && et is bool context ? context : r.EnableThinking;
-        bool thinkingOff = thinking == false;
-        return r.ReasoningEffort ?? (thinkingOff ? ReasoningEffortSteering.None : null);
+        if (r.Reasoning is { } reasoning)
+        {
+            return reasoning.Enabled ? reasoning.Effort : ReasoningEffortSteering.None;
+        }
+
+        // Without Reasoning, a template context that turns thinking off steers like ChatReasoning.Off.
+        return r.TemplateContext?.TryGetValue("enable_thinking", out var et) == true && et is false ? ReasoningEffortSteering.None : null;
     }
+
+    /// <summary>The engine request of a chat or completion request: its shared settings (<see cref="GenerationRequestBase"/>) and the prompt.</summary>
+    private static GenerationRequest EngineRequest(GenerationRequestBase r, ReadOnlyMemory<int> prompt, int maxTokens) => new()
+    {
+        PromptTokens = prompt, MaxTokens = maxTokens, Sampling = r.Sampling, StopStrings = r.StopStrings, StopTokenIds = r.StopTokenIds,
+        StopAtEog = r.StopAtEog, MinTokens = r.MinTokens, SkipSpecialTokens = r.SkipSpecialTokens, Priority = r.Priority, Tenant = r.Tenant,
+        CachePartition = r.CachePartition, CacheSalt = r.CacheSalt, Timeout = r.Timeout, QueueTimeout = r.QueueTimeout, Logprobs = r.Logprobs,
+        TopLogprobs = r.TopLogprobs, TextDiffusion = r.TextDiffusion,
+    };
 
     /// <summary>Text of the placeholder user turn that marks where a warm-up prefix ends (<see cref="WarmUpAsync"/>).</summary>
     private const string PrefixEndMarker = "SHARPLIGHT_PREFIX_END_7f3a9c";
@@ -471,8 +478,8 @@ public sealed class ModelService
     /// </summary>
     /// <param name="prefix">
     /// The shared messages (those before the first user message, or ending with a complete assistant turn) and the settings that change the
-    /// rendered prompt: <see cref="ChatRequest.ResponseFormat"/>, <see cref="ChatRequest.JsonMode"/>, <see cref="ChatRequest.ResponseFormatHint"/>,
-    /// <see cref="ChatRequest.EnableThinking"/>, <see cref="ChatRequest.ReasoningEffort"/>, <see cref="ChatRequest.TemplateContext"/>, tools, and
+    /// rendered prompt: <see cref="ChatRequest.ResponseFormat"/> (with its <see cref="OutputFormat.AddsPromptHint"/>), <see cref="ChatRequest.Reasoning"/>,
+    /// <see cref="ChatRequest.TemplateContext"/>, tools, and
     /// the cache partition / salt. Sampling and length settings are ignored; image parts are not allowed.
     /// </param>
     /// <param name="cancellationToken">Cancels the warm-up.</param>
@@ -491,9 +498,8 @@ public sealed class ModelService
         var probe = new ChatRequest
         {
             Messages = [.. prefix.Messages, new ChatTurn("user", PrefixEndMarker)],
-            Tools = prefix.Tools, ToolChoice = prefix.ToolChoice, ToolChoiceFunction = prefix.ToolChoiceFunction,
-            ResponseFormat = prefix.ResponseFormat, JsonMode = prefix.JsonMode, ResponseFormatHint = prefix.ResponseFormatHint,
-            EnableThinking = prefix.EnableThinking, ReasoningEffort = prefix.ReasoningEffort, TemplateContext = prefix.TemplateContext,
+            Tools = prefix.Tools, ToolChoice = prefix.ToolChoice, ResponseFormat = prefix.ResponseFormat, Reasoning = prefix.Reasoning,
+            TemplateContext = prefix.TemplateContext,
         };
         var full = BuildPrompt(probe);
         if (full.Images.Count > 0 || full.Audio.Count > 0 || full.Videos.Count > 0)
@@ -524,8 +530,9 @@ public sealed class ModelService
         _ = BuildConstraint(probe, full);
         var request = new GenerationRequest
         {
-            PromptTokens = full.Tokens[..common], Sampling = SamplingParams.GreedyDefault, MaxTokens = 1, Priority = prefix.Priority, Tenant = prefix.Tenant,
-            CachePartition = prefix.CachePartition, CacheSalt = prefix.CacheSalt, Timeout = prefix.Timeout, ReasoningEffort = ReasoningEffort(prefix),
+            PromptTokens = full.Tokens[..common], Sampling = SamplingOptions.Greedy, MaxTokens = 1, Priority = prefix.Priority, Tenant = prefix.Tenant,
+            CachePartition = prefix.CachePartition, CacheSalt = prefix.CacheSalt, Timeout = prefix.Timeout, QueueTimeout = prefix.QueueTimeout,
+            ReasoningEffort = ReasoningEffort(prefix),
         };
         var handle = Engine.Submit(request, cancellationToken);
         await foreach (var chunk in handle.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
@@ -546,7 +553,7 @@ public sealed class ModelService
                     // Kept as a device loss (#691) so hosts (the C API's SHARPLIGHT_ERROR_DEVICE_LOST) know to reload the model.
                     throw lost.Again();
                 case FinishReason.Error:
-                    throw new EngineException("The warm-up failed: " + (chunk.Error ?? "unknown error"), "engine_error");
+                    throw new EngineException("The warm-up failed: " + (chunk.Failure?.Message ?? "unknown error"), "engine_error");
                 default:
                     return new ChatWarmUpResult(common, chunk.Usage?.CachedTokens ?? 0, chunk.Timings ?? default);
             }
@@ -557,15 +564,13 @@ public sealed class ModelService
 
     /// <summary>Submits a raw text completion request.</summary>
     /// <exception cref="EngineException">The request was not admitted (see <see cref="InferenceEngine.Submit"/>).</exception>
-    public ChatRun StartCompletion(CompletionRequest r, CancellationToken cancellationToken = default)
+    public ChatRun Submit(CompletionRequest r, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(r);
         var tokens = !r.PromptTokens.IsEmpty ? r.PromptTokens : Tokenizer.Encode(r.Prompt ?? "", addSpecial: true, parseSpecial: true);
-        var template = new GenerationRequest
+        var template = EngineRequest(r, tokens, r.MaxTokens) with
         {
-            PromptTokens = tokens, Sampling = r.Sampling, MaxTokens = r.MaxTokens, MinTokens = r.MinTokens, StopAtEog = !r.IgnoreEos,
-            StopStrings = r.StopStrings, StopTokenIds = r.StopTokenIds, Priority = r.Priority, Tenant = r.Tenant, CachePartition = r.CachePartition, CacheSalt = r.CacheSalt, Timeout = r.Timeout,
-            Logprobs = r.Logprobs, TopLogprobs = r.TopLogprobs, Diffusion = r.Diffusion,
-            SkipSpecialTokens = r.SkipSpecialTokens, KeepSpecialTokens = r.SkipSpecialTokens ? KeptSpecialTokens(null, r.StopStrings) : null,
+            KeepSpecialTokens = r.SkipSpecialTokens ? KeptSpecialTokens(null, r.StopStrings) : null,
             Constraint = r.ResponseFormat is { } format ? Compile("completion|" + format.CacheKey, b => format.AddTo(b), null) : null,
         };
         return Start(template, r.N, null, cancellationToken);
@@ -600,16 +605,16 @@ public sealed class ModelService
     /// </summary>
     internal IOutputConstraint? BuildConstraint(ChatRequest r, ChatPrompt prompt)
     {
-        bool useTools = r.Tools.Count > 0 && r.ToolChoice != ToolChoiceMode.None;
-        var tools = useTools && r.ToolChoice == ToolChoiceMode.Function ? r.Tools.Where(t => t.Name == r.ToolChoiceFunction).ToList() : r.Tools;
+        bool useTools = r.Tools.Count > 0 && r.ToolChoice.Mode != ToolChoiceMode.None;
+        var tools = useTools && r.ToolChoice.Mode == ToolChoiceMode.Function ? r.Tools.Where(t => t.Name == r.ToolChoice.FunctionName).ToList() : r.Tools;
         if (tools.Count == 0)
         {
             tools = r.Tools;
         }
 
-        bool forced = useTools && r.ToolChoice is ToolChoiceMode.Required or ToolChoiceMode.Function;
-        bool strict = useTools && r.ToolChoice == ToolChoiceMode.Auto && r.Tools.Any(t => t.Strict);
-        var format = r.ResponseFormat ?? (r.JsonMode ? OutputFormat.JsonObject : null);
+        bool forced = useTools && r.ToolChoice.Mode is ToolChoiceMode.Required or ToolChoiceMode.Function;
+        bool strict = useTools && r.ToolChoice.Mode == ToolChoiceMode.Auto && r.Tools.Any(t => t.Strict);
+        var format = r.ResponseFormat;
         // Only a template-specific format tells which syntax to enforce (an unknown template lists all of them).
         var callFormat = _formats.Count == 1 ? _formats[0] : null;
         if (format is null && !(callFormat is not null && (forced || strict)))

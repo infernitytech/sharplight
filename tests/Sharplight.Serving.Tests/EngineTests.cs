@@ -1,4 +1,5 @@
 using System.Text;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 
 namespace Sharplight.Serving.Tests;
@@ -12,7 +13,7 @@ public class EngineTests
 
     private static GenerationRequest Req(string prompt, int max = 100, IReadOnlyList<string>? stops = null, int priority = 0, TimeSpan? timeout = null) => new()
     {
-        PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = SamplingParams.GreedyDefault,
+        PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = SamplingOptions.Greedy,
         StopStrings = stops ?? [], Priority = priority, Timeout = timeout,
     };
 
@@ -143,11 +144,12 @@ public class EngineTests
     /// prompt's rest plus a row per sequence), the old policy applies it, the full policy gives the step the whole budget.
     /// </summary>
     [Theory]
-    [InlineData(StepFloorPolicy.Waves)]
-    [InlineData(StepFloorPolicy.Always)]
-    [InlineData(StepFloorPolicy.Full)]
-    public async Task StepFloor_PolicyWhileSomeSequenceDecodes(StepFloorPolicy policy)
+    [InlineData((int)StepFloorPolicy.Waves)]
+    [InlineData((int)StepFloorPolicy.Always)]
+    [InlineData((int)StepFloorPolicy.Full)]
+    public async Task StepFloor_PolicyWhileSomeSequenceDecodes(int policyValue)
     {
+        var policy = (StepFloorPolicy)policyValue;
         var d = new FakeBatchDecoder(8, maxBatchTokens: 400) { StepDelay = TimeSpan.FromMilliseconds(3) };
         d.Script("x", loop: true);
         using var e = Engine(d, new EngineOptions { MinBatchTokens = 200, BatchTokensPerSequence = 10, BatchTokensGranule = 1, StepFloor = policy });
@@ -484,7 +486,7 @@ public class EngineTests
         var d = new FakeBatchDecoder(1);
         d.Script("abc!def");
         using var e = Engine(d);
-        var r = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("x"), StopTokenIds = [(int)'!'], Sampling = SamplingParams.GreedyDefault }).CompleteAsync();
+        var r = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("x"), StopTokenIds = [(int)'!'], Sampling = SamplingOptions.Greedy }).CompleteAsync();
         Assert.Equal("abc", r.Text);
         Assert.Equal(3, r.Usage.CompletionTokens);
     }
@@ -513,12 +515,12 @@ public class EngineTests
         var d = new FakeBatchDecoder(1);
         d.Script("ab");
         using var e = Engine(d);
-        var r = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("x"), Logprobs = true, TopLogprobs = 2, Sampling = SamplingParams.GreedyDefault }).CompleteAsync();
+        var r = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("x"), Logprobs = true, TopLogprobs = 2, Sampling = SamplingOptions.Greedy }).CompleteAsync();
         Assert.Equal(2, r.Logprobs.Count);
-        Assert.Equal((int)'a', r.Logprobs[0].TokenId);
+        Assert.Equal((int)'a', r.Logprobs[0].Id);
         Assert.True(r.Logprobs[0].Logprob is < 0 and > -0.01f);
         Assert.Equal(2, r.Logprobs[0].TopAlternatives.Count);
-        Assert.Equal((int)'a', r.Logprobs[0].TopAlternatives[0].TokenId);
+        Assert.Equal((int)'a', r.Logprobs[0].TopAlternatives[0].Id);
     }
 
     // ---- prefix cache --------------------------------------------------------------------------------------------------
@@ -612,7 +614,7 @@ public class EngineTests
         using var e = Engine(d);
         var r = await e.Submit(Req("x")).CompleteAsync();
         Assert.Equal(FinishReason.Error, r.Finish);
-        Assert.Contains("injected", r.Error);
+        Assert.Contains("injected", r.Failure?.Message);
         d.FailAfterSteps = -1;
         var r2 = await e.Submit(Req("y")).CompleteAsync();
         Assert.Equal("abcdef", r2.Text);
@@ -708,7 +710,7 @@ public class EngineTests
         var finished = new TaskCompletionSource<FinishedRequest>();
         using var e = Engine(d, new EngineOptions { RequestFinished = r => finished.TrySetResult(r) });
         GenerationChunk? last = null;
-        await foreach (var c in e.GenerateAsync(Req("hi") with { Tenant = "studio" }, TestContext.Current.CancellationToken))
+        await foreach (var c in e.GenerateStreamingAsync(Req("hi") with { Tenant = "studio" }, TestContext.Current.CancellationToken))
         {
             last = c;
         }
@@ -731,7 +733,7 @@ public class EngineTests
         d.Script("a", loop: true);
         using var e = Engine(d);
         int n = 0;
-        await foreach (var c in e.GenerateAsync(Req("x", max: 100000)))
+        await foreach (var c in e.GenerateStreamingAsync(Req("x", max: 100000)))
         {
             if (++n == 3)
             {

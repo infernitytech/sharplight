@@ -296,7 +296,15 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     public string Runtime => System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription;
 
     /// <summary>Features disabled through <c>SHARPLIGHT_DISABLE_FEATURES</c>.</summary>
-    public string EnvironmentDisabled => DeviceFeatures.DisabledByEnvironment.Count == 0 ? "" : "Disabled by SHARPLIGHT_DISABLE_FEATURES: " + string.Join(", ", DeviceFeatures.DisabledByEnvironment);
+    public string EnvironmentDisabled
+    {
+        get
+        {
+            var effective = DeviceFeatures.Effective(new HashSet<string>(DeviceFeatures.All, StringComparer.OrdinalIgnoreCase));
+            var disabled = DeviceFeatures.All.Where(feature => !effective.Contains(feature)).ToList();
+            return disabled.Count == 0 ? "" : "Disabled by SHARPLIGHT_DISABLE_FEATURES: " + string.Join(", ", disabled);
+        }
+    }
 
     /// <summary>Shows the store settings again (they can change outside this page, e.g. by the store migration offer).</summary>
     public override Task ActivateAsync()
@@ -480,7 +488,8 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
         foreach (var row in EngineToggles.Where(row => FeatureToggles.IsValidName(row.Name)))
         {
             string name = row.Name.Trim();
-            foreach (var other in toggles.Keys.Where(key => FeatureToggles.Normalize(key) == FeatureToggles.Normalize(name)).ToList())
+            string canonical = FeatureToggles.ParseAssignment(name + "=").Key;
+            foreach (var other in toggles.Keys.Where(key => FeatureToggles.ParseAssignment(key + "=").Key == canonical).ToList())
             {
                 toggles.Remove(other);
             }

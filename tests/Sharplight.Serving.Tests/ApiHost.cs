@@ -7,12 +7,13 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Logging;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.AspNetCore;
 
 namespace Sharplight.Serving.Tests;
 
 /// <summary>An in-memory server (TestServer) with the full endpoint set over a FakeBatchDecoder.</summary>
-public sealed class ApiHost : IAsyncDisposable
+internal sealed class ApiHost : IAsyncDisposable
 {
     /// <summary>ChatML-style template; the trailing U+0001 is the marker the fake decoder scripts replies against.</summary>
     public const string Template =
@@ -35,20 +36,32 @@ public sealed class ApiHost : IAsyncDisposable
     }
 
     public static async Task<ApiHost> Create(Action<SharplightServerOptions>? configure = null, int slots = 2, string? template = Template, ModelServiceOptions? mo = null, EngineOptions? eo = null,
-        Action<IServiceCollection>? services = null)
+        Action<IServiceCollection>? services = null, Action<SharplightEndpointOptions>? endpoint = null)
     {
         var h = new ApiHost(new FakeBatchDecoder(slots), template, mo, eo);
         var b = WebApplication.CreateBuilder();
         b.WebHost.UseTestServer();
         b.Logging.ClearProviders();
-        b.Services.AddSharplightServer(h.Model, configure);
+        b.Services.AddSharplightServer(SingleModelHost(h.Model), o =>
+        {
+            o.UnknownModelFallsBackToDefault = true;
+            configure?.Invoke(o);
+        });
         services?.Invoke(b.Services);
         h.App = b.Build();
         h.App.UseSharplightServer();
-        h.App.MapSharplightServer();
+        h.App.MapSharplightServer(endpoint);
         await h.App.StartAsync();
         h.Client = h.App.GetTestClient();
         return h;
+    }
+
+    /// <summary>A host serving <paramref name="service"/> as its only (pinned) model; the caller keeps the engine.</summary>
+    public static ModelHost SingleModelHost(ModelService service)
+    {
+        var host = new ModelHost();
+        host.Adopt(service.ModelName, service);
+        return host;
     }
 
     public async Task<HttpResponseMessage> PostAsync(string path, string json, params (string, string)[] headers)

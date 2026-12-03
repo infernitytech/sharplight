@@ -2,8 +2,7 @@
 """Feature toggles are read through Sharplight.Runtime.FeatureToggles, never straight from the environment (#491).
 
 The engine (src/) must not call Environment.GetEnvironmentVariable for a SHARPLIGHT_* switch: FeatureToggles.Read gives the same
-environment fallback but lets hosts set the switch from their options objects (DeviceOptions / TaskLoadOptions / ModelHostingOptions
-.FeatureToggles). The files listed in ALLOWED read locations (paths, credentials, endpoints), not feature toggles.
+environment fallback but lets hosts set the switch from code (FeatureToggles.Set, SharplightHostingOptions.FeatureToggles). The files listed in ALLOWED read locations (paths, credentials, endpoints), not feature toggles.
 
 usage: check-feature-toggles.py [root]   (default: the repository root)
 """
@@ -14,11 +13,10 @@ import sys
 ALLOWED = {
     "src/Sharplight.Core/Runtime/FeatureToggles.cs",  # the registry itself
     "src/Sharplight.Core/Storage/StorageEnvironment.cs",  # storage folders
-    "src/Sharplight.Core/Runtime/FileCompilationCache.cs",  # cache folder (DeviceOptions.KernelCacheDirectory)
-    "src/Sharplight.Audio/Native/NativeAudioLibrary.cs",  # native library path
-    "src/Sharplight.Cuda/Interop/CudaLibraries.cs",  # CUDA library folders
-    "src/Sharplight.Vulkan/VulkanLibrary.cs",  # Vulkan loader path
-    "src/Sharplight.Video/Ffmpeg/FfmpegLoader.cs",  # FFmpeg folder
+    # native library locations: the fallback of a provider / package option (#1091), read where the static loader resolves
+    "src/Sharplight.Audio/Native/NativeAudioLibrary.cs",  # NativeAudioDeviceOptions.LibraryPath
+    "src/Sharplight.Cuda/Interop/CudaLibraries.cs",  # CudaProviderOptions.RuntimeDirectory / BlasDirectory
+    "src/Sharplight.Video/Ffmpeg/FfmpegLoader.cs",  # SharplightVideoOptions.FfmpegDirectory
     "src/Sharplight.Hub/HubClientOptions.cs",  # credentials / endpoint
     "src/Sharplight.Hub/ModelStore.cs",  # model folder
     "src/Sharplight.Import.HuggingFace/OmniVoiceHfMapping.cs",  # Hugging Face cache folders

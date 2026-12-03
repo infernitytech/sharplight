@@ -72,7 +72,7 @@ public class Qwen25OmniAudioChatTests
         }
 
         parts.Add(ChatPart.FromAudio(new AudioData(wav, "wav")));
-        var chat = new ChatRequest { Messages = [new ChatTurn("user", Parts: parts)], Sampling = SamplingParams.GreedyDefault, MaxTokens = generated.Length };
+        var chat = new ChatRequest { Messages = [new ChatTurn("user", Parts: parts)], Sampling = SamplingOptions.Greedy, MaxTokens = generated.Length };
 
         // Prompt: the template's text, then images and recordings expanded as the processor does.
         var prompt = service.BuildPrompt(chat);
@@ -148,10 +148,10 @@ public class Qwen25OmniAudioChatTests
         var steps = reference.GetProperty("steps").EnumerateArray().ToArray();
         var result = await engine.Submit(request with
         {
-            MaxTokens = generated.Length, StopAtEog = false, Logprobs = true, TopLogprobs = 5, Sampling = SamplingParams.GreedyDefault,
+            MaxTokens = generated.Length, StopAtEog = false, Logprobs = true, TopLogprobs = 5, Sampling = SamplingOptions.Greedy,
         }, ct).CompleteAsync(ct);
-        Assert.Null(result.Error);
-        var ids = result.Logprobs.Select(l => l.TokenId).ToArray();
+        Assert.Null(result.Failure);
+        var ids = result.Logprobs.Select(l => l.Id).ToArray();
         Console.Error.WriteLine($"  ours:      {model.Tokenizer.Decode(ids)}");
         Console.Error.WriteLine($"  reference: {reference.GetProperty("answer").GetString()}");
         double nearTie = real ? 0.3 : 0.02;
@@ -164,7 +164,7 @@ public class Qwen25OmniAudioChatTests
             var alternatives = result.Logprobs[s].TopAlternatives;
             for (int k = 0; k < topIds.Length; k++)
             {
-                if (alternatives.FirstOrDefault(t => t.TokenId == topIds[k]) is { Token: not null } alt)
+                if (alternatives.FirstOrDefault(t => t.Id == topIds[k]) is { Text: not null } alt)
                 {
                     worstLogprob = Math.Max(worstLogprob, Math.Abs(alt.Logprob - topLogprobs[k]));
                 }
@@ -252,7 +252,7 @@ public class Qwen25OmniAudioChatTests
         var chat = new ChatRequest
         {
             Messages = [new ChatTurn("user", Parts: [ChatPart.FromText(reference.GetProperty("question").GetString()!), ChatPart.FromVideo(VideoData.FromFrames(video))])],
-            Sampling = SamplingParams.GreedyDefault, MaxTokens = generated.Length,
+            Sampling = SamplingOptions.Greedy, MaxTokens = generated.Length,
         };
 
         // Prompt: the template's text, then the video (and its track) expanded as the processor does, as ModelService expands it.

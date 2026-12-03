@@ -11,9 +11,9 @@ internal unsafe struct NativeModelInfo
     public ulong ResidentBytes;
     public ulong EstimatedBytes;
     public ulong IdleMs;
-    public int ActiveRequests;
-    public uint Reserved;
     public byte* Path;
     public byte* DeviceId;
     public byte* Error;
+    public int ActiveRequests;
+    public uint Reserved;
 }

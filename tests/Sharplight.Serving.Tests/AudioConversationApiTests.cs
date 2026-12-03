@@ -41,13 +41,13 @@ public sealed class AudioConversationApiTests : IAsyncLifetime
         _host.Register(new ModelRegistration
         {
             Name = "s2s",
-            Loader = new FakeTaskLoader(ModelKind.Task, () => new TaskClientInstance([_slotA, _slotB], 0, ModelKind.Task, ownsClients: false)),
+            Loader = new FakeTaskLoader(HostedModelKind.TaskModel, () => new TaskClientInstance([_slotA, _slotB], 0, HostedModelKind.TaskModel, ownsClients: false)),
         });
         var hostBuilder = WebApplication.CreateBuilder();
         hostBuilder.WebHost.UseTestServer();
         hostBuilder.Logging.ClearProviders();
         hostBuilder.Services.AddSharplightServer(_host, o => o.ServeHostModels = true);
-        hostBuilder.Services.AddSingleton(new AudioModels { ConversationQueueTimeout = TimeSpan.Zero });
+        hostBuilder.Services.AddSingleton(new AudioApiOptions { ConversationQueueTimeout = TimeSpan.Zero });
         _hostApp = hostBuilder.Build();
         _hostApp.UseSharplightServer();
         _hostApp.MapSharplightServer();

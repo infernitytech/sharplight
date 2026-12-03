@@ -96,16 +96,20 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   `tools/api-compat/suppress.sh` plus an old → new entry in docs/migration.md (below). 0.5 is skipped; the API baseline stays 0.3.3.
 - Fixes are generic: no model-name special cases where a structural rule works, and no new module dependencies (a new package
   reference or project reference across layers) without a reason in the issue.
-- Feature toggles (#491): read every `SHARPLIGHT_*` switch through `FeatureToggles.Read(name)` (`Sharplight.Runtime`), never
-  `Environment.GetEnvironmentVariable` — that makes it settable from `DeviceOptions` / `ModelHostingOptions.FeatureToggles` / `FeatureToggles.Set`
+- Feature toggles (#491): read every `SHARPLIGHT_*` switch through the internal `FeatureToggles.Read` / `ReadBool` / `ReadInt` / `ReadDouble`
+  (`Sharplight.Runtime`; engine projects have InternalsVisibleTo, #1091), never `Environment.GetEnvironmentVariable` — that makes it settable
+  from `SharplightHostingOptions.FeatureToggles` / `FeatureToggles.Set`
   (CI: `tools/check-feature-toggles.py`; its allow-list is for paths, credentials and endpoints only). Document a new switch on its project's
   `DiagnosticSwitches`. A choice callers should make per model (not an A/B or diagnostic knob) belongs on the options object as a typed
   property, with the toggle at most as a measurement override. Promoted so far (#493, #1081, list in docs/api-overview.md "Feature toggles"):
   `DeviceOptions.Threads`, `TaskLoadOptions.MatrixPrecision` / `Experts.*` / `SegmentReserveBytes` / `SegmentTiming` / `LoadTiming` /
-  `WeightWarmup` / `FragmentationCheck`. Overrides of typed options are read only in `Runtime/ProcessOverrides.cs` (never in an option's
+  `WeightWarmup` / `FragmentationCheck`, `DeviceOptions.SubmissionBudget` / `ConcurrentWorkgroups` / `SubgroupSize` / `MaxSharedMemoryBytes`
+  and the native library locations (`VulkanProviderOptions.LibraryPath` / `VisibleDevices`, `CudaProviderOptions.RuntimeDirectory` /
+  `BlasDirectory`, `SharplightVideoOptions.FfmpegDirectory`, `NativeAudioDeviceOptions.LibraryPath`, #1091: static loaders, configured by the
+  provider / codec constructor, a different value after the first load throws). Overrides of typed options are read only in `Runtime/ProcessOverrides.cs` (never in an option's
   initializer); a load resolves them in `TaskLoadOptions` (`CompileMatrixPrecision()`, `PlacementSegmentReserveBytes()`, `CompileTimingLog()`,
   ...) and `CompiledModel.Compile` applies them once more (`PlacementOptions.WithProcessOverrides()`). On / off toggles parse with
-  `FeatureToggles.ReadBool`. Per-model options carry no toggles and no `CancellationToken` (the load's token is the model's lifetime token). A new `CompileOptions` property must also be copied where `MultiSequenceDecoder.Create` rebuilds
+  `FeatureToggles.ReadBool`, numbers with `ReadInt` / `ReadDouble` (malformed = unset, never `int.Parse`). Per-model options carry no toggles and no `CancellationToken` (the load's token is the model's lifetime token). A new `CompileOptions` property must also be copied where `MultiSequenceDecoder.Create` rebuilds
   the options and, if remote segments need it, in `CompileOptionsCodec`.
   Exposed where loads are configured (#497): hosting JSON `matrixPrecision` / `experts: { readDepth, predictionLayers, reader, ... }`
   (defaults and per model, `HostedExpertOptions`) and host `cpuThreads`, CLI `--matrix-precision` / `--expert-read-depth` / `--expert-predict` / `--threads` / `--segment-timing`
@@ -120,7 +124,7 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   engine as NuGet packages and can build against this checkout with `-p:SharplightSource=local`. Keep engine API
   changes and their server callers in the same issue.
 - Control tokens in generated text (#677, docs/api-overview.md "Control tokens in the text"): serving and the MEAI chat clients hide them
-  (`SkipSpecialTokens`, default true) except those the chat template writes, the parser's markers and stop-string tokens (`SpecialTokenSets`,
+  (`SkipSpecialTokens`, default true on every generation type since #1082) except those the chat template writes, the parser's markers and stop-string tokens (`SpecialTokenSets`,
   `ModelService.ChatProtocolTokens`). A new output marker the parser must see has to be in the template or in `ModelService.ProtocolTokens`.
 - Public API breaks (#658, docs/releasing.md "API compatibility"): `dotnet pack` compares every package with the last nuget.org version
   (`api/ApiCompat.props`) and fails on an unlisted break, including renamed parameters and added parameters with defaults (binary
@@ -149,6 +153,7 @@ Details: docs/notes/machines.md. GPU sessions get their GPU(s) assigned; Vulkan 
 - Mac mini (Apple M6, `requires: macos, gpu`): Metal work and macOS CI notes in docs/notes/metal.md.
   Its 228 GB disk is shared by all slots: delete your own scratch / temp / model copies before finishing, check `df -h` before big downloads;
   `tools/infra/disk-guard.sh` cleans up every 20 min (models in `~/models`, keep list, details: docs/notes/metal.md "Mac mini disk", #1048).
+  Metal's `com.apple.gpuarchiver` work folders: each written binary archive leaves one, which `MetalBinaryArchive` deletes at disposal when it is certainly its own (serialized, exactly one new entry seen; #1072).
 
 ## Area notes (docs/notes/)
 

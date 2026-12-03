@@ -11,8 +11,9 @@ namespace Sharplight.Import.Diffusers;
 /// </summary>
 internal static class TorchCheckpoints
 {
-    /// <summary>The reader options: the state dict under <c>state_dict</c>, Lightning and numpy objects inert.</summary>
-    public static TorchCheckpointOptions Options { get; } = new() { InertModulePrefixes = ["pytorch_lightning", "lightning", "numpy"] };
+    /// <summary>The reader options of a file: the state dict under <c>state_dict</c>, Lightning and numpy objects inert.</summary>
+    /// <returns>A new instance, so no state is shared between files.</returns>
+    public static TorchCheckpointOptions NewOptions() => new() { InertModulePrefixes = ["pytorch_lightning", "lightning", "numpy"] };
 
     /// <summary>Whether <paramref name="path"/> has a PyTorch checkpoint extension.</summary>
     /// <param name="path">A file.</param>
@@ -23,9 +24,9 @@ internal static class TorchCheckpoints
             || extension.Equals(".pth", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Opens a checkpoint with <see cref="Options"/>.</summary>
+    /// <summary>Opens a checkpoint with <see cref="NewOptions"/>.</summary>
     /// <param name="path">The file.</param>
-    public static TorchCheckpointFile Open(string path) => TorchCheckpointFile.Open(path, Options);
+    public static TorchCheckpointFile Open(string path) => TorchCheckpointFile.Open(path, NewOptions());
 
     /// <summary>A zero-copy weight view of <paramref name="entry"/>, or <see langword="null"/> for dtypes without a Sharplight equivalent.</summary>
     /// <param name="file">The open checkpoint.</param>

@@ -36,7 +36,7 @@ public sealed class SpeechRecognitionRealTests
             o.ModelPath = model;
             o.Devices = [new DeviceSlot { Device = device }];
         });
-        builder.Services.AddSharplightSpeechRecognizer("cohere-transcribe");
+        builder.Services.AddSharplightSpeechRecognizer(name: "cohere-transcribe");
         await using var app = builder.Build();
         app.MapSharplightAudio();
         await app.StartAsync(ct);

@@ -81,7 +81,7 @@ internal sealed class LanguageModelTextRecognizerClient : ITextRecognizer
             new Dictionary<string, object?>());
         var generator = new Generator(_session, _llm.Tokenizer, _vision);
         var generated = new System.Text.StringBuilder();
-        var request = new TextGenerationOptions { MaxNewTokens = options.MaxTokens ?? TextRecognitionOptions.DefaultMaxTokens, Sampling = SamplingOptions.Greedy };
+        var request = new TextGenerationOptions { MaxTokens = options.MaxTokens ?? TextRecognitionOptions.DefaultMaxTokens, Sampling = SamplingOptions.Greedy };
         foreach (var token in generator.Generate(text, [image], request))
         {
             cancellationToken.ThrowIfCancellationRequested();

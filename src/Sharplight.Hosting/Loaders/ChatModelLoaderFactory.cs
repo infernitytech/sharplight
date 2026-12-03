@@ -4,7 +4,6 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
-using Sharplight.Llm.Serving.Speculative;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -13,11 +12,11 @@ using Sharplight.Vision;
 
 namespace Sharplight.Hosting.Loaders;
 
-/// <summary>Loads <see cref="ModelKind.Chat"/> models with <see cref="LlmChatModelLoader"/> (one engine and scheduler per model).</summary>
-public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
+/// <summary>Loads <see cref="HostedModelKind.Chat"/> models with <see cref="LlmChatModelLoader"/> (one engine and scheduler per model).</summary>
+internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
 {
     /// <inheritdoc/>
-    public bool CanLoad(HostedModelSettings model) => model.Kind == ModelKind.Chat;
+    public bool CanLoad(HostedModelSettings model) => model.Kind == HostedModelKind.Chat;
 
     /// <inheritdoc/>
     public IHostedModelLoader CreateLoader(HostedModelLoadContext context)
@@ -26,7 +25,7 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
         var settings = context.Settings;
         var loader = context.Services.GetRequiredService<ModelLoader>();
         var auxiliary = settings.Projector is { } projector ? settings.Auxiliary.Values.Append(projector) : settings.Auxiliary.Values;
-        return new PlacedModelLoader(ModelKind.Chat, context, () => FileFootprint.Estimate(settings.Path, auxiliary),
+        return new PlacedModelLoader(HostedModelKind.Chat, context, () => FileFootprint.Estimate(settings.Path, auxiliary),
             placement => new LlmChatModelLoader(loader, settings.Name, settings.Path, CreateLoadOptions(context, placement), CreateChatOptions(context)));
     }
 
@@ -70,15 +69,15 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             Devices = [.. placement.Devices],
             Fallback = placement.Fallback,
             Experts = settings.Experts.Clone(),
-            DisabledFeatures = new HashSet<string>(settings.DisabledFeatures, StringComparer.Ordinal),
             MatrixPrecision = settings.MatrixPrecision,
             Adapter = { PackageGraphs = settings.PackageGraphs },
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
-            Sequences = Math.Max(1, settings.Slots),
+            Slots = Math.Max(1, settings.Slots),
             KvCacheType = settings.KvCacheType is { } type ? DataType.Get(type) : null,
             Auxiliary = auxiliary,
         };
+        load.DisabledFeatures.UnionWith(settings.DisabledFeatures);
         context.Options.ConfigureLoad?.Invoke(settings, load);
         load.Log ??= HostedLoadWarnings.For(context);
         return load;
@@ -102,14 +101,11 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
                 PrefixCache = settings.PrefixCache,
                 MaxBatchTokens = settings.StepTokens ?? 0,
                 MinBatchTokens = settings.MinStepTokens ?? new EngineOptions().MinBatchTokens,
-                StepFloor = settings.StepFloor ?? new EngineOptions().StepFloor,
-                BatchTokensPerSequence = settings.StepRowsPerSequence ?? new EngineOptions().BatchTokensPerSequence,
                 KvAdmission = settings.KvAdmission ?? new EngineOptions().KvAdmission,
-                StepShapeBuckets = settings.StepShapeBuckets ?? new EngineOptions().StepShapeBuckets,
                 SpeculationMaxBatch = settings.SpeculationMaxBatch,
                 RequestFinished = LogFailures(context),
             },
-            Speculator = settings.NgramDraftTokens > 0 ? _ => new NgramSpeculator(settings.NgramDraftTokens) : null,
+            NgramDraftTokens = settings.NgramDraftTokens,
             MtpDraftTokens = settings.MtpDraftTokens,
             DraftMinConfidence = settings.DraftMinConfidence,
             Service = new ModelServiceOptions

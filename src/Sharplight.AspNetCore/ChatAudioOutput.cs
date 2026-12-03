@@ -5,6 +5,7 @@ using System.Threading.Channels;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Audio;
+using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Speech;
 
@@ -78,7 +79,7 @@ internal static class ChatAudioOutput
     /// <exception cref="ApiException">No synthesizer is named or registered (400), or the named one does not exist (404).</exception>
     public static async Task<Speaker> AcquireAsync(HttpContext http, SharplightServerContext ctx, Request request)
     {
-        var models = http.RequestServices.GetService<AudioModels>() ?? new AudioModels();
+        var models = http.RequestServices.GetService<AudioApiOptions>() ?? new AudioApiOptions();
         string? name = request.Model ?? ctx.Options.ChatSpeechModel;
         if (name is null && models.Synthesizers.Count == 0)
         {
@@ -138,7 +139,7 @@ internal static class ChatAudioOutput
             {
                 await foreach (var e in events.WithCancellation(stop.Token))
                 {
-                    if (e.Content is { } content)
+                    if (e.Text is { } content)
                     {
                         foreach (var sentence in splitter.Append(content))
                         {
@@ -148,7 +149,7 @@ internal static class ChatAudioOutput
 
                     if (e.Finish is { } finish)
                     {
-                        if (finish is ChatFinishReason.Error or ChatFinishReason.Timeout or ChatFinishReason.Cancelled)
+                        if (finish is FinishReason.Error or FinishReason.Timeout or FinishReason.Cancelled)
                         {
                             await stop.CancelAsync();
                         }

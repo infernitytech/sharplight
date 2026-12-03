@@ -22,8 +22,17 @@ namespace Sharplight.Import.Chatterbox;
 /// <c>flow_mel.f32</c> [2N, 80], <c>flow_speaker.f32</c> [192]).</para>
 /// <para>Register with <c>services.AddChatterboxImporter()</c> so that the <see cref="ModelLoader"/> opens Chatterbox checkpoints, or call <see cref="Open"/>.</para>
 /// </remarks>
-public sealed class ChatterboxImporter : IModelImporter
+internal sealed class ChatterboxImporter : IModelImporter
 {
+    private readonly TorchCheckpointOptions? _torch;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public ChatterboxImporter(TorchCheckpointOptions? torch = null)
+    {
+        _torch = torch;
+    }
+
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "chatterbox";
 
@@ -54,13 +63,10 @@ public sealed class ChatterboxImporter : IModelImporter
         => Directory.Exists(path) && File.Exists(Path.Combine(path, "t3_cfg.safetensors")) && File.Exists(Path.Combine(path, "s3gen.safetensors"))
            && File.Exists(Path.Combine(path, "tokenizer.json"));
 
-    /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
-
     /// <summary>Opens a Chatterbox checkpoint directory.</summary>
     /// <param name="path">The directory.</param>
     /// <exception cref="InvalidDataException">The directory is not a Chatterbox checkpoint.</exception>
-    public static ModelSource Open(string path)
+    public ModelSource Open(string path)
     {
         var owned = new List<IDisposable>();
         try
@@ -95,7 +101,9 @@ public sealed class ChatterboxImporter : IModelImporter
             string conds = Path.Combine(path, "conds.pt");
             if (File.Exists(conds))
             {
-                using var voice = TorchCheckpointFile.Open(conds, new TorchCheckpointOptions { AllowPermuted = true });
+                var voiceOptions = TorchCheckpointOptions.CopyOf(_torch);
+                voiceOptions.AllowPermuted = true;
+                using var voice = TorchCheckpointFile.Open(conds, voiceOptions);
                 AddVoice(voice, attachments);
             }
 

@@ -57,7 +57,7 @@ services.AddOptions<TaskLoadOptions>(TaskLoadOptions.NameFor<ITextGenerator>())
 await using var container = services.BuildServiceProvider();
 
 var generator = container.GetRequiredService<ITextGenerator>();
-var result = await generator.GenerateAsync("The capital of France is", new TextGenerationOptions { MaxNewTokens = 32 });
+var result = await generator.GenerateAsync("The capital of France is", new TextGenerationOptions { MaxTokens = 32 });
 Console.WriteLine(result.Text);
 ```
 
@@ -107,7 +107,7 @@ GGUF files and 72 Hugging Face checkpoints, 1080 and 49 of which import after br
 | RNN | `rwkv6`, `rwkv6qwen2`, `rwkv7`, `arwkv7` |
 | Hybrid conv | `lfm2`, `lfm2moe`, `lfm3` |
 | Linear-attention hybrid | `kimi-linear`, `kimi-k3`, `kimi-k31`, `bailingmoe3`, `minimax-01` |
-| Masked diffusion | `dream`, `llada`, `llada-moe`, `rnd1` (`DiffusionGenerator`, and served by the continuous-batching engine) |
+| Masked diffusion | `dream`, `llada`, `llada-moe`, `rnd1` (`TextDiffusionGenerator`, and served by the continuous-batching engine) |
 | Encoder-decoder | `t5` (plus the Hugging Face-only `bart`, `mbart`) |
 | Encoder | `t5encoder`, `bert`, `nomic-bert`, `nomic-bert-moe`, `modern-bert`, `neo-bert`, `jina-bert-v2`, `jina-bert-v3`, `eurobert` |
 | Multimodal | `clip`, `hunyuan_vl`, `cogvlm` |

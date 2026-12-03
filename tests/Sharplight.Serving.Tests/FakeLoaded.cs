@@ -4,13 +4,14 @@ using Sharplight.Llm.Serving.Hosting;
 
 namespace Sharplight.Serving.Tests;
 
-public sealed class FakeLoaded : LoadedModel, IChatModel
+internal sealed class FakeLoaded : LoadedModel, IChatModel
 {
     private readonly FakePool _pool;
     private readonly long _bytes;
     public FakeBatchDecoder Decoder { get; }
     public InferenceEngine Engine { get; }
     public ModelService Service { get; }
+    public Sharplight.Llm.LlmModel? Model => null;
     public bool Disposed { get; private set; }
     /// <summary>Calls of <see cref="Dispose"/> (a host must make exactly one).</summary>
     public int DisposeCalls => _disposeCalls;
@@ -19,7 +20,7 @@ public sealed class FakeLoaded : LoadedModel, IChatModel
     /// <summary>When set, <see cref="Dispose"/> waits for it before it frees anything (a large model taking seconds to unload).</summary>
     public ManualResetEventSlim? DisposeGate { get; set; }
     private int _disposeCalls;
-    public FakeLoaded(FakePool pool, long bytes, ModelKind kind, FakeBatchDecoder dec)
+    public FakeLoaded(FakePool pool, long bytes, HostedModelKind kind, FakeBatchDecoder dec)
     {
         _pool = pool;
         _bytes = bytes;
@@ -29,7 +30,7 @@ public sealed class FakeLoaded : LoadedModel, IChatModel
         Engine = new InferenceEngine(dec, new FakeTokenizer());
         Service = new ModelService(Engine, ApiHost.Template, new ModelServiceOptions { ModelName = "x", DefaultMaxTokens = 64 });
     }
-    public override ModelKind Kind { get; }
+    public override HostedModelKind Kind { get; }
     public override long ResidentBytes => _bytes;
     public override bool IsIdle
     {

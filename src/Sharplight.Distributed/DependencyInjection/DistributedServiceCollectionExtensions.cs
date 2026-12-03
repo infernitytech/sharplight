@@ -16,7 +16,7 @@ public static class DistributedServiceCollectionExtensions
         /// </summary>
         /// <param name="configure">Adjusts the options, or null.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddRemoteSegments(Action<RemoteSegmentOptions>? configure = null)
+        public IServiceCollection AddSharplightRemoteSegments(Action<RemoteSegmentOptions>? configure = null)
         {
             services.AddOptions<RemoteSegmentOptions>();
             if (configure is not null)

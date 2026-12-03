@@ -45,11 +45,11 @@ internal static unsafe class NativeResults
         });
     }
 
-    /// <summary>A <c>sharplight_prepare_result</c>.</summary>
-    public static NativePrepareResult* Prepare(ModelPrecompileResult result)
-        => NativeResult.Write<NativePrepareResult>([result.Devices.FirstOrDefault()?.DeviceId], strings => new NativePrepareResult
+    /// <summary>A <c>sharplight_precompile_result</c>.</summary>
+    public static NativePrecompileResult* Precompile(ModelPrecompileResult result)
+        => NativeResult.Write<NativePrecompileResult>([result.Devices.FirstOrDefault()?.DeviceId], strings => new NativePrecompileResult
         {
-            StructSize = (uint)sizeof(NativePrepareResult),
+            StructSize = (uint)sizeof(NativePrecompileResult),
             DeviceCount = (uint)result.Devices.Count,
             Kernels = (ulong)result.Kernels,
             KernelsCompiled = (ulong)result.KernelsCompiled,
