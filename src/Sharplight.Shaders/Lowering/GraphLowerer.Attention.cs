@@ -183,13 +183,15 @@ internal sealed partial class GraphLowerer
 
         // Rows that see later rows of their pass (Gemma 3's image rows): passes without them (the lookahead input bound to one entry: text
         // prompts, decode and verification steps) run the usual kernels; passes with them, which come once per image, the per-(head, query)
-        // kernel with the per-row key limit.
+        // kernel with the per-row key limit. The usual kernels get the plan without the lookahead, so they are chosen exactly as for the
+        // graph without media rows (#1258: with it Metal's fm was ruled out and every text prompt of Gemma 4 with a projector loaded ran
+        // the per-(head, query) kernel in its sliding-window layers, ~1/3 slower prefill).
         string symbol = lookahead.Symbol ?? throw new NotSupportedException("CachedAttention: the lookahead input needs a symbolic length.");
         var outer = _launchCondition;
         try
         {
             _launchCondition = b => (outer is null || outer(b)) && b[symbol] <= 1;
-            LowerAttentionPlan(plan);
+            LowerAttentionPlan(plan.With(lookahead: null, plan.Macros));
             _launchCondition = b => (outer is null || outer(b)) && b[symbol] > 1;
             EmitLookaheadAttention(plan, lookahead);
         }
@@ -219,14 +221,7 @@ internal sealed partial class GraphLowerer
             macros["LOOK_BLOCK"] = "1";
         }
 
-        var look = new AttentionPlan
-        {
-            Node = plan.Node, Full = plan.Full, Q = plan.Q, K = plan.K, V = plan.V, Output = plan.Output, Sinks = plan.Sinks, Seq = plan.Seq,
-            Runs = plan.Runs, Pages = plan.Pages, RelativeBias = plan.RelativeBias, PositionBias = plan.PositionBias, Selection = plan.Selection,
-            Disentangled = plan.Disentangled, DisentangledIndex = plan.DisentangledIndex,
-            Compressed = plan.Compressed, Lookahead = plan.Lookahead, Spans = plan.Spans, Mask = plan.Mask, SequenceRows = plan.SequenceRows,
-            Cross = plan.Cross, HQ = plan.HQ, HKV = plan.HKV, D = plan.D, DV = plan.DV, Macros = macros,
-        };
+        var look = plan.With(plan.Lookahead, macros);
         bool form = DiagnosticSwitches.AttentionLookaheadFlash && plan.Selection is null && plan.Compressed is null && plan.RelativeBias is null
                     && plan.Sinks is not { Rank: 2 } && a.Get("chunk", 0) == 0 && MqaAttention(plan) is null;
         bool frag8 = form && Frag8Flash(look, lookahead: true);

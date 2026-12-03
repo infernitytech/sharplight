@@ -4,7 +4,10 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Sharplight.Imaging;
+using Sharplight.Runtime;
 using Sharplight.Scoring;
+using Sharplight.Vision;
 
 namespace Sharplight.AspNetCore;
 
@@ -16,9 +19,12 @@ namespace Sharplight.AspNetCore;
 /// The prompts are rendered in the model's own format (<see cref="DecisionPrompts"/>: Clef decides all questions in one prompt, Decision 2.0
 /// one prompt per question). The response is <c>{"model", "answers": {id: {"type", "choice", "probabilities", "confidence"} |
 /// {"type", "score", "legend", "probabilities", "confidence"} | {"type", "noul"}}, "usage": {"input_tokens", "output_tokens": 0}}</c>, answers in
-/// request order and probabilities in the order the model scores the options. Errors: 400 for an invalid request, 501 for a model that is not a
-/// decision model and for media (<c>files</c> / <c>images</c>), which are not supported. The probabilities are not calibrated (temperature 1,
-/// no score biases). Models are the span scorers of <see cref="SpanScoringApi"/> (<c>AddSharplightSpanScorer</c> or the host's
+/// request order and probabilities in the order the model scores the options. Images come as llama.cpp takes them: <c>"images"</c> (or its alias
+/// <c>"files"</c>) is an array of data URLs (<c>data:image/png;base64,...</c>), at most <see cref="DecisionPrompts.MaxImages"/> in all, for Clef
+/// with its vision tower (<see cref="ISpanScorer.SupportsImages"/>; the images go before the state text). Errors: 400 for an invalid request
+/// (also a media entry that is not a data URL, too many images, an image that cannot be decoded), 501 for a model that is not a decision model,
+/// for images to a model that takes none (Decision 2.0, Clef without its tower) and for audio / video. The probabilities are calibrated with
+/// the model's decision calibration where it brings one. Models are the span scorers of <see cref="SpanScoringApi"/> (<c>AddSharplightSpanScorer</c> or the host's
 /// <c>span-scoring</c> task models); <see cref="SharplightEndpointOptions.Decisions"/> switches the route.
 /// </summary>
 /// <example>
@@ -58,14 +64,15 @@ internal static class DecisionApi
     {
         using var document = await HttpJson.ReadBodyAsync(http, models.MaxRequestBodyBytes);
         var body = ClassificationApi.RequireObject(document);
-        foreach (string media in (string[])["files", "images", "videos"])
+        foreach (string media in (string[])["videos", "audio"])
         {
-            if (body.Get(media) is { } m && !(m.ValueKind == JsonValueKind.Array && m.GetArrayLength() == 0))
+            if (body.Get(media) is { } m && m.ValueKind != JsonValueKind.Null && !(m.ValueKind == JsonValueKind.Array && m.GetArrayLength() == 0))
             {
-                throw new ApiException(501, "not_supported_error", $"'{media}' is not supported: the decision models answer about text only.", "media_not_supported", media);
+                throw MediaNotSupported($"'{media}' is not supported: the decision models take text and images.", media);
             }
         }
 
+        var imageUrls = ImageUrls(body);
         var request = Parse(body);
         string? requested = body.Str("model");
         ClassificationApi.Leased<ISpanScorer> leased;
@@ -87,10 +94,26 @@ internal static class DecisionApi
                 throw NotDecisionModel(leased.Name);
             }
 
+            if (imageUrls.Count > 0)
+            {
+                if (format != DecisionPromptFormat.Clef || !scorer.SupportsImages)
+                {
+                    throw MediaNotSupported(format != DecisionPromptFormat.Clef
+                        ? $"The model '{leased.Name}' takes no images (Decision 2.0 prompts are text only)."
+                        : $"The model '{leased.Name}' takes no images (it was loaded without its vision tower).", imageUrls[0].Param);
+                }
+
+                request = request with { Images = [.. imageUrls.Select(u => DecodeImage(http, models, u.Bytes, u.Param))] };
+            }
+
             DecisionResult result;
             try
             {
                 result = await scorer.DecideAsync(request, format, cancellationToken: http.RequestAborted);
+            }
+            catch (NotSupportedException ex)
+            {
+                throw MediaNotSupported(ex.Message, "images");
             }
             catch (ArgumentException ex)
             {
@@ -111,6 +134,83 @@ internal static class DecisionApi
                 ["answers"] = answers,
                 ["usage"] = new JsonObject { ["input_tokens"] = result.InputTokens, ["output_tokens"] = 0 },
             });
+        }
+    }
+
+    private static ApiException MediaNotSupported(string message, string param) => new(501, "not_supported_error", message, "media_not_supported", param);
+
+    /// <summary>
+    /// The images of <c>"files"</c> / <c>"images"</c> (llama.cpp's aliases), in that order: arrays of data URLs, at most
+    /// <see cref="DecisionPrompts.MaxImages"/> in all; audio and video files are not supported (501).
+    /// </summary>
+    private static List<(byte[] Bytes, string Param)> ImageUrls(JsonElement body)
+    {
+        var urls = new List<(byte[], string)>();
+        foreach (string key in (string[])["files", "images"])
+        {
+            if (body.Get(key) is not { } array || array.ValueKind == JsonValueKind.Null)
+            {
+                continue;
+            }
+
+            if (array.ValueKind != JsonValueKind.Array)
+            {
+                throw ApiException.BadRequest($"\"{key}\" must be an array.", key);
+            }
+
+            int index = 0;
+            foreach (var url in array.EnumerateArray())
+            {
+                string param = $"{key}[{index++}]";
+                if (url.ValueKind != JsonValueKind.String || url.GetString() is not { } text || !text.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw ApiException.BadRequest("Media must be data URLs (data:image/...;base64,...); URLs are not fetched.", param);
+                }
+
+                if (urls.Count >= DecisionPrompts.MaxImages)
+                {
+                    throw ApiException.BadRequest($"Too many images, the maximum is {DecisionPrompts.MaxImages}.", key);
+                }
+
+                var data = OpenAiApi.ParseImageUrl(text)!;
+                if (data.MediaType is { } type && (type.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) || type.StartsWith("video/", StringComparison.OrdinalIgnoreCase)))
+                {
+                    throw MediaNotSupported($"'{type}' media is not supported: the decision models take text and images.", param);
+                }
+
+                urls.Add((data.Bytes.ToArray(), param));
+            }
+        }
+
+        return urls;
+    }
+
+    /// <summary>Decodes an image: with the host's <see cref="IImageDecoder"/>, PNGs also without one.</summary>
+    private static RgbImage DecodeImage(HttpContext http, SpanScoringApiOptions models, byte[] encoded, string param)
+    {
+        try
+        {
+            if (http.RequestServices.GetService<IImageDecoder>() is { } decoder)
+            {
+                return decoder.DecodeRgb(encoded, models.MaxImagePixels);
+            }
+
+            if (!PngCodec.IsPng(encoded))
+            {
+                throw ApiException.BadRequest(ImageDecoderExtensions.MissingDecoderMessage + " (PNG needs none.)", param);
+            }
+
+            if (encoded.Length >= 24 && (long)System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(encoded.AsSpan(16))
+                * System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(encoded.AsSpan(20)) is var pixels && pixels > models.MaxImagePixels)
+            {
+                throw new InvalidDataException($"{pixels} pixels exceed the limit of {models.MaxImagePixels}.");
+            }
+
+            return PngCodec.Decode(encoded, out _);
+        }
+        catch (Exception error) when (error is not (OutOfMemoryException or ApiException))
+        {
+            throw ApiException.BadRequest($"The image of '{param}' could not be decoded: {error.Message}", param);
         }
     }
 

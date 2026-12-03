@@ -218,7 +218,8 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
     /// <summary>
     /// The figures of <see cref="GetMemoryInfo"/>: available = min(<paramref name="budget"/> − <paramref name="usage"/>, <paramref name="hostAvailable"/>),
     /// the budget set so that Budget − Usage gives it (as the CUDA device does with the driver's free memory). Exact when the host's figure is
-    /// known; without it (null) the budget stays as configured and the figures are an estimate.
+    /// known; without it (null) the budget stays as configured and the figures are an estimate. With the host figure,
+    /// <see cref="DeviceMemoryInfo.StableAvailable"/> is the budget less the usage (what <see cref="AvailableMemory"/> admits; #1263).
     /// </summary>
     /// <param name="total">The working set (capped by the device memory limit).</param>
     /// <param name="budget">The configured budget (<see cref="DeviceOptions.MemoryBudget"/>, else the capped working set).</param>
@@ -233,7 +234,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
         }
 
         long available = Math.Max(0, Math.Min(budget - usage, host));
-        return new DeviceMemoryInfo(total, usage + available, usage, ours, true);
+        return new DeviceMemoryInfo(total, usage + available, usage, ours, true) { StableAvailable = Math.Max(0, budget - usage) };
     }
 
     public OpSupport Supports(Node node) => GraphLowerer.Supports(node);

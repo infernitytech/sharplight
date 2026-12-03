@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Sharplight.Vision;
 
 namespace Sharplight.Scoring;
 
@@ -8,4 +9,8 @@ namespace Sharplight.Scoring;
 /// </summary>
 /// <param name="State">The content to evaluate: text, or a JSON object or array (given to the model as JSON text with sorted keys).</param>
 /// <param name="Questions">The questions, in request order (ids unique).</param>
-public sealed record DecisionRequest(JsonNode? State, IReadOnlyList<DecisionQuestion> Questions);
+/// <param name="Images">
+/// Images the state comes with (at most <see cref="DecisionPrompts.MaxImages"/>), or <see langword="null"/> for none: Clef reads them before the state text
+/// (<see cref="ISpanScorer.SupportsImages"/>); Decision 2.0 takes none.
+/// </param>
+public sealed record DecisionRequest(JsonNode? State, IReadOnlyList<DecisionQuestion> Questions, IReadOnlyList<RgbImage>? Images = null);

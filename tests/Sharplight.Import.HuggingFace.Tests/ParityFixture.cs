@@ -18,7 +18,7 @@ public sealed class ParityFixture : IDisposable
 
     public ParityFixture()
     {
-        Available = Directory.Exists(HfDir) && File.Exists(GgufPath);
+        Available = Sharplight.Tests.ModelFiles.IsHfCheckpoint(HfDir) && File.Exists(GgufPath);
         if (!Available)
         {
             return;

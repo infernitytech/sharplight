@@ -156,7 +156,15 @@ internal sealed partial class GraphLowerer
     // ---- main --------------------------------------------------------------------------------
     private KernelProgram Run()
     {
-        var units = Schedule(FormUnits());
+        var formed = FormUnits();
+        var units = Schedule(formed);
+        if (!ReferenceEquals(units, formed) && PrefersGraphOrder(formed, units))
+        {
+            // Sorting by level would hold far more activations at once (#1273): keep graph order, with the levels Schedule set.
+            units = formed;
+            _graphOrder = true;
+        }
+
         PlanChannelsLastConcats(units);
         PlanConvConcatInputs(units);
         PlanScaledConvInputs(units);
@@ -165,7 +173,7 @@ internal sealed partial class GraphLowerer
         if (_permutedSliceInputs.Count > 0)
         {
             // Concatenations with permuted inputs computed in place copy only their other inputs: schedule them by those (#437).
-            units = Schedule(units, _permutedSliceInputs);
+            units = Schedule(units, _permutedSliceInputs, byLevel: !_graphOrder);
         }
 
         ComputeLiveness(units);
@@ -597,6 +605,11 @@ internal sealed partial class GraphLowerer
             wb.Repack = WeightRepack.Mxfp4Split;
             wb.RepackRowElements = w.Shape[-1].Fixed;
         }
+        else if (NativeFp4PlanarWeight(v))
+        {
+            wb.Repack = w.Type == DataType.NVFP4_GS ? WeightRepack.Nvfp4GsPlanar : WeightRepack.Nvfp4Planar;
+            wb.RepackRowElements = w.Shape[-1].Fixed;
+        }
         else if (NativeFp8GroupedWeight(v))
         {
             wb.Repack = Fp8BlockScaled || DiagnosticSwitches.Fp8Ue8m0WeightsOnly ? WeightRepack.Fp8B128GroupedUe8m0 : WeightRepack.Fp8B128Grouped;
@@ -658,6 +671,10 @@ internal sealed partial class GraphLowerer
                 else if (wb.Repack is WeightRepack.Fp8B128Grouped or WeightRepack.Fp8B128GroupedUe8m0)
                 {
                     r = r with { Type = ShaderTypes.F8E4M3_B128G };
+                }
+                else if (wb.Repack is WeightRepack.Nvfp4Planar or WeightRepack.Nvfp4GsPlanar)
+                {
+                    r = r with { Type = wb.Repack == WeightRepack.Nvfp4GsPlanar ? ShaderTypes.NVFP4P_GS : ShaderTypes.NVFP4P };
                 }
                 else if (wb.Repack == WeightRepack.Bf16ToF16)
                 {

@@ -106,6 +106,14 @@ internal sealed class RowNormKernelSource
     /// </summary>
     public (int Index, long MinRows)? Fp4Output { get; init; }
 
+    /// <summary>
+    /// With <see cref="Fp4Output"/>: code each 16-value group on four threads (<c>fp4_quad</c> in e4m3.slang, quad shuffles) instead of one,
+    /// when the workgroup has a thread per four values of the row (#1209: the 1024-thread "wide" decode workgroups, which code a
+    /// 4096-value row in one round instead of on a quarter of their threads). Only set where the kernel codes rows: compiled in but unused,
+    /// the quad form still costs the 16-row decode step of Qwen3-8B-FP4 0.03 ms (RTX PRO 6000).
+    /// </summary>
+    public bool Fp4QuadCoding { get; init; }
+
     /// <summary>True when a per-column f32 weight scales the normalized value.</summary>
     public required bool HasWeight { get; init; }
 
@@ -341,9 +349,18 @@ internal sealed class RowNormKernelSource
         _sb.AppendLine("    GroupMemoryBarrierWithGroupSync();");
         _sb.AppendLine("    uint lane = WaveGetLaneIndex();");
         _sb.AppendLine("    float fm = 0;");
-        _sb.AppendLine($"    for (uint g = lt.x; g < {groups}u; g += {Threads}u) {{");
-        _sb.AppendLine("      [ForceUnroll] for (uint e = 0; e < 16u; e++) fm = max(fm, abs(qrow[g * 16u + e + (g >> 1)]));");
-        _sb.AppendLine("    }");
+        bool quads = Fp4QuadCoding && Threads >= 4 * groups;
+        if (quads)
+        {
+            _sb.AppendLine($"    [ForceUnroll] for (uint i0 = 0; i0 < {k}u; i0 += {Threads}u) {{ uint i = i0 + lt.x; if (i < {k}u) fm = max(fm, abs(qrow[i + (i >> 5)])); }}");
+        }
+        else
+        {
+            _sb.AppendLine($"    for (uint g = lt.x; g < {groups}u; g += {Threads}u) {{");
+            _sb.AppendLine("      [ForceUnroll] for (uint e = 0; e < 16u; e++) fm = max(fm, abs(qrow[g * 16u + e + (g >> 1)]));");
+            _sb.AppendLine("    }");
+        }
+
         _sb.AppendLine("    fm = WaveActiveMax(fm);");
         _sb.AppendLine("    if (WaveIsFirstLane()) red[lt.x / 32u] = fm;");
         _sb.AppendLine("    GroupMemoryBarrierWithGroupSync();");
@@ -352,21 +369,52 @@ internal sealed class RowNormKernelSource
         _sb.AppendLine("    float toScale = m > 0 ? 448.0 / m : 0.0;");
         _sb.AppendLine($"    uint* qr = (uint*)p.out{output} + (row / 128u) * {18 * k + 128}u;");
         _sb.AppendLine("    uint r = row % 128u;");
-        _sb.AppendLine($"    for (uint g0 = 0; g0 < {groups}u; g0 += {Threads}u) {{");
-        _sb.AppendLine("      uint g = g0 + lt.x;");
-        _sb.AppendLine($"      bool live = g < {groups}u;");
-        _sb.AppendLine("      float v[16]; float amax = 0;");
-        _sb.AppendLine("      [ForceUnroll] for (uint e = 0; e < 16u; e++) { v[e] = live ? qrow[g * 16u + e + (g >> 1)] : 0.0; amax = max(amax, abs(v[e])); }");
-        _sb.AppendLine("      uint lo, hi, code;");
-        _sb.AppendLine("      fp4_group(v, amax, toScale, gx, lo, hi, code);");
-        _sb.AppendLine($"      if (live) {{ qr[r * {k / 8}u + g * 2u] = lo; qr[r * {k / 8}u + g * 2u + 1u] = hi; }}");
-        // The 8 scales of groups 8a .. 8a + 7 (8 consecutive lanes) as two words, stored by the lane of group 8a.
-        _sb.AppendLine("      uint b = code << ((lane & 3u) * 8u);");
-        _sb.AppendLine("      b |= WaveReadLaneAt(b, lane ^ 1u);");
-        _sb.AppendLine("      b |= WaveReadLaneAt(b, lane ^ 2u);");
-        _sb.AppendLine("      uint b4 = WaveReadLaneAt(b, lane ^ 4u);");
-        _sb.AppendLine($"      if (live && (g & 7u) == 0) {{ uint s = {16 * k}u + (g / 8u) * 256u + r * 2u; qr[s] = b; qr[s + 1u] = b4; }}");
-        _sb.AppendLine("    }");
+        if (!quads)
+        {
+            // One thread per group (the 256-thread prefill workgroups: a group's 16 values in one thread code faster than four rounds
+            // of quads with their shuffles).
+            _sb.AppendLine($"    for (uint g0 = 0; g0 < {groups}u; g0 += {Threads}u) {{");
+            _sb.AppendLine("      uint g = g0 + lt.x;");
+            _sb.AppendLine($"      bool live = g < {groups}u;");
+            _sb.AppendLine("      float v[16]; float amax = 0;");
+            _sb.AppendLine("      [ForceUnroll] for (uint e = 0; e < 16u; e++) { v[e] = live ? qrow[g * 16u + e + (g >> 1)] : 0.0; amax = max(amax, abs(v[e])); }");
+            _sb.AppendLine("      uint lo, hi, code;");
+            _sb.AppendLine("      fp4_group(v, amax, toScale, gx, lo, hi, code);");
+            _sb.AppendLine($"      if (live) {{ qr[r * {k / 8}u + g * 2u] = lo; qr[r * {k / 8}u + g * 2u + 1u] = hi; }}");
+            // The 8 scales of groups 8a .. 8a + 7 (8 consecutive lanes) as two words, stored by the lane of group 8a.
+            _sb.AppendLine("      uint b = code << ((lane & 3u) * 8u);");
+            _sb.AppendLine("      b |= WaveReadLaneAt(b, lane ^ 1u);");
+            _sb.AppendLine("      b |= WaveReadLaneAt(b, lane ^ 2u);");
+            _sb.AppendLine("      uint b4 = WaveReadLaneAt(b, lane ^ 4u);");
+            _sb.AppendLine($"      if (live && (g & 7u) == 0) {{ uint s = {16 * k}u + (g / 8u) * 256u + r * 2u; qr[s] = b; qr[s + 1u] = b4; }}");
+            _sb.AppendLine("    }");
+        }
+        else
+        {
+            // Four threads per 16-value group (#1209: a 1024-thread decode workgroup codes a 4096-value row in one round instead of on a quarter
+            // of its threads): thread j of the quad codes values 2j, 2j + 1, 2j + 8, 2j + 9, i.e. code bytes 2j and 2j + 1 (fp4_quad); a warp
+            // covers groups 8a .. 8a + 7, one block of the scale plane.
+            _sb.AppendLine($"    for (uint i0 = 0; i0 < {4 * groups}u; i0 += {Threads}u) {{");
+            _sb.AppendLine("      uint i = i0 + lt.x, g = i >> 2, j = i & 3u;");
+            _sb.AppendLine($"      bool live = g < {groups}u;");
+            _sb.AppendLine("      uint o = g * 16u + (g >> 1) + 2u * j;");
+            _sb.AppendLine("      float v[4];");
+            _sb.AppendLine("      v[0] = live ? qrow[o] : 0.0; v[1] = live ? qrow[o + 1u] : 0.0; v[2] = live ? qrow[o + 8u] : 0.0; v[3] = live ? qrow[o + 9u] : 0.0;");
+            _sb.AppendLine("      uint bits, code;");
+            _sb.AppendLine("      fp4_quad(v, toScale, gx, lane, bits, code);");
+            // Code bytes 0-3 / 4-7 of the group as words, stored by quad threads 0 / 2.
+            _sb.AppendLine("      uint wd = bits << ((j & 1u) * 16u);");
+            _sb.AppendLine("      wd |= WaveReadLaneAt(wd, lane ^ 1u);");
+            _sb.AppendLine($"      if (live && (j & 1u) == 0) qr[r * {k / 8}u + g * 2u + (j >> 1)] = wd;");
+            // The 8 scales of groups 8a .. 8a + 7 as two words, stored by lane 0 (the scales of groups 8a + 4 .. 8a + 7 from lane 16).
+            _sb.AppendLine("      uint b = code << (((lane >> 2) & 3u) * 8u);");
+            _sb.AppendLine("      b |= WaveReadLaneAt(b, lane ^ 4u);");
+            _sb.AppendLine("      b |= WaveReadLaneAt(b, lane ^ 8u);");
+            _sb.AppendLine("      uint b4 = WaveReadLaneAt(b, lane ^ 16u);");
+            _sb.AppendLine($"      if (live && lane == 0) {{ uint s = {16 * k}u + (g / 8u) * 256u + r * 2u; qr[s] = b; qr[s + 1u] = b4; }}");
+            _sb.AppendLine("    }");
+        }
+
         _sb.AppendLine($"    if (lt.x == 0) qr[{18 * k}u + r] = asuint(gx);");
         _sb.AppendLine("  }");
     }

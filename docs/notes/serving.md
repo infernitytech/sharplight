@@ -39,7 +39,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   batch routes to few experts and decode gets cheaper. A kernel change that moves prefill numerics can move Qwen3-30B-A3B at 16 streams by ±15 %
   through the text alone. Check `out_distinct_chunks_mean` in the loadgen JSON before blaming main. Pin MoE kernel claims on BatchBench steps
   (`--text`, `--mixed`, `--engine N --engine-profile`) or on `NATURAL=1` serves. A/B builds by alternating them, never against an old day's number.
-  9031898e6dc8 (RTX 5090, #1023) has vLLM 0.34 in `~/.venvs/vllm` (FlashInfer kernels from `vllm download-kernels`: no nvcc / ninja there), .NET 11 in
+  9031898e6dc8 (RTX 5090, #1023) has vLLM 0.34 in `~/.venvs/vllm` (FlashInfer kernels from `vllm download-kernels`; JIT-built FlashInfer modules such as the xqa decode attention need the venv's `bin/ninja` and `/usr/local/cuda/bin/nvcc` (13.2) on PATH, else vLLM fails or, with a forced `TRITON_ATTN`, runs 10-20 % slower, #1251), .NET 11 in
   `~/.dotnet` (`PATH` + `DOTNET_ROOT`), Qwen3-8B-FP8 / nvidia/Qwen3-8B-FP4 in `~/models/hfsnap`, wikitext-2 in `~/data/wikitext2_test.txt`; its host load
   average is ~30 from other containers, so run the gate with `MAX_LOAD=200`. `sharplight serve` needs `--max-queue` above the stream count beyond 64.
 - KV cache type from the checkpoint (#1023, docs/kv-cache.md 2.4): `general.kv_cache_quantization` (`fp8` from ModelOpt `kv_cache_quant_algo` /

@@ -8,7 +8,8 @@ public static class SpanScorerDecisions
         /// <summary>
         /// Answers typed questions about a state: renders the prompts in the scorer's <see cref="ISpanScorer.DecisionFormat"/> (or
         /// <paramref name="format"/>; <see cref="DecisionPrompts.Render"/>), scores each and turns the scores into answers
-        /// (<see cref="DecisionPrompts.Answer"/>). Clef answers every question in one forward pass, Decision 2.0 one pass per question.
+        /// (<see cref="DecisionPrompts.Answer"/>). Clef answers every question in one forward pass (with the request's images, if any:
+        /// <see cref="ISpanScorer.ScoreWithImagesAsync"/>), Decision 2.0 one pass per question.
         /// The probabilities are calibrated with the model's <see cref="ISpanScorer.DecisionCalibration"/> (score biases, temperatures) as llama.cpp does.
         /// </summary>
         /// <param name="request">The state and the questions.</param>
@@ -17,7 +18,10 @@ public static class SpanScorerDecisions
         /// <param name="cancellationToken">Cancels the request.</param>
         /// <returns>One answer per question, in request order.</returns>
         /// <exception cref="ArgumentException">The request is invalid, or a prompt exceeds the scorer's limits.</exception>
-        /// <exception cref="NotSupportedException">The scorer has no known prompt format and none was given.</exception>
+        /// <exception cref="NotSupportedException">
+        /// The scorer has no known prompt format and none was given, or the request has images and the format or the scorer takes none
+        /// (<see cref="ISpanScorer.SupportsImages"/>).
+        /// </exception>
         public async Task<DecisionResult> DecideAsync(DecisionRequest request, DecisionPromptFormat? format = null, SpanScoringOptions? options = null,
             CancellationToken cancellationToken = default)
         {
@@ -30,7 +34,9 @@ public static class SpanScorerDecisions
             int tokens = 0;
             foreach (var prompt in prompts)
             {
-                var result = await scorer.ScoreAsync(prompt.Segments, options, cancellationToken).ConfigureAwait(false);
+                var result = request.Images is { Count: > 0 } images
+                    ? await scorer.ScoreWithImagesAsync(prompt.Segments, images, options, cancellationToken).ConfigureAwait(false)
+                    : await scorer.ScoreAsync(prompt.Segments, options, cancellationToken).ConfigureAwait(false);
                 tokens += result.TokenCount;
                 for (int k = 0; k < prompt.Questions.Count; k++)
                 {

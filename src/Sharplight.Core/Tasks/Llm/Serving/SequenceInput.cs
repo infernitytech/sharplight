@@ -59,6 +59,11 @@ internal readonly record struct SequenceInput(int Slot, ReadOnlyMemory<int> Toke
     /// </summary>
     public int StateSnapshotRows { get; init; }
     /// <summary>
+    /// The snapshot of <see cref="StateSnapshotRows"/> is speculative (no later prompt is known to want it, see
+    /// <see cref="IBatchDecoder.SaveKvStateSnapshot"/>): its row is taken only from free rows and other speculative snapshots.
+    /// </summary>
+    public bool SpeculativeSnapshot { get; init; }
+    /// <summary>
     /// The reasoning-effort steering factor of every row (<see cref="ReasoningEffortSteering.TryGetScale"/> of the sequence's effort;
     /// <see cref="Models.InputRole.SteeringScale"/>); null = the default effort's. Ignored by decoders without <see cref="IBatchDecoder.ReasoningEfforts"/>.
     /// </summary>

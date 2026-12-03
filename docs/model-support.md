@@ -476,7 +476,7 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 
 | Arch | Models | llama.cpp blocks | Status | Missing in Sharplight | HF type | Test assets |
 |---|---|---|---|---|---|---|
-| `clef` | clef (decision head, GDN hybrid) | GDN hybrid + decision-order scoring head | **supported** (text, through `ISpanScorer`) | - | clef (joint_head_config.json) | hf/tiny-random-clef, gguf/tiny-random-clef-f32 |
+| `clef` | clef (decision head, GDN hybrid) | GDN hybrid + decision-order scoring head | **supported** (text, through `ISpanScorer`) | - | clef (joint_head_config.json) | hf/tiny-random-clef, hf/tiny-random-clef-vl (images), gguf/tiny-random-clef-f32 |
 | `vllm-decision2` | vllm-decision2 | LayerNorm transformer + decision head | **supported** (through `ISpanScorer`) | - | Decision 2.0 package layout | hf/tiny-random-vllm-decision2, gguf/tiny-random-vllm-decision2-f32 |
 | `metis16` | metis16 | Mamba2 + HC + memory/route retrieval | **supported** (GGUF) | - | - (remote code) | gguf/tiny-random-metis16-f32 (numpy reference of the llama.cpp graph, llama.cpp 8ca5a80) |
 | `hrm_text` | HRM-Text 1B | alternating low/high stacks, H/L cycles | **supported** | - | hrm_text | hf/tiny-random-hrm-text, gguf/tiny-random-hrm-text-f32 |
@@ -487,7 +487,7 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 | Arch | Models | llama.cpp blocks | Status | Missing in Sharplight | HF type | Test assets |
 |---|---|---|---|---|---|---|
 | `qwen3tts` | Qwen3-TTS | speech codec LM | **supported** from the Hugging Face checkpoints (CustomVoice, Base, VoiceDesign; section 12) and from llama.cpp's GGUF pair (text GGUF + `qwen3tts_gen` mmproj, found beside it; section 12, #821) | `TTS` | `qwen3_tts` | `~/models/tts/Qwen3-TTS-12Hz-*`, `~/models/tts/qwen3-tts-gguf` |
-| `pockettts` | PocketTTS | TTS flow decoder | **supported** from kyutai's safetensors language folders and from llama.cpp's GGUF pair (text GGUF + `pockettts_gen` mmproj, found beside it; section 12.4, #737) | `TTS` | - | `~/models/tts/pocket-tts`, `~/models/tts/pocket-tts-gguf` |
+| `pockettts` | PocketTTS | TTS flow decoder | **supported** from kyutai's safetensors language folders and from llama.cpp's GGUF pair (text GGUF + `pockettts_gen` mmproj, found beside it; section 12.4, #737) | `TTS` | - | `~/models/tts/pocket-tts`, `~/models/tts/pocket-tts-gguf`, `~/models/tts/pocket-tts-cloning` (Mac mini) |
 | `wavtokenizer-dec` | WavTokenizer decoder | audio codec decoder | **supported** (as the `vocoder` of OuteTTS, see section 12) | `TTS` | `Sharplight.Import.Gguf` mapping, `WavTokenizerGraph` | `tests/Sharplight.TextToSpeech.Tests` |
 
 ### Added by llama.cpp after 8ca5a80 (outside the 172; section 26)
@@ -2439,8 +2439,8 @@ Kyutai's Pocket TTS (`kyutai/pocket-tts-without-voice-cloning`, CC-BY-4.0; ~110 
 `AddHuggingFaceImporter`) opens the language folder, its `model.safetensors` or the repository folder (then `languages/english`), reads the hyper-parameters from the tensor
 shapes and the reference package's per-language text settings (character replacements, semicolons), maps the Mimi decoder onto `MimiAdapter`'s canonical names under `codec.`
 (the fused `in_proj` split into q / k / v, converted to f32) and stores each voice's key-value cache per layer as the attachment `voices/{name}/{layer}.f32` ([2, 1, rows, 16, 64]:
-keys then values, already rotated; 74-155 rows including the `bos_before_voice` row). The Mimi encoder (all zeros in this release) and `speaker_proj_weight` are not imported:
-cloning needs the gated `kyutai/pocket-tts` (#739).
+keys then values, already rotated; 74-155 rows including the `bos_before_voice` row). The Mimi encoder is all zeros in this release, so it and `speaker_proj_weight` are left
+out there; checkpoints with the encoder clone voices (below, #739).
 
 `PocketTtsAdapter` (canonical `pockettts`) builds three graphs. `pocket_step`: pre-norm transformer layers (layer norms with bias, fused projection, rotary embedding over adjacent
 pairs, `CachedAttention` over f32 caches, tanh-GELU MLP), the output norm and the end-of-speech head; it also takes the voice's keys and values as inputs (symbol `E`, 0 rows except
@@ -2459,6 +2459,23 @@ variance = temperature (0.3; `SamplingOptions.Temperature` and `Seed`, Box-Mulle
 decoder is causal, so decoding in slices equals one decode as long as each slice sees enough context: the two decoder transformer layers each look 250 rows (at 16 rows per frame)
 back, so an output depends on 32 earlier frames; slices get 40 (`PocketTtsAdapter.CodecContextFrames`; 25 frames gave 1 % differences). Streaming yields every 8 frames.
 `SpeechSynthesisOptions.Voice` is a predefined voice name (`alba` by default, as the reference); `Speed` and `Language` are ignored (one model per language folder).
+
+**Voice cloning (#739).** The gated `kyutai/pocket-tts` holds the same weights plus the Mimi encoder (`mimi.encoder.*`, `mimi.encoder_transformer.*`; the release without
+voice cloning ships them zeroed) and `flow_lm.speaker_proj_weight`. When the encoder holds weights, `PocketTtsImporter` maps it onto `MimiAdapter`'s names under `codec.`
+(`encoder.layers.*`, `encoder_transformer.layers.*`, `downsample.weight`, the replicate-padded strided convolution) and keeps the speaker projection; `PocketTtsAdapter` then adds
+the `voice-encoder` component: `MimiGraph.BuildLatentEncoder`, Mimi's encoder up to the continuous latent (SEANet encoder, encoder transformer, downsampling; the quantized
+`BuildEncoder` shares that part) followed by the speaker projection, from 24 kHz audio (at most 376 frames) to the voice's prompt rows [frames, 1024]. `PocketTtsSynthesizer` is
+then an `IVoiceCloner` (Studio's Speak page offers "clone from recording"): as `get_state_for_audio_prompt`, the recording goes to 24 kHz mono (our windowed-sinc resampler,
+not scipy's `resample_poly`), is cut to 30 s (the reference's `truncate`), ends on a pause (`end_on_pause`: trailing 20 ms frames more than 35 dB below the loudest cut, a 20 ms
+fade-out, 80 ms of zeros), is padded to whole frames and encoded. The `VoiceProfile` (architecture `pockettts`) holds those rows (`frames` [frames, hidden]); a request
+prompts `bos_before_voice` (when the model has one) and the rows before each chunk's text, as the GGUF's frame voices. A `SpeechVoice.FromRecording` voice is cloned per
+request. The b6369a24 checkpoint (`english_2026-01` in the package's configs; no `bos_before_voice`, encoder output 512 wide) was checked, from the CC-BY-4.0 re-upload
+`3podi/pocket-tts-complete` (our token cannot read the gated files; its flow language model, decoder and speaker projection equal the public `tts_b6369a24.safetensors`, whose
+encoder is zeroed); the newer `languages/*` folders project a 32-wide encoder output (`inner_dim`) and take the same path, unverified. Against `pocket-tts` 4.0.1
+(`make_pocket_tts_reference.py` with a `.wav` voice: 10 s of LibriSpeech 1272-128104-0004 given at 24 kHz; `PocketTtsCloningTests`, CPU): the 126 voice frames relative RMS
+3.4e-6; with the cloned voice and the reference's noise, teacher forced over 82 frames, hidden state 2.4e-6, latents 4.4e-6, end-of-speech logit within 2.0e-5; free running
+the latents agree to 5e-5 over the first 10 frames, then the f32 rounding differences grow about tenfold every two to three frames (to O(1) by frame 33, as any free-running
+trajectory), and the speech ended 1 frame after the reference's (83 vs 82). The `.slm` package keeps the encoder (identical voice frames).
 
 **llama.cpp's GGUF pair (#737).** llama.cpp HEAD (bf062c6) converts a language folder into a libllama text model (`general.architecture` `pockettts`:
 the transformer, `token_embd` = the conditioner's 4001 rows followed by `<|bos_before_voice|>` and `<|audio_bos|>`, the latter `bos_emb` folded through `input_linear`;
@@ -2862,8 +2879,16 @@ Round 2 (2026-11-16): the other speech families on the same engine and task clie
 - Recordings longer than a window (30 s): the frame recognizers (Parakeet, GigaAM, Nemotron ASR, wav2vec2 CTC) cut at quiet points (#941,
   `FrameWindowing`): each cut lies at the quietest 0.1 s of the 4 s before the window end less 3 s; a window encodes 3 s past its cut (so
   no sentence end is forced at its edge and a word across the cut stays whole) and the next window starts at the cut, in the pause.
-  Each word belongs to the window it starts in, against the previous window's last word with a 0.25 s jitter allowance, or from its end when
-  it runs past the cut (a stop closure inside a word can be quieter than a noisy pause), so a word on a cut is neither doubled nor lost.
+  Each word is kept by one window (#1257, `FrameWordMerge`): a window keeps the words that start up to 1 s past its cut
+  (`FrameWindowing.OverlapSeconds`; the next window would hear them at its very edge — a customer's German "damit" on the cut was lost there),
+  the next one keeps from a threshold halfway between the last kept word and the one after it (at least a row before the end of the last kept
+  one), the two windows' word sequences are aligned at that threshold (same text, start within 0.25 s) where their estimates fall on
+  different sides of it, and words the next window skips at its start (parakeet-tdt-0.6b-v3 drops whole phrases of a window that starts in
+  speech) are taken from the earlier window, which heard them whole. `FrameWindowingTests.WordMergeKeepsEveryWordOnce` checks the rule on
+  2000 synthetic cases and `SweptCutKeepsEveryWordOnce` sweeps a cut through speech in 0.04 s steps (parakeet-tdt-0.6b-v3 before #1257:
+  84-90 of 89 words, after: 89 at every offset). The rows above #1257 were measured with the earlier merge; with the new one
+  (CPU, fedora-ws, the same 12 chapters) parakeet-tdt-0.6b-v3 goes from 2.00 % to 1.86 %, parakeet-ctc-0.6b stays at 1.84 % (Nemotron and
+  wav2vec2 were not re-measured).
   Each window gets the features of its own audio (as transformers and NeMo give chunks). Recordings within one window are decoded exactly
   as before. The encoder-decoder families with `speech.chunk_seconds` cut on the waveform at quiet points (`WaveformChunking`); Whisper
   keeps its timestamp-driven long-form loop.
@@ -2880,6 +2905,8 @@ Round 2 (2026-11-16): the other speech families on the same engine and task clie
   | **context 3 s (default)** | **2.00 %** | **1.84 %** | **3.15 %** | **3.13 %** |
   | context 2 s, cut at the latest point (no search) | 7.71 % | 2.20 % | 4.40 % | 3.39 % |
   | context 2 s before and after the cut | 4.24 % | 1.84 % | 3.49 % | 3.11 % |
+  | **default, merge of #1257 (overlap 1 s)** | **1.86 %** | **1.84 %** | — | — |
+  | default, merge of #1257, no overlap | 1.88 % | 1.86 % | — | — |
 
   parakeet-tdt-0.6b-v3 skips whole sentences of a window that starts in the middle of speech (transformers' `ParakeetForTDT` drops the
   same sentence of the same 30.00-60.00 s slice), hence the cuts in pauses and no context before them; its numbers move by ~0.5 % with one
@@ -3223,7 +3250,7 @@ preprocessing is the neutral `ImageProcessorConfig` stored with the model. Refer
 | YOLOS (`hustvl/yolos-tiny`, `yolos-small`: ViT over class, patch and 100 detection tokens, DETR heads; the small/base models add per-layer mid position tables) | HF `yolos` (`YolosHfMapping`, `YolosAdapter`) | object-detection | supported on the fixed 640 px canvas (position tables resampled bicubically at import) | same detections as transformers (boxes within 2 px, scores within 0.02), CPU = Vulkan |
 | HF ResNet (`microsoft/resnet-50`, `resnet-18`: embedder, basic or bottleneck stages, ImageNet label names) | HF `resnet` (`ResNetHfMapping`, same canonical `resnet` adapter as timm) | image-classification | supported | logits within 2e-3 of transformers, same top-1 (CPU and Vulkan) |
 | ConvNeXt V1 (`timm/convnext_tiny.fb_in1k`, `facebook/convnext-tiny-224`: 4x4 stem, 7x7 depthwise blocks with layer scale, layer-norm downsamplers) | HF `convnext` and timm `convnext_*` (`ConvNextHfMapping`, `ConvNextClassifierAdapter`; atto to xlarge by name) | image-classification | supported (only tiny was run; other sizes share the code) | logits within 2e-3 of timm / transformers, same top-1 (CPU and Vulkan) |
-| DiNAT (#971, `shi-labs/dinat-mini-in1k-224`; tiny / small / base / large share the code, not run: an overlapping patch embedding of two 3x3 stride-2 convolutions, stages of dilated neighborhood-attention blocks (each query attends to its kernel² neighbourhood on a grid dilated per layer, windows shifted inwards at the borders as in NATTEN, relative position bias [heads, 2k - 1, 2k - 1]; grids smaller than kernel × dilation zero padded for the attention), 3x3 stride-2 conv downsamplers) | HF `dinat` (`DinatHfMapping`, `DinatClassifierAdapter`; the backbone names are shared with Mask2Former / OneFormer on DiNAT) | image-classification | supported. The attention is gathers of every query's kernel² keys and values plus batched one-row matrix products (Core `DinatBackbone`, `NeighborhoodWindows` = NATTEN's `get_window_start` / `get_pb_start`, identical scores to NATTEN 0.17 on random grids), chunked so the gathered rows of a layer stay below 128 MB; no dedicated neighborhood-attention op yet | logits < 2e-3 vs transformers 4.46 + NATTEN 0.17 (CPU wheel built from source), same top-1 (CPU) |
+| DiNAT (#971, `shi-labs/dinat-mini-in1k-224`; tiny / small / base / large share the code, not run: an overlapping patch embedding of two 3x3 stride-2 convolutions, stages of dilated neighborhood-attention blocks (each query attends to its kernel² neighbourhood on a grid dilated per layer, windows shifted inwards at the borders as in NATTEN, relative position bias [heads, 2k - 1, 2k - 1]; grids smaller than kernel × dilation zero padded for the attention), 3x3 stride-2 conv downsamplers) | HF `dinat` (`DinatHfMapping`, `DinatClassifierAdapter`; the backbone names are shared with Mask2Former / OneFormer on DiNAT) | image-classification | supported. The attention is one `NeighborhoodAttention2D` op per block (#1280, benchmarks §363; Core `DinatBackbone`, `NeighborhoodWindows` = NATTEN's `get_window_start` / `get_pb_start`, identical scores to NATTEN 0.17 on random grids), which reads every query's kernel² keys and values straight from k / v on every provider instead of gathering them | logits < 2e-3 vs transformers 4.46 + NATTEN 0.17 (CPU wheel built from source), same top-1 (CPU) |
 | MobileNetV3 (`timm/mobilenetv3_small_100.lamb_in1k`, `mobilenetv3_large_100.ra_in1k`: hard-swish, squeeze-excite with hard-sigmoid gates, depthwise 3x3 / 5x5 blocks, head convolution after the pooling; batch norms folded) | timm folder (`timm_mbconv`, `MbConvHfMapping`; canonical `mbconvnet`, `MbConvClassifierAdapter`; the 050 / 075 widths map the same way, not run) | image-classification | supported (no label names in the repositories) | logits 7.5e-5 (small) / 1.0e-4 (large) of timm, same top-1 (CPU and Vulkan; both also from an `.slm`) |
 | EfficientNet B0 and EfficientNetV2-S (`timm/efficientnet_b0.ra_in1k`, `timm/tf_efficientnetv2_s.in21k_ft_in1k`: MBConv, fused-MBConv (edge residual) and plain 3x3 blocks, SiLU, squeeze-excite, TensorFlow "same" padding computed for the fixed 300 px input of the `tf_` models) | same mapping (b1 to b4 map by the same code, not run) | image-classification | supported | logits 8.3e-5 (B0) / 1.4e-4 (V2-S) of timm, same top-1 (CPU and Vulkan) |
 | DINOv3 ViT (`facebook/dinov3-vits16-pretrain-lvd1689m`, `vitb16`: 2-D rotary positions on the patch rows (patch centers in [-1, 1], tables built into the graph), class token and 4 registers, LayerScale, optional gated MLP) | HF `dinov3_vit` (`VitHfMapping`, canonical `vit` with `vit.rope_theta`; gated repositories: accept the terms, `HF_TOKEN`) | image-embedding | supported (CLS embedding after the final norm; the larger variants (`vitl16`, `vith16plus`, `vit7b`) map the same way, not run) | CLS embedding 1.9e-6 (S) / 2.9e-6 (B) on a 224 px input (CPU), 1.4e-6 / 1.5e-6 (Vulkan); on a 640x480 photo 6.9e-3 / 8.6e-3 because the processor resizes in float where the host resize rounds to 8 bits per pass (a 1 / 255 pixel step moves this model's embedding that much; the same effect measured with PIL gives 6.8e-3) |

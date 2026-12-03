@@ -49,7 +49,7 @@ public class EndToEndTests
     [Fact]
     public void Hf_0_8b_on_cpu_describes_the_image_and_survives_a_package_round_trip()
     {
-        Assert.SkipUnless(Directory.Exists(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.IsHfCheckpoint(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
         string text;
         using (var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Hf08, Env.Cpu()), cancellationToken: TestContext.Current.CancellationToken)))
         {
@@ -132,7 +132,7 @@ public class EndToEndTests
     [InlineData(true)]
     public void Hf_qwen3_vl_2b_matches_transformers(bool gpu)
     {
-        Assert.SkipUnless(Directory.Exists(Env.HfVl2b), "Qwen3-VL-2B (HF) not available");
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.IsHfCheckpoint(Env.HfVl2b), "Qwen3-VL-2B (HF) not available");
         AssertMatchesTransformers(Env.HfVl2b, gpu, 4 * 2048, 114, Vl2bTop, Vl2bTopLogits, Vl2bGreedy);
     }
 
@@ -147,7 +147,7 @@ public class EndToEndTests
     [InlineData(true)]
     public void Hf_qwen2_vl_2b_matches_transformers(bool gpu)
     {
-        Assert.SkipUnless(Directory.Exists(Env.HfQwen2Vl2b), "Qwen2-VL-2B (HF) not available");
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.IsHfCheckpoint(Env.HfQwen2Vl2b), "Qwen2-VL-2B (HF) not available");
         AssertMatchesTransformers(Env.HfQwen2Vl2b, gpu, 1536, 146, Qwen2Vl2bTop, Qwen2Vl2bTopLogits, Qwen2Vl2bGreedy);
     }
 
@@ -164,7 +164,7 @@ public class EndToEndTests
     [InlineData(true)]
     public void Hf_qwen2_5_vl_3b_matches_transformers(bool gpu)
     {
-        Assert.SkipUnless(Directory.Exists(Env.HfQwen25Vl3b), "Qwen2.5-VL-3B (HF) not available");
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.IsHfCheckpoint(Env.HfQwen25Vl3b), "Qwen2.5-VL-3B (HF) not available");
         AssertMatchesTransformers(Env.HfQwen25Vl3b, gpu, 2048, 146, Qwen25Vl3bTop, Qwen25Vl3bTopLogits, Qwen25Vl3bGreedy);
     }
 
@@ -222,7 +222,7 @@ public class EndToEndTests
     [Fact]
     public void Hf_0_8b_on_vulkan_describes_the_image()
     {
-        Assert.SkipUnless(Directory.Exists(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.IsHfCheckpoint(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
         var slot = Env.Vulkan();
         Assert.SkipUnless(slot is not null, "no Vulkan device");
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Hf08, slot!), cancellationToken: TestContext.Current.CancellationToken));
@@ -245,7 +245,7 @@ public class EndToEndTests
     [Fact]
     public void Text_only_prompts_work_on_the_multimodal_session()
     {
-        Assert.SkipUnless(Directory.Exists(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.IsHfCheckpoint(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, Options(Env.Hf08, Env.Cpu()), cancellationToken: TestContext.Current.CancellationToken));
         string Run(string graph)
         {

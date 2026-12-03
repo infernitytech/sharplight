@@ -1,0 +1,9 @@
+Graph optimization (sharplight-ir/1): decode 2074 -> 2074 nodes, mtp_draft 56 -> 56 nodes, decode_embeddings 2073 -> 2073 nodes [69 ms]
+Loaded Ours (qwen3_5, text-generation, components decoder): 753 tensors, 21.70 GB [734 ms]
+Compiling 442 / 442, 442 cached (NVIDIA GeForce RTX 5090)
+Uploading weights 21.24 / 21.24 GB (NVIDIA GeForce RTX 5090)
+Compiled 'decode' in 5116 ms
+slot 0 NVIDIA GeForce RTX 5090: 42 groups, 20.08 GiB weights+state
+1 segment(s): [0@0: 2075 nodes]
+Ready (decode)
+segment 0: 816 launches per step (cuda, one stream)

@@ -282,17 +282,24 @@ float dot_chunk(WChunk w, XChunk x, uint ch)
     return dot(w.s * x.d, i);
 #endif
 }
-#elif WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G128 || WFMT == FMT_Q8Z_G32 || WFMT == FMT_Q8Z_G128 || WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS
+#elif WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G128 || WFMT == FMT_Q8Z_G32 || WFMT == FMT_Q8Z_G128 || WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS || WFMT == FMT_NVFP4P \
+    || WFMT == FMT_NVFP4P_GS
 // The group-scaled formats of quantized Hugging Face checkpoints (quant_group.slang), 32 values per chunk:
 //  * Q4Z { f16 d; f16 z; u8 qs[16 * runs] } and Q8Z { f16 d; f16 z; u8 q[group] }: unsigned codes (Q8Z biased by -128 into
 //    int8) with the zero point applied through the activation block sum, d * (sum(q x) - z sum(x)), as Q4_0 does with its 8.
 //  * NVFP4 { u8 d[4]; u8 qs[32] } and NVFP4_GS { f32 g; u8 d[4]; u8 qs[32] }: one chunk is two 16-value sub-blocks with
 //    their own UE4M3 scales (times g); codes as the doubled int8 E2M1 values of MXFP4, sub-block i in lo / hi.
+//  * NVFP4P / NVFP4P_GS: the same values in the planar 128-row groups (common.slang): one aligned 16-byte load of the chunk's codes.
 #define CHUNK_VALUES 32
+#if WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS || WFMT == FMT_NVFP4P || WFMT == FMT_NVFP4P_GS
+#define MQ_NVFP4 1
+#else
+#define MQ_NVFP4 0
+#endif
 struct WChunk { uint4 lo; uint4 hi; float d; float d2; float off; };
 struct XChunk { uint4 lo; uint4 hi; float2 d; };
 
-#if WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS
+#if MQ_NVFP4
 uint fp4_bytes(uint u)
 {
     uint m = u & 0x07070707u;
@@ -315,6 +322,16 @@ uint4 fp4_sub_block(uint64_t at)
 WChunk load_chunk(uint8_t* w, uint row, uint ch)
 {
     WChunk c;
+#if WFMT == FMT_NVFP4P || WFMT == FMT_NVFP4P_GS
+    uint4 q = MQ_U4(nvfp4p_codes(w, ROW_BYTES, row) + uint64_t(ch) * 16);
+    uint s = *(uint16_t*)nvfp4p_scale_at(w, ROW_BYTES, row, ch * 2);
+    float g = nvfp4p_g(w, ROW_BYTES, row);
+    c.d = ue4m3_half(s & 0xFFu) * g;
+    c.d2 = ue4m3_half(s >> 8) * g;
+    c.lo = uint4(fp4_bytes(q.x), fp4_bytes(q.y), fp4_bytes(q.x >> 4), fp4_bytes(q.y >> 4));
+    c.hi = uint4(fp4_bytes(q.z), fp4_bytes(q.w), fp4_bytes(q.z >> 4), fp4_bytes(q.w >> 4));
+    c.off = 0.0;
+#else
     uint64_t base = uint64_t(rowStart(w, ROW_BYTES, row));
 #if WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS
 #if WFMT == FMT_NVFP4
@@ -362,6 +379,7 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
     c.off -= 128.0;
 #endif
 #endif
+#endif
     return c;
 }
 XChunk load_xchunk(uint8_t* x, uint ch)
@@ -372,7 +390,7 @@ XChunk load_xchunk(uint8_t* x, uint ch)
     c.d = *(float2*)(x + K + ch * 8);
     return c;
 }
-#if WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS
+#if MQ_NVFP4
 float dot_chunk(WChunk w, XChunk x, uint ch) { return x.d.x * (w.d * float(dot16(w.lo, x.lo)) + w.d2 * float(dot16(w.hi, x.hi))); }
 #define ADD_CHUNK_FMA
 float add_chunk_fma(float acc, WChunk w, XChunk x)
