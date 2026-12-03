@@ -182,6 +182,42 @@ public sealed class MetalCodeTests
         return tg.B.Build();
     }
 
+    /// <summary>
+    /// NeighborhoodAttention2D (#1280) compiles to MSL on the compile-only device: one kernel per (grid, kernel, dilation, head size), the window table a
+    /// buffer, nothing gathered (DiNAT's 11 x 11 window with dilation 1 and 3 on a 40 x 40 grid, heads of 32).
+    /// </summary>
+    [Fact]
+    public async Task ProfileDeviceCompilesNeighborhoodAttention()
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(true), NeighborhoodWorkload), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
+            .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
+        Assert.Equal(2, sources.Count(source => source.Contains("exp(", StringComparison.Ordinal) && source.Contains("1600U", StringComparison.Ordinal)));
+    }
+
+    private static void NeighborhoodWorkload(IComputeDevice device, CompilationArtifacts artifacts, CancellationToken cancellationToken)
+    {
+        var tg = new TG("natten");
+        var q = tg.InF("q", 1600, 64);
+        var k = tg.InF("k", 1600, 64);
+        var v = tg.InF("v", 1600, 64);
+        var rpb = tg.InF("rpb", 2, 21, 21);
+        foreach (long dilation in new long[] { 1, 3 })
+        {
+            tg.B.Output($"y{dilation}", tg.B.Emit1("NeighborhoodAttention2D", [q, k, v, rpb], Attributes.From(("height", 40L), ("width", 40L), ("kernel", 11L),
+                ("dilation", dilation), ("heads", 2L))));
+        }
+
+        using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For },
+            DeviceReserveBytes = 0,
+        });
+    }
+
     private static (int A, int B) StagingSizes(string source)
     {
         static int Size(string source, string name)

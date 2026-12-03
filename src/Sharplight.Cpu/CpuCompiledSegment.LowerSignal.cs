@@ -51,6 +51,18 @@ internal sealed unsafe partial class CpuCompiledSegment
         _refs[n.Output] = y;
     }
 
+    private void LowerNeighborhoodAttention(Node n)
+    {
+        var a = n.Attributes;
+        var inputs = n.Inputs.Select(i => Dense(RefF32(i))).ToArray();
+        var y = NewDense(n.Output);
+        int heads = (int)a.Get<long>("heads");
+        float scale = a.Get("scale", 1f / MathF.Sqrt(n.Inputs[0].Shape[1].Fixed / heads));
+        AddStep(new NeighborhoodAttentionOp(inputs[0], inputs[1], inputs[2], inputs[3], y, (int)a.Get<long>("height"), (int)a.Get<long>("width"),
+            (int)a.Get<long>("kernel"), (int)a.Get("dilation", 1L), heads, scale), Touched(inputs[0], y, inputs[1], inputs[2], inputs[3]));
+        _refs[n.Output] = y;
+    }
+
     private void LowerConvTranspose1d(Node n)
     {
         var a = n.Attributes;

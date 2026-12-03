@@ -36890,3 +36890,41 @@ bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 64 --
   --mixed 0+256x8 --profile 0 --profile-top 20 --toggle SHARPLIGHT_FP4_PLANAR=1   # and =0; decode: --ctx 1024 --reps 20 --mixed 1+0,16+0,64+0
 # isolated (replace <tree> in harness/wrap_*.cu first; nvcc of CUDA 12.8+, PATH=~/.local/cuda-13.2/bin:$PATH on fedora-blackwell)
 cd bench/results/s1188/harness && NVFLAGS="-ccbin g++-15" ./sweep.sh && NOCHECK=1 NVFLAGS="-ccbin g++-15" ./perf.sh
+
+## 363. Neighborhood attention as one op (#1280, follow-up of §362 / #1273): DiNAT's gathers of 121 keys and values per query replaced by `NeighborhoodAttention2D` — OneFormer DiNAT-L semantic graph 6,673 → 1,923 nodes, 6.35–6.54 → 3.13–3.41 s per run on the CPU; GPU timing pending (#1281 Metal, #1282 CUDA) (Apple M6, CPU) (2026-12-03)
+
+Issue #1280. Mac mini (Apple M6, 12 cores, 16 GB), CPU provider. The machine was shared with other agent slots (load average 10-13), so the two
+arms ran back to back, each twice. The #1280 session had no GPU slot, so the GPU kernel has only been compiled so far (MSL and SPIR-V on the
+compile-only devices). The GPU runs and timings are #1281 (Metal) and #1282 (CUDA).
+
+**Before.** `DinatBackbone.Attention` gathered every query's kernel² keys and values (`Gather` with `NeighborhoodWindows.Keys`), in chunks
+that kept the gathered rows of a layer under 128 MiB. A permuted reshape copied each gathered block again (`LowerReshape` fallback), then
+came two batched one-row products with a bias gather and a softmax in between. At 640 px, stage 0 has 160 x 160 queries, so a block
+gathered 25,600 x 121 x 192 f32 = 2.4 GB of keys and as much of values. That is ~10 GB of memory traffic and ~20 chunks x 6 ops per
+stage-0 block, on every provider.
+
+**After.** One op per block, `NeighborhoodAttention2D` (q, k, v [H·W, C], rpb [heads, 2k − 1, 2k − 1]; attributes height, width, kernel,
+dilation, heads, scale). The window rules are unchanged: `NeighborhoodWindows.Start` / `BiasStart` = NATTEN's `get_window_start` /
+`get_pb_start`, now in `Sharplight.Graph`.
+* CPU (`NeighborhoodAttentionOp`): runs in parallel over (query, head). Each pair reads its 121 key rows straight from k with the window starts
+  per grid row and column, then does the softmax and the weighted sum of the value rows.
+* GPU (`GraphLowerer.NeighborhoodAttention.cs`, one Slang kernel for Metal, Vulkan and CUDA): one thread per (query, head), 64 consecutive
+  queries of one head per workgroup. The scaled query and the value accumulator stay in registers, with an online softmax over the window. The
+  window starts come from a [rowStart, rowBias, colStart, colBias] table, uploaded once per (grid, kernel, dilation). Neighbouring queries
+  reuse each other's keys through the caches, and nothing is gathered.
+
+| OneFormer DiNAT-L ADE20K, semantic graph, 512 px sample (CPU, M6) | graph nodes | run (4 runs after compile, two processes each) |
+| --- | --- | --- |
+| main 378e9286 (gathers) | 6,673 | 6,489 / 6,537 / 6,408 / 6,353 and 6,380 / 6,407 / 6,361 / 6,349 ms |
+| #1280 (`NeighborhoodAttention2D`) | 1,923 | 3,216 / 3,262 / 3,270 / 3,222 and 3,132 / 3,227 / 3,336 / 3,409 ms |
+
+Accuracy is unchanged:
+* `UniversalSegmenterTests.OneFormerMatchesTransformers(oneformer-ade20k-dinat-large)` on the CPU: semantic scores 1.02e-6 relative RMS, label
+  map and panoptic segment maps 100 % equal.
+* tiny Mask2Former-DiNAT: 4.1e-7.
+* The DiNAT classifier passes.
+* `NeighborhoodAttentionTests` (Cpu.Tests) checks the op against a float64 reference over the old gather indices, on plain and dilated grids
+  and on lengths the dilation does not divide.
+
+Measured with a throw-away test that loads the model on the CPU and times `CompileComponent(VisionEncoder, SemanticSegmentGraph).Run` (the
+"before" arm swaps main's `DinatBackbone.cs` into the same build).
