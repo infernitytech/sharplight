@@ -15,17 +15,53 @@ namespace Sharplight.Metal;
 /// whole file first and touching it afterwards read it twice there). Pieces whose pages are all in the page cache (<c>mincore</c>) are only
 /// touched (reading them again cost a warm 4.9 GB load 170 ms instead of 60); pieces run on every load thread, at most four of them
 /// reading. <c>SHARPLIGHT_MTL_PREFAULT_READ=0</c> touches only, as before #932.
+/// <para>
+/// Locking (#1052): the parts of each piece that Metal will wrap are <c>mlock</c>ed right after the read, until the caller has made the
+/// wrapped buffers resident (<c>requestResidency</c> wires the pages) and calls <see cref="Unlock"/>. Without it, a file that does not
+/// fit the free memory loses its first pieces again before the wiring, which then faults them back in one read-ahead cluster at a time
+/// (Mac mini, 7 GB file under memory pressure: 65-80 % still cached after the prefault, <c>requestResidency</c> 1.2-3.9 s instead of
+/// 50-70 ms). <c>SHARPLIGHT_MTL_PREFAULT_LOCK=0</c> touches only; when <c>mlock</c> fails (wired-memory limit) the rest is touched.
+/// </para>
 /// </remarks>
-internal static unsafe class MappedFilePrefault
+internal static unsafe partial class MappedFilePrefault
 {
+    [LibraryImport("libc", EntryPoint = "mlock", SetLastError = false)]
+    private static partial int MLock(nint address, nuint length);
+
+    [LibraryImport("libc", EntryPoint = "munlock", SetLastError = false)]
+    private static partial int MUnlock(nint address, nuint length);
+
+    /// <summary>Unlocks the ranges <see cref="Run"/> locked (and clears the list).</summary>
+    public static void Unlock(List<(nint Start, long Bytes)> locked)
+    {
+        lock (locked)
+        {
+            foreach (var (start, bytes) in locked)
+            {
+                _ = MUnlock(start, (nuint)bytes);
+            }
+
+            locked.Clear();
+        }
+    }
+
     /// <summary>
     /// Faults [<paramref name="data"/>, + <paramref name="length"/>) in. With <paramref name="path"/> the range is
     /// [<paramref name="fileOffset"/>, + <paramref name="length"/>) of that file and is read through the file first; without it, or when the
     /// file cannot be opened, the pages are only touched.
     /// </summary>
+    /// <param name="data">The mapping's first byte.</param>
+    /// <param name="length">The mapping's size.</param>
+    /// <param name="path">The mapped file, or null.</param>
+    /// <param name="fileOffset">Offset of <paramref name="data"/> in <paramref name="path"/>.</param>
+    /// <param name="page">The page size.</param>
+    /// <param name="lockRanges">Ranges inside the mapping to keep locked in memory (sorted by start), or null.</param>
+    /// <param name="locked">Receives the page-aligned ranges that were locked; the caller passes it to <see cref="Unlock"/>.</param>
     /// <returns>True when pieces of the range were read through the file (false: only touched, also when all of it was cached).</returns>
-    public static bool Run(byte* data, long length, string? path, long fileOffset, long page)
+    public static bool Run(byte* data, long length, string? path, long fileOffset, long page,
+        IReadOnlyList<(nint Start, long Bytes)>? lockRanges = null, List<(nint Start, long Bytes)>? locked = null)
     {
+        int locking = lockRanges is { Count: > 0 } && locked is not null && DiagnosticSwitches.PrefaultLock ? 1 : 0;
         var file = DiagnosticSwitches.PrefaultRead && fileOffset >= 0 ? MappedFileReads.TryOpen(path) : null;
         using (file)
         using (var readers = new SemaphoreSlim(MappedFileReads.Readers))
@@ -57,10 +93,47 @@ internal static unsafe class MappedFilePrefault
                     Volatile.Write(ref read, 1);
                 }
 
+                if (Volatile.Read(ref locking) != 0 && !LockPiece((nint)(data + start), bytes, page, lockRanges!, locked!))
+                {
+                    Volatile.Write(ref locking, 0);
+                }
+
                 MappedFileReads.Touch(data + start, bytes, page);
                 return scratch;
             }, scratch => NativeMemory.Free((void*)scratch));
             return read != 0;
         }
+    }
+
+    /// <summary>Locks the parts of [<paramref name="start"/>, + <paramref name="bytes"/>) inside <paramref name="ranges"/>; false when an <c>mlock</c> failed.</summary>
+    private static bool LockPiece(nint start, long bytes, long page, IReadOnlyList<(nint Start, long Bytes)> ranges, List<(nint Start, long Bytes)> locked)
+    {
+        nint end = start + (nint)bytes;
+        foreach (var range in ranges)
+        {
+            if (range.Start >= end)
+            {
+                break;
+            }
+
+            nint from = Math.Max(range.Start, start) & ~(nint)(page - 1);
+            nint to = Math.Min(range.Start + (nint)range.Bytes, end);
+            if (to <= from)
+            {
+                continue;
+            }
+
+            if (MLock(from, (nuint)(to - from)) != 0)
+            {
+                return false;
+            }
+
+            lock (locked)
+            {
+                locked.Add((from, to - from));
+            }
+        }
+
+        return true;
     }
 }
