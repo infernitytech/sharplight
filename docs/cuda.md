@@ -321,7 +321,9 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   one granule, [benchmarks.md §97](benchmarks.md)) and multiplied by `mma.sync.m16n8k64.kind::mxf4nvf4.block_scale.scale_vec::4X` with
   both operands' 16-value scales applied in the MMA and f32 accumulation over all of K; the store multiplies by the activation row's
   and the weight row's f32 scales. Tiles: 16 / 32 / 64 token rows over 32-64 weight rows at decode batches, 64 x 128 and 128 x 128 above
-  (`NativeFp4Tile`); the gate / up pair runs one dual launch with the group in its store; `F4_MOE` is the expert-grouped form over
+  (`NativeFp4Tile`). Above 64 rows on devices with `tensor_copies`, those tiles run as persistent blocks whose copy warp fills the stages by
+  tensor copies (`F4_TMA`, [benchmarks.md §336](benchmarks.md)): bit-identical, 2,048-row prompt steps -12 % on the RTX 5090
+  (`SHARPLIGHT_NATIVE_FP4_TMA=0` keeps the per-thread copies). The gate / up pair runs one dual launch with the group in its store; `F4_MOE` is the expert-grouped form over
   `moe_route` tiles (16 / 32 / 64 rows) for NVFP4 expert stacks, whose gate / up products run as two launches and the group.
   `quantize_fp4` is a file of its own so that it gets the dependency wait at its entry (a source that issues
   `griddepcontrol.wait` itself gets none). `SHARPLIGHT_NATIVE_FP4=0` (or disabling `block_scaled_fp4`) keeps NVFP4 matmuls on the
