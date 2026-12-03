@@ -177,7 +177,7 @@ internal sealed class EngineLoadedModel : IEngineModel
     {
         using var lease = await _host.AcquireAsync(Id, HostedModelKind.Chat, cancellationToken).ConfigureAwait(false);
         var own = OwnVoiceOf(lease);
-        var voices = await own.GetVoicesAsync(cancellationToken).ConfigureAwait(false);
+        var voices = await own.GetVoicesAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         return new ChatOwnVoices(own.DefaultVoice, voices, own.VoiceArchitecture);
     }
 
@@ -192,7 +192,7 @@ internal sealed class EngineLoadedModel : IEngineModel
             throw new NotSupportedException($"{Id} takes no voices from recordings.");
         }
 
-        await own.CreateVoiceAsync(name, recording, cancellationToken).ConfigureAwait(false);
+        await own.CreateVoiceAsync(name, recording, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     private IChatSpeechOutput OwnVoiceOf(ModelLease lease)
@@ -435,12 +435,12 @@ internal sealed class EngineLoadedModel : IEngineModel
         {
             try
             {
-                answer = await own.BeginAnswerAsync(voice.Name, cancellationToken).ConfigureAwait(false);
+                answer = await own.BeginAnswerAsync(voice.Name, cancellationToken: cancellationToken).ConfigureAwait(false);
             }
             catch (ArgumentException) when (voice.Name is not null)
             {
                 // The chosen voice is gone (deleted from the voice library, or another model's): the answer is spoken in the model's default voice (#1205).
-                answer = await own.BeginAnswerAsync(null, cancellationToken).ConfigureAwait(false);
+                answer = await own.BeginAnswerAsync(null, cancellationToken: cancellationToken).ConfigureAwait(false);
             }
         }
         catch (Exception failure) when (failure is not OutOfMemoryException)

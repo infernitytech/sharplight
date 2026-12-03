@@ -133,6 +133,12 @@ public sealed class MiniCpmoToken2WavSavedVoiceTests : IDisposable
         var expected = codec.MelChunk(codec.OpenStream("prompt"), tokens, true, noise, TestContext.Current.CancellationToken);
         Assert.Equal(expected, codec.MelChunk(codec.OpenStream("saved prompt"), tokens, true, noise, TestContext.Current.CancellationToken));
 
+        // Opened per answer without registering (#1222): the same caches, and the voice table is untouched.
+        codec.RemoveVoice("saved prompt");
+        var opened = codec.OpenVoice(library, "saved prompt");
+        Assert.DoesNotContain("saved prompt", codec.Voices);
+        Assert.Equal(expected, codec.MelChunk(codec.OpenStream(opened), tokens, true, noise, TestContext.Current.CancellationToken));
+
         // A saved voice of another family is refused.
         library.Save(new VoiceProfile { Name = "other", Architecture = "xtts", Tensors = new Dictionary<string, VoiceTensor>() });
         Assert.Throws<ArgumentException>(() => codec.AddVoice(library, "other"));
@@ -154,14 +160,26 @@ public sealed class MiniCpmoToken2WavSavedVoiceTests : IDisposable
 
         using var speech = new MiniCpmoChatSpeech(_ => (TtsModels.Load(slot, Tts), TtsModels.Load(slot, Model)), CancellationToken.None, library);
         Assert.Equal(MiniCpmoToken2Wav.VoiceFamily, ((Llm.Serving.Chat.IChatSpeechOutput)speech).VoiceArchitecture);
-        Assert.Contains("kept", await speech.GetVoicesAsync(ct));
-        using (var answer = await speech.BeginAnswerAsync("kept", ct))
+        Assert.Contains("kept", await speech.GetVoicesAsync(cancellationToken: ct));
+        using (var answer = await speech.BeginAnswerAsync("kept", cancellationToken: ct))
+        {
+            Assert.Equal("kept", answer.Voice);
+        }
+
+        // A caller's own library (a tenant's, #1222) replaces the model's: its voices only, built-in voices still there.
+        var tenant = new VoiceLibrary(Path.Combine(_folder, "tenant"));
+        Assert.DoesNotContain("kept", await speech.GetVoicesAsync(tenant, ct));
+        Assert.Contains(MiniCpmoToken2Wav.DefaultVoice, await speech.GetVoicesAsync(tenant, ct));
+        await Assert.ThrowsAsync<ArgumentException>(async () => await speech.BeginAnswerAsync("kept", tenant, ct));
+        tenant.Save(library.Load("kept"));
+        using (var answer = await speech.BeginAnswerAsync("kept", tenant, ct))
         {
             Assert.Equal("kept", answer.Voice);
         }
 
         library.Delete("kept");
-        Assert.DoesNotContain("kept", await speech.GetVoicesAsync(ct));
-        await Assert.ThrowsAsync<ArgumentException>(async () => await speech.BeginAnswerAsync("kept", ct));
+        Assert.DoesNotContain("kept", await speech.GetVoicesAsync(cancellationToken: ct));
+        await Assert.ThrowsAsync<ArgumentException>(async () => await speech.BeginAnswerAsync("kept", cancellationToken: ct));
+        Assert.Contains("kept", await speech.GetVoicesAsync(tenant, ct));
     }
 }

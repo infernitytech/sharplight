@@ -16,8 +16,8 @@ namespace Sharplight.AspNetCore;
 /// <c>"audio": {"voice": ..., "format": "wav" | "pcm16"}</c> gets the answer as <c>message.audio</c> (<c>id</c>, base64 <c>data</c>, <c>transcript</c>,
 /// <c>expires_at</c>, <c>format</c>, plus <c>sample_rate</c>) with <c>content</c> null; streamed, <c>delta.audio.transcript</c> carries the text and
 /// <c>delta.audio.data</c> base64 16-bit PCM chunks; endpoints mapped with <see cref="SharplightEndpointOptions.Audio"/> off refuse audio output (400). A chat model
-/// with its own voice (<see cref="ModelServiceOptions.SpeechOutput"/>, MiniCPM-o 4.5, #1058) speaks itself when the request names no <c>audio.model</c>: the answer's
-/// hidden states drive its speech models, and the audio streams in chunks once the text is complete. Otherwise a speech synthesis model speaks it: <c>audio.model</c>
+/// with its own voice (<see cref="ModelServiceOptions.SpeechOutput"/>, MiniCPM-o 4.5, #1058) speaks itself when the request names no <c>audio.model</c> (a saved
+/// <c>audio.voice</c> from the request's own library when it has one, #1222, else the model's): the answer's hidden states drive its speech models, and the audio streams in chunks once the text is complete. Otherwise a speech synthesis model speaks it: <c>audio.model</c>
 /// (extension), else the request context's <see cref="SharplightRequestContext.ChatSpeechModel"/>, else <see cref="SharplightServerOptions.ChatSpeechModel"/>, else the
 /// registered default synthesizer. Streamed answers are then spoken sentence by sentence while the text is still generated (<see cref="SpeakableSentences"/>), so audio
 /// starts after the first sentence; Markdown markup and code are not spoken.
@@ -103,7 +103,7 @@ internal static class ChatAudioOutput
             ChatSpokenAnswer answer;
             try
             {
-                answer = await own.BeginAnswerAsync(request.Voice, http.RequestAborted);
+                answer = await own.BeginAnswerAsync(request.Voice, VoiceApi.RequestLibrary(http), http.RequestAborted);
             }
             catch (ArgumentException e)
             {
