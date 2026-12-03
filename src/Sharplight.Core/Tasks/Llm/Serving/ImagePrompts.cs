@@ -13,7 +13,7 @@ namespace Sharplight.Llm.Serving;
 /// media input). <see cref="WithImages"/> is thread-safe (preprocessing and hashing run on the caller's thread); the engine alone calls
 /// <see cref="Encode"/>.
 /// </summary>
-public sealed class ImagePrompts : IMediaEncoder, IDisposable
+internal sealed class ImagePrompts : IMediaEncoder, IDisposable
 {
     private readonly VisionEncoder _encoder;
     private readonly ITokenizer _tokenizer;

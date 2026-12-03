@@ -55,5 +55,5 @@ internal static class TestHost
     }
 
     /// <summary>Converts models to packages.</summary>
-    public static ModelConverter Converter => Services.GetRequiredService<ModelConverter>();
+    public static PackageTools Packages => Services.GetRequiredService<PackageTools>();
 }

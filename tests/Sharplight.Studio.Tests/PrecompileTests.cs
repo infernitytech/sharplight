@@ -14,8 +14,8 @@ namespace Sharplight.Studio.Tests;
 /// </summary>
 public sealed class PrecompileTests
 {
-    private static readonly CodeSetSummary s_portable = new("provider=vulkan tier=code kind=spirv", "spirv", 120, 3_000_000, 0, null, TimeSpan.FromSeconds(9));
-    private static readonly CodeSetSummary s_binaries = new("provider=vulkan tier=binary kind=pipeline-binary", "pipeline-binary", 120, 8_000_000, 0, null,
+    private static readonly ArtifactSetSummary s_portable = new("provider=vulkan tier=code kind=spirv", "spirv", 120, 3_000_000, 0, null, TimeSpan.FromSeconds(9));
+    private static readonly ArtifactSetSummary s_binaries = new("provider=vulkan tier=binary kind=pipeline-binary", "pipeline-binary", 120, 8_000_000, 0, null,
         TimeSpan.FromSeconds(4));
 
     [Fact]
@@ -29,7 +29,7 @@ public sealed class PrecompileTests
         services.Library.Reload = entry => entry with { Precompiled = ["provider=vulkan tier=code", "provider=vulkan tier=binary"] };
         services.Precompiler.Steps.Add(new PrecompileProgress("vulkan", "GPU A", PrecompileStage.Portable, "Compiling",
             new LoadProgress(LoadStage.Compiling, 30, 120, "GPU A")));
-        var report = new PackagePrecompileReport(path,
+        var report = new PackagePrecompileResult(path,
             [
                 new DevicePrecompileResult("vulkan", "GPU A", s_portable, s_binaries, null),
                 new DevicePrecompileResult("vulkan", "GPU B", s_portable with { SharedWith = "GPU A", Elapsed = TimeSpan.Zero },
@@ -139,7 +139,14 @@ public sealed class PrecompileTests
         using var services = new TestServices();
         services.Library.Entries.Add(new LibraryEntry { Id = "described", DisplayName = "described.slm", Path = path, Format = "SLM" });
         services.Precompiler.Run = (package, progress, cancellationToken) =>
-            PackagePrecompiler.PrecompileAsync(package, [new CpuProvider()], new PrecompileOptions(), progress, cancellationToken);
+            TestHost.Packages.PrecompileAsync(package, [PrecompileTarget.AllDevices(new CpuProvider())], new PrecompileOptions(),
+                new Sharplight.Studio.Services.Runtime.SynchronousProgress<PackageProgress>(update =>
+                {
+                    if (update is PrecompileProgress stage)
+                    {
+                        progress.Report(stage);
+                    }
+                }), cancellationToken);
         var library = new LibraryViewModel(services.Services, new FakeNavigator());
         await library.RefreshAsync();
         var entry = library.Entries.Single();
@@ -177,9 +184,9 @@ public sealed class PrecompileTests
             [ArtifactDescriptorKeys.DeviceName] = "GPU A",
             [ArtifactDescriptorKeys.Driver] = "1f",
         }, "vulkan/pipeline_binary/a");
-        ModelPackage.AddArtifacts(path, [binary, code]);
+        TestHost.Packages.AddArtifacts(path, [binary, code]);
 
-        var artifacts = new ArtifactsViewModel(ModelPackageReader.Open(path).ArtifactSets);
+        var artifacts = new ArtifactsViewModel(ModelPackage.Inspect(path).ArtifactSets);
         // Sorted by provider (the test package's own sets come first), then portable before device code.
         var stages = artifacts.Stages.Where(s => s.Provider == "zeta").ToList();
         Assert.Equal(["Portable code", "Device code"], stages.Select(s => s.Stage));
@@ -187,9 +194,9 @@ public sealed class PrecompileTests
         Assert.Equal("zeta · Device code", artifacts.Sets[^1].Heading);
     }
 
-    private static CompilationCache Set(Dictionary<string, string> descriptor, string key)
+    private static ArtifactSet Set(Dictionary<string, string> descriptor, string key)
     {
-        var set = new CompilationCache(descriptor);
+        var set = new ArtifactSet(descriptor);
         set.Put(key, new byte[] { 1, 2, 3, 4 });
         return set;
     }

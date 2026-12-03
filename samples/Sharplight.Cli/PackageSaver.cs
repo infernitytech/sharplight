@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Sharplight.Llm;
 using Sharplight.Package;
 using Sharplight.Runtime;
+using Sharplight.Samples;
 
 namespace Sharplight.Cli;
 
@@ -18,7 +19,7 @@ internal static class PackageSaver
     /// Writes <paramref name="savePath"/>. When the model already is that package, the artifact sets are appended to it
     /// instead of rewriting the weights.
     /// </summary>
-    public static async Task SaveAsync(ExecutionProviderCatalog providerCatalog, LlmModel model, string savePath, TextWriter log, CancellationToken cancellationToken)
+    public static async Task SaveAsync(ExecutionProviderCatalog providerCatalog, PackageTools packages, LlmModel model, string savePath, TextWriter log, CancellationToken cancellationToken)
     {
         var stopwatch = Stopwatch.StartNew();
         var providers = providerCatalog.Discover().Select(p => p.Provider).ToList();
@@ -29,11 +30,11 @@ internal static class PackageSaver
         var artifacts = model.Artifacts.Export().Concat(deviceCode.Select(set => set.ToArtifactSet())).ToList();
         if (IsSamePackage(model, savePath))
         {
-            ModelPackage.AddArtifacts(savePath, artifacts);
+            packages.AddArtifacts(savePath, artifacts, cancellationToken: cancellationToken);
         }
         else
         {
-            ModelPackage.Save(savePath, model.Definition, artifacts, log.WriteLine);
+            ModelPackage.Save(savePath, model.Definition, artifacts, new PackageMessages(log.WriteLine), cancellationToken);
         }
 
         double sizeGigabytes = new FileInfo(savePath).Length / BytesPerGigabyte;

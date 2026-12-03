@@ -61,18 +61,17 @@ internal sealed class RebuildCommand(SampleRuntime runtime)
     private void Run(ParseResult parseResult, TextWriter output)
     {
         var path = PackageArgument.Require(parseResult.GetValue(_package)!);
-        var options = new PackageRebuildOptions
+        var options = new PackageBuildOptions
         {
             KvCacheType = parseResult.GetValue(_kvType) is { } kvType ? DataType.Get(kvType) : null,
             ContextLength = parseResult.GetValue(_context),
             OptimizeGraphs = !parseResult.GetValue(_noOptimize),
             KeepArtifacts = !parseResult.GetValue(_dropArtifacts),
-            Log = output.WriteLine,
         };
         PackageRebuildResult result;
         try
         {
-            result = PackageRebuilder.Rebuild(runtime.Loader, path, parseResult.GetValue(_output), options);
+            result = runtime.Packages.Rebuild(path, parseResult.GetValue(_output), options, new PackageMessages(output.WriteLine));
         }
         catch (NotSupportedException error)
         {

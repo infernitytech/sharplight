@@ -84,7 +84,7 @@ public sealed class TinyFluxControlNetTests
         string path = Path.Combine(folder, $"tiny-flux-controlnet-{Guid.NewGuid():N}.slm");
         try
         {
-            TestHost.Converter.Convert(Path.Combine(Env.TinyFlux, "dev", "diffusers"), path, auxiliary: new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Folder });
+            TestHost.Packages.Convert(Path.Combine(Env.TinyFlux, "dev", "diffusers"), path, auxiliary: new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Folder });
             using var model = Env.Load(path, Env.Cpu()!);
             var component = model.Description.Component(DiffusionGraphs.ControlNetRole);
             Assert.Equal([DiffusionGraphs.DenoiseControl], component.Graphs);

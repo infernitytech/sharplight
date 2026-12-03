@@ -11,7 +11,7 @@ namespace Sharplight.Llm.Serving;
 /// lookahead, <see cref="GenerationRequest.PromptLookahead"/>); a draft head that
 /// mirrors the target's rows (<see cref="Speculative.ISpeculator.SetLayout"/>) does the same for its own inputs.
 /// </summary>
-public sealed class PromptLayout
+internal sealed class PromptLayout
 {
     private readonly int[]? _positions;
     private readonly bool[]? _mediaWeights;

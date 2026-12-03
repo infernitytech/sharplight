@@ -12,16 +12,11 @@ internal sealed class ChatModelInstance : LoadedModel, IChatModel
     /// <inheritdoc/>
     public ModelService Service { get; }
     private readonly long _resident;
-    private readonly ImagePrompts? _images;
-    private readonly AudioPrompts? _audio;
     private int _disposed;
 
-    internal ChatModelInstance(LlmModel? model, InferenceEngine engine, ModelService service, long resident, bool ownsEngine = true, ImagePrompts? images = null,
-        AudioPrompts? audio = null)
+    internal ChatModelInstance(LlmModel? model, InferenceEngine engine, ModelService service, long resident, bool ownsEngine = true)
     {
         _model = model;
-        _images = images;
-        _audio = audio;
         Engine = engine;
         Service = service;
         _resident = resident;
@@ -67,9 +62,7 @@ internal sealed class ChatModelInstance : LoadedModel, IChatModel
             return;
         }
 
-        Engine.Dispose();   // stops the scheduler thread and disposes the decoder (device memory)
-        _images?.Dispose();
-        _audio?.Dispose();
+        Engine.Dispose();   // stops the scheduler thread and disposes the decoder (device memory) and the image / audio prompts
         _model?.Dispose();
     }
 }

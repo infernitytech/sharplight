@@ -6,7 +6,7 @@ using Xunit;
 namespace Sharplight.Package.Tests;
 
 /// <summary>
-/// <see cref="PackagePrecompiler"/> over the two-stage provider contract: portable code then device code per device, sharing between
+/// <see cref="PackageTools.PrecompileAsync"/> over the two-stage provider contract: portable code then device code per device, sharing between
 /// identical devices, empty stages of the CPU, skipped providers, the in-place write (round trip, idempotence, crash safety).
 /// </summary>
 public sealed class PackagePrecompilerTests
@@ -27,7 +27,7 @@ public sealed class PackagePrecompilerTests
         // Two identical GPUs (same driver) and one on another driver.
         var provider = new FakeCodeProvider(s_cpu.Value, ["1", "1", "2"]);
         var progress = new List<PrecompileProgress>();
-        var report = await PackagePrecompiler.PrecompileAsync(path, [provider], Options, new SyncProgress(progress.Add), TestContext.Current.CancellationToken);
+        var report = await Precompile(path, [PrecompileTarget.AllDevices(provider)], Options, stages: progress);
 
         Assert.Equal(1, provider.PortableCalls);
         Assert.Equal(2, provider.DeviceCalls);
@@ -49,7 +49,7 @@ public sealed class PackagePrecompilerTests
         var cache = new CompilationArtifacts(file).For(device)!;
         Assert.True(cache.TryGet("kernel/encode/0", out _));
         Assert.True(cache.TryGet("fake/binary/kernel/encode/0", out _));
-        Assert.Single(CompilationArtifacts.Matching(file, device, device.ArtifactTargets[1]));
+        Assert.Single(CompilationArtifacts.Matching(file, device.ArtifactTargets[1]));
     }
 
     /// <summary>A provider that compiles device code without the device (CUDA's cubin-arch, #250) gets the binary tier for a profile too.</summary>
@@ -68,8 +68,7 @@ public sealed class PackagePrecompilerTests
             Tiers = tier is null ? null : new HashSet<string>(StringComparer.Ordinal) { tier },
         };
 
-        var report = await PackagePrecompiler.PrecompileAsync(path, provider, Profile("fake", "Remote GPU"), options,
-            cancellationToken: TestContext.Current.CancellationToken);
+        var report = await Precompile(path, [PrecompileTarget.Profile(provider, Profile("fake", "Remote GPU"))], options);
 
         var result = Assert.Single(report.Devices);
         bool binary = tier != ArtifactTiers.Code;
@@ -95,9 +94,8 @@ public sealed class PackagePrecompilerTests
         var provider = new FakeCodeProvider(s_cpu.Value, ["1"]);
         var remote = Profile("fake", "Remote GPU");
         var foreign = Profile("other", "Foreign GPU");
-        var report = await PackagePrecompiler.PrecompileAsync(path, [provider],
-            [new DeviceProfileTarget(provider, remote), new DeviceProfileTarget(provider, foreign)], Options,
-            cancellationToken: TestContext.Current.CancellationToken);
+        var report = await Precompile(path,
+            [PrecompileTarget.AllDevices(provider), PrecompileTarget.Profile(provider, remote), PrecompileTarget.Profile(provider, foreign)], Options);
 
         Assert.Equal(2, provider.PortableCalls);
         Assert.Equal(1, provider.DeviceCalls);
@@ -119,8 +117,7 @@ public sealed class PackagePrecompilerTests
         using var tmp = new TempDir();
         var path = Package(tmp);
         var provider = new FakeCodeProvider(s_cpu.Value, ["1"]);
-        var report = await PackagePrecompiler.PrecompileAsync(path, [], [new DeviceProfileTarget(provider, Profile("fake", "Remote GPU"))], Options,
-            cancellationToken: TestContext.Current.CancellationToken);
+        var report = await Precompile(path, [PrecompileTarget.Profile(provider, Profile("fake", "Remote GPU"))], Options);
 
         Assert.Equal(0, provider.DeviceCalls);
         Assert.Single(report.Devices);
@@ -135,10 +132,10 @@ public sealed class PackagePrecompilerTests
         using var tmp = new TempDir();
         var path = Package(tmp);
         var provider = new FakeCodeProvider(s_cpu.Value, ["1"]);
-        await PackagePrecompiler.PrecompileAsync(path, [provider], Options, cancellationToken: TestContext.Current.CancellationToken);
+        await Precompile(path, [PrecompileTarget.AllDevices(provider)], Options);
         long length = new FileInfo(path).Length;
 
-        var again = await PackagePrecompiler.PrecompileAsync(path, [provider], Options, cancellationToken: TestContext.Current.CancellationToken);
+        var again = await Precompile(path, [PrecompileTarget.AllDevices(provider)], Options);
         Assert.Empty(again.StoredSets);
         Assert.Equal(2, again.UnchangedSets.Count);
         Assert.Equal(length, new FileInfo(path).Length);
@@ -154,12 +151,11 @@ public sealed class PackagePrecompilerTests
         using var tmp = new TempDir();
         var path = Package(tmp);
         var provider = new FakeCodeProvider(s_cpu.Value, ["1"]) { Archive = [1, 1, 1] };
-        await PackagePrecompiler.PrecompileAsync(path, [provider], Options, cancellationToken: TestContext.Current.CancellationToken);
+        await Precompile(path, [PrecompileTarget.AllDevices(provider)], Options);
 
         provider.Archive = [2, 2, 2, 2];
         var log = new List<string>();
-        var changed = await PackagePrecompiler.PrecompileAsync(path, [provider], Options with { Log = log.Add },
-            cancellationToken: TestContext.Current.CancellationToken);
+        var changed = await Precompile(path, [PrecompileTarget.AllDevices(provider)], Options, log);
         var binary = Assert.Single(changed.StoredSets);
         Assert.Contains("tier=binary", binary);
         Assert.Single(changed.UnchangedSets);
@@ -169,7 +165,7 @@ public sealed class PackagePrecompilerTests
         {
             var device = new RecordingArtifactDevice(s_cpu.Value, "1");
             var target = device.ArtifactTargets.Single(t => t.Tier == ArtifactTiers.Binary);
-            var stored = Assert.Single(CompilationArtifacts.Matching(file, device, target));
+            var stored = Assert.Single(CompilationArtifacts.Matching(file, target));
             Assert.True(stored.Entries.TryGet("fake/binary_archive", out var data));
             Assert.Equal([2, 2, 2, 2], data.ToArray());
             Assert.True(new CompilationArtifacts(file).For(device)!.TryGet("fake/binary_archive", out var loaded));
@@ -177,7 +173,7 @@ public sealed class PackagePrecompilerTests
         }
 
         // The same bytes again: nothing new to store.
-        var again = await PackagePrecompiler.PrecompileAsync(path, [provider], Options, cancellationToken: TestContext.Current.CancellationToken);
+        var again = await Precompile(path, [PrecompileTarget.AllDevices(provider)], Options);
         Assert.Empty(again.StoredSets);
         Assert.Equal(2, again.UnchangedSets.Count);
     }
@@ -195,13 +191,12 @@ public sealed class PackagePrecompilerTests
         var provider = new FakeCodeProvider(s_cpu.Value, ["1"]) { SizeDependentKernels = true };
         var small = Options with { ContextLength = 512 };
         var large = Options with { ContextLength = 4096 };
-        await PackagePrecompiler.PrecompileAsync(path, [provider], small, cancellationToken: TestContext.Current.CancellationToken);
+        await Precompile(path, [PrecompileTarget.AllDevices(provider)], small);
         var (smallKeys, smallBinary) = StoredKeys(path);
         Assert.Contains(smallKeys, k => k.EndsWith("/C512", StringComparison.Ordinal));
 
         var log = new List<string>();
-        var second = await PackagePrecompiler.PrecompileAsync(path, [provider], large with { Log = log.Add },
-            cancellationToken: TestContext.Current.CancellationToken);
+        var second = await Precompile(path, [PrecompileTarget.AllDevices(provider)], large, log);
         Assert.Contains(second.StoredSets, s => s.Contains("tier=code", StringComparison.Ordinal));
         Assert.Contains(log, line => line.StartsWith("Stored", StringComparison.Ordinal) && line.Contains("entries of the stored set kept", StringComparison.Ordinal));
         var (keys, binary) = StoredKeys(path);
@@ -214,7 +209,7 @@ public sealed class PackagePrecompilerTests
         Assert.NotEqual(smallBinary, binary);
 
         // Both sizes are now served by the stored code: the first size again stores no code.
-        var third = await PackagePrecompiler.PrecompileAsync(path, [provider], small, cancellationToken: TestContext.Current.CancellationToken);
+        var third = await Precompile(path, [PrecompileTarget.AllDevices(provider)], small);
         Assert.DoesNotContain(third.StoredSets, s => s.Contains("tier=code", StringComparison.Ordinal));
         Assert.Contains(third.UnchangedSets, s => s.Contains("tier=code", StringComparison.Ordinal));
         Assert.Equal(keys, StoredKeys(path).Code);
@@ -241,8 +236,7 @@ public sealed class PackagePrecompilerTests
 
         var failing = new FakeCodeProvider(s_cpu.Value, ["1", "9"]) { FailingDriver = "9" };
         long before = new FileInfo(path).Length;
-        var report = await PackagePrecompiler.PrecompileAsync(path, [cpu, new UnavailableFake(), failing], Options,
-            cancellationToken: TestContext.Current.CancellationToken);
+        var report = await Precompile(path, [PrecompileTarget.AllDevices(cpu), PrecompileTarget.AllDevices(new UnavailableFake()), PrecompileTarget.AllDevices(failing)], Options);
 
         var cpuResult = report.Devices.Single(d => d.Provider == "cpu");
         Assert.Null(cpuResult.Portable);
@@ -251,30 +245,32 @@ public sealed class PackagePrecompilerTests
         Assert.Contains(report.Skipped, s => s.Provider == "missing" && s.Reason.Contains("no driver", StringComparison.Ordinal));
         Assert.Contains(report.Skipped, s => s.Provider == "fake" && s.Device == "Recording GPU 1" && s.Reason.Contains("driver error", StringComparison.Ordinal));
         // Only the device whose compilation failed is a failure (#652); unavailable providers are not.
-        var failure = Assert.Single(report.Failures);
+        var failure = Assert.Single(report.Skipped, s => s.Failed);
         Assert.Equal(("fake", "Recording GPU 1"), (failure.Provider, failure.Device));
         Assert.DoesNotContain(report.Skipped, s => s.Provider == "missing" && s.Failed);
         Assert.Equal(2, report.StoredSets.Count);
         Assert.True(new FileInfo(path).Length > before);
     }
 
-    /// <summary>A device given alone whose compilation fails throws instead of returning a quiet report with nothing stored (#652).</summary>
+    /// <summary>A device given alone whose compilation fails is reported as a failure (#652; since #1094 in the result, not as an exception).</summary>
     [Fact]
-    public async Task AFailedDeviceGivenAloneThrows()
+    public async Task AFailedDeviceGivenAloneIsReportedAsFailed()
     {
         using var tmp = new TempDir();
         var path = Package(tmp);
         var failing = new FakeCodeProvider(s_cpu.Value, ["9"]) { FailingDriver = "9" };
         var progress = new List<PrecompileProgress>();
-        long before = new FileInfo(path).Length;
 
-        var error = await Assert.ThrowsAsync<PackagePrecompileException>(() => PackagePrecompiler.PrecompileAsync(path, failing, failing.GetDevices()[0], Options,
-            new SyncProgress(progress.Add), TestContext.Current.CancellationToken));
+        var log = new List<string>();
+        var report = await Precompile(path, [PrecompileTarget.Device(failing, failing.GetDevices()[0])], Options, log, progress);
 
-        Assert.Contains("driver error", error.Message, StringComparison.Ordinal);
-        Assert.IsType<InvalidOperationException>(error.InnerException);
+        var failure = Assert.Single(report.Skipped);
+        Assert.True(failure.Failed);
+        Assert.Contains("driver error", failure.Reason, StringComparison.Ordinal);
+        Assert.Contains(log, line => line.Contains(nameof(InvalidOperationException), StringComparison.Ordinal));
         Assert.Contains(progress, p => p.Stage == PrecompileStage.Failed);
-        Assert.Equal(before, new FileInfo(path).Length);
+        // The portable code generated before the driver failed is kept, as in a run over several devices; no device code is stored.
+        Assert.DoesNotContain(report.StoredSets, s => s.Contains("tier=binary", StringComparison.Ordinal));
     }
 
     /// <summary>The host's storage layout reaches every device the session opens or compiles for (#644), not the process's.</summary>
@@ -286,7 +282,7 @@ public sealed class PackagePrecompilerTests
         var provider = new FakeCodeProvider(s_cpu.Value, ["1"]);
         var layout = StorageLayout.Create(StorageMode.Custom, Path.Combine(tmp.Path, "storage"), StorageEnvironment.Process);
         var options = new PrecompileOptions { SymbolBounds = Options.SymbolBounds, Storage = layout };
-        await PackagePrecompiler.PrecompileAsync(path, [provider], options, cancellationToken: TestContext.Current.CancellationToken);
+        await Precompile(path, [PrecompileTarget.AllDevices(provider)], options);
 
         Assert.Equal(2, provider.Options.Count);
         Assert.All(provider.Options, o => Assert.Same(layout, o!.Storage));
@@ -299,7 +295,7 @@ public sealed class PackagePrecompilerTests
         var path = Package(tmp);
         var provider = new FakeCodeProvider(s_cpu.Value, ["1"]);
         var options = new PrecompileOptions { SymbolBounds = Options.SymbolBounds, Tiers = new HashSet<string> { ArtifactTiers.Code } };
-        var report = await PackagePrecompiler.PrecompileAsync(path, [provider], options, cancellationToken: TestContext.Current.CancellationToken);
+        var report = await Precompile(path, [PrecompileTarget.AllDevices(provider)], options);
         Assert.Equal(0, provider.DeviceCalls);
         Assert.Single(report.StoredSets);
     }
@@ -309,10 +305,10 @@ public sealed class PackagePrecompilerTests
     {
         using var tmp = new TempDir();
         var path = Package(tmp);
-        ModelPackage.AddArtifacts(path, [Set(FakeArtifactDevice.Code(), "kernel/a")]);
+        TestHost.Packages.AddArtifacts(path, [Set(FakeArtifactDevice.Code(), "kernel/a")]);
         var original = File.ReadAllBytes(path);
 
-        Assert.Throws<IOException>(() => ModelPackage.AddArtifacts(path, FailingSets()));
+        Assert.Throws<IOException>(() => TestHost.Packages.AddArtifacts(path, FailingSets()));
         Assert.Equal(original, File.ReadAllBytes(path));
     }
 
@@ -321,7 +317,7 @@ public sealed class PackagePrecompilerTests
     {
         using var tmp = new TempDir();
         var path = Package(tmp);
-        ModelPackage.AddArtifacts(path, [Set(FakeArtifactDevice.Code(), "kernel/a")]);
+        TestHost.Packages.AddArtifacts(path, [Set(FakeArtifactDevice.Code(), "kernel/a")]);
         // A crash after writing sections but before the header switched: bytes after the old table, header unchanged.
         using (var stream = new FileStream(path, FileMode.Append))
         {
@@ -335,7 +331,7 @@ public sealed class PackagePrecompilerTests
         }
 
         // The dead bytes do not stop later writes.
-        ModelPackage.AddArtifacts(path, [Set(FakeArtifactDevice.Binary(), "fake/b")]);
+        TestHost.Packages.AddArtifacts(path, [Set(FakeArtifactDevice.Binary(), "fake/b")]);
         using var after = new PackageFile(path);
         Assert.Equal(2, after.ArtifactSets.Count);
     }
@@ -356,24 +352,34 @@ public sealed class PackagePrecompilerTests
         MaxSharedMemory = 49152,
     };
 
-    private static CompilationCache Set(IReadOnlyDictionary<string, string> descriptor, string key)
+    private static ArtifactSet Set(IReadOnlyDictionary<string, string> descriptor, string key)
     {
-        var set = new CompilationCache(descriptor);
+        var set = new ArtifactSet(descriptor);
         set.Put(key, new byte[] { 1, 2, 3 });
         return set;
     }
 
     /// <summary>One set is written, then the write fails (a full disk, a crash of the producer).</summary>
-    private static IEnumerable<CompilationCache> FailingSets()
+    private static IEnumerable<ArtifactSet> FailingSets()
     {
         yield return Set(FakeArtifactDevice.Binary(), "fake/x");
         throw new IOException("disk full");
     }
 
-    private sealed class SyncProgress(Action<PrecompileProgress> handler) : IProgress<PrecompileProgress>
-    {
-        public void Report(PrecompileProgress value) => handler(value);
-    }
+    /// <summary>Precompiles through the service; plain messages go to <paramref name="log"/>, stages to <paramref name="stages"/>.</summary>
+    private static Task<PackagePrecompileResult> Precompile(string path, IEnumerable<PrecompileTarget> targets, PrecompileOptions options,
+        List<string>? log = null, List<PrecompileProgress>? stages = null)
+        => TestHost.Packages.PrecompileAsync(path, targets, options, new SyncProgress<PackageProgress>(update =>
+        {
+            if (update is PrecompileProgress stage)
+            {
+                stages?.Add(stage);
+            }
+            else
+            {
+                log?.Add(update.Message);
+            }
+        }), TestContext.Current.CancellationToken);
 
     private sealed class UnavailableFake : IExecutionProvider
     {

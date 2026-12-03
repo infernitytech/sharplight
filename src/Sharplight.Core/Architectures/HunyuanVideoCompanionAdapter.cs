@@ -58,7 +58,7 @@ internal sealed class HunyuanVideoCompanionAdapter : ICompositeModelAdapter
             OwnedResources = resources,
             Path = primary.Path,
             FormatData = primary.FormatData,
-            CompilationCaches = primary.CompilationCaches,
+            Artifacts = primary.Artifacts,
         };
         return new HunyuanVideoAdapter().Build(new ModelSourceSet { Primary = merged }, options);
     }

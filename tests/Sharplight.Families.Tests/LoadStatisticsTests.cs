@@ -60,7 +60,7 @@ public class LoadStatisticsTests
             session.Process([1, 2, 3]);
         }
 
-        report = ArtifactCompatibility.Check(device, model.Source.CompilationCaches);
+        report = ArtifactCompatibility.Check(device, model.Source.Artifacts);
         return model.LoadStatistics;
     }
 }

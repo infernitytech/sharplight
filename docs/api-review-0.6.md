@@ -378,6 +378,12 @@ Renamed in one mechanical change after areas 5-7 land (to avoid conflicts); `Pla
 
 ### 14. Serving engine surface (#1093, medium)
 
+Done in #1093 (old → new in migration.md "Serving engine surface"): `LlmModel.CreateEngine(ChatModelOptions)` is the one way to build an
+engine; decoders, engine constructors, speculators, prompt assembly, `Generator` / `InferenceSession` and the single-consumer chat helpers are
+internal; the ten tuning members of `EngineOptions` are internal (process-wide toggles where they had one); `ModelService(engine, options)`.
+Deviation: `ChatModelOptions.NgramDraftTokens` instead of a `SpeculationMode` (hosting, CLI and Studio already configure two draft counts with
+the draft-head-else-n-gram fallback). `Sampler` stays public (`Sharplight.Import.Diffusers` uses it).
+
 - `IBatchDecoder` (~45 KV-block members), `MultiSequenceDecoder`, `SessionBatchDecoder` are public with users only in tests and bench tools;
   `LlmModel.CreateBatchDecoder` has 9 parameters and `new InferenceEngine(decoder, ...)` is the documented way to serve. Target:
   `LlmModel.CreateEngine(EngineOptions)` (or the engine built by `ChatModelOptions`) with the decoders internal (IVT for the bench tools).
@@ -454,8 +460,8 @@ types they expose. `WellKnown.ClassifierLabels` → `ClassifierLabelCount` (the 
 (`LoraRoles`) instead of `WeightPatches`. IVT added: Core → Import.PyTorch, the speech importers Chatterbox / CosyVoice / F5Tts / Xtts (mel
 filter banks), ConvBench / VideoEnhancementBench and the test suites that needed it; Shaders → Native, `sharplight-convert`, Cuda.Tests,
 Families.Tests (Metal already had Core's IVT). Left public on purpose: `StoredArtifactSet`, `DeviceCodeStorage` and `OfflineCodeSets` appear
-in `ICompilationCacheStore` / `IExecutionProvider.StoreDeviceCodeAsync` / `IOfflineDeviceCodeCompiler`, which Hosting's precompilation calls
-(the package API, area 15 / #1094).
+in `IArtifactSetStore` / `IExecutionProvider.StoreDeviceCodeAsync` / `IOfflineDeviceCodeCompiler`, which Hosting's `ModelPrecompilation` calls
+(#1094 kept them public).
 
 ## Environment variables
 

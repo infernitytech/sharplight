@@ -31,7 +31,7 @@ internal static class ModelInspector
 
         try
         {
-            var package = ModelPackageReader.Open(path);
+            var package = ModelPackage.Inspect(path);
             var definition = package.Definition;
             var graphs = definition.Graphs.Select(graph => graph.Name).ToHashSet(StringComparer.Ordinal);
             var template = definition.Metadata.TryGetValue(CanonicalKeys.ChatTemplate, out var value) ? value as string : null;

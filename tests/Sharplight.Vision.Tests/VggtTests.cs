@@ -181,7 +181,7 @@ public class VggtTests
         try
         {
             string package = Path.Combine(dir, "vggt.slm");
-            TestHost.Converter.Convert(ModelDir, package);
+            TestHost.Packages.Convert(ModelDir, package);
             var slot = Env.Vulkan() ?? Env.Cpu();
             using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] });
             Assert.Equal("3d-generation", model.Description.Kind);

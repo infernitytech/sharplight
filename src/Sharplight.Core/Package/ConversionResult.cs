@@ -1,6 +1,6 @@
 namespace Sharplight.Package;
 
-/// <summary>What <see cref="ModelConverter"/> wrote.</summary>
+/// <summary>What <see cref="PackageTools"/> wrote.</summary>
 /// <param name="PackagePath">The written package.</param>
 /// <param name="ModelName">Name of the built model.</param>
 /// <param name="Architecture">Graph layout of the built model (e.g. <c>decoder</c>).</param>
@@ -11,7 +11,7 @@ namespace Sharplight.Package;
 /// <param name="BuildTime">Time spent opening the source and building (and optimizing) the graphs.</param>
 /// <param name="SaveTime">Time spent writing the package.</param>
 /// <param name="KeptArtifactSets">Artifact sets of a source package stored with the result.</param>
-/// <param name="DroppedArtifactSets">Artifact sets of a source package that were not copied (<see cref="ConversionOptions.KeepArtifacts"/> off).</param>
+/// <param name="DroppedArtifactSets">Artifact sets of a source package that were not copied (<see cref="PackageWriteOptions.KeepArtifacts"/> off).</param>
 /// <param name="SourceArchitecture">Canonical architecture of the source (e.g. <c>qwen3</c>), or <see langword="null"/> when unknown.</param>
 public sealed record ConversionResult(
     string PackagePath,

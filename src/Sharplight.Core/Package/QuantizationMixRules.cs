@@ -6,7 +6,7 @@ namespace Sharplight.Package;
 /// <summary>
 /// llama.cpp's per-weight type choice of a mix (<c>llama_tensor_get_type_impl</c> in src/llama-quant.cpp, llama.cpp HEAD 98cc730 (2026-11)), for the file
 /// types of <see cref="QuantizationMix"/>, on canonical weight names. The fallback for rows that are not whole blocks of the chosen type is
-/// applied afterwards by <see cref="PackageQuantizer"/>.
+/// applied afterwards by <see cref="PackageTools.Quantize"/>.
 /// </summary>
 internal static class QuantizationMixRules
 {

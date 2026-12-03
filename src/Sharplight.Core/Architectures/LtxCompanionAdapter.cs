@@ -54,7 +54,7 @@ internal sealed class LtxCompanionAdapter : ICompositeModelAdapter
             OwnedResources = resources,
             Path = primary.Path,
             FormatData = primary.FormatData,
-            CompilationCaches = primary.CompilationCaches,
+            Artifacts = primary.Artifacts,
         };
         return new LtxAdapter().Build(new ModelSourceSet { Primary = merged }, options);
     }

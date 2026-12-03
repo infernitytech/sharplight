@@ -23,7 +23,7 @@ namespace Sharplight.Llm.Serving.Speculative;
 /// replaces the head's last verified row, with that row's input except for its first part, which carries the head's own output.
 /// </para>
 /// </remarks>
-public sealed class MtpSpeculator : ISpeculator
+internal sealed class MtpSpeculator : ISpeculator
 {
     private readonly MultiSequenceDecoder _draft;
     private readonly int _hidden;          // width of the head's hidden-state input rows

@@ -4,7 +4,7 @@ using Sharplight.Templating;
 namespace Sharplight.Llm.Serving.Chat;
 
 /// <summary>JSON to template-value conversion (objects become <see cref="JinjaDict"/>, numbers long/double).</summary>
-public static class JsonClr
+internal static class JsonClr
 {
     /// <summary>Parses JSON text into template values.</summary>
     /// <exception cref="JsonException">The text is not valid JSON.</exception>

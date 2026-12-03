@@ -385,8 +385,8 @@ public class Qwen3TtsVariantTests
         string path = Path.Combine(folder, $"qwen3-tts-base-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<ModelConverter>().Convert(TtsModels.Qwen3TtsBase, path);
-            Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackageReader.Open(path).Definition.Description.Kind);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.Qwen3TtsBase, path);
+            Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackage.Inspect(path).Definition.Description.Kind);
             using var original = TtsModels.Load(TtsModels.Open(false), TtsModels.Qwen3TtsBase);
             using var packaged = TtsModels.Load(TtsModels.Open(false), path);
             using var a = (Qwen3TtsSynthesizer)TtsModels.Synthesizer(original);

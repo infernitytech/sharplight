@@ -23,7 +23,7 @@ public sealed class InspectorArtifactCheckTests
         using var services = new TestServices();
         services.Library.Entries.Add(new LibraryEntry { Id = "small", DisplayName = "small.slm", Path = path, Format = "SLM" });
         // The device uses the code set; the binary set was built for it under another driver.
-        services.Precompiler.ArtifactCheck = p => Check(ModelPackageReader.Open(p).ArtifactSets);
+        services.Precompiler.ArtifactCheck = p => Check(ModelPackage.Inspect(p).ArtifactSets);
         var library = new LibraryViewModel(services.Services, new FakeNavigator());
         await library.RefreshAsync();
         await library.ShowArtifactsAsync(library.Entries.Single());
@@ -64,7 +64,7 @@ public sealed class InspectorArtifactCheckTests
         Assert.True(after.HasChecked);
         Assert.False(after.HasStaleSets);
         Assert.StartsWith("Removed 1 stale artifact set; the file shrank by", after.CheckStatus, StringComparison.Ordinal);
-        Assert.Single(ModelPackageReader.Open(path).ArtifactSets);
+        Assert.Single(ModelPackage.Inspect(path).ArtifactSets);
     }
 
     [Fact]
@@ -75,7 +75,7 @@ public sealed class InspectorArtifactCheckTests
         TestPackages.WriteSmall(path);
         using var services = new TestServices();
         services.Library.Entries.Add(new LibraryEntry { Id = "small", DisplayName = "small.slm", Path = path, Format = "SLM" });
-        services.Precompiler.ArtifactCheck = p => Check(ModelPackageReader.Open(p).ArtifactSets);
+        services.Precompiler.ArtifactCheck = p => Check(ModelPackage.Inspect(p).ArtifactSets);
         var library = new LibraryViewModel(services.Services, new FakeNavigator());
         await library.RefreshAsync();
         var entry = library.Entries.Single();
@@ -88,7 +88,7 @@ public sealed class InspectorArtifactCheckTests
 
         Assert.Empty(services.Precompiler.Prunes);
         Assert.StartsWith("Not pruned: Unload the model first", artifacts.CheckStatus, StringComparison.Ordinal);
-        Assert.Equal(2, ModelPackageReader.Open(path).ArtifactSets.Count);
+        Assert.Equal(2, ModelPackage.Inspect(path).ArtifactSets.Count);
     }
 
     [Fact]

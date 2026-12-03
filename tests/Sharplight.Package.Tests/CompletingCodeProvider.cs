@@ -35,7 +35,7 @@ public sealed class CompletingCodeProvider : IExecutionProvider
     public Task<PortableCodeSet> CompilePortableAsync(PortableCompilationRequest request, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
-    public Task<PortableCodeSet> CompletePortableCodeAsync(IComputeDevice device, PortableCodeSet portable, ICompilationCacheStore? stored = null,
+    public Task<PortableCodeSet> CompletePortableCodeAsync(IComputeDevice device, PortableCodeSet portable, IArtifactSetStore? stored = null,
         CancellationToken cancellationToken = default)
     {
         Completed.Add(portable);

@@ -19,7 +19,7 @@ namespace Sharplight.Llm.Serving.Speculative;
 /// </para>
 /// Called only from the engine's scheduler thread.
 /// </summary>
-public interface ISpeculator : IDisposable
+internal interface ISpeculator : IDisposable
 {
     /// <summary>Most draft tokens proposed per sequence and step.</summary>
     public int MaxDraftTokens { get; }

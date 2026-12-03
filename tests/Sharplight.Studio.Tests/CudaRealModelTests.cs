@@ -66,7 +66,7 @@ public sealed class CudaRealModelTests
         var vulkan = new FakeGpuProvider("vulkan", [FakeGpuProvider.Gpu("vulkan", ProviderFixtures.VulkanUuid)], open: _ => cpu.OpenDevice(cpuInfo));
         var cuda = new FakeGpuProvider("cuda", [FakeGpuProvider.Gpu("cuda", ProviderFixtures.CudaUuid, cudaDriver: "13.2")],
             open: _ => throw new InvalidOperationException("CUDA_ERROR_UNKNOWN: cuDevicePrimaryCtxRetain failed"));
-        var engine = new EngineServices(TestHost.Services, TestHost.Loader, new ExecutionProviderCatalog([vulkan, cuda]), TestHost.Converter);
+        var engine = new EngineServices(TestHost.Services, TestHost.Loader, new ExecutionProviderCatalog([vulkan, cuda]), TestHost.Packages);
         var logs = new CapturingLogger();
         var key = DeviceCatalog.Discover(engine.Providers).Options[0].GpuKey!;
         using var runtime = new EngineModelRuntime(engine, () => new ResidencySettings(), logger: logs,

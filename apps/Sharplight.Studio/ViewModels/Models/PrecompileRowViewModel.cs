@@ -127,7 +127,7 @@ internal sealed partial class PrecompileRowViewModel : ObservableObject
         return parts.Count == 0 ? "Nothing to precompile" : string.Join(" · ", parts);
     }
 
-    private static string Shared(CodeSetSummary set) => set.SharedWith is { } other ? $" (shared with {other})" : "";
+    private static string Shared(ArtifactSetSummary set) => set.SharedWith is { } other ? $" (shared with {other})" : "";
 
     private void Set(string status, bool active)
     {
