@@ -10,12 +10,26 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
-Gemma 4 KV-shared layers compute only the output rows (#1317, benchmarks §382): the last layers of Gemma 4 (E2B / E4B, and Gemma 3n) read the
+Gemma 4 KV-shared layers compute only the output rows (#1317, benchmarks §385): the last layers of Gemma 4 (E2B / E4B, and Gemma 3n) read the
   KV caches of earlier layers and write none, so the token decode graph runs them for the rows whose outputs are read (each run's rows from
   its first output row: one row per sequence in a prompt pass) instead of every row, as llama.cpp's `prune_shared` does. On every provider;
   Gemma 4 E4B prefill on the Apple M6 (Metal) 1.6-1.7x (Q4_K_M 1,703 → 2,759 tok/s at 512 tokens, 1,009 → 1,743 at 32K), now 1.2-1.4x of
   llama.cpp. Sessions and batch decoders fill the new inputs (`InputRole.PrunedRows` and its tables); runtimes that read the hidden states
   of every row compute every row. `SHARPLIGHT_PRUNE_ROWS=0` builds the graphs without pruning.
+
+Vulkan device code on NVIDIA (#1324, docs/load-times.md): precompiled packages for NVIDIA GPUs store the driver pipeline cache instead of
+  VK_KHR_pipeline_binary binaries. NVIDIA's binaries (driver 610) are compressed against a dictionary of the capturing machine's shader disk
+  cache — a 2 MiB binary added to every pipeline, which made a Qwen3-0.6B package 397 MiB larger — and every other machine rejected them, so
+  the package compiled from SPIR-V there. Now 5.9 MiB, and its pipelines load on a fresh machine in 0.15 s summed (SPIR-V: 16 s).
+  Kernel binary sets store each binary's data once per set (entry format 2; format 1 sets are recompiled). Where the driver allows it,
+  its internal pipeline cache is off while our own device code persists pipelines: warm GGUF loads create their pipelines 40x faster
+  (7.4 s → 0.19 s summed).
+
+AQLM prompts on the decoded panels, fused forms (#635, benchmarks §382): from 9 rows the codebook products' panels run the dense path's
+  fused GEMMs — q / k / v as one multi-output GEMM, gate / up as one dual GEMM with SiLU · mul in its store, the RmsNorm writing the f16 copy
+  they read — and on CUDA the panels alternate between two slots so a panel's decode runs next to the previous GEMMs
+  (`SHARPLIGHT_CODEBOOK_PANEL_SLOTS=0|1`). TinyLlama AQLM prompt 512 on an RTX 4090: CUDA 44.3k → 47.1k tok/s (0.86x the dense path),
+  Vulkan 37.9k → 39.5k (0.81x); outputs equal the dense weights' products.
 
 AQLM on integrated GPUs (#630, benchmarks §243.6): the load picks the dense (dequantized) form of AQLM products when every accelerator of
   the placement is an integrated GPU and the dense weights and states fit 80 % of its budget; discrete GPUs and the CPU keep the codebook
@@ -25,6 +39,11 @@ AQLM on integrated GPUs (#630, benchmarks §243.6): the load picks the dense (de
 Vulkan aligned matvec loads on NVIDIA Ada (#626, benchmarks §380): `aligned_vector_loads` (§287's 16-byte-aligned integer-dot and
   matmul.slang matvec loads) now also on AD10x GPUs: RTX 4090 Q4_K_M decode steps of 1-8 rows 2-30 % faster, Q8_0 / FP8 level. The E4M3
   skinny GEMM's aligned loads, 0.4-1.8 % slower on Ada, moved behind the new feature `aligned_skinny_loads` (Blackwell only).
+
+CUDA FP4 GEMM store (#1274, benchmarks §383): the f32 store of `gemm_fp4_native` writes through predicated stores instead of branching on
+  each lane's row. ptxas moved the last `mma.sync` into such a branch, so the grouped MoE GEMM's 128-row tile with 2 x 4 warps gave wrong
+  NVFP4_GS products on partial routing tiles (the shipped 4 x 2 shape was not affected and stays, 0.5-1 % faster). Same results bit for bit.
+  `SHARPLIGHT_DUMP_KERNELS` now also writes kernels written in CUDA C++ (`.cu` with headers and macros, `.cu.txt`).
 
 Vulkan split-K matvecs on NVIDIA Ada (#616, benchmarks §377): `subgroup_sum_tree` (the transposed subgroup sums of §283) now also on
   AD10x GPUs (RTX 40 series, PCI ids 2680-28FF): logits byte-identical, row-invariant 2-4-row (verification) steps 3-13 % faster on the RTX 4090.

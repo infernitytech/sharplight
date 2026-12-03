@@ -485,9 +485,11 @@ internal sealed partial class GraphLowerer
     /// dense GEMM's shape whose token rows are the routing tile's (16, 32, or its largest prompt tile for 128). Not <see cref="NativeFp4Tile"/> of
     /// the routing rows themselves: for 128 that gives the 64-row tile of 65-256-row batches, and the blocks then computed and stored only the
     /// first 64 rows of each 128-row routing tile (#1107's grouped GEMM above 64 items per expert, found in #1160). Without tensor copies the
-    /// 128-row tile has 4 x 2 warps of 32 x 64 outputs instead of the dense 2 x 4 of 64 x 32: the latter gives wrong NVFP4_GS products on
-    /// partial routing tiles (Fp4GemmTests.RoutedExperts, cause not found yet), and the former runs Qwen3-30B-A3B-NVFP4's 1,024- and 2,048-row
-    /// prompt steps as fast (RTX 5090: 20.8-21.0 vs 20.8-21.2 ms, 35.2-35.9 vs 35.3-35.5 ms). It has no F4_QOUT form (32 outputs per warp).
+    /// 128-row tile has 4 x 2 warps of 32 x 64 outputs instead of the dense 2 x 4 of 64 x 32, which is 0.5-1 % faster on Qwen3-30B-A3B-NVFP4's
+    /// 512- to 2,048-row prompt steps (RTX 5090, docs/benchmarks.md section 383: 2,048 rows 33.38-33.44 vs 33.75-33.93 ms). The 2 x 4 shape
+    /// gave wrong NVFP4_GS products on partial routing tiles until #1274: ptxas moved the last mma.sync of the down projection's fragments
+    /// (K = 256, one K step) into the store's branch on each lane's row, so half-warps ran the MMA (gemm_fp4_native.cu f4n_st2; the store now
+    /// has no such branch and both shapes give the same results bit for bit). The 4 x 2 shape has no F4_QOUT form (32 outputs per warp).
     /// </summary>
     private static (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) NativeFp4MoeTile(int tileRows, bool dual, bool tma)
     {

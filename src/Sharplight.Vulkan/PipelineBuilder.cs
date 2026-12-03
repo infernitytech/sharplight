@@ -97,15 +97,15 @@ internal sealed unsafe class PipelineBuilder
         var keys = new VkPipelineBinaryKeyKHR[count];
         var data = new VkPipelineBinaryDataKHR[count];
         var handles = new VkPipelineBinaryKHR[count];
-        var pins = new GCHandle[count];
+        var pins = new System.Buffers.MemoryHandle[count];
         try
         {
             for (int i = 0; i < count; i++)
             {
                 var (key, bytes) = entry.Binaries[i];
                 keys[i] = new VkPipelineBinaryKeyKHR { keySize = (uint)key.Length };
-                pins[i] = GCHandle.Alloc(bytes, GCHandleType.Pinned);
-                data[i] = new VkPipelineBinaryDataKHR { dataSize = (nuint)bytes.Length, pData = (void*)pins[i].AddrOfPinnedObject() };
+                pins[i] = bytes.Pin();
+                data[i] = new VkPipelineBinaryDataKHR { dataSize = (nuint)bytes.Length, pData = pins[i].Pointer };
             }
 
             fixed (VkPipelineBinaryKeyKHR* keyPointer = keys)
@@ -140,9 +140,9 @@ internal sealed unsafe class PipelineBuilder
                 _api.vkDestroyPipelineBinaryKHR(handle, null);
             }
 
-            foreach (var pin in pins.Where(p => p.IsAllocated))
+            foreach (var pin in pins)
             {
-                pin.Free();
+                pin.Dispose();
             }
         }
     }
@@ -189,7 +189,7 @@ internal sealed unsafe class PipelineBuilder
         }
     }
 
-    private (byte[] Key, byte[] Data) ReadBinary(VkPipelineBinaryKHR binary)
+    private (byte[] Key, ReadOnlyMemory<byte> Data) ReadBinary(VkPipelineBinaryKHR binary)
     {
         var info = new VkPipelineBinaryDataInfoKHR { pipelineBinary = binary };
         var key = new VkPipelineBinaryKeyKHR();
@@ -201,7 +201,7 @@ internal sealed unsafe class PipelineBuilder
             _api.vkGetPipelineBinaryDataKHR(&info, &key, &size, pointer).CheckResult();
         }
 
-        return (new ReadOnlySpan<byte>(key.key, (int)key.keySize).ToArray(), data.AsSpan(0, (int)size).ToArray());
+        return (new ReadOnlySpan<byte>(key.key, (int)key.keySize).ToArray(), data.AsMemory(0, (int)size));
     }
 
     private byte[] PipelineKey(VkComputePipelineCreateInfo* info)

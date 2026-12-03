@@ -124,6 +124,20 @@ internal sealed partial class GraphLowerer
                     continue;
                 }
 
+                // Codebook products whose decoded panels serve every prefill step read the f16 copy on the panels' GEMMs (#635).
+                if (!throughReshapes && i == 0 && CodebookPanelReader(node, NormCopyPrefillMinRows))
+                {
+                    if (!mixed && code is { } other && other != ActivationCode.F16)
+                    {
+                        return null;
+                    }
+
+                    f16Readers = true;
+                    code ??= ActivationCode.F16;
+                    any = true;
+                    continue;
+                }
+
                 if (node.Op.Name != "MatMul" || i != 0 || node.Inputs.Length < 2 || node.Inputs[1].Type == DataType.F32
                     || FullPrecisionWeights(node.Inputs[1].Type))
                 {
@@ -678,6 +692,12 @@ internal sealed partial class GraphLowerer
             {
                 if (node.Op.Name == "MatMul" && node.Inputs.Length > 1 && node.Inputs[1].Type != DataType.F32
                     && !FullPrecisionWeights(node.Inputs[1].Type))
+                {
+                    _halfMatMulRoots.Add(RootOf(node.Inputs[0]));
+                }
+
+                // Codebook products read x on the f16 GEMMs of their decoded panels (#635).
+                if (CodebookPanelReader(node, long.MaxValue))
                 {
                     _halfMatMulRoots.Add(RootOf(node.Inputs[0]));
                 }

@@ -35,7 +35,10 @@ internal sealed record VulkanDriverWorkaround
     /// <summary>Substring of the device name (ordinal, case-insensitive, e.g. <c>Adreno (TM) 7</c>), or null for any device.</summary>
     public string? DeviceNameContains { get; init; }
 
-    /// <summary>Features (<see cref="Runtime.DeviceFeatures"/> names) the device must not report.</summary>
+    /// <summary>
+    /// Features (<see cref="Runtime.DeviceFeatures"/> names) the device must not report or use; <see cref="Runtime.DeviceFeatures.KernelBinaries"/>
+    /// makes the device store its device code as the pipeline cache.
+    /// </summary>
     public IReadOnlyList<string> DisabledFeatures { get; init; } = [];
 
     /// <summary>Upper bound on the workgroup size the lowering may use, or null to keep the driver's limit.</summary>

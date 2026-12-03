@@ -65,6 +65,8 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     private const int KernelAbiVersion = 1;
     /// <summary>Kernel binaries (VK_KHR_pipeline_binary) are enabled: device code is stored and loaded per kernel.</summary>
     private readonly bool _kernelBinaries;
+    /// <summary>The driver's internal pipeline cache is turned off (VkDevicePipelineBinaryInternalCacheControlKHR; needs VK_KHR_pipeline_binary).</summary>
+    private readonly bool _driverCacheOff;
     /// <summary>Creates the pipelines of kernels (from SPIR-V, from stored binaries, or capturing binaries).</summary>
     internal readonly PipelineBuilder Pipelines;
     /// <summary>Pipelines created from stored kernel binaries (no driver compilation).</summary>
@@ -214,7 +216,13 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
             SpirvCodeGenerator.MaxWorkgroupThreadsOf(info.Capabilities), options.Storage);
         CacheMode = DiagnosticSwitches.PipelineCache ?? (phys.MoltenVK ? PipelineCacheMode.Memory : PipelineCacheMode.Store);
         _kernelBinaries = phys.PipelineBinaries && !phys.PrefersInternalPipelineCache
+            && !phys.Workarounds.Any(w => w.DisabledFeatures.Contains(DeviceFeatures.KernelBinaries, StringComparer.OrdinalIgnoreCase))
             && !DeviceFeatures.DisabledByEnvironment.Contains(DeviceFeatures.KernelBinaries) && !options.DisabledFeatures.Contains(DeviceFeatures.KernelBinaries);
+        // The driver's internal pipeline cache is off where that can be chosen and our own device code persists the pipelines (#1324):
+        // with it on, NVIDIA's 610 driver took 15x as long to create the pipelines of a stored pipeline cache (Qwen3-0.6B on an RTX 4090:
+        // 3.6 s instead of 0.15-0.25 s summed, docs/load-times.md). Without our store the driver's own disk cache stays in use.
+        _driverCacheOff = phys.PipelineBinaries && phys.PipelineBinaryInternalCacheControl
+            && (_kernelBinaries || (CacheMode == PipelineCacheMode.Store && ArtifactStore is not null));
 
         Limits = DeviceMemoryLimits.For(options);
         QueueFamily = SelectComputeQueueFamily(inst.Api, phys);
@@ -373,7 +381,9 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         // Kernel binaries (VK_KHR_pipeline_binary, which needs maintenance5) for device code stored per kernel.
         var pipelineBinary = new VkPhysicalDevicePipelineBinaryFeaturesKHR { pNext = chain, pipelineBinaries = true };
         var maintenance5 = new VkPhysicalDeviceMaintenance5Features { pNext = &pipelineBinary, maintenance5 = true };
-        var f2 = new VkPhysicalDeviceFeatures2 { pNext = _kernelBinaries ? &maintenance5 : chain };
+        // The driver's internal cache off (see _driverCacheOff), which VK_KHR_pipeline_binary provides.
+        var cacheControl = new VkDevicePipelineBinaryInternalCacheControlKHR { pNext = &maintenance5, disableInternalCache = true };
+        var f2 = new VkPhysicalDeviceFeatures2 { pNext = _driverCacheOff ? &cacheControl : _kernelBinaries ? &maintenance5 : chain };
         f2.features.shaderInt64 = true;
         f2.features.sparseBinding = SparseBinding;
         f2.features.shaderInt16 = true;
@@ -424,7 +434,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
             exts.Add("VK_KHR_pipeline_executable_properties");
         }
 
-        if (_kernelBinaries)
+        if (_kernelBinaries || _driverCacheOff)
         {
             exts.Add("VK_KHR_pipeline_binary");
             if (Phys.Extensions.Contains("VK_KHR_maintenance5"))
@@ -943,21 +953,48 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         var counter = new LoadProgressCounter(progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
         int reused = 0;
         long bytes = 0;
+        // Data entries counted (and written) once: many kernels share a binary (#1324).
+        var counted = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
+        ReadOnlyMemory<byte> Lookup(string key)
+        {
+            ReadOnlyMemory<byte> found = default;
+            return binaries.TryGet(key, out found) || model.Any(set => set.Entries.TryGet(key, out found)) ? found : default;
+        }
+
         RunParallel(kernels, cancellationToken, kernel =>
         {
             string key = PipelineBinaryPrefix + kernel.Key[SlangCompiler.KernelKeyPrefix.Length..];
-            ReadOnlyMemory<byte> have = default;
-            if ((binaries.TryGet(key, out have) || model.Any(set => set.Entries.TryGet(key, out have))) && PipelineBinaryCodec.TryDecode(have.Span, out _))
+            var have = Lookup(key);
+            if (!have.IsEmpty && PipelineBinaryCodec.TryDecode(have.Span, Lookup, out var entry))
             {
                 Interlocked.Increment(ref reused);
+                var dataKeys = PipelineBinaryCodec.DataKeys(have.Span)!;
+                for (int i = 0; i < dataKeys.Count; i++)
+                {
+                    if (counted.TryAdd(dataKeys[i], true))
+                    {
+                        Interlocked.Add(ref bytes, entry!.Binaries[i].Data.Length);
+                    }
+                }
             }
             else
             {
                 var module = Pipelines.CreateModule(kernel.Value.ToArray());
                 try
                 {
-                    have = PipelineBinaryCodec.Encode(Pipelines.Capture(module));
-                    binaries.Put(key, have);
+                    var (encoded, data) = PipelineBinaryCodec.Encode(Pipelines.Capture(module));
+                    foreach (var (dataKey, value) in data)
+                    {
+                        if (counted.TryAdd(dataKey, true))
+                        {
+                            binaries.Put(dataKey, value);
+                            Interlocked.Add(ref bytes, value.Length);
+                        }
+                    }
+
+                    // The kernel's entry last: whoever finds it finds its data.
+                    binaries.Put(key, encoded);
+                    have = encoded;
                 }
                 finally
                 {
@@ -992,8 +1029,14 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
             var module = Pipelines.CreateModule(kernel.Value.ToArray());
             try
             {
-                var entry = Pipelines.Capture(module);
-                entries[PipelineBinaryPrefix + kernel.Key[SlangCompiler.KernelKeyPrefix.Length..]] = PipelineBinaryCodec.Encode(entry);
+                var (encoded, data) = PipelineBinaryCodec.Encode(Pipelines.Capture(module));
+                foreach (var (dataKey, value) in data)
+                {
+                    // Content-addressed: the binary the driver adds to every pipeline is stored once (#1324).
+                    entries.TryAdd(dataKey, value);
+                }
+
+                entries[PipelineBinaryPrefix + kernel.Key[SlangCompiler.KernelKeyPrefix.Length..]] = encoded;
             }
             finally
             {
@@ -1181,15 +1224,25 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// <summary>The pipeline from the kernel's stored binary, or null when there is none, it is damaged or the driver rejects it.</summary>
     private VkPipeline? TryCreateFromStoredBinary(CompiledKernel kernel, VkShaderModule module, ICompilationCache? cache)
     {
-        var key = PipelineBinaryPrefix + kernel.CacheKey;
-        ReadOnlyMemory<byte> stored = default;
-        if (!_kernelBinaries
-            || !((cache is not null && cache.TryGet(key, out stored)) || (StoredKernelBinaries is { } store && store.TryGet(key, out stored))))
+        if (!_kernelBinaries)
         {
             return null;
         }
 
-        if (PipelineBinaryCodec.TryDecode(stored.Span, out var entry))
+        var store = StoredKernelBinaries;
+        ReadOnlyMemory<byte> Lookup(string key)
+        {
+            ReadOnlyMemory<byte> found = default;
+            return (cache is not null && cache.TryGet(key, out found)) || (store is not null && store.TryGet(key, out found)) ? found : default;
+        }
+
+        var stored = Lookup(PipelineBinaryPrefix + kernel.CacheKey);
+        if (stored.IsEmpty)
+        {
+            return null;
+        }
+
+        if (PipelineBinaryCodec.TryDecode(stored.Span, Lookup, out var entry))
         {
             var pipeline = Pipelines.TryCreateFromBinaries(module, entry!);
             if (pipeline != VkPipeline.Null)
