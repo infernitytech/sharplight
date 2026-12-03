@@ -413,12 +413,13 @@ internal sealed partial class GraphLowerer
     private static int SsdFixChunks => DiagnosticSwitches.SsdFixChunks > 0 ? DiagnosticSwitches.SsdFixChunks : 4;
 
     /// <summary>
-    /// Rows of a single run from which the SSD state pass runs segmented (SsdSegmentsFor; benchmarks §224). Vulkan: the RTX 4090's
-    /// granite-4.0-h-350m prefills, GPU time against the sequential pass, +4 % at 1024 rows, +0.5 % at 1536, -1.5 % at 2048,
-    /// -6 % at 4096 and 8192 (§224.1). A forced segment count applies from the lower bound.
+    /// Rows of a single run from which the SSD state pass runs segmented (SsdSegmentsFor; benchmarks §224). The RTX 4090's
+    /// granite-4.0-h-350m prefills, unprofiled GPU time against the sequential pass (§224.1): Vulkan +4 % at 1024 rows, +0.5 % at
+    /// 1536, -1.5 % at 2048, -6 % at 4096 and 8192; CUDA +2.6 % at 1024, ±0 at 1536, -2.2 % at 2048 (#563). A forced segment
+    /// count applies from 1024 rows.
     /// </summary>
     private long SsdSegmentMinRows => DiagnosticSwitches.SsdSegmentMinRows > 0 ? DiagnosticSwitches.SsdSegmentMinRows
-        : _opt.Target == ShaderTarget.Ptx || DiagnosticSwitches.SsdSegments > 0 ? 1024 : 2048;
+        : DiagnosticSwitches.SsdSegments > 0 ? 1024 : 2048;
 
     /// <summary>
     /// Segments the SSD state pass cuts a long single run into (Mamba-2 chunk_state / state_passing; <c>SEGS</c> in
