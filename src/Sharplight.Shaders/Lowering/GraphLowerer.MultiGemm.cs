@@ -308,6 +308,106 @@ internal sealed partial class GraphLowerer
         return new KernelVariant(serves, Lib("matmul.slang", "matvec_sk_multi", macros), _ => new Grid(grid));
     }
 
+    /// <summary>
+    /// Records a member's int-dot matvec launch for the multi-output int-dot matvec of its group (<see cref="EmitIntDotMultiMatvec"/>):
+    /// only SPIR-V compiles of formats whose single rows take that matvec, where every variant sums by the explicit chunk chain
+    /// (<c>MQ_FMA_CHAIN</c>), so the merged launch reproduces each member's own launch bit for bit. Returns whether it was recorded.
+    /// </summary>
+    private bool NoteIntDotMultiPart(MultiGemmGroup group, Node member, TensorRef quantized, TensorRef w, TensorRef y, long yStride,
+        Dictionary<int, (Dictionary<string, string> Macros, int Subgroups, Func<Bindings, bool> Selects)> buckets, KernelArg tokens)
+    {
+        if (!DiagnosticSwitches.MultiMatvec || !DiagnosticSwitches.IntDotMultiMatvec || _opt.Target != ShaderTarget.SpirV
+            || IntDotMinRows(w.Type) != 1 || buckets.Count == 0 || !buckets.Values.All(bk => bk.Macros.ContainsKey("MQ_FMA_CHAIN")))
+        {
+            return false;
+        }
+
+        if (!group.IntDotParts.TryAdd(member, new IntDotMultiPart(quantized, w, y, yStride, _launchCondition, tokens, buckets)))
+        {
+            group.IntDotUsable = false;
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The multi-output int-dot matvec of a group (mmvq.slang <c>mmvq_multi</c>, #470) for the single-row steps and the row-invariant
+    /// buckets in the single-row layout (up to <see cref="MultiMatvecMaxRows"/> rows): one launch over the members' weights instead of
+    /// one per member, as <see cref="EmitMultiMatvec"/> for the f32 matvec. Each member keeps its own K split (subgroups per row) and
+    /// chunk sum, so every output equals its own launch's. Emitted when every member recorded a launch over the same q8_1 rows, format
+    /// and K (<see cref="NoteIntDotMultiPart"/>); <c>SHARPLIGHT_INTDOT_MULTI_MATVEC=0</c> keeps the members' launches.
+    /// </summary>
+    private void EmitIntDotMultiMatvec(MultiGemmGroup group)
+    {
+        if (!group.IntDotUsable || group.Members.Count > 3 || !group.Members.All(group.IntDotParts.ContainsKey))
+        {
+            return;
+        }
+
+        var parts = group.Members.Select(m => group.IntDotParts[m]).ToList();
+        var first = parts[0];
+        if (parts.Any(pt => pt.Quantized.Buffer != first.Quantized.Buffer || pt.Quantized.ByteOffset != first.Quantized.ByteOffset
+                            || pt.Weight.Type != first.Weight.Type || pt.Weight.Shape[1] != first.Weight.Shape[1]))
+        {
+            return;
+        }
+
+        static IEnumerable<KeyValuePair<string, string>> Shared(Dictionary<string, string> m)
+            => m.Where(kv => kv.Key is not ("N" or "Y_STRIDE" or "MQ_SG")).OrderBy(kv => kv.Key, StringComparer.Ordinal);
+        var variants = new List<KernelVariant>();
+        foreach (int columns in first.Buckets.Keys.Order())
+        {
+            if (!parts.All(pt => pt.Buckets.TryGetValue(columns, out var bk) && Shared(bk.Macros).SequenceEqual(Shared(first.Buckets[columns].Macros))))
+            {
+                continue;
+            }
+
+            var members = parts.Select(pt => pt.Buckets[columns]).ToList();
+            int subgroups = members.Max(bk => bk.Subgroups);
+            var macros = new Dictionary<string, string>(Shared(first.Buckets[columns].Macros).ToDictionary(kv => kv.Key, kv => kv.Value), StringComparer.Ordinal)
+            {
+                ["MQ_SG"] = subgroups.ToString(CultureInfo.InvariantCulture),
+                ["MQ_MULTI"] = parts.Count.ToString(CultureInfo.InvariantCulture),
+                ["N"] = parts.Sum(pt => pt.Weight.Shape[0]).ToString(CultureInfo.InvariantCulture),
+                ["Y_STRIDE"] = "1",
+            };
+            long workgroups = 0;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                macros[$"MQM_SG{i}"] = members[i].Subgroups.ToString(CultureInfo.InvariantCulture);
+                macros[$"MQM_N{i}"] = parts[i].Weight.Shape[0].ToString(CultureInfo.InvariantCulture);
+                macros[$"MQM_YS{i}"] = parts[i].YStride.ToString(CultureInfo.InvariantCulture);
+                if (i > 0)
+                {
+                    macros[$"MQM_WG{i}"] = workgroups.ToString(CultureInfo.InvariantCulture);
+                }
+
+                workgroups += Grid.Div(parts[i].Weight.Shape[0], subgroups / members[i].Subgroups);
+            }
+
+            uint grid = (uint)workgroups;
+            var selects = parts.Select(pt => (pt.Condition, pt.Buckets[columns].Selects)).ToList();
+            variants.Add(new KernelVariant(b => selects.All(s => (s.Condition?.Invoke(b) ?? true) && s.Selects(b)),
+                Lib("mmvq.slang", "mmvq_multi", macros), _ => new Grid(grid)));
+        }
+
+        if (variants.Count == 0)
+        {
+            return;
+        }
+
+        Func<Bindings, bool> serves = b => variants.Any(v => v.When(b));
+        var outer = _launchCondition;
+        _launchCondition = null;
+        long k = first.Weight.Shape[1];
+        Emit($"matmul multi [{k}→{string.Join("+", parts.Select(pt => pt.Weight.Shape[0]))}] {first.Weight.Type} int-dot", group.Members, [.. variants],
+            [Pointer(first.Quantized), .. parts.Select(pt => Pointer(pt.Weight)), .. parts.Select(pt => Pointer(pt.Output)), first.Tokens],
+            [first.Quantized, .. parts.Select(pt => pt.Weight)], [.. parts.Select(pt => pt.Output)]);
+        _launchCondition = outer;
+        group.IntDotServes = serves;
+    }
+
     /// <summary>The bias row of a split-K reduction epilogue that is a lone Add of a row vector, else null.</summary>
     private static TensorRef? EpilogueBias(MatMulEpilogueCode? epilogue)
         => epilogue is { Group: [{ Op.Name: "Add" }], Args: [var bias], Kinds: [1] } ? bias : null;
@@ -318,6 +418,7 @@ internal sealed partial class GraphLowerer
         if (_multiGemmOf.TryGetValue(matmul, out var group) && ++group.Lowered == group.Members.Count)
         {
             EmitMultiMatvec(group);
+            EmitIntDotMultiMatvec(group);
             EmitNativeF16TallMultiGemm(group);
             EmitNativeFp8TallMultiGemm(group);
             EmitNativeFp4MultiGemm(group);
