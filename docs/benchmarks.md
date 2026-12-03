@@ -35163,3 +35163,48 @@ planes): step GPU min / median 23.70 / 23.84 → 22.52 / 22.64 ms (−5.0 %), `c
 **Tests.** `ConvQkPlanesTests` (single / multi-sequence against the CPU, grouped heads, DK 32-128, batches of both forms; lowering: no
 `delta_chunk_qk` launch at chunked sizes), `GroupedNormCopyTests` and the existing `ChunkedDeltaRuleTests` / `RecurrentFormInvarianceTests`
 (CUDA and Vulkan).
+
+
+## 342. MallocSpaceEfficient for Sharplight's own processes (#902, follow-up of #809): a served model that compiled its Metal kernels sits 400-500 MiB lower, loaded (Qwen3-0.6B Q8_0 2243-2353 → 1815-1818 MiB) and unloaded (614-725 → 182-186 MiB); load, prefill and decode times unchanged, Studio's UI suite 3.5-7.7 % slower (Apple M6, Metal) (2026-12-03)
+
+Mac mini (Apple M6, 16 GB, macOS 27.2), main 64717a98c. `phys_footprint` (`proc_pid_rusage(..., RUSAGE_INFO_V2)`) of
+`sharplight serve <gguf> --provider metal --slots 2 --lazy --idle-timeout 10`, measured from outside. Sequence: one chat request (16 tokens,
+it loads the model), the footprint right after and 5 s later, the idle unload, 5 s later, a second request (reload), 5 s, the second unload,
+5 s. "Cold" uses an empty `SHARPLIGHT_COMPILATION_CACHE`, so the first load compiles every kernel; "warm" a filled one. Default allocator /
+`MallocSpaceEfficient=1`, MiB and seconds:
+
+| Qwen3-0.6B Q8_0, ctx 4096 | cold, default (2 runs) | cold, `=1` (2 runs) | warm, default (2) | warm, `=1` (2) |
+| --- | --- | --- | --- | --- |
+| started (no model) | 61 | 57 | 61 | 57 |
+| first request (load + 16 tokens) | 2.43 s | 2.73-3.84 s | 0.90-0.95 s | 0.90-0.92 s |
+| loaded, right after | 2960-2963 | 2829-2840 | 1849 | 1829 |
+| loaded, 5 s later | 2243-2353 | 1815-1818 | 1827 | 1807 |
+| unloaded, 5 s later | 614-725 | 182-186 | 199-200 | 174 |
+| reload request | 0.39-0.40 s | 0.59-0.62 s | 0.46-0.49 s | 0.52-0.53 s |
+| reloaded, 5 s later | 2254-2365 | 1825-1826 | 1828-1832 | 1803-1805 |
+| unloaded again, 5 s later | 626-736 | 196-197 | 201-203 | 174-176 |
+
+| Gemma 4 12B QAT q4_0, ctx 8192 (1 run each) | cold, default | cold, `=1` | warm, default | warm, `=1` |
+| --- | --- | --- | --- | --- |
+| first request | 4.85 s | 4.50 s | 1.99 s | 2.16 s |
+| loaded, 5 s later | 1983 | 1480 | 1507 | 1475 |
+| unloaded, 5 s later | 746 | 242 | 271 | 235 |
+| reload request | 1.38 s | 1.37 s | 2.56 s | 1.61 s |
+| unloaded again, 5 s later | 769 | 243 | 298 | 235 |
+
+- **The difference is the compile.** With a filled compilation cache nothing is compiled and the allocators differ by 25-35 MiB. A load
+  that compiles frees ~0.5 GB of Slang and Metal compiler memory, which the default allocator keeps in the footprint until memory runs short.
+  Model memory itself (weights are mapped, GPU buffers) is the same.
+- **Times**: load times are within the noise of single runs (Gemma cold 4.85 vs 4.50 s; Qwen cold 2.43 vs 2.73-3.84 s on a machine where
+  other slots build). The reload of an in-process-cached model was 0.2 s slower in Qwen's cold runs and the same or faster elsewhere. #809
+  measured the compile part alone 10-18 % slower and request prefill / decode within 1 %; one-shot CLI runs keep the default allocator for that reason.
+- **Relaunch** (the CLI without the variable, `serve` relaunches itself): same process id, environment has `MallocSpaceEfficient=1`, cold
+  Qwen unloaded at 182 MiB as above; `MallocSpaceEfficient=0` opts out and behaves like the default (555-712 MiB). The relaunch adds
+  20-40 ms to the start (`sharplight run --help` 0.08-0.10 vs 0.06 s).
+- **Studio.app** (`build-app.sh`, launched with `open`, idle with no model, 10 s / 30 s after the start): 224-233 MiB default, 211-220 MiB
+  with the variable (`open --env` before the change, `LSEnvironment` after it); CPU time for the first 30 s 0.96-1.34 vs 0.88-1.37 s.
+  Studio's model loads go through the same engine and `ModelHost` as `serve`, so the table above applies to them.
+- **Studio's UI**: the whole headless UI suite (`Sharplight.Studio.Tests`, 1260 tests, windows created and rendered back to back, Avalonia
+  and Skia allocating) takes 421 / 427 s default and 442 / 454 s with the variable (+3.5-7.7 %, two runs each, alternating order). Single
+  interactions are milliseconds, so that is not noticeable, while a load that compiles saves ~0.5 GB of a 16 GB Mac. Decision: Studio's window
+  process and the CLI's long-lived commands run with the variable; one-shot CLI runs don't (docs/macos.md "Freed memory and MallocSpaceEfficient").
