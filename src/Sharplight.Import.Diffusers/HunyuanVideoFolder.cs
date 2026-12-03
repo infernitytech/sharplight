@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using System.Text.Json;
 using Sharplight.Import.HuggingFace;
 using Sharplight.ImageGeneration;
@@ -50,9 +51,10 @@ internal static class HunyuanVideoFolder
 
     /// <summary>Opens the folder as a canonical source.</summary>
     /// <param name="path">The pipeline folder.</param>
-    public static ModelSource Open(string path)
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch)
     {
-        var tensors = new CheckpointTensors();
+        var tensors = new CheckpointTensors(torch);
         var resources = new List<IDisposable>();
         ModelSource? textEncoder = null;
         try

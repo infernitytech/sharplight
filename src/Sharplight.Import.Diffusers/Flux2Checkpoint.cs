@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using Sharplight.Models;
 
 namespace Sharplight.Import.Diffusers;
@@ -15,17 +16,19 @@ internal static class Flux2Checkpoint
 
     /// <summary>Whether the file is FLUX.2 Dev (the guidance embedding; its text encoder is Mistral Small 3.2 24B).</summary>
     /// <param name="path">The safetensors or GGUF file.</param>
-    public static bool IsDev(string path)
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
+    public static bool IsDev(string path, TorchCheckpointOptions? torch)
     {
-        var names = SingleFileCheckpoint.TensorNames(path);
+        var names = SingleFileCheckpoint.TensorNames(path, torch);
         return TransformerPrefix(names) is { } prefix && names.Contains(prefix + "guidance_in.in_layer.weight");
     }
 
     /// <summary>Opens the file as a (transformer-only) canonical source.</summary>
     /// <param name="path">The safetensors or GGUF file.</param>
-    public static ModelSource Open(string path)
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch)
     {
-        var tensors = new CheckpointTensors();
+        var tensors = new CheckpointTensors(torch);
         try
         {
             tensors.Add(path);

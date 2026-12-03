@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using Sharplight.Import.Gguf;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Models;
@@ -24,14 +25,16 @@ internal static partial class SingleFileCheckpoint
 
     /// <summary>Whether <paramref name="path"/> is a safetensors, GGUF or PyTorch checkpoint holding a latent-diffusion UNet.</summary>
     /// <param name="path">A file.</param>
-    public static bool IsCheckpoint(string path) => Kind(path) == LatentDiffusionSource.Architecture;
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
+    public static bool IsCheckpoint(string path, TorchCheckpointOptions? torch) => Kind(path, torch) == LatentDiffusionSource.Architecture;
 
     /// <summary>
     /// What a checkpoint file holds: <c>latent_diffusion</c> (a Stable Diffusion UNet checkpoint), <c>flux</c> / <c>chroma</c> / <c>sd3</c> (an
     /// original-layout FLUX / Chroma / SD3 transformer), a stand-alone component (<see cref="ComponentCheckpoint.Classify"/>), or null (not a diffusion file, or unreadable).
     /// </summary>
     /// <param name="path">A file.</param>
-    public static string? Kind(string path)
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
+    public static string? Kind(string path, TorchCheckpointOptions? torch)
     {
         if (!File.Exists(path))
         {
@@ -40,7 +43,7 @@ internal static partial class SingleFileCheckpoint
 
         try
         {
-            var names = TensorNames(path);
+            var names = TensorNames(path, torch);
             if (FluxControlNetCheckpoint.IsControlNet(names) || Sd3ControlNetCheckpoint.IsControlNet(names))
             {
                 // Before the transformers: a FLUX / SD3 ControlNet holds a (short) FLUX / SD3 transformer in diffusers' names.
@@ -134,10 +137,11 @@ internal static partial class SingleFileCheckpoint
 
     /// <summary>Opens the checkpoint as a canonical source.</summary>
     /// <param name="path">The file.</param>
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
     /// <exception cref="NotSupportedException">The checkpoint is not an SD 1.x / 2.x / XL checkpoint.</exception>
-    public static ModelSource Open(string path)
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch)
     {
-        var tensors = new CheckpointTensors();
+        var tensors = new CheckpointTensors(torch);
         try
         {
             tensors.Add(path);
@@ -336,7 +340,9 @@ internal static partial class SingleFileCheckpoint
     }
 
     /// <summary>The tensor names of a safetensors, GGUF or PyTorch checkpoint file (header / pickle only).</summary>
-    internal static IReadOnlyCollection<string> TensorNames(string path)
+    /// <param name="path">The file.</param>
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
+    internal static IReadOnlyCollection<string> TensorNames(string path, TorchCheckpointOptions? torch)
     {
         if (CheckpointTensors.IsGguf(path))
         {
@@ -346,7 +352,7 @@ internal static partial class SingleFileCheckpoint
 
         if (TorchCheckpoints.HasExtension(path))
         {
-            using var checkpoint = TorchCheckpoints.Open(path);
+            using var checkpoint = TorchCheckpoints.Open(path, torch);
             return [.. checkpoint.Tensors.Keys];
         }
 

@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using System.Text.Json;
 using Sharplight.Models;
 
@@ -26,15 +27,16 @@ internal static class Sd3Folder
 
     /// <summary>Opens the folder as a canonical source.</summary>
     /// <param name="path">The pipeline folder.</param>
+    /// <param name="torch">The configured pickle limits for PyTorch files, or <see langword="null"/> for the defaults.</param>
     /// <exception cref="NotSupportedException">The folder lacks the T5 encoder.</exception>
-    public static ModelSource Open(string path)
+    public static ModelSource Open(string path, TorchCheckpointOptions? torch)
     {
         if (!Directory.Exists(Path.Combine(path, "text_encoder_3")))
         {
             throw new NotSupportedException($"'{path}': SD3 pipelines without the T5 encoder (text_encoder_3) are not supported yet.");
         }
 
-        var tensors = new CheckpointTensors();
+        var tensors = new CheckpointTensors(torch);
         var resources = new List<IDisposable>();
         try
         {
@@ -68,7 +70,7 @@ internal static class Sd3Folder
 
             Sd3Names.AddDiffusers(transformer, weights);
             resources.AddRange(tensors.Resources);
-            var t5 = FluxSource.AddT5Folder(Path.Combine(path, "text_encoder_3"), Path.Combine(path, "tokenizer_3"), weights, resources, Sd3Source.T5Prefix);
+            var t5 = FluxSource.AddT5Folder(Path.Combine(path, "text_encoder_3"), Path.Combine(path, "tokenizer_3"), weights, resources, torch, Sd3Source.T5Prefix);
             string schedulerPath = Path.Combine(path, "scheduler", "scheduler_config.json");
             var config = Sd3Config.FromWeights(weights.Weights)
                 .WithDiffusers(File.Exists(schedulerPath) ? File.ReadAllText(schedulerPath) : null, ReadJson(path, "transformer"));
