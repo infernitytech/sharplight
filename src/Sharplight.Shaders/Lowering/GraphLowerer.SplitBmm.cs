@@ -10,7 +10,7 @@ namespace Sharplight.Shaders.Lowering;
 /// a matmul on f32 constant weights: hi·hi + hi·lo + lo·hi under strict precision, the hi parts only (one product, TF32 class)
 /// under <see cref="MatrixPrecision.Fast"/>.
 /// </summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Least work (M x N x K multiply-adds) a bmm needs for the split-f16 GEMM: the two split passes cost 3-5 us each, so smaller

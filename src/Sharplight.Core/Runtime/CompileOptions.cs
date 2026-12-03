@@ -131,7 +131,7 @@ public sealed record CompileOptions
     /// every weight). Devices that support it (<see cref="IComputeDevice.SharesWeights"/>) reuse buffers another compiled model
     /// on the same device already holds, e.g. a draft head reusing the decoder's embedding and LM head.
     /// </summary>
-    public SharedWeights? SharedWeights { get; init; }
+    internal SharedWeights? SharedWeights { get; init; }
 
     /// <summary>
     /// Identifies the compiled graph a segment belongs to (set by <see cref="CompiledModel.Compile"/>, one object per graph): the segments
@@ -144,7 +144,7 @@ public sealed record CompileOptions
     /// The memory the graph's segments on this device share for the values that cross them (set by <see cref="CompiledModel.Compile"/> for
     /// devices with <see cref="IComputeDevice.SharedSegmentIoCopies"/> &gt; 0), or null: every segment has its own input and output buffers.
     /// </summary>
-    public SegmentIoPlan? SegmentIo { get; init; }
+    internal SegmentIoPlan? SegmentIo { get; init; }
 
     /// <summary>
     /// Whether the segment streams its weights instead of keeping them on the device: providers that support it

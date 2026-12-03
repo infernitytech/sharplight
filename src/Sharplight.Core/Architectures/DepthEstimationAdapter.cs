@@ -31,7 +31,7 @@ namespace Sharplight.Architectures;
 /// <c>pretrained_windows</c>, <c>norm_eps</c>, <c>image_size</c>; <c>patch_size</c> 4) over the whole image, whose four stage maps are the neck inputs as they are
 /// (only <c>neck.convs</c>, no reassemble stage, no readout).
 /// </remarks>
-public sealed class DepthEstimationAdapter : IModelAdapter
+internal sealed class DepthEstimationAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "dpt_depth";

@@ -13,7 +13,7 @@ namespace Sharplight.Metal;
 /// the buffers the kernels read, and outputs are read from the buffers they write. With <see cref="CompileOptions.StreamWeights"/> the
 /// weights live in memory the graph's streamed segments share and are copied in (by the CPU) before an execution.
 /// </summary>
-public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegment, IDeviceForwardingSegment
+internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegment, IDeviceForwardingSegment, IProfiledSegment
 {
     /// <summary>Most steps kept recorded per segment (one per distinct symbol binding).</summary>
     private const int MaxRecordings = 64;
@@ -246,6 +246,9 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
 
     /// <summary>Accumulated GPU time per launch name (key: "&lt;launch&gt; T=&lt;tokens&gt;").</summary>
     public Dictionary<string, (double Ms, int Count, double MinMs)> ProfileData { get; } = [];
+
+    /// <inheritdoc />
+    IReadOnlyDictionary<string, (double Ms, int Count, double MinMs)> IProfiledSegment.ProfileData => ProfileData;
 
     /// <summary>Clears <see cref="ProfileData"/>.</summary>
     public void ResetProfile() => ProfileData.Clear();

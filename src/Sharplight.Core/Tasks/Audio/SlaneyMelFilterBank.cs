@@ -5,7 +5,7 @@ namespace Sharplight.Audio;
 /// <c>mel_filter_bank(norm="slaney", mel_scale="slaney")</c> compute it for Whisper's feature extractor (computed in double precision,
 /// rounded to f32 like the stored filters).
 /// </summary>
-public static class SlaneyMelFilterBank
+internal static class SlaneyMelFilterBank
 {
     private const double LinearStep = 200.0 / 3.0;
     private const double LogStartHz = 1000.0;

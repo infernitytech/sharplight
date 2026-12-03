@@ -4,7 +4,7 @@ namespace Sharplight.Vision;
 /// Resampling of learned square position-embedding grids to another grid size, as PyTorch's <c>interpolate</c> does it for DINOv2-style
 /// models (<c>mode="bicubic"</c>, <c>align_corners=False</c>, no antialiasing, cubic convolution with a = -0.75).
 /// </summary>
-public static class PositionGridResampling
+internal static class PositionGridResampling
 {
     private const double A = -0.75;
 

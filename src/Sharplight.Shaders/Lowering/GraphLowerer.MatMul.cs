@@ -8,7 +8,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Largest row count served by the matrix-vector kernels.</summary>
     private const long MatvecMaxRows = 8;

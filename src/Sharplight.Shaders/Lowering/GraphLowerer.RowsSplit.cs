@@ -9,7 +9,7 @@ namespace Sharplight.Shaders.Lowering;
 /// segmentation map, an instance norm over a large feature map) still fill the device. Shorter rows keep the
 /// one-subgroup / one-workgroup-per-row kernels.
 /// </summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Elements per chunk (16 per thread of a 256-thread workgroup).</summary>
     private const long SplitRowChunk = 4096;

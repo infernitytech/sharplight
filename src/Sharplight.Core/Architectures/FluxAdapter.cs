@@ -25,7 +25,7 @@ namespace Sharplight.Architectures;
 /// them as auxiliary sources (<see cref="FluxCompanionAdapter"/>).
 /// </para>
 /// </remarks>
-public sealed class FluxAdapter : IModelAdapter
+internal sealed class FluxAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "flux";

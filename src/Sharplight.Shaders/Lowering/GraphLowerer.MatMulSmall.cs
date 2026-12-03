@@ -10,7 +10,7 @@ namespace Sharplight.Shaders.Lowering;
 /// <c>SHARPLIGHT_F16_RANGE=0</c>, so activations beyond f16's range stay finite; #312). With tensor operations
 /// (<see cref="Runtime.DeviceFeatures.MatrixTensorOps"/>) a 64 x 128 tile multiplies on Metal 4 <c>matmul2d</c> (<c>GEMM_TM</c>).
 /// </summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Token rows and output columns of a <c>gemm_sg</c> tile.</summary>
     private readonly record struct SmallMatrixTile(long Rows, long Columns);

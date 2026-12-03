@@ -12,7 +12,7 @@ namespace Sharplight.Shaders.Lowering;
 /// specializes library kernels for the concrete shapes/formats, plans activation memory with
 /// liveness-based reuse, and records read/write ranges for barrier placement.
 /// </summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     private readonly GraphSegment _seg;
     private readonly SlangCompiler _compiler;

@@ -8,7 +8,7 @@ namespace Sharplight.Shaders.Lowering;
 
 /// <summary>Lowerings for the general-purpose tensor ops (data movement, indexing, scatter, scans, top-k, ...).
 /// Most are emitted as generated Slang kernels (<see cref="EmitGen"/>) that work on any element type.</summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     private static string[] GeneralOpNames =>
         ["Expand", "Tile", "GatherAxis", "GatherElements", "GatherND", "ScatterElements", "ScatterND", "CumSum", "ArgReduce", "TopK",

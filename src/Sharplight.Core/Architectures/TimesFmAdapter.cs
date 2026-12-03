@@ -23,7 +23,7 @@ namespace Sharplight.Architectures;
 /// <c>qkv_proj.weight</c>), <c>layers.{i}.self_attn.{q_norm,k_norm}.weight</c>, <c>layers.{i}.self_attn.scaling</c>, <c>layers.{i}.mlp.{ff0,ff1}.weight</c> and the
 /// bias-free heads <c>output_projection_point.*</c> and <c>output_projection_quantiles.*</c>.
 /// </remarks>
-public sealed class TimesFmAdapter : IModelAdapter
+internal sealed class TimesFmAdapter : IModelAdapter
 {
     /// <inheritdoc/>
     public string Name => "TimesFM forecaster";

@@ -3,7 +3,7 @@ using System.Text;
 namespace Sharplight.Templating;
 
 /// <summary>A compiled template. Thread-safe for concurrent <see cref="Render"/> calls as long as the context values are not shared mutable lists.</summary>
-public sealed class JinjaTemplate
+internal sealed class JinjaTemplate
 {
     private readonly JinjaEnvironment _env;
     private readonly List<Stmt> _body;

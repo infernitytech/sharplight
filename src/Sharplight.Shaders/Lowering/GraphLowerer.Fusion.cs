@@ -3,7 +3,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     // ---- units & fusion ----------------------------------------------------------------------
     private static bool IsFusable(Node n) =>

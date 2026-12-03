@@ -9,7 +9,7 @@ namespace Sharplight.Architectures;
 /// pipeline's <c>text_encoder</c> folder, kept whole under <c>text_encoder.</c>) and the VAE (role <see cref="AuxiliaryRoles.Vae"/>, the
 /// pipeline's residual VAE file, architecture <c>wan_autoencoder</c>).
 /// </summary>
-public sealed class QwenImage21CompanionAdapter : DiffusionCompanionAdapter
+internal sealed class QwenImage21CompanionAdapter : DiffusionCompanionAdapter
 {
     private static readonly Dictionary<string, CompanionSlot> s_slots = new(StringComparer.Ordinal)
     {

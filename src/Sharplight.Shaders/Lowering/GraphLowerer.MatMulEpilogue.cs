@@ -4,7 +4,7 @@ using Sharplight.Graph;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// The generated code of a matmul store epilogue: the <c>mm_epi(m0, a0, a1, a2)</c> source, the tensors it reads with their

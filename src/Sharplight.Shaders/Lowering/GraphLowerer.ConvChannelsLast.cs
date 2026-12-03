@@ -18,7 +18,7 @@ namespace Sharplight.Shaders.Lowering;
 /// exponent byte per item in a side tensor, rescaled per K step and 16-pixel block in the kernel, so the products keep TF32's range
 /// (the f32 weights are the hi halves of <see cref="SplitWeights"/>); its inputs are always staged by the convolution itself.
 /// </summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// The conv_cl configuration: the 16-bit type of the operands and the tile (subgroup rows and columns of 64 output channels x

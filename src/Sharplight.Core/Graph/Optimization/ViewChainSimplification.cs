@@ -6,7 +6,7 @@ namespace Sharplight.Graph.Optimization;
 /// one slice. A rewrite is applied only when the op's shape inference over the new operand reproduces the node's output type
 /// and shape exactly, including symbolic dimensions; the inner view stays while other nodes use it.
 /// </summary>
-public sealed class ViewChainSimplification : IGraphPass
+internal sealed class ViewChainSimplification : IGraphPass
 {
     /// <inheritdoc/>
     public string Name => "view-chains";
