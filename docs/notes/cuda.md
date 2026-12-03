@@ -161,6 +161,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   generic `mmq.slang` before, which still serves them at 33-64 rows): the codebook (`mq_iq4_pair`, 7 `__byte_perm` per 4 code bytes)
   is applied once per weight value while staging, no minimum term. IQ4_XS rows are only 8-byte aligned when K % 512 != 0 (136-byte
   superblocks), so its staging loads 8 bytes at a time; IQ4_NL's 18-byte blocks load as aligned words plus a funnel shift.
+  Q4Z_G32 / Q4Z_G128 (#1330, §399; `MQN_FMT` 61 / 62; GPTQ / AWQ / compressed-tensors int4 such as W4A16 checkpoints) take it with
+  the Q4_K row rules too (before: gemm_cm2 on f16-decoded weights): codes 0..15 as int8, the zero point as the minimum term
+  (m_w = z * d, exact in f32). Q4Z_G32 runs the raw ring (a step's four 20-byte blocks are 80 contiguous, 16-byte aligned bytes per row
+  = Q4_K's weight stage; unswizzled 80-byte rows are conflict-free for the B words; one word gives b0 / b1 as low / high nibbles);
+  Q4Z_G128's 68-byte blocks are only 4-byte aligned, so it stays staged. `mmq.slang` takes both too (33-95 rows on Blackwell).
   The dual gate / up form writes the down projection's q8_1 rows itself (`MQN_Y8`, `ProducerQ8Copy`; f32 rows only when another node
   reads the product; #216 §187, `SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=0` off). `bench/s216_mmq/bench_mmq.cu` times and checks the kernel
   standalone with nvcc (no dotnet round trip; usage in the file; it prints SM cycles per block, which do not move with the boost clock —

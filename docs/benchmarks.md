@@ -32952,7 +32952,7 @@ What changed:
   multiply-add, exact: powers of two). The scale is fetched with the x tile by the thread loading the row's first 8 values and staged
   in shared memory beside it.
 - Only on CUDA C++ (both forms use the mma register layout of cuda_mma.slang); SPIR-V and fast precision keep the row-split pass
-  (follow-ups). Switch: `SHARPLIGHT_GEMM_SPLIT_COPY=0` restores the pass.
+  (follow-ups; Vulkan on NVIDIA since #834, §398). Switch: `SHARPLIGHT_GEMM_SPLIT_COPY=0` restores the pass.
 
 Accuracy: a block's values are scaled by the block's own maximum instead of the row's, so no value loses more bits than with row scales.
 `GemmSplitCopyTests.ChainErrorAtMostF32` (two chained f32-weight matmuls against f64): relative RMS 2.4-2.8e-7 against 3.1-7.0e-7 for the
@@ -36492,7 +36492,7 @@ the same two-part model with a different prompt step size (a different reduction
   spread over two step sizes (5.5332 / 5.5295) brackets the two-part values (5.5305 / 5.5311).
 * For scale: `MatrixPrecision.Reduced` (16-bit products, bf16 recurrent state) on the 0.8B gives KL 3.4e-5 growing over the context
   (1.2e-5 → 5.8e-5 per quarter), top-1 99.65 %, PPL 15.9483 — the bf16 state, not the operand parts, is what accumulates.
-* The Qwen3.8-27B-FP8 (Blackwell, vLLM reference) re-measure with the new default is #1238.
+* The Qwen3.8-27B-FP8 (Blackwell, vLLM reference) re-measure with the new default is §397 (#1238): no quality cost there either.
 
 **Decision.** The parts follow the projection, not the model (`GraphLowerer.DeltaChunkParts` / `DeltaRuleFromRoundedWeights`): one f16 part
 when the rule's value input comes (through views, the causal conv1d and activations) from a `MatMul` / `MatMulId` on non-f32 weights
@@ -37494,7 +37494,7 @@ the store pattern (pairing lanes for full 32-byte rows changed nothing) and not 
 
 **Qwen3.5-0.8B-FP8** (block-128 FP8 copy of the in-projections, out projections and MLP, as in §353; 2,048-row step = 8 prompts of 256, three
 alternated runs off / on, after #1228's one-part default): gated norm 28.7 / 25.6-26.5 µs, `delta_chunk_rows` 41.0 / 42.0 µs, step GPU min
-14.16-14.18 / 14.13-14.14 ms. On the 0.8B the planes partly sit in L2 (§353). The 27B profile on the RTX PRO 6000 is #1253.
+14.16-14.18 / 14.13-14.14 ms. On the 0.8B the planes partly sit in L2 (§353). The 27B profile on the RTX PRO 6000 is §400 (#1253).
 
 **Quality** (PplBench, wikitext-2, 32 × 2,048 tokens in 2,048-row steps; KL over the first sequence's logits):
 
@@ -39537,4 +39537,238 @@ SHARPLIGHT_MTL_PROFILE=1 [SHARPLIGHT_MTL_MV_FP4_SUB=0] sharplight $M --provider 
 OUT_DIR=bench/results/s1311/Mac-mini SHARPLIGHT_MTL_MV_FP4_SUB=0 bench/s1251_matrix.sh sharplight-metal e4b-nvfp4-gguf-before $M
 OUT_DIR=bench/results/s1311/Mac-mini bench/s1251_matrix.sh sharplight-metal e4b-nvfp4-gguf $M
 OUT_DIR=bench/results/s1311/Mac-mini LLAMA_DIR=~/src/llama.cpp-b12774/build/bin LLAMA_BUILD=b12774 bench/s1251_matrix.sh llama-metal e4b-nvfp4-gguf $M
+
+## 397. One-part chunked delta rule on Qwen3.8-27B-FP8 (#1238, Blackwell re-measure of §356 / #1228): no quality cost — wikitext-2 over 8,192-token contexts PPL 6.1165 (two parts) → 6.1083 (one part), vLLM 6.1089 on the same tokens, KL between the two 4.8e-3 against 4.4e-3 for a reduction-order change alone; `delta_chunk_rows` + `_prep` 18.6 → 9.7 ms and the 2,048-row step −8.6 ms (~3 %); prefill 1.04 / 0.99 / 0.94x → 1.09 / 1.03 / 0.98x of vLLM 0.33 at 512 / 2,048 / 8,192 tokens (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+§356 (#1228) made the chunked gated delta rule take one f16 product per step instead of the hi / lo split when its values come from a projection
+on non-f32 weights (`GraphLowerer.DeltaChunkParts`), measured on the RTX 4090 with Qwen3.5-0.8B bf16 and Qwen3.6-35B-A3B Q4_K_M. The 27B FP8
+model does not fit there. This is the re-measure on fedora-blackwell, main at `0711c799` (with #1228, #1214, #1215), Release PplBench / BatchBench /
+CLI, `SHARPLIGHT_DELTA_CHUNK_PARTS=2` (`--toggle DELTA_CHUNK_PARTS=2`) for the old form. Raw data: [`bench/results/s1238/`](../bench/results/s1238)
+(`ppl/`, `prof/`, `gap_27b/`, `gap_27b_parts2/`).
+
+### 397.1 Quality
+
+PplBench, wikitext-2 test (`Salesforce/wikitext` `wikitext-2-raw-v1`, the test split's rows joined), 8 contexts of 8,192 tokens (65,528
+predictions), prompt path, `Strict`; logits of the first context compared with `bench/results/s1228/cmp.py` (KL(first ‖ second) over its 8,192 rows,
+by quarter). vLLM 0.33.0 scores the same token ids (`bench/s1329/vllm_ppl.py --seq 8192`, `prompt_logprobs`).
+
+**The issue's noise reference does not exist on this model:** two parts at 1,024-row steps give the same bits as at 2,048 (same argmax hash, KL 0),
+because the CUDA FP8 path is row-invariant (the step size changes no reduction). #1214's unmerged β / α products (`MERGE_NARROW_PRODUCTS=0`) are
+bit-identical too. The noise reference is therefore #1215's old gated-norm layout (`NORM_SUBGROUP_ROWS=0`): a different reduction order inside
+every GDN layer's gated norm, no precision change.
+
+| arm (2,048-row steps) | PPL | dNLL vs two parts (± se over 8 contexts) | dNLL vs vLLM | first context against | KL mean (quarters) | top-1 |
+|---|---:|---:|---:|---|---|---:|
+| two parts | 6.1165 | — | +0.0012 ± 0.0032 | — | | |
+| **one part (default)** | **6.1083** | −0.0013 ± 0.0021 | −0.0001 ± 0.0041 | two parts | 4.98e-3 (4.9 / 5.2 / 4.3 / 5.5e-3) | 96.64 % |
+| two parts, old norm layout | 6.1121 | −0.0007 ± 0.0012 | +0.0005 ± 0.0037 | two parts | 4.47e-3 (4.0 / 5.1 / 3.8 / 5.0e-3) | 96.73 % |
+| one part, old norm layout | 6.1218 | +0.0009 ± 0.0016 | +0.0021 ± 0.0044 | one part | 4.44e-3 (4.1 / 4.9 / 3.7 / 5.0e-3) | 96.79 % |
+| vLLM 0.33 | 6.1089 | | — | | | |
+
+Two parts at 1,024-row steps: 6.1165, one part at 1,024: 6.1083 (both bit-identical to their 2,048-row runs).
+
+* **Any rounding change costs KL ~4.5e-3 on this model** (against 5e-6 on the bf16 0.8B, §356): the activations are requantized to E4M3 before
+  every FP8 GEMM, so a 1-ulp difference upstream flips an E4M3 rounding (6 % of a value) somewhere downstream. One part against two is 4.8-5.0e-3
+  across the four pairings (also two parts / old layout against one part: 4.85e-3, both old layout: 4.62e-3) — at most ~10 % above the
+  reduction-order change alone, and flat over the context (no quarter grows), so the one-part error does not accumulate over 128 chunks.
+* **Perplexity:** the four Sharplight arms span 6.1083-6.1218 and bracket vLLM's 6.1089; every paired shift is within ~1 standard error. One
+  part is not worse than two (−0.13 % here, +0.22 % with the old norm layout). §356's decision stands; the rule needs no revisit.
+
+### 397.2 Prompt step and prefill
+
+`bench/results/s1238/prof.sh`: BatchBench `--batch 2048 --mixed 0+256x8 --profile 0` (`--slots 64 --ctx 512 --reps 10`), the default against two
+parts, four rounds default → two parts and two reversed. Kernel rows per step (profile totals over 10 steps / 10; ≤ 0.07 ms across rounds),
+per-launch mean in brackets:
+
+| (48 GDN layers) | two parts | **one part (default)** | §351 / §356 (#1155) |
+|---|---:|---:|---:|
+| `delta_chunk_rows` | 13.30 ms (277 µs) | **5.74 ms (120 µs)** | |
+| `delta_chunk_prep` | 5.26 ms (110 µs) | **3.92 ms (82 µs)** | |
+| both | 18.56 ms | **9.66 ms** | 18.3 → 9.3 ms expected |
+
+Step GPU min (unprofiled), ms:
+
+| round | 1 | 2 | 3 | 4 | 5 (reversed) | 6 (reversed) |
+|---|---:|---:|---:|---:|---:|---:|
+| one part | 272.05 | 275.39 | 278.22 | 278.10 | 278.34 | 278.96 |
+| two parts | 282.78 | 285.42 | 285.71 | 286.68 | 285.26 | 287.77 |
+
+Paired within rounds, two parts − one part is +9.2 ms in the forward order and +7.9 in the reversed one (the Max-Q clocks drift as in §395.1), so
+one part saves **~8.6 ms per 2,048-row step (−3.0 %)**, against 8.9 ms of kernel time. §356's expectation (step ~285 → ~280 ms) was from before
+#1214 / #1215; the step is now 272-279 ms here (vLLM 268, §351).
+
+**Prefill against vLLM** (`bench/s234_gate.sh gap`, one gated round each, foreign SM 0.8 / 0.5 / 1.8 % mean; vLLM `--gpu-util 0.6`; two parts
+with `SHARPLIGHT_DELTA_CHUNK_PARTS=2` in the environment, Sharplight only, same vLLM numbers):
+
+| | two parts / vLLM | **one part (default) / vLLM** | §395.2 (one part, main 378e9286) |
+|---|---|---|---|
+| pp512 tok/s | 6552 / 6270 = 1.04 | **6804 / 6270 = 1.09** | 1.08 |
+| pp2048 | 7091 / 7175 = 0.99 | **7398 / 7175 = 1.03** | 1.02 |
+| pp8192 | 6690 / 7115 = 0.94 | **7002 / 7115 = 0.98** | 0.97 |
+| tg after 512 / at depth 8192 | 48 / 48, 47 / 46 | 48 / 48, 47 / 46 | |
+
+One part is worth +4 % prefill at every length; it is what takes the 27B past vLLM at 2,048 tokens. Decode is unaffected (the recurrent
+single-token rule has no parts).
+
+### 397.3 Reproduce
+
+```bash
+dotnet build bench/PplBench -c Release && dotnet build bench/BatchBench -c Release && dotnet build samples/Sharplight.Cli -c Release
+DUMP=<disk dir, 4 GB per arm> bench/results/s1238/ppl.sh p1 p2 p2_c1024 p1_c1024 p2_n0 p1_n0 p2_m0 p1_m0   # p1 also writes ppl/ids_8x8192.txt
+python3 bench/results/s1228/cmp.py $DUMP/p2.f16 $DUMP/p1.f16 248320 8192
+VLLM_USE_FLASHINFER_SAMPLER=0 ~/.venvs/vllm/bin/python -I bench/s1329/vllm_ppl.py ~/models/hf/Qwen3.8-27B-FP8 bench/results/s1238/ppl/ids_8x8192.txt --seq 8192 --gpu-util 0.8
+python3 bench/s1329/paired.py bench/results/s1238/ppl/p2.txt bench/results/s1238/ppl/{p1,p2_n0,p1_n0}.txt
+bench/results/s1238/prof.sh 4 && FROM=5 VARIANTS='parts2:--toggle,DELTA_CHUNK_PARTS=2 default:' bench/results/s1238/prof.sh 6
+export OUT_ROOT=$PWD/bench/results/s1238 MAX_LOAD=16 MODELS="qwen38-27b-fp8=$HOME/models/hf/Qwen3.8-27B-FP8"
+VLLM_ARGS="--gpu-util 0.6" bench/s234_gate.sh gap gap_27b
+ENGINES=sharplight SHARPLIGHT_DELTA_CHUNK_PARTS=2 bench/s234_gate.sh gap gap_27b_parts2
+python3 bench/s42_summarize.py bench/results/s1238/gap_27b qwen38-27b-fp8:vllm:fp8
+```
+
+## 398. Block-split GELU outputs on NVIDIA Vulkan (#834, follow-up of §303): vit-base b8 9.79 → 9.39 ms (-4.1 %), b1 2.29 → 2.09 ms, convnext-tiny b8 4.10 → 3.89 ms (-5.1 %), b1 1.33 → 1.24 ms; parity unchanged (RTX 4090, Vulkan) (2026-12-03)
+
+Issue #834. §303's block-split rows (`Y_SPLIT` store / `splitk_reduce`, `X_BLOCKS` reader) were CUDA C++ only because both kernel forms
+addressed the accumulators by `CuAccF`'s registers (`.t0 / .t1`). They now use element access (`acc[i][j][e]`, element e of lane 4 g + c
+at row g + 8 (e >> 2), column 2 c + (e & 1) + 8 ((e >> 1) & 1)), which `CuAccF` and NVIDIA's cooperative matrices share; the CUDA reader
+keeps its float4 multiply-add. `ProducerBlockSplitCopy` is gated on CUDA C++ or `DeviceFeatures.MatrixMmaLayout`. On SPIR-V gemm_cm2 with
+`Y_SPLIT` / `X_BLOCKS` checks the element order once per workgroup (`ACC_PROBE`: an accumulator loaded from the A tile before its first
+staging, two barriers) and stores NaN where it differs, as matmul_skinny's `sk_direct_layout` does.
+
+`bench/results/s429/ab.sh vulkan 1 8` (OnnxBench strict, three alternated rounds, GPU-timestamp minima in ms; "off" =
+`SHARPLIGHT_GEMM_SPLIT_COPY=0`; raw: `bench/results/s429/vulkan-rtx4090.txt`):
+
+| model | batch | off | on |
+|---|---|---|---|
+| vit-base-patch16-224 | 1 | 2.288-2.290 | 2.086-2.244 (-2 to -9 %) |
+| vit-base-patch16-224 | 8 | 9.791-9.803 | 9.394-9.403 (-4.1 %) |
+| convnext-tiny | 1 | 1.327-1.331 | 1.236-1.328 (0 to -7 %) |
+| convnext-tiny | 8 | 4.098-4.103 | 3.884-3.890 (-5.1 %) |
+
+ORT parity: vit b8 worst RMS 1.088e-6 → 1.080e-6, convnext b8 3.271e-6 → 3.280e-6. On the 4090's Vulkan path vit's [768→3072] + GELU is a
+split-K GEMM, so its `splitk_reduce` writes the rows (`--profile` b8: reduce 23.6 → 15.4 µs, the [3072→768] `split_rows` pass, 17.4 µs,
+gone). Pipeline statistics (`SHARPLIGHT_VK_PIPELINE_STATS=1`, both models at b8): the new `Y_SPLIT` epilogue variants of gemm_cm2 take
+224-255 registers; several sit at 255 with 144 bytes of local memory (3 pipelines for vit, 12 for convnext) (as §211.3's split pipelines, which already spill 160 bytes
+without the switch). The gains above include that spill.
+
+`GemmSplitCopyTests` and `SplitHalfGemmTests` (Sharplight.Vulkan.Tests) pass on the RTX 4090 with the block-split path; `GemmSplitCopyCodeTests`
+lowers SPIR-V with and without `MatrixMmaLayout` (slangc compiles the `Y_SPLIT` / `X_BLOCKS` kernels).
+
+## 399. W4A16 / int4 group-32 prompt GEMMs on the int8 MMA GEMM (#1330, #1293 finding): Q4Z_G32 / Q4Z_G128 (GPTQ / AWQ / compressed-tensors int4) on `gemm_mmq_native` — Qwen3.8-27B AWQ-INT4 prefill 1.48-1.70x at 512-32K tokens (3,557 → 6,062 tok/s at 512, 3,534 → 5,248 at 32K; the Q4_K_M GGUF does 5,534 at 2,048), Gemma 4 E4B QAT W4A16 1.38 / 1.54x at 512 / 4K; decode and PPL unchanged (RTX 5090, CUDA) (2026-12-03)
+
+The #1292 matrix (§364 protocol, RTX PRO 6000) had `cyankiwi/Qwen3.8-27B-AWQ-INT4` (compressed-tensors pack-quantized int4, group 32;
+the importer stores it as `q4z_g32`: `{f16 d; f16 z; u8 qs[16]}`, value (q - z) d) at 0.80-0.86x of vLLM's Marlin prefill, while the
+Q4_K_M GGUF of the same model ran 1.20x of llama.cpp. The profile of a 2,048-row prompt step (RTX 5090, main b91517da) showed why: every
+int4 matmul ran `gemm_cm2`, the generated f16 tensor-core GEMM decoding the weights to f16 in its tiles (gate / up 3,230 µs, Q4_K's raw
+ring 1,960 µs), at about 90 % of the step.
+
+**Change.** `gemm_mmq_native.cu` takes `MQN_FMT` 61 / 62 (Q4Z_G32 / Q4Z_G128, their `common.slang` ids), with the Q4_K row rules (from 65
+rows, 96 above 128 SMs): codes 0..15 staged as int8, the zero point as the K-quant minimum term m_w = z d (f16 x f16, exact in f32), so per
+32-value block acc += d_x (d C) - s_x z d — three FFMAs per accumulator and block, as for Q4_K. Q4Z_G32 runs the raw ring (`MQN_RAW`): a
+step's four 20-byte blocks are 80 contiguous, 16-byte aligned bytes per row (rows of K / 32 x 20 bytes, K % 256 == 0), copied by
+cp.async as they are into Q4_K's weight stage (64 code bytes + 16-byte head = 80 bytes); unswizzled 80-byte rows put the B words of the
+8 rows g of a fragment in 32 different banks, and one word gives both B registers (low / high nibbles = values 4 t4.. / 16 + 4 t4..).
+Q4Z_G128 (68-byte blocks, 4-byte aligned) runs the staged form (raw ring: #1345). `mmq.slang` reads both formats too, for 33-95 rows
+on Blackwell and `SHARPLIGHT_MMQ` lists. `SHARPLIGHT_NATIVE_MMQ_FORMATS` without `q4z_g32` restores the old path (the "before" runs below).
+
+**Kernels** (`BenchTests.MatMulPrefill`, `SHARPLIGHT_BENCH=1 SHARPLIGHT_BENCH_TYPES=q4z_g32,q4z_g128,q4_k SHARPLIGHT_BENCH_ROWS=n
+SHARPLIGHT_BENCH_SHAPES="5120,17408;17408,5120;5120,6144" SHARPLIGHT_TEST_PROVIDER=cuda`, ms, before → after):
+
+| rows | shape | q4z_g32 | q4z_g128 | q4_k (reference) |
+|---:|---|---:|---:|---:|
+| 128 | 5120→17408 | 0.148 → 0.072 | 0.164 → 0.096 | 0.074 |
+| 128 | 17408→5120 | 0.123 → 0.078 | 0.131 → 0.095 | 0.079 |
+| 512 | 5120→17408 | 0.538 → 0.293 | 0.566 → 0.371 | 0.300 |
+| 512 | 17408→5120 | 0.481 → 0.261 | 0.496 → 0.332 | 0.266 |
+| 2048 | 5120→17408 | 1.723 → 0.959 | 1.673 → 1.232 | 0.996 |
+| 2048 | 17408→5120 | 1.832 → 1.039 | 1.828 → 1.344 | 1.070 |
+| 2048 | 5120→6144 | 0.741 → 0.383 | 0.697 → 0.492 | 0.393 |
+
+In the model (2,048-row step, `SHARPLIGHT_CUDA_PROFILE=1`, µs per launch): gate / up dual 3,230 → 2,461 (staged) → 1,928 (raw ring), down
+1,692 → 948, [6144 → 5120] 680 → 338; the step's GPU time 516.9 → 323.9 ms. The raw ring is bit-identical to the staged form (PplBench
+logit dumps: KL 0, max |diff| 0).
+
+**Models** (`sharplight --bench N --ctx N+256`, best prefill tok/s, before → after; decode tok/s at depth N):
+
+| model | pp512 | pp4K | pp16K | pp32K | tg512 | tg32K |
+|---|---:|---:|---:|---:|---:|---:|
+| Qwen3.8-27B-AWQ-INT4 | 3,557 → 6,062 (1.70x) | 3,945 → 6,144 (1.56x) | 3,757 → 5,718 (1.52x) | 3,534 → 5,248 (1.48x) | 80.7 → 80.2 | 72.4 → 72.8 |
+| gemma-4-E4B-it-qat-w4a16-ct | 28,893 → 39,962 (1.38x) | 36,582 → 56,315 (1.54x) | | | 272.9 → 273.0 | |
+
+The issue's ratios against vLLM were measured on the RTX PRO 6000; at these speed-ups the AWQ row should sit above vLLM's Marlin there
+(0.80-0.86x x 1.48-1.70x), which the #1292 matrix re-run will show.
+
+**Quality** (PplBench, wikitext-2, `--seq 2048 --chunk 2048 --tokens 16384`, no BOS): Qwen3.8-27B-AWQ-INT4 5.5028 → 5.5009 (top-1 agreement
+of the logits 99.4 %, mean KL 4.2e-4: 8-bit activations); E4B W4A16 102.03 → 102.34 (+0.3 %).
+
+All runs on the RTX 5090 (32 GB) at b91517da plus the change; "before" = the same build with `SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q6_k,q8_0,iq4_nl,iq4_xs`.
+
+## 400. bf16 delta-rule output on Qwen3.8-27B-FP8 (#1253, Blackwell re-measure of §367 / #1229): with the RTX PRO 6000's 128 MB L2 the f32 output of a ≤ 2,048-row step is read from L2 anyway — gated norm only −1.1 µs per layer at 2,048 rows, state pass +4.6 µs (8 sequences), net +0.16 ms per step; at 4,096 rows the norm gains 12.4 µs and the switch pays (−0.5 ms). Step GPU min unchanged within noise at every size; proposed: bf16 only when the norm's input planes exceed the L2 (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+Issue #1253. fedora-blackwell, RTX PRO 6000 Blackwell Max-Q (300 W, driver 610.57.04), main at 5860b2ca (with #1229's bf16 output, #1247's bf16 z gate,
+#1248, #1228's one-part rule and #1215's subgroup norm), Release BatchBench. Every run pairs `SHARPLIGHT_DELTA_OUT_BF16=1` and `=0` within a round, odd
+rounds on first, even rounds off first (the Max-Q clocks drift the step within a round, §395). Raw data: [`bench/results/s1253/`](../bench/results/s1253)
+(`prof/`: 2,048-row step, 8 rounds; `rows/`: 512 / 1,024 / 4,096 rows, 4 rounds; `bench/`: BenchTests, 4 rounds; `parse.py` makes the tables below).
+
+### 400.1 The model: per-layer kernels and the step
+
+BatchBench `--mixed 0+<len>x<seqs> --profile 0` as `s1021/profile.sh` (ONLY=sl). Per-launch means over 48 GDN layers x 10 steps, µs, off → on, and the
+median of the paired on − off differences over the rounds (spread in brackets). Step: unprofiled GPU min.
+
+| step rows (prompts) | gated norm `RmsNorm+fused[Silu,Mul]` | state pass `delta_chunk_rows` | net per layer | x 48 layers | step GPU min, on − off |
+|---|---:|---:|---:|---:|---:|
+| 512 (2 x 256) | 13.7 → +0.3 (−0.1…+0.3) | 39.1 → **+2.2** (+2.0…+2.5) | +2.5 | +0.12 ms | −0.5 ms (−1.1…+1.3) |
+| 1,024 (4 x 256) | 22.7 → +0.0 (−0.7…+0.1) | 70.1 → **+3.7** (+0.3…+4.5) | +3.7 | +0.18 ms | (−0.6…+4.2, one outlier round) |
+| 2,048 (8 x 256) | 47.8 → **−1.1** (−1.9…−0.9) | 114.9 → **+4.6** (+3.0…+5.0) | +3.4 | +0.16 ms | −0.3 ms (−3.4…+1.4) |
+| 4,096 (8 x 512) | 106.2 → **−12.4** (−15.1…−12.2) | 229.4 → +1.5 (−5.1…+1.8) | −10.8 | −0.52 ms | −1.5 ms (−14…+19) |
+
+`delta_chunk_prep` and `conv1d_tokens` do not move (±0.5 µs). The 2,048-row step is 268-280 ms GPU min over the 8 rounds (drift), so neither the
++0.16 ms loss at ≤ 2,048 rows nor the −0.5 ms gain at 4,096 is visible in the step: the switch is worth ≤ 0.1 % of the 27B's prompt step either way.
+
+Against §351 (norm 110-120 µs per layer, vLLM's fused norm + quant 26 µs): the norm is now 46.6 µs with the switch, 47.8 without. Almost all of that
+came from #1215's subgroup rows (§395: 129 → 55 µs) and #1247's bf16 z, not from this switch. The remaining 1.8x to vLLM is not plane width: at
+2,048 rows the norm reads 25 MB of bf16 output + 25 MB of bf16 z and writes 12.6 MB of E4M3, which at 46.6 µs is 1.35 TB/s, from L2.
+
+### 400.2 The kernel bench
+
+BenchTests `DeltaRuleIntoGatedNorm` (now T = 256 / 512 / 1,024 / 2,048 / 4,096). Per-launch minima, µs, ranges over 4 alternated runs, off / on:
+
+| T | state pass (`delta_chunk_rows`) | gated norm |
+|---:|---:|---:|
+| 256 | 47.0-47.6 / 46.8-47.0 | 6.0-6.1 / 6.1-6.2 |
+| 512 | 93.6-97.2 / 94.0-94.3 | 9.8-10.0 / 10.0-10.2 |
+| 1024 | 188.3-191.2 / 185.9-188.4 | 18.9-20.1 / 19.5-20.2 |
+| 2048 | 362.2-364.9 / 360.5-362.7 | 48.7-49.2 / 38.6-40.7 |
+| 4096 | 712.4-716.8 / 710.7-716.5 | 119.1-120.4 / 88.2-89.9 |
+
+Here the state pass shows no bf16-store cost, unlike §367's RTX 4090 (+10 µs at 2,048). The bench is one sequence: 48 heads over 188 SMs, a long
+serial chain of chunks, latency-bound, so the stores hide. The model's 8 sequences fill the GPU (384 head blocks, 8-warp blocks since §358) and
+there the bf16 form is +2-5 µs per layer. The bench's norm gains 10 µs at 2,048 rows because its z is an f32 input: o + z are 100 MB in f32 and
+75 MB with bf16 o. In the model z is already bf16 (#1247), so the norm's inputs are 75 → 50 MB, both inside the 128 MB L2.
+
+### 400.3 When bf16 pays: the L2, not the row count
+
+The norm gains only once its input planes (delta-rule output + z) no longer fit in the L2 (sizes in 10^6 bytes, L2 72 MiB = 75.5 MB, 128 MiB = 134 MB). The measured points fit that rule on both GPUs:
+
+| GPU (L2) | case | norm inputs f32 o / bf16 o | norm gain |
+|---|---|---:|---:|
+| RTX 4090 (72 MB) | §367 bench, 512 rows (f32 z) | 25 / 19 MB | none |
+| RTX 4090 (72 MB) | §367 bench, 2,048 rows (f32 z) | 101 / 75 MB | −37 µs |
+| RTX PRO 6000 (128 MB) | model, ≤ 2,048 rows (bf16 z) | ≤ 75 / 50 MB | 0 to −1 µs |
+| RTX PRO 6000 (128 MB) | bench, 2,048 rows (f32 z) | 101 / 75 MB | −10 µs |
+| RTX PRO 6000 (128 MB) | model, 4,096 rows (bf16 z) | 151 / 101 MB | −12 µs |
+
+Proposed threshold: store bf16 when the f32 output plus z at its stored width exceeds the device's L2 — rows x value heads x head dim x (4 + z bytes)
+> L2 bytes. On the 27B with bf16 z (48 x 128 x 6 bytes per row) that is > 2,048 rows on the RTX 4090 (72 MiB: a 2,048-row step sits exactly at the
+boundary) and > ~3,640 rows on the RTX PRO 6000 (128 MiB). It needs an L2 size in the lowering
+(`DeltaOutputBf16MinRows` is a fixed 17 rows today) and a re-check on the 4090 with the model-shaped (multi-sequence, bf16 z) bench: follow-up #1347.
+The stakes are small (≤ 0.2 ms of a 270 ms step), but below the threshold the switch is also not free in quality (§392 / §393: +0.57 % PPL on
+Qwen3.8-27B-NVFP4, +0.07 % on Qwen3.5-0.8B-FP8), so restricting it to where it pays is the better default.
+
+```bash
+bench/results/s1253/prof.sh 8                           # 2,048-row step, on / off alternated, 8 rounds
+bench/results/s1253/rows.sh 4                           # 512 / 1,024 / 4,096 rows
+python3 -I bench/results/s1253/parse.py bench/results/s1253/prof sl_prompt2048 8
+python3 -I bench/results/s1253/parse.py bench/results/s1253/rows sl_512x8 4
+SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH=1 SHARPLIGHT_DELTA_OUT_BF16=0|1 dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll \
+  -method Sharplight.Vulkan.Tests.BenchTests.DeltaRuleIntoGatedNorm
 ```
