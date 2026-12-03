@@ -1,0 +1,16 @@
+done qwen38-27b-fp8
+11:57:00 gap gap_27b sharplight qwen38-27b-fp8 try 1
+rc=0
+foreign mean max secs: 1.5 12 17
+11:58:22 gap gap_27b vllm qwen38-27b-fp8 try 1
+rc=0
+foreign mean max secs: 0.3 10 64
+ALLDONE
+12:01:23 serve serve_27b sharplight qwen38-27b-fp8 try 1
+rc=0
+foreign mean max secs: 0.1 10 139
+12:04:40 serve serve_27b vllm qwen38-27b-fp8 try 1
+rc=0
+foreign mean max secs: 0.4 11 148
+ALLDONE
+ALLDONE

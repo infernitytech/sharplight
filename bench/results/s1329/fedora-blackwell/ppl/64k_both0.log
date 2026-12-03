@@ -1,0 +1,35 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+sequence 0: 1023 tokens, mean NLL 1.66667, PPL 5.2945
+sequence 1: 1023 tokens, mean NLL 2.01773, PPL 7.5212
+sequence 2: 1023 tokens, mean NLL 1.92312, PPL 6.8422
+sequence 3: 1023 tokens, mean NLL 1.86645, PPL 6.4653
+sequence 4: 1023 tokens, mean NLL 1.82037, PPL 6.1741
+sequence 5: 1023 tokens, mean NLL 0.98276, PPL 2.6718
+sequence 6: 1023 tokens, mean NLL 1.51047, PPL 4.5288
+sequence 7: 1023 tokens, mean NLL 1.65780, PPL 5.2478
+sequence 8: 1023 tokens, mean NLL 2.13108, PPL 8.4240
+sequence 9: 1023 tokens, mean NLL 1.85357, PPL 6.3826
+sequence 10: 1023 tokens, mean NLL 1.79061, PPL 5.9931
+sequence 11: 1023 tokens, mean NLL 2.33702, PPL 10.3503
+sequence 12: 1023 tokens, mean NLL 1.88136, PPL 6.5624
+sequence 13: 1023 tokens, mean NLL 1.92523, PPL 6.8567
+sequence 14: 1023 tokens, mean NLL 1.89997, PPL 6.6857
+sequence 15: 1023 tokens, mean NLL 2.43782, PPL 11.4481
+sequence 16: 1023 tokens, mean NLL 1.98109, PPL 7.2507
+sequence 17: 1023 tokens, mean NLL 2.10388, PPL 8.1979
+sequence 18: 1023 tokens, mean NLL 1.73009, PPL 5.6411
+sequence 19: 1023 tokens, mean NLL 1.28355, PPL 3.6094
+sequence 20: 1023 tokens, mean NLL 1.92631, PPL 6.8641
+sequence 21: 1023 tokens, mean NLL 1.90302, PPL 6.7061
+sequence 22: 1023 tokens, mean NLL 1.96990, PPL 7.1700
+sequence 23: 1023 tokens, mean NLL 1.90426, PPL 6.7144
+sequence 24: 1023 tokens, mean NLL 2.09705, PPL 8.1421
+sequence 25: 1023 tokens, mean NLL 1.74528, PPL 5.7275
+sequence 26: 1023 tokens, mean NLL 2.38034, PPL 10.8086
+sequence 27: 1023 tokens, mean NLL 2.20710, PPL 9.0893
+sequence 28: 1023 tokens, mean NLL 1.92288, PPL 6.8406
+sequence 29: 1023 tokens, mean NLL 1.74025, PPL 5.6988
+sequence 30: 1023 tokens, mean NLL 1.53022, PPL 4.6192
+sequence 31: 1023 tokens, mean NLL 1.38446, PPL 3.9927
+32 sequences of 2048 tokens (65536 tokens of text), steps of 2048 rows: 32736 predictions, mean NLL 1.85974, PPL 6.4221
+argmax hash 40c477c2b1b4ac55

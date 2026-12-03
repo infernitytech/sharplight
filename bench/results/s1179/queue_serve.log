@@ -1,0 +1,12 @@
+09:08:51 serve serve sharplight qwen3-8b-fp8 try 1
+rc=0
+foreign mean max secs: 0.3 6 19
+09:09:46 serve serve vllm qwen3-8b-fp8 try 1
+rc=0
+foreign mean max secs: 5.5 25 22
+09:15:41 serve serve sharplight qwen38-27b-fp8 try 1
+rc=0
+foreign mean max secs: 1.7 14 63
+09:22:31 serve serve vllm qwen38-27b-fp8 try 1
+rc=130
+foreign mean max secs: 1.8 12 61

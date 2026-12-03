@@ -1,0 +1,4 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 49649 MiB, 80.85 W, 2280 MHz, 13365 MHz, 69, P1
+2968, other, 167 MiB
+4759, other, ?
+345062, <repo>/bench/../samples/Sharplight.C
