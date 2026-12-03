@@ -37520,3 +37520,61 @@ dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll <Qwen3.5-0.8B-FP8> --
 dotnet bench/PplBench/bin/Release/net11.0/PplBench.dll <model> --provider cuda --text ~/data/wikitext2_test.txt --seq 2048 --chunk 2048 \
   --tokens 65536 --dump <out.f16> --toggle SHARPLIGHT_GEMM_OUT_BF16=0|1
 ```
+
+## 371. Narrow f16 products at prompt sizes on the f16 GEMM's decode form (#1283, follow-up of §362 / #1219): no K split, no reduction — [5120 → 96] (Qwen3.8-27B's merged β / α) at 2,048 rows 28.7 + 5.4 → 27.6 µs, [1024 → 32] (Qwen3.5-0.8B's) 12.3 + 2.8 → 7.2 µs; Qwen3.5-0.8B 2,048-row step 19.78-19.79 → 19.70 ms GPU (RTX 4090, CUDA) (2026-12-03)
+
+§362 found the merged β / α product of Qwen3.8-27B-FP8 (`[5120→96]` f16, #1214) on gemm_cm2 with 16 K splits: 37 µs + 6 µs `splitk_reduce`
+per layer on the RTX PRO 6000, vLLM 21.8 µs. gemm_cm2's tiles are 128 weight rows wide. 96 outputs fill three quarters of one, so 2,048 rows
+give 16 tiles, and only a deep K split (5 K steps per workgroup) fills the GPU.
+
+**What limits it (RTX 4090, `BenchTests.MatMulPrefill`, min µs).** The decode form of `gemm_f16_native.cu` (`H_CFG 2`: 64 tokens x 32
+weight rows, 4 warps, four `cp.async` stages, no K split) already serves f16 products of 33-64 rows. Grown to every row count, it runs
+`[5120→96]` in 26.6-27.6 µs whether it has 6 blocks (128 rows) or 96 (2,048 rows). Its time is K/64 x ~0.33 µs and does not depend on rows,
+stages (4 / 6 / 8: 27.6 / 28.7 / 27.6) or warps (8 warps of 16 x 16: 27.6). So it is bound by one block's rate on its SM: 64 x 32 x 64
+products per 0.33 µs ≈ 0.8 TFLOPS, 60 % of an SM's f16 rate with f32 sums. Other tiles were slower: 16 columns (192 blocks, x read six times)
+38.6 µs, 64 / 96 / 128 columns (fewer blocks) 48 / 72 / 82 µs, the prompt tiles' stream-K 35.8 µs. gemm_cm2 on 64-token tiles split 4 is 29.3 + 3.1 µs.
+
+**Change.** `UseNativeF16Narrow` / `NativeF16NarrowFaster` (GraphLowerer.NativeGemm.cs): f16 weights (bf16 stored as f16) with at most 128
+outputs, read by the f16 copy of x, take the decode form's 64 x 32 tiles for the batches past 64 rows that gemm_cm2 would split over K, when
+an estimate in 64 x 32 tile K steps says so: whole waves of narrow blocks (at most two) x K / 64 < the split tiles' padded steps / SMs + 24.
+The 24 steps are the split launches' fixed cost, fitted on the rows below. One launch replaces the split GEMM and its reduction (label
+`native narrow`; a bias row and a row-ranged x copy's scales go into the store as in the decode form). `SHARPLIGHT_NATIVE_F16_NARROW=0` turns it
+off, `=1` takes every such batch. Batches of up to 64 rows keep gemm_cm2's 32 / 64-token split tiles, which won there (48-64 rows: 9.2-11.2 µs
+against 26.6-30.6 for `[5120→96]` / `[5120→128]`).
+
+**Isolated products** (RTX 4090, f16, GEMM + reduction min µs, `bench/results/s1283/sweep.sh`; split = `SHARPLIGHT_NATIVE_F16_NARROW=0`, the
+second number is the estimate's choice, **bold** where it took the narrow form):
+
+| rows | [5120→96] | [5120→128] | [5120→64] | [4096→48] | [2048→32] | [1024→32] |
+|---:|---|---|---|---|---|---|
+| 128 | 20.0 / 19.1 | 16.3 / 17.1 | 18.3 / 18.4 | 15.1 / 15.2 | 14.3 / 14.3 | 14.3 / **6.9** |
+| 512 | 20.4 / 20.4 | 18.5 / 18.5 | 19.3 / 19.3 | 16.2 / 16.0 | 14.3 / 14.3 | 14.3 / **7.0** |
+| 1,024 | 22.3 / 22.2 | 21.5 / 21.5 | 20.5 / 20.4 | 17.4 / 17.4 | 15.1 / **12.3** | 14.3 / **7.2** |
+| 2,048 | 33.8 / **27.6** | 36.5 / **31.6** | 31.7 / **26.6** | 25.3 / **24.2** | 16.1 / **12.3** | 14.3 / **7.2** |
+| 4,096 | 61.1 / **50.2** | 62.4 / **60.3** | 56.3 / **37.1** | 41.8 / **38.5** | 23.6 / **12.9** | 15.2 / **7.2** |
+| 8,192 | 124.9 / 124.9 | 129.8 / 129.3 | 117.0 / **89.9** | 78.9 / **74.8** | 39.4 / **16.4** | 23.6 / **10.0** |
+
+No cell got slower. The misses are small: `[2048→32]` at 128-512 rows (narrow 12.3 against 14.3) and `[5120→96]` at 8,192 rows (three waves,
+a tie with split-K).
+
+**Qwen3.5-0.8B bf16** (18 GDN layers, β / α merged to `[1024→32]`; BatchBench 2,048-row step = 8 prompts of 256, two alternated runs each):
+
+| | narrow off | narrow (default) |
+|---|---:|---:|
+| β / α per layer (mean µs) | 13.4 + 2.9 reduce | 9.7 |
+| dispatches per step | 348 | 330 |
+| step GPU min (ms) | 19.78-19.79 | 19.70 |
+| step wall min / median (ms) | 21.43-21.54 / 21.67-21.70 | 21.44-21.51 / 21.57-21.59 |
+
+The Qwen3.8-27B-FP8 step and the estimate on 188 SMs (it may keep split-K for `[5120→96]` at 2,048 rows there: 96 blocks for 188 SMs) are
+#1304 (RTX PRO 6000).
+
+**Tests** (RTX 4090, CUDA): `CudaCodeTests.NativeF16NarrowGemmMatchesTheCpu` (new) checks 96 / 40 outputs at 2,000 / 2,048 rows with and
+without a bias row. It compares against the CPU (2e-3) and the generated split-K GEMM (1e-4), and requires a `native narrow` launch and no
+split-K launch. It fails with `SHARPLIGHT_NATIVE_F16_NARROW=0`.
+
+```bash
+RLIST="128 512 1024 2048 4096 8192" bench/results/s1283/sweep.sh | sort -k3,3n -k4,4 -s
+dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll ~/models/hf/Qwen3.5-0.8B --provider cuda --slots 64 --ctx 512 --batch 2048 \
+  --mixed 0+256x8 [--profile 0] [--toggle SHARPLIGHT_NATIVE_F16_NARROW=0]
+```
