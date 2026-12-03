@@ -8,4 +8,46 @@
     <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Distributed.Worker.SegmentWorkerOptions.get_ExpertCacheBytes</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Distributed.Worker.SegmentWorkerOptions.get_ExpertsOnDisk</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Distributed.Worker.SegmentWorkerOptions.get_ReservePerDevice</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Distributed.Worker.SegmentWorkerOptions.set_ExpertCacheBytes(System.Nullable{System.Int64})</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Distributed.Worker.SegmentWorkerOptions.set_ExpertsOnDisk(System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Distributed.Worker.SegmentWorkerOptions.set_ReservePerDevice(System.Nullable{System.Int64})</Target>
+    <Left>lib/net11.0/Sharplight.Distributed.dll</Left>
+    <Right>lib/net11.0/Sharplight.Distributed.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
 </Suppressions>
