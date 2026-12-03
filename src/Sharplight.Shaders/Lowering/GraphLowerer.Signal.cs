@@ -9,15 +9,31 @@ internal sealed partial class GraphLowerer
     private const long MaxDeviceDftLength = 1 << 16;
 
     /// <summary>
-    /// Dft (see <c>StandardOps.Dft</c>) as a direct transform: one thread per (row, output bin) sums the L input terms with the twiddle
+    /// Dft (see <c>StandardOps.Dft</c>): the workgroup FFT (<see cref="LowerDftFft"/>) for lengths up to <see cref="MaxFftDftLength"/>
+    /// whose prime factors are 2, 3, 5 and 7, the direct transform (<see cref="LowerDftDirect"/>) otherwise.
+    /// </summary>
+    private void LowerDft(Node n)
+    {
+        var x = AsDenseF32(Ref(n.Inputs[0]), "dft");
+        if (!DiagnosticSwitches.DirectDft && FftRadices(n.Attributes.Get<long>("length")) is { } radices
+            && n.Attributes.Get<long>("out_bins") <= n.Attributes.Get<long>("length") && (x.Symbol is null || x.Rank > 2))
+        {
+            LowerDftFft(n, x, radices);
+            return;
+        }
+
+        LowerDftDirect(n, x);
+    }
+
+    /// <summary>
+    /// Dft as a direct transform: one thread per (row, output bin) sums the L input terms with the twiddle
     /// angle 2π·(k·n mod L)/L (exact index arithmetic, quadrant-reduced angle, compensated f32 sums; the CPU provider runs an FFT in f64; #818:
     /// the unreduced angle and plain sums missed Whisper's log-mel bound on Metal in quiet low bins). The inverse of a one-sided
     /// spectrum (<c>real_output</c>) reads the Hermitian extension of the input bins on the fly, as numpy's irfft does.
     /// </summary>
-    private void LowerDft(Node n)
+    private void LowerDftDirect(Node n, TensorRef x)
     {
         var a = n.Attributes;
-        var x = AsDenseF32(Ref(n.Inputs[0]), "dft");
         var y = Produce(n.Output);
         long length = a.Get<long>("length");
         long outBins = a.Get<long>("out_bins");

@@ -32598,6 +32598,46 @@ threads, so host times vary 1.5-2x; CPU rows of these runs are not comparable to
 - The GPU graph is still the direct O(L²) `Dft` (2048 × 201 × 400 terms per Whisper pass); an FFT form would widen the margin, mostly on
   Vulkan / Metal.
 
+### 301.5 GPU `Dft` as a double-f32 mixed-radix FFT (#1022) (2026-12-03)
+
+fedora-blackwell, main `0f2dce5e` + #1022, Vulkan only (this session had no NVIDIA GPU): the Ryzen 9 9950X's integrated GPU (RADV
+RAPHAEL_MENDOCINO, 2 CUs, `SHARPLIGHT_VK_DEVICES=1`) and llvmpipe (`SHARPLIGHT_VK_DEVICES=2`). `SHARPLIGHT_DFT_DIRECT=1` restores the direct kernel
+of §301.3 / §301.4 for the A/B.
+
+`GraphLowerer.Fft.cs` lowers every `Dft` of length 2..1024 whose prime factors are 2, 3, 5, 7 (Whisper 400 = 4·4·5·5, NeMo 512 = 4⁴·2, the
+vocoders' iSTFTs) to a self-sorting Stockham FFT: one workgroup per row, the row in workgroup memory, one pass per radix (radix 2 / 4 multiply by ±i
+only, odd radices pair terms r and R − r), twiddles from a constant table rounded from f64 (no device sin / cos, #817). Other lengths (1500, 1280,
+2048, large prime factors) keep the direct kernel. A plain-f32 FFT was not accurate enough: its ~eps·‖x‖ per pass is more than the compensated
+direct sum leaves (Whisper 128 mels, 3 s: 2.68e-5 against the 2.76e-5 bound on llvmpipe). So every value is a double-f32 (hi + lo: TwoSum with
+`precise` sums, TwoProduct on `fma`). That is ~10x fewer operations than the direct sum at L = 400 and 16 KiB of workgroup memory at L = 1024.
+
+`GraphMatchesHost`, max abs error to the host extractor, 3 s / 47 s (the CPU graph's own error for reference):
+
+| Front end | CPU graph | RADV direct | RADV FFT | llvmpipe direct | llvmpipe f32 FFT | llvmpipe FFT | Bound |
+|---|---|---|---|---|---|---|---|
+| Whisper 80 mels | 3.99e-6 / 3.81e-6 | 4.59e-6 / 1.96e-5 | 3.99e-6 / 3.87e-6 | 4.71e-6 / 1.96e-5 | 8.82e-6 / 2.16e-5 | 3.4e-6 / 6.97e-6 | 2.66e-5 |
+| Whisper 128 mels | 6.62e-6 / 8.23e-6 | 9.95e-6 / 2.21e-5 | 6.62e-6 / 7.99e-6 | 1.01e-5 / 2.22e-5 | 2.68e-5 / 2.5e-5 | 1.31e-5 / 1.17e-5 | 2.76e-5 |
+| NeMo | 3.93e-6 / 9.54e-6 | 8.82e-6 / 1.86e-5 | 4.05e-6 / 9.3e-6 | 9.06e-6 / 1.79e-5 | 1.23e-5 / 3.22e-5 | 6.08e-6 / 1.43e-5 | 1e-3 |
+| GigaAM | 2.48e-5 / 4.2e-5 | 6.77e-5 / 2.52e-4 | 2.38e-5 / 4.29e-5 | 6.77e-5 / 2.5e-4 | 3.34e-5 / 1.54e-4 | 2.86e-5 / 6.58e-5 | 5e-3 |
+
+On RADV the GPU graph now matches the host as closely as the CPU graph (f64 FFT) does: the `Dft` no longer adds error. `DeviceExtendedOpsTests`
+(`LongRealDft_MatchesCpu` on the direct fallback, the new `FftDft_MatchesCpu` on radices 2-7, inverse, zero padding, one-sided and real
+output, bound 1e-5) pass on both devices. `MetalCodeTests` / `CudaCodeTests.ProfileDeviceCompilesTheDftFft` compile the kernels to MSL and PTX
+(`fma.rn.f32`).
+
+`FeatureTime` (best of 5), graph ms direct → FFT; host and CPU graph ms of the same runs:
+
+| Front end | Recording | Host | CPU graph | RADV direct → FFT | llvmpipe direct → FFT |
+|---|---|---|---|---|---|
+| Whisper | 30 s | 12.0-13.2 | 13.2 | 148.6 → 15.8 | 52.0 → 15.1 |
+| Whisper | 10 min | 126-135 | 84.4 | 1520.7 → 158.3 (9.6x) | 589.4 → 158.1 (3.7x) |
+| NeMo | 30 s | 9.7-10.5 | 6.1 | 123.3 → 12.0 | 63.1 → 14.3 |
+| NeMo | 10 min | 189-195 | 95.9 | 1847.6 → 179.7 (10.3x) | 988.6 → 244.7 (4.0x) |
+
+- On this 2-CU iGPU the `Dft` has stopped being the bottleneck: the graph is at the host's speed, and the rest of the pass (framing, power, mel
+  MatMul, log) dominates. The discrete GPUs of §301.3 / §301.4 (Metal ~5.5 / 8.3 ms per 2048-frame pass, RTX 4090 Vulkan) still need measuring
+  before Graph can become the default beyond CUDA. The default (`AudioFeatureExtraction.Auto`: graph on CUDA only) is unchanged.
+
 ## 302. Metal K-quant decode steps of 3-8 rows (#800): the int-dot matvec stops at 2 rows (Q8_0: 4), the f32 matvec takes 3-8 — Llama-3.1-8B Q4_K_M 3 / 4 / 5 / 8 rows 432 / 438 / 1060 / 1038 → 42.5 / 48.0 / 54.6 / 77.3 ms, 8 concurrent chats 7.3 → 59.4 completion tok/s (llama.cpp server 113-118) (Apple M6, Metal) (2026-12-02)
 
 Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet. Sharplight main `f9296083` + #800.

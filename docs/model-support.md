@@ -2629,7 +2629,8 @@ How it is built (2026-11-15):
   the `GraphFeatures…` theories of the Whisper / Parakeet / GigaAM parity classes; on CUDA, Vulkan and Metal within the same bounds, #817 /
   #818). The default `Auto` (#817) takes the graph when the model's first device is a CUDA GPU (1.3-9x faster than the host on an RTX 4090)
   and the host otherwise: Vulkan's graph is 0.7-3.2x (long Whisper recordings lose in 2 of 5 rounds), Metal's is slower than the CPU graph, and on the CPU
-  the graph does not win every case (benchmarks §301-301.4).
+  the graph does not win every case (benchmarks §301-301.4; those GPU rows predate the FFT form of the GPU `Dft`, #1022 / §301.5, 9.6-10x faster
+  on a Radeon iGPU, not yet measured on discrete Vulkan / Metal GPUs).
   Recognition: `EncoderDecoderSpeechRecognizer`: language detection,
   transcribe / translate, greedy, sampled or beam-search decoding with the timestamp rules (`SpeechRecognitionOptions.BeamSize`;
   `SpeechBeamSearch` follows transformers' `num_beams` selection and length normalization, and evaluates the beams on the single KV
