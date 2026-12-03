@@ -9,7 +9,7 @@ public static class SpanScorerDecisions
         /// Answers typed questions about a state: renders the prompts in the scorer's <see cref="ISpanScorer.DecisionFormat"/> (or
         /// <paramref name="format"/>; <see cref="DecisionPrompts.Render"/>), scores each and turns the scores into answers
         /// (<see cref="DecisionPrompts.Answer"/>). Clef answers every question in one forward pass, Decision 2.0 one pass per question.
-        /// The probabilities are not calibrated (temperature 1, no score biases).
+        /// The probabilities are calibrated with the model's <see cref="ISpanScorer.DecisionCalibration"/> (score biases, temperatures) as llama.cpp does.
         /// </summary>
         /// <param name="request">The state and the questions.</param>
         /// <param name="format">The prompt format, or <see langword="null"/> for the scorer's.</param>
@@ -36,7 +36,7 @@ public static class SpanScorerDecisions
                 {
                     int qi = prompt.Questions[k];
                     var scores = Enumerable.Range(0, result.Scores.Count).Where(i => result.OptionQuestions[i] == k).Select(i => result.Scores[i]).ToArray();
-                    answers[qi] = DecisionPrompts.Answer(f, request.Questions[qi], prompt.Options[k], scores);
+                    answers[qi] = DecisionPrompts.Answer(f, request.Questions[qi], prompt.Options[k], scores, scorer.DecisionCalibration);
                 }
             }
 

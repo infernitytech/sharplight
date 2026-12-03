@@ -14,6 +14,10 @@ Gated DeltaNet prompt steps (#1214, docs/notes/gpu-common.md): narrow sibling pr
   and a pre-norm read by fp8 and 16-bit GEMMs writes both activation copies itself (no `quantize_fp8` / `to_f16` launches). Qwen3.5-0.8B-FP8,
   2,048-row prompt step on an RTX 4090: 414 → 342 launches, β / α + conversions 0.75 → 0.32 ms (profiled); logits bit-identical.
 
+Calibrated typed decisions (#1203, docs/api-overview.md "Typed decisions"): `/v1/systemone` and `ISpanScorer.DecideAsync` apply the model's
+  score biases (Decision 2.0's `score_bias.json`, GGUF `decision.score_bias.*`) and answer temperatures (GGUF `decision.temperature.*`) as
+  llama.cpp does; `ISpanScorer.DecisionCalibration` exposes them, `DecisionPrompts.Answer` takes them.
+
 CLI on the public API (#1198): plain `sharplight -p ...` generation runs through a one-slot `InferenceEngine` (as `--speculate-*` already did)
   and `--image` through a `ModelService` chat (reasoning of `--think` goes to stderr, as with `--audio`); `--bench`, `--logits` and `--trace`
   moved into `samples/Sharplight.Cli.Diagnostics`, which replaces `Sharplight.Cli` in Sharplight.Core's `InternalsVisibleTo`.

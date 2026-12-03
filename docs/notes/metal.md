@@ -80,7 +80,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   16-key tiles, scores / softmax in threadgroup memory, above head size 256 f32 queries from device memory, `FM_TQD`); `SHARPLIGHT_ATTN_FM_TM=0`,
   `_CFG=bq,bk[,qdev]`. Prelude templates deduce sizes from Slang's emitted array types (`array<array<T, B>, A>`; Slang spells a `T[A][B]`
   parameter `T[B][A]`); `$G` generic splicing crashes slangc. Size thread arrays for a destination cooperative tensor's real capacity
-  (`bench/results/s315/capacity.swift`), not M·N / threads.
+  (`bench/results/s315/capacity.swift`), not M·N / threads; `fm` NaN-fills elements past `FMT_CAP` (`sl_fmt_cap_guard`, #913) so a chip with a
+  larger capacity fails loudly (NaN output) — NaN from every `fm` case on a new chip means: re-run capacity.swift and widen `FMT_CAP`.
   #910 (benchmarks §348): `FMT_KVDEV` reads K / V from device memory (f16 caches; quantized ones through `fm_kv16`'s f16 copy by key position,
   single-run prompt steps only: the converted `fm` variant and the pass share `Frag8ConvertWhen`), `FM_TQD=2` an f16 query copy at head size
   512. Pitfalls met: without the K / V staging loop the staged queries need a barrier of their own before the first product; a 32-key score
