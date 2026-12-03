@@ -63,8 +63,18 @@ internal sealed record AudioTowerParameters
     /// </summary>
     public const string ChunkedWhisper = "whisper-chunked";
 
-    /// <summary>Whether the tower is chat audio input of a language model (<see cref="PooledWhisper"/>, <see cref="ChunkedWhisper"/>, <see cref="WaveformFrames"/>), not a speech recognizer's.</summary>
-    public bool IsChatInput => Tower is PooledWhisper or ChunkedWhisper or WaveformFrames;
+    /// <summary>
+    /// The value of <c>audio.tower</c> for Gemma 4 E2B / E4B's conformer (<c>gemma4a</c>, <see cref="Gemma4AudioTowerGraph"/>): a log-mel front end
+    /// (<see cref="Speech.Gemma4AudioFeatures"/>), two strided 3×3 convolutions with channel LayerNorms and ReLU, then <see cref="Layers"/> conformer blocks
+    /// (two half-step SiLU FFNs, chunked local self-attention with relative positions and a logit soft cap, a causal depthwise convolution
+    /// module), an output projection, a weightless RMS norm and <c>projector.weight</c>. Recordings are encoded in independent segments of
+    /// <see cref="WindowFrames"/> log-mel frames (30 s). Keys: <c>audio.layer_count</c>, <c>audio.hidden_size</c>, <c>audio.head_count</c>,
+    /// <c>audio.mel_bins</c>, optional <c>audio.norm_eps</c> (default 1e-6), <c>audio.sample_rate</c> (16000), <c>audio.window_frames</c> (3000).
+    /// </summary>
+    public const string Gemma4Conformer = "gemma4-conformer";
+
+    /// <summary>Whether the tower is chat audio input of a language model (<see cref="PooledWhisper"/>, <see cref="ChunkedWhisper"/>, <see cref="WaveformFrames"/>, <see cref="Gemma4Conformer"/>), not a speech recognizer's.</summary>
+    public bool IsChatInput => Tower is PooledWhisper or ChunkedWhisper or WaveformFrames or Gemma4Conformer;
 
     /// <summary>The sample rate of the waveform the <see cref="WaveformFrames"/> tower takes (<c>audio.sample_rate</c>, default 16000).</summary>
     public int SampleRate { get; init; } = 16000;
@@ -143,9 +153,14 @@ internal sealed record AudioTowerParameters
             return null;
         }
 
-        if (tower is not (ChunkedConv2d or Whisper or Causal or PooledWhisper or ChunkedWhisper or WaveformFrames))
+        if (tower is not (ChunkedConv2d or Whisper or Causal or PooledWhisper or ChunkedWhisper or WaveformFrames or Gemma4Conformer))
         {
             throw new NotSupportedException($"{src.Architecture}: unknown audio tower '{tower}'.");
+        }
+
+        if (tower == Gemma4Conformer)
+        {
+            return Gemma4ConformerFrom(src);
         }
 
         if (tower == WaveformFrames)
@@ -224,6 +239,41 @@ internal sealed record AudioTowerParameters
         if (p.WindowFrames % p.ChunkFrames != 0 || (tower != Causal && p.Hidden % p.Heads != 0))
         {
             throw new InvalidDataException($"{src.Architecture}: audio.window_frames must be a multiple of audio.chunk_frames and audio.hidden_size of audio.head_count.");
+        }
+
+        return p;
+    }
+
+    private static AudioTowerParameters Gemma4ConformerFrom(ModelSource src)
+    {
+        int convs = 0;
+        while (src.Weight($"{WeightPrefix}conv.{convs}.weight") is not null)
+        {
+            convs++;
+        }
+
+        var p = new AudioTowerParameters
+        {
+            Tower = Gemma4Conformer,
+            Layers = src.Arch<int>("audio.layer_count"),
+            Hidden = src.Arch<int>("audio.hidden_size"),
+            Heads = src.Arch<int>("audio.head_count"),
+            Eps = src.Arch("audio.norm_eps", 1e-6f),
+            Activation = "silu",
+            ChunkFrames = Gemma4AudioTowerGraph.BlockFrames,
+            WindowFrames = src.Arch("audio.window_frames", 3000),
+            MelBins = src.Arch<int>("audio.mel_bins"),
+            ConvCount = convs,
+            SampleRate = src.Arch("audio.sample_rate", 16000),
+        };
+        if (convs != 2 || p.Layers < 1 || p.Hidden % p.Heads != 0 || p.WindowFrames < 1)
+        {
+            throw new NotSupportedException($"{src.Architecture}: the Gemma 4 audio conformer needs two subsampling convolutions, at least one layer and a hidden size divisible by the heads.");
+        }
+
+        if (src.Weight($"{WeightPrefix}projector.weight") is null)
+        {
+            throw new NotSupportedException($"{src.Architecture}: the Gemma 4 audio conformer has no projection ('{WeightPrefix}projector.weight').");
         }
 
         return p;
