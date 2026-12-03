@@ -35083,7 +35083,8 @@ per-launch minimum of 10 profiled steps; before = the same build with `SHARPLIGH
 | `fused[Add]+RmsNorm` (unchanged) | 15.4 | 14.3-15.4 |
 | **step GPU min / median, ms** | 24.16-24.17 / 24.38-24.59 | 23.02-23.09 / 23.17-23.40 |
 
-Per layer that is about −64 µs (−4.6 % of the step). On the 27B (48 GDN layers, 3x the value width) the same changes should remove `delta_chunk_qk`
+Per layer that is about −64 µs (−4.6 % of the step). Re-measured after merging #1116 (its `delta_chunk_rows` state pass reads the same
+planes): step GPU min / median 23.70 / 23.84 → 22.52 / 22.64 ms (−5.0 %), `conv1d_tokens` 84.9 → 96.9, `delta_chunk_qk` 59.6 → —, gated norm 50.0 → 33.8 µs. On the 27B (48 GDN layers, 3x the value width) the same changes should remove `delta_chunk_qk`
 (1.3 ms), the out projection's `quantize_fp8` and the gated norm's f32 stores (each about a third of the norm's 6.1 ms). #1146 measures it.
 
 **Tests.** `ConvQkPlanesTests` (single / multi-sequence against the CPU, grouped heads, DK 32-128, batches of both forms; lowering: no
