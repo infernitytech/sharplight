@@ -37256,7 +37256,6 @@ moves the same way (6.3089 → 6.2775). So #1293 read a different `wiki.test.raw
 
 | test | sharplight-cuda | llama-cuda | sharplight-vulkan | llama-vulkan | cuda SL / llama | vulkan SL / llama |
 |---|---:|---:|---:|---:|---:|---:|
-| test | sharplight-cuda | llama-cuda | sharplight-vulkan | llama-vulkan | cuda SL / llama | vulkan SL / llama |
 | pp512 | 3861 ± 27 | 3168 ± 21 | 2965 ± 23 | 2777 ± 21 | **1.22x** | **1.07x** |
 | pp4096 | 3988 ± 13 | 3319 ± 4 | 3166 ± 6 | 3080 ± 2 | **1.20x** | **1.03x** |
 | pp16384 | 3726 ± 27 | 3139 ± 7 | 2918 ± 11 | 2917 ± 13 | **1.19x** | **1.00x** |
@@ -37270,7 +37269,6 @@ moves the same way (6.3089 → 6.2775). So #1293 read a different `wiki.test.raw
 
 | test | sharplight-cuda | llama-cuda | sharplight-vulkan | llama-vulkan | cuda SL / llama | vulkan SL / llama |
 |---|---:|---:|---:|---:|---:|---:|
-| test | sharplight-cuda | llama-cuda | sharplight-vulkan | llama-vulkan | cuda SL / llama | vulkan SL / llama |
 | pp512 | 4084 ± 36 | 3404 ± 28 | 2981 ± 30 | 2747 ± 22 | **1.20x** | **1.09x** |
 | pp4096 | 4203 ± 13 | 3579 ± 3 | 3171 ± 6 | 3052 ± 7 | **1.17x** | **1.04x** |
 | pp16384 | 3914 ± 29 | 3370 ± 14 | 2896 ± 15 | 2873 ± 16 | **1.16x** | **1.01x** |
@@ -37284,7 +37282,6 @@ moves the same way (6.3089 → 6.2775). So #1293 read a different `wiki.test.raw
 
 | test | sharplight-cuda | vllm | sharplight-vulkan | cuda SL / vllm |
 |---|---:|---:|---:|---:|
-| test | sharplight-cuda | vllm | sharplight-vulkan | cuda SL / vllm |
 | pp512 | 6802 ± 303 | 6287 | 4252 ± 200 | **1.08x** |
 | pp4096 | 7168 ± 22 | 7009 | 4482 ± 16 | **1.02x** |
 | pp16384 | 6524 ± 52 | 6323 | 3977 ± 30 | **1.03x** |
@@ -37298,7 +37295,6 @@ moves the same way (6.3089 → 6.2775). So #1293 read a different `wiki.test.raw
 
 | test | sharplight-cuda | vllm | sharplight-vulkan | cuda SL / vllm |
 |---|---:|---:|---:|---:|
-| test | sharplight-cuda | vllm | sharplight-vulkan | cuda SL / vllm |
 | pp512 | 9017 ± 551 | 8980 | 3434 ± 72 | **1.00x** |
 | pp4096 | 9288 ± 26 | 10094 | 3556 ± 13 | **0.92x** |
 | pp16384 | 8066 ± 66 | 8661 | 2916 ± 24 | **0.93x** |
