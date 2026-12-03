@@ -14,6 +14,15 @@ CLI on the public API (#1198): plain `sharplight -p ...` generation runs through
   and `--image` through a `ModelService` chat (reasoning of `--think` goes to stderr, as with `--audio`); `--bench`, `--logits` and `--trace`
   moved into `samples/Sharplight.Cli.Diagnostics`, which replaces `Sharplight.Cli` in Sharplight.Core's `InternalsVisibleTo`.
 
+Metal prompt attention without K / V staging (#910, docs/macos.md "`fm` without K / V staging"): on Apple M5 / M6 the tensor form of `fm`
+  reads K / V tiles from device memory (f16 caches in place, quantized caches through an f16 copy a pass of its own writes for single-run prompt
+  steps) with 32-key tiles, and above head size 256 an f16 copy of the queries. Profiled pp2048 attention: Gemma 4 12B q8_0 329 → 262 ms,
+  Llama-3.1-8B q8_0 240 → 133 ms (benchmarks §348). `SHARPLIGHT_ATTN_FM_TM_KVDEV=0` / `SHARPLIGHT_ATTN_FM_TM_KVCONV=0` restore staging.
+
+Studio chat in MiniCPM-o's own voice (#1180, docs/studio.md "Read aloud"): a chat model with speech companions (`tts/` + `token2wav-gguf/`)
+  reads its answers aloud itself, with no text-to-speech model needed. The request carries the spoken answer (`ChatRequest.Speech`), and the
+  audio from token2wav plays once the text is complete.
+
 GLiNER with ModernBERT / Ettin text encoders (#1167, docs/model-support.md section 44.1): knowledgator/gliner-bi-edge / -small / -base /
   -large-v2.0 and modern-gliner-bi-base / -large-v1.0 import (the backbone runs as the bidirectional decoder) and are verified catalog
   entries (new label tokenizer companion all-MiniLM-L12-v2); words get the leading space of a ByteLevel `add_prefix_space` tokenizer.
