@@ -207,16 +207,18 @@ void delta_chunk_qk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
         uint i = lane + e * 32;
         qv[e] = live && i < DK ? p.q[uint64_t(row) * QS0 + uint64_t(hk) * QS1 + i] : 0.0;
         kv[e] = live && i < DK && writeK ? p.k[uint64_t(row) * KS0 + uint64_t(hk / KV_REP) * KS1 + i] : 0.0;
-        qs += qv[e] * qv[e];
-        ks += kv[e] * kv[e];
+        // Each 32-value slice summed over the subgroup, then the slices in order: the order of conv1d_tokens' QK_PLANES form
+        // (recurrent.slang, one subgroup per slice), so the planes are bit-identical whichever kernel writes them (#1117).
+        qs += WaveActiveSum(qv[e] * qv[e]);
+        ks += WaveActiveSum(kv[e] * kv[e]);
     }
 #if NORM_Q
-    float qn = live ? rsqrt(WaveActiveSum(qs) + EPS_Q) : 0.0;
+    float qn = live ? rsqrt(qs + EPS_Q) : 0.0;
 #else
     float qn = 1.0;
 #endif
 #if NORM_K
-    float kn = live ? rsqrt(WaveActiveSum(ks) + EPS_K) : 0.0;
+    float kn = live ? rsqrt(ks + EPS_K) : 0.0;
 #else
     float kn = 1.0;
 #endif
