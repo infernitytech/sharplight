@@ -116,8 +116,8 @@ internal static class AdminApi
 
     internal static JsonObject ModelJson(ModelInfo m) => new()
     {
-        ["id"] = m.Name, ["kind"] = m.Kind.ToString().ToLowerInvariant(), ["state"] = m.State.ToString().ToLowerInvariant(),
-        ["pinned"] = m.Pinned, ["load_at_startup"] = m.LoadAtStartup, ["resident_bytes"] = m.ResidentBytes, ["estimated_bytes"] = m.EstimatedBytes,
+        ["id"] = m.Name, ["kind"] = HostedModelKindNames.Of(m.Kind), ["state"] = m.State.ToString().ToLowerInvariant(),
+        ["pinned"] = m.Pinned, ["load_at_startup"] = !m.Lazy, ["resident_bytes"] = m.ResidentBytes, ["estimated_bytes"] = m.EstimatedBytes,
         ["active_requests"] = m.ActiveLeases, ["loaded_at"] = m.LoadedAt, ["last_used"] = m.LastUsed, ["error"] = m.Error, ["description"] = m.Description,
     };
 

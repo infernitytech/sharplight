@@ -10,7 +10,7 @@ public sealed class FakeLoadedModel : LoadedModel
     private readonly long _bytes;
     private bool _disposed;
 
-    public FakeLoadedModel(FakePool pool, long bytes, ModelKind kind)
+    public FakeLoadedModel(FakePool pool, long bytes, HostedModelKind kind)
     {
         _pool = pool;
         _bytes = bytes;
@@ -18,7 +18,7 @@ public sealed class FakeLoadedModel : LoadedModel
         pool.Charge(bytes);
     }
 
-    public override ModelKind Kind { get; }
+    public override HostedModelKind Kind { get; }
 
     public override long ResidentBytes => _bytes;
 

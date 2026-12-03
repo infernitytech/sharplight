@@ -311,7 +311,7 @@ public static class SharplightServerExtensions
     private static Task WriteLivenessAsync(SharplightServerContext ctx, HttpContext http)
     {
         http.Response.ContentType = "application/json";
-        if (ctx.Host.RestartRequired is not { } loss)
+        if (ctx.Host.RestartRequired is not [var loss, ..])
         {
             return http.Response.WriteAsync("{\"status\":\"alive\"}");
         }
@@ -338,7 +338,7 @@ public static class SharplightServerExtensions
             .Distinct(StringComparer.Ordinal).ToList();
         var unknown = requested.Where(name => !models.Any(m => m.Name == name)).ToList();
         var restart = ctx.Host.RestartRequired;
-        string status = restart is not null ? "restart_required" : ReadinessStatus(draining, models, requested, unknown, ctx.Options.ReadyWhenModelsLoadable);
+        string status = restart.Count > 0 ? "restart_required" : ReadinessStatus(draining, models, requested, unknown, ctx.Options.ReadyWhenModelsLoadable);
         http.Response.StatusCode = status switch { "ready" => 200, "unknown_model" => 404, _ => 503 };
         http.Response.ContentType = "application/json";
         var list = new JsonArray();
@@ -346,15 +346,15 @@ public static class SharplightServerExtensions
         {
             list.Add((JsonNode)new JsonObject
             {
-                ["id"] = m.Name, ["kind"] = m.Kind.ToString().ToLowerInvariant(), ["state"] = m.State.ToString().ToLowerInvariant(),
+                ["id"] = m.Name, ["kind"] = HostedModelKindNames.Of(m.Kind), ["state"] = m.State.ToString().ToLowerInvariant(),
                 ["resident"] = m.State == Llm.Serving.Hosting.ModelState.Loaded,
             });
         }
 
         var body = new JsonObject { ["status"] = status, ["models"] = list };
-        if (restart is not null)
+        if (restart.Count > 0)
         {
-            AddRestartRequired(body, restart);
+            AddRestartRequired(body, restart[0]);
         }
 
         if (unknown.Count > 0)
@@ -403,29 +403,29 @@ public static class SharplightServerExtensions
         var defaultChat = chats.FirstOrDefault(c => c.Name == defaultName);
         var defaultMetrics = defaultChat.Instance?.Engine.GetMetrics();
         var restart = ctx.Host.RestartRequired;
-        http.Response.StatusCode = draining || restart is not null ? 503 : 200;
+        http.Response.StatusCode = draining || restart.Count > 0 ? 503 : 200;
         http.Response.ContentType = "application/json";
         var models = new JsonArray();
         foreach (var i in ctx.ListModels())
         {
             models.Add((JsonNode)new JsonObject
             {
-                ["id"] = i.Name, ["kind"] = i.Kind.ToString().ToLowerInvariant(), ["state"] = i.State.ToString().ToLowerInvariant(),
+                ["id"] = i.Name, ["kind"] = HostedModelKindNames.Of(i.Kind), ["state"] = i.State.ToString().ToLowerInvariant(),
             });
         }
 
         var body = new JsonObject
         {
-            ["status"] = restart is not null ? "restart_required" : draining ? "draining" : "ok",
+            ["status"] = restart.Count > 0 ? "restart_required" : draining ? "draining" : "ok",
             ["model"] = defaultName,
             ["slots"] = defaultMetrics?.SlotCount ?? 0,
             ["active"] = chats.Sum(c => c.Instance.Engine.GetMetrics().ActiveSequences),
             ["queued"] = chats.Sum(c => c.Instance.Engine.GetMetrics().QueueDepth),
             ["models"] = models,
         };
-        if (restart is not null)
+        if (restart.Count > 0)
         {
-            AddRestartRequired(body, restart);
+            AddRestartRequired(body, restart[0]);
         }
 
         await http.Response.WriteAsync(body.ToJsonString());

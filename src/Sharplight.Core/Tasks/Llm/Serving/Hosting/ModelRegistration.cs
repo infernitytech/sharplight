@@ -7,8 +7,11 @@ public sealed class ModelRegistration
     public required string Name { get; init; }
     /// <summary>How to load the model.</summary>
     public required IHostedModelLoader Loader { get; init; }
-    /// <summary>Load when the host starts (<see cref="ModelHost.LoadStartupModelsAsync"/>) instead of on the first request.</summary>
-    public bool LoadAtStartup { get; init; }
+    /// <summary>
+    /// Load on the first request instead of when the host starts (<see cref="ModelHost.LoadStartupModelsAsync"/> loads the models that are
+    /// not lazy); the same switch as the hosting option <c>Lazy</c>.
+    /// </summary>
+    public bool Lazy { get; init; }
     /// <summary>Never evicted for memory and never unloaded when idle.</summary>
     public bool Pinned { get; init; }
     /// <summary>Overrides <see cref="ModelHostOptions.IdleTimeout"/> for this model.</summary>
@@ -16,5 +19,5 @@ public sealed class ModelRegistration
     /// <summary>Free text shown in listings.</summary>
     public string? Description { get; init; }
     /// <summary>The loader's model kind.</summary>
-    public ModelKind Kind => Loader.Kind;
+    public HostedModelKind Kind => Loader.Kind;
 }

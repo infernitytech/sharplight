@@ -3,7 +3,7 @@ using Sharplight.Runtime;
 namespace Sharplight.Hosting.Fit;
 
 /// <summary>
-/// A conservative footprint of a model that is not downloaded yet, for <see cref="IModelHostManager.PlanFit(ModelFootprint, string?, bool, bool, FitMemoryMode?)"/>
+/// A conservative footprint of a model that is not downloaded yet, for <see cref="IModelHostManager.PlanFit(ModelFootprint, FitPlacement?)"/>
 /// before anything is fetched: the download size as weights, the KV cache from the dimensions when they are known (else a generous share
 /// of the weights), and an activation allowance. Only an approximation of what the engine computes from the files
 /// (<see cref="IModelHostManager.PlanFit(HostedModelOptions, CancellationToken)"/>).

@@ -14,7 +14,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
 {
     private readonly ChatModelOptions _chat = chat ?? new();
     /// <inheritdoc/>
-    public ModelKind Kind => ModelKind.Chat;
+    public HostedModelKind Kind => HostedModelKind.Chat;
     /// <summary>The model file or directory.</summary>
     public string Path => path;
 
@@ -178,8 +178,6 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
         }
         public ModelFootprint Footprint => fp;
 
-        public LoadedModel Load(long? primaryLimit) => Load(primaryLimit, CancellationToken.None);
-
         /// <summary>Builds the parts of <see cref="Load(long?, CancellationToken)"/> without an engine and releases them.</summary>
         public void Compile(CancellationToken cancellationToken)
         {
@@ -211,7 +209,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             }
         }
 
-        public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken)
+        public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken = default)
         {
             var (speculator, options, decoders) = CreateDecoders(primaryLimit, cancellationToken);
             ImagePrompts? images = null;

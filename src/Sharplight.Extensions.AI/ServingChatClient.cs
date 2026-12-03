@@ -21,7 +21,7 @@ namespace Sharplight.Extensions.AI;
 /// </summary>
 /// <example>
 /// <code>
-/// using var lease = await host.AcquireAsync("qwen3", ModelKind.Chat, ct);
+/// using var lease = await host.AcquireAsync("qwen3", HostedModelKind.Chat, ct);
 /// var service = ((IChatModel)lease.As&lt;LoadedModel&gt;()).Service;
 /// IChatClient client = new ServingChatClient(service, new ServingChatClientOptions { Tenant = "space-1", CachePartition = "space-1" });
 /// var answer = await client.GetResponseAsync("Say hi", cancellationToken: ct);

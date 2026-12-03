@@ -56,28 +56,28 @@ public static class TaskKindClients
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>
-    /// The host kind a model of task kind <paramref name="kind"/> is registered as: <see cref="ModelKind.Embedding"/> for text, multi-vector
-    /// (ColBERT) and sparse (SPLADE) embedding models and <see cref="ModelKind.Reranker"/> for reranking models (the kinds the retrieval
-    /// endpoints serve), else <see cref="ModelKind.Task"/>.
+    /// The host kind a model of task kind <paramref name="kind"/> is registered as: <see cref="HostedModelKind.Embedding"/> for text, multi-vector
+    /// (ColBERT) and sparse (SPLADE) embedding models and <see cref="HostedModelKind.Reranker"/> for reranking models (the kinds the retrieval
+    /// endpoints serve), else <see cref="HostedModelKind.TaskModel"/>.
     /// </summary>
     /// <param name="kind">The task kind (<see cref="ModelKinds"/>).</param>
-    public static ModelKind HostedKind(string kind) => kind switch
+    public static HostedModelKind HostedKind(string kind) => kind switch
     {
-        ModelKinds.TextEmbedding or ModelKinds.MultiVectorEmbedding or ModelKinds.SparseEmbedding => ModelKind.Embedding,
-        ModelKinds.TextReranking => ModelKind.Reranker,
-        _ => ModelKind.Task,
+        ModelKinds.TextEmbedding or ModelKinds.MultiVectorEmbedding or ModelKinds.SparseEmbedding => HostedModelKind.Embedding,
+        ModelKinds.TextReranking => HostedModelKind.Reranker,
+        _ => HostedModelKind.TaskModel,
     };
 
     /// <summary>
     /// The task kinds a model hosted as <paramref name="hostedKind"/> may name in <see cref="HostedModelSettings.Task"/>: the embedding kinds for
-    /// <see cref="ModelKind.Embedding"/>, text reranking and multi-vector embedding (a ColBERT model reranks by MaxSim) for
-    /// <see cref="ModelKind.Reranker"/>; empty for the other kinds.
+    /// <see cref="HostedModelKind.Embedding"/>, text reranking and multi-vector embedding (a ColBERT model reranks by MaxSim) for
+    /// <see cref="HostedModelKind.Reranker"/>; empty for the other kinds.
     /// </summary>
     /// <param name="hostedKind">The host kind.</param>
-    public static IReadOnlyList<string> RetrievalTasks(ModelKind hostedKind) => hostedKind switch
+    public static IReadOnlyList<string> RetrievalTasks(HostedModelKind hostedKind) => hostedKind switch
     {
-        ModelKind.Embedding => [ModelKinds.TextEmbedding, ModelKinds.MultiVectorEmbedding, ModelKinds.SparseEmbedding],
-        ModelKind.Reranker => [ModelKinds.TextReranking, ModelKinds.MultiVectorEmbedding],
+        HostedModelKind.Embedding => [ModelKinds.TextEmbedding, ModelKinds.MultiVectorEmbedding, ModelKinds.SparseEmbedding],
+        HostedModelKind.Reranker => [ModelKinds.TextReranking, ModelKinds.MultiVectorEmbedding],
         _ => [],
     };
 
@@ -121,7 +121,7 @@ public static class TaskKindClients
     public static bool Handles(string kind) => ClientTypes.ContainsKey(kind);
 
     /// <summary>
-    /// The clients a hosted model of task kind <paramref name="kind"/> gets: <see cref="HostedModelSettings.ConversationSlots"/> for <see cref="ModelKinds.SpeechToSpeech"/>
+    /// The clients a hosted model of task kind <paramref name="kind"/> gets: <see cref="HostedModelSettings.Slots"/> for <see cref="ModelKinds.SpeechToSpeech"/>
     /// (a conversation client runs one conversation at a time) and <see cref="ModelKinds.SpeechRecognition"/> (a recognizer runs one live transcription at a time);
     /// the clients share the weights, each compiles its own graphs and holds its own state and activations. One for the other kinds.
     /// </summary>
@@ -130,15 +130,15 @@ public static class TaskKindClients
     public static int ClientCount(string kind, HostedModelSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        return kind is ModelKinds.SpeechToSpeech or ModelKinds.SpeechRecognition ? Math.Max(1, settings.ConversationSlots) : 1;
+        return kind is ModelKinds.SpeechToSpeech or ModelKinds.SpeechRecognition ? Math.Max(1, settings.Slots) : 1;
     }
 
-    /// <summary>The clients of a hosted model (<see cref="ClientCount(string, HostedModelSettings)"/>): one unless it is a <see cref="ModelKind.Task"/> model of a kind with several.</summary>
+    /// <summary>The clients of a hosted model (<see cref="ClientCount(string, HostedModelSettings)"/>): one unless it is a <see cref="HostedModelKind.TaskModel"/> model of a kind with several.</summary>
     /// <param name="settings">The model's settings.</param>
     public static int ClientCount(HostedModelSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        return settings.Kind == ModelKind.Task && settings.Task is { } task ? ClientCount(task, settings) : 1;
+        return settings.Kind == HostedModelKind.TaskModel && settings.Task is { } task ? ClientCount(task, settings) : 1;
     }
 
     /// <summary>Creates the client of <paramref name="kind"/> for <paramref name="model"/>.</summary>

@@ -11,13 +11,13 @@ using Sharplight.Runtime;
 namespace Sharplight.Hosting;
 
 /// <summary>
-/// The default <see cref="IModelHostManager"/>: builds the <see cref="ModelHost"/> from <see cref="ModelHostingOptions"/> (registering every
+/// The default <see cref="IModelHostManager"/>: builds the <see cref="ModelHost"/> from <see cref="SharplightHostingOptions"/> (registering every
 /// configured model, and the on-demand models of the <see cref="IHostedModelResolver"/> when enabled) and owns it. Dispose (normally the
 /// container does) to unload every model.
 /// </summary>
-public sealed class ModelHostManager : IModelHostManager, IDisposable
+internal sealed class ModelHostManager : IModelHostManager, IDisposable
 {
-    private readonly ModelHostingOptions _options;
+    private readonly SharplightHostingOptions _options;
     private readonly IModelPlacementPolicy _placement;
     private readonly IReadOnlyList<IHostedModelLoaderFactory> _factories;
     private readonly IServiceProvider _services;
@@ -34,7 +34,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
     /// <param name="services">The application's services (model loader, task clients, optional <see cref="IHostedModelResolver"/> and logging).</param>
     /// <exception cref="ArgumentException">A configured model is invalid or no factory loads it.</exception>
     /// <exception cref="InvalidOperationException">Two configured models have the same name.</exception>
-    public ModelHostManager(IOptions<ModelHostingOptions> options, DeviceInventory devices, IModelPlacementPolicy placement,
+    public ModelHostManager(IOptions<SharplightHostingOptions> options, DeviceInventory devices, IModelPlacementPolicy placement,
         IEnumerable<IHostedModelLoaderFactory> factories, IServiceProvider services)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -52,9 +52,8 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         _log = _options.Log ?? (logger is null ? null : message => LogLoadMessage(logger, message));
         Host = new ModelHost(new ModelHostOptions
         {
-            ReserveBytes = _options.Reserve,
+            ReserveBytes = _options.ReserveBytes,
             MaxLoadedModels = _options.MaxLoadedModels,
-            IdleTimeout = _options.IdleTimeout,
             Log = _log,
             Resolve = _resolver is null ? null : ResolveOnDemand,
             DeviceLost = RetireLostDevice,
@@ -129,7 +128,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
     /// <summary>Replaces <see cref="Environment.Exit"/> in tests.</summary>
     internal Action<int> ExitProcess { get; set; } = Environment.Exit;
 
-    /// <summary>A loss needs a process restart: exit after the delay when <see cref="ModelHostingOptions.RestartExitCode"/> is set.</summary>
+    /// <summary>A loss needs a process restart: exit after the delay when <see cref="SharplightHostingOptions.RestartExitCode"/> is set.</summary>
     private void OnRestartRequired(DeviceLostException loss)
     {
         if (_options.RestartExitCode is not { } code)
@@ -137,7 +136,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
             return;
         }
 
-        var delay = TimeSpan.FromSeconds(Math.Max(0, _options.RestartExitDelaySeconds));
+        var delay = _options.RestartExitDelay > TimeSpan.Zero ? _options.RestartExitDelay : TimeSpan.Zero;
         _log?.Invoke($"Exiting with code {code} in {delay.TotalSeconds:0.#} s so that the process is restarted (restartExitCode).");
         var exit = new Thread(() =>
         {
@@ -177,7 +176,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         => Host.UnloadAsync(name, drainTimeout, force, cancellationToken);
 
     /// <inheritdoc/>
-    public async Task<bool> RemoveAsync(string name, TimeSpan? drainTimeout = null, bool force = false, CancellationToken cancellationToken = default)
+    public async Task<bool> UnregisterAsync(string name, TimeSpan? drainTimeout = null, bool force = false, CancellationToken cancellationToken = default)
     {
         bool removed = await Host.UnregisterAsync(name, drainTimeout, force, cancellationToken);
         if (removed)
@@ -194,11 +193,11 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         var models = Host.List();
         var instances = Host.LoadedInstances().ToDictionary(entry => entry.Name, entry => entry.Instance, StringComparer.Ordinal);
         var modelStatus = models.Select(model => ToStatus(model, instances.GetValueOrDefault(model.Name))).ToList();
-        var restart = Host.RestartRequiredLosses;
+        var restart = Host.RestartRequired;
         return new HostStatus
         {
             Timestamp = Host.Options.Time.GetUtcNow(),
-            ReserveBytes = _options.Reserve,
+            ReserveBytes = _options.ReserveBytes,
             MaxLoadedModels = _options.MaxLoadedModels,
             Devices = DeviceStatuses(modelStatus, restart),
             Models = modelStatus,
@@ -208,13 +207,15 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
     }
 
     /// <inheritdoc/>
-    public FitReport PlanFit(ModelFootprint footprint, string? device = null, bool cpuOffload = false, bool expertsOnDisk = false,
-        FitMemoryMode? memoryMode = null)
+    public FitReport PlanFit(ModelFootprint footprint, FitPlacement? placement = null)
     {
-        var mode = memoryMode ?? _options.FitMemory;
+        placement ??= new FitPlacement();
+        string? device = placement.Device;
+        bool cpuOffload = placement.CpuOffload;
+        var mode = placement.MemoryMode ?? _options.FitMemory;
         var memory = CurrentMemory().Select(entry => entry.In(mode)).ToList();
         var targets = new List<DeviceMemory>();
-        foreach (var part in DeviceSpecifications.Split(device ?? _options.Defaults.Device))
+        foreach (var part in DeviceSpecifications.Split(device ?? _options.Defaults.Device ?? DeviceSpecifications.Auto))
         {
             if (FindTarget(memory, part, footprint.Total, cpuOffload) is { } target && !targets.Contains(target))
             {
@@ -238,10 +239,10 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
             Footprint = footprint,
             Targets = targets,
             SystemMemory = system,
-            ReserveBytes = _options.Reserve,
+            ReserveBytes = _options.ReserveBytes,
             Residents = residents,
             CpuOffload = cpuOffload,
-            ExpertsOnDisk = expertsOnDisk,
+            ExpertsOnDisk = placement.ExpertsOnDisk,
         });
     }
 
@@ -272,15 +273,18 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
     {
         var (settings, factory) = Resolve(model);
         var footprint = factory.EstimateFootprint(new HostedModelLoadContext(settings, _options, _placement, _services) { Sources = sources }, cancellationToken);
-        return PlanFit(footprint, settings.Device, settings.CpuOffload, settings.Experts.OnDisk);
+        return PlanFit(footprint, Placement(settings));
     }
+
+    private static FitPlacement Placement(HostedModelSettings settings)
+        => new() { Device = settings.Device, CpuOffload = settings.CpuOffload, ExpertsOnDisk = settings.Experts.OnDisk };
 
     /// <inheritdoc/>
     public Task<ModelPrecompileResult> PrecompileAsync(HostedModelOptions model, ModelPrecompileOptions? options = null, CancellationToken cancellationToken = default)
     {
         var (settings, factory) = Resolve(model);
         var context = new HostedModelLoadContext(settings, _options, _placement, _services);
-        var report = PlanFit(factory.EstimateFootprint(context, cancellationToken), settings.Device, settings.CpuOffload, settings.Experts.OnDisk);
+        var report = PlanFit(factory.EstimateFootprint(context, cancellationToken), Placement(settings));
         var targets = report.Devices.Select(fit => Devices.Devices.FirstOrDefault(device => device.Id == fit.Device.Id)
             ?? throw new NotSupportedException($"Model '{settings.Name}': device {fit.Device.Id} is no device of this machine and cannot be precompiled for here.")).ToList();
         if (settings.Workers.Count > 0)
@@ -310,7 +314,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
             return memory.First(entry => entry.Id == named.Id);
         }
 
-        return AutoPlacement.Choose(memory.Where(entry => entry.IsGpu), Rank, entry => (entry.FreeBytes, entry.UsableBytes), bytes, _options.Reserve,
+        return AutoPlacement.Choose(memory.Where(entry => entry.IsGpu), Rank, entry => (entry.FreeBytes, entry.UsableBytes), bytes, _options.ReserveBytes,
                 offload && Devices.Cpu is not null)
             ?? (Devices.Cpu is { } cpu ? memory.FirstOrDefault(entry => entry.Id == cpu.Id) : null)
             ?? memory.FirstOrDefault(entry => !entry.IsGpu);
@@ -331,7 +335,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         {
             Name = settings.Name,
             Loader = loader,
-            LoadAtStartup = !settings.Lazy,
+            Lazy = settings.Lazy,
             Pinned = settings.Pinned,
             IdleTimeout = settings.IdleTimeout,
             Description = settings.Description,
@@ -341,7 +345,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
 
     private (HostedModelSettings Settings, IHostedModelLoaderFactory Factory) Resolve(HostedModelOptions model)
     {
-        var settings = HostedModelSettings.Resolve(model, _options.Defaults, _options.Lazy);
+        var settings = HostedModelSettings.Resolve(model, _options.Defaults);
         var factory = _factories.FirstOrDefault(candidate => candidate.CanLoad(settings))
             ?? throw new ArgumentException($"No loader is registered for model '{settings.Name}' of kind {settings.Kind}.", nameof(model));
         return (settings, factory);
@@ -481,7 +485,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
                 TotalBytes = device.TotalBytes,
                 UsedBytes = Math.Max(0, device.TotalBytes - device.FreeBytes),
                 FreeBytes = device.FreeBytes,
-                AvailableBytes = Math.Max(0, device.FreeBytes - _options.Reserve),
+                AvailableBytes = Math.Max(0, device.FreeBytes - _options.ReserveBytes),
                 ModelBytes = modelBytes,
                 IsExact = device.IsExact,
                 Models = [.. onDevice.Select(model => model.Name)],

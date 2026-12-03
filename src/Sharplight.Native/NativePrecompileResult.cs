@@ -2,9 +2,9 @@ using System.Runtime.InteropServices;
 
 namespace Sharplight.Native;
 
-/// <summary><c>sharplight_prepare_result</c>.</summary>
+/// <summary><c>sharplight_precompile_result</c>.</summary>
 [StructLayout(LayoutKind.Sequential)]
-internal unsafe struct NativePrepareResult
+internal unsafe struct NativePrecompileResult
 {
     public uint StructSize;
     public uint DeviceCount;

@@ -59,7 +59,7 @@ public sealed class ClassificationApiTests : IAsyncLifetime
     }
 
     private void Register(string name, ITaskClient client)
-        => _host.Register(new ModelRegistration { Name = name, Loader = new FakeTaskLoader(ModelKind.Task, () => new FakeTaskLoaded(client)) });
+        => _host.Register(new ModelRegistration { Name = name, Loader = new FakeTaskLoader(HostedModelKind.TaskModel, () => new FakeTaskLoaded(client)) });
 
     private async Task<(HttpStatusCode Status, JsonElement Body)> Post(string path, string json)
     {

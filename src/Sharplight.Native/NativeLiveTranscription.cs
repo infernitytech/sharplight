@@ -13,11 +13,8 @@ namespace Sharplight.Native;
 /// </summary>
 internal sealed class NativeLiveTranscription
 {
-    /// <summary>Flag <c>SHARPLIGHT_LIVE_NO_PARTIALS</c>.</summary>
-    public const uint NoPartials = 1;
-
-    /// <summary>Flag <c>SHARPLIGHT_LIVE_TRANSLATE</c>.</summary>
-    public const uint Translate = 2;
+    /// <summary>Flag <c>SHARPLIGHT_LIVE_NO_PARTIALS</c> (translation is <c>SHARPLIGHT_TRANSCRIBE_TRANSLATE</c>, shared with whole recordings).</summary>
+    public const uint NoPartials = 2;
 
     private readonly Channel<AudioBuffer> _input = Channel.CreateUnbounded<AudioBuffer>(new UnboundedChannelOptions { SingleReader = true });
     private readonly CancellationTokenSource _stop;

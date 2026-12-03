@@ -18,9 +18,7 @@ internal sealed class FileSizedPreparedModel(IReadOnlyList<MemoryRequirement> re
 
     public bool CanOffload => false;
 
-    public LoadedModel Load(long? primaryLimit) => load(CancellationToken.None);
-
-    public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken) => load(cancellationToken);
+    public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken = default) => load(cancellationToken);
 
     public void Dispose()
     {

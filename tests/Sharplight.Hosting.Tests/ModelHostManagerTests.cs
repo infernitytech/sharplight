@@ -18,11 +18,11 @@ public sealed class ModelHostManagerTests
         var factory = new FakeLoaderFactory(pool);
         using var services = TestServices.Create(factory, options =>
         {
-            options.Reserve = GiB;
-            options.Lazy = true;
+            options.ReserveBytes = GiB;
+            options.Defaults.Lazy = true;
             options.Models.Add(new HostedModelOptions { Name = "chat", Path = "fake://5G" });
-            options.Models.Add(new HostedModelOptions { Name = "embed", Path = "fake://2G", Kind = ModelKind.Embedding });
-            options.Models.Add(new HostedModelOptions { Name = "rerank", Path = "fake://3G", Kind = ModelKind.Reranker });
+            options.Models.Add(new HostedModelOptions { Name = "embed", Path = "fake://2G", Kind = HostedModelKind.Embedding });
+            options.Models.Add(new HostedModelOptions { Name = "rerank", Path = "fake://3G", Kind = HostedModelKind.Reranker });
         });
         var manager = services.GetRequiredService<IModelHostManager>();
 
@@ -48,7 +48,7 @@ public sealed class ModelHostManagerTests
         }
 
         Assert.Equal(ModelState.Unloaded, status.Models.Single(model => model.Name == "rerank").State);
-        Assert.Equal([ModelKind.Chat, ModelKind.Embedding], status.Models.Where(model => model.State == ModelState.Loaded).Select(model => model.Kind));
+        Assert.Equal([HostedModelKind.Chat, HostedModelKind.Embedding], status.Models.Where(model => model.State == ModelState.Loaded).Select(model => model.Kind));
     }
 
     [Fact]
@@ -57,10 +57,10 @@ public sealed class ModelHostManagerTests
         var pool = new FakePool("gpu:0", 16 * GiB);
         using var services = TestServices.Create(new FakeLoaderFactory(pool), options =>
         {
-            options.Reserve = 2 * GiB;
+            options.ReserveBytes = 2 * GiB;
             options.MaxLoadedModels = 4;
             options.Models.Add(new HostedModelOptions { Name = "chat", Path = "fake://6G", Pinned = true });
-            options.Models.Add(new HostedModelOptions { Name = "embed", Path = "fake://1G", Kind = ModelKind.Embedding, Lazy = true });
+            options.Models.Add(new HostedModelOptions { Name = "embed", Path = "fake://1G", Kind = HostedModelKind.Embedding, Lazy = true });
         });
         var manager = services.GetRequiredService<IModelHostManager>();
         await manager.Host.LoadStartupModelsAsync(Ct);
@@ -104,7 +104,7 @@ public sealed class ModelHostManagerTests
         using var services = TestServices.Create(new FakeLoaderFactory(pool), _ => { });
         var manager = services.GetRequiredService<IModelHostManager>();
 
-        var settings = manager.Register(new HostedModelOptions { Name = "late", Path = "fake://1G", Kind = ModelKind.Reranker, ContextLength = 512 });
+        var settings = manager.Register(new HostedModelOptions { Name = "late", Path = "fake://1G", Kind = HostedModelKind.Reranker, ContextLength = 512 });
         Assert.Equal(512, settings.ContextLength);
         Assert.Same(settings, manager.Find("late"));
         Assert.Throws<InvalidOperationException>(() => manager.Register(new HostedModelOptions { Name = "late", Path = "fake://1G" }));
@@ -113,7 +113,7 @@ public sealed class ModelHostManagerTests
         Assert.Equal(GiB, pool.GetMemoryInfo().UsedByUs);
         Assert.True(await manager.UnloadAsync("late", cancellationToken: Ct));
         Assert.Equal(0, pool.GetMemoryInfo().UsedByUs);
-        Assert.True(await manager.RemoveAsync("late", cancellationToken: Ct));
+        Assert.True(await manager.UnregisterAsync("late", cancellationToken: Ct));
         Assert.Null(manager.Find("late"));
         Assert.False(manager.Host.Contains("late"));
     }
@@ -124,7 +124,7 @@ public sealed class ModelHostManagerTests
         using var services = TestServices.Create(new FakeLoaderFactory(new FakePool("gpu:0", GiB)), _ => { });
         var manager = services.GetRequiredService<IModelHostManager>();
         // A task model without a task kind registers: the built-in task factory detects the kind from the loaded graphs (#833).
-        manager.Register(new HostedModelOptions { Name = "t", Path = "/m.slm", Kind = ModelKind.Task });
+        manager.Register(new HostedModelOptions { Name = "t", Path = "/m.slm", Kind = HostedModelKind.TaskModel });
         Assert.Throws<ArgumentException>(() => manager.Register(new HostedModelOptions { Name = "", Path = "/m.slm" }));
     }
 
@@ -158,14 +158,14 @@ public sealed class ModelHostManagerTests
         var pool = new FakePool("gpu:0", 10 * GiB);
         using var services = TestServices.Create(new FakeLoaderFactory(pool), options =>
         {
-            options.Reserve = GiB;
+            options.ReserveBytes = GiB;
             options.Models.Add(new HostedModelOptions { Name = "a", Path = "fake://6G" });
         });
         var manager = services.GetRequiredService<IModelHostManager>();
         await manager.Host.LoadStartupModelsAsync(Ct);
 
         // 7 GiB do not fit the 3 GiB free beyond the reserve, but do once the idle model is evicted.
-        var report = manager.PlanFit(new ModelFootprint(5 * GiB, GiB, GiB), "gpu:0");
+        var report = manager.PlanFit(new ModelFootprint(5 * GiB, GiB, GiB), new() { Device = "gpu:0" });
         Assert.Equal(Fit.FitVerdict.FitsAfterUnloading, report.Verdict);
         Assert.Equal(["a"], report.Unload);
         Assert.True(report.UnloadIsAutomatic);

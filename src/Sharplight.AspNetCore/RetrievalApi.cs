@@ -49,13 +49,13 @@ internal static class RetrievalApi
             var context = routes.ServiceProvider.GetService<SharplightServerContext>();
             var host = context?.Host;
             bool dynamic = context?.Options.ServeHostModels ?? false;
-            bool HostHas(ModelKind kind) => host?.List().Any(model => model.Kind == kind) ?? false;
-            if (dynamic || models.Embedders.Count + models.SparseEmbedders.Count + models.MultiVectorEmbedders.Count > 0 || HostHas(ModelKind.Embedding))
+            bool HostHas(HostedModelKind kind) => host?.List().Any(model => model.Kind == kind) ?? false;
+            if (dynamic || models.Embedders.Count + models.SparseEmbedders.Count + models.MultiVectorEmbedders.Count > 0 || HostHas(HostedModelKind.Embedding))
             {
                 routes.MapPost("/v1/embeddings", http => Handle(http, () => Embeddings(http, models, multiVectorRoute: false)));
                 routes.MapPost("/v1/multi-vector", http => Handle(http, () => Embeddings(http, models, multiVectorRoute: true)));
             }
-            if (dynamic || models.Rerankers.Count > 0 || HostHas(ModelKind.Reranker))
+            if (dynamic || models.Rerankers.Count > 0 || HostHas(HostedModelKind.Reranker))
             {
                 foreach (var path in new[] { "/v1/rerank", "/v2/rerank", "/rerank" })
                 {
@@ -93,7 +93,7 @@ internal static class RetrievalApi
     /// written), within the request's aliases when its context has them. A single directly registered model answers to any name.
     /// </summary>
     private static async Task<(T Model, IDisposable? Lease, string Name)> PickAsync<T>(HttpContext http, Dictionary<string, T> all, string? requested,
-        string? fallback, string kind, ModelKind hostKind, Func<LoadedModel, T?> extract)
+        string? fallback, string kind, HostedModelKind hostKind, Func<LoadedModel, T?> extract)
         where T : class
     {
         var ctx = http.RequestServices.GetService<SharplightServerContext>();
@@ -138,7 +138,7 @@ internal static class RetrievalApi
     }
 
     private static async Task<(T Model, IDisposable? Lease, string Name)> FromHostAsync<T>(HttpContext http, SharplightServerContext? ctx, string? name,
-        ModelKind hostKind, string kind, Func<LoadedModel, T?> extract)
+        HostedModelKind hostKind, string kind, Func<LoadedModel, T?> extract)
         where T : class
     {
         if (ctx is null)
@@ -190,7 +190,7 @@ internal static class RetrievalApi
 
         string? fallback = models.DefaultEmbedder is { } preferred && all.ContainsKey(preferred) ? preferred : null;
         var (model, lease, name) = await PickAsync(http, all, requested, fallback, multiVectorRoute ? "multi-vector embedding" : "embedding",
-            ModelKind.Embedding, loaded => loaded is ITaskClientModel task
+            HostedModelKind.Embedding, loaded => loaded is ITaskClientModel task
                 ? multiVectorRoute
                     ? task.FindClient<IMultiVectorEmbedder>()
                     : (ITaskClient?)task.FindClient<ITextEmbedder>() ?? (ITaskClient?)task.FindClient<ISparseEmbedder>() ?? task.FindClient<IMultiVectorEmbedder>()
@@ -499,7 +499,7 @@ internal static class RetrievalApi
         using var doc = await HttpJson.ReadBodyAsync(http, models.MaxRequestBodyBytes);
         var b = doc.RootElement;
         string? requested = b.Str("model");
-        var (model, lease, name) = await PickAsync(http, models.Rerankers, requested, models.DefaultReranker, "rerank", ModelKind.Reranker,
+        var (model, lease, name) = await PickAsync(http, models.Rerankers, requested, models.DefaultReranker, "rerank", HostedModelKind.Reranker,
             loaded => (loaded as ITaskClientModel)?.FindClient<ITextReranker>());
         using var held = lease;
         string query = b.Str("query") ?? throw ApiException.BadRequest("'query' is required and must be a string.", "query");
