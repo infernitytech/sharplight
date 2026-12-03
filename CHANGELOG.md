@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Core internals sweep (#1096, migration.md "Core internals sweep"): about 200 engine-internal types are internal now: the built-in architectures,
+  graph passes, the Jinja engine, provider helpers, Sharplight.Shaders and the provider segments. Benchmarks profile segments through the new
+  provider-neutral `IProfiledSegment`. CUDA execution failures surface as `DeviceExecutionException`. `WellKnown.ClassifierLabels` is now
+  `ClassifierLabelCount`.
+
 Hosting API 0.6 (#1087, docs/hosting.md, migration.md "Hosting"): `ModelHostingOptions` is `SharplightHostingOptions` (`ReserveBytes`,
   `BudgetBytes`, `RestartExitDelay`), a model and the defaults share one tuning shape (`HostedModelTuning`: every key per model and as a default),
   spans are `TimeSpan`s (JSON seconds or `"10m"`) and the expert cache a size (`experts.cache`, `"24G"`), `lazy` is the only startup switch,
