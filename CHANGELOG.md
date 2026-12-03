@@ -10,6 +10,12 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Metal decode on M1 (Apple7) GPUs (#1104, benchmarks §332.1): single decode rows of every weight format run llama.cpp's mul_mv layout
+  (`matvec_nr`, 4 rows per SIMD-group) by default. A customer's M1 Pro decodes Gemma 4 12B QAT q4_0 at 19.05 instead of 12.88 tok/s
+  (depth 512, KV f16; llama.cpp b12774 20.5), +42-48 % at depth 512 / 2048 with KV f16 and q8_0. Speculative verification rows take the
+  same kernel (its new multi-row form), so they still reproduce plain decoding bit for bit. M2-M4 are unchanged (not measured);
+  `SHARPLIGHT_MTL_MV_NR=0` restores the previous layout on an M1.
+
 Gated DeltaNet z gate at prefill sizes (#1247, benchmarks §370): on CUDA FP8 (Ada) the in-projection's z GEMM stores z as bf16 from 65-row
   steps on where only the gated output norm's group reads it and the norm writes an fp8 output projection's E4M3 rows. Qwen3.5-0.8B-FP8: gated
   norm 26 → 17.4 µs, 2,048-row step 13.89 → 13.50 ms GPU (RTX 4090). `SHARPLIGHT_GEMM_OUT_BF16=0` turns it off.

@@ -129,12 +129,14 @@ internal sealed partial class GraphLowerer
                 : new KernelVariant(when, lib("matvec", macros), b => new Grid(Grid.Div(N, 4)));
         }
 
-        List<KernelVariant> variants = [UseRowsPerSubgroupMatvec(type, K) ? RowsPerSubgroupMatvec(lib, m, N, rows) : SingleRowKernel(b => rows(b) == 1, 1)];
+        List<KernelVariant> variants = [RowsPerSubgroupBucket(type, K, 1) ? RowsPerSubgroupMatvec(lib, m, N, b => rows(b) == 1, 1) : SingleRowKernel(b => rows(b) == 1, 1)];
         for (long columns = 2; columns <= MatvecMaxRows; columns *= 2)
         {
             if (MatvecBucketRows(columns, type, K, dual) is var upTo && upTo > 0)
             {
-                variants.Add(SingleRowKernel(b => rows(b) <= upTo, columns));
+                variants.Add(RowsPerSubgroupBucket(type, K, columns)
+                    ? RowsPerSubgroupMatvec(lib, m, N, b => rows(b) <= upTo, columns)
+                    : SingleRowKernel(b => rows(b) <= upTo, columns));
             }
         }
 
@@ -248,25 +250,42 @@ internal sealed partial class GraphLowerer
         => _opt.Matvec.SplitKSubgroups is { } sg && k >= _opt.Matvec.SplitKSubgroupsMinK ? sg : n <= 2048 || k >= 12288 ? 8 : 4;
 
     /// <summary>
-    /// True when single rows of a plain (not row-invariant) compile with [.., <paramref name="k"/>] weights of <paramref name="type"/> run
-    /// the rows-per-subgroup matvec <c>matvec_nr</c> (#1051, llama.cpp's mul_mv layout: <see cref="MatvecTuning.RowsPerSubgroupFormats"/>)
-    /// instead of the split-K <c>matvec_sk</c>. It sums in another order, so row-invariant compiles keep <c>matvec_sk</c>.
+    /// True when single rows of [.., <paramref name="k"/>] weights of <paramref name="type"/> run the rows-per-subgroup matvec <c>matvec_nr</c>
+    /// (#1051, llama.cpp's mul_mv layout: <see cref="MatvecTuning.RowsPerSubgroupFormats"/>; Apple7's default, #1104) instead of the split-K
+    /// <c>matvec_sk</c>. It sums in another order, so the row-invariant buckets of such a matmul take it too (<see cref="RowsPerSubgroupBucket"/>),
+    /// and its single rows leave the multi-output and fused-bias launches (both <c>matvec_sk</c>).
     /// </summary>
-    private bool UseRowsPerSubgroupMatvec(DataType type, long k) => InvariantRows == 0 && k % 32 == 0 && _opt.Matvec.RowsPerSubgroupFor(type);
+    private bool UseRowsPerSubgroupMatvec(DataType type, long k) => k % 32 == 0 && _opt.Matvec.RowsPerSubgroupFor(type);
 
-    /// <summary>The <c>matvec_nr</c> variant for single rows (<see cref="UseRowsPerSubgroupMatvec"/>).</summary>
+    /// <summary>
+    /// True when the matvec bucket for up to <paramref name="columns"/> rows of [.., <paramref name="k"/>] weights of <paramref name="type"/> runs
+    /// <c>matvec_nr</c>: single rows where <see cref="UseRowsPerSubgroupMatvec"/> holds, and the row-invariant buckets with them (#1104), so a
+    /// verification row sums exactly as the single row. Plain buckets (<see cref="PlainMatvecRows"/>, <see cref="MetalPlainMatvecRows"/>) keep
+    /// <c>matvec_sk</c>.
+    /// </summary>
+    private bool RowsPerSubgroupBucket(DataType type, long k, long columns)
+        => (columns == 1 || InvariantBucket(columns)) && UseRowsPerSubgroupMatvec(type, k);
+
+    /// <summary>
+    /// The <c>matvec_nr</c> variant for <paramref name="columns"/> rows of x (<see cref="RowsPerSubgroupBucket"/>), serving the rows
+    /// <paramref name="when"/> selects.
+    /// </summary>
     private KernelVariant RowsPerSubgroupMatvec(Func<string, Dictionary<string, string>, CompiledKernel> lib, Dictionary<string, string> m, long n,
-        Func<Bindings, long> rows)
+        Func<Bindings, bool> when, long columns)
     {
         int r0 = Math.Clamp(_opt.Matvec.RowsPerSubgroup, 1, 16);
         int sg = Math.Clamp(_opt.Matvec.RowsPerSubgroupSubgroups, 1, 32);
         var macros = new Dictionary<string, string>(m)
         {
-            ["MV_COLS"] = "1", ["MV_NR_R0"] = r0.ToString(CultureInfo.InvariantCulture), ["MV_NR_SG"] = sg.ToString(CultureInfo.InvariantCulture),
+            ["MV_COLS"] = columns.ToString(CultureInfo.InvariantCulture), ["MV_NR_R0"] = r0.ToString(CultureInfo.InvariantCulture),
+            ["MV_NR_SG"] = sg.ToString(CultureInfo.InvariantCulture),
         };
+
+        // The kernel writes its sums as explicit fma chains whatever MV_FMA_CHAIN says; drop it so plain and row-invariant compiles share one kernel.
+        macros.Remove("MV_FMA_CHAIN");
         AddMatvecTuningMacros(macros);
         long perGroup = (long)r0 * sg;
-        return new KernelVariant(b => rows(b) == 1, lib("matvec_nr", macros), b => new Grid(Grid.Div(n, perGroup)));
+        return new KernelVariant(when, lib("matvec_nr", macros), b => new Grid(Grid.Div(n, perGroup)));
     }
 
     /// <summary>
@@ -507,7 +526,9 @@ internal sealed partial class GraphLowerer
         long N = w.Shape[0];
         long K = w.Shape[1];
         var outer = _launchCondition;
-        bool singleRowMatvec = K % 8 == 0 && K >= 1024 && (!UseIntDotMatvec(matmul, w.Type, K) || IntDotMinRows(w.Type) > 1);
+        // Single rows on matvec_nr (#1104) take the matmul's own launch and the Add, as its row-invariant buckets do.
+        bool singleRowMatvec = K % 8 == 0 && K >= 1024 && (!UseIntDotMatvec(matmul, w.Type, K) || IntDotMinRows(w.Type) > 1)
+                               && !UseRowsPerSubgroupMatvec(w.Type, K);
         if (singleRowMatvec)
         {
             var x = PrepareMatMulInput(Ref(matmul.Inputs[0]), "matmul", out long xStride, out long rowsPerLead);
