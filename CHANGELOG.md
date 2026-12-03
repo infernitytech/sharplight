@@ -19,6 +19,11 @@ Qwen2.5-Omni speaks (#1029, docs/model-support.md section 45.5): the thinker's a
   turn-based `ISpeechConversation`. New: `SpeechConversationOptions.Voice`; the engine's hidden-state sink can take the prompt's rows; token2wav decodes in
   streamed chunks (`Qwen25OmniToken2Wav.DecodeStreamingAsync`).
 
+Slang for Android, opt-in (#1114, docs/android.md "Shipping the Android Slang"): CI builds Slang for bionic (android.yml `slang` job, cached)
+  and checks its SPIR-V against the desktop's in Android's user space; it ships as release assets `sharplight-c-<version>-linux-bionic-<arch>-slang.tar.gz`
+  and the NuGet package `Sharplight.Native.KernelCompiler.Android`, so the Vulkan provider can compile kernels on the device. Sharplight.Shaders
+  drops SlangShaderSharp's glibc `libslang-*.so` from `android-*` builds (the .NET 11 Android SDK already keeps them out of the APK).
+
 Image inputs and model info over HTTP (#1151, docs/api-overview.md "Image generation"): `POST /v1/images/edits` (OpenAI's multipart form
   with `image` / `image[]` + `mask`; transparent mask pixels are regenerated) beside `/v1/images/generations`, and on both routes (JSON or
   multipart) `image`, `mask`, `strength`, `reference_images`, `controls` / `control_image` with scale, mode and step range, and the inpainting
