@@ -17,7 +17,7 @@ internal static class ShapeImagePreparation
     /// <param name="removeBackground">Whether to cut the object out; when false the whole image is framed and <paramref name="alpha"/> is ignored.</param>
     /// <param name="ratio">The object's share of the framed image.</param>
     /// <param name="size">The side of the result.</param>
-    public static ImageInput Prepare(ImageInput image, byte[]? alpha, bool removeBackground, float ratio, int size)
+    public static RgbImage Prepare(RgbImage image, byte[]? alpha, bool removeBackground, float ratio, int size)
     {
         byte[]? matte = null;
         if (removeBackground)
@@ -38,7 +38,7 @@ internal static class ShapeImagePreparation
     /// <param name="image">The image.</param>
     /// <param name="alpha">The matte; at least one entry is nonzero.</param>
     /// <param name="ratio">The object's share of the framed image (1 − <c>border_ratio</c>).</param>
-    public static ImageInput Frame(ImageInput image, byte[] alpha, float ratio)
+    public static RgbImage Frame(RgbImage image, byte[] alpha, float ratio)
     {
         int w = image.Width;
         int size = Math.Max(w, image.Height);
@@ -99,13 +99,13 @@ internal static class ShapeImagePreparation
             }
         }
 
-        return new ImageInput(size, size, output);
+        return new RgbImage(size, size, output);
     }
 
     /// <summary>OpenCV's <c>INTER_CUBIC</c> (a = −0.75, no antialiasing) to a square, in its 8-bit fixed-point arithmetic.</summary>
     /// <param name="image">The image.</param>
     /// <param name="size">The side of the result.</param>
-    public static ImageInput Resize(ImageInput image, int size)
+    public static RgbImage Resize(RgbImage image, int size)
     {
         if (image.Width == size && image.Height == size)
         {
@@ -148,7 +148,7 @@ internal static class ShapeImagePreparation
                 output[(y * 3 * size) + i] = (byte)Math.Clamp((sum + (1L << ((2 * CubicBits) - 1))) >> (2 * CubicBits), 0, 255);
             }
         });
-        return new ImageInput(size, size, output);
+        return new RgbImage(size, size, output);
     }
 
     private static (int[] Start, int[] Weights) Cubic(int source, int target)

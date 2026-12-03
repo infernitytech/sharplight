@@ -1,4 +1,4 @@
-using Sharplight.Imaging;
+using Sharplight.Vision;
 
 namespace Sharplight.ImageGeneration.Tests;
 
@@ -50,7 +50,7 @@ public sealed class TinyPipelineTests
             InitialNoise = Env.TinyTensorOf(family, "noise"),
         };
         var result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
-        var expected = PlanarImage.FromPlanar(Env.TinyTensorOf(family, sampler + "_image"), options.Width!.Value, options.Height!.Value, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Env.TinyTensorOf(family, sampler + "_image"), options.Width!.Value, options.Height!.Value, 0f, 1f);
         double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{family} {sampler} on {device}: PSNR {psnr:F1} dB");
         Assert.True(psnr > 40, $"{family} {sampler} on {device}: PSNR {psnr:F1} dB");
@@ -121,7 +121,7 @@ public sealed class TinyPipelineTests
         {
             Prompt = "a landscape",
             Image = source,
-            Mask = new Vision.ImageInput(source.Width, source.Height, mask),
+            Mask = new Vision.RgbImage(source.Width, source.Height, mask),
             Strength = 1f,
         }, options, ct);
         Assert.Equal(source.Width, inpainted.Images[0].Width);

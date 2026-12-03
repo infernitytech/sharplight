@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Image decoders for Sharplight (JPEG, JPEG 2000, WebP, Netpbm and TIFF bit-exact with Pillow; PNG, BMP and GIF through StbImageSharp): ImageCodec.Decode turns image files into the ImageInput the vision tasks take, and backs the ONNX ImageDecoder op.</Description>
+    <Description>Image decoders for Sharplight (JPEG, JPEG 2000, WebP, Netpbm and TIFF bit-exact with Pillow; PNG, BMP and GIF through StbImageSharp): ImageCodec.Decode turns image files into the RgbImage the vision tasks take, and backs the ONNX ImageDecoder op.</Description>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="StbImageSharp" />

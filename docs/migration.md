@@ -809,6 +809,17 @@ a 0.x goal; the extension interfaces (`IExecutionProvider`, `IComputeDevice`, `I
 | Storage seams: `StorageSelection`, `StoragePointer`, `StorageWriteProbe`; `StorageEnvironment.GetVariable` / `CanWrite` setters | internal (the getters stay public; tests set them through `InternalsVisibleTo`) | source / binary |
 | `WellKnown.ClassifierLabels` (`"classifier_labels"`, the label count) | `WellKnown.ClassifierLabelCount` (same key; `CanonicalKeys.ClassifierLabels` is the label names) | source |
 
+**`ImageInput` → `RgbImage`** (#1092, area 13 of docs/api-review-0.6.md). The 8-bit RGB image type is also the type of results (upscaled
+images, generated images, video frames), so it is no longer named an input. Same namespace (`Sharplight.Vision`), same members; the planar
+converters moved onto it. `ImageData` (chat image parts) is unchanged.
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `Sharplight.Vision.ImageInput` (every member and every API that takes or returns it) | `Sharplight.Vision.RgbImage` | source / binary |
+| Members whose signature only changed by the rename: `IImageUpscaler.UpscaleAsync`, `IDepthEstimator.EstimateAsync`, `DocumentReader.ReadAsync`, `VideoEnhancerExtensions.EnhanceImageAsync`, `VideoFrame.ToImage`, `PngCodec.EncodeRgba`, `ImageGenerationRequest.Mask`, `VideoGenerationRequest.LastImage`, the `ImageGenerationResult` / `ImageGenerationUpdate` constructors | the same members with `RgbImage` | binary (source where the type is named) |
+| `Sharplight.Imaging.PlanarImage.FromPlanar(planes, width, height, low, high)` | `RgbImage.FromPlanar(planes, width, height, low, high)` | source / binary |
+| `Sharplight.Imaging.PlanarImage.ToPlanar(image, planes, low, high)` | `image.ToPlanar(planes, low, high)` | source / binary |
+
 ## 0.4 → 0.5
 
 **0.5 (never published).** `release/v0.5` was cut (2026-12-02) but never published on nuget.org; its changes ship in 0.6.

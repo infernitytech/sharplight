@@ -32,7 +32,7 @@ internal sealed class FakeVisualDocumentEmbedder : IVisualDocumentEmbedder
     public Task<MultiVectorEmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
         => _texts.EmbedAsync(texts, options, cancellationToken);
 
-    public Task<MultiVectorEmbeddingResult> EmbedImagesAsync(IReadOnlyList<ImageInput> images, CancellationToken cancellationToken = default)
+    public Task<MultiVectorEmbeddingResult> EmbedImagesAsync(IReadOnlyList<RgbImage> images, CancellationToken cancellationToken = default)
     {
         if (images.Any(image => image.Width > 100 * image.Height))
         {
@@ -47,7 +47,7 @@ internal sealed class FakeVisualDocumentEmbedder : IVisualDocumentEmbedder
 
     public void Dispose() => _texts.Dispose();
 
-    private MultiVectorEmbedding Embed(ImageInput image)
+    private MultiVectorEmbedding Embed(RgbImage image)
     {
         var values = new float[Rows * Dimensions];
         for (int row = 0; row < Rows; row++)

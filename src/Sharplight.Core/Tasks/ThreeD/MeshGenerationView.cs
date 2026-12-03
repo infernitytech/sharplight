@@ -16,4 +16,4 @@ namespace Sharplight.ThreeD;
 /// views as <see cref="ObjectSide.Front"/>, <see cref="ObjectSide.Left"/>, <see cref="ObjectSide.Back"/>, <see cref="ObjectSide.Right"/> in request order.
 /// Reconstruction models (VGGT) and single-image models ignore it.
 /// </param>
-public sealed record MeshGenerationView(ImageInput Image, ReadOnlyMemory<byte> ForegroundAlpha = default, ObjectSide? Side = null);
+public sealed record MeshGenerationView(RgbImage Image, ReadOnlyMemory<byte> ForegroundAlpha = default, ObjectSide? Side = null);

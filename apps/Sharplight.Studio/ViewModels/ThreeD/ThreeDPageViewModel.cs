@@ -78,7 +78,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 
     private MeshGenerationCapabilities? _capabilities;
     private readonly List<Vector2> _trackQueries = [];
-    private ImageInput? _trackImage;   // the first view the queries were placed on
+    private RgbImage? _trackImage;   // the first view the queries were placed on
 
     /// <param name="services">The services.</param>
     /// <param name="navigator">Moves to the library and Discover.</param>
@@ -690,7 +690,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     /// request as it is, so the generator's own background removal applies; the note says why.
     /// </summary>
     private async Task<(MeshGenerationRequest Request, byte[]? Cutout, string Note)> RemoveBackgroundAsync(ILoadedModel remover, MeshGenerationRequest request,
-        ImageInput image, CancellationToken cancellationToken)
+        RgbImage image, CancellationToken cancellationToken)
     {
         SemanticSegmentationResult result;
         try
@@ -843,7 +843,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             rgb[(3 * i) + 2] = (byte)pixels[i];
         }
 
-        return ImageFiles.ToPng(new ImageInput(PreviewSize, PreviewSize, rgb));
+        return ImageFiles.ToPng(new RgbImage(PreviewSize, PreviewSize, rgb));
     }
 
     private static string Shorten(string text) => text.Length <= 40 ? text : text[..40].TrimEnd() + "…";

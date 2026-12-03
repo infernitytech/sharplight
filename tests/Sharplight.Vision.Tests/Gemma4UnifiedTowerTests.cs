@@ -98,7 +98,7 @@ public sealed class Gemma4UnifiedTowerTests : IDisposable
                 pixels[i] = (byte)rng.Next(256);
             }
 
-            var pre = vision.Preprocess(new ImageInput(40, 25, pixels));
+            var pre = vision.Preprocess(new RgbImage(40, 25, pixels));
             Assert.True(pre.GridWidth <= Positions && pre.GridHeight <= Positions && pre.TokenCount == pre.GridWidth * pre.GridHeight);
             Assert.True(pre.TokenCount is > 200 and <= 280, $"{pre.GridWidth}x{pre.GridHeight}");
             var actual = vision.Encode(pre);

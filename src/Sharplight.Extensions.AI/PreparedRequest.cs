@@ -7,7 +7,7 @@ namespace Sharplight.Extensions.AI;
 internal sealed class PreparedRequest
 {
     public required string Prompt { get; init; }
-    public required IReadOnlyList<ImageInput> Images { get; init; }
+    public required IReadOnlyList<RgbImage> Images { get; init; }
     public required TextGenerationOptions Options { get; init; }
     public required ToolSchemas Tools { get; init; }
     public required bool HasTools { get; init; }

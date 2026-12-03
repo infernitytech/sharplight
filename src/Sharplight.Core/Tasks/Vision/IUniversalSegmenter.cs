@@ -18,5 +18,5 @@ public interface IUniversalSegmenter : ISemanticSegmenter, IObjectDetector
     /// <param name="image">The image, any size.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
-    public Task<PanopticSegmentationResult> SegmentPanopticAsync(ImageInput image, PanopticSegmentationOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<PanopticSegmentationResult> SegmentPanopticAsync(RgbImage image, PanopticSegmentationOptions? options = null, CancellationToken cancellationToken = default);
 }

@@ -252,7 +252,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         _ = Task.Run(() =>
         {
             byte[] png;
-            ImageInput image;
+            RgbImage image;
             try
             {
                 png = _store.ReadPng(entry);
@@ -856,7 +856,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
                 Image = plan.InstructEdit && plan.Edit is not null ? plan.Edit : plan.Image,
                 Strength = plan.Strength,
                 Mask = plan.Mask,
-                ReferenceImages = plan.Edit is null || plan.InstructEdit ? null : [plan.Edit, .. plan.MoreEdits?.OfType<ImageInput>() ?? []],
+                ReferenceImages = plan.Edit is null || plan.InstructEdit ? null : [plan.Edit, .. plan.MoreEdits?.OfType<RgbImage>() ?? []],
                 Controls = plan.Control is null ? null : [plan.Control],
             };
             var options = plan.Options with
@@ -1009,7 +1009,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     }
 
     /// <summary>Writes one image and its sidecar into the gallery folder (on the worker thread); a full disk must not lose the result.</summary>
-    private GalleryEntry StoreInGallery(ImageParametersFile file, ImageInput image, byte[] png, long seed, double seconds,
+    private GalleryEntry StoreInGallery(ImageParametersFile file, RgbImage image, byte[] png, long seed, double seconds,
         IReadOnlyList<ModelLora> loras, GenerationPlan plan, byte[]? controlPng)
     {
         var entry = new GalleryEntry
@@ -1241,8 +1241,8 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     }
 
     /// <summary>Everything one run needs, read from the page when it starts.</summary>
-    private sealed record GenerationPlan(string Prompt, string NegativePrompt, ImageGenerationOptions Options, long? Seed, ImageInput? Image, ImageInput? Mask, float Strength,
-        Dictionary<string, string> Values, bool Preview, ImageInput? Edit = null, IReadOnlyList<ImageInput?>? MoreEdits = null, bool InstructEdit = false,
+    private sealed record GenerationPlan(string Prompt, string NegativePrompt, ImageGenerationOptions Options, long? Seed, RgbImage? Image, RgbImage? Mask, float Strength,
+        Dictionary<string, string> Values, bool Preview, RgbImage? Edit = null, IReadOnlyList<RgbImage?>? MoreEdits = null, bool InstructEdit = false,
         ILoadedModel? Refiner = null, ControlCondition? Control = null, string? ControlNetPath = null, string ControlImageName = "",
         bool InpaintingControl = false)
     {
@@ -1253,6 +1253,6 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         public string ControlNetName => ControlNetPath is null ? "" : ControlNetPickerViewModel.NameOf(ControlNetPath);
 
         /// <summary>The control image of the run, or null without one (an inpainting ControlNet's condition is the input image).</summary>
-        public ImageInput? ControlImage => InpaintingControl ? null : Control?.Image;
+        public RgbImage? ControlImage => InpaintingControl ? null : Control?.Image;
     }
 }

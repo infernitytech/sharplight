@@ -57,7 +57,7 @@ internal sealed class LayoutDetectorClient : IObjectDetector
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<ObjectDetectionResult> DetectAsync(ImageInput image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ObjectDetectionResult> DetectAsync(RgbImage image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         image.Validate();
@@ -148,7 +148,7 @@ internal sealed class LayoutDetectorClient : IObjectDetector
     }
 
     // The query's mask logits on the prototype map (positive inside), carried to the pixels of the image inside the box by nearest sampling.
-    private SegmentMask BuildMask(ReadOnlySpan<float> embedding, float[] features, BoundingBox box, ImageInput image, float score)
+    private SegmentMask BuildMask(ReadOnlySpan<float> embedding, float[] features, BoundingBox box, RgbImage image, float score)
     {
         int cells = _side * _side;
         var logits = new float[cells];

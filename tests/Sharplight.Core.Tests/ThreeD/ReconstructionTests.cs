@@ -52,7 +52,7 @@ public sealed class ReconstructionTests
     [Fact]
     public void FromImage_IsOneViewWithItsCutOut()
     {
-        var a = new ImageInput(1, 1, new byte[] { 1, 2, 3 });
+        var a = new RgbImage(1, 1, new byte[] { 1, 2, 3 });
         Assert.Empty(new MeshGenerationRequest().Views);
         var plain = Assert.Single(MeshGenerationRequest.FromImage(a).Views);
         Assert.Same(a, plain.Image);
@@ -65,8 +65,8 @@ public sealed class ReconstructionTests
     [Fact]
     public void Prepare_CropsPadsAndEvensOutSizes()
     {
-        var wide = new ImageInput(779, 520, new byte[779 * 520 * 3]);
-        var tall = new ImageInput(300, 900, new byte[300 * 900 * 3]);
+        var wide = new RgbImage(779, 520, new byte[779 * 520 * 3]);
+        var tall = new RgbImage(300, 900, new byte[300 * 900 * 3]);
         var (crop, w, h) = MultiViewPreparation.Prepare([wide], ViewFit.Crop, 518, 14);
         Assert.Equal((518, 350), (w, h));
         Assert.Equal(518 * 350 * 3, crop[0].Length);

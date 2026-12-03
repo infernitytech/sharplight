@@ -127,7 +127,7 @@ public sealed class FluxSchnellTests
         stopwatch.Restart();
         result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
         double second = stopwatch.Elapsed.TotalSeconds;
-        var expected = PlanarImage.FromPlanar(Tensor($"image_{size}"), size, size, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor($"image_{size}"), size, size, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {
@@ -146,7 +146,7 @@ public sealed class FluxSchnellTests
         if (source == "gguf" && File.Exists(sameWeights))
         {
             // diffusers running the very same files (dequantized GGUF transformer and T5, clip_l.safetensors).
-            double same = Env.Psnr(result.Images[0].Rgb.AsArray(), PlanarImage.FromPlanar(Env.ReadFloats(sameWeights), size, size, 0f, 1f).Rgb.AsArray());
+            double same = Env.Psnr(result.Images[0].Rgb.AsArray(), RgbImage.FromPlanar(Env.ReadFloats(sameWeights), size, size, 0f, 1f).Rgb.AsArray());
             TestContext.Current.SendDiagnosticMessage($"gguf {size}: PSNR {same:F1} dB against diffusers on the same weights");
             Assert.True(same > 30, $"gguf {size}: PSNR {same:F1} dB against diffusers on the same weights");
         }

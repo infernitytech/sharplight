@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text.Json;
-using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.VideoGeneration;
 using Sharplight.Vision;
@@ -88,7 +87,7 @@ public sealed class LtxSingleFileTests
         var perFrame = new List<string>();
         for (int f = 0; f < result.Video.Frames.Count; f++)
         {
-            var reference = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
+            var reference = RgbImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
             double psnr = Env.Psnr(result.Video.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
             perFrame.Add($"{psnr:F1}");
             worst = Math.Min(worst, psnr);

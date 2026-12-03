@@ -32,10 +32,10 @@ public sealed class ChatModelOptions
     /// and its vision encoder is loaded with it (both counted in the model's
     /// footprint), so image requests are batched with text requests and share the prefix cache. Off: text only (image parts are rejected).
     /// </summary>
-    public bool ImageInput { get; set; } = true;
+    public bool RgbImage { get; set; } = true;
     /// <summary>
     /// Serve audio input through the engine for a model with chat audio input (<see cref="LlmModel.SupportsAudio"/>, default on): as
-    /// <see cref="ImageInput"/>, with the audio tower loaded beside the decoder. Off: audio parts are rejected.
+    /// <see cref="RgbImage"/>, with the audio tower loaded beside the decoder. Off: audio parts are rejected.
     /// </summary>
     public bool AudioInput { get; set; } = true;
     /// <summary>

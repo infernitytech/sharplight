@@ -49,7 +49,7 @@ public class KimiK31PromptTests
         }));
     }
 
-    private static ImageInput Png(string size) => PngCodec.Read(Path.Combine(Images, $"kimi-{size}.png"));
+    private static RgbImage Png(string size) => PngCodec.Read(Path.Combine(Images, $"kimi-{size}.png"));
 
     /// <summary>The prompt's ids with every image row as -1, checking that the media start where the rows are.</summary>
     private static int[] Layout(GenerationRequest request)
