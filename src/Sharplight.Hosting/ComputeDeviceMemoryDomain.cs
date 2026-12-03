@@ -24,4 +24,7 @@ public sealed class ComputeDeviceMemoryDomain(IComputeDevice device) : IMemoryDo
 
     /// <inheritdoc/>
     public long PlacementAvailable => device.AvailableMemory;
+
+    /// <inheritdoc/>
+    public long PlacementReserveBytes => device.Info.PlacementReserveBytes;
 }

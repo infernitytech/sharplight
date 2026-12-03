@@ -117,7 +117,8 @@ public sealed class DeviceInventory : IDisposable
     /// <returns>The device.</returns>
     /// <exception cref="InvalidOperationException">No device is available.</exception>
     public HostDevice ChooseAuto(long requiredBytes = 0, bool cpuOffload = false)
-        => AutoPlacement.Choose(Devices.Where(device => device.IsGpu), device => DevicePreference.Rank(device.Info.Kind), FreeMemory, requiredBytes, _options.ReserveBytes, cpuOffload)
+        => AutoPlacement.Choose(Devices.Where(device => device.IsGpu), device => DevicePreference.Rank(device.Info.Kind), FreeMemory, requiredBytes,
+            device => _options.ReserveFor(device.Info), cpuOffload)
             ?? Cpu ?? throw new InvalidOperationException("No device is available.");
 
     private (long Available, long Capacity) FreeMemory(HostDevice device)

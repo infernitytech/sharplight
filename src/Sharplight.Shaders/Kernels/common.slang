@@ -481,7 +481,7 @@ void iq4_codes(uint4 qs, out uint4 lo, out uint4 hi)
 #if SL_TARGET_METAL
 // Metal: eight IQ4 values from the 8 code bytes at p, read one byte at a time, each nibble (shift 0 or 4) through iq4_value, whose
 // local array is indexed once per call. Apple's compiler makes the f32 matvecs compute-bound with the packed form below (#1299,
-// benchmarks section 389, M6: IQ4_XS [5120 -> 17408]x2 fused gate/up 1188 us with iq4_pair, 789 us with only the used nibbles through
+// benchmarks section 390, M6: IQ4_XS [5120 -> 17408]x2 fused gate/up 1188 us with iq4_pair, 789 us with only the used nibbles through
 // the selects, 1157-1195 us with one array indexed eight times in one function, 711 us with iq4_code after an 8-byte load; 643 us here).
 float iq4_value(uint nib)
 {

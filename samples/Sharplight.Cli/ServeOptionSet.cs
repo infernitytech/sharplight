@@ -145,7 +145,7 @@ internal sealed class ServeOptionSet
 
     private readonly Option<float> _temperature = OptionFactory.Single("--temp", "Default temperature for requests that give none.", DefaultTemperature, helpName: "t");
 
-    private readonly Option<long?> _vramReserve = OptionFactory.Size("--vram-reserve", "Device memory kept free for other applications (K/M/G suffixes; default 1G).");
+    private readonly Option<long?> _vramReserve = OptionFactory.Size("--vram-reserve", "Device memory kept free for other applications (K/M/G suffixes; default: the device's own figure, 512M on unified-memory Metal, else 1G).");
 
     private readonly Option<long?> _vramBudget = OptionFactory.Size("--vram-budget", "Never use more than this much device memory in total (default: what the driver reports as available).");
 

@@ -24,8 +24,14 @@ public sealed record DeviceStatus
     /// <summary>Memory this process can still allocate.</summary>
     public required long FreeBytes { get; init; }
 
-    /// <summary>What a new model may use: <see cref="FreeBytes"/> minus the reserve (never negative).</summary>
+    /// <summary>What a new model may use: <see cref="FreeBytes"/> minus <see cref="ReserveBytes"/> (never negative).</summary>
     public required long AvailableBytes { get; init; }
+
+    /// <summary>
+    /// Memory kept free on this device (<see cref="SharplightHostingOptions.ReserveFor"/>: the configured reserve, else the device's own figure,
+    /// e.g. 512 MiB on unified-memory Metal, else 1 GiB). 0 in snapshots written before #1333.
+    /// </summary>
+    public long ReserveBytes { get; init; }
 
     /// <summary>Memory held by this host's loaded models (their resident bytes, spread evenly over their devices).</summary>
     public required long ModelBytes { get; init; }

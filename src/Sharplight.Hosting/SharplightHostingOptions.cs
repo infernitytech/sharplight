@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Sharplight.Llm.Serving.Hosting;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 
 namespace Sharplight.Hosting;
@@ -13,10 +14,24 @@ namespace Sharplight.Hosting;
 /// </summary>
 public sealed class SharplightHostingOptions
 {
-    /// <summary>Device memory kept free for other applications on every device, in bytes (JSON <c>reserve</c>: a number or <c>"2G"</c>; default 1 GiB).</summary>
+    /// <summary>
+    /// Device memory kept free for other applications on every device, in bytes (JSON <c>reserve</c>: a number or <c>"2G"</c>), or null (default)
+    /// for each device's own figure (<see cref="ReserveFor"/>: the provider's <see cref="DeviceInfo.PlacementReserveBytes"/>, e.g. 512 MiB on
+    /// unified-memory Metal, else 1 GiB).
+    /// </summary>
     [JsonPropertyName("reserve")]
-    [JsonConverter(typeof(MemorySizeJsonConverter))]
-    public long ReserveBytes { get; set; } = 1L << 30;
+    [JsonConverter(typeof(NullableMemorySizeJsonConverter))]
+    public long? ReserveBytes { get; set; }
+
+    /// <summary>
+    /// The memory kept free on a device: <see cref="ReserveBytes"/> when set, else the device's <see cref="DeviceInfo.PlacementReserveBytes"/>
+    /// when its provider reports one, else <see cref="PlacementOptions.DefaultDeviceReserveBytes"/> (1 GiB). Fit planning, the automatic
+    /// placement, split weights and <see cref="DeviceStatus.ReserveBytes"/> use it, as the engine's own loads do (#1297, #1333).
+    /// </summary>
+    /// <param name="device">The device, or null for a pool that is no device of this machine (the default then).</param>
+    /// <returns>Bytes.</returns>
+    public long ReserveFor(DeviceInfo? device)
+        => ReserveBytes ?? (device?.PlacementReserveBytes is > 0 and var reported ? reported : PlacementOptions.DefaultDeviceReserveBytes);
 
     /// <summary>Upper bound on the memory used on each GPU, in bytes (JSON <c>budget</c>: a number or <c>"20G"</c>); null = what the driver reports as available.</summary>
     [JsonPropertyName("budget")]
