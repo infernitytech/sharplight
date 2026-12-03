@@ -332,9 +332,10 @@ information under `symbols/`, Slang's license and `BUILD-INFO.txt`. ~8 min on 48
 - **Same SPIR-V as the desktop.** `tools/android-check/slang-smoke.cpp` compiles one kernel through a `dlopen`ed Slang with
   `SlangKernelSession`'s settings (spirv_1_6, SPIR-V emitted directly, row-major, `vk_mem_model` with `SL_VULKAN_MEMORY_MODEL`).
   `tools/android-check/slang-compare.sh` replays a `SHARPLIGHT_DUMP_KERNELS` folder through the desktop library (SlangShaderSharp's
-  linux-x64) and through the Android one, and requires identical bytes. All 2238 kernels of an `AndroidProfileTests` run (decoder layer and
-  vision graph for every `vulkan:android-*` class, with and without the optional features) came out identical: x86_64 ARM64_RESULT. Both run in
-  Android's user space without a container engine or user namespaces: x86_64, the program linked with
+  linux-x64) and through the Android one, and requires identical bytes. All 2238 kernels of an `AndroidProfileTests` run (decoder layer
+  and vision graph for every `vulkan:android-*` class, with and without the optional features) came out identical on x86_64 and on arm64
+  (9031898e6dc8, 32 parallel runs: 8 min for x86_64, 46 min for arm64 under qemu). Both run in Android's user space without a container
+  engine or user namespaces: x86_64 with the program linked with
   `--dynamic-linker=<termux-docker rootfs>/system/bin/linker64` and `LD_LIBRARY_PATH=<rootfs>/system/lib64` (that image's linker is too
   old to run a program given as an argument); arm64 under `qemu-aarch64-static -cpu max -L <termux-docker aarch64 rootfs>` (Ubuntu's
   qemu-user-static package, extracted with `dpkg-deb -x`). The images' layers come straight from Docker Hub's registry API.
