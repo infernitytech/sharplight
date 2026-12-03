@@ -153,7 +153,7 @@ exists, else 92 % of the device-local heap. Switches: `SHARPLIGHT_SPLIT_EXPERTS=
 `TaskLoadOptions.DeviceReserveBytes` / `SegmentReserveBytes` (reserves; `SHARPLIGHT_DEVICE_RESERVE_MIB` / `SHARPLIGHT_SEGMENT_RESERVE_MIB` override them).
 
 **Routed experts on disk** (opt-in: `TaskLoadOptions.Experts.OnDisk`, CLI `--cpu-offload --experts-on-disk [--expert-cache 24G]`, hosting
-`experts.onDisk` / `experts.cacheGiB` per model or `HostedModelDefaults.Experts.OnDisk`, Studio's load toggle "Read experts from disk"): for
+`experts.onDisk` / `experts.cache` (bytes or `"24G"`) per model or in `defaults`, Studio's load toggle "Read experts from disk"): for
 mixture-of-experts models larger than RAM and VRAM together. When the routed experts the placement puts on the CPU fallback do not fit the
 host memory beside the CPU's other weights and state (`DeviceSlot.MemoryLimit` of the fallback, else the free memory of the process,
 cgroup-aware, minus 4 GiB, `Experts.HostReserveBytes`, `SHARPLIGHT_EXPERT_HOST_RESERVE_MIB`), or the cache asked for is smaller than they are, they stay in the model

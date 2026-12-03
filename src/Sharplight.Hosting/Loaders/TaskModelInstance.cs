@@ -8,11 +8,11 @@ namespace Sharplight.Hosting.Loaders;
 /// <param name="clients">The clients created for it.</param>
 /// <param name="residentBytes">Device bytes it holds (0 = unknown).</param>
 /// <param name="kind">The host kind it is registered as (<see cref="TaskKindClients.HostedKind"/>).</param>
-public sealed class TaskModelInstance(TaskModel model, IReadOnlyList<ITaskClient> clients, long residentBytes, ModelKind kind = ModelKind.Task)
+public sealed class TaskModelInstance(TaskModel model, IReadOnlyList<ITaskClient> clients, long residentBytes, HostedModelKind kind = HostedModelKind.TaskModel)
     : LoadedModel, ITaskClientModel
 {
     /// <inheritdoc/>
-    public override ModelKind Kind => kind;
+    public override HostedModelKind Kind => kind;
 
     /// <inheritdoc/>
     public override long ResidentBytes => residentBytes;

@@ -12,7 +12,7 @@ namespace Sharplight.Hosting;
 public sealed class DeviceInventory : IDisposable
 {
     private readonly ExecutionProviderCatalog _providers;
-    private readonly ModelHostingOptions _options;
+    private readonly SharplightHostingOptions _options;
     private readonly StorageLayout? _storage;
     private readonly DevicePool _pool = new();
     private readonly Lazy<IReadOnlyList<HostDevice>> _devices;
@@ -21,7 +21,7 @@ public sealed class DeviceInventory : IDisposable
     /// <param name="providers">The execution providers (<c>services.AddSharplight()</c>).</param>
     /// <param name="options">The hosting options (budget and disabled features of opened GPUs).</param>
     /// <param name="storage">Where opened devices keep their caches (<c>services.AddSharplightStorage(...)</c>), or null for the layout of this process.</param>
-    public DeviceInventory(ExecutionProviderCatalog providers, IOptions<ModelHostingOptions> options, StorageLayout? storage = null)
+    public DeviceInventory(ExecutionProviderCatalog providers, IOptions<SharplightHostingOptions> options, StorageLayout? storage = null)
     {
         ArgumentNullException.ThrowIfNull(providers);
         ArgumentNullException.ThrowIfNull(options);
@@ -69,7 +69,7 @@ public sealed class DeviceInventory : IDisposable
     public DeviceOptions OptionsFor(HostDevice device)
     {
         ArgumentNullException.ThrowIfNull(device);
-        var options = new DeviceOptions { MemoryBudget = device.IsGpu ? _options.Budget : null, Threads = device.IsGpu ? null : _options.CpuThreads, Storage = _storage };
+        var options = new DeviceOptions { MemoryBudget = device.IsGpu ? _options.BudgetBytes : null, Threads = device.IsGpu ? null : _options.CpuThreads, Storage = _storage };
         foreach (var feature in _options.DisabledFeatures)
         {
             options.DisabledFeatures.Add(feature);
@@ -122,7 +122,7 @@ public sealed class DeviceInventory : IDisposable
     /// <returns>The device.</returns>
     /// <exception cref="InvalidOperationException">No device is available.</exception>
     public HostDevice ChooseAuto(long requiredBytes = 0, bool cpuOffload = false)
-        => AutoPlacement.Choose(Devices.Where(device => device.IsGpu), device => DevicePreference.Rank(device.Info.Kind), FreeMemory, requiredBytes, _options.Reserve, cpuOffload)
+        => AutoPlacement.Choose(Devices.Where(device => device.IsGpu), device => DevicePreference.Rank(device.Info.Kind), FreeMemory, requiredBytes, _options.ReserveBytes, cpuOffload)
             ?? Cpu ?? throw new InvalidOperationException("No device is available.");
 
     private (long Available, long Capacity) FreeMemory(HostDevice device)

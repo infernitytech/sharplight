@@ -27,7 +27,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   workload); android.yml builds the APK and runs its logcat self-test on the emulator (`tools/android-check/sample-app.sh`). bartowski's SmolLM2-135M-Instruct
   GGUF (the C API smoke model) is no chat model (repeats ChatML prompts, in llama.cpp too): chat samples use unsloth's file.
   Vulkan mobile (#710, docs/android.md "Vulkan mobile profiles"): `vulkan:android-*` known profiles (`VulkanMobileProfiles`), `AndroidProfileTests`
-  checks every kernel's SPIR-V against them without a device; no Slang on Android (#798): `KernelCompiler.IsAvailable` false → only stored kernels
+  checks every kernel's SPIR-V against them without a device; no Slang in the Android packages (#798; an NDK build of Slang is opt-in, #849: `tools/android-check/build-slang.sh`, API 28, `libslang-compiler.so` only,
+  `SLANG_BIONIC_DIR` for package.sh, same SPIR-V as the desktop by `slang-compare.sh`): `KernelCompiler.IsAvailable` false → only stored kernels
   run, others fail with `KernelCompilerUnavailableException` naming `--profile vulkan:android-*` (`SHARPLIGHT_KERNEL_COMPILER=off` emulates it;
   checked end to end on lavapipe, CLI and C API, #848: kernels depend on `--ctx` / `--slots`, so precompile with the load's sizes; repeated
   `precompile` runs merge their code-tier sets, so one package can hold several sizes, #857; the CLI tools print the
@@ -69,7 +70,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `flags` bits, `reserved` padding only last (or right after `struct_size`); the engine options' process-wide fields (`vulkan_library`,
   `vulkan_devices`, `device_memory_limit`, `max_allocation`, `feature_toggles`) become `FeatureToggles.Apply` in `NativeEngine`'s constructor
   (`InvalidOperationException` → `INVALID_STATE`); every C API rename goes into migration.md "C API (ABI 2)" by hand (no ApiCompat); live transcription (#959, c-api.md "Live transcription"): `sharplight_model_options.task`
-  = "speech-recognition" registers a `ModelKind.Task` model, `NativeEngine.StartLive` leases it and `NativeLiveTranscription` feeds pushes
+  = "speech-recognition" registers a `HostedModelKind.TaskModel` model, `NativeEngine.StartLive` leases it and `NativeLiveTranscription` feeds pushes
   through an unbounded `Channel<AudioBuffer>` into `TranscribeLiveAsync` on a task of its own (callbacks there; one per model via
   `NativeModel.Live`; `Release` drains then aborts it). Check with `SHARPLIGHT_SMOKE_SPEECH_MODEL=~/models/speech-gguf/canary-180m-flash-Q8_0.gguf
   SHARPLIGHT_SMOKE_SPEECH_WAV=~/models/audio/jfk.wav [SHARPLIGHT_SMOKE_SPEECH_DEVICE=cpu SHARPLIGHT_SMOKE_SPEECH_PACE=1] tools/c-api-check/run.sh`;

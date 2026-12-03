@@ -5,7 +5,7 @@ using Sharplight.Runtime;
 namespace Sharplight.Hosting.Loaders;
 
 /// <summary>
-/// The load log of a hosted model whose host set none (<see cref="ModelHostingOptions.ConfigureLoad"/> may set one): the engine's load messages
+/// The load log of a hosted model whose host set none (<see cref="SharplightHostingOptions.ConfigureLoad"/> may set one): the engine's load messages
 /// are dropped as before, except warnings the operator must see, such as a fragmented model file (#938), which go to the host's logger.
 /// </summary>
 internal static class HostedLoadWarnings

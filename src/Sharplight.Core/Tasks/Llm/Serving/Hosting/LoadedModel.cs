@@ -4,7 +4,7 @@ namespace Sharplight.Llm.Serving.Hosting;
 public abstract class LoadedModel : IDisposable
 {
     /// <summary>What the model does.</summary>
-    public abstract ModelKind Kind { get; }
+    public abstract HostedModelKind Kind { get; }
     /// <summary>Device bytes this model holds, as far as known (0 = unknown).</summary>
     public virtual long ResidentBytes => 0;
     /// <summary>True when nothing is running on it (so it can be unloaded without cutting requests off).</summary>

@@ -60,7 +60,7 @@ public sealed class ApiHost : IAsyncDisposable
     public static ModelHost SingleModelHost(ModelService service)
     {
         var host = new ModelHost();
-        host.Adopt(service.ModelName, ChatModelInstance.Wrap(service));
+        host.Adopt(service.ModelName, service);
         return host;
     }
 

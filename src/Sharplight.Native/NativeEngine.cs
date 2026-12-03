@@ -27,7 +27,7 @@ internal sealed class NativeEngine : IDisposable
 
     private readonly ServiceProvider _services;
     private readonly LogSink _log;
-    /// <summary>The progress receiver of each model's load in progress, by name (<see cref="ModelHostingOptions.ConfigureLoad"/>).</summary>
+    /// <summary>The progress receiver of each model's load in progress, by name (<see cref="SharplightHostingOptions.ConfigureLoad"/>).</summary>
     private readonly ConcurrentDictionary<string, ProgressSink> _progress = new(StringComparer.Ordinal);
     /// <summary>The handles of the engine's models.</summary>
     private readonly ConcurrentDictionary<nint, bool> _models = new();
@@ -189,10 +189,10 @@ internal sealed class NativeEngine : IDisposable
     }
 
     /// <summary>
-    /// The device losses that need a process restart (<see cref="ModelHost.RestartRequiredLosses"/>, #744 / #757), one per device, in the order
+    /// The device losses that need a process restart (<see cref="ModelHost.RestartRequired"/>, #744 / #757), one per device, in the order
     /// they were reported. Opens nothing.
     /// </summary>
-    public IReadOnlyList<DeviceLostException> RestartRequired() => Manager.Host.RestartRequiredLosses;
+    public IReadOnlyList<DeviceLostException> RestartRequired() => Manager.Host.RestartRequired;
 
     /// <summary>Whether a model with <paramref name="options"/> fits the device it would load on (reads the start of the file only).</summary>
     public FitReport PlanFit(HostedModelOptions options) => _deviceUse.Run(() =>
@@ -358,7 +358,7 @@ internal sealed class NativeEngine : IDisposable
 
             try
             {
-                Manager.RemoveAsync(model.Name, drain, force: true).GetAwaiter().GetResult();
+                Manager.UnregisterAsync(model.Name, drain, force: true).GetAwaiter().GetResult();
             }
             finally
             {
@@ -387,7 +387,7 @@ internal sealed class NativeEngine : IDisposable
             }
 
             // Loaded and pinned: the lease is granted at once.
-            lease = Manager.Host.AcquireAsync(model.Name, ModelKind.Chat, linked.Token).GetAwaiter().GetResult();
+            lease = Manager.Host.AcquireAsync(model.Name, HostedModelKind.Chat, linked.Token).GetAwaiter().GetResult();
         }
 
         using (lease)
@@ -492,13 +492,13 @@ internal sealed class NativeEngine : IDisposable
                     $"The model is not loaded ({(state ?? ModelState.Unloaded).ToString().ToLowerInvariant()}); load it with sharplight_model_load() first.");
             }
 
-            if (model.Options.Kind != ModelKind.Task)
+            if (model.Options.Kind != HostedModelKind.TaskModel)
             {
                 throw new NativeApiException(NativeStatus.ModelUnsupported,
                     "The model is not a speech recognition model; create it with task \"speech-recognition\" (sharplight_model_options.task).");
             }
 
-            lease = Manager.Host.AcquireAsync(model.Name, ModelKind.Task, cancellationToken).GetAwaiter().GetResult();
+            lease = Manager.Host.AcquireAsync(model.Name, HostedModelKind.TaskModel, cancellationToken).GetAwaiter().GetResult();
         }
 
         try

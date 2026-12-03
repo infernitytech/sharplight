@@ -99,13 +99,13 @@ internal sealed class EngineTaskModel : IEngineModel
         => throw new NotSupportedException($"{Id} is a {Kind} model, not a chat model.");
 
     /// <summary>
-    /// The kind the model is registered as on the host: <see cref="ModelKind.Embedding"/> for the multi-vector (ColBERT) and sparse (SPLADE)
-    /// embedding models (<see cref="TaskKindClients.HostedKind"/>), <see cref="ModelKind.Task"/> for the other task-layer models.
+    /// The kind the model is registered as on the host: <see cref="HostedModelKind.Embedding"/> for the multi-vector (ColBERT) and sparse (SPLADE)
+    /// embedding models (<see cref="TaskKindClients.HostedKind"/>), <see cref="HostedModelKind.TaskModel"/> for the other task-layer models.
     /// </summary>
-    private ModelKind HostedKind => Kind switch
+    private HostedModelKind HostedKind => Kind switch
     {
-        ModelKindCatalog.Embeddings => ModelKind.Embedding,
-        ModelKindCatalog.Reranker => ModelKind.Reranker,
+        ModelKindCatalog.Embeddings => HostedModelKind.Embedding,
+        ModelKindCatalog.Reranker => HostedModelKind.Reranker,
         _ => TaskKindClients.HostedKind(Kind),
     };
 
@@ -133,7 +133,7 @@ internal sealed class EngineTaskModel : IEngineModel
             throw new NotSupportedException($"{Id} ({Kind}) is not an embedding model.");
         }
 
-        var lease = await _host.AcquireAsync(Id, ModelKind.Embedding, cancellationToken).ConfigureAwait(false);
+        var lease = await _host.AcquireAsync(Id, HostedModelKind.Embedding, cancellationToken).ConfigureAwait(false);
         try
         {
             return new EmbedderLease((lease.As<LoadedModel>() as ITaskClientModel)?.FindClient<ITextEmbedder>() ?? throw new InvalidOperationException($"{Id} is not an embedding model."), lease);
@@ -162,7 +162,7 @@ internal sealed class EngineTaskModel : IEngineModel
             throw new NotSupportedException($"{Id} ({Kind}) is not a reranking model.");
         }
 
-        var lease = await _host.AcquireAsync(Id, ModelKind.Reranker, cancellationToken).ConfigureAwait(false);
+        var lease = await _host.AcquireAsync(Id, HostedModelKind.Reranker, cancellationToken).ConfigureAwait(false);
         try
         {
             return new RerankerLease((lease.As<LoadedModel>() as ITaskClientModel)?.FindClient<ITextReranker>() ?? throw new InvalidOperationException($"{Id} is not a reranking model."), lease);

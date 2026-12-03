@@ -38,8 +38,9 @@ def split_doc_id(target):
     """'M:A.B.C.get_X(System.Int32)' -> ('M', ['A', 'B', 'C', 'get_X'])."""
     kind, _, name = target.partition(":")
     name = name.split("(", 1)[0]
-    # Generic arity (`1, ``1) and extension block containers (<G>$hash, <M>$hash) are not names a reader knows.
-    parts = [re.sub(r"`+\d+$", "", p) for p in name.split(".")]
+    # Generic arity (`1, ``1), a constraint change's parameter and constraint (CP0021: As``1``0:class) and extension block containers
+    # (<G>$hash, <M>$hash) are not names a reader knows.
+    parts = [re.sub(r"`+\d+.*$", "", p) for p in name.split(".")]
     return kind, parts
 
 

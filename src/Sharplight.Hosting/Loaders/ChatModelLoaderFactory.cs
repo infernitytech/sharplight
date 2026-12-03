@@ -13,11 +13,11 @@ using Sharplight.Vision;
 
 namespace Sharplight.Hosting.Loaders;
 
-/// <summary>Loads <see cref="ModelKind.Chat"/> models with <see cref="LlmChatModelLoader"/> (one engine and scheduler per model).</summary>
-public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
+/// <summary>Loads <see cref="HostedModelKind.Chat"/> models with <see cref="LlmChatModelLoader"/> (one engine and scheduler per model).</summary>
+internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
 {
     /// <inheritdoc/>
-    public bool CanLoad(HostedModelSettings model) => model.Kind == ModelKind.Chat;
+    public bool CanLoad(HostedModelSettings model) => model.Kind == HostedModelKind.Chat;
 
     /// <inheritdoc/>
     public IHostedModelLoader CreateLoader(HostedModelLoadContext context)
@@ -26,7 +26,7 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
         var settings = context.Settings;
         var loader = context.Services.GetRequiredService<ModelLoader>();
         var auxiliary = settings.Projector is { } projector ? settings.Auxiliary.Values.Append(projector) : settings.Auxiliary.Values;
-        return new PlacedModelLoader(ModelKind.Chat, context, () => FileFootprint.Estimate(settings.Path, auxiliary),
+        return new PlacedModelLoader(HostedModelKind.Chat, context, () => FileFootprint.Estimate(settings.Path, auxiliary),
             placement => new LlmChatModelLoader(loader, settings.Name, settings.Path, CreateLoadOptions(context, placement), CreateChatOptions(context)));
     }
 
@@ -75,7 +75,7 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             Adapter = { PackageGraphs = settings.PackageGraphs },
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
-            Sequences = Math.Max(1, settings.Slots),
+            Slots = Math.Max(1, settings.Slots),
             KvCacheType = settings.KvCacheType is { } type ? DataType.Get(type) : null,
             Auxiliary = auxiliary,
         };

@@ -32,9 +32,9 @@ public sealed class TimeSeriesRealTests
         builder.Services.AddSharplight();
         builder.Services.AddSharplightHosting(options =>
         {
-            options.Reserve = 0;
+            options.ReserveBytes = 0;
             options.Defaults.Device = DeviceSpecifications.Cpu;
-            options.Models.Add(new HostedModelOptions { Name = "bolt", Path = s_model, Kind = ModelKind.Task, Task = ModelKinds.TimeSeriesForecasting });
+            options.Models.Add(new HostedModelOptions { Name = "bolt", Path = s_model, Kind = HostedModelKind.TaskModel, Task = ModelKinds.TimeSeriesForecasting });
         });
         builder.Services.AddSharplightServer(options => options.ServeHostModels = true);
         await using var app = builder.Build();

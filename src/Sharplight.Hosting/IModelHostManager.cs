@@ -8,7 +8,8 @@ namespace Sharplight.Hosting;
 /// <summary>
 /// Owns the <see cref="ModelHost"/> of an application and manages its models: registration from <see cref="HostedModelOptions"/>, load,
 /// unload and removal, fit planning against the live device memory, and a status snapshot (free memory per device, loaded models, queue
-/// depth, throughput) for health checks, dashboards and external cluster coordinators. Thread-safe.
+/// depth, throughput) for health checks, dashboards and external cluster coordinators. Thread-safe. <c>services.AddSharplightHosting()</c>
+/// registers the implementation.
 /// </summary>
 public interface IModelHostManager
 {
@@ -59,27 +60,20 @@ public interface IModelHostManager
     /// <param name="force">Cut running requests off after the timeout instead of throwing.</param>
     /// <param name="cancellationToken">Stops waiting.</param>
     /// <returns>False when it was not registered.</returns>
-    public Task<bool> RemoveAsync(string name, TimeSpan? drainTimeout = null, bool force = false, CancellationToken cancellationToken = default);
+    public Task<bool> UnregisterAsync(string name, TimeSpan? drainTimeout = null, bool force = false, CancellationToken cancellationToken = default);
 
     /// <summary>A snapshot of the devices, models and load.</summary>
     /// <returns>The status.</returns>
     public HostStatus GetStatus();
 
     /// <summary>
-    /// Whether a model of <paramref name="footprint"/> would load on the devices <paramref name="device"/> names, against their live free
+    /// Whether a model of <paramref name="footprint"/> would load on the devices <paramref name="placement"/> names, against their live free
     /// memory, the reserve and the resident models (which the host may evict), as the host admits a load.
     /// </summary>
     /// <param name="footprint">The estimated footprint (e.g. <c>LlmModel.EstimateFootprint</c>).</param>
-    /// <param name="device">The device specification (<see cref="DeviceSpecifications"/>); null = the default.</param>
-    /// <param name="cpuOffload">Layers that do not fit may run on the CPU.</param>
-    /// <param name="expertsOnDisk">Routed experts that do not fit host memory may stay on disk (with <paramref name="cpuOffload"/>).</param>
-    /// <param name="memoryMode">
-    /// Which memory counts as usable (<see cref="DeviceMemory.UsableBytes"/>, also for the <c>auto</c> device choice): the installed memory /
-    /// capacity, or only what is free now; null = <see cref="ModelHostingOptions.FitMemory"/>.
-    /// </param>
+    /// <param name="placement">The devices, CPU offload, experts on disk and memory mode; null = the host's default device and memory mode.</param>
     /// <returns>The verdict and the figures behind it.</returns>
-    public FitReport PlanFit(ModelFootprint footprint, string? device = null, bool cpuOffload = false, bool expertsOnDisk = false,
-        FitMemoryMode? memoryMode = null);
+    public FitReport PlanFit(ModelFootprint footprint, FitPlacement? placement = null);
 
     /// <summary>
     /// The same for a model that is not registered (and may not be downloaded): its footprint is read from its files with the settings it would be

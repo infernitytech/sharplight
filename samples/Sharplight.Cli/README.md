@@ -147,16 +147,14 @@ idle models are evicted least-recently-used first to make room for the one reque
 
 ### Configuration file
 
-`--config` takes the JSON form of `Sharplight.Hosting`'s options (comments and trailing commas allowed), the same file a server reads
-with `services.AddSharplightHosting("hosting.json")`; see [docs/hosting.md](../../docs/hosting.md):
+`--config` takes the JSON form of `Sharplight.Hosting`'s options (comments and trailing commas allowed), the same keys a server binds
+with `services.AddSharplightHosting(configuration)`; see [docs/hosting.md](../../docs/hosting.md):
 
 ```json
 {
   "reserve": "2G",
   "maxLoadedModels": 2,
-  "idleTimeoutSeconds": 600,
-  "lazy": true,
-  "defaults": { "device": "auto", "contextLength": 4096, "slots": 4 },
+  "defaults": { "device": "auto", "contextLength": 4096, "slots": 4, "lazy": true, "idleTimeout": "10m" },
   "models": [
     { "name": "qwen", "path": "/models/Qwen3-0.6B-Q8_0.gguf", "device": 0, "lazy": false, "pinned": true, "cpuOffload": true },
     { "name": "bge", "path": "/models/bge-small-en-v1.5.gguf", "kind": "embedding" }

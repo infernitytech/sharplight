@@ -49,7 +49,8 @@ Two routes, both checked in #708:
   API 24 (Android 7.0) and names itself (`-soname libSharplight.Native.so`, `Sharplight.Native.csproj`): bionic's linker resolves the
   exports' version `V1.0` by the SONAME, and ILC writes none ("cannot find libSharplight.Native.so from verneed[0]" without it).
   `packaging/c-api/package.sh linux-bionic-arm64 ...` packages it without Slang (the publish brings linux-arm64's glibc Slang through the RID
-  fallback, which cannot load on Android; Vulkan therefore has no kernel compiler on the device, see "Vulkan kernels on the device"), and checks the NEEDED list, the
+  fallback, which cannot load on Android; Vulkan therefore has no kernel compiler on the device, see "Vulkan kernels on the device"; `SLANG_BIONIC_DIR` adds
+  the Android build of Slang, #849), and checks the NEEDED list, the
   SONAME and that no glibc symbol version is referenced. In this build `OperatingSystem.IsLinux()` is true and `IsAndroid()` false.
   **Shipped** (#799) like the desktop runtimes ([c-api.md](c-api.md) "Distribution"): the release `v<version>` has
   `sharplight-c-<version>-linux-bionic-arm64.tar.gz` and `-linux-bionic-x64.tar.gz` (+ `-symbols.tar.gz`; `include/`, `lib/libSharplight.Native.so`,
@@ -295,12 +296,59 @@ downloaded nothing. These are emulated x86_64 cores at the `v128` tier, not a ph
 
 ## Vulkan kernels on the device
 
-The Vulkan provider compiles its kernels at run time with Slang (`libslang-compiler`). Slang ships no Android (bionic) build, so on a phone
-**the Vulkan provider runs precompiled kernels only** (#798). Decided against building Slang for android-arm64 with the NDK for now: its
-linux-arm64 libraries are 40 MB (`libslang-compiler.so` 30.5 MB + `libslang-glslang.so` 9.6 MB, more than the whole sample APK with two ABIs),
-Slang has no Android target in its releases or CI to build on, and a phone gains nothing from compiling what a desktop can compile for its GPU
-class ahead of time (#710 profiles). Revisit when Slang ships Android binaries or real phones (#711, #749) show that profile packages miss
-kernels.
+The Vulkan provider compiles its kernels at run time with Slang (`libslang-compiler`). Slang ships no Android (bionic) build, so with the
+default packages **the Vulkan provider on a phone runs precompiled kernels only** (#798): a phone gains nothing from compiling what a desktop
+can compile for its GPU class ahead of time (#710 profiles), and the compiler is large. An app that wants GGUF / ONNX on the phone's GPU
+without a precompile step adds the Android build of Slang (#849, below); `KernelCompiler` then finds it next to the Sharplight libraries
+with no code change.
+
+### Slang built for Android (#849)
+
+`tools/android-check/build-slang.sh [work] [out] [ABIs]` builds Slang from source with the NDK (r28c by default, downloaded into the work
+folder): the tag of SlangShaderSharp's version in `Directory.Packages.props` (2026.22), so device and desktop compile the same SPIR-V.
+Upstream has Android CMake presets (docs/building.md "Android build": host generators first, then a cross build) but publishes no
+binaries. The script uses the presets' feature set with the release workflow's flags (LTO), builds only the `slang` target
+(`libslang-compiler.so`) without slangc / slangi / slang-rt / the proxy / DXIL / the record-replay layer / the embedded core-module
+source, links with `--gc-sections --icf=all` and strips. It checks each library: the ABI's machine, `NEEDED` only `libc` / `libm` /
+`libdl` (libc++ is static), no glibc symbol versions. Output: `out/linux-bionic-arm64/libslang-compiler.so` (and `-x64`), split debug
+information under `symbols/`, Slang's license and `BUILD-INFO.txt`. ~8 min on 48 cores. Artifact store:
+`builds/slang-2026.22-android-bionic.tar.gz` (both ABIs, no symbols).
+
+| | linux-arm64 (SlangShaderSharp) | linux-bionic-arm64 (#849) | linux-bionic-x64 |
+| --- | --- | --- | --- |
+| `libslang-compiler.so` | 30.5 MB | 26.5 MB (12.2 MB gzip) | 29.9 MB (13.3 MB gzip) |
+| `libslang-glslang.so` | 9.6 MB | not built (below) | not built |
+
+- **API level 28** (Android 9), not the engine's 24: Slang's process code (`slang-unix-process.cpp`) calls `posix_spawn`, which bionic has
+  from API 28. The Vulkan provider needs Vulkan 1.3, which Android 13+ devices ship, so no phone that could use it is lost. On an older
+  device the library does not load, and the probe reports the compiler as unavailable (precompiled kernels only), as without it. Upstream's
+  presets use API 31. The `slang-dispatcher` executable needs API 28 as well; the script does not build it.
+- **No `slang-glslang`.** It holds SPIRV-Tools, which Slang loads for spirv-opt (at the default optimization level), linking and
+  validation. Without it Slang returns its own SPIR-V and logs `failed to load downstream compiler 'spirv-opt'`. Slang 2026.22 opens it as
+  `libslang-glslang-2026.22.so`, but SlangShaderSharp ships `libslang-glslang.so`, so **the desktop never loads it either**: with a copy
+  under the versioned name, `data.slang:gather` shrinks from 4312 to 2964 bytes. Leaving it out of the Android build gives the device the
+  desktop's SPIR-V byte for byte, and saves 7 MB. `WITH_GLSLANG=1` builds it under the versioned name. Whether every platform should run
+  spirv-opt is #1112.
+- **Same SPIR-V as the desktop.** `tools/android-check/slang-smoke.cpp` compiles one kernel through a `dlopen`ed Slang with
+  `SlangKernelSession`'s settings (spirv_1_6, SPIR-V emitted directly, row-major, `vk_mem_model` with `SL_VULKAN_MEMORY_MODEL`).
+  `tools/android-check/slang-compare.sh` replays a `SHARPLIGHT_DUMP_KERNELS` folder through the desktop library (SlangShaderSharp's
+  linux-x64) and through the Android one, and requires identical bytes. All 2238 kernels of an `AndroidProfileTests` run (decoder layer
+  and vision graph for every `vulkan:android-*` class, with and without the optional features) came out identical on x86_64 and on arm64
+  (9031898e6dc8, 32 parallel runs: 8 min for x86_64, 46 min for arm64 under qemu). Both run in Android's user space without a container
+  engine or user namespaces: x86_64 with the program linked with
+  `--dynamic-linker=<termux-docker rootfs>/system/bin/linker64` and `LD_LIBRARY_PATH=<rootfs>/system/lib64` (that image's linker is too
+  old to run a program given as an argument); arm64 under `qemu-aarch64-static -cpu max -L <termux-docker aarch64 rootfs>` (Ubuntu's
+  qemu-user-static package, extracted with `dpkg-deb -x`). The images' layers come straight from Docker Hub's registry API.
+  Sharplight's managed post-passes (`SpirvHalfConversions` without `fp16`) run after Slang on every platform alike: 4 of 12 sampled dumps
+  differ from Slang's raw output only by them (Float16 capability dropped, GLSL.std.450 packs).
+- **Packages: opt-in.** `SLANG_BIONIC_DIR=<build-slang.sh out> packaging/c-api/package.sh linux-bionic-* ...` adds `lib/libslang-compiler.so`
+  to the Android package and checks it like the library: ELF machine, `NEEDED`, no glibc versions. A glibc Slang passed in that way fails.
+  Without it the package stays the library alone. The default release packages and the `Sharplight.Native` NuGet package do not include
+  it yet; CI and publishing are #1114. In an app, put `libslang-compiler.so` next to `libSharplight.Native.so` (`jniLibs/<abi>/`).
+  A .NET for Android app that references Sharplight.Vulkan gets SlangShaderSharp's glibc `linux-arm64` libraries through the RID graph
+  (`android-arm64` → `linux-bionic-arm64` → `linux-arm64`); they cannot load on Android. Replacing them in an APK is part of #1114.
+- Not yet run on a phone (#711): compile time on a phone's cores and real drivers' acceptance of the kernels are open. Under qemu one
+  compile, including the global session (core module), takes ~8 s of emulated time.
 
 What happens without the compiler (`KernelCompiler` in Sharplight.Shaders: probed once by the same resolution as the compiler's own imports,
 the C API's "next to this library" included):
