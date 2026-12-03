@@ -15,6 +15,10 @@ Daily nuget.org alphas are event-driven (#1261, docs/releasing.md "Prerelease fe
   which GitHub starts many hours late or not at all on this repository (it stays as a fallback). A recheck right before the push keeps
   it at about one alpha a day; *Run workflow* → *publish-nuget-org* still publishes at once.
 
+`Sharplight.Native`'s daily nuget.org alpha is event-driven too (#1265, docs/releasing.md "Prerelease feed"): the first green `c-api.yml`
+  push run of `main` once nuget.org has no `Sharplight.Native` alpha from the last 20 h repacks its archives as `0.6.0-alpha.<height>` and
+  publishes them (with the same recheck), instead of the 03:47 UTC schedule, which never fired (it stays as a fallback).
+
 Pocket TTS voice cloning (#739, docs/model-support.md 12.4): checkpoints with the Mimi encoder (the gated `kyutai/pocket-tts`, its CC-BY-4.0
   re-uploads) import it with `speaker_proj_weight`, and the synthesizer is an `IVoiceCloner` (`get_state_for_audio_prompt`: 24 kHz, `end_on_pause`, the encoder up to the
   continuous latent, `MimiGraph.BuildLatentEncoder`, and the speaker projection); saved voices hold the projected frames, `SpeechVoice.FromRecording` clones per request.
