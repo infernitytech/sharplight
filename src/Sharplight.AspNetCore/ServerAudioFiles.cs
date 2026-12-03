@@ -6,10 +6,13 @@ namespace Sharplight.AspNetCore;
 
 /// <summary>
 /// Reads uploaded audio files and writes WAV answers with the container's <see cref="IAudioFileDecoder"/> / <see cref="IAudioFileEncoder"/>
-/// (<c>AddSharplightServer</c> registers the WAV ones; <c>AddSharplightAudio()</c> adds FLAC, MP3 and Ogg uploads).
+/// (<c>AddSharplightServer</c> registers the WAV ones; <c>AddSharplightAudio()</c> adds FLAC, MP3 and Ogg uploads), else with the built-in WAV codec.
 /// </summary>
 internal static class ServerAudioFiles
 {
+    private static readonly WavAudioFileDecoder s_wavDecoder = new();
+    private static readonly WavAudioFileEncoder s_wavEncoder = new();
+
     /// <summary>Decodes an uploaded file.</summary>
     /// <param name="http">The request (its services hold the decoder).</param>
     /// <param name="upload">The file's bytes.</param>
@@ -18,8 +21,7 @@ internal static class ServerAudioFiles
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(upload);
-        var decoder = http.RequestServices.GetService<IAudioFileDecoder>()
-            ?? throw new InvalidOperationException("No IAudioFileDecoder is registered: call services.AddSharplightServer() or services.AddWavAudio().");
+        var decoder = http.RequestServices.GetService<IAudioFileDecoder>() ?? s_wavDecoder;
         return decoder.Decode(upload.GetBuffer().AsMemory(0, (int)upload.Length));
     }
 
@@ -28,8 +30,7 @@ internal static class ServerAudioFiles
     public static IAudioFileEncoder Encoder(HttpContext http)
     {
         ArgumentNullException.ThrowIfNull(http);
-        return http.RequestServices.GetService<IAudioFileEncoder>()
-            ?? throw new InvalidOperationException("No IAudioFileEncoder is registered: call services.AddSharplightServer() or services.AddWavAudio().");
+        return http.RequestServices.GetService<IAudioFileEncoder>() ?? s_wavEncoder;
     }
 
     /// <summary>A 16-bit WAV file of <paramref name="audio"/>.</summary>

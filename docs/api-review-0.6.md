@@ -179,6 +179,11 @@ Server: `EngineChatModelProvider`, `ServingChatClient` users and the gateway bui
 - `AudioEncodeOptions.BitrateBitsPerSecond` vs video's `BitrateKilobitsPerSecond`; `AudioLabelScore` = `ImageLabelScore`.
 - `SpeakableText` / `SpeakableSentences` (chat-to-speech helpers used by AspNetCore and Studio) — keep or move with area 9.
 
+Done in #1084 (migration.md "Speech and audio task clients"). Deviations: the language list became
+`ISpeechSynthesizer.SupportedLanguages` (the interface was implemented by synthesizers); `TranscriptionSegment.Tokens` is internal (the
+recognizers use it); `WavFile` and the WAV / native codec classes are internal, files go through `IAudioFileDecoder` / `IAudioFileEncoder`
+from DI (`AddWavAudio`, `AddNativeAudio`); `SpeakableText` / `SpeakableSentences` stay public (AspNetCore's chat audio output).
+
 ### 6. Task clients: vision, generation, 3D, time series (#1085, high)
 
 - Results named as nouns (`ImageClassification`, `ObjectDetection`, `TextRecognition`, `ImageSegmentation`, `SemanticSegmentation`,

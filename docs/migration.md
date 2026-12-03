@@ -87,6 +87,33 @@ constructors and object initializers compile unchanged; read through `.Span`, co
 | `FeedDigest`, `FeedClient.VerifyManifest` | internal; `FeedClient` verifies manifests itself | source / binary |
 | `UltralyticsAdapter` | internal; `AddUltralyticsImporter()` registers it | source / binary |
 
+**Speech and audio task clients** (#1084, area 5 of the 0.6 API review)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `SpeechSynthesisOptions.Voice` (`string`), `ReferenceAudio` + `ReferenceText`, `VoiceProfile` | one `Voice` of type `SpeechVoice`: `SpeechVoice.Named(name)` (a string converts, so `Voice = "af_heart"` compiles unchanged), `SpeechVoice.FromRecording(audio, text)`, `SpeechVoice.FromProfile(profile)` (a `VoiceProfile` converts); read `Voice.Name` / `Recording` / `RecordingText` / `Profile` | source / binary |
+| `SpeechSynthesisOptions.SpeakerVoices`: `IReadOnlyDictionary<string, VoiceProfile>` | `IReadOnlyDictionary<string, SpeechVoice>` (a speaker can also get a recording or a named voice; the first speaker falls back to `Voice`) | source / binary |
+| `SpeechSynthesisOptions.NormalizeText` (`bool`) + `TextNormalizer` | `TextNormalizer` only: `null` = the model's default, `TextNormalizers.None` = as written (was `NormalizeText = false`), `TextNormalizers.Default` = the built-in normalizer on every model | source / binary |
+| `TextNormalizers.Detect` | internal (a script-based language guess; set `SpeechSynthesisOptions.Language` instead) | source / binary |
+| `ISpeechLanguageList` (`LanguageNames`, through `GetService`) | `ISpeechSynthesizer.SupportedLanguages` (empty for models without a language list) | source / binary |
+| `SpeechRecognitionOptions.UseVoiceActivityDetection`, `VoiceActivityDetector`, `VoiceActivityDetectorKey` | `SpeechRecognitionOptions.VoiceActivity` (`VoiceActivityDetectionOptions?`): non-null turns pre-segmentation on; the detector is the container's `IVoiceActivityDetector`, or attach one with `recognizer.WithVoiceActivityDetector(detector)` (also for a keyed detector) | source / binary |
+| `Transcription` | `SpeechRecognitionResult` (same members); `ISpeechRecognizer.TranscribeAsync` returns it | source / binary |
+| `TranscriptionSegment.Tokens` | internal (model token ids; `/v1/audio/transcriptions` `verbose_json` now writes an empty `tokens` array) | source / binary |
+| `ISpeechConversation.ConverseAsync` | `RespondStreamingAsync` | source / binary |
+| `IVoiceActivityDetector.ComputeProbabilitiesAsync` | `GetProbabilitiesAsync` | source / binary |
+| `IAudioDecoder` / `IAudioEncoder` | `IAudioFileDecoder` / `IAudioFileEncoder` (same members), resolved from the container: `services.AddWavAudio()` (WAV) or `services.AddSharplightAudio()` (FLAC, MP3, Ogg); `AddSharplightServer` registers the WAV ones | source / binary |
+| `WavFile`, `WavAudioDecoder`, `WavAudioEncoder`, `NativeAudioDecoder`, `NativeAudioEncoder` | internal; use `IAudioFileDecoder.Decode(path)` / `IAudioFileEncoder.Save(audio, path)` from the container | source / binary |
+| `WavSampleFormat` (`Pcm16`, `Pcm24`, `Pcm32`, `Float32`) | `AudioEncodingFormat` (`WavPcm16`, `WavPcm24`, new `WavPcm32`, `WavFloat32`; `OggOpus`); `WavFloat32` and `OggOpus` have new numeric values | source / binary |
+| `AudioEncodeOptions.BitrateBitsPerSecond` (`int`, 0 = default) | `BitrateKilobitsPerSecond` (`int?`, `null` = default), as `VideoEncodeOptions` | source / binary |
+| `AudioBuffer.ToModelInput(rate)` | `AudioBuffer.ConvertTo(rate, 1)` (mono conversion now averages before resampling, as `ToModelInput` did) | source / binary |
+| `AudioResampler` | internal; `AudioBuffer.Resample(rate)` | source / binary |
+| `SpeechRecognitionOptions.Default`, `SpeechSynthesisOptions.Default`, `SpeechConversationOptions.Default`, `LiveTranscriptionOptions.Default`, `AudioGenerationOptions.Default`, `MusicGenerationOptions.Default` | `new()` | source / binary |
+| `TemperatureFallbackOptions.Default` | `TemperatureFallbackOptions.Whisper` (the original Whisper's settings; equal to `new()`) | source / binary |
+| `IAudioGenerator.GenerateLatentsAsync`, `IMusicGenerator.GenerateCodesAsync`, `AudioLatents`, `AudioGenerationOptions.InitialNoise` / `StepNoise` / `DecoderNoise` | internal parity-test hooks; use `GenerateAsync` / `GenerateStreamingAsync` with `Seed` | source / binary |
+| `AudioLabelScore`, `Sharplight.Vision.ImageLabelScore` | `Sharplight.Tasks.LabelScore` (same members); `AudioClassification` / `ImageClassification` (constructor, `Predictions`, `Top`) carry it | source / binary |
+
+`SpeakableText` and `SpeakableSentences` stay public: every application that speaks an LLM's answer needs them (the ASP.NET Core package does).
+
 Since 0.5 (not in a published version before): `TimeSeriesColumn.Values` (`ReadOnlyMemory<float>`), `SparseVector.Indices` / `Values`
 (`ReadOnlyMemory<int>` / `ReadOnlyMemory<float>`; the constructor still takes arrays), `EncodedMedia.Embeddings` (`ReadOnlyMemory<float>`)
 and `Sharplight.ImageCodecs.DecodedImage.Pixels` (`ReadOnlyMemory<byte>`) changed the same way.
