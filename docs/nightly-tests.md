@@ -128,6 +128,31 @@ Where it runs:
     stable-audio audio models, most TTS checkpoints (chatterbox, pocket-tts, Dia, omnivoice, VoxCPM2, qwen3-tts 1.7B), tiny SD 1.5 /
     LoRA / LyCORIS / ControlNet / qwen-image-edit references, tiny-random-qwen3.5-mtp, SmolLM2-135M gguf.
 
+- **fedora-ws (RTX 4090, 24 GB, Ada), `vulkan`, daily board issue** (see below). The session's GPU only: `SHARPLIGHT_VK_DEVICES=<the
+  Vulkan index of its CUDA_VISIBLE_DEVICES GPU>` (match `vulkaninfo --summary`'s deviceUUID to `nvidia-smi`'s; GPU 0 = Vulkan 0 here),
+  because `CUDA_VISIBLE_DEVICES` doesn't hide GPUs from Vulkan. Work folder `$SHARPLIGHT_SCRATCH/nightly/vulkan` (`~/scratch`, not
+  the tmpfs `/tmp`), baseline `nightly/state/vulkan-fedora-ws.json`, each run uploads `nightly/vulkan-<date>.tar.gz`.
+
+  First run (the baseline, #1240), main 9cc51c765 on 2026-12-03: 136 min wall clock, about 2 min of it building 12 test projects,
+  beside the cuda baseline (#1239) on GPU 1. 9,735 cases: 3,026 skipped, 8 failed, plus Embeddings.Tests OOM-killed (first run, so not
+  filed by the script).
+
+  | suite | min | suite | min | suite | min |
+  |---|---|---|---|---|---|
+  | Vulkan | 60.6 | Families | 10.6 | TextToSpeech | 2.3 |
+  | Vision | 27.8 | Embeddings (killed) | 5.1 | TimeSeries | 2.1 |
+  | ImageGeneration | 18.6 | Speech | 5.0 | Import.Onnx | 1.2 |
+  | Serving | 1.0 | Import.HuggingFace | 0.3 | AudioModels | 0.0 |
+
+  - Its failures are on the board, grouped by cause: #1285 (Embeddings.Tests on Vulkan climbs to ~49 GB RSS / ~20 GB VRAM within a
+    minute and is OOM-killed, also when run alone, so the suite has no baseline yet), #1286 (device memory builds up within Speech /
+    Vision: GigaAM-Multilingual-v2 ×3, Gemma4_26b gpu and tiny-random-gemma3-vl run out of VRAM in the suite but pass alone), #1287
+    (PagedAttention ManySequencesLongContextsDecode f8e4m3_b32, deterministic), and the existing #1190 (FewRowSiblingProjections q8_0
+    T=5 / T=8).
+  - Notable skips: 353 CUDA-only rows by design, 109 benchmarks (`SHARPLIGHT_BENCH`), 27 Metal-only matvec_mma rows, and ~1,300 rows whose
+    assets aren't in `~/models` (#1130: AudioModels 140 of 145, tiny image-generation / LoRA / ControlNet references, speech clips and
+    checkpoints, TTS checkpoints).
+
 GPU classes (`cuda`, `vulkan`, `metal`) run as **a daily board issue per class** (Q58 answer, #1111), not from a timer: the board hands
 GPUs to agent sessions exclusively and around the clock, so a 02:00 timer would share its GPU with whatever session holds it (wrong
 timings, OOMs, flaky failures), and outside a session there is no way to file issues. The session gets the GPU to itself, runs the
