@@ -23,12 +23,12 @@ namespace Sharplight.Import.AceStep;
 internal sealed class AceStepImporter : IModelImporter
 {
     /// <summary>The canonical architecture id.</summary>
-    public const string Architecture = "acestep";
+    public const string Architecture = "ace-step";
 
     private const string VaeFile = "diffusion_pytorch_model.safetensors";
 
     /// <inheritdoc/>
-    public string Format => "acestep";
+    public string Format => "ace-step";
 
     /// <inheritdoc/>
     public int Priority => 100;
@@ -82,7 +82,7 @@ internal sealed class AceStepImporter : IModelImporter
             metadata[CanonicalKeys.Name] = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)) + "/" + Path.GetFileName(transformer);
             return new ModelSource
             {
-                Format = "acestep",
+                Format = "ace-step",
                 Architecture = Architecture,
                 Metadata = metadata,
                 Weights = weights,

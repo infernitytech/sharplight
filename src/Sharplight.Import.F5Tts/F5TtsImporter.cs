@@ -20,7 +20,7 @@ namespace Sharplight.Import.F5Tts;
 internal sealed class F5TtsImporter : IModelImporter
 {
     /// <summary>The canonical architecture id.</summary>
-    public const string Architecture = "f5tts";
+    public const string Architecture = "f5-tts";
 
     /// <summary>The attachment holding the character vocabulary.</summary>
     public const string CharactersAttachment = "tokenizer/characters.json";
@@ -31,7 +31,7 @@ internal sealed class F5TtsImporter : IModelImporter
     private const int HopLength = 256;
 
     /// <inheritdoc/>
-    public string Format => "f5tts";
+    public string Format => "f5-tts";
 
     /// <inheritdoc/>
     public int Priority => 100;
@@ -87,7 +87,7 @@ internal sealed class F5TtsImporter : IModelImporter
             };
             return new ModelSource
             {
-                Format = "f5tts",
+                Format = "f5-tts",
                 Architecture = Architecture,
                 Metadata = metadata,
                 Weights = weights,

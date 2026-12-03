@@ -26,7 +26,7 @@ public sealed class OnnxImporter : IModelImporter
     }
 
     /// <summary>Format identifier of the importer ("onnx").</summary>
-    public const string FormatName = "onnx";
+    public const string FormatName = ModelFormats.Onnx;
 
     /// <summary>Architecture name of every imported ONNX model; selects <see cref="OnnxGraphAdapter"/>.</summary>
     public const string ArchitectureName = "onnx";

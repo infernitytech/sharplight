@@ -20,7 +20,7 @@ public sealed partial class WhisperCppImporter : IModelImporter
     private const int ChunkSeconds = 30;
 
     /// <inheritdoc/>
-    public string Format => "whisper.cpp";
+    public string Format => ModelFormats.WhisperCpp;
 
     /// <inheritdoc/>
     /// <remarks>True when <paramref name="path"/> is an existing file starting with the ggml magic of whisper.cpp model files.</remarks>
@@ -52,7 +52,7 @@ public sealed partial class WhisperCppImporter : IModelImporter
             WhisperCppVocabulary.AddTo(file, metadata);
             return new ModelSource
             {
-                Format = "whisper.cpp",
+                Format = ModelFormats.WhisperCpp,
                 Architecture = Architecture,
                 Metadata = metadata,
                 Weights = Weights(file),

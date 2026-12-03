@@ -6,7 +6,7 @@ namespace Sharplight.Package;
 public sealed class ModelPackageImporter : IModelImporter
 {
     /// <inheritdoc/>
-    public string Format => "sharplight";
+    public string Format => ModelFormats.Slm;
 
     /// <inheritdoc/>
     public bool CanOpen(string path) => ModelPackage.IsPackage(path);

@@ -25,7 +25,7 @@ public sealed partial class UltralyticsImporter : IModelImporter
     private const long MaxFileLength = 1L << 30;
 
     /// <inheritdoc/>
-    public string Format => "ultralytics-onnx";
+    public string Format => "ultralytics";
 
     /// <inheritdoc/>
     /// <remarks>Ranks above the generic ONNX importer, which also opens the file.</remarks>
@@ -87,7 +87,7 @@ public sealed partial class UltralyticsImporter : IModelImporter
 
             return new ModelSource
             {
-                Format = "ultralytics-onnx",
+                Format = "ultralytics",
                 Architecture = Architecture,
                 Metadata = metadata,
                 Weights = onnx.Weights,

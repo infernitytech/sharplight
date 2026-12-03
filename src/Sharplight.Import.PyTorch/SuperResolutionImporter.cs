@@ -13,7 +13,7 @@ namespace Sharplight.Import.PyTorch;
 internal sealed partial class SuperResolutionImporter : IModelImporter
 {
     /// <summary>The format id.</summary>
-    public const string FormatName = "esrgan";
+    public const string FormatName = "super-resolution";
 
     private static readonly string[] s_wrappers = ["params_ema.", "params."];
 

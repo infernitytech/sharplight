@@ -42,7 +42,7 @@ internal sealed class MiniCpmoToken2WavImporter : IModelImporter
     /// Not "gguf": <see cref="ModelImporterCatalog"/> keeps one importer per format, so sharing the name dropped the plain GGUF importer
     /// from every host (#851).
     /// </remarks>
-    public string Format => "minicpmo-token2wav-gguf";
+    public string Format => "minicpmo-token2wav";
 
     /// <inheritdoc/>
     /// <remarks>Above the plain GGUF importer, which cannot open these files alone.</remarks>
@@ -104,7 +104,7 @@ internal sealed class MiniCpmoToken2WavImporter : IModelImporter
             };
             return new ModelSource
             {
-                Format = "gguf",
+                Format = ModelFormats.Gguf,
                 Architecture = Architecture,
                 Metadata = metadata,
                 Weights = weights,

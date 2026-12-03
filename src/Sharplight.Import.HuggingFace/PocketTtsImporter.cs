@@ -15,7 +15,7 @@ namespace Sharplight.Import.HuggingFace;
 public sealed partial class PocketTtsImporter : IModelImporter
 {
     /// <summary>The format id.</summary>
-    public const string FormatName = "pockettts";
+    public const string FormatName = "pocket-tts";
 
     private const string WeightsFile = "model.safetensors";
     private const string Marker = "flow_lm.bos_emb";

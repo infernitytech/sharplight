@@ -14,13 +14,13 @@ internal static class WellKnownModelFormats
     /// <param name="Registration">The call that registers the importer.</param>
     internal sealed record Entry(string Description, string[] Formats, string Registration);
 
-    private static readonly Entry Package = new("a Sharplight package (.slm)", ["sharplight"], "services.AddPackageImporter()");
-    private static readonly Entry Gguf = new("a GGUF file", ["gguf"], "services.AddGgufImporter()");
-    private static readonly Entry Onnx = new("an ONNX model", ["onnx"], "services.AddOnnxImporter()");
-    private static readonly Entry HuggingFace = new("a Hugging Face checkpoint", ["hf"], "services.AddHuggingFaceImporter()");
-    private static readonly Entry Diffusers = new("a diffusers pipeline folder", ["diffusers"], "services.AddDiffusersImporter()");
-    private static readonly Entry WhisperCpp = new("a whisper.cpp model", ["whisper.cpp"], "services.AddWhisperCppImporter()");
-    private static readonly Entry PyTorch = new("a PyTorch checkpoint", ["esrgan", "triposr"], "services.AddPyTorchImporter()");
+    private static readonly Entry Package = new("a Sharplight package (.slm)", [ModelFormats.Slm], "services.AddPackageImporter()");
+    private static readonly Entry Gguf = new("a GGUF file", [ModelFormats.Gguf], "services.AddGgufImporter()");
+    private static readonly Entry Onnx = new("an ONNX model", [ModelFormats.Onnx], "services.AddOnnxImporter()");
+    private static readonly Entry HuggingFace = new("a Hugging Face checkpoint", [ModelFormats.Safetensors], "services.AddHuggingFaceImporter()");
+    private static readonly Entry Diffusers = new("a diffusers pipeline folder", [ModelFormats.Diffusers], "services.AddDiffusersImporter()");
+    private static readonly Entry WhisperCpp = new("a whisper.cpp model", [ModelFormats.WhisperCpp], "services.AddWhisperCppImporter()");
+    private static readonly Entry PyTorch = new("a PyTorch checkpoint", ["super-resolution", "triposr"], "services.AddPyTorchImporter()");
 
     /// <summary>Recognises <paramref name="path"/>, or returns <see langword="null"/>.</summary>
     /// <param name="path">A file or directory.</param>

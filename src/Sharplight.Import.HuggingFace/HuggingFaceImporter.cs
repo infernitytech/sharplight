@@ -17,7 +17,14 @@ namespace Sharplight.Import.HuggingFace;
 public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null) : IModelImporter
 {
     /// <inheritdoc/>
-    public string Format => "hf";
+    public string Format => ModelFormats.Safetensors;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Judges the checkpoint from its <c>config.json</c> (and <c>hf_quant_config.json</c>): the model type's mapping, the quantization method and the
+    /// mapping's checks of the hyper-parameters; from a model type alone (and a quantization method) only those are judged.
+    /// </remarks>
+    public ModelInspection? Inspect(ModelInspectionSource source) => HfInspector.Inspect(source);
 
     /// <inheritdoc/>
     /// <remarks>True for a directory (or a <c>.safetensors</c> file inside one) that holds <c>config.json</c> and at least one <c>*.safetensors</c> file (a Decision 2.0 package keeps its weights in <c>backbone/</c>) or PyTorch <c>pytorch_model*.bin</c> shard (read through the restricted unpickler).</remarks>
@@ -235,7 +242,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
 
             return new ModelSource
             {
-                Format = "hf",
+                Format = ModelFormats.Safetensors,
                 Architecture = mapping.Architecture,
                 Metadata = md,
                 Weights = weights,
@@ -294,7 +301,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
 
             return new ModelSource
             {
-                Format = "hf",
+                Format = ModelFormats.Safetensors,
                 Architecture = mapping.Architecture,
                 Metadata = md,
                 Weights = weights,
@@ -349,7 +356,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             var weights = Inkling2DsparkHfMapping.MapWeights(config, HfQuantizedWeights.Resolve(config, checkpoint.Tensors, modelOptQuantization));
             return new ModelSource
             {
-                Format = "hf",
+                Format = ModelFormats.Safetensors,
                 Architecture = "dflash",
                 Metadata = md,
                 Weights = weights,
@@ -401,7 +408,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             var weights = DeepseekV4DsparkHfMapping.MapWeights(config, HfQuantizedWeights.Resolve(config, drafter, null), stages);
             return new ModelSource
             {
-                Format = "hf",
+                Format = ModelFormats.Safetensors,
                 Architecture = "dflash",
                 Metadata = md,
                 Weights = weights,

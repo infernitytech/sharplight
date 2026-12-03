@@ -19,7 +19,7 @@ namespace Sharplight.Import.Diffusers;
 public sealed class DiffusersImporter : IModelImporter
 {
     /// <summary>The format id.</summary>
-    public const string FormatName = "diffusers";
+    public const string FormatName = ModelFormats.Diffusers;
 
     /// <inheritdoc/>
     public string Format => FormatName;
