@@ -1,6 +1,7 @@
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Families.Tests;
 
@@ -104,13 +105,13 @@ public class SessionWindowKvTests
 
     private static LlmModel Load(string path, IComputeDevice device, bool window)
     {
-        var options = new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 16 };
+        var options = new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 256, MaxBatchTokens = 16 };
         if (!window)
         {
             options.DisabledFeatures.Add(DeviceFeatures.WindowKv);
         }
 
-        return LlmModel.Load(TestHost.Loader, path, options);
+        return new LlmModel(TaskModel.Load(TestHost.Loader, options));
     }
 
     private static IComputeDevice OpenDevice(bool gpu) => WindowKvParityTests.OpenDevice(gpu);

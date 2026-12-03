@@ -6,11 +6,26 @@ namespace Sharplight.Tasks;
 /// <summary>
 /// How a model is loaded (<see cref="TaskModel.Load(ModelLoader, TaskLoadOptions, CancellationToken)"/>) and how its graphs are compiled:
 /// the settings every model kind shares. Kind-specific loaders extend it (<c>LlmLoadOptions</c>, <c>SpanScorerLoadOptions</c>, ...).
-/// Configured in code or through Microsoft.Extensions.Options (named after the service key when registered with
-/// <c>services.AddTaskClient&lt;TClient&gt;(...)</c>).
+/// Configured in code or through Microsoft.Extensions.Options: a client registered with <c>services.AddTaskClient&lt;TClient&gt;(...)</c>
+/// (or <c>services.AddTextGenerator(...)</c> and the other task-client adders) loads its model with the options named
+/// <see cref="NameFor{TClient}(object?)"/>.
 /// </summary>
 public class TaskLoadOptions
 {
+    /// <summary>
+    /// The name of the options instance a task-client registration (<c>services.AddTaskClient&lt;TClient&gt;(...)</c>,
+    /// <c>services.AddTextGenerator(...)</c>, ...) loads its model with, for configuration that needs other services or binds from
+    /// configuration: <c>services.AddOptions&lt;TaskLoadOptions&gt;(TaskLoadOptions.NameFor&lt;ITextGenerator&gt;()).Configure&lt;ExecutionProviderCatalog&gt;((o, providers) =&gt; ...)</c>.
+    /// </summary>
+    /// <typeparam name="TClient">The client interface the registration adds (<c>ITextGenerator</c>, <c>ISpeechRecognizer</c>, ...).</typeparam>
+    /// <param name="serviceKey">The registration's service key, or <see langword="null"/> for an unkeyed client.</param>
+    /// <returns>The options name.</returns>
+    public static string NameFor<TClient>(object? serviceKey = null) => NameFor(typeof(TClient), serviceKey);
+
+    internal static string NameFor(Type client, object? serviceKey) => serviceKey is null
+        ? client.FullName!
+        : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{client.FullName}:{serviceKey}");
+
     /// <summary>Model file or directory, as understood by the registered importers (an <c>.slm</c> package, a GGUF file, ...).</summary>
     public string? ModelPath { get; set; }
 
@@ -161,6 +176,10 @@ public class TaskLoadOptions
     }
 
     /// <summary>The matrix precision compilations of this load use: <see cref="MatrixPrecision"/> unless <c>SHARPLIGHT_MATRIX_PRECISION</c> overrides it.</summary>
+    /// <summary>The adapter options a load builds the model with: <see cref="Adapter"/> with <see cref="ContextLength"/> when it sets none.</summary>
+    internal virtual Models.AdapterOptions LoadAdapter()
+        => ContextLength > 0 && Adapter.ContextLength == 0 ? Adapter.WithContext(ContextLength) : Adapter;
+
     internal MatrixPrecision CompileMatrixPrecision() => CompileOptions.MatrixPrecisionOverride() ?? MatrixPrecision;
 
     /// <summary>The reserve per extra device segment of this load's placements: <see cref="ReservePerSegment"/> unless <c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c> overrides it.</summary>

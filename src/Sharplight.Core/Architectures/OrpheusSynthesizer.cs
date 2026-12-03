@@ -58,7 +58,7 @@ internal sealed class OrpheusSynthesizer : ISpeechSynthesizer
     public OrpheusSynthesizer(TaskModel model)
     {
         _model = model;
-        _llm = LlmModel.FromTaskModel(model);
+        _llm = new LlmModel(model, leaveOpen: true);
         var codec = model.Description.Component(OrpheusAdapter.CodecRole);
         SampleRate = codec.ConfigValue("sampleRate", 24000);
         _codebookSize = codec.ConfigValue("codebookSize", 4096);

@@ -7,7 +7,7 @@ namespace Sharplight.Models;
 
 /// <summary>
 /// The model architectures a host supports: the <see cref="IModelAdapter"/>, <see cref="IMultimodalArchitecture"/> and
-/// <see cref="AuxiliaryArchitecture"/> services registered with the container (<c>services.AddBuiltinArchitectures()</c>, or
+/// <see cref="AuxiliaryArchitecture"/> services registered with the container (<c>services.AddSharplightArchitectures()</c>, or
 /// <c>services.AddModelAdapter&lt;T&gt;()</c> and friends). Registered as a singleton by every architecture registration; thread-safe.
 /// </summary>
 public sealed class ArchitectureCatalog
@@ -99,14 +99,9 @@ public sealed class ArchitectureCatalog
     /// No adapter handles the architecture, auxiliary sources were given with an already built definition, or a package must be rebuilt (an
     /// explicitly requested KV cache type, <see cref="Models.PackageGraphs.Rebuild"/>) and cannot be.
     /// </exception>
-    public ModelDefinition Build(ModelSourceSet sources, AdapterOptions? options = null, Action<string>? log = null)
-        => Build(sources, options, log, CancellationToken.None);
-
-    /// <summary>
-    /// <see cref="Build(ModelSourceSet, AdapterOptions?, Action{string}?)"/> that checks <paramref name="cancellationToken"/> between the
-    /// adapter's build and the graph optimization (a load's slow stages: building can transform weights, optimizing rewrites every graph).
-    /// </summary>
-    internal ModelDefinition Build(ModelSourceSet sources, AdapterOptions? options, Action<string>? log, CancellationToken cancellationToken)
+    /// <param name="cancellationToken">Checked between the adapter's build and the graph optimization (a load's slow stages: building can
+    /// transform weights, optimizing rewrites every graph).</param>
+    internal ModelDefinition Build(ModelSourceSet sources, AdapterOptions? options = null, Action<string>? log = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(sources);
         options ??= new AdapterOptions();
@@ -142,7 +137,7 @@ public sealed class ArchitectureCatalog
     /// The definition cannot be rebuilt: it was built from format-specific data packages do not store (an ONNX graph), no adapter builds
     /// its architecture, the adapter needs a source weight the package does not keep, or the rebuild lacks graphs the stored definition has.
     /// </exception>
-    public ModelDefinition Rebuild(ModelDefinition stored, AdapterOptions? options = null)
+    internal ModelDefinition Rebuild(ModelDefinition stored, AdapterOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(stored);
         options ??= new AdapterOptions();
@@ -341,7 +336,7 @@ public sealed class ArchitectureCatalog
         if (_adapters.Length == 0)
         {
             return new NotSupportedException($"No adapter for architecture '{source.Architecture}': no architecture adapters are registered. Register them "
-                + "with services.AddSharplight() (Sharplight) or services.AddBuiltinArchitectures() (Sharplight.Architectures).");
+                + "with services.AddSharplight() (Sharplight) or services.AddSharplightArchitectures() (Sharplight.Core).");
         }
 
         return new NotSupportedException($"No adapter for architecture '{source.Architecture}'. Registered: {string.Join(", ", _byArchitecture.Keys)}");

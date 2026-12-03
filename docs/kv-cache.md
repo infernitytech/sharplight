@@ -93,7 +93,7 @@ Formats (per row of `head_dim` values, blocks of 32 along `head_dim`, the GGUF b
 
 Selecting it: `LlmLoadOptions.KvCacheType` (overrides `AdapterOptions.KvCacheType`), `--kv-type f16|f32|q8_0|q4_0|f8e4m3_b32` in the CLI
 and in `sharplight serve`. The adapters declare each KV state through `AdapterOptions.KvCacheTypeFor(row length)`: a cache whose
-rows per head are not whole 32-value blocks stays F16, and `LlmModel.Load` logs how many did. K and V share one type, and the
+rows per head are not whole 32-value blocks stays F16, and `TaskModel.Load` logs how many did. K and V share one type, and the
 MLA latent cache (one row holds keys and values) is quantised as a whole. `EstimateFootprint` and placement size states from
 their types, so the smaller cache shows up in the slot / layer budget.
 

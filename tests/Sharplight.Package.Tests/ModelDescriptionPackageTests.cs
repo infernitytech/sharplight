@@ -138,7 +138,7 @@ public class ModelDescriptionPackageTests
         var services = new ServiceCollection()
             .AddSharplightTasks()
             .AddPackageImporter()
-            .AddTaskClientFactory<ISpeechRecognizer>(ModelKinds.SpeechRecognition, model => created = new EncoderOnlyRecognizer(model))
+            .AddTaskClientDelegate<ISpeechRecognizer>(ModelKinds.SpeechRecognition, model => created = new EncoderOnlyRecognizer(model))
             .AddSpeechRecognizer(options =>
             {
                 options.ModelPath = path;

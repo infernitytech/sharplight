@@ -2596,7 +2596,14 @@ Round 2 (2026-11-16): the other speech families on the same engine and task clie
   the template is the transformers one (transcribe.cpp prepends a `▁` for single-vocabulary files, as NeMo's prompt formatter renders the
   empty decoder context). The decoder position table is the file's own `dec.embed.pos_enc`, NeMo's `FixedPositionalEncoding` buffer with sin
   and cos interleaved; transformers' Canary computes [sin | cos] concatenated (same frequencies), and the Hugging Face import follows it. Both
-  give the same greedy ids on jfk and LibriSpeech (follow-up: compare with NeMo itself).
+  are right for their weights (#974): transformers' conversion stores the decoder with its hidden channels permuted to [even | odd] (the
+  checkpoint's channel j is NeMo's 2j, C/2 + j is NeMo's 2j + 1; on nvidia/canary-1b-v2 the token embedding and every norm equal NeMo's
+  exactly under that permutation), and in that order NeMo's interleaved buffer is [sin | cos]. Checked against NeMo 3.0 itself (`.nemo`,
+  CPU, greedy) on its encoder output: transformers' decoder with its own table gives NeMo's log-probabilities within 5e-5 (single positions
+  up to 0.24 on the German and 0.75 on the 70 s clip, every argmax equal, greedy ids identical) on jfk, LibriSpeech, German, Russian, en→de translation and a 70 s English
+  clip with 201 output tokens, while the interleaved table in the checkpoint's order misses them by up to 85 and changes the greedy ids
+  after 2-39 tokens (`CanaryPositionTableTests` pins the layout). transformers' prompt lacks the "▁" that NeMo's prompt formatter puts first
+  (#1100).
 - Recordings longer than a window (30 s): the frame recognizers (Parakeet, GigaAM, Nemotron ASR, wav2vec2 CTC) cut at quiet points (#941,
   `FrameWindowing`): each cut lies at the quietest 0.1 s of the 4 s before the window end less 3 s; a window encodes 3 s past its cut (so
   no sentence end is forced at its edge and a word across the cut stays whole) and the next window starts at the cut, in the pause.
@@ -6674,22 +6681,29 @@ transformers 5.22.2; models in `~/models/hf/gliner` with the backbone folders `d
 cases (English, German, an empty result), prompt ids and word rows identical; logits of every candidate span and type, max error relative to the
 largest logit; `predict_entities` at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4.
 
-| Model | CPU logits |
-|---|---|
-| tiny random (LSTM, projection 32 → 24, max_width 4; also as `.slm`) | 1.3e-6 |
-| tiny random (`embed_ent_token` false, no LSTM, no projection) | 4.1e-6 |
-| urchade/gliner_small-v2.1 | 1.2e-6 |
-| urchade/gliner_multi-v2.1 (mDeBERTa-v3-base) | 1.5e-5 |
-| urchade/gliner_medium-v2.1 (DeBERTa-v3-base; #833, gliner 0.2.30 on transformers 5.25) | 2.0e-6 |
-| urchade/gliner_large-v2.1 (DeBERTa-v3-large; #833) | 1.7e-6 |
-| tiny random token-level (LSTM, projection 32 → 24; also as `.slm`; #831) | 6.5e-7 |
-| knowledgator/gliner-multitask-large-v0.5 (token-level, DeBERTa-v3-large, tokenizer in the model folder; #831) | 1.8e-6 |
+| Model | CPU logits | CUDA logits (RTX 4090) | Vulkan logits (RTX 4090) |
+|---|---|---|---|
+| tiny random (LSTM, projection 32 → 24, max_width 4; also as `.slm`) | 1.3e-6 | 1.3e-3 | 1.3e-3 |
+| tiny random (`embed_ent_token` false, no LSTM, no projection) | 4.1e-6 | 7.0e-3 | 7.0e-3 |
+| urchade/gliner_small-v2.1 | 1.2e-6 | 5.4e-4 | 3.8e-4 |
+| urchade/gliner_multi-v2.1 (mDeBERTa-v3-base) | 1.5e-5 | 2.9e-3 | 2.3e-3 |
+| urchade/gliner_medium-v2.1 (DeBERTa-v3-base; #833, gliner 0.2.30 on transformers 5.25) | 2.0e-6 | | |
+| urchade/gliner_large-v2.1 (DeBERTa-v3-large; #833) | 1.7e-6 | | |
+| tiny random token-level (LSTM, projection 32 → 24; also as `.slm`; #831) | 6.5e-7 | 4.4e-4 | 4.4e-4 |
+| knowledgator/gliner-multitask-large-v0.5 (token-level, DeBERTa-v3-large, tokenizer in the model folder; #831) | 1.8e-6 | 4.0e-4 | 3.8e-4 |
 
 GPU rows (#831 review, RTX 4090 Vulkan): the token logits of both token-level models match, and so do multitask-large-v0.5's entities. The tiny
 token model's types score within ~1e-4 of each other for every word (Funchal: person 0.53404, location 0.53395), so a GPU may label such a span
 with another type. On a GPU the test accepts a result with the reference's spans when each differing label's reference span score (recomputed
 from the recorded start / end / inside logits) is within 5e-3 of the reference label's. Rerun after that fix on lavapipe (llvmpipe Vulkan); the
 RTX rows are #830.
+
+GPU columns (#830, RTX 4090, CUDA and NVIDIA Vulkan; f16 GEMM inputs, limit 2e-2): every logits and entities row passes (medium / large not
+run). The tiny random models give the same error on both providers (it is the f16 rounding of the inputs). Two entity checks needed wider
+GPU limits: the tiny span model's types also tie within 1e-3 (CUDA: date for location on "born 5 February", "1985 in", "Funchal, Madeira,";
+Vulkan: "Portugal."), so the type-tie rule (a differing label is accepted when the reference span scores of both types are within 5e-3; span
+models: the sigmoid of the recorded span logit) now applies to span models too; and gliner_multi-v2.1's scores are ~2e-2 logits off on CUDA
+(0.5440 vs 0.5494), so GPU entity scores are compared within 1e-2 (was 5e-3).
 
 ### 44.1 Bi-encoders (2026-12-02, issue #832)
 
@@ -6719,10 +6733,10 @@ Verification (`GlinerTests`, the same six cases; references from `make_gliner_re
 embeddings and span logits; `predict_entities` at 0.5 / 0.3 flat and nested: the same spans and labels; `PrepareEntityTypesAsync` gives the
 same entities as names, and a type's embedding is the same whatever it is packed with.
 
-| Model | CPU logits | CPU type embeddings | Vulkan (llvmpipe) logits |
-|---|---|---|---|
-| tiny random (DeBERTa 32 → projection 24, random BERT label encoder 16 → 24; also as `.slm`) | 2.7e-6 | 4.4e-7 | 3.7e-6 |
-| knowledgator/gliner-bi-small-v1.0 (deberta-v3-small + all-MiniLM-L6-v2) | 2.4e-6 | 1.8e-7 | 8.8e-7 |
+| Model | CPU logits | CPU type embeddings | Vulkan (llvmpipe) logits | CUDA logits / type embeddings (RTX 4090) | Vulkan logits / type embeddings (RTX 4090) |
+|---|---|---|---|---|---|
+| tiny random (DeBERTa 32 → projection 24, random BERT label encoder 16 → 24; also as `.slm`) | 2.7e-6 | 4.4e-7 | 3.7e-6 | 5.6e-3 / 6.0e-4 | 5.6e-3 / 6.0e-4 |
+| knowledgator/gliner-bi-small-v1.0 (deberta-v3-small + all-MiniLM-L6-v2) | 2.4e-6 | 1.8e-7 | 8.8e-7 | 1.1e-3 / 8.2e-5 | 6.2e-4 / 5.9e-5 |
 
 ## 45. Speech to speech: Moshi (2026-12-02, issue #21)
 

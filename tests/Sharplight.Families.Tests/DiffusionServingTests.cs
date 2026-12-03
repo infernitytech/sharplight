@@ -5,6 +5,7 @@ using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -30,7 +31,7 @@ public class DiffusionServingTests
         var (path, reference) = Locate(model);
         var (prompt, expected, options) = Reference(reference);
         using var device = OpenDevice(vulkan);
-        using var llm = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 64 });
+        using var llm = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 64 }));
         var rng = new Random(5);
         // 36 + 28 rows share the first pass, the third sequence gets its own.
         int[][] prompts = [prompt, .. new[] { 4, 6 }.Select(n => Enumerable.Range(0, n).Select(_ => rng.Next(10, 900)).ToArray())];

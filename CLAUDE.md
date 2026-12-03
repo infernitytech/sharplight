@@ -22,16 +22,25 @@ Branches: `main` is the unstable integration branch (`0.X-alpha`; its pushes pub
 prerelease NuGet feed (GitHub Packages; daily `0.X.0-alpha.<height>` on nuget.org, #1061), the verified catalog and the model feed); `release/vX.Y` carries each stable line. The old
 `develop` branch was merged into `main` and retired (#47) — never target it.
 
-## Test policy
+## Test policy (#1064)
 
-<!-- Owned by #1064 (test policy, tools/affected-tests.py): its section replaces this interim text. -->
-- Worker: build only the projects you touched and their test projects, not the whole `Sharplight.slnx`. Run the tests of the
-  changed code and your new tests (filter by class / method). Run a whole suite only when you changed a shared layer (Core IR /
-  lowering, the shader compiler, the runtime). Run GPU suites only when you changed GPU code, and only for that provider.
-- Reviewer: read the diff and the worker's verification; run only the new / changed tests and the build. Don't re-run full suites
-  the worker reported green on the same commit unless the evidence is missing or looks wrong.
-- No follow-up issues that only re-run existing tests on another GPU; nightly full runs cover that.
-- Docs-only changes need no test runs.
+Machine time and GPU slots belong to new work, not to repeated runs. Complete suites run once a night per machine class
+(docs/nightly-tests.md), so a single issue runs only what its change can break.
+
+- **Start with `python3 tools/affected-tests.py`.** It reads the diff against origin/main (working tree included) and prints the build
+  of the affected test projects (never `Sharplight.slnx`, unless a `Directory.*` file changed), the suites with `-class` / `-method`
+  filters, the checks and a time estimate; `--run` runs them. Add the tests you wrote. Docs / CHANGELOG / comment-only changes need no tests.
+- **Worker:** build the affected projects; run the affected tests and the new ones. A whole suite only when a shared layer changed
+  (Core IR `Graph/`, `Runtime/`, `Tensors/`, the shader compiler and lowering in `Sharplight.Shaders`): then Core.Tests + Cpu.Tests whole
+  and the GPU smoke filter, never every provider suite. GPU suites only when GPU code changed, and only on that provider
+  (`SHARPLIGHT_TEST_PROVIDER`). In `complete_work`, list the commands you ran, the commit and the counts (passed / failed / skipped).
+- **Reviewer:** read the diff and the worker's verification. Build, and run only the new or changed tests
+  (`tools/affected-tests.py --head origin/issue-<n>` lists them). Run more only when the evidence is missing, doesn't match the
+  diff or looks wrong. Never repeat a full suite the worker reported green on the same commit.
+- **No follow-up issue just to re-run existing tests on another GPU or machine:** the nightly runs do that. File a hardware issue
+  only for work the nightly can't do: a new reference, a benchmark, or a model the nightly machine doesn't have.
+- Skipped tests are no evidence: a GPU case without a GPU, or a model case without its assets, skips. Say so instead of
+  reporting it green.
 
 ## Build and test
 
@@ -40,7 +49,8 @@ prerelease NuGet feed (GitHub Packages; daily `0.X.0-alpha.<height>` on nuget.or
   `eval "$(~/.dotnetup/dotnetup env script --shell bash --dotnet --dotnetup)"` (or prepend
   `~/.local/share/dotnetup/dotnet` to PATH and set `DOTNET_ROOT` to it) before building. The eval itself exits
   nonzero (a harmless trailing `hash -d`), so don't chain it with `&&`.
-- Build: `dotnet build Sharplight.slnx -c Release`. Keep builds niced on shared machines (`nice -n 10`).
+- Build: the affected projects (`tools/affected-tests.py`, see "Test policy"); the whole solution is `dotnet build Sharplight.slnx -c Release`.
+  Keep builds niced on shared machines (`nice -n 10`).
   The solution builds without compiler warnings (#852, #919): Directory.Build.props makes those kinds errors (ambiguous / unresolved crefs:
   write the overload's signature or the `M:` form; nullable CS860x: `!` where non-null is known). xUnit analyzer warnings remain (#1031).
   The bench tools (`bench/BatchBench`, `bench/SpecBench`, ...) are not in the solution: build them on their own
@@ -145,7 +155,7 @@ Read the note of every area your change touches before you start:
 | Note | Area |
 | --- | --- |
 | [machines.md](docs/notes/machines.md) | per-machine toolchains, `$LLAMA_ROOT`, provisioned model sets |
-| [testing.md](docs/notes/testing.md) | tiny test-model artifacts, popularity sweeps, GPU device selection in tests, Vulkan.Tests memory |
+| [testing.md](docs/notes/testing.md) | tiny test-model artifacts, popularity sweeps, GPU device selection in tests, Vulkan.Tests memory; affected-tests rules and nightly runs: [docs/nightly-tests.md](docs/nightly-tests.md) |
 | [studio.md](docs/notes/studio.md) | Studio app and its headless UI tests, Settings > Coding tools |
 | [llm-families.md](docs/notes/llm-families.md) | LLM architecture bring-up, llama.cpp references, importers, vision towers (mmproj) |
 | [speech.md](docs/notes/speech.md) | speech recognition, live transcription, TTS, speech-to-speech, audio models |

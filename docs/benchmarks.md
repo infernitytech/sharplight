@@ -34412,3 +34412,82 @@ Measured runs on the loaded host (one each, 1705-token prompt, 64 tokens):
 bench/results/s331/tier.sh ~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf bench/results/s144/prompt.txt
 zcat bench/results/s331/trace_4G.txt.gz > t.txt && python3 bench/expert_cache_sim.py t.txt --fractions 0.048,0.075,0.25,0.277 --policies frequency --predict 5
 ```
+
+## 332. Metal decode by GPU family (#1051): per-kernel profile of Gemma 4 12B QAT q4_0 on the M6, the single-row matvec layout chosen per Apple GPU family — M6 (Apple10) Q4_0 half-block steps + 8 SIMD-groups per row from K = 2048, decode 18.8 → 19.5 tok/s (1.08x llama.cpp b12774); M1-M4 unchanged until the M1 Pro bench measures the `SHARPLIGHT_MTL_MV_*` variants, among them llama.cpp's own mul_mv layout (Apple M6, Metal) (2026-12-03)
+
+A customer's M1 Pro (16 GB, G13) decodes Gemma 4 12B QAT q4_0 at 12.2-12.9 tok/s (77 ms per step, all of it GPU time) where llama.cpp
+b12774 `-fa on` reaches 19.3-21.2 with an f16 KV cache: 0.63x, ~83 against ~133 GB/s of weight streaming (M1 Pro peak 200 GB/s). On the M6
+§327 had 1.07x. So this section profiles the M6 and puts the candidate layouts behind switches the M1 Pro can measure without a rebuild.
+
+Setup: Mac mini M6 (Apple10, 12 GPU cores, 143-145 GB/s read peak, §323), macOS 27.2, branch `issue-1051` on main `acf2903d`; other agents'
+builds ran beside it (load 2-3), and runs where a whole step came out 10-60 % slower were repeated. `--provider metal --ctx 8192 --bench N`
+(N-token prefill, then 64 decode steps; median), `SHARPLIGHT_MTL_PROFILE=1` for per-kernel GPU times (one command buffer per launch,
+summed per kernel class and divided by the 64 steps). Scripts: `~/scratch/i1051/{run1,prof}.sh` on the Mac mini, `bench/results/s332/matvec-ab.sh`
+(variants interleaved per round; the M1 Pro run).
+
+**Per-kernel profile of a decode step** (depth 512, KV f16; bytes = weight bytes the kernel streams per step):
+
+| kernel (launches per step) | bytes / step | before: ms (GB/s) | after: ms (GB/s) | `matvec_nr` (llama.cpp layout): ms |
+|---|---:|---:|---:|---:|
+| gate / up dual matvec q4_0 [3840 → 15360] x2 + GeluTanh (48) | 3.19 GB | 23.16 (138) | 21.54 (148) | 24.15 |
+| ffn_out q4_0 [15360 → 3840] (48) | 1.59 GB | 11.59 (137) | 11.02 (145) | 11.61 |
+| logits q6_k [3840 → 262144] (1) | 0.83 GB | 5.76-5.97 (139-143) | 5.65 (146) | 5.71 |
+| q / k / v multi-output matvec q4_0 (48) | 0.86 GB | 6.23 (138) | 5.90 (146) | 6.53 (three launches) |
+| attn_out q4_0 [4096 / 8192 → 3840] (48) | 0.48 GB | 3.68 (130) | 3.48 (138) | 3.71 |
+| attention + combine (48 + 48) | KV | 2.13 | 2.07 | 2.06 |
+| norms, rope, cache writes, other | — | 1.3 | 1.3 | 1.3 |
+| **sum of kernel times** | 6.95 GB | **53.8-54.1** | **50.9-52.2** | 55.2 |
+
+Every weight matvec already streamed at 130-143 GB/s on the M6, near its read peak, so the M6 gap is small and the M1 Pro's loss is in how the
+same kernels run on G13 (~83 GB/s of 200). Attention, norms and rope are 6 % of the step.
+
+**Which path each family takes for a single decode row** (all Apple7+ families before this change; `GraphLowerer.MatvecVariants`):
+
+| rows of x | kernel | layout |
+|---|---|---|
+| 1 | `matvec_sk` (and `matvec_sk_multi` for q / k / v) | split K: 4 SIMD-groups per output row (8 up to 2048 rows or from K = 12288), 2 rows per threadgroup (dual pairs 1), 8-weight steps (Q4_0: scale + four 16-bit code loads per 8 weights), threadgroup-memory reduction |
+| 2 (Q8_0: 2-4) | `mmvq` int-dot matvec | no packed int8 dot on Apple GPUs (emulated, §302) |
+| 3-16 | `matvec_mma` | 8x8 simdgroup matrices (every family has them); Q4_0's 3-4 rows the split-K kernel with 4 columns (§319) |
+| prefill | `gemm_sg` | simdgroup matrices; Metal 4 tensor ops on Apple10 (§305), single-buffered off Apple10 (#915) |
+
+llama.cpp's Q4_0 decode (`kernel_mul_mv_q4_0_f32`, `N_R0_Q4_0` = 4, `N_SG_Q4_0` = 2) is the other end: 4 whole rows per SIMD-group, 2 SIMD-groups
+(64 threads) per threadgroup, no K split across SIMD-groups (one `simd_sum` per row, no threadgroup memory or barrier), each lane half a
+block (16 weights from four 16-bit loads, nibbles multiplied in place by x / 16, / 256, / 4096) applied to all 4 rows. That is now
+`matvec_nr` (matmul.slang; Q4_0 the same step, other formats 8-weight groups), behind `SHARPLIGHT_MTL_MV_NR`.
+
+**M6 variants** (sum of kernel times, ms per step; decode tok/s at depth 512 in brackets where run end to end):
+
+| variant | Gemma 4 12B q4_0 | notes |
+|---|---:|---|
+| before (Apple7-9 default) | 53.8-54.1 [18.75-18.80] | |
+| Q4_0 half-block steps (`SHARPLIGHT_MTL_MV_Q4_HALF=1`) | 51.6 | the CUDA step (§212): one 8-byte code load + one scale per 16 weights |
+| 8 SIMD-groups per row (`SHARPLIGHT_MTL_MV_SK_SG=8`) | 52.0 | also the Q6_K logits 5.76 → 5.66 |
+| both = **Apple10 default** | **50.9-52.2 [19.46-19.49]** | |
+| `matvec_nr` q4_0, 4 rows x 2 SIMD-groups (llama.cpp) | 55.2 [17.93-18.04] | 2 x 2: 54.2, 2 x 8: 54.5, 8 x 2-8: 55.6-55.7 (GPU ms per step, end to end) |
+| 2 SIMD-groups per row | 55.2 | |
+| 1 / 4 rows per threadgroup (`SHARPLIGHT_MV_ROWS`) | 52.6 / 54.8 (GPU ms) | |
+
+At K = 1024 eight SIMD-groups leave half the threads without a step (Qwen3-0.6B Q4_K_M gate / up 0.84 → 1.04 ms, the step 4.39 → 4.59 ms), so
+the Apple10 default takes them from K = 2048 only. Other models with the Apple10 default against before (sum of kernel times, best of 2-3
+rounds): Llama-3.1-8B Q4_K_M 35.7 / 36.4, Qwen3-0.6B Q4_K_M 4.39 / 4.40, Q8_0 5.59 / 5.59, Qwen2.5-0.5B Q4_K_M 5.00 / 4.99 ms — neutral.
+
+**End to end on the M6, against llama.cpp b12774** (`llama-bench -fa 1 -p 0 -n 64 -d 512,2048 -ctk X -ctv X -r 3`; Sharplight decode median,
+the cleaner of two interleaved rounds):
+
+| decode tok/s | depth 512 | depth 2048 |
+|---|---:|---:|
+| llama.cpp, KV f16 | 18.07-18.09 | 17.41-17.55 |
+| llama.cpp, KV q8_0 | 17.82 | 17.22 |
+| Sharplight before, KV f16 / q8_0 | 18.80 / 18.71 | 18.24 / 18.30 |
+| Sharplight after, KV f16 / q8_0 | **19.47 / 19.49** (1.08x / 1.09x) | **18.90 / 19.00** (1.08x / 1.10x) |
+
+GPU ms per step after: 51.0-51.1 (depth 512), 52.4-52.6 (2048). Greedy text of a chat prompt is the same with `matvec_nr` and the default;
+`Sharplight.Vulkan.Tests` RowInvarianceTests / PlainMatvecRowsTests / MatMulTests / DualGemmTests / QuantFormatTests / MatvecStepKernelCodeTests pass
+on Metal with the Apple10 default (976) and with `SHARPLIGHT_MTL_MV_FAMILY=7 SHARPLIGHT_MTL_MV_SK_SG=2`. `matvec_nr` sums in another order
+than `matvec_sk`, so with it a speculative (row-invariant) compile's single rows no longer equal plain decoding bit for bit
+(`RowInvarianceTests.SharedInputMatMul` fails by 1 ulp): it is a measurement switch, and a family default would need the same layout in the
+row-invariant buckets first.
+
+**Defaults** (`MetalMatvecTuning`, Sharplight.Metal; the lowering only reads `LoweringOptions.Matvec`): Apple10 the M6's winner above; Apple7-9
+the layout of before, since nothing has been measured there. The M1 Pro numbers of `bench/results/s332/matvec-ab.sh` (decode at depth 512 /
+2048, KV f16 / q8_0, GPU ms per step, per variant) decide the Apple7 default; they go here as §332.1 (follow-up #1104).

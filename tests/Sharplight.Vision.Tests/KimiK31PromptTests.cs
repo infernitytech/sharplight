@@ -3,6 +3,7 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Models;
+using Sharplight.Tasks;
 
 namespace Sharplight.Vision.Tests;
 
@@ -41,10 +42,11 @@ public class KimiK31PromptTests
         string mmproj = Path.Combine(Models, "gguf/mmproj-tiny-random-kimi-k31-vl-f32.gguf");
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(Path.Combine(Images, "kimi-300x200.png")),
             "tiny Kimi GGUF, K3.1 mmproj or test images not available");
-        return LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        return new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [Env.Cpu()], ContextLength = 256, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
     }
 
     private static ImageInput Png(string size) => PngCodec.Read(Path.Combine(Images, $"kimi-{size}.png"));
