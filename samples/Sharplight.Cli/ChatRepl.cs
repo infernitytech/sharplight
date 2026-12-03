@@ -34,7 +34,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
     public async Task RunAsync(string modelPath, CancellationToken cancellationToken)
     {
         // Recordings are read before the (slow) model load so a bad path fails fast.
-        _pendingAudio.AddRange(AudioChat.LoadRecordings(settings.AudioPaths));
+        _pendingAudio.AddRange(MediaChat.LoadRecordings(settings.AudioPaths));
         _pendingVideos.AddRange(VideoFiles.Load(settings.VideoPaths, cancellationToken));
         var runtime = settings.Runtime;
         var services = new ServiceCollection();
@@ -164,7 +164,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
 
         try
         {
-            var recording = AudioChat.LoadRecordings([path.Trim('"')])[0];
+            var recording = MediaChat.LoadRecordings([path.Trim('"')])[0];
             _pendingAudio.Add(recording);
             Console.Error.WriteLine($"[{_pendingAudio.Count} recording(s) attached to the next message, this one {recording.Duration.TotalSeconds:F1} s]");
         }
@@ -209,7 +209,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
     private async Task AnswerAsync(ModelService service, string message, CancellationToken cancellationToken)
     {
         _history.Add(_pendingAudio.Count > 0 || _pendingVideos.Count > 0
-            ? AudioChat.UserTurn(message, [], _pendingAudio, _pendingVideos)
+            ? MediaChat.UserTurn(message, [], _pendingAudio, _pendingVideos)
             : new ChatTurn("user", message));
         _pendingAudio.Clear();
         _pendingVideos.Clear();

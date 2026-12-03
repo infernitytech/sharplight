@@ -96,6 +96,11 @@ sharplight serve ~/models/qwen3-8b-q4_k_m.gguf --workers 10.0.0.2:7070,10.0.0.3:
 `segment-worker` options: `--listen host:port` (port 0 picks a free one and prints it), `--advertise host:port` (the address neighbouring
 workers use), `--gpus N`, `--memory SIZE` (memory offered per device; coordinators weight their split by it).
 
+Code layout (#1198): generation runs on the public serving API, a one-slot `InferenceEngine` (`LlmModel.CreateEngine`; text in
+`TextGenerator.cs`, images / recordings / videos through a `ModelService` chat in `MediaChat.cs`). `--bench`, `--logits` and `--trace` must
+step a single-sequence session token by token to match llama-bench / llama.cpp, so they live in
+[Sharplight.Cli.Diagnostics](../Sharplight.Cli.Diagnostics), the only CLI assembly with `InternalsVisibleTo` access to Sharplight.Core.
+
 Exit codes: `0` success, `1` invalid command line, `2` runtime error (message on stderr), `130` cancelled with Ctrl+C.
 
 ## Serving
@@ -137,6 +142,7 @@ Python: `openai.OpenAI(base_url="http://localhost:8080/v1", api_key="x")` or `an
 | `--listen URL` (`--urls`), `--api openai\|anthropic\|both`, `--api-key K`, `--cors ORIGIN` | HTTP surface; keys also protect `/admin`. |
 | `--cpu`, `--device N`, `--ctx`, `--batch`, `--cpu-offload`, `--experts-on-disk`, `--expert-read-depth`, `--expert-predict`, `--expert-reader`, `--expert-cache-policy`, `--expert-host-reserve`, `--split-experts`, `--matrix-precision`, `--package-graphs`, `--audio-features`, `--disable-features`, `--fp8-block-scaled` | Defaults for models without their own setting (`--threads` sets the host's `cpuThreads`). |
 | `--step-tokens N`, `--min-step-tokens N` | Token budget of an engine step (default: the model's batch size); the floor of the load-adaptive budget while few sequences run (768; 0: always the whole budget). The floor policy and the prompt rows per sequence are feature toggles: `--toggle SHARPLIGHT_STEP_FLOOR_WAVES=1\|0\|full`, `--toggle SHARPLIGHT_STEP_ROWS_PER_SEQUENCE=N`. |
+| `--max-itl-ms MS` | Latency-bounded steps (default off): while some sequence decodes, a step carries no more rows than the engine's measured step prices fit into MS milliseconds, so prompts arriving under load stall the running streams less (lower ITL p99) and wait longer for their first token. Set it above the decode-only step time of the expected load. Which setting for chat streaming or batch throughput: docs/hosting.md "Streaming latency or throughput". |
 | `--slots N`, `--max-queue N`, `--prefill-chunk N` | Concurrent sequences per model (4), waiting requests before HTTP 429 (64), prompt rows per step (512). |
 | `--kv-tokens N`, `--kv-type T` | Paged KV cache: one pool of N tokens (K/M suffixes) shared by all slots, each growing to `--ctx` as needed, so many short chats fit in the memory of a few long ones; requests are admitted by free cache blocks, the newest running sequences are preempted and recomputed when the pool runs out, and common prompt prefixes are shared between requests. Default: each slot reserves `--ctx` tokens. KV element type f16 (default), f32, q8_0 or q4_0. See [docs/kv-cache.md](../../docs/kv-cache.md). |
 | `--vram-reserve SIZE`, `--vram-budget SIZE`, `--max-loaded N` | Memory kept free (1G), total cap, resident model limit with LRU eviction. |

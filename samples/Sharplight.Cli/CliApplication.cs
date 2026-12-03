@@ -1,3 +1,4 @@
+using Sharplight.Cli.Diagnostics;
 using Sharplight.Samples;
 using Sharplight.Samples.Hub;
 
@@ -26,7 +27,7 @@ internal static class CliApplication
 
         // Image decoding happens before the (slow) model load so a bad path fails fast.
         var images = ImageLoader.Load(settings.ImagePaths);
-        var recordings = AudioChat.LoadRecordings(settings.AudioPaths);
+        var recordings = MediaChat.LoadRecordings(settings.AudioPaths);
         var videos = VideoFiles.Load(settings.VideoPaths, cancellationToken);
         using var loaded = CliModelLoader.Load(runtime, settings, modelPath, cancellationToken);
 
@@ -37,25 +38,26 @@ internal static class CliApplication
 
         if (settings.BenchmarkTokens is { } benchmarkTokens)
         {
-            var summary = new BenchmarkRunner(loaded.Session, benchmarkTokens, Console.Error, loaded.Model.DiskExperts).Run(cancellationToken);
+            var summary = BenchmarkRunner.Run(loaded.Model, loaded.Graph, benchmarkTokens, Console.Error, cancellationToken);
             Console.WriteLine(summary);
         }
         else if (settings.LogitsPath is { } logitsPath)
         {
-            LogitsDumper.Dump(loaded, settings.Generation.Prompt, logitsPath, Console.Out);
+            LogitsDumper.Dump(loaded.Model, loaded.Graph, settings.Generation.Prompt, logitsPath, Console.Out);
         }
         else if (settings.TracePath is { } tracePath)
         {
-            GreedyTracer.Run(loaded, settings.Generation, images, tracePath, Console.Out, Console.Error, cancellationToken);
+            GreedyTracer.Run(loaded.Model, loaded.Graph, TextGenerator.TraceSettings(loaded, settings.Generation, images.Count), images, loaded.DeviceInfos, tracePath,
+                Console.Out, Console.Error, cancellationToken);
         }
-        else if (recordings.Count > 0 || videos.Count > 0)
+        else if (recordings.Count > 0 || videos.Count > 0 || images.Count > 0)
         {
-            AudioChat.Run(loaded, settings.Generation, settings.ImagePaths, recordings, videos, Console.Out, Console.Error,
+            MediaChat.Run(loaded, settings.Generation, settings.ImagePaths, recordings, videos, Console.Out, Console.Error,
                 cancellationToken);
         }
         else
         {
-            new TextGenerator(loaded, settings.Generation).Run(images, Console.Out, Console.Error, cancellationToken);
+            new TextGenerator(loaded, settings.Generation).Run(Console.Out, Console.Error, cancellationToken);
         }
 
         RemoteStages.PrintStatistics(loaded.Devices, Console.Error);
