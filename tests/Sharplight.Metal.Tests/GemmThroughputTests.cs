@@ -24,6 +24,11 @@ public sealed class GemmThroughputTests(ITestOutputHelper output)
         { "q4_k", 14336, 4096, 160 },
         { "q4_k", 4096, 4096, 200 },
         { "q4_k", 14336, 4096, 2048 },
+        { "q4_k", 10240, 2560, 2048 },  // Gemma 4 E4B gate / up (#1310)
+        { "q4_k", 2560, 10240, 2048 },  // E4B ffn_down
+        { "q6_k", 2560, 10240, 2048 },
+        { "q8_0", 10240, 2560, 2048 },
+        { "q4_k", 2048, 2560, 2048 },   // E4B q
     };
 
     [Theory(Explicit = true)]
