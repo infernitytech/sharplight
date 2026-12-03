@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Hosting keeps each device's own reserve (#1333, follows #1297): `SharplightHostingOptions.ReserveBytes` and `ModelHostOptions.ReserveBytes`
+  are nullable and unset by default; the host's fit plans, admission, `auto` placement and status then keep a device's
+  `DeviceInfo.PlacementReserveBytes` free (512 MiB on unified-memory Metal) instead of a flat 1 GiB, so `PlanFit` agrees with what the load
+  itself does on a 16 GB Mac. `ReserveFor(device)` gives the effective figure, `DeviceStatus.ReserveBytes` reports it per device.
+
 Smaller device reserve on Apple GPUs (#1297, benchmarks §388): a load that sets no `DeviceReserveBytes` keeps 512 MiB free on Metal with
   unified memory instead of 1 GiB (new `DeviceInfo.PlacementReserveBytes`, `PlacementOptions.DefaultReserveFor` /
   `DefaultDeviceReserveBytes`). The working set the placement fills is already the system's headroom figure; Qwen3.8-27B UD-IQ3_XXS now

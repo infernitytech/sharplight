@@ -32,6 +32,11 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
 
 ### Changed behavior and defaults
 
+- **Hosting reserve per device** (#1333, follows #1297): with no `reserve` configured, the host (`ModelHost` admission, `PlanFit` /
+  `FitPlanner`, the `auto` placement, split weights, `DeviceStatus.AvailableBytes`) keeps each device's `DeviceInfo.PlacementReserveBytes`
+  free (512 MiB on unified-memory Metal) instead of a flat 1 GiB, as the engine's own loads do; other devices keep 1 GiB. A configured
+  `reserve` (and `sharplight serve --vram-reserve`, whose built-in `1G` default is gone) still applies to every device. The admin API's
+  `reserve_bytes` is null when unset.
 - **Fit plans on unified memory** (#1263): `FitPlanner` / `DeviceFit.AvailableBytes` count `DeviceMemory.PlanningFreeBytes`, which on Metal is
   the GPU's working set less this process's use (`DeviceMemoryInfo.StableAvailable`, reported by `MetalProvider.QueryMemory` and
   `MetalDevice.GetMemoryInfo`) rather than the host's free pages of the moment; `FitMemoryMode.Available` and `DeviceMemoryInfo.Capacity`
@@ -357,6 +362,9 @@ architecture adapters the error names `services.AddSharplightArchitectures()`.
 | members that took `ModelKind` or `ModelHostingOptions`: `ModelHost.DefaultName(kind)`, `ModelKindMismatchException(name, expected, actual)`, `HostedModelLoadContext(settings, options, placement, services)` (and its `Deconstruct`), `TaskClientInstance(clients, residentBytes, kind, ownsClients)`, `TaskModelInstance(model, clients, residentBytes, kind)`, `TaskKindClients.HostedKind(kind)`, `DefaultModelPlacementPolicy(devices, options, remoteDevices)`, `ModelHostingJson.Parse` / `Load` / `Serialize` | the same with `HostedModelKind` / `SharplightHostingOptions` | source / binary |
 | `ChatModelOptions.AutomaticMicroBatches`, `ConcurrentStages`, `AutomaticLaneSlots` | internal (the rule of `MicroBatches = 0`) | source / binary |
 | `LlmLoadOptions.Sequences` | `LlmLoadOptions.Slots` (as `ChatModelOptions.Slots` and the hosting `slots`) | source / binary |
+| `SharplightHostingOptions.ReserveBytes` (`long`, default 1 GiB) | `long?`, default null: each device keeps its own reserve, `SharplightHostingOptions.ReserveFor(DeviceInfo?)` (#1333); read the effective figure through `ReserveFor` or `DeviceStatus.ReserveBytes` | source |
+| `ModelHostOptions.ReserveBytes` (`long`, default 1 GiB) | `long?`, default null: each pool keeps its device's reserve, `ModelHostOptions.ReserveFor(IMemoryDomain?)` (new `IMemoryDomain.PlacementReserveBytes`, default 0) (#1333) | source / binary |
+| `HostStatus.ReserveBytes` (`long`) | `long?`: the configured reserve, null when unset; per device `DeviceStatus.ReserveBytes` (new) (#1333) | source / binary / JSON |
 
 Left for after 0.6: the positional `Fit` records (`MachineProfile`, `FitConfiguration`, `FitDevice`, `FitChange`, ...) keep their positional shape.
 

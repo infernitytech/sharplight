@@ -17,4 +17,9 @@ public interface IMemoryDomain
     /// memory may exceed the reported <see cref="DeviceMemoryInfo.Available"/>. Defaults to the latter.
     /// </summary>
     public long PlacementAvailable => GetMemoryInfo().Available;
+    /// <summary>
+    /// The reserve the pool's device asks a placement to keep free (<see cref="DeviceInfo.PlacementReserveBytes"/>, e.g. 512 MiB on unified-memory
+    /// Metal), or 0 when it has no estimate; <see cref="ModelHostOptions.ReserveFor"/> then keeps the default. Defaults to 0.
+    /// </summary>
+    public long PlacementReserveBytes => 0;
 }

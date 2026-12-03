@@ -52,6 +52,7 @@ internal sealed class ModelHostManager : IModelHostManager, IDisposable
         _log = _options.Log ?? (logger is null ? null : message => LogLoadMessage(logger, message));
         Host = new ModelHost(new ModelHostOptions
         {
+            // Null keeps each pool's own reserve (its device's PlacementReserveBytes, else 1 GiB), as ReserveFor does here.
             ReserveBytes = _options.ReserveBytes,
             MaxLoadedModels = _options.MaxLoadedModels,
             Log = _log,
@@ -239,7 +240,7 @@ internal sealed class ModelHostManager : IModelHostManager, IDisposable
             Footprint = footprint,
             Targets = targets,
             SystemMemory = system,
-            ReserveBytes = _options.ReserveBytes,
+            ReserveBytes = _options.ReserveFor(null),
             Residents = residents,
             CpuOffload = cpuOffload,
             ExpertsOnDisk = placement.ExpertsOnDisk,
@@ -314,7 +315,8 @@ internal sealed class ModelHostManager : IModelHostManager, IDisposable
             return memory.First(entry => entry.Id == named.Id);
         }
 
-        return AutoPlacement.Choose(memory.Where(entry => entry.IsGpu), Rank, entry => (entry.PlanningFreeBytes, entry.UsableBytes), bytes, _options.ReserveBytes,
+        return AutoPlacement.Choose(memory.Where(entry => entry.IsGpu), Rank, entry => (entry.PlanningFreeBytes, entry.UsableBytes), bytes,
+                entry => entry.ReserveBytes ?? _options.ReserveFor(null),
                 offload && Devices.Cpu is not null)
             ?? (Devices.Cpu is { } cpu ? memory.FirstOrDefault(entry => entry.Id == cpu.Id) : null)
             ?? memory.FirstOrDefault(entry => !entry.IsGpu);
@@ -422,6 +424,7 @@ internal sealed class ModelHostManager : IModelHostManager, IDisposable
                 memory.Add(new DeviceMemory(device.Id, device.Name, device.IsGpu, info.Total, info.Available, info.IsExact, capacity)
                 {
                     StableFreeBytes = info.StableAvailable,
+                    ReserveBytes = _options.ReserveFor(opened.Info),
                 });
                 continue;
             }
@@ -434,16 +437,21 @@ internal sealed class ModelHostManager : IModelHostManager, IDisposable
                 memory.Add(new DeviceMemory(device.Id, device.Name, device.IsGpu, total, Math.Min(total, live.Available), live.IsExact)
                 {
                     StableFreeBytes = live.StableAvailable,
+                    ReserveBytes = _options.ReserveFor(device.Info),
                 });
                 continue;
             }
 
-            memory.Add(new DeviceMemory(device.Id, device.Name, device.IsGpu, device.TotalBytes, device.TotalBytes, false));
+            memory.Add(new DeviceMemory(device.Id, device.Name, device.IsGpu, device.TotalBytes, device.TotalBytes, false) { ReserveBytes = _options.ReserveFor(device.Info) });
         }
 
         foreach (var (domain, info) in Host.MemoryPools().Where(pool => memory.All(entry => entry.Id != pool.Domain.Id)))
         {
-            memory.Add(new DeviceMemory(domain.Id, domain.Name, true, info.Total, info.Available, info.IsExact) { StableFreeBytes = info.StableAvailable });
+            memory.Add(new DeviceMemory(domain.Id, domain.Name, true, info.Total, info.Available, info.IsExact)
+            {
+                StableFreeBytes = info.StableAvailable,
+                ReserveBytes = Host.Options.ReserveFor(domain),
+            });
         }
 
         return memory;
@@ -480,6 +488,7 @@ internal sealed class ModelHostManager : IModelHostManager, IDisposable
         {
             var onDevice = loaded.Where(model => model.Devices.Contains(device.Id)).ToList();
             long modelBytes = onDevice.Sum(model => Math.Max(model.ResidentBytes, model.EstimatedBytes) / model.Devices.Count);
+            long reserve = device.ReserveBytes ?? _options.ReserveFor(null);
             return new DeviceStatus
             {
                 Id = device.Id,
@@ -491,7 +500,8 @@ internal sealed class ModelHostManager : IModelHostManager, IDisposable
                 TotalBytes = device.TotalBytes,
                 UsedBytes = Math.Max(0, device.TotalBytes - device.FreeBytes),
                 FreeBytes = device.FreeBytes,
-                AvailableBytes = Math.Max(0, device.FreeBytes - _options.ReserveBytes),
+                AvailableBytes = Math.Max(0, device.FreeBytes - reserve),
+                ReserveBytes = reserve,
                 ModelBytes = modelBytes,
                 IsExact = device.IsExact,
                 Models = [.. onDevice.Select(model => model.Name)],

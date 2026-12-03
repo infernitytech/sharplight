@@ -13,17 +13,17 @@ internal static class AutoPlacement
     /// <param name="rank">The preference of a candidate's class, lower is better.</param>
     /// <param name="memory">A candidate's free memory and what this process could hold on it; asked class by class, so worse classes stay closed.</param>
     /// <param name="bytes">The estimated footprint.</param>
-    /// <param name="reserve">Memory to keep free on the device.</param>
+    /// <param name="reserve">Memory to keep free on a candidate.</param>
     /// <param name="offload">What does not fit runs on the CPU, so the best class takes every model.</param>
-    public static T? Choose<T>(IEnumerable<T> devices, Func<T, int> rank, Func<T, (long Available, long Capacity)> memory, long bytes, long reserve, bool offload)
+    public static T? Choose<T>(IEnumerable<T> devices, Func<T, int> rank, Func<T, (long Available, long Capacity)> memory, long bytes, Func<T, long> reserve, bool offload)
         where T : class
     {
         T? preferred = null;
         foreach (var group in devices.GroupBy(rank).OrderBy(group => group.Key))
         {
             var ranked = group
-                .Select(device => (Device: device, Memory: memory(device)))
-                .OrderByDescending(entry => entry.Memory.Available - reserve >= bytes)
+                .Select(device => (Device: device, Memory: memory(device), Reserve: reserve(device)))
+                .OrderByDescending(entry => entry.Memory.Available - entry.Reserve >= bytes)
                 .ThenByDescending(entry => entry.Memory.Available)
                 .ToList();
             preferred ??= ranked[0].Device;
@@ -33,7 +33,7 @@ internal static class AutoPlacement
             }
 
             // Fits now, else fits once the host has unloaded its own models there.
-            var fitting = ranked.Where(entry => Math.Max(entry.Memory.Available, entry.Memory.Capacity) - reserve >= bytes).ToList();
+            var fitting = ranked.Where(entry => Math.Max(entry.Memory.Available, entry.Memory.Capacity) - entry.Reserve >= bytes).ToList();
             if (fitting.Count > 0)
             {
                 return fitting[0].Device;

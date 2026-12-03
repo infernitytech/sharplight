@@ -28,6 +28,12 @@ public sealed record DeviceMemory(string Id, string Name, bool IsGpu, long Total
     public long? StableFreeBytes { get; init; }
 
     /// <summary>
+    /// Memory kept free on this device, when it has its own figure (<see cref="SharplightHostingOptions.ReserveFor"/>: e.g. 512 MiB on
+    /// unified-memory Metal); null for <see cref="FitQuery.ReserveBytes"/>.
+    /// </summary>
+    public long? ReserveBytes { get; init; }
+
+    /// <summary>
     /// The free memory a load decision counts: <see cref="StableFreeBytes"/> when known and larger, else <see cref="FreeBytes"/> (within
     /// <see cref="TotalBytes"/> when that is known). A model that fits this figure but not <see cref="FreeBytes"/> is
     /// <see cref="DeviceFit.IsTight"/>: the operating system has to reclaim memory for it.
