@@ -487,7 +487,7 @@ Anthropic endpoints switched on or off separately.
 
   | Model kind | Endpoint |
   |---|---|
-  | Text generation | `/v1/chat/completions`, `/v1/completions` (OpenAI), `/v1/messages`, `/v1/messages/count_tokens` (Anthropic) |
+  | Text generation | `/v1/chat/completions`, `/v1/responses`, `/v1/completions` (OpenAI), `/v1/messages`, `/v1/messages/count_tokens` (Anthropic) |
   | Speech to text | `POST /v1/audio/transcriptions`, `POST /v1/audio/translations` (multipart WAV upload, `json`, `text`, `srt`, `vtt` or `verbose_json`) |
   | Text to speech | `POST /v1/audio/speech` (`{"model", "input", "voice", "speed", "instructions", "response_format"}`; `instructions` describes the voice or the style for models that take one (VoxCPM2, OmniVoice, CosyVoice 3); `wav`, or `pcm` streamed while it is generated) |
   | Speech to speech | `/v1/audio/conversation` (Moshi: `POST` a WAV, the reply as JSON with text, words and base64 WAV or as `wav`; `GET` with a WebSocket for a live conversation, see docs/api-overview.md) |
@@ -573,7 +573,7 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
   | Tool | File edited | What is set |
   |---|---|---|
   | Claude Code | `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR`) | `env`: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` (the server's key, or a placeholder), `ANTHROPIC_MODEL` and the opus / sonnet / haiku / small-fast / subagent model variables; an `ANTHROPIC_API_KEY` there is removed while connected |
-  | Codex CLI | `~/.codex/config.toml` (`$CODEX_HOME`) | `model`, `model_provider = "sharplight-studio"` and `[model_providers.sharplight-studio]` (`base_url` …`/v1`, `wire_api = "chat"`, an `Authorization` header when the server has a key) |
+  | Codex CLI | `~/.codex/config.toml` (`$CODEX_HOME`) | `model`, `model_provider = "sharplight-studio"` and `[model_providers.sharplight-studio]` (`base_url` …`/v1`, `wire_api = "responses"` (the Responses API, `/v1/responses`), an `Authorization` header when the server has a key) |
   | OpenCode | `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME`) | `model = "sharplight-studio/<id>"` and `provider.sharplight-studio` (`@ai-sdk/openai-compatible`) |
 
   Only those keys are touched; everything else in the files stays (TOML is edited line by line; JSON files with comments are refused).
