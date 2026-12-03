@@ -28669,7 +28669,7 @@ codebook loads per second.
 
 RADV (two 593-token runs, 32 tokens, `cli-radv.txt`): decode 3.4 tok/s against 18.2 dense (0.19x), prompt 16.6 against 107 tok/s (0.15x); this
 change is neutral there (3.40 -> 3.39, 16.2 -> 16.6; one run each, `radv-before-after.txt`). A step makes ~120 M random loads from 1 MiB
-codebooks in shared memory; the CPU's register decode on the same machine runs 48 tok/s (§285.2). Use `SHARPLIGHT_AQLM_DENSE=1` or the CPU there (#630).
+codebooks in shared memory; the CPU's register decode on the same machine runs 48 tok/s (§285.2). Since #630 the load takes the dense form there by itself (§243.6).
 
 ```bash
 bench/results/s518/ab.sh nvidia|radeon <runs>          # CLI, codebook form against dense
@@ -28721,6 +28721,43 @@ CPU by rows ([2048 x 5632] 1x65536, best of 50 µs, two runs, `cpu-rows.txt`): A
 bench/results/s519/cli.sh 3 cuda vulkan cpu
 bench/results/s519/batch.sh 3 0 9
 ```
+
+### 243.6 Integrated GPUs (#630): the load picks the dense form — codebook products become dense products when every accelerator is an iGPU and the dense weights fit (2026-12-03)
+
+§243.4 measured the codebook kernels at 0.19x the dense path for decode and 0.15x for prompts on the Ryzen 9950X iGPU (RADV): TinyLlama-1.1B
+AQLM 1x16 3.4 against 18.2 tok/s, 16.6 against 107; the random 16-byte loads from 1 MiB codebooks miss its small caches. `GraphBuilder.MatMul`
+still emits `CodebookMatMul` for every codebook weight; `CompiledModel.Compile` now runs `CodebookDensification` once per load, before
+placement and outside the out-of-memory retries:
+
+- every accelerator of the placement (`PlacementOptions.Devices` without the CPU) is a `DeviceKind.IntegratedGpu`, and
+- the graph's weights in dense form (those not already resident in `SharedWeights`) plus its states take at most 80 % of the accelerators'
+  `AvailableMemory` minus the device reserve
+
+→ each `CodebookMatMul` becomes a `MatMul` on the weight's dense fallback (`CodebookWeight.ToDense`, decoded at upload). Discrete GPUs
+(1.2x the dense path for decode, §243 / §243.4), mixed discrete + integrated placements and the CPU alone (2.3x, §245) keep the codebook form,
+and so does an iGPU the dense weights do not fit (the codebook form then still runs on it instead of spilling the dense one to the CPU).
+`SHARPLIGHT_LOAD_TIMING=1` logs the choice. `SHARPLIGHT_AQLM_DENSE=1` takes the dense form on every placement (also for packages now: before,
+only the HF importer read it), `=0` keeps the codebook form everywhere, including iGPUs. Metal devices report `IntegratedGpu` too, so Apple GPUs
+get the dense form; the codebook kernels were never measured there (§243.5), so this follows the iGPU result rather than a Metal one.
+
+Packages: the codes → dense link the pass needs is recorded where the dense weight is made (`CodebookWeight.ToDense`, the WCBK reader for
+weights with stored dense bytes) and in `GraphBuilder.MatMul`, so graphs read from a package (not built by the builder) find it too.
+`WeightCodebookTests.PlacementPicksTheDenseFormOnIntegratedGpus` checks the choice on simulated devices (iGPU, iGPU + CPU, discrete, CPU,
+discrete + iGPU, an iGPU too small, both overrides) for a graph over the checkpoint's weights, one over a package's rebuilt weights and the
+package's own graph, and that the dense graph gives the codebook products on the CPU.
+
+End to end on the RTX 4090 (CUDA, a discrete GPU, so the automatic choice keeps the codebook form; this machine exposes no iGPU), TinyLlama
+AQLM 1x16 from the HF checkpoint and from its converted package (648 MiB), `-p "The capital of France is" -n 64 --temp 0`, one run each:
+
+| | HF checkpoint | package (WCBK) |
+|---|---|---|
+| automatic (discrete GPU) | 0.67 GB uploaded, 432 tok/s | 0.67 GB, 408 tok/s |
+| `SHARPLIGHT_AQLM_DENSE=1` | 2.20 GB, 373 tok/s | 2.20 GB, 372 tok/s (before #630: 0.67 GB, the codebook form) |
+| `SHARPLIGHT_AQLM_DENSE=0` | 0.67 GB, 418 tok/s | 0.67 GB, 432 tok/s |
+
+All six give the same greedy text ("Paris. The capital of Germany is Berlin. ..."). The dense form costs load time: its 2.20 GB are decoded
+from the codes on the CPU while they upload (upload 5.0-5.4 s against 0.19-0.24 s for the codebook form), as with the importer's dense path before. The RADV numbers of the dense path are §243.4's dense
+column (18.2 tok/s decode, 107 prompt): what an iGPU load now gets; not re-measured on the 9950X iGPU in this change.
 
 ## 244. GEMM stores into concatenation slices (#462): not worth building — no surveyed ONNX model concatenates GEMM outputs into slices that a row / batch stride would fill in place (survey of 71 graphs; RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 

@@ -1,5 +1,6 @@
 using Sharplight.Cpu;
 using Sharplight.Graph;
+using Sharplight.Graph.Optimization;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
@@ -215,6 +216,61 @@ public class WeightCodebookTests(ITestOutputHelper output)
         var expected = new byte[DataType.Q8_0.ByteSize(dense.Shape.Elements())];
         new RequantizedWeightSource(dense, DataType.Q8_0, CpuWeightRequantizer.Instance).Read(0, expected);
         Assert.Equal(expected, f.Weights["w"].ReadAll());
+    }
+
+    /// <summary>
+    /// The load picks the dense form of codebook products per placement (#630): only on integrated GPUs and only where the dense weights fit,
+    /// for graphs over a checkpoint's weights, over a package's rebuilt ones and read from the package alike; <c>SHARPLIGHT_AQLM_DENSE</c> overrides it both ways.
+    /// The dense graph runs and gives the codebook products (up to the codebook kernels' rounding).
+    /// </summary>
+    [Fact]
+    public void PlacementPicksTheDenseFormOnIntegratedGpus()
+    {
+        using var tmp = new TempDir();
+        var dense = Form("w").ToDense("w");
+        var original = Definition(dense);
+        var p = tmp.File("codebook.slm");
+        ModelPackage.Save(p, original, [], cancellationToken: TestContext.Current.CancellationToken);
+        using var f = new PackageFile(p);
+        // Built over the checkpoint's weights, over the package's rebuilt ones, and the package's own (deserialized) graph.
+        foreach (var (weights, graph) in new[] { (original.Weights, Product(original.Weights, "w")), (f.Weights, Product(f.Weights, "w")), (f.Weights, f.Definition.Graphs["decode"]) })
+        {
+            var log = new List<string>();
+            using var igpu = new SizedDevice(DeviceKind.IntegratedGpu, 1L << 30);
+            using var dgpu = new SizedDevice(DeviceKind.DiscreteGpu, 1L << 30);
+            using var cpu = new SizedDevice(DeviceKind.Cpu, 1L << 30);
+            using var small = new SizedDevice(DeviceKind.IntegratedGpu, dense.ByteSize);
+            PlacementOptions On(params IComputeDevice[] devices) => new()
+            {
+                Devices = [.. devices.Select(d => new DeviceSlot { Device = d })],
+                Compile = new CompileOptions { MaxTokens = 4, ContextLength = 4, TimingLog = log.Add },
+                DeviceReserveBytes = 0,
+            };
+
+            string Op(ComputeGraph g) => g.Nodes.Single(n => n.Op.Category == OpCategory.MatMul).Op.Name;
+
+            var chosen = CodebookDensification.Apply(graph, On(igpu), null);
+            Assert.Equal("MatMul", Op(chosen));
+            Assert.Same(weights["w"], chosen.Nodes.Single(n => n.Op.Name == "MatMul").Inputs[1].Weight);
+            Assert.Contains(log, l => l.Contains("dense weights on the integrated GPU", StringComparison.Ordinal));
+            Assert.Equal("MatMul", Op(CodebookDensification.Apply(graph, On(igpu, cpu), null)));
+            Assert.Same(graph, CodebookDensification.Apply(graph, On(dgpu), null));
+            Assert.Same(graph, CodebookDensification.Apply(graph, On(igpu, dgpu), null));
+            Assert.Same(graph, CodebookDensification.Apply(graph, On(cpu), null));
+            Assert.Same(graph, CodebookDensification.Apply(graph, On(small), null));
+            Assert.Contains(log, l => l.Contains("codebook products kept", StringComparison.Ordinal));
+            Assert.Same(graph, CodebookDensification.Apply(graph, On(igpu), false));
+            Assert.Equal("MatMul", Op(CodebookDensification.Apply(graph, On(dgpu), true)));
+            Assert.Equal("MatMul", Op(CodebookDensification.Apply(graph, On(cpu), true)));
+
+            var codebook = Run(graph);
+            var densified = Run(chosen);
+            float largest = codebook.Max(Math.Abs);
+            for (int i = 0; i < codebook.Length; i++)
+            {
+                Assert.True(Math.Abs(codebook[i] - densified[i]) <= 1e-2f * largest, $"{i}: {codebook[i]} vs {densified[i]}");
+            }
+        }
     }
 
     [Fact]
