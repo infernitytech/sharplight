@@ -4,6 +4,7 @@ using Sharplight.Hub;
 using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Studio.Models;
+using Sharplight.Studio.Services.Inspection;
 
 namespace Sharplight.Studio.ViewModels.Inspector;
 
@@ -13,11 +14,12 @@ internal sealed class OverviewViewModel
     private const int CommitLength = 12;
 
     /// <param name="info">The package.</param>
+    /// <param name="layout">Its file layout (header and section table).</param>
     /// <param name="definition">Its decoded definition, or null when it does not decode.</param>
     /// <param name="definitionError">Why the definition did not decode.</param>
     /// <param name="manifest">The store record when the package was opened from the library.</param>
     /// <param name="kindTotals">Bytes per section kind.</param>
-    public OverviewViewModel(PackageInfo info, DefinitionInfo? definition, string? definitionError, ModelManifest? manifest, IReadOnlyList<ShareRow> kindTotals)
+    public OverviewViewModel(PackageInfo info, PackageLayout layout, DefinitionInfo? definition, string? definitionError, ModelManifest? manifest, IReadOnlyList<ShareRow> kindTotals)
     {
         DefinitionError = definitionError;
         KindTotals = kindTotals;
@@ -26,7 +28,7 @@ internal sealed class OverviewViewModel
             new("File", info.Path),
             new("Format version", info.Version.ToString(CultureInfo.InvariantCulture)),
             new("File size", ByteFormat.Exact(info.FileSize)),
-            new("Sections", $"{info.Sections.Count} ({string.Join(", ", info.Sections.GroupBy(s => s.Kind).Select(g => g.Count() == 1 ? g.Key : $"{g.Key} × {g.Count()}"))})"),
+            new("Sections", $"{layout.Sections.Count} ({string.Join(", ", layout.Sections.GroupBy(s => s.Kind).Select(g => g.Count() == 1 ? g.Key : $"{g.Key} × {g.Count()}"))})"),
             new("Weights", $"{info.Weights.Count:N0} · {ByteFormat.Format(info.WeightBytes)}"),
             new("Artifact sets", info.ArtifactSets.Count == 0 ? "none" : $"{info.ArtifactSets.Count} · {ByteFormat.Format(info.ArtifactSets.Sum(s => s.TotalBytes))}"),
             new("Reclaimable", info.ReclaimableBytes > 0 ? $"{ByteFormat.Exact(info.ReclaimableBytes)} (compacting removes it)" : "none"),

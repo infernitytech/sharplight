@@ -32,6 +32,8 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
 
 ### Changed behavior and defaults
 
+- **Image API request size** (#1151): `ImageApiOptions.MaxRequestBodyBytes` defaults to 32 MB (was 1 MB), since `/v1/images/generations` and
+  the new `/v1/images/edits` take input images (image, mask, reference and control images); `MaxInputPixels` (4096 × 4096) bounds each image.
 - **Version 1 kernel sets are no longer read** (#1094): the KSET sections of version 1 packages held only recompilable kernels. They are now
   skipped like an unknown section kind (inspection lists them as kind `4`), never used by loads, and dropped from the section table by
   the next rewrite (appending artifact sets, stripping, compacting). Weights, graphs and metadata of version 1 packages stay readable;
@@ -742,7 +744,10 @@ cancellation, `ModelPackage.Inspect`, version 1 kernel sets retired)
 | `CodeSetSummary` (also the type of `DevicePrecompileResult.Portable` / `DeviceCode` and its constructor) | `ArtifactSetSummary` | source / binary |
 | `ModelPackage.AddArtifacts`, `Strip`, `RemoveArtifactSets`, `Compact` | `packages.AddArtifacts`, `Strip`, `RemoveArtifactSets`, `Compact` (each with `progress` and a `CancellationToken`) | source / binary |
 | `ModelPackage.Save(path, definition, artifacts, Action<string>? log)` | `Save(path, definition, artifacts, IProgress<PackageProgress>? progress, CancellationToken)` | source / binary |
-| `ModelPackageReader.Open(path)`, `ModelPackageReader.SectionKinds` | `ModelPackage.Inspect(path)`, `ModelPackage.SectionKinds` | source / binary |
+| `ModelPackageReader.Open(path)`, `ModelPackageReader.SectionKinds` | `ModelPackage.Inspect(path)`; the section kinds are internal (see the next row) | source / binary |
+| `PackageInfo.Sections` (`PackageSectionInfo`), `PackageInfo.HeaderLength`, `SectionTableOffset`, `SectionTableLength`, `ModelPackage.SectionKinds` | internal (#1131): `PackageInfo` describes the model, not the file layout. Read the header and section table yourself (format in docs/model-format.md "Container"); attachments are in `PackageInfo.Attachments`, artifact sets in `ArtifactSets`, by id | source / binary |
+| `ArtifactSetInfo.Offset` / `Length`, `ArtifactEntryInfo.Offset`, `UnreadableArtifactSetInfo.Offset` / `Length` | internal (#1131); the set's size: `TotalBytes` (entry bytes), its section extent from the section table (the ARTS entry named by `Id`) | source / binary |
+| `PackageAttachmentInfo(Name, Offset, Length)`, `PackageWeightInfo(Name, Type, Shape, Offset, ByteSize)` | `PackageAttachmentInfo(Name, Length)`, `PackageWeightInfo(Name, Type, Shape, ByteSize)`: the file offsets are internal (#1131) | source / binary |
 | `ConversionOptions.Log`, `PackageOptimizeOptions.Log`, `PackageQuantizeOptions.Log`, `PrecompileOptions.Log`, `PrecompileOptions.Progress` | the operation's `IProgress<PackageProgress>`; precompilation reports `PrecompileProgress` (now a `PackageProgress`, with the kernel counts in `Kernels`) and plain messages | source / binary |
 | `ConversionOptions.KvCacheType` (`DataType`, default f16) | `DataType?` on the new base `PackageBuildOptions` (null = f16, or the package source's own); `ConversionOptions : PackageBuildOptions : PackageWriteOptions` (`KeepArtifacts`); `PackageOptimizeOptions` and `PackageQuantizeOptions` derive from `PackageWriteOptions` | source / binary |
 | `CompilationCache` | `ArtifactSet` (`ModelPackage.ReadArtifactSets`, `CompilationArtifacts.Recorded` / `Export`, `CodeSet.ToArtifactSet()` return it); `ICompilationCache` / `FileCompilationCache` keep their names (the driver-level key/value cache) | source / binary |
