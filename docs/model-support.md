@@ -2588,10 +2588,25 @@ References: artifact `refs/minicpmo45-token2wav-voice-ref-issue-994.tar.gz` (`to
 The tests also need openbmb/MiniCPM-o-4_5's `assets/token2wav/` as `~/models/gguf/MiniCPM-o-4_5/token2wav/`. `SHARPLIGHT_MINICPMO_T2W_VOICE_REF`
 points them elsewhere.
 
+Saved voices (#1163): token2wav voices go through the voice-profile mechanism of the other cloning models. `MiniCpmoToken2Wav` is an `IVoiceCloner`
+(family `minicpmo-token2wav`, only when `SupportsCloning`): `CreateVoiceAsync` runs the prompt pass and returns the voice as a `VoiceProfile` whose
+tensors are `prompt_cache.gguf`'s, by name and layout (`spk_cb` [192], `conformer_cnn_cache` [6, 512], `conformer_att_cache` [10, 8, 2P, 128] with the
+token-rate layers doubled, `estimator_cnn_cache` [2, steps · 16, 2, 1024], `estimator_att_cache` [2, steps · 16 · 8, 2P, 128]; `ProfileOf(name)` exports
+any voice, a built-in one byte-identical to the GGUF). `VoiceLibrary.Save` stores it (about 33 MB per second of prompt), `AddVoice(library, name)` brings it
+back without the prompt pass: the small parts are read once, the estimator cache per flow evaluation from the library's `tensors.bin`
+(`FileRangeWeightSource`, as the built-in voice streams its attachment). `AddVoice(profile)` uses a profile in memory, `RemoveVoice` drops one. A voice
+made for another number of flow steps does not fit and is refused. The chat speech output (`MiniCpmoChatSpeech`, `IChatSpeechOutput.CreateVoiceAsync` /
+`VoiceArchitecture`) saves its voices to `ChatModelOptions.VoiceLibrary` and speaks with the library's voices by name; HTTP: `/v1/audio/voices`
+(docs/api-overview.md "Saved voices over HTTP"). A GGUF voice file (`voices/{name}/*` picked up by the importer) and `.slm` voice attachments were
+left out: the profile carries the same tensors under the same names.
+
+Checked by `MiniCpmoToken2WavSavedVoiceTests` (TextToSpeech.Tests, CPU, GGUF set only): the built-in voice's profile equals `prompt_cache.gguf`, and the
+built-in voice and a voice from a 30-token prompt decode bit-identically after a round trip through the library (streamed) and through a profile in
+memory; the chat speech output lists, speaks with and forgets a saved voice.
+
 Not done yet (follow-ups):
-- saving a voice taken from a recording (`.slm` / a prompt-cache file) and the hosting / Studio surface for it;
-- GPU runs;
-- the chat speech-output API.
+- Studio's surface for token2wav voices;
+- GPU runs.
 
 ### 12.6 MiniCPM-o 4.5 TTS: LLM hidden states → S3 tokens (2026-12-03, #992)
 

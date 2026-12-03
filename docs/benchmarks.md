@@ -25559,7 +25559,7 @@ the triangular solve. Three launches:
   chunk; snapshots cut a chunk at their row. BV = 16 on CUDA (8 on Vulkan, not measured there).
 * `wkv7_chunk_out` per (head, chunk): y += Qe S0ᵀ.
 
-Runs of at least `SHARPLIGHT_DELTA_CHUNK_MIN` (64; 128 by default since §207.1 / §207.2) rows take it; multi-sequence steps hand shorter runs to the token kernel
+Runs of at least `SHARPLIGHT_DELTA_CHUNK_MIN` (64; 128 by default since §207.1 / §207.2, 160 on CUDA before compute capability 9.0 since §207.3) rows take it; multi-sequence steps hand shorter runs to the token kernel
 (`SEQ_MAX_ROWS`), and the rollback form replays the committed rows with the token kernel first, as for the delta rule and SSD.
 `SHARPLIGHT_WKV_CHUNK=0` turns it off, `SHARPLIGHT_WKV_CHUNK_BV=8|16` forces the scan width.
 
@@ -25646,8 +25646,38 @@ median of 5 runs); in brackets the range of the per-round gains. `bench/results/
 A run of 64 rows loses in every round on both models; 96 is +2.1 / -1.8 %; from 128 nothing loses. The RTX PRO 4500 (§207: -2.0 % at 64,
 +1.0 % at 128) agrees, so CUDA takes the chunked form from 128 rows too (`WkvChunkDefaultMinRows`, no longer Vulkan only;
 `SHARPLIGHT_WKV_CHUNK=1` lifts the limit). The gain on 1.5b is larger than on the RTX PRO 4500 at long runs (+40-44 % against +12-13 %),
-on 7.2b +7-8 %, so no head-count gate. The RTX 4090 was not reachable from this machine and its CUDA wall time is still open (#586): its
+on 7.2b +7-8 %, so no head-count gate. The RTX 4090 was not reachable from this machine and its CUDA wall time was open (#586, now §207.3): its
 profile deficit at 64 rows and near tie at 192 only speak for a minimum of 128 or more. Raw data: `bench/results/s207/blackwell6000/wall.txt`.
+
+**207.3 CUDA minimum on the RTX 4090 (2026-12-03, #586).** Same script and settings as §207.2 on GPU 0 of fedora-ws (RTX 4090, 128 SMs,
+450 W, driver 610.57, CUDA provider), unprofiled prefill tok/s, token by token → chunked, median of 7 rounds; in brackets the range of the
+per-round gains. The host ran other agents' CPU work (load average 20-35), so single rounds scatter by several percent at short runs:
+
+| T | 1.5b (32 heads) | 7.2b (64 heads) |
+|---|---|---|
+| 64 | 13676 → 12664, -7.4 % (-13.7 .. -1.5) | 5201 → 4963, -4.6 % (-15.2 .. +0.7) |
+| 96 | 13438 → 13201, -1.8 % (-3.7 .. -0.9) | 5779 → 5883, +1.8 % (-8.0 .. +3.8) |
+| 128 | 15564 → 15316, -1.6 % (-4.5 .. +26.9) | 7179 → 6923, -3.6 % (-8.6 .. +2.8) |
+| 192 | 18646 → 19736, +5.8 % (-10.7 .. +11.6) | 7321 → 7643, +4.4 % (-8.2 .. +6.6) |
+| 256 | 22749 → 24665, +8.4 % (+5.5 .. +13.0) | 8900 → 9384, +5.4 % (+0.9 .. +5.8) |
+| 512 | 29064 → 33498, +15.3 % (+11.0 .. +20.7) | 9900 → 10086, +1.9 % (+0.2 .. +6.3) |
+| 2048 | 24666 → 30887, +25.2 % (+21.9 .. +26.0) | 8288 → 8333, +0.5 % (+0.4 .. +0.8) |
+| 8192 | 21829 → 26336, +20.6 % (+20.5 .. +21.1) | 7791 → 7831, +0.5 % (+0.3 .. +0.7) |
+
+Around the crossover, 9 more rounds (`TS="128 160 192"`):
+
+| T | 1.5b | 7.2b |
+|---|---|---|
+| 128 | 15558 → 15370, -1.2 % (-2.4 .. +4.8; 4 of 9 rounds gain) | 7190 → 6960, -3.2 % (-8.1 .. +2.0; 1 of 9) |
+| 160 | 17245 → 17358, +0.7 % (-5.0 .. +7.3; 7 of 9) | 6883 → 6956, +1.1 % (+0.5 .. +3.6; 9 of 9) |
+| 192 | 19308 → 19873, +2.9 % (-4.2 .. +5.3; 7 of 9) | 7763 → 7898, +1.7 % (+0.9 .. +2.1; 9 of 9) |
+
+Unlike on both Blackwell cards, 128 rows lose on the RTX 4090 (7.2b in 8 of 9 rounds), and from 160 rows both models gain, so the
+profile sums' 192-row crossover was too high for 1.5b. Long runs gain less than on the RTX PRO 6000 (1.5b +21-25 % against +40-44 %;
+7.2b +0.5 % against +7-8 %, where the profile sums had predicted a loss up to 2048 rows), but they never lose. The gate is by device, not by head count: CUDA devices without
+`DeviceFeatures.TensorCopies` (compute capability below 9.0: Ada, Ampere; Ampere not measured) take the chunked form from 160 rows
+(`WkvChunkPreHopperMinRows`); Blackwell (and Hopper, not measured) and Vulkan keep 128. Checked with `SHARPLIGHT_CUDA_PROFILE=1` on 1.5b:
+128 rows run `wkv7`, 160 rows `wkv7_chunk_*`. Raw data: `bench/results/s207/rtx4090/wall.txt`, `wall-128-192.txt`.
 
 ## 208. f32-accurate activations for f16 / bf16 weights: `MatrixPrecision.Full` (GEMMs 1.0-3.6x, model prefill 1.1-2.4x the default's time; logits 37-127x closer to the f32 CPU path) (RTX 4090) (2026-11-30)
 

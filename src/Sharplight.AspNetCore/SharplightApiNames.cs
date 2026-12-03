@@ -54,6 +54,9 @@ public static class SharplightApiNames
     /// <summary>Sharplight <c>POST /v1/score/spans</c> (decision models).</summary>
     public const string ScoreSpans = "score.spans";
 
+    /// <summary>llama.cpp-compatible <c>POST /v1/systemone</c> (typed decisions of decision models).</summary>
+    public const string SystemOne = "systemone";
+
     /// <summary>Anthropic <c>POST /v1/messages</c>.</summary>
     public const string AnthropicMessages = "anthropic.messages";
 
@@ -89,6 +92,7 @@ public static class SharplightApiNames
         ("/v1/classify/entities", ClassifyEntities),
         ("/v1/classify", Classify),
         ("/v1/score/spans", ScoreSpans),
+        ("/v1/systemone", SystemOne),
         ("/rerank", Rerank),
         ("/v1/models/{id}", ModelsGet),
         ("/v1/models", ModelsList),
