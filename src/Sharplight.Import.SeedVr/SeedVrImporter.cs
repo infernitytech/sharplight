@@ -33,6 +33,11 @@ public sealed class SeedVrImporter : IModelImporter
     public int Priority => 100;
 
     /// <inheritdoc/>
+    /// <remarks>Recognizes what <see cref="CanOpen"/> accepts and reports its kind from the folder layout; nothing else is checked before the import.</remarks>
+    public ModelInspection? Inspect(ModelInspectionSource source)
+        => source.Path is { } path && CanOpen(path) ? new ModelInspection { Format = Format, Kind = ModelKinds.VideoEnhancement, Support = SupportLevel.Supported } : null;
+
+    /// <inheritdoc/>
     public bool CanOpen(string path) => SeedVrFiles.TryLocate(path) is not null;
 
     /// <summary>Opens a SeedVR2 model folder or DiT file.</summary>

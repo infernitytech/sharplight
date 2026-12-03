@@ -50,6 +50,11 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null, Tor
     public int Priority => 20;
 
     /// <inheritdoc/>
+    /// <remarks>Recognizes what <see cref="CanOpen"/> accepts and reports its kind from the folder layout; nothing else is checked before the import.</remarks>
+    public ModelInspection? Inspect(ModelInspectionSource source)
+        => source.Path is { } path && CanOpen(path) ? new ModelInspection { Format = Format, Kind = ModelKinds.EntityExtraction, Support = SupportLevel.Supported } : null;
+
+    /// <inheritdoc/>
     public bool CanOpen(string path) => Folder(path) is not null;
 
     /// <summary>Opens a GLiNER model folder (or its weights file).</summary>

@@ -39,6 +39,11 @@ public sealed partial class TripoSrImporter : IModelImporter
     public int Priority => 10;
 
     /// <inheritdoc/>
+    /// <remarks>Recognizes what <see cref="CanOpen"/> accepts and reports its kind from the folder layout; nothing else is checked before the import.</remarks>
+    public ModelInspection? Inspect(ModelInspectionSource source)
+        => source.Path is { } path && CanOpen(path) ? new ModelInspection { Format = Format, Kind = ModelKinds.ThreeDGeneration, Support = SupportLevel.Supported } : null;
+
+    /// <inheritdoc/>
     public bool CanOpen(string path)
     {
         path = CheckpointOf(path);

@@ -18,5 +18,12 @@
     <InternalsVisibleTo Include="Sharplight.Import.AceStep" />
     <InternalsVisibleTo Include="Sharplight.Import.StableAudio" />
     <InternalsVisibleTo Include="Sharplight.Import.SeedVr" />
+    <InternalsVisibleTo Include="Sharplight.Families.Tests" />
+    <InternalsVisibleTo Include="Sharplight.AudioModels.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Embeddings.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Hub.Tests" />
+    <InternalsVisibleTo Include="Sharplight.TextToSpeech.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Studio.Tests" />
+    <InternalsVisibleTo Include="ModelSweep" />
   </ItemGroup>
 </Project>

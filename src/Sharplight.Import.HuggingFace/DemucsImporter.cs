@@ -34,6 +34,11 @@ public sealed partial class DemucsImporter(HuggingFaceImportOptions? options = n
     public int Priority => 20;
 
     /// <inheritdoc/>
+    /// <remarks>Recognizes what <see cref="CanOpen"/> accepts and reports its kind from the folder layout; nothing else is checked before the import.</remarks>
+    public ModelInspection? Inspect(ModelInspectionSource source)
+        => source.Path is { } path && CanOpen(path) ? new ModelInspection { Format = Format, Kind = ModelKinds.AudioSeparation, Support = SupportLevel.Supported } : null;
+
+    /// <inheritdoc/>
     public bool CanOpen(string path)
     {
         try

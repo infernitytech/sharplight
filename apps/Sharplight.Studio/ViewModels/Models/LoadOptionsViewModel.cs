@@ -151,7 +151,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     /// </summary>
     public bool NeedsVocoder => Entry.Entry.Kind == Sharplight.Models.ModelKinds.SpeechSynthesis
         && !Entry.Entry.Path.EndsWith(".slm", StringComparison.OrdinalIgnoreCase) && !IsKokoroFolder(Entry.Entry.Path)
-        && !new Sharplight.Import.HuggingFace.PocketTtsImporter().CanOpen(Entry.Entry.Path);
+        && ModelInspections.InspectAs("pocket-tts", Sharplight.Models.ModelInspectionSource.FromPath(Entry.Entry.Path)) is null;
 
     private static bool IsKokoroFolder(string path)
     {
