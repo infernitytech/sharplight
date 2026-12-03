@@ -15,6 +15,11 @@ Daily nuget.org alphas are event-driven (#1261, docs/releasing.md "Prerelease fe
   which GitHub starts many hours late or not at all on this repository (it stays as a fallback). A recheck right before the push keeps
   it at about one alpha a day; *Run workflow* → *publish-nuget-org* still publishes at once.
 
+Pocket TTS voice cloning (#739, docs/model-support.md 12.4): checkpoints with the Mimi encoder (the gated `kyutai/pocket-tts`, its CC-BY-4.0
+  re-uploads) import it with `speaker_proj_weight`, and the synthesizer is an `IVoiceCloner` (`get_state_for_audio_prompt`: 24 kHz, `end_on_pause`, the encoder up to the
+  continuous latent, `MimiGraph.BuildLatentEncoder`, and the speaker projection); saved voices hold the projected frames, `SpeechVoice.FromRecording` clones per request.
+  Also fixes the safetensors import of Pocket TTS, which since #1089 named the architecture `pocket-tts` (the format id) and found no adapter.
+
 Metal few-row matmuls, per-block form round 2 (#949, docs/benchmarks.md section 357): `matvec_mma` builds half A fragments from the raw quants
   now also in its one-tile form (3-8 rows) for Q4_0 and Q4_K. Q4_K folds its 6-bit sub-block scales into the fragments, so one tile covers a
   sub-block pair. Q4_0's 4-row steps run this kernel instead of the single-row bucket, which keeps 3 rows. Q8_0 weights that are not repacked
