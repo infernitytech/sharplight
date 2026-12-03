@@ -38347,3 +38347,52 @@ itself: ~2.3 ms of f16 stores per pass that the dense path never does. Decode st
 2.95 ms per TinyLlama step at 5-8 rows (skinny GEMMs, weight-read bound; BatchBench, CUDA), so the panel would cost that plus its ~2.3 ms of
 decoding, against the codebook kernels' 2.76 (5 rows) to 3.29 ms (8 rows). The first panel row stays 9 (`CodebookPanelRows`). Note for
 `SHARPLIGHT_CODEBOOK_PANEL_MIN_ROWS` below 9: it is clamped to 9, since the GEMM-only plan has no launch below that.
+
+## 383. Grouped FP4 MoE GEMM, the 2 x 4-warp tile's wrong NVFP4_GS products (#1274, follow-up of §359): ptxas moved the tile's last `mma.sync` into the store's branch on each lane's row — the f32 store now uses predicated stores, so both 128-row shapes give the same results bit for bit; the 4 x 2 shape stays (0.5-1 % faster) (RTX 5090, CUDA) (2026-12-03)
+
+Issue #1274. Machine 9031898e6dc8: RTX 5090 (32 GB, sm_120), CUDA 13.2 (NVRTC and nvcc / ptxas), `RedHatAI/Qwen3-30B-A3B-NVFP4` (NVFP4_GS
+planar experts), `Qwen3-8B-FP4` for the dense check. Raw data and the harness: [`bench/results/s1274/`](../bench/results/s1274).
+
+**The cause.** §359 found that the grouped FP4 GEMM's 128-row routing tile without tensor copies gave wrong NVFP4_GS products with the dense
+prompt tile's 2 x 4 warps (64 token rows per warp, `F4_FM` = 4), and kept 4 x 2 warps. Reproduced with `SHARPLIGHT_NATIVE_FP4_MOE_TILE=128` and
+`NativeFp4MoeTile` returning (128, 128, 2, 4, 2, 1): `Fp4GemmTests.RoutedExperts` / `WeightedRoutedExperts` nvfp4_gs fail at T = 12 / 70 / 300,
+nondeterministically (relative L2 from 0.37 to 1e27 between runs). The kernel dumps (`SHARPLIGHT_DUMP_KERNELS`, below) and a
+standalone harness (`bench/results/s1274/harness.cu`: one launch on random data and random routing, the dumped source built with nvcc,
+compared with its 4 x 2 copy) narrowed it to one kernel: the down projection (non-dual, K = 256, N = 512: **one** 256-value K step). Its
+2 x 4 build writes small integers' bit patterns as floats on every row, differs from run to run, hangs with a `printf` in the store, and is
+right with `ptxas -O0`; compute-sanitizer is clean. The SASS shows why: of the 64 `OMMA` (`mma.sync ... mxf4nvf4`) of the single K step, the
+last one of each fragment is duplicated into both sides of a branch (`@!P0 BRA` on `yrows[r] != ~0u`, preceded by `WARPSYNC.ALL`), 85 `OMMA`
+in all. The source branches on the lane's row in the f32 store (`if (t == ~0u) continue;` — the row is past the routing tile's rows), the
+accumulators are read only inside, and ptxas sinks the MMAs that produce them there. On a full tile every lane takes the same side; on a
+partial routing tile the lanes of a warp split (rows g and g + 8 of a fragment), so each half-warp runs its own copy of the warp-collective
+MMA: garbage products, or a hang at the `WARPSYNC`. NVFP4 without `_gs` and the 4 x 2 shape happen to be scheduled without the sinking (no
+`f4n_wscale` loads in the store, or 32 rows per warp); the dual gate / up (K = 512, two steps) is right in both shapes.
+
+**The fix.** The f32 store (`gemm_fp4_native.cu`, every non-`F4_QOUT` form: dense, multi-output, grouped) has no branch on the lane's row:
+rows without an output compute with row 0's output row (so the `NM_EPI1` tables stay in bounds; columns past the matrix read the clamped last
+column's) and store through predicated `st.global` (`f4n_st2` / `f4n_st1`, the predicate in one inline PTX block). The 2 x 4 build then has
+64 `OMMA` in one block before the store and no `WARPSYNC`; harness outputs are bit-identical to the 4 x 2 build and to main's 4 x 2 kernel for
+both MoE kernels at T = 12 / 70 / 300. (`F4_QOUT` reduces every row's accumulators with `__shfl_xor_sync` before its branch, so its MMAs
+cannot sink.)
+
+**Which shape** (prompt step GPU ms, BatchBench `--slots 8`, `bench/results/s1160/mix.sh`, runs interleaved by build):
+
+| prompt step (items per expert) | 2 x 4 warps, fixed | 4 x 2 warps, fixed (kept) | 4 x 2 warps, main |
+|---|---:|---:|---:|
+| 8 x 64 (32) | 13.86 / 13.84 | 13.76 / 13.75 | |
+| 8 x 128 (64) | 20.01 / 19.92 | 19.74 / 19.74 / 19.65 / 19.65 | 19.53 / 19.54 / 19.56 / 19.63 |
+| 8 x 256 (128) | 33.93 / 33.75 | 33.38 / 33.44 / 33.62 / 33.35 | 33.57 / 33.25 / 33.42 / 33.25 |
+
+4 x 2 stays ahead of 2 x 4 by 0.5-1 %, so `NativeFp4MoeTile` keeps it (its comment now gives the cause). The predicated store is level with
+main's store within ~0.5 % (the 1,024-row step is 0.1 ms slower in all four pairs, within the drift between builds: a variant that only
+predicates the dead rows' `gx` loads came out at 20.00-20.10 ms, slower than both). Dense Qwen3-8B-FP4 prompt steps (`dense.sh`): 2,048 rows
+36.38 / 36.43 against main's 35.74 / 36.23, 560 rows (partial tiles) 12.19 / 12.18 against 12.18 / 12.20.
+
+**Tests** (RTX 5090, CUDA): `Fp4GemmTests` 75 / 0 failed (2 skipped: the FP4 row store, off without its switches) by default, with
+`SHARPLIGHT_NATIVE_FP4_MOE_TILE=128` (also with the 2 x 4 shape built in, before reverting it), with `SHARPLIGHT_NATIVE_FP4_TMA=0`, and 75 / 0
+with `SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=128 SHARPLIGHT_NATIVE_FP4_MOE_TMA=128` (no skips); Cuda.Tests `Nvfp4CodeTests` + `BatchedDecodeRowsTests`
+24 / 0.
+
+**Reproduce.** `SHARPLIGHT_DUMP_KERNELS=<dir>` now also writes kernels written in CUDA C++ (`<file>_<entry>_<key>.cu`, the source with its
+headers and macros, and `.cu.txt`, the code); it skipped them before. Then `bench/results/s1274/run2.sh <dumped gemm_fp4_native .cu>` (2 x 4
+as dumped vs its 4 x 2 copy) and `cuobjdump -sass hA | grep -c OMMA` (expected 4 x `F4_FM` x `F4_FN` x K / 256).
