@@ -1901,7 +1901,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegme
         return packed;
     }
 
-    /// <summary>Encodes a tensor map of byte elements (boxes with 128-byte swizzled rows unless the spec says unswizzled) over <paramref name="address"/>.</summary>
+    /// <summary>Encodes a tensor map of byte elements (boxes with 128-byte swizzled rows unless the spec says 64 or unswizzled) over <paramref name="address"/>.</summary>
     private static void EncodeTensorMap(byte* map, CudaTensorMapSpec spec, ulong address, string launch)
     {
         int rank = spec.Dims.Length;
@@ -1921,7 +1921,8 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegme
         }
 
         int result = CudaApi.cuTensorMapEncodeTiled(map, CudaApi.TensorMapUInt8, (uint)rank, address, dims, strides, box, elementStrides, 0,
-            spec.Swizzled ? CudaApi.TensorMapSwizzle128 : CudaApi.TensorMapSwizzleNone, CudaApi.TensorMapL2Promotion256, 0);
+            spec.Swizzle switch { 128 => CudaApi.TensorMapSwizzle128, 64 => CudaApi.TensorMapSwizzle64, _ => CudaApi.TensorMapSwizzleNone },
+            CudaApi.TensorMapL2Promotion256, 0);
         if (result != 0)
         {
             throw new CudaException(result, $"Tensor map of {launch} (address 0x{address:x}, dims {string.Join(',', spec.Dims)}) could not be encoded: {CudaApi.ErrorText(result)}");
