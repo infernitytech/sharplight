@@ -17,8 +17,6 @@ namespace Sharplight.Vulkan.Tests;
 public sealed class DeltaOutputBf16Tests
 {
     private const string OutVariable = "SL_TEST_DELTA_OUT_BF16_OUT";
-    private const int Hk = 2;
-    private const int Hv = 4;
     private const int Dk = 128;
     private const int Dv = 128;
     private const int N = 256;
@@ -27,34 +25,34 @@ public sealed class DeltaOutputBf16Tests
     /// <summary>Step sizes of the single-sequence case: chunked (150, 200), token by token above (40) and below (1, 8) the prefill copy rows.</summary>
     private static readonly int[] s_steps = [150, 1, 40, 8, 200];
 
-    private static (TG Tg, Value[] Inputs) Build()
+    private static (TG Tg, Value[] Inputs) Build(int hk, int hv)
     {
         var tg = new TG();
         var b = tg.B;
         var t = TG.T;
-        var qi = tg.InF("q", t, Hk, Dk);
-        var ki = tg.InF("k", t, Hk, Dk);
-        var vi = tg.InF("v", t, Hv, Dv);
-        var gi = tg.InF("g", t, Hv);
-        var bi = tg.InF("b", t, Hv);
-        var zi = tg.InF("z", t, Hv * Dv);
-        var st = tg.State("ssm", DataType.F32, StateKind.Recurrent, Hv, Dv, Dk);
+        var qi = tg.InF("q", t, hk, Dk);
+        var ki = tg.InF("k", t, hk, Dk);
+        var vi = tg.InF("v", t, hv, Dv);
+        var gi = tg.InF("g", t, hv);
+        var bi = tg.InF("b", t, hv);
+        var zi = tg.InF("z", t, hv * Dv);
+        var st = tg.State("ssm", DataType.F32, StateKind.Recurrent, hv, Dv, Dk);
         var o = b.Emit("GatedDeltaRule", [b.L2Norm(qi, 1e-6f), b.L2Norm(ki, 1e-6f), vi, gi, bi, st], Attributes.From(("scale", 1f / MathF.Sqrt(Dk))),
             writes: [st])[0];
-        var gated = b.Mul(b.RmsNorm(o, tg.RandW("nw", DataType.F32, 1f, Dv), 1e-6f), b.Silu(b.Reshape(zi, 0, Hv, Dv)));
-        var w = tg.W("wo", DataType.F8E4M3_B128, new Shape(N, Hv * Dv), Rnd.WeightBytes(DataType.F8E4M3_B128, (long)N * Hv * Dv, 61, 0.05f));
-        b.Output("y", b.MatMul(b.Reshape(gated, 0, (long)Hv * Dv), w));
+        var gated = b.Mul(b.RmsNorm(o, tg.RandW("nw", DataType.F32, 1f, Dv), 1e-6f), b.Silu(b.Reshape(zi, 0, hv, Dv)));
+        var w = tg.W("wo", DataType.F8E4M3_B128, new Shape(N, hv * Dv), Rnd.WeightBytes(DataType.F8E4M3_B128, (long)N * hv * Dv, 61, 0.05f));
+        b.Output("y", b.MatMul(b.Reshape(gated, 0, (long)hv * Dv), w));
         return (tg, [qi, ki, vi, gi, bi, zi]);
     }
 
-    private static (Value V, Array Data)[] Inputs(Value[] inputs, int rows, int seed) =>
+    private static (Value V, Array Data)[] Inputs(Value[] inputs, int rows, int seed, int hk, int hv) =>
     [
-        (inputs[0], Rnd.F((long)rows * Hk * Dk, seed + 1)),
-        (inputs[1], Rnd.F((long)rows * Hk * Dk, seed + 2)),
-        (inputs[2], Rnd.F((long)rows * Hv * Dv, seed + 3)),
-        (inputs[3], Rnd.F((long)rows * Hv, seed + 4).Select(x => -Math.Abs(x) * 0.1f).ToArray()),
-        (inputs[4], Rnd.F((long)rows * Hv, seed + 5).Select(Math.Abs).ToArray()),
-        (inputs[5], Rnd.F((long)rows * Hv * Dv, seed + 6)),
+        (inputs[0], Rnd.F((long)rows * hk * Dk, seed + 1)),
+        (inputs[1], Rnd.F((long)rows * hk * Dk, seed + 2)),
+        (inputs[2], Rnd.F((long)rows * hv * Dv, seed + 3)),
+        (inputs[3], Rnd.F((long)rows * hv, seed + 4).Select(x => -Math.Abs(x) * 0.1f).ToArray()),
+        (inputs[4], Rnd.F((long)rows * hv, seed + 5).Select(Math.Abs).ToArray()),
+        (inputs[5], Rnd.F((long)rows * hv * Dv, seed + 6)),
     ];
 
     private static void RequireFp8()
@@ -76,13 +74,18 @@ public sealed class DeltaOutputBf16Tests
         }
     }
 
-    /// <summary>Single sequence against the CPU; a child run also writes the outputs to a file.</summary>
-    [Fact]
-    public void SingleSequenceMatchesCpu()
+    /// <summary>
+    /// Single sequence against the CPU; a child run also writes the outputs to a file. 16 key / 64 value heads take CUDA's row form of the
+    /// state pass (delta_chunk_rows.cu), 2 / 4 its <c>delta_chunk_state</c>.
+    /// </summary>
+    [Theory]
+    [InlineData(2, 4)]
+    [InlineData(16, 64)]
+    public void SingleSequenceMatchesCpu(int hk, int hv)
     {
         RequireFp8();
-        var (tg, inputs) = Build();
-        var steps = s_steps.Select((rows, i) => new Step(rows, 0, Inputs(inputs, rows, 100 * i))).ToList();
+        var (tg, inputs) = Build(hk, hv);
+        var steps = s_steps.Select((rows, i) => new Step(rows, 0, Inputs(inputs, rows, 100 * i, hk, hv))).ToList();
         var graph = tg.B.Build();
         var got = Diff.RunVulkan(graph, steps, maxTokens: 256);
         AssertClose(got, Diff.RunCpu(graph, steps, maxTokens: 256), "single");
@@ -90,17 +93,19 @@ public sealed class DeltaOutputBf16Tests
         {
             for (int s = 0; s < got.Count; s++)
             {
-                File.WriteAllBytes($"{path}.{s}", MemoryMarshal.AsBytes(got[s].AsSpan()).ToArray());
+                File.WriteAllBytes($"{path}.{hv}.{s}", MemoryMarshal.AsBytes(got[s].AsSpan()).ToArray());
             }
         }
     }
 
     /// <summary>Steps with long runs (chunked form) next to short ones (token by token, which then store bf16 too) against the CPU.</summary>
-    [Fact]
-    public void MultiSequenceMatchesCpu()
+    [Theory]
+    [InlineData(2, 4)]
+    [InlineData(16, 64)]
+    public void MultiSequenceMatchesCpu(int hk, int hv)
     {
         RequireFp8();
-        var (tg, inputs) = Build();
+        var (tg, inputs) = Build(hk, hv);
         var g = MultiSequence.Transform(tg.B.Build(), Slots).Graph;
         Value In(string name) => g.Inputs.Single(v => v.Name == name);
         var script = new List<(int Slot, int Tokens)[]>
@@ -136,7 +141,7 @@ public sealed class DeltaOutputBf16Tests
                 length[slot] += n;
             }
 
-            var data = Inputs(inputs, rows, 100 * si)
+            var data = Inputs(inputs, rows, 100 * si, hk, hv)
                 .Select(x => (In(x.V.Name), x.Data))
                 .Append((In(MultiSequence.RowsInput), seqRows))
                 .Append((In("sequence_runs"), runs));
@@ -161,16 +166,19 @@ public sealed class DeltaOutputBf16Tests
         {
             RunChild(new() { [OutVariable] = Path.Combine(dir, "bf16"), ["SHARPLIGHT_DELTA_OUT_BF16"] = "1" });
             RunChild(new() { [OutVariable] = Path.Combine(dir, "f32"), ["SHARPLIGHT_DELTA_OUT_BF16"] = "0" });
-            byte[] Read(string name, int step) => File.ReadAllBytes(Path.Combine(dir, $"{name}.{step}"));
-            for (int s = 0; s < s_steps.Length; s++)
+            byte[] Read(string name, int hv, int step) => File.ReadAllBytes(Path.Combine(dir, $"{name}.{hv}.{step}"));
+            foreach (int hv in new[] { 4, 64 })
             {
-                if (s_steps[s] <= 8)
+                for (int s = 0; s < s_steps.Length; s++)
                 {
-                    Assert.Equal(Read("f32", s), Read("bf16", s));
-                }
-                else
-                {
-                    Assert.NotEqual(Read("f32", s), Read("bf16", s));
+                    if (s_steps[s] <= 8)
+                    {
+                        Assert.Equal(Read("f32", hv, s), Read("bf16", hv, s));
+                    }
+                    else
+                    {
+                        Assert.NotEqual(Read("f32", hv, s), Read("bf16", hv, s));
+                    }
                 }
             }
         }
@@ -201,7 +209,7 @@ public sealed class DeltaOutputBf16Tests
         string output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
         Assert.True(process.ExitCode == 0, $"child run failed ({process.ExitCode}):\n{output}\n{stderr.Result}");
-        Assert.Contains("Total: 1,", output);
+        Assert.Contains("Total: 2,", output);
         Assert.Contains("Failed: 0,", output);
     }
 }
