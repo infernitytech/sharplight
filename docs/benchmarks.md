@@ -35305,3 +35305,57 @@ export OUT_ROOT=$PWD/bench/results/s1159 MAX_LOAD=16 M=~/models/hfsnap
 VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6 --linear-backend cutlass --moe-backend cutlass" MODELS="q30nvfp4=$M/Qwen3-30B-A3B-NVFP4" \
   bench/s234_gate.sh serve serve_nvfp4
 ```
+
+## 344. matvec_mma refinements measured and not kept (#908, follow-up of §314): q / k / v as one MULTI launch (GPU time per layer 132 → 122 µs on Llama-3.1-8B, 30 → 26 µs on Qwen3-0.6B, steps 0 ± 1 %) and 16-weight Q4_K / Q6_K word decodes (no change) (Apple M6, Metal) (2026-12-03)
+
+Mac mini (Apple M6, 16 GB), branch issue-908 on main 4d8daa48c, Q4_K_M GGUFs. BatchBench `--provider metal --slots 8 --ctx 1024 --depth 256
+--reps 30 --modes greedy --feedback`, arms in rotated order (`bench/results/s908/ab.sh`). Other slots were running test suites during the runs
+(load average 3-34), so single rounds move up to 10 %. Below are paired ratios per round.
+
+**1. q / k / v as one launch.** A MULTI form of `matvec_mma` (`bench/results/s908/multi-mma.patch`, toggle `SHARPLIGHT_MULTI_MV_MMA`). Steps
+where every member of a q / k / v group runs `matvec_mma` (3-8 rows) get one launch over the members' 8-row tiles: workgroups
+`[0, MVM_WG1)` take q, the next k, then v. Each member keeps its own SIMD-group count, so its outputs are those of its own launch; the
+workgroups take the members' fewest tiles. The q / k / v groups need one weight type. Llama-3.1-8B Q4_K_M keeps v in Q6_K in half of its layers,
+so those layers merge only q / k (16 three-member and 16 two-member groups). One launch less per member: 421 → 373 launches per step.
+
+GPU profile (`--sizes 8 --profile 8`, per-launch minimum):
+
+| | separate launches | MULTI launch |
+| --- | ---: | ---: |
+| Llama-3.1-8B q + k + v (all Q4_K) | 84.6 + 23.9 + 23.9 = 132.4 µs | 117.9-123.1 µs |
+| Llama-3.1-8B q + k (v Q6_K on its own) | 84.6 + 23.9 = 108.5 µs | 99.6-104.2 µs |
+| Qwen3-0.6B q + k + v | 13.5 + 8.4 + 8.4 = 30.3 µs | 25.9 µs |
+| Qwen3-0.6B q + k | 21.9 µs | 20.0 µs |
+
+Two tiles per workgroup (the q launch's own) instead of one: 123.1-126.5 µs, no better.
+
+Step wall time, mean of the per-round ratios MULTI / separate (rounds where MULTI was faster / all rounds):
+
+| model | 3 rows | 5 rows | 8 rows |
+| --- | --- | --- | --- |
+| Qwen3-0.6B (8 rounds) | 0.995 (5/8) | 0.993 (5/8) | 0.972 (5/8) |
+| Llama-3.2-3B (6) | 1.001 (3/6) | 0.998 (3/6) | 0.995 (4/6) |
+| Llama-3.1-8B (6) | 0.989 (2/6) | 0.996 (2/6) | 1.012 (2/6) |
+| Llama-3.1-8B, quieter machine (8) | 1.004 (3/8) | | 1.010 (3/8) |
+
+The profile serializes launches. A step encodes q, k and v without barriers between them (`HazardTracker.Order`, concurrent dispatch), so the
+separate launches already overlap and the merged one saves only the encoding of two dispatches. That is within the noise, so it was not kept.
+The patch applies to 4d8daa48c and passes `MatMulTests.FewRowSiblingProjections` on Metal. Re-measure it on GPUs where k / v alone leave
+more of the GPU idle.
+
+**2. Wider weight loads.** In the f32 form (one-tile `matvec_mma`; Q4_K / Q6_K), a lane's 16 weights were decoded from four 4-byte words of codes
+with the scale bytes read once (`MM_LOAD16`, llama.cpp's `dequantize_q4_K`), instead of two `load8` calls. Llama-3.1-8B, 8 rows, per-launch
+profile minimum, two runs each:
+
+| launch | `load8` | 16-weight decode |
+| --- | ---: | ---: |
+| gate / up pair [4096→14336]x2 Q4_K | 560.1-582.3 µs | 558.5-563.3 µs |
+| ffn_down Q4_K / Q6_K | 299.6-307.3 / 370.6-388.5 µs | 302.9-303.3 / 364.8-368.4 µs |
+| attn_output [4096→4096] Q4_K | 83.4-85.9 µs | 84.9-85.0 µs |
+| sum of all launch minimums | 35.08-36.51 ms | 35.09-35.34 ms |
+
+The kernels are memory-bound (gate / up: 66 MB in 560 µs, ~118 GB/s), and the compiler already hides the byte-wise decode, so there was no
+change and it was not kept. The per-block form (#921, §324) already covers the half-precision fragment variant for the two-tile form.
+
+**Kept:** `MatMulTests.FewRowSiblingProjections` (q / k / v of widths 1024 / 256 / 130 at 1, 3, 5 and 8 rows; q4_k, q6_k, q8_0, q4_0,
+f16; against the CPU with f32-exact activations) and `bench/results/s908/` (`ab.sh`, the raw rounds, `multi-mma.patch`).
