@@ -3356,6 +3356,13 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Llm.Serving.Hosting.ModelHostOptions.get_ReserveBytes</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Llm.Serving.Hosting.ModelHostOptions.op_Equality(Sharplight.Llm.Serving.Hosting.ModelHostOptions,Sharplight.Llm.Serving.Hosting.ModelHostOptions)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>

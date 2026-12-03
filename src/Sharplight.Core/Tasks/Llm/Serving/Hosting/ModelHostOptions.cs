@@ -1,10 +1,24 @@
+using Sharplight.Runtime;
+
 namespace Sharplight.Llm.Serving.Hosting;
 
 /// <summary>Memory and lifetime policy of a <see cref="ModelHost"/>.</summary>
 public sealed class ModelHostOptions
 {
-    /// <summary>Bytes kept free in every memory pool for other applications (a model is only loaded when it fits with this much to spare).</summary>
-    public long ReserveBytes { get; set; } = 1L << 30;
+    /// <summary>
+    /// Bytes kept free in every memory pool for other applications (a model is only loaded when it fits with this much to spare), or null (default)
+    /// for each pool's own estimate (<see cref="ReserveFor"/>: the device's <see cref="DeviceInfo.PlacementReserveBytes"/>, else 1 GiB).
+    /// </summary>
+    public long? ReserveBytes { get; set; }
+
+    /// <summary>
+    /// The bytes kept free in <paramref name="domain"/>: <see cref="ReserveBytes"/> when set, else the pool's
+    /// <see cref="IMemoryDomain.PlacementReserveBytes"/> when it reports one, else <see cref="PlacementOptions.DefaultDeviceReserveBytes"/> (1 GiB).
+    /// </summary>
+    /// <param name="domain">The pool, or null for the default.</param>
+    /// <returns>Bytes.</returns>
+    public long ReserveFor(IMemoryDomain? domain)
+        => ReserveBytes ?? (domain?.PlacementReserveBytes is > 0 and var reported ? reported : PlacementOptions.DefaultDeviceReserveBytes);
     /// <summary>At most this many models loaded at once (0 = no limit); loading another evicts the least recently used idle one.</summary>
     public int MaxLoadedModels { get; set; }
     /// <summary>Unload models that served nothing for this long (null = never).</summary>

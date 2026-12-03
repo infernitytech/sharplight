@@ -96,7 +96,7 @@ internal static class HttpServer
         var names = string.Join(", ", hosting.Models.Select(model => $"'{model.Name}'"));
         var limit = hosting.MaxLoadedModels > 0 ? $", max {hosting.MaxLoadedModels} loaded" : "";
         var api = settings.Api.ToString().ToLowerInvariant();
-        Console.Error.WriteLine($"Serving {names} ({api} API, VRAM reserve {MemorySize.Format(hosting.ReserveBytes)}{limit}) on {urls}");
+        Console.Error.WriteLine($"Serving {names} ({api} API, VRAM reserve {(hosting.ReserveBytes is { } reserve ? MemorySize.Format(reserve) : "per device")}{limit}) on {urls}");
         foreach (var model in manager.Host.List())
         {
             var resident = model.State == ModelState.Loaded ? $" {MemorySize.Format(model.ResidentBytes)}" : "";

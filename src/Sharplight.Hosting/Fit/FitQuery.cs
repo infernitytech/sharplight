@@ -14,7 +14,7 @@ public sealed record FitQuery
     /// <summary>The CPU's system memory: where offloaded layers go. Null when there is no CPU device.</summary>
     public DeviceMemory? SystemMemory { get; init; }
 
-    /// <summary>Memory kept free on every device for other applications.</summary>
+    /// <summary>Memory kept free for other applications on every device that has no figure of its own (<see cref="DeviceMemory.ReserveBytes"/>).</summary>
     public long ReserveBytes { get; init; }
 
     /// <summary>The resident models.</summary>
