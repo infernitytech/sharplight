@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+NVFP4 decode on Apple M5 / M6 (#1311, benchmarks §391): the split-K matvec of NVFP4 weights (GGUF NVFP4 and the NVFP4 / NVFP4_GS
+  safetensors) now has each lane decode one whole 16-value sub-block (one scale, two 32-bit code loads, codes through half bits) instead of
+  8 weights byte by byte. Same weights and greedy output; Gemma 4 E4B NVFP4 GGUF decode on the M6 TBD_DECODE (llama.cpp b12774: 44.1 at
+  depth 512), fused gate/up 327 → 199 µs per layer. Apple GPU family 10 default (`MatvecTuning.Fp4SubBlockSteps`), `SHARPLIGHT_MTL_MV_FP4_SUB=0` off.
+
 IQ4 decode on Metal back to its speed before #1277 (#1299, benchmarks §390): #1277's packed IQ4 codebook (selects) made the f32 matvec of
   IQ4_XS / IQ4_NL weights 1.8x slower on Apple GPUs. Metal kernels now look the codebook up in a local array, one entry per call
   (`SL_TARGET_METAL`, new target macro), also in the int-dot matvec. Qwen3.8-27B UD-IQ3_XXS on the M6: decode 10.3-10.6 → 11.4-11.6 tok/s
