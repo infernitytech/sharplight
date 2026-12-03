@@ -1227,7 +1227,9 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   where one is installed and skips with "No metallibs: ..." elsewhere.
 - **Where metallibs come from.** Only Apple's offline compiler (`xcrun metal` + `metallib`) writes AIR. It comes with Xcode, or
   with `xcodebuild -downloadComponent MetalToolchain` (Xcode 26 ships the toolchain separately), and is not installed on
-  end users' Macs. Metal itself cannot serialize an executable library (only `MTLDynamicLibrary`, which cannot hold kernels), so a
+  end users' Macs. `MetalToolchain` finds it with `xcrun -sdk macosx -f`; when `xcode-select` points at the Command Line
+  Tools (no Metal compiler) and `DEVELOPER_DIR` is unset, it retries with `DEVELOPER_DIR` set to an installed Xcode's developer directory
+  (`/Applications/Xcode.app`, `Xcode-beta.app`, then Spotlight's `com.apple.dt.Xcode` bundles) for its own child processes (#1235). Metal itself cannot serialize an executable library (only `MTLDynamicLibrary`, which cannot hold kernels), so a
   load without the toolchain cannot produce metallibs. So: precompile on a development Mac (`sharplight-convert precompile
   model.slm --all-devices` or `--profile`) and ship the `.slm`. `MetalToolchain` compiles with `-fno-fast-math` (as the loads do;
   `SHARPLIGHT_MTL_FAST_MATH=1` skips metallibs) and `-mmacosx-version-min=13.0`, so the AIR loads on every macOS the provider

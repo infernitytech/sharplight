@@ -14,6 +14,16 @@ Metal cold loads start the prefault at compile start (#936, docs/benchmarks.md s
   beside graph lowering and kernel loads instead of after them, and locks the weights as it reads them; the first wrap waits for it. Cold
   `.slm` loads with cached kernels on an M6: Llama-3.1-8B −0.15 to −0.25 s, Gemma 4 12B −0.1 to −0.6 s. `SHARPLIGHT_MTL_PREFAULT_EARLY=0` off.
 
+`VoiceLibrary.Empty` (#1236): a library without a folder that lists no voice and refuses saves; requests with saved voices off (#1225) give a chat
+  model's own voice this one instead of a never-created folder under the temp directory.
+
+Metal offline toolchain behind the Command Line Tools (#1235): when `xcode-select` points at the Command Line Tools and `DEVELOPER_DIR`
+is unset, `MetalToolchain` retries `xcrun` with an installed Xcode's developer directory (child processes only), so portable stages get
+metallibs on Macs with Xcode.app without `sudo xcode-select -s` or a `DEVELOPER_DIR` export.
+
+Metallibs for MSL 3.2 kernels (#1233): the offline Metal compiler builds kernels with `coherent(device)` accesses or device-scope fences (#934's
+  fused decode combine) at `-std=metal3.2 -mmacosx-version-min=15.0`; at the macOS 13 target they were rejected and only loaded from MSL.
+
 Fused decode combine on Metal (#934, docs/benchmarks.md section 354): on macOS 15+ split-K decode attention merges its key ranges in the
   last threadgroup of a row through MSL 3.2's coherent device memory and device-scope fences (`DeviceFeatures.CoherentDeviceMemory`) instead of
   a separate `decode_combine` launch per layer: Qwen3-0.6B batched decode steps −0.5 to −1.6 % at 8-64 rows on an M6.
