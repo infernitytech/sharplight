@@ -390,6 +390,17 @@ internal sealed partial class GraphLowerer
             return fp8Copy.Copy;
         }
 
+        if (code == ActivationCode.Fp4 && shareable && ProducerFp4Copy(root, x, xStride, k, rowsPerLead) is { } fp4Copy)
+        {
+            // The norm or the dual FP4 GEMM writes the rows from fp4Copy.MinRows rows on; smaller steps quantize into the same rows.
+            if (_quantizedActivations.TryAdd(cacheKey, fp4Copy.Copy))
+            {
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, fp4Copy.Copy, rows => rows >= fp4Copy.MinRows);
+            }
+
+            return fp4Copy.Copy;
+        }
+
         if (code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 or ActivationCode.SplitF16Blocks or ActivationCode.ScaledF16Blocks && shareable && NormSplitCopy(root, x, xStride, k, code) is { } splitCopy)
         {
             // The LayerNorm writes the split rows for some steps only; the others split into the same rows.

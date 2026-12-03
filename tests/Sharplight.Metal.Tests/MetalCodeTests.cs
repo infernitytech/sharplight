@@ -784,6 +784,78 @@ public sealed class MetalCodeTests
         Assert.Equal([1], MetalLibraries.Find(storedOnly, "kernel/a")?.ToArray());
     }
 
+    /// <summary>
+    /// MSL 3.2's cross-threadgroup accesses (#934's <c>SL_METAL_COHERENT</c>: <c>coherent(device)</c> pointers, device-scope fences) are
+    /// rejected at the macOS 13 deployment target's default language version, so such kernels compile with <c>-std=metal3.2</c> at macOS 15
+    /// (#1233), tensor-operations kernels at 4.0 / macOS 26, every other kernel at <see cref="MetalToolchain.DeploymentTarget"/>.
+    /// </summary>
+    [Fact]
+    public void CoherentDeviceKernelsCompileAtMetal32()
+    {
+        Assert.True(MetalToolchain.UsesCoherentDevice(CoherentKernel));
+        Assert.True(MetalToolchain.UsesCoherentDevice("atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);"));
+        Assert.False(MetalToolchain.UsesCoherentDevice("kernel void k(device float* p [[buffer(0)]]) { p[0] = 1; }"));
+        Assert.Equal(["-c", "-fno-fast-math", "-std=metal3.2", "-mmacosx-version-min=15.0", "-w"], MetalToolchain.CompilerArguments(CoherentKernel));
+        Assert.Equal(["-c", "-fno-fast-math", $"-mmacosx-version-min={MetalToolchain.DeploymentTarget}", "-w"], MetalToolchain.CompilerArguments("kernel void k() {}"));
+        Assert.Contains("-std=metal4.0", MetalToolchain.CompilerArguments("#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>\n" + CoherentKernel));
+
+        var toolchain = MetalToolchain.Default;
+        Assert.SkipWhen(toolchain is null, $"No Metal toolchain: {MetalToolchain.MissingReason}");
+        byte[]? library = toolchain.Compile(CoherentKernel, out string? error, TestContext.Current.CancellationToken);
+        Assert.True(library is { Length: > 0 }, error);
+    }
+
+    /// <summary>
+    /// On a profile with coherent device memory (macOS 15+, #934) the batched decode attention merges its key ranges in the kernel
+    /// (<c>DEC_FUSED_COMBINE</c>); where the Metal toolchain is installed, that kernel gets a metallib like every other (#1233).
+    /// </summary>
+    [Fact]
+    public async Task FusedDecodeCombineGetsAMetallib()
+    {
+        var profile = Profile(true, coherentDeviceMemory: true);
+
+        var portable = await new MetalProvider().CompilePortableAsync(new PortableCompilationRequest(profile, CachedAttentionWorkload), TestContext.Current.CancellationToken);
+
+        var coherent = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)
+            && MetalToolchain.UsesCoherentDevice(System.Text.Encoding.UTF8.GetString(e.Value.Span))).Select(e => e.Key).ToList();
+        Assert.NotEmpty(coherent);
+        Assert.SkipWhen(MetalToolchain.Default is null, $"No Metal toolchain: {MetalToolchain.MissingReason}");
+        Assert.All(coherent, key => Assert.True(portable.Entries.ContainsKey(MetalLibraries.KeyPrefix + key[SlangCompiler.KernelKeyPrefix.Length..]), key));
+    }
+
+    // Batched decode over a KV cache with Qwen3-0.6B's attention shape (16 query heads on 8 KV heads of 128), the split-K decode kernel's case.
+    private static void CachedAttentionWorkload(IComputeDevice device, CompilationArtifacts artifacts, CancellationToken cancellationToken)
+    {
+        const int D = 128, Hq = 16, Hkv = 8;
+        var tg = new TG("metal-cached-attention");
+        var qi = tg.InF("q", TG.T, Hq, D);
+        var ki = tg.InF("k", TG.T, Hkv, D);
+        var vi = tg.InF("v", TG.T, Hkv, D);
+        var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+        var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+        tg.B.CacheWrite(kc, ki);
+        tg.B.CacheWrite(vc, vi);
+        tg.B.Output("o", tg.B.CachedAttention(qi, kc, vc, 1f / MathF.Sqrt(D)));
+        using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 16, ContextLength = 4096, CacheFor = artifacts.For },
+            DeviceReserveBytes = 0,
+        });
+    }
+
+    // The accesses common.slang's xwg_load_metal / xwg_store_metal / xwg_fence_metal emit (#934).
+    private const string CoherentKernel = """
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void xwg(device float* p [[buffer(0)]], uint i [[thread_position_in_grid]])
+        {
+            float v = (*((coherent(device) device float*)(p + i)));
+            (*((coherent(device) device float*)(p + i + 1)) = (v + 1));
+            atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);
+        }
+        """;
+
     [Fact]
     public async Task CompletingALoadsRecordingGivesThePortableStagesCode()
     {
@@ -1351,7 +1423,7 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>The profile of an Apple GPU as the provider reports it.</summary>
-    private static DeviceProfile Profile(bool simdgroupMatrix, bool tensorOps = false) => new()
+    private static DeviceProfile Profile(bool simdgroupMatrix, bool tensorOps = false, bool coherentDeviceMemory = false) => new()
     {
         Provider = "metal",
         Name = "Apple GPU (profile)",
@@ -1361,7 +1433,8 @@ public sealed class MetalCodeTests
         SubgroupSize = 32,
         MaxSharedMemory = 32768,
         Features = simdgroupMatrix
-            ? [DeviceFeatures.Float16, DeviceFeatures.SubgroupOps, DeviceFeatures.MatrixF16Small, DeviceFeatures.IntDot, .. tensorOps ? new[] { DeviceFeatures.MatrixTensorOps } : []]
+            ? [DeviceFeatures.Float16, DeviceFeatures.SubgroupOps, DeviceFeatures.MatrixF16Small, DeviceFeatures.IntDot, .. tensorOps ? new[] { DeviceFeatures.MatrixTensorOps } : [],
+                .. coherentDeviceMemory ? new[] { DeviceFeatures.CoherentDeviceMemory } : []]
             : [DeviceFeatures.Float16, DeviceFeatures.SubgroupOps],
         ConcurrentWorkgroups = 64,
     };

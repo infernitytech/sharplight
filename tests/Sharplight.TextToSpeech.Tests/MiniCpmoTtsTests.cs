@@ -296,7 +296,7 @@ public class MiniCpmoTtsTests
         using var engine = llm.CreateEngine(new ChatModelOptions { Slots = 1 });
         using var speech = new MiniCpmoChatSpeech(_ => (TtsModels.Load(slot, Model), TtsModels.Load(slot, Token2Wav)), CancellationToken.None, streaming: streaming);
         var service = new ModelService(engine, new ModelServiceOptions { SpeechOutput = speech });
-        Assert.Contains(MiniCpmoToken2Wav.DefaultVoice, await speech.GetVoicesAsync(ct));
+        Assert.Contains(MiniCpmoToken2Wav.DefaultVoice, await speech.GetVoicesAsync(cancellationToken: ct));
         // A short first answer compiles the speech models' graphs, so the measured one shows the steady time to the first audio.
         using (var warmup = await speech.BeginAnswerAsync(cancellationToken: ct))
         {

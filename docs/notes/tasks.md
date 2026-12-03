@@ -197,5 +197,5 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   caches type embeddings. fedora-blackwell has the venv `~/venvs/gliner` too; run the reference script from `~/models/hf/gliner` (the tiny
   bi-encoder names its label encoder by folder); gliner-bi-small-v1.0 needs `all-MiniLM-L6-v2` as a sibling folder.
   ModernBERT / Ettin text encoders (#1167, gliner-bi-*-v2.0, modern-gliner-bi-*-v1.0): the canonical bidirectional `decoder`, GLiNER graphs from
-  `DecoderGraphBuilder` / `DecoderAdapter`; `gliner.word_prefix_space` for tokenizers with ByteLevel `add_prefix_space` (our byte-level BPE
-  ignores that flag). fedora-ws has the six models and `all-MiniLM-L12-v2` in `~/models/hf/gliner`.
+  `DecoderGraphBuilder` / `DecoderAdapter`; `gliner.word_prefix_space` for tokenizers with ByteLevel `add_prefix_space` (since #1212 the byte-level
+  BPE applies that flag itself, `tokenizer.byte_level_prefix_space`; the GLiNER key stays for older packages). fedora-ws has the six models and `all-MiniLM-L12-v2` in `~/models/hf/gliner`.

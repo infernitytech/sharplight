@@ -8,8 +8,10 @@
   qwen2_vl_video_reference.py ref <model dir> <out dir> <case> --video-frames N [--video-fps F] [--video-size WxH] --question Q [--new N]
       Runs transformers' Qwen2VLForConditionalGeneration / Qwen2_5_VLForConditionalGeneration (CPU, float32) on one user turn: the question,
       then N synthetic frames (qwen25_omni_reference.video_frames, written to <case>.video.rgb) as one video at F frames per second (frames are
-      not resampled), rendered by the Qwen2-VL release chat template (written to <out>/chat_template.jinja: the tiny checkpoints carry a
-      text-only Qwen2.5 template). Writes <out>/<case>.json (prompt text and ids, M-RoPE positions, the video grid, slice duration, greedy
+      not resampled), rendered by the model's own chat template when it has <|video_pad|> (a release), else the Qwen2-VL release chat template
+      (the tiny checkpoints carry a text-only Qwen2.5 template); the template used is written to <out>/chat_template.jinja. Without
+      video_preprocessor_config.json (the releases ship none) the video processor's own bounds 128·28² … 768·28² are passed explicitly, since
+      transformers would resize the frames to preprocessor_config.json's image bounds. generate() runs plain greedy (repetition_penalty 1). Writes <out>/<case>.json (prompt text and ids, M-RoPE positions, the video grid, slice duration, greedy
       ids, per step the top-5 ids / log-probabilities and the top-2 logit margin). Positions and greedy ids follow Qwen's original get_rope_index
       (text after a video at its largest position + 1, as transformers 4.x and vLLM): where transformers 5's differs (original_positions), the
       ids come from an explicit-position greedy loop, and transformers' own positions / ids are kept as transformers_positions / _generated_ids., <case>.video.f32 (the tower's video rows)
@@ -26,6 +28,10 @@ from transformers import AutoConfig, AutoProcessor, Qwen2_5_VLForConditionalGene
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from qwen25_omni_reference import resized_frames, video_frames  # noqa: E402
+
+# The video processor's own frame bounds (Qwen2VLVideoProcessor, qwen-vl-utils' VIDEO_MIN_PIXELS / VIDEO_MAX_PIXELS; VisionParameters.DefaultVideo*Pixels).
+VIDEO_MIN_PIXELS = 128 * 28 * 28
+VIDEO_MAX_PIXELS = 768 * 28 * 28
 
 # The chat template of the Qwen2-VL / Qwen2.5-VL instruct releases (chat_template.json).
 RELEASE_TEMPLATE = (
@@ -97,15 +103,23 @@ def video_config(args):
 def reference(args):
     model_type = AutoConfig.from_pretrained(args.model).model_type
     cls = {"qwen2_vl": Qwen2VLForConditionalGeneration, "qwen2_5_vl": Qwen2_5_VLForConditionalGeneration}[model_type]
-    if not os.path.exists(os.path.join(args.model, "video_preprocessor_config.json")):
-        raise SystemExit("no video_preprocessor_config.json: run video-config first (transformers would fall back to the image bounds)")
     processor = AutoProcessor.from_pretrained(args.model)
+    videos_kwargs = {"fps": args.video_fps, "video_metadata": [{"fps": args.video_fps, "total_num_frames": args.video_frames}]}
+    if os.path.exists(os.path.join(args.model, "video_preprocessor_config.json")):
+        bounds = "video_preprocessor_config.json"
+    else:
+        # The releases ship no video processor config: transformers 5.25 would load the video processor from preprocessor_config.json and resize
+        # video frames to the image bounds (3136 ... 12845056 pixels). Sharplight, qwen-vl-utils and vLLM keep the video processor's own bounds.
+        videos_kwargs["size"] = {"shortest_edge": VIDEO_MIN_PIXELS, "longest_edge": VIDEO_MAX_PIXELS}
+        bounds = f"video processor defaults {VIDEO_MIN_PIXELS} ... {VIDEO_MAX_PIXELS}"
     w, h = (int(v) for v in args.video_size.split("x"))
     frames = video_frames(args.video_frames, w, h)
     conversation = [{"role": "user", "content": [{"type": "text", "text": args.question}, {"type": "video", "video": "frames"}]}]
-    text = processor.apply_chat_template(conversation, chat_template=RELEASE_TEMPLATE, add_generation_prompt=True, tokenize=False)
-    inputs = processor(text=[text], videos=[frames], return_tensors="pt", padding=True,
-                       videos_kwargs={"fps": args.video_fps, "video_metadata": [{"fps": args.video_fps, "total_num_frames": args.video_frames}]})
+    # A release's own template (chat_template.json / .jinja) when it has the video placeholder, else the release template (the tiny checkpoints).
+    own = processor.chat_template if isinstance(processor.chat_template, str) and "<|video_pad|>" in processor.chat_template else None
+    template = own or RELEASE_TEMPLATE
+    text = processor.apply_chat_template(conversation, chat_template=template, add_generation_prompt=True, tokenize=False)
+    inputs = processor(text=[text], videos=[frames], return_tensors="pt", padding=True, videos_kwargs=videos_kwargs)
     inputs.pop("video_metadata", None)
     model = cls.from_pretrained(args.model, dtype=torch.float32).eval()
     ids = inputs["input_ids"]
@@ -117,9 +131,10 @@ def reference(args):
         rope = {"input_ids": ids, "mm_token_type_ids": inputs["mm_token_type_ids"], "video_grid_thw": inputs["video_grid_thw"],
                 "attention_mask": inputs.get("attention_mask")}
         if model_type == "qwen2_5_vl":
-            rope["second_per_grid_ts"] = torch.tensor(inputs["second_per_grid_ts"])
+            rope["second_per_grid_ts"] = torch.as_tensor(inputs["second_per_grid_ts"])
         positions, _ = model.model.get_rope_index(**rope)
-        gen = model.generate(**inputs, max_new_tokens=args.new, do_sample=False, return_dict_in_generate=True, output_logits=True)
+        # Plain greedy: the releases' generation_config.json sets repetition_penalty 1.05, which generate() would apply even without sampling.
+        gen = model.generate(**inputs, max_new_tokens=args.new, do_sample=False, repetition_penalty=1.0, return_dict_in_generate=True, output_logits=True)
         hf_ids = gen.sequences[0, ids.shape[1]:].tolist()
         original = original_positions(positions[:, 0, :], ids[0], processor.tokenizer.convert_tokens_to_ids("<|video_pad|>"))
         # The explicit-position loop must reproduce generate() on transformers' own positions before it runs on the original ones.
@@ -135,7 +150,7 @@ def reference(args):
         steps.append({"ids": top.indices.tolist(), "logprobs": [float(logp[i]) for i in top.indices], "margin": float(top.values[0] - top.values[1])})
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "chat_template.jinja"), "w") as f:
-        f.write(RELEASE_TEMPLATE)
+        f.write(template)
     frames.tofile(os.path.join(args.out, args.case + ".video.rgb"))
     grid = inputs["video_grid_thw"][0].tolist()
     resized = resized_frames(processor, inputs["pixel_values_videos"], grid)[:args.video_frames]
@@ -146,6 +161,8 @@ def reference(args):
     result = {
         "model_type": model_type,
         "question": args.question,
+        "chat_template": "model" if own else "release (stored in the script)",
+        "video_bounds": bounds,
         "prompt_text": text,
         "prompt_ids": ids[0].tolist(),
         "positions": original.tolist(),

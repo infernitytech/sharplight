@@ -533,6 +533,7 @@ public sealed class GgufImporter : IModelImporter
                 break;
         }
 
+        GgufTokenAttributes.AddStripIds(md);
         return md;
     }
 

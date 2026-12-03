@@ -1,5 +1,5 @@
 #!/bin/bash
-# benchmarks §351 (#616): greedy logits traces (48 steps, every step's logits) with SHARPLIGHT_MV_XSUM=0 (old) and =1 (new); prints whether
+# benchmarks §355 (#616): greedy logits traces (48 steps, every step's logits) with SHARPLIGHT_MV_XSUM=0 (old) and =1 (new); prints whether
 # the two logits files are byte-identical. From the repository root after building samples/Sharplight.Cli; SHARPLIGHT_VK_DEVICES pins the GPU.
 # usage: trace.sh <out dir> <label> <model> [extra CLI args, e.g. --exact-q8 true]
 CLI=samples/Sharplight.Cli/bin/Release/net11.0/sharplight

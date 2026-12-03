@@ -24467,7 +24467,7 @@ Decode is unchanged (it does not run this kernel).
 
 ## 192. CUDA int8 MMA GEMM: the q / k / v multi-output form (one launch over the members' rows, each with its own K split; kernel alone 132.6 → 61.4 µs at 128 rows, 177 → 133 µs at 512 for Qwen3-8B's [4096 → 4096 + 1024 + 1024]), which end to end gains only where the concurrent lanes do not already overlap the separate launches (Qwen3-8B Q4_K_M pp128 +3.9 %, pp512 +1.2 %, 256-2048 within noise; RTX 4090) (2026-11-29)
 
-Issue #353, fedora-ws, one RTX 4090 (24 GB, 128 SMs, sm_89), host shared with other agents. Raw output: `bench/results/s353/`.
+Issue #353, fedora-ws, one RTX 4090 (24 GB, 128 SMs, sm_89), host shared with other agents. Raw output: `bench/results/s354/`.
 Follow-up of §147.2 / §187 (idea 3 of #216).
 
 ### 192.1 The form
@@ -24482,7 +24482,7 @@ q / k pair in those layers (Qwen3-8B: 18 triples, 18 pairs). Biases (Qwen2) run 
 To stay bit-identical to the members' own launches, each member splits K by `NativeMmqSplitOf` whether or not the form runs. The
 widest member keeps its own split (`NativeMmqSplit` of its grid). The others split clamp(SMs / their tiles together, 1, 4) ways, since
 in the one grid they run behind it. Alone, k and v [4096 → 1024] at 512 rows split 4 ways each (32 tiles), which in the combined grid
-means 256 short blocks behind q's 128. The harness (`bench/results/s353/harness.sh` over `bench/s216_mmq/bench_mmq.cu`, L2 flushed,
+means 256 short blocks behind q's 128. The harness (`bench/results/s354/harness.sh` over `bench/s216_mmq/bench_mmq.cu`, L2 flushed,
 µs on the merged #352 raw ring; per-member hashes equal the members' single launches for Q4_K and Q6_K):
 
 | rows | q alone (split) | k or v alone (split) | separate, serial | multi, members' own splits | multi, `NativeMmqSplitOf` | q + k separate | q + k multi |
@@ -36080,12 +36080,282 @@ python3 bench/results/s350/pareto.py bench/results/s350/a; python3 bench/results
 # step counts: SHARPLIGHT_SCHED_TRACE=1 on the server (stderr), ROUNDS=2 CONCS=16 bench/s16_serve.sh sharplight ... [setting]
 ```
 
-## 351. Transposed subgroup sums on NVIDIA Ada (#616, follow-up of §283): same driver tree and same contraction as Blackwell, logits byte-identical, row-invariant 2-4-row steps -3 to -13 %, single rows level — `subgroup_sum_tree` now also on Ada (RTX 4090, Vulkan) (2026-12-03)
+## 351. The hybrid GDN layer after #1117 on Qwen3.8-27B-FP8 (#1146, follow-up of §341 / §333): `delta_chunk_qk` and the GDN out projection's `quantize_fp8` gone, 2,048-row prompt step 291.5 → 287.0 ms GPU (−1.5 %); against vLLM 0.33 prefill 0.92 → 0.96x at 2,048 tokens and 0.89 → 0.92x at 8,192, serving 0.86 → 0.98x at 16 streams and 0.93 → 0.96x at 64 (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+§341 measured #1117 on Qwen3.5-0.8B (RTX 4090), since the 27B does not fit a 24 GB GPU. This is the 27B on fedora-blackwell. Main at
+5d44be4b (Release BatchBench and CLI); "before #1117" is the same day's build of 0f2dce5e^1 (main just before the #1117 merge, so #1108 / #1116 /
+#1109 are in both). vLLM 0.33.0 in `~/.venvs/vllm`, `--gpu-memory-utilization 0.6` as in §333 (other processes held ~5 GB). Raw data:
+[`bench/results/s1146/`](../bench/results/s1146) (`prof/`, `gap_27b/`, `serve_27b/`; process names other than the engines' replaced by `other`).
+
+**The broken s1021 profile.** `bench/results/s1021/prof/sl_qwen38-27b-fp8_prompt2048.txt` held only `profile.sh: line 16: 6x8: command not
+found`. The script itself was right (it runs cleanly now): bash reads a script while it runs it, and the queued run's file changed under it
+(a checkout / edit of `profile.sh` during the queue), so bash resumed at a shifted offset in the middle of `--mixed 0+256x8`. The script body
+is now one `{ …; exit; }` block that bash parses before it runs anything, and it takes `BB` (another build's BatchBench) and `OUT`. The
+s1021 file is regenerated from current main (its numbers are the "after" column below, not §333's build).
+
+### 351.1 Per-kernel, 2,048-row prompt step (8 x 256)
+
+`bench/results/s1021/profile.sh qwen38-27b-fp8 ~/models/hf/Qwen3.8-27B-FP8` with `ONLY=sl` (and `BB=`/`OUT=` for the before build); ms per step
+(profile totals over 10 steps / 10), per-launch mean in µs in brackets; vLLM from §333's torch profile (`s1021/prof/vllm_qwen38-27b-fp8_prompt2048.txt`):
+
+| launch (48 GDN layers unless noted) | §333 (2418dc73) | before #1117 | **after #1117** | vLLM 0.33 |
+|---|---:|---:|---:|---:|
+| `conv1d_tokens` (now writes the q / k planes) | | 4.85 (101) | 5.66 (118) | `_causal_conv1d_fwd` 2.47 + `_fused_post_conv` 1.79 |
+| `delta_chunk_qk` | 1.3 | 1.33 (28) | **—** | (in the post-conv kernel) |
+| `RmsNorm+fused[Silu,Mul]` (gated norm, now writes E4M3 rows) | 6.1 | 6.18 (129) | 5.74 (120) | 1.24 (norm + fp8 quant fused) |
+| out projection `[6144→5120] x→fp8` | | 1.47 (64 launches) | 0.39 (16: the attention layers' o only, #1148) | in its fused kernels |
+| `fused[Add]+RmsNorm` (2 per layer, 64 layers) | | 8.51 (66) | 8.48 (66) | 3.93 (#1149) |
+| `fused[Sigmoid,Mul]` (16 attention layers) | | 1.12 (70) | 1.12 (70) | ~1.55 (q/k norm + rope + gate, sigmoid quant) |
+| in-projection `[5120→10240] x→fp8` | | 0.92 | 0.92 | in its norm_quant fusion (#1214) |
+| β / α `[5120→48]` x2: split-K `gemm_cm2` + `to_f16` + reduce | | 3.91 | 3.94 | 1.25 (#1214) |
+| chunked delta rule (`delta_chunk_rows` + `_prep` + `delta_rule`) | 29.9 | 19.27 | 19.29 | FlashInfer GDN 7.20 (#1155, #1156) |
+| FP8 GEMMs (incl. the fused SiLU·mul store) | 237.2 | 240.4 | 236.6 | 233.7 (CUTLASS 216.0 + SiLU·mul quant 17.7) |
+| **step, GPU min (unprofiled)** | 331.5 | **291.45** | **287.03** | 267.96 (annotated range, no LM head) |
+
+* `delta_chunk_qk` is absent and the GDN out projection's `quantize_fp8` launches went from 64 to 16 per step, as §341 predicted. The conv
+  grew by 0.81 ms writing the planes, so conv + q / k is 6.18 → 5.66 ms (−0.52); the gated norm lost its f32 stores (−0.44 ms) and the
+  out projection its quantization (−1.08 ms). Together −2.0 ms of kernel time; the unprofiled step −4.4 ms (−1.5 %, the GEMM rows moved by
+  1-2 % between the two runs as well, which is the Max-Q clock, not #1117). 64-row decode step GPU min 36.75 → 36.35 ms.
+* The norms / gates / conv group (conv, gated norm, add + norm, attention gate, GDN gates, quantize passes) is 22.8 ms against vLLM's
+  ~13.4 (its conv, norms, gates and per-token-group quantization). The step is 19.1 ms behind vLLM's; per kernel against vLLM's counterparts:
+  delta rule +12.1 (#1155 re-measures #1116's state pass here; #1156), add + norm +4.6 (#1149, the f32 residual), gated norm +4.5 and conv
+  +1.6 (#1215), β / α + in-projection quantize +3.6 (#1214), attention o quantize +0.4 (#1148), FP8 GEMMs +2.9 (+1 %), our LM head
+  and sampling +1.7; vLLM's own gathers, index copies, fills and zeroing (~6 ms) that Sharplight does not launch offset part of it.
+
+### 351.2 Prefill and serving against vLLM (`bench/s234_gate.sh`, one gated round, foreign SM ≤ 1 % mean)
+
+| | §333 Sharplight / vLLM | **now** Sharplight / vLLM |
+|---|---|---|
+| pp512 tok/s | 6198 / 6174 = 1.00 | 6468 / 6310 = **1.03** |
+| pp2048 | 6570 / 7110 = 0.92 | 6941 / 7200 = **0.96** |
+| pp8192 | 6244 / 7050 = 0.89 | 6577 / 7166 = **0.92** |
+| tg after 512 / at depth 8192 | 47 / 47, 46 / 46 | 48 / 48, 47 / 47 (1.00) |
+| serving, 16 streams (tok/s of 3 rounds) | 471-474 / 546-547 = 0.86 | 542-564 / 553-569 = **0.98** |
+| serving, 64 streams | 1057-1065 / 1131-1146 = 0.93 | 1091-1111 / 1153-1162 = **0.96** |
+
+Serving TTFT p50 / ITL p50 / ITL p99 (ms): 16 streams Sharplight 138 / 23.6 / 69.5, vLLM 585 / 24.1 / 33.9; 64 streams 674 / 38.8 / 329.7
+against 2110 / 37.7 / 53.4 (the ITL tail is #1024). Text check (8 prompts, batched against single): ok on both. The prefill points moved by
++4-6 % since §333, mostly through #1108 / #1116's delta rule (−10.6 ms per 2,048 rows) and #1117 (−4.4 ms); the 16-stream point mostly by
+#1109's FP8 decode GEMMs at 9-16 rows (§345).
+
+### 351.3 Reproduce
+
+```bash
+ONLY=sl bench/results/s1021/profile.sh qwen38-27b-fp8 ~/models/hf/Qwen3.8-27B-FP8 --gpu-util 0.6
+git worktree add /tmp/before 0f2dce5e^1 && (cd /tmp/before && dotnet build bench/BatchBench -c Release)
+ONLY=sl OUT=bench/results/s1146/prof BB=/tmp/before/bench/BatchBench/bin/Release/net11.0/BatchBench \
+  bench/results/s1021/profile.sh qwen38-27b-fp8-before1117 ~/models/hf/Qwen3.8-27B-FP8
+export OUT_ROOT=$PWD/bench/results/s1146 MAX_LOAD=16 MODELS="qwen38-27b-fp8=$HOME/models/hf/Qwen3.8-27B-FP8"
+VLLM_ARGS="--gpu-util 0.6" bench/s234_gate.sh gap gap_27b
+VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6" CONCS="16 64" bench/s234_gate.sh serve serve_27b
+python3 bench/s42_summarize.py bench/results/s1146/gap_27b qwen38-27b-fp8:vllm:fp8; python3 bench/s1021_summarize.py bench/results/s1146/serve_27b
+```
+
+## 352. Fused FP4 activation quantization (#1126, follow-up of §336 / §348): the add + RmsNorm writes the FP4 GEMM's activation rows, the dual gate / up FP4 GEMM stores the down projection's — three of four `quantize_fp4` launches per layer gone, Qwen3-8B-FP4 2,048-row prompt step 41.6-41.8 → 38.7-39.9 ms GPU, prefill +3.4-4.6 % at 2,048 / 8,192 tokens, PPL unchanged (RTX 5090, CUDA) (2026-12-03)
+
+Issue #1126, on top of #1125's planar FP4 activation layout (§348; its branch is merged into issue-1126). RTX 5090 (GPU 0 of 9031898e6dc8,
+EPYC 7543 shared with another agent slot: load average 15-97, so wall times are noisy and GPU minima are compared), CUDA 13.2,
+nvidia/Qwen3-8B-FP4 (ModelOpt NVFP4_GS). "off" = the same build with `SHARPLIGHT_NORM_FP4_COPY=0 SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0` (main's
+launches). Raw data: [`bench/results/s1126/`](../bench/results/s1126).
+
+### 352.1 What changed
+
+* **Norm-written FP4 rows** (`RowNormKernelSource.Fp4Output`, `GraphLowerer.Fp4Copies.cs`): `PrefillCopyCode` now knows the FP4 GEMM as a
+  reader form (`ActivationCode.Fp4`). A row norm all of whose readers are FP4 GEMMs (q / k / v, gate / up) stages its row in shared memory,
+  reduces the row maximum and codes each 16-value group with quantize_fp4's arithmetic (`fp4_group` in e4m3.slang: software E2M1 / E4M3,
+  two scale candidates), writing the planar layout directly. It skips the f32 rows when every reader takes the copy. Written above the
+  1024-thread "wide" norm steps (rows > SM count; 17+ for shorter rows): at 64 decode rows the wide workgroup codes on a quarter of its
+  threads and the norm went 3.3 → 6.9 µs, more than the two launches it saves (decode step 6.14 → 6.39 ms), so those steps keep `quantize_fp4`.
+* **FP4 rows stored by the dual gate / up GEMM** (`F4_QOUT` in gemm_fp4_native.cu, `fp4_rescale.cu`): in the 128-column tiles (above 64
+  rows) a warp holds 16 consecutive outputs of each row, one scale group; the quad of lanes holding a group reduces its maximum, picks the
+  scale candidate by squared error (quad shuffles) and stores 8 code bytes, plus the group's exact f32 scale. The row's maximum spans
+  tiles, so a 5 µs `fp4_rescale` launch per step sets gx = max scale / 448 and rounds each scale / gx to E4M3. The f32 product rows are no
+  longer written once every reader is known to take the FP4 rows (checked after lowering like the norm copies, `ReadersUseCopy`). Otherwise
+  (input statistics, a reader that quantizes the product itself) the plain launch writes the f32 rows and `quantize_fp4` fills the FP4
+  rows; `InputStatisticsTests` (nvfp4) covers it: unwritten rows put the down projection's statistics 86 % off, the fallback 6 %.
+* Toggles: `SHARPLIGHT_NORM_FP4_COPY=0`, `SHARPLIGHT_FP4_QSTORE_MIN_ROWS=n` (0 = never, default 65).
+
+### 352.2 Results
+
+BatchBench, GPU ms min per step (two alternated runs each):
+
+| step | off | #1126 |
+|---|---:|---:|
+| 2,048-row prompt (`--mixed 0+256x8`) | 41.56 / 41.82 | **38.65 / 39.93** |
+| 64-row decode | 6.15 / 6.16 | 6.17 / 6.18 |
+| 128-row decode | 8.02 / 8.05 | **7.89 / 7.90** |
+
+Per prompt step (profile, per-launch minima × 36 layers): `quantize_fp4` 3.87 → 0.58 ms (only the o projection's remains), add + RmsNorm
+4.12 → 3.44 ms (no f32 rows), dual gate / up 383 → 410 µs per layer (+1.0 ms: the FP4 store epilogue), `fp4_rescale` +0.19 ms.
+
+`bench/s42_gap.sh` (Sharplight side; prefill median of 5, tok/s): pp512 40,765 → 40,938, pp2048 42,998 → **44,956**, pp8192 28,156 →
+**29,101**; single-sequence decode unchanged (GPU 4.43-4.81 ms per step both).
+
+### 352.3 Perplexity
+
+PplBench, wikitext-2, 1,024-row prompt chunks (every projection on the prompt GEMMs and both fusions active):
+
+| variant | 4 x 3,072 tokens | 16 x 3,072 tokens |
+|---|---:|---:|
+| off (main's launches) | 9.0712 | 9.3211 |
+| norm-written rows only | 9.0815 | 9.3245 |
+| both, kept (exact group scales, gx = max / 448) | | **9.3318** (+0.11 %) |
+| GEMM store with exact scales only | 9.0721 | |
+| GEMM store, first try: power-of-two gx, codes against 3-bit-mantissa scales | 9.1223 (+0.56 %) | |
+
+The first store design coded each group against its scale rounded to 3 mantissa bits with an unbounded exponent and gave every row a
+power-of-two gx (exact rescaling, no mismatch between codes and scales). It cost 0.6 % PPL: quantize_fp4's gx puts the row's largest group
+at exactly 448, so the row maximum (the outlier that matters for the down projection) is coded exactly, and power-of-two rows lose that. The
+kept form codes against exact scales; only the E4M3 rounding of the non-maximal groups' scales (≤ 1/16) is not seen by their codes.
+
+### 352.4 Correctness and tests
+
+* `Fp4GemmTests.NormWrittenActivations` (new): add + RmsNorm in front of a q / k / v group and a gate / up pair, FP4-exact activations (FP4
+  coding is invariant to the row's scale, so the norm's outputs stay exact): oracle to f32 rounding at 12 (quantize_fp4 into the norm's
+  rows) / 40 / 130 / 300 rows.
+* `Fp4GemmTests.StoredFp4Rows` (new): gate / up → down at 130 / 300 / 2,100 rows against the 64-row run (quantize_fp4) on the same rows:
+  relative L2 from the oracle 0.158-0.160 both ways.
+* Fp4GemmTests on CUDA 43/43; the affected Vulkan.Tests classes on CUDA 751: 8 failures, all also on main (`FewRowSiblingProjections`
+  q4_k / q6_k / q8_0 T=5/8, #1190; `FewRowsExactActivations` q6_k, #1161 / #1178); Cuda.Tests' affected classes 155/155 (5 skipped:
+  no cuBLASLt); Core.Tests 1856 and Cpu.Tests 2647 whole, 0 failed.
+* Kernel rule found: the CUDA provider loads a `.cu` source's first `.entry` only, so `fp4_rescale` has a file of its own (as first written
+  inside quantize_fp4.cu, `CompileCuda(..., "fp4_rescale")` silently ran quantize_fp4).
+
+### 352.5 Left
+
+* The FP4 store epilogue costs 27 µs per layer on the dual GEMM (two candidates of 4 E2M1 conversions and quad shuffles per row and fragment).
+* The o projection's input (attention output) still runs `quantize_fp4` (0.58 ms per prompt step).
+* Decode batches (17-170 rows on the 5090) keep the separate launches: a cheaper wide-workgroup coding (all 1024 threads) would cover them.
+
+### 352.6 Reproduce
+
+```bash
+M=~/models/hfsnap/Qwen3-8B-FP4; OFF="env SHARPLIGHT_NORM_FP4_COPY=0 SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0"
+B=bench/BatchBench/bin/Release/net11.0/BatchBench
+[$OFF] $B $M --provider cuda --slots 64 --ctx 512 --batch 2048 --modes greedy --reps 10 --text --mixed 0+256x8 --profile 0 --profile-top 20
+[$OFF] $B $M --provider cuda --slots 128 --ctx 512 --depth 256 --sizes 64,128 --modes greedy --reps 20 --text --profile 64 --profile-mode greedy
+[$OFF] SL_ARGS="--provider cuda" bench/s42_gap.sh bench/results/s1126/gap[/off] q8nvfp4 sharplight $M
+[$OFF] bench/PplBench/bin/Release/net11.0/PplBench $M --provider cuda --text wikitext2_test.txt --seq 3072 --chunk 1024 --tokens 49152
+
+## 353. Hybrid gated DeltaNet layer, gated norm and conv1d (#1215, follow-up of §341 / #1146): short-row norms on one subgroup per row (27B-shaped gated norm at 512 rows 24.4 → 14.0 µs), `conv1d_tokens` loads its rows before its stores (Qwen3.5-0.8B 98-100 → 96 µs); at 2,048 rows both are at DRAM bandwidth on the RTX 4090, and the gap to vLLM is the f32 planes (#1229) (RTX 4090, CUDA) (2026-12-03)
+
+#1146 (§351) put the per-head gated output norm of Qwen3.8-27B-FP8 (`RmsNorm+fused[Silu,Mul]`, writes the out projection's E4M3 rows) at
+120 µs per layer and `conv1d_tokens` + `conv1d_state` at 123 µs. vLLM's kernels take 26 µs and 52 + 37 µs (RTX PRO 6000, 2,048-row prompt step).
+The 27B does not fit the RTX 4090, so this round measures a BenchTests case at the 27B's norm shape and the Qwen3.5-0.8B layer (bf16, and a
+block-128 FP8 copy made as in #1214: in-projection and out projection fp8, β / α bf16).
+
+**Changes:**
+1. Row norms over short rows on CUDA (`RowNormKernelSource.SubgroupRows`): rows of up to 256 values (a multiple of 32, of 128 with an E4M3
+   copy, no q8_1 copy) run one 32-lane subgroup per row, four rows per 128-thread workgroup. Lane l holds values l + 32 j in registers,
+   the sums of squares are subgroup sums (no shared memory, no barriers), and each 128-value E4M3 group is four of a lane's values, so
+   its scale is a subgroup maximum and its codes are e4m3_pack4's arithmetic, stored a byte per value. Before, one 64-thread workgroup
+   ran per row (two values per thread), with two barriers and a pass through shared memory for the quantization. The layout is the same
+   at every row count, so a row's result does not depend on the batch. `SHARPLIGHT_NORM_SUBGROUP_ROWS=0` restores the old layout;
+   `=n` sets the rows per workgroup (2 / 4 / 8 measured the same).
+2. `conv1d_tokens` loads its TOK (8) rows of x before the first store. y may alias x as far as the compiler knows, so the loads between
+   the stores waited for them. The multi-sequence loop was not even unrolled. The arithmetic is unchanged, so the results are the same bit for bit.
+
+**Kernel times** (per-launch minimum, µs; alternated runs, toggle off / on; conv: before / after builds):
+
+| case | before | after |
+|---|---:|---:|
+| BenchTests `GatedNormIntoFp8Projection` (48 heads x 128 → E4M3, 6144 → 5120 fp8 GEMM), norm at T = 16 | 3.1 | 3.1 |
+| same, T = 512 (28 MB, L2-resident) | 24.4 / 24.4 | 14.0 / 14.0 (2 rows: 14.1, 8: 14.3) |
+| same, T = 2048 (113 MB) | 146.4 / 147.2 | 146.4 / 146.4 |
+| Qwen3.5-0.8B bf16, 2,048-row step: gated norm (f32 out) | 33.8 / 33.8 | 33.8 / 33.7 |
+| Qwen3.5-0.8B-FP8, 2,048-row step: gated norm (E4M3 out) | 32.7 / 32.1 | 31.7 / 31.7 |
+| Qwen3.5-0.8B bf16, `conv1d_tokens` | 99.3 / 100.2 / 98.3 / 99.3 | 96.3 / 96.0 |
+| Qwen3.5-0.8B bf16 step, GPU ms min | 22.19-22.21 | 22.10-22.11 |
+
+Decode steps (Qwen3.5-0.8B-FP8, 1 / 16 / 64 rows, `--text`) are unchanged: 1.53 / 2.46 / 5.10-5.11 ms GPU min with the layout off and on.
+
+**Why 2,048 rows do not move on the RTX 4090.** At the 27B's shape the norm moves 113 MB per launch (f32 delta-rule output 50.3 MB, f32
+z gate 50.3 MB, 12.6 MB of E4M3) in 146 µs: 0.78 TB/s on a ~1 TB/s card, and the same in both layouts. The 0.8B's norm moves 38-50 MB
+and its conv ~101 MB (f32 in-projection rows 50 MB, f32 v 16.8 MB, two-part q / k planes 33.5 MB), both at or above DRAM speed because of
+L2. So on Ada the layout helps only where the planes sit in L2 (the 512-row case). On the RTX PRO 6000 the old norm ran at ~0.95 TB/s
+of ~1.6 TB/s, which looks latency-bound: half the values in flight per thread and two barriers per row. The subgroup layout should help
+there. #1219's Blackwell profile will show it (`SHARPLIGHT_NORM_SUBGROUP_ROWS=0` for the A/B).
+
+**The remaining gap is f32 bytes.** On the 27B, the norm and the conv move about 280 MB per layer. vLLM's bf16 planes (the GEMM writes the
+gate and the conv input in bf16; one-part q / k) halve that. #1229 covers it:
+* the in-projection storing the z member (read only by the gated norm) and the conv input in bf16;
+* the delta rule writing its output in bf16 where its only reader is the E4M3-writing norm;
+* v and the one-part planes under `MatrixPrecision.Reduced`.
+
+**Tests** (CUDA, RTX 4090): `NormTests.ShortRowsFused` (new: 32-256-value rows, gated per-head norm, a head norm with a pass-1 output,
+partly empty last workgroup; against the CPU, with the layout on and off) and `GroupedNormCopyTests`: the norm-written E4M3 rows are still
+bit-identical to `quantize_fp8`'s, with the layout on and off. Also `ConvQkPlanesTests`, `ChunkedDeltaRuleTests` and
+`RecurrentFormInvarianceTests` on CUDA and Vulkan.
+
+```bash
+SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH=1 dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll \
+  -method Sharplight.Vulkan.Tests.BenchTests.GatedNormIntoFp8Projection          # SHARPLIGHT_NORM_SUBGROUP_ROWS=0 for "before"
+dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll ~/models/hf/Qwen3.5-0.8B --provider cuda --slots 64 --ctx 512 --batch 2048 \
+  --mixed 0+256x8 --profile 0
+dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll <Qwen3.5-0.8B-FP8> --provider cuda --slots 64 --ctx 512 --depth 256 \
+  --sizes 1,16,64 --modes greedy --reps 20 --text
+```
+
+## 354. Fused decode combine on Metal (#934, follow-up of §323): MSL 3.2's coherent device memory and device-scope fences let the last key range of a row merge the split partials inside `decode` — no `decode_combine` launch, attention −1.3 to −4.1 % per step, Qwen3-0.6B batched decode steps −0.5 to −1.6 % at 8-64 rows, never slower (Apple M6, Metal) (2026-12-03)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `76891b99` + this change.
+
+**Question.** §323: split-K batched decode attention (`decode`) runs a separate `decode_combine` per layer on Metal (4.7 µs at 8-9 rows,
+7.5 µs at 16), because `LoweringOptions.CrossWorkgroupFences` is false there (the fused combine once failed on the CI's paravirtual GPU,
+docs/macos.md). Can Metal hand partials across threadgroups of one dispatch correctly, and is the fused combine faster?
+
+**Memory model.** Slang lowers `DeviceMemoryBarrier()` to `threadgroup_barrier(mem_flags::mem_device | ...)`, which orders device memory
+only within the threadgroup, and its atomics are relaxed. MSL 3.2 (macOS 15) adds `coherent(device)` pointers and `atomic_thread_fence`
+with `thread_scope_device`. `bench/results/s354/xwg_stress.swift` runs the hand-off pattern (512 rows x 16 threadgroups, the last to
+arrive sums the partials, 300 launches) in four forms:
+
+| accesses | fence | wrong sums |
+|---|---|---:|
+| plain | `threadgroup_barrier(mem_device)` | 0 |
+| `coherent(device)` | `threadgroup_barrier(mem_device)` | 34,615,108 |
+| plain | `atomic_thread_fence(thread_scope_device)` | 0 |
+| `coherent(device)` | `atomic_thread_fence(thread_scope_device)` | 0 |
+
+The M6 happens to pass the plain form, but only the last one is what the language guarantees, so that is what the kernels use: with
+`DeviceFeatures.CoherentDeviceMemory` (Metal on macOS 15+, known-family profiles from driver 15) the lowering sets `SL_METAL_COHERENT`,
+and common.slang's `XWG_LOAD` / `XWG_STORE` / `XWG_FENCE` become coherent accesses and device-scope fences; `decode`'s counting thread
+fences once more before its arrival (Metal's fences order the issuing thread). `SHARPLIGHT_DISABLE_FEATURES=coherent_device_memory`
+brings back the separate combine.
+
+**Correctness.** `StatefulTests.CachedAttentionFusedCombineMatchesTheCombineLaunch` (Qwen3-0.6B's shape, 16 query / 8 KV heads of 128, ~3,100
+keys, 1-16 rows per step): four fused runs give the same bits as the separate launch. The whole `StatefulTests` class on Metal passed three
+times in a row with the fused combine.
+
+**Rotated A/B** (`bench/results/s323/ab.sh` with `ARMS="fused separate"`, four rounds, Qwen3-0.6B Q4_K_M, `--slots 64`; means of the rounds;
+`bench/results/s354/{sums,wall}-d{256,1024}.txt`). Step wall ms are BatchBench's minimum, attention the per-launch minima of decode
+(+ combine) summed over the 28 layers:
+
+| depth | rows | wall separate | wall fused | Δ | attention separate | attention fused | Δ |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 256 | 8 | 5.89 | 5.86 | −0.5 % | 2.18 | 2.09 | −4.1 % |
+| 256 | 9 | 7.93 | 7.93 | 0.0 % | 2.74 | 2.63 | −4.0 % |
+| 256 | 16 | 10.24 | 10.17 | −0.7 % | 4.82 | 4.71 | −2.3 % |
+| 256 | 32 | 19.27 | 19.00 | −1.4 % | 9.48 | 9.23 | −2.6 % |
+| 256 | 64 | 30.93 | 30.42 | −1.6 % | 19.02 | 18.47 | −2.9 % |
+| 1024 | 8 | 10.89 | 10.83 | −0.6 % | 7.18 | 7.07 | −1.5 % |
+| 1024 | 9 | 13.60 | 13.46 | −1.0 % | 8.32 | 8.20 | −1.4 % |
+| 1024 | 16 | 20.05 | 19.88 | −0.8 % | 14.59 | 14.34 | −1.7 % |
+| 1024 | 32 | 40.64 | 40.42 | −0.5 % | 29.36 | 28.96 | −1.4 % |
+| 1024 | 64 | 72.55 | 71.81 | −1.0 % | 58.51 | 57.77 | −1.3 % |
+
+Fused was faster in 4 of 4 rounds everywhere except depth 256 at 9 rows (2 of 4) and 16 rows (3 of 4). The decode launch itself does not
+get slower from the merge (its last workgroups do the combine's work while others still stream keys), so the fused combine is the default
+wherever the feature is. §323's other idea, one key range per row at short depths, is not needed for the combine any more and was not pursued.
+
+**Left.** The other fused reductions (splitk, gemm_kq, multi-GEMM, the FP8 split-K) still need `CrossWorkgroupFences` and call
+`DeviceMemoryBarrier()` directly; porting them to `XWG_FENCE` would open them on Metal too (docs/notes/metal.md "Cross-threadgroup hand-offs").
+
+## 355. Transposed subgroup sums on NVIDIA Ada (#616, follow-up of §283): same driver tree and same contraction as Blackwell, logits byte-identical, row-invariant 2-4-row steps -3 to -13 %, single rows level — `subgroup_sum_tree` now also on Ada (RTX 4090, Vulkan) (2026-12-03)
 
 §283 enabled `MV_XSUM` on Vulkan for NVIDIA Blackwell only, since Ada's contraction of the dual gate / up pairs was unchecked. fedora-ws, RTX 4090
 (AD102, PCI id 2684), NVIDIA 610.57, Vulkan index 0 (`SHARPLIGHT_VK_DEVICES=0`), 450 W. Raw data and scripts: [`bench/results/s616/`](../bench/results/s616).
 
-### 351.1 The driver's order and the contraction
+### 355.1 The driver's order and the contraction
 
 `bench/results/s510/subgroup_tree.c` on the RTX 4090 (`subgroup_tree-rtx4090.txt`): all lanes equal, and the absorbed-before-cancel matrix is
 the butterfly over lane offsets 1, 2, 4, 8, 16, the tree §283.1 found on the RTX PRO 6000 and RADV.
@@ -36103,7 +36373,7 @@ the gate changed):
 
 So `dot8_dual`'s explicit sum is also the form Ada's compiler gives the pairs' plain sum; the last bits do not change (hashes: `traces.sha256`).
 
-### 351.2 Speed
+### 355.2 Speed
 
 `bench/results/s510/run.sh` no longer measures the change: since #794 a program compiled with row-invariant rows runs the plain compile's
 kernels for steps without speculative inputs, so BatchBench's 2-4-sequence greedy steps took the skinny GEMM / integer-dot matvec in both arms
@@ -36134,7 +36404,7 @@ k = 0 runs no matvec the change touches differently (single rows, GPU time level
 -3 % did not repeat in 4 more alternating runs at `--reps 10` (`spec14b-extra.txt`: old 58.9 / 56.8, new 58.2 / 59.2; k = 3 65.6-66.0 in all four).
 Prompt-lookup drafts verify fewer rows per step than MTP (acceptance 0.20-0.52), so the k = 3 gains are smaller than §283's.
 
-### 351.3 Correctness and the gate
+### 355.3 Correctness and the gate
 
 `PhysicalDeviceInfo` reports `subgroup_sum_tree` for NVIDIA PCI ids 2680-28FF (AD10x) besides Blackwell's 2B80-2FFF; `aligned_vector_loads`
 and `narrow_state_register_split` stay Blackwell-only (not measured here). Hopper and the ids between stay off (unchecked).

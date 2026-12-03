@@ -217,7 +217,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Vulkan on NVIDIA Blackwell and Ada does the same (feature `subgroup_sum_tree`, #510, benchmarks §283: MTP k = 3 on the 27B +9-10 %) with offsets 1 .. 16, the tree
   NVIDIA and RADV give `WaveActiveSum`, and the explicit `dot8_dual` sum for gate / up pairs (code next to the butterfly changes how the compiler contracts
   the plain one). Byte-identical to `SHARPLIGHT_MV_XSUM=0`; `RowInvarianceTests` checks it per case. Ada has the same tree and contraction
-  (#616, §351: PCI ids 2680-28FF, row-invariant 2-4-row steps -3 to -13 %); RADV and Hopper stay off (unchecked). Timing it with BatchBench needs
+  (#616, §355: PCI ids 2680-28FF, row-invariant 2-4-row steps -3 to -13 %); RADV and Hopper stay off (unchecked). Timing it with BatchBench needs
   `SHARPLIGHT_ROW_INVARIANT_STEPS=0` since #794 (`bench/results/s616/run.sh`), or its non-speculative steps take the plain kernels.
   Plain CUDA compiles use those buckets for block-scaled FP8 too (`PlainMatvecRows`, #509 §280: 2 rows on Blackwell, up to 4 on ≤ 128 SMs, bounded by K; Qwen3-8B-FP8 2 rows -7 %),
   and on Blackwell with ≤ 128 SMs for f16 / bf16 too (#609 §280.4: 82 SMs, bf16 2-4 rows -2 to -4.5 %, pairs to K = 5120);

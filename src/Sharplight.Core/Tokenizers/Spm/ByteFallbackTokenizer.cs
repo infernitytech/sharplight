@@ -42,7 +42,7 @@ internal abstract class ByteFallbackTokenizer : ITokenizer
         AddEos = data.AddEos ?? false;
         AddSpacePrefix = data.AddSpacePrefix ?? defaultAddSpacePrefix;
         _spacePrefixScheme = data.SpacePrefixScheme;
-        Specials = new SpecialTokens(Tokens, i => Types[i], orderByUtf8Bytes: true);
+        Specials = new SpecialTokens(Tokens, i => Types[i], orderByUtf8Bytes: true, data.LstripIds, data.RstripIds, data.SingleWordIds);
     }
 
     /// <summary>The vocabulary strings.</summary>

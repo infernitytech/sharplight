@@ -1,5 +1,5 @@
 #!/bin/bash
-# benchmarks §351 (#616): §283's A/B (bench/results/s510/run.sh) on the RTX 4090. SHARPLIGHT_MV_XSUM=0 (old) against =1 (new), one build,
+# benchmarks §355 (#616): §283's A/B (bench/results/s510/run.sh) on the RTX 4090. SHARPLIGHT_MV_XSUM=0 (old) against =1 (new), one build,
 # order swapped per round. BatchBench needs SHARPLIGHT_ROW_INVARIANT_STEPS=0 since #794: its multi-sequence greedy steps are not speculative,
 # so they otherwise take the plain compile's kernels (skinny GEMM / int-dot matvec), never matvec_sk's row-invariant buckets.
 # SpecBench runs prompt-lookup drafts (--method ngram): real verification steps without an MTP head.

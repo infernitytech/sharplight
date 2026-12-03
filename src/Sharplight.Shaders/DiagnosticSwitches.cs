@@ -1531,6 +1531,18 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool NativeFp4Tma { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_TMA");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_NORM_FP4_COPY=0</c>: row norms whose every reader is the FP4 GEMM keep writing f32 rows that <c>quantize_fp4</c> converts,
+    /// instead of writing the FP4 activation rows themselves at prefill sizes (#1126).
+    /// </summary>
+    public static bool NormFp4Copy { get; } = IsNotZero("SHARPLIGHT_NORM_FP4_COPY");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=n</c>: the dual gate / up FP4 GEMM stores its readers' FP4 activation rows (<c>F4_QOUT</c> of
+    /// gemm_fp4_native.cu and <c>fp4_rescale.cu</c>) from n rows on (0: never; default and minimum 65, the 128-column tiles; #1126).
+    /// </summary>
+    public static long? Fp4StoreMinRows { get; } = ReadLong("SHARPLIGHT_FP4_QSTORE_MIN_ROWS");
+
     /// <summary><c>SHARPLIGHT_NATIVE_FP4_MOE=0</c>: keep NVFP4 expert products off the grouped FP4 GEMM (the dense ones keep it).</summary>
     public static bool NativeFp4Moe { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE");
 
@@ -1561,6 +1573,12 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_NORM_THREADS=n</c>: threads per workgroup of the fused row norms (experiments), or null for the default.</summary>
     public static int? RowNormThreads { get; } = ReadInt("SHARPLIGHT_NORM_THREADS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NORM_SUBGROUP_ROWS=n</c>: rows per workgroup of the CUDA row norms over short rows that run one 32-lane subgroup per
+    /// row (#1215; 0 keeps one workgroup per row), or null for the default (<c>GraphLowerer.RowNormSubgroupRows</c>).
+    /// </summary>
+    public static int? RowNormSubgroupRows { get; } = ReadInt("SHARPLIGHT_NORM_SUBGROUP_ROWS");
 
     /// <summary>False (<c>SHARPLIGHT_NORM_WIDE=0</c>): fused row norms of decode-size steps keep 256-thread workgroups instead of 1024.</summary>
     public static bool RowNormWide { get; } = IsNotZero("SHARPLIGHT_NORM_WIDE");

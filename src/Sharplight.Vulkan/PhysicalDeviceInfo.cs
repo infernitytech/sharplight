@@ -364,7 +364,7 @@ internal sealed unsafe class PhysicalDeviceInfo
         bool ada = VendorId == 0x10DE && DeviceId is >= 0x2680 and <= 0x28FF && SubgroupSize == 32;
         bool blackwell = VendorId == 0x10DE && DeviceId is >= 0x2B80 and <= 0x2FFF && SubgroupSize == 32;
 
-        // The transposed subgroup sums: checked bit for bit and timed on Blackwell (#510, benchmarks §283) and Ada (#616, benchmarks §351).
+        // The transposed subgroup sums: checked bit for bit and timed on Blackwell (#510, benchmarks §283) and Ada (#616, benchmarks §355).
         if (ada || blackwell)
         {
             feats.Add(DeviceFeatures.SubgroupSumTree);

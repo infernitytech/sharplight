@@ -34,7 +34,11 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
     private readonly PreTokenizer _splitter;
     private readonly bool _ignoreMerges;
     private readonly bool _normalizeNfc;
+    private readonly bool _prefixSpace; // ByteLevel add_prefix_space: " " before every text fragment that does not start with one
     private readonly (string Text, int Id)[] _specials; // longest first
+    private readonly HashSet<int> _lstrip; // added tokens that absorb the whitespace to their left (HF lstrip)
+    private readonly HashSet<int> _rstrip; // ... and to their right (HF rstrip)
+    private readonly HashSet<int> _singleWord; // added tokens that only match as a whole word (HF single_word)
     private readonly int[] _eogIds;
     private readonly HashSet<int> _eogSet;
     private readonly ConcurrentDictionary<byte[], int[]> _wordCache;
@@ -58,6 +62,7 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
         _splitter = preset.Splitter;
         _ignoreMerges = preset.IgnoreMerges;
         _normalizeNfc = preset.NormalizeNfc;
+        _prefixSpace = data.ByteLevelPrefixSpace ?? false;
 
         int vocab = data.Tokens.Length;
         _tokens = new string[vocab];
@@ -86,6 +91,9 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
 
         _merges = BuildMerges(data.Merges ?? []);
         _specials = SpecialsLongestFirst();
+        _lstrip = SpecialTokens.IdSet(data.LstripIds);
+        _rstrip = SpecialTokens.IdSet(data.RstripIds);
+        _singleWord = SpecialTokens.IdSet(data.SingleWordIds);
         _eogIds = TokenizerSetup.ResolveEndOfGeneration(data, EosId, _types, EogNames, name => _tokenToId.TryGetValue(name, out int id) ? id : null);
         _eogSet = [.. _eogIds];
 
@@ -294,6 +302,12 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
                 else
                 {
                     var raw = text.AsSpan(f.Start, f.Length);
+                    if (_prefixSpace && raw[0] != ' ')
+                    {
+                        // Hugging Face's ByteLevel pre-tokenizer prepends the space to each split left after the added tokens.
+                        raw = string.Concat(" ", raw).AsSpan();
+                    }
+
                     if (_normalizeNfc && !UnicodeNormalizer.IsStable(raw, NormalizationForm.FormC))
                     {
                         EncodeRaw(UnicodeNormalizer.Normalize(raw.ToString(), NormalizationForm.FormC), ref output);
@@ -314,7 +328,11 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
         return output.ToArray();
     }
 
-    /// <summary>Port of llama.cpp's <c>tokenizer_st_partition</c>.</summary>
+    /// <summary>
+    /// Port of llama.cpp's <c>tokenizer_st_partition</c>, including its <c>LLAMA_TOKEN_ATTR_LSTRIP</c> / <c>RSTRIP</c> handling: whitespace
+    /// next to an lstrip / rstrip token (within the fragment) goes into the token. A single_word token only matches where the whole text has no
+    /// word character next to it (Hugging Face's added-token <c>single_word</c>).
+    /// </summary>
     private List<Fragment> Partition(string text, bool parseSpecial)
     {
         var buffer = new List<Fragment> { new(false, 0, text.Length, 0) };
@@ -331,6 +349,9 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
                 continue;
             }
 
+            bool lstrip = _lstrip.Contains(sid);
+            bool rstrip = _rstrip.Contains(sid);
+            bool singleWord = _singleWord.Contains(sid);
             var next = new List<Fragment>(buffer.Count + 4);
             foreach (var frag in buffer)
             {
@@ -341,9 +362,16 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
                 }
                 int pos = frag.Start;
                 int end = frag.Start + frag.Length;
+                int from = pos;
                 while (true)
                 {
-                    int rel = pos < end ? text.AsSpan(pos, end - pos).IndexOf(stext, StringComparison.Ordinal) : -1;
+                    int rel = from < end ? text.AsSpan(from, end - from).IndexOf(stext, StringComparison.Ordinal) : -1;
+                    if (rel >= 0 && singleWord && !SpecialTokens.IsWholeWord(text, from + rel, from + rel + stext.Length))
+                    {
+                        from += rel + 1;
+                        continue;
+                    }
+
                     if (rel < 0)
                     {
                         if (pos < end)
@@ -353,14 +381,21 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
 
                         break;
                     }
-                    int match = pos + rel;
-                    if (match > pos)
+                    int match = from + rel;
+                    int before = lstrip ? SpecialTokens.TrimEndWhitespace(text, pos, match) : match;
+                    if (before > pos)
                     {
-                        next.Add(new(false, pos, match - pos, 0));
+                        next.Add(new(false, pos, before - pos, 0));
                     }
 
                     next.Add(new(true, 0, 0, sid));
                     pos = match + stext.Length;
+                    if (rstrip)
+                    {
+                        pos = SpecialTokens.SkipWhitespace(text, pos, end);
+                    }
+
+                    from = pos;
                 }
             }
             buffer = next;

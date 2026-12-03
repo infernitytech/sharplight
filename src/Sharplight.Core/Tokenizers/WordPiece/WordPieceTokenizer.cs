@@ -75,7 +75,7 @@ internal sealed class WordPieceTokenizer : ITokenizer
         _lowercase = data.Lowercase ?? true;
         _stripAccents = data.StripAccents ?? _lowercase;
         EndOfGenerationIds = EosId is int e ? [e] : [];
-        _specials = new SpecialTokens(_tokens, i => _types[i]);
+        _specials = new SpecialTokens(_tokens, i => _types[i], lstripIds: data.LstripIds, rstripIds: data.RstripIds, singleWordIds: data.SingleWordIds);
     }
 
     /// <inheritdoc/>

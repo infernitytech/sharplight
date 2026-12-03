@@ -50,7 +50,7 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Split-K matvecs sum all of a thread's accumulators in one transposed xor butterfly (<c>MV_XSUM</c>): CUDA C++ (bit-identical to a
     /// WaveActiveSum per value, #77) and SPIR-V where the driver's own subgroup sum is known to be the same tree
-    /// (<see cref="DeviceFeatures.SubgroupSumTree"/>, #510 / #616, benchmarks §283 / §351).
+    /// (<see cref="DeviceFeatures.SubgroupSumTree"/>, #510 / #616, benchmarks §283 / §355).
     /// </summary>
     private bool TransposedMatvecSums => _opt.Target switch
     {
@@ -457,7 +457,7 @@ internal sealed partial class GraphLowerer
         // a nonlinear epilogue).
         // NVFP4 pairs on the block-scaled FP4 MMA: one dual FP4 GEMM with the group in its store.
         var fp4Dual = dualFp8 ? _ => false : EmitDualFp4Gemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
-            a.Inputs[0], x, xStride, rowsPerLead, weightA, weightB, y, N, K, DualEpilogueCudaSource(a, bNode, group, output));
+            a.Inputs[0], x, xStride, rowsPerLead, weightA, weightB, y, N, K, DualEpilogueCudaSource(a, bNode, group, output), output);
         Func<long, bool> nativeDual = _ => false;
         if (!dualFp8 && library && NativeGemmF16 && DualEpilogueCudaSource(a, bNode, group, output) is { } f16Epilogue)
         {
@@ -1745,13 +1745,19 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Adds the macros of a kernel whose workgroups hand results to other workgroups of the launch (<see cref="LoweringOptions.CrossWorkgroupFences"/>):
-    /// on SPIR-V the Vulkan memory model, which its coherent accesses (common.slang, <c>XWG_LOAD</c> / <c>XWG_STORE</c>) need.
+    /// on SPIR-V the Vulkan memory model, which its coherent accesses (common.slang, <c>XWG_LOAD</c> / <c>XWG_STORE</c>) need; on Metal
+    /// (<see cref="DeviceFeatures.CoherentDeviceMemory"/>) <c>coherent(device)</c> accesses and device-scope fences (<c>XWG_FENCE</c>), which
+    /// only kernels written with <c>XWG_FENCE</c> use (split-K decode, #934).
     /// </summary>
     private void AddCrossWorkgroupMacros(Dictionary<string, string> macros)
     {
         if (_opt.Target == ShaderTarget.SpirV)
         {
             macros[SlangCompiler.VulkanMemoryModelMacro] = "1";
+        }
+        else if (_opt.Target == ShaderTarget.Metal)
+        {
+            macros["SL_METAL_COHERENT"] = "1";
         }
     }
 
