@@ -1,5 +1,5 @@
 // PplBench <model> --text file.txt [--provider cuda|vulkan|cpu] [--seq 2048] [--chunk 2048] [--tokens 8192] [--dump out.f16 [--dump-seqs 1]]
-//          [--ids out.ids] [--kv-type f16|q8_0|f8e4m3_b32|...] [--exact-q8 0|1]
+//          [--ids out.ids] [--kv-type f16|q8_0|f8e4m3_b32|...] [--exact-q8 0|1] [--score-from N]
 // PplBench --compare a.f16 b.f16
 // Perplexity of a model on a fixed text through the prompt path: the text's tokens (no special tokens) are cut into sequences of --seq
 // tokens (up to --tokens in all), each a fresh context, fed in steps of --chunk rows with logits for every row (SequenceInput.LogitsRows),
@@ -11,6 +11,8 @@
 // --chunk of a few rows the steps read the cache through the decode kernels instead of the prompt kernels.
 // --exact-q8 1|0: single-row Q8_0 products (--chunk 1) on the f32 / the int-dot matvec (LlmLoadOptions.ExactSingleRowActivations; default: the
 // backend's choice, int-dot on Vulkan, f32 on CUDA).
+// --score-from N counts only the predictions from position N on (the logits of rows N..seq-2), as llama-perplexity does with N = seq / 2
+// (it scores the second half of each context), so the two PPLs compare (#1251).
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight;
@@ -39,6 +41,7 @@ if (Opt("--compare") is { } first)
 int seq = int.Parse(Opt("--seq", "2048")!);
 int chunk = int.Parse(Opt("--chunk", seq.ToString())!);
 int maxTokens = int.Parse(Opt("--tokens", "8192")!);
+int scoreFrom = int.Parse(Opt("--score-from", "0")!);
 using var services = SharplightDefaults.CreateServiceProvider(s => s.AddCudaProvider());
 var loader = services.GetRequiredService<ModelLoader>();
 string? providerName = Opt("--provider");
@@ -96,7 +99,7 @@ for (int s = 0; s < sequences; s++)
             }
 
             argmax.Add(best);
-            if (p + 1 < seq)
+            if (p + 1 < seq && p >= scoreFrom)
             {
                 double sum = 0;
                 for (int v = 0; v < vocab; v++)

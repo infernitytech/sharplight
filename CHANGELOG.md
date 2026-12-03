@@ -10,6 +10,12 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Automatic rows per pass by measured benefit (#1262, docs/benchmarks.md section 365): devices report the rows where prompt passes stop
+  paying (`DeviceInfo.PreferredPrefillRows`), and the automatic choice (`MaxBatchTokens` 0) stays at or below it instead of taking the
+  largest that fits. Metal on unified memory reports 512: from 3B up, 2048-row passes prefill 5-18 % slower per token on the M6. Gemma 4 12B
+  QAT q4_0 served with ctx 8192, 2 slots and q8_0 KV went back from 2048 to 512 rows, −650 MB footprint, with 2,000-token prompts 9 % faster.
+  CUDA, Vulkan and phones (Adreno: still 2048) are unchanged. Set `MaxBatchTokens` / `--batch` to choose the rows yourself.
+
 Text prompts with a projector loaded (#1258): a loaded mmproj no longer slows text-only prefill on Metal. The multimodal decode graph (which
   serving compiles whenever a projector is loaded) gives Gemma 3 / 4's attention a lookahead input for image rows; its passes without image
   rows kept that input in their kernel plan, which ruled out Metal's `fm` flash kernel, so every text prompt ran the per-(head, query) kernel

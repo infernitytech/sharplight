@@ -1,0 +1,50 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 1 MiB, 106.61 W, 2962 MHz, 13801 MHz, 52, P1
+loadavg: 20.85 28.39 27.88 19/5737 731466
+[N=512] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 1 MiB, 106.61 W, 2962 MHz, 13801 MHz, 52, P1
+[N=512] # loadavg: 20.85 28.39 27.88 47/5739 731477
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 32110 MiB):
+  Device 0: NVIDIA GeForce RTX 5090, compute capability 12.0, VMM: yes, VRAM: 32110 MiB
+load_backend: loaded CUDA backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-cpu-haswell.so
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 32110 MiB):
+  Device 0: NVIDIA GeForce RTX 5090, compute capability 12.0, VMM: yes, VRAM: 32110 MiB
+load_backend: loaded CUDA backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-cpu-haswell.so
+[N=4096] # gpu util,memused,power,smclk,memclk,temp,pstate: 69 %, 1 MiB, 534.83 W, 2865 MHz, 13801 MHz, 59, P1
+[N=4096] # loadavg: 23.16 28.63 27.96 34/5742 731757
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 32110 MiB):
+  Device 0: NVIDIA GeForce RTX 5090, compute capability 12.0, VMM: yes, VRAM: 32110 MiB
+load_backend: loaded CUDA backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-cpu-haswell.so
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 32110 MiB):
+  Device 0: NVIDIA GeForce RTX 5090, compute capability 12.0, VMM: yes, VRAM: 32110 MiB
+load_backend: loaded CUDA backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-cpu-haswell.so
+[N=16384] # gpu util,memused,power,smclk,memclk,temp,pstate: 75 %, 1 MiB, 524.89 W, 2887 MHz, 13801 MHz, 60, P1
+[N=16384] # loadavg: 22.04 28.02 27.78 17/5720 732034
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 32110 MiB):
+  Device 0: NVIDIA GeForce RTX 5090, compute capability 12.0, VMM: yes, VRAM: 32110 MiB
+load_backend: loaded CUDA backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-cpu-haswell.so
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 32110 MiB):
+  Device 0: NVIDIA GeForce RTX 5090, compute capability 12.0, VMM: yes, VRAM: 32110 MiB
+load_backend: loaded CUDA backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-cpu-haswell.so
+[N=32768] # gpu util,memused,power,smclk,memclk,temp,pstate: 25 %, 1 MiB, 456.58 W, 2925 MHz, 13801 MHz, 57, P1
+[N=32768] # loadavg: 20.78 27.17 27.50 29/5730 732354
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 32110 MiB):
+  Device 0: NVIDIA GeForce RTX 5090, compute capability 12.0, VMM: yes, VRAM: 32110 MiB
+load_backend: loaded CUDA backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-cpu-haswell.so
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 32110 MiB):
+  Device 0: NVIDIA GeForce RTX 5090, compute capability 12.0, VMM: yes, VRAM: 32110 MiB
+load_backend: loaded CUDA backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/.local/share/llama.cpp/runtime.llama-b12948-cuda12/libggml-cpu-haswell.so
