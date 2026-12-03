@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text;
 using Sharplight.Audio;
 using Sharplight.Models;
 using Sharplight.Tasks;
@@ -9,8 +10,8 @@ namespace Sharplight.Speech;
 /// <summary>
 /// The <see cref="ISpeechRecognizer"/> of speech models with a frame-aligned decoder (CTC heads and transducers such as Parakeet): a recording
 /// up to the encoder's bound (e.g. 30 s) is one window of features over the whole recording, without padding; longer recordings run in
-/// overlapping windows cut at quiet points (<see cref="FrameWindowing"/>, each word kept by one window), each with the features of its own
-/// audio. Per window the encoder runs and the decoding on the host — CTC greedy or prefix beam search
+/// overlapping windows cut at quiet points (<see cref="FrameWindowing"/>, each word kept by one window: <see cref="FrameWordMerge"/>), each
+/// with the features of its own audio. Per window the encoder runs and the decoding on the host — CTC greedy or prefix beam search
 /// (<see cref="SpeechRecognitionOptions.BeamSize"/>), greedy RNN-T or TDT. Each window becomes one
 /// segment whose times are those of its first and last kept token (the stretch between its cuts without timestamps); with
 /// <see cref="TimestampGranularity.Word"/> the words carry the times of their tokens. The graphs compile on the first request. One request
@@ -21,7 +22,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
     /// <summary>The word-start marker of SentencePiece vocabularies.</summary>
     private const char WordStart = '▁';
 
-    /// <summary>How far two windows' emissions of one word may lie apart (see <see cref="KeepWords"/>).</summary>
+    /// <summary>How far two windows' emissions of one word may lie apart (see <see cref="FrameWordMerge"/>).</summary>
     private const double JitterSeconds = 0.25;
 
     private readonly TaskModel _model;
@@ -118,12 +119,15 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
 
             var samples = audio.ConvertTo(SampleRate, 1).Samples;
             int hop = _features.HopLength;
-            var state = new WindowState();
+            var state = new WindowState
+            {
+                Merge = new FrameWordMerge((long)Math.Round(JitterSeconds * SampleRate / hop), _settings.RowFrames),
+            };
             if (samples.Length / hop <= encoder.MaxFrames)
             {
                 var features = await Task.Run(() => _features.Extract(samples.Span), cancellationToken).ConfigureAwait(false);
                 int content = Math.Max(Math.Min(features.Frames, samples.Length / hop), 1);
-                var segment = await Task.Run(() => RecognizeWindow(encoder, features, 0, new FrameWindow(0, content, int.MaxValue), state, options, cancellationToken),
+                var segment = await Task.Run(() => RecognizeWindow(encoder, features, 0, new FrameWindow(0, content, int.MaxValue, int.MaxValue), state, options, cancellationToken),
                     cancellationToken).ConfigureAwait(false);
                 if (segment is not null)
                 {
@@ -201,9 +205,9 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
             return null;
         }
 
-        // The window's own stretch: from the previous cut to its cut (or its end), so that segments without timestamps follow each other.
+        // The window's own stretch: from the previous keep boundary to its own (or its end), so that segments without timestamps follow each other.
         double first = Math.Max(seek, from) * frameSeconds;
-        double last = Math.Min((long)seek + frames, window.Cut) * frameSeconds;
+        double last = Math.Min((long)seek + frames, window.Keep) * frameSeconds;
         bool timestamps = options.Timestamps != TimestampGranularity.None;
         double start = timestamps ? Math.Max(offset + (tokens[0].Row * rowSeconds), state.End) : first;
         double end = timestamps ? offset + ((tokens[^1].Row + tokens[^1].Rows) * rowSeconds) : last;
@@ -222,22 +226,17 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
         };
     }
 
-    // The tokens of the words this window keeps: those starting at or after the previous window's threshold and before the cut (whole words,
-    // a word's later tokens may lie past the cut). The next window keeps words starting from the cut, or from JitterSeconds after the end of
-    // this window's last kept word when that is earlier: a word the windows place on different sides of the cut appears once (the two
-    // windows' emissions of one word differ by a few rows), and one this window places after the cut but the next one before it is not lost.
-    // When the last kept word runs past the cut (a cut inside a word: a stop closure can be quieter than a noisy pause), the next window keeps
-    // words from that word's end less one row, so the remainder it hears at its start is not a second copy.
+    // The tokens of the words this window keeps (whole words; FrameWordMerge picks them across windows), after those of the previous
+    // window's words it skipped at its start.
     private List<AlignedToken> KeepWords(List<AlignedToken> tokens, FrameWindow window, WindowState state)
     {
-        if (state.Threshold <= 0 && window.Cut == int.MaxValue)
+        state.Cut = window.Keep;
+        if (window.Start == 0 && window.Keep == int.MaxValue)
         {
             return tokens;
         }
 
-        var kept = new List<AlignedToken>(tokens.Count);
-        long lastStart = -1;
-        long lastEnd = -1;
+        var words = new List<FrameWord>();
         int first = 0;
         for (int i = 1; i <= tokens.Count; i++)
         {
@@ -247,22 +246,49 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
             }
 
             long start = window.Start + ((long)tokens[first].Row * _settings.RowFrames);
-            if (start >= state.Threshold && start < window.Cut)
-            {
-                kept.AddRange(tokens.GetRange(first, i - first));
-                lastStart = start;
-                lastEnd = window.Start + ((long)(tokens[i - 1].Row + tokens[i - 1].Rows) * _settings.RowFrames);
-            }
-
+            long end = window.Start + ((long)(tokens[i - 1].Row + tokens[i - 1].Rows) * _settings.RowFrames);
+            string text = _tokenizer.Decode(tokens.GetRange(first, i - first).Select(t => t.Token).ToArray(), skipSpecial: true);
+            words.Add(new FrameWord(first, i - first, start, end, WordKey(text)));
             first = i;
         }
 
-        state.Cut = window.Cut;
-        long jitter = (long)Math.Round(JitterSeconds * SampleRate / _features.HopLength);
-        state.Threshold = lastStart < 0 ? window.Cut
-            : lastEnd > window.Cut ? (int)Math.Max(window.Cut, lastEnd - _settings.RowFrames)
-            : (int)Math.Min(lastEnd + jitter, window.Cut);
+        var (from, count, borrowed) = state.Merge.Keep(words, window.Keep, (long)window.Start + window.Frames);
+        var kept = new List<AlignedToken>();
+        foreach (var word in borrowed)
+        {
+            // The previous window's tokens of a word this window skipped, its rows moved to this window's start (the word starts after it).
+            foreach (var token in state.Previous.GetRange(word.First, word.Count))
+            {
+                long frame = state.PreviousStart + ((long)token.Row * _settings.RowFrames);
+                kept.Add(token with { Row = (int)Math.Max(0, (frame - window.Start) / _settings.RowFrames) });
+            }
+        }
+
+        state.Previous = tokens;
+        state.PreviousStart = window.Start;
+        if (count > 0)
+        {
+            int begin = words[from].First;
+            var last = words[from + count - 1];
+            kept.AddRange(tokens.GetRange(begin, last.First + last.Count - begin));
+        }
+
         return kept;
+    }
+
+    // A word's text in lower case without punctuation (the two windows of a word may punctuate or capitalize it differently).
+    private static string WordKey(string text)
+    {
+        var key = new StringBuilder(text.Length);
+        foreach (char c in text)
+        {
+            if (char.IsLetterOrDigit(c))
+            {
+                key.Append(char.ToLowerInvariant(c));
+            }
+        }
+
+        return key.ToString();
     }
 
     // SentencePiece pieces start a word with their marker; character vocabularies have a space token.
@@ -296,13 +322,18 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
         return words;
     }
 
-    // What one window passes to the next: where its words ended in frames (Cut: the stretch it covered, Threshold: where the next window's
-    // words may start) and in seconds (End: its segment's end).
+    // What one window passes to the next: the stretch it covered in frames (Cut: its keep boundary), which words the next one keeps (Merge),
+    // its decoded tokens and first frame (Previous, PreviousStart: words the next one skipped are borrowed from them) and where its segment
+    // ended in seconds (End).
     private sealed class WindowState
     {
         public int Cut { get; set; }
 
-        public int Threshold { get; set; }
+        public required FrameWordMerge Merge { get; init; }
+
+        public List<AlignedToken> Previous { get; set; } = [];
+
+        public int PreviousStart { get; set; }
 
         public double End { get; set; }
     }
