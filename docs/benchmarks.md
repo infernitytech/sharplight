@@ -39772,3 +39772,57 @@ python3 -I bench/results/s1253/parse.py bench/results/s1253/rows sl_512x8 4
 SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH=1 SHARPLIGHT_DELTA_OUT_BF16=0|1 dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll \
   -method Sharplight.Vulkan.Tests.BenchTests.DeltaRuleIntoGatedNorm
 ```
+
+## 401. Safetensors weight formats on Metal (#1314, #1294 finding): the kernels were at bandwidth, the bytes were not — symmetric W4A16 read as Q4_0 (5.0 → 4.5 bits per weight) and quantized checkpoints' 16-bit output heads stored as Q8_0; Gemma 4 E4B W4A16 decode 35.2 → 44.7 tok/s (0.84x → 1.07x Q4_K_M), FP8-dynamic 25.4 → 28.4 (0.94x → 1.05x Q8_0), PPL unchanged (Apple M6, Metal) (2026-12-04)
+
+§378 / #1294 measured google/gemma-4-E4B-it-qat-w4a16-ct (compressed-tensors int4, group 32, symmetric) at 35.0 tok/s decode against
+42.0 for Sharplight's own Q4_K_M, and axteam/gemma-4-E4B-it-FP8-dynamic (E4M3, per-channel scales) at 25.0 against Q8_0's 27.0.
+
+### 401.1 Where the time went
+
+Decode profiles (`SHARPLIGHT_MTL_PROFILE=1 sharplight <model> --provider metal --bench 512 --ctx 640`, 64 steps; FP8 with
+`SHARPLIGHT_MTL_PREFAULT_LOCK=0 SHARPLIGHT_MTL_NO_COPY=0`, #1307):
+
+| kernel (per step) | W4A16 | Q4_K_M | FP8-dynamic | Q8_0 |
+|---|---|---|---|---|
+| gate / up [2560→10240]x2, fused GeluTanh | q4z_g32 222 µs (148 GB/s) | q4_k 227 µs (130 GB/s) | f8e4m3_b128r 364 µs (149 GB/s) | — |
+| output head [2560→262144] | **bf16 8.9 ms** (151 GB/s) | q4_k 2.8 ms | **bf16** (as W4A16) | q8_0 |
+
+Every matvec already ran at the M6's ~150 GB/s, Q4Z / FP8 at least as close to it as the K-quants (the #1051 split-K layout covers
+all of them; `matvec_sk`, Apple 10 defaults). The gap was bytes: both checkpoints keep the tied embedding / head in bf16
+(1.34 GB per token, a third of the W4A16 step), and Q4Z_G32 carries an f16 zero point in each 32-value block (20 bytes,
+5.0 bits per weight) that a symmetric checkpoint never needs.
+
+### 401.2 What changed
+
+- **Symmetric Q4Z / Q8Z as Q4_0 / Q8_0 on Metal.** The HF integer importers mark weights whose zero points are all 2^(bits-1)
+  (compressed-tensors without `weight_zero_point`, GPTQ `sym`, Marlin; internal `WeightInfo.SymmetricZero`). Metal's lowering
+  (`LoweringOptions.SymmetricZeroBlocks`) reads such Q4Z_G32 / Q8Z_G32 weights through `SymmetricBlockSource` as Q4_0 / Q8_0 blocks:
+  the same values (Q4_0: d · (q − 8)), 18 instead of 20 bytes per block. Uploaded weights 2.49 → 2.24 GB. CUDA keeps Q4Z_G32,
+  whose native MMQ prompt GEMM (#1330) has no Q4_0 form. `SHARPLIGHT_MTL_SYMMETRIC_BLOCKS=0` turns it off.
+- **Quantized checkpoints' output heads as Q8_0** (human decision on #1314: automatic, with opt-out). When a Hugging Face checkpoint
+  has block-quantized matrix weights and keeps `lm_head` (or the tied token embedding) in 16 / 32 bits, the importer stores the head as
+  Q8_0 (llama.cpp's reference quantizer, converted row by row while read; `HfQuantizedHead`), on every provider.
+  `HuggingFaceImportOptions.QuantizeOutputHead = false` / `SHARPLIGHT_HF_QUANTIZED_HEAD=0` keeps it. W4A16 head 8.9 → ~4.7 ms per token.
+
+### 401.3 Results
+
+`bench/results/s1310/ctx.sh` (§364 protocol: ppN from an empty cache at 2,048 rows per pass, tgN = 64 decode steps at depth N),
+Apple M6 16 GB, main c8f118e08 + this change, tok/s. "Before" = the same build with `SHARPLIGHT_HF_QUANTIZED_HEAD=0
+SHARPLIGHT_MTL_SYMMETRIC_BLOCKS=0` (512 / 4K), and §378 / #1294 at 16K / 32K.
+
+| checkpoint | decode tg512 / 4K / 16K / 32K before | after | reference (same build) | after / reference |
+|---|---|---|---|---|
+| W4A16 (google qat-w4a16-ct) | 35.2 / 34.1 / 31.4 / 28.3 | 44.7 / 43.2 / 38.8 / 34.3 | Q4_K_M 41.7 / 40.4 / 36.3 / 31.9 | 1.07 / 1.07 / 1.07 / 1.08 |
+| FP8-dynamic (axteam) | 25.4 / 25.0 | 28.4 / 27.8 | Q8_0 27.2 / 26.5 | 1.05 / 1.05 |
+
+Each part alone, W4A16 tg512: Q4_0 blocks only 37.7, Q8_0 head only 41.3, both 44.7.
+
+Prefill: both formats already take the #1310 `gemm_sg` tensor-op path (with #1317's pruned KV-shared layers). W4A16 pp512 / 4K / 16K
+/ 32K = 3,005 / 2,916 / 2,390 / 1,809 tok/s (1.09 / 1.09 / 1.15 / 1.04x of Q4_K_M's 2,756 / 2,679 / 2,075 / 1,748, and 1.22 / 1.08 /
+1.15 / 1.12x of vllm-metal's MLX 4-bit from #1294: 2,465 / 2,705 / 2,081 / 1,610); FP8 pp512 / 4K 2,828 / 2,722 (Q8_0 2,738 / 2,669).
+No separate prompt kernel was needed.
+
+Quality: W4A16 PplBench (`--seq 2048 --chunk 2048 --tokens 8192 --score-from 1024`, Metal, on a fixed 8,192-token text from the
+repository's docs, as wikitext-2 was not on the host) PPL 14.6919 with the bf16 head, 14.6490 with the Q8_0 head. Greedy chat answers
+are unchanged (W4A16 identical text; FP8 identical text with the head on and off).

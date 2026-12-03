@@ -92,7 +92,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   a new mapping with its own per-layer table belongs there and in `GgufLayerNamesTests.Architectures`.
   The pre-mainline `zaya` fork renumbers blocks (#413, `GgufLayerNames.BlockGgufNames` / `BlockCanonicalName` → `ZayaGgufMapping`): layer i's
   attention is `blk.2i`, its MoE `blk.2i+1`; `attention.v` is written under both `cca_val_proj1` / `cca_val_proj2` (same input), both read back into it.
-- Output heads of quantized HF checkpoints (#1314, benchmarks §399): `HfQuantizedHead` re-encodes a 16 / 32-bit `lm_head.weight` (or the tied
+- Output heads of quantized HF checkpoints (#1314, benchmarks §401): `HfQuantizedHead` re-encodes a 16 / 32-bit `lm_head.weight` (or the tied
   `token_embedding.weight`) as Q8_0 (llama.cpp's reference quantizer, row by row while read) when another matrix weight of the checkpoint is
   block-quantized; `HuggingFaceImportOptions.QuantizeOutputHead` (default true, human decision on #1314) / `SHARPLIGHT_HF_QUANTIZED_HEAD=0|1`.
   Tests comparing a quantized tiny checkpoint's logits against a bf16-head reference must expect Q8_0-level head error or turn it off.

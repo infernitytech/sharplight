@@ -16,6 +16,13 @@ Int4 group-scale weights on CUDA's int8 MMA GEMM (#1330, benchmarks §399): GPTQ
   tokens (3,557 → 6,062 tok/s at 512), Gemma 4 E4B QAT W4A16 1.38-1.54x; decode unchanged. `mmq.slang` reads both formats too.
   `SHARPLIGHT_NATIVE_MMQ_FORMATS` lists without `q4z_g32` / `q4z_g128` restore the old path.
 
+Quantized safetensors checkpoints decode faster (#1314, benchmarks §401): when a Hugging Face checkpoint's matrix weights are quantized
+  (W4A16, FP8, NVFP4, GPTQ, AWQ, ...) and it keeps `lm_head` (or the tied embedding) in 16 bits, the importer now stores the head as Q8_0,
+  as llama.cpp's converted GGUFs do (`HuggingFaceImportOptions.QuantizeOutputHead`, default true; `SHARPLIGHT_HF_QUANTIZED_HEAD=0` keeps it).
+  On Metal, symmetric int4 / int8 weights (compressed-tensors without a zero point, GPTQ `sym`) run as Q4_0 / Q8_0 blocks, the same
+  values in fewer bytes. Gemma 4 E4B decode on the M6: W4A16 35.2 → 44.7 tok/s (1.07x Q4_K_M), FP8-dynamic 25.4 → 28.4 (1.05x Q8_0);
+  PPL unchanged.
+
 Metal reads only 16-byte aligned weights in place (#1344): the zero-copy wrap of memory-mapped model files (#940) bound every weight at
   its file offset, and safetensors does not align tensors (a 2-byte bf16 scalar shifts every tensor behind it), so the kernels' vector loads
   read misaligned weights wrong without an error. unsloth/gemma-4-E4B-it-NVFP4 gave garbage on Metal (prompt top-1 " designed" 6.2 instead

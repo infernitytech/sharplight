@@ -40,6 +40,10 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
 
 ### Changed behavior and defaults
 
+- **Output heads of quantized Hugging Face checkpoints** (#1314): a checkpoint with block-quantized matrix weights whose `lm_head` (or tied
+  token embedding) is F32 / F16 / BF16 now loads that head as Q8_0 on every provider, so its logits differ from the 16-bit head at Q8_0
+  rounding level (Gemma 4 E4B W4A16: PPL 14.69 → 14.65). Set `HuggingFaceImportOptions.QuantizeOutputHead = false` (or
+  `SHARPLIGHT_HF_QUANTIZED_HEAD=0`) to keep the checkpoint's head, e.g. when comparing logits against transformers.
 - **Hosting reserve per device** (#1333, follows #1297): with no `reserve` configured, the host (`ModelHost` admission, `PlanFit` /
   `FitPlanner`, the `auto` placement, split weights, `DeviceStatus.AvailableBytes`) keeps each device's `DeviceInfo.PlacementReserveBytes`
   free (512 MiB on unified-memory Metal) instead of a flat 1 GiB, as the engine's own loads do; other devices keep 1 GiB. A configured
