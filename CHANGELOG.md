@@ -10,6 +10,12 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Metal few-row matmuls, per-block form round 2 (#949, docs/benchmarks.md section 357): `matvec_mma` builds half A fragments from the raw quants
+  now also in its one-tile form (3-8 rows) for Q4_0 and Q4_K. Q4_K folds its 6-bit sub-block scales into the fragments, so one tile covers a
+  sub-block pair. Q4_0's 4-row steps run this kernel instead of the single-row bucket, which keeps 3 rows. Q8_0 weights that are not repacked
+  take the two-tile form (9-16 rows). Per step on an M6: Gemma 4 12B QAT 4 / 8 rows −10 % / −2 %, Llama-3.1-8B Q4_K_M 3-4 rows −3 %,
+  Qwen3-0.6B Q4_K_M 3-8 rows −2.5 %. Per-format A/B: `SHARPLIGHT_MV_MACROS=MM_BLK_ONE=n,MM_BLK_TWO=n`.
+
 Studio credits third-party software (#1243): *Settings > Data and about* lists the libraries Studio ships or is built on (use,
   license, website) and links the repository's notices; the About dialog has a *Credits* button.
 
