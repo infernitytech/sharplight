@@ -6,8 +6,8 @@ using Sharplight.Runtime;
 using Sharplight.Samples;
 using Sharplight.Tasks;
 using Sharplight.Video;
-using Sharplight.VideoGeneration;
 using Sharplight.Vision;
+using Sharplight.VideoGeneration;
 
 namespace Sharplight.GenerateVideo;
 

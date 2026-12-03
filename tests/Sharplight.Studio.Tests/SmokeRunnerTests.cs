@@ -3,11 +3,11 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Sharplight.Hub;
 using Sharplight.ModelFeed.Index;
 using Sharplight.ModelFeed.Resolution;
-using Sharplight.Speech;
 using Sharplight.Studio.Services;
 using Sharplight.Studio.Services.Feed;
 using Sharplight.Studio.Services.Smoke;
 using Sharplight.Studio.Tests.Fakes;
+using Sharplight.Speech;
 
 namespace Sharplight.Studio.Tests;
 

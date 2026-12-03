@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Architectures;
+using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Package;

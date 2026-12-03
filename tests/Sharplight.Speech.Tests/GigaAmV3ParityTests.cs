@@ -1,6 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
-using Sharplight.Architectures;
 using Sharplight.Audio;
+using Sharplight.Architectures;
 using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Runtime;
