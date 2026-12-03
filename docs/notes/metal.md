@@ -105,6 +105,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   16-key halves was slower; a whole SIMD-group per score row made 32-key tiles slow (`FMT_LPR` is at most 16); 32-key tiles at head size 512
   stay 2x slower (open). The scratch offsets (`AttentionPlan.Frag8QueryOffset` / `Frag8KvOffset`) sit behind the split partials, which stay
   live across the `fm` launch of a mixed step. `bench/results/s910/attn.sh` measures a pass (attention, conversion share, pp2048).
+  Lookahead attention (#1258): `LowerAttention` lowers the passes without image rows with `plan.With(lookahead: null, ...)`, because
+  `Frag8Flash` rules out any plan carrying a lookahead outside `EmitLookaheadAttention`. With a projector loaded, serving runs every text
+  prompt on the multimodal graph, so a plan that keeps the lookahead silently costs text prefill (Gemma 4 12B: 1/3).
+  `MetalCodeTests.LookaheadAttentionKeepsThePlainFlashKernelsForTextPasses` guards it. Reproduce with `BatchBench --mmproj <f> --media --mixed 0+1422 --profile 0`.
   `gemm_sg`'s simdgroup form (#788, benchmarks §310; what M1-M4 run, `SHARPLIGHT_GEMM_TM=0` on the M6): 128 x 32 tiles (64 x 64 where they pad
   fewer rows, `SmallMatrixTileFor`), contiguous 8x8 staging, double-buffered; tile / layout / buffering only reorder work, never sums, so outputs
   stay bit-identical across them. Kernel experiments: `SHARPLIGHT_GEMM_SG_MACROS` (e.g. `SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0` = the old form) and

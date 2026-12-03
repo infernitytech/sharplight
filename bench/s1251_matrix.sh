@@ -1,5 +1,5 @@
 #!/bin/bash
-# #1251 context matrix (docs/benchmarks.md section 362): Qwen3.8-27B dense and the 35B-A3B MoE on every backend at several
+# #1251 context matrix (docs/benchmarks.md section 364): Qwen3.8-27B dense and the 35B-A3B MoE on every backend at several
 # context sizes, Sharplight against llama.cpp (same GGUF) and vLLM (same safetensors checkpoint), under one fixed protocol.
 #
 # usage: s1251_matrix.sh <engine> <name> <model> [extra engine args...]
