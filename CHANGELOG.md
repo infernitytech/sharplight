@@ -26,6 +26,11 @@ Narrow f16 products at prompt sizes on CUDA (#1283, benchmarks §371): products 
   split-K GEMM and its reduction. RTX 4090 at 2,048 rows: [5120 → 96] 34.1 → 27.6 µs, [1024 → 32] 15.1 → 7.2 µs; Qwen3.5-0.8B 2,048-row step
   19.79 → 19.70 ms GPU. `SHARPLIGHT_NATIVE_F16_NARROW=0` turns it off.
 
+Gated DeltaNet conv input at prefill sizes under `MatrixPrecision.Reduced` (#1305, benchmarks §374): on CUDA FP8 (Ada) the in-projection
+  GEMM read only by the causal conv stores its output as bf16 from 65-row steps on, and every conv kernel (walk, token-parallel, state) loads
+  it so. RTX 4090 at 2,048 rows: 27B-shaped `conv1d_tokens` 119.8 → 74.6 µs, in-projection 834 → 817 µs; Qwen3.5-0.8B-FP8 step 13.55 →
+  13.30 ms GPU. Blackwell's tensor-copy / multi-output in-projection keeps f32 (#1300). `SHARPLIGHT_CONV_IN_BF16=0` turns it off.
+
 Gated DeltaNet v at prefill sizes under `MatrixPrecision.Reduced` (#1248, benchmarks §372): the causal conv stores the delta rule's v as bf16
   from 17-row steps on and every delta rule kernel loads it so; the chunked rule also takes one f16 part under every Reduced activation
   precision. Qwen3.8-27B layer at 2,048 rows on the RTX 5090: `conv1d_tokens` 90 → 76 µs, state pass 96 → 93 µs. `SHARPLIGHT_CONV_V_BF16=0` turns it off.
