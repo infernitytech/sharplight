@@ -85,6 +85,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `Bf16NormInputs`). Every writer of the output at such a step must store bf16, in every form (chunked, token by token for short
   batches / runs, rollback), or the forms stop rounding at one point; `CheckBf16Planes` throws when a planned plane got no bf16 reader.
   `SHARPLIGHT_DELTA_OUT_BF16=0` off; `DeltaOutputBf16Tests`, `RecurrentFormInvarianceTests.GatedDeltaRuleIntoFp8GatedNorm`.
+  The z gate (#1247): a weight matmul whose only reader is a reshape read only inside such a norm group (`GemmOutputBf16MinRows`;
+  `Bf16NormInputs` matches views of a plane by root, same bytes, dense) stores bf16 where its GEMM can: so far only the single-matrix
+  tiles of gemm_fp8_native.cu (`Y16_MIN`, CUDA FP8 without tensor copies = Ada), from 65 rows (above its decode form). Kernels that store
+  bf16 go into `_bf16StoreKernels`; `GuardBf16Writers` (in `Emit`) makes every other launch of the matmul writing the plane throw if it
+  would run from the plane's rows on — so a new writer path (TMA tiles, stream-K, multi-output forms, split-K, f16 native) must either
+  store bf16 and register its kernel, or the plan must not be made for it. `SHARPLIGHT_GEMM_OUT_BF16=0` off; `GemmOutputBf16Tests`.
   Narrow sibling products (#1214): `NarrowProductMerging` (Core, run by `CompiledModel.CompilePlaced` before weight splitting) joins
   `MatMul`s of one x over F32 / F16 / BF16 weights of one K, each under 128 rows (a GDN layer's β / α), into one product over the
   concatenated rows plus a `Slice` per member (merged weights cached per source tuple, so prompt / decode compilations share one buffer;

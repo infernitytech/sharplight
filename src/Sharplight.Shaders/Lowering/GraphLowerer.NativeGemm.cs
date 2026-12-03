@@ -191,12 +191,12 @@ internal sealed partial class GraphLowerer
     /// <paramref name="minRows"/> to <paramref name="maxRows"/> rows: one per token tile height (<see cref="NativeFp8TileRows"/>).
     /// </summary>
     private KernelVariant[] NativeFp8Variants(long n, long k, string? dualEpilogue, long xcap, long minRows, long maxRows, Func<Bindings, long> rows,
-        bool uniformScales = false, bool? streamK = null)
+        bool uniformScales = false, bool? streamK = null, long y16Min = 0)
     {
         bool dual = dualEpilogue is not null;
         int decodeColumns = NativeFp8DecodeColumns;
-        bool decodeForm = decodeColumns != NativeFp8Tile && minRows <= 64;
-        bool Decode(long r) => decodeForm && r <= 64;
+        bool decodeForm = decodeColumns != NativeFp8Tile && minRows <= NativeFp8DecodeFormMaxRows;
+        bool Decode(long r) => decodeForm && r <= NativeFp8DecodeFormMaxRows;
         var used = new SortedSet<int>();
         for (long r = minRows; r <= maxRows; r += 64)
         {
@@ -209,6 +209,11 @@ internal sealed partial class GraphLowerer
             bool Serves(Bindings b) => rows(b) >= minRows && !Decode(rows(b)) && NativeFp8TileRows(rows(b), n, k, dual) == tileRows;
             if (tileRows == NativeFp8Tile && NativeFp8TensorCopies)
             {
+                if (y16Min > 0)
+                {
+                    throw new InvalidOperationException("gemm_fp8_tma.cu does not store bf16 outputs.");
+                }
+
                 return streamK is true && !NativeFp8StreamKUsed(n, k, minRows, maxRows)
                     ? [] : NativeFp8TmaVariants(n, k, dualEpilogue, xcap, Serves, rows, uniformScales: uniformScales, streamK: streamK);
             }
@@ -218,7 +223,7 @@ internal sealed partial class GraphLowerer
                 return [];
             }
 
-            return [NativeFp8Variant(n, k, dualEpilogue, xcap, tileRows, NativeFp8Tile, Serves, rows)];
+            return [NativeFp8Variant(n, k, dualEpilogue, xcap, tileRows, NativeFp8Tile, Serves, rows, y16Min: y16Min)];
         }).ToList();
         if (decodeForm && streamK is not true)
         {
@@ -235,6 +240,9 @@ internal sealed partial class GraphLowerer
 
         return [.. variants];
     }
+
+    /// <summary>Most rows the hand-written FP8 GEMM's decode form (<see cref="NativeFp8DecodeColumns"/>, one 64-row token tile) serves.</summary>
+    private const long NativeFp8DecodeFormMaxRows = 64;
 
     /// <summary>
     /// Weight rows per tile of the hand-written FP8 GEMM's decode form: batches of at most 64 rows (one token tile) on 64-row weight
@@ -271,13 +279,24 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// A launch variant of <c>gemm_fp8_native.cu</c> with tiles of <paramref name="tileRows"/> tokens and <paramref name="columns"/> weight
-    /// rows, with the <paramref name="extra"/> macros (the multi-output form's).
+    /// rows, with the <paramref name="extra"/> macros (the multi-output form's); with <paramref name="y16Min"/> it stores its output as bf16
+    /// at steps of that many rows or more (<c>Y16_MIN</c>, #1247; see <see cref="GemmOutputBf16MinRows"/>).
     /// </summary>
     private KernelVariant NativeFp8Variant(long n, long k, string? dualEpilogue, long xcap, int tileRows, int columns, Func<Bindings, bool> serves,
-        Func<Bindings, long> rows, IReadOnlyDictionary<string, string>? extra = null)
+        Func<Bindings, long> rows, IReadOnlyDictionary<string, string>? extra = null, long y16Min = 0)
     {
         bool dual = dualEpilogue is not null;
+        if (y16Min > 0 && (dual || extra is not null))
+        {
+            throw new InvalidOperationException("gemm_fp8_native.cu stores bf16 outputs only in its single-matrix form.");
+        }
+
         var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("XCAP", xcap), ("F8N_BM", tileRows), ("DUAL", dual ? 1 : 0));
+        if (y16Min > 0)
+        {
+            macros["Y16_MIN"] = y16Min.ToString(CultureInfo.InvariantCulture);
+        }
+
         foreach (var (name, value) in extra ?? new Dictionary<string, string>())
         {
             macros[name] = value;
@@ -295,6 +314,11 @@ internal sealed partial class GraphLowerer
         int stages = tileRows == 64 ? 4 : 3;
         var kernel = _compiler.CompileCuda("gemm_fp8_native.cu", dualEpilogue ?? "", "gemm_fp8_native", NativeFp8Threads, stages * (tileRows + columns) * 132,
             _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
+        if (y16Min > 0)
+        {
+            _bf16StoreKernels.Add(kernel);
+        }
+
         return new KernelVariant(serves, kernel, b => new Grid(Grid.Div(rows(b), tileRows), Grid.Div(n, dual ? columns / 2 : columns)));
     }
 

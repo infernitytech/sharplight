@@ -25,8 +25,11 @@
 // into y_2; a block's weight tile lies in one matrix (MULTI_O1, MULTI_O2 multiples of 128), so each output sums its K blocks as the
 // matrix's own launch would.
 //
+// Y16_MIN (#1247; single-matrix form only): at steps of Y16_MIN rows or more, y is stored as bf16 (rounded to nearest even) in the first
+// half of its bytes, element e as 16-bit word e (Y_STRIDE == N), for the fused row norm that loads it so (RowNormKernelSource.Bf16Inputs).
+//
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, XCAP, F8N_BM (default 128), F8N_BN, DUAL, F8N_EPI2 (DUAL), MULTI, MULTI_O1,
-// MULTI_O2. Requires K % 512 == 0 (16-byte aligned rows of K + K / 32 bytes), N % 128 == 0, XCAP % 128 == 0 and an even Y_STRIDE. Grid:
+// MULTI_O2, Y16_MIN. Requires K % 512 == 0 (16-byte aligned rows of K + K / 32 bytes), N % 128 == 0, XCAP % 128 == 0 and an even Y_STRIDE. Grid:
 // x = token tiles, y = weight tiles.
 #ifndef DUAL
 #define DUAL 0
@@ -43,6 +46,12 @@
 #endif
 #if MULTI && DUAL
 #error "gemm_fp8_native: MULTI with DUAL"
+#endif
+#ifndef Y16_MIN
+#define Y16_MIN 0
+#endif
+#if Y16_MIN && (MULTI || DUAL)
+#error "gemm_fp8_native: Y16_MIN with MULTI or DUAL"
 #endif
 // Weight rows per block: 128, or 64 for decode batches (twice the blocks for the same weights, so the last wave is shorter).
 #ifndef F8N_BN
@@ -134,6 +143,16 @@ static __device__ __forceinline__ void f8n_mma(float* c, const f8n_u32* a, f8n_u
                  : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
 }
+
+#if Y16_MIN
+// f32 -> bf16, rounded to nearest even (PTX: NVRTC compiles this file without the fp16 headers).
+static __device__ __forceinline__ f8n_u32 f8n_f2bf(float x)
+{
+    unsigned short r;
+    asm("{ .reg .b16 t; cvt.rn.bf16.f32 t, %1; mov.b16 %0, t; }" : "=h"(r) : "f"(x));
+    return r;
+}
+#endif
 
 // Byte offset of 16-byte chunk c of row r in a stage tile of 128-byte rows (chunk c ^ (r % 8): conflict-free ldmatrix and copies).
 static __device__ __forceinline__ f8n_u32 f8n_swz(f8n_u32 r, f8n_u32 c)
@@ -375,6 +394,44 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
         }
     }
     f8n_wait<0>();
+
+#if Y16_MIN
+    if (p.T >= Y16_MIN)
+    {
+        unsigned short* yh = (unsigned short*)yb;
+#pragma unroll
+        for (int i = 0; i < F8N_FM; i++)
+        {
+#pragma unroll
+            for (int h = 0; h < 2; h++)
+            {
+                f8n_u32 t = t0 + wm * F8N_TM + i * 16 + g + h * 8;
+                if (t >= p.T)
+                {
+                    continue;
+                }
+
+                unsigned short* yr = yh + (f8n_u64)t * ys;
+#pragma unroll
+                for (int j = 0; j < F8N_FN; j++)
+                {
+                    // n is even and so is the row stride: two adjacent values are one aligned 4-byte word.
+                    f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 2;
+                    if (n + 1 < nb)
+                    {
+                        *(f8n_u32*)(yr + n) = f8n_f2bf(acc[i][j][h * 2]) | (f8n_f2bf(acc[i][j][h * 2 + 1]) << 16);
+                    }
+                    else if (n < nb)
+                    {
+                        yr[n] = (unsigned short)f8n_f2bf(acc[i][j][h * 2]);
+                    }
+                }
+            }
+        }
+
+        return;
+    }
+#endif
 
 #pragma unroll
     for (int i = 0; i < F8N_FM; i++)
