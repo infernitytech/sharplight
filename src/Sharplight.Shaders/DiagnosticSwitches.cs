@@ -33,6 +33,10 @@ namespace Sharplight.Shaders;
 /// as its own launch instead of in the int-dot matvec's store.</item>
 /// <item><c>SHARPLIGHT_GEMM_TM=0</c>: devices with Metal 4 tensor operations (<c>matrix_tensor_ops</c>) run the 8x8 prefill GEMM's products on
 /// simdgroup matrices instead of <c>matmul2d</c> (#717).</item>
+/// <item><c>SHARPLIGHT_GEMM_TM_FORM=1</c>: the tensor-operation <c>gemm_sg</c> keeps its 64 x 128 tiles staging x and W instead of the
+/// 128 x 64 tiles reading x from device memory (#1310).</item>
+/// <item><c>SHARPLIGHT_GEMM_SG_DUAL=0</c>: gate / up pairs on the tensor-operation <c>gemm_sg</c> run as two GEMMs plus their elementwise
+/// group instead of the dual launch (#1310).</item>
 /// <item><c>SHARPLIGHT_MOE_TM=0</c>: devices with Metal 4 tensor operations run the grouped expert GEMM's (<c>moe_gemm_cm</c>) products on
 /// simdgroup matrices instead of <c>matmul2d</c> (#855).</item>
 /// <item><c>SHARPLIGHT_GEMM_SG=0</c>: devices with only 8x8 subgroup matrices (Metal) run prefill matmuls on the SIMT GEMM instead of
@@ -196,6 +200,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>False (<c>SHARPLIGHT_GEMM_TM=0</c>) when <c>gemm_sg</c> keeps its simdgroup-matrix products on devices with tensor operations.</summary>
     public static bool TensorOpsGemm { get; } = ReadBool("SHARPLIGHT_GEMM_TM") is not false;
+
+    /// <summary>
+    /// The tensor-operation form of <c>gemm_sg</c> (<c>SHARPLIGHT_GEMM_TM_FORM</c>): 2 (default) = 128 tokens x 64 rows on 4 SIMD-groups with x
+    /// read from device memory by the tensor operation (#1310), 1 = the 64 x 128 tile on 8 SIMD-groups with x and W staged (#717).
+    /// </summary>
+    public static int TensorOpsGemmForm { get; } = ReadInt("SHARPLIGHT_GEMM_TM_FORM") == 1 ? 1 : 2;
 
     /// <summary>False (<c>SHARPLIGHT_MOE_TM=0</c>) when <c>moe_gemm_cm</c> keeps its simdgroup-matrix products on devices with tensor operations.</summary>
     public static bool TensorOpsMoe { get; } = ReadBool("SHARPLIGHT_MOE_TM") is not false;
@@ -741,6 +751,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>False runs f16 / bf16 matmul pairs (gate / up) at prefill as two gemm_cm2 launches and an elementwise launch.</summary>
     public static bool DualGemm2 { get; } = IsNotZero("SHARPLIGHT_GEMM2_DUAL");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_GEMM_SG_DUAL=0</c>) when gate / up pairs on <c>gemm_sg</c>'s tensor-operation form (Metal, M5 / M6) run as two
+    /// GEMMs and the elementwise launch instead of one dual launch with the group in its store (#1310).
+    /// </summary>
+    public static bool DualSmallMatrixGemm { get; } = IsNotZero("SHARPLIGHT_GEMM_SG_DUAL");
 
     /// <summary>
     /// Token tiles per group of the grouped tile order of the tensor-core GEMMs (<c>SHARPLIGHT_GEMM_GROUP=n</c>; 0 keeps the

@@ -1,4 +1,5 @@
 using System.Globalization;
+using Sharplight.Graph;
 using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
@@ -22,7 +23,7 @@ internal sealed partial class GraphLowerer
     /// one tile (experiments).
     /// </summary>
     private SmallMatrixTile[] SmallMatrixTiles => TensorOpsGemm
-        ? [new(64, 128)]
+        ? [DiagnosticSwitches.TensorOpsGemmForm == 2 ? new(128, 64) : new(64, 128)]
         : DiagnosticSwitches.SmallMatrixGemmExtraMacros.ContainsKey("SG_TBM") || DiagnosticSwitches.SmallMatrixGemmExtraMacros.ContainsKey("SG_TBN")
             ? [new(SmallMatrixTileMacro("SG_TBM", 128), SmallMatrixTileMacro("SG_TBN", 32))]
             : [new(128, 32), new(64, 64)];
@@ -71,7 +72,12 @@ internal sealed partial class GraphLowerer
         var macros = new Dictionary<string, string>(p.Macros) { ["GEMM_SPLITK"] = split.ToString(CultureInfo.InvariantCulture) };
         if (TensorOpsGemm)
         {
-            macros["GEMM_TM"] = "1";
+            macros["GEMM_TM"] = DiagnosticSwitches.TensorOpsGemmForm.ToString(CultureInfo.InvariantCulture);
+            macros["SG_TM2_K"] = SmallMatrixTm2Step(p.K).ToString(CultureInfo.InvariantCulture);
+            foreach (var (name, value) in DiagnosticSwitches.SmallMatrixGemmExtraMacros)
+            {
+                macros[name] = value;
+            }
         }
         else
         {
@@ -250,4 +256,74 @@ internal sealed partial class GraphLowerer
                 b => new Grid(Grid.Div(p.RowCount(b) * n, 256))))],
             reduceArgs, ranged ? [partial, activations] : [partial], [p.Y]);
     }
+
+    /// <summary>
+    /// The dual <c>gemm_sg</c> of a matmul pair sharing x (gate / up of a gated FFN) on the tensor-operation form (<c>GEMM_TM</c> 2, #1310):
+    /// one launch multiplies both weight matrices against the f16 copy of x and stores the fused elementwise group
+    /// <paramref name="epilogueSource"/> defines as <c>epi2</c> (and, where a following f16 GEMM reads it, the f16 copy of the result),
+    /// instead of two GEMMs writing f32 products, the elementwise launch reading them back and the f16 conversion of its output. Each
+    /// product is accumulated exactly as in the separate unsplit launch (same tile, same K steps). Serves the rows above
+    /// <paramref name="servesAbove"/> where the separate GEMMs would not split K; null when it does not apply. A row-ranged copy of x
+    /// (<c>X_RS</c>) has its row scales undone on the products before the epilogue, as <c>f16_range_unscale</c> does after the separate GEMMs.
+    /// </summary>
+    private Func<long, bool>? EmitDualSmallMatrixGemm(string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead,
+        TensorRef weightA, TensorRef weightB, TensorRef y, long n, long k, string epilogueSource, Value output, long servesAbove)
+    {
+        long rowsMax = x.Shape[0] * rowsPerLead;
+        if (!DiagnosticSwitches.DualSmallMatrixGemm || !TensorOpsGemm || DiagnosticSwitches.TensorOpsGemmForm != 2 || weightB.Type != weightA.Type
+            || WeightFormat(weightA.Type) is not { } format || UsesGrid(weightA.Type) || !SmallMatrixGemmUsable(nodes[0], weightA.Type, k)
+            || rowsMax <= Math.Max(servesAbove, MatvecMaxRows))
+        {
+            return null;
+        }
+
+        bool Serves(long rows) => rows > servesAbove && rows > MatvecMaxRows && ChooseSmallMatrixSplit(n, k, rows) == 1;
+        var half = QuantizedActivations(label, nodes, source, x, xStride, rowsPerLead, k, MatvecMaxRows + 1, rowsMax, ActivationCode.F16);
+        var macros = AlignMatMulLoads(Macros(("WFMT", format), ("K", k), ("N", n), ("X_STRIDE", k), ("Y_STRIDE", n),
+            ("ROW_BYTES", weightA.Type.ByteSize(k) + "ull"), ("X_F16", 1), ("DUAL", 1), ("GEMM_TM", 2), ("GEMM_SPLITK", 1), ("KERNEL_GEMM_SG", 1),
+            ("SG_TM2_K", SmallMatrixTm2Step(k))), weightA.Type);
+        // A row-ranged copy of x: the store undoes each scaled row's scale before the epilogue.
+        macros = WithRangeScales(macros, half);
+        foreach (var (name, value) in DiagnosticSwitches.SmallMatrixGemmExtraMacros)
+        {
+            macros[name] = value;
+        }
+
+        var y16 = ProducerHalfCopy(output, y, Serves);
+        var flags = y16 is not null && _rangeScales.ContainsKey(y16) ? RangeFlags(rowsMax) : null;
+        if (y16 is not null)
+        {
+            macros["DUAL_Y16"] = "1";
+        }
+
+        if (flags is not null)
+        {
+            macros["DUAL_Y16_RANGE"] = "1";
+        }
+
+        var kernel = _compiler.Compile("matmul_dual.slang", epilogueSource, "gemm_sg", _opt.Target, macros, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
+        var tile = DualSmallMatrixTile;
+        Func<Bindings, long> rows = b => Rows(b, x) * rowsPerLead;
+        Emit($"{label} gemm_sg", nodes,
+            [new KernelVariant(b => Serves(rows(b)), kernel, b => new Grid(Grid.Div(n, tile.Columns), Grid.Div(rows(b), tile.Rows)))],
+            y16 is null ? [Pointer(half), Pointer(weightA), Pointer(weightB), Pointer(y), TokenArg(x, rowsPerLead)]
+            : flags is null ? [Pointer(half), Pointer(weightA), Pointer(weightB), Pointer(y), Pointer(y16), TokenArg(x, rowsPerLead)]
+            : [Pointer(half), Pointer(weightA), Pointer(weightB), Pointer(y), Pointer(y16), Pointer(flags), TokenArg(x, rowsPerLead)],
+            [half, weightA, weightB], y16 is null ? [y] : flags is null ? [y, y16] : [y, y16, flags]);
+        if (y16 is not null && flags is not null)
+        {
+            EmitRangeFixup(label, nodes, y, y16, flags, n, x, rowsPerLead, b => Serves(rows(b)));
+        }
+
+        return Serves;
+    }
+
+    /// <summary>The tile of the dual <c>gemm_sg</c>: 128 tokens x 32 rows of each weight matrix (<c>SG_TM2_BN</c>).</summary>
+    private static readonly SmallMatrixTile DualSmallMatrixTile = new(128, 32);
+
+    /// <summary>
+    /// K step of <c>gemm_sg</c>'s tensor-operation form 2 (<c>SG_TM2_K</c>): 64 (each token row's 128 bytes of x per step; ffn_down
+    /// [10240→2560] at 2,048 rows 11.2 → 10.0 ms on the M6) where K allows it, else 32.
+    /// </summary>
+    private static long SmallMatrixTm2Step(long k) => k % 64 == 0 ? 64 : 32;
 }

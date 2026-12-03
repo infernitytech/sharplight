@@ -22,6 +22,13 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private readonly Dictionary<TensorRef, long> _rangeScales = new(ReferenceEqualityComparer.Instance);
 
+    /// <summary>
+    /// True when row norms may write the f16 copies their matmul readers take: devices with f16 tensor-core matrices, and Metal devices
+    /// whose <c>gemm_sg</c> runs on tensor operations (M5 / M6, #1310: E4B's gate / up and q / k / v readers otherwise convert the
+    /// norm's f32 rows in launches of their own).
+    /// </summary>
+    private bool NormCopyDevice => (_opt.Has(DeviceFeatures.MatrixF16) || TensorOpsGemm) && _opt.Has(DeviceFeatures.Float16);
+
     /// <summary>Root values read as x by a matmul over non-f32 weights (built on first use).</summary>
     private HashSet<Value>? _halfMatMulRoots;
 
@@ -89,7 +96,7 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private (ActivationCode Code, long MaxRows, long ReaderK)? PrefillCopyCode(Value value, long k, bool throughReshapes, bool mixed)
     {
-        if (!DiagnosticSwitches.NormPrefillCopy || !_opt.Has(DeviceFeatures.MatrixF16) || !_opt.Has(DeviceFeatures.Float16))
+        if (!DiagnosticSwitches.NormPrefillCopy || !NormCopyDevice)
         {
             return null;
         }
@@ -199,7 +206,7 @@ internal sealed partial class GraphLowerer
     private void AddHalfCopyOutputs(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs,
         Dictionary<int, string> guards, List<Value> prefill)
     {
-        if (values is null || !DiagnosticSwitches.NormHalfCopy || !_opt.Has(DeviceFeatures.MatrixF16) || !_opt.Has(DeviceFeatures.Float16))
+        if (values is null || !DiagnosticSwitches.NormHalfCopy || !NormCopyDevice)
         {
             return;
         }
