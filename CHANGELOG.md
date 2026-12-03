@@ -10,10 +10,15 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
-Fused FP4 activation quantization on CUDA (#1126, docs/benchmarks.md section 351): the add + RmsNorm in front of NVFP4 q / k / v and gate / up
+Fused FP4 activation quantization on CUDA (#1126, docs/benchmarks.md section 352): the add + RmsNorm in front of NVFP4 q / k / v and gate / up
   writes the FP4 GEMM's activation rows itself, and the dual gate / up FP4 GEMM stores the down projection's FP4 rows (a 6 µs `fp4_rescale` sets
   the row scales), so three of the four `quantize_fp4` launches per layer go. Qwen3-8B-FP4 on an RTX 5090: 2,048-row prompt step GPU time
   41.6-41.8 → 38.7-39.9 ms, prefill +4.6 % at 2,048 tokens; wikitext-2 PPL unchanged (9.3211 → 9.3318 on 49k tokens).
+
+A chat model's own voice in the memory accounting, with a switch (#1187, docs/hosting.md `ownVoice`): MiniCPM-o 4.5's TTS and token2wav beside
+  the text GGUF are sized from their file starts and added to the model's primary-device requirement (`LlmChatModelLoader.EstimateOwnVoiceFootprint`,
+  also in `PlanFit`); they load on the first spoken answer on that device, or on the CPU fallback when the room is gone by then.
+  `ChatModelOptions.OwnVoice` (default on; off = not looked for), hosting `ownVoice`, `serve --model` key `own-voice`, Studio *Own voice*.
 
 Gated DeltaNet prompt steps (#1214, docs/notes/gpu-common.md): narrow sibling products of one input (β / α projections) run as one product,
   and a pre-norm read by fp8 and 16-bit GEMMs writes both activation copies itself (no `quantize_fp8` / `to_f16` launches). Qwen3.5-0.8B-FP8,

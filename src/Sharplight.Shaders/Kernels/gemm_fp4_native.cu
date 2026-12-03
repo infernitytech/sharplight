@@ -54,7 +54,7 @@
 // the row's global scale gx = max scale / 448 (quantize_fp4's amax(row) / 2688) and rounds each scale / gx to E4M3: the row's largest
 // group keeps its exact scale 448, as with quantize_fp4; the others' scales are off by the E4M3 rounding (at most 1/16) against the
 // scale their codes were chosen for (quantize_fp4 codes against the rounded scale). Power-of-two global scales with codes against the
-// rounded scales instead cost 0.6 % PPL on Qwen3-8B-FP4 (benchmarks.md section 351): the row maximum is no longer exact.
+// rounded scales instead cost 0.6 % PPL on Qwen3-8B-FP4 (benchmarks.md section 352): the row maximum is no longer exact.
 //
 // MULTI (2 or 3): the q / k / v group sharing x as one launch over the concatenated rows of its matrices (N all rows, MULTI_O1 /
 // MULTI_O2 the members' first rows, multiples of F4_BN), each block's weight tile in one member, stored to that member's output.

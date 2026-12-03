@@ -36080,14 +36080,85 @@ python3 bench/results/s350/pareto.py bench/results/s350/a; python3 bench/results
 # step counts: SHARPLIGHT_SCHED_TRACE=1 on the server (stderr), ROUNDS=2 CONCS=16 bench/s16_serve.sh sharplight ... [setting]
 ```
 
-## 351. Fused FP4 activation quantization (#1126, follow-up of §336 / §348): the add + RmsNorm writes the FP4 GEMM's activation rows, the dual gate / up FP4 GEMM stores the down projection's — three of four `quantize_fp4` launches per layer gone, Qwen3-8B-FP4 2,048-row prompt step 41.6-41.8 → 38.7-39.9 ms GPU, prefill +3.4-4.6 % at 2,048 / 8,192 tokens, PPL unchanged (RTX 5090, CUDA) (2026-12-03)
+## 351. The hybrid GDN layer after #1117 on Qwen3.8-27B-FP8 (#1146, follow-up of §341 / §333): `delta_chunk_qk` and the GDN out projection's `quantize_fp8` gone, 2,048-row prompt step 291.5 → 287.0 ms GPU (−1.5 %); against vLLM 0.33 prefill 0.92 → 0.96x at 2,048 tokens and 0.89 → 0.92x at 8,192, serving 0.86 → 0.98x at 16 streams and 0.93 → 0.96x at 64 (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+§341 measured #1117 on Qwen3.5-0.8B (RTX 4090), since the 27B does not fit a 24 GB GPU. This is the 27B on fedora-blackwell. Main at
+5d44be4b (Release BatchBench and CLI); "before #1117" is the same day's build of 0f2dce5e^1 (main just before the #1117 merge, so #1108 / #1116 /
+#1109 are in both). vLLM 0.33.0 in `~/.venvs/vllm`, `--gpu-memory-utilization 0.6` as in §333 (other processes held ~5 GB). Raw data:
+[`bench/results/s1146/`](../bench/results/s1146) (`prof/`, `gap_27b/`, `serve_27b/`; process names other than the engines' replaced by `other`).
+
+**The broken s1021 profile.** `bench/results/s1021/prof/sl_qwen38-27b-fp8_prompt2048.txt` held only `profile.sh: line 16: 6x8: command not
+found`. The script itself was right (it runs cleanly now): bash reads a script while it runs it, and the queued run's file changed under it
+(a checkout / edit of `profile.sh` during the queue), so bash resumed at a shifted offset in the middle of `--mixed 0+256x8`. The script body
+is now one `{ …; exit; }` block that bash parses before it runs anything, and it takes `BB` (another build's BatchBench) and `OUT`. The
+s1021 file is regenerated from current main (its numbers are the "after" column below, not §333's build).
+
+### 351.1 Per-kernel, 2,048-row prompt step (8 x 256)
+
+`bench/results/s1021/profile.sh qwen38-27b-fp8 ~/models/hf/Qwen3.8-27B-FP8` with `ONLY=sl` (and `BB=`/`OUT=` for the before build); ms per step
+(profile totals over 10 steps / 10), per-launch mean in µs in brackets; vLLM from §333's torch profile (`s1021/prof/vllm_qwen38-27b-fp8_prompt2048.txt`):
+
+| launch (48 GDN layers unless noted) | §333 (2418dc73) | before #1117 | **after #1117** | vLLM 0.33 |
+|---|---:|---:|---:|---:|
+| `conv1d_tokens` (now writes the q / k planes) | | 4.85 (101) | 5.66 (118) | `_causal_conv1d_fwd` 2.47 + `_fused_post_conv` 1.79 |
+| `delta_chunk_qk` | 1.3 | 1.33 (28) | **—** | (in the post-conv kernel) |
+| `RmsNorm+fused[Silu,Mul]` (gated norm, now writes E4M3 rows) | 6.1 | 6.18 (129) | 5.74 (120) | 1.24 (norm + fp8 quant fused) |
+| out projection `[6144→5120] x→fp8` | | 1.47 (64 launches) | 0.39 (16: the attention layers' o only, #1148) | in its fused kernels |
+| `fused[Add]+RmsNorm` (2 per layer, 64 layers) | | 8.51 (66) | 8.48 (66) | 3.93 (#1149) |
+| `fused[Sigmoid,Mul]` (16 attention layers) | | 1.12 (70) | 1.12 (70) | ~1.55 (q/k norm + rope + gate, sigmoid quant) |
+| in-projection `[5120→10240] x→fp8` | | 0.92 | 0.92 | in its norm_quant fusion (#1214) |
+| β / α `[5120→48]` x2: split-K `gemm_cm2` + `to_f16` + reduce | | 3.91 | 3.94 | 1.25 (#1214) |
+| chunked delta rule (`delta_chunk_rows` + `_prep` + `delta_rule`) | 29.9 | 19.27 | 19.29 | FlashInfer GDN 7.20 (#1155, #1156) |
+| FP8 GEMMs (incl. the fused SiLU·mul store) | 237.2 | 240.4 | 236.6 | 233.7 (CUTLASS 216.0 + SiLU·mul quant 17.7) |
+| **step, GPU min (unprofiled)** | 331.5 | **291.45** | **287.03** | 267.96 (annotated range, no LM head) |
+
+* `delta_chunk_qk` is absent and the GDN out projection's `quantize_fp8` launches went from 64 to 16 per step, as §341 predicted. The conv
+  grew by 0.81 ms writing the planes, so conv + q / k is 6.18 → 5.66 ms (−0.52); the gated norm lost its f32 stores (−0.44 ms) and the
+  out projection its quantization (−1.08 ms). Together −2.0 ms of kernel time; the unprofiled step −4.4 ms (−1.5 %, the GEMM rows moved by
+  1-2 % between the two runs as well, which is the Max-Q clock, not #1117). 64-row decode step GPU min 36.75 → 36.35 ms.
+* The norms / gates / conv group (conv, gated norm, add + norm, attention gate, GDN gates, quantize passes) is 22.8 ms against vLLM's
+  ~13.4 (its conv, norms, gates and per-token-group quantization). The step is 19.1 ms behind vLLM's; per kernel against vLLM's counterparts:
+  delta rule +12.1 (#1155 re-measures #1116's state pass here; #1156), add + norm +4.6 (#1149, the f32 residual), gated norm +4.5 and conv
+  +1.6 (#1215), β / α + in-projection quantize +3.6 (#1214), attention o quantize +0.4 (#1148), FP8 GEMMs +2.9 (+1 %), our LM head
+  and sampling +1.7; vLLM's own gathers, index copies, fills and zeroing (~6 ms) that Sharplight does not launch offset part of it.
+
+### 351.2 Prefill and serving against vLLM (`bench/s234_gate.sh`, one gated round, foreign SM ≤ 1 % mean)
+
+| | §333 Sharplight / vLLM | **now** Sharplight / vLLM |
+|---|---|---|
+| pp512 tok/s | 6198 / 6174 = 1.00 | 6468 / 6310 = **1.03** |
+| pp2048 | 6570 / 7110 = 0.92 | 6941 / 7200 = **0.96** |
+| pp8192 | 6244 / 7050 = 0.89 | 6577 / 7166 = **0.92** |
+| tg after 512 / at depth 8192 | 47 / 47, 46 / 46 | 48 / 48, 47 / 47 (1.00) |
+| serving, 16 streams (tok/s of 3 rounds) | 471-474 / 546-547 = 0.86 | 542-564 / 553-569 = **0.98** |
+| serving, 64 streams | 1057-1065 / 1131-1146 = 0.93 | 1091-1111 / 1153-1162 = **0.96** |
+
+Serving TTFT p50 / ITL p50 / ITL p99 (ms): 16 streams Sharplight 138 / 23.6 / 69.5, vLLM 585 / 24.1 / 33.9; 64 streams 674 / 38.8 / 329.7
+against 2110 / 37.7 / 53.4 (the ITL tail is #1024). Text check (8 prompts, batched against single): ok on both. The prefill points moved by
++4-6 % since §333, mostly through #1108 / #1116's delta rule (−10.6 ms per 2,048 rows) and #1117 (−4.4 ms); the 16-stream point mostly by
+#1109's FP8 decode GEMMs at 9-16 rows (§345).
+
+### 351.3 Reproduce
+
+```bash
+ONLY=sl bench/results/s1021/profile.sh qwen38-27b-fp8 ~/models/hf/Qwen3.8-27B-FP8 --gpu-util 0.6
+git worktree add /tmp/before 0f2dce5e^1 && (cd /tmp/before && dotnet build bench/BatchBench -c Release)
+ONLY=sl OUT=bench/results/s1146/prof BB=/tmp/before/bench/BatchBench/bin/Release/net11.0/BatchBench \
+  bench/results/s1021/profile.sh qwen38-27b-fp8-before1117 ~/models/hf/Qwen3.8-27B-FP8
+export OUT_ROOT=$PWD/bench/results/s1146 MAX_LOAD=16 MODELS="qwen38-27b-fp8=$HOME/models/hf/Qwen3.8-27B-FP8"
+VLLM_ARGS="--gpu-util 0.6" bench/s234_gate.sh gap gap_27b
+VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6" CONCS="16 64" bench/s234_gate.sh serve serve_27b
+python3 bench/s42_summarize.py bench/results/s1146/gap_27b qwen38-27b-fp8:vllm:fp8; python3 bench/s1021_summarize.py bench/results/s1146/serve_27b
+```
+
+## 352. Fused FP4 activation quantization (#1126, follow-up of §336 / §348): the add + RmsNorm writes the FP4 GEMM's activation rows, the dual gate / up FP4 GEMM stores the down projection's — three of four `quantize_fp4` launches per layer gone, Qwen3-8B-FP4 2,048-row prompt step 41.6-41.8 → 38.7-39.9 ms GPU, prefill +3.4-4.6 % at 2,048 / 8,192 tokens, PPL unchanged (RTX 5090, CUDA) (2026-12-03)
 
 Issue #1126, on top of #1125's planar FP4 activation layout (§348; its branch is merged into issue-1126). RTX 5090 (GPU 0 of 9031898e6dc8,
 EPYC 7543 shared with another agent slot: load average 15-97, so wall times are noisy and GPU minima are compared), CUDA 13.2,
 nvidia/Qwen3-8B-FP4 (ModelOpt NVFP4_GS). "off" = the same build with `SHARPLIGHT_NORM_FP4_COPY=0 SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0` (main's
 launches). Raw data: [`bench/results/s1126/`](../bench/results/s1126).
 
-### 351.1 What changed
+### 352.1 What changed
 
 * **Norm-written FP4 rows** (`RowNormKernelSource.Fp4Output`, `GraphLowerer.Fp4Copies.cs`): `PrefillCopyCode` now knows the FP4 GEMM as a
   reader form (`ActivationCode.Fp4`). A row norm all of whose readers are FP4 GEMMs (q / k / v, gate / up) stages its row in shared memory,
@@ -36104,7 +36175,7 @@ launches). Raw data: [`bench/results/s1126/`](../bench/results/s1126).
   rows; `InputStatisticsTests` (nvfp4) covers it: unwritten rows put the down projection's statistics 86 % off, the fallback 6 %.
 * Toggles: `SHARPLIGHT_NORM_FP4_COPY=0`, `SHARPLIGHT_FP4_QSTORE_MIN_ROWS=n` (0 = never, default 65).
 
-### 351.2 Results
+### 352.2 Results
 
 BatchBench, GPU ms min per step (two alternated runs each):
 
@@ -36120,7 +36191,7 @@ Per prompt step (profile, per-launch minima × 36 layers): `quantize_fp4` 3.87 �
 `bench/s42_gap.sh` (Sharplight side; prefill median of 5, tok/s): pp512 40,765 → 40,938, pp2048 42,998 → **44,956**, pp8192 28,156 →
 **29,101**; single-sequence decode unchanged (GPU 4.43-4.81 ms per step both).
 
-### 351.3 Perplexity
+### 352.3 Perplexity
 
 PplBench, wikitext-2, 1,024-row prompt chunks (every projection on the prompt GEMMs and both fusions active):
 
@@ -36137,7 +36208,7 @@ power-of-two gx (exact rescaling, no mismatch between codes and scales). It cost
 at exactly 448, so the row maximum (the outlier that matters for the down projection) is coded exactly, and power-of-two rows lose that. The
 kept form codes against exact scales; only the E4M3 rounding of the non-maximal groups' scales (≤ 1/16) is not seen by their codes.
 
-### 351.4 Correctness and tests
+### 352.4 Correctness and tests
 
 * `Fp4GemmTests.NormWrittenActivations` (new): add + RmsNorm in front of a q / k / v group and a gate / up pair, FP4-exact activations (FP4
   coding is invariant to the row's scale, so the norm's outputs stay exact): oracle to f32 rounding at 12 (quantize_fp4 into the norm's
@@ -36150,13 +36221,13 @@ kept form codes against exact scales; only the E4M3 rounding of the non-maximal 
 * Kernel rule found: the CUDA provider loads a `.cu` source's first `.entry` only, so `fp4_rescale` has a file of its own (as first written
   inside quantize_fp4.cu, `CompileCuda(..., "fp4_rescale")` silently ran quantize_fp4).
 
-### 351.5 Left
+### 352.5 Left
 
 * The FP4 store epilogue costs 27 µs per layer on the dual GEMM (two candidates of 4 E2M1 conversions and quad shuffles per row and fragment).
 * The o projection's input (attention output) still runs `quantize_fp4` (0.58 ms per prompt step).
 * Decode batches (17-170 rows on the 5090) keep the separate launches: a cheaper wide-workgroup coding (all 1024 threads) would cover them.
 
-### 351.6 Reproduce
+### 352.6 Reproduce
 
 ```bash
 M=~/models/hfsnap/Qwen3-8B-FP4; OFF="env SHARPLIGHT_NORM_FP4_COPY=0 SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0"
@@ -36165,4 +36236,5 @@ B=bench/BatchBench/bin/Release/net11.0/BatchBench
 [$OFF] $B $M --provider cuda --slots 128 --ctx 512 --depth 256 --sizes 64,128 --modes greedy --reps 20 --text --profile 64 --profile-mode greedy
 [$OFF] SL_ARGS="--provider cuda" bench/s42_gap.sh bench/results/s1126/gap[/off] q8nvfp4 sharplight $M
 [$OFF] bench/PplBench/bin/Release/net11.0/PplBench $M --provider cuda --text wikitext2_test.txt --seq 3072 --chunk 1024 --tokens 49152
+
 ```
