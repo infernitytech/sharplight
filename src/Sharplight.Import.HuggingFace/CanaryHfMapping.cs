@@ -9,9 +9,10 @@ namespace Sharplight.Import.HuggingFace;
 /// Hugging Face Canary checkpoints (<c>canary</c>: nvidia/canary-1b-v2 in transformers format) → canonical <c>encoder_decoder</c> with a
 /// FastConformer encoder (<c>encoder.type</c> "conformer", mapped as for Parakeet, <see cref="ParakeetHfMapping"/>) and a pre-norm
 /// transformer decoder (LayerNorms with biases, ReLU MLPs, NeMo's fixed sinusoidal positions as the learned-position table, scaled by
-/// 1 / √hidden, and an embedding LayerNorm). The decoder is prompted with Canary's fixed template (start of context, start of transcript,
-/// emotion, source and target language, punctuation, no inverse text normalization, no timestamps, no diarization: the chat template of
-/// the checkpoint), recorded as <see cref="SpeechKeys.PromptTemplateIds"/>; requests without a language are English.
+/// 1 / √hidden, and an embedding LayerNorm). The decoder is prompted with NeMo's canary2 template (the empty decoder context as the piece
+/// "▁", start of context, start of transcript, emotion, source and target language, punctuation, no inverse text normalization, no
+/// timestamps, no diarization: the chat template of the checkpoint after the "▁" it leaves out), recorded as
+/// <see cref="SpeechKeys.PromptTemplateIds"/>; requests without a language are English.
 /// </summary>
 internal sealed partial class CanaryHfMapping : IHfArchitectureMapping
 {
@@ -158,7 +159,9 @@ internal sealed partial class CanaryHfMapping : IHfArchitectureMapping
         int start = config.Int("decoder_start_token_id");
         metadata[SpeechKeys.StartId] = start;
         metadata[SpeechKeys.EndId] = config.Int("eos_token_id");
-        metadata[SpeechKeys.PromptTemplateIds] = (int[])[start, .. s_template.Select(piece => piece switch
+        // NeMo's canary2 prompt formatter renders the empty decoder context as the SentencePiece piece "▁" before the start of context;
+        // transformers' CanaryProcessor leaves it out, which changes near-tie words (#1100).
+        metadata[SpeechKeys.PromptTemplateIds] = (int[])[Token("\u2581"), start, .. s_template.Select(piece => piece switch
         {
             "{source}" => -1,
             "{target}" => -2,

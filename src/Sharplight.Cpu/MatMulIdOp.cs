@@ -48,7 +48,7 @@ internal sealed unsafe class MatMulIdOp : CpuOp
     /// row-invariant dots (<c>SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS</c> overrides, for measurements).
     /// </summary>
     private static readonly int IntGemmMinItems =
-        int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS"), out var v) && v > FusedRowsMax ? v : IntGemmMinItemsDefault;
+        FeatureToggles.ReadInt("SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS") is { } v && v > FusedRowsMax ? v : IntGemmMinItemsDefault;
 
     /// <summary>
     /// The expert GEMM threshold on every tile (#290, benchmarks §169.4: 6-8 items beat 16 by 3-8 % on granite-4.0-h-tiny prefill 64 / 128

@@ -82,7 +82,7 @@ public sealed class CompiledModel : IDisposable
     /// default 4; 0 turns the split off): the GPU copies the few experts its share of the slots selects (a decode step of Qwen3.5-122B: 8 of
     /// 256, 21 MB) while the CPU computes the others.
     /// </summary>
-    internal static int SparseExpertRows { get; } = int.TryParse(FeatureToggles.Read("SHARPLIGHT_SPARSE_EXPERT_ROWS"), out int rows) && rows >= 0 ? rows : 4;
+    internal static int SparseExpertRows { get; } = FeatureToggles.ReadInt("SHARPLIGHT_SPARSE_EXPERT_ROWS") is { } rows && rows >= 0 ? rows : 4;
 
     /// <summary>
     /// Experts per slot of a sparse compilation at least (a pass of <see cref="SparseExpertRows"/> rows selects at most a quarter of the bank):
@@ -91,7 +91,7 @@ public sealed class CompiledModel : IDisposable
     internal const int SparseMinExpertsPerSlot = 4;
 
     /// <summary>A fixed number of slots per row for the GPU in split passes (<c>SHARPLIGHT_SPARSE_GPU_SLOTS</c>), or null to adapt it.</summary>
-    private static int? DiagnosticSparseGpuSlots { get; } = int.TryParse(FeatureToggles.Read("SHARPLIGHT_SPARSE_GPU_SLOTS"), out int slots) && slots >= 0 ? slots : null;
+    private static int? DiagnosticSparseGpuSlots { get; } = FeatureToggles.ReadInt("SHARPLIGHT_SPARSE_GPU_SLOTS") is { } slots && slots >= 0 ? slots : null;
 
     /// <summary>With <c>SHARPLIGHT_SEGMENT_TIMING=1</c>: per segment, the host time of its runs (inputs, execution, outputs), the run count and the device, submission and wait times its provider measured.</summary>
     private readonly (long Ticks, int Runs, bool Streamed, SegmentRunTimings Device)[]? _segmentTimes;
@@ -160,7 +160,7 @@ public sealed class CompiledModel : IDisposable
         _streamed = streamed;
         _streamMinRows = streamMinRows;
         (_forwardedInputs, _deviceOnlyOutputs) = ForwardOnDevice(graph, segments);
-        _segmentTimes = (FeatureToggles.Read("SHARPLIGHT_SEGMENT_TIMING") switch { "1" or "true" => true, "0" or "false" => false, _ => options.SegmentTiming }) ? new (long, int, bool, SegmentRunTimings)[segments.Length] : null;
+        _segmentTimes = (FeatureToggles.ReadBool("SHARPLIGHT_SEGMENT_TIMING") ?? options.SegmentTiming) ? new (long, int, bool, SegmentRunTimings)[segments.Length] : null;
         _splitTimes = _segmentTimes is null ? null : new (long, double, double, double, int)[segments.Length];
         _residentIn = new int[streamBuffers];
         _residentIn.AsSpan().Fill(-1);
@@ -321,7 +321,7 @@ public sealed class CompiledModel : IDisposable
     {
         var forwarded = segments.Select(_ => new HashSet<Value>()).ToArray();
         var deviceOnly = segments.Select(_ => new HashSet<Value>()).ToArray();
-        if (segments.Length < 2 || FeatureToggles.Read("SHARPLIGHT_DEVICE_FORWARDING") is "0" or "false")
+        if (segments.Length < 2 || FeatureToggles.ReadBool("SHARPLIGHT_DEVICE_FORWARDING") is false)
         {
             return (forwarded, deviceOnly);
         }

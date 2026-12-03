@@ -20,7 +20,7 @@ namespace Sharplight.Cpu;
 internal sealed unsafe class MatMulOp : CpuOp
 {
     private static readonly int s_gemmMinRowsOverride =
-        int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_GEMM_MIN_ROWS"), out var v) && v > 0 ? v : 0;
+        FeatureToggles.ReadInt("SHARPLIGHT_CPU_GEMM_MIN_ROWS") is { } v && v > 0 ? v : 0;
 
     /// <summary>Rows from which the GEMM path is used when the float row path is the alternative.</summary>
     public static readonly int GemmMinRows = s_gemmMinRowsOverride > 0 ? s_gemmMinRowsOverride : 8;
@@ -40,7 +40,7 @@ internal sealed unsafe class MatMulOp : CpuOp
     /// 4 rows stay on the row-invariant dots).
     /// </summary>
     public static readonly int IntGemmMinRows =
-        int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS"), out var g) && g > FusedRowsMax ? g
+        FeatureToggles.ReadInt("SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS") is { } g && g > FusedRowsMax ? g
         : IntGemm.UsesSdot ? FusedRowsMax + 1 : 16;
 
     /// <summary>Largest static f32 weight (bytes) kept a second time in the GEMM's packed B layout.</summary>
@@ -100,12 +100,7 @@ internal sealed unsafe class MatMulOp : CpuOp
     /// memory bound and the Q6_K lm_head of Qwen3-0.6B took ~7 % longer in pairs (§183). <c>SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0</c> turns
     /// pairs off, <c>=1</c> on for every <see cref="IntDot.HasFusedDot2"/> format.
     /// </summary>
-    private static readonly bool? s_rowPairs = FeatureToggles.Read("SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS") switch
-    {
-        "0" => false,
-        "1" => true,
-        _ => null,
-    };
+    private static readonly bool? s_rowPairs = FeatureToggles.ReadBool("SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS");
 
     /// <summary>The format has a two-row fused dot and <see cref="s_rowPairs"/>: the decode loop takes its weight rows in pairs.</summary>
     private readonly bool _fusedDot2;

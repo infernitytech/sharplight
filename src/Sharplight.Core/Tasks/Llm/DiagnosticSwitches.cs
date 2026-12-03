@@ -37,54 +37,39 @@ namespace Sharplight.Llm;
 internal static class DiagnosticSwitches
 {
     /// <summary>The device reserve forced for the process in bytes, or null (<c>SHARPLIGHT_DEVICE_RESERVE_MIB</c>).</summary>
-    public static long? DeviceReserve { get; } = long.TryParse(FeatureToggles.Read("SHARPLIGHT_DEVICE_RESERVE_MIB"), out long mib) && mib >= 0 ? mib << 20 : null;
+    public static long? DeviceReserve { get; } = FeatureToggles.ReadLong("SHARPLIGHT_DEVICE_RESERVE_MIB") is { } mib && mib >= 0 ? mib << 20 : null;
 
     /// <summary>False when device sampling is disabled for the process.</summary>
-    public static bool DeviceSampling { get; } = FeatureToggles.Read("SHARPLIGHT_DEVICE_SAMPLING") != "0";
+    public static bool DeviceSampling { get; } = FeatureToggles.ReadBool("SHARPLIGHT_DEVICE_SAMPLING") is not false;
 
     /// <summary>True when the serving scheduler traces its steps.</summary>
-    public static bool SchedulerTrace { get; } = FeatureToggles.Read("SHARPLIGHT_SCHED_TRACE") == "1";
+    public static bool SchedulerTrace { get; } = FeatureToggles.ReadBool("SHARPLIGHT_SCHED_TRACE") is true;
 
     /// <summary>False when token emission must not overlap the next step (<c>SHARPLIGHT_ASYNC_EMIT=0</c>).</summary>
-    public static bool DeferEmits { get; } = FeatureToggles.Read("SHARPLIGHT_ASYNC_EMIT") != "0";
+    public static bool DeferEmits { get; } = FeatureToggles.ReadBool("SHARPLIGHT_ASYNC_EMIT") is not false;
 
     /// <summary>
     /// The <see cref="Serving.EngineOptions.BatchTokensPerSequence"/> forced for the process (<c>SHARPLIGHT_STEP_ROWS_PER_SEQUENCE=n</c>, for
     /// A/B measurements), or null.
     /// </summary>
-    public static int? BatchTokensPerSequence { get; } = int.TryParse(FeatureToggles.Read("SHARPLIGHT_STEP_ROWS_PER_SEQUENCE"), out int rows) && rows > 0 ? rows : null;
+    public static int? BatchTokensPerSequence { get; } = FeatureToggles.ReadInt("SHARPLIGHT_STEP_ROWS_PER_SEQUENCE") is { } rows && rows > 0 ? rows : null;
 
     /// <summary>
     /// The <see cref="Serving.EngineOptions.TileAwarePrompts"/> forced for the process (<c>SHARPLIGHT_STEP_TILE_AWARE=0|1</c>, for A/B
     /// measurements), or null.
     /// </summary>
-    public static bool? TileAwarePrompts { get; } = FeatureToggles.Read("SHARPLIGHT_STEP_TILE_AWARE") switch
-    {
-        "1" => true,
-        "0" => false,
-        _ => null,
-    };
+    public static bool? TileAwarePrompts { get; } = FeatureToggles.ReadBool("SHARPLIGHT_STEP_TILE_AWARE");
 
     /// <summary>
     /// The <see cref="Serving.EngineOptions.PricedStepShapes"/> forced for the process (<c>SHARPLIGHT_STEP_SHAPE_PRICED=0|1</c>, for A/B
     /// measurements), or null.
     /// </summary>
-    public static bool? PricedStepShapes { get; } = FeatureToggles.Read("SHARPLIGHT_STEP_SHAPE_PRICED") switch
-    {
-        "1" => true,
-        "0" => false,
-        _ => null,
-    };
+    public static bool? PricedStepShapes { get; } = FeatureToggles.ReadBool("SHARPLIGHT_STEP_SHAPE_PRICED");
 
     /// <summary>
     /// The <see cref="Serving.EngineOptions.StepShapeBuckets"/> forced for the process (<c>SHARPLIGHT_STEP_SHAPE_BUCKETS=0|1</c>), or null.
     /// </summary>
-    public static bool? StepShapeBuckets { get; } = FeatureToggles.Read("SHARPLIGHT_STEP_SHAPE_BUCKETS") switch
-    {
-        "1" => true,
-        "0" => false,
-        _ => null,
-    };
+    public static bool? StepShapeBuckets { get; } = FeatureToggles.ReadBool("SHARPLIGHT_STEP_SHAPE_BUCKETS");
 
     /// <summary>
     /// The step-floor policy forced for the process (<c>SHARPLIGHT_STEP_FLOOR_WAVES</c>, benchmarks.md section 93.4), overriding
@@ -120,13 +105,13 @@ internal static class DiagnosticSwitches
     /// False when block drafters (DFlash / DSpark) feed context rows through their draft graph instead of the context pass
     /// (<c>SHARPLIGHT_DRAFT_CONTEXT=0</c>, <see cref="Models.WellKnown.DraftContextGraph"/>; for A/B checks).
     /// </summary>
-    public static bool DraftContextPass { get; } = FeatureToggles.Read("SHARPLIGHT_DRAFT_CONTEXT") != "0";
+    public static bool DraftContextPass { get; } = FeatureToggles.ReadBool("SHARPLIGHT_DRAFT_CONTEXT") is not false;
 
     /// <summary>The file of the serving step profile, or null.</summary>
     public static string? StepProfile { get; } = FeatureToggles.Read("SHARPLIGHT_STEP_PROFILE");
 
     /// <summary>False when steps must not keep recurrent state inside an input (<c>SHARPLIGHT_STEP_SNAPSHOTS=0</c>).</summary>
-    public static bool StepSnapshots { get; } = FeatureToggles.Read("SHARPLIGHT_STEP_SNAPSHOTS") != "0";
+    public static bool StepSnapshots { get; } = FeatureToggles.ReadBool("SHARPLIGHT_STEP_SNAPSHOTS") is not false;
 
     /// <summary>The recurrent state type forced for the process, or null.</summary>
     public static DataType? RecurrentState { get; } = FeatureToggles.Read("SHARPLIGHT_RECURRENT_STATE")?.ToLowerInvariant() switch
