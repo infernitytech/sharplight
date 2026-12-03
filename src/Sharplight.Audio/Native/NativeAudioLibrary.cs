@@ -5,15 +5,44 @@ namespace Sharplight.Audio.Native;
 
 /// <summary>
 /// Locates and loads the native library: the application's normal probing (NuGet <c>runtimes/&lt;rid&gt;/native</c> assets), then the
-/// <c>runtimes/&lt;rid&gt;/native</c> folder next to the assembly (development builds), then the <c>SHARPLIGHT_AUDIO_LIBRARY</c> path.
+/// <c>runtimes/&lt;rid&gt;/native</c> folder next to the assembly (development builds). An explicit path goes first:
+/// <see cref="NativeAudioDeviceOptions.LibraryPath"/>, else the <c>SHARPLIGHT_AUDIO_LIBRARY</c> path.
 /// </summary>
 public static class NativeAudioLibrary
 {
-    /// <summary>Environment variable holding an explicit path to the native library; it takes precedence.</summary>
+    /// <summary>Environment variable holding an explicit path to the native library (fallback of <see cref="NativeAudioDeviceOptions.LibraryPath"/>); it takes precedence over probing.</summary>
     public const string PathVariable = "SHARPLIGHT_AUDIO_LIBRARY";
 
     private static readonly Lazy<string?> s_loadError = new(Probe);
     private static int s_resolverInstalled;
+    private static readonly Lock s_lock = new();
+    private static string? s_configured;
+    private static bool s_resolved;
+
+    /// <summary>
+    /// Sets the path of <see cref="NativeAudioDeviceOptions.LibraryPath"/>. Null leaves the configuration as it is. Before the library is
+    /// loaded the last path wins; afterwards only the one in effect may be set again.
+    /// </summary>
+    /// <param name="path">The library path, or null.</param>
+    /// <exception cref="InvalidOperationException">The library was already loaded and <paramref name="path"/> differs.</exception>
+    internal static void Configure(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        lock (s_lock)
+        {
+            if (s_resolved && !string.Equals(s_configured, path, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"NativeAudioDeviceOptions.LibraryPath '{path}' comes too late: the native audio library was already loaded ({s_configured ?? "the default"}) and stays for the process.");
+            }
+
+            s_configured = path;
+        }
+    }
 
     /// <summary>Whether the native library for this platform was found and matches the expected ABI version.</summary>
     public static bool IsAvailable => s_loadError.Value is null;
@@ -81,7 +110,14 @@ public static class NativeAudioLibrary
             return 0;
         }
 
-        string? explicitPath = Environment.GetEnvironmentVariable(PathVariable);
+        string? explicitPath;
+        lock (s_lock)
+        {
+            s_resolved = true;
+            explicitPath = s_configured;
+        }
+
+        explicitPath ??= Environment.GetEnvironmentVariable(PathVariable);
         if (!string.IsNullOrEmpty(explicitPath) && NativeLibrary.TryLoad(explicitPath, out nint explicitHandle))
         {
             return explicitHandle;

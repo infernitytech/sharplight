@@ -7,5 +7,7 @@
     <ProjectReference Include="../Sharplight.ImageCodecs/Sharplight.ImageCodecs.csproj" />
     <InternalsVisibleTo Include="Sharplight.Import.Onnx.Tests" />
     <InternalsVisibleTo Include="Sharplight.Import.Onnx.Conformance" />
+    <!-- OnnxImporter.NodeParameters: CosyVoice maps the parameters of its ONNX speech tokenizer by the nodes that read them (#1089). -->
+    <InternalsVisibleTo Include="Sharplight.Import.CosyVoice" />
   </ItemGroup>
 </Project>

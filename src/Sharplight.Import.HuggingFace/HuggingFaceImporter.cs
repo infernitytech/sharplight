@@ -1,3 +1,4 @@
+using Sharplight.Import.PyTorch;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -14,10 +15,18 @@ namespace Sharplight.Import.HuggingFace;
 /// shards where names are the only change, and lazily derived otherwise.
 /// </remarks>
 /// <param name="options">Import options used when opened through the <see cref="ModelLoader"/>; null for the defaults.</param>
-public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null) : IModelImporter
+/// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null, TorchCheckpointOptions? torch = null) : IModelImporter
 {
     /// <inheritdoc/>
-    public string Format => "hf";
+    public string Format => ModelFormats.Safetensors;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Judges the checkpoint from its <c>config.json</c> (and <c>hf_quant_config.json</c>): the model type's mapping, the quantization method and the
+    /// mapping's checks of the hyper-parameters; from a model type alone (and a quantization method) only those are judged.
+    /// </remarks>
+    public ModelInspection? Inspect(ModelInspectionSource source) => HfInspector.Inspect(source);
 
     /// <inheritdoc/>
     /// <remarks>True for a directory (or a <c>.safetensors</c> file inside one) that holds <c>config.json</c> and at least one <c>*.safetensors</c> file (a Decision 2.0 package keeps its weights in <c>backbone/</c>) or PyTorch <c>pytorch_model*.bin</c> shard (read through the restricted unpickler).</remarks>
@@ -43,7 +52,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
         }
     }
 
-    ModelSource IModelImporter.Open(string path) => Open(path, options);
+    ModelSource IModelImporter.Open(string path) => Open(path, options, torch);
 
     /// <inheritdoc/>
     /// <remarks>The companions the checkpoint's architecture mapping finds in its folder (the codec of a Qwen3-TTS model).</remarks>
@@ -101,6 +110,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
     /// <c>config.json</c>. A params.json with <c>mtp.dspark</c> opens as the drafter; its target then opens through config.json (the release has one).
     /// </param>
     /// <param name="options">Import options; null for <see cref="HuggingFaceImportOptions.Default"/>.</param>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
     /// <returns>
     /// A model source named after the directory. It owns the memory-mapped shards; dispose it to unmap them.
     /// </returns>
@@ -111,7 +121,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
     /// </exception>
     /// <exception cref="UnsupportedArchitectureException">The <c>model_type</c> has no mapping.</exception>
     /// <exception cref="UnsupportedWeightFormatException">The checkpoint is quantized with a method the importer does not read (see <see cref="HfSupport.GetQuantizationSupport"/>).</exception>
-    public static ModelSource Open(string path, HuggingFaceImportOptions? options = null)
+    public static ModelSource Open(string path, HuggingFaceImportOptions? options = null, TorchCheckpointOptions? torch = null)
     {
         options ??= HuggingFaceImportOptions.Default;
         string dir = ResolveDirectory(path) ?? throw new FileNotFoundException($"'{path}' is neither a directory nor a .safetensors file.");
@@ -134,12 +144,12 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             using var target = HfConfig.Load(dir);
             if (Inkling2DsparkHfMapping.MtpConfig(target) is not null)
             {
-                return OpenInkling2Drafter(path, dir, target, options);
+                return OpenInkling2Drafter(path, dir, target, torch);
             }
 
             if (DeepseekV4DsparkHfMapping.HasDrafter(target))
             {
-                return OpenDeepseekV4Drafter(path, dir, target, options);
+                return OpenDeepseekV4Drafter(path, dir, target, torch);
             }
         }
 
@@ -157,12 +167,12 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             throw new NotSupportedException($"{dir}: {string.Join(" ", problems)}");
         }
 
-        var checkpoint = SafetensorsCheckpoint.Open(weightsDir, options.PyTorch);
+        var checkpoint = SafetensorsCheckpoint.Open(weightsDir, torch);
         List<IDisposable> owned = [checkpoint];
         try
         {
             // KRAFTON's releases (Raon-1 nano) ship the multi-token-prediction block beside the model, in mtp/ with an mtp_config.json.
-            if (options.IncludeMtp && File.Exists(Path.Combine(weightsDir, "mtp", "mtp_config.json"))
+            if (options.IncludeMultiTokenPredictionLayers && File.Exists(Path.Combine(weightsDir, "mtp", "mtp_config.json"))
                 && Path.Combine(weightsDir, "mtp", "model.safetensors") is var mtpFile && File.Exists(mtpFile))
             {
                 checkpoint.AddSideFile(mtpFile);
@@ -235,7 +245,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
 
             return new ModelSource
             {
-                Format = "hf",
+                Format = ModelFormats.Safetensors,
                 Architecture = mapping.Architecture,
                 Metadata = md,
                 Weights = weights,
@@ -294,7 +304,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
 
             return new ModelSource
             {
-                Format = "hf",
+                Format = ModelFormats.Safetensors,
                 Architecture = mapping.Architecture,
                 Metadata = md,
                 Weights = weights,
@@ -315,7 +325,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
     /// <c>mtp.safetensors</c> (vLLM's form) or the ones bundled at the top level of the shards (EXL3 <c>sc_*</c>), plus the target's unembed and embedding
     /// norm the drafter reads.
     /// </summary>
-    private static ModelSource OpenInkling2Drafter(string path, string dir, HfConfig config, HuggingFaceImportOptions options)
+    private static ModelSource OpenInkling2Drafter(string path, string dir, HfConfig config, TorchCheckpointOptions? torch)
     {
         if (Inkling2DsparkHfMapping.Validate(config).ToList() is { Count: > 0 } problems)
         {
@@ -323,7 +333,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
         }
 
         RejectUnsupportedQuantization(config, dir);
-        var checkpoint = SafetensorsCheckpoint.Open(dir, options.PyTorch);
+        var checkpoint = SafetensorsCheckpoint.Open(dir, torch);
         try
         {
             // Without an index, the folder's shards already include mtp.safetensors.
@@ -349,7 +359,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             var weights = Inkling2DsparkHfMapping.MapWeights(config, HfQuantizedWeights.Resolve(config, checkpoint.Tensors, modelOptQuantization));
             return new ModelSource
             {
-                Format = "hf",
+                Format = ModelFormats.Safetensors,
                 Architecture = "dflash",
                 Metadata = md,
                 Weights = weights,
@@ -369,7 +379,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
     /// Opens the DSpark drafter (#890, <see cref="DeepseekV4DsparkHfMapping"/>) that deepseek-ai bundles into a DeepSeek-V4 / V4.1 checkpoint in
     /// <paramref name="dir"/>: its <c>mtp.N.*</c> tensors of the target's shards (FP8 / FP4 resolved as for the target).
     /// </summary>
-    private static ModelSource OpenDeepseekV4Drafter(string path, string dir, HfConfig config, HuggingFaceImportOptions options)
+    private static ModelSource OpenDeepseekV4Drafter(string path, string dir, HfConfig config, TorchCheckpointOptions? torch)
     {
         if (DeepseekV4DsparkHfMapping.Validate(config).ToList() is { Count: > 0 } problems)
         {
@@ -377,7 +387,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
         }
 
         RejectUnsupportedQuantization(config, dir);
-        var checkpoint = SafetensorsCheckpoint.Open(dir, options.PyTorch);
+        var checkpoint = SafetensorsCheckpoint.Open(dir, torch);
         try
         {
             var drafter = checkpoint.Tensors.Where(p => DeepseekV4DsparkHfMapping.IsDrafterTensor(p.Key)).ToDictionary(StringComparer.Ordinal);
@@ -401,7 +411,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             var weights = DeepseekV4DsparkHfMapping.MapWeights(config, HfQuantizedWeights.Resolve(config, drafter, null), stages);
             return new ModelSource
             {
-                Format = "hf",
+                Format = ModelFormats.Safetensors,
                 Architecture = "dflash",
                 Metadata = md,
                 Weights = weights,

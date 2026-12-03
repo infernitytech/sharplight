@@ -48,6 +48,38 @@ public sealed partial class MoshiImporter : IModelImporter
     /// <inheritdoc/>
     public int Priority => 20;
 
+    /// <summary>
+    /// The kind of a folder (or its model.safetensors) this importer opens: speech to speech unless its package <c>config.json</c> says otherwise (the
+    /// delayed-streams STT models have no depformer, <c>dep_q</c> 0, or say <c>model_type</c> "stt"; the TTS models say "tts").
+    /// </summary>
+    private static string KindOf(string path)
+    {
+        string folder = Directory.Exists(path) ? path : Path.GetDirectoryName(Path.GetFullPath(path)) ?? path;
+        string config = Path.Combine(folder, "config.json");
+        if (!File.Exists(config))
+        {
+            return ModelKinds.SpeechToSpeech;
+        }
+
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(config));
+            var root = document.RootElement;
+            string? modelType = root.TryGetProperty("model_type", out var type) && type.ValueKind == System.Text.Json.JsonValueKind.String ? type.GetString() : null;
+            bool noDepformer = root.TryGetProperty("dep_q", out var depQ) && depQ.ValueKind == System.Text.Json.JsonValueKind.Number && depQ.GetInt32() == 0;
+            return modelType == "tts" ? ModelKinds.SpeechSynthesis : noDepformer || modelType == "stt" ? ModelKinds.SpeechRecognition : ModelKinds.SpeechToSpeech;
+        }
+        catch (Exception error) when (error is IOException or System.Text.Json.JsonException or UnauthorizedAccessException or InvalidOperationException or FormatException)
+        {
+            return ModelKinds.SpeechToSpeech;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Recognizes what <see cref="CanOpen"/> accepts and reports its kind from the folder layout and the package <c>config.json</c>; nothing else is checked before the import.</remarks>
+    public ModelInspection? Inspect(ModelInspectionSource source)
+        => source.Path is { } path && CanOpen(path) ? new ModelInspection { Format = Format, Kind = KindOf(path), Support = SupportLevel.Supported } : null;
+
     /// <inheritdoc/>
     public bool CanOpen(string path)
     {

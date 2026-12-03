@@ -41,7 +41,7 @@ public sealed class WhisperGgufParityTests
         string ggml = SpeechEnvironment.WhisperCpp("ggml-tiny");
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(ggml), "whisper-tiny-F16.gguf or ggml-tiny.bin missing");
         var fromGguf = GgufImporter.Open(gguf);
-        var fromGgml = WhisperCppImporter.Open(ggml);
+        var fromGgml = new WhisperCppImporter().Open(ggml);
         try
         {
             Assert.Equal(fromGgml.Architecture, fromGguf.Architecture);

@@ -280,8 +280,8 @@ Residency* ("Fit estimates count only free memory").
 registering anything. Of a GGUF model the start of the file is enough (metadata and tensor table, usually a few MB; the starts of every
 shard and of the projector where there are any), so a partial download, or the first bytes of a file saved under its name, can be planned:
 the footprint equals the complete file's. Rows per step chosen automatically (`batchTokens` 0) count at their minimum, as a load
-shrinks to it before it fails. Without a file, plan the bytes of a range request (`GgufHeaderProbe.ReadTensorTable`
-returns null while a prefix is too short):
+shrinks to it before it fails. Without a file, plan the bytes of a range request (the GGUF importer's `Inspect` on
+`ModelInspectionSource.FromFiles` reports no `WeightTypes` while a prefix is too short):
 
 ```csharp
 var source = GgufImporter.OpenHeader([prefix]);   // the first bytes of every shard

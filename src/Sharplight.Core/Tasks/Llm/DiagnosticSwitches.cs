@@ -103,7 +103,7 @@ internal static class DiagnosticSwitches
     /// The block-scaled FP8 mode forced for the process (<c>SHARPLIGHT_FP8_BLOCK_SCALED=1|0</c>), overriding
     /// <see cref="DeviceFeatures.BlockScaledFp8"/> in <see cref="Tasks.TaskLoadOptions.DisabledFeatures"/>; null: the load options decide.
     /// </summary>
-    public static bool? Fp8BlockScaled { get; } = FeatureToggles.Read("SHARPLIGHT_FP8_BLOCK_SCALED") is { Length: > 0 } v ? v != "0" : null;
+    public static bool? Fp8BlockScaled { get; } = FeatureToggles.ReadBool("SHARPLIGHT_FP8_BLOCK_SCALED");
 
     /// <summary>
     /// False when block drafters (DFlash / DSpark) feed context rows through their draft graph instead of the context pass

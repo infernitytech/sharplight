@@ -459,7 +459,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
         var options = TaskLoadOptions.ForKind(taskKind);
         options.ModelPath = request.Path;
         options.Devices = [.. slots];
-        options.DisabledFeatures = disabled;
+        options.DisabledFeatures.UnionWith(disabled);
         options.MatrixPrecision = request.Settings.MatrixPrecision;
         options.Adapter.PackageGraphs = request.Settings.PackageGraphs;
         options.Log = LoadLog(model.OnLoadMessage);

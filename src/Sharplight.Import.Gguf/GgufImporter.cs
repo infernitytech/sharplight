@@ -19,7 +19,14 @@ public sealed class GgufImporter : IModelImporter
     private const int MaxUnmappedNamesReported = 10;
 
     /// <inheritdoc/>
-    public string Format => "gguf";
+    public string Format => ModelFormats.Gguf;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Reads the header and tensor table of the file (of every shard of a split model) and checks them against the importer's mapping without reading
+    /// tensor data; from an architecture name alone only the architecture is judged.
+    /// </remarks>
+    public ModelInspection? Inspect(ModelInspectionSource source) => GgufInspector.Inspect(source);
 
     /// <inheritdoc/>
     /// <remarks>True when <paramref name="path"/> is an existing file starting with the GGUF magic bytes.</remarks>
@@ -240,7 +247,7 @@ public sealed class GgufImporter : IModelImporter
             var (architecture, metadata, weights, attachments) = Map(path, files.Metadata, files.Tensors, mapping, view);
             return new ModelSource
             {
-                Format = "gguf",
+                Format = ModelFormats.Gguf,
                 Architecture = architecture,
                 Metadata = metadata,
                 Weights = weights,

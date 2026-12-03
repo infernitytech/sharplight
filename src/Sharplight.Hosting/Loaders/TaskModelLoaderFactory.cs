@@ -53,7 +53,7 @@ internal sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
             options.Devices = [.. placement.Devices];
             options.Fallback = placement.Fallback;
             options.Experts = settings.Experts.Clone();
-            options.DisabledFeatures = new HashSet<string>(settings.DisabledFeatures, StringComparer.Ordinal);
+            options.DisabledFeatures.UnionWith(settings.DisabledFeatures);
             options.MatrixPrecision = settings.MatrixPrecision;
             options.Adapter.PackageGraphs = settings.PackageGraphs;
             options.ContextLength = settings.ContextLength;

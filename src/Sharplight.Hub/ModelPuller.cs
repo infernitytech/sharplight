@@ -211,7 +211,7 @@ public sealed class ModelPuller
             Alias = ModelManifest.AliasFor(variant.Repository),
             Revision = variant.Revision,
             Commit = variant.Revision,
-            Format = CatalogFormats.ToModelFormat(variant.Format),
+            Format = ModelFormat.FromId(variant.Format),
             ModelName = conversion.ModelName,
             Architecture = conversion.SourceArchitecture ?? plan.Entry.Architecture ?? conversion.Architecture,
             SourceFiles = [.. sourceFiles],

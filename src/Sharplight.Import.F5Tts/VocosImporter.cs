@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Models;
+using Sharplight.Import.PyTorch;
 
 namespace Sharplight.Import.F5Tts;
 
@@ -10,8 +11,17 @@ namespace Sharplight.Import.F5Tts;
 /// generates mel spectrograms (F5-TTS). The weights keep their checkpoint names (<c>backbone.*</c>, <c>head.*</c>); the hyper-parameters
 /// (<c>vocos.*</c>: mel bins, layers, FFT size, hop) come from the configuration.
 /// </summary>
-public sealed partial class VocosImporter : IModelImporter
+internal sealed partial class VocosImporter : IModelImporter
 {
+    private readonly TorchCheckpointOptions? _torch;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public VocosImporter(TorchCheckpointOptions? torch = null)
+    {
+        _torch = torch;
+    }
+
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "vocos";
 
@@ -26,15 +36,12 @@ public sealed partial class VocosImporter : IModelImporter
         => Directory.Exists(path) && File.Exists(Path.Combine(path, "pytorch_model.bin")) && File.Exists(Path.Combine(path, "config.yaml"))
            && File.ReadAllText(Path.Combine(path, "config.yaml")).Contains("VocosBackbone", StringComparison.Ordinal);
 
-    /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
-
     /// <summary>Opens a Vocos folder.</summary>
     /// <param name="path">The folder.</param>
-    public static ModelSource Open(string path)
+    public ModelSource Open(string path)
     {
         string config = File.ReadAllText(Path.Combine(path, "config.yaml"));
-        var file = SafetensorsFile.OpenTorch(Path.Combine(path, "pytorch_model.bin"));
+        var file = SafetensorsFile.OpenTorch(Path.Combine(path, "pytorch_model.bin"), _torch);
         var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
         foreach (var (name, tensor) in file.Tensors)
         {

@@ -65,10 +65,9 @@ public class FeatureTogglesTests
         {
             using var provider = new RemoteProvider(new RemoteSegmentOptions { Workers = [listener.LocalEndpoint.ToString()] });
             var device = Assert.Single(provider.GetDevices());
-            var options = new DeviceOptions();
-            options.FeatureToggles[first] = "1";
-            options.FeatureToggles["EXPERT_TRACE"] = "";
-            using var remote = (RemoteComputeDevice)provider.OpenDevice(device, options);
+            FeatureToggles.Set(first, "1");
+            FeatureToggles.Set("EXPERT_TRACE", "");
+            using var remote = (RemoteComputeDevice)provider.OpenDevice(device);
             Assert.Equal("1", Assert.Single(received)[first]);
             Assert.DoesNotContain("SHARPLIGHT_EXPERT_TRACE", received[0].Keys);
             Assert.Equal(0, remote.GetMemoryInfo().Total);

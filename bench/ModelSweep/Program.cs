@@ -289,7 +289,7 @@ namespace ModelSweep
                     return $"unsupported type id {id}";
                 }
 
-                if (!CpuProvider.SupportsWeightType(type))
+                if (!((Sharplight.Runtime.IExecutionProvider)new CpuProvider()).SupportsWeightType(type))
                 {
                     return $"unsupported type {type.Name}";
                 }
@@ -423,7 +423,7 @@ namespace ModelSweep
             try
             {
                 using var model = new LlmModel(TaskModel.Load(Loader, new LlmLoadOptions { ModelPath = path, Devices = [], ContextLength = 4096 }));
-                var kernels = model.Definition.Weights.Values.Select(w => w.Type).Distinct().Where(type => !CpuProvider.SupportsWeightType(type)).ToList();
+                var kernels = model.Definition.Weights.Values.Select(w => w.Type).Distinct().Where(type => !((Sharplight.Runtime.IExecutionProvider)new CpuProvider()).SupportsWeightType(type)).ToList();
                 string kind = ModelDescription.Resolve(model.Definition).Kind;
                 import = kernels.Count == 0 ? $"ok {model.Definition.Architecture}{(kind == "text-generation" ? "" : $" ({kind})")}"
                     : $"NO KERNEL {string.Join(",", kernels.Select(k => k.Name))}";
@@ -479,7 +479,7 @@ namespace ModelSweep
                     return null;
                 }
 
-                var kernels = definition.Weights.Values.Select(w => w.Type).Distinct().Where(type => !CpuProvider.SupportsWeightType(type)).ToList();
+                var kernels = definition.Weights.Values.Select(w => w.Type).Distinct().Where(type => !((Sharplight.Runtime.IExecutionProvider)new CpuProvider()).SupportsWeightType(type)).ToList();
                 return kernels.Count == 0 ? $"ok {definition.Architecture} ({description.Kind})" : $"NO KERNEL {string.Join(",", kernels.Select(k => k.Name))}";
             }
             catch (Exception error) when (llmError.Message.StartsWith("No adapter for architecture", StringComparison.Ordinal)

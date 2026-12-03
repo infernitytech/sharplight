@@ -40,12 +40,25 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   also cancels the load when no other caller still waits for it (before, it only ended the wait and the load ran on). This applies to
   `POST /admin/models/{name}/load` too, which passes the connection's abort token. A request's own token (`AcquireAsync`) still only ends
   its wait. A load cancelled just as it finishes is discarded instead of being published with a cancelled token.
-- **`Sharplight.Cpu` no longer depends on `Sharplight.ImageCodecs`** (#933): the CPU provider runs the IR `ImageDecode` op (an ONNX
-  `ImageDecoder` of runtime bytes) through `Sharplight.Runtime.ImageDecodeKernel`, and `Sharplight.Import.Onnx` plugs the codecs in
-  (when it emits the op and in `AddOnnxImporter()`), so a CPU-only app no longer ships the codecs and StbImageSharp. Code that used
-  `Sharplight.ImageCodecs` only through `Sharplight.Cpu` references the package itself; a graph with `ImageDecode` run without the ONNX
-  importer (hand-built, or saved and reloaded in a process that never imported ONNX) calls `OnnxImageDecoding.Register()` or sets
-  `ImageDecodeKernel.Decoder` first, else the CPU provider rejects the op.
+- **`Sharplight.Cpu` no longer depends on `Sharplight.ImageCodecs`** (#933, #1089): the CPU provider runs the IR `ImageDecode` op (an ONNX
+  `ImageDecoder` of runtime bytes) through an `IImageDecoder` service: `AddOnnxImporter()` registers `OnnxImageDecoder` and `AddCpuProvider()`
+  hands it to the provider, so a CPU-only app no longer ships the codecs and StbImageSharp. There is no process-wide decoder any more: importing
+  an ONNX graph no longer installs one, and a hand-built provider that runs such graphs gets one explicitly
+  (`new CpuProvider(options, new OnnxImageDecoder())`); without one the CPU provider rejects the op. Code that used `Sharplight.ImageCodecs`
+  only through `Sharplight.Cpu` references the package itself.
+- **Importer format ids** (#1089): one kebab-case vocabulary (`ModelFormats`) for `IModelImporter.Format`, `ModelSource.Format`, the verified
+  catalog and the Hub. Changed ids: `hf` → `safetensors` (the Hugging Face importer), `whisper.cpp` → `whisper-cpp`, `sharplight` → `slm`
+  (packages), `esrgan` → `super-resolution`, `acestep` → `ace-step`, `f5tts` → `f5-tts`, `pockettts` → `pocket-tts`, `ultralytics-onnx` →
+  `ultralytics`, `minicpmo-token2wav-gguf` → `minicpmo-token2wav`. Packages built by earlier versions record the old ids in their build record;
+  they are read as the new ones (`ModelFormats.Normalize`), so rebuilds keep working. Code that compares `Format` / `ModelSource.Format` with a
+  string literal or registers its own importer under one of the old ids updates the string.
+- **Pickle limits reach every importer** (#1089): `TorchCheckpointOptions` configured in the container (`services.Configure<TorchCheckpointOptions>`)
+  now apply to every importer that reads PyTorch pickles (Chatterbox, ACE-Step, XTTS, Kokoro, SNAC, SeedVR, CosyVoice, VoxCpm, F5-TTS / Vocos,
+  Hugging Face, GLiNER, Qwen2.5-Omni token2wav, Hunyuan3D, super-resolution, TripoSR); before, several built their own defaults, and
+  `AddHuggingFaceImporter()` overwrote a user's `HuggingFaceImportOptions.PyTorch` with the container's value. XTTS's inert module prefixes are
+  added to the configured ones. The Diffusers importer's pickle path still uses the defaults (#1122).
+- **`AddHuggingFaceImporter()` registers only the Hugging Face importers** (#1089): it no longer adds the super-resolution and TripoSR importers
+  (`AddSharplightImporters()` still registers them; alone: `AddSuperResolutionImporter()` / `AddTripoSrImporter()`).
 - **Speech log-mel features on the GPU under CUDA** (#817): `TaskLoadOptions.AudioFeatureExtraction` has a new default,
   `AudioFeatureExtraction.Auto`: speech recognizers whose first device is a CUDA GPU compute their log-mel features as a graph on it
   (`GraphLogMelSpectrogram`, same parity bounds as the host extractor, 1.3-9x faster; benchmarks §301.4); other devices keep the host
@@ -86,7 +99,7 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   `RecurrentStateType = DataType.F32` for the old behaviour of task models.
 - **Toggles parse one way** (#1081): `SHARPLIGHT_LOAD_TIMING`, `SHARPLIGHT_WEIGHT_WARMUP`, `SHARPLIGHT_FRAGMENTATION_CHECK`,
   `SHARPLIGHT_SPLIT_EXPERTS` and `SHARPLIGHT_NO_GRAPH_OPT` accept `1` / `true` / `on` / `yes` and `0` / `false` / `off` / `no`
-  (`FeatureToggles.ReadBool`); before, the providers took only `1` for load timing and some switches ignored `on` / `off`. Load timing
+  (one internal parser); before, the providers took only `1` for load timing and some switches ignored `on` / `off`. Load timing
   lines of a load with a `Log` go to that log instead of standard error (the providers' own lines stay on standard error).
 - **Segment protocol 5** (#1081): coordinators and segment workers must both run 0.6 (reduced precision travels as `MatrixPrecision`).
 
@@ -427,6 +440,63 @@ named after the client, one chat-client options shape)
 | `SegmentWorkerOptions.Listen` (`string`), `Advertise` (`string?`) | `SegmentEndpoint` / `SegmentEndpoint?` (`SegmentEndpoint.Parse("host:port")`; default `0.0.0.0:7070`) | source / binary |
 | `RemoteSegmentOptions.ParseBoundaryPrecision` | internal (set `BoundaryPrecision`, or `SHARPLIGHT_REMOTE_BOUNDARY`) | source / binary |
 | `Frame`, `FrameKind`, `ISegmentConnection`, `ISegmentListener`, `ISegmentTransport.ConnectAsync` / `Listen`, `TcpSegmentTransport.ConnectAsync` / `Listen`, `RdmaSegmentTransport.ConnectAsync` / `Listen` | internal: the segment protocol is the package's own; choose a transport with `TcpSegmentTransport` / `RdmaSegmentTransport` (`ISegmentTransport` is implemented only by them) | source / binary |
+
+**Importers** (#1089, area 10 of docs/api-review-0.6.md: one entry style, importer classes internal, an importer-owned inspection API, one
+format-id vocabulary, pickle limits from the container)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `AceStepImporter`, `ChatterboxImporter`, `CosyVoiceImporter`, `F5TtsImporter`, `VocosImporter`, `SileroVadImporter`, `SnacImporter`, `StableAudioImporter`, `VoxCpmImporter`, `XttsImporter`, `SuperResolutionImporter`, `MiniCpmoToken2WavImporter` (and their public constants and statics, e.g. `F5TtsImporter.HtkMelFilters`) | internal; register with their `Add…Importer()` and open through `ModelLoader` | source / binary |
+| `SeedVrImporter`, `Hunyuan3DImporter`, `GlinerImporter`, `PocketTtsImporter`, `MoshiImporter`, `DemucsImporter`, `TripoSrImporter` | internal; register with their `Add…Importer()`; ask what a path is with `ModelImporterCatalog.Inspect(path)` (`ModelInspection.Kind`) instead of `new XImporter().CanOpen(path)` | source / binary |
+| static `KokoroImporter.Open(path)`, `WhisperCppImporter.Open(path)`, `UltralyticsImporter.Open(path)`, `SeedVrImporter.Open(path)`, `GlinerImporter.Open(path, options)`, `DemucsImporter.Open(path, options)`, `Qwen25OmniToken2WavImporter.Open(path, options)` | the instance `IModelImporter.Open(path)` (`new KokoroImporter().Open(path)`, options in the constructor); only `GgufImporter`, `HuggingFaceImporter` and `OnnxImporter` keep a static `Open` | source / binary |
+| — | `IModelImporter.Inspect(ModelInspectionSource)` → `ModelInspection` (architecture, kind, recognition tasks, support level and note, quantization, problems, stored weight types, dimensions, companion role, drafter flag), `ModelImporterCatalog.Inspect(source)` / `Inspect(path)`; sources: `ModelInspectionSource.FromPath`, `FromFiles` (the first bytes of files read before a download), `FromArchitecture(format, architecture, quantization)` | new |
+| `GgufHeaderProbe`, `GgufSupport`, `GgufImportCheck`, `GgufRecognitionTasks`, `GgufModelShape`, `GgufTensorEntry` | internal; `GgufImporter.Inspect(…)` / `ModelImporterCatalog.Inspect(…)` (`ModelInspection.Dimensions`, `.WeightTypes`, `.Problems`, `.Tasks`, `.CompanionRole`, `.IsDraftModel`, `.Unreadable` for a big-endian file) | source / binary |
+| `HfSupport`, `HfQuantizationSupport`, `HfRecognitionTasks` | internal; `HuggingFaceImporter.Inspect(…)` (`ModelInspection.Support`, `.SupportNote`, `.Quantization`, `.QuantizationSupport`, `.Problems`, `.Tasks`) | source / binary |
+| `GgufFile`, `GgufModelFiles`, `GgufTensorInfo` | internal (the GGUF readers); open GGUF models with `GgufImporter.Open` / `ModelLoader`, inspect them with `Inspect` | source / binary |
+| `Sharplight.Hub.Catalog.CatalogFormats` (`Gguf`, `Safetensors`, `PyTorch`, `Diffusers`, `SingleFile`, `WhisperCpp`, `Onnx`, `Slm`, `All`, `ToModelFormat(string)`) | `Sharplight.Models.ModelFormats` (same constants and `All`; `Normalize(id)` maps the ids of earlier versions) and `ModelFormat.FromId(id)` / `format.Id` (`Sharplight.Hub.ModelFormatExtensions`) | source / binary |
+| `HuggingFaceImportOptions.PyTorch` | removed: pickle limits come from the container only, `services.Configure<TorchCheckpointOptions>(o => …)` | source / binary |
+| `TorchCheckpointOptions.Default` (one shared mutable instance) | `new TorchCheckpointOptions()` | source / binary |
+| `PyTorchServiceCollectionExtensions.AddPyTorchImporter(Action<TorchCheckpointOptions>? configure = null)` (registered the super-resolution and TripoSR importers) | `AddSuperResolutionImporter()` and `AddTripoSrImporter()`; limits with `services.Configure<TorchCheckpointOptions>(…)` | source / binary |
+| `new HuggingFaceImporter(options)`, `HuggingFaceImporter.Open(path, options)` | `new HuggingFaceImporter(options, torch)`, `Open(path, options, torch)` (`TorchCheckpointOptions? torch = null`); likewise the constructors of `KokoroImporter` and the internal importers | binary |
+| `HuggingFaceImportOptions.IncludeMtp` | `IncludeMultiTokenPredictionLayers` | source / binary |
+| `TorchCheckpointFile` (with `BasePointer`), `TorchTensorEntry`, `TorchPermutation`, `TorchWeightNorm`, `TorchTensorWeightSource`, `TorchDType`, `TorchDTypeExtensions` | internal (importers reach them through `InternalsVisibleTo`); `TorchCheckpointOptions` and `UnsafePickleException` stay public | source / binary |
+| `ImportanceMatrixFile.ToCanonical(values, out unmapped, sourceArchitecture)` and `ToCanonical(values, weightNames, sourceArchitecture, fusedTensors, out unmapped)` | `ToCanonical(values, sourceArchitecture)` / `ToCanonical(values, weightNames, sourceArchitecture, fusedTensors)` → `ImportanceMatrixMapping(Canonical, Unmapped)` | source / binary |
+| `ImageDecodeKernel` (`Decoder { get; set; }`, `MissingDecoderReason`, `Decode`), `ImageDecodeFunction`, `OnnxImageDecoding.Register()` (a process-wide decoder) | `IImageDecoder` (Core, `Sharplight.Runtime`), `OnnxImageDecoder` (registered by `AddOnnxImporter()`), passed to the CPU provider: `AddCpuProvider()` takes it from the container, by hand `new CpuProvider(options, new OnnxImageDecoder())` | source / binary |
+| `new CpuProvider(CpuProviderOptions)` | `new CpuProvider(CpuProviderOptions, IImageDecoder? imageDecoder = null)` | binary |
+| `OnnxImporter.NodeParameters(source)`, `OnnxNodeParameters`, `new OnnxImporter()`, `new OnnxImporter(OnnxImportOptions)` | internal (`AddOnnxImporter(o => …)` configures the importer; `OnnxImporter.Open` stays) | source / binary |
+| `OnnxGraphAdapter.Build(ModelSourceSet, AdapterOptions)` (instance) | the static `OnnxGraphAdapter.Build(source, optimizeGraphs)`; the adapter's `IModelAdapter.Build` is an explicit implementation used by `AddOnnxImporter()` | source / binary |
+| `OnnxImportOptions.InputShapes` / `ConstantInputs` / `SequenceInputLengths` / `InputValueBounds` / `ImageSizes` (`Dictionary<…>`), `AbsentInputs` (`HashSet<string>`) | `IDictionary<…>` / `ISet<string>` | source / binary |
+| `OnnxOutputLayout(int, int[] Permutation)` | `OnnxOutputLayout(int, IReadOnlyList<int> Permutation)` | source / binary |
+
+**Device and provider options, native library locations, toggle API** (#1091)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `DeviceOptions.Settings` (string dictionary: `threads`, `subgroup_size`, `max_shared_memory`, `submission_budget_ms`, `concurrent_workgroups`) | typed properties: `Threads`, `SubgroupSize`, `MaxSharedMemoryBytes`, `SubmissionBudget` (`TimeSpan?`), `ConcurrentWorkgroups` | source / binary |
+| `DeviceOptions.FeatureToggles` | removed: set toggles process-wide with `FeatureToggles.Set` / `Apply` or `SharplightHostingOptions.FeatureToggles` before devices open | source / binary |
+| `DeviceOptions.ResolveSubmissionBudgetMs`, `ResolveConcurrentWorkgroups` | internal (providers resolve them; set `SubmissionBudget` / `ConcurrentWorkgroups`) | source / binary |
+| `DeviceOptions.DisabledFeatures`, `KnownDeviceOptions.DisabledFeatures` (`ISet<string>`, get-only) | `{ get; set; }` (one rule: settable options classes `ISet<string> { get; set; }`, records `IReadOnlySet<string> { get; init; }`) | none (setter added) |
+| `TaskLoadOptions.DisabledFeatures` (ordinal comparer) | case-insensitive like every other feature set | behavior |
+| `PrecompileOptions.DisabledFeatures`: `IReadOnlyCollection<string>` | `IReadOnlySet<string>` (`new HashSet<string>(list, StringComparer.OrdinalIgnoreCase)`) | source / binary |
+| `DeviceFeatures.DisabledByEnvironment` | internal; `DeviceFeatures.Effective(set)` applies `SHARPLIGHT_DISABLE_FEATURES` | source / binary |
+| `FeatureToggles.Read`, `ReadBool`, `Peek`, `Normalize`, `Prefix` | internal (engine code reads toggles; `ParseAssignment(name + "=").Key` gives the canonical name) | source / binary |
+| `FileCompilationCache.EnvironmentVariable`, `FileCompilationCache.ResolveDirectory` | internal: place the kernel store with `StorageLayout` + `DeviceOptions.UseCompilationCache` (or `KernelCacheDirectory`); `SHARPLIGHT_COMPILATION_CACHE` stays the documented process override (now read as a feature toggle) | source / binary |
+| `new CpuProvider()` and `new CpuProvider(CpuProviderOptions)` | one `CpuProvider(CpuProviderOptions? options = null, IImageDecoder? imageDecoder = null)` (the decoder parameter is from #1089) | binary |
+| `CpuProvider.SupportsWeightType(type)` (static) | capability query `IExecutionProvider.SupportsWeightType(type)` (default true; the CPU provider answers from its kernels): `((IExecutionProvider)new CpuProvider()).SupportsWeightType(type)` | source / binary |
+| `MetalProvider.CompletePortableCodeAsync`, `CudaProvider.CompileWithDeviceCodeAsync` / `CanCompileDeviceCodeFor` (public on the class) | through `IExecutionProvider` / `IOfflineDeviceCodeCompiler` only | source / binary |
+| `VulkanProvider.ProviderName` (internal) | public const, as on the other providers | none |
+| `MetalProviderOptions.UnifiedMemoryOnly` (default true) | `IncludeDiscrete` (default false; the inverse) | source / binary |
+| — | `VulkanProviderOptions.IncludeIntegrated` (default true), `VisibleDevices` (`SHARPLIGHT_VK_DEVICES` is the fallback) | new |
+| `VulkanProviderOptions.EnableValidation` default read from `SHARPLIGHT_VK_VALIDATION` | default false; the variable is applied by the provider as a process override | behavior |
+| `SHARPLIGHT_VULKAN_LIBRARY` | `VulkanProviderOptions.LibraryPath` (variable = fallback) | new option |
+| `SHARPLIGHT_CUDA_RUNTIME_DIR`, `SHARPLIGHT_CUDA_BLAS_DIR` | `CudaProviderOptions.RuntimeDirectory`, `BlasDirectory` (variables = fallback) | new option |
+| `SHARPLIGHT_FFMPEG_DIR` | `SharplightVideoOptions.FfmpegDirectory` (variable = fallback); `new FfmpegVideoDecoder()` → `FfmpegVideoDecoder(IOptions<SharplightVideoOptions>? options = null)` | new option; binary for the constructor |
+| `SHARPLIGHT_AUDIO_LIBRARY` | `NativeAudioDeviceOptions.LibraryPath` (variable = fallback) | new option |
+
+The native loaders are process-wide and load once: a library option takes effect when its provider / codec is created before the
+first load; a different value afterwards throws `InvalidOperationException`. Toggles parse alike (#1091): `SHARPLIGHT_FP8_BLOCK_SCALED`
+takes `on` / `off` (an empty value is unset everywhere), `SHARPLIGHT_SSD_SEGMENTS=off` turns the segments off instead of failing,
+`SHARPLIGHT_COMPILE_THREADS` and `SHARPLIGHT_EXPERT_PREDICT_RANKS` / `_MASS` ignore malformed values.
 
 ## 0.4 → 0.5
 

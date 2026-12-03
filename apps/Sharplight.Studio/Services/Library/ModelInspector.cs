@@ -1,7 +1,7 @@
-using Sharplight.Import.HuggingFace;
 using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Studio.Models;
+using Sharplight.Studio.Services.Compatibility;
 using Sharplight.Studio.Services.Runtime;
 
 namespace Sharplight.Studio.Services.Library;
@@ -13,8 +13,8 @@ internal static class ModelInspector
     /// Capabilities, trained context, kind and precompiled artifact sets of a <c>.slm</c> package (the kind its model description names, for packages without
     /// one the resolved default); for other files and unreadable packages no capabilities and the kind their file type suggests
     /// (<see cref="InspectedModel.KindInferred"/>), except that checkpoint folders of decoder-only OCR models (config.json <c>model_type</c> <c>glm_ocr</c>,
-    /// <c>got_ocr2</c>) read text from images (<see cref="ModelCapabilities.TextRecognition"/> with the tasks the importer writes, <see cref="HfRecognitionTasks"/>), and so
-    /// do GLM-OCR GGUF files with their <c>glm4v</c> mmproj beside them (<see cref="Sharplight.Import.Gguf.GgufRecognitionTasks"/>, #969).
+    /// <c>got_ocr2</c>) read text from images (<see cref="ModelCapabilities.TextRecognition"/> with the tasks the importer writes, <see cref="ModelInspection.Tasks"/>), and so
+    /// do GLM-OCR GGUF files with their <c>glm4v</c> mmproj beside them (#969).
     /// </summary>
     public static InspectedModel Inspect(string path)
     {
@@ -22,8 +22,8 @@ internal static class ModelInspector
         {
             string kind = InferKind(path);
             var tasks = kind != ModelKinds.TextGeneration ? []
-                : Directory.Exists(path) ? TaskNames(HfRecognitionTasks.ForFolder(path))
-                : path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) ? TaskNames(Sharplight.Import.Gguf.GgufRecognitionTasks.ForFile(path))
+                : Directory.Exists(path) ? TaskNames(ModelInspections.InspectAs(ModelFormats.Safetensors, ModelInspectionSource.FromPath(path))?.Tasks ?? [])
+                : path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) ? TaskNames(ModelInspections.InspectAs(ModelFormats.Gguf, ModelInspectionSource.FromPath(path))?.Tasks ?? [])
                 : [];
             var capabilities = tasks.Count > 0 ? ModelCapabilities.Vision | ModelCapabilities.TextRecognition : ModelCapabilities.None;
             return new InspectedModel(capabilities, null, null, kind, KindInferred: true, Precompiled: [], tasks);
@@ -163,41 +163,12 @@ internal static class ModelInspector
     /// </summary>
     private static string InferKind(string path)
     {
-        // A video enhancement model given as its checkpoint folder or transformer file (the files of the importer's layout beside it).
-        if (new Sharplight.Import.SeedVr.SeedVrImporter().CanOpen(path))
+        // Formats whose importer knows the kind from the folder layout alone: SeedVR (its checkpoint folder or transformer file), Hunyuan3D (config.yaml),
+        // GLiNER (gliner_config.json), Pocket TTS (model.safetensors and tokenizer.json, no config.json), Kyutai's Moshi / STT / TTS releases and
+        // Demucs in the demucs package's Hub layout (a bag .yaml and one .safetensors per model).
+        if (KindByImporter(path, s_layoutFormats) is { } layoutKind)
         {
-            return ModelKinds.VideoEnhancement;
-        }
-
-        // Hunyuan3D: the hunyuan3d-dit-* folder (or its checkpoint), described by config.yaml.
-        if (new Sharplight.Import.HuggingFace.Hunyuan3DImporter().CanOpen(path))
-        {
-            return ModelKinds.ThreeDGeneration;
-        }
-
-        // GLiNER: a folder with gliner_config.json and the weights (no config.json; the backbone tokenizer is found beside it).
-        if (new Sharplight.Import.HuggingFace.GlinerImporter().CanOpen(path))
-        {
-            return ModelKinds.EntityExtraction;
-        }
-
-        // Pocket TTS: a language folder of kyutai/pocket-tts (or the repository folder) has model.safetensors and tokenizer.json but no config.json.
-        if (new Sharplight.Import.HuggingFace.PocketTtsImporter().CanOpen(path))
-        {
-            return ModelKinds.SpeechSynthesis;
-        }
-
-        // Moshi (kyutai/moshiko-pytorch-bf16: model.safetensors, a Mimi codec and the SentencePiece model, no config.json) and Kyutai's releases with the package's
-        // config.json: the delayed-streams STT models have no depformer (dep_q 0), the TTS models say model_type "tts".
-        if (new Sharplight.Import.HuggingFace.MoshiImporter().CanOpen(path))
-        {
-            return KyutaiKindOf(path);
-        }
-
-        // Demucs in the demucs package's Hub layout (adefossez/HTDemucs-ft: a bag .yaml and one .safetensors per model, no config.json).
-        if (new Sharplight.Import.HuggingFace.DemucsImporter().CanOpen(path))
-        {
-            return ModelKinds.AudioSeparation;
+            return layoutKind;
         }
 
         if (ImageModelProbe.KindOf(path) is { } imageKind)
@@ -206,9 +177,9 @@ internal static class ModelInspector
         }
 
         // TripoSR: its repository folder (or model.ckpt) has no config.json, only config.yaml and the pickle checkpoint.
-        if (new Sharplight.Import.PyTorch.TripoSrImporter().CanOpen(path))
+        if (KindByImporter(path, ["triposr"]) is { } threeD)
         {
-            return ModelKinds.ThreeDGeneration;
+            return threeD;
         }
 
         if (File.Exists(path) && HasGgmlMagic(path))
@@ -218,28 +189,16 @@ internal static class ModelInspector
 
         if (path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
         {
-            string? architecture = GgufArchitecture(path);
-            // whisper.cpp / transcribe.cpp speech files (transcribe.cpp also writes parakeet, canary and qwen3_asr files).
-            if (architecture is "whisper" or "parakeet" or "canary" or "qwen3_asr")
+            // The GGUF importer's kind: whisper.cpp / transcribe.cpp speech files, llama.cpp's encoders (embeddings, or rerankers by pooling type or
+            // name), OuteTTS files and decoder rerankers by name; everything else is a language model.
+            return ModelInspections.InspectAs(ModelFormats.Gguf, ModelInspectionSource.FromPath(path))?.Kind switch
             {
-                return ModelKinds.SpeechRecognition;
-            }
-
-            if (architecture is not null && s_encoderGgufArchitectures.Contains(architecture))
-            {
-                return System.IO.Path.GetFileName(path).Contains("rerank", StringComparison.OrdinalIgnoreCase) || GgufPooling(path, architecture) == 4
-                    ? ModelKindCatalog.Reranker
-                    : ModelKindCatalog.Embeddings;
-            }
-
-            string file = System.IO.Path.GetFileName(path);
-            if (file.Contains("outetts", StringComparison.OrdinalIgnoreCase))
-            {
-                return ModelKinds.SpeechSynthesis;
-            }
-
-            // Decoder rerankers (Qwen3-Reranker) are named so; a chat model never becomes one.
-            return file.Contains("rerank", StringComparison.OrdinalIgnoreCase) ? ModelKindCatalog.Reranker : ModelKinds.TextGeneration;
+                ModelKinds.TextEmbedding => ModelKindCatalog.Embeddings,
+                ModelKinds.TextReranking => ModelKindCatalog.Reranker,
+                { } known => known,
+                null when System.IO.Path.GetFileName(path).Contains("outetts", StringComparison.OrdinalIgnoreCase) => ModelKinds.SpeechSynthesis,
+                null => System.IO.Path.GetFileName(path).Contains("rerank", StringComparison.OrdinalIgnoreCase) ? ModelKindCatalog.Reranker : ModelKinds.TextGeneration,
+            };
         }
 
         if (IsSileroVad(path))
@@ -261,28 +220,22 @@ internal static class ModelInspector
         return ModelKindCatalog.Other;
     }
 
-    /// <summary>The kind of a folder (or its model.safetensors) the Moshi importer opens: speech to speech unless its package config.json says STT or TTS.</summary>
-    private static string KyutaiKindOf(string path)
+    /// <summary>The importers asked for a kind from the folder layout, in order (see <see cref="InferKind"/>).</summary>
+    private static readonly string[] s_layoutFormats = ["seedvr", "hunyuan3d", "gliner", "pocket-tts", "moshi", "demucs"];
+
+    /// <summary>The kind the first of <paramref name="formats"/> whose importer recognizes <paramref name="path"/> reports, or null.</summary>
+    private static string? KindByImporter(string path, IReadOnlyList<string> formats)
     {
-        string folder = Directory.Exists(path) ? path : System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path)) ?? path;
-        string config = System.IO.Path.Combine(folder, "config.json");
-        if (!File.Exists(config))
+        var source = ModelInspectionSource.FromPath(path);
+        foreach (var format in formats)
         {
-            return ModelKinds.SpeechToSpeech;
+            if (ModelInspections.InspectAs(format, source) is { Kind: { } kind })
+            {
+                return kind;
+            }
         }
 
-        try
-        {
-            using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(config));
-            var root = document.RootElement;
-            string? modelType = root.TryGetProperty("model_type", out var type) && type.ValueKind == System.Text.Json.JsonValueKind.String ? type.GetString() : null;
-            bool noDepformer = root.TryGetProperty("dep_q", out var depQ) && depQ.ValueKind == System.Text.Json.JsonValueKind.Number && depQ.GetInt32() == 0;
-            return modelType == "tts" ? ModelKinds.SpeechSynthesis : noDepformer || modelType == "stt" ? ModelKinds.SpeechRecognition : ModelKinds.SpeechToSpeech;
-        }
-        catch (Exception error) when (error is IOException or System.Text.Json.JsonException or UnauthorizedAccessException or InvalidOperationException or FormatException)
-        {
-            return ModelKinds.SpeechToSpeech;
-        }
+        return null;
     }
 
     /// <summary>
@@ -364,40 +317,6 @@ internal static class ModelInspector
     {
         "whisper", "moonshine", "parakeet_ctc", "parakeet_tdt", "parakeet_rnnt", "canary", "cohere_asr", "voxtral",
     };
-
-    /// <summary>The <c>general.architecture</c> values of llama.cpp's bidirectional encoders (embedding models and cross-encoder rerankers).</summary>
-    private static readonly HashSet<string> s_encoderGgufArchitectures = new(StringComparer.Ordinal)
-    {
-        "bert", "nomic-bert", "nomic-bert-moe", "jina-bert-v2", "jina-bert-v3",
-    };
-
-    /// <summary>The <c>pooling_type</c> of an encoder GGUF file (4 marks a ranking model), or -1.</summary>
-    private static long GgufPooling(string path, string architecture)
-    {
-        try
-        {
-            using var file = Sharplight.Import.Gguf.GgufFile.Open(path);
-            return file.Metadata.TryGetValue($"{architecture}.pooling_type", out var value) ? Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture) : -1;
-        }
-        catch (Exception error) when (error is IOException or InvalidDataException or NotSupportedException or UnauthorizedAccessException or FormatException or InvalidCastException)
-        {
-            return -1;
-        }
-    }
-
-    /// <summary>The <c>general.architecture</c> of a GGUF file, or null when it has none or cannot be read.</summary>
-    private static string? GgufArchitecture(string path)
-    {
-        try
-        {
-            using var file = Sharplight.Import.Gguf.GgufFile.Open(path);
-            return file.Architecture;
-        }
-        catch (Exception error) when (error is IOException or InvalidDataException or NotSupportedException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
 
     /// <summary>Whether the file starts with the ggml magic number of whisper.cpp model files.</summary>
     private static bool HasGgmlMagic(string path)

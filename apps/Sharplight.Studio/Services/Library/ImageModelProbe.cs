@@ -1,8 +1,8 @@
 using System.Text;
 using System.Text.Json;
-using Sharplight.Import.Gguf;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
+using Sharplight.Studio.Services.Compatibility;
 
 namespace Sharplight.Studio.Services.Library;
 
@@ -174,18 +174,8 @@ internal static class ImageModelProbe
             return false;
         }
 
-        try
-        {
-            using var file = GgufFile.Open(path);
-            return file.Tensors.Any(tensor => tensor.Name.EndsWith(FluxTransformerTensor, StringComparison.Ordinal)
-                || tensor.Name.EndsWith(Sd3TransformerTensor, StringComparison.Ordinal) || tensor.Name.EndsWith(ZImageTransformerTensor, StringComparison.Ordinal)
-                || tensor.Name.EndsWith(QwenImageTransformerTensor, StringComparison.Ordinal) || tensor.Name.EndsWith(QwenImage21TransformerTensor, StringComparison.Ordinal)
-                || tensor.Name.EndsWith(Krea2TransformerTensor, StringComparison.Ordinal));
-        }
-        catch (Exception error) when (error is IOException or InvalidDataException or NotSupportedException or UnauthorizedAccessException)
-        {
-            return false;
-        }
+        return GgufHeaderContains(path, FluxTransformerTensor, Sd3TransformerTensor, ZImageTransformerTensor, QwenImageTransformerTensor, QwenImage21TransformerTensor,
+            Krea2TransformerTensor);
     }
 
     /// <summary>
@@ -260,20 +250,32 @@ internal static class ImageModelProbe
     /// architectures or block names), which the Image page lists so that loading one says whether it is supported.
     /// </summary>
     private static bool GgufHasDiffusionModel(string path)
+        => ModelInspections.InspectAs(ModelFormats.Gguf, ModelInspectionSource.FromPath(path))?.Architecture is { } architecture
+                && s_diffusionTransformerArchitectures.Contains(architecture)
+            || GgufHeaderContains(path, UNetPrefix, "double_blocks.", "joint_blocks.", QwenImage21TransformerTensor, Krea2TransformerTensor);
+
+    /// <summary>
+    /// Whether the start of a GGUF file (its metadata and tensor table, where every tensor name is stored as plain text) contains one of
+    /// <paramref name="texts"/>.
+    /// </summary>
+    private static bool GgufHeaderContains(string path, params string[] texts)
     {
         try
         {
-            using var file = GgufFile.Open(path);
-            return file.Architecture is { } architecture && s_diffusionTransformerArchitectures.Contains(architecture)
-                || file.Tensors.Any(tensor => tensor.Name.StartsWith(UNetPrefix, StringComparison.Ordinal)
-                    || tensor.Name.StartsWith("double_blocks.", StringComparison.Ordinal) || tensor.Name.StartsWith("joint_blocks.", StringComparison.Ordinal)
-                    || tensor.Name.EndsWith(QwenImage21TransformerTensor, StringComparison.Ordinal) || tensor.Name.EndsWith(Krea2TransformerTensor, StringComparison.Ordinal));
+            using var stream = File.OpenRead(path);
+            var header = new byte[(int)Math.Min(MaxGgufHeader, stream.Length)];
+            stream.ReadExactly(header);
+            return header.AsSpan(0, Math.Min(4, header.Length)).SequenceEqual("GGUF"u8)
+                && texts.Any(text => header.AsSpan().IndexOf(Encoding.ASCII.GetBytes(text)) >= 0);
         }
-        catch (Exception error) when (error is IOException or InvalidDataException or NotSupportedException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             return false;
         }
     }
+
+    /// <summary>The most bytes read from the start of a GGUF file for its tensor names.</summary>
+    private const int MaxGgufHeader = 32 << 20;
 
     /// <summary>The vision kind of a Hugging Face <c>config.json</c> (by its architecture, then its model type), or null.</summary>
     private static string? KindOfConfig(string config)

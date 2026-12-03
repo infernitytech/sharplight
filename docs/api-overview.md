@@ -41,7 +41,7 @@ they need no extra `using`):
 | | `AddTaskClient<TClient>(o => ...)`, `AddTextGenerator`, `AddSpeechRecognizer`, `AddSpeechSynthesizer`, `AddImageClassifier`, `AddImageEmbedder`, `AddObjectDetector`, `AddDepthEstimator`, `AddImageSegmenter`, `AddSemanticSegmenter`, `AddTextRecognizer`, `AddImageUpscaler`, `AddImageGenerator`, `AddVideoGenerator`, `AddVideoEnhancer`, `AddAudioCodec`, `AddVoiceActivityDetector`, `AddAudioEmbedder`, `AddAudioSeparator`, `AddAudioGenerator`, `AddMusicGenerator`, `AddTextEmbedder`, `AddTextReranker`, `AddMultiVectorEmbedder`, `AddSparseEmbedder`, `AddTextClassifier`, `AddZeroShotTextClassifier`, `AddTokenClassifier`, `AddEntityExtractor` (one form each: `(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)`) | a task client for one configured model; settings that need other services go through the options builder of `TaskLoadOptions.NameFor<TClient>(serviceKey)` (below) |
 | `Sharplight.Core` (`Sharplight.Architectures`) | `AddSharplightArchitectures()` | the built-in adapters (incl. image encoders, image-text, DETR/RT-DETR, depth, latent diffusion), Qwen-VL prompt assembly, OuteTTS (composite adapter + speech-synthesis factory, WavTokenizer as its vocoder), the drafter architectures |
 | `Sharplight.Architectures.VideoEnhancement` | `AddVideoEnhancementArchitectures()` | SeedVR2 (adapter and `IVideoEnhancer` factory) |
-| `Sharplight.Import.Gguf` / `.HuggingFace` / `.Onnx` | `AddGgufImporter()`, `AddHuggingFaceImporter(o => ...)`, `AddOnnxImporter()` | the format (ONNX also its graph adapter) |
+| `Sharplight.Import.Gguf` / `.HuggingFace` / `.Onnx` | `AddGgufImporter()`, `AddHuggingFaceImporter(o => ...)`, `AddOnnxImporter()` | the format (ONNX also its graph adapter and `OnnxImageDecoder` as the `IImageDecoder` that `AddCpuProvider()` hands to the CPU provider for the IR `ImageDecode` op) |
 | `Sharplight.Import.WhisperCpp` | `AddWhisperCppImporter()` | whisper.cpp `ggml` model files |
 | `Sharplight.Import.Kokoro` | `AddKokoroImporter()` | Kokoro-82M checkpoint folders (`config.json`, `.pth` with weight normalization, `voices/*.pt`, `lexicon/*.json`) |
 | `Sharplight.Import.Snac` | `AddSnacImporter()` | SNAC audio codec checkpoint folders (the decoding half; auxiliary `vocoder` of Orpheus) |
@@ -50,7 +50,7 @@ they need no extra `using`):
 | `Sharplight.Import.Chatterbox`, `.CosyVoice`, `.F5Tts`, `.VoxCpm`, `.Xtts` | `AddChatterboxImporter()`, `AddCosyVoiceImporter()`, `AddF5TtsImporter()`, `AddVoxCpmImporter()`, `AddXttsImporter()` | the text-to-speech checkpoint layouts (F5-TTS also its Vocos vocoder, VoxCPM its AudioVAE `audiovae.pth`) |
 | `Sharplight.Import.SileroVad` | `AddSileroVadImporter()` | Silero VAD checkpoints (voice activity detection) |
 | `Sharplight.Import.Ultralytics` | `AddUltralyticsImporter()` | Ultralytics YOLO checkpoints and their graph adapter (AGPL-3.0 weights: see the model's license) |
-| `Sharplight.Import.PyTorch` | `AddPyTorchImporter(o => ...)` | the restricted-unpickler settings (`TorchCheckpointOptions`) for pickle checkpoints (`pytorch_model*.bin` shards of the Hugging Face importer) |
+| `Sharplight.Import.PyTorch` | `AddSuperResolutionImporter()`, `AddTripoSrImporter()` | the RRDBNet `.pth` and TripoSR formats. The restricted-unpickler limits (`TorchCheckpointOptions`) of every importer that reads pickle checkpoints (Hugging Face `pytorch_model*.bin` shards, Kokoro, XTTS, Chatterbox, ...) are configured once with `services.Configure<TorchCheckpointOptions>(o => ...)` |
 | `Sharplight.Core` (`Sharplight.Package`) | `AddPackageImporter()` | the `.slm` importer |
 | `Sharplight.Cpu`, `Sharplight.Vulkan`, `Sharplight.Metal`, `Sharplight.Cuda` | `AddCpuProvider()`, `AddVulkanProvider(o => ...)`, `AddMetalProvider(o => ...)`, `AddCudaProvider(o => ...)` | the provider (register GPUs first: discovery keeps the order; `AddSharplightProviders()` registers Metal, Vulkan, CPU, so Apple silicon prefers Metal (Vulkan there only with the opt-in `Sharplight.Vulkan.MoltenVK`, else unavailable with the reason); the CUDA provider is a package of its own (`Sharplight.Cuda`, not part of `Sharplight`), opt-in and registered after Vulkan, which stays the default on NVIDIA GPUs) |
 | `Sharplight.Audio` | `AddSharplightAudio(o => ...)` | native audio (own C library over miniaudio, libopus, libogg, opusfile, libvorbis): `IAudioFileDecoder` (WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus), `IAudioFileEncoder` (WAV, Ogg Opus), `IAudioDeviceProvider` (playback and capture streams); replaces the WAV-only `AddWavAudioCodecs()` services of the core, which stay the fallback when the native library cannot be loaded |
@@ -102,8 +102,8 @@ range, frame limit, frame-rate resampling, scaling) and decodes the audio track 
 
 The FFmpeg libraries (avutil, swresample, swscale, avcodec, avformat, avfilter of FFmpeg 9.0) are built by `native/ffmpeg/build.sh` (LGPL
 only, see `src/Sharplight.Video/THIRD-PARTY-NOTICES.md`), shipped as `runtimes/<rid>/native/` assets for win-x64, win-arm64, linux-x64,
-linux-arm64 and osx-arm64, and loaded by full path (`BundledFfmpeg`; `SHARPLIGHT_FFMPEG_DIR` points at another build of the same major
-versions). A system FFmpeg is never used.
+linux-arm64 and osx-arm64, and loaded by full path (`BundledFfmpeg`; `SharplightVideoOptions.FfmpegDirectory`, else `SHARPLIGHT_FFMPEG_DIR`, points at another build
+of the same major versions; FFmpeg loads once per process, so set it before the first encoder or decoder). A system FFmpeg is never used.
 
 All registrations are idempotent. Options are Microsoft.Extensions.Options with settable properties (`TaskLoadOptions`,
 `LlmLoadOptions`, `VulkanProviderOptions`, `HuggingFaceImportOptions`, `TorchCheckpointOptions`, `SharplightServerOptions`, ...), so they
@@ -112,7 +112,13 @@ also bind from configuration. What the container hands out:
 - `ModelLoader` is the one public way to open and build a model: `Open(path, auxiliary)` and `OpenHeader(path, auxiliary)` (the start of
   the files, e.g. of a partial download) give a `ModelSourceSet`, `Build(sources, adapterOptions, log)` its `ModelDefinition`. Its
   `Importers` (`ModelImporterCatalog`: `TryFind`, `FindCompanions`, `DescribeCompanions`) and `Architectures` (`ArchitectureCatalog`:
-  `TryFindAdapter`, `TryFindMultimodal`) only look up formats and architectures. Every load takes it: `TaskModel.Load(loader, options)`
+  `TryFindAdapter`, `TryFindMultimodal`) only look up formats and architectures.
+  `ModelImporterCatalog.Inspect` (#1089) tells what a model is before opening it, from the importer that reads it (`IModelImporter.Inspect`):
+  a `ModelInspection` with the architecture, kind, support level, quantization, the problems the import would hit, stored weight types,
+  dimensions and whether it is a companion (mmproj, audio tower) or a drafter. Sources: a path (`ModelInspectionSource.FromPath`), the first
+  bytes of files read before a download (`FromFiles`, e.g. HTTP range requests of a GGUF header or a `config.json`) or an architecture name
+  alone (`FromArchitecture`). Format ids are one kebab-case vocabulary, `ModelFormats` (`gguf`, `safetensors`, `pytorch`, `onnx`, `diffusers`,
+  `single-file`, `whisper-cpp`, `slm`; family importers name their own, e.g. `gliner`). Every load takes it: `TaskModel.Load(loader, options)`
   (the one model load; `LlmModel` is constructed from the `TaskModel`), `new LlmChatModelLoader(loader, ...)`.
 - `ExecutionProviderCatalog` lists the providers (`Discover()` → `DiscoveredProvider(Provider, Availability)`, `TryFind(name)`,
   `TryFindForProfile(profile, out provider)` for offline precompilation); the container owns the providers.
@@ -1435,9 +1441,10 @@ loaded straight from their files, graphs built in code (tests), and kernel devel
 changed kernels compile again). Device code a host made for such a model can be kept there with `ArtifactStore.Add(deviceCodeSet)`.
 Every entry file holds its key and a SHA-256, and every descriptor must hash to its directory name, so damaged, foreign or stale
 entries are ignored rather than trusted. Writes are atomic, several processes can share the store, and it is size capped
-(least recently used entries are evicted past 2 GiB). `SHARPLIGHT_COMPILATION_CACHE=<dir>` moves the store, `=off` turns it off,
-and per device `DeviceOptions.KernelCacheDirectory` picks the directory and `DeviceOptions.UseCompilationCache = false` turns it
-off.
+(least recently used entries are evicted past 2 GiB). It lives in the storage layout (`StorageLayout.ArtifactsDirectory`, or the
+layout in `DeviceOptions.Storage`); per device `DeviceOptions.KernelCacheDirectory` picks another directory and
+`DeviceOptions.UseCompilationCache = false` turns it off (`ArtifactStore.For` has the precedence). `SHARPLIGHT_COMPILATION_CACHE=<dir>` / `=off`
+stays a process override of the process's own layout (CI, measurements).
 
 ```csharp
 var options = new DeviceOptions { KernelCacheDirectory = "/data/sharplight-artifacts" };  // or leave it null: the storage layout's store
@@ -1460,21 +1467,44 @@ foreach (var set in store?.ArtifactSets ?? [])
   Microsoft.Extensions.Options: `TaskLoadOptions` and its kind-specific subclass `LlmLoadOptions`
   (`TaskLoadOptions.ForKind(kind)` gives a kind's defaults), plus `AdapterOptions`, the provider and importer options and `SharplightServerOptions`.
   Only `Devices` is required (checked when the model is compiled or loaded).
+- Collections on options: a settable options class has `ISet<string> DisabledFeatures { get; set; }` (`DeviceOptions`,
+  `KnownDeviceOptions`, `TaskLoadOptions`), initialized empty and case-insensitive; an immutable record has
+  `IReadOnlySet<string> DisabledFeatures { get; init; }` (`CompileOptions`, `PrecompileOptions`). The hosting JSON shapes keep lists.
+- Execution providers have one shape (#1091): a single constructor `XxxProvider(XxxProviderOptions? options = null)` (what
+  `services.AddXxxProvider(o => ...)` calls), a `public const string ProviderName` (`cpu`, `vulkan`, `cuda`, `metal`), and
+  provider-specific compile stages and capability queries only through the Core interfaces (`IExecutionProvider.CompletePortableCodeAsync` /
+  `SupportsWeightType`, `IOfflineDeviceCodeCompiler`). Which GPUs a provider lists is an `Include*` switch named after the kind it adds:
+  `VulkanProviderOptions.IncludeIntegrated` / `CudaProviderOptions.IncludeIntegrated` (default true), `MetalProviderOptions.IncludeDiscrete`
+  (default false: Apple silicon only); `VulkanProviderOptions.VisibleDevices` pins enumeration indices.
+  Device-level choices are typed `DeviceOptions` properties: `Threads` (CPU; overrides `CpuProviderOptions.Threads`, the provider's
+  default), `MemoryBudget`, `SubmissionBudget`, `ConcurrentWorkgroups`, `SubgroupSize` / `MaxSharedMemoryBytes` (Vulkan diagnostics), the
+  kernel store (`UseCompilationCache`, `KernelCacheDirectory`, `Storage`, in that precedence, see `ArtifactStore.For`), `DisabledFeatures`
+  and `MemoryLimits`.
+- Native libraries are located by options (#1091), with the old variable as the fallback: `VulkanProviderOptions.LibraryPath`
+  (`SHARPLIGHT_VULKAN_LIBRARY`, macOS / Android), `CudaProviderOptions.RuntimeDirectory` / `BlasDirectory` (`SHARPLIGHT_CUDA_RUNTIME_DIR` /
+  `SHARPLIGHT_CUDA_BLAS_DIR`), `SharplightVideoOptions.FfmpegDirectory` (`SHARPLIGHT_FFMPEG_DIR`), `NativeAudioDeviceOptions.LibraryPath`
+  (`SHARPLIGHT_AUDIO_LIBRARY`). The loaders are process-wide and load once: an option takes effect when the provider / codec that carries it
+  is created before the first load, and a different value afterwards throws `InvalidOperationException`.
 - Failures that a caller can act on are typed exceptions: `EngineException` and its subclasses for admission, `ModelHostException`
   and its subclasses for hosting, `DeviceOutOfMemoryException` (an `OutOfMemoryException`) when a device has no memory left after
   every fallback.
 - Feature toggles (#491): the engine's diagnostic, tuning and A/B switches (`SHARPLIGHT_NO_DUAL`, `SHARPLIGHT_CPU_INT_GEMM`, ...,
   documented on each project's `DiagnosticSwitches`) are process-wide and read through `Sharplight.Runtime.FeatureToggles`. Hosts set
   them process-wide — `SharplightHostingOptions.FeatureToggles` (`"featureToggles": { "NO_DUAL": "1" }` in the hosting JSON / configuration
-  section), `DeviceOptions.FeatureToggles` (applied when a provider opens the device) or `FeatureToggles.Set` at startup; names may leave
-  out the `SHARPLIGHT_` prefix. Per-model options carry no toggles (#1081: `TaskLoadOptions.FeatureToggles` is gone — a second model with
-  other values could only fail). On / off toggles parse through `FeatureToggles.ReadBool` (`1` / `true` / `on` / `yes`, `0` / `false` /
-  `off` / `no`).
+  section) or `FeatureToggles.Set` / `Apply` at startup; names may leave out the `SHARPLIGHT_` prefix. Options carry no toggles (#1081:
+  `TaskLoadOptions.FeatureToggles`, #1091: `DeviceOptions.FeatureToggles` are gone — a second model or device with other values could only
+  fail). Reading is engine-internal (#1091: `Read`, `Peek`, `Normalize`, `Prefix` are internal; `FeatureToggles.ParseAssignment(name + "=").Key`
+  gives a canonical name); every on / off toggle parses the same way (`1` / `true` / `on` / `yes`, `0` / `false` / `off` / `no`) and numeric
+  toggles ignore malformed values instead of throwing.
   A value set from code wins over the environment variable of the same name, which remains the fallback. Most toggles are read once,
   so changing one that was already read to another value throws `InvalidOperationException` instead of being ignored.
   `FeatureToggles.InEffect` lists the toggles read with a value.
   Choices made per model or deployment are typed properties instead (#493), with the toggle of the same meaning only as a process-wide
   measurement override: `DeviceOptions.Threads` (CPU kernel threads; `SHARPLIGHT_CPU_THREADS` is the default for devices opened without it),
+  `DeviceOptions.SubmissionBudget` / `ConcurrentWorkgroups` (`SHARPLIGHT_SUBMISSION_BUDGET_MS` / `SHARPLIGHT_CONCURRENT_WORKGROUPS`),
+  `VulkanProviderOptions.EnableValidation` / `VisibleDevices` (`SHARPLIGHT_VK_VALIDATION` / `SHARPLIGHT_VK_DEVICES`), the native library
+  locations above, the kernel store (`StorageLayout` + `DeviceOptions.UseCompilationCache`; `SHARPLIGHT_COMPILATION_CACHE=<dir>|off` relocates
+  or disables the store of the process's own layout),
   `TaskLoadOptions.MatrixPrecision` `Strict` / `Fast` / `Full` / `Reduced` (`SHARPLIGHT_MATRIX_PRECISION`; the one precision knob,
   #1081, with the precedence of the rest in its documentation), `.Experts` (`ExpertOptions`: `.ReadDepth` `SHARPLIGHT_EXPERT_READ_DEPTH`,
   `.PredictionLayers` 0 / 1 / 2 `SHARPLIGHT_EXPERT_PREDICT` / `_PREDICT_AHEAD`, `.Reader` `SHARPLIGHT_EXPERT_READER`, `.CachePolicy`
