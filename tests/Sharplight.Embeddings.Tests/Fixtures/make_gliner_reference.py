@@ -14,6 +14,9 @@ Usage: make_gliner_reference.py MODELS OUT [--tiny BACKBONE] [--tiny-token BACKB
 Bi-encoders (labels_encoder in gliner_config.json, e.g. knowledgator/gliner-bi-small-v1.0 with sentence-transformers/all-MiniLM-L6-v2 in the
 sibling folder all-MiniLM-L6-v2) also get the label encoder's token ids of every entity type and the type embeddings the span head scores
 against (encode_labels followed by prompt_rep_layer). Run from MODELS (the tiny bi-encoder names its label encoder by folder name).
+Issue #1018: knowledgator/gliner-bi-base-v1.0 / -large-v1.0, Ihor/gliner-biomed-bi-base-v1.0 and gretelai/gretel-gliner-bi-base-v1.0 (label
+encoders BAAI/bge-small-en-v1.5 / bge-base-en-v1.5, fetched from the Hub by gliner). With an expired cached Hub token set
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 (public repositories), and run with python -I.
 
 Per model: for every (text, entity types) case the prompt token ids GLiNER feeds the encoder ([CLS] <<ENT>> type ... <<SEP>> words [SEP]),
 the row of each word's first token, the raw span logits [words, max_width, types] (token-level models: [words, types, 3], start / end /
