@@ -166,11 +166,13 @@ internal static class Diff
     /// (to exercise the portable fallback kernels on a device that has the features); <paramref name="allowReducedPrecision"/>
     /// lets the Vulkan compilation use reduced-precision products. <paramref name="cpuFallback"/> places the nodes Vulkan does not support on the CPU
     /// (a mixed compilation), and <paramref name="inspect"/> sees the Vulkan-side model before the first step. <paramref name="precision"/>
-    /// is the Vulkan compilation's matrix precision, <paramref name="matMulKernels"/> its matmul kernel overrides.
+    /// is the Vulkan compilation's matrix precision, <paramref name="matMulKernels"/> its matmul kernel overrides. <paramref name="rmsTol"/>
+    /// adds that fraction of each float output's root mean square (in the oracle) to its tolerance: for products whose rounding error scales
+    /// with the output's magnitude, not with the entry's own value (entries that cancel to near zero; #1230).
     /// </summary>
     public static double Check(string op, ComputeGraph g, IReadOnlyList<Step> steps, double atol = 1e-4, double rtol = 1e-4, long maxTokens = 64, long ctx = 64, string? what = null,
         IReadOnlySet<string>? disabledFeatures = null, bool allowReducedPrecision = false, bool cpuFallback = false, Action<CompiledModel>? inspect = null,
-        MatrixPrecision precision = MatrixPrecision.Strict, MatMulKernelOptions? matMulKernels = null, IComputeDevice? device = null)
+        MatrixPrecision precision = MatrixPrecision.Strict, MatMulKernelOptions? matMulKernels = null, IComputeDevice? device = null, double rmsTol = 0)
     {
         if (device is null)
         {
@@ -241,13 +243,25 @@ internal static class Diff
                 var x = new float[n];
                 var y = new float[n];
                 vk.GetOutput<float>(name, x); cpu.GetOutput<float>(name, y);
+                double outputAtol = atol;
+                if (rmsTol > 0 && n > 0)
+                {
+                    double squares = 0;
+                    for (long i = 0; i < n; i++)
+                    {
+                        squares += double.IsFinite(y[i]) ? (double)y[i] * y[i] : 0;
+                    }
+
+                    outputAtol += rmsTol * Math.Sqrt(squares / n);
+                }
+
                 double sumDiff = 0, sumRef = 0;
                 for (long i = 0; i < n; i++)
                 {
                     sumDiff += ((double)x[i] - y[i]) * ((double)x[i] - y[i]);
                     sumRef += (double)y[i] * y[i];
                     double d = Math.Abs((double)x[i] - y[i]);
-                    double tol = atol + rtol * Math.Abs(y[i]);
+                    double tol = outputAtol + rtol * Math.Abs(y[i]);
                     if (double.IsNaN(x[i]) != double.IsNaN(y[i]) || (!double.IsNaN(y[i]) && d > tol))
                     {
                         Assert.Fail($"{op} {what} step {si} output {name}[{i}]: vulkan {x[i]:G9} vs cpu {y[i]:G9} (|d|={d:E2}, tol={tol:E2})");
@@ -323,6 +337,7 @@ internal static class Diff
 
     public static double Check(string op, ComputeGraph g, Step step, double atol = 1e-4, double rtol = 1e-4, long maxTokens = 64, long ctx = 64, string? what = null,
         IReadOnlySet<string>? disabledFeatures = null, bool allowReducedPrecision = false, MatrixPrecision precision = MatrixPrecision.Strict,
-        MatMulKernelOptions? matMulKernels = null)
-        => Check(op, g, [step], atol, rtol, maxTokens, ctx, what, disabledFeatures, allowReducedPrecision, precision: precision, matMulKernels: matMulKernels);
+        MatMulKernelOptions? matMulKernels = null, double rmsTol = 0)
+        => Check(op, g, [step], atol, rtol, maxTokens, ctx, what, disabledFeatures, allowReducedPrecision, precision: precision, matMulKernels: matMulKernels,
+            rmsTol: rmsTol);
 }
