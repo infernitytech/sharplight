@@ -1,7 +1,7 @@
 namespace Sharplight.Llm.Serving.Chat;
 
 /// <summary>Configuration of a <see cref="ChatOutputParser"/>: reasoning markers, tool-call formats and stop strings.</summary>
-public sealed record ChatOutputParserOptions
+internal sealed record ChatOutputParserOptions
 {
     /// <summary>The default marker that opens a reasoning block.</summary>
     public const string DefaultReasoningStart = "<think>";

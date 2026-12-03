@@ -8,7 +8,7 @@ namespace Sharplight.Llm.Serving;
 /// <see cref="EngineOptions.MaxBatchTokens"/> anyway.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter<StepFloorPolicy>))]
-public enum StepFloorPolicy
+internal enum StepFloorPolicy
 {
     /// <summary>
     /// The default: the floor applies only while no sequence decodes (a wave of prompts arriving at an idle engine). While some

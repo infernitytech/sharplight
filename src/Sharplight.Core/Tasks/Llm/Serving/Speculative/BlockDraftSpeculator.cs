@@ -24,7 +24,7 @@ namespace Sharplight.Llm.Serving.Speculative;
 /// DSpark drafter spent ~2 ms per 512 rows instead of 24-53 ms).
 /// </para>
 /// </remarks>
-public sealed class BlockDraftSpeculator : ISpeculator
+internal sealed class BlockDraftSpeculator : ISpeculator
 {
     private readonly MultiSequenceDecoder _draft;
     private readonly int _features;   // width of the target features at the start of every input row

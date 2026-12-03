@@ -23,6 +23,8 @@ namespace Sharplight.Llm;
 /// <see cref="Tasks.TaskLoadOptions.DeviceReserveBytes"/> leaves at its default (for measurements).</item>
 /// <item><c>SHARPLIGHT_STEP_TILE_AWARE=0|1</c>: prompt rows scheduled around token tiles on measured prices, overriding
 /// <see cref="Serving.EngineOptions.TileAwarePrompts"/>.</item>
+/// <item><c>SHARPLIGHT_STEP_SHAPE_BUCKETS=0|1</c>: prompt-bearing steps padded to shape buckets (default on), overriding
+/// <see cref="Serving.EngineOptions.StepShapeBuckets"/> (the hosting key <c>stepShapeBuckets</c> before #1093).</item>
 /// <item><c>SHARPLIGHT_STEP_SHAPE_PRICED=0|1</c>: overrides <see cref="Serving.EngineOptions.PricedStepShapes"/> (A/B of #651's padding price).</item>
 /// <item><c>SHARPLIGHT_STEP_FLOOR_WAVES=1|0|full</c>: the serving scheduler's step-floor policy, overriding
 /// <see cref="Serving.EngineOptions.StepFloor"/> (waves, always, full).</item>
@@ -74,6 +76,15 @@ internal static class DiagnosticSwitches
         _ => null,
     };
 
+    /// <summary>
+    /// The <see cref="Serving.EngineOptions.StepShapeBuckets"/> forced for the process (<c>SHARPLIGHT_STEP_SHAPE_BUCKETS=0|1</c>), or null.
+    /// </summary>
+    public static bool? StepShapeBuckets { get; } = FeatureToggles.Read("SHARPLIGHT_STEP_SHAPE_BUCKETS") switch
+    {
+        "1" => true,
+        "0" => false,
+        _ => null,
+    };
 
     /// <summary>
     /// The step-floor policy forced for the process (<c>SHARPLIGHT_STEP_FLOOR_WAVES</c>, benchmarks.md section 93.4), overriding

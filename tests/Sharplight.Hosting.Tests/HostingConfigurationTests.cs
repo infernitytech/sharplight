@@ -179,8 +179,8 @@ public sealed class HostingConfigurationTests
             Experts = new HostedExpertOptions { OnDisk = true, CacheBytes = GiB, ReadDepth = 4, PredictionLayers = 2 }, MatrixPrecision = MatrixPrecision.Fast,
             PackageGraphs = PackageGraphs.Stored, IdleTimeout = TimeSpan.FromMinutes(1), MaxQueue = 5,
             PrefillChunk = 128, PrefixCache = false, KvStateSnapshots = 2, KvWindowSlots = 1, StepTokens = 256, MinStepTokens = 32,
-            StepFloor = Llm.Serving.StepFloorPolicy.Full, StepRowsPerSequence = 8, KvAdmission = Llm.Serving.KvAdmissionPolicy.Preempt,
-            StepShapeBuckets = false, NgramDraftTokens = 3, MtpDraftTokens = 2, DraftMinConfidence = 0.5f, SpeculationMaxBatch = 4,
+            KvAdmission = Llm.Serving.KvAdmissionPolicy.Preempt,
+            NgramDraftTokens = 3, MtpDraftTokens = 2, DraftMinConfidence = 0.5f, SpeculationMaxBatch = 4,
         };
         foreach (var property in typeof(HostedModelTuning).GetProperties())
         {

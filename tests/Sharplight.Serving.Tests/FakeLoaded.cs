@@ -4,7 +4,7 @@ using Sharplight.Llm.Serving.Hosting;
 
 namespace Sharplight.Serving.Tests;
 
-public sealed class FakeLoaded : LoadedModel, IChatModel
+internal sealed class FakeLoaded : LoadedModel, IChatModel
 {
     private readonly FakePool _pool;
     private readonly long _bytes;
