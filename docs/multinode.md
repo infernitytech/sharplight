@@ -94,15 +94,16 @@ to take the value from the producer, the consumer's worker registers a tag, and 
 straight to the consumer's worker after every execution (`PeerValue` frames over a persistent link between the two; within one worker
 process the value is handed over in memory). The coordinator sends each worker its execution request (inputs set since the last step,
 symbol bindings, runtime scalars) and waits only for the outputs it reads: a step over `[local, A, B]` crosses the network three times
-(coordinator → A → B → coordinator). `PeerForwarding = false` (or `SHARPLIGHT_REMOTE_FORWARDING=0`) routes every value through the
-coordinator instead (four hops for the same pipeline).
+(coordinator → A → B → coordinator). `PeerForwarding = false` routes every value through the
+coordinator instead (four hops for the same pipeline). The process-wide override `SHARPLIGHT_REMOTE_FORWARDING=0|1` takes precedence over
+the option (read by the provider, not by `new RemoteSegmentOptions()`).
 
 Executions are asynchronous (`ExecutesAsynchronously`): `Execute` returns once the request is sent, and the first output read waits for
 the reply. A segment whose ops produce data-dependent symbols runs synchronously, because the next segment needs those symbols at once.
 
 ### Boundary values in 16 bits
 
-`RemoteSegmentOptions.BoundaryPrecision` (`SHARPLIGHT_REMOTE_BOUNDARY=f16|bf16`; hosting: `services.Configure<RemoteSegmentOptions>`)
+`RemoteSegmentOptions.BoundaryPrecision` (hosting: `services.Configure<RemoteSegmentOptions>`; the process override `SHARPLIGHT_REMOTE_BOUNDARY=f32|f16|bf16` takes precedence when segments compile, an unknown value is ignored)
 narrows the f32 activations passed between stages to f16 or bf16 (round to nearest even) and halves the bytes per hop. Only f32 values
 produced by one segment and read by another are narrowed, never graph inputs or graph outputs (logits, sampled tokens, hidden states
 the caller reads). The coordinator decides per value and tells each worker which of its inputs and outputs travel narrowed when it
@@ -127,7 +128,7 @@ and detokenization, and the embedding lookup of the next step runs on the first 
 - **Several micro-batches in flight.** Several decoders (or engines) over the same remote devices step concurrently: each worker serves
   the requests of each compiled segment in order on a lane (thread) of its own, so one micro-batch runs on stage 2 while the next runs on
   stage 1, and two micro-batches on the same stage run side by side (#57, benchmarks §214; `SegmentWorkerOptions.ConcurrentSegments`,
-  `SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0` for one thread per connection). Each has its own segments and KV cache on every worker; workers share the weights between them where the device shares weights
+  `SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0|1` overrides it for the process, read when the `SegmentWorker` is created; `0` = one thread per connection). Each has its own segments and KV cache on every worker; workers share the weights between them where the device shares weights
   (`IComputeDevice.SharesWeights`). This raises throughput when a stage's time grows with its rows (prefill, large decode batches); a
   memory-bound decode step reads all weights once per micro-batch, so splitting a small batch gains little (§88).
 - **Micro-batches in one serving engine.** `InferenceEngine` over several decoders of one model (`new InferenceEngine(decoders, tokenizer)`,

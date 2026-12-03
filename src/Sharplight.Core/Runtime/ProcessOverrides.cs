@@ -57,6 +57,18 @@ internal static class ProcessOverrides
         _ => null,
     };
 
+    /// <summary><c>SHARPLIGHT_REMOTE_FORWARDING=0|1</c>: whether boundary values between remote segments go straight from worker to worker.</summary>
+    public static bool? RemoteForwarding => FeatureToggles.ReadBool("SHARPLIGHT_REMOTE_FORWARDING");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_REMOTE_BOUNDARY</c> = <c>f32</c> | <c>f16</c> | <c>bf16</c>: the precision of f32 activations between remote stages, as
+    /// given (Sharplight.Distributed parses it; an unknown name is ignored there).
+    /// </summary>
+    public static string? RemoteBoundary => FeatureToggles.Read("SHARPLIGHT_REMOTE_BOUNDARY") is { } name && !string.IsNullOrWhiteSpace(name) ? name.Trim() : null;
+
+    /// <summary><c>SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0|1</c>: whether a segment worker runs the requests of different segments concurrently.</summary>
+    public static bool? WorkerConcurrentSegments => FeatureToggles.ReadBool("SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS");
+
     /// <summary>A size toggle given in MiB, in bytes; null when unset, negative or not a number.</summary>
     private static long? Mebibytes(string name) => FeatureToggles.ReadLong(name) is { } mib && mib >= 0 ? mib << 20 : null;
 }
