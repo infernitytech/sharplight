@@ -8,11 +8,26 @@ namespace Sharplight.Tasks;
 /// How a model is loaded (<see cref="TaskModel.Load(ModelLoader, TaskLoadOptions, CancellationToken)"/>; the cancellation token of the load is also the model's
 /// lifetime token) and how its graphs are compiled:
 /// the settings every model kind shares. Kind-specific loaders extend it (<c>LlmLoadOptions</c>, <c>SpanScorerLoadOptions</c>, ...).
-/// Configured in code or through Microsoft.Extensions.Options (named after the service key when registered with
-/// <c>services.AddTaskClient&lt;TClient&gt;(...)</c>).
+/// Configured in code or through Microsoft.Extensions.Options: a client registered with <c>services.AddTaskClient&lt;TClient&gt;(...)</c>
+/// (or <c>services.AddTextGenerator(...)</c> and the other task-client adders) loads its model with the options named
+/// <see cref="NameFor{TClient}(object?)"/>.
 /// </summary>
 public class TaskLoadOptions
 {
+    /// <summary>
+    /// The name of the options instance a task-client registration (<c>services.AddTaskClient&lt;TClient&gt;(...)</c>,
+    /// <c>services.AddTextGenerator(...)</c>, ...) loads its model with, for configuration that needs other services or binds from
+    /// configuration: <c>services.AddOptions&lt;TaskLoadOptions&gt;(TaskLoadOptions.NameFor&lt;ITextGenerator&gt;()).Configure&lt;ExecutionProviderCatalog&gt;((o, providers) =&gt; ...)</c>.
+    /// </summary>
+    /// <typeparam name="TClient">The client interface the registration adds (<c>ITextGenerator</c>, <c>ISpeechRecognizer</c>, ...).</typeparam>
+    /// <param name="serviceKey">The registration's service key, or <see langword="null"/> for an unkeyed client.</param>
+    /// <returns>The options name.</returns>
+    public static string NameFor<TClient>(object? serviceKey = null) => NameFor(typeof(TClient), serviceKey);
+
+    internal static string NameFor(Type client, object? serviceKey) => serviceKey is null
+        ? client.FullName!
+        : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{client.FullName}:{serviceKey}");
+
     /// <summary>Model file or directory, as understood by the registered importers (an <c>.slm</c> package, a GGUF file, ...).</summary>
     public string? ModelPath { get; set; }
 
@@ -47,8 +62,8 @@ public class TaskLoadOptions
 
     /// <summary>
     /// Element type of the attention KV caches: f16, f32, or the block-quantized q8_0 (about half the memory of f16) / q4_0 (about a
-    /// quarter); caches whose rows per head are not whole 32-value blocks stay f16. Null (default): f16, and a package (<c>.slm</c>) keeps the
-    /// type it was built with. A type set here is honoured for packages too, by rebuilding their graphs from the stored weights and metadata;
+    /// quarter); caches whose rows per head are not whole 32-value blocks stay f16. Null (default): the model's, f16 or f8e4m3_b32 for a checkpoint
+    /// that declares an FP8 KV cache (docs/kv-cache.md), and a package (<c>.slm</c>) keeps the type it was built with. A type set here is honoured for packages too, by rebuilding their graphs from the stored weights and metadata;
     /// the load fails when the package cannot be rebuilt (see <see cref="PackageGraphs"/>; f16 keeps a package's smaller caches unless
     /// <see cref="AdapterOptions.PackageGraphs"/> is <see cref="PackageGraphs.Rebuild"/>). The only home of the setting: loads pass it to the
     /// architecture adapter (<see cref="AdapterOptions.KvCacheType"/>).
@@ -112,19 +127,38 @@ public class TaskLoadOptions
     public bool SegmentTiming { get; set; }
 
     /// <summary>
-    /// Where speech recognizers with a log-mel front end compute their features: <see cref="Tasks.AudioFeatureExtraction.Host"/> (default)
-    /// or <see cref="Tasks.AudioFeatureExtraction.Graph"/> (on the model's devices; docs/model-support.md section 13). The feature toggle
-    /// <c>SHARPLIGHT_AUDIO_FEATURES=host|graph</c> overrides it.
+    /// Where speech recognizers with a log-mel front end compute their features: <see cref="Tasks.AudioFeatureExtraction.Auto"/> (default:
+    /// the graph when the first device is a CUDA GPU, otherwise the host), <see cref="Tasks.AudioFeatureExtraction.Host"/> or
+    /// <see cref="Tasks.AudioFeatureExtraction.Graph"/> (on the model's devices; docs/model-support.md section 13). The feature toggle
+    /// <c>SHARPLIGHT_AUDIO_FEATURES=host|graph|auto</c> overrides it.
     /// </summary>
-    public AudioFeatureExtraction AudioFeatureExtraction { get; set; }
+    public AudioFeatureExtraction AudioFeatureExtraction { get; set; } = AudioFeatureExtraction.Auto;
 
-    /// <summary>The front end speech recognizers of this load use: <see cref="AudioFeatureExtraction"/> unless <c>SHARPLIGHT_AUDIO_FEATURES</c> overrides it.</summary>
-    internal AudioFeatureExtraction EffectiveAudioFeatureExtraction() => Runtime.FeatureToggles.Read("SHARPLIGHT_AUDIO_FEATURES")?.Trim().ToLowerInvariant() switch
+    /// <summary>
+    /// The front end speech recognizers of this load use: <see cref="AudioFeatureExtraction"/> unless <c>SHARPLIGHT_AUDIO_FEATURES</c> overrides
+    /// it, <see cref="Tasks.AudioFeatureExtraction.Auto"/> resolved against the first device (never <see cref="Tasks.AudioFeatureExtraction.Auto"/>).
+    /// </summary>
+    internal AudioFeatureExtraction EffectiveAudioFeatureExtraction()
     {
-        "graph" => AudioFeatureExtraction.Graph,
-        "host" => AudioFeatureExtraction.Host,
-        _ => AudioFeatureExtraction,
-    };
+        var extraction = Runtime.FeatureToggles.Read("SHARPLIGHT_AUDIO_FEATURES")?.Trim().ToLowerInvariant() switch
+        {
+            "graph" => AudioFeatureExtraction.Graph,
+            "host" => AudioFeatureExtraction.Host,
+            "auto" => AudioFeatureExtraction.Auto,
+            _ => AudioFeatureExtraction,
+        };
+        if (extraction != AudioFeatureExtraction.Auto)
+        {
+            return extraction;
+        }
+
+        // #817 (benchmarks §301.4): on CUDA the graph is 1.3-9x faster than the host within the parity bounds; on Vulkan (RTX 4090) it
+        // is 0.7-3.2x, on Metal slower than the CPU graph (§301.3), on the CPU the 30 s Whisper case loses.
+        var first = Devices.Count > 0 ? Devices[0].Device : null;
+        return first is not null && string.Equals(first.Info.Provider, "cuda", StringComparison.OrdinalIgnoreCase)
+            ? AudioFeatureExtraction.Graph
+            : AudioFeatureExtraction.Host;
+    }
 
     /// <summary>The matrix precision compilations of this load use: <see cref="MatrixPrecision"/> unless <c>SHARPLIGHT_MATRIX_PRECISION</c> overrides it.</summary>
     internal MatrixPrecision CompileMatrixPrecision() => ProcessOverrides.MatrixPrecision ?? MatrixPrecision;

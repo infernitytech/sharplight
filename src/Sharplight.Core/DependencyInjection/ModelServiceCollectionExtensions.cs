@@ -9,7 +9,9 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// Registers model formats and architectures: <see cref="IModelImporter"/>, <see cref="IModelAdapter"/>, <see cref="ICompositeModelAdapter"/>,
 /// <see cref="IMultimodalArchitecture"/> and <see cref="AuxiliaryArchitecture"/> services, collected by the
 /// <see cref="ModelImporterCatalog"/> and <see cref="ArchitectureCatalog"/> singletons that the <see cref="ModelLoader"/> uses.
-/// Importer and architecture packages build on these (<c>services.AddGgufImporter()</c>, <c>services.AddBuiltinArchitectures()</c>).
+/// Importer and architecture packages build on these (<c>services.AddGgufImporter()</c>, <c>services.AddSharplightArchitectures()</c>).
+/// Each registration also adds the <see cref="ModelLoader"/> (and the <see cref="Sharplight.Package.ModelConverter"/> over it), so
+/// importers and architectures can be registered in any order.
 /// </summary>
 public static class ModelServiceCollectionExtensions
 {
@@ -17,12 +19,14 @@ public static class ModelServiceCollectionExtensions
     {
         /// <summary>
         /// Adds the <see cref="ModelLoader"/> with its <see cref="ModelImporterCatalog"/> and <see cref="ArchitectureCatalog"/> (empty until
-        /// importers and architectures are added). Idempotent; every registration below calls it.
+        /// importers and architectures are added) and the <see cref="Sharplight.Package.ModelConverter"/>. Idempotent; every registration
+        /// below and <c>AddSharplightTasks()</c> call it.
         /// </summary>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddModelLoader()
+        internal IServiceCollection AddModelLoader()
         {
             ArgumentNullException.ThrowIfNull(services);
+            services.TryAddSingleton<Sharplight.Package.ModelConverter>();
             services.TryAddSingleton(provider => new ModelImporterCatalog(provider.GetServices<IModelImporter>()));
             services.TryAddSingleton(provider => new ArchitectureCatalog(provider.GetServices<IModelAdapter>(),
                 provider.GetServices<IMultimodalArchitecture>(), provider.GetServices<AuxiliaryArchitecture>(), provider.GetServices<ICompositeModelAdapter>()));
@@ -65,6 +69,19 @@ public static class ModelServiceCollectionExtensions
             return services;
         }
 
+        /// <summary>Adds an architecture adapter created by <paramref name="factory"/>; a second registration of the same type is ignored.</summary>
+        /// <typeparam name="TAdapter">The adapter type.</typeparam>
+        /// <param name="factory">Creates the adapter (e.g. with options from the container).</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddModelAdapter<TAdapter>(Func<IServiceProvider, TAdapter> factory)
+            where TAdapter : class, IModelAdapter
+        {
+            ArgumentNullException.ThrowIfNull(factory);
+            services.AddModelLoader();
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IModelAdapter, TAdapter>(factory));
+            return services;
+        }
+
         /// <summary>
         /// Adds an adapter that builds one model from several sources (<see cref="ICompositeModelAdapter"/>); a second registration of the
         /// same implementation type is ignored.
@@ -76,6 +93,22 @@ public static class ModelServiceCollectionExtensions
         {
             services.AddModelLoader();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ICompositeModelAdapter, TAdapter>());
+            return services;
+        }
+
+        /// <summary>
+        /// Adds an adapter that builds one model from several sources (<see cref="ICompositeModelAdapter"/>), created by
+        /// <paramref name="factory"/>; a second registration of the same type is ignored.
+        /// </summary>
+        /// <typeparam name="TAdapter">The adapter type.</typeparam>
+        /// <param name="factory">Creates the adapter (e.g. with options from the container).</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddCompositeModelAdapter<TAdapter>(Func<IServiceProvider, TAdapter> factory)
+            where TAdapter : class, ICompositeModelAdapter
+        {
+            ArgumentNullException.ThrowIfNull(factory);
+            services.AddModelLoader();
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<ICompositeModelAdapter, TAdapter>(factory));
             return services;
         }
 

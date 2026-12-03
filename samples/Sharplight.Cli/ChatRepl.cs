@@ -47,7 +47,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
                 Device = HostingOptionsBuilder.DeviceSpecification(runtime),
                 ContextLength = runtime.ContextLength,
                 BatchTokens = runtime.BatchTokens,
-                KvCacheType = runtime.KvCacheType.Name,
+                KvCacheType = runtime.KvCacheType?.Name,
                 CpuOffload = runtime.CpuOffload,
                 // A multi-sequence decoder can roll its context back to the part the next turn's prompt shares (the template rewrites
                 // the end of earlier answers, e.g. drops their reasoning), which the single-slot decoder cannot; a paged pool of one

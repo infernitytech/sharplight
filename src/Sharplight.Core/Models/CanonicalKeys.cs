@@ -41,6 +41,15 @@ public static class CanonicalKeys
     /// </summary>
     public const string SourceFusedTensors = "general.source_fused_tensors";
 
+    /// <summary>
+    /// The KV cache quantization a checkpoint declares (string; absent when it declares none): <c>fp8</c> for an 8-bit float (E4M3) cache
+    /// (NVIDIA ModelOpt <c>kv_cache_quant_algo: FP8</c>, compressed-tensors <c>kv_cache_scheme</c> with <c>num_bits 8</c> and <c>type float</c>),
+    /// the checkpoint's own token for anything else. When the load does not set a KV cache type
+    /// (<see cref="AdapterOptions.RequireKvCacheType"/> unset), <c>fp8</c> builds the caches as <c>f8e4m3_b32</c> (#1023); the checkpoint's static
+    /// per-tensor k / v scales are not used (the blocks carry their own scales).
+    /// </summary>
+    public const string KvCacheQuantization = "general.kv_cache_quantization";
+
     /// <summary>Tokenizer family (string), for example "bpe", "spm" or "wordpiece".</summary>
     public const string TokenizerModel = "tokenizer.model";
     /// <summary>Pre-tokenizer variant of a BPE tokenizer (string).</summary>
