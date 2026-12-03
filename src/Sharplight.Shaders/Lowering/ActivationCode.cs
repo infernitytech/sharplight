@@ -40,8 +40,8 @@ internal enum ActivationCode
     ScaledF16Blocks,
 
     /// <summary>
-    /// Per row, for each 256 values of K a 160-byte record of 128 E2M1 code bytes, 16 E4M3 scales (one per 16 values) and 16 bytes of
-    /// padding, then 32 bytes with the row's f32 global scale (<c>quantize_fp4</c> in gemm_fp4_native.cu, the FP4 GEMM).
+    /// Groups of 128 rows, each holding its rows' K / 2 E2M1 code bytes, its scale plane (for each 128 values of K a 1 KB block of the rows'
+    /// 8 E4M3 scales, one per 16 values) and the rows' f32 global scales (<c>quantize_fp4.cu</c>, the FP4 GEMM <c>gemm_fp4_native.cu</c>).
     /// </summary>
     Fp4,
 }
