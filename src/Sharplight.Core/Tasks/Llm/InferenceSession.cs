@@ -443,7 +443,9 @@ internal sealed class InferenceSession : IDisposable
                 _prunedRun[1] = 0;
                 _prunedRun[2] = T;
                 _prunedRun[3] = Position;
-                _prunedRows.Set(_compiled, _run, _prunedRun, 1, _outRow, _positions is null ? [] : _posBuf.AsSpan(0, T * _posAxes), CaptureHidden);
+                // A multimodal pass's lookahead entries (set by FillLookahead, cleared by SetLookahead below) select those of the pruned rows (#1326).
+                _prunedRows.Set(_compiled, _run, _prunedRun, 1, _outRow, _positions is null ? [] : _posBuf.AsSpan(0, T * _posAxes), CaptureHidden,
+                    lookahead: _lookahead is not null && _lookSet ? _lookBuf.AsSpan(0, T) : default);
             }
 
             _compiled.SetInput<int>(_outputRows, _outRow);

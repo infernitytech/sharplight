@@ -837,6 +837,7 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
             run.Symbols[WellKnown.RunSymbol] = n;
             run.Symbols[WellKnown.LookaheadSymbol] = 1;
             run.Symbols[WellKnown.PrunedSymbol] = n;
+            run.Symbols[WellKnown.PrunedLookaheadSymbol] = 1;
             run.Symbols[WellKnown.RowInvariantStepSymbol] = 0;
             run.Symbols[WellKnown.EmptyRunsStepSymbol] = 0;
             _compiled.Prepare(run);
@@ -1005,7 +1006,7 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
             // The pruned layers compute each run's rows from its first output row (#1317), every row when the hidden states are read; a step padded
             // to a shape bucket rounds them up to a bucket of rows too. The output rows then index the pruned rows.
             _prunedRows.Set(_compiled, _run, _runBuf.AsSpan(0, runs * 4), runs, _outBuf.AsSpan(0, logitsRows), _positions is null ? [] : _posBuf.AsSpan(0, T * _posAxes),
-                CaptureHiddenStates, bucketed ? StepRowsBucket : 0);
+                CaptureHiddenStates, bucketed ? StepRowsBucket : 0, _lookahead is not null && _anyLookahead ? _lookBuf.AsSpan(0, T) : default);
         }
 
         if (_outputRows is not null)
