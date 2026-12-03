@@ -1,0 +1,28 @@
+device: cuda:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24107 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 32000, device sampling: True, KV paged 4096 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | no-logits |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | no-logits wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+512: 49.7 ms; recorded True replayed False record 9.0 submit 8.1 wait 5.9 gpu 16.5
+[run 2] 0+512: 15.7 ms; recorded False replayed True record 0.0 submit 6.1 wait 9.3 gpu 9.3
+[run 3] 0+512: 9.4 ms; recorded False replayed True record 0.0 submit 0.0 wait 9.3 gpu 9.3
+[run 4] 0+512: 9.4 ms; recorded False replayed True record 0.0 submit 0.0 wait 9.3 gpu 9.3
+| 0 | 512 (1) | 49.7 | 248 / 0 | 8.96 / 9.04, 8.91; mean 9.09 ± 0.11 |  |
+--- profile mixed 0+512 (no-logits)
+GPU time 91.16 ms
+    38.793 ms  42.6%    220x  min    175.1 us  matmul2 [2048→5632]x2 f16 fused[Silu,Mul] native gemm_f16_native T=512,U=1,R=1,empty_runs=0|2,3
+    18.875 ms  20.7%    220x  min     85.0 us  matmul [5632→2048] f16 native stream-k gemm_f16_native T=512,U=1,R=1,empty_runs=0|2,3
+    10.239 ms  11.2%    220x  min     45.9 us  matmul [2048→2048+256+256] f16 native stream-k gemm_f16_native T=512,U=1,R=1,empty_runs=0|2,3
+     8.559 ms   9.4%    220x  min     37.9 us  matmul [2048→2048] f16 native stream-k gemm_f16_native T=512,U=1,R=1,empty_runs=0|2,3
+     5.266 ms   5.8%    220x  min     23.4 us  attention attn_prefill_native T=512,U=1,R=1,empty_runs=0|2,3
+     3.533 ms   3.9%    440x  min      6.1 us  fused[Add]+RmsNorm main T=512,U=1,R=1,empty_runs=0|2,3
+     1.762 ms   1.9%     10x  min    175.7 us  matmul [2048→32000] f16 matvec_sk T=512,U=1,R=1,empty_runs=0|2,3
+     1.517 ms   1.7%    220x  min      5.1 us  rope+qkv+cache_write rope_qkv T=512,U=1,R=1,empty_runs=0|2,3
+     1.453 ms   1.6%    220x  min      6.0 us  matmul [5632→2048] f16 x→ranged f16 to_f16_ranged T=512,U=1,R=1,empty_runs=0|2,3
+     0.868 ms   1.0%    220x  min      3.1 us  matmul [2048→2048] f16 x→ranged f16 to_f16_ranged T=512,U=1,R=1,empty_runs=0|2,3
+     0.191 ms   0.2%     20x  min      2.0 us  gather gather T=512,U=1,R=1,empty_runs=0|2,3
+     0.066 ms   0.1%     10x  min      5.1 us  RmsNorm main T=512,U=1,R=1,empty_runs=0|2,3
+     0.034 ms   0.0%     10x  min      3.1 us  sample sample T=512,U=1,R=1,empty_runs=0|2,3
+

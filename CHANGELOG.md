@@ -10,6 +10,12 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+AQLM prompts on the decoded panels, fused forms (#635, benchmarks §382): from 9 rows the codebook products' panels run the dense path's
+  fused GEMMs — q / k / v as one multi-output GEMM, gate / up as one dual GEMM with SiLU · mul in its store, the RmsNorm writing the f16 copy
+  they read — and on CUDA the panels alternate between two slots so a panel's decode runs next to the previous GEMMs
+  (`SHARPLIGHT_CODEBOOK_PANEL_SLOTS=0|1`). TinyLlama AQLM prompt 512 on an RTX 4090: CUDA 44.3k → 47.1k tok/s (0.86x the dense path),
+  Vulkan 37.9k → 39.5k (0.81x); outputs equal the dense weights' products.
+
 AQLM on integrated GPUs (#630, benchmarks §243.6): the load picks the dense (dequantized) form of AQLM products when every accelerator of
   the placement is an integrated GPU and the dense weights and states fit 80 % of its budget; discrete GPUs and the CPU keep the codebook
   form. On the Ryzen 9950X iGPU (RADV) the codebook kernels decode TinyLlama-1.1B AQLM 1x16 at 3.4 tok/s against 18.2 dense (§243.4).
@@ -19,7 +25,7 @@ Vulkan aligned matvec loads on NVIDIA Ada (#626, benchmarks §380): `aligned_vec
   matmul.slang matvec loads) now also on AD10x GPUs: RTX 4090 Q4_K_M decode steps of 1-8 rows 2-30 % faster, Q8_0 / FP8 level. The E4M3
   skinny GEMM's aligned loads, 0.4-1.8 % slower on Ada, moved behind the new feature `aligned_skinny_loads` (Blackwell only).
 
-CUDA FP4 GEMM store (#1274, benchmarks §381): the f32 store of `gemm_fp4_native` writes through predicated stores instead of branching on
+CUDA FP4 GEMM store (#1274, benchmarks §383): the f32 store of `gemm_fp4_native` writes through predicated stores instead of branching on
   each lane's row. ptxas moved the last `mma.sync` into such a branch, so the grouped MoE GEMM's 128-row tile with 2 x 4 warps gave wrong
   NVFP4_GS products on partial routing tiles (the shipped 4 x 2 shape was not affected and stays, 0.5-1 % faster). Same results bit for bit.
   `SHARPLIGHT_DUMP_KERNELS` now also writes kernels written in CUDA C++ (`.cu` with headers and macros, `.cu.txt`).

@@ -38231,7 +38231,124 @@ Tests (Vulkan, RTX 4090, feature on): `RowInvarianceTests` (plain-compared cases
 `aligned_vector_loads`, `aligned_skinny_loads` the device has) and `AlignedLoadKernelCodeTests` 427 / 0 failed; Families `VerificationRowInvarianceTests`
 with `SHARPLIGHT_TEST_LARGE=1` 25 / 0 failed, 6 skipped (Qwen3.8-27B Q8_0 / FP8 not on fedora-ws).
 
-## 381. Grouped FP4 MoE GEMM, the 2 x 4-warp tile's wrong NVFP4_GS products (#1274, follow-up of §359): ptxas moved the tile's last `mma.sync` into the store's branch on each lane's row — the f32 store now uses predicated stores, so both 128-row shapes give the same results bit for bit; the 4 x 2 shape stays (0.5-1 % faster) (RTX 5090, CUDA) (2026-12-03)
+## 381. Metal prompt GEMMs on tensor operations, form 2 (#1310, follow-up of §378): 128-token x 64-row tiles reading x from device memory, grouped tile order, the dual gate / up launch and norm-written f16 copies — Gemma 4 E4B prefill 1.31-1.37x (Q4_K_M 1,240 → 1,703 tok/s at 512, 824 → 1,009 at 32K), now 0.72-0.82x of llama.cpp (Apple M6, Metal) (2026-12-03)
+
+§378 measured E4B prefill at 0.48-0.62x of llama.cpp b12774 on the M6. llama.cpp's tensor-API path is what makes the difference
+(`GGML_METAL_TENSOR_DISABLE=1`: Q4_K_M pp2048 1,947 → 862 tok/s), and Sharplight's `gemm_sg` tensor form (#717, `GEMM_TM 1`) ran
+E4B's prompt GEMMs at 10-12 TFLOPS. The 2,048-row pass spent 1,357 of its 1,772 GPU ms in GEMMs (gate / up 8.7 ms each, ffn_down
+Q4_K 9.6 / Q6_K 10.8 ms) plus 87 ms in f16 conversions of their activations.
+
+### 381.1 What changed
+
+- **`GEMM_TM 2`** (`matmul.slang`, now the default; `SHARPLIGHT_GEMM_TM_FORM=1` keeps the old form): 128 tokens x 64 weight rows on 4
+  SIMD-groups. Only the dequantized W tile is staged; `matmul2d` reads x (the f16 copy) straight from device memory, as llama.cpp's
+  `kernel_mul_mm_tensor` does. 64-value K steps where K allows (128 bytes of x per row and step). E4B gate / up 8.7 → 6.3 ms.
+- **Tile order**: groups of 8 token tiles, the column tiles of a group in turn, its token tiles fastest within. ffn_down
+  [10240→2560] at 2,048 rows 10.1 → 8.5 ms in the GEMM bench: with column-fastest order the 40 column tiles of a token tile re-read its
+  2.6 MB of x from memory (shown by pointing every tile at the same x rows: 7.8 ms). Groups of 4, 6, 12, 16 were slower.
+- **Norm-written f16 copies on Metal**: `AddHalfCopyOutputs` / `PrefillCopyCode` needed `MatrixF16`, which Metal lacks, so gate and up
+  (and q / k / v) each converted the norm's f32 rows in a launch of their own. Devices with `TensorOpsGemm` now take the norm-written
+  copy: −49 ms per 2,048-row pass.
+- **Dual `gemm_sg`** (`EmitDualSmallMatrixGemm`, `SHARPLIGHT_GEMM_SG_DUAL=0` disables it): the gate / up pair in one launch, 128 tokens
+  x 32 rows of each matrix (2 x 32 accumulators per thread; 64 rows of each spilled: 19.9 ms on 4 SIMD-groups, 14.1 on 8), the group
+  (GeluTanh · up) in its store, plus the f16 copy ffn_down reads (row-ranged copies: flags and `f16_range_fixup` as in gemm_cm2's
+  `DUAL_Y16_RANGE`; a row-ranged x has its row scales undone before the epilogue). 13.0 ms against 2 x 6.3 + 0.9 (elementwise) + 0.9
+  (conversion). Outputs bit-identical to the separate launches (`DualSmallMatrixGemmTests`, Vulkan `DualGemmTests` on Metal).
+
+### 381.2 Results
+
+`bench/results/s1310/ctx.sh` (the §364 / §378 protocol: ppN from an empty cache at 2,048 rows per pass, `--ctx N+128`), Apple M6
+16 GB, tok/s. Before = §378 (main 74b53630); llama.cpp b12774 Metal = §378's numbers.
+
+| file | Sharplight before pp512 / 4K / 16K / 32K | after | llama.cpp | after / llama.cpp |
+|---|---|---|---|---|
+| unsloth gemma-4-E4B-it Q4_K_M | 1,240 / 1,130 / 944 / 824 | 1,703 / 1,580 / 1,208 / 1,009 | 2,261 / 1,928 / 1,683 / 1,330 | 0.75 / 0.82 / 0.72 / 0.76 |
+| unsloth gemma-4-E4B-it Q8_0 | 1,362 / 1,186 / 975 / 849 | 1,745 / 1,583 / 1,272 / 1,027 | 2,264 / 2,030 / 1,807 / 1,422 | 0.77 / 0.78 / 0.70 / 0.72 |
+
+Decode is unchanged (Q4_K_M 42.0 / 40.6 / 36.4 / 32.0 tok/s at the four depths, Q8_0 27.2 / 26.5 / 24.8 / 22.9). The NVFP4 GGUF
+was not re-run (its weights take the same `gemm_sg` path).
+
+GPU time of the 2,048-row Q4_K_M pass by kind (`bench/results/s1310/profile.sh`, ms; profiled launches run one per command buffer):
+
+| kind | before | after |
+|---|---|---|
+| gate / up [2560→10240] | 727.7 (84 GEMMs) | 536.6 (42 dual launches, epilogue and f16 copy included) |
+| GeluTanh · up | 77.0 | 1.3 (the per-layer-embedding gates only) |
+| ffn_down [10240→2560] Q4_K + Q6_K | 202.5 + 226.3 | 159.4 + 144.6 |
+| q, attn_out, k / v, global-layer projections | 175.1 | 145.8 |
+| f16 conversions of activations | ~87 | 8.4 (attn_out's x) |
+| attention | 74.6 | 75.4 |
+| per-layer-embedding projections (f32 weights, SIMT GEMM) | 77.2 | 77.2 |
+| norms | 70.3 | 67.2 |
+| total | 1,772 | 1,247 |
+
+Correctness (`logits.sh` / `cmp.py`, last-token logits of a 1,700-word prompt in one pass): against the simdgroup-matrix GEMM
+(`SHARPLIGHT_GEMM_TM=0`) RMS difference 0.0056 of 12.06 (Q4_K_M) and 0.0065 of 10.77 (Q8_0), the same top 5; the CPU provider is
+0.18 away from both.
+
+### 381.3 What is left (follow-ups)
+
+- llama.cpp's per-op times in `test-backend-ops perf` (patched with these shapes) are *slower* than ours (Q4_K gate 8.1 ms, ffn_down
+  16.3 ms at 2,048 rows), yet its whole pass takes 1,052 ms against our 1,253: the gap is outside the big GEMMs or llama.cpp's GEMMs run
+  faster in its graph. At 16K / 32K attention dominates (8 passes of growing context): our ratio drops to 0.70-0.76x.
+- The per-layer-embedding projections (f32 weights) take 77 ms on the f32 SIMT GEMM under strict precision; llama.cpp rounds them to
+  f16. A split-f16 tensor-operation form would keep them f32-accurate.
+- pp512 (one 512-row pass, 4 token tiles) is at 0.75-0.77x.
+
+## 382. AQLM prompts, fused forms on the decoded panels (#635, follow-up of §243.5): q / k / v as one multi-output GEMM, gate / up as one dual GEMM with SiLU · mul in its store, norm-written f16 copies, panels in two alternating slots — TinyLlama AQLM prompt 512 on CUDA 44.3k → 47.1k tok/s (0.80x → 0.86x dense), Vulkan 37.9k → 39.5k (0.78x → 0.81x); 5-8-row panels do not pay (RTX 4090) (2026-12-03)
+
+RTX 4090 (24 GB, driver 595, `CUDA_VISIBLE_DEVICES=0`, `SHARPLIGHT_VK_DEVICES=0`), Ryzen 9 7950X (host load 3-9 from other agents), TinyLlama-1.1B AQLM 2-bit 1x16.
+
+**Profile first** (`BatchBench --mixed 0+512 --profile 0`, CUDA, main at d36b6d7e, serialized GPU time per 512-row pass; `bench/results/s635/profile-*.txt`):
+
+| per pass, ms | decoded panels (main) | dense fallback |
+|---|---|---|
+| `codebook_decode` (154 launches) | 2.69 | — |
+| gate / up (+ SiLU · mul, + f16 copy of x) | 3.98 + 0.24 + 0.09 | 3.88 (dual, SiLU · mul in its store) |
+| q / k / v (+ f16 copy of x) | 0.85 + 0.99 + 0.09 | 1.02 (multi-output) |
+| o, down, attention, norms, rest | 4.25 | 4.22 |
+| sum / step wall | 13.18 / 11.55 | 9.12 / 8.96 |
+
+So of the 2.6 ms gap, the decode is ~2.3-2.7 ms, the unfused products ~0.9 ms serialized, but the separate launches already overlapped in the
+step (the CUDA graph runs independent launches side by side), so fusing them alone took the step only from 11.55 to 11.15 ms. The decode is
+store-bound: a [5632 x 2048] panel (23 MB) takes 26.6 µs at best (870 GB/s), [2048 x 2048] 11.3 µs, the 1 MB k / v panels 5.1 µs (launch-bound).
+
+What changed (`GraphLowerer.Codebook.cs`):
+
+- **q / k / v** (`FindCodebookMultiGemmGroups`): codebook products of the same x with panels form a `MultiGemmGroup` like dense matmuls; their
+  panel GEMMs record their parts, and from `LibraryGemmMinRows` CUDA runs the hand-written f16 GEMM's multi-output form over the three panels
+  (`matmul [2048→2048+256+256]`, 46 µs against 38 + 2 x 22.5 µs). A member's panel lives until the group's GEMM is emitted (`MultiGemmGroup.Panels`).
+- **gate / up** (`LowerDualCodebookMatMul`, `FoldDualMatMuls` now pairs `CodebookMatMul`s): both panels are decoded, then CUDA's hand-written dual
+  f16 GEMM with the group in its store (175 µs, as dense), the dual gemm_cm2 below its rows / on Vulkan where it serves (unsplit batches);
+  other batches run each product and the group as before.
+- **norm-written f16 copies**: `PrefillCopyCode` / `HalfMatMulRoots` count a `CodebookMatMul` whose panels serve every prefill step as an f16 reader,
+  so the RmsNorm writes the copy the panel GEMMs read (no `to_f16_ranged` for q / k / v and gate / up) and drops its f32 rows where every reader takes it.
+- **panel slots** (`PlanCodebookPanelSlots`, CUDA only): the panels of consecutive uses (a q / k / v group, a gate / up pair, o, down) alternate
+  between two arena slots kept for the segment, so a decode writes memory only the GEMMs two uses back read and the graph runs it next to the
+  previous use's GEMMs (compute-bound at 512 rows). One panel per use: 11.13 ms; 2 slots 10.89; 3 10.79; 4 11.07; 6 10.70; every slot in its own memory
+  10.62 (BatchBench, best of two). Costs the second slot (TinyLlama: 23 MB; [28672 x 8192]: 470 MB), which `SegmentMemoryEstimator` counts.
+  On Vulkan the slots lose 4 % (39.5k → 37.7k tok/s), so they stay off there. `SHARPLIGHT_CODEBOOK_PANEL_SLOTS=0|1` overrides.
+
+Every output equals the dense graph's (`AqlmCodebookTests.FusedPanelFormsMatchTheDensePath`: RmsNorm → q / k / v and SiLU(gate) · up of layer 0,
+codebook form against dense weights on the same GPU, byte-identical at 40, 130 and 260 rows on CUDA and Vulkan; at 9 rows the FFN differs by
+≤ 1e-6, as the dense pair takes the dual skinny GEMM there).
+
+`--bench 512`, three interleaved rounds (`bench/results/s635/cli.sh 3 <main checkout> cuda vulkan`, `bench.txt`; prefill median of 5, best round):
+
+| prompt 512, tok/s | main (§243.5 panels) | fused + slots | fused, no slots | dense fallback | fused / dense |
+|---|---|---|---|---|---|
+| CUDA | 44317 | 47135 | 46453 | 55137 | 0.85 |
+| Vulkan | 37988 | 37683 | 39540 | 48808 | 0.81 (no slots, the default) |
+
+(§243.5's 0.62x was on an RTX PRO 6000, whose dense path is relatively faster; on the 4090 main was 0.80x.) The rest of the gap is the decode
+itself: ~2.3 ms of f16 stores per pass that the dense path never does. Decode steps (1-8 rows) are unchanged (the codebook kernels).
+
+**5-8 rows on the panel** (the issue's (c), for compiles without row-invariant rows): does not pay. The dense path on f16 weights takes
+2.95 ms per TinyLlama step at 5-8 rows (skinny GEMMs, weight-read bound; BatchBench, CUDA), so the panel would cost that plus its ~2.3 ms of
+decoding, against the codebook kernels' 2.76 (5 rows) to 3.29 ms (8 rows). The first panel row stays 9 (`CodebookPanelRows`). Note for
+`SHARPLIGHT_CODEBOOK_PANEL_MIN_ROWS` below 9: it is clamped to 9, since the GEMM-only plan has no launch below that.
+
+## 383. Grouped FP4 MoE GEMM, the 2 x 4-warp tile's wrong NVFP4_GS products (#1274, follow-up of §359): ptxas moved the tile's last `mma.sync` into the store's branch on each lane's row — the f32 store now uses predicated stores, so both 128-row shapes give the same results bit for bit; the 4 x 2 shape stays (0.5-1 % faster) (RTX 5090, CUDA) (2026-12-03)
 
 Issue #1274. Machine 9031898e6dc8: RTX 5090 (32 GB, sm_120), CUDA 13.2 (NVRTC and nvcc / ptxas), `RedHatAI/Qwen3-30B-A3B-NVFP4` (NVFP4_GS
 planar experts), `Qwen3-8B-FP4` for the dense check. Raw data and the harness: [`bench/results/s1274/`](../bench/results/s1274).
