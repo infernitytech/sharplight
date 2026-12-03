@@ -72,6 +72,18 @@ internal sealed class AttentionPlan
     /// <summary>"Attention" over the keys of another sequence (cross-attention): the key row count is a kernel parameter.</summary>
     public bool Cross { get; init; }
 
+    /// <summary>
+    /// Byte offset of <c>fm</c>'s f16 query copy (<see cref="Frag8TensorQueries.DeviceF16"/>) in the launch's scratch, behind the split partials
+    /// that share it; set by <c>GraphLowerer.Frag8FlashQueryScratch</c> before the kernel variants are built.
+    /// </summary>
+    public long Frag8QueryOffset { get; set; }
+
+    /// <summary>Byte offsets of <c>fm</c>'s f16 copy of a quantized cache (K rows, then V rows) in the launch's scratch; set by <c>GraphLowerer.Frag8FlashKvScratch</c>.</summary>
+    public long Frag8KvOffset { get; set; }
+
+    /// <inheritdoc cref="Frag8KvOffset"/>
+    public long Frag8ValueOffset { get; set; }
+
     /// <summary>Query heads.</summary>
     public required long HQ { get; init; }
 

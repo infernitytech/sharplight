@@ -119,8 +119,11 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_ATTN_FM=0</c>: causal prompt rows on Metal (8x8 fragments) without <c>fm</c> (#656): <c>fa</c> where its tiles fit,
 /// else the per-(head, query) kernel. <c>SHARPLIGHT_ATTN_FM_CFG=bk,qreg</c>: its keys per tile and query fragments in registers.</item>
 /// <item><c>SHARPLIGHT_ATTN_FM_TM=0</c>: devices with Metal 4 tensor operations run <c>fm</c>'s products on simdgroup matrices instead of
-/// <c>matmul2d</c> (#854). <c>SHARPLIGHT_ATTN_FM_TM_CFG=queries,keys[,qdev]</c>: the tensor form's tile;
-/// <c>SHARPLIGHT_ATTN_FM_TM_PF=0</c>: its K / V tiles without register prefetch.</item>
+/// <c>matmul2d</c> (#854). <c>SHARPLIGHT_ATTN_FM_TM_CFG=queries,keys[,qdev]</c>: the tensor form's tile (qdev 0 staged queries,
+/// 1 f32 queries from device memory, 2 their f16 copy; a tile that does not fit falls back to the lowering's choice);
+/// <c>SHARPLIGHT_ATTN_FM_TM_PF=0</c>: its K / V tiles without register prefetch; <c>SHARPLIGHT_ATTN_FM_TM_KVDEV=0</c>: f16 caches staged as
+/// well instead of read from the cache by the products, <c>SHARPLIGHT_ATTN_FM_TM_KVCONV=0</c>: quantized caches staged per tile instead of
+/// converted into an f16 scratch by a pass of their own (#910).</item>
 /// <item><c>SHARPLIGHT_MV_ROWS=n</c>: output rows per workgroup of the single-row split-K matvec (default 2 for single matrices
 /// with at least 1024 rows, else 1; 1 restores one row per workgroup). <c>SHARPLIGHT_MV_INVARIANT_ROWS=single[,dual]</c>: the same
 /// for the row-invariant 2-8-row buckets (SPIR-V default 8 for single matrices and 2 for dual pairs from 1024 rows, else the single-row count).</item>
@@ -979,6 +982,18 @@ internal static class DiagnosticSwitches
     /// fetching it into registers before it (staged after it).
     /// </summary>
     public static bool AttentionFrag8FlashTensorPrefetch { get; } = Read("SHARPLIGHT_ATTN_FM_TM_PF") != "0";
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_ATTN_FM_TM_KVDEV=0</c>) when <c>fm</c>'s tensor form stages the K / V tiles of f16 caches in threadgroup memory instead of
+    /// reading them from the cache in its products (#910).
+    /// </summary>
+    public static bool AttentionFrag8FlashTensorDeviceKv { get; } = Read("SHARPLIGHT_ATTN_FM_TM_KVDEV") != "0";
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_ATTN_FM_TM_KVCONV=0</c>) when <c>fm</c>'s tensor form stages the K / V tiles of quantized caches (converted to f16 per tile)
+    /// instead of converting the pass's cache rows into an f16 scratch first and reading that in its products (#910).
+    /// </summary>
+    public static bool AttentionFrag8FlashTensorConvertKv { get; } = Read("SHARPLIGHT_ATTN_FM_TM_KVCONV") != "0";
 
     /// <summary>False keeps bidirectional attention on devices without the tensor-core flash kernels off the f32 encoder flash kernel (fes).</summary>
     public static bool AttentionSimtFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_FES");

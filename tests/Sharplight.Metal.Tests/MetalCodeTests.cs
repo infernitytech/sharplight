@@ -382,7 +382,7 @@ public sealed class MetalCodeTests
     /// kernel on 8x8 simdgroup matrices that fits Metal's 32 KiB of threadgroup memory (<c>fa</c>'s tiles need 48 KiB at head size 256, so
     /// such heads ran the per-(head, query) kernel before); profiles without simdgroup matrices keep the per-(head, query) kernel. With Metal 4
     /// tensor operations (#854) <c>fm</c> multiplies on <c>matmul2d</c> instead (no per-lane fragment access), above head size 256 with the
-    /// queries read from device memory.
+    /// queries read from an f16 copy in device memory, f16 caches read in place and quantized caches converted to f16 first (#910).
     /// </summary>
     [Theory]
     [InlineData(128, "f16", true, false)]
@@ -393,6 +393,7 @@ public sealed class MetalCodeTests
     [InlineData(128, "f16", true, true)]
     [InlineData(256, "q8_0", true, true)]
     [InlineData(512, "q8_0", true, true)]
+    [InlineData(512, "f16", true, true)]
     public async Task CausalPromptAttentionTakesTheFragmentFlashKernel(int headSize, string cacheType, bool simdgroupMatrix, bool tensorOps)
     {
         var provider = new MetalProvider();
@@ -422,8 +423,25 @@ public sealed class MetalCodeTests
         Assert.Equal(simdgroupMatrix && !tensorOps, flash.Count > 0);
         Assert.All(flash, source => Assert.Contains("simdgroup_multiply_accumulate", source));
         Assert.Equal(tensorOps, tensor.Count > 0);
-        // The prelude defines both score products; the call of the staged one passes the staged query array.
-        Assert.All(tensor, source => Assert.Equal(headSize <= 256, source.Contains("sl_fmt_qk(*(", StringComparison.Ordinal)));
+        if (!tensorOps)
+        {
+            return;
+        }
+
+        // The prelude defines every helper once, so a helper is called where its name occurs more often (#910). An f16 cache: one kernel whose
+        // products read K / V from the cache. Quantized: a staged kernel (the staged score product up to head size 256, above it the f16 query
+        // copy) for steps of several runs, and for single runs a conversion pass (fm_kv16) plus a kernel reading its f16 copy.
+        static bool Calls(string source, string helper) => source.Split(helper + "(").Length > 2;
+        bool f16 = cacheType == "f16";
+        var direct = tensor.Where(source => Calls(source, "sl_fmt_pv_vd")).ToList();
+        var staged = tensor.Where(source => Calls(source, "sl_fmt_pv")).ToList();
+        Assert.Single(direct);
+        Assert.Equal(f16 ? 0 : 1, staged.Count);
+        Assert.Equal(f16 ? 0 : 1, sources.Count(source => source.Contains("fm_kv16", StringComparison.Ordinal)));
+        Assert.All(direct, source => Assert.Equal(headSize <= 256, Calls(source, "sl_fmt_qk_kd")));
+        Assert.All(direct, source => Assert.Equal(headSize > 256, Calls(source, "sl_fmt_qk_dd")));
+        Assert.All(staged, source => Assert.Equal(headSize <= 256, Calls(source, "sl_fmt_qk")));
+        Assert.All(staged, source => Assert.Equal(headSize > 256, Calls(source, "sl_fmt_qk_devh")));
     }
 
     /// <summary>

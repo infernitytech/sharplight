@@ -1555,7 +1555,11 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 // queries [BQ][QS], K / V tile [BK][KS] with KS = KVD + 8, scores [BQ][SS], probabilities [BQ][PS], row factors [NSG][BQ / NSG] and
 // the accumulators [CAP]. V columns up to KVD are staged (zero beyond DV), so the P·V product is KVD wide; the store clips the tile to DV
 // columns and the block's rows. FM_TQD (padded head sizes above 256, where 32 staged f16 query rows leave no room for a K / V tile): the
-// score product reads the f32 queries from device memory (SCALE applied to the scores instead).
+// score product reads the queries from device memory, 1: the f32 query tensor (SCALE applied to the scores instead), 2 (#910, 1.5x faster
+// at head size 512): an f16 copy of Q·SCALE that each workgroup writes into the scratch (p.part + FM_QOFF halves, [T, HQ, FM_DP]) first.
+// FMT_KVDEV (#910): no K / V staging, the products read f16 tiles from device memory (rows HKV·D / HKV·VRS apart, tensor extents clipped
+// to the tile's keys): an f16 cache itself (contiguous, or paged in blocks of whole tiles), or with FMT_KVCONV the f16 copy fm_kv16 wrote
+// of a quantized cache. Two barriers per tile, and 32-key tiles (16 keys while K / V are staged).
 #ifndef FM_TQ
 #define FM_TQ 32
 #endif
@@ -1575,17 +1579,20 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 // Elements of the output cooperative tensor per thread: on the M6 (8 SIMD-groups) BQ * roundup(N, 64) / 256 for N = KVD columns, 8 at
 // least (measured for BQ 32 / 64 and every N = 16 .. 512; the copies take min(FMT_CAP, get_capacity())).
 #define FMT_CAP (FM_BQ * ((FM_KVD + 63) / 64 * 64) / FM_T)
-#if FM_BK < 32
-#define FMT_LPR FM_BK                          // lanes per score row
+// Lanes per score row: at most 16 (#910). A whole SIMD-group per row of a 32-key tile doubled the passes of the row loop (and the live row
+// state: 4 rows per lane at 32 queries) and made 32-key tiles 1.2-2.4x slower than 16-key ones; with 16 lanes and K / V read from device
+// memory they are faster (Llama-3.1-8B f16 cache 191 → 126-129 ms), staged they stay slower.
+#if FM_BK < 16
+#define FMT_LPR FM_BK
 #else
-#define FMT_LPR 32
+#define FMT_LPR 16
 #endif
 #define FMT_RPI (32 / FMT_LPR)                 // rows of a SIMD-group per pass
 #define FMT_CPL (FM_BK / FMT_LPR)              // columns per lane
 #define FMT_RPS (FM_BQ / FM_NSG)               // rows per SIMD-group
 #define FMT_IT (FMT_RPS / FMT_RPI)             // passes per SIMD-group
 #if FMT_IT < 1 || FMT_RPS % FMT_RPI != 0 || FM_BK % FMT_LPR != 0
-#error fm FM_TM tile: each SIMD-group needs whole passes of score rows (FM_TQ / 8 a multiple of 32 / min(32, FM_BK))
+#error fm FM_TM tile: each SIMD-group needs whole passes of score rows (FM_TQ / 8 a multiple of 32 / min(16, FM_BK))
 #endif
 
 #ifndef FMT_PF
@@ -1594,10 +1601,36 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #ifndef FM_TQD
 #define FM_TQD 0
 #endif
+#ifndef FM_QOFF
+#define FM_QOFF 0
+#endif
+#ifndef FM_KOFF
+#define FM_KOFF 0
+#define FM_VOFF 0
+#endif
 #if !FM_TQD
 groupshared half fmQ[FM_BQ][FM_QS];
 #endif
-groupshared half fmKV[FM_BK][FM_KS];
+#ifndef FMT_KVDEV
+#define FMT_KVDEV 0
+#endif
+#ifndef FMT_KVCONV
+#define FMT_KVCONV 0
+#endif
+#if FMT_KVDEV
+#define FMT_KVR 1                              // only carries KS to the helpers: K and V are read from the cache
+#if FMT_KVCONV
+// A quantized cache: the sequence's rows converted to f16 by fm_kv16 into the scratch at FM_KOFF / FM_VOFF halves, [key position, HKV, D / VRS].
+#define FMT_KPTR(row) ((half*)p.part + FM_KOFF + (row) * D)
+#define FMT_VPTR(row) ((half*)p.part + FM_VOFF + (row) * VRS)
+#else
+#define FMT_KPTR(row) ((half*)byteAt(p.kc, (row) * D * 2))
+#define FMT_VPTR(row) ((half*)byteAt(p.vc, (row) * VRS * 2))
+#endif
+#else
+#define FMT_KVR FM_BK
+#endif
+groupshared half fmKV[FMT_KVR][FM_KS];
 groupshared float fmS[FM_BQ][FM_SS];
 groupshared half fmP[FM_BQ][FM_PS];
 groupshared float fmR[FM_NSG][FMT_RPS];     // row factors, row r = sg * FMT_RPS + i at [sg][i]
@@ -1640,6 +1673,73 @@ static inline void sl_fmt_qk_dev(device float* q, int qstride, int rows, threadg
     mm.run(tq, tk, c);
     c.store(ts);
 }
+// s = q[:, :d] · k[:, :d]^T with the queries read as f16 from device memory (rows qstride apart; FM_TQD 2)
+template <size_t BK, size_t KS, size_t BQ, size_t SS, size_t NSG, size_t RPS>
+static inline void sl_fmt_qk_devh(device half* q, int qstride, int rows, threadgroup metal::array<metal::array<half, KS>, BK>& k,
+    threadgroup metal::array<metal::array<float, SS>, BQ>& s, threadgroup metal::array<metal::array<float, RPS>, NSG>& r, int d)
+{
+    sl_fmt::qk_op<BQ, BK, NSG> mm;
+    auto tq = metal::tensor(q, metal::dextents<int32_t, 2>(d, rows), metal::array<int, 2>({1, qstride}));
+    auto tk = sl_fmt::TH(&k[0][0], metal::dextents<int32_t, 2>(d, BK), metal::array<int, 2>({1, int(KS)}));
+    auto ts = sl_fmt::TF(&s[0][0], metal::dextents<int32_t, 2>(BK, BQ), metal::array<int, 2>({1, int(SS)}));
+    auto c = mm.template get_destination_cooperative_tensor<decltype(tq), decltype(tk), float>();
+    mm.run(tq, tk, c);
+    c.store(ts);
+}
+// FMT_KVDEV: s = q · k^T with the K tile read as f16 from the cache (keys rows kstride apart), q staged or (devh) an f16 device copy
+template <size_t BQ, size_t QS, size_t SS, size_t NSG, size_t RPS>
+static inline void sl_fmt_qk_kd(threadgroup metal::array<metal::array<half, QS>, BQ>& q, device half* k, int kstride, int keys,
+    threadgroup metal::array<metal::array<float, SS>, BQ>& s, threadgroup metal::array<metal::array<float, RPS>, NSG>& r, int d)
+{
+    sl_fmt::qk_op<BQ, SS, NSG> mm;
+    auto tq = sl_fmt::TH(&q[0][0], metal::dextents<int32_t, 2>(d, BQ), metal::array<int, 2>({1, int(QS)}));
+    auto tk = metal::tensor(k, metal::dextents<int32_t, 2>(d, keys), metal::array<int, 2>({1, kstride}));
+    auto ts = sl_fmt::TF(&s[0][0], metal::dextents<int32_t, 2>(SS, BQ), metal::array<int, 2>({1, int(SS)}));
+    auto c = mm.template get_destination_cooperative_tensor<decltype(tq), decltype(tk), float>();
+    mm.run(tq, tk, c);
+    c.store(ts);
+}
+template <size_t BQ, size_t SS, size_t NSG, size_t RPS>
+static inline void sl_fmt_qk_dd(device half* q, int qstride, int rows, device half* k, int kstride, int keys,
+    threadgroup metal::array<metal::array<float, SS>, BQ>& s, threadgroup metal::array<metal::array<float, RPS>, NSG>& r, int d)
+{
+    if constexpr (SS > 16)
+    {
+        // Key tiles above 16 as 16-key products: one BQ x 32 product from two device operands took 1.4x as long (Gemma 4 head size 256, #910).
+        sl_fmt::qk_op<BQ, 16, NSG> m16;
+        auto tq = metal::tensor(q, metal::dextents<int32_t, 2>(d, rows), metal::array<int, 2>({1, qstride}));
+        for (int kb = 0; kb < int(SS) && kb < keys; kb += 16)
+        {
+            auto tk = metal::tensor(k + kb * kstride, metal::dextents<int32_t, 2>(d, metal::min(16, keys - kb)), metal::array<int, 2>({1, kstride}));
+            auto ts = sl_fmt::TF(&s[0][kb], metal::dextents<int32_t, 2>(16, BQ), metal::array<int, 2>({1, int(SS)}));
+            auto c = m16.template get_destination_cooperative_tensor<decltype(tq), decltype(tk), float>();
+            m16.run(tq, tk, c);
+            c.store(ts);
+        }
+        return;
+    }
+    sl_fmt::qk_op<BQ, SS, NSG> mm;
+    auto tq = metal::tensor(q, metal::dextents<int32_t, 2>(d, rows), metal::array<int, 2>({1, qstride}));
+    auto tk = metal::tensor(k, metal::dextents<int32_t, 2>(d, keys), metal::array<int, 2>({1, kstride}));
+    auto ts = sl_fmt::TF(&s[0][0], metal::dextents<int32_t, 2>(SS, BQ), metal::array<int, 2>({1, int(SS)}));
+    auto c = mm.template get_destination_cooperative_tensor<decltype(tq), decltype(tk), float>();
+    mm.run(tq, tk, c);
+    c.store(ts);
+}
+// FMT_KVDEV: acc = diag(r) acc + p · v with the V tile read as f16 from the cache (dv columns, keys rows vstride apart); kv only carries KS
+template <size_t BQ, size_t PS, size_t KR, size_t KS, size_t NSG, size_t RPS, size_t CAP>
+static inline void sl_fmt_pv_vd(threadgroup metal::array<metal::array<half, PS>, BQ>& p, device half* v, int vstride, int keys, int dv,
+    threadgroup metal::array<metal::array<half, KS>, KR>& kv, threadgroup metal::array<metal::array<float, RPS>, NSG>& r, thread metal::array<float, CAP>& acc)
+{
+    sl_fmt::pv_op<BQ, KS - 8, PS, NSG> mm;
+    auto tp = sl_fmt::TH(&p[0][0], metal::dextents<int32_t, 2>(PS, BQ), metal::array<int, 2>({1, int(PS)}));
+    auto tv = metal::tensor(v, metal::dextents<int32_t, 2>(dv, keys), metal::array<int, 2>({1, vstride}));
+    auto c = mm.template get_destination_cooperative_tensor<decltype(tp), decltype(tv), float>();
+    int n = metal::min(int(CAP), int(c.get_capacity()));
+    for (int i = 0; i < n; i++) c[i] = c.is_valid_element(i) ? acc[i] * (&r[0][0])[c.get_multidimensional_index(i)[1]] : 0.0f;
+    mm.run(tp, tv, c);
+    for (int i = 0; i < n; i++) acc[i] = c[i];
+}
 // acc = diag(r) acc + p · v
 template <size_t BQ, size_t PS, size_t BK, size_t KS, size_t NSG, size_t RPS, size_t CAP>
 static inline void sl_fmt_pv(threadgroup metal::array<metal::array<half, PS>, BQ>& p, threadgroup metal::array<metal::array<half, KS>, BK>& v,
@@ -1659,7 +1759,7 @@ template <size_t BQ, size_t PS, size_t BK, size_t KS, size_t NSG, size_t RPS, si
 static inline void sl_fmt_store(threadgroup metal::array<metal::array<half, PS>, BQ>& p, threadgroup metal::array<metal::array<half, KS>, BK>& v,
     threadgroup metal::array<metal::array<float, RPS>, NSG>& r, thread metal::array<float, CAP>& acc, device float* o, int rows, int cols, int stride)
 {
-    sl_fmt::pv_op<BQ, KS - 8, BK, NSG> mm;
+    sl_fmt::pv_op<BQ, KS - 8, PS, NSG> mm;   // PS = the key tile (v has a single row with FMT_KVDEV)
     auto c = mm.template get_destination_cooperative_tensor<sl_fmt::TH, sl_fmt::TH, float>();
     int n = metal::min(int(CAP), int(c.get_capacity()));
     for (int i = 0; i < n; i++) c[i] = c.is_valid_element(i) ? acc[i] * (&r[0][0])[c.get_multidimensional_index(i)[1]] : 0.0f;
@@ -1679,12 +1779,32 @@ void fmt_qk_dev(float* q, int qstride, int rows, __constref groupshared half[FM_
 {
     __target_switch { case metal: __requirePrelude(FMT_PRELUDE); __intrinsic_asm "sl_fmt_qk_dev($0, $1, $2, *($3), *($4), *($5), $6)"; }
 }
+void fmt_qk_devh(half* q, int qstride, int rows, __constref groupshared half[FM_KS][FM_BK] k, __constref groupshared float[FM_SS][FM_BQ] s,
+                 __constref groupshared float[FMT_RPS][FM_NSG] r, int d)
+{
+    __target_switch { case metal: __requirePrelude(FMT_PRELUDE); __intrinsic_asm "sl_fmt_qk_devh($0, $1, $2, *($3), *($4), *($5), $6)"; }
+}
+void fmt_qk_kd(__constref groupshared half[FM_QS][FM_BQ] q, half* k, int kstride, int keys, __constref groupshared float[FM_SS][FM_BQ] s,
+               __constref groupshared float[FMT_RPS][FM_NSG] r, int d)
+{
+    __target_switch { case metal: __requirePrelude(FMT_PRELUDE); __intrinsic_asm "sl_fmt_qk_kd(*($0), $1, $2, $3, *($4), *($5), $6)"; }
+}
+void fmt_qk_dd(half* q, int qstride, int rows, half* k, int kstride, int keys, __constref groupshared float[FM_SS][FM_BQ] s,
+               __constref groupshared float[FMT_RPS][FM_NSG] r, int d)
+{
+    __target_switch { case metal: __requirePrelude(FMT_PRELUDE); __intrinsic_asm "sl_fmt_qk_dd($0, $1, $2, $3, $4, $5, *($6), *($7), $8)"; }
+}
+void fmt_pv_vd(__constref groupshared half[FM_PS][FM_BQ] pr, half* v, int vstride, int keys, int dv, __constref groupshared half[FM_KS][FMT_KVR] kv,
+               __constref groupshared float[FMT_RPS][FM_NSG] r, inout float acc[FMT_CAP])
+{
+    __target_switch { case metal: __requirePrelude(FMT_PRELUDE); __intrinsic_asm "sl_fmt_pv_vd(*($0), $1, $2, $3, $4, *($5), *($6), *($7))"; }
+}
 void fmt_pv(__constref groupshared half[FM_PS][FM_BQ] pr, __constref groupshared half[FM_KS][FM_BK] v, __constref groupshared float[FMT_RPS][FM_NSG] r,
             inout float acc[FMT_CAP])
 {
     __target_switch { case metal: __requirePrelude(FMT_PRELUDE); __intrinsic_asm "sl_fmt_pv(*($0), *($1), *($2), *($3))"; }
 }
-void fmt_store(__constref groupshared half[FM_PS][FM_BQ] pr, __constref groupshared half[FM_KS][FM_BK] v, __constref groupshared float[FMT_RPS][FM_NSG] r,
+void fmt_store(__constref groupshared half[FM_PS][FM_BQ] pr, __constref groupshared half[FM_KS][FMT_KVR] v, __constref groupshared float[FMT_RPS][FM_NSG] r,
                inout float acc[FMT_CAP], float* o, int rows, int cols, int stride)
 {
     __target_switch { case metal: __requirePrelude(FMT_PRELUDE); __intrinsic_asm "sl_fmt_store(*($0), *($1), *($2), *($3), $4, $5, $6, $7)"; }
@@ -1743,6 +1863,95 @@ void fmt_stage(Kv8 regs[FMT_KVN], uint dimP, uint tid)
     }
 }
 
+#if FMT_KVCONV
+// FMT_KVCONV (#910): the rows a prompt pass of `fm` reads ([first window row, n_past + T)) of a quantized cache as f16 into the scratch
+// (p.part + FM_KOFF / FM_VOFF halves, [key position, HKV, D / VRS]), so `fm` multiplies them from device memory like an f16 cache's (as
+// llama.cpp's fa_tensor converts q8_0 caches in a pass of its own). MULTI_SEQ: the step's only run (the variant's condition), contiguous or
+// paged. FMT_CONV_GROUPS workgroups stride over the rows.
+#ifndef FMT_CONV_GROUPS
+#define FMT_CONV_GROUPS 512
+#endif
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void fm_kv16(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
+{
+#if PAGED
+    g_pages = p.pages;
+#endif
+#if MULTI_SEQ
+    uint nPast = uint(p.runs[3]);
+    uint L = nPast + uint(p.runs[2]);
+    uint64_t base = kv_base(uint(p.runs[0]));
+#else
+    uint nPast = p.rt[RT_N_PAST];
+    uint L = nPast + p.T;
+    uint64_t base = 0;
+#endif
+#if WINDOW
+    uint first = nPast + 1 > WINDOW ? (nPast + 1 - WINDOW) / FM_BK * FM_BK : 0;
+#else
+    uint first = 0;
+#endif
+#if LOOKAHEAD && WINDOW && LOOK_BLOCK
+    first = min(first, nPast / FM_BK * FM_BK);   // a block's earlier rows of the pass are seen beyond the window
+#endif
+    uint kPer = HKV * D / 8, vPer = HKV * VRS / 8;   // 8-value groups of a cache row
+    half* ks = (half*)p.part + FM_KOFF;
+    half* vs = (half*)p.part + FM_VOFF;
+    uint64_t total = uint64_t(L - first) * (kPer + vPer);
+    for (uint64_t i = gid.x * 256 + ltid.x; i < total; i += FMT_CONV_GROUPS * 256)
+    {
+        uint j = first + uint(i / (kPer + vPer));
+        uint g = uint(i % (kPer + vPer));
+        bool isV = g >= kPer;
+        uint w = isV ? VRS : D;
+        uint gg = isV ? g - kPer : g;
+        uint hk = gg / (w / 8), c = gg % (w / 8) * 8;
+        float v[8];
+        unpack_kv8(load_kv8(isV ? p.vc : p.kc, (kv_row(base, j) + hk) * w + c), v);
+        half* dst = (isV ? vs : ks) + (uint64_t(j) * HKV + hk) * w + c;
+        [ForceUnroll] for (uint e = 0; e < 8; e++) dst[e] = half(v[e]);
+    }
+}
+#endif
+
+// The online softmax of a score tile (fmS, keys j0 ..): each lane's rows over its FMT_CPL columns, P into fmP, the row factors into fmR.
+void fmt_softmax(uint j0, uint sg, uint lane, float qScale, uint rowOf[FMT_IT], bool rowValid[FMT_IT], uint rowBeg[FMT_IT], uint rowEnd[FMT_IT],
+                 inout float m[FMT_IT], inout float l[FMT_IT])
+{
+    uint cl = lane % FMT_LPR;
+    [ForceUnroll]
+    for (uint it = 0; it < FMT_IT; it++)
+    {
+        uint r = rowOf[it];
+        float s[FMT_CPL];
+        float mx = -1e30;
+        [ForceUnroll]
+        for (uint c = 0; c < FMT_CPL; c++)
+        {
+            uint col = cl + c * FMT_LPR;
+            uint j = j0 + col;
+            s[c] = rowValid[it] && j < rowEnd[it] && j >= rowBeg[it] ? fmS[r][col] * qScale : -1e30;
+            mx = max(mx, s[c]);
+        }
+        [ForceUnroll] for (uint o = 1; o < FMT_LPR; o *= 2) mx = max(mx, WaveReadLaneAt(mx, lane ^ o));
+        float mNew = max(m[it], mx);
+        float corr = exp(m[it] - mNew);
+        float ps = 0;
+        [ForceUnroll]
+        for (uint c = 0; c < FMT_CPL; c++)
+        {
+            float pe = s[c] > -1e29 ? exp(s[c] - mNew) : 0.0;
+            ps += pe;
+            fmP[r][cl + c * FMT_LPR] = half(pe);
+        }
+        [ForceUnroll] for (uint o = 1; o < FMT_LPR; o *= 2) ps += WaveReadLaneAt(ps, lane ^ o);
+        l[it] = l[it] * corr + ps;
+        m[it] = mNew;
+        if (cl == 0) fmR[sg][r - sg * FMT_RPS] = corr;
+    }
+}
+
 [shader("compute")]
 [numthreads(FM_T, 1, 1)]
 void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
@@ -1769,7 +1978,20 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     uint nPast = p.rt[RT_N_PAST];
 #endif
 
-#if FM_TQD
+#if FM_TQD == 2
+    // Q rows of the block (times SCALE) as f16 into the scratch [T, HQ, FM_DP], read back by the score product.
+    float qScale = 1.0;
+    half* qh = (half*)p.part + FM_QOFF;
+    for (uint i = tid; i < FM_BQ * FM_DP; i += FM_T)
+    {
+        uint r = i / FM_DP, d = i % FM_DP, t = t0 + r;
+        if (t < qT)
+        {
+            qh[(uint64_t(qRow0 + t) * HQ + h) * FM_DP + d] = half(d < D ? p.q[uint64_t(qRow0 + t) * QS0 + uint64_t(h) * QS1 + d] * SCALE : 0.0);
+        }
+    }
+    DeviceMemoryBarrierWithGroupSync();
+#elif FM_TQD
     float qScale = SCALE;
 #else
     float qScale = 1.0;
@@ -1827,6 +2049,30 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     float acc[FMT_CAP];
     [ForceUnroll] for (uint i = 0; i < FMT_CAP; i++) acc[i] = 0;
 
+#if FMT_KVDEV
+    // K / V tiles straight from an f16 cache (contiguous, or paged in blocks that hold whole tiles) or its f16 copy: no staging.
+    GroupMemoryBarrierWithGroupSync();   // the staged queries
+    for (uint j0 = jFirst; j0 < L; j0 += FM_BK)
+    {
+#if FMT_KVCONV
+        uint64_t row = uint64_t(j0) * HKV + hk;
+#else
+        uint64_t row = kv_row(kvRow, j0) + hk;
+#endif
+        int keys = int(min(uint(FM_BK), L - j0));
+#if FM_TQD == 2
+        fmt_qk_dd(qh + (uint64_t(qRow0 + t0) * HQ + h) * FM_DP, int(HQ * FM_DP), int(min(uint(FM_BQ), qT - t0)), FMT_KPTR(row), int(HKV * D), keys,
+                  fmS, fmR, int(D));
+#else
+        fmt_qk_kd(fmQ, FMT_KPTR(row), int(HKV * D), keys, fmS, fmR, int(D));
+#endif
+        GroupMemoryBarrierWithGroupSync();   // scores visible; the previous tile's P·V done with P and the row factors
+        fmt_softmax(j0, sg, lane, qScale, rowOf, rowValid, rowBeg, rowEnd, m, l);
+        GroupMemoryBarrierWithGroupSync();
+        fmt_pv_vd(fmP, FMT_VPTR(row), int(HKV * VRS), keys, int(DV), fmKV, fmR, acc);
+    }
+    GroupMemoryBarrierWithGroupSync();
+#else
 #if FMT_PF
     Kv8 kvr[FMT_KVN];
     if (jFirst < L)
@@ -1844,44 +2090,16 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #if FMT_PF
         fmt_fetch(p.vc, kvRow, j0, L, hk, DV, VRS, FM_KVD, tid, kvr);
 #endif
-#if FM_TQD
+#if FM_TQD == 2
+        fmt_qk_devh(qh + (uint64_t(qRow0 + t0) * HQ + h) * FM_DP, int(HQ * FM_DP), int(min(uint(FM_BQ), qT - t0)), fmKV, fmS, fmR, int(FM_DP));
+#elif FM_TQD
         fmt_qk_dev(p.q + uint64_t(qRow0 + t0) * QS0 + uint64_t(h) * QS1, int(QS0), int(min(uint(FM_BQ), qT - t0)), fmKV, fmS, fmR, int(D));
 #else
         fmt_qk(fmQ, fmKV, fmS, fmR, int(FM_DP));
 #endif
         GroupMemoryBarrierWithGroupSync();   // scores visible, K no longer needed
 
-        // Online softmax of the lane's rows over its FMT_CPL columns.
-        [ForceUnroll]
-        for (uint it = 0; it < FMT_IT; it++)
-        {
-            uint r = rowOf[it];
-            float s[FMT_CPL];
-            float mx = -1e30;
-            [ForceUnroll]
-            for (uint c = 0; c < FMT_CPL; c++)
-            {
-                uint col = cl + c * FMT_LPR;
-                uint j = j0 + col;
-                s[c] = rowValid[it] && j < rowEnd[it] && j >= rowBeg[it] ? fmS[r][col] * qScale : -1e30;
-                mx = max(mx, s[c]);
-            }
-            [ForceUnroll] for (uint o = 1; o < FMT_LPR; o *= 2) mx = max(mx, WaveReadLaneAt(mx, lane ^ o));
-            float mNew = max(m[it], mx);
-            float corr = exp(m[it] - mNew);
-            float ps = 0;
-            [ForceUnroll]
-            for (uint c = 0; c < FMT_CPL; c++)
-            {
-                float pe = s[c] > -1e29 ? exp(s[c] - mNew) : 0.0;
-                ps += pe;
-                fmP[r][cl + c * FMT_LPR] = half(pe);
-            }
-            [ForceUnroll] for (uint o = 1; o < FMT_LPR; o *= 2) ps += WaveReadLaneAt(ps, lane ^ o);
-            l[it] = l[it] * corr + ps;
-            m[it] = mNew;
-            if (cl == 0) fmR[sg][r - sg * FMT_RPS] = corr;
-        }
+        fmt_softmax(j0, sg, lane, qScale, rowOf, rowValid, rowBeg, rowEnd, m, l);
 
 #if FMT_PF
         fmt_stage(kvr, FM_KVD, tid);
@@ -1898,6 +2116,7 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         GroupMemoryBarrierWithGroupSync();   // P, V and the row factors no longer needed
 #endif
     }
+#endif // FMT_KVDEV
 
     [ForceUnroll]
     for (uint it = 0; it < FMT_IT; it++)

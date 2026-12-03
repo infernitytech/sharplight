@@ -922,7 +922,18 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   it), and `const device` operands are rejected. Profiled attention of a pp2048 prefill, q8_0 cache (benchmarks.md §315): Gemma 4 12B
   605 → 393 ms (head size 256 per layer and pass 9.0 → 5.2 ms, 512 30.6 → 23.2), Llama-3.1-8B 288 → 220, Qwen3-0.6B 133 → 102;
   prefill Gemma pp512 +2 %, pp2048 +2.4-4.7 %, Qwen3-0.6B Q8_0 6.07k → 6.67k tok/s (+10 %), Llama-3.1-8B within its noise. `SHARPLIGHT_ATTN_FM_TM=0`
-  keeps the simdgroup form, `SHARPLIGHT_ATTN_FM_TM_CFG=queries,keys[,qdev]` fixes a tile.
+  keeps the simdgroup form, `SHARPLIGHT_ATTN_FM_TM_CFG=queries,keys[,qdev]` fixes a tile (qdev 0 staged, 1 f32 from device memory, 2 the f16 copy).
+- **`fm` without K / V staging (#910).** The tensor form's products read K / V tiles straight from device memory (`FMT_KVDEV`, rows HKV·D
+  apart, tensor extents clipped to the tile's keys; two barriers per tile instead of four): f16 caches in place (contiguous, or paged in
+  blocks that hold whole tiles), quantized caches (q8_0, q4_0, FP8) through an f16 copy that a pass of its own (`fm_kv16`, as llama.cpp's
+  `fa_tensor`) writes first: the rows the pass reads ([first window row, n_past + T)) of the step's sequence, by key position, so paged and
+  multi-sequence caches work too. The copy is for prompt steps of a single run (steps of several runs keep the staged kernel) and caches
+  up to 256 MiB of f16 rows per sequence. With K / V from memory the tiles take 32 keys (rows owned by 16 lanes: a whole SIMD-group per row,
+  as #854 had it, made 32-key tiles slower), at head size 512 16 keys. Above head size 256 the score product reads an f16 copy of Q·SCALE
+  that each workgroup writes into the attention scratch first (`FM_TQD=2`) instead of the f32 queries: 23.4 → 15.7 ms per Gemma 4 global
+  layer and pp2048. Profiled attention of a pp2048 prefill against the staged kernel (benchmarks.md §345): Gemma 4 12B q8_0 329 → 262 ms
+  (12-14 ms of it the conversion), f16 354 → 271, Llama-3.1-8B q8_0 240 → 133, f16 214 → 134, Qwen3-0.6B Q8_0 240 → 69-208 (noisy), f16
+  323 → 123-197. `SHARPLIGHT_ATTN_FM_TM_KVDEV=0` stages every cache again, `SHARPLIGHT_ATTN_FM_TM_KVCONV=0` stages quantized ones.
 - **Registration.** `services.AddMetalProvider(o => ...)`; `AddSharplightProviders()` registers Metal, Vulkan, CPU in that order,
   so discovery, the CLI and Studio prefer Metal on Apple silicon; MoltenVK is the fallback only where an app bundles it (#661). Off macOS, or without a
   suitable GPU, the provider reports itself unavailable. Studio lists both devices of the same GPU but splits a model only over
