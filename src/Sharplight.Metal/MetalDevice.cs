@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Sharplight.Graph;
 using Sharplight.Metal.Interop;
+using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Shaders;
 using Sharplight.Shaders.Lowering;
@@ -12,7 +13,7 @@ using Sharplight.Shaders.Lowering;
 namespace Sharplight.Metal;
 
 /// <summary>An opened Metal device: the GPU's command queue, buffers and compute pipelines.</summary>
-internal sealed unsafe class MetalDevice : IComputeDevice
+internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
 {
     private readonly ConcurrentDictionary<string, Lazy<MetalPipeline>> _pipelines = new();
     /// <summary>Records compilations that come without a model-level cache (graphs built in code) into the artifact store.</summary>
@@ -106,6 +107,8 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
     /// <summary>The wrapped ranges of each file mapping, by the mapping's start address (see <see cref="TryWrapMapping"/>).</summary>
     private readonly Dictionary<nint, List<MappingEntry>> _mappings = [];
+    /// <summary>The early prefaults not yet awaited by a wrap, by the mapping's start address (<see cref="StartMappedWeightPrefetch"/>, guarded by <see cref="_mappings"/>).</summary>
+    private readonly Dictionary<nint, MappedFileEarlyPrefault> _earlyPrefaults = [];
     private readonly long _budget;
     /// <summary>The caps of <see cref="DeviceOptions.MemoryLimits"/> and the environment (Metal memory is unified: no BAR window, no pinned staging).</summary>
     private readonly DeviceMemoryLimits _limits;
@@ -966,8 +969,20 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             var timer = Stopwatch.StartNew();
             double prefaultMs = 0;
             bool read = false;
+            string early = "";
             if (!_mappings.TryGetValue(mappingBase, out var ranges))
             {
+                if (_earlyPrefaults.Remove(mappingBase, out var started))
+                {
+                    // Started at compile start (#936): wait for it and take its locks over; the run below then mostly touches cached pieces.
+                    early = ", " + started.Wait().Description;
+                    if (started.TakeLocks(Residency is null ? null : locked))
+                    {
+                        lockRanges = null;
+                    }
+                }
+
+                timer.Restart();
                 read = MappedFilePrefault.Run((byte*)mappingBase, mappingLength, path, mappingFileOffset, Environment.SystemPageSize,
                     Residency is null ? null : lockRanges, locked);
                 prefaultMs = timer.Elapsed.TotalMilliseconds;
@@ -997,7 +1012,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
                 {
                     string lockedText = locked is null ? "" : $"{locked.Sum(r => r.Bytes) / 1e9:F2} GB locked, ";
                     string prefault = ranges.Count > 0 || prefaultMs == 0 ? "" : $", prefault {prefaultMs:F0} ms ({(read ? "file reads" : "page touches")}, "
-                        + $"{lockedText}{mappingLength / 1e3 / Math.Max(prefaultMs, 1e-3):F0} MB/s)";
+                        + $"{lockedText}{mappingLength / 1e3 / Math.Max(prefaultMs, 1e-3):F0} MB/s{early})";
                     Console.Error.WriteLine($"[load] mapping range wrapped: {(end - start) / 1e6:F1} MB at {start - mappingBase} of {mappingLength / 1e9:F2} GB{prefault}, "
                         + $"wrap {timer.Elapsed.TotalMilliseconds - prefaultMs:F1} ms");
                 }
@@ -1019,6 +1034,115 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
             entry.References++;
             return new MetalBuffer(entry.Handle, bytes, pointer - entry.Start, wrapsHostMemory: true, mapping: mappingBase);
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// One <see cref="MappedFileEarlyPrefault"/> per mapping that holds a weight Metal may use in place and that no wrap or earlier prefault
+    /// covers yet, locking the weights' ranges with a residency set; <see cref="TryWrapMapping"/> waits for it and takes the locks over.
+    /// Off with <c>SHARPLIGHT_MTL_NO_COPY=0</c> or <c>SHARPLIGHT_MTL_PREFAULT_EARLY=0</c>, and skipped when the mappings' pages not in memory
+    /// do not fit the host's free memory less a reserve (<see cref="MappedWeightWarmup.ReserveBytes"/>): it locks every weight, also those
+    /// that end up copied, and holds them longer than the wrap's prefault, which then reads and locks only the wrapped runs as before (#1052).
+    /// </remarks>
+    public IDisposable? StartMappedWeightPrefetch(IReadOnlyCollection<WeightInfo> weights, CompileOptions options)
+    {
+        if (!DiagnosticSwitches.NoCopyWeights || !DiagnosticSwitches.PrefaultEarly)
+        {
+            return null;
+        }
+
+        var mappings = new Dictionary<nint, (long Length, string? Path, long FileOffset)>();
+        var weightRanges = new Dictionary<nint, List<(nint Start, long Bytes)>>();
+        foreach (var w in weights)
+        {
+            if (w.Source?.TryGetPointer() is not { } pointer || pointer == 0 || !w.Source.TryGetMapping(out nint mappingBase, out long mappingLength))
+            {
+                continue;
+            }
+
+            string? path = null;
+            long mappingFileOffset = 0;
+            if (w.Source.TryGetFileRange(out string filePath, out long fileOffset) && fileOffset - (pointer - mappingBase) >= 0)
+            {
+                path = filePath;
+                mappingFileOffset = fileOffset - (pointer - mappingBase);
+            }
+
+            if (!mappings.TryGetValue(mappingBase, out var known) || known.Path is null)
+            {
+                mappings[mappingBase] = (mappingLength, path, mappingFileOffset);
+            }
+
+            if (!weightRanges.TryGetValue(mappingBase, out var ranges))
+            {
+                weightRanges[mappingBase] = ranges = [];
+            }
+
+            ranges.Add((pointer, w.ByteSize));
+        }
+
+        var timingLog = DiagnosticSwitches.TimingLog(options);
+        long page = Environment.SystemPageSize;
+        long needed = mappings.Sum(m => m.Value.Length - MappedFileReads.ResidentBytes((byte*)m.Key, m.Value.Length, page));
+        long reserve = MappedWeightWarmup.ReserveBytes(Info.TotalMemory, macOS: true);
+        if (needed > 0 && Cpu.MacMemory.Available() is { } free && needed + reserve > free)
+        {
+            timingLog?.Invoke($"[load] early prefault skipped: {needed >> 20} MB not in memory + {reserve >> 20} MB reserve > {free >> 20} MB free");
+            return null;
+        }
+
+        var started = new List<MappedFileEarlyPrefault>();
+        lock (_mappings)
+        {
+            foreach (var (mappingBase, (length, path, fileOffset)) in mappings)
+            {
+                if (_mappings.ContainsKey(mappingBase) || _earlyPrefaults.ContainsKey(mappingBase))
+                {
+                    continue;
+                }
+
+                var lockRanges = Residency is not null ? MappedFileEarlyPrefault.LockRanges(weightRanges[mappingBase]) : null;
+                var prefault = new MappedFileEarlyPrefault(mappingBase, length, path, fileOffset, lockRanges, options.CancellationToken);
+                _earlyPrefaults[mappingBase] = prefault;
+                started.Add(prefault);
+            }
+        }
+
+        return started.Count == 0 ? null : new EarlyPrefaults(this, started);
+    }
+
+    /// <summary>Stops <paramref name="prefaults"/> and forgets those no wrap awaited.</summary>
+    private void StopEarlyPrefaults(List<MappedFileEarlyPrefault> prefaults)
+    {
+        lock (_mappings)
+        {
+            foreach (var p in prefaults)
+            {
+                if (_earlyPrefaults.TryGetValue(p.MappingBase, out var current) && current == p)
+                {
+                    _earlyPrefaults.Remove(p.MappingBase);
+                }
+            }
+        }
+
+        foreach (var p in prefaults)
+        {
+            p.Stop();
+        }
+    }
+
+    /// <summary>The handle <see cref="StartMappedWeightPrefetch"/> returns.</summary>
+    private sealed class EarlyPrefaults(MetalDevice device, List<MappedFileEarlyPrefault> prefaults) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                device.StopEarlyPrefaults(prefaults);
+            }
         }
     }
 
@@ -1079,6 +1203,18 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         }
 
         _disposed = true;
+        List<MappedFileEarlyPrefault> early;
+        lock (_mappings)
+        {
+            early = [.. _earlyPrefaults.Values];
+            _earlyPrefaults.Clear();
+        }
+
+        foreach (var p in early)
+        {
+            p.Stop();
+        }
+
         foreach (var pipeline in _pipelines.Values)
         {
             if (pipeline.IsValueCreated)

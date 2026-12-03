@@ -36349,3 +36349,40 @@ wherever the feature is. §323's other idea, one key range per row at short dept
 
 **Left.** The other fused reductions (splitk, gemm_kq, multi-GEMM, the FP8 split-K) still need `CrossWorkgroupFences` and call
 `DeviceMemoryBarrier()` directly; porting them to `XWG_FENCE` would open them on Metal too (docs/notes/metal.md "Cross-threadgroup hand-offs").
+
+## 355. Metal prefault from the compile start (#936, follow-up of #932): the mapped model file is read beside graph lowering, the weights locked as they are read, and the first wrap only waits — cold `.slm` loads with cached kernels −0.15 to −0.25 s (Llama-3.1-8B) and −0.1 to −0.6 s (Gemma 4 12B) (Apple M6, Metal) (2026-12-03)
+
+**What.** Since #932 `MappedFilePrefault` reads the mapped model file at the disk's speed, but only in the first `TryWrapMapping`, i.e.
+after import, lowering and kernel loads. Now `CompiledModel.CompilePlaced` asks every device that implements `IMappedWeightPrefetch` to
+start, with the weights of its segments, once the placement is known. Metal starts one `MappedFileEarlyPrefault` per mapping: the same
+8 MiB read + touch per piece (touch right after the read, so files larger than the free memory are not read twice), on the thread pool with
+at most 4 pieces at a time. `mlock` covers every Metal weight of the mapping (joined across gaps of 256 KiB), because the wrapped runs are
+only known after lowering. The first wrap of the mapping waits for it, takes its locks over (the segment unlocks them after committing its
+residency set, #1052) and runs the prefault once more, which only finds cached pieces. The early start is skipped when the pages not in
+memory plus a reserve do not fit the host's free memory. Cancellation and disposal stop it and release its locks.
+`SHARPLIGHT_MTL_PREFAULT_EARLY=0` turns it off.
+
+**Setup.** Mac mini (M6, 16 GB, internal SSD 3.3 GB/s). `.slm` packages converted from `~/models/gguf`: Llama-3.1-8B-Instruct Q4_K_M
+(4.92 GB) and Gemma 4 12B QAT Q4_0 (7.0 GB). CLI `-p hi -n 1`, wall time per process. Each run evicts the file first (`msync(MS_INVALIDATE)`,
+`bench/results/s355/rd.c`). Variants are interleaved (`bench/results/s355/ab.sh`), with four rounds. Kernels come from the artifact store
+unless stated otherwise.
+
+| Package (cold file) | early off: total | prefault in the wrap | early on: total | wrap waited + second pass |
+|---|---|---|---|---|
+| Llama-3.1-8B (4.92 GB) | 2.28-2.38 s | 1.45-1.48 s | 2.13-2.23 s | 1.22-1.24 s + 15 ms |
+| Gemma 4 12B (7.0 GB) | 3.22-4.21 s | 2.11-2.15 s | 2.97-3.57 s | 0.98-1.83 s + 20-49 ms |
+
+The early prefault itself reads at 3.3 GB/s (1.46-1.48 s and 2.09-2.13 s), as the wrap's did. The first wrap usually comes 0.25-0.4 s
+after the compile start (lowering; kernel loads overlap the allocation), so that is about all an early start can win. When lowering was
+slow beside the reads (1.1 s), Gemma waited 0.98 s instead of 1.82 s. Variants measured on the way:
+- **No locks in the early pass**, locking in the wrap's second pass: the second pass cost 150-190 ms (Llama) and 250-485 ms (Gemma) of
+  `mlock`, and the gain mostly disappeared (Llama 2.33-2.79 vs 2.37-2.98 s). With `SHARPLIGHT_MTL_PREFAULT_LOCK=0` that pass is 34 ms.
+- **The early pass on the load threads** (`LoadThreads.Options`, one per core, shared with lowering): lowering beside it took 0.65-1.0 s
+  instead of 0.2-0.3 s. On the thread pool with 4 at a time it still often takes 0.7-1.1 s while the reads run. That cost is hidden here,
+  because lowering finishes before the reads do.
+- **Cold kernels** (empty `SHARPLIGHT_COMPILATION_CACHE`, Llama, three rounds): segment built in 1.41-1.50 s instead of 1.69-1.76 s, but
+  the total stays at 2.82-2.91 s both ways, since the kernel compiles take longer than the prefault.
+
+**Left.** The import (0.6 s for Gemma) still runs before the placement is known. Starting the reads when the `.slm` is opened would need
+the Metal placement guessed before compiling.
+
