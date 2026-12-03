@@ -208,6 +208,12 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
         float* state = p.state + uint64_t(run.x) * (KS - 1) * C;
         float win[KS];
         [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = conv_in(p, state, uint(run.y), run.w == 0, int(r0) - run.y - (KS - 1) + j, c);
+        // The block's rows of x, all loaded before the first store (#1215): y may alias x as far as the compiler knows, so loads
+        // between the stores would wait for them, one memory round trip per row. A run starting inside the block refills its window
+        // from the state only (its earlier rows are the previous run's).
+        float xv[TOK];
+        [ForceUnroll] for (uint i = 0; i < TOK; i++) xv[i] = r0 + i < p.T ? p.x[uint64_t(r0 + i) * XS + c] : 0.0;
+        [ForceUnroll]
         for (uint i = 0; i < TOK; i++)
         {
             uint t = r0 + i;
@@ -224,7 +230,7 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
                 [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = conv_in(p, state, uint(run.y), run.w == 0, int(t) - run.y - (KS - 1) + j, c);
             }
 
-            win[KS - 1] = p.x[uint64_t(t) * XS + c];
+            win[KS - 1] = xv[i];
             float s = 0;
             [ForceUnroll] for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);
             [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = win[j + 1];
@@ -264,12 +270,15 @@ void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uin
 #else
         bool keepF32 = true;
 #endif
+        // The block's rows of x before the first store (as in the multi-sequence form).
+        float xv[TOK];
+        [ForceUnroll] for (uint i = 0; i < TOK; i++) xv[i] = i0 + i < n ? p.x[uint64_t(tBeg + i0 + i) * XS + c] : 0.0;
         [ForceUnroll]
         for (uint i = 0; i < TOK; i++)
         {
             if (i0 + i >= n) break;
             uint t = tBeg + i0 + i;
-            win[KS - 1] = p.x[uint64_t(t) * XS + c];
+            win[KS - 1] = xv[i];
             float s = 0;
             [ForceUnroll] for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);
 #if HAS_BIAS

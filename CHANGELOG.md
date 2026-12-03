@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Short-row norms and the token-parallel conv1d (#1215, benchmarks §351): CUDA row norms over rows of up to 256 values (a gated DeltaNet
+  layer's per-head gated norm) run one subgroup per row, four rows per workgroup, with no barriers, and quantize their E4M3 copy from
+  registers. `conv1d_tokens` loads its rows before the first store. Qwen3.8-27B-shaped gated norm at 512 rows: 24.4 → 14.0 µs (RTX 4090);
+  Qwen3.5-0.8B `conv1d_tokens` 98-100 → 96 µs. `SHARPLIGHT_NORM_SUBGROUP_ROWS=0` restores the old norm layout.
+
 Gated DeltaNet prompt steps (#1214, docs/notes/gpu-common.md): narrow sibling products of one input (β / α projections) run as one product,
   and a pre-norm read by fp8 and 16-bit GEMMs writes both activation copies itself (no `quantize_fp8` / `to_f16` launches). Qwen3.5-0.8B-FP8,
   2,048-row prompt step on an RTX 4090: 414 → 342 launches, β / α + conversions 0.75 → 0.32 ms (profiled); logits bit-identical.

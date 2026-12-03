@@ -36079,3 +36079,62 @@ PER_OVERRIDE=8 MODELS=llama-3.1-8b-bf16 RATES="16:7 64:17" MAX_LOAD=8 bench/resu
 python3 bench/results/s350/pareto.py bench/results/s350/a; python3 bench/results/s350/pareto.py bench/results/s350/c
 # step counts: SHARPLIGHT_SCHED_TRACE=1 on the server (stderr), ROUNDS=2 CONCS=16 bench/s16_serve.sh sharplight ... [setting]
 ```
+
+## 351. Hybrid gated DeltaNet layer, gated norm and conv1d (#1215, follow-up of §341 / #1146): short-row norms on one subgroup per row (27B-shaped gated norm at 512 rows 24.4 → 14.0 µs), `conv1d_tokens` loads its rows before its stores (Qwen3.5-0.8B 98-100 → 96 µs); at 2,048 rows both are at DRAM bandwidth on the RTX 4090, and the gap to vLLM is the f32 planes (#1229) (RTX 4090, CUDA) (2026-12-03)
+
+#1146 put the per-head gated output norm of Qwen3.8-27B-FP8 (`RmsNorm+fused[Silu,Mul]`, writes the out projection's E4M3 rows) at
+120 µs per layer and `conv1d_tokens` + `conv1d_state` at 123 µs. vLLM's kernels take 26 µs and 52 + 37 µs (RTX PRO 6000, 2,048-row prompt step).
+The 27B does not fit the RTX 4090, so this round measures a BenchTests case at the 27B's norm shape and the Qwen3.5-0.8B layer (bf16, and a
+block-128 FP8 copy made as in #1214: in-projection and out projection fp8, β / α bf16).
+
+**Changes:**
+1. Row norms over short rows on CUDA (`RowNormKernelSource.SubgroupRows`): rows of up to 256 values (a multiple of 32, of 128 with an E4M3
+   copy, no q8_1 copy) run one 32-lane subgroup per row, four rows per 128-thread workgroup. Lane l holds values l + 32 j in registers,
+   the sums of squares are subgroup sums (no shared memory, no barriers), and each 128-value E4M3 group is four of a lane's values, so
+   its scale is a subgroup maximum and its codes are e4m3_pack4's arithmetic, stored a byte per value. Before, one 64-thread workgroup
+   ran per row (two values per thread), with two barriers and a pass through shared memory for the quantization. The layout is the same
+   at every row count, so a row's result does not depend on the batch. `SHARPLIGHT_NORM_SUBGROUP_ROWS=0` restores the old layout;
+   `=n` sets the rows per workgroup (2 / 4 / 8 measured the same).
+2. `conv1d_tokens` loads its TOK (8) rows of x before the first store. y may alias x as far as the compiler knows, so the loads between
+   the stores waited for them. The multi-sequence loop was not even unrolled. The arithmetic is unchanged, so the results are the same bit for bit.
+
+**Kernel times** (per-launch minimum, µs; alternated runs, toggle off / on; conv: before / after builds):
+
+| case | before | after |
+|---|---:|---:|
+| BenchTests `GatedNormIntoFp8Projection` (48 heads x 128 → E4M3, 6144 → 5120 fp8 GEMM), norm at T = 16 | 3.1 | 3.1 |
+| same, T = 512 (28 MB, L2-resident) | 24.4 / 24.4 | 14.0 / 14.0 (2 rows: 14.1, 8: 14.3) |
+| same, T = 2048 (113 MB) | 146.4 / 147.2 | 146.4 / 146.4 |
+| Qwen3.5-0.8B bf16, 2,048-row step: gated norm (f32 out) | 33.8 / 33.8 | 33.8 / 33.7 |
+| Qwen3.5-0.8B-FP8, 2,048-row step: gated norm (E4M3 out) | 32.7 / 32.1 | 31.7 / 31.7 |
+| Qwen3.5-0.8B bf16, `conv1d_tokens` | 99.3 / 100.2 / 98.3 / 99.3 | 96.3 / 96.0 |
+| Qwen3.5-0.8B bf16 step, GPU ms min | 22.19-22.21 | 22.10-22.11 |
+
+Decode steps (Qwen3.5-0.8B-FP8, 1 / 16 / 64 rows, `--text`) are unchanged: 1.53 / 2.46 / 5.10-5.11 ms GPU min with the layout off and on.
+
+**Why 2,048 rows do not move on the RTX 4090.** At the 27B's shape the norm moves 113 MB per launch (f32 delta-rule output 50.3 MB, f32
+z gate 50.3 MB, 12.6 MB of E4M3) in 146 µs: 0.78 TB/s on a ~1 TB/s card, and the same in both layouts. The 0.8B's norm moves 38-50 MB
+and its conv ~101 MB (f32 in-projection rows 50 MB, f32 v 16.8 MB, two-part q / k planes 33.5 MB), both at or above DRAM speed because of
+L2. So on Ada the layout helps only where the planes sit in L2 (the 512-row case). On the RTX PRO 6000 the old norm ran at ~0.95 TB/s
+of ~1.6 TB/s, which looks latency-bound: half the values in flight per thread and two barriers per row. The subgroup layout should help
+there. #1219's Blackwell profile will show it (`SHARPLIGHT_NORM_SUBGROUP_ROWS=0` for the A/B).
+
+**The remaining gap is f32 bytes.** On the 27B, the norm and the conv move about 280 MB per layer. vLLM's bf16 planes (the GEMM writes the
+gate and the conv input in bf16; one-part q / k) halve that. #1229 covers it:
+* the in-projection storing the z member (read only by the gated norm) and the conv input in bf16;
+* the delta rule writing its output in bf16 where its only reader is the E4M3-writing norm;
+* v and the one-part planes under `MatrixPrecision.Reduced`.
+
+**Tests** (CUDA, RTX 4090): `NormTests.ShortRowsFused` (new: 32-256-value rows, gated per-head norm, a head norm with a pass-1 output,
+partly empty last workgroup; against the CPU, with the layout on and off) and `GroupedNormCopyTests`: the norm-written E4M3 rows are still
+bit-identical to `quantize_fp8`'s, with the layout on and off. Also `ConvQkPlanesTests`, `ChunkedDeltaRuleTests` and
+`RecurrentFormInvarianceTests` on CUDA and Vulkan.
+
+```bash
+SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH=1 dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll \
+  -method Sharplight.Vulkan.Tests.BenchTests.GatedNormIntoFp8Projection          # SHARPLIGHT_NORM_SUBGROUP_ROWS=0 for "before"
+dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll ~/models/hf/Qwen3.5-0.8B --provider cuda --slots 64 --ctx 512 --batch 2048 \
+  --mixed 0+256x8 --profile 0
+dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll <Qwen3.5-0.8B-FP8> --provider cuda --slots 64 --ctx 512 --depth 256 \
+  --sizes 1,16,64 --modes greedy --reps 20 --text
+```

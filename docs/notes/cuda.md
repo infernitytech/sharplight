@@ -166,4 +166,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `SHARPLIGHT_NORM_GROUPED_COPY=0` off, `GroupedNormCopyTests` checks it bit for bit against `quantize_fp8`. f16 copies are not grouped
   yet (the gated product is unbounded, so it needs a row-ranged copy). Row norms of short rows take narrower workgroups at prefill sizes
   (`RowNormThreadsFor`: halved from 256 down to 64 while each thread keeps two values; 128-value rows 48 → 37 µs on the RTX 4090).
+  On CUDA, rows of up to 256 values (a multiple of 32, of 128 with an E4M3 copy, no q8_1 copy) take one 32-lane subgroup per row, four
+  rows per workgroup (#1215, benchmarks §351; `RowNormKernelSource.SubgroupRows`, `SHARPLIGHT_NORM_SUBGROUP_ROWS=0` off / `=n` rows per
+  workgroup): subgroup sums only (no shared memory, no barriers), lane l holds values l + 32 j, so each 128-value E4M3 group is four of a
+  lane's registers and is quantized there (byte stores, `GroupedNormCopyTests` keeps it bit-identical to `quantize_fp8`). Used at every row
+  count, so a row's sums do not depend on the batch; an explicit `SHARPLIGHT_NORM_THREADS` keeps the workgroup-per-row layout.
 

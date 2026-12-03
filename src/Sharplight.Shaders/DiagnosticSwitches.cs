@@ -1562,6 +1562,12 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_NORM_THREADS=n</c>: threads per workgroup of the fused row norms (experiments), or null for the default.</summary>
     public static int? RowNormThreads { get; } = ReadInt("SHARPLIGHT_NORM_THREADS");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_NORM_SUBGROUP_ROWS=n</c>: rows per workgroup of the CUDA row norms over short rows that run one 32-lane subgroup per
+    /// row (#1215; 0 keeps one workgroup per row), or null for the default (<c>GraphLowerer.RowNormSubgroupRows</c>).
+    /// </summary>
+    public static int? RowNormSubgroupRows { get; } = ReadInt("SHARPLIGHT_NORM_SUBGROUP_ROWS");
+
     /// <summary>False (<c>SHARPLIGHT_NORM_WIDE=0</c>): fused row norms of decode-size steps keep 256-thread workgroups instead of 1024.</summary>
     public static bool RowNormWide { get; } = IsNotZero("SHARPLIGHT_NORM_WIDE");
 
