@@ -113,7 +113,7 @@ public class GlmOcrTests
 
     private static void Check(string path, DeviceSlot slot, bool gpu, bool package, string expected, ImageInput image)
     {
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [slot], ContextLength = 1024 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [slot], ContextLength = 1024 }));
         using var vision = model.CreateVisionEncoder();
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         var gen = new Generator(session, model.Tokenizer, vision);

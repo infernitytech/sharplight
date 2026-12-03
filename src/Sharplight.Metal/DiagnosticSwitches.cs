@@ -28,6 +28,11 @@ namespace Sharplight.Metal;
 /// <item><c>SHARPLIGHT_MTL_ARCHIVE_STORE=0</c> (#655): neither look pipelines up in the device's binary archive in the artifact store nor
 /// write the pipelines a load compiled into it (models without a package then rely on macOS's own Metal cache).</item>
 /// <item><c>SHARPLIGHT_MTL_DUMP_SOURCE=dir</c>: writes the MSL of every kernel a pipeline is created for into <c>dir</c>.</item>
+/// <item>Single-row matvecs (decode, #1051; defaults per GPU family in <see cref="MetalMatvecTuning"/>): <c>SHARPLIGHT_MTL_MV_NR=q4_0[,q6_k,..]|all|0</c>
+/// (rows-per-SIMD-group <c>matvec_nr</c>, llama.cpp's mul_mv layout), <c>SHARPLIGHT_MTL_MV_NR_R0=n</c> / <c>_NR_SG=n</c> (its rows per SIMD-group /
+/// SIMD-groups per threadgroup), <c>SHARPLIGHT_MTL_MV_SK_SG=1|2|4|8</c> (SIMD-groups per row of the split-K <c>matvec_sk</c>, 0: the shape rule),
+/// <c>SHARPLIGHT_MTL_MV_Q4_HALF=1|0</c> (Q4_0 half-block steps), <c>SHARPLIGHT_MTL_MV_MACROS=NAME=v,...</c>, <c>SHARPLIGHT_MTL_MV_FAMILY=n</c>
+/// (the defaults of Apple GPU family n instead of the device's). Any of them set prints the resulting choice once per process.</item>
 /// <item><c>SHARPLIGHT_LOAD_TIMING=1</c>, <c>SHARPLIGHT_SUBMISSION_BUDGET_MS</c>, <c>SHARPLIGHT_CONCURRENT_WORKGROUPS</c>,
 /// <c>SHARPLIGHT_DEVICE_FORWARDING=0</c>: as for the Vulkan provider.</item>
 /// </list>
@@ -60,7 +65,35 @@ internal static class DiagnosticSwitches
 
     public static bool LoadTiming { get; } = FeatureToggles.ReadBool("SHARPLIGHT_LOAD_TIMING") == true;
 
+    /// <summary><c>SHARPLIGHT_MTL_MV_NR</c>: formats of <c>matvec_nr</c> (comma-separated, <c>all</c>; <c>0</c> or empty: none), or null for the family default.</summary>
+    public static string? MatvecRowsPerSimdgroup { get; } = Read("SHARPLIGHT_MTL_MV_NR");
+
+    /// <summary><c>SHARPLIGHT_MTL_MV_NR_R0</c>: output rows per SIMD-group of <c>matvec_nr</c>, or null.</summary>
+    public static int? MatvecNrRows { get; } = ReadInt("SHARPLIGHT_MTL_MV_NR_R0");
+
+    /// <summary><c>SHARPLIGHT_MTL_MV_NR_SG</c>: SIMD-groups per threadgroup of <c>matvec_nr</c>, or null.</summary>
+    public static int? MatvecNrSimdgroups { get; } = ReadInt("SHARPLIGHT_MTL_MV_NR_SG");
+
+    /// <summary><c>SHARPLIGHT_MTL_MV_SK_SG</c>: SIMD-groups per output row of <c>matvec_sk</c> (1, 2, 4, 8; 0: the shape rule), or null.</summary>
+    public static int? MatvecSplitKSimdgroups { get; } = ReadInt("SHARPLIGHT_MTL_MV_SK_SG");
+
+    /// <summary><c>SHARPLIGHT_MTL_MV_Q4_HALF</c>: Q4_0 half-block steps in the split-K matvecs (1 / 0), or null.</summary>
+    public static bool? MatvecQ4HalfSteps { get; } = Read("SHARPLIGHT_MTL_MV_Q4_HALF") is { } v ? v != "0" : null;
+
+    /// <summary><c>SHARPLIGHT_MTL_MV_MACROS=NAME=value,...</c>: extra macros of the single-row matvecs.</summary>
+    public static IReadOnlyDictionary<string, string> MatvecExtraMacros { get; } = (Read("SHARPLIGHT_MTL_MV_MACROS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
+
+    /// <summary><c>SHARPLIGHT_MTL_MV_FAMILY</c>: take the matvec defaults of this Apple GPU family, or null for the device's own.</summary>
+    public static int? MatvecFamily { get; } = ReadInt("SHARPLIGHT_MTL_MV_FAMILY");
+
+    /// <summary>True when any <c>SHARPLIGHT_MTL_MV_*</c> switch is set.</summary>
+    public static bool MatvecSwitched => MatvecRowsPerSimdgroup is not null || MatvecNrRows is not null || MatvecNrSimdgroups is not null
+                                         || MatvecSplitKSimdgroups is not null || MatvecQ4HalfSteps is not null || MatvecExtraMacros.Count > 0 || MatvecFamily is not null;
+
     private static string? Read(string name) => FeatureToggles.Read(name);
 
     private static bool IsSet(string name) => Read(name) == "1";
+
+    private static int? ReadInt(string name) => Read(name) is { } v ? int.Parse(v, System.Globalization.CultureInfo.InvariantCulture) : null;
 }

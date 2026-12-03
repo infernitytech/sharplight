@@ -314,7 +314,7 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   generous share of the weights.
   A GGUF variant whose header and tensor table (of every shard) were fetched, i.e. the recommended one and any variant selected
   afterwards, is then sized by the engine itself from those bytes (`IModelRuntime.EstimateHeaderFootprintAsync`: `GgufImporter.OpenHeader`
-  + `LlmModel.Load`, off the UI thread, ~0.2 s and ~50 MB for Gemma 4 12B, one at a time), exactly as the downloaded file would be (#666);
+  + `TaskModel.Load` / `LlmModel`, off the UI thread, ~0.2 s and ~50 MB for Gemma 4 12B, one at a time), exactly as the downloaded file would be (#666);
   its badge is then not marked approximate and a vision projector counts as weights by its file size. Other variants, and models the
   engine cannot size from the header, keep the estimate above.
 - Discover also says whether a model is likely to import and run, from the same metadata reads (nothing extra is downloaded). The

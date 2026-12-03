@@ -2,6 +2,7 @@ using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Shaders;
+using Sharplight.Shaders.Lowering;
 using Sharplight.Tensors;
 using Sharplight.Vulkan.Tests;
 
@@ -471,6 +472,49 @@ public sealed class MetalCodeTests
         var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
         Assert.Equal(splitKKernels, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_sk\(")));
         Assert.Equal(1, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_mma\(")));
+    }
+
+    /// <summary>
+    /// The single-row matvec layout is chosen per Apple GPU family (#1051, <see cref="MetalMatvecTuning"/>): family 10 (M5 / M6, measured on
+    /// the M6) takes Q4_0 half-block steps and 8 SIMD-groups per row from K = 2048, families 7-9 keep the layout of before until measured,
+    /// so the known profiles' <c>matvec_sk</c> kernels of a Q4_0 [3840 → 2048] matmul differ between apple10 and the others only.
+    /// </summary>
+    [Fact]
+    public async Task SingleRowMatvecLayoutFollowsTheGpuFamily()
+    {
+        Assert.Equal(MatvecTuning.Default, MetalMatvecTuning.FamilyDefault(7));
+        Assert.Equal(MatvecTuning.Default, MetalMatvecTuning.FamilyDefault(9));
+        var m6 = MetalMatvecTuning.FamilyDefault(10);
+        Assert.True(m6.Q4HalfSteps);
+        Assert.Equal(8, m6.SplitKSubgroups);
+        Assert.Equal(2048, m6.SplitKSubgroupsMinK);
+        Assert.Empty(m6.RowsPerSubgroupFormats);
+
+        var provider = new MetalProvider();
+        async Task<string> SingleRowKernel(string family)
+        {
+            var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(provider.CreateKnownProfile(family), (device, artifacts, _) =>
+            {
+                var tg = new TG();
+                var x = tg.InF("x", TG.T, 3840);
+                tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Q4_0, 0.1f, 2048, 3840)));
+                using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+                {
+                    Devices = [new DeviceSlot { Device = device }],
+                    Compile = new CompileOptions { MaxTokens = 1, ContextLength = 16, CacheFor = artifacts.For },
+                    DeviceReserveBytes = 0,
+                });
+            }), TestContext.Current.CancellationToken);
+            var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
+                .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span))
+                .Where(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_sk\(")).Order(StringComparer.Ordinal).ToList();
+            Assert.NotEmpty(sources);
+            return string.Join("\n----\n", sources);
+        }
+
+        string apple7 = await SingleRowKernel("apple7");
+        Assert.Equal(apple7, await SingleRowKernel("apple9"));
+        Assert.NotEqual(apple7, await SingleRowKernel("apple10"));
     }
 
     /// <summary>

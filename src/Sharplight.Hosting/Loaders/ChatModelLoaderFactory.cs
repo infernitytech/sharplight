@@ -7,6 +7,7 @@ using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Serving.Speculative;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Tensors;
 using Sharplight.Vision;
 
@@ -35,9 +36,8 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
         ArgumentNullException.ThrowIfNull(context);
         var load = CreateLoadOptions(context, new DevicePlacement([], null));
         var loader = context.Services.GetRequiredService<ModelLoader>();
-        using var model = context.Sources is { } sources
-            ? LlmModel.Load(loader, sources, load, cancellationToken)
-            : LlmModel.LoadHeader(loader, context.Settings.Path, load, cancellationToken);
+        // Sizing needs only the start of the files: the header of a partial download is enough.
+        using var model = new LlmModel(TaskModel.Load(loader, context.Sources ?? loader.OpenHeader(context.Settings.Path, load.Auxiliary), load, cancellationToken));
         return LlmChatModelLoader.EstimateFootprint(model, CreateChatOptions(context), load.ContextLength);
     }
 
@@ -66,6 +66,7 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
 
         var load = new LlmLoadOptions
         {
+            ModelPath = settings.Path,
             Devices = [.. placement.Devices],
             Fallback = placement.Fallback,
             Experts = settings.Experts.Clone(),

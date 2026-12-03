@@ -2594,7 +2594,14 @@ Round 2 (2026-11-16): the other speech families on the same engine and task clie
   the template is the transformers one (transcribe.cpp prepends a `▁` for single-vocabulary files, as NeMo's prompt formatter renders the
   empty decoder context). The decoder position table is the file's own `dec.embed.pos_enc`, NeMo's `FixedPositionalEncoding` buffer with sin
   and cos interleaved; transformers' Canary computes [sin | cos] concatenated (same frequencies), and the Hugging Face import follows it. Both
-  give the same greedy ids on jfk and LibriSpeech (follow-up: compare with NeMo itself).
+  are right for their weights (#974): transformers' conversion stores the decoder with its hidden channels permuted to [even | odd] (the
+  checkpoint's channel j is NeMo's 2j, C/2 + j is NeMo's 2j + 1; on nvidia/canary-1b-v2 the token embedding and every norm equal NeMo's
+  exactly under that permutation), and in that order NeMo's interleaved buffer is [sin | cos]. Checked against NeMo 3.0 itself (`.nemo`,
+  CPU, greedy) on its encoder output: transformers' decoder with its own table gives NeMo's log-probabilities within 5e-5 (single positions
+  up to 0.24 on the German and 0.75 on the 70 s clip, every argmax equal, greedy ids identical) on jfk, LibriSpeech, German, Russian, en→de translation and a 70 s English
+  clip with 201 output tokens, while the interleaved table in the checkpoint's order misses them by up to 85 and changes the greedy ids
+  after 2-39 tokens (`CanaryPositionTableTests` pins the layout). transformers' prompt lacks the "▁" that NeMo's prompt formatter puts first
+  (#1100).
 - Recordings longer than a window (30 s): the frame recognizers (Parakeet, GigaAM, Nemotron ASR, wav2vec2 CTC) cut at quiet points (#941,
   `FrameWindowing`): each cut lies at the quietest 0.1 s of the 4 s before the window end less 3 s; a window encodes 3 s past its cut (so
   no sentence end is forced at its edge and a word across the cut stays whole) and the next window starts at the cut, in the pause.
@@ -5305,7 +5312,9 @@ transposed relative bias, the de-interleaved gate/up rows, NVFP4 codes times `.s
   activation paths, as for Mini).
 - unsloth/Inkling-2-Small-GGUF Q8_0 (42593c6; NVFP4 experts with per-expert `.scale` in layers 0-39, Q8_0 elsewhere) cut the same way
   (`tools/truncate-gguf-remote.py` with the new `--select-layers` / `--experts`): against transformers in float32 on exactly the file's weights
-  (`tools/inkling2-gguf-to-hf.py`) within 0.003 on Vulkan, 0.015 on CUDA and 0.076 on the CPU (8-bit activations of the Q8_0 matmuls). The
+  (`tools/inkling2-gguf-to-hf.py`) within 0.003 on Vulkan, 0.015 on CUDA and 0.002 on the CPU with f32 activations; the CPU's 8-bit activations
+  (`DeviceFeatures.IntDot`) move it 0.08-0.22 depending on the tier and the int-dot kernels' summation (0.076 at #85, 0.15 on avx512vnni
+  at #1079), so the test turns them off for this case. The
   file's quantization moves it about 0.2 from the safetensors case; llama.cpp HEAD on a copy with its key names (`tools/inkling2-gguf-rekey.py`)
   is another 0.3 off on one of the five tokens.
 - Not run: the whole model (390 GB safetensors, 170-530 GB GGUFs).

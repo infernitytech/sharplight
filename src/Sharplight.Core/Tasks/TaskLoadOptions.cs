@@ -156,7 +156,7 @@ public class TaskLoadOptions
     /// </summary>
     /// <param name="contextLength">The context length to build for (by default <see cref="ContextLength"/>).</param>
     /// <exception cref="ArgumentException"><see cref="Adapter"/> sets one of the settings that belong to these options.</exception>
-    internal AdapterOptions LoadAdapter(int? contextLength = null)
+    internal virtual AdapterOptions LoadAdapter(int? contextLength = null)
     {
         var defaults = new AdapterOptions();
         if (Adapter.ContextLength != defaults.ContextLength || Adapter.KvCacheType != defaults.KvCacheType || Adapter.RecurrentStateType != defaults.RecurrentStateType

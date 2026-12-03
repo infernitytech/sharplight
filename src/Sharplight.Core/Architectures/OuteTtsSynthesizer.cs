@@ -35,7 +35,7 @@ internal sealed class OuteTtsSynthesizer : ISpeechSynthesizer
     public OuteTtsSynthesizer(TaskModel model)
     {
         _model = model;
-        _llm = LlmModel.FromTaskModel(model);
+        _llm = new LlmModel(model, leaveOpen: true);
         var codec = model.Description.Component(OuteTtsAdapter.CodecRole);
         SampleRate = codec.ConfigValue("sampleRate", 24000);
         _nFft = codec.ConfigValue("nFft", 1280);
