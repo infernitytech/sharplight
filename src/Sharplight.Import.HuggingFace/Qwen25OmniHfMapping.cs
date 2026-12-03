@@ -18,8 +18,9 @@ namespace Sharplight.Import.HuggingFace;
 /// <c>&lt;|audio_bos|&gt;&lt;|AUDIO|&gt;&lt;|audio_eos|&gt;</c> per recording becomes <c>&lt;|audio_bos|&gt;</c> + <c>&lt;|AUDIO|&gt;</c> × rows +
 /// <c>&lt;|audio_eos|&gt;</c> (<c>audio.chat.*</c> keys). Videos (#964): the template's <c>&lt;|VIDEO|&gt;</c> (vision key <c>video.token</c>) with TMRoPE time
 /// positions at <c>position_id_per_seconds</c> and the audio track interleaved in <c>seconds_per_chunk</c> chunks (<c>video.audio.*</c>,
-/// <c>use_audio_in_video</c>; <see cref="Qwen35Multimodal"/>). The talker (<c>talker.*</c>) and the token2wav vocoder (<c>token2wav.*</c>) are not imported yet
-/// (speech output, a later step), nor is the tower's unused <c>audio_bos_eos_token</c> table (the talker's).
+/// <c>use_audio_in_video</c>; <see cref="Qwen35Multimodal"/>). The talker (<c>talker.*</c>) and the token2wav vocoder (<c>token2wav.*</c>) are separate models
+/// (speech output): <see cref="Qwen25OmniTalkerImporter"/> opens <c>&lt;folder&gt;/talker</c>, <see cref="Qwen25OmniToken2WavImporter"/> the folder's
+/// <c>spk_dict.pt</c>; the tower's unused <c>audio_bos_eos_token</c> table is not imported.
 /// </summary>
 internal sealed class Qwen25OmniHfMapping : IHfArchitectureMapping
 {

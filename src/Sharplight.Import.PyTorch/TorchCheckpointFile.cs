@@ -29,7 +29,9 @@ internal sealed unsafe class TorchCheckpointFile : IDisposable
             byte* pointer = null;
             _view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
             _base = pointer + _view.PointerOffset;
-            Tensors = TorchCheckpointReader.Read(new FileView(_base, Length), options);
+            var integers = new Dictionary<string, long>(StringComparer.Ordinal);
+            Tensors = TorchCheckpointReader.Read(new FileView(_base, Length), options, integers);
+            Integers = integers;
         }
         catch
         {
@@ -46,6 +48,12 @@ internal sealed unsafe class TorchCheckpointFile : IDisposable
 
     /// <summary>The tensors by state-dict key, in file order.</summary>
     public IReadOnlyDictionary<string, TorchTensorEntry> Tensors { get; } = new Dictionary<string, TorchTensorEntry>();
+
+    /// <summary>
+    /// The integers stored beside the tensors in the checkpoint's (nested) dictionaries, by the same dotted keys (e.g. Qwen2.5-Omni's <c>spk_dict.pt</c>
+    /// <c>Chelsie.bos_token</c>); booleans are not included.
+    /// </summary>
+    public IReadOnlyDictionary<string, long> Integers { get; } = new Dictionary<string, long>();
 
     /// <summary>The start of the file mapping; throws <see cref="ObjectDisposedException"/> after disposal.</summary>
     internal byte* BasePointer
