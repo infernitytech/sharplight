@@ -4,7 +4,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Support check of the RWKV recurrences: all token inputs and <c>u</c> are f32, the state (the last of the

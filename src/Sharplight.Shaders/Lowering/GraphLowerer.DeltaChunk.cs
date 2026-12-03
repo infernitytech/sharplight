@@ -4,7 +4,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Rows per chunk of the chunked delta rule (fixed by <c>chunked.slang</c>).</summary>
     private const int DeltaChunkRows = 64;

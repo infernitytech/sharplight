@@ -8,7 +8,7 @@ namespace Sharplight.Shaders.Lowering;
 /// SIMT <c>gemm</c> with 16-token tiles for few rows and 64-token tiles otherwise, and the 128 x 128 <c>gemm_wide</c> for large
 /// grids, split over K when the grid would leave most of the GPU idle.
 /// </summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Largest row count that uses the 16-token tile.</summary>
     private const long SimtSmallTileMaxRows = 32;

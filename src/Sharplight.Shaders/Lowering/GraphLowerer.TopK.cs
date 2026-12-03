@@ -5,7 +5,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>Parallel top-k lowering (kernels in topk.slang).</summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Threads per workgroup of the per-row top-k kernel.</summary>
     private const int TopKWorkgroup = 256;

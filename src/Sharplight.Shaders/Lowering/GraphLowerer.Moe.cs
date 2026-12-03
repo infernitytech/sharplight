@@ -7,7 +7,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>Lowering of the expert-indexed matrix product (MatMulId, see kernels/moe.slang).</summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     private const int MoeMaxExperts = 1024;
     private const int MoeMinTile = 16;
