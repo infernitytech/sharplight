@@ -131,7 +131,7 @@ public sealed class FeedToolTests
         Assert.NotNull(manifest.Ratings?.Quality);
 
         // The manifest round-trips through the feed reader.
-        var parsed = FeedJson.ReadManifest(FeedJson.Write(manifest, FeedJsonContext.Default.PackageManifest));
+        var parsed = FeedJson.ReadManifest(FeedJson.Write(manifest));
         Assert.Equal(manifest.Id, parsed.Id);
         Assert.Equal(manifest.Ratings, parsed.Ratings);
     }
@@ -198,7 +198,7 @@ public sealed class FeedToolTests
             Assert.Equal(15_000_000_000, memory.ExpertWeights);
             Assert.Equal(450_000_000, memory.ExpertBytesPerToken);
         });
-        var bytes = FeedJson.Write(manifest, FeedJsonContext.Default.PackageManifest);
+        var bytes = FeedJson.Write(manifest);
         Assert.Contains("\"expertWeights\":15000000000", System.Text.Encoding.UTF8.GetString(bytes).Replace(" ", "", StringComparison.Ordinal), StringComparison.Ordinal);
         var read = FeedJson.ReadManifest(bytes);
         Assert.Equal(450_000_000, read.Requirements!.Memory[0].ExpertBytesPerToken);
@@ -340,7 +340,7 @@ public sealed class FeedToolTests
         await File.WriteAllBytesAsync(Path.Combine(staged, "model.q8.1.0.0.slm"), [1, 2, 3], TestContext.Current.CancellationToken);
         var file = await PackageFileHasher.DescribeAsync(Path.Combine(staged, "model.q8.1.0.0.slm"), "model.q8.1.0.0.slm", cancellationToken: TestContext.Current.CancellationToken);
         var manifest = Draft(kind, file.Sha256, Pins()) with { Files = [file] };
-        await File.WriteAllBytesAsync(Path.Combine(staged, FeedLayout.ManifestFileName), FeedJson.Write(manifest, FeedJsonContext.Default.PackageManifest), TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(Path.Combine(staged, FeedLayout.ManifestFileName), FeedJson.Write(manifest), TestContext.Current.CancellationToken);
         await new FeedPublisher().PublishAsync(feed, [staged], key, new FeedPublishOptions { Channel = FeedChannels.Unstable }, TestContext.Current.CancellationToken);
         return (feed, key, manifest);
     }
@@ -376,8 +376,8 @@ public sealed class FeedToolTests
         var staged = directory.Combine("staged-1.0.1");
         Directory.CreateDirectory(staged);
         var manifest = Draft("reranker", file.Sha256, Pins()) with { Version = "1.0.1", Files = [file with { Name = "model.q8.1.0.1.slm" }] };
-        await File.WriteAllBytesAsync(Path.Combine(staged, FeedLayout.ManifestFileName), FeedJson.Write(manifest, FeedJsonContext.Default.PackageManifest), TestContext.Current.CancellationToken);
-        await File.WriteAllBytesAsync(Path.Combine(staged, FeedLayout.PayloadReuseFileName), FeedJson.Write(new PayloadReuse { Version = "1.0.0", File = file.Name }, FeedJsonContext.Default.PayloadReuse), TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(Path.Combine(staged, FeedLayout.ManifestFileName), FeedJson.Write(manifest), TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(Path.Combine(staged, FeedLayout.PayloadReuseFileName), FeedJson.Write(new PayloadReuse { Version = "1.0.0", File = file.Name }), TestContext.Current.CancellationToken);
         var result = await new FeedPublisher().PublishAsync(feed, [staged], key, new FeedPublishOptions { Channel = FeedChannels.Unstable }, TestContext.Current.CancellationToken);
         Assert.Equal(["model.q8@1.0.1"], result.Added);
 
@@ -389,7 +389,7 @@ public sealed class FeedToolTests
 
         // Promoting the id takes the latest unstable version.
         await new FeedPublisher().PromoteAsync(feed, FeedChannels.Stable, ["model.q8"], FeedChannels.Unstable, key, cancellationToken: TestContext.Current.CancellationToken);
-        var stable = FeedJson.Read(File.ReadAllBytes(Path.Combine(feed, FeedLayout.InChannel(FeedChannels.Stable, FeedLayout.PackageIndex("model.q8")))), FeedJsonContext.Default.FeedPackageIndex, "index");
+        var stable = FeedJson.Read<Sharplight.ModelFeed.Index.FeedPackageIndex>(File.ReadAllBytes(Path.Combine(feed, FeedLayout.InChannel(FeedChannels.Stable, FeedLayout.PackageIndex("model.q8")))), "index");
         Assert.Equal(["1.0.1"], stable.Versions.Select(version => version.Version));
 
         // The new latest version now matches: nothing more to build.
@@ -405,8 +405,8 @@ public sealed class FeedToolTests
         var staged = directory.Combine("staged-bad");
         Directory.CreateDirectory(staged);
         var manifest = Draft("reranker", new string('c', 64), Pins()) with { Version = "1.0.1", Files = [published.PrimaryFile! with { Name = "model.q8.1.0.1.slm", Sha256 = new string('c', 64) }] };
-        await File.WriteAllBytesAsync(Path.Combine(staged, FeedLayout.ManifestFileName), FeedJson.Write(manifest, FeedJsonContext.Default.PackageManifest), TestContext.Current.CancellationToken);
-        await File.WriteAllBytesAsync(Path.Combine(staged, FeedLayout.PayloadReuseFileName), FeedJson.Write(new PayloadReuse { Version = "1.0.0", File = published.PrimaryFile!.Name }, FeedJsonContext.Default.PayloadReuse), TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(Path.Combine(staged, FeedLayout.ManifestFileName), FeedJson.Write(manifest), TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(Path.Combine(staged, FeedLayout.PayloadReuseFileName), FeedJson.Write(new PayloadReuse { Version = "1.0.0", File = published.PrimaryFile!.Name }), TestContext.Current.CancellationToken);
         await Assert.ThrowsAsync<FeedFormatException>(() => new FeedPublisher().PublishAsync(feed, [staged], key, new FeedPublishOptions { Channel = FeedChannels.Unstable }, TestContext.Current.CancellationToken));
     }
 

@@ -33,7 +33,7 @@ public sealed class FeedSigningKey : IDisposable
     /// <returns>The key.</returns>
     public static FeedSigningKey Generate(string? comment = null) => new(ECDsa.Create(ECCurve.NamedCurves.nistP384), comment);
 
-    /// <summary>Loads a private key file: JSON (<see cref="FeedKeyFile"/>) or PEM (<c>PRIVATE KEY</c> / <c>EC PRIVATE KEY</c>).</summary>
+    /// <summary>Loads a private key file: JSON (<c>keyId</c>, <c>publicKey</c>, <c>privateKey</c>) or PEM (<c>PRIVATE KEY</c> / <c>EC PRIVATE KEY</c>).</summary>
     /// <param name="path">Key file path.</param>
     /// <returns>The key.</returns>
     /// <exception cref="FeedFormatException">The file has no private P-384 key.</exception>
@@ -127,11 +127,11 @@ public sealed class FeedSigningKey : IDisposable
     public byte[] Sign(ReadOnlySpan<byte> data) =>
         _key.SignData(data, HashAlgorithmName.SHA384, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
 
-    /// <summary>Signs a document as a detached JWS (<see cref="DetachedSignature"/>).</summary>
+    /// <summary>Signs a document as a detached JWS (RFC 7515 appendix F, ES384): <c>BASE64URL(header)..BASE64URL(signature)</c>.</summary>
     /// <param name="document">Document bytes.</param>
     /// <param name="type">Content type for the header (<c>feed-index</c>, <c>package-manifest</c>, <c>keyset</c>).</param>
     /// <returns>The signature text (UTF-8).</returns>
-    public byte[] SignDocument(ReadOnlySpan<byte> document, string type) => Encoding.UTF8.GetBytes(DetachedSignature.Create(document, this, type) + "\n");
+    public byte[] SignDocument(ReadOnlySpan<byte> document, string type) => Encoding.UTF8.GetBytes(DetachedSignature.Create(document, KeyId, input => Sign(input), type) + "\n");
 
     /// <inheritdoc />
     public void Dispose() => _key.Dispose();

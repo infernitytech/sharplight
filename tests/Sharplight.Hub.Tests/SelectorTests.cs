@@ -33,7 +33,7 @@ public sealed class SelectorTests
     [Fact]
     public void FallsBackToSmallestUnknownVariant()
     {
-        var repository = new HubRepository("o/r", "main", Commit, false, [new HubFile("big-x.gguf", 100, null, null), new HubFile("small-y.gguf", 10, null, null)]);
+        var repository = new HubRepository { Id = "o/r", Revision = "main", Commit = Commit, Files = [new HubFile("big-x.gguf", 100, null, null), new HubFile("small-y.gguf", 10, null, null)] };
 
         var selection = ModelFileSelector.Select(repository, null);
 
@@ -216,6 +216,6 @@ public sealed class SelectorTests
 
     private static HubRepository Repository(params string[] paths)
     {
-        return new HubRepository("owner/repo", "main", Commit, false, [.. paths.Select(path => new HubFile(path, 1000, null, null))]);
+        return new HubRepository { Id = "owner/repo", Revision = "main", Commit = Commit, Files = [.. paths.Select(path => new HubFile(path, 1000, null, null))] };
     }
 }

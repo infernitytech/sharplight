@@ -132,6 +132,9 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   `ChatOptions.AdditionalProperties["enable_thinking"]`: thinking comes from `ChatOptions.Reasoning` (effort `None` = off, any other = on)
   or `SharplightChatClientOptions.DefaultReasoning`, and stays off without either. On a Gemma 4 chat template the built-in tool-call parsing
   uses only the Gemma 4 parser (before, the JSON and XML parsers were also tried on Gemma 4 blocks).
+- **Model store** (#1095): the store no longer looks for the models that earlier versions kept in the `data` or `models` folder next to the
+  executable (`ModelStore.FindPreviousStore`, the `store migrate` default and Studio's one-time offer now find the system store and the
+  portable store only). Point `store migrate --from <dir>` at such a folder, or move the models by hand.
 
 - **Serving engine tuning keys** (#1093): the hosting JSON keys `stepFloor`, `stepRowsPerSequence` and `stepShapeBuckets` (defaults and
   per model), the CLI's serve options for the step floor and rows per sequence and Studio's *Step floor* / *Step rows* load options are
@@ -751,6 +754,40 @@ longer public.
 | `GenerationRequest.PromptContent`, `PromptMedia`, `PromptPositions`, `NextPosition`, `PromptMediaWeights`, `PromptLookahead`, `BypassPrefixCache`; `PromptLayout`, `PromptMedia`, `PromptContentKey`, `MediaContent`, `EncodedMedia`, `IMediaEncoder`, `ImagePrompts`, `AudioPrompts`, `LlmModel.CreateAudioPrompts` | internal: image and audio input go through `ModelService` (chat parts) over an engine created with `ChatModelOptions.ImageInput` / `AudioInput` | source / binary |
 | `HostedModelTuning.StepFloor`, `StepRowsPerSequence`, `StepShapeBuckets` (`Sharplight.Hosting`) | removed (toggles, see "Changed behavior") | source / binary |
 | `ChatOutputParser`, `ChatOutputParserOptions`, `Gemma4Values`, `JsonClr` | internal (used by `ModelService`, `Sharplight.Extensions.AI` and `Sharplight.AspNetCore`) | source / binary |
+
+**Sharplight.Hub** (#1095)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `FileDownloader.DownloadAsync(request, progress, Action<string>? log, cancellationToken)` | `DownloadAsync(request, progress, ILogger? logger, cancellationToken)` (`Microsoft.Extensions.Logging`; retry notices are warnings) | source / binary |
+| `PullOptions.Log` (`Action<string>?`) | `PullOptions.Logger` (`ILogger?`; stage messages at `Information`, precompile problems at `Warning`) | source / binary |
+| `ModelStoreTransfer.Transfer(source, destination, move, Action<string>? log, cancellationToken)` | `Transfer(source, destination, move, ILogger? logger, cancellationToken)` | source / binary |
+| `ModelPuller.InstallAsync(CatalogInstallPlan, PullOptions?, CancellationToken)` | `ModelPuller.PullAsync(CatalogInstallPlan, PullOptions?, CancellationToken)` (an overload of `PullAsync(ModelReference, ...)`) | source / binary |
+| `ModelManifest.Directory { get; set; }` | `{ get; init; }` (the store sets it when it reads a manifest) | source / binary |
+| `new HubModelSummary(id, downloads, likes, gated, library, pipeline, parameters, formats, variants, ...)` (positional record) | init properties: `new HubModelSummary { Id = ..., Downloads = ..., ... }` (`Id` is `required`; the rest default to 0, `false`, `null`, empty); the constructor and `Deconstruct` are gone | source / binary |
+| `new HubRepository(id, revision, commit, gated, files, architecture, license, baseModel)` (positional record) | init properties: `new HubRepository { Id = ..., Revision = ..., Commit = ..., Files = ... }` (`Id`, `Revision`, `Commit`, `Files` are `required`); the constructor and `Deconstruct` are gone | source / binary |
+| `CatalogQualityTiers` | internal (the tiers are the feed's `Sharplight.ModelFeed.PackageQualityTiers`) | source / binary |
+| `CatalogDocSection`, `CatalogDocRow`, `CatalogDocColumn` | internal types of the catalog tool (`tools/catalog`): the documentation tables are tooling | source / binary |
+| `VerifiedCatalog.DocSections` (`IReadOnlyList<CatalogDocSection>`), `CatalogEntry.Doc` (`IReadOnlyList<CatalogDocRow>`) | `JsonArray?`: kept as written in the file and ignored by the library; only the catalog tool reads them | source / binary |
+| (new) | `services.AddSharplightHub(Action<HubClientOptions>? configure = null)` (`HubServiceCollectionExtensions`): registers `HubClientOptions`, `HubClient`, `FileDownloader`, `ModelStore` and `ModelPuller` on one container-owned `HttpClient` | new |
+
+**Sharplight.ModelFeed: publishing in its own package, client registration** (#1095; applications that only read feeds keep
+`Sharplight.ModelFeed`, feed operators and tools add `Sharplight.ModelFeed.Publishing`)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `FeedPublisher`, `FeedPublishOptions`, `FeedPublishResult`, `FeedMirror`, `FeedVerifier`, `PackageFileHasher` (namespace `Sharplight.ModelFeed.Publishing`) in package `Sharplight.ModelFeed` | same names and namespace in the new package `Sharplight.ModelFeed.Publishing` | source (add the package) / binary |
+| `FeedSigningKey` (namespace `Sharplight.ModelFeed.Signing`) in package `Sharplight.ModelFeed` | same name and namespace in package `Sharplight.ModelFeed.Publishing` | source (add the package) / binary |
+| `services.AddModelFeed()` registered `FeedPublisher` | not registered (`new FeedPublisher(time)` where a feed is written) | source where the publisher was resolved |
+| `FeedMirror.CopyAsync(client, folder, filter, Action<string>? log, ct)`, `FeedVerifier.VerifyAsync(client, packageFiles, Action<string>? log, ct)` | `ILogger? logger` (Microsoft.Extensions.Logging) | source / binary |
+| `FeedJsonContext` (public, a `JsonTypeInfo` per document type) | internal; read and write documents with `FeedJson.Read<T>(bytes, what)` / `FeedJson.Write<T>(value)` | source |
+| `FeedJson.Read<T>(bytes, JsonTypeInfo<T> type, what)`, `FeedJson.Write<T>(value, JsonTypeInfo<T> type)` | `FeedJson.Read<T>(bytes, what)`, `FeedJson.Write<T>(value)` (`NotSupportedException` for a type that is no feed document) | source / binary |
+| `HttpFeedTransport`, `FolderFeedTransport` | internal; `FeedTransports.Create(location, http)` | source |
+| `FeedTransports.Create(string location, HttpClient http)` | `Create(string location, HttpClient? http = null)` (folders need no client; an HTTP(S) location without one throws `ArgumentException`) | binary |
+| `FeedClient.Transport` | internal; keep the `IFeedTransport` you passed to the constructor (e.g. for `PackageDownloader`) | source |
+| `FeedClient.StateKey` | internal (the key passed to `IFeedStateStore`: the location, plus `#channel`) | source |
+| `DetachedSignature`, `FeedTrust`, `FeedKeyFile`, `JwsHeader` (Sharplight.ModelFeed.Signing) | internal: signing is `FeedSigningKey.SignDocument`, verification happens in `FeedClient` | source |
+| (none) | new: `services.AddModelFeedClient(o => { o.Location = ...; o.Channel = ...; o.TrustedRoots = [...]; })` registers one `FeedClient`; `FeedClientOptions.Location` | addition |
 
 **Core internals sweep** (#1096, API review area 17): types only the engine's own packages use became internal (with
 `InternalsVisibleTo` for the providers, importers and tests that need them). Third-party execution providers and architectures are not

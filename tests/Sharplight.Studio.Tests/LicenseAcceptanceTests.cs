@@ -179,7 +179,7 @@ public sealed class LicenseAcceptanceTests
         using var services = new TestServices();
         var downloads = new DownloadsViewModel(services.Services);
         var search = new HubSearchViewModel(services.Services, downloads, () => new HashSet<string>());
-        services.Hub.Results.Add(new HubModelSummary("owner/Restricted-GGUF", 10, 1, false, "gguf", "text-generation", null, [ModelFormat.Gguf], ["Q8_0"], License: "cc-by-nc-4.0"));
+        services.Hub.Results.Add(new HubModelSummary { Id = "owner/Restricted-GGUF", Downloads = 10, Likes = 1, Library = "gguf", Pipeline = "text-generation", Formats = [ModelFormat.Gguf], Variants = ["Q8_0"], License = "cc-by-nc-4.0" });
         search.Query = "restricted";
         await search.SearchCommand.ExecuteAsync(null);
         await search.FitEstimate;

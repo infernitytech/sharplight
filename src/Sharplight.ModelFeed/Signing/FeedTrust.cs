@@ -4,7 +4,7 @@ namespace Sharplight.ModelFeed.Signing;
 /// Verifies a feed's key set against trusted root keys and resolves the feed keys it vouches for (TUF-style, minimal: roots sign
 /// the key set, feed keys sign indexes and manifests). Immutable and thread safe.
 /// </summary>
-public sealed class FeedTrust
+internal sealed class FeedTrust
 {
     private readonly Dictionary<string, FeedPublicKey> _roots;
 

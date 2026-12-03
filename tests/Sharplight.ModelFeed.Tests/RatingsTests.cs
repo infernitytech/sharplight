@@ -84,7 +84,7 @@ public sealed class RatingsTests
             { "schemaVersion": 1, "id": "m.q4", "version": "1.0.0", "ratings": { "quality": 250, "speed": 1, "stars": 3 } }
             """u8);
         Assert.Equal(new PackageRatings { Quality = 250, Speed = 1 }, manifest.Ratings);
-        var text = Encoding.UTF8.GetString(FeedJson.Write(manifest, FeedJsonContext.Default.PackageManifest));
+        var text = Encoding.UTF8.GetString(FeedJson.Write(manifest));
         Assert.Contains("\"ratings\": {", text, StringComparison.Ordinal);
         Assert.DoesNotContain("note", text, StringComparison.Ordinal);
         Assert.DoesNotContain("isEmpty", text, StringComparison.Ordinal);

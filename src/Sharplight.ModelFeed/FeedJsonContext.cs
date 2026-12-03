@@ -26,6 +26,6 @@ namespace Sharplight.ModelFeed;
 [JsonSerializable(typeof(Dictionary<string, FeedState>))]
 [JsonSerializable(typeof(JwsHeader))]
 [JsonSerializable(typeof(PayloadReuse))]
-public sealed partial class FeedJsonContext : JsonSerializerContext
+internal sealed partial class FeedJsonContext : JsonSerializerContext
 {
 }

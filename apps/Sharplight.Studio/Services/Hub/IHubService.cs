@@ -46,7 +46,7 @@ internal interface IHubService
     public Task<VerifiedCatalog> GetCatalogAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Installs a catalog variant with its companions (<see cref="ModelPuller.InstallAsync"/>): the pinned files, one package. Cancelling keeps
+    /// Installs a catalog variant with its companions (<see cref="ModelPuller"/>): the pinned files, one package. Cancelling keeps
     /// the downloaded parts, like <see cref="PullAsync"/>; <see cref="DiscardPartial"/> with <see cref="CatalogInstallPlan.Reference"/> deletes them.
     /// </summary>
     /// <returns>The stored model.</returns>

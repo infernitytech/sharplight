@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.Extensions.Logging;
 using Sharplight.Hub.Catalog;
 using Sharplight.Package;
 using Sharplight.Vision;
@@ -63,8 +64,9 @@ public sealed class ModelPuller
     public async Task<PullResult> PullAsync(ModelReference reference, PullOptions? options = null, CancellationToken cancellationToken = default)
     {
         options ??= new PullOptions();
-        var log = options.Log;
-        log?.Invoke($"Resolving {reference} ({options.Revision})");
+        var logger = options.Logger;
+        var log = ConversionLog.For(logger);
+        logger?.LogInformation("Resolving {Reference} ({Revision})", reference, options.Revision);
         var repository = await _hub.GetRepositoryAsync(reference.Repository, options.Revision, cancellationToken).ConfigureAwait(false);
         var selection = await SelectAsync(repository, reference.Tag, cancellationToken).ConfigureAwait(false);
         var name = selection.Tag.Length == 0 ? repository.Id : $"{repository.Id}:{selection.Tag}";
@@ -74,7 +76,7 @@ public sealed class ModelPuller
         var existing = ModelStore.ReadManifest(directory);
         if (existing is not null && existing.Commit == repository.Commit && !options.Force && File.Exists(existing.PackagePath))
         {
-            log?.Invoke($"{name} is up to date (commit {Short(repository.Commit)}).");
+            logger?.LogInformation("{Name} is up to date (commit {Commit}).", name, Short(repository.Commit));
             return new PullResult(existing, true, 0, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero);
         }
 
@@ -84,7 +86,8 @@ public sealed class ModelPuller
                 + $"create an access token and set {HubClientOptions.TokenVariable}.");
         }
 
-        log?.Invoke($"Pulling {name} at commit {Short(repository.Commit)}: {selection.Files.Count} file(s), {ByteCount.Format(selection.TotalBytes)}");
+        logger?.LogInformation("Pulling {Name} at commit {Commit}: {FileCount} file(s), {Size}", name, Short(repository.Commit), selection.Files.Count,
+            ByteCount.Format(selection.TotalBytes));
         var sourceDirectory = PrepareDirectories(directory, repository.Commit);
 
         // Files go into a directory named like the repository: importers name checkpoint models after their directory.
@@ -102,15 +105,16 @@ public sealed class ModelPuller
         var primary = selection.PrimaryPath.Length == 0 ? filesDirectory : RepoPath.ToLocal(filesDirectory, selection.PrimaryPath);
         var projector = selection.ProjectorPath is { } projectorPath ? RepoPath.ToLocal(filesDirectory, projectorPath) : null;
         var audio = selection.AudioPath is { } audioPath ? RepoPath.ToLocal(filesDirectory, audioPath) : null;
-        log?.Invoke($"Converting to {ModelStore.PackageFileName}");
+        logger?.LogInformation("Converting to {PackageFileName}", ModelStore.PackageFileName);
         var conversion = await Task.Run(() => Converter(primary, projector, audio, pending, log), cancellationToken).ConfigureAwait(false);
         var convertTime = stopwatch.Elapsed;
-        log?.Invoke($"Built {conversion.ModelName} ({conversion.SourceArchitecture ?? conversion.Architecture}): {conversion.GraphCount} graph(s), {conversion.WeightCount} weights, "
-            + $"{ByteCount.Format(conversion.PackageBytes)} [{convertTime.TotalSeconds:F1} s]");
+        logger?.LogInformation("Built {ModelName} ({Architecture}): {GraphCount} graph(s), {WeightCount} weights, {Size} [{Seconds:F1} s]", conversion.ModelName,
+            conversion.SourceArchitecture ?? conversion.Architecture, conversion.GraphCount, conversion.WeightCount, ByteCount.Format(conversion.PackageBytes),
+            convertTime.TotalSeconds);
 
         cancellationToken.ThrowIfCancellationRequested();
         stopwatch.Restart();
-        var precompiled = options.Precompile is { } target ? await PrecompileAsync(pending, target, log, cancellationToken).ConfigureAwait(false) : [];
+        var precompiled = options.Precompile is { } target ? await PrecompileAsync(pending, target, logger, cancellationToken).ConfigureAwait(false) : [];
         var precompileTime = options.Precompile is null ? TimeSpan.Zero : stopwatch.Elapsed;
 
         var manifest = Register(directory, pending, repository, selection, conversion, precompiled, options);
@@ -119,7 +123,7 @@ public sealed class ModelPuller
             Directory.Delete(sourceDirectory, recursive: true);
         }
 
-        log?.Invoke($"Stored {manifest.Name} as {manifest.ShortName} ({ByteCount.Format(manifest.PackageBytes)})");
+        logger?.LogInformation("Stored {Name} as {ShortName} ({Size})", manifest.Name, manifest.ShortName, ByteCount.Format(manifest.PackageBytes));
         return new PullResult(manifest, false, transferred, downloadTime, convertTime, precompileTime);
     }
 
@@ -133,11 +137,12 @@ public sealed class ModelPuller
     /// <param name="cancellationToken">Cancels downloads (they resume on the next install) and the steps between them.</param>
     /// <returns>The stored model and timings.</returns>
     /// <exception cref="HubException">A repository is gated without a token, a download failed or did not match its checksum, the disk is too full, or the model cannot be converted.</exception>
-    public async Task<PullResult> InstallAsync(CatalogInstallPlan plan, PullOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<PullResult> PullAsync(CatalogInstallPlan plan, PullOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(plan);
         options ??= new PullOptions();
-        var log = options.Log;
+        var logger = options.Logger;
+        var log = ConversionLog.For(logger);
         var variant = plan.Variant;
         var name = plan.Reference.ToString();
         var directory = _store.GetModelDirectory(variant.Repository, plan.StoreTag);
@@ -146,7 +151,7 @@ public sealed class ModelPuller
         var existing = ModelStore.ReadManifest(directory);
         if (existing is not null && plan.IsInstalledAs(existing) && !options.Force && File.Exists(existing.PackagePath))
         {
-            log?.Invoke($"{plan.Entry.Name} ({variant.Label}) is installed (commit {Short(variant.Revision)}).");
+            logger?.LogInformation("{Name} ({Variant}) is installed (commit {Commit}).", plan.Entry.Name, variant.Label, Short(variant.Revision));
             return new PullResult(existing, true, 0, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero);
         }
 
@@ -156,7 +161,8 @@ public sealed class ModelPuller
                 + $"create an access token and set {HubClientOptions.TokenVariable}.");
         }
 
-        log?.Invoke($"Installing {plan.Entry.Name} ({variant.Label}) at commit {Short(variant.Revision)}: {plan.FileCount} file(s), {ByteCount.Format(plan.TotalBytes)}");
+        logger?.LogInformation("Installing {Name} ({Variant}) at commit {Commit}: {FileCount} file(s), {Size}", plan.Entry.Name, variant.Label, Short(variant.Revision),
+            plan.FileCount, ByteCount.Format(plan.TotalBytes));
         var sourceDirectory = PrepareDirectories(directory, variant.Revision);
         var filesDirectory = Path.Combine(sourceDirectory, RepoPath.Name(variant.Repository));
         var planned = Plan(variant, filesDirectory).ToList();
@@ -188,13 +194,14 @@ public sealed class ModelPuller
         cancellationToken.ThrowIfCancellationRequested();
         stopwatch.Restart();
         var pending = Path.Combine(directory, ModelStore.PendingPackageFileName);
-        log?.Invoke($"Converting to {ModelStore.PackageFileName}" + (auxiliary.Count == 0 ? "" : $" with {string.Join(", ", auxiliary.Select(pair => pair.Key))}"));
+        logger?.LogInformation("Converting to {PackageFileName}{Companions}", ModelStore.PackageFileName,
+            auxiliary.Count == 0 ? "" : $" with {string.Join(", ", auxiliary.Select(pair => pair.Key))}");
         var conversion = await Task.Run(() => CompositeConverter(PrimaryPath(filesDirectory, variant), auxiliary, pending, log), cancellationToken).ConfigureAwait(false);
         var convertTime = stopwatch.Elapsed;
 
         cancellationToken.ThrowIfCancellationRequested();
         stopwatch.Restart();
-        var precompiled = options.Precompile is { } target ? await PrecompileAsync(pending, target, log, cancellationToken).ConfigureAwait(false) : [];
+        var precompiled = options.Precompile is { } target ? await PrecompileAsync(pending, target, logger, cancellationToken).ConfigureAwait(false) : [];
         var precompileTime = options.Precompile is null ? TimeSpan.Zero : stopwatch.Elapsed;
 
         var sourceFiles = planned.Select(file => new ManifestFile
@@ -226,15 +233,20 @@ public sealed class ModelPuller
             Directory.Delete(sourceDirectory, recursive: true);
         }
 
-        log?.Invoke($"Stored {manifest.Name} as {manifest.ShortName} ({ByteCount.Format(manifest.PackageBytes)})");
+        logger?.LogInformation("Stored {Name} as {ShortName} ({Size})", manifest.Name, manifest.ShortName, ByteCount.Format(manifest.PackageBytes));
         return new PullResult(manifest, false, transferred, downloadTime, convertTime, precompileTime);
     }
 
     /// <summary>The downloads of a catalog file set: its pinned files, checked against the catalog's sizes and checksums.</summary>
     private static IEnumerable<PlannedFile> Plan(CatalogFileSet set, string directory)
     {
-        var repository = new HubRepository(set.Repository, set.Revision, set.Revision, false,
-            [.. set.Files.Select(file => new HubFile(file.Path, file.Size, file.Sha256, file.GitOid))]);
+        var repository = new HubRepository
+        {
+            Id = set.Repository,
+            Revision = set.Revision,
+            Commit = set.Revision,
+            Files = [.. set.Files.Select(file => new HubFile(file.Path, file.Size, file.Sha256, file.GitOid))],
+        };
         return repository.Files.Select(file => new PlannedFile(repository, file, RepoPath.ToLocal(directory, file.Path)));
     }
 
@@ -294,39 +306,41 @@ public sealed class ModelPuller
         foreach (var (repository, file, local) in files)
         {
             var request = DownloadRequest.For(_hub, repository, file, local);
-            await _downloader.DownloadAsync(request, progress, options.Log, cancellationToken).ConfigureAwait(false);
+            await _downloader.DownloadAsync(request, progress, options.Logger, cancellationToken).ConfigureAwait(false);
             progress.CompleteFile(file.Size);
         }
 
         return progress.Transferred;
     }
 
-    private async Task<IReadOnlyList<string>> PrecompileAsync(string package, PullPrecompile target, Action<string>? log,
+    private async Task<IReadOnlyList<string>> PrecompileAsync(string package, PullPrecompile target, ILogger? logger,
         CancellationToken cancellationToken)
     {
         try
         {
             var report = await Task.Run(() => _converter.PrecompileAsync(package, target.Targets, target.Options, target.Progress, cancellationToken),
                 cancellationToken).ConfigureAwait(false);
-            log?.Invoke($"Precompiled for {report.Devices.Count(d => d.Portable is not null || d.DeviceCode is not null)} device(s): "
-                + $"{report.StoredSets.Count + report.UnchangedSets.Count} artifact set(s), {ByteCount.Format(report.StoredBytes)}");
+            logger?.LogInformation("Precompiled for {DeviceCount} device(s): {SetCount} artifact set(s), {Size}",
+                report.Devices.Count(d => d.Portable is not null || d.DeviceCode is not null), report.StoredSets.Count + report.UnchangedSets.Count,
+                ByteCount.Format(report.StoredBytes));
             foreach (var failure in report.Skipped.Where(skipped => skipped.Failed))
             {
-                log?.Invoke($"Precompiling for {failure.Provider} {failure.Device} {failure.Reason}; its kernels are compiled at the first load instead.");
+                logger?.LogWarning("Precompiling for {Provider} {Device} {Reason}; its kernels are compiled at the first load instead.", failure.Provider, failure.Device,
+                    failure.Reason);
             }
 
             return [.. report.StoredSets, .. report.UnchangedSets];
         }
         catch (NotSupportedException error)
         {
-            log?.Invoke($"Not precompiled: {error.Message}");
+            logger?.LogWarning("Not precompiled: {Reason}", error.Message);
             return [];
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
             // A failed precompile (device unavailable, driver error) only costs compile time at the first load, unless it
             // damaged the package.
-            log?.Invoke($"Precompiling failed ({error.Message}); kernels are compiled at the first load instead.");
+            logger?.LogWarning(error, "Precompiling failed ({Reason}); kernels are compiled at the first load instead.", error.Message);
             Verify(package);
             return [];
         }
