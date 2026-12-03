@@ -1,0 +1,60 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 2 %, 3382 MiB, 255.87 W, 2340 MHz, 14001 MHz, 82, P0
+2968, (desktop process), 137 MiB
+463511, (desktop process)
+loadavg: 1.98 1.96 2.55 2/2301 546799
+[N=512] # gpu util,memused,power,smclk,memclk,temp,pstate: 2 %, 3382 MiB, 255.87 W, 2340 MHz, 14001 MHz, 82, P0
+[N=512] # 2968, (desktop process), 137 MiB
+[N=512] # 463511, (desktop process)
+[N=512] # loadavg: 1.98 1.96 2.55 2/2303 546810
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 97285 MiB):
+  Device 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, compute capability 12.0, VMM: yes, VRAM: 97285 MiB
+load_backend: loaded CUDA backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-cpu-zen4.so
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 97285 MiB):
+  Device 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, compute capability 12.0, VMM: yes, VRAM: 97285 MiB
+load_backend: loaded CUDA backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-cpu-zen4.so
+[N=4096] # gpu util,memused,power,smclk,memclk,temp,pstate: 6 %, 3382 MiB, 279.05 W, 2272 MHz, 13365 MHz, 82, P1
+[N=4096] # 2968, (desktop process), 137 MiB
+[N=4096] # 463511, (desktop process)
+[N=4096] # loadavg: 1.99 1.96 2.55 3/2313 546888
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 97285 MiB):
+  Device 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, compute capability 12.0, VMM: yes, VRAM: 97285 MiB
+load_backend: loaded CUDA backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-cpu-zen4.so
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 97285 MiB):
+  Device 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, compute capability 12.0, VMM: yes, VRAM: 97285 MiB
+load_backend: loaded CUDA backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-cpu-zen4.so
+[N=16384] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 3382 MiB, 281.90 W, 2287 MHz, 13365 MHz, 81, P1
+[N=16384] # 2968, (desktop process), 137 MiB
+[N=16384] # 463511, (desktop process)
+[N=16384] # loadavg: 1.99 1.96 2.55 2/2312 546950
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 97285 MiB):
+  Device 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, compute capability 12.0, VMM: yes, VRAM: 97285 MiB
+load_backend: loaded CUDA backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-cpu-zen4.so
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 97285 MiB):
+  Device 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, compute capability 12.0, VMM: yes, VRAM: 97285 MiB
+load_backend: loaded CUDA backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-cpu-zen4.so
+[N=32768] # gpu util,memused,power,smclk,memclk,temp,pstate: 1 %, 3382 MiB, 263.11 W, 2340 MHz, 13365 MHz, 81, P0
+[N=32768] # 2968, (desktop process), 137 MiB
+[N=32768] # 463511, (desktop process)
+[N=32768] # loadavg: 1.99 1.96 2.54 3/2305 547016
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 97285 MiB):
+  Device 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, compute capability 12.0, VMM: yes, VRAM: 97285 MiB
+load_backend: loaded CUDA backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-cpu-zen4.so
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 97285 MiB):
+  Device 0: NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, compute capability 12.0, VMM: yes, VRAM: 97285 MiB
+load_backend: loaded CUDA backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-cuda12/libggml-cpu-zen4.so

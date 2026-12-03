@@ -10,6 +10,37 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Gemma 4 E2B / E4B mmproj files load (#1335): the llama.cpp converter's `gemma4v` towers of E2B / E4B clamp the input and output of every
+  linear (`*.input_min` / `*.output_max` scalars, now applied by the vision tower), have no standardization tensors (now optional) and carry
+  a `gemma4a` audio conformer, which the importer leaves out (images only; audio is #1337). E4B's tower matches libmtmd within 5.4e-3 relative rms.
+
+SeedVR2 moved into Core (#1338): the package `Sharplight.Architectures.VideoEnhancement` is gone; its adapter, graph builders and
+  `IVideoEnhancer` factory are built-in architectures of `Sharplight.Core` (namespace `Sharplight.Architectures`), registered by
+  `AddSharplightArchitectures()`. `AddVideoEnhancementArchitectures()` and `SharplightOptions.VideoEnhancement` are removed
+  ([migration.md](docs/migration.md)).
+
+Studio keeps each device's own reserve too (#1334, follows #1333): *Settings > Residency > Keep free per device* is *Automatic (per device)*
+  by default — fit estimates, the residency view, split weights and the model host keep each device's `DeviceInfo.PlacementReserveBytes`
+  free (512 MiB on unified-memory Metal), else 1 GiB, instead of a flat 1024 MiB; the page shows the figure per device. Settings files
+  that held the old default (1024) become automatic; other stored values stay.
+
+IQ4 decode on Metal back to its speed before #1277 (#1299, benchmarks §390): #1277's packed IQ4 codebook (selects) made the f32 matvec of
+  IQ4_XS / IQ4_NL weights 1.8x slower on Apple GPUs. Metal kernels now look the codebook up in a local array, one entry per call
+  (`SL_TARGET_METAL`, new target macro), also in the int-dot matvec. Qwen3.8-27B UD-IQ3_XXS on the M6: decode 10.3-10.6 → 11.4-11.6 tok/s
+  (83-86 GPU ms per step, as before #1277). Two-row steps keep IQ4_XS on the int-dot matvec (fused gate/up 998 → 705 µs). Elsewhere outside
+  CUDA, the f32 values look up only the nibbles they use.
+
+Hosting keeps each device's own reserve (#1333, follows #1297): `SharplightHostingOptions.ReserveBytes` and `ModelHostOptions.ReserveBytes`
+  are nullable and unset by default; the host's fit plans, admission, `auto` placement and status then keep a device's
+  `DeviceInfo.PlacementReserveBytes` free (512 MiB on unified-memory Metal) instead of a flat 1 GiB, so `PlanFit` agrees with what the load
+  itself does on a 16 GB Mac. `ReserveFor(device)` gives the effective figure, `DeviceStatus.ReserveBytes` reports it per device.
+
+Smaller device reserve on Apple GPUs (#1297, benchmarks §388): a load that sets no `DeviceReserveBytes` keeps 512 MiB free on Metal with
+  unified memory instead of 1 GiB (new `DeviceInfo.PlacementReserveBytes`, `PlacementOptions.DefaultReserveFor` /
+  `DefaultDeviceReserveBytes`). The working set the placement fills is already the system's headroom figure; Qwen3.8-27B UD-IQ3_XXS now
+  loads with a 16K context on a 16 GB Mac (Metal holds 202 MiB beyond the plan at 512 rows per pass, 739 MiB at 2048, no out-of-memory).
+  `sharplight --bench` prints each device's memory against the plan; PplBench steps at the decoder's rows per step when `--chunk` is larger.
+
 Vulkan prompt attention over FP8 KV caches at head size 512 (#1325, benchmarks §387): the register-softmax flash kernel `fe` takes
   f8e4m3_b32 caches as it takes q8_0 (rows converted to its f16 tiles). Before, Gemma 4's global layers (head size 512) over an FP8 cache
   (checkpoints that declare an FP8 `kv_cache_scheme`, e.g. unsloth/gemma-4-E4B-it-NVFP4) ran the per-(head, query) kernel, so prefill

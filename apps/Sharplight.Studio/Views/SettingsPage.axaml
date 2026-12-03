@@ -425,7 +425,11 @@
               <Grid ColumnDefinitions="*,12,*,12,*">
                 <StackPanel>
                   <TextBlock Classes="label" Text="Keep free per device (MiB)" />
-                  <NumericUpDown Value="{Binding ReserveMiB}" Minimum="0" Maximum="65536" Increment="256" FormatString="0" />
+                  <NumericUpDown Value="{Binding ReserveMiB}" Minimum="0" Maximum="65536" Increment="256" FormatString="0"
+                                 IsEnabled="{Binding !ReserveAutomatic}" />
+                  <ToggleSwitch Content="Automatic (per device)" IsChecked="{Binding ReserveAutomatic}"
+                                ToolTip.Tip="Each device keeps the reserve its provider estimates (512 MiB on unified-memory Macs), else 1 GiB." />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ReserveText}" />
                 </StackPanel>
                 <StackPanel Grid.Column="2">
                   <TextBlock Classes="label" Text="Max resident models (0 = no limit)" />

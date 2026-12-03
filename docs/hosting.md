@@ -120,7 +120,7 @@ keys are errors):
 
 | Host setting | Meaning |
 |---|---|
-| `reserve` | memory kept free on every device for other applications (`ReserveBytes`, default 1 GiB); a model loads only when it fits with this to spare |
+| `reserve` | memory kept free on every device for other applications (`ReserveBytes`); a model loads only when it fits with this to spare. Unset (default): each device's own figure (`DeviceInfo.PlacementReserveBytes`: 512 MiB on unified-memory Metal), else 1 GiB, the same reserve the engine's loads keep (#1297, #1333) |
 | `budget` | cap on what the host uses of each GPU (`BudgetBytes`, default: what the driver reports as available) |
 | `fitMemory` | which memory `PlanFit` counts as usable when the call gives no mode: `Installed` (default: the device's capacity, the whole RAM / VRAM where nothing else is known) or `Available` (only what is free now) |
 | `maxLoadedModels` | resident model limit (0 = none); loading another evicts the least recently used idle, unpinned model |
@@ -273,11 +273,11 @@ embedding, reranker and task models are sized from their files (weights plus a q
 `IModelHostManager.GetStatus()` returns a `HostStatus` (serializable with `ToJson()` / `HostStatus.FromJson()`):
 
 - `devices`: per device (and per memory pool a model was charged against) the total, used, free and available (free minus the
-  reserve) bytes, the bytes held by this host's models, whether the figures are the driver's (`isExact`) and which models are on it;
+  reserve) bytes, the reserve kept free there (`reserveBytes`), the bytes held by this host's models, whether the figures are the driver's (`isExact`) and which models are on it;
   devices not opened yet report their total memory as free;
 - `models`: per registered model the kind, state, devices, resident and estimated bytes, leases, and for chat models the queue
   depth, active sequences, slots, recent tokens per second, requests and token counts;
-- totals: loaded models, queue depth, active sequences, tokens per second; the reserve and the resident model limit.
+- totals: loaded models, queue depth, active sequences, tokens per second; the configured reserve (null when each device keeps its own) and the resident model limit.
 
 `PlanFit(footprint, placement)` (`FitPlacement`: device, CPU offload, experts on disk, memory mode) answers whether a model of a given footprint would load on the named devices now, as the
 host admits a load: fits, fits after unloading idle models (which ones), needs CPU offload (which share) or does not fit. It is the

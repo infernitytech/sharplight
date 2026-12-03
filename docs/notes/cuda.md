@@ -26,6 +26,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   split-K + `splitk_reduce` (128-column tiles pad them; label `native narrow`; `SHARPLIGHT_NATIVE_F16_NARROW=0|1` off / always). The decode form
   is matrix-rate-bound per SM (one block per SM: its time is flat from 6 to 96 blocks, deeper rings or 8 warps change nothing), so the estimate
   counts whole waves of blocks × K / 64 against the split tiles' steps / SMs + 24; fitted on the 128-SM RTX 4090 only (Blackwell: #1304).
+  It moved Qwen3-30B-A3B-NVFP4's 8K-token PPL at 2,048-row steps 9.3491 → 9.4182 (router [2048 → 128]): noise, not precision (#1308,
+  §389) — router logits x (1 ± 1e-6) alone span 9.365-9.424 there; at 32K tokens both forms agree to 0.03 %. Judge NVFP4 MoE PPL shifts at 32K tokens.
 - CUDA FP4 prompt GEMM (`gemm_fp4_native.cu`, #1106, benchmarks §338): above 64 rows `F4_TMA` (persistent blocks, one copy warp, full / empty
   mbarriers per stage, `SHARPLIGHT_NATIVE_FP4_TMA=0` for `cp.async`), bit-identical. Tensor maps take an optional sixth field `0` for unswizzled
   boxes, `64` for the 64-byte swizzle (`CudaTensorMapSpec.Swizzle`). #1125 (§348): four stages of 128 values of K over the planar FP4 activation
