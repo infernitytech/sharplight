@@ -3,7 +3,7 @@ namespace Sharplight.TimeSeries;
 /// <summary>Per-request settings of <see cref="ITimeSeriesForecaster"/>.</summary>
 public sealed record TimeSeriesForecastOptions
 {
-    /// <summary>The steps to forecast, or <see langword="null"/> for the model's <see cref="ITimeSeriesForecaster.PredictionLength"/>.</summary>
+    /// <summary>The steps to forecast, or <see langword="null"/> for the model's <see cref="ITimeSeriesForecaster.DefaultHorizon"/>.</summary>
     public int? Horizon { get; init; }
 
     /// <summary>
@@ -38,5 +38,5 @@ public sealed record TimeSeriesForecastOptions
     public int? PatchSize { get; init; }
 
     /// <summary>The random seed of sampling models, or <see langword="null"/> for a random one.</summary>
-    public int? Seed { get; init; }
+    public long? Seed { get; init; }
 }

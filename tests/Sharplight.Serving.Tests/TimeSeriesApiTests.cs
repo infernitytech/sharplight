@@ -13,7 +13,7 @@ namespace Sharplight.Serving.Tests;
 public sealed class TimeSeriesApiTests : IAsyncLifetime
 {
     private readonly FakeForecaster _bolt = new();
-    private readonly FakeForecaster _other = new();
+    private readonly FakeForecaster _other = new() { SupportsCovariates = true };
     private WebApplication _app = null!;
     private HttpClient _client = null!;
 
@@ -63,7 +63,7 @@ public sealed class TimeSeriesApiTests : IAsyncLifetime
         Assert.Equal(30, options.SampleCount);
         Assert.Equal(0.5f, options.Temperature);
         Assert.Equal(10, options.TopK);
-        Assert.Equal(42, options.Seed);
+        Assert.Equal(42L, options.Seed);
         Assert.Equal(16, options.PatchSize);
 
         Assert.Equal("timeseries.forecast", body.GetProperty("object").GetString());
@@ -124,7 +124,6 @@ public sealed class TimeSeriesApiTests : IAsyncLifetime
     [InlineData("""{"model":"bolt","series":[1],"quantile_levels":[0.5,1]}""", "quantile_levels")]
     [InlineData("""{"model":"bolt","series":[1],"samples":0}""", "samples")]
     [InlineData("""{"model":"bolt","series":[1],"temperature":0}""", "temperature")]
-    [InlineData("""{"model":"bolt","series":[1],"seed":1e12}""", "seed")]
     [InlineData("""{"model":"bolt","series":[1],"covariates":[{"name":"x"}]}""", "covariates")]
     [InlineData("""{"model":"bolt","series":[1],"patch_size":"best"}""", "patch_size")]
     public async Task InvalidRequestsAreRejectedWithTheirField(string json, string param)

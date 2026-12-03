@@ -79,14 +79,14 @@ public sealed class VideoPreviewTests
             {
                 denoising++;
                 Assert.NotNull(update.Preview);
-                Assert.Equal(latentFrames, update.Preview.Count);
-                Assert.All(update.Preview, p =>
+                Assert.Equal(latentFrames, update.Preview.Frames.Count);
+                Assert.All(update.Preview.Frames, p =>
                 {
                     Assert.Equal(width / spatial, p.Width);
                     Assert.Equal(height / spatial, p.Height);
                 });
                 // Not a flat image: the factors see the latents.
-                Assert.True(update.Preview[0].Rgb.ToArray().Distinct().Count() > 1, $"{family}: flat preview");
+                Assert.True(update.Preview.Frames[0].Rgb.ToArray().Distinct().Count() > 1, $"{family}: flat preview");
             }
 
             result ??= update.Result;
@@ -94,6 +94,6 @@ public sealed class VideoPreviewTests
 
         Assert.True(denoising >= 2, $"{family}: {denoising} denoising updates");
         Assert.NotNull(result);
-        Assert.Equal(frames, result.Frames.Count);
+        Assert.Equal(frames, result.Video.Frames.Count);
     }
 }

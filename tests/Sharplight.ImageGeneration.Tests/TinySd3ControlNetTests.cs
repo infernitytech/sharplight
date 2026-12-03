@@ -61,8 +61,8 @@ public sealed class TinySd3ControlNetTests
         string baseFolder, string label, double minPsnr = 40)
     {
         using var generator = Env.Clients.Create<IImageGenerator>(model);
-        Assert.True(generator.Defaults.ControlNet);
-        Assert.Equal(folder == Inpaint, generator.Defaults.InpaintingControlNet);
+        Assert.True(generator.Capabilities.SupportsControl);
+        Assert.Equal(folder == Inpaint, generator.Capabilities.SupportsInpaintingControl);
         int width = index.GetProperty("width").GetInt32();
         int height = index.GetProperty("height").GetInt32();
         var result = await generator.GenerateAsync(request with { Prompt = index.GetProperty("prompt").GetString()! }, options with
@@ -99,12 +99,14 @@ public sealed class TinySd3ControlNetTests
         Assert.Equal([DiffusionGraphs.DenoiseControl], component.Graphs);
         Assert.True(component.ConfigValue(DiffusionGraphs.ControlLatentConfigKey, false));
         Assert.Equal(1, component.ConfigValue(DiffusionGraphs.ControlNetsConfigKey, 0));
-        await Check(model, folder, index, new ImageGenerationRequest { Prompt = "", ControlImage = Control(folder) }, new ImageGenerationOptions
+        var control = new ControlCondition(Control(folder))
         {
-            ControlScale = settings.GetProperty("scale").GetSingle(),
-            ControlStart = settings.GetProperty("start").GetSingle(),
-            ControlEnd = settings.GetProperty("end").GetSingle(),
-        }, "image_" + run, folder, $"SD3 ControlNet {kind} {run} on {device}");
+            Scale = settings.GetProperty("scale").GetSingle(),
+            Start = settings.GetProperty("start").GetSingle(),
+            End = settings.GetProperty("end").GetSingle(),
+        };
+        await Check(model, folder, index, new ImageGenerationRequest { Prompt = "", Controls = [control] }, new ImageGenerationOptions(),
+            "image_" + run, folder, $"SD3 ControlNet {kind} {run} on {device}");
     }
 
     public static TheoryData<string, string> InpaintCases()
@@ -133,13 +135,16 @@ public sealed class TinySd3ControlNetTests
         var index = document.RootElement;
         var settings = index.GetProperty(run);
         using var model = Env.Load(Sd3, slot, new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Inpaint });
-        await Check(model, Inpaint, index, new ImageGenerationRequest { Prompt = "", Image = Control(Inpaint, "image"), Mask = Control(Inpaint, "mask") },
-            new ImageGenerationOptions
-            {
-                ControlScale = settings.GetProperty("scale").GetSingle(),
-                ControlStart = settings.GetProperty("start").GetSingle(),
-                ControlEnd = settings.GetProperty("end").GetSingle(),
-            }, "image_" + run, Inpaint, $"SD3 inpainting ControlNet {run} on {device}", minPsnr: 60);
+        // The condition repeats the image to inpaint to set the ControlNet's scale and step range.
+        var image = Control(Inpaint, "image");
+        var control = new ControlCondition(image)
+        {
+            Scale = settings.GetProperty("scale").GetSingle(),
+            Start = settings.GetProperty("start").GetSingle(),
+            End = settings.GetProperty("end").GetSingle(),
+        };
+        await Check(model, Inpaint, index, new ImageGenerationRequest { Prompt = "", Image = image, Mask = Control(Inpaint, "mask"), Controls = [control] },
+            new ImageGenerationOptions(), "image_" + run, Inpaint, $"SD3 inpainting ControlNet {run} on {device}", minPsnr: 60);
     }
 
     /// <summary>An inpainting ControlNet refuses a control image (it takes Image + Mask) and a place in a multi-ControlNet set.</summary>
@@ -152,15 +157,16 @@ public sealed class TinySd3ControlNetTests
         {
             using var generator = Env.Clients.Create<IImageGenerator>(model);
             // Front ends read it to offer image + mask instead of a control image (#986).
-            Assert.True(generator.Defaults.ControlNet);
-            Assert.True(generator.Defaults.InpaintingControlNet);
+            Assert.True(generator.Capabilities.SupportsControl);
+            Assert.True(generator.Capabilities.SupportsInpaintingControl);
             var image = Control(Inpaint, "image");
             var options = new ImageGenerationOptions { Width = image.Width, Height = image.Height, Steps = 1 };
             var alone = await Assert.ThrowsAsync<ArgumentException>(async () => await generator.GenerateAsync(
-                new ImageGenerationRequest { Prompt = "x", ControlImage = image }, options, TestContext.Current.CancellationToken));
+                new ImageGenerationRequest { Prompt = "x", Controls = [new ControlCondition(image)] }, options, TestContext.Current.CancellationToken));
             Assert.Contains("inpainting ControlNet", alone.Message, StringComparison.Ordinal);
             var both = await Assert.ThrowsAsync<ArgumentException>(async () => await generator.GenerateAsync(
-                new ImageGenerationRequest { Prompt = "x", Image = image, Mask = Control(Inpaint, "mask"), ControlImage = image }, options, TestContext.Current.CancellationToken));
+                new ImageGenerationRequest { Prompt = "x", Image = image, Mask = Control(Inpaint, "mask"), Controls = [new ControlCondition(Control(Inpaint, "image"))] },
+                options, TestContext.Current.CancellationToken));
             Assert.Contains("inpainting ControlNet", both.Message, StringComparison.Ordinal);
         }
 

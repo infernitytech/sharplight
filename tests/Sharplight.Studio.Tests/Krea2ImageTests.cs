@@ -1,3 +1,4 @@
+using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
@@ -116,6 +117,6 @@ public sealed class Krea2ImageTests
         await item.Completion.WaitAsync(TimeSpan.FromMinutes(10), ct);
         Assert.True(item.Status == RunStatus.Completed, item.Detail);
         var generated = Assert.Single(page.Images);
-        return PngCodec.Decode(generated.Png);
+        return ImageCodec.Decode(generated.Png);
     }
 }

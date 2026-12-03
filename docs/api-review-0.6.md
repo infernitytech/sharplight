@@ -201,6 +201,11 @@ from DI (`AddWavAudioCodecs`, `AddSharplightAudio`); `SpeakableText` / `Speakabl
 
 ### 6. Task clients: vision, generation, 3D, time series (#1085, high)
 
+Done in #1085 (old → new in migration.md "Vision, image / video / audio generation, 3D and time-series task clients"). Decisions: the refiner
+is a composition (`generator.WithRefiner(refiner)`), the video update's preview is a `VideoClip`, `PngCodec` only encodes and
+`Sharplight.ImageCodecs.ImageCodec` is the one decoder (returns `ImageInput`), the time-series helpers are `ForecastSeriesAsync` /
+`ForecastSeriesBatchAsync`, `ITimeSeriesForecaster.PredictionLength` is `DefaultHorizon`.
+
 - Results named as nouns (`ImageClassification`, `ObjectDetection`, `TextRecognition`, `ImageSegmentation`, `SemanticSegmentation`,
   `PanopticSegmentation`) next to `{Kind}Options` → `{Kind}Result`; `IMeshGenerator` returns a bare `Mesh3D` (no seed) and the embedders a
   bare vector → result records.
@@ -238,8 +243,8 @@ Done in #1086 (old → new in migration.md "Embeddings, reranking, classificatio
 (`Embeddings`, `Predictions`, `Entities`, `Scores`), `TokenCount` on a per-input result and `TokenCounts` + `TotalTokens` on a batch result
 (classifiers keep returning one result per text); `TextEntity` replaces both entity records; named prompts only (`Prompt`), literal text goes
 in the input; query vs document is `EmbeddingInputType? InputType` on all three embedder options; the embedders expose `Tokenizer`;
-`SparseVector` copies spans; `ISpanScorer` is a task client (kind `span-scoring`, `AddSpanScorer`, hosted as a `TaskModel` model; no HTTP route
-yet), its graph bounds (64 questions, 512 options) are fixed instead of `SpanScorerLoadOptions`; the tokenized prompt types are internal and
+`SparseVector` copies spans; `ISpanScorer` is a task client (kind `span-scoring`, `AddSpanScorer`, hosted as a `TaskModel` model; served on
+`POST /v1/score/spans` since #1115), its graph bounds (64 questions, 512 options) are fixed instead of `SpanScorerLoadOptions`; the tokenized prompt types are internal and
 `SpanQuestionKind` is `QuestionKind`; the encoder load defaults come from `TaskLoadOptions.ForKind(kind)`, which the registrations, the
 hosting loader and Studio use.
 

@@ -9,7 +9,7 @@ namespace Sharplight.Video;
 /// Animated PNG (<see cref="VideoFormats.Apng"/>): lossless truecolor frames in <c>acTL</c> / <c>fcTL</c> / <c>fdAT</c> chunks. After the first
 /// frame only the changed rectangle of each frame is stored. The file is a valid PNG, so viewers without APNG support show the first frame.
 /// </summary>
-public sealed class ApngVideoEncoder : IVideoEncoder
+internal sealed class ApngVideoEncoder : IVideoEncoder
 {
     /// <inheritdoc />
     public string Format => VideoFormats.Apng;

@@ -204,11 +204,20 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
 
     /// <inheritdoc/>
     public ImageGenerationDefaults Defaults => new(_nativeWidth, _nativeHeight, _defaultSteps, _defaultGuidance, _schedule.Sampler,
-        _classifierFree && !_embeddedGuidance, _maxReferences, _defaultImageGuidance, Aesthetic ? DefaultAestheticScore : 0f, _tinyDecoder, _controlNet)
+        _defaultImageGuidance, Aesthetic ? DefaultAestheticScore : 0f);
+
+    /// <inheritdoc/>
+    public ImageGenerationCapabilities Capabilities => new()
     {
+        SupportsClassifierFreeGuidance = _classifierFree && !_embeddedGuidance,
+        MaxReferenceImages = _maxReferences,
+        SupportsImageGuidance = _conditionMode == DiffusionConfigKeys.ConditionImage,
+        SupportsAestheticScore = Aesthetic,
+        SupportsTinyAutoencoder = _tinyDecoder,
+        SupportsControl = _controlNet,
         ControlNets = _controlNet ? Math.Max(1, _controlNets) : 0,
         ControlModes = _controlModes,
-        InpaintingControlNet = _controlNet && InpaintingControlNet,
+        SupportsInpaintingControl = _controlNet && InpaintingControlNet,
     };
 
     /// <inheritdoc/>
@@ -240,17 +249,25 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     /// </remarks>
     public IAsyncEnumerable<ImageGenerationUpdate> GenerateStreamingAsync(ImageGenerationRequest request, ImageGenerationOptions? options = null,
         CancellationToken cancellationToken = default)
-        => BackgroundCompute.StreamAsync(token => GenerateGatedAsync(request, options, token), cancellationToken);
+        => GenerateStreamingAsync(request, options, null, cancellationToken);
+
+    /// <summary>
+    /// <see cref="GenerateStreamingAsync(ImageGenerationRequest, ImageGenerationOptions?, CancellationToken)"/> with a second generator that
+    /// finishes the denoising (<see cref="RefinedImageGenerator"/>), or <see langword="null"/> for none.
+    /// </summary>
+    internal IAsyncEnumerable<ImageGenerationUpdate> GenerateStreamingAsync(ImageGenerationRequest request, ImageGenerationOptions? options,
+        LatentDiffusionGenerator? refiner, CancellationToken cancellationToken)
+        => BackgroundCompute.StreamAsync(token => GenerateGatedAsync(request, options, refiner, token), cancellationToken);
 
     private async IAsyncEnumerable<ImageGenerationUpdate> GenerateGatedAsync(ImageGenerationRequest request, ImageGenerationOptions? options,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        LatentDiffusionGenerator? refiner, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await foreach (var update in GenerateCoreAsync(request, options, cancellationToken).ConfigureAwait(false))
+            await foreach (var update in GenerateCoreAsync(request, options, refiner, cancellationToken).ConfigureAwait(false))
             {
                 yield return update;
             }
@@ -262,15 +279,17 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     }
 
     private async IAsyncEnumerable<ImageGenerationUpdate> GenerateCoreAsync(ImageGenerationRequest request, ImageGenerationOptions? options,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        LatentDiffusionGenerator? refiner, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var run = Plan(request, options ?? ImageGenerationOptions.Default);
+        options ??= ImageGenerationOptions.Default;
+        var run = Plan(request, options);
+        float strength = request.Strength ?? ImageGenerationRequest.DefaultStrength;
         var context = await Task.Run(() => Conditioning(request, run.Rows, cancellationToken), cancellationToken).ConfigureAwait(false);
         bool imageConditioned = _conditionMode == DiffusionConfigKeys.ConditionImage;
         bool inpaintConditioned = _conditionMode == DiffusionConfigKeys.ConditionInpaint;
         // InstructPix2Pix starts from pure noise (its image enters as extra channels); an inpainting UNet at full strength does as well.
         // So does an inpainting ControlNet (the image and mask are its input; diffusers' StableDiffusion3ControlNetInpaintingPipeline).
-        bool startsFromImage = request.Image is not null && !imageConditioned && !(inpaintConditioned && request.Strength >= 1f) && run.ControlMask is null;
+        bool startsFromImage = request.Image is not null && !imageConditioned && !(inpaintConditioned && strength >= 1f) && run.ControlMask is null;
         var reference = request.Image is null || !(startsFromImage || inpaintConditioned && request.Mask is not null)
             ? null
             : await Task.Run(() => EncodeImage(request.Image, run, cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(false);
@@ -282,8 +301,8 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         var images = new List<ImageInput>(run.Count);
         var timesteps = CreateSampler(run).Timesteps;
         int evaluations = timesteps.Count;
-        int start = !startsFromImage ? 0 : CreateSampler(run).StartIndex(run.Steps, request.Strength);
-        var refiner = Refiner(options);
+        int start = !startsFromImage ? 0 : CreateSampler(run).StartIndex(run.Steps, strength);
+        CheckRefiner(refiner);
         float cutoff = 0f;
         ImageGenerationOptions? refinerOptions = null;
         int refinerSteps = 0;
@@ -291,7 +310,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         {
             // diffusers' denoising_end / denoising_start: both stages cut the schedule at the same training timestep; this one runs the
             // timesteps at or above it, the refiner the rest of its own schedule (the same one when both use the same sampler settings).
-            float fraction = options!.RefinerStart ?? ImageGenerationOptions.DefaultRefinerStart;
+            float fraction = options.RefinerStart ?? ImageGenerationOptions.DefaultRefinerStart;
             if (fraction is <= 0f or >= 1f)
             {
                 throw new ArgumentOutOfRangeException(nameof(options), fraction, "RefinerStart must be in (0, 1).");
@@ -306,7 +325,6 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
                 Steps = run.Steps,
                 GuidanceScale = run.Guidance,
                 Count = 1,
-                Refiner = null,
                 InitialNoise = default,
                 Seed = run.Seed,
             };
@@ -385,17 +403,17 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         yield return new ImageGenerationUpdate(total, total, new ImageGenerationResult(images, run.Seed));
     }
 
-    /// <summary>The refiner of a request (<see cref="ImageGenerationOptions.Refiner"/>), checked to continue this generator's latents.</summary>
-    private LatentDiffusionGenerator? Refiner(ImageGenerationOptions? options)
+    /// <summary>Checks that a refiner (<see cref="RefinedImageGenerator"/>) can continue this generator's latents.</summary>
+    internal void CheckRefiner(LatentDiffusionGenerator? refiner)
     {
-        if (options?.Refiner is null)
+        if (refiner is null)
         {
-            return null;
+            return;
         }
 
-        if (options.Refiner is not LatentDiffusionGenerator refiner || ReferenceEquals(refiner, this))
+        if (ReferenceEquals(refiner, this))
         {
-            throw new NotSupportedException("ImageGenerationOptions.Refiner must be another latent-diffusion generator (the SDXL refiner for the SDXL base).");
+            throw new NotSupportedException("The refiner must be another latent-diffusion generator (the SDXL refiner for the SDXL base), not the generator itself.");
         }
 
         if (refiner._latentChannels != _latentChannels || refiner._downscale != _downscale || refiner._patchSize != _patchSize
@@ -403,8 +421,6 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         {
             throw new NotSupportedException($"{refiner._model.Definition.Name} cannot refine {_model.Definition.Name}'s latents (another latent space or schedule).");
         }
-
-        return refiner;
     }
 
     /// <summary>The steps a refiner runs (<see cref="RefineAsync"/>) for a request: its schedule's timesteps below <paramref name="cutoff"/>.</summary>
@@ -416,7 +432,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
 
     /// <summary>The prompts of a request without its images (a refiner continues latents; it neither encodes nor edits an image).</summary>
     private static ImageGenerationRequest RefinerRequest(ImageGenerationRequest request)
-        => request with { Image = null, Mask = null, ReferenceImages = null, ControlImage = null, Controls = null };
+        => request with { Image = null, Mask = null, ReferenceImages = null, Controls = null };
 
     /// <summary>
     /// Continues another generator's latents as its refiner (diffusers' <c>denoising_start</c>): the timesteps of this model's schedule below
@@ -492,13 +508,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
                 : $"{_model.Definition.Name} takes at most {_maxReferences} reference image(s); {references} were given.");
         }
 
-        IReadOnlyList<ControlCondition> conditions = request.Controls is { Count: > 0 } controls ? controls
-            : request.ControlImage is null ? []
-            : [new ControlCondition(request.ControlImage)];
-        if (request.ControlImage is not null && request.Controls is { Count: > 0 })
-        {
-            throw new ArgumentException("Give either ImageGenerationRequest.ControlImage or Controls, not both.", nameof(request));
-        }
+        IReadOnlyList<ControlCondition> conditions = request.Controls ?? [];
 
         var sizeSource = request.Image ?? (references > 0 ? request.ReferenceImages![_referenceArea > 0 ? references - 1 : 0] : null) ?? conditions.FirstOrDefault()?.Image;
         int width = options.Width ?? sizeSource?.Width ?? _nativeWidth;
@@ -528,14 +538,16 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         ImageInput? controlMask = null;
         if (InpaintingControlNet && request.Mask is not null)
         {
-            // An inpainting ControlNet takes the request's image and mask as its condition.
-            if (conditions.Count > 0)
+            // An inpainting ControlNet takes the request's image and mask as its condition; one condition on that same image sets its scale and
+            // step range.
+            if (conditions.Count > 1 || conditions.Count == 1 && !ReferenceEquals(conditions[0]?.Image, request.Image))
             {
                 throw new ArgumentException($"{_model.Definition.Name}'s ControlNet is an inpainting ControlNet: give the image to inpaint as "
-                    + "ImageGenerationRequest.Image with the Mask, not a control image as well.", nameof(request));
+                    + "ImageGenerationRequest.Image with the Mask, not a control image as well (a condition may only repeat that image to set its "
+                    + "scale and step range).", nameof(request));
             }
 
-            conditions = [new ControlCondition(request.Image!)];
+            conditions = [conditions.Count == 1 ? conditions[0] : new ControlCondition(request.Image!)];
             controlMask = request.Mask;
         }
         else if (InpaintingControlNet && conditions.Count > 0)
@@ -549,8 +561,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             throw new NotSupportedException($"{_model.Definition.Name} has no ControlNet: load one as its '{DiffusionGraphs.ControlNetRole}' auxiliary source to use a control image.");
         }
 
-        CheckControlRange(options.ControlStart ?? 0f, options.ControlEnd ?? 1f, "ControlStart", "ControlEnd");
-        var resolved = ResolveControls(conditions, options);
+        var resolved = ResolveControls(conditions);
         // One ControlNet run for several conditions needs the graph built for that many passes.
         long controlPasses = _controlNets == 1 && resolved.Count > 1 ? resolved.Count : 0;
 
@@ -586,10 +597,9 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             NegativeAestheticScore = options.NegativeAestheticScore ?? DefaultNegativeAestheticScore,
             Seed = options.Seed ?? Random.Shared.NextInt64(1L << 53),
             Count = options.Count,
-            Sampler = options.Scheduler ?? _schedule.Sampler,
+            Sampler = options.Sampler ?? _schedule.Sampler,
             PreviewInterval = options.PreviewInterval,
             TinyAutoencoder = options.TinyAutoencoder,
-            ControlScale = options.ControlScale ?? 1f,
             Controls = resolved,
             ControlMask = controlMask,
             InitialNoise = options.InitialNoise,
@@ -934,7 +944,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     /// The run's control conditions with scales and modes resolved against the options and checked against the loaded ControlNets: one per
     /// condition, or for a multi-ControlNet set one per ControlNet (those without a condition idle at scale 0).
     /// </summary>
-    private List<ResolvedControl> ResolveControls(IReadOnlyList<ControlCondition> conditions, ImageGenerationOptions options)
+    private List<ResolvedControl> ResolveControls(IReadOnlyList<ControlCondition> conditions)
     {
         if (conditions.Count == 0)
         {
@@ -958,22 +968,22 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             var condition = conditions[k] ?? throw new ArgumentException("A control condition is null.", nameof(conditions));
             ArgumentNullException.ThrowIfNull(condition.Image, nameof(conditions));
             int modes = _controlModes.Length == 0 ? 0 : _controlModes[_controlNets == 1 ? 0 : k];
-            int? mode = condition.Mode ?? options.ControlMode;
+            int? mode = condition.Mode;
             if (modes > 0 && mode is null)
             {
                 throw new ArgumentException($"ControlNet {k + 1} of {_model.Definition.Name} is a union ControlNet with {modes} control modes: set "
-                    + "ImageGenerationOptions.ControlMode (or the condition's Mode) to the image's mode, as the ControlNet's model card numbers them.", nameof(options));
+                    + "the condition's Mode to the image's mode, as the ControlNet's model card numbers them.", nameof(conditions));
             }
 
             if (modes > 0 && (mode < 0 || mode >= modes))
             {
-                throw new ArgumentOutOfRangeException(nameof(options), $"Control mode {mode} is outside the union ControlNet's {modes} modes (0 to {modes - 1}).");
+                throw new ArgumentOutOfRangeException(nameof(conditions), $"Control mode {mode} is outside the union ControlNet's {modes} modes (0 to {modes - 1}).");
             }
 
-            float start = condition.Start ?? options.ControlStart ?? 0f;
-            float end = condition.End ?? options.ControlEnd ?? 1f;
+            float start = condition.Start ?? 0f;
+            float end = condition.End ?? 1f;
             CheckControlRange(start, end, $"Control condition {k + 1}'s Start", "End");
-            resolved.Add(new ResolvedControl(condition.Image, condition.Scale ?? options.ControlScale ?? 1f, modes > 0 ? mode!.Value : 0, start, end));
+            resolved.Add(new ResolvedControl(condition.Image, condition.Scale ?? 1f, modes > 0 ? mode!.Value : 0, start, end));
         }
 
         for (int k = resolved.Count; k < _controlNets; k++)

@@ -6,7 +6,7 @@ namespace Sharplight.TimeSeries;
 
 /// <summary>
 /// The built-in <see cref="ITimeSeriesForecaster"/> over the patch-quantile form of <see cref="TimeSeriesGraphs"/> (Chronos-Bolt). One pass forecasts
-/// <see cref="PredictionLength"/> steps; longer horizons follow Chronos-Bolt's pipeline: every quantile forecast of the first pass extends its own copy of the
+/// <see cref="DefaultHorizon"/> steps; longer horizons follow Chronos-Bolt's pipeline: every quantile forecast of the first pass extends its own copy of the
 /// context, each copy is forecast again, and the empirical quantiles of all those forecasts give the next block. Graphs with a series axis
 /// (<see cref="TimeSeriesGraphs.SeriesSymbol"/>) run up to <see cref="MaxSeriesPerPass"/> contexts per pass: the series of a batch request and the context copies of
 /// a long horizon; older stored graphs run one context per pass.
@@ -34,7 +34,7 @@ internal sealed class PatchQuantileForecasterClient : ITimeSeriesForecaster
         _model = model;
         var component = model.Description.Component(ModelComponentRoles.Encoder);
         ContextLength = component.ConfigValue(TimeSeriesGraphs.ContextLengthKey, 0);
-        PredictionLength = component.ConfigValue(TimeSeriesGraphs.PredictionLengthKey, 0);
+        DefaultHorizon = component.ConfigValue(TimeSeriesGraphs.PredictionLengthKey, 0);
         _patchSize = component.ConfigValue(TimeSeriesGraphs.PatchSizeKey, 0);
         _levels = TimeSeriesQuantiles.Parse(component.ConfigValue(TimeSeriesGraphs.QuantilesKey, ""));
         _patches = (ContextLength + _patchSize - 1) / _patchSize;
@@ -50,31 +50,25 @@ internal sealed class PatchQuantileForecasterClient : ITimeSeriesForecaster
 
     public int ContextLength { get; }
 
-    public int PredictionLength { get; }
+    public int DefaultHorizon { get; }
 
     public IReadOnlyList<float> QuantileLevels => _levels;
 
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public async Task<TimeSeriesForecast> ForecastAsync(ReadOnlyMemory<float> history, TimeSeriesForecastOptions? options = null,
-        CancellationToken cancellationToken = default)
-    {
-        TimeSeriesHistory.Validate(history.Span);
-        var forecasts = await ForecastBatchAsync([history], options, cancellationToken).ConfigureAwait(false);
-        return forecasts[0];
-    }
-
-    public Task<IReadOnlyList<TimeSeriesForecast>> ForecastBatchAsync(IReadOnlyList<ReadOnlyMemory<float>> histories, TimeSeriesForecastOptions? options = null,
+    public async Task<TimeSeriesForecastResult> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        TimeSeriesHistory.Validate(histories);
-        int horizon = options?.Horizon ?? PredictionLength;
+        TimeSeriesHistory.ValidateIndependent(request, Metadata.ModelName);
+        var histories = request.Targets;
+        int horizon = options?.Horizon ?? DefaultHorizon;
         ArgumentOutOfRangeException.ThrowIfLessThan(horizon, 1, nameof(options));
         var levels = TimeSeriesQuantiles.Requested(options?.QuantileLevels, _levels);
         var contexts = histories.Select(history => history.ToArray()).ToArray();
-        return BackgroundCompute.RunAsync(_gate, () => Forecast(contexts, horizon, levels, cancellationToken), cancellationToken);
+        return new TimeSeriesForecastResult(await BackgroundCompute.RunAsync(_gate, () => Forecast(contexts, horizon, levels, cancellationToken), cancellationToken)
+            .ConfigureAwait(false));
     }
 
     public void Dispose()
@@ -100,7 +94,7 @@ internal sealed class PatchQuantileForecasterClient : ITimeSeriesForecaster
         var contexts = histories.Select(history => Tail(history, ContextLength)).ToArray();
         var predictions = RunPasses(contexts, cancellationToken);
         var blocks = predictions.Select(prediction => new List<float[][]> { prediction }).ToArray();
-        int remaining = horizon - PredictionLength;
+        int remaining = horizon - DefaultHorizon;
         var copies = remaining > 0 ? new float[seriesCount * count][] : [];
         for (int s = 0; s < seriesCount && remaining > 0; s++)
         {
@@ -129,10 +123,10 @@ internal sealed class PatchQuantileForecasterClient : ITimeSeriesForecaster
                 var next = new float[count][];
                 for (int q = 0; q < count; q++)
                 {
-                    next[q] = new float[PredictionLength];
+                    next[q] = new float[DefaultHorizon];
                 }
 
-                for (int t = 0; t < PredictionLength; t++)
+                for (int t = 0; t < DefaultHorizon; t++)
                 {
                     for (int a = 0; a < count; a++)
                     {
@@ -153,7 +147,7 @@ internal sealed class PatchQuantileForecasterClient : ITimeSeriesForecaster
                 blocks[s].Add(next);
             }
 
-            remaining -= PredictionLength;
+            remaining -= DefaultHorizon;
         }
 
         var forecasts = new TimeSeriesForecast[seriesCount];
@@ -166,7 +160,7 @@ internal sealed class PatchQuantileForecasterClient : ITimeSeriesForecaster
                 native[q] = new float[horizon];
                 for (int t = 0; t < horizon; t++)
                 {
-                    native[q][t] = blocks[s][t / PredictionLength][q][t % PredictionLength];
+                    native[q][t] = blocks[s][t / DefaultHorizon][q][t % DefaultHorizon];
                 }
             }
 
@@ -179,7 +173,7 @@ internal sealed class PatchQuantileForecasterClient : ITimeSeriesForecaster
 
     private static float[] Tail(float[] values, int length) => values.Length <= length ? values : values[^length..];
 
-    // The unscaled forecast [levels][PredictionLength] of every context (each at most ContextLength observations), as many per pass as the graph takes.
+    // The unscaled forecast [levels][DefaultHorizon] of every context (each at most ContextLength observations), as many per pass as the graph takes.
     private float[][][] RunPasses(IReadOnlyList<float[]> contexts, CancellationToken cancellationToken)
     {
         var results = new float[contexts.Count][][];
@@ -246,7 +240,7 @@ internal sealed class PatchQuantileForecasterClient : ITimeSeriesForecaster
         }
 
         _compiled.Run(run);
-        int size = _levels.Length * PredictionLength;
+        int size = _levels.Length * DefaultHorizon;
         var output = new float[n * size];
         _compiled.GetOutput<float>(TimeSeriesGraphs.QuantilesOutput, output);
         for (int s = 0; s < n; s++)
@@ -255,10 +249,10 @@ internal sealed class PatchQuantileForecasterClient : ITimeSeriesForecaster
             var result = new float[_levels.Length][];
             for (int q = 0; q < _levels.Length; q++)
             {
-                result[q] = new float[PredictionLength];
-                for (int t = 0; t < PredictionLength; t++)
+                result[q] = new float[DefaultHorizon];
+                for (int t = 0; t < DefaultHorizon; t++)
                 {
-                    result[q][t] = (float)((output[(s * size) + (q * PredictionLength) + t] * scale) + loc);
+                    result[q][t] = (float)((output[(s * size) + (q * DefaultHorizon) + t] * scale) + loc);
                 }
             }
 

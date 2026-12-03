@@ -3,6 +3,7 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Tasks;
+using Sharplight.Video;
 
 namespace Sharplight.Vision.Tests;
 
@@ -222,7 +223,7 @@ public class Qwen25OmniAudioChatTests
         var original = Frames(Path.Combine(refs, name + ".video.rgb"), frameCount, width, height);
         var resized = Frames(Path.Combine(refs, name + ".video.resized.rgb"), frameCount, resizedWidth, resizedHeight);
         var p = images.Encoder.Parameters;
-        var slicesFromOriginal = images.Encoder.Preprocessor.ProcessVideo(new VideoInput(original, v.GetProperty("fps").GetDouble())).Slices;
+        var slicesFromOriginal = images.Encoder.Preprocessor.ProcessVideo(new VideoClip(original, v.GetProperty("fps").GetDouble())).Slices;
         Assert.All(slicesFromOriginal, s => Assert.Equal((resizedWidth, resizedHeight), (s.Width, s.Height)));
         int differing = 0;
         int largest = 0;
@@ -244,7 +245,7 @@ public class Qwen25OmniAudioChatTests
         Assert.True(largest <= 2 && share < 0.05, $"resized frames differ in {share:P2} of the bytes, by up to {largest}");
 
         // The rest runs on the processor's resized frames, so the tower and the answer see the same pixels as the reference.
-        var video = new VideoInput(resized, v.GetProperty("fps").GetDouble())
+        var video = new VideoClip(resized, v.GetProperty("fps").GetDouble())
         {
             Audio = inVideo ? Sharplight.Audio.WavFile.Read(new MemoryStream(File.ReadAllBytes(Path.Combine(refs, name + ".wav")))) : null,
         };

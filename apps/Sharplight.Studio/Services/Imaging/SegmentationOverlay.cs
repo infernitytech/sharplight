@@ -22,9 +22,10 @@ internal static class SegmentationOverlay
         var rgb = image.Rgb.ToArray();
         if (mask is not null && mask.Width == image.Width && mask.Height == image.Height)
         {
-            for (int i = 0; i < mask.Pixels.Length; i++)
+            var pixels = mask.Pixels.Span;
+            for (int i = 0; i < pixels.Length; i++)
             {
-                if (!mask.Pixels[i])
+                if (!pixels[i])
                 {
                     continue;
                 }

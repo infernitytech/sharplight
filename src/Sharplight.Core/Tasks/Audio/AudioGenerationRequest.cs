@@ -7,14 +7,14 @@ public sealed record AudioGenerationRequest
     public required string Prompt { get; init; }
 
     /// <summary>
-    /// What the audio should not sound like (the unconditional side of classifier-free guidance), for models with <see cref="AudioGenerationDefaults.SupportsNegativePrompt"/>;
+    /// What the audio should not sound like (the unconditional side of classifier-free guidance), for models with <see cref="AudioGenerationCapabilities.SupportsNegativePrompt"/>;
     /// <see langword="null"/> guides away from the model's empty conditioning.
     /// </summary>
     public string? NegativePrompt { get; init; }
 
     /// <summary>
     /// The lyrics of a song with the section tags of the model (<c>[verse]</c>, <c>[chorus]</c>), or <c>[Instrumental]</c> / <see langword="null"/> for none; for
-    /// models with <see cref="AudioGenerationDefaults.SupportsLyrics"/>.
+    /// models with <see cref="AudioGenerationCapabilities.SupportsLyrics"/>.
     /// </summary>
     public string? Lyrics { get; init; }
 

@@ -1,3 +1,5 @@
+using Sharplight.Video;
+
 namespace Sharplight.Llm.Serving.Chat;
 
 /// <summary>Settings of a <see cref="ModelService"/>: reported model name, defaults and chat-template / tool-format overrides.</summary>
@@ -25,7 +27,7 @@ public sealed class ModelServiceOptions
     /// Decodes the encoded files of video parts (<see cref="VideoData.Bytes"/>, e.g. MP4) into frames sampled for the model (and the audio track) for a model
     /// served with video input; null: only parts with decoded <see cref="VideoData.Frames"/> are accepted.
     /// </summary>
-    public Func<VideoData, Vision.VideoInput>? VideoDecoder { get; set; }
+    public Func<VideoData, VideoClip>? VideoDecoder { get; set; }
     /// <summary>
     /// Default of <see cref="Structured.OutputFormat.AddsPromptHint"/>: requests with a JSON response format append its instruction
     /// (<see cref="Structured.OutputFormat.PromptHint"/>) to the system prompt (default true; the grammar enforces the format either way).

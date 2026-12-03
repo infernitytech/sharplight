@@ -42,14 +42,6 @@ public sealed class VideoEncoderCatalog
         return Pick(e => e.FileExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase), out encoder);
     }
 
-    /// <summary>Finds the available encoder for a file name by its extension.</summary>
-    /// <param name="path">A file name or path.</param>
-    /// <returns>The encoder, or <see langword="null"/> when none is available for the extension.</returns>
-    public IVideoEncoder? FindForPath(string path)
-    {
-        return TryFindForPath(path, out IVideoEncoder? encoder) ? encoder : null;
-    }
-
     /// <summary>Encodes the clip to a file, choosing the format by the file extension.</summary>
     /// <param name="clip">The clip.</param>
     /// <param name="path">The file (created or overwritten); its extension selects the format.</param>

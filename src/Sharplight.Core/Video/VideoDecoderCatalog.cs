@@ -29,7 +29,7 @@ public sealed class VideoDecoderCatalog
     /// <summary>The first available decoder.</summary>
     /// <param name="decoder">The decoder when one is available.</param>
     /// <returns>Whether one is available.</returns>
-    public bool TryGet([NotNullWhen(true)] out IVideoDecoder? decoder)
+    public bool TryFind([NotNullWhen(true)] out IVideoDecoder? decoder)
     {
         decoder = _decoders.FirstOrDefault(d => d.IsAvailable);
         return decoder is not null;
@@ -45,7 +45,7 @@ public sealed class VideoDecoderCatalog
     public async Task<VideoClip> ReadClipAsync(string path, VideoDecodeOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
-        if (!TryGet(out IVideoDecoder? decoder))
+        if (!TryFind(out IVideoDecoder? decoder))
         {
             throw new PlatformNotSupportedException("No video decoder is available (the bundled FFmpeg libraries were not found).");
         }

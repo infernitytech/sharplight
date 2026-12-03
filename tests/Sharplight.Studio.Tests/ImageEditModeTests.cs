@@ -1,3 +1,4 @@
+using Sharplight.ImageCodecs;
 using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
@@ -144,6 +145,6 @@ public sealed class ImageEditModeTests
         var item = page.Queue.Items.Skip(before).Single();
         await item.Completion.WaitAsync(TimeSpan.FromMinutes(5), ct);
         Assert.True(item.Status == RunStatus.Completed, item.Detail);
-        return PngCodec.Decode(Assert.Single(page.Images).Png);
+        return ImageCodec.Decode(Assert.Single(page.Images).Png);
     }
 }

@@ -1,7 +1,7 @@
 namespace Sharplight.Vision;
 
 /// <summary>An image converted to the inputs of the vision-encode graph (see <see cref="VisionParameters"/>).</summary>
-public sealed class PreprocessedImage
+internal sealed class PreprocessedImage
 {
     /// <summary>Size of the resized image in pixels.</summary>
     public required int Width { get; init; }
