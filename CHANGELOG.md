@@ -15,6 +15,10 @@ Metal prompt attention without K / V staging (#910, docs/macos.md "`fm` without 
   steps) with 32-key tiles, and above head size 256 an f16 copy of the queries. Profiled pp2048 attention: Gemma 4 12B q8_0 329 → 262 ms,
   Llama-3.1-8B q8_0 240 → 133 ms (benchmarks §348). `SHARPLIGHT_ATTN_FM_TM_KVDEV=0` / `SHARPLIGHT_ATTN_FM_TM_KVCONV=0` restore staging.
 
+MiniCPM-o 4.5 voices in Studio (#1205, docs/studio.md): the Audio page offers token2wav's voices and the saved ones for its round trip and
+  creates or deletes voices from the input recording; the chat picks, creates and deletes the chat model's own voices, saved in Studio's voice
+  library. New `IVoicedAudioCodec` (`GetService` on a codec): decode in a chosen voice and add saved voices streamed from a `VoiceLibrary`.
+
 Studio chat in MiniCPM-o's own voice (#1180, docs/studio.md "Read aloud"): a chat model with speech companions (`tts/` + `token2wav-gguf/`)
   reads its answers aloud itself, with no text-to-speech model needed. The request carries the spoken answer (`ChatRequest.Speech`), and the
   audio from token2wav plays once the text is complete.

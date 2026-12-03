@@ -2599,6 +2599,9 @@ made for another number of flow steps does not fit and is refused. The chat spee
 `VoiceArchitecture`) saves its voices to `ChatModelOptions.VoiceLibrary` and speaks with the library's voices by name; HTTP: `/v1/audio/voices`
 (docs/api-overview.md "Saved voices over HTTP"). A GGUF voice file (`voices/{name}/*` picked up by the importer) and `.slm` voice attachments were
 left out: the profile carries the same tensors under the same names.
+The public face of the codec's voices is `IVoicedAudioCodec` (`GetService`; #1205): `DefaultVoice`, `Voices`, `BuiltInVoices`, `VoiceArchitecture`,
+`DecodeAsync(codes, voice)` (`IAudioCodec.DecodeAsync` decodes in the default voice), `AddVoice(library, name)` and `RemoveVoice`. Studio's Audio page and
+chat use it and `IChatSpeechOutput` to create, list, pick and delete these voices (docs/studio.md).
 
 Checked by `MiniCpmoToken2WavSavedVoiceTests` (TextToSpeech.Tests, CPU, GGUF set only): the built-in voice's profile equals `prompt_cache.gguf`, and the
 built-in voice and a voice from a 30-token prompt decode bit-identically after a round trip through the library (streamed) and through a profile in
