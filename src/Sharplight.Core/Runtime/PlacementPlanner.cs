@@ -928,13 +928,10 @@ public static class PlacementPlanner
         long weights = 0;
         long states = 0;
         long kvStates = 0;
-        long maxOut = 0;
-        long maxNode = 0;
         var seenW = new HashSet<WeightInfo>();
         var seenS = new HashSet<StateDefinition>();
         foreach (var n in graph.Nodes)
         {
-            long nodeBytes = 0;
             foreach (var v in n.Inputs)
             {
                 if (v.Weight is { } w && seenW.Add(w))
@@ -957,28 +954,57 @@ public static class PlacementPlanner
                     }
                 }
             }
+        }
+
+        // Activations: the liveness-packed arena (EstimateArena), the buffers of the graph's inputs and outputs (the logits), and, since device
+        // memory is sub-allocated from 256 MiB blocks (the last one is partly empty) and big models need a little extra scratch, the granule
+        // and a few percent of the resident size. Shared KV caches are a few large buffers that need no scratch of their own, so they stay
+        // out of that share: counted in, a 92 GB default pool of 256 slots (Qwen3-8B-FP8, 2,560 tokens each) added 3.7 GB of activations
+        // where 0.55 GB were used, and the pool shrunk to fit then left 7 GB free (benchmarks.md §105).
+        long io = graph.Inputs.Concat(graph.Outputs.Values).Distinct().Where(v => v.Kind == ValueKind.Input || v.Kind == ValueKind.Intermediate)
+            .Where(v => v.Type.Kind != DataTypeKind.String).Sum(v => ValueBytes(v, options));
+        long act = EstimateArena(graph, options) + io + (256L << 20) + (weights + states - kvStates) / 25;
+        return new ModelFootprint(weights, states, act);
+    }
+
+    /// <summary>
+    /// Bytes of the activation arena a GPU lowering of <paramref name="graph"/> allocates with <paramref name="options"/> (one buffer: on a device
+    /// with a small largest allocation it bounds the rows per pass), from the peak of the values alive at once in graph order
+    /// (<see cref="ActivationLiveness"/>). The lowered arena holds kernel scratch next to the values (half-precision and dense copies of GEMM
+    /// inputs, split-K workspace) and reuses freed bytes a dependency level late: on the Q4_K_M GGUFs of Llama-3.2-3B, Qwen3-4B and Gemma 3 1B
+    /// at 512 and 2048 rows it measured 1.21-1.33 times the live peak on the Android Adreno Vulkan profile, 1.21-1.37 on Apple family 10 and
+    /// 1.41-1.43 on the RTX 4090 CUDA profile (#1153; the earlier bound of four largest outputs counted 4-30 times the arena), so 1.5 times
+    /// covers them. Routed experts add sorted expert rows: 2.5-2.8 times on CUDA (<see cref="ArenaPerLiveBytesTenths"/>), so such graphs count
+    /// three times. Two largest intermediate values are the floor for graphs with one dominant node (a node's input and output plus a dense copy).
+    /// </summary>
+    internal static long EstimateArena(ComputeGraph graph, CompileOptions options)
+    {
+        // Graph outputs have buffers of their own (Estimate counts them with the inputs).
+        var graphOutputs = graph.Outputs.Values.ToHashSet();
+        long maxOut = 0;
+        foreach (var n in graph.Nodes)
+        {
             if (n.Op.Category == OpCategory.View)
             {
                 continue;
             }
 
-            foreach (var o in n.Outputs)
+            foreach (var o in n.Outputs.Where(o => !graphOutputs.Contains(o)))
             {
-                long b = ValueBytes(o, options);
-                nodeBytes += b;
-                maxOut = Math.Max(maxOut, b);
+                maxOut = Math.Max(maxOut, ValueBytes(o, options));
             }
-            maxNode = Math.Max(maxNode, nodeBytes);
         }
-        // Activations live in a liveness-packed arena plus staging copies of the inputs/outputs; a few times the largest node
-        // output (matmul in/out, residual, norm) covers the arena. Device memory is sub-allocated from 256 MiB blocks (the last one
-        // is partly empty) and big models need a little extra scratch, hence the granule and a few percent of the resident size. Shared
-        // KV caches are a few large buffers that need no scratch of their own, so they stay out of that share: counted in, a 92 GB
-        // default pool of 256 slots (Qwen3-8B-FP8, 2,560 tokens each) added 3.7 GB of activations where 0.55 GB were used, and the
-        // pool shrunk to fit then left 7 GB free (benchmarks.md §105).
-        long act = 4 * maxOut + (256L << 20) + (weights + states - kvStates) / 25;
-        return new ModelFootprint(weights, states, act);
+
+        long live = ActivationLiveness.PeakBytes(graph, options);
+        long tenths = graph.Nodes.Any(IsRoutedExpertProduct) ? ArenaPerLiveBytesTenthsWithExperts : ArenaPerLiveBytesTenthsDense;
+        return Math.Max(live * tenths / 10, 2 * maxOut);
     }
+
+    /// <summary>Lowered arena per live byte of a graph without routed experts, in tenths (<see cref="EstimateArena"/>).</summary>
+    private const long ArenaPerLiveBytesTenthsDense = 15;
+
+    /// <summary>Lowered arena per live byte of a graph with routed experts, in tenths (<see cref="EstimateArena"/>).</summary>
+    private const long ArenaPerLiveBytesTenthsWithExperts = 30;
 
     internal static long ValueBytes(Value v, CompileOptions o)
     {

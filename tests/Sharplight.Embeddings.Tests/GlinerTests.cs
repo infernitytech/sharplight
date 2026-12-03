@@ -468,6 +468,25 @@ public class GlinerTests
     }
 
     [Fact]
+    public void Gpu_type_ties_are_accepted_for_span_models()
+    {
+        // #1027: Vulkan on an RTX 4090 labels the tiny random span model's "Portugal." (words 15-16) location where the reference says date;
+        // the three types score 0.77313 / 0.77321 / 0.77320 there, so the GPU branch must accept it, but not a moved span.
+        var reference = Env.Reference("gliner-tiny-random-gliner");
+        var c = reference.GetProperty("cases").EnumerateArray().First(c => c.GetProperty("text").GetString()!.Contains("Portugal", StringComparison.Ordinal));
+        string text = c.GetProperty("text").GetString()!;
+        var labels = c.GetProperty("labels").EnumerateArray().Select(l => l.GetString()!).ToList();
+        var expected = c.GetProperty("entities").GetProperty("0.5/flat").EnumerateArray().ToList();
+        List<TextEntity> Actual(Func<int, TextEntity, TextEntity> change) => expected.Select((e, i) => change(i, new TextEntity(e.GetProperty("label").GetString()!,
+            e.GetProperty("score").GetSingle(), e.GetProperty("text").GetString()!, e.GetProperty("start").GetInt32(), e.GetProperty("end").GetInt32()))).ToList();
+        int portugal = expected.FindIndex(e => e.GetProperty("text").GetString() == "Portugal.");
+        Assert.Equal("date", expected[portugal].GetProperty("label").GetString());
+
+        Assert.True(TypeTiesOnly(c, text, labels, expected, Actual((i, e) => i == portugal ? e with { Label = "location" } : e), tokenLevel: false));
+        Assert.False(TypeTiesOnly(c, text, labels, expected, Actual((i, e) => i == portugal ? e with { End = e.End - 1 } : e), tokenLevel: false));
+    }
+
+    [Fact]
     public void Greedy_decoding_keeps_the_best_spans_without_overlap()
     {
         // 3 words, widths up to 2, 2 types: spans (0,0) (0,1) (1,1) (1,2) (2,2).

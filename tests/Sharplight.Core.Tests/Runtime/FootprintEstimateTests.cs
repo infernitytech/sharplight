@@ -8,7 +8,8 @@ namespace Sharplight.Core.Tests.Runtime;
 
 /// <summary>
 /// <see cref="PlacementPlanner.Estimate"/>: the activation bound of a decoder does not grow with the shared KV cache, whose few large
-/// buffers need no scratch of their own (a share of a 92 GB default pool made the host shrink the pool too far, benchmarks.md §105).
+/// buffers need no scratch of their own (a share of a 92 GB default pool made the host shrink the pool too far, benchmarks.md §105);
+/// the arena part is the peak of the values alive at once, views keeping their sources alive (#1153).
 /// </summary>
 public sealed class FootprintEstimateTests
 {
@@ -22,6 +23,25 @@ public sealed class FootprintEstimateTests
 
         Assert.Equal(1024L * 1024 / 1024 * small.StateBytes, large.StateBytes);
         Assert.Equal(small.ActivationBytes, large.ActivationBytes);
+    }
+
+    [Fact]
+    public void ArenaIsThePeakOfLiveValues()
+    {
+        // a and b (4 KiB each) stay alive through their reshapes until c (4 KiB) reads both; d is the graph output (a buffer of its own).
+        var b = new GraphBuilder("chain", _ => null);
+        var x = b.Input("x", InputRole.Other, DataType.F32, new Shape(64, 16));
+        var a = b.Silu(x);
+        var bb = b.Silu(a);
+        var c = b.Add(b.Reshape(bb, 1024), b.Reshape(a, 1024));
+        b.Output("d", b.Silu(c));
+        var graph = b.Build();
+        var options = new CompileOptions { MaxTokens = 1, ContextLength = 1 };
+
+        Assert.Equal(3 * 4096, ActivationLiveness.PeakBytes(graph, options));
+        Assert.Equal(3 * 4096 * 3 / 2, PlacementPlanner.EstimateArena(graph, options));
+        // The input x and the output d (4 KiB each), the arena, the 256 MiB granule.
+        Assert.Equal(2 * 4096 + (3 * 4096 * 3 / 2) + (256L << 20), PlacementPlanner.Estimate(graph, options).ActivationBytes);
     }
 
     private static ComputeGraph CachedAttention()

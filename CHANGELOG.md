@@ -14,6 +14,17 @@ GLiNER batching (#1015, docs/model-support.md section 44): `IEntityExtractor.Ext
   passes of `extract_entities` (the BiLSTM runs per packed sequence; the `Lstm` op takes optional sequence spans on CPU and GPUs); ~4x the texts/s
   of one window per pass for short texts on a CPU. `WellKnown.EntitySpanSymbol` is replaced by `EntityGroupSymbol` / `EntityGroupRows`.
 
+MiniCPM-o 2.6 speech decoder (#995, docs/model-support.md section 12.7): the checkpoint's `tts.*` tensors (ChatTTS decoder: Llama, four codebooks,
+  DVAE) with the release's Vocos import from their own folder (`tools/fetch_minicpmo26_tts.py`) as `minicpmo_chattts`; `MiniCpmoChatTts` turns the
+  ChatTTS-tokenized text and the LLM's hidden state at `<|spk|>` into 24 kHz audio (greedy codes, mel and audio equal to openbmb's remote code). HF
+  WordPiece tokenizers keep added tokens whose ids lie past the vocabulary. Not yet wired into chat speech output (#1162).
+
+Activation estimate (#1153, docs/hardware.md "Activations and states are not split"): `ModelFootprint.ActivationBytes` (`EstimateFootprint`,
+  fits, automatic rows per pass) counts the liveness-packed arena the GPU lowerings allocate (1.1-1.25x it on Vulkan / Metal / CUDA profiles)
+  instead of four largest outputs, and the automatic rows per pass count one logits row per slot. Phones and other 1 GiB-allocation devices get
+  2048 automatic rows per pass instead of 512, and the rows-per-pass choice no longer counts GiBs of logits that no decoder allocates
+  (Gemma 3 1B at 2048 rows: 8.3 GiB of estimated activations against a 207 MiB arena).
+
 `ImageInput` → `RgbImage` (#1092, API review area 13): the RGB image type of the task layer is also the type of results, so it is named
   for what it is; `PlanarImage`'s converters are `RgbImage.FromPlanar` / `ToPlanar` (docs/migration.md "0.5 → 0.6").
 
