@@ -40,7 +40,7 @@ internal sealed class PatchDecoderForecasterClient : ITimeSeriesForecaster
         _model = model;
         var component = model.Description.Component(ModelComponentRoles.Decoder);
         ContextLength = component.ConfigValue(TimeSeriesGraphs.ContextLengthKey, 0);
-        PredictionLength = component.ConfigValue(TimeSeriesGraphs.PredictionLengthKey, 0);
+        DefaultHorizon = component.ConfigValue(TimeSeriesGraphs.PredictionLengthKey, 0);
         _patchSize = component.ConfigValue(TimeSeriesGraphs.PatchSizeKey, 0);
         _sequenceLimit = component.ConfigValue(TimeSeriesGraphs.SequenceLimitKey, ContextLength);
         _levels = TimeSeriesQuantiles.Parse(component.ConfigValue(TimeSeriesGraphs.QuantilesKey, ""));
@@ -64,18 +64,32 @@ internal sealed class PatchDecoderForecasterClient : ITimeSeriesForecaster
 
     public int ContextLength { get; }
 
-    public int PredictionLength { get; }
+    public int DefaultHorizon { get; }
 
     public IReadOnlyList<float> QuantileLevels => _levels;
 
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<TimeSeriesForecast> ForecastAsync(ReadOnlyMemory<float> history, TimeSeriesForecastOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<TimeSeriesForecastResult> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        TimeSeriesHistory.ValidateIndependent(request, Metadata.ModelName);
+        var forecasts = new TimeSeriesForecast[request.Targets.Count];
+        for (int i = 0; i < forecasts.Length; i++)
+        {
+            forecasts[i] = await ForecastOneAsync(request.Targets[i], options, cancellationToken).ConfigureAwait(false);
+        }
+
+        return new TimeSeriesForecastResult(forecasts);
+    }
+
+    private Task<TimeSeriesForecast> ForecastOneAsync(ReadOnlyMemory<float> history, TimeSeriesForecastOptions? options = null, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         TimeSeriesHistory.Validate(history.Span);
-        int horizon = options?.Horizon ?? PredictionLength;
+        int horizon = options?.Horizon ?? DefaultHorizon;
         ArgumentOutOfRangeException.ThrowIfLessThan(horizon, 1, nameof(options));
         var levels = TimeSeriesQuantiles.Requested(options?.QuantileLevels, _levels);
         var context = history.ToArray();
@@ -282,7 +296,7 @@ internal sealed class PatchDecoderForecasterClient : ITimeSeriesForecaster
         return (rows.ToArray(), spread);
     }
 
-    // One pass over a gap-free series: the forecast of the output patch after it in the series' units, [PredictionLength][columns], and optionally the
+    // One pass over a gap-free series: the forecast of the output patch after it in the series' units, [DefaultHorizon][columns], and optionally the
     // continuous quantile head [quantile horizon][columns].
     private (double[][] Point, double[][]? Spread) RunPass(ReadOnlySpan<double> series, bool withSpread)
     {
@@ -336,7 +350,7 @@ internal sealed class PatchDecoderForecasterClient : ITimeSeriesForecaster
         _compiled.Run(run);
         double loc = mu[^1];
         double scale = sigma[^1] < Tolerance ? 1 : sigma[^1];
-        var point = Read(TimeSeriesGraphs.PointOutput, PredictionLength, loc, scale);
+        var point = Read(TimeSeriesGraphs.PointOutput, DefaultHorizon, loc, scale);
         return (point, withSpread ? Read(TimeSeriesGraphs.QuantileSpreadOutput, _quantileHorizon, loc, scale) : null);
     }
 

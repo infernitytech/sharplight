@@ -125,6 +125,21 @@ internal static class TimeSeriesHistory
         return predictionLength;
     }
 
+    /// <summary>
+    /// Checks the request of a model that forecasts its targets independently: it needs at least one target, every target a valid history (the targets need not
+    /// be aligned), and covariates are rejected.
+    /// </summary>
+    /// <exception cref="NotSupportedException">The request has covariates.</exception>
+    public static void ValidateIndependent(TimeSeriesForecastRequest request, string modelName)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        Validate(request.Targets);
+        if (request.Covariates.Count > 0)
+        {
+            throw new NotSupportedException($"{modelName} does not take covariates; it forecasts univariate series only.");
+        }
+    }
+
     /// <summary>Checks a multivariate request for <paramref name="horizon"/> steps.</summary>
     /// <exception cref="ArgumentException">
     /// The request has no target, a target has no observed value, a series holds an infinite value, the histories differ in length, or a known future is not

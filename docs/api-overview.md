@@ -192,7 +192,7 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `multi-vector-embedding` | `IMultiVectorEmbedder` (also `ITextReranker`) | `EmbedQueriesAsync(queries)`, `EmbedDocumentsAsync(documents)`; visual models `IVisualDocumentEmbedder.EmbedImagesAsync(images)` | - | `MultiVectorEmbeddingOptions` (truncation) | `MultiVectorEmbeddingResult` (`LateInteraction.MaxSim`) |
 | `sparse-embedding` | `ISparseEmbedder` | `EmbedAsync(texts)` | - | `SparseEmbeddingOptions` (truncation, pruning) | `SparseEmbeddingResult` (`SparseVector`) |
 | `3d-generation` | `IMeshGenerator`; multi-view reconstruction models also `ISceneReconstructor` | `GenerateAsync(MeshGenerationRequest)` (an `ImageInput`, several views in `Images` up to `Capabilities.MaxImages`, and/or a prompt, see `Capabilities`); `ISceneReconstructor.ReconstructAsync` → `SceneReconstruction` (per view `ReconstructedView`: depth, world points, both confidences, `CameraParameters` with the OpenCV [R \| t], focal lengths and the pose encoding; plus the point cloud) | - (`IProgress<double>` reports the stages) | `MeshGenerationOptions` (surface grid resolution, background removal, foreground ratio; steps, guidance, seed for diffusion models; confidence percentile, point source and view fit for reconstruction models) | `Mesh3D` (positions, triangle indices or none for a point cloud, vertex colours, normals); `MeshFiles` writes PLY, OBJ and binary glTF and reads PLY. TripoSR (`triposr`, image → coloured mesh; model-support section 36), VGGT (`vggt`, 1-32 views → cameras, depth, point maps, coloured point cloud; section 42), Hunyuan3D 2.0 / 2mini / 2mv / 2.1 (`hunyuan3d`, image → uncoloured mesh by diffusion; 2mv takes up to 4 views of the object's sides, `MeshGenerationRequest.Sides` (`ObjectSide`) and per-view cut-outs `ForegroundAlphas`; section 43); TRELLIS is planned |
-| `time-series` | `ITimeSeriesForecaster` | `ForecastAsync(history)` (one univariate series, NaN = missing), `ForecastBatchAsync(histories)` | - | `TimeSeriesForecastOptions` (horizon, quantile levels; samples, temperature, top-k, seed for sampling models) | `TimeSeriesForecast` (per quantile level the forecast of every step, `Mean`) |
+| `time-series` | `ITimeSeriesForecaster` | `ForecastAsync(TimeSeriesForecastRequest)` (targets and covariates; NaN = missing), helpers `ForecastSeriesAsync(history)` and `ForecastSeriesBatchAsync(histories)` | - | `TimeSeriesForecastOptions` (horizon, quantile levels; samples, temperature, top-k, seed for sampling models) | `TimeSeriesForecast` (per quantile level the forecast of every step, `Mean`) |
 
 Conventions shared by all task clients: each is registered with `services.Add<Client>(o => ...)` (or `AddTaskClient<TClient>`), every
 method is `...Async` and takes a `CancellationToken` last; per-request options are immutable records (derive variants with `with`) whose
@@ -677,7 +677,7 @@ checkpoints (T5 configs with a `chronos_config`, so the importer tells them apar
 (`forecast`: scaled patches and the patch mask in, the scaled forecast of each of its nine quantile levels out); the host does the instance normalization and patching, so a
 history of any length up to `ContextLength` (2048) runs through the same compiled graph. Chronos is the T5 encoder-decoder of `EncoderDecoderAdapter` over 4096 value bins; the host
 mean-scales and quantizes the context, encodes it once and samples `SampleCount` paths token by token (cross-attention cached per context), and the quantiles are the samples'
-empirical quantiles. Horizons beyond `PredictionLength` (64) follow the reference pipelines (Chronos-Bolt: each quantile forecast extends its own context; Chronos: the median path
+empirical quantiles. Horizons beyond `DefaultHorizon` (64) follow the reference pipelines (Chronos-Bolt: each quantile forecast extends its own context; Chronos: the median path
 does). TimesFM 2.0 (`timesfm`) and 2.5 (`timesfm2_5`) are the third form, a decoder-only patch transformer (`patch_decoder` graph with symbolic patch rows): the host fills
 missing values, normalizes the patches (first-patch or running statistics), runs the causal graph over all patches and de-normalizes the next 128-step output patch of the
 last one; longer horizons append the point forecast and run again (TimesFM 2.5 also applies its model card's forecast flags: flip invariance, the continuous quantile head,
@@ -690,14 +690,14 @@ Chronos-2 (`chronos2`, `group_encoder` graph) forecasts several related series j
 covariates (`TimeSeriesCovariate`: past-only, or known into the future with their values over the horizon), and every layer attends along time within each
 series and across the series of the request at each step; 21 quantile levels, up to 1024 steps per pass, context 8192. Models without covariate support
 (`SupportsCovariates` false) forecast the targets of a request one by one and reject covariates. `TimeSeriesTable` reads CSV, semicolon- or tab-separated text into a time column and numeric columns.
-`ForecastBatchAsync(histories)` forecasts many independent series (any lengths) with shared options: Chronos-Bolt runs up to 64 contexts per model pass (its
+`ForecastSeriesBatchAsync(histories)` forecasts many independent series (any lengths) with shared options: Chronos-Bolt runs up to 64 contexts per model pass (its
 `forecast` graph has a symbolic series axis; long horizons batch the per-level context copies too), the other models forecast the series one after another.
 
 HTTP: `POST /v1/timeseries/forecast` (Sharplight.AspNetCore `TimeSeriesApi`; no OpenAI convention exists) takes `{ "model", "series": [[...], ...], "horizon",
 "quantile_levels", "samples", "temperature", "top_k", "seed", "patch_size" }` (missing values `null`, a flat array is one series; `"patch_size": "auto"`
 lets Moirai 1.x pick the patch size by validation loss, `TimeSeriesForecastOptions.AutoPatchSize`) and returns
 `{ "object": "timeseries.forecast", "model", "horizon", "quantile_levels", "forecasts": [{ "index", "mean", "quantiles": [per level, every step] }], "usage": { "series", "observations" } }`.
-The series go through `ForecastBatchAsync`; with `covariates` (`[{ "name", "history", "future" }]`) or `"joint": true` they are the targets of one
+The series go through `ForecastSeriesBatchAsync`; with `covariates` (`[{ "name", "history", "future" }]`) or `"joint": true` they are the targets of one
 `TimeSeriesForecastRequest`. Register forecasters with `services.AddSharplightTimeSeriesForecaster(forecaster, name)` (limits in `TimeSeriesModels`), or serve the
 host's task models (`SharplightServerOptions.ServeHostModels`; `sharplight serve --model bolt=PATH,task=time-series` turns it on; with a per-request resolver
 whose context has aliases, `SharplightRequestContext.Models`, the `model` field is an alias of a host model and other names are not served, as for every
@@ -707,7 +707,7 @@ endpoint (`SharplightEndpointOptions.TimeSeries`), `MapSharplightTimeSeries()` m
 ```csharp
 using var forecaster = provider.GetRequiredService<TaskClientProvider>().Create<ITimeSeriesForecaster>(model);
 var table = TimeSeriesTable.Load("sales.csv");
-TimeSeriesForecast forecast = await forecaster.ForecastAsync(table.Column("sales").Values, new TimeSeriesForecastOptions { Horizon = 48 });
+TimeSeriesForecast forecast = await forecaster.ForecastSeriesAsync(table.Column("sales").Values, new TimeSeriesForecastOptions { Horizon = 48 });
 IReadOnlyList<float> median = forecast.Quantile(0.5f), low = forecast.Quantile(0.1f), high = forecast.Quantile(0.9f);
 
 // Chronos-2: a target with a past-only covariate and a known-future one (its 48 values over the horizon set the horizon).

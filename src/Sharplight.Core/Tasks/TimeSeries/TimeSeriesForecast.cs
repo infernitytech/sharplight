@@ -1,6 +1,6 @@
 namespace Sharplight.TimeSeries;
 
-/// <summary>The result of <see cref="ITimeSeriesForecaster.ForecastAsync(TimeSeriesForecastRequest, TimeSeriesForecastOptions?, CancellationToken)"/>: per quantile level, one value per forecast step.</summary>
+/// <summary>The result of <see cref="ITimeSeriesForecaster.ForecastAsync"/>: per quantile level, one value per forecast step.</summary>
 /// <param name="QuantileLevels">The quantile levels, ascending.</param>
 /// <param name="Quantiles">Per level (in the order of <paramref name="QuantileLevels"/>), the forecast of every step.</param>
 /// <param name="Mean">The point forecast of every step: the mean of the samples (sampling models) or the median (quantile models).</param>

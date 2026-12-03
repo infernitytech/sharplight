@@ -5458,7 +5458,7 @@ values are 0 with a false observation flag, which is what uni2ts' imputation lea
   logits are trained biases). The host applies the domain maps and samples the mixture (Student-t, normal with scale 1e-3, negative binomial as a
   gamma-Poisson draw, log-normal), 100 paths by default (`SampleCount`), seeded with `Seed`; quantiles are the samples' empirical quantiles, the mean
   their mean. Patch size 32 by default (the notebook's), any of the five per request (`TimeSeriesForecastOptions.PatchSize`); context 1000, the whole
-  horizon (up to `maxHorizon`, 2048) in one pass, `PredictionLength` 64 is only the default horizon.
+  horizon (up to `maxHorizon`, 2048) in one pass, `DefaultHorizon` 64 is only the default horizon.
   `PatchSize = TimeSeriesForecastOptions.AutoPatchSize` (0; HTTP `"patch_size": "auto"`) is uni2ts' `patch_size="auto"`: every patch size forecasts
   the last `horizon` steps of the history's last 1000 + horizon steps from the steps before them (one extra pass per size), the host scores the
   held-out observed values with the mixture's mean negative log density (`MixtureDistribution.LogProb`: torch's Student-t, normal, log-normal and uni2ts'
@@ -5595,7 +5595,7 @@ HTTP: `POST /v1/timeseries/forecast` in Sharplight.AspNetCore (`TimeSeriesApi`, 
 `MapSharplightServer` when forecasters are registered (`AddSharplightTimeSeriesForecaster`) or the server serves the host's task models; `sharplight serve`
 serves them whenever a `task=` model is hosted (or `--on-demand`). The enterprise server does not map it (its endpoints serve chat, embedding and rerank only).
 
-Batching: `ITimeSeriesForecaster.ForecastBatchAsync(histories, options)` forecasts independent series of any lengths. Chronos-Bolt's `forecast` graph now has a
+Batching: `ITimeSeriesForecaster.ForecastSeriesBatchAsync(histories, options)` forecasts independent series of any lengths. Chronos-Bolt's `forecast` graph now has a
 symbolic series axis `S` on its inputs (`patches` [S, patches, 2p], `patch_mask` [S, patches]) and output ([S, levels, 64]): the encoder attention runs as
 [S, heads, rows, rows] batched products with the T5 position bias [heads, rows, rows] plus each series' key mask [S, 1, 1, rows]; the register and decoder-start
 rows broadcast over S. The client compiles for 9 series (the per-level context copies of one long-horizon series), grows the bound in powers of two up to 64
@@ -5626,23 +5626,23 @@ Not done (follow-ups): batching for TimesFM / Moirai / Chronos-2, the endpoint i
 `decode` graph rewritten by `TokenPathBatching` (so `.slm` packages of any age get it): the self-attention KV caches take the multi-sequence slot form
 (`CacheWrite` with the `SequenceRows` table, `CachedAttention` with the rows and `SequenceRuns` tables, attribute `slots`), while the cross-attention states,
 which `MultiSequence` cannot rewrite (a plain `Attention` reads them), stay shared and grow to N contexts × `encoder.rows`. One pass draws the next token of
-up to 64 paths (lanes, one KV slot each), of up to 8 series of a `ForecastBatchAsync` call: the first pass of a group writes the encoder rows of its series
+up to 64 paths (lanes, one KV slot each), of up to 8 series of a `ForecastSeriesBatchAsync` call: the first pass of a group writes the encoder rows of its series
 back to back, and each lane's `source_spans` row selects its own series' rows. Lanes and contexts are sized so that each adds at most 256 MiB of state
 (1 GiB on a discrete GPU since #122; at least the default sample count of lanes), capped at 256 lanes (64 before #122) and 8 contexts: chronos-t5-small gets
 256 lanes and 8 contexts everywhere, chronos-t5-base / -large 256 / 168 lanes and 8 contexts on a discrete GPU (112 / 42 lanes and 7 / 2 contexts on the CPU).
 
-Seeded sampling: every series draws from `new Random(seed)` as a single `ForecastAsync` does, hands each path of a 64-step block its own generator
+Seeded sampling: every series draws from `new Random(seed)` as a single-series `ForecastSeriesAsync` does, hands each path of a 64-step block its own generator
 (`new Random(series.Next())`, in path order), and the path draws only from that, in parallel with the other lanes. A seed therefore gives the same paths
 however the lanes are grouped into passes (lane cap, other series in the batch), up to float differences in the batched logits (none seen on the CPU),
 but not the draws of the one-path client before #116.
 
 Tests (`ChronosTests`): the greedy parity cases now run through the batched decoder (one lane); every reference case batched with the others
-(`ForecastBatchAsync`, 3 greedy paths each) matches the reference (CPU, GPU); 256 batched paths against 256 drawn one path per pass (other seeds): the
+(`ForecastSeriesBatchAsync`, 3 greedy paths each) matches the reference (CPU, GPU); 256 batched paths against 256 drawn one path per pass (other seeds): the
 largest two-sample Kolmogorov-Smirnov statistic over 12 steps is 0.094 (critical value at 1e-4: 0.2; the same statistic separates temperature 0.15 at 0.28);
 a seed gives 100 % equal paths in 1-, 7- and 64-lane passes and inside a two-series batch (a 70-step horizon, so two blocks).
 
 Speed (`Batched_sampling_speed`, explicit; chronos-t5-small, default 20 paths × 64 steps, best of 3, Ryzen 9 9950X CPU): one path per pass 2449 ms,
-batched 239 ms (10.3x). 8 series: 1849 ms one forecast after another, 1384 ms in one `ForecastBatchAsync` call (1.3x; at 64 lanes per pass the CPU
+batched 239 ms (10.3x). 8 series: 1849 ms one forecast after another, 1384 ms in one `ForecastSeriesBatchAsync` call (1.3x; at 64 lanes per pass the CPU
 matmuls are already compute bound; 2.0x with the 256-lane cap of #122, Ryzen 9 7950X under load).
 
 On a discrete NVIDIA GPU (#122, RTX 4090, `SHARPLIGHT_VK_DEVICES=0`, best of 3; all `ChronosTests` parity cases incl. the batched several-series case pass on

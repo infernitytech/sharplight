@@ -33,8 +33,8 @@ public class PackageTests
             using var b = TimeSeriesModels.Client<ITimeSeriesForecaster>(packaged);
             Assert.Equal(a.ContextLength, b.ContextLength);
             Assert.Equal(a.QuantileLevels, b.QuantileLevels);
-            var expected = await a.ForecastAsync(history, options, TestContext.Current.CancellationToken);
-            var actual = await b.ForecastAsync(history, options, TestContext.Current.CancellationToken);
+            var expected = await a.ForecastSeriesAsync(history, options, TestContext.Current.CancellationToken);
+            var actual = await b.ForecastSeriesAsync(history, options, TestContext.Current.CancellationToken);
             Assert.Equal(expected.Quantiles, actual.Quantiles);
             Assert.Equal(expected.Mean, actual.Mean);
         }
