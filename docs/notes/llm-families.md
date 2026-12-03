@@ -301,6 +301,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `qwen25_omni_reference.py ref ... --video-frames N [--audio-in-video]` (fedora-ws `~/venvs/ppocr`), artifact `models/tiny-random-qwen2_5-omni-issue-964.tar.gz`.
   Qwen2-VL / Qwen2.5-VL video (#1068, docs/model-support.md): `qwen2_vl_video_reference.py ref <tiny dir> <tiny dir>/reference-video <case> --video-frames N`
   (fedora-blackwell `~/venvs/audioref`); checkpoints from `mk_tiny_qwen2_vl.py` made before #1068 need `qwen2_vl_video_reference.py video-config <dir>` first.
+  Artifacts (#1186): `models/tiny-random-qwen2-vl-video-refs-issue-1068.tar.gz` (both tiny checkpoints with `video_preprocessor_config.json` and
+  `reference-video/`; extract into `~/models/hf`) and `refs/qwen25-vl-3b-video-refs-issue-1186.tar.gz` (Qwen2.5-VL-3B-Instruct's `reference-video/`; extract into
+  `~/models/hf/Qwen2.5-VL-3B-Instruct`). On a release folder the script renders the release's own template and, as the release ships no video processor
+  config, passes the video processor's bounds explicitly (transformers would use the image bounds); it runs `generate()` with `repetition_penalty=1.0`
+  (the releases' generation_config.json sets 1.05, which applies even without sampling). vLLM's prompt ids / positions for a reference JSON:
+  build `MULTIMODAL_REGISTRY.create_processor(ModelConfig(model=dir, mm_processor_kwargs=...))`, call it with the prompt text and
+  `(frames, metadata)`, then `Qwen2_5_VLForConditionalGeneration.get_mrope_input_positions` on a stub with `config` (`~/.venvs/vllm`, CPU only).
   transformers 5's Qwen2-VL / 2.5-VL `get_rope_index` puts the text after a video at start + max(h, w) / merge, not after its largest time position:
   compare positions with the script's `positions` (original rule), not `transformers_positions`.
   Its token2wav (#870, section 45.2): open the release folder's `spk_dict.pt` (`Qwen25OmniToken2WavImporter`) → decode-only `IAudioCodec` `Qwen25OmniToken2Wav`

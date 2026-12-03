@@ -1180,6 +1180,16 @@ A saved voice's name then works as `voice` of `/v1/audio/speech` and `audio.voic
 that name, the library's voice of its `VoiceArchitecture` is passed as `SpeechVoice.FromProfile`; a chat model's own voice (MiniCPM-o 4.5) lists the
 library's `minicpmo-token2wav` voices among its voices and streams them from the library's file (`ChatModelOptions.VoiceLibrary`, set by hosting).
 
+Multi-tenant hosts (#1206) give each request a library of its own with `SharplightRequestContext.VoiceLibrary` (from their `IModelEndpointResolver`): the three
+routes, `/v1/audio/speech` and chat `audio.voice` then use only that library, so a tenant cannot list, use or delete another's voices. A library can be bounded
+(`VoiceLibrary.MaxVoices`, `MaxBytes`; `Save` throws `VoiceLibraryFullException`, a voice of the same name is replaced and does not count twice): `POST` checks
+the bounds before the model pass and again at the save, and answers 409 `voice_library_full`. With a request library, chat models whose own voice keeps its
+voices in the model's library (MiniCPM-o 4.5, shared by every request of the model) take no voices (400). Usage is reported as `audio.voices`
+(`SharplightApiNames.AudioVoices`, all three routes); a creation carries the recording as input audio once the model has taken the voice.
+`SharplightRequestContext.SavedVoicesDisabled` (#1225) turns saved voices off for a request: the three routes are 404 and `/v1/audio/speech` / chat
+`audio.voice` resolve no saved names, also not from the application's library (`VoiceLibrary = null` alone falls back to it). A chat model's own voice
+(MiniCPM-o 4.5) still speaks the voices of its model library.
+
 ### Spoken conversation over HTTP
 
 `/v1/audio/conversation` (#876) serves `speech-to-speech` models (`ISpeechConversation`, Moshi): registered ones
@@ -1236,7 +1246,8 @@ markup and code blocks are not spoken (`SpeakableText`).
 - The model's own voice (#1058): a chat model with `ModelServiceOptions.SpeechOutput` (an `IChatSpeechOutput`) speaks itself when the request names no
   `audio.model`. That covers MiniCPM-o 4.5: hosting sets it when `tts/MiniCPM-o-4_5-tts-*.gguf` and `token2wav-gguf/` lie beside the text GGUF (the Hub
   repo's layout, `IModelImporter.FindPairedModels`, roles `AuxiliaryRoles.SpeechGenerator` / `SpeechDecoder`). Both models load on the first spoken answer,
-  on the chat model's first device, and are not counted in its footprint. `audio.voice` picks one of token2wav's prompt caches (`default`; an unknown voice
+  on the chat model's first device (its fallback device when that has no room left by then). Their memory is part of the model's requirement on that
+  device (#1187, `LlmChatModelLoader.EstimateOwnVoiceFootprint`); `ChatModelOptions.OwnVoice = false` (hosting `ownVoice`) turns them off. `audio.voice` picks one of token2wav's prompt caches (`default`; an unknown voice
   is a 400 naming the voices). In code: `var answer = await service.Options.SpeechOutput!.BeginAnswerAsync(voice)`, then submit
   `request with { Speech = answer }` (n = 1). The prompt is rendered with `use_tts_template` (it ends in `<|tts_bos|>`, thinking off) and stops at
   `<|tts_eos|>`. The engine keeps the final hidden states of the answer tokens (`GenerationRequest.HiddenStates`, a per-request sink). The TTS model
@@ -1517,7 +1528,12 @@ question; request order, yes/no as [false, true] unless the criteria describe "t
 compact JSON with sorted keys (`json.dumps(sort_keys=True, separators=(',', ':'), ensure_ascii=False)`). `DecideAsync` scores the prompts and
 returns a `DecisionAnswer` per question: the softmax over its options (`Probabilities`, model order), `Choice` and `Confidence` ((p_max - 1/n) /
 (1 - 1/n); Decision 2.0: the normalized entropy), `Score` (Σ level · p), `Legend` and `Confidence` (1 - mean distance to the mode / that of a
-uniform distribution; Decision 2.0: entropy), or `ProbabilityTrue`. The probabilities are not calibrated (temperature 1, no score biases).
+uniform distribution; Decision 2.0: entropy), or `ProbabilityTrue`. The probabilities are calibrated as llama.cpp's `/v1/systemone` does
+(#1203, `ISpanScorer.DecisionCalibration`, passed to `DecisionPrompts.Answer(format, question, options, scores, calibration)`): a score
+question with n levels first gets the model's score bias for n levels added to its scores (Decision 2.0's `score_bias.json`, GGUF
+`<arch>.decision.score_bias.<n>.<level>`), then every question's scores are divided by its temperature (GGUF `<arch>.decision.temperature.<kind>`
+or `<kind>.<bucket>`, buckets of the option count `2`, `3_5`, `6_10`, `11`; default 1) before the softmax. Models without them answer
+uncalibrated (`DecisionCalibration.None`).
 
 ```csharp
 var result = await scorer.DecideAsync(new DecisionRequest("Customer message: I was charged twice.", [
@@ -1689,11 +1705,11 @@ foreach (var set in store?.ArtifactSets ?? [])
   its settings or `CompiledModel.Compile` runs, never in option initializers.
   Where loads are configured (#497, #1081): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full` /
   `reduced`), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserve`, `splitFromLayers`, ...),
-  `audioFeatureExtraction` (`auto` / `host` / `graph`, #819) and the host-wide
+  `audioFeatureExtraction` (`auto` / `host` / `graph`, #819), `ownVoice` (`ChatModelOptions.OwnVoice`, #1187) and the host-wide
   `cpuThreads`; the CLIs' `--matrix-precision`, `--expert-read-depth`,
   `--expert-predict 0|1|2`, `--threads`, `--segment-timing`, `--audio-features` (also `sharplight-transcribe`; `serve --model` keys `precision`,
-  `expert-read-depth`, `expert-predict`, `audio-features`);
-  Studio's load options (*Matrix precision*, *Experts on disk* depth / prediction, *Audio features* for speech recognizers) and *Settings > Engine > CPU threads*.
+  `expert-read-depth`, `expert-predict`, `audio-features`, `own-voice`);
+  Studio's load options (*Matrix precision*, *Experts on disk* depth / prediction, *Audio features* for speech recognizers, *Own voice* for language models) and *Settings > Engine > CPU threads*.
   Other ways in (#494): `--toggle NAME=VALUE` of the `sharplight` CLI and the bench tools (`FeatureToggles.ParseAssignment`), Studio's *Settings > Engine >
   Engine toggles*; segment workers get the coordinator's toggles ([multinode.md](multinode.md#feature-toggles)).
 - No provider assumes a memory topology or size: memory types, staging sizes and blocks adapt to the device, and

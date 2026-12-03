@@ -36080,14 +36080,84 @@ python3 bench/results/s350/pareto.py bench/results/s350/a; python3 bench/results
 # step counts: SHARPLIGHT_SCHED_TRACE=1 on the server (stderr), ROUNDS=2 CONCS=16 bench/s16_serve.sh sharplight ... [setting]
 ```
 
-## 351. The CUDA row-form state pass on the RTX PRO 6000 (#1155, follow-up of §340): f32 cross sums are faster there (`DCR_COR16` now only on GPUs with half-rate f32 accumulation, a new `half_rate_f32_accumulation` feature for GeForce cards), and 8 warps once 4-warp blocks need a second wave — state pass at 8 x 256 rows 246 → 231 µs (Qwen3.8-27B shapes) and 106 → 74 µs (16 value heads), Qwen3.8-27B-FP8 2,048-row prompt step −1.1 ms of state pass; the chunked rule 18.3 ms per step against FlashInfer's 7.2, prefill 0.97x / serving 0.98x of vLLM 0.33 (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+## 351. The hybrid GDN layer after #1117 on Qwen3.8-27B-FP8 (#1146, follow-up of §341 / §333): `delta_chunk_qk` and the GDN out projection's `quantize_fp8` gone, 2,048-row prompt step 291.5 → 287.0 ms GPU (−1.5 %); against vLLM 0.33 prefill 0.92 → 0.96x at 2,048 tokens and 0.89 → 0.92x at 8,192, serving 0.86 → 0.98x at 16 streams and 0.93 → 0.96x at 64 (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+§341 measured #1117 on Qwen3.5-0.8B (RTX 4090), since the 27B does not fit a 24 GB GPU. This is the 27B on fedora-blackwell. Main at
+5d44be4b (Release BatchBench and CLI); "before #1117" is the same day's build of 0f2dce5e^1 (main just before the #1117 merge, so #1108 / #1116 /
+#1109 are in both). vLLM 0.33.0 in `~/.venvs/vllm`, `--gpu-memory-utilization 0.6` as in §333 (other processes held ~5 GB). Raw data:
+[`bench/results/s1146/`](../bench/results/s1146) (`prof/`, `gap_27b/`, `serve_27b/`; process names other than the engines' replaced by `other`).
+
+**The broken s1021 profile.** `bench/results/s1021/prof/sl_qwen38-27b-fp8_prompt2048.txt` held only `profile.sh: line 16: 6x8: command not
+found`. The script itself was right (it runs cleanly now): bash reads a script while it runs it, and the queued run's file changed under it
+(a checkout / edit of `profile.sh` during the queue), so bash resumed at a shifted offset in the middle of `--mixed 0+256x8`. The script body
+is now one `{ …; exit; }` block that bash parses before it runs anything, and it takes `BB` (another build's BatchBench) and `OUT`. The
+s1021 file is regenerated from current main (its numbers are the "after" column below, not §333's build).
+
+### 351.1 Per-kernel, 2,048-row prompt step (8 x 256)
+
+`bench/results/s1021/profile.sh qwen38-27b-fp8 ~/models/hf/Qwen3.8-27B-FP8` with `ONLY=sl` (and `BB=`/`OUT=` for the before build); ms per step
+(profile totals over 10 steps / 10), per-launch mean in µs in brackets; vLLM from §333's torch profile (`s1021/prof/vllm_qwen38-27b-fp8_prompt2048.txt`):
+
+| launch (48 GDN layers unless noted) | §333 (2418dc73) | before #1117 | **after #1117** | vLLM 0.33 |
+|---|---:|---:|---:|---:|
+| `conv1d_tokens` (now writes the q / k planes) | | 4.85 (101) | 5.66 (118) | `_causal_conv1d_fwd` 2.47 + `_fused_post_conv` 1.79 |
+| `delta_chunk_qk` | 1.3 | 1.33 (28) | **—** | (in the post-conv kernel) |
+| `RmsNorm+fused[Silu,Mul]` (gated norm, now writes E4M3 rows) | 6.1 | 6.18 (129) | 5.74 (120) | 1.24 (norm + fp8 quant fused) |
+| out projection `[6144→5120] x→fp8` | | 1.47 (64 launches) | 0.39 (16: the attention layers' o only, #1148) | in its fused kernels |
+| `fused[Add]+RmsNorm` (2 per layer, 64 layers) | | 8.51 (66) | 8.48 (66) | 3.93 (#1149) |
+| `fused[Sigmoid,Mul]` (16 attention layers) | | 1.12 (70) | 1.12 (70) | ~1.55 (q/k norm + rope + gate, sigmoid quant) |
+| in-projection `[5120→10240] x→fp8` | | 0.92 | 0.92 | in its norm_quant fusion (#1214) |
+| β / α `[5120→48]` x2: split-K `gemm_cm2` + `to_f16` + reduce | | 3.91 | 3.94 | 1.25 (#1214) |
+| chunked delta rule (`delta_chunk_rows` + `_prep` + `delta_rule`) | 29.9 | 19.27 | 19.29 | FlashInfer GDN 7.20 (#1155, #1156) |
+| FP8 GEMMs (incl. the fused SiLU·mul store) | 237.2 | 240.4 | 236.6 | 233.7 (CUTLASS 216.0 + SiLU·mul quant 17.7) |
+| **step, GPU min (unprofiled)** | 331.5 | **291.45** | **287.03** | 267.96 (annotated range, no LM head) |
+
+* `delta_chunk_qk` is absent and the GDN out projection's `quantize_fp8` launches went from 64 to 16 per step, as §341 predicted. The conv
+  grew by 0.81 ms writing the planes, so conv + q / k is 6.18 → 5.66 ms (−0.52); the gated norm lost its f32 stores (−0.44 ms) and the
+  out projection its quantization (−1.08 ms). Together −2.0 ms of kernel time; the unprofiled step −4.4 ms (−1.5 %, the GEMM rows moved by
+  1-2 % between the two runs as well, which is the Max-Q clock, not #1117). 64-row decode step GPU min 36.75 → 36.35 ms.
+* The norms / gates / conv group (conv, gated norm, add + norm, attention gate, GDN gates, quantize passes) is 22.8 ms against vLLM's
+  ~13.4 (its conv, norms, gates and per-token-group quantization). The step is 19.1 ms behind vLLM's; per kernel against vLLM's counterparts:
+  delta rule +12.1 (#1155 re-measures #1116's state pass here; #1156), add + norm +4.6 (#1149, the f32 residual), gated norm +4.5 and conv
+  +1.6 (#1215), β / α + in-projection quantize +3.6 (#1214), attention o quantize +0.4 (#1148), FP8 GEMMs +2.9 (+1 %), our LM head
+  and sampling +1.7; vLLM's own gathers, index copies, fills and zeroing (~6 ms) that Sharplight does not launch offset part of it.
+
+### 351.2 Prefill and serving against vLLM (`bench/s234_gate.sh`, one gated round, foreign SM ≤ 1 % mean)
+
+| | §333 Sharplight / vLLM | **now** Sharplight / vLLM |
+|---|---|---|
+| pp512 tok/s | 6198 / 6174 = 1.00 | 6468 / 6310 = **1.03** |
+| pp2048 | 6570 / 7110 = 0.92 | 6941 / 7200 = **0.96** |
+| pp8192 | 6244 / 7050 = 0.89 | 6577 / 7166 = **0.92** |
+| tg after 512 / at depth 8192 | 47 / 47, 46 / 46 | 48 / 48, 47 / 47 (1.00) |
+| serving, 16 streams (tok/s of 3 rounds) | 471-474 / 546-547 = 0.86 | 542-564 / 553-569 = **0.98** |
+| serving, 64 streams | 1057-1065 / 1131-1146 = 0.93 | 1091-1111 / 1153-1162 = **0.96** |
+
+Serving TTFT p50 / ITL p50 / ITL p99 (ms): 16 streams Sharplight 138 / 23.6 / 69.5, vLLM 585 / 24.1 / 33.9; 64 streams 674 / 38.8 / 329.7
+against 2110 / 37.7 / 53.4 (the ITL tail is #1024). Text check (8 prompts, batched against single): ok on both. The prefill points moved by
++4-6 % since §333, mostly through #1108 / #1116's delta rule (−10.6 ms per 2,048 rows) and #1117 (−4.4 ms); the 16-stream point mostly by
+#1109's FP8 decode GEMMs at 9-16 rows (§345).
+
+### 351.3 Reproduce
+
+```bash
+ONLY=sl bench/results/s1021/profile.sh qwen38-27b-fp8 ~/models/hf/Qwen3.8-27B-FP8 --gpu-util 0.6
+git worktree add /tmp/before 0f2dce5e^1 && (cd /tmp/before && dotnet build bench/BatchBench -c Release)
+ONLY=sl OUT=bench/results/s1146/prof BB=/tmp/before/bench/BatchBench/bin/Release/net11.0/BatchBench \
+  bench/results/s1021/profile.sh qwen38-27b-fp8-before1117 ~/models/hf/Qwen3.8-27B-FP8
+export OUT_ROOT=$PWD/bench/results/s1146 MAX_LOAD=16 MODELS="qwen38-27b-fp8=$HOME/models/hf/Qwen3.8-27B-FP8"
+VLLM_ARGS="--gpu-util 0.6" bench/s234_gate.sh gap gap_27b
+VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6" CONCS="16 64" bench/s234_gate.sh serve serve_27b
+python3 bench/s42_summarize.py bench/results/s1146/gap_27b qwen38-27b-fp8:vllm:fp8; python3 bench/s1021_summarize.py bench/results/s1146/serve_27b
+
+## 352. The CUDA row-form state pass on the RTX PRO 6000 (#1155, follow-up of §340): f32 cross sums are faster there (`DCR_COR16` now only on GPUs with half-rate f32 accumulation, a new `half_rate_f32_accumulation` feature for GeForce cards), and 8 warps once 4-warp blocks need a second wave — state pass at 8 x 256 rows 246 → 231 µs (Qwen3.8-27B shapes) and 106 → 74 µs (16 value heads), Qwen3.8-27B-FP8 2,048-row prompt step −1.1 ms of state pass; the chunked rule 18.3 ms per step against FlashInfer's 7.2, prefill 0.97x / serving 0.98x of vLLM 0.33 (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
 
 §340 tuned `delta_chunk_rows.cu` and its warp rule on the RTX 4090 (128 SMs, GeForce: f16 MMAs with f32 accumulation at half rate). This is
 the same benchmark on fedora-blackwell (188 SMs, professional part: f32 accumulation at full rate), then the 27B-FP8 prompt step and serving
-against vLLM. Raw data: [`bench/results/s1155/`](../bench/results/s1155) (`delta_chunk/` the bench sweep, `prof/` the 27B profiles,
+against vLLM. Builds: main at 66b88c3e and this change on top of it (before #1214's β / α change merged). Raw data: [`bench/results/s1155/`](../bench/results/s1155) (`delta_chunk/` the bench sweep, `prof/` the 27B profiles,
 `gap_27b/`, `serve_27b/`).
 
-### 351.1 State pass, µs
+### 352.1 State pass, µs
 
 `BenchTests.ChunkedDeltaRuleMultiSequence` (per-launch minimum of 20 profiled runs, 2,048 rows, 128 / 128; key / value heads 16 / 48 and
 4 / 16), two runs of each column. All but the last two columns come from main's build (66b88c3e), the forced columns with `SHARPLIGHT_DELTA_CHUNK_ROWS`,
@@ -36124,7 +36194,7 @@ against vLLM. Raw data: [`bench/results/s1155/`](../bench/results/s1155) (`delta
   It picks the same forms as before on every row of §340's RTX 4090 table and the fastest form on every row above (4 x 512 at 48 heads:
   8 and 4 warps are even with f32 sums, 288 / 289).
 
-### 351.2 Qwen3.8-27B-FP8, 2,048-row prompt step (8 x 256)
+### 352.2 Qwen3.8-27B-FP8, 2,048-row prompt step (8 x 256)
 
 BatchBench `--mixed 0+256x8 --profile 0` as `bench/results/s1021/profile.sh` (ONLY=sl), this branch with the default and with
 `SHARPLIGHT_DELTA_CHUNK_MACROS=DCR_COR16=1` (what main runs for this shape: 8 warps, f16 cross sums), interleaved, two rounds each. The
@@ -36135,7 +36205,7 @@ host was shared (1-min load average 12-20 from other agents' builds); between ro
 | `delta_chunk_rows` (state pass), ms (mean µs per layer) | 14.08 / 14.22 (293 / 296) | **12.99 / 13.15 (271 / 274)** | |
 | `delta_chunk_prep` | 5.04 / 5.04 (105) | 5.02 / 5.04 (105) | |
 | `delta_rule` (the token-by-token kernel's empty pass) | 0.31 | 0.31 | |
-| `delta_chunk_qk` | — (the conv writes the planes, §341, #1146) | — | |
+| `delta_chunk_qk` | — (the conv writes the planes, §341 / §351) | — | |
 | chunked delta rule, total | 19.43 / 19.57 | **18.32 / 18.50** | FlashInfer GDN 7.20 |
 | step, GPU min (unprofiled), ms | 289.18 / 294.56 | **285.38 / 292.03** | 267.96 |
 
@@ -36144,7 +36214,7 @@ mean is ~270 µs (serialized launches with the GEMMs' heat in between, Max-Q clo
 step moved by −2.5 to −3.8 ms between paired runs, within the round-to-round drift.
 
 **The remaining gap to FlashInfer's fused GDN kernel** (`FullyFusedDeltaRuleSm120`, 7.20 ms per step in §333's vLLM profile, 150 µs per
-layer for its whole prefill: L2 norms, gates, the chunk solve and the state pass in one launch): 18.3 ms against 7.2, +11.1 ms (#1146: +12.1).
+layer for its whole prefill: L2 norms, gates, the chunk solve and the state pass in one launch): 18.3 ms against 7.2, +11.1 ms (§351: +12.1).
 Of ours, the state pass is 13.0 ms (271 µs per layer) and the prep 5.0 (105 µs: K Kᵀ / Q Kᵀ and the triangular solve as their own launch,
 whose Tb / P planes the state pass reads back). Most of the rest is the two-part precision: every product is three MMAs (hi·hi + hi·lo +
 lo·hi) where FlashInfer, on bf16 inputs, does one. With `SHARPLIGHT_DELTA_CHUNK_PARTS=1` the same step runs the chunked rule in 9.3 ms
@@ -36152,12 +36222,12 @@ lo·hi) where FlashInfer, on bf16 inputs, does one. With `SHARPLIGHT_DELTA_CHUNK
 cost is precision (strict CPU-oracle RMS ~1.8e-6 → ~5e-4, §340), so whether FP8 / bf16 checkpoints take one part is #1228's decision.
 The kernel ideas for the two-part form (two blocks per SM, overlapped staging, the 16-head single-run case) stay in #1156.
 
-### 351.3 Prefill and serving against vLLM (`bench/s234_gate.sh`, one gated round, foreign SM ≤ 1.1 % mean)
+### 352.3 Prefill and serving against vLLM (`bench/s234_gate.sh`, one gated round, foreign SM ≤ 1.1 % mean)
 
-Same commands as #1146 (`OUT_ROOT=bench/results/s1155`), vLLM 0.33.0 `--gpu-util 0.6` (it logs that FlashInfer's JIT kernels are off —
-no nvcc — and still takes its GDN prefill kernel, as in #1146's run):
+Same commands as §351 (`OUT_ROOT=bench/results/s1155`), vLLM 0.33.0 `--gpu-util 0.6` (it logs that FlashInfer's JIT kernels are off —
+no nvcc — and still takes its GDN prefill kernel, as in §351's run):
 
-| | #1146 (same day) Sharplight / vLLM | **this change** Sharplight / vLLM |
+| | §351 (#1146, same day) Sharplight / vLLM | **this change** Sharplight / vLLM |
 |---|---|---|
 | pp512 tok/s | 6468 / 6310 = 1.03 | 6478 / 6252 = **1.04** |
 | pp2048 | 6941 / 7200 = 0.96 | 6984 / 7174 = **0.97** |
@@ -36170,13 +36240,13 @@ Serving TTFT p50 / ITL p50 / ITL p99 (ms): 16 streams Sharplight 137 / 23.7 / 69
 against 1704 / 37.4 / 45.1. Text check ok on both. The state pass's −1.1 ms per 2,048 rows (0.4 % of the step) is within the run-to-run
 spread of these points; serving moves only in its prompt chunks and does not change.
 
-### 351.4 Tests (RTX PRO 6000, CUDA)
+### 352.4 Tests (RTX PRO 6000, CUDA)
 
 `SHARPLIGHT_TEST_PROVIDER=cuda` Sharplight.Vulkan.Tests: `ChunkedDeltaRuleTests` 26 / 0 failed (also 26 / 0 with `DCR_COR16=1` forced, the
 GeForce form), `RecurrentFormInvarianceTests` 12 / 0, `FusionTests.RepeatedKeyHeadsInDeltaRule` 3 / 0; Sharplight.Cuda.Tests
 `KnownGpuProfileTests` 17 / 0 (the RTX 4090 profile now carries `half_rate_f32_accumulation`, the RTX PRO 4500 does not).
 
-### 351.5 Reproduce
+### 352.5 Reproduce
 
 ```bash
 dotnet build tests/Sharplight.Vulkan.Tests -c Release && dotnet build bench/BatchBench -c Release && dotnet build samples/Sharplight.Cli -c Release

@@ -1277,7 +1277,7 @@ explicit `PromptLookahead` (0 for audio rows, each earlier image's span as the i
 (`tests/Sharplight.Vision.Tests/tools/gemma4ua_reference.py`) and 1.34e-3 from libmtmd (its bf16 projection; the numpy port is 1.34e-3 from it too,
 `mtmd_image_embeddings.c` takes audio files now), and "Transcribe this audio." through `ModelService` gives libmtmd's 95 prompt rows and its greedy answer
 (`mtmd_greedy.c`, llama.cpp b12774 CPU; smallest margin 0.63). Assets: `audio-reference/` in the model folder, artifact
-`refs/gemma4ua-audio-reference-issue-882.tar.gz`. GPU rows not run yet.
+`refs/gemma4ua-audio-reference-issue-882.tar.gz`. GPU rows (#922, Metal on the Mac mini's M6, `SHARPLIGHT_TEST_PROVIDER=metal`): the 75 rows are 1.67e-4 relative rms from the numpy port (max |diff| 3.7e-3) and 1.36e-3 from libmtmd (its bf16 floor), so the GPU bounds are 1e-3 / 3e-3 (were 5e-3 / 6e-3, guessed from the vision rows; the margin covers f16 activations on Vulkan / CUDA: one weightless norm and one projection), and the chat-service case, now a CPU / GPU theory, gives libmtmd's greedy answer on the GPU too. Vulkan / CUDA rows are left to the nightly runs. Regression of the `AudioPrompts` refactor on MiniCPM-o 4.5 (#922, Mac mini): `MiniCpmoAudioTowerTests` passes and `MiniCpmoAudioChatTests` passes unchanged on openbmb's Q8_0 text GGUF (prompt ids exact, both greedy answers equal to the remote code's). With the Q4_K_M text GGUF the prompt ids are still exact, but the answers drift ("country." in the 11-s clip, "Atom" for "Adam" in the 40-s one), so the answer checks hold only for Q8_0.
 
 **Qwen2.5-Omni thinker (#869, 2026-12-02).** The HF release folders (`Qwen/Qwen2.5-Omni-3B`, `-7B`; `model_type` `qwen2_5_omni`, class
 `Qwen2_5OmniModel`) import through `Qwen25OmniHfMapping` as a `decoder` chat model that takes audio and images: the thinker only (`thinker.*`);
@@ -1318,7 +1318,12 @@ Qwen2-VL / Qwen2.5-VL video (#1068): the importers set the same keys for `qwen2_
 `vision_config.tokens_per_second` for Qwen2.5-VL (2 in the releases, transformers' default 4 when absent; GGUF files do not store it: 2), the frame
 bounds from `video_preprocessor_config.json` (or `processor_config.json`'s `video_processor`), else 128 · 28² … 768 · 28². Without a video
 processor config transformers 5.25 falls back to `preprocessor_config.json`'s image bounds (3136 … 12845056); we keep the video processor's own
-bounds (qwen-vl-utils' too). Positions: transformers 5.25's Qwen2-VL / Qwen2.5-VL `get_rope_index` continues the text after a video at
+bounds (qwen-vl-utils' too; decision of #1186). The Qwen2-VL / Qwen2.5-VL releases ship no video processor config (Qwen2.5-VL-3B-Instruct: only
+`preprocessor_config.json` with the image bounds), and vLLM 0.33 (transformers 5.20 processor) takes the same fallback unless
+`mm_processor_kwargs` sets `size`: a 112×84 clip stays at 6×8 patches (12 rows per slice) instead of being raised to 392×280 (140 rows), and HD frames
+grow without the 602112-pixel cap: 1280×720 1196 rows per slice (ours 720), 1920×1080 2691 (ours 720). The image bounds would cost up to 3.7× the
+rows on HD video, outside what qwen-vl-utils (Qwen's own preprocessing) produces; a checkpoint that wants other bounds ships a
+`video_preprocessor_config.json`. Positions: transformers 5.25's Qwen2-VL / Qwen2.5-VL `get_rope_index` continues the text after a video at
 start + max(h, w) / merge, below the video's largest time position when Qwen2.5-VL slices are more than one position apart or a Qwen2-VL video has
 more slices than merged rows / columns, so later text reuses positions; Qwen's original code (transformers 4.x) and vLLM continue at the largest
 position + 1, and so does `Qwen35Multimodal`. Checked by `TinyQwenVlVideoTests` (tiny `mk_tiny_qwen2_vl.py` checkpoints, CPU;
@@ -1326,7 +1331,15 @@ position + 1, and so does `Qwen35Multimodal`. Checked by `TinyQwenVlVideoTests` 
 greedy ids from an explicit-position loop that reproduces `generate()` on transformers' own positions): 4 frames at 2 fps, 8 at 1 fps and 4 frames
 of 320×240 shrunk to the 50176-pixel bound of the checkpoints' `video_preprocessor_config.json`, each for both models: resized frames (≤ 1 level in
 1.3 % of the bytes), prompt text, ids, positions and `NextPosition` identical, video rows 6e-7 relative RMS, greedy ids identical (top-5
-log-probabilities within 0.045: the tiny models' lm_head is scaled by 4). Qwen3-VL (timestamps written as text) takes no video yet.
+log-probabilities within 0.045: the tiny models' lm_head is scaled by 4). Release checkpoint (#1186, Qwen2.5-VL-3B-Instruct, CPU, its own chat
+template, the reference run with the video processor's bounds): `video` (4 frames 112×84 at 2 fps, raised to 392×280: 280 video rows, 307 prompt
+ids), `video_slow` (8 at 1 fps, 2-s slices), `video_slower` (8 at 0.5 fps: 4-s slices, time positions 0 / 8 / 16 / 24 past the 14 merged columns, so
+transformers 5.25 continues the text at 45 where we, Qwen's original code and vLLM continue at 52, and its own `generate()` answers differently) and
+`video_large` (4 frames 640×480 → 644×476, 782 rows): resized frames ≤ 2 levels in ≤ 1.1 % of the bytes, prompt text, ids, positions and
+`NextPosition` identical, video rows 3.2e-5 … 3.6e-5 relative RMS, greedy answers identical ("The video clip starts with a vibrant, colorful
+background featuring a gradient of bright colors"; `video_slow` takes the second choice at a 0.0012 reference near-tie at step 8), top-5
+log-probabilities within 0.01. vLLM 0.33's processor and `get_mrope_input_positions` give the same prompt ids, grid and positions on all four
+(with `size` set to the video bounds). Qwen3-VL (timestamps written as text) takes no video yet.
 Checked (`Qwen25OmniAudioChatTests`, CPU, Mac mini) against `tests/Sharplight.Families.Tests/tools/qwen25_omni_reference.py` (transformers 5.25
 `Qwen2_5OmniThinkerForConditionalGeneration`, float32 activations; the 3B with `--bf16`: bf16 weights upcast per module call): rendered prompt text,
 prompt ids, `get_rope_index` positions, audio rows, greedy ids and every step's top-5 log-probabilities. Qwen2.5-Omni-3B ("What does the speaker say in
@@ -2599,6 +2612,9 @@ made for another number of flow steps does not fit and is refused. The chat spee
 `VoiceArchitecture`) saves its voices to `ChatModelOptions.VoiceLibrary` and speaks with the library's voices by name; HTTP: `/v1/audio/voices`
 (docs/api-overview.md "Saved voices over HTTP"). A GGUF voice file (`voices/{name}/*` picked up by the importer) and `.slm` voice attachments were
 left out: the profile carries the same tensors under the same names.
+The public face of the codec's voices is `IVoicedAudioCodec` (`GetService`; #1205): `DefaultVoice`, `Voices`, `BuiltInVoices`, `VoiceArchitecture`,
+`DecodeAsync(codes, voice)` (`IAudioCodec.DecodeAsync` decodes in the default voice), `AddVoice(library, name)` and `RemoveVoice`. Studio's Audio page and
+chat use it and `IChatSpeechOutput` to create, list, pick and delete these voices (docs/studio.md).
 
 Checked by `MiniCpmoToken2WavSavedVoiceTests` (TextToSpeech.Tests, CPU, GGUF set only): the built-in voice's profile equals `prompt_cache.gguf`, and the
 built-in voice and a voice from a 30-token prompt decode bit-identically after a round trip through the library (streamed) and through a profile in
@@ -7019,9 +7035,12 @@ tokenizer.json, tokenizer_config.json and the companion folder; no Hugging Face 
   `EncoderAdapter`, as for DeBERTa models). Bi-encoders do not use `<<ENT>>` / `<<SEP>>`, and these tokenizer.json files do not have them.
   Tokens: gliner tokenizes the words as pre-split words (`is_split_into_words`). The v2.0 tokenizers (Ettin's) have a ByteLevel pre-tokenizer with
   `add_prefix_space` true, so every word gets a leading space (`ĠCristiano`), while modern-gliner-bi-*-v1.0's ModernBERT tokenizer has it
-  false (`Cristiano`). Sharplight's byte-level BPE does not apply `add_prefix_space`, so the importer records it as `gliner.word_prefix_space`
-  (`CanonicalKeys.GlinerWordPrefixSpace`) and `EntityExtractorClient` encodes " " + word. Plain text encoding with such a tokenizer
-  (e.g. Ettin embedding models) is #1212.
+  false (`Cristiano`). The importer records it as `gliner.word_prefix_space` (`CanonicalKeys.GlinerWordPrefixSpace`) and
+  `EntityExtractorClient` encodes " " + word. Since #1212 the byte-level BPE applies the flag itself
+  (`tokenizer.byte_level_prefix_space`: a space before the text and every piece between added tokens that does not start with one, as
+  tokenizers' ByteLevel does), so plain text encoding with these tokenizers matches transformers too; a named tokenizer class
+  (RobertaTokenizer, GPT2Tokenizer, ...) takes the flag from tokenizer_config.json instead, as transformers 5 does.
+  (jhu-clsp/ettin-encoder-32m's own tokenizer.json has the flag false; its mean-pooled embeddings are a `ReferenceTests` case.)
   Batching (`Batched_texts_give_the_entities_of_one_by_one`) and the `.slm` round trip are checked with gliner-bi-edge-v2.0.
 - Not supported: gliner-bi-llama-v1.0 (Sheared-LLaMA encoder).
 - Catalog (#1018, #1167): gliner-bi-small / -base / -large-v1.0, gliner-biomed-bi-base-v1.0, gretel-gliner-bi-base-v1.0, gliner-bi-edge /

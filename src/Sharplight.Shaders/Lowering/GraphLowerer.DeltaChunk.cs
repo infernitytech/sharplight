@@ -339,7 +339,7 @@ internal sealed partial class GraphLowerer
             {
                 var rowMacros = new Dictionary<string, string>(macros, StringComparer.Ordinal) { ["DCR_WARPS"] = warps.ToString(CultureInfo.InvariantCulture) };
                 // The two-part cross products in f16 only where f32 accumulation runs at half rate (RTX 4090: 338 → 269 µs at 8 x 256); at
-                // full rate (RTX PRO 6000) the f32 sums are faster and more precise (benchmarks §351). SHARPLIGHT_DELTA_CHUNK_MACROS overrides.
+                // full rate (RTX PRO 6000) the f32 sums are faster and more precise (benchmarks §352). SHARPLIGHT_DELTA_CHUNK_MACROS overrides.
                 rowMacros.TryAdd("DCR_COR16", _opt.Has(DeviceFeatures.HalfRateF32Accumulation) ? "1" : "0");
                 var kernel = _compiler.CompileCuda("delta_chunk_rows.cu", "", "delta_chunk_rows", warps * 32, (int)DeltaChunkRowsSharedBytes(dk, plan.Parts),
                     _opt.Target, rowMacros, _opt.Cache, null, _opt.Compile.CancellationToken);
@@ -375,7 +375,7 @@ internal sealed partial class GraphLowerer
     /// 1 x 2048 225 (rows: 340); one part 68 → 39, 65 → 56, 1 x 2048 110 (rows: 184). Benchmarks §340. RTX PRO 6000 (188 units, f32 cross
     /// sums): 48 heads two parts 8 x 256 359 → 231 (8 warps; 252 with 4), 4 x 512 392 → 288 (8 and 4 even), 1 x 2048 500 → 350 (4 warps); 16 heads two parts
     /// 8 x 256 115 → 75 (8 warps: 256 four-warp blocks need two waves of 188, 128 eight-warp blocks one; 103 with 4), 4 x 512 126 → 98
-    /// (4 warps), 1 x 2048 state; one part 48 heads 180 → 102, 200 → 119, 269 → 183, 16 heads 59 → 30, 68 → 44, 1 x 2048 state (4 warps). Benchmarks §351.
+    /// (4 warps), 1 x 2048 state; one part 48 heads 180 → 102, 200 → 119, 269 → 183, 16 heads 59 → 30, 68 → 44, 1 x 2048 state (4 warps). Benchmarks §352.
     /// </summary>
     private int DeltaChunkRowsWarps(int parts, long headRuns, long dv)
     {
