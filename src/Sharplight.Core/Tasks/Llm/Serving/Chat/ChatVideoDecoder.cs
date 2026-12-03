@@ -1,4 +1,5 @@
 using Sharplight.Audio;
+using Sharplight.Storage;
 using Sharplight.Video;
 using Sharplight.Vision;
 
@@ -13,14 +14,20 @@ namespace Sharplight.Llm.Serving.Chat;
 public sealed class ChatVideoDecoder
 {
     private readonly IVideoDecoder _decoder;
+    private readonly StorageLayout? _storage;
 
     /// <summary>Creates the decoder.</summary>
     /// <param name="decoder">The file decoder.</param>
     /// <param name="sampling">How frames are sampled; null: qwen-omni-utils' defaults.</param>
-    public ChatVideoDecoder(IVideoDecoder decoder, ChatVideoSampling? sampling = null)
+    /// <param name="storage">
+    /// The layout whose cache folder holds the scratch files of <see cref="Decode"/> (<c>video</c> under <see cref="StorageLayout.CacheDirectory"/>);
+    /// null: the process's (<see cref="StorageLayout.Resolve"/>).
+    /// </param>
+    public ChatVideoDecoder(IVideoDecoder decoder, ChatVideoSampling? sampling = null, StorageLayout? storage = null)
     {
         ArgumentNullException.ThrowIfNull(decoder);
         _decoder = decoder;
+        _storage = storage;
         Sampling = sampling ?? new ChatVideoSampling();
     }
 
@@ -74,7 +81,8 @@ public sealed class ChatVideoDecoder
     }
 
     /// <summary>
-    /// Decodes a video part's file bytes (the <see cref="ModelServiceOptions.VideoDecoder"/> callback): written to a temporary file, decoded with
+    /// Decodes a video part's file bytes (the <see cref="ModelServiceOptions.VideoDecoder"/> callback): written to a scratch file in the
+    /// layout's cache folder (<c>video</c> under <see cref="StorageLayout.CacheDirectory"/>), decoded with
     /// <see cref="DecodeAsync"/> (the track only when <see cref="VideoData.UseAudio"/>) and deleted.
     /// </summary>
     /// <param name="video">The part; its <see cref="VideoData.Frames"/>, when given, are returned as they are.</param>
@@ -91,7 +99,9 @@ public sealed class ChatVideoDecoder
             throw new ArgumentException("The video part has no file bytes.", nameof(video));
         }
 
-        string path = Path.Combine(Path.GetTempPath(), $"sharplight-video-{Guid.NewGuid():N}{Extension(video.MediaType)}");
+        string folder = Path.Combine((_storage ?? StorageLayout.Resolve(StorageEnvironment.Process)).CacheDirectory, "video");
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, $"sharplight-video-{Guid.NewGuid():N}{Extension(video.MediaType)}");
         try
         {
             using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))

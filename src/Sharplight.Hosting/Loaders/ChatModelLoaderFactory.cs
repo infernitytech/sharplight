@@ -6,6 +6,7 @@ using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Storage;
 using Sharplight.Tasks;
 using Sharplight.Tensors;
 using Sharplight.Video;
@@ -135,7 +136,7 @@ internal sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
     /// </summary>
     private static Func<VideoData, VideoClip>? VideoDecoder(HostedModelLoadContext context) =>
         context.Services.GetService<VideoDecoderCatalog>() is { } catalog && catalog.TryFind(out IVideoDecoder? decoder)
-            ? new ChatVideoDecoder(decoder).Decode
+            ? new ChatVideoDecoder(decoder, storage: context.Services.GetService<StorageLayout>()).Decode
             : null;
 
     /// <summary>Writes requests that failed, timed out or ended without a token to the host's log (<c>ConfigureChat</c> can set another callback).</summary>
