@@ -1,6 +1,7 @@
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
@@ -61,13 +62,13 @@ public class BatchedMultimodalTests
         Assert.SkipWhen(mmproj is not null && !File.Exists(mmproj), $"{name}: mmproj not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        var options = new LlmLoadOptions { Devices = [slot!], ContextLength = 1024, MaxBatchTokens = 256, ImageTokens = new ImageTokenLimits(null, imageTokens) };
+        var options = new LlmLoadOptions { ModelPath = path, Devices = [slot!], ContextLength = 1024, MaxBatchTokens = 256, ImageTokens = new ImageTokenLimits(null, imageTokens) };
         if (mmproj is not null)
         {
             options.Auxiliary[AuxiliaryRoles.Mmproj] = mmproj;
         }
 
-        return LlmModel.Load(TestHost.Loader, path, options);
+        return new LlmModel(TaskModel.Load(TestHost.Loader, options));
     }
 
     /// <summary>A user turn with an image placeholder and a question, as the model's chat template renders it.</summary>

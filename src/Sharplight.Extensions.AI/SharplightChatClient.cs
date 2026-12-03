@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving.Chat;
-using Sharplight.Models;
 using Sharplight.Templating;
 using ChatFinishReason = Microsoft.Extensions.AI.ChatFinishReason;
 using ChatMessage = Microsoft.Extensions.AI.ChatMessage;
@@ -23,8 +22,8 @@ namespace Sharplight.Extensions.AI;
 /// <example>
 /// <code>
 /// using var services = SharplightDefaults.CreateServiceProvider();
-/// using var client = SharplightChatClient.Load(services.GetRequiredService&lt;ModelLoader&gt;(), "qwen3-4b-q4_k_m.gguf",
-///     new LlmLoadOptions { Devices = [device] });
+/// var model = TaskModel.Load(services.GetRequiredService&lt;ModelLoader&gt;(), new LlmLoadOptions { ModelPath = "qwen3-4b-q4_k_m.gguf", Devices = [device] });
+/// using var client = new SharplightChatClient(new LlmModel(model), ownsModel: true);
 /// var response = await client.GetResponseAsync("Why is the sky blue?");
 /// Console.WriteLine(response.Text);
 /// </code>
@@ -57,15 +56,6 @@ public sealed class SharplightChatClient : IChatClient
         : this(model.IsDiffusion ? new DiffusionGenerationBackend(model, ownsModel) : new SessionGenerationBackend(model, ownsModel), options, ownsBackend: true)
     {
     }
-
-    /// <summary>Loads a model and returns a client owning it.</summary>
-    /// <param name="loader">The model loader (from the service container: <c>services.AddSharplight()</c>).</param>
-    /// <param name="path">Model file or directory.</param>
-    /// <param name="load">Devices and compile settings.</param>
-    /// <param name="options">Client configuration; defaults when null.</param>
-    /// <returns>The client; disposing it disposes the model.</returns>
-    public static SharplightChatClient Load(ModelLoader loader, string path, LlmLoadOptions load, SharplightChatClientOptions? options = null)
-        => new(LlmModel.Load(loader, path, load), options, ownsModel: true);
 
     /// <summary>The backend that runs the generations.</summary>
     public ITextGenerationBackend Backend => _backend;

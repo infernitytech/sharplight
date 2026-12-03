@@ -121,6 +121,7 @@ public sealed partial class GraphLowerer
             if (K >= 1024)
             {
                 AddTransposedSums(macros);
+                AddMatvecTuningMacros(macros);
             }
 
             return K >= 1024
@@ -128,7 +129,7 @@ public sealed partial class GraphLowerer
                 : new KernelVariant(when, lib("matvec", macros), b => new Grid(Grid.Div(N, 4)));
         }
 
-        List<KernelVariant> variants = [SingleRowKernel(b => rows(b) == 1, 1)];
+        List<KernelVariant> variants = [UseRowsPerSubgroupMatvec(type, K) ? RowsPerSubgroupMatvec(lib, m, N, rows) : SingleRowKernel(b => rows(b) == 1, 1)];
         for (long columns = 2; columns <= MatvecMaxRows; columns *= 2)
         {
             if (MatvecBucket(columns, type, K, dual))
@@ -243,7 +244,49 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>Subgroups per output row of the single-row split-K matvec (<c>MV_SK_SG</c> in <c>matvec_sk</c>).</summary>
-    private static int SplitKMatvecSubgroups(long n, long k) => n <= 2048 || k >= 12288 ? 8 : 4;
+    /// The device's <see cref="MatvecTuning.SplitKSubgroups"/> replaces the rule (#1051).
+    private int SplitKMatvecSubgroups(long n, long k)
+        => _opt.Matvec.SplitKSubgroups is { } sg && k >= _opt.Matvec.SplitKSubgroupsMinK ? sg : n <= 2048 || k >= 12288 ? 8 : 4;
+
+    /// <summary>
+    /// True when single rows of a plain (not row-invariant) compile with [.., <paramref name="k"/>] weights of <paramref name="type"/> run
+    /// the rows-per-subgroup matvec <c>matvec_nr</c> (#1051, llama.cpp's mul_mv layout: <see cref="MatvecTuning.RowsPerSubgroupFormats"/>)
+    /// instead of the split-K <c>matvec_sk</c>. It sums in another order, so row-invariant compiles keep <c>matvec_sk</c>.
+    /// </summary>
+    private bool UseRowsPerSubgroupMatvec(DataType type, long k) => InvariantRows == 0 && k % 32 == 0 && _opt.Matvec.RowsPerSubgroupFor(type);
+
+    /// <summary>The <c>matvec_nr</c> variant for single rows (<see cref="UseRowsPerSubgroupMatvec"/>).</summary>
+    private KernelVariant RowsPerSubgroupMatvec(Func<string, Dictionary<string, string>, CompiledKernel> lib, Dictionary<string, string> m, long n,
+        Func<Bindings, long> rows)
+    {
+        int r0 = Math.Clamp(_opt.Matvec.RowsPerSubgroup, 1, 16);
+        int sg = Math.Clamp(_opt.Matvec.RowsPerSubgroupSubgroups, 1, 32);
+        var macros = new Dictionary<string, string>(m)
+        {
+            ["MV_COLS"] = "1", ["MV_NR_R0"] = r0.ToString(CultureInfo.InvariantCulture), ["MV_NR_SG"] = sg.ToString(CultureInfo.InvariantCulture),
+        };
+        AddMatvecTuningMacros(macros);
+        long perGroup = (long)r0 * sg;
+        return new KernelVariant(b => rows(b) == 1, lib("matvec_nr", macros), b => new Grid(Grid.Div(n, perGroup)));
+    }
+
+    /// <summary>
+    /// Adds the device's split-K step and experiment macros (<see cref="MatvecTuning.Q4HalfSteps"/>, <see cref="MatvecTuning.ExtraMacros"/>) to a
+    /// single-row matvec's: every split-K matvec of a compile takes them (single rows, row-invariant buckets, the multi-output and fused-bias
+    /// launches), so a row's sum stays the same in all of them.
+    /// </summary>
+    private void AddMatvecTuningMacros(Dictionary<string, string> macros)
+    {
+        if (_opt.Matvec.Q4HalfSteps)
+        {
+            macros["MV_Q4_HALF"] = "1";
+        }
+
+        foreach (var (name, value) in _opt.Matvec.ExtraMacros)
+        {
+            macros[name] = value;
+        }
+    }
 
     /// <summary>
     /// Output rows per workgroup of the single-row split-K matvec (<c>MV_SK_ROWS</c> in <c>matvec_sk</c>): 2 for single matrices
@@ -480,6 +523,7 @@ public sealed partial class GraphLowerer
                 // its rows in the group's multi-output matvec.
                 ("MV_FMA_CHAIN", 1));
             AddTransposedSums(macros);
+            AddMatvecTuningMacros(macros);
             AlignMatMulLoads(macros, w.Type);
 
             var tx = x;
@@ -1025,10 +1069,11 @@ public sealed partial class GraphLowerer
         }
 
         // x written as block-split rows by its producing split-f16 GEMM (#429): read with per-block scales (also by the split-K partials).
-        var code = p.Macros.ContainsKey("SPLIT_PARTS") ? ActivationCode.ScaledF16 : ActivationCode.SplitF16;
-        if (code == ActivationCode.SplitF16 && ReadsBlockSplit(p))
+        bool fast = p.Macros.ContainsKey("SPLIT_PARTS");
+        var code = fast ? ActivationCode.ScaledF16 : ActivationCode.SplitF16;
+        if (ReadsBlockSplit(p))
         {
-            code = ActivationCode.SplitF16Blocks;
+            code = BlockCodeOf(fast);
             p.Macros["X_BLOCKS"] = "1";
         }
 
@@ -1044,8 +1089,8 @@ public sealed partial class GraphLowerer
         List<KernelVariant> variants;
         if (blockStore is { } store)
         {
-            variants = [.. Gemm2Variants(p, BlockSplitStore.With(p.Macros, 1), b => gemmRows(b) && !store.SplitOnly(), compile),
-                        .. Gemm2Variants(p, BlockSplitStore.With(p.Macros, 2), b => gemmRows(b) && store.SplitOnly(), compile)];
+            variants = [.. Gemm2Variants(p, store.With(p.Macros, 1), b => gemmRows(b) && !store.SplitOnly(), compile),
+                        .. Gemm2Variants(p, store.With(p.Macros, 2), b => gemmRows(b) && store.SplitOnly(), compile)];
         }
         else
         {
@@ -1581,11 +1626,11 @@ public sealed partial class GraphLowerer
         var reduceVariants = blockStore is { } store
             ? splits.SelectMany(split => new[]
             {
-                // The reduction also writes the output's block-split rows (#429; Y_SPLIT 2: those only).
+                // The reduction also writes the output's block-split rows (#429; Y_SPLIT 2: those only), four columns per thread.
                 new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split && notMulti(b) && !store.SplitOnly(),
-                    Reduce(BlockSplitStore.With(splitMacros(split), 1)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))),
+                    Reduce(store.With(splitMacros(split), 1)), b => new Grid(Grid.Div(p.RowCount(b) * N / 4, 256))),
                 new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split && notMulti(b) && store.SplitOnly(),
-                    Reduce(BlockSplitStore.With(splitMacros(split), 2)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))),
+                    Reduce(store.With(splitMacros(split), 2)), b => new Grid(Grid.Div(p.RowCount(b) * N / 4, 256))),
             })
             : splits.Select(split => new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split && notMulti(b),
                 Reduce(splitMacros(split)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))));

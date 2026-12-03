@@ -2,6 +2,7 @@ using System.Text.Json;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 
 namespace Sharplight.Vision.Tests;
@@ -45,7 +46,7 @@ public class PaliGemmaVisionTests
         var r = doc.RootElement;
         var greedy = r.GetProperty("greedy").EnumerateArray().Select(e => e.GetInt32()).Where(t => t != 1).ToArray();
         int imageTokens = r.GetProperty("image_tokens").GetInt32();
-        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [slot!], ContextLength = imageTokens + 256 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot!], ContextLength = imageTokens + 256 }));
         Assert.True(model.BatchTokens >= imageTokens + LlmModel.PrefixTextRows, $"{model.BatchTokens} rows per pass");
         using var vision = model.CreateVisionEncoder();
         Assert.Equal(VisionParameters.PrefixImageAttention, vision.Parameters.ImageAttention);

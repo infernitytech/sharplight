@@ -329,7 +329,7 @@ public class Qwen35ParityTests(ParityFixture fx) : IClassFixture<ParityFixture>
     // ---- helpers ------------------------------------------------------------------------------
 
     private static ModelDefinition BuildWithQwen35Adapter(ModelSource src)
-        => new ArchitectureCatalog([new Qwen35Adapter()]).Build(new ModelSourceSet { Primary = src });
+        => new ModelLoader(new ModelImporterCatalog([]), new ArchitectureCatalog([new Qwen35Adapter()])).Build(new ModelSourceSet { Primary = src });
 
     private static string Fmt(object v) => v is Array a ? $"[{string.Join(",", a.Cast<object>().Take(8))}{(a.Length > 8 ? ",..." : "")}] (len {a.Length})" : v is string s && s.Length > 60 ? s[..60] + "..." : v.ToString() ?? "";
 

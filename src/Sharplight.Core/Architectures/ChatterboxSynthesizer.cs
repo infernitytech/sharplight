@@ -73,7 +73,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public ChatterboxSynthesizer(TaskModel model)
     {
         _model = model;
-        _llm = LlmModel.FromTaskModel(model);
+        _llm = new LlmModel(model, leaveOpen: true);
         _tokenizer = _llm.Tokenizer;
         var text = model.Description.Component(ChatterboxAdapter.TextModelRole);
         _startText = text.ConfigValue("startText", 255);
@@ -188,7 +188,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public float[] ConditionRows(ChatterboxVoice voice, float exaggeration, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(voice);
-        var compiled = _condition ??= _model.CompileComponent(ChatterboxAdapter.ConditionRole, null, null, cancellationToken);
+        var compiled = _condition ??= _model.CompileComponent(ChatterboxAdapter.ConditionRole, null, null, cancellationToken: cancellationToken);
         int prompt = voice.PromptTokens.Length;
         compiled.SetInput<float>(Input(compiled, ChatterboxConditionGraph.SpeakerInput), voice.Speaker);
         compiled.SetInput<int>(Input(compiled, ChatterboxConditionGraph.PromptInput), voice.PromptTokens);
@@ -302,7 +302,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
             throw new ArgumentException($"At most {ChatterboxAdapter.MaxFlowTokens} flow tokens are decoded at once, got {tokens.Length}.", nameof(speech));
         }
 
-        var encoder = _flowEncoder ??= _model.CompileComponent(ChatterboxAdapter.FlowEncoderRole, null, null, cancellationToken);
+        var encoder = _flowEncoder ??= _model.CompileComponent(ChatterboxAdapter.FlowEncoderRole, null, null, cancellationToken: cancellationToken);
         encoder.SetInput<int>(Input(encoder, ChatterboxFlowEncoderGraph.TokensInput), tokens);
         encoder.SetInput<int>(Input(encoder, ChatterboxFlowEncoderGraph.DistancesInput), Distances(tokens.Length));
         encoder.SetInput<int>(Input(encoder, ChatterboxFlowEncoderGraph.UpDistancesInput), Distances(2 * tokens.Length));
@@ -326,7 +326,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <param name="cancellationToken">Cancels the lazy compilation of the estimator on the first call.</param>
     public float[] Velocity(float[] x, float[] mu, float[] speaker, float[] cond, float t, CancellationToken cancellationToken = default)
     {
-        var estimator = _estimator ??= _model.CompileComponent(ChatterboxAdapter.EstimatorRole, null, null, cancellationToken);
+        var estimator = _estimator ??= _model.CompileComponent(ChatterboxAdapter.EstimatorRole, null, null, cancellationToken: cancellationToken);
         var output = new float[x.Length];
         Estimate(estimator, x, mu, speaker, cond, t, x.Length / 80, output);
         return output;
@@ -387,7 +387,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
     {
         int frames = mel.Length / 80;
         int samples = frames * _samplesPerFrame;
-        var vocoder = _vocoder ??= _model.CompileComponent(ChatterboxAdapter.VocoderRole, null, null, cancellationToken);
+        var vocoder = _vocoder ??= _model.CompileComponent(ChatterboxAdapter.VocoderRole, null, null, cancellationToken: cancellationToken);
         phase ??= (PhaseSource ?? DefaultPhases)(_harmonics);
         noise ??= (NoiseSource ?? ((n, s) => SpeechNoise.Gaussian(n, s)))(samples * _harmonics, 1);
         vocoder.SetInput<float>(Input(vocoder, ChatterboxVocoderGraph.MelInput), mel);

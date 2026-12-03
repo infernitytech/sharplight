@@ -1,6 +1,7 @@
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
 
 namespace Sharplight.Vision.Tests;
 
@@ -34,10 +35,11 @@ public class HyV4FlashVisionTests
             "Hy4-flash IQ2 GGUF, mmproj, test image or references not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no GPU device");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [slot!], ContextLength = 1024, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         Assert.True(model.Definition.Graphs.ContainsKey(WellKnown.DecodeMultimodalGraph));
         Assert.Equal(4, model.Definition.Property(WellKnown.PositionAxes, 1));
         using var vision = model.CreateVisionEncoder();

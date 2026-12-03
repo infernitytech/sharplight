@@ -77,7 +77,7 @@ internal sealed class SegmentWorkerCommand(StoreOptionSet store, SampleRuntime s
         var fallback = runtime.CpuOffload ? OpenCpu(runtime.Threads) : null;
         try
         {
-            var model = sampleRuntime.Loader.Build(path);
+            var model = sampleRuntime.Loader.Build(sampleRuntime.Loader.Open(path));
             using var worker = new SegmentWorker(model, new SegmentWorkerOptions
             {
                 Listen = parseResult.GetValue(_listen)!,

@@ -218,14 +218,16 @@ Measured on loopback (§88): a killed worker fails the coordinator's next step i
 // Coordinator: the workers as devices after the local GPU.
 using var remote = new RemoteProvider(new RemoteSegmentOptions { Workers = ["10.0.0.2:7070", "10.0.0.3:7070"] });
 var workers = remote.OpenAll();                                         // RemoteComputeDevice per worker, in pipeline order
-using var model = LlmModel.Load(loader, "qwen3-8b-q4_k_m.gguf", new LlmLoadOptions
+using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
 {
+    ModelPath = "qwen3-8b-q4_k_m.gguf",
     Devices = [new DeviceSlot { Device = gpu }, .. workers.Select(w => new DeviceSlot { Device = w })],
-});
+}));
 // ... sessions, batch decoders and engines as with local devices; workers[i].Statistics has round trips, worker times, bytes.
 
 // Worker: serve a model's layers on local devices.
-var definition = services.GetRequiredService<ModelLoader>().Build("qwen3-8b-q4_k_m.gguf");
+var loader = services.GetRequiredService<ModelLoader>();
+var definition = loader.Build(loader.Open("qwen3-8b-q4_k_m.gguf"));
 using var worker = new SegmentWorker(definition, new SegmentWorkerOptions
 {
     Listen = "0.0.0.0:7070",
