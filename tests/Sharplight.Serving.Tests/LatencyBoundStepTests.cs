@@ -66,7 +66,7 @@ public class LatencyBoundStepTests
             string prompt = new('b', 300);
             int length = T.Prompt(prompt).Length;
             int start = d.Steps.Count;
-            Assert.Equal("aa", (await e.Submit(Req(prompt, 2)).CompleteAsync()).Text);
+            Assert.Equal("aa", (await e.Submit(Req(prompt, 2), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Text);
 
             // Steps that carry prompt rows beside the two decoding sequences.
             var steps = d.Steps.ToList().Skip(start).Where(s => s.Count(x => x.Rows == 1) >= 2 && s.Any(x => x.Rows > 1)).ToList();
@@ -99,13 +99,13 @@ public class LatencyBoundStepTests
         using (e)
         {
             // Enough steps for the cost model to count as measured.
-            Assert.Equal(new string('a', 24), (await e.Submit(Req("w", 24)).CompleteAsync()).Text);
+            Assert.Equal(new string('a', 24), (await e.Submit(Req("w", 24), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Text);
             Assert.True(d.Steps.Count > 16);
 
             string prompt = new('b', 300);
             int length = T.Prompt(prompt).Length;
             int start = d.Steps.Count;
-            await e.Submit(Req(prompt, 2)).CompleteAsync();
+            await e.Submit(Req(prompt, 2), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
             Assert.Equal(length, d.Steps.ToList()[start].Sum(x => x.Rows));
         }
     }
