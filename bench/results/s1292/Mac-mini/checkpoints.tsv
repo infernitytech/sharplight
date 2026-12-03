@@ -6,3 +6,4 @@ e4b-q8_0	sharplight-metal	unsloth/gemma-4-E4B-it-GGUF	gemma-4-E4B-it-Q8_0.gguf
 e4b-q8_0	llama-metal	unsloth/gemma-4-E4B-it-GGUF	gemma-4-E4B-it-Q8_0.gguf
 e4b-fp8	sharplight-metal	axteam/gemma-4-E4B-it-FP8-dynamic	-
 e4b-mlx-8bit	vllm-metal	lmstudio-community/gemma-4-E4B-it-MLX-8bit	-
+e4b-nvfp4	sharplight-metal	unsloth/gemma-4-E4B-it-NVFP4	-
