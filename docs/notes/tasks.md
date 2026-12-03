@@ -12,7 +12,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   (registered after `SemanticSegmenterFactory`; the provider searches factories last-first) also serves `ISemanticSegmenter` / `IObjectDetector` requests.
   References: `vision-reference.py` on the coco-instance / coco-panoptic folders with the ADE sample PNG (`UniversalSegmenterTests`).
   ResNet backbones (#790, `mask2former.backbone.type` `resnet` → Core `ResNetBackbone`, batch norms folded at import): no public checkpoint, so `tools/make-tiny-mask2former-resnet.py`
-  writes random ones (artifact `models/tiny-mask2former-resnet-issue-790.tar.gz`, into `~/models/vision`). DiNAT: #971.
+  writes random ones (artifact `models/tiny-mask2former-resnet-issue-790.tar.gz`, into `~/models/vision`).
+  DiNAT (#971, `backbone.type` `dinat` → Core `DinatBackbone`; classifier `dinat`): transformers' DiNAT needs NATTEN's old `natten2dqkrpb` / `natten2dav`; fedora-blackwell has
+  `~/venvs/natten` (python 3.11, torch 2.4 CPU, natten 0.17.1 built from the PyPI sdist with `NATTEN_WITH_CUDA=0`, transformers 4.46.3; the shi-labs wheel index has an expired
+  certificate). `tools/make-tiny-mask2former-dinat.py` writes the random Mask2Former-on-DiNAT checkpoint; refs: artifact `refs/dinat-refs-issue-971.tar.gz` (into `~/models/vision`).
   OneFormer (#970, `OneFormerHfMapping` → canonical `oneformer`, built by `Mask2FormerAdapter`): the task token's 77 CLIP ids are tokenized at import (needs the repo's
   `vocab.json` + `merges.txt`); `segment_semantic` bakes in the semantic token, `segment_queries` takes input `task` (ids per task in the encoder's component config
   `taskInputs`, set by `UniversalSegmenterClient`). Its processor post-processes from the mask resolution (no resample to the input size) and its instances are
