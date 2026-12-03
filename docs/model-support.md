@@ -6709,6 +6709,17 @@ layout, so the mapping takes it too, untested here) as downloaded: `config.json`
 
   One compiled reconstruction (a single timing per process): kitchen4 307-315 ms on Vulkan (6 runs), 319-330 ms on CUDA (3 runs); fern3 334 ms on
   Vulkan (1 run), 6.3 s on the CPU (Ryzen 9 9950X, 1 run).
+- **Vulkan on an RTX 4090** (#543; Ada, driver 610.57.04, default settings, tolerances unchanged): `VggtTests` pass (4 of 4, also from an `.slm` and from
+  the PNGs; 6 Vulkan and 3 CUDA runs, errors identical from run to run). Vulkan then (CUDA on the same card):
+
+  | Case | Pose encoding | Depth | Depth confidence | World points | Point confidence |
+  |---|---|---|---|---|---|
+  | kitchen2 (2 x 518x350) | 7.75e-7 (7.15e-7) | 1.98e-6 (2.03e-6) | 6.36e-6 (6.85e-6) | 6.89e-6 (7.67e-6) | 5.06e-6 (4.95e-6) |
+  | kitchen4 (4 x 518x350) | 1.37e-6 (1.40e-6) | 2.28e-6 (2.30e-6) | 7.51e-6 (7.82e-6) | 1.37e-5 (1.33e-5) | 5.44e-6 (5.11e-6) |
+  | fern3 (3 x 518x518) | 8.34e-7 (8.34e-7) | 1.69e-6 (1.56e-6) | 6.88e-6 (6.58e-6) | 3.47e-6 (3.25e-6) | 4.50e-6 (4.29e-6) |
+
+  One compiled kitchen4 reconstruction: 391-500 ms on Vulkan (6 runs), 449-615 ms on CUDA (3 runs), measured while the host ran other agents' jobs
+  (load average ~40 on 32 threads), so the spread is mostly noise and the lower ends are the better estimate.
 - **References**: `tools/vggt-reference.py SRC MODEL_DIR OUT_DIR MODE IMAGE...` (a checkout of github.com/facebookresearch/vggt on `sys.path`; torch,
   torchvision, Pillow, safetensors; 68a2a82ba96a runs it in `~/venvs/triposr` with the checkout in `~/src/vggt`) writes the preprocessed views, patch
   tokens, pose encodings, cameras, depth / point maps and confidences. `Sharplight.Vision.Tests` `VggtTests` reads `~/models/3d/VGGT-1B/sharplight-reference/`
@@ -6734,7 +6745,7 @@ layout, so the mapping takes it too, untested here) as downloaded: `config.json`
   compiled, kitchen2 from the PNGs with 60 tracks takes 480 ms on CUDA (each new view / query count compiles `track_update` again).
   References: `tools/vggt-reference.py … MODE --queries "x,y x,y …" IMAGE...` (`kitchen2-track`, `fern3-track`, `kitchen4-track`; artifact
   `models/vggt-track-reference-issue-448.tar.gz`, into `~/models/3d/VGGT-1B`).
-- **Open**: bundle adjustment / COLMAP export, the catalog entry (#230), Vulkan on an RTX 4090, tracking on Vulkan and in Studio's 3D page.
+- **Open**: bundle adjustment / COLMAP export, the catalog entry (#230), tracking on Vulkan and in Studio's 3D page.
 
 ## 43. 3D: Hunyuan3D 2.0 / 2mini / 2mv / 2.1 shape generation (2026-11-30, issues #228, #457)
 
