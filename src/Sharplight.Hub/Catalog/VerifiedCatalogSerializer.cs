@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
+using Sharplight.Models;
 
 namespace Sharplight.Hub.Catalog;
 
@@ -86,7 +87,7 @@ public static class VerifiedCatalogSerializer
         }
         else if (property.Name == "format" && property.DeclaringType == typeof(CatalogVariant))
         {
-            node["enum"] = new JsonArray([.. CatalogFormats.All.Select(format => (JsonNode)format)]);
+            node["enum"] = new JsonArray([.. ModelFormats.All.Select(format => (JsonNode)format)]);
         }
         else if (property.Name == "role")
         {

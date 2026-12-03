@@ -17,10 +17,10 @@ namespace Sharplight.Import.F5Tts;
 /// (<see cref="VocosImporter"/>).
 /// </summary>
 /// <remarks>Register with <c>services.AddF5TtsImporter()</c> so that the <see cref="ModelLoader"/> opens F5-TTS checkpoints, or call <see cref="Open"/>.</remarks>
-public sealed class F5TtsImporter : IModelImporter
+internal sealed class F5TtsImporter : IModelImporter
 {
     /// <summary>The canonical architecture id.</summary>
-    public const string Architecture = "f5tts";
+    public const string Architecture = "f5-tts";
 
     /// <summary>The attachment holding the character vocabulary.</summary>
     public const string CharactersAttachment = "tokenizer/characters.json";
@@ -31,7 +31,7 @@ public sealed class F5TtsImporter : IModelImporter
     private const int HopLength = 256;
 
     /// <inheritdoc/>
-    public string Format => "f5tts";
+    public string Format => "f5-tts";
 
     /// <inheritdoc/>
     public int Priority => 100;
@@ -39,13 +39,10 @@ public sealed class F5TtsImporter : IModelImporter
     /// <inheritdoc/>
     public bool CanOpen(string path) => Directory.Exists(path) && File.Exists(Path.Combine(path, "vocab.txt")) && Checkpoint(path) is not null;
 
-    /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
-
     /// <summary>Opens an F5-TTS checkpoint folder.</summary>
     /// <param name="path">The folder.</param>
     /// <exception cref="InvalidDataException">The folder is not an F5-TTS checkpoint.</exception>
-    public static ModelSource Open(string path)
+    public ModelSource Open(string path)
     {
         string checkpoint = Checkpoint(path) ?? throw new InvalidDataException($"{path}: no F5-TTS model_*.safetensors found.");
         var file = SafetensorsFile.Open(checkpoint);
@@ -90,7 +87,7 @@ public sealed class F5TtsImporter : IModelImporter
             };
             return new ModelSource
             {
-                Format = "f5tts",
+                Format = "f5-tts",
                 Architecture = Architecture,
                 Metadata = metadata,
                 Weights = weights,

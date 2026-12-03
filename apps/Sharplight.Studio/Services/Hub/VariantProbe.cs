@@ -1,5 +1,6 @@
-using Sharplight.Import.Gguf;
+using System.Globalization;
 using Sharplight.Import.Onnx;
+using Sharplight.Models;
 using Sharplight.Studio.Services.Compatibility;
 
 namespace Sharplight.Studio.Services.Hub;
@@ -25,7 +26,7 @@ internal static class VariantProbe
     /// <summary>
     /// The dimensions and compatibility of a GGUF file from its first bytes: more are read only while the dimensions (or, with
     /// <paramref name="readWeightFormats"/>, the tensor table) lie beyond them, up to <see cref="MaxGgufPrefixBytes"/>. With the weight
-    /// formats the whole tensor table of every shard is read and checked against the importer (<see cref="CompatibilityChecker.FromGguf"/>);
+    /// formats the whole tensor table of every shard is read and checked against the importer (<see cref="CompatibilityChecker.FromInspection"/>);
     /// when any of it lies beyond what is read, the verdict is unknown rather than supported. When all of it was read, the bytes read are
     /// returned too (<see cref="ModelProbe.Header"/>) for an exact footprint.
     /// </summary>
@@ -36,16 +37,15 @@ internal static class VariantProbe
     public static async Task<ModelProbe> ProbeGgufAsync(Func<long, int, CancellationToken, Task<byte[]>> read, bool readWeightFormats,
         CancellationToken cancellationToken, IReadOnlyList<Func<long, int, CancellationToken, Task<byte[]>>>? otherShards = null)
     {
-        var first = await ReadHeaderAsync(read, readWeightFormats, wantShape: true, cancellationToken).ConfigureAwait(false);
-        if (first.BigEndian)
+        var (first, prefix) = await ReadHeaderAsync(read, [], readWeightFormats, wantShape: true, cancellationToken).ConfigureAwait(false);
+        if (first.Unreadable is not null)
         {
-            var bigEndian = new ModelCompatibility(CompatibilityState.UnsupportedWeightFormat, "big-endian GGUF", GgufSupport.BigEndianReason);
-            return new ModelProbe(null, bigEndian, bigEndian);
+            var unreadable = CompatibilityChecker.FromInspection(first);
+            return new ModelProbe(null, unreadable, unreadable);
         }
 
-        var metadata = first.Metadata;
-        var shape = ModelShapeReader.FromGguf(GgufHeaderProbe.ShapeOf(metadata));
-        var architecture = CompatibilityChecker.FromGguf(metadata, null) with { WeightsChecked = false };
+        var shape = ModelShapeReader.FromDimensions(first.Dimensions);
+        var architecture = CompatibilityChecker.FromInspection(ArchitectureOnly(first)) with { WeightsChecked = false };
         // A drafter architecture is final from the header alone (ReadHeaderAsync stops before the tensor table for it).
         if (!readWeightFormats || architecture.State is CompatibilityState.UnsupportedArchitecture or CompatibilityState.Projector or CompatibilityState.Unknown
                 or CompatibilityState.DraftModel)
@@ -53,57 +53,72 @@ internal static class VariantProbe
             return new ModelProbe(shape, architecture, architecture);
         }
 
-        if (first.Tensors is not { } tensors)
+        if (first.WeightTypes is null)
         {
             return new ModelProbe(shape, BeyondPrefix(architecture, "its tensor table"), architecture);
         }
 
-        var all = new List<GgufTensorEntry>(tensors);
-        var header = new List<ReadOnlyMemory<byte>> { first.Prefix };
+        var header = new List<ReadOnlyMemory<byte>> { prefix };
         var shards = otherShards ?? [];
         for (int i = 0; i < shards.Count; i++)
         {
-            var shard = await ReadHeaderAsync(shards[i], readWeightFormats: true, wantShape: false, cancellationToken).ConfigureAwait(false);
-            if (shard.Tensors is not { } shardTensors)
+            var (shard, shardPrefix) = await ReadHeaderAsync(shards[i], [prefix], readWeightFormats: true, wantShape: false, cancellationToken).ConfigureAwait(false);
+            if (shard.WeightTypes is null)
             {
                 return new ModelProbe(shape, BeyondPrefix(architecture, $"the tensor table of shard {i + 2}"), architecture);
             }
 
-            all.AddRange(shardTensors);
-            header.Add(shard.Prefix);
+            header.Add(shardPrefix);
         }
 
-        return new ModelProbe(shape, CompatibilityChecker.FromGguf(metadata, all), architecture, header);
+        return new ModelProbe(shape, CompatibilityChecker.FromInspection(Inspect(header)), architecture, header);
     }
 
-    /// <summary>The metadata and, when asked for, the tensor table of one GGUF file, read in growing steps, with the bytes read.</summary>
-    private static async Task<(IReadOnlyDictionary<string, object> Metadata, IReadOnlyList<GgufTensorEntry>? Tensors, bool BigEndian, byte[] Prefix)> ReadHeaderAsync(
-        Func<long, int, CancellationToken, Task<byte[]>> read, bool readWeightFormats, bool wantShape, CancellationToken cancellationToken)
+    /// <summary>The GGUF importer's inspection of the first bytes of a model's files (the first shard first).</summary>
+    private static ModelInspection Inspect(IReadOnlyList<ReadOnlyMemory<byte>> prefixes)
+    {
+        var files = new Dictionary<string, ReadOnlyMemory<byte>>();
+        for (int i = 0; i < prefixes.Count; i++)
+        {
+            files[string.Create(CultureInfo.InvariantCulture, $"model-{i + 1:D5}-of-{prefixes.Count:D5}.gguf")] = prefixes[i];
+        }
+
+        return ModelInspections.InspectAs(ModelFormats.Gguf, ModelInspectionSource.FromFiles(files)) ?? new ModelInspection { Format = ModelFormats.Gguf };
+    }
+
+    /// <summary>An inspection reduced to what the header states about the architecture (no tensor table, no mapping checks).</summary>
+    private static ModelInspection ArchitectureOnly(ModelInspection inspection) => inspection with { WeightTypes = null, Problems = [], IsComplete = false };
+
+    /// <summary>
+    /// The inspection of one GGUF file read in growing steps, with the bytes read. <paramref name="before"/> are the first bytes of the shards before
+    /// it (inspected together with it, so a later shard's tensor table counts as read when the inspection has weight types).
+    /// </summary>
+    private static async Task<(ModelInspection Inspection, byte[] Prefix)> ReadHeaderAsync(Func<long, int, CancellationToken, Task<byte[]>> read,
+        IReadOnlyList<ReadOnlyMemory<byte>> before, bool readWeightFormats, bool wantShape, CancellationToken cancellationToken)
     {
         byte[] prefix = [];
-        IReadOnlyDictionary<string, object> metadata = new Dictionary<string, object>();
-        IReadOnlyList<GgufTensorEntry>? tensors = null;
+        var inspection = new ModelInspection { Format = ModelFormats.Gguf };
         foreach (int target in s_ggufPrefixes)
         {
             var more = await read(prefix.Length, target - prefix.Length, cancellationToken).ConfigureAwait(false);
             prefix = [.. prefix, .. more];
-            if (GgufHeaderProbe.IsBigEndian(prefix))
+            inspection = Inspect([.. before, prefix]);
+            if (inspection.Unreadable is not null)
             {
-                return (metadata, null, true, prefix);
+                return (inspection, prefix);
             }
 
-            metadata = GgufHeaderProbe.ReadMetadata(prefix);
-            tensors = readWeightFormats ? GgufHeaderProbe.ReadTensorTable(prefix) : null;
-            bool settled = CompatibilityChecker.FromGguf(metadata, null).State is CompatibilityState.UnsupportedArchitecture or CompatibilityState.Projector
-                or CompatibilityState.DraftModel;
-            bool hasShape = !wantShape || ModelShapeReader.FromGguf(GgufHeaderProbe.ShapeOf(metadata)) is not null;
-            if (prefix.Length < target || (settled && wantShape) || (hasShape && (!readWeightFormats || tensors is not null)))
+            bool tableRead = inspection.WeightTypes is not null;
+            bool settled = CompatibilityChecker.FromInspection(ArchitectureOnly(inspection)).State is CompatibilityState.UnsupportedArchitecture
+                or CompatibilityState.Projector or CompatibilityState.DraftModel;
+            bool hasShape = !wantShape || ModelShapeReader.FromDimensions(inspection.Dimensions) is not null;
+            if (prefix.Length < target || (settled && wantShape) || (hasShape && (!readWeightFormats || tableRead)))
             {
                 break;
             }
         }
 
-        return (metadata, tensors, false, prefix);
+        return (inspection, prefix);
     }
 
     /// <summary>The verdict when part of a tensor table lies beyond the bytes read: unknown, as nothing proves that it imports.</summary>

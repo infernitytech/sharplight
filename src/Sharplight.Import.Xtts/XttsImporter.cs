@@ -22,8 +22,17 @@ namespace Sharplight.Import.Xtts;
 /// [32, 1024]) and <c>voices/{name}/speaker.f32</c> (the decoder's speaker embedding [512]).</para>
 /// <para>Register with <c>services.AddXttsImporter()</c> so that the <see cref="ModelLoader"/> opens XTTS checkpoints, or call <see cref="Open"/>.</para>
 /// </remarks>
-public sealed partial class XttsImporter : IModelImporter
+internal sealed partial class XttsImporter : IModelImporter
 {
+    private readonly TorchCheckpointOptions? _torch;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public XttsImporter(TorchCheckpointOptions? torch = null)
+    {
+        _torch = torch;
+    }
+
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "xtts";
 
@@ -56,9 +65,6 @@ public sealed partial class XttsImporter : IModelImporter
         }
     }
 
-    /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
-
     // Coqui writes Python's bare Infinity / NaN (max_audio_len, max_text_len), which JSON does not have: read them as null.
     private static JsonDocument ReadConfig(string path)
         => JsonDocument.Parse(NonFinite().Replace(File.ReadAllText(Path.Combine(path, "config.json")), "${prefix}null"));
@@ -69,7 +75,7 @@ public sealed partial class XttsImporter : IModelImporter
     /// <summary>Opens an XTTS v2 checkpoint folder.</summary>
     /// <param name="path">The folder.</param>
     /// <exception cref="InvalidDataException">The folder is not an XTTS checkpoint.</exception>
-    public static ModelSource Open(string path)
+    public ModelSource Open(string path)
     {
         using var configDocument = ReadConfig(path);
         var args = configDocument.RootElement.GetProperty("model_args");
@@ -82,7 +88,9 @@ public sealed partial class XttsImporter : IModelImporter
         try
         {
             // The training checkpoint keeps its config object (XttsConfig, a coqpit dataclass) beside the weights: built inert, nothing runs.
-            var checkpointOptions = new TorchCheckpointOptions { StateDictKey = "model", InertModulePrefixes = ["TTS.", "coqpit", "trainer."] };
+            var checkpointOptions = TorchCheckpointOptions.CopyOf(_torch);
+            checkpointOptions.StateDictKey = "model";
+            checkpointOptions.InertModulePrefixes = [.. checkpointOptions.InertModulePrefixes, "TTS.", "coqpit", "trainer."];
             var file = SafetensorsFile.OpenTorch(Path.Combine(path, "model.pth"), checkpointOptions);
             owned.Add(file);
             var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
@@ -169,7 +177,9 @@ public sealed partial class XttsImporter : IModelImporter
             if (File.Exists(melStats) && weights.ContainsKey("gpt.conditioning_encoder.init.weight"))
             {
                 // torch.save(tensor): a single entry named "tensor".
-                var stats = SafetensorsFile.OpenTorch(melStats, new TorchCheckpointOptions { StateDictKey = null });
+                var statsOptions = TorchCheckpointOptions.CopyOf(_torch);
+                statsOptions.StateDictKey = null;
+                var stats = SafetensorsFile.OpenTorch(melStats, statsOptions);
                 owned.Add(stats);
                 weights["gpt.mel_stats"] = stats.Tensors["tensor"].ToWeightInfo().As("gpt.mel_stats");
                 AddCloningFilters(attachments);
@@ -178,7 +188,10 @@ public sealed partial class XttsImporter : IModelImporter
             string speakers = Path.Combine(path, "speakers_xtts.pth");
             if (File.Exists(speakers))
             {
-                using var voices = TorchCheckpointFile.Open(speakers, new TorchCheckpointOptions { AllowPermuted = true, StateDictKey = null });
+                var voiceOptions = TorchCheckpointOptions.CopyOf(_torch);
+                voiceOptions.AllowPermuted = true;
+                voiceOptions.StateDictKey = null;
+                using var voices = TorchCheckpointFile.Open(speakers, voiceOptions);
                 AddVoices(voices, attachments);
             }
 

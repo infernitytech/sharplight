@@ -45,7 +45,7 @@ internal sealed class SurveyRun
 
         IExecutionProvider provider = _options.ProviderName switch
         {
-            "cpu" => new CpuProvider(),
+            "cpu" => new CpuProvider(new CpuProviderOptions(), new OnnxImageDecoder()),
             CudaProvider.ProviderName => new CudaProvider(),
             _ => new VulkanProvider(),
         };

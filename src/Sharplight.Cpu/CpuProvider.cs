@@ -13,16 +13,22 @@ public sealed class CpuProvider : IExecutionProvider
     public const string ProviderName = "cpu";
 
     private readonly int? _threads;
+    private readonly IImageDecoder? _imageDecoder;
 
-    /// <summary>A provider with the default <see cref="CpuProviderOptions"/>.</summary>
+    /// <summary>A provider with the default <see cref="CpuProviderOptions"/> and no <see cref="IImageDecoder"/>.</summary>
     public CpuProvider()
     {
     }
 
     /// <summary>A provider with <paramref name="options"/>.</summary>
     /// <param name="options">The provider settings.</param>
+    /// <param name="imageDecoder">
+    /// The decoder of the IR <c>ImageDecode</c> op (an ONNX <c>ImageDecoder</c> of runtime bytes), or <see langword="null"/> to reject that
+    /// op. <c>AddCpuProvider()</c> passes the registered <see cref="IImageDecoder"/> (<c>AddOnnxImporter()</c> registers
+    /// <c>OnnxImageDecoder</c>); without the container, pass <c>new OnnxImageDecoder()</c>.
+    /// </param>
     /// <exception cref="ArgumentOutOfRangeException"><see cref="CpuProviderOptions.Threads"/> is not positive.</exception>
-    public CpuProvider(CpuProviderOptions options)
+    public CpuProvider(CpuProviderOptions options, IImageDecoder? imageDecoder = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         if (options.Threads is { } threads)
@@ -31,6 +37,7 @@ public sealed class CpuProvider : IExecutionProvider
         }
 
         _threads = options.Threads;
+        _imageDecoder = imageDecoder;
     }
 
     /// <inheritdoc />
@@ -77,7 +84,7 @@ public sealed class CpuProvider : IExecutionProvider
             throw new ArgumentException($"Device {device} does not belong to the cpu provider.");
         }
 
-        return new CpuDevice(device, options, _threads);
+        return new CpuDevice(device, options, _threads, _imageDecoder);
     }
 
     /// <inheritdoc />

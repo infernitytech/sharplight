@@ -40,10 +40,14 @@ public class ZayaImatrixNamesTests
             : new ZayaGgufMapping().MapWeightName(gguf, View())!;
         Assert.StartsWith("layers.3.", expected);
 
-        var mapped = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [gguf] = [1f] }, out var unmapped, "zaya");
+        var mappedMapping = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [gguf] = [1f] }, "zaya");
+        var mapped = mappedMapping.Canonical;
+        var unmapped = mappedMapping.Unmapped;
         Assert.Empty(unmapped);
         Assert.Equal(expected, Assert.Single(mapped.Keys));
-        var withNames = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [gguf] = [1f] }, [expected], "zaya", null, out unmapped);
+        var withNamesMapping = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [gguf] = [1f] }, [expected], "zaya", null);
+        var withNames = withNamesMapping.Canonical;
+        unmapped = withNamesMapping.Unmapped;
         Assert.Empty(unmapped);
         Assert.Equal(expected, Assert.Single(withNames.Keys));
 
@@ -91,7 +95,9 @@ public class ZayaImatrixNamesTests
             Assert.Equal(["blk.2.cca_val_proj1.weight", "blk.2.cca_val_proj2.weight", "blk.3.ffn_gate.weight"], values.Keys.Order(StringComparer.Ordinal));
             Assert.Equal([2f, 4f], values["blk.2.cca_val_proj1.weight"]);
             Assert.Equal([2f, 4f], values["blk.2.cca_val_proj2.weight"]);
-            var canonical = ImportanceMatrixFile.ToCanonical(values, ["layers.1.attention.v.weight", "layers.1.mlp.router.fc1.weight"], "zaya", null, out var unmapped);
+            var canonicalMapping = ImportanceMatrixFile.ToCanonical(values, ["layers.1.attention.v.weight", "layers.1.mlp.router.fc1.weight"], "zaya", null);
+            var canonical = canonicalMapping.Canonical;
+            var unmapped = canonicalMapping.Unmapped;
             Assert.Empty(unmapped);
             Assert.Equal(["layers.1.attention.v.weight", "layers.1.mlp.router.fc1.weight"], canonical.Keys.Order(StringComparer.Ordinal));
             Assert.Equal([2f, 4f], canonical["layers.1.attention.v.weight"]);

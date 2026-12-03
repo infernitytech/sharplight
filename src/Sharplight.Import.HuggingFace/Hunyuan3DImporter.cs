@@ -31,13 +31,26 @@ public sealed partial class Hunyuan3DImporter : IModelImporter
     private const string DualStreamDenoiser = "dual_stream";
     private const string PlainDenoiser = "plain";
 
-    private static readonly TorchCheckpointOptions s_torchOptions = new() { StateDictKey = null };
+    private readonly TorchCheckpointOptions _torch;
+
+    /// <summary>Creates the importer.</summary>
+    /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
+    public Hunyuan3DImporter(TorchCheckpointOptions? torch = null)
+    {
+        _torch = TorchCheckpointOptions.CopyOf(torch);
+        _torch.StateDictKey = null;
+    }
 
     /// <inheritdoc/>
     public string Format => FormatName;
 
     /// <inheritdoc/>
     public int Priority => 20;
+
+    /// <inheritdoc/>
+    /// <remarks>Recognizes what <see cref="CanOpen"/> accepts and reports its kind from the folder layout; nothing else is checked before the import.</remarks>
+    public ModelInspection? Inspect(ModelInspectionSource source)
+        => source.Path is { } path && CanOpen(path) ? new ModelInspection { Format = Format, Kind = ModelKinds.ThreeDGeneration, Support = SupportLevel.Supported } : null;
 
     /// <inheritdoc/>
     public bool CanOpen(string path) => Locate(path) is not null;
@@ -56,7 +69,7 @@ public sealed partial class Hunyuan3DImporter : IModelImporter
             throw new NotSupportedException($"{Path.GetFileName(folder)}: the image encoder '{type}' is not supported (DINOv2 single- and multi-view encoders are).");
         }
 
-        var file = checkpoint.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) ? SafetensorsFile.Open(checkpoint) : SafetensorsFile.OpenTorch(checkpoint, s_torchOptions);
+        var file = checkpoint.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) ? SafetensorsFile.Open(checkpoint) : SafetensorsFile.OpenTorch(checkpoint, _torch);
         try
         {
             var (weights, metadata) = Map(file.Tensors, config);
