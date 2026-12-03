@@ -37494,7 +37494,7 @@ the store pattern (pairing lanes for full 32-byte rows changed nothing) and not 
 
 **Qwen3.5-0.8B-FP8** (block-128 FP8 copy of the in-projections, out projections and MLP, as in §353; 2,048-row step = 8 prompts of 256, three
 alternated runs off / on, after #1228's one-part default): gated norm 28.7 / 25.6-26.5 µs, `delta_chunk_rows` 41.0 / 42.0 µs, step GPU min
-14.16-14.18 / 14.13-14.14 ms. On the 0.8B the planes partly sit in L2 (§353). The 27B profile on the RTX PRO 6000 is #1253.
+14.16-14.18 / 14.13-14.14 ms. On the 0.8B the planes partly sit in L2 (§353). The 27B profile on the RTX PRO 6000 is §400 (#1253).
 
 **Quality** (PplBench, wikitext-2, 32 × 2,048 tokens in 2,048-row steps; KL over the first sequence's logits):
 
@@ -39701,3 +39701,74 @@ The issue's ratios against vLLM were measured on the RTX PRO 6000; at these spee
 of the logits 99.4 %, mean KL 4.2e-4: 8-bit activations); E4B W4A16 102.03 → 102.34 (+0.3 %).
 
 All runs on the RTX 5090 (32 GB) at b91517da plus the change; "before" = the same build with `SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q6_k,q8_0,iq4_nl,iq4_xs`.
+
+## 400. bf16 delta-rule output on Qwen3.8-27B-FP8 (#1253, Blackwell re-measure of §367 / #1229): with the RTX PRO 6000's 128 MB L2 the f32 output of a ≤ 2,048-row step is read from L2 anyway — gated norm only −1.1 µs per layer at 2,048 rows, state pass +4.6 µs (8 sequences), net +0.16 ms per step; at 4,096 rows the norm gains 12.4 µs and the switch pays (−0.5 ms). Step GPU min unchanged within noise at every size; proposed: bf16 only when the norm's input planes exceed the L2 (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+Issue #1253. fedora-blackwell, RTX PRO 6000 Blackwell Max-Q (300 W, driver 610.57.04), main at 5860b2ca (with #1229's bf16 output, #1247's bf16 z gate,
+#1248, #1228's one-part rule and #1215's subgroup norm), Release BatchBench. Every run pairs `SHARPLIGHT_DELTA_OUT_BF16=1` and `=0` within a round, odd
+rounds on first, even rounds off first (the Max-Q clocks drift the step within a round, §395). Raw data: [`bench/results/s1253/`](../bench/results/s1253)
+(`prof/`: 2,048-row step, 8 rounds; `rows/`: 512 / 1,024 / 4,096 rows, 4 rounds; `bench/`: BenchTests, 4 rounds; `parse.py` makes the tables below).
+
+### 400.1 The model: per-layer kernels and the step
+
+BatchBench `--mixed 0+<len>x<seqs> --profile 0` as `s1021/profile.sh` (ONLY=sl). Per-launch means over 48 GDN layers x 10 steps, µs, off → on, and the
+median of the paired on − off differences over the rounds (spread in brackets). Step: unprofiled GPU min.
+
+| step rows (prompts) | gated norm `RmsNorm+fused[Silu,Mul]` | state pass `delta_chunk_rows` | net per layer | x 48 layers | step GPU min, on − off |
+|---|---:|---:|---:|---:|---:|
+| 512 (2 x 256) | 13.7 → +0.3 (−0.1…+0.3) | 39.1 → **+2.2** (+2.0…+2.5) | +2.5 | +0.12 ms | −0.5 ms (−1.1…+1.3) |
+| 1,024 (4 x 256) | 22.7 → +0.0 (−0.7…+0.1) | 70.1 → **+3.7** (+0.3…+4.5) | +3.7 | +0.18 ms | (−0.6…+4.2, one outlier round) |
+| 2,048 (8 x 256) | 47.8 → **−1.1** (−1.9…−0.9) | 114.9 → **+4.6** (+3.0…+5.0) | +3.4 | +0.16 ms | −0.3 ms (−3.4…+1.4) |
+| 4,096 (8 x 512) | 106.2 → **−12.4** (−15.1…−12.2) | 229.4 → +1.5 (−5.1…+1.8) | −10.8 | −0.52 ms | −1.5 ms (−14…+19) |
+
+`delta_chunk_prep` and `conv1d_tokens` do not move (±0.5 µs). The 2,048-row step is 268-280 ms GPU min over the 8 rounds (drift), so neither the
++0.16 ms loss at ≤ 2,048 rows nor the −0.5 ms gain at 4,096 is visible in the step: the switch is worth ≤ 0.1 % of the 27B's prompt step either way.
+
+Against §351 (norm 110-120 µs per layer, vLLM's fused norm + quant 26 µs): the norm is now 46.6 µs with the switch, 47.8 without. Almost all of that
+came from #1215's subgroup rows (§395: 129 → 55 µs) and #1247's bf16 z, not from this switch. The remaining 1.8x to vLLM is not plane width: at
+2,048 rows the norm reads 25 MB of bf16 output + 25 MB of bf16 z and writes 12.6 MB of E4M3, which at 46.6 µs is 1.35 TB/s, from L2.
+
+### 400.2 The kernel bench
+
+BenchTests `DeltaRuleIntoGatedNorm` (now T = 256 / 512 / 1,024 / 2,048 / 4,096). Per-launch minima, µs, ranges over 4 alternated runs, off / on:
+
+| T | state pass (`delta_chunk_rows`) | gated norm |
+|---:|---:|---:|
+| 256 | 47.0-47.6 / 46.8-47.0 | 6.0-6.1 / 6.1-6.2 |
+| 512 | 93.6-97.2 / 94.0-94.3 | 9.8-10.0 / 10.0-10.2 |
+| 1024 | 188.3-191.2 / 185.9-188.4 | 18.9-20.1 / 19.5-20.2 |
+| 2048 | 362.2-364.9 / 360.5-362.7 | 48.7-49.2 / 38.6-40.7 |
+| 4096 | 712.4-716.8 / 710.7-716.5 | 119.1-120.4 / 88.2-89.9 |
+
+Here the state pass shows no bf16-store cost, unlike §367's RTX 4090 (+10 µs at 2,048). The bench is one sequence: 48 heads over 188 SMs, a long
+serial chain of chunks, latency-bound, so the stores hide. The model's 8 sequences fill the GPU (384 head blocks, 8-warp blocks since §358) and
+there the bf16 form is +2-5 µs per layer. The bench's norm gains 10 µs at 2,048 rows because its z is an f32 input: o + z are 100 MB in f32 and
+75 MB with bf16 o. In the model z is already bf16 (#1247), so the norm's inputs are 75 → 50 MB, both inside the 128 MB L2.
+
+### 400.3 When bf16 pays: the L2, not the row count
+
+The norm gains only once its input planes (delta-rule output + z) no longer fit in the L2 (sizes in 10^6 bytes, L2 72 MiB = 75.5 MB, 128 MiB = 134 MB). The measured points fit that rule on both GPUs:
+
+| GPU (L2) | case | norm inputs f32 o / bf16 o | norm gain |
+|---|---|---:|---:|
+| RTX 4090 (72 MB) | §367 bench, 512 rows (f32 z) | 25 / 19 MB | none |
+| RTX 4090 (72 MB) | §367 bench, 2,048 rows (f32 z) | 101 / 75 MB | −37 µs |
+| RTX PRO 6000 (128 MB) | model, ≤ 2,048 rows (bf16 z) | ≤ 75 / 50 MB | 0 to −1 µs |
+| RTX PRO 6000 (128 MB) | bench, 2,048 rows (f32 z) | 101 / 75 MB | −10 µs |
+| RTX PRO 6000 (128 MB) | model, 4,096 rows (bf16 z) | 151 / 101 MB | −12 µs |
+
+Proposed threshold: store bf16 when the f32 output plus z at its stored width exceeds the device's L2 — rows x value heads x head dim x (4 + z bytes)
+> L2 bytes. On the 27B with bf16 z (48 x 128 x 6 bytes per row) that is > 2,048 rows on the RTX 4090 (72 MiB: a 2,048-row step sits exactly at the
+boundary) and > ~3,640 rows on the RTX PRO 6000 (128 MiB). It needs an L2 size in the lowering
+(`DeltaOutputBf16MinRows` is a fixed 17 rows today) and a re-check on the 4090 with the model-shaped (multi-sequence, bf16 z) bench: follow-up #1347.
+The stakes are small (≤ 0.2 ms of a 270 ms step), but below the threshold the switch is also not free in quality (§392 / §393: +0.57 % PPL on
+Qwen3.8-27B-NVFP4, +0.07 % on Qwen3.5-0.8B-FP8), so restricting it to where it pays is the better default.
+
+```bash
+bench/results/s1253/prof.sh 8                           # 2,048-row step, on / off alternated, 8 rounds
+bench/results/s1253/rows.sh 4                           # 512 / 1,024 / 4,096 rows
+python3 -I bench/results/s1253/parse.py bench/results/s1253/prof sl_prompt2048 8
+python3 -I bench/results/s1253/parse.py bench/results/s1253/rows sl_512x8 4
+SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH=1 SHARPLIGHT_DELTA_OUT_BF16=0|1 dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll \
+  -method Sharplight.Vulkan.Tests.BenchTests.DeltaRuleIntoGatedNorm
+```

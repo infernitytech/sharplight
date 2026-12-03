@@ -805,7 +805,7 @@ public sealed class BenchTests
 
     /// <summary>
     /// The gated delta rule feeding the per-head gated RmsNorm and the fp8 output projection at Qwen3.8-27B's shapes (16 key / 48 value heads
-    /// of 128, out projection 6144 → 5120 E4M3; #1229): per-launch minima of the rule's state pass and the norm at T = 512 / 2048. From the
+    /// of 128, out projection 6144 → 5120 E4M3; #1229): per-launch minima of the rule's state pass and the norm at T = 256 to 4096 (#1253). From the
     /// prefill copy rows on the rule stores its output as bf16 and the norm loads it so; <c>SHARPLIGHT_DELTA_OUT_BF16=0</c> for "before".
     /// </summary>
     [Fact]
@@ -817,7 +817,7 @@ public sealed class BenchTests
         const int hv = 48;
         const int d = 128;
         const int n = 5120;
-        const int maxRows = 2048;
+        const int maxRows = 4096;
         var tg = new TG();
         var b = tg.B;
         var q = tg.InF("q", TG.T, hk, d);
@@ -838,7 +838,7 @@ public sealed class BenchTests
         Feed(m, g, (long)maxRows * hv);
         Feed(m, beta, (long)maxRows * hv);
         Feed(m, z, (long)maxRows * hv * d);
-        foreach (int rows in new[] { 512, 2048 })
+        foreach (int rows in new[] { 256, 512, 1024, 2048, 4096 })
         {
             var p = new RunParameters();
             p.Symbols["T"] = rows;
