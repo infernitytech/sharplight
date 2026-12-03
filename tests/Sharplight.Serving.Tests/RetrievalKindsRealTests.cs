@@ -13,8 +13,8 @@ namespace Sharplight.Serving.Tests;
 
 /// <summary>
 /// Real ColBERT, SPLADE and visual checkpoints (<c>~/models/hf/{colbertv2.0,splade-cocondenser-ensembledistil,colqwen2-v1.0-hf,colpali-v1.3-hf}</c>, skipped without them)
-/// hosted on the CPU through Sharplight.Hosting the way <c>sharplight serve</c> does: <see cref="ModelKind.Embedding"/> models without a task
-/// get the client of what they are (multi-vector, sparse), a ColBERT <see cref="ModelKind.Reranker"/> ranks by MaxSim. The HTTP results are
+/// hosted on the CPU through Sharplight.Hosting the way <c>sharplight serve</c> does: <see cref="HostedModelKind.Embedding"/> models without a task
+/// get the client of what they are (multi-vector, sparse), a ColBERT <see cref="HostedModelKind.Reranker"/> ranks by MaxSim. The HTTP results are
 /// compared with the references of Sharplight.Embeddings.Tests (Fixtures/*.json from make_retrieval_reference.py: PyLate, sentence-transformers, transformers).
 /// </summary>
 [Collection("RealModel")]
@@ -45,7 +45,7 @@ public sealed class RetrievalKindsRealTests
         builder.Services.AddSharplight();
         builder.Services.AddSharplightHosting(options =>
         {
-            options.Reserve = 0;
+            options.ReserveBytes = 0;
             options.Defaults.Device = DeviceSpecifications.Cpu;
             options.Models.AddRange(models);
         });
@@ -79,8 +79,8 @@ public sealed class RetrievalKindsRealTests
         Assert.SkipUnless(File.Exists(Path.Combine(path, "config.json")), $"{path} not found");
         var reference = Reference("colbertv2.0");
         await using var app = await Serve(
-            new HostedModelOptions { Name = "colbert", Path = path, Kind = ModelKind.Embedding },
-            new HostedModelOptions { Name = "colbert-rerank", Path = path, Kind = ModelKind.Reranker });
+            new HostedModelOptions { Name = "colbert", Path = path, Kind = HostedModelKind.Embedding },
+            new HostedModelOptions { Name = "colbert-rerank", Path = path, Kind = HostedModelKind.Reranker });
         using var client = app.GetTestClient();
         var queries = reference.GetProperty("queries").EnumerateArray().Select(t => t.GetString()!).ToArray();
         var documents = reference.GetProperty("documents").EnumerateArray().Select(t => t.GetString()!).ToArray();
@@ -117,7 +117,7 @@ public sealed class RetrievalKindsRealTests
         string path = Path.Combine(s_models, model);
         Assert.SkipUnless(File.Exists(Path.Combine(path, "config.json")), $"{path} not found");
         var reference = Reference("visual-" + model);
-        await using var app = await Serve(new HostedModelOptions { Name = "visual", Path = path, Kind = ModelKind.Embedding });
+        await using var app = await Serve(new HostedModelOptions { Name = "visual", Path = path, Kind = HostedModelKind.Embedding });
         using var client = app.GetTestClient();
         client.Timeout = TimeSpan.FromMinutes(30);
         string fixtures = FixturesFolder();
@@ -147,7 +147,7 @@ public sealed class RetrievalKindsRealTests
         string path = Path.Combine(s_models, "splade-cocondenser-ensembledistil");
         Assert.SkipUnless(File.Exists(Path.Combine(path, "config.json")), $"{path} not found");
         var reference = Reference("splade-cocondenser-ensembledistil");
-        await using var app = await Serve(new HostedModelOptions { Name = "splade", Path = path, Kind = ModelKind.Embedding });
+        await using var app = await Serve(new HostedModelOptions { Name = "splade", Path = path, Kind = HostedModelKind.Embedding });
         using var client = app.GetTestClient();
         var texts = reference.GetProperty("texts").EnumerateArray().Select(t => t.GetString()!).ToArray();
         var body = await Post(client, "/v1/embeddings", new { model = "splade", input = texts, return_tokens = true });

@@ -7,7 +7,7 @@ namespace Sharplight.Models;
 /// </summary>
 public sealed class ModelSource
 {
-    /// <summary>Container format the source was imported from (informational only, e.g. "gguf", "hf").</summary>
+    /// <summary>Container format the source was imported from (<see cref="ModelFormats"/>, e.g. <c>gguf</c>, <c>safetensors</c>).</summary>
     public required string Format { get; init; }
     /// <summary>Canonical architecture id (e.g. "qwen3_5", "llama", "clip"); importers map their own ids to it.</summary>
     public required string Architecture { get; init; }

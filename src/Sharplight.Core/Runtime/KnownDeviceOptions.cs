@@ -13,5 +13,5 @@ public sealed class KnownDeviceOptions
     public ISet<string> OptionalFeatures { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Features left out, as when the device is opened with these <see cref="DeviceOptions.DisabledFeatures"/>.</summary>
-    public ISet<string> DisabledFeatures { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    public ISet<string> DisabledFeatures { get; set; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 }

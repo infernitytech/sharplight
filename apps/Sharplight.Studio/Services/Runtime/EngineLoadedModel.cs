@@ -139,10 +139,10 @@ internal sealed class EngineLoadedModel : IEngineModel
             throw new NotSupportedException($"{Id} (a chat model) has no {typeof(TClient).Name}.");
         }
 
-        var lease = await _host.AcquireAsync(Id, ModelKind.Chat, cancellationToken).ConfigureAwait(false);
+        var lease = await _host.AcquireAsync(Id, HostedModelKind.Chat, cancellationToken).ConfigureAwait(false);
         try
         {
-            var instance = lease.As<ChatModelInstance>();
+            var instance = lease.As<IChatModel>();
             var definition = instance.Model?.Definition;
             var tasks = definition is null ? [] : Runtime.RecognitionTasks.Read(definition.SourceMetadata);
             if (definition is null || tasks.Count == 0 || !instance.Service.SupportsImages)
@@ -166,8 +166,8 @@ internal sealed class EngineLoadedModel : IEngineModel
     /// <inheritdoc/>
     public async Task<int?> CountImageTokensAsync(ImageContent image, CancellationToken cancellationToken)
     {
-        using var lease = await _host.AcquireAsync(Id, ModelKind.Chat, cancellationToken).ConfigureAwait(false);
-        var service = lease.As<ChatModelInstance>().Service;
+        using var lease = await _host.AcquireAsync(Id, HostedModelKind.Chat, cancellationToken).ConfigureAwait(false);
+        var service = lease.As<IChatModel>().Service;
         if (!service.SupportsImages)
         {
             return null;
@@ -191,7 +191,7 @@ internal sealed class EngineLoadedModel : IEngineModel
     {
         foreach (var (name, instance) in _host.LoadedInstances())
         {
-            if (name == Id && instance is ChatModelInstance chat)
+            if (name == Id && instance is IChatModel chat)
             {
                 return chat.Engine.GetMetrics();
             }
@@ -203,7 +203,7 @@ internal sealed class EngineLoadedModel : IEngineModel
     /// <summary>Called by the host's loader for every new instance: learns the capabilities and the tokenizer.</summary>
     internal void OnInstanceLoaded(LoadedModel loaded)
     {
-        if (loaded is not ChatModelInstance instance)
+        if (loaded is not IChatModel instance)
         {
             return;
         }
@@ -316,7 +316,7 @@ internal sealed class EngineLoadedModel : IEngineModel
         ModelLease lease;
         try
         {
-            lease = await _host.AcquireAsync(Id, ModelKind.Chat, cancellationToken).ConfigureAwait(false);
+            lease = await _host.AcquireAsync(Id, HostedModelKind.Chat, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -331,7 +331,7 @@ internal sealed class EngineLoadedModel : IEngineModel
 
         using (lease)
         {
-            var instance = lease.As<ChatModelInstance>();
+            var instance = lease.As<IChatModel>();
             if (input.HasImages && !instance.Service.SupportsImages)
             {
                 yield return ChatStreamUpdate.Finished(new MessageStats { Finish = "error" }, $"{Id} has no vision tower the engine can run, so it cannot read images.");
@@ -351,14 +351,14 @@ internal sealed class EngineLoadedModel : IEngineModel
         }
     }
 
-    private async IAsyncEnumerable<ChatStreamUpdate> StreamEngineAsync(ChatModelInstance instance, ChatInput input, [EnumeratorCancellation] CancellationToken cancellationToken)
+    private async IAsyncEnumerable<ChatStreamUpdate> StreamEngineAsync(IChatModel instance, ChatInput input, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var request = ChatRequestMapper.ToChatRequest(input, _reasoningTemplate);
         // Building the prompt (template, tokenization, grammar, image decoding and preprocessing) can take a while: not on the caller's thread.
-        var run = await Task.Run(() => instance.Service.StartChat(request, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var run = await Task.Run(() => instance.Service.Submit(request, cancellationToken), cancellationToken).ConfigureAwait(false);
         await foreach (var chatEvent in run.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
         {
-            if (chatEvent.Content is { Length: > 0 } content)
+            if (chatEvent.Text is { Length: > 0 } content)
             {
                 yield return ChatStreamUpdate.Content(content);
             }
@@ -373,7 +373,7 @@ internal sealed class EngineLoadedModel : IEngineModel
             else if (chatEvent.Finish is { } finish)
             {
                 var stats = ChatRequestMapper.ToStats(chatEvent.Usage ?? default, chatEvent.Timings, finish);
-                yield return ChatStreamUpdate.Finished(stats, chatEvent.Error);
+                yield return ChatStreamUpdate.Finished(stats, chatEvent.Failure?.Message);
             }
         }
     }

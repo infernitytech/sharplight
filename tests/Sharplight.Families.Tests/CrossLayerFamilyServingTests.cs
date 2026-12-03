@@ -68,15 +68,15 @@ public class CrossLayerFamilyServingTests
         using var engine = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions());
         var handles = prompts.Select(p => engine.Submit(new GenerationRequest
         {
-            PromptTokens = p, MaxTokens = 24, StopAtEog = false, Logprobs = true, Sampling = SamplingParams.GreedyDefault,
+            PromptTokens = p, MaxTokens = 24, StopAtEog = false, Logprobs = true, Sampling = SamplingOptions.Greedy,
         }, ct)).ToList();
         var results = await Task.WhenAll(handles.Select(h => h.CompleteAsync(ct)));
         foreach (var r in results)
         {
-            Assert.Null(r.Error);
+            Assert.Null(r.Failure);
         }
 
-        return [.. results.Select(r => r.Logprobs.Select(l => l.TokenId).ToArray())];
+        return [.. results.Select(r => r.Logprobs.Select(l => l.Id).ToArray())];
     }
 
     private static IComputeDevice OpenDevice(bool vulkan)

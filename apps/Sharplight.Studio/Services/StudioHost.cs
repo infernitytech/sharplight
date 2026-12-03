@@ -63,8 +63,8 @@ internal sealed class StudioHost : IDisposable
         var container = new ServiceCollection().AddSingleton<ISettingsService>(settings).AddSingleton<IStorageLocationService>(storage)
             .AddSingleton(Program.Logs).AddSingleton(typeof(ILogger<>), typeof(Logger<>)).AddSingleton(paths).AddSharplightStorage(layout).AddStudioUpdates().AddStudioFeed().AddSharplight().AddStudioProviders().BuildServiceProvider();
         var engine = EngineServices.From(container);
-        var audioDecoder = container.GetRequiredService<IAudioDecoder>();
-        var audioEncoder = container.GetRequiredService<IAudioEncoder>();
+        var audioDecoder = container.GetRequiredService<IAudioFileDecoder>();
+        var audioEncoder = container.GetRequiredService<IAudioFileEncoder>();
         var audioDevices = container.GetRequiredService<IAudioDeviceProvider>();
         var precompiler = new PrecompileService(settings, engine);
         var runtime = new EngineModelRuntime(engine, () => settings.Current.Residency, name => ResolveOnDemand(settings, name, precompiler.IsBusy),
@@ -81,7 +81,7 @@ internal sealed class StudioHost : IDisposable
             new DocumentExtractor(), new SystemMonitor(runtime), platform, dispatcher, theme,
             container.GetRequiredService<IUpdateService>(), precompiler, new FilePageStorage(paths.PagesDirectory, paths.GenerationsDirectory),
             new EngineAudioPlayer(audioDevices, settings, new AudioPlaybackHub(settings)), new EngineAudioRecorder(audioDevices, audioEncoder, settings),
-            audioDecoder, audioDevices, storage, container.GetRequiredService<IFeedService>(), usage,
+            audioDecoder, audioEncoder, audioDevices, storage, container.GetRequiredService<IFeedService>(), usage,
             new ModelMaintenanceService(settings, storage, runtime, library, usage, precompiler), new LicenseGate(settings),
             new DeviceMemoryWatch(runtime, settings), CodingToolsService.ForCurrentUser(paths.CodingToolsFile));
         // Coding tools still pointed at Studio's server by an earlier run that did not close normally go back to their own settings.

@@ -278,7 +278,7 @@ public class MiniCpmVResamplerTests
         }
 
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = maxNewTokens, Sampling = SamplingOptions.Greedy }))
+        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxTokens = maxNewTokens, Sampling = SamplingOptions.Greedy }))
         {
             sb.Append(t.Text);
         }

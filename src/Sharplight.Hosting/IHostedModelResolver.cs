@@ -1,7 +1,7 @@
 namespace Sharplight.Hosting;
 
 /// <summary>
-/// Supplies models on demand (with <see cref="ModelHostingOptions.OnDemand"/>): names that are not registered are looked up here when a
+/// Supplies models on demand (with <see cref="SharplightHostingOptions.OnDemand"/>): names that are not registered are looked up here when a
 /// request asks for them, e.g. every model of a local model store, ollama-style. Register one implementation in the container.
 /// </summary>
 public interface IHostedModelResolver

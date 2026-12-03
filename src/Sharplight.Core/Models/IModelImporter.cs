@@ -14,7 +14,7 @@ namespace Sharplight.Models;
 /// </remarks>
 public interface IModelImporter
 {
-    /// <summary>Short format id, e.g. "gguf", "hf".</summary>
+    /// <summary>The format id (<see cref="ModelFormats"/>: kebab-case, e.g. <c>gguf</c>, <c>safetensors</c>, <c>onnx</c>, or the importer's own id for one model family, e.g. <c>gliner</c>).</summary>
     public string Format { get; }
 
     /// <summary>Cheap check (extension, magic bytes, directory layout) whether this importer handles <paramref name="path"/>.</summary>
@@ -51,6 +51,15 @@ public interface IModelImporter
     /// </summary>
     /// <param name="path">The primary model file or directory.</param>
     public IReadOnlyList<CompanionFile> DescribeCompanions(string path) => [];
+
+    /// <summary>
+    /// What this importer can tell about a model before opening it (<see cref="ModelInspection"/>: architecture and support, the problems importing it
+    /// would hit, dimensions, stored weight types, whether it is a companion or a drafter), from a path, from the first bytes of files read before a
+    /// download, or from an architecture name alone (<see cref="ModelInspectionSource"/>). Null when this importer does not recognize the source
+    /// (the default). Cheap: reads headers and configuration files, never weight data.
+    /// </summary>
+    /// <param name="source">What to inspect.</param>
+    public ModelInspection? Inspect(ModelInspectionSource source) => null;
 
     /// <summary>
     /// Whether this importer can load a multi-component pipeline repository (a Diffusers <c>model_index.json</c>), judged from its pipeline

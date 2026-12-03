@@ -18,6 +18,11 @@ exercises the fallbacks on a capable GPU.
 | Metal | macOS with an Apple GPU ([macos.md](macos.md)) |
 | CPU | any x64 or arm64 CPU; wider SIMD (AVX2 / AVX-512, NEON) is used when present |
 
+Provider options choose which devices are listed (#1091): `VulkanProviderOptions.VisibleDevices` (enumeration indices; else
+`SHARPLIGHT_VK_DEVICES`) and `IncludeIntegrated`, `CudaProviderOptions.IncludeIntegrated`, `MetalProviderOptions.IncludeDiscrete` (Intel
+Macs' discrete GPUs, off by default). Where a provider's native libraries live is an option too: `VulkanProviderOptions.LibraryPath`
+(macOS / Android), `CudaProviderOptions.RuntimeDirectory` / `BlasDirectory`; the environment variables of the same meaning are the fallback.
+
 A device the provider rejects is reported by `CheckAvailability()` / `GetDevices()` with what it lacks; placement then uses the
 other devices, and the CPU always remains.
 
@@ -122,7 +127,7 @@ form a placement group of their own (`<layer>#experts`), and when the model does
 as few as needed, while attention, shared experts, dense layers and the output head stay on the GPU (llama.cpp's `--n-cpu-moe`; a token
 reads its k experts but every dense row, so the CPU then reads the fewest bytes per token). The CPU reads those experts in place from the
 memory-mapped file. Every moved group keeps room on the GPU for the values it exchanges with its layer and for its extra segment
-(`PlacementOptions.ReservePerSegment`), and the segments of one model on a device share their activation buffers. From
+(`PlacementOptions.SegmentReserveBytes`), and the segments of one model on a device share their activation buffers. From
 `StreamExpertsMinRows` rows per pass (default 32: prefill, large serving steps) the CPU experts run on the GPU instead, their weights
 copied in for each pass into one layer's worth of memory the placement keeps free; on CUDA the mapped pages of those weights are
 page-locked read-only (`cuMemHostRegister`) within `DeviceMemoryLimits.PinnedHostMemory`, or else half of the process memory (locked
@@ -140,7 +145,7 @@ than the CPU for these experts) to all slots, the CPU alone probed every 24 pass
 out of device memory is placed again with the measured shortfall kept free (more experts on the CPU), up to three times; a streamed
 compilation's failure takes the same path while retries remain, then leaves its experts on the CPU for every batch size. With a fallback
 device the default reserve is 512 MiB (1 GiB without). Every device segment that moving experts adds keeps
-`PlacementOptions.ReservePerSegment` free: by default the device's own estimate (`IComputeDevice.SegmentOverheadBytes`; CUDA 4 MiB: its stream,
+`PlacementOptions.SegmentReserveBytes` free: by default the device's own estimate (`IComputeDevice.SegmentOverheadBytes`; CUDA 4 MiB: its stream,
 548 KiB measured, and the graphs of a few step shapes, ~5 KiB per node), 8 MiB on devices without one. CUDA counts the driver memory of those
 objects against the device (`DeviceMemoryLimits.DeviceMemory` and the driver's free memory, with 64 MiB to spare): a segment whose stream does not
 fit fails its compilation with `DeviceOutOfMemoryException` (placed again with more kept free), a step whose graph does not fit is not captured
@@ -148,15 +153,15 @@ and runs launch by launch, and the three side streams of a capture (concurrent l
 instead of being created per segment (a capture without them runs its launches on one stream). On a 96-layer test placement under a 160 MiB
 limit that took a segment from 2.4 MiB beyond its buffers to 0.9 MiB (`ManySegmentPlacementTests`; Kimi-K3's ~185 segments failed with
 `cuStreamCreate: out of memory` at the first capture before). Vulkan takes the driver's memory budget (VK_EXT_memory_budget) as the limit where it
-exists, else 92 % of the device-local heap. Switches: `SHARPLIGHT_SPLIT_EXPERTS=0` (whole layers to the CPU, as before),
+exists, else 92 % of the device-local heap. Switches: `SHARPLIGHT_SPLIT_EXPERTS=0` or `TaskLoadOptions.Experts.SplitFromLayers = false` (whole layers to the CPU, as before),
 `PlacementOptions.StreamExpertsMinRows = 0` (no streaming), `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` (no split),
-`TaskLoadOptions.ReservePerDevice` / `ReservePerSegment` (reserves; `SHARPLIGHT_DEVICE_RESERVE_MIB` / `SHARPLIGHT_SEGMENT_RESERVE_MIB` override them).
+`TaskLoadOptions.DeviceReserveBytes` / `SegmentReserveBytes` (reserves; `SHARPLIGHT_DEVICE_RESERVE_MIB` / `SHARPLIGHT_SEGMENT_RESERVE_MIB` override them).
 
-**Routed experts on disk** (opt-in: `TaskLoadOptions.ExpertsOnDisk`, CLI `--cpu-offload --experts-on-disk [--expert-cache 24G]`, hosting
-`ExpertsOnDisk` / `ExpertCacheGiB` per model or `HostedModelDefaults.ExpertsOnDisk`, Studio's load toggle "Read experts from disk"): for
+**Routed experts on disk** (opt-in: `TaskLoadOptions.Experts.OnDisk`, CLI `--cpu-offload --experts-on-disk [--expert-cache 24G]`, hosting
+`experts.onDisk` / `experts.cache` (bytes or `"24G"`) per model or in `defaults`, Studio's load toggle "Read experts from disk"): for
 mixture-of-experts models larger than RAM and VRAM together. When the routed experts the placement puts on the CPU fallback do not fit the
 host memory beside the CPU's other weights and state (`DeviceSlot.MemoryLimit` of the fallback, else the free memory of the process,
-cgroup-aware, minus 4 GiB, `SHARPLIGHT_EXPERT_HOST_RESERVE_MIB`), or the cache asked for is smaller than they are, they stay in the model
+cgroup-aware, minus 4 GiB, `Experts.HostReserveBytes`, `SHARPLIGHT_EXPERT_HOST_RESERVE_MIB`), or the cache asked for is smaller than they are, they stay in the model
 file: the placement neither counts them as resident nor page-locks or imports them, and makes no split GPU compilations of them: small passes
 (decode) run on the CPU alone, since a split with the GPU measured slower on every host (benchmarks §203, §206, §230; removed in #473). GPUs
 that stream from the expert cache (`IComputeDevice.StreamsFromExpertCache`: CUDA, and Vulkan where it imports host memory,
@@ -185,8 +190,8 @@ Reads go through `IExpertReader`: a batch of (file, offset, length, destination)
 `O_DIRECT` on Linux (aligned reads that bypass the page cache, so expert reads do not evict other memory; file systems that refuse it are read
 buffered) and read in pieces of up to 8 MiB. On Linux the reader is io_uring (raw `io_uring_setup` / `io_uring_enter`, no native dependency,
 32 reads in flight) where the kernel allows it; container seccomp profiles (Docker's default since 25.0) and `kernel.io_uring_disabled` refuse
-it with EPERM, old kernels with ENOSYS, and the store then reads with positional reads on 8 threads (logged; `SHARPLIGHT_EXPERT_READER=threads`
-forces them, `TaskLoadOptions.ExpertReadDepth` sets the depth, `SHARPLIGHT_EXPERT_READ_DEPTH` overrides it). Windows and macOS use the threads. A destination may also name a device buffer
+it with EPERM, old kernels with ENOSYS, and the store then reads with positional reads on 8 threads (logged; `SHARPLIGHT_EXPERT_READER=threads` / `Experts.Reader = ExpertReaderKind.Threads`
+forces them, `Experts.ReadDepth` sets the depth, `SHARPLIGHT_EXPERT_READ_DEPTH` overrides it). Windows and macOS use the threads. A destination may also name a device buffer
 (`ExpertReadDestination.DeviceBuffer`): the extension point for a reader that reads straight into GPU memory (DirectStorage on Windows), which
 reports `SupportsDeviceDestinations` and plugs in without changes to the cache or the placement; the same holds for NVIDIA GPUDirect Storage
 (cuFile, which needs the `nvidia-fs` kernel module; not on the development pod), both to be enabled as a detected device feature. The hop
@@ -235,7 +240,8 @@ environment sets process-wide caps (sizes in bytes or with K/M/G/T):
 Unified memory and the limits of a CPU implementation are best tested on llvmpipe itself: extract Mesa's `mesa-vulkan-drivers`
 package into a folder (no installation needed), set `"library_path"` in its `lvp_icd.json` to the extracted `libvulkan_lvp.so`, and
 run with `VK_DRIVER_FILES=<folder>/lvp_icd.json` (only llvmpipe is then visible; it has one 2 GB-allocation, unified heap, sparse
-binding and 8-lane subgroups). Missing features are simulated with `SHARPLIGHT_DISABLE_FEATURES`.
+binding and 8-lane subgroups). Missing features are simulated with `DeviceOptions.DisabledFeatures` or `SHARPLIGHT_DISABLE_FEATURES`; other
+GPU classes with `DeviceOptions.SubgroupSize` / `MaxSharedMemoryBytes` (Vulkan), `ConcurrentWorkgroups` and `SubmissionBudget`.
 
 Tests: `MemoryLimitsTests` (Vulkan kernel suite: no or a tiny BAR window, a 1 MB largest allocation with sparse buffers, a 2 MB
 device), `WeightSplittingTests` (Vulkan kernel suite: sparse binding disabled, a 1 MB largest allocation, split products, lookups, expert banks and convolutions;

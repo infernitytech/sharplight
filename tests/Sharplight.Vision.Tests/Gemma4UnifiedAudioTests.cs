@@ -127,7 +127,7 @@ public class Gemma4UnifiedAudioTests
         var request = new ChatRequest
         {
             Messages = [new ChatTurn("user", Parts: [ChatPart.FromAudio(new AudioData(File.ReadAllBytes(Wav), "wav")), ChatPart.FromText("Transcribe this audio.")])],
-            Sampling = SamplingParams.GreedyDefault, MaxTokens = 32,
+            Sampling = SamplingOptions.Greedy, MaxTokens = 32,
         };
 
         var prompt = service.BuildPrompt(request);
@@ -135,8 +135,8 @@ public class Gemma4UnifiedAudioTests
         // libmtmd's 95 prompt rows: BOS, the text and <|audio> 75 rows <audio|>.
         Assert.Equal(95, service.CountTokens(request));
 
-        var result = await service.StartChat(request, ct).CompleteAsync(ct);
-        string answer = result.Choices[0].Content ?? "";
+        var result = await service.Submit(request, ct).CompleteAsync(ct);
+        string answer = result.Choices[0].Text ?? "";
         Console.Error.WriteLine($"Gemma 4 12B QAT audio chat: {answer}");
         Assert.Equal(model.Tokenizer.Decode(ExpectedIds[..^1]), ExpectedAnswer);
         Assert.Equal(ExpectedAnswer, answer);

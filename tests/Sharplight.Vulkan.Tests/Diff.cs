@@ -44,12 +44,11 @@ internal static class Diff
                 ContextLength = ctx,
                 SymbolBounds = new Dictionary<string, long> { ["R"] = maxTokens, [Models.WellKnown.RunSymbol] = maxTokens },
                 DisabledFeatures = WithSmallMatrices(disabledFeatures),
-                AllowReducedPrecision = allowReducedPrecision,
-                MatrixPrecision = precision,
+                MatrixPrecision = allowReducedPrecision ? MatrixPrecision.Reduced : precision,
                 RowInvariantRows = rowInvariantRows,
                 MatMulKernels = matMulKernels,
             },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
 
     /// <summary>
@@ -107,7 +106,7 @@ internal static class Diff
     /// <summary>
     /// Runs all steps on the Vulkan device only (state persists across steps); per step, every f32 output concatenated.
     /// <paramref name="rowInvariantRows"/> sets <see cref="CompileOptions.RowInvariantRows"/>, <paramref name="allowReducedPrecision"/>
-    /// <see cref="CompileOptions.AllowReducedPrecision"/>.
+    /// <see cref="CompileOptions.MatrixPrecision"/> <see cref="MatrixPrecision.Reduced"/>.
     /// </summary>
     public static List<float[]> RunVulkan(ComputeGraph g, IReadOnlyList<Step> steps, long maxTokens = 64, long ctx = 64, IReadOnlySet<string>? disabledFeatures = null,
         long rowInvariantRows = 0, bool allowReducedPrecision = false)

@@ -29,8 +29,20 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
 - Against vLLM (#1020, benchmarks §329 = current gap table and open follow-ups): vLLM 0.33 is in `~/.venvs/vllm` on fedora-blackwell only.
   `bench/s234_gate.sh gap|serve <out>` runs `s42_gap.sh` / `s16_serve.sh` for both engines gated on foreign SM use of the measured GPU
   (`MODELS` = table names or `name=checkpoint-dir` pairs, `VLLM_ARGS` / `VLLM_SERVE_ARGS` / `SL_SERVE_ARGS`, `CONCS`, `PMON_GPU`); compare within one gated hold, never across days.
-  ITL tail (#1024, §333): in the closed loop vLLM's p99 is low because it prefills a whole wave (8,192-row steps) and its streams stay in
-  step; judge scheduling changes on both the closed loop and Poisson arrivals (`RATES`), `bench/results/s333/sweep.sh` + `pareto.py`.
+  #1021 (§333 = the re-measured points, follow-ups #1106-#1110): the NVFP4 checkpoints are in `~/models/hfsnap/{Qwen3-8B-FP4,Qwen3-8B-NVFP4,Qwen3-30B-A3B-NVFP4}`;
+  vLLM runs them with `--linear-backend cutlass --moe-backend cutlass` (FlashInfer's FP4 JIT fails), the ModelOpt one also with `JIT_MODELS=<name>` (its FP8-KV
+  attention is JIT-compiled). fedora-blackwell is a desktop shared with other agents: ~27 GB of the GPU is taken (vLLM `--gpu-memory-utilization 0.6`), its
+  load average sits at 9-14 (`MAX_LOAD=16`), and an agent's leftover `llama-server` makes `s16_serve.sh` refuse to start (rc=2; the queue moves on).
+  Per-kernel profiles of both engines: `bench/results/s1021/profile.sh` (vLLM without FlashInfer's sampler, like `s16_serve.sh`); `bench/s1021_summarize.py`
+  pools the serving rounds of several passes. Replace non-engine process names in `*.pmon.txt` / `*.gpu.txt` before committing (the desktop's apps show up).
+  9031898e6dc8 (RTX 5090, #1023) has vLLM 0.34 in `~/.venvs/vllm` (FlashInfer kernels from `vllm download-kernels`: no nvcc / ninja there), .NET 11 in
+  `~/.dotnet` (`PATH` + `DOTNET_ROOT`), Qwen3-8B-FP8 / nvidia/Qwen3-8B-FP4 in `~/models/hfsnap`, wikitext-2 in `~/data/wikitext2_test.txt`; its host load
+  average is ~30 from other containers, so run the gate with `MAX_LOAD=200`. `sharplight serve` needs `--max-queue` above the stream count beyond 64.
+- KV cache type from the checkpoint (#1023, docs/kv-cache.md 2.4): `general.kv_cache_quantization` (`fp8` from ModelOpt `kv_cache_quant_algo` /
+  compressed-tensors `kv_cache_scheme`) makes `ArchitectureCatalog.WithCheckpointKvCache` build `f8e4m3_b32` caches when the load sets no type
+  (`AdapterOptions.RequireKvCacheType` false). Front ends must pass null, not "f16", for "the model's default" (CLI `--kv-type` has no default value now).
+  ITL tail (#1024, §336): in the closed loop vLLM's p99 is low because it prefills a whole wave (8,192-row steps) and its streams stay in
+  step; judge scheduling changes on both the closed loop and Poisson arrivals (`RATES`), `bench/results/s336/sweep.sh` + `pareto.py`.
   `EngineOptions.MaxInterTokenLatency` (`InferenceEngine.LatencyBound`) caps steps on `_cost` / `_tiles` predictions; it must stay off by
   default (closed-loop throughput at 64 streams -11 to -20 %).
 
@@ -56,7 +68,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Check with a thread-pool probe in the hosting process (docs/api-overview.md "Threading contract").
 
 - Cancellation (#638, docs/api-overview.md "Threading contract"): a model's lifetime token (`TaskModel.CancellationToken`, `LlmModel`'s
-  `_cancellation`: `TaskLoadOptions.CancellationToken` linked with the token given to `Load`) goes into every `CompileOptions` the model builds;
+  `_cancellation`: the token given to `Load`) goes into every `CompileOptions` the model builds;
   a new compile path of a loaded model must pass it too (`PlacementFor`, `VisionEncoder.Create`, `PackedBatchRunner.Compile`). `ModelHost` keeps one
   `CancellationTokenSource` per load (`CancelLoad`, unload while loading, dispose); a cancelled load ends `Unloaded` with `ModelLoadCanceledException`.
   Kernel compiles take the load's token too (#682: `SlangCompiler.Compile` / `CompileLibrary` / `CompileCuda` overloads with a token, the lowering

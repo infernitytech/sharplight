@@ -38,7 +38,7 @@ public sealed class WeightPrefetchTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 64, ContextLength = 64, CacheFor = artifacts.For },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }) { DeviceOptions = new DeviceOptions { UseCompilationCache = false } }, TestContext.Current.CancellationToken);
 
@@ -66,7 +66,7 @@ public sealed class WeightPrefetchTests
         {
             Devices = [new DeviceSlot { Device = device }],
             Compile = new CompileOptions { MaxTokens = 64, ContextLength = 64 },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
 
         var w = MemoryMarshal.Cast<byte, Half>(weight).ToArray();

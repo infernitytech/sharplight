@@ -6,7 +6,8 @@ namespace Sharplight.Cuda.Interop;
 /// <summary>
 /// Locates the native CUDA libraries: the driver API from the NVIDIA driver installation (<c>libcuda.so.1</c>, <c>nvcuda.dll</c>), and
 /// NVRTC with its builtins library and the floating-point headers from the <c>Sharplight.Cuda.Runtime</c> package (next to the
-/// application or in its <c>runtimes/&lt;rid&gt;/native</c> folder), or from the directory named by <c>SHARPLIGHT_CUDA_RUNTIME_DIR</c>.
+/// application or in its <c>runtimes/&lt;rid&gt;/native</c> folder), or from <see cref="CudaProviderOptions.RuntimeDirectory"/> (else the
+/// directory named by <c>SHARPLIGHT_CUDA_RUNTIME_DIR</c>).
 /// Nothing is taken from a CUDA toolkit installation.
 /// </summary>
 internal static class CudaLibraries
@@ -23,6 +24,44 @@ internal static class CudaLibraries
     private static readonly Lock s_gate = new();
     private static bool s_registered;
     private static string? s_nvrtcDirectory;
+    private static string? s_runtimeDirectory;
+    private static string? s_blasDirectory;
+    private static bool s_runtimeResolved;
+    private static bool s_blasResolved;
+
+    /// <summary>
+    /// Sets the directories of <see cref="CudaProviderOptions.RuntimeDirectory"/> and <see cref="CudaProviderOptions.BlasDirectory"/>. Null
+    /// leaves one as it is. Before a library was loaded the last directory wins; afterwards only the one in effect may be set again.
+    /// </summary>
+    /// <param name="runtimeDirectory">The NVRTC directory, or null.</param>
+    /// <param name="blasDirectory">The cuBLASLt directory, or null.</param>
+    /// <exception cref="InvalidOperationException">The library was already loaded and the directory differs.</exception>
+    public static void Configure(string? runtimeDirectory, string? blasDirectory)
+    {
+        lock (s_gate)
+        {
+            Check(runtimeDirectory, s_runtimeDirectory, s_runtimeResolved, nameof(CudaProviderOptions.RuntimeDirectory));
+            Check(blasDirectory, s_blasDirectory, s_blasResolved, nameof(CudaProviderOptions.BlasDirectory));
+            if (!string.IsNullOrWhiteSpace(runtimeDirectory))
+            {
+                s_runtimeDirectory = runtimeDirectory;
+            }
+
+            if (!string.IsNullOrWhiteSpace(blasDirectory))
+            {
+                s_blasDirectory = blasDirectory;
+            }
+        }
+
+        static void Check(string? requested, string? current, bool resolved, string option)
+        {
+            if (resolved && !string.IsNullOrWhiteSpace(requested) && !string.Equals(requested, current, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"CudaProviderOptions.{option} '{requested}' comes too late: the CUDA libraries were already searched ({current ?? "the default directories"}) and stay for the process.");
+            }
+        }
+    }
 
     /// <summary>Registers the import resolver of this assembly (once per process).</summary>
     public static void EnsureResolver()
@@ -79,12 +118,20 @@ internal static class CudaLibraries
     private static string[] BlasLtNames => OperatingSystem.IsWindows() ? ["cublasLt64_13.dll"] : ["libcublasLt.so.13"];
 
     /// <summary>
-    /// Directories searched for cuBLASLt, in order: <c>SHARPLIGHT_CUDA_BLAS_DIR</c>, then those of the runtime package (the
+    /// Directories searched for cuBLASLt, in order: <see cref="CudaProviderOptions.BlasDirectory"/> (else <c>SHARPLIGHT_CUDA_BLAS_DIR</c>), then those of the runtime package (the
     /// <c>Sharplight.Cuda.Blas</c> package puts its files next to the application like <c>Sharplight.Cuda.Runtime</c>).
     /// </summary>
     public static IEnumerable<string> BlasDirectories()
     {
-        if (Environment.GetEnvironmentVariable("SHARPLIGHT_CUDA_BLAS_DIR") is { Length: > 0 } configured)
+        string? configured;
+        lock (s_gate)
+        {
+            s_blasResolved = true;
+            configured = s_blasDirectory;
+        }
+
+        configured ??= Environment.GetEnvironmentVariable("SHARPLIGHT_CUDA_BLAS_DIR");
+        if (!string.IsNullOrEmpty(configured))
         {
             yield return configured;
         }
@@ -95,10 +142,18 @@ internal static class CudaLibraries
         }
     }
 
-    /// <summary>Directories searched for NVRTC, in order.</summary>
+    /// <summary>Directories searched for NVRTC, in order: <see cref="CudaProviderOptions.RuntimeDirectory"/> (else <c>SHARPLIGHT_CUDA_RUNTIME_DIR</c>), then the application's.</summary>
     public static IEnumerable<string> RuntimeDirectories()
     {
-        if (Environment.GetEnvironmentVariable("SHARPLIGHT_CUDA_RUNTIME_DIR") is { Length: > 0 } configured)
+        string? configured;
+        lock (s_gate)
+        {
+            s_runtimeResolved = true;
+            configured = s_runtimeDirectory;
+        }
+
+        configured ??= Environment.GetEnvironmentVariable("SHARPLIGHT_CUDA_RUNTIME_DIR");
+        if (!string.IsNullOrEmpty(configured))
         {
             yield return configured;
         }

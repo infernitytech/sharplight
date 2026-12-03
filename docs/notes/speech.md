@@ -83,12 +83,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   chat events and per-sentence PCM chunks (`SpeakableSentences`, Core) and holds the finish event until the speech is done. Tests: Serving.Tests
   `ChatAudioOutputTests` (`FakeSpeechSynthesizer`, `ApiHost.Create(services:)`), Core.Tests `SpeakableSentencesTests`. MiniCPM-o's native voice is not wired in (#992).
 
-- Graph log-mel front end (#752, model-support section 13 "Host"): `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES`)
+- Graph log-mel front end (#752, model-support section 13 "Host"): `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES`; the default `Auto` is Graph on CUDA, #817)
   gives the speech recognizers `GraphLogMelSpectrogram` (`AudioFeatureExtractors.CreateRecognizerFrontEnd`; recognizers dispose it); other
   `AudioFeatureExtractors.Create` callers stay on the host. Whole-recording steps (Whisper clamp, per-channel norm) run on the host in
   `LogMelSpectrogram.Finish`; keep host and graph forms in step when adding log-mel options. Tests: `GraphLogMelSpectrogramTests` (no assets).
   Its power spectrum is one dense Mul of the [re, im] pairs into a mel MatMul over a column-doubled filter bank (#884, benchmarks §301.2).
-  The GPU `Dft` (`GraphLowerer.Signal.cs`) is a direct f32 sum: keep its quadrant-reduced twiddle and Kahan sums, Metal misses Whisper's bound without either (#818, §301.3).
+  The GPU `Dft` (`GraphLowerer.Signal.cs`) is a direct f32 sum: keep its quadrant-reduced twiddle and Kahan sums, Metal misses Whisper's bound without either (#818, §301.3),
+  the `precise` Kahan temporaries and the polynomial sin / cos (NVIDIA's Vulkan driver folds the compensation away and its builtin sin / cos are
+  the hardware approximation: Whisper misses its bound without either, #817, §301.4).
 
 - Whisper on GPUs (#939, benchmarks §326): dense Conv1d from 16 output rows lowers to an im2col copy + the matmul kernels (`LowerConv1dGemm`,
   `SHARPLIGHT_CONV1D_GEMM_MIN_ROWS`; the direct kernel took 0.5 s of large-v3-turbo's encoder on the M6); weights of ≥ 2^16 elements from 1 row
@@ -103,7 +105,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `SHARPLIGHT_CONV1D_GEMM_MIN_ROWS=0`) times the GEMM and direct Conv1d forms on the speech / codec shapes.
 
 - Canary GGUF (#943, `CanaryGgufMapping`, `CanaryGgufParityTests`): transcribe.cpp's `canary` files share the FastConformer encoder / front-end mapping
-  with `ParakeetGgufMapping` (its `internal static` helpers). The Mac mini has `~/models/speech-gguf/canary-{1b-v2-{F16,Q8_0},1b-flash-Q8_0,180m-flash-Q8_0}.gguf`
+  with `ParakeetGgufMapping` (its `internal static` helpers). The Mac mini has `~/models/speech-gguf/canary-{1b-v2-{F16,Q8_0},1b-flash-Q8_0,180m-flash-Q8_0,1b-Q8_0}.gguf`
+  (canary-1b: the older `canary` prompt format, task slot `-3` in `speech.prompt_template_ids`, #975). Q8_0 transcripts may differ from transcribe.cpp's by a
+  near-tie word (ggml multiplies with Q8_0 activations; CPU numerics changes such as #1019's libm-free exp / tanh flip them), so the test allows one word edit in 50
   and `~/models/audio/librispeech-1272-128104-0004.wav` (from hf-internal-testing/librispeech_asr_dummy); `transcribe-cli --backend cpu -l en` gives the reference
   text. NeMo's decoder position table (the GGUF's) interleaves sin / cos, transformers' concatenates them: both right, transformers' conversion permutes
   the decoder's hidden channels to [even | odd] (#974). Never mix the two layouts. NeMo reference: venv `~/venvs/nemo` on fedora-ws (nemo_toolkit 3.0, torch CPU),
@@ -145,7 +149,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   kyutai/tts-voices files under the release's `voices/` (attachments `voices/<name>.f32`). Tiny model `tools/make-tiny-moshi-tts.py` → `~/models/s2s/tiny-moshi-tts`
   (Mimi hard-linked from `stt-1b-en_fr`), reference `tools/make_moshi_tts_reference.py` → `tiny-moshi-tts-ref`; `MoshiTtsTests` (`SHARPLIGHT_MOSHI_TTS` / `_REF`).
   Real CFG / audio-prefix voices / voice files by path (#1042, section 45.3.1, `MoshiTtsGuidanceTests`): models without a cross condition (tts-0.75b-en-public) get the Mimi
-  encoder and take a recording as prefix (`ReferenceAudio`, WAV path in `Voice`, `VoiceProfile` `codes`); without a `cfg` condition guidance is real CFG on a second compiled
+  encoder and take a recording as prefix (`SpeechVoice.FromRecording`, WAV path in `Voice`, a profile's `codes`); without a `cfg` condition guidance is real CFG on a second compiled
   temporal step. Tiny `tiny-moshi-tts-public` / `-nocfg` + refs: artifact `models/tiny-moshi-tts-guidance-issue-1042.tar.gz`; 9031898e6dc8 has the venv `~/venvs/moshi`
   (torch CPU + moshi 0.2.13) and `~/models/s2s/tts-0.75b-en-public`. The reference script needs `n_q` = the model's (it passes config `n_q`).
   Studio's *Converse* page (#871, `ConversePageViewModel`): live mic streaming through `IAudioRecorder.StartStream` (`CaptureStream`), fakes

@@ -25,7 +25,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     private static readonly HashSet<string> s_estimated = new(StringComparer.Ordinal)
     {
         nameof(SelectedDevice), nameof(ContextLength), nameof(BatchTokens), nameof(KvCache), nameof(Slots), nameof(CpuOffload),
-        nameof(ExpertsOnDisk), nameof(MtpDraftTokens), nameof(AllowReducedPrecision), nameof(MatrixPrecision),
+        nameof(ExpertsOnDisk), nameof(MtpDraftTokens), nameof(MatrixPrecision),
         nameof(PackageGraphs),
     };
 
@@ -114,15 +114,16 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         ExpertsOnDisk = defaults.ExpertsOnDisk;
         ExpertReadDepth = defaults.ExpertReadDepth ?? 0;
         ExpertPredictionLayers = defaults.ExpertPredictionLayers;
+        ExpertReader = ExpertReaderChoice.All.FirstOrDefault(choice => choice.Value == defaults.ExpertReader) ?? ExpertReaderChoice.All[0];
+        ExpertCachePolicy = ExpertCachePolicyChoice.All.FirstOrDefault(choice => choice.Value == defaults.ExpertCachePolicy) ?? ExpertCachePolicyChoice.All[0];
+        ExpertHostReserveGiB = defaults.ExpertHostReserveGiB ?? 0;
+        SplitExperts = defaults.SplitExperts;
         MatrixPrecision = MatrixPrecisionChoice.All.FirstOrDefault(choice => choice.Value == defaults.MatrixPrecision) ?? MatrixPrecisionChoice.All[0];
         PackageGraphs = PackageGraphsChoice.All.FirstOrDefault(choice => choice.Value == defaults.PackageGraphs) ?? PackageGraphsChoice.All[0];
         NgramDraftTokens = defaults.NgramDraftTokens;
-        AllowReducedPrecision = defaults.AllowReducedPrecision;
         MtpDraftTokens = defaults.MtpDraftTokens;
         BlockScaledFp8 = defaults.BlockScaledFp8;
         Fp4Activations = defaults.Fp4Activations;
-        StepFloor = StepFloorChoice.All.FirstOrDefault(choice => choice.Value == defaults.StepFloor) ?? StepFloorChoice.All[0];
-        StepRowsPerSequence = defaults.StepRowsPerSequence ?? 0;
         KvAdmission = KvAdmissionChoice.All.FirstOrDefault(choice => choice.Value == defaults.KvAdmission) ?? KvAdmissionChoice.All[0];
         _ready = true;
         services.Runtime.ModelsChanged += _modelsChanged;
@@ -148,7 +149,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     /// </summary>
     public bool NeedsVocoder => Entry.Entry.Kind == Sharplight.Models.ModelKinds.SpeechSynthesis
         && !Entry.Entry.Path.EndsWith(".slm", StringComparison.OrdinalIgnoreCase) && !IsKokoroFolder(Entry.Entry.Path)
-        && !new Sharplight.Import.HuggingFace.PocketTtsImporter().CanOpen(Entry.Entry.Path);
+        && ModelInspections.InspectAs("pocket-tts", Sharplight.Models.ModelInspectionSource.FromPath(Entry.Entry.Path)) is null;
 
     private static bool IsKokoroFolder(string path)
     {
@@ -216,7 +217,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
 
     /// <summary>Concurrent sequences.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanTuneSteps), nameof(StepTuningHint), nameof(KvAdmissionHint))]
+    [NotifyPropertyChangedFor(nameof(CanTuneSteps), nameof(KvAdmissionHint))]
     public partial double Slots { get; set; }
 
     /// <summary>Offload what does not fit to the CPU.</summary>
@@ -235,7 +236,29 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     [ObservableProperty]
     public partial double ExpertPredictionLayers { get; set; }
 
-    /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention.</summary>
+    /// <summary>With experts on disk: how experts are read from the model file.</summary>
+    [ObservableProperty]
+    public partial ExpertReaderChoice ExpertReader { get; set; }
+
+    /// <summary>The expert reader choices.</summary>
+    public IReadOnlyList<ExpertReaderChoice> ExpertReaderChoices => ExpertReaderChoice.All;
+
+    /// <summary>With experts on disk: which experts the cache keeps.</summary>
+    [ObservableProperty]
+    public partial ExpertCachePolicyChoice ExpertCachePolicy { get; set; }
+
+    /// <summary>The expert cache policy choices.</summary>
+    public IReadOnlyList<ExpertCachePolicyChoice> ExpertCachePolicyChoices => ExpertCachePolicyChoice.All;
+
+    /// <summary>With experts on disk: GiB of host memory kept free beside the expert cache; 0 keeps the engine's default (4 GiB).</summary>
+    [ObservableProperty]
+    public partial double ExpertHostReserveGiB { get; set; }
+
+    /// <summary>When the model does not fit: place routed experts apart from their layers, on the CPU (off moves whole layers).</summary>
+    [ObservableProperty]
+    public partial bool SplitExperts { get; set; }
+
+    /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention; Reduced also speeds other kernels up at f16 precision.</summary>
     [ObservableProperty]
     public partial MatrixPrecisionChoice MatrixPrecision { get; set; }
 
@@ -264,10 +287,6 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     [ObservableProperty]
     public partial double Progress { get; set; }
 
-    /// <summary>Opt-in to faster, less precise kernels.</summary>
-    [ObservableProperty]
-    public partial bool AllowReducedPrecision { get; set; }
-
     /// <summary>Block-scaled FP8 tensor-core products for block-scaled FP8 weights (applies when <see cref="CanUseBlockScaledFp8"/>).</summary>
     [ObservableProperty]
     public partial bool BlockScaledFp8 { get; set; }
@@ -275,17 +294,6 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     /// <summary>FP4 activations for NVFP4 weights, the W4A4 GEMM (applies when <see cref="CanUseFp4Activations"/>).</summary>
     [ObservableProperty]
     public partial bool Fp4Activations { get; set; }
-
-    /// <summary>When the floor of the adaptive step budget applies (applies when <see cref="CanTuneSteps"/>).</summary>
-    [ObservableProperty]
-    public partial StepFloorChoice StepFloor { get; set; }
-
-    /// <summary>Rows per slot of the adaptive step budget; 0 keeps the engine's default (applies when <see cref="CanTuneSteps"/>).</summary>
-    [ObservableProperty]
-    public partial double StepRowsPerSequence { get; set; }
-
-    /// <summary>The step floor choices.</summary>
-    public IReadOnlyList<StepFloorChoice> StepFloorChoices => StepFloorChoice.All;
 
     /// <summary>What happens to new requests when the KV cache is full (applies when <see cref="CanTuneSteps"/>).</summary>
     [ObservableProperty]
@@ -332,11 +340,6 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
 
     /// <summary>The step budget settings apply: several slots share the engine's steps.</summary>
     public bool CanTuneSteps => Slots > 1;
-
-    /// <summary>What the step settings do, or why they do not apply.</summary>
-    public string StepTuningHint => CanTuneSteps
-        ? "How many prompt rows a step carries while few slots are busy: larger steps prefill a wave of prompts faster, smaller ones stream the first tokens sooner."
-        : "Applies with two or more parallel slots (serving several requests at once).";
 
     /// <summary>What the choice for a full KV cache does, or why it does not apply.</summary>
     public string KvAdmissionHint => CanTuneSteps
@@ -428,15 +431,16 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
             ExpertsOnDisk = ExpertsOnDisk && CpuOffload && CanOffload,
             ExpertReadDepth = ExpertReadDepth >= 1 ? (int)ExpertReadDepth : null,
             ExpertPredictionLayers = Math.Clamp((int)ExpertPredictionLayers, 0, 2),
+            ExpertReader = ExpertReader.Value,
+            ExpertCachePolicy = ExpertCachePolicy.Value,
+            ExpertHostReserveGiB = ExpertHostReserveGiB > 0 ? ExpertHostReserveGiB : null,
+            SplitExperts = SplitExperts,
             MatrixPrecision = MatrixPrecision.Value,
             PackageGraphs = IsPackage ? PackageGraphs.Value : default,
             NgramDraftTokens = Math.Max(0, (int)NgramDraftTokens),
-            AllowReducedPrecision = AllowReducedPrecision,
             MtpDraftTokens = Math.Max(0, (int)MtpDraftTokens),
             BlockScaledFp8 = BlockScaledFp8 || !CanUseBlockScaledFp8,
             Fp4Activations = Fp4Activations || !CanUseFp4Activations,
-            StepFloor = CanTuneSteps ? StepFloor.Value : null,
-            StepRowsPerSequence = CanTuneSteps && StepRowsPerSequence >= 1 ? (int)StepRowsPerSequence : null,
             KvAdmission = CanTuneSteps ? KvAdmission.Value : null,
         };
         var auxiliary = new List<(string Role, string Path)>();

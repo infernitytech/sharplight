@@ -41,20 +41,23 @@ dotnet add package Sharplight --prerelease
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Llm;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 var services = new ServiceCollection()
     .AddSharplight()
-    .AddTextGenerator((o, sp) =>
+    .AddTextGenerator(o => o.ModelPath = "Qwen3-0.6B-Q8_0.gguf");   // a GGUF file, a Hugging Face folder or a .slm package
+// Load options that need other services (here: a device of the first available provider, Vulkan when a GPU is present,
+// otherwise the CPU) are configured through the options builder of the registration.
+services.AddOptions<TaskLoadOptions>(TaskLoadOptions.NameFor<ITextGenerator>())
+    .Configure<ExecutionProviderCatalog>((o, providers) =>
     {
-        // The first available provider: Vulkan when a GPU is present, otherwise the CPU.
-        var provider = sp.GetRequiredService<ExecutionProviderCatalog>().Discover().First(d => d.Availability.IsAvailable).Provider;
-        o.ModelPath = "Qwen3-0.6B-Q8_0.gguf";          // a GGUF file, a Hugging Face folder or a .slm package
+        var provider = providers.Discover().First(d => d.Availability.IsAvailable).Provider;
         o.Devices = [new DeviceSlot { Device = provider.OpenDevice(provider.GetDevices()[0]) }];
     });
 await using var container = services.BuildServiceProvider();
 
 var generator = container.GetRequiredService<ITextGenerator>();
-var result = await generator.GenerateAsync("The capital of France is", new TextGenerationOptions { MaxNewTokens = 32 });
+var result = await generator.GenerateAsync("The capital of France is", new TextGenerationOptions { MaxTokens = 32 });
 Console.WriteLine(result.Text);
 ```
 
@@ -104,7 +107,7 @@ GGUF files and 72 Hugging Face checkpoints, 1080 and 49 of which import after br
 | RNN | `rwkv6`, `rwkv6qwen2`, `rwkv7`, `arwkv7` |
 | Hybrid conv | `lfm2`, `lfm2moe`, `lfm3` |
 | Linear-attention hybrid | `kimi-linear`, `kimi-k3`, `kimi-k31`, `bailingmoe3`, `minimax-01` |
-| Masked diffusion | `dream`, `llada`, `llada-moe`, `rnd1` (`DiffusionGenerator`, and served by the continuous-batching engine) |
+| Masked diffusion | `dream`, `llada`, `llada-moe`, `rnd1` (`TextDiffusionGenerator`, and served by the continuous-batching engine) |
 | Encoder-decoder | `t5` (plus the Hugging Face-only `bart`, `mbart`) |
 | Encoder | `t5encoder`, `bert`, `nomic-bert`, `nomic-bert-moe`, `modern-bert`, `neo-bert`, `jina-bert-v2`, `jina-bert-v3`, `eurobert` |
 | Multimodal | `clip`, `hunyuan_vl`, `cogvlm` |

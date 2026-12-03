@@ -58,8 +58,7 @@ public sealed class OnnxGraphAdapter : IModelAdapter
     /// <inheritdoc />
     public IReadOnlyList<string> Architectures { get; } = [OnnxImporter.ArchitectureName];
 
-    /// <inheritdoc />
-    public ModelDefinition Build(ModelSourceSet sources, AdapterOptions options) => Build(sources.Primary, options.OptimizeGraphs);
+    ModelDefinition IModelAdapter.Build(ModelSourceSet sources, AdapterOptions options) => Build(sources.Primary, options.OptimizeGraphs);
 
     /// <summary>
     /// Translates the model held by a source produced by <see cref="OnnxImporter"/> into a single-graph definition named

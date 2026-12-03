@@ -8,8 +8,8 @@ internal unsafe struct NativeRestartRequired
 {
     public uint StructSize;
     public int Required;
-    public uint DeviceCount;
-    public uint Reserved;
     public byte* DeviceId;
     public byte* Reason;
+    public uint DeviceCount;
+    public uint Reserved;
 }

@@ -27,7 +27,7 @@ namespace Sharplight.Llm.Serving;
 /// <para>
 /// Masked-diffusion models (a <see cref="DiffusionBatchDecoder"/>) are scheduled the same way, but a running request is a whole sequence
 /// (prompt plus a span of <see cref="GenerationRequest.MaxTokens"/> mask tokens) that every step denoises once, together with the other
-/// running sequences, on the schedule of <see cref="GenerationRequest.Diffusion"/>; the tokens are streamed as their blocks become final
+/// running sequences, on the schedule of <see cref="GenerationRequestBase.TextDiffusion"/>; the tokens are streamed as their blocks become final
 /// (the whole span at once without blocks). The reveal rule picks the most likely tokens, so sampling settings, log-probabilities and
 /// minimum lengths do not apply; output constraints are rejected.
 /// </para>
@@ -44,7 +44,7 @@ namespace Sharplight.Llm.Serving;
 /// {
 ///     PromptTokens = model.Tokenizer.Encode("Once upon a time", addSpecial: true, parseSpecial: false),
 ///     MaxTokens = 64,
-///     Sampling = SamplingParams.GreedyDefault,
+///     Sampling = SamplingOptions.Greedy,
 /// };
 /// await foreach (var chunk in engine.GenerateAsync(request))
 /// {
@@ -78,7 +78,7 @@ public sealed class InferenceEngine : IDisposable
     /// <summary>Prompt tokens that pick a request's preferred lane (prompts sharing them share cached blocks there).</summary>
     private const int LaneAffinityTokens = 64;
     private readonly DiffusionBatchDecoder? _diffusion;
-    private static readonly DiffusionOptions DefaultDiffusion = new();
+    private static readonly TextDiffusionOptions DefaultDiffusion = new();
     private readonly List<DiffusionSequence> _diffusionBatch = [];
     private readonly ITokenizer _tokenizer;
     private readonly EngineOptions _opt;
@@ -183,6 +183,12 @@ public sealed class InferenceEngine : IDisposable
     public TimeSpan PrepareTime { get; private set; }
     /// <summary>The tokenizer of the served model, for encoding prompts.</summary>
     public ITokenizer Tokenizer => _tokenizer;
+    /// <summary>The model's Jinja chat template (<see cref="LlmModel.ChatTemplate"/>) for a <see cref="Chat.ModelService"/> over this engine, or null.</summary>
+    internal string? ChatTemplate { get; init; }
+    /// <summary>Image prompts of an engine whose decoders take media rows (owned: disposed with the engine), or null.</summary>
+    internal ImagePrompts? Images { get; init; }
+    /// <summary>Audio prompts of an engine whose decoders take media rows (owned: disposed with the engine), or null.</summary>
+    internal AudioPrompts? Audio { get; init; }
     /// <summary>Number of sequences that can run at the same time (over all lanes).</summary>
     public int SlotCount => _lanes.Sum(l => l._decoder.SlotCount);
     /// <summary>
@@ -226,7 +232,7 @@ public sealed class InferenceEngine : IDisposable
     /// <param name="decoder">The model execution; obtain it from <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>.</param>
     /// <param name="tokenizer">Tokenizer of the same model (end-of-generation tokens, detokenization).</param>
     /// <param name="options">Scheduler settings; defaults when null.</param>
-    public InferenceEngine(IBatchDecoder decoder, ITokenizer tokenizer, EngineOptions? options = null)
+    internal InferenceEngine(IBatchDecoder decoder, ITokenizer tokenizer, EngineOptions? options = null)
         : this(decoder, tokenizer, options, null, null)
     {
     }
@@ -244,7 +250,7 @@ public sealed class InferenceEngine : IDisposable
     /// <param name="tokenizer">Tokenizer of the model.</param>
     /// <param name="options">Scheduler settings of every lane (<see cref="EngineOptions.MaxQueue"/> applies per lane); defaults when null.</param>
     /// <exception cref="ArgumentException">No decoder, or a speculator with more than one decoder (lanes do not speculate).</exception>
-    public InferenceEngine(IReadOnlyList<IBatchDecoder> decoders, ITokenizer tokenizer, EngineOptions? options = null)
+    internal InferenceEngine(IReadOnlyList<IBatchDecoder> decoders, ITokenizer tokenizer, EngineOptions? options = null)
         : this(First(decoders, options), tokenizer, options, null, null)
     {
         if (decoders.Count == 1)
@@ -355,7 +361,7 @@ public sealed class InferenceEngine : IDisposable
         {
             // Shape buckets save only the recording of new step shapes: none on a device that records nothing, and with prices only
             // where the pad rows cost less than such a recording (#651).
-            multi.PadsStepShapes = _opt.StepShapeBuckets && multi.RecordsStepShapes;
+            multi.PadsStepShapes = (DiagnosticSwitches.StepShapeBuckets ?? _opt.StepShapeBuckets) && multi.RecordsStepShapes;
             if (multi.PadsStepShapes && (DiagnosticSwitches.PricedStepShapes ?? _opt.PricedStepShapes))
             {
                 _shapePrice = new StepShapePrice();
@@ -672,7 +678,7 @@ public sealed class InferenceEngine : IDisposable
     /// <exception cref="EngineException">The request has an output constraint or its schedule does not fit the span (code <c>invalid_request</c>).</exception>
     private int DiffusionSpan(GenerationRequest request, int maxTokens)
     {
-        var d = request.Diffusion ?? DefaultDiffusion;
+        var d = request.TextDiffusion ?? DefaultDiffusion;
         int span = d.BlockLength > 0 ? maxTokens / d.BlockLength * d.BlockLength : maxTokens;
         string? error = request.Constraint is not null
             ? "Output constraints are not supported for masked-diffusion models."
@@ -690,7 +696,7 @@ public sealed class InferenceEngine : IDisposable
     }
 
     /// <summary>Submits a request and streams its chunks (admission errors are thrown on the first MoveNext).</summary>
-    public async IAsyncEnumerable<GenerationChunk> GenerateAsync(GenerationRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    public async IAsyncEnumerable<GenerationChunk> GenerateStreamingAsync(GenerationRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var h = Submit(request, cancellationToken);
         await foreach (var c in h.ReadAllAsync(cancellationToken).ConfigureAwait(false))
@@ -812,6 +818,8 @@ public sealed class InferenceEngine : IDisposable
         _speculator?.Dispose();
         _decoder.Dispose();
         _profiler?.Dispose();
+        Images?.Dispose();
+        Audio?.Dispose();
         if (_lanes.Length > 1)
         {
             foreach (var lane in _lanes.Skip(1))
@@ -2355,7 +2363,7 @@ public sealed class InferenceEngine : IDisposable
         int rows = 0;
         foreach (var s in _active)
         {
-            s.Diffusion ??= new DiffusionSequence(s.Prompt, s.MaxTokens, s.Request.Diffusion ?? DefaultDiffusion, decoder.MaskToken, decoder.ShiftLogits);
+            s.Diffusion ??= new DiffusionSequence(s.Prompt, s.MaxTokens, s.Request.TextDiffusion ?? DefaultDiffusion, decoder.MaskToken, decoder.ShiftLogits);
             s.PromptPos = s.Prompt.Length;
             _stepSeqs.Add(s);
             _diffusionBatch.Add(s.Diffusion);
@@ -3474,7 +3482,7 @@ public sealed class InferenceEngine : IDisposable
         }
     }
 
-    /// <summary>Makes the tokens that would end <paramref name="s"/> unselectable (<see cref="GenerationRequest.MinTokens"/>).</summary>
+    /// <summary>Makes the tokens that would end <paramref name="s"/> unselectable (<see cref="GenerationRequestBase.MinTokens"/>).</summary>
     private void MaskStopTokens(EngineSequence s, Span<float> logits)
     {
         foreach (int id in s.StopIds)
@@ -3578,7 +3586,8 @@ public sealed class InferenceEngine : IDisposable
 
         var usage = new GenerationUsage(s.Prompt.Length, s.Generated, s.Cached);
         var timings = Timings(s, Stopwatch.GetTimestamp());
-        s.Writer.TryWrite(new GenerationChunk("", null, reason, usage, error, stopSeq, timings) { Failure = failure });
+        failure ??= error is null ? null : reason == FinishReason.Timeout ? new TimeoutException(error) : new EngineException(error, "engine_error");
+        s.Writer.TryWrite(new GenerationChunk("", null, reason, usage, failure, stopSeq, timings));
         s.Writer.TryComplete();
         s.Registration.Dispose();
         Metrics.Finished(reason, timings.Total);

@@ -309,7 +309,7 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
         IsSavingVoice = true;
         try
         {
-            var recording = await Task.Run(() => WavFile.Read(path));
+            var recording = await Task.Run(() => Services.Decoder.Decode(path));
             using var lease = await model.AcquireClientAsync<ISpeechSynthesizer>(CancellationToken.None);
             if (lease.Client.GetService(typeof(IVoiceCloner)) is not IVoiceCloner cloner)
             {
@@ -550,15 +550,13 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
         Dictionary<string, byte[]>? files = null;
         if (outcome == RunOutcome.Completed && audio is not null)
         {
-            using var stored = new MemoryStream();
-            WavFile.Write(stored, audio);
-            files = new Dictionary<string, byte[]> { [AudioName] = stored.ToArray() };
+            files = new Dictionary<string, byte[]> { [AudioName] = Services.Encoder.Encode(audio) };
             metadata["audio"] = AudioFormat.Length(audio.Duration);
             metadata["rate"] = $"{audio.SampleRate / 1000.0:0.#} kHz";
             metadata["speed"] = $"{seconds / Math.Max(0.001, audio.Duration.TotalSeconds):0.00}x real-time factor";
-            if (!string.IsNullOrEmpty(options.Voice))
+            if (options.Voice is { } voice)
             {
-                metadata["voice"] = options.Voice;
+                metadata["voice"] = voice.ToString();
             }
         }
 
@@ -612,14 +610,14 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
     private sealed record ScriptPlan(bool OneRequest, IReadOnlyList<SpeakerPlan> Speakers);
 
     /// <summary>Makes the voice of every speaker that has a saved voice or a reference recording (a model that speaks the script in one request takes them as a map).</summary>
-    private async Task<IReadOnlyDictionary<string, VoiceProfile>?> ResolveSpeakerVoicesAsync(ISpeechSynthesizer client, ScriptPlan script, CancellationToken cancellationToken)
+    private async Task<IReadOnlyDictionary<string, SpeechVoice>?> ResolveSpeakerVoicesAsync(ISpeechSynthesizer client, ScriptPlan script, CancellationToken cancellationToken)
     {
-        var voices = new Dictionary<string, VoiceProfile>(StringComparer.Ordinal);
+        var voices = new Dictionary<string, SpeechVoice>(StringComparer.Ordinal);
         foreach (var speaker in script.Speakers)
         {
             if (speaker.Voice.StartsWith("saved:", StringComparison.Ordinal))
             {
-                voices[speaker.Speaker] = await Task.Run(() => VoiceLibrary.Load(speaker.Voice["saved:".Length..]), cancellationToken).ConfigureAwait(false);
+                voices[speaker.Speaker] = SpeechVoice.FromProfile(await Task.Run(() => VoiceLibrary.Load(speaker.Voice["saved:".Length..]), cancellationToken).ConfigureAwait(false));
             }
             else if (speaker.Voice == SpeakerVoiceViewModel.ReferenceFile)
             {
@@ -633,8 +631,8 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
                     throw new NotSupportedException("This model cannot make a voice from a recording.");
                 }
 
-                var recording = await Task.Run(() => WavFile.Read(speaker.ReferencePath), cancellationToken).ConfigureAwait(false);
-                voices[speaker.Speaker] = await cloner.CreateVoiceAsync($"speaker-{speaker.Speaker}", recording, speaker.ReferenceText.Length > 0 ? speaker.ReferenceText : null, cancellationToken).ConfigureAwait(false);
+                var recording = await Task.Run(() => Services.Decoder.Decode(speaker.ReferencePath), cancellationToken).ConfigureAwait(false);
+                voices[speaker.Speaker] = SpeechVoice.FromProfile(await cloner.CreateVoiceAsync($"speaker-{speaker.Speaker}", recording, speaker.ReferenceText.Length > 0 ? speaker.ReferenceText : null, cancellationToken).ConfigureAwait(false));
             }
         }
 
@@ -776,12 +774,13 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
         ];
         return new ParameterPanelViewModel<SpeechSynthesisOptions>(services.Pages, "speak", parameters, panel => new SpeechSynthesisOptions
         {
-            Voice = panel.GetChoice("voice") is { Length: > 0 } voice ? voice : null,
+            // A saved voice wins over a reference recording, which wins over a named voice.
+            Voice = panel.GetChoice("savedvoice") is { Length: > 0 } saved && new VoiceLibrary(services.StorageLocation.Current).Contains(saved)
+                ? SpeechVoice.FromProfile(new VoiceLibrary(services.StorageLocation.Current).Load(saved))
+                : panel.GetText("reference").Trim() is { Length: > 0 } reference && File.Exists(reference)
+                    ? SpeechVoice.FromRecording(services.Decoder.Decode(reference), panel.GetText("referencetext").Trim() is { Length: > 0 } referenceText ? referenceText : null)
+                    : panel.GetChoice("voice") is { Length: > 0 } voice ? SpeechVoice.Named(voice) : null,
             Speed = (float)panel.GetNumber("speed"),
-            VoiceProfile = panel.GetChoice("savedvoice") is { Length: > 0 } saved && new VoiceLibrary(services.StorageLocation.Current).Contains(saved)
-                ? new VoiceLibrary(services.StorageLocation.Current).Load(saved) : null,
-            ReferenceAudio = panel.GetText("reference").Trim() is { Length: > 0 } reference && File.Exists(reference) ? WavFile.Read(reference) : null,
-            ReferenceText = panel.GetText("referencetext").Trim() is { Length: > 0 } referenceText ? referenceText : null,
             Instructions = (panel.Parameters.First(candidate => candidate.Key == "design").IsVisibleNow ? panel.GetText("design") : panel.GetText("instructions")).Trim() is { Length: > 0 } instructions ? instructions : null,
             Language = panel.GetChoice("language") is { Length: > 0 } language ? language : null,
             DiffusionSteps = panel.Parameters.First(candidate => candidate.Key == "diffsteps").IsVisibleNow ? panel.GetInt("diffsteps") : null,

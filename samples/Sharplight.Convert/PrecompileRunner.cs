@@ -29,7 +29,7 @@ internal sealed class PrecompileRunner(SampleRuntime runtime, TextWriter output)
             DefaultSymbolBounds = OnnxBatchBound,
             FallbackDevice = cpu,
             Tiers = settings.Tiers,
-            DisabledFeatures = settings.DisabledFeatures,
+            DisabledFeatures = new HashSet<string>(settings.DisabledFeatures, StringComparer.OrdinalIgnoreCase),
             UseUserKernelCache = settings.UseUserKernelCache,
             Log = output.WriteLine,
         };

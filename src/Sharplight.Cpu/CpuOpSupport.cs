@@ -78,8 +78,7 @@ internal static partial class CpuOpSupport
             "Fill" => CheckFill(node),
             "NonZero" or "Unique" => CheckDataDependentInput(node),
             "NonMaxSuppression" => AllF32(node),
-            "ImageDecode" => node.Inputs[0].Type != DataType.I32 ? OpSupport.No("ImageDecode expects i32 bytes")
-                : ImageDecodeKernel.MissingDecoderReason is { } missing ? OpSupport.No(missing) : OpSupport.Yes,
+            "ImageDecode" => node.Inputs[0].Type == DataType.I32 ? OpSupport.Yes : OpSupport.No("ImageDecode expects i32 bytes"),
             "RoiAlign" => node.Inputs[0].Type == DataType.F32 && node.Inputs[1].Type == DataType.F32 && node.Inputs[2].Type == DataType.I32
                 ? OpSupport.Yes : OpSupport.No("RoiAlign expects f32 x and rois and i32 batch indices"),
             "Sample" => OpSupport.Yes,

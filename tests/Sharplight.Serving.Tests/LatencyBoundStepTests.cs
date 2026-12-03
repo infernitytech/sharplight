@@ -1,9 +1,10 @@
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 
 namespace Sharplight.Serving.Tests;
 
 /// <summary>
-/// <see cref="EngineOptions.MaxInterTokenLatency"/> (#1024, benchmarks.md §333): while some sequence decodes, a step carries no more rows than
+/// <see cref="EngineOptions.MaxInterTokenLatency"/> (#1024, benchmarks.md §336): while some sequence decodes, a step carries no more rows than
 /// the engine's step prices fit into the target. The decoder simulates its step times and the step prices are frozen, so nothing here
 /// depends on the host's load or on wall-clock time (the §114.5 pattern).
 /// </summary>
@@ -17,7 +18,7 @@ public class LatencyBoundStepTests
 
     private static GenerationRequest Req(string prompt, int max) => new()
     {
-        PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = SamplingParams.GreedyDefault,
+        PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = SamplingOptions.Greedy,
     };
 
     private static (FakeBatchDecoder Decoder, InferenceEngine Engine) Create(TimeSpan? target)

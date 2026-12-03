@@ -4,7 +4,7 @@ using Sharplight.Models;
 namespace Sharplight.Runtime.Experts;
 
 /// <summary>
-/// Routed experts left on disk (<see cref="Tasks.TaskLoadOptions.ExpertsOnDisk"/>): when the experts a placement puts on the CPU do not fit host
+/// Routed experts left on disk (<see cref="Tasks.TaskLoadOptions.Experts"/>): when the experts a placement puts on the CPU do not fit host
 /// memory, they stay in the model file and the CPU reads the ones a pass selects into a cache of fixed-size slots (one expert of one weight
 /// each, the least used evicted first: <see cref="ExpertSlotPool"/>) through an <see cref="IExpertReader"/> (io_uring on Linux, else positional reads on threads),
 /// bypassing the page cache. The weights' bytes are used as stored, so the results equal those of the resident experts. One store serves
@@ -101,51 +101,57 @@ public sealed unsafe class ExpertStore : IDisposable
     }
 
     /// <summary>
-    /// The store for a load with <see cref="Tasks.TaskLoadOptions.ExpertsOnDisk"/> and a CPU fallback device, or null otherwise (the experts then
+    /// The store for a load with <see cref="Tasks.ExpertOptions.OnDisk"/> and a CPU fallback device, or null otherwise (the experts then
     /// stay memory-mapped).
     /// </summary>
     internal static ExpertStore? ForLoad(Tasks.TaskLoadOptions options)
-    {
-        if (!options.ExpertsOnDisk || options.Fallback is not { Device.Info.Kind: DeviceKind.Cpu })
-        {
-            return null;
-        }
-
-        return Create(options.ExpertCacheBytes, options.ExpertReadDepth, options.ExpertPredictionLayers, options.Log,
-            options.ExpertPrefillOnDevices);
-    }
+        => options.Experts.OnDisk && options.Fallback is { Device.Info.Kind: DeviceKind.Cpu } ? Create(options.Experts, options.Log) : null;
 
     /// <summary>
-    /// A store that owns and tunes its reader (<see cref="ExpertReaders.CreateDefault"/> at <paramref name="readDepth"/>), as loads
-    /// (<see cref="ForLoad"/>) and segment workers build it.
+    /// A store that owns and tunes its reader (<see cref="ExpertReaders.CreateDefault"/> of the options' reader kind and depth), as loads
+    /// (<see cref="ForLoad"/>) and segment workers build it. The process-wide overrides of the <c>SHARPLIGHT_EXPERT_*</c> toggles apply.
     /// </summary>
-    /// <param name="cacheBytes">As in the public constructor.</param>
-    /// <param name="readDepth">The reads in flight (<see cref="ReadDepth"/>), or null for the reader's default.</param>
-    /// <param name="predictionLayers">Routed layers predicted ahead (<see cref="PredictionLayers"/>), 0 to <see cref="ExpertPrediction.MaxLayers"/>.</param>
+    /// <param name="options">The cache size, reader, read depth, prediction, host reserve, eviction policy and prefill settings.</param>
     /// <param name="log">As in the public constructor.</param>
-    /// <param name="prefillsOnDevices"><see cref="PrefillsOnDevices"/>.</param>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="readDepth"/> is below 1 or <paramref name="predictionLayers"/> out of range.</exception>
-    internal static ExpertStore Create(long? cacheBytes, int? readDepth, int predictionLayers, Action<string>? log, bool prefillsOnDevices = true)
+    /// <exception cref="ArgumentOutOfRangeException">The read depth is below 1 or the prediction layers out of range.</exception>
+    internal static ExpertStore Create(Tasks.ExpertOptions options, Action<string>? log)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(readDepth ?? 1, 1, nameof(readDepth));
-        ArgumentOutOfRangeException.ThrowIfNegative(predictionLayers, nameof(predictionLayers));
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(predictionLayers, ExpertPrediction.MaxLayers, nameof(predictionLayers));
-        return new ExpertStore(cacheBytes, ExpertReaders.CreateDefault(log, readDepth), ownsReader: true, tunesReader: true, log)
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.ReadDepth ?? 1, 1, nameof(options.ReadDepth));
+        ArgumentOutOfRangeException.ThrowIfNegative(options.PredictionLayers, nameof(options.PredictionLayers));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(options.PredictionLayers, ExpertPrediction.MaxLayers, nameof(options.PredictionLayers));
+        ArgumentOutOfRangeException.ThrowIfNegative(options.HostReserveBytes ?? 0, nameof(options.HostReserveBytes));
+        var reader = ExpertReaders.CreateDefault(log, options.ReadDepth, ProcessOverrides.ExpertReader ?? options.Reader);
+        return new ExpertStore(options.CacheBytes, reader, ownsReader: true, tunesReader: true, log)
         {
-            ReadDepth = readDepth,
-            PredictionLayers = predictionLayers,
-            PrefillsOnDevices = prefillsOnDevices,
+            ReadDepth = options.ReadDepth,
+            PredictionLayers = options.PredictionLayers,
+            PrefillsOnDevices = options.PrefillOnDevices,
+            HostReserveBytes = ProcessOverrides.ExpertHostReserveBytes ?? options.HostReserveBytes ?? DefaultHostReserveBytes,
+            CachePolicy = ProcessOverrides.ExpertCachePolicy ?? options.CachePolicy,
         };
     }
 
+    /// <summary>Host memory kept free beside the cache when <see cref="Tasks.ExpertOptions.HostReserveBytes"/> is not set: 4 GiB.</summary>
+    public const long DefaultHostReserveBytes = 4L << 30;
+
     /// <summary>
-    /// The reads in flight asked for (<see cref="Tasks.TaskLoadOptions.ExpertReadDepth"/>), or null: the reader's default, which the store's
+    /// Host memory kept free beside the cache when it is sized from the free memory (<see cref="Tasks.ExpertOptions.HostReserveBytes"/>):
+    /// <see cref="DefaultHostReserveBytes"/> unless the load or <c>SHARPLIGHT_EXPERT_HOST_RESERVE_MIB</c> set another.
+    /// </summary>
+    public long HostReserveBytes { get; init; } = ProcessOverrides.ExpertHostReserveBytes ?? DefaultHostReserveBytes;
+
+    /// <summary>How the cache picks the expert to evict (<see cref="Tasks.ExpertOptions.CachePolicy"/>).</summary>
+    public ExpertCachePolicy CachePolicy { get; init; } = ProcessOverrides.ExpertCachePolicy ?? ExpertCachePolicy.Frequency;
+
+    /// <summary>
+    /// The reads in flight asked for (<see cref="Tasks.ExpertOptions.ReadDepth"/>), or null: the reader's default, which the store's
     /// probe widens where the drive has a latency per read (<see cref="ExpertReadTuning"/>). A depth asked for is kept.
     /// </summary>
     public int? ReadDepth { get; init; }
 
     /// <summary>
-    /// How many routed layers ahead the graphs of the experts on disk predict and read the experts (<see cref="Tasks.TaskLoadOptions.ExpertPredictionLayers"/>):
+    /// How many routed layers ahead the graphs of the experts on disk predict and read the experts (<see cref="Tasks.ExpertOptions.PredictionLayers"/>):
     /// 0 none, 1 (default) the next layer, 2 also the layer after it. <c>SHARPLIGHT_EXPERT_PREDICT</c> / <c>SHARPLIGHT_EXPERT_PREDICT_AHEAD</c>
     /// override it (<see cref="ExpertPrediction"/>).
     /// </summary>
@@ -154,7 +160,7 @@ public sealed unsafe class ExpertStore : IDisposable
     /// <summary>
     /// Whether GPUs that copy from the cache's slots (<see cref="IComputeDevice.StreamsFromExpertCache"/>) run large passes (prefill) of the
     /// layers with experts on disk, streaming each pass's experts from the slots chunk by chunk into a whole bank (default). False keeps
-    /// those passes on the CPU, as before round 14 (#269); <see cref="Tasks.TaskLoadOptions.ExpertPrefillOnDevices"/>.
+    /// those passes on the CPU, as before round 14 (#269); <see cref="Tasks.ExpertOptions.PrefillOnDevices"/>.
     /// </summary>
     public bool PrefillsOnDevices { get; init; } = true;
 
@@ -295,7 +301,7 @@ public sealed unsafe class ExpertStore : IDisposable
                 return IsActive;
             }
 
-            long reserve = HostReserve;
+            long reserve = HostReserveBytes;
             bool forced = RequestedCacheBytes is { } asked && asked < cpuExpertBytes;
             bool tooLarge = cpuExpertBytes + cpuOtherBytes + reserve > hostAvailable;
             if (!forced && !tooLarge)
@@ -318,18 +324,6 @@ public sealed unsafe class ExpertStore : IDisposable
             return true;
         }
     }
-
-    /// <summary>
-    /// The eviction policy: <c>SHARPLIGHT_EXPERT_CACHE_POLICY</c> <c>slru</c> keeps round 6's segmented LRU (for comparisons), anything else the
-    /// frequency-aware default.
-    /// </summary>
-    internal static ExpertCachePolicy Policy
-        => string.Equals(FeatureToggles.Read("SHARPLIGHT_EXPERT_CACHE_POLICY"), "slru", StringComparison.OrdinalIgnoreCase)
-            ? ExpertCachePolicy.SegmentedLru
-            : ExpertCachePolicy.Frequency;
-
-    /// <summary>Host memory kept free beside the cache (<see cref="HostReserveVariable"/>).</summary>
-    internal static long HostReserve => long.TryParse(FeatureToggles.Read(HostReserveVariable), out long mib) && mib >= 0 ? mib << 20 : 4L << 30;
 
     /// <summary>
     /// Leaves the expert weight <paramref name="weight"/> ([experts, N, K], one contiguous range of a file) on disk; false when it is not such a
@@ -1105,7 +1099,7 @@ public sealed unsafe class ExpertStore : IDisposable
             // A pass holds slots: the weights registered since get pools of their own at the smallest size.
             foreach (var size in tensors.Where(t => t.Pool is null).GroupBy(t => t.SlotBytes))
             {
-                var pool = new ExpertSlotPool(size.Key, MinSlots(size), Policy);
+                var pool = new ExpertSlotPool(size.Key, MinSlots(size), CachePolicy);
                 _pools.Add(pool);
                 foreach (var (device, pin, _) in _pinners)
                 {
@@ -1137,7 +1131,7 @@ public sealed unsafe class ExpertStore : IDisposable
             int count = size.Count();
             long share = (long)(budget * (count * (double)size.Key / totalWeight));
             long slots = Math.Min(Math.Max(share / size.Key, MinSlots(size)), size.Sum(t => (long)t.Experts));
-            var pool = new ExpertSlotPool(size.Key, (int)slots, Policy);
+            var pool = new ExpertSlotPool(size.Key, (int)slots, CachePolicy);
             _pools.Add(pool);
             foreach (var (device, pin, _) in _pinners)
             {

@@ -99,7 +99,7 @@ internal static class BuildRecording
             {
                 Primary = new ModelSource
                 {
-                    Format = "sharplight",
+                    Format = ModelFormats.Slm,
                     Architecture = stored.Architecture,
                     Metadata = stored.SourceMetadata,
                     Weights = stored.Weights,

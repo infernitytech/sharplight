@@ -70,7 +70,10 @@ public sealed class RdmaSegmentTransport : ISegmentTransport
     }
 
     /// <inheritdoc/>
-    public async Task<ISegmentConnection> ConnectAsync(SegmentEndpoint endpoint, CancellationToken cancellationToken)
+    Task<ISegmentConnection> ISegmentTransport.ConnectAsync(SegmentEndpoint endpoint, CancellationToken cancellationToken) => ConnectAsync(endpoint, cancellationToken);
+
+    /// <inheritdoc cref="ISegmentTransport.ConnectAsync"/>
+    internal async Task<ISegmentConnection> ConnectAsync(SegmentEndpoint endpoint, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         var (stream, socket) = await _bootstrap.ConnectStreamAsync(endpoint, cancellationToken).ConfigureAwait(false);
@@ -78,7 +81,10 @@ public sealed class RdmaSegmentTransport : ISegmentTransport
     }
 
     /// <inheritdoc/>
-    public ISegmentListener Listen(SegmentEndpoint endpoint) => new RdmaSegmentListener(this, _bootstrap.ListenTcp(endpoint));
+    ISegmentListener ISegmentTransport.Listen(SegmentEndpoint endpoint) => Listen(endpoint);
+
+    /// <inheritdoc cref="ISegmentTransport.Listen"/>
+    internal ISegmentListener Listen(SegmentEndpoint endpoint) => new RdmaSegmentListener(this, _bootstrap.ListenTcp(endpoint));
 
     /// <summary>Runs the server side of the bootstrap (TLS, then the queue pair exchange) on an accepted socket.</summary>
     internal async Task<ISegmentConnection> AcceptedAsync(Socket socket, CancellationToken cancellationToken)

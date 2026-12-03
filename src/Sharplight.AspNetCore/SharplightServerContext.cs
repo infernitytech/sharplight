@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Http;
-using Sharplight.Llm.Serving;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 
@@ -22,7 +22,7 @@ internal sealed class SharplightServerContext
     public SharplightServerContext(ModelService model, SharplightServerOptions options)
     {
         Host = new ModelHost();
-        Host.Adopt(model.ModelName, ChatModelInstance.Wrap(model));
+        Host.Adopt(model.ModelName, model);
         Options = options;
         Options.UnknownModelFallsBackToDefault = true;
     }
@@ -59,7 +59,7 @@ internal sealed class SharplightServerContext
     }
 
     /// <summary>The first exposed model of <paramref name="kind"/>, used when a request names none.</summary>
-    public string? DefaultName(ModelKind kind = ModelKind.Chat)
+    public string? DefaultName(HostedModelKind kind = HostedModelKind.Chat)
         => Options.ModelFilter is null ? Host.DefaultName(kind) : ListModels().FirstOrDefault(m => m.Kind == kind)?.Name;
 
     /// <summary>
@@ -68,7 +68,7 @@ internal sealed class SharplightServerContext
     /// response is written). Unknown names, and names the request's context does not allow, raise a 404 in the API's error shape
     /// (unless <see cref="SharplightServerOptions.UnknownModelFallsBackToDefault"/> without per-request models).
     /// </summary>
-    public async Task<ModelLease> AcquireAsync(HttpContext http, string? requested, ModelKind kind = ModelKind.Chat)
+    public async Task<ModelLease> AcquireAsync(HttpContext http, string? requested, HostedModelKind kind = HostedModelKind.Chat)
     {
         var feature = SharplightRequestFeature.Of(http);
         var (alias, name) = Resolve(http, feature?.Context, requested, kind);
@@ -118,13 +118,13 @@ internal sealed class SharplightServerContext
     public static string ResponseName(HttpContext http, ModelLease lease) => SharplightRequestFeature.Of(http)?.Model ?? lease.Name;
 
     /// <summary>Sampling defaults of the request.</summary>
-    public SamplingParams DefaultSampling(HttpContext http) => Defaults(http)?.Sampling ?? Options.DefaultSampling;
+    public SamplingOptions DefaultSampling(HttpContext http) => Defaults(http)?.Sampling ?? Options.DefaultSampling;
 
     /// <summary>The request's time budget.</summary>
     public TimeSpan? RequestTimeout(HttpContext http) => Defaults(http)?.RequestTimeout ?? Options.RequestTimeout;
 
     /// <summary>
-    /// Whether a JSON response format appends its instruction to the system prompt (<see cref="ChatRequest.ResponseFormatHint"/>): the
+    /// Whether a JSON response format appends its instruction to the system prompt (<see cref="Llm.Structured.OutputFormat.AddsPromptHint"/>): the
     /// request's <c>response_format_hint</c>, else the request context's default, else <see cref="SharplightServerOptions.ResponseFormatHint"/>;
     /// null leaves it to the model's <see cref="ModelServiceOptions.ResponseFormatHint"/>.
     /// </summary>
@@ -144,7 +144,7 @@ internal sealed class SharplightServerContext
         var context = feature.Context;
         feature.RequestedModel = !string.IsNullOrEmpty(requested)
             ? requested
-            : context.DefaultModel ?? context.Models?.FirstOrDefault(entry => (Host.Get(entry.Value)?.Kind ?? ModelKind.Chat) == ModelKind.Chat).Key ?? DefaultName();
+            : context.DefaultModel ?? context.Models?.FirstOrDefault(entry => (Host.Get(entry.Value)?.Kind ?? HostedModelKind.Chat) == HostedModelKind.Chat).Key ?? DefaultName();
     }
 
     /// <summary>The effective defaults of the request: the per-model defaults of its model over the context's defaults.</summary>
@@ -244,7 +244,7 @@ internal sealed class SharplightServerContext
 
     private static SharplightRequestContext? Request(HttpContext http) => SharplightRequestFeature.Of(http)?.Context;
 
-    private (string Alias, string Name) Resolve(HttpContext http, SharplightRequestContext? context, string? requested, ModelKind kind)
+    private (string Alias, string Name) Resolve(HttpContext http, SharplightRequestContext? context, string? requested, HostedModelKind kind)
     {
         bool anthropic = ApiErrors.IsAnthropic(http);
         if (context?.Models is { } aliases)
@@ -254,7 +254,7 @@ internal sealed class SharplightServerContext
                 : requested;
             if (alias is null || !aliases.TryGetValue(alias, out var target))
             {
-                throw ApiException.ModelNotFound(alias is null ? $"No {kind.ToString().ToLowerInvariant()} model is available." : $"The model '{alias}' does not exist.", anthropic);
+                throw ApiException.ModelNotFound(alias is null ? $"No {HostedModelKindNames.Of(kind)} model is available." : $"The model '{alias}' does not exist.", anthropic);
             }
 
             return (alias, target);
@@ -268,7 +268,7 @@ internal sealed class SharplightServerContext
 
         if (name is null)
         {
-            throw ApiException.ModelNotFound($"No {kind.ToString().ToLowerInvariant()} model is available.", anthropic);
+            throw ApiException.ModelNotFound($"No {HostedModelKindNames.Of(kind)} model is available.", anthropic);
         }
 
         if (!IsServed(name))
@@ -283,5 +283,5 @@ internal sealed class SharplightServerContext
     private ModelInfo Describe(string alias, string target)
         => Host.Get(target) is { } info
             ? info with { Name = alias }
-            : new ModelInfo(alias, ModelKind.Chat, ModelState.Unloaded, false, false, 0, 0, 0, null, null, null, null);
+            : new ModelInfo(alias, HostedModelKind.Chat, ModelState.Unloaded, false, false, 0, 0, 0, null, null, null, null);
 }

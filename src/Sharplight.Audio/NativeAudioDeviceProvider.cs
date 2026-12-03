@@ -21,9 +21,11 @@ public sealed unsafe class NativeAudioDeviceProvider : IAudioDeviceProvider, IDi
 
     /// <summary>Creates the provider.</summary>
     /// <param name="options">Settings; <see langword="null"/> selects the defaults.</param>
+    /// <exception cref="InvalidOperationException">The native library was already loaded from another path than <see cref="NativeAudioDeviceOptions.LibraryPath"/>.</exception>
     public NativeAudioDeviceProvider(IOptions<NativeAudioDeviceOptions>? options = null)
     {
         _options = options?.Value ?? new NativeAudioDeviceOptions();
+        NativeAudioLibrary.Configure(_options.LibraryPath);
     }
 
     /// <inheritdoc />

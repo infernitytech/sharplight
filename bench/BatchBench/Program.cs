@@ -416,7 +416,7 @@ async Task RunEngine(int chats)
     async Task<GenerationResult> Run(int[] prompt) => await engine.Submit(new GenerationRequest
     {
         PromptTokens = prompt, MaxTokens = gen, StopAtEog = false, Logprobs = true,
-        Sampling = topP is { } p ? new SamplingParams { Temperature = 0.8f, TopP = p, Seed = 1000 + Array.IndexOf(prompts, prompt) } : SamplingParams.GreedyDefault,
+        Sampling = topP is { } p ? new SamplingOptions { Temperature = 0.8f, TopP = p, Seed = 1000 + Array.IndexOf(prompts, prompt) } : SamplingOptions.Greedy,
     }, ct).CompleteAsync(ct);
     var sw = Stopwatch.StartNew();
     GenerationResult[] results;
@@ -435,10 +435,10 @@ async Task RunEngine(int chats)
 
     double seconds = sw.Elapsed.TotalSeconds;
     var m = engine.GetMetrics();
-    int errors = results.Count(r => r.Error is not null);
-    foreach (var r in results.Where(r => r.Error is not null))
+    int errors = results.Count(r => r.Failure is not null);
+    foreach (var r in results.Where(r => r.Failure is not null))
     {
-        Console.WriteLine($"error: {r.Error}");
+        Console.WriteLine($"error: {r.Failure?.Message}");
     }
 
     long completion = results.Sum(r => (long)r.Logprobs.Count);
@@ -447,6 +447,6 @@ async Task RunEngine(int chats)
         + $"{errors} errors, preemptions {m.Preemptions}, steps {m.Steps}, cached prompt tokens {m.CachedPromptTokens}");
     if (Opt("--engine-out") is { } outPath)
     {
-        File.WriteAllLines(outPath, results.Select(r => string.Join(' ', r.Logprobs.Select(l => l.TokenId))));
+        File.WriteAllLines(outPath, results.Select(r => string.Join(' ', r.Logprobs.Select(l => l.Id))));
     }
 }

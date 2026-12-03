@@ -18,7 +18,7 @@ public sealed class FakeLoaderFactory(FakePool pool) : IHostedModelLoaderFactory
     {
         private long Bytes => MemorySize.Parse(settings.Path["fake://".Length..]);
 
-        public ModelKind Kind => settings.Kind;
+        public HostedModelKind Kind => settings.Kind;
 
         public IReadOnlyList<MemoryRequirement> Requirements => [new MemoryRequirement(owner._pool, Bytes)];
 
@@ -26,7 +26,7 @@ public sealed class FakeLoaderFactory(FakePool pool) : IHostedModelLoaderFactory
 
         public IPreparedModel Prepare(CancellationToken cancellationToken) => this;
 
-        public LoadedModel Load(long? primaryLimit)
+        public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken = default)
         {
             lock (owner.Loaded)
             {

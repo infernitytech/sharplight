@@ -23,7 +23,7 @@ public class SeedCompatibilityTests
     [MemberData(nameof(Draws))]
     public void ServingSamplerDrawsAsWith32BitSeeds(long seed, int[] expected)
     {
-        var sampler = new RequestSampler(new SamplingParams { Temperature = 0.9f, TopK = 6, TopP = 0.95f, Seed = seed }, []);
+        var sampler = new RequestSampler(new SamplingOptions { Temperature = 0.9f, TopK = 6, TopP = 0.95f, Seed = seed }, []);
         Assert.Equal(expected, Draw(logits => sampler.Sample(logits), sampler.Accept));
         Assert.Equal(unchecked((uint)(int)seed), sampler.DeviceRow(0, false, 0)!.Value.Seed);
     }
@@ -40,8 +40,8 @@ public class SeedCompatibilityTests
     [Fact]
     public void SeedsBeyond32BitsAreDistinct()
     {
-        var a = new RequestSampler(new SamplingParams { Temperature = 1f, Seed = 1L << 40 }, []);
-        var b = new RequestSampler(new SamplingParams { Temperature = 1f, Seed = (1L << 40) + 1 }, []);
+        var a = new RequestSampler(new SamplingOptions { Temperature = 1f, Seed = 1L << 40 }, []);
+        var b = new RequestSampler(new SamplingOptions { Temperature = 1f, Seed = (1L << 40) + 1 }, []);
         Assert.NotEqual(a.DeviceRow(0, false, 0)!.Value.Seed, b.DeviceRow(0, false, 0)!.Value.Seed);
     }
 

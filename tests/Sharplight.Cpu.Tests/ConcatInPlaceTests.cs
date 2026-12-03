@@ -187,7 +187,7 @@ public class ConcatInPlaceTests
         {
             Devices = [new DeviceSlot { Device = Kit.Device }],
             Compile = new CompileOptions { MaxTokens = 2, ContextLength = 64, DisabledFeatures = disabled },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
     }
 }

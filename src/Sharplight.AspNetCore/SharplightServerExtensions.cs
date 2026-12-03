@@ -14,20 +14,20 @@ namespace Sharplight.AspNetCore;
 /// <summary>
 /// ASP.NET Core integration: adds the cross-cutting middleware and maps the
 /// OpenAI-compatible (<c>/v1/chat/completions</c>, <c>/v1/completions</c>, <c>/v1/models</c>), Anthropic-compatible
-/// (<c>/v1/messages</c>), embedding / rerank (see <see cref="RetrievalApi"/>), admin, health and metrics endpoints. The models and
+/// (<c>/v1/messages</c>), embedding / rerank, audio, image, time-series, classification, admin, health and metrics endpoints. The models and
 /// options are registered with <c>services.AddSharplightServer(...)</c>.
 /// </summary>
 /// <example>
-/// A single-model chat server:
+/// A server over the models of Sharplight.Hosting's <c>ModelHost</c> (configured in <c>appsettings.json</c>):
 /// <code>
 /// var builder = WebApplication.CreateBuilder(args);
-/// using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 4), model.Tokenizer);
-/// var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen3" });
-/// builder.Services.AddSharplightServer(service, o => o.ApiKeys.Add("secret"));
+/// builder.Services.AddSharplight();
+/// builder.Services.AddSharplightHosting(o => builder.Configuration.GetSection("sharplight").Bind(o));
+/// builder.Services.AddSharplightServer(o => o.ApiKeys.Add("secret"));
 ///
 /// var app = builder.Build();
-/// app.UseSharplightServer();   // CORS, API keys, error mapping
-/// app.MapSharplightServer();   // health, metrics, OpenAI and Anthropic APIs
+/// app.UseSharplightServer();                          // CORS, API keys, error mapping
+/// app.MapSharplightServer(o => o.Anthropic = false);   // health, metrics, admin, OpenAI API, task endpoints
 /// app.Run();
 /// </code>
 /// </example>
@@ -53,13 +53,12 @@ public static class SharplightServerExtensions
     extension(IEndpointRouteBuilder routes)
     {
         /// <summary>
-        /// Maps everything the options enable: <c>/health</c>, <c>/metrics</c>, the admin endpoints, the OpenAI and the Anthropic
-        /// API, plus the retrieval endpoints of <see cref="RetrievalApi"/> when embedding / rerank models are registered and the audio
-        /// endpoints of <see cref="AudioApi"/> when speech recognizers are registered, and the forecasting endpoint of <see cref="TimeSeriesApi"/> when
-        /// forecasters are registered (or the host's models are served), and the classification endpoints of <see cref="ClassificationApi"/> likewise. The API endpoints run through the Sharplight
+        /// Maps everything the <see cref="SharplightEndpointOptions"/> switch on: <c>/health</c>, <c>/metrics</c>, the admin endpoints, the OpenAI and the
+        /// Anthropic API, and the task endpoints (embeddings and rerank, audio, images, time-series forecasting, classification) for the models
+        /// registered with the <c>AddSharplight{Client}</c> methods or, with <see cref="SharplightServerOptions.ServeHostModels"/>, served from the host. The API endpoints run through the Sharplight
         /// request pipeline: authentication (<see cref="IApiKeyValidator"/>), per-request resolution (<see cref="IModelEndpointResolver"/>:
         /// models, defaults, tools, isolation scope), admission (<see cref="IRequestAdmission"/>), usage reporting
-        /// (<see cref="ISharplightUsageObserver"/>, <see cref="SharplightServerMetrics"/>) and error mapping. Call it on a route group to
+        /// (<see cref="IUsageObserver"/>, <see cref="SharplightServerMetrics"/>) and error mapping. Call it on a route group to
         /// serve the APIs under a prefix, several times with different <paramref name="configure"/> hooks for several endpoints or tenants.
         /// </summary>
         /// <param name="configure">Adjusts the <see cref="SharplightEndpointOptions"/> of this mapping, or <see langword="null"/>.</param>
@@ -71,6 +70,7 @@ public static class SharplightServerExtensions
         /// app.MapGroup("/e/{endpoint}").MapSharplightServer(o =>            // per endpoint: own keys, models and defaults
         /// {
         ///     o.Operations = false;
+        ///     o.Metrics = false;
         ///     o.Admin = false;
         ///     o.KeyValidator = endpointKeys;
         ///     o.Resolver = endpointResolver;
@@ -80,12 +80,16 @@ public static class SharplightServerExtensions
         public IEndpointRouteBuilder MapSharplightServer(Action<SharplightEndpointOptions>? configure = null)
         {
             var ctx = routes.ServiceProvider.GetRequiredService<SharplightServerContext>();
-            var o = ctx.Options;
             var endpoint = new SharplightEndpointOptions();
             configure?.Invoke(endpoint);
             if (endpoint.Operations)
             {
                 routes.MapOperations();
+            }
+
+            if (endpoint.Metrics)
+            {
+                routes.MapMetrics();
             }
 
             if (endpoint.Admin)
@@ -104,8 +108,8 @@ public static class SharplightServerExtensions
                     builder.RequestDelegate = pipeline.Wrap(inner);
                 }
             });
-            bool openAi = endpoint.OpenAi ?? o.OpenAi;
-            bool anthropic = endpoint.Anthropic ?? o.Anthropic;
+            bool openAi = endpoint.OpenAi;
+            bool anthropic = endpoint.Anthropic;
             if (openAi || anthropic)
             {
                 api.MapModels(ctx, anthropic);
@@ -126,12 +130,12 @@ public static class SharplightServerExtensions
                 api.MapSharplightRetrieval();
             }
 
-            if (endpoint.Audio ?? endpoint.Media)
+            if (endpoint.Audio)
             {
                 api.MapSharplightAudio();
             }
 
-            if (endpoint.Images ?? endpoint.Media)
+            if (endpoint.Images)
             {
                 api.MapSharplightImages();
             }
@@ -151,8 +155,7 @@ public static class SharplightServerExtensions
 
         /// <summary>
         /// <c>GET /health</c> (status summary), <c>GET /health/live</c> (liveness: the process serves HTTP and needs no restart),
-        /// <c>GET /health/ready</c> (readiness: not draining and a model resident, or with <c>?model=a,b</c> all named models resident; 503 otherwise, 404 for unknown names) and
-        /// (if enabled) <c>GET /metrics</c>.
+        /// <c>GET /health/ready</c> (readiness: not draining and a model resident, or with <c>?model=a,b</c> all named models resident; 503 otherwise, 404 for unknown names).
         /// </summary>
         internal IEndpointRouteBuilder MapOperations()
         {
@@ -160,16 +163,19 @@ public static class SharplightServerExtensions
             routes.MapGet("/health", http => WriteHealthAsync(ctx, http));
             routes.MapGet("/health/live", http => WriteLivenessAsync(ctx, http));
             routes.MapGet("/health/ready", http => WriteReadinessAsync(ctx, http));
-            if (ctx.Options.Metrics)
-            {
-                routes.MapGet("/metrics", async http =>
-                {
-                    http.Response.ContentType = "text/plain; version=0.0.4; charset=utf-8";
-                    var perModel = ctx.LoadedChatModels().Select(c => (c.Name, c.Instance.Engine.GetMetrics()));
-                    await http.Response.WriteAsync(Prometheus.Render([.. perModel]) + Prometheus.RenderHost(ctx.Host));
-                });
-            }
+            return routes;
+        }
 
+        /// <summary><c>GET /metrics</c>: the engine and host metrics in the Prometheus text format.</summary>
+        internal IEndpointRouteBuilder MapMetrics()
+        {
+            var ctx = routes.ServiceProvider.GetRequiredService<SharplightServerContext>();
+            routes.MapGet("/metrics", async http =>
+            {
+                http.Response.ContentType = "text/plain; version=0.0.4; charset=utf-8";
+                var perModel = ctx.LoadedChatModels().Select(c => (c.Name, c.Instance.Engine.GetMetrics()));
+                await http.Response.WriteAsync(Prometheus.Render([.. perModel]) + Prometheus.RenderHost(ctx.Host));
+            });
             return routes;
         }
 
@@ -305,7 +311,7 @@ public static class SharplightServerExtensions
     private static Task WriteLivenessAsync(SharplightServerContext ctx, HttpContext http)
     {
         http.Response.ContentType = "application/json";
-        if (ctx.Host.RestartRequired is not { } loss)
+        if (ctx.Host.RestartRequired is not [var loss, ..])
         {
             return http.Response.WriteAsync("{\"status\":\"alive\"}");
         }
@@ -332,7 +338,7 @@ public static class SharplightServerExtensions
             .Distinct(StringComparer.Ordinal).ToList();
         var unknown = requested.Where(name => !models.Any(m => m.Name == name)).ToList();
         var restart = ctx.Host.RestartRequired;
-        string status = restart is not null ? "restart_required" : ReadinessStatus(draining, models, requested, unknown, ctx.Options.ReadyWhenModelsLoadable);
+        string status = restart.Count > 0 ? "restart_required" : ReadinessStatus(draining, models, requested, unknown, ctx.Options.ReadyWhenModelsLoadable);
         http.Response.StatusCode = status switch { "ready" => 200, "unknown_model" => 404, _ => 503 };
         http.Response.ContentType = "application/json";
         var list = new JsonArray();
@@ -340,15 +346,15 @@ public static class SharplightServerExtensions
         {
             list.Add((JsonNode)new JsonObject
             {
-                ["id"] = m.Name, ["kind"] = m.Kind.ToString().ToLowerInvariant(), ["state"] = m.State.ToString().ToLowerInvariant(),
+                ["id"] = m.Name, ["kind"] = HostedModelKindNames.Of(m.Kind), ["state"] = m.State.ToString().ToLowerInvariant(),
                 ["resident"] = m.State == Llm.Serving.Hosting.ModelState.Loaded,
             });
         }
 
         var body = new JsonObject { ["status"] = status, ["models"] = list };
-        if (restart is not null)
+        if (restart.Count > 0)
         {
-            AddRestartRequired(body, restart);
+            AddRestartRequired(body, restart[0]);
         }
 
         if (unknown.Count > 0)
@@ -397,29 +403,29 @@ public static class SharplightServerExtensions
         var defaultChat = chats.FirstOrDefault(c => c.Name == defaultName);
         var defaultMetrics = defaultChat.Instance?.Engine.GetMetrics();
         var restart = ctx.Host.RestartRequired;
-        http.Response.StatusCode = draining || restart is not null ? 503 : 200;
+        http.Response.StatusCode = draining || restart.Count > 0 ? 503 : 200;
         http.Response.ContentType = "application/json";
         var models = new JsonArray();
         foreach (var i in ctx.ListModels())
         {
             models.Add((JsonNode)new JsonObject
             {
-                ["id"] = i.Name, ["kind"] = i.Kind.ToString().ToLowerInvariant(), ["state"] = i.State.ToString().ToLowerInvariant(),
+                ["id"] = i.Name, ["kind"] = HostedModelKindNames.Of(i.Kind), ["state"] = i.State.ToString().ToLowerInvariant(),
             });
         }
 
         var body = new JsonObject
         {
-            ["status"] = restart is not null ? "restart_required" : draining ? "draining" : "ok",
+            ["status"] = restart.Count > 0 ? "restart_required" : draining ? "draining" : "ok",
             ["model"] = defaultName,
             ["slots"] = defaultMetrics?.SlotCount ?? 0,
             ["active"] = chats.Sum(c => c.Instance.Engine.GetMetrics().ActiveSequences),
             ["queued"] = chats.Sum(c => c.Instance.Engine.GetMetrics().QueueDepth),
             ["models"] = models,
         };
-        if (restart is not null)
+        if (restart.Count > 0)
         {
-            AddRestartRequired(body, restart);
+            AddRestartRequired(body, restart[0]);
         }
 
         await http.Response.WriteAsync(body.ToJsonString());

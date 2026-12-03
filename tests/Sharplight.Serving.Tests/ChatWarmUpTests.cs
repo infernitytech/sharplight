@@ -1,3 +1,4 @@
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Structured;
@@ -24,18 +25,16 @@ public sealed class ChatWarmUpTests
     private static ChatRequest Prefix(OutputFormat? format = null, bool? hint = null) => new()
     {
         Messages = [new ChatTurn("system", System)],
-        ResponseFormat = format,
-        ResponseFormatHint = hint,
-        EnableThinking = false,
+        ResponseFormat = format?.WithPromptHint(hint),
+        Reasoning = ChatReasoning.Off,
     };
 
     private static ChatRequest Question(OutputFormat? format = null, bool? hint = null) => new()
     {
         Messages = [new ChatTurn("system", System), new ChatTurn("user", "When do you open?")],
-        ResponseFormat = format,
-        ResponseFormatHint = hint,
-        EnableThinking = false,
-        Sampling = SamplingParams.GreedyDefault,
+        ResponseFormat = format?.WithPromptHint(hint),
+        Reasoning = ChatReasoning.Off,
+        Sampling = SamplingOptions.Greedy,
     };
 
     [Fact]
@@ -56,9 +55,9 @@ public sealed class ChatWarmUpTests
         Assert.Equal(warm.PromptTokens, again.PromptTokens);
         Assert.True(again.CachedTokens >= warm.PromptTokens - 4, $"cached {again.CachedTokens} of {again.PromptTokens}");
 
-        var result = await service.StartChat(Question(), Ct).CompleteAsync(Ct);
+        var result = await service.Submit(Question(), Ct).CompleteAsync(Ct);
         var choice = Assert.Single(result.Choices);
-        Assert.Equal(ChatFinishReason.Stop, choice.Finish);
+        Assert.Equal(FinishReason.Stop, choice.Finish);
         Assert.True(choice.Usage.CachedTokens >= warm.PromptTokens - 4, $"cached {choice.Usage.CachedTokens}, prefix {warm.PromptTokens}");
         Assert.NotNull(choice.Timings);
         Assert.True(choice.Timings.Value.Total >= choice.Timings.Value.Prefill);
@@ -87,7 +86,7 @@ public sealed class ChatWarmUpTests
             Assert.Contains(format.PromptHint!, withFormat.Text[..warm.PromptTokens], StringComparison.Ordinal);
         }
 
-        var result = await service.StartChat(Question(format, hint), Ct).CompleteAsync(Ct);
+        var result = await service.Submit(Question(format, hint), Ct).CompleteAsync(Ct);
         Assert.True(result.Usage.CachedTokens >= warm.PromptTokens - 4, $"cached {result.Usage.CachedTokens}, prefix {warm.PromptTokens}");
     }
 
@@ -122,11 +121,11 @@ public sealed class ChatWarmUpTests
         var (decoder, engine, service) = Create();
         using var _e = engine;
         decoder.Fault = _ => throw new DeviceLostException("fake GPU", "The driver reported VK_ERROR_DEVICE_LOST.");
-        var result = await service.StartChat(Question(), Ct).CompleteAsync(Ct);
+        var result = await service.Submit(Question(), Ct).CompleteAsync(Ct);
         var choice = Assert.Single(result.Choices);
-        Assert.Equal(ChatFinishReason.Error, choice.Finish);
+        Assert.Equal(FinishReason.Error, choice.Finish);
         Assert.IsType<DeviceLostException>(choice.Failure);
-        Assert.Contains("VK_ERROR_DEVICE_LOST", choice.Error, StringComparison.Ordinal);
+        Assert.Contains("VK_ERROR_DEVICE_LOST", choice.Failure?.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -155,7 +154,7 @@ public sealed class ChatWarmUpTests
     {
         var decoder = new FakeBatchDecoder(1);
         using var engine = new InferenceEngine(decoder, new FakeTokenizer());
-        var service = new ModelService(engine, "{% for m in messages %}{{ m.role }};{% endfor %}");
+        var service = new ModelService(engine, "{% for m in messages %}{{ m.role }};{% endfor %}", null);
         var error = await Assert.ThrowsAsync<EngineException>(() => service.WarmUpAsync(Prefix(), Ct));
         Assert.Equal("invalid_request", error.Code);
     }
@@ -165,7 +164,7 @@ public sealed class ChatWarmUpTests
     {
         var (_, engine, service) = Create();
         using var _e = engine;
-        var error = Assert.Throws<EngineException>(() => service.StartChat(Question(OutputFormat.JsonSchema("""{"type": 17}""")), Ct));
+        var error = Assert.Throws<EngineException>(() => service.Submit(Question(OutputFormat.JsonSchema("""{"type": 17}""")), Ct));
         Assert.Equal("invalid_request", error.Code);
         await Task.CompletedTask;
     }

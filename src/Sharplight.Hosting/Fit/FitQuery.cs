@@ -24,7 +24,7 @@ public sealed record FitQuery
     public bool CpuOffload { get; init; }
 
     /// <summary>
-    /// Routed experts may stay on disk (<c>TaskLoadOptions.ExpertsOnDisk</c>): an offloaded part larger than the system memory still loads,
+    /// Routed experts may stay on disk (<c>TaskLoadOptions.Experts</c>): an offloaded part larger than the system memory still loads,
     /// its experts read from disk on demand (assumed to be most of a mixture-of-experts model's weights; the engine decides at load).
     /// </summary>
     public bool ExpertsOnDisk { get; init; }

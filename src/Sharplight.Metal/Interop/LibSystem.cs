@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Sharplight.Metal.Interop;
 
-/// <summary>The C functions of <c>libSystem</c> the provider calls (libdispatch data objects, <c>sysctlbyname</c>). Only callable on macOS.</summary>
+/// <summary>The C functions of <c>libSystem</c> the provider calls (libdispatch data objects, <c>sysctlbyname</c>, <c>confstr</c>). Only callable on macOS.</summary>
 internal static unsafe partial class LibSystem
 {
     private const string Library = "/usr/lib/libSystem.B.dylib";
@@ -18,6 +18,33 @@ internal static unsafe partial class LibSystem
     /// <summary><c>dispatch_release(object)</c>.</summary>
     [LibraryImport(Library, EntryPoint = "dispatch_release")]
     internal static partial void DispatchRelease(nint dispatchObject);
+
+    [LibraryImport(Library, EntryPoint = "confstr")]
+    private static partial nuint Confstr(int name, byte* buffer, nuint length);
+
+    /// <summary><c>_CS_DARWIN_USER_CACHE_DIR</c>: the per-user cache folder under <c>/var/folders</c>.</summary>
+    internal const int DarwinUserCacheDir = 65538;
+
+    /// <summary>The string value of the <c>confstr</c> variable <paramref name="name"/>, or null when it cannot be read.</summary>
+    internal static string? ConfString(int name)
+    {
+        nuint length = Confstr(name, null, 0);
+        if (length == 0)
+        {
+            return null;
+        }
+
+        var buffer = new byte[(int)length];
+        fixed (byte* p = buffer)
+        {
+            if (Confstr(name, p, length) == 0)
+            {
+                return null;
+            }
+        }
+
+        return Encoding.UTF8.GetString(buffer).TrimEnd('\0');
+    }
 
     [LibraryImport(Library, EntryPoint = "sysctlbyname", StringMarshalling = StringMarshalling.Utf8)]
     private static partial int SysctlByName(string name, byte* value, nuint* length, void* newValue, nuint newLength);

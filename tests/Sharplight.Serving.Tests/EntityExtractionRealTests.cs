@@ -32,9 +32,9 @@ public sealed class EntityExtractionRealTests
         builder.Services.AddSharplight();
         builder.Services.AddSharplightHosting(options =>
         {
-            options.Reserve = 0;
+            options.ReserveBytes = 0;
             options.Defaults.Device = DeviceSpecifications.Cpu;
-            options.Models.Add(new HostedModelOptions { Name = "gliner", Path = s_model, Kind = ModelKind.Task });
+            options.Models.Add(new HostedModelOptions { Name = "gliner", Path = s_model, Kind = HostedModelKind.TaskModel });
         });
         builder.Services.AddSharplightServer(options => options.ServeHostModels = true);
         await using var app = builder.Build();

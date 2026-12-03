@@ -1,6 +1,6 @@
 using Sharplight.Llm;
-using Sharplight.Models;
 using Sharplight.Llm.Serving;
+using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
 
@@ -125,9 +125,9 @@ public class DecoderFitTests
         int[] prompt = [.. Enumerable.Range(0, 200).Select(_ => rng.Next(10, 1000))];
         var r = await engine.Submit(new GenerationRequest
         {
-            PromptTokens = prompt, MaxTokens = 24, StopAtEog = false, Logprobs = true, Sampling = SamplingParams.GreedyDefault,
+            PromptTokens = prompt, MaxTokens = 24, StopAtEog = false, Logprobs = true, Sampling = SamplingOptions.Greedy,
         }, ct).CompleteAsync(ct);
-        Assert.Null(r.Error);
-        return [.. r.Logprobs.Select(l => l.TokenId)];
+        Assert.Null(r.Failure);
+        return [.. r.Logprobs.Select(l => l.Id)];
     }
 }

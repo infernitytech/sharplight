@@ -38,7 +38,7 @@ public sealed class MoonshineParityTests
         using var model = Load(name, clip, device);
         using var fixture = SpeechEnvironment.Fixture($"{name}.json");
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("encoder");
-        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ToModelInput(16000).Samples.ToArray();
+        var samples = WavFile.Read(SpeechEnvironment.Audio(clip)).ConvertTo(16000, 1).Samples.ToArray();
         using var encoder = model.CompileComponent(ModelComponentRoles.Encoder);
         int rows = expected.GetProperty("rows").GetInt32();
         encoder.SetInput<float>(encoder.Graph.Input(InputRole.AudioFeatures), samples);

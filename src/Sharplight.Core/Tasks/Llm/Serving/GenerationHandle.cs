@@ -68,7 +68,7 @@ public sealed class GenerationHandle
 
             if (c.Finish is { } f)
             {
-                return new GenerationResult { Text = sb.ToString(), Finish = f, Usage = c.Usage ?? default, Error = c.Error, Failure = c.Failure, StopSequence = c.StopSequence, Logprobs = lps };
+                return new GenerationResult { Text = sb.ToString(), Finish = f, Usage = c.Usage ?? default, Failure = c.Failure, StopSequence = c.StopSequence, Logprobs = lps };
             }
         }
         throw new InvalidOperationException("The generation ended without a final chunk.");

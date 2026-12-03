@@ -52,7 +52,7 @@ public sealed class PrecompileTests : IDisposable
         Assert.NotEmpty(compiled);
         Assert.All(compiled, report => Assert.Equal(report.Total, report.Cached));
         Assert.Contains(load.Reports, report => report.Stage == LoadStage.DeviceCompiling && report.IsComplete);
-        await manager.RemoveAsync("smol", force: true, cancellationToken: ct);
+        await manager.UnregisterAsync("smol", force: true, cancellationToken: ct);
     }
 
     [Fact]
@@ -96,7 +96,7 @@ public sealed class PrecompileTests : IDisposable
         services.AddSharplight();
         services.AddSharplightHosting(options =>
         {
-            options.Reserve = 0;
+            options.ReserveBytes = 0;
             options.ConfigureLoad = (_, load) => load.Progress = Load;
         });
         return services.BuildServiceProvider();

@@ -69,8 +69,6 @@ internal sealed class KestrelApiServer(ModelHost host) : IApiServer
         SetServedModels(settings.ServedModels);
         builder.Services.AddSharplightServer(host, options =>
         {
-            options.OpenAi = settings.OpenAi;
-            options.Anthropic = settings.Anthropic;
             if (!string.IsNullOrWhiteSpace(settings.ApiKey))
             {
                 options.ApiKeys.Add(settings.ApiKey.Trim());
@@ -83,14 +81,18 @@ internal sealed class KestrelApiServer(ModelHost host) : IApiServer
 
             options.ModelFilter = IsServed;
             options.DrainModelsOnStop = false;
-            options.Admin = false;
             options.ServeHostModels = true;
         });
 
         var app = builder.Build();
         app.Use(LogRequestAsync);
         app.UseSharplightServer();
-        app.MapSharplightServer();
+        app.MapSharplightServer(endpoint =>
+        {
+            endpoint.OpenAi = settings.OpenAi;
+            endpoint.Anthropic = settings.Anthropic;
+            endpoint.Admin = false;
+        });
         try
         {
             await app.StartAsync(cancellationToken).ConfigureAwait(false);

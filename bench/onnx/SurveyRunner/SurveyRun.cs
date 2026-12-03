@@ -45,7 +45,7 @@ internal sealed class SurveyRun
 
         IExecutionProvider provider = _options.ProviderName switch
         {
-            "cpu" => new CpuProvider(),
+            "cpu" => new CpuProvider(new CpuProviderOptions(), new OnnxImageDecoder()),
             CudaProvider.ProviderName => new CudaProvider(),
             _ => new VulkanProvider(),
         };
@@ -146,9 +146,9 @@ internal sealed class SurveyRun
             Compile = new CompileOptions
             {
                 SymbolBounds = new Dictionary<string, long> { [OnnxGraphAdapter.BatchSymbol] = _batch },
-                AllowReducedPrecision = _options.ReducedPrecision,
+                MatrixPrecision = _options.ReducedPrecision ? MatrixPrecision.Reduced : MatrixPrecision.Strict,
             },
-            ReservePerDevice = 256L << 20,
+            DeviceReserveBytes = 256L << 20,
         });
         _result["compileMs"] = Math.Round(stopwatch.Elapsed.TotalMilliseconds);
         _result["segments"] = compiled.Plan.Segments.Count;

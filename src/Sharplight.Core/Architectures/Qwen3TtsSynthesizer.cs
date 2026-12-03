@@ -26,7 +26,7 @@ namespace Sharplight.Architectures;
 /// frames, whose audio is dropped) into 24 kHz audio in chunks of <see cref="Qwen3TtsAdapter.CodecChunkFrames"/> frames with
 /// <see cref="Qwen3TtsAdapter.CodecContextFrames"/> frames of context, like the reference.
 /// </summary>
-internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, ISpeechLanguageList
+internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
 {
     /// <summary>Frames decoded per streamed buffer.</summary>
     public const int StreamFrames = 25;
@@ -124,7 +124,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
     public IReadOnlyList<string> Voices { get; }
 
     /// <inheritdoc/>
-    public IReadOnlyList<string> LanguageNames => Languages;
+    public IReadOnlyList<string> SupportedLanguages => Languages;
 
     /// <summary>Whether the model reads <see cref="SpeechSynthesisOptions.Instructions"/> (voice design, and the larger custom-voice models' speaking style).</summary>
     public bool AcceptsInstructions => _instructions;
@@ -179,7 +179,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
             frames.AddRange(GenerateFrames(prompt, options, cancellationToken));
             return DecodeAfter(frames, prompt.ReferenceFrames.Count, cancellationToken);
         }, cancellationToken).ConfigureAwait(false);
-        return new SpeechSynthesisResult(audio, options?.VoiceProfile?.Name ?? options?.Voice ?? (Voices.Count > 0 ? Voices[0] : ""));
+        return new SpeechSynthesisResult(audio, options?.Voice?.Profile?.Name ?? options?.Voice?.Name ?? (Voices.Count > 0 ? Voices[0] : ""));
     }
 
     /// <inheritdoc/>
@@ -211,7 +211,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
     {
         ArgumentNullException.ThrowIfNull(recording);
         RequireCloning();
-        var all = recording.ToModelInput(SampleRate).Samples;
+        var all = recording.ConvertTo(SampleRate, 1).Samples;
         var samples = all.Span.Slice(0, Math.Min(all.Length, Qwen3TtsAdapter.MaxReferenceFrames * _frameSamples));
         if (samples.Length < _frameSamples)
         {
@@ -348,13 +348,13 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
     public Qwen3TtsPrompt BuildPrompt(string text, SpeechSynthesisOptions? options, CancellationToken cancellationToken = default)
     {
         Qwen3TtsReference? reference = null;
-        if (options?.VoiceProfile is { } profile)
+        if (options?.Voice?.Profile is { } profile)
         {
             reference = ReferenceOf(profile);
         }
-        else if (options?.ReferenceAudio is { } recording)
+        else if (options?.Voice?.Recording is { } recording)
         {
-            reference = EncodeReference(recording, options.ReferenceText, cancellationToken);
+            reference = EncodeReference(recording, options.Voice?.RecordingText, cancellationToken);
         }
 
         return BuildPrompt(text, options, reference);
@@ -374,7 +374,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
             throw new ArgumentException("The text is empty.", nameof(text));
         }
 
-        var (speakerRow, dialect) = SpeakerOf(options?.Voice, reference);
+        var (speakerRow, dialect) = SpeakerOf(options?.Voice?.Name, reference);
         int? languageId = LanguageOf(options?.Language);
 
         // A dialect speaker speaks its dialect when the language is Chinese or chosen by the model.
@@ -467,8 +467,8 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
 
         if (_cloning)
         {
-            throw new ArgumentException("A Qwen3-TTS voice-cloning model speaks with the voice of a recording: set SpeechSynthesisOptions.ReferenceAudio (with ReferenceText for "
-                + "the in-context prompt) or VoiceProfile.");
+            throw new ArgumentException("A Qwen3-TTS voice-cloning model speaks with the voice of a recording: set SpeechSynthesisOptions.Voice to a recording (SpeechVoice.FromRecording, with its text for "
+                + "the in-context prompt) or a saved voice.");
         }
 
         if (Voices.Count == 0)

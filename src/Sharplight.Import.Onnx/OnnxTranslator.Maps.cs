@@ -42,7 +42,7 @@ internal sealed partial class OnnxTranslator
             throw new NotSupportedException($"Graph input '{info.Name}' is a map of type {info}; only maps from int64 or string keys to tensor values are supported.");
         }
 
-        var shape = _opts.InputShapes.GetValueOrDefault(keysName) is { Length: 1 } dims ? dims : throw new NotSupportedException(
+        var shape = _opts.InputShape(keysName) is { Length: 1 } dims ? dims : throw new NotSupportedException(
             $"Graph input '{info.Name}' is a map; give its length through OnnxImportOptions.InputShapes[\"{keysName}\"] = [length].");
         _opts.InputShapes.TryAdd(valuesName, shape);
         var keys = DeclareTensorInput(new OnnxValueInfo { Name = keysName, ElemType = info.ElemType, Shape = [new OnnxDim(shape[0], null)] });

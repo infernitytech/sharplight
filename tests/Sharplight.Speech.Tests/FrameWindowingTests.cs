@@ -119,8 +119,8 @@ public sealed class FrameWindowingTests
         var recognizer = provider.GetRequiredService<ISpeechRecognizer>();
         var frame = Assert.IsType<FrameSpeechRecognizer>(recognizer.GetService(typeof(FrameSpeechRecognizer)));
         var ct = TestContext.Current.CancellationToken;
-        var a = WavFile.Read(SpeechEnvironment.Audio(first)).ToModelInput(16000).Samples.ToArray();
-        var b = WavFile.Read(SpeechEnvironment.Audio(second)).ToModelInput(16000).Samples.ToArray();
+        var a = WavFile.Read(SpeechEnvironment.Audio(first)).ConvertTo(16000, 1).Samples.ToArray();
+        var b = WavFile.Read(SpeechEnvironment.Audio(second)).ConvertTo(16000, 1).Samples.ToArray();
         float[] joined = [.. a, .. b, .. a, .. b];
         string textA = await TextAsync(recognizer, a, ct);
         string textB = await TextAsync(recognizer, b, ct);
@@ -228,7 +228,7 @@ public sealed class FrameWindowingTests
             double seconds = 0, audio = 0;
             foreach (string file in files)
             {
-                var samples = WavFile.Read(file).ToModelInput(16000).Samples.ToArray();
+                var samples = WavFile.Read(file).ConvertTo(16000, 1).Samples.ToArray();
                 string[] reference = Words(File.ReadAllText(Path.ChangeExtension(file, ".txt")));
                 var watch = Stopwatch.StartNew();
                 var result = await recognizer.TranscribeAsync(new AudioBuffer(samples, 16000, 1), null, ct);

@@ -25,7 +25,7 @@ namespace Sharplight.Llm.Serving;
 /// one group per second of audio instead (the processor's <c>chunk_input</c> layout of its streaming paths, <c>get_audio_placeholder</c>). MiniCPM-o's
 /// tower runs with 1-s block-causal attention (<c>audio_chunk_length</c>) and encodes recordings over 30 s as batched 30-s windows.
 /// </remarks>
-public sealed class AudioPrompts : IMediaEncoder, IDisposable
+internal sealed class AudioPrompts : IMediaEncoder, IDisposable
 {
     /// <summary>The token that opens a recording's placeholder group in MiniCPM-o's layout.</summary>
     public const string AudioStart = "<|audio_start|>";
@@ -432,7 +432,7 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
     private AudioRecording Prepare(AudioBuffer audio)
     {
         ArgumentNullException.ThrowIfNull(audio);
-        var samples = audio.ToModelInput(SampleRate).Samples.ToArray();
+        var samples = audio.ConvertTo(SampleRate, 1).Samples.ToArray();
         int rows = _encoder.RowsFor(samples.Length);
         if (rows == 0)
         {

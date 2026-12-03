@@ -190,7 +190,7 @@ public sealed class VibeVoiceAsrParityTests
         }
     }
 
-    private static async Task<Transcription> TranscribeAsync(string path, float[] samples)
+    private static async Task<SpeechRecognitionResult> TranscribeAsync(string path, float[] samples)
     {
         var gpu = SpeechEnvironment.Device("vulkan");
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = gpu ?? SpeechEnvironment.Device("cpu")! }] });
@@ -211,7 +211,7 @@ public sealed class VibeVoiceAsrParityTests
         using (var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = tts, Devices = [new DeviceSlot { Device = gpu! }] }))
         {
             var synthesizer = TestHost.Services.GetRequiredService<TaskClientProvider>().Create<ISpeechSynthesizer>(model);
-            var result = await synthesizer.SynthesizeAsync(Script, new SpeechSynthesisOptions { NormalizeText = false, Sampling = new Sharplight.Llm.SamplingOptions { Seed = 11 } }, TestContext.Current.CancellationToken);
+            var result = await synthesizer.SynthesizeAsync(Script, new SpeechSynthesisOptions { TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None, Sampling = new Sharplight.Llm.SamplingOptions { Seed = 11 } }, TestContext.Current.CancellationToken);
             speech = result.Audio;
         }
 

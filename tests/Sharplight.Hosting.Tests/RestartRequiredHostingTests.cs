@@ -6,13 +6,13 @@ namespace Sharplight.Hosting.Tests;
 /// <summary>
 /// #744: after a loss the manager opens the retired device again at once; a driver that refuses it for the process
 /// (<see cref="DeviceLostException.RequiresRestart"/>) is reported in <see cref="HostStatus"/> and, with
-/// <see cref="ModelHostingOptions.RestartExitCode"/>, ends the process.
+/// <see cref="SharplightHostingOptions.RestartExitCode"/>, ends the process.
 /// </summary>
 public sealed class RestartRequiredHostingTests
 {
     private static readonly DeviceInfo s_gpu = new() { Provider = "cuda", Index = 0, Name = "GPU 0", Kind = DeviceKind.DiscreteGpu };
 
-    private static (ServiceProvider Services, ModelHostManager Manager) Create(bool recovers, Action<ModelHostingOptions>? configure = null)
+    private static (ServiceProvider Services, ModelHostManager Manager) Create(bool recovers, Action<SharplightHostingOptions>? configure = null)
     {
         int opens = 0;
         var provider = new ListedProvider("cuda", [s_gpu], info => ++opens == 1 || recovers
@@ -22,7 +22,7 @@ public sealed class RestartRequiredHostingTests
         services.AddSingleton(new ExecutionProviderCatalog([provider]));
         services.AddSharplightHosting(options =>
         {
-            options.Reserve = 0;
+            options.ReserveBytes = 0;
             configure?.Invoke(options);
         });
         var built = services.BuildServiceProvider();
@@ -36,7 +36,7 @@ public sealed class RestartRequiredHostingTests
         var (services, manager) = Create(recovers: false, options =>
         {
             options.RestartExitCode = 75;
-            options.RestartExitDelaySeconds = 0;
+            options.RestartExitDelay = TimeSpan.Zero;
         });
         using var _ = services;
         manager.ExitProcess = code => exited.TrySetResult(code);
@@ -70,18 +70,18 @@ public sealed class RestartRequiredHostingTests
         Assert.NotNull(reopened);
         Assert.NotSame(device, reopened);
         Assert.False(manager.GetStatus().RestartRequired);
-        Assert.Null(manager.Host.RestartRequired);
+        Assert.Empty(manager.Host.RestartRequired);
         Assert.False(exited);
     }
 
     [Fact]
     public void TheExitCode_IsAJsonSetting()
     {
-        var options = ModelHostingJson.Parse("""{ "restartExitCode": 75, "restartExitDelaySeconds": 1 }""");
-        Assert.Equal((75, 1.0), (options.RestartExitCode, options.RestartExitDelaySeconds));
-        var copy = new ModelHostingOptions();
+        var options = ModelHostingJson.Parse("""{ "restartExitCode": 75, "restartExitDelay": 1 }""");
+        Assert.Equal((75, TimeSpan.FromSeconds(1)), (options.RestartExitCode, options.RestartExitDelay));
+        var copy = new SharplightHostingOptions();
         ModelHostingJson.CopyTo(options, copy);
-        Assert.Equal((75, 1.0), (copy.RestartExitCode, copy.RestartExitDelaySeconds));
-        Assert.Null(new ModelHostingOptions().RestartExitCode);
+        Assert.Equal((75, TimeSpan.FromSeconds(1)), (copy.RestartExitCode, copy.RestartExitDelay));
+        Assert.Null(new SharplightHostingOptions().RestartExitCode);
     }
 }

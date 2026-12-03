@@ -1,7 +1,7 @@
 namespace Sharplight.Import.PyTorch;
 
 /// <summary>Element type of a tensor stored in a PyTorch checkpoint.</summary>
-public enum TorchDType
+internal enum TorchDType
 {
     /// <summary>64-bit float (<c>torch.DoubleStorage</c>).</summary>
     Float64,
@@ -35,7 +35,7 @@ public enum TorchDType
 }
 
 /// <summary>Helpers for <see cref="TorchDType"/>.</summary>
-public static class TorchDTypeExtensions
+internal static class TorchDTypeExtensions
 {
     extension(TorchDType dtype)
     {

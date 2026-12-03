@@ -109,7 +109,7 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
 
             return Decode(frames, cancellationToken);
         }, cancellationToken).ConfigureAwait(false);
-        return new SpeechSynthesisResult(audio, options?.Voice ?? Voices[0]);
+        return new SpeechSynthesisResult(audio, options?.Voice?.Name ?? Voices[0]);
     }
 
     /// <inheritdoc/>
@@ -204,7 +204,7 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
         var backbone = _backbone ??= CreateSession(WellKnown.DecodeMultimodalGraph);
         var depth = _depth ??= CreateSession(CsmAdapter.DepthGraph);
         backbone.Reset();
-        var prompt = PromptFor(text, options?.Voice);
+        var prompt = PromptFor(text, options?.Voice?.Name);
         var logits = Process(backbone, prompt, prompt.Length / h);
         var hidden = backbone.LastHidden[^h..].ToArray();
         int budget = Math.Min(_maxFrames, backbone.ContextLength - (prompt.Length / h) - 1);

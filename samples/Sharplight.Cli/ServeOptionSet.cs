@@ -104,16 +104,6 @@ internal sealed class ServeOptionSet
         Description = "Compute every prompt in full instead of reusing the cached KV of earlier prompts with the same prefix.",
     };
     private readonly Option<int?> _minStepTokens = OptionFactory.OptionalInteger("--min-step-tokens", "Smallest token budget of a step while few sequences run (default 768: a wave of prompts is prefilled in smaller steps and streams sooner; 0: every step uses the whole budget).", minimum: 0, helpName: "tokens");
-    private readonly Option<string?> _stepFloor = new("--step-floor")
-    {
-        Description = "When the --min-step-tokens floor applies: waves (default: only while no sequence decodes, so the prompts of a wave that "
-            + "were admitted first decode through shorter steps), always (every step; the earlier default) or full (while some sequence decodes, "
-            + "every step may use the whole budget). SHARPLIGHT_STEP_FLOOR_WAVES=1|0|full overrides it.",
-        HelpName = "policy",
-    };
-    private readonly Option<int?> _stepRowsPerSequence = OptionFactory.OptionalInteger("--step-rows-per-sequence", "Prompt rows per sequence holding a slot "
-        + "that a step may carry while some sequence decodes (default 48; larger: fewer, longer prompt steps, lower ITL p95, higher TTFT). "
-        + "SHARPLIGHT_STEP_ROWS_PER_SEQUENCE overrides it.", minimum: 1, helpName: "rows");
     private readonly Option<double?> _maxItl = new("--max-itl-ms")
     {
         Description = "Latency-bounded steps (default off): while some sequence decodes, a step carries no more rows than the engine's measured step "
@@ -183,7 +173,6 @@ internal sealed class ServeOptionSet
         _store = store;
         _sampleRuntime = sampleRuntime;
         _api.AcceptOnlyFromAmong(ApiOpenAi, ApiAnthropic, ApiBoth);
-        _stepFloor.AcceptOnlyFromAmong("waves", "always", "full");
         _kvAdmission.AcceptOnlyFromAmong("queue", "preempt");
     }
 
@@ -218,8 +207,6 @@ internal sealed class ServeOptionSet
         command.Options.Add(_prefillChunk);
         command.Options.Add(_stepTokens);
         command.Options.Add(_minStepTokens);
-        command.Options.Add(_stepFloor);
-        command.Options.Add(_stepRowsPerSequence);
         command.Options.Add(_maxItl);
         command.Options.Add(_kvAdmission);
         command.Options.Add(_kvTokens);
@@ -285,8 +272,6 @@ internal sealed class ServeOptionSet
             parseResult.GetValue(_prefillChunk),
             parseResult.GetValue(_stepTokens),
             parseResult.GetValue(_minStepTokens),
-            ParseStepFloor(parseResult.GetValue(_stepFloor)),
-            parseResult.GetValue(_stepRowsPerSequence),
             parseResult.GetValue(_maxItl),
             ParseKvAdmission(parseResult.GetValue(_kvAdmission)),
             parseResult.GetValue(_kvTokens),
@@ -311,17 +296,6 @@ internal sealed class ServeOptionSet
             parseResult.GetValue(_microBatches),
             parseResult.GetValue(_restartExitCode),
             parseResult.GetValue(_audioTower));
-    }
-
-    private static StepFloorPolicy? ParseStepFloor(string? value)
-    {
-        return value switch
-        {
-            "waves" => StepFloorPolicy.Waves,
-            "always" => StepFloorPolicy.Always,
-            "full" => StepFloorPolicy.Full,
-            _ => null,
-        };
     }
 
     private static KvAdmissionPolicy? ParseKvAdmission(string? value)

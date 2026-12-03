@@ -27,7 +27,7 @@ internal sealed class SmallLlm : IAsyncDisposable
         var watch = Stopwatch.StartNew();
         services = new ServiceCollection()
             .AddCpuProvider()
-            .AddBuiltinArchitectures()
+            .AddSharplightArchitectures()
             .AddGgufImporter()
             .AddSharplightTasks()
             .AddTextGenerator((o, _) =>
@@ -52,7 +52,7 @@ internal sealed class SmallLlm : IAsyncDisposable
     public async Task<ChatReply> AskAsync(string question, int maxNewTokens, Action<string> onText, CancellationToken cancellationToken = default)
     {
         string prompt = $"<|im_start|>system\n{SystemPrompt}<|im_end|>\n<|im_start|>user\n{question}<|im_end|>\n<|im_start|>assistant\n";
-        var options = new TextGenerationOptions { MaxNewTokens = maxNewTokens, Sampling = SamplingOptions.Greedy };
+        var options = new TextGenerationOptions { MaxTokens = maxNewTokens, Sampling = SamplingOptions.Greedy };
         var text = new StringBuilder();
         var ids = new List<int>();
         var watch = Stopwatch.StartNew();

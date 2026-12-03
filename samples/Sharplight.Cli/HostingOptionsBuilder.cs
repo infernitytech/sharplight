@@ -8,7 +8,7 @@ using Sharplight.Vision;
 namespace Sharplight.Cli;
 
 /// <summary>
-/// Turns the <c>serve</c> command line, and the optional hosting JSON file of <c>--config</c>, into <see cref="ModelHostingOptions"/>.
+/// Turns the <c>serve</c> command line, and the optional hosting JSON file of <c>--config</c>, into <see cref="SharplightHostingOptions"/>.
 /// The file's settings are the base; options given on the command line win (model defaults only when they differ from the command
 /// line's built-in defaults, so a file's <c>defaults</c> object is not overwritten by unspecified options).
 /// </summary>
@@ -17,17 +17,15 @@ internal static class HostingOptionsBuilder
     private const string DefaultReserve = "1G";
 
     /// <exception cref="SampleException">The configuration is unreadable, a model setting is invalid or model names collide.</exception>
-    public static ModelHostingOptions Build(ServeSettings settings)
+    public static SharplightHostingOptions Build(ServeSettings settings)
     {
-        var options = settings.ConfigPath is { } path ? Load(path) : new ModelHostingOptions { Reserve = MemorySize.Parse(DefaultReserve) };
+        var options = settings.ConfigPath is { } path ? Load(path) : new SharplightHostingOptions { ReserveBytes = MemorySize.Parse(DefaultReserve) };
         bool fromFile = settings.ConfigPath is not null;
         ApplyDefaults(options.Defaults, settings, fromFile);
 
-        options.Reserve = settings.VramReserveBytes ?? options.Reserve;
-        options.Budget = settings.VramBudgetBytes ?? options.Budget;
+        options.ReserveBytes = settings.VramReserveBytes ?? options.ReserveBytes;
+        options.BudgetBytes = settings.VramBudgetBytes ?? options.BudgetBytes;
         options.MaxLoadedModels = settings.MaxLoadedModels ?? options.MaxLoadedModels;
-        options.Lazy |= settings.Lazy;
-        options.IdleTimeoutSeconds = settings.IdleTimeoutSeconds ?? options.IdleTimeoutSeconds;
         options.OnDemand |= settings.OnDemand;
         options.RestartExitCode = settings.RestartExitCode ?? options.RestartExitCode;
         options.CpuThreads = settings.Runtime.Threads ?? options.CpuThreads;
@@ -39,7 +37,7 @@ internal static class HostingOptionsBuilder
         foreach (var (name, value) in settings.Runtime.FeatureToggles ?? new Dictionary<string, string>())
         {
             // The file may spell the same toggle without its prefix.
-            foreach (var other in options.FeatureToggles.Keys.Where(key => FeatureToggles.Normalize(key) == name).ToList())
+            foreach (var other in options.FeatureToggles.Keys.Where(key => FeatureToggles.IsValidName(key) && FeatureToggles.ParseAssignment(key + "=").Key == name).ToList())
             {
                 options.FeatureToggles.Remove(other);
             }
@@ -83,7 +81,7 @@ internal static class HostingOptionsBuilder
             : index ?? DeviceSpecifications.Gpu;
     }
 
-    private static ModelHostingOptions Load(string path)
+    private static SharplightHostingOptions Load(string path)
     {
         try
         {
@@ -95,7 +93,7 @@ internal static class HostingOptionsBuilder
         }
     }
 
-    private static void ApplyDefaults(HostedModelDefaults defaults, ServeSettings settings, bool fromFile)
+    private static void ApplyDefaults(HostedModelTuning defaults, ServeSettings settings, bool fromFile)
     {
         var runtime = settings.Runtime;
         bool explicitDevice = runtime.UseCpu || runtime.DeviceIndex is not null || runtime.ProviderName is not null;
@@ -112,33 +110,55 @@ internal static class HostingOptionsBuilder
         defaults.NgramDraftTokens = Pick(fromFile, settings.NgramDraftTokens, 0, defaults.NgramDraftTokens);
         defaults.MtpDraftTokens = Pick(fromFile, settings.MtpDraftTokens, 0, defaults.MtpDraftTokens);
         defaults.SpeculationMaxBatch = Pick(fromFile, settings.SpeculationMaxBatch, ServeOptionSet.DefaultSpeculationMaxBatch, defaults.SpeculationMaxBatch);
-        defaults.KvCacheType = Pick(fromFile, runtime.KvCacheType.Name, RuntimeOptionSet.DefaultKvCacheType, defaults.KvCacheType ?? RuntimeOptionSet.DefaultKvCacheType);
-        defaults.CpuOffload |= runtime.CpuOffload;
-        defaults.ExpertsOnDisk |= runtime.ExpertsOnDisk;
-        defaults.ReducedPrecision |= runtime.ReducedPrecision;
+        defaults.KvCacheType = runtime.KvCacheType?.Name ?? defaults.KvCacheType;
+        defaults.CpuOffload = On(runtime.CpuOffload, defaults.CpuOffload);
+        defaults.Lazy = On(settings.Lazy, defaults.Lazy);
+        defaults.IdleTimeout = settings.IdleTimeoutSeconds is { } idle ? TimeSpan.FromSeconds(idle) : defaults.IdleTimeout;
         defaults.MatrixPrecision = runtime.MatrixPrecision ?? defaults.MatrixPrecision;
         defaults.PackageGraphs = runtime.PackageGraphs ?? defaults.PackageGraphs;
-        defaults.ExpertReadDepth = runtime.ExpertReadDepth ?? defaults.ExpertReadDepth;
-        defaults.ExpertPredictionLayers = runtime.ExpertPredictionLayers ?? defaults.ExpertPredictionLayers;
+        ApplyExperts(defaults.Experts ??= new(), runtime);
         defaults.StepTokens = settings.StepTokens ?? defaults.StepTokens;
         defaults.MinStepTokens = settings.MinStepTokens ?? defaults.MinStepTokens;
-        defaults.StepFloor = settings.StepFloor ?? defaults.StepFloor;
-        defaults.StepRowsPerSequence = settings.StepRowsPerSequence ?? defaults.StepRowsPerSequence;
-        defaults.MaxInterTokenLatencyMs = settings.MaxItlMs ?? defaults.MaxInterTokenLatencyMs;
+        defaults.MaxInterTokenLatency = settings.MaxItlMs is > 0 ? TimeSpan.FromMilliseconds(settings.MaxItlMs.Value) : defaults.MaxInterTokenLatency;
         defaults.KvAdmission = settings.KvAdmission ?? defaults.KvAdmission;
         defaults.KvCacheTokens = settings.KvCacheTokens ?? defaults.KvCacheTokens;
-        defaults.PrefixCache &= !settings.NoPrefixCache;
+        defaults.PrefixCache = settings.NoPrefixCache ? false : defaults.PrefixCache;
         defaults.KvStateSnapshots = settings.KvStateSnapshots ?? defaults.KvStateSnapshots;
         defaults.MicroBatches = settings.MicroBatches ?? defaults.MicroBatches;
         defaults.Projector = settings.MmprojPath ?? defaults.Projector;
         defaults.ChatTemplate = settings.ChatTemplatePath ?? defaults.ChatTemplate;
     }
 
+    /// <summary>Sets what the command line chose about experts on <paramref name="experts"/>; what it left open keeps the value already there (a hosting file's).</summary>
+    public static void ApplyExperts(HostedExpertOptions experts, RuntimeSettings runtime)
+    {
+        if (runtime.ExpertsOnDisk)
+        {
+            experts.OnDisk = true;
+        }
+
+        experts.CacheBytes = runtime.ExpertCacheBytes ?? experts.CacheBytes;
+        experts.HostReserveBytes = runtime.ExpertHostReserveBytes ?? experts.HostReserveBytes;
+        experts.ReadDepth = runtime.ExpertReadDepth ?? experts.ReadDepth;
+        experts.PredictionLayers = runtime.ExpertPredictionLayers ?? experts.PredictionLayers;
+        experts.Reader = runtime.ExpertReader ?? experts.Reader;
+        experts.CachePolicy = runtime.ExpertCachePolicy ?? experts.CachePolicy;
+        experts.SplitFromLayers = runtime.SplitExperts ?? experts.SplitFromLayers;
+        if (!runtime.ExpertPrefillOnDevices)
+        {
+            experts.PrefillOnDevices = false;
+        }
+    }
+
     /// <summary>The command-line value, unless a file is read and the value is the command line's own default.</summary>
-    private static T Pick<T>(bool fromFile, T commandLine, T commandLineDefault, T file)
+    private static T? Pick<T>(bool fromFile, T commandLine, T commandLineDefault, T? file)
+        where T : struct
     {
         return fromFile && EqualityComparer<T>.Default.Equals(commandLine, commandLineDefault) ? file : commandLine;
     }
+
+    /// <summary>True when a command-line switch is given, else the file's setting.</summary>
+    private static bool? On(bool commandLine, bool? file) => commandLine ? true : file;
 
     /// <summary>A file's name without extension; a stored or Hub model keeps the name it was given by.</summary>
     private static string DefaultName(string model)

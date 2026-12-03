@@ -101,7 +101,7 @@ internal static class BuildRecordCodec
             sources.Add(new ModelBuildSource
             {
                 Role = role,
-                Format = format,
+                Format = ModelFormats.Normalize(format),
                 Architecture = architecture,
                 Metadata = metadata,
                 Weights = weights,

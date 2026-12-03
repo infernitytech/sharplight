@@ -13,7 +13,7 @@ namespace Sharplight.Llm;
 /// <param name="session">The session to run on; the generator does not own it.</param>
 /// <param name="tokenizer">Tokenizer of the same model.</param>
 /// <param name="vision">Vision encoder for prompts with images; null for text-only use.</param>
-public sealed class Generator(InferenceSession session, ITokenizer tokenizer, VisionEncoder? vision = null)
+internal sealed class Generator(InferenceSession session, ITokenizer tokenizer, VisionEncoder? vision = null)
 {
     /// <summary>Timings and token counts of the last generation (set when its enumeration ends or is abandoned).</summary>
     public GenerationStats? LastStats { get; private set; }
@@ -93,7 +93,7 @@ public sealed class Generator(InferenceSession session, ITokenizer tokenizer, Vi
         int generated = 0;
         try
         {
-            for (int i = 0; i < options.MaxNewTokens; i++)
+            for (int i = 0; i < options.MaxTokens; i++)
             {
                 sampler.Accept(id);
                 generated++;
@@ -110,7 +110,7 @@ public sealed class Generator(InferenceSession session, ITokenizer tokenizer, Vi
                     break;
                 }
 
-                if (i + 1 < options.MaxNewTokens)
+                if (i + 1 < options.MaxTokens)
                 {
                     int[] next = [id];
                     id = NextToken(sampler, i + 1, () => session.Process(next), row => session.ProcessSampled(next, row).Token);

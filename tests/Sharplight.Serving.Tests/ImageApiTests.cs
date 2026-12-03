@@ -24,7 +24,7 @@ public sealed class ImageApiTests : IAsyncLifetime
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton<IImageGenerator>(_generator);
-        builder.Services.AddSharplightImageGeneration(name: "sd15");
+        builder.Services.AddSharplightImageGenerator(name: "sd15");
         _app = builder.Build();
         _app.MapSharplightImages();
         await _app.StartAsync();

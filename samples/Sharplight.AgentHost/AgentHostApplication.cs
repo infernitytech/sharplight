@@ -3,6 +3,7 @@ using Microsoft.Extensions.AI;
 using Sharplight.Llm;
 using Sharplight.Runtime;
 using Sharplight.Samples;
+using Sharplight.Tasks;
 
 namespace Sharplight.AgentHost;
 
@@ -27,7 +28,9 @@ internal static class AgentHostApplication
         }
 
         builder.Services.AddSharplight();
-        builder.Services.AddSharplightChatClient((options, services) => ConfigureModel(options, services, settings)).UseFunctionInvocation();
+        builder.Services.AddSharplightChatClient().UseFunctionInvocation();
+        builder.Services.AddOptions<LlmLoadOptions>(TaskLoadOptions.NameFor<IChatClient>())
+            .Configure<ExecutionProviderCatalog>((options, providers) => ConfigureModel(options, providers, settings));
         builder.AddOpenAIChatCompletions();
         builder.AddOpenAIResponses();
         builder.AddOpenAIConversations();
@@ -41,9 +44,9 @@ internal static class AgentHostApplication
         return ExitCodes.Success;
     }
 
-    private static void ConfigureModel(LlmLoadOptions options, IServiceProvider services, AgentHostSettings settings)
+    private static void ConfigureModel(LlmLoadOptions options, ExecutionProviderCatalog providers, AgentHostSettings settings)
     {
-        var provider = SelectProvider(services.GetRequiredService<ExecutionProviderCatalog>(), settings.UseCpu);
+        var provider = SelectProvider(providers, settings.UseCpu);
         var device = provider.OpenDevice(SampleRuntime.GetDevice(provider, settings.DeviceIndex));
         var progress = new ConsoleLoadProgress();
         options.ModelPath = settings.ModelPath;

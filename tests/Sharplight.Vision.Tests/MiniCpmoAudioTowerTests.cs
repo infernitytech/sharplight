@@ -85,7 +85,7 @@ public class MiniCpmoAudioTowerTests
             var slot = gpu ? Env.Vulkan() : Env.Cpu();
             Assert.SkipWhen(slot is null, "no GPU under test");
             using var encoder = PooledWhisperAudioEncoder.Create(src, [slot!], TestContext.Current.CancellationToken);
-            var samples = WavFile.Read(wav).ToModelInput(encoder.SampleRate).Samples.ToArray();
+            var samples = WavFile.Read(wav).ConvertTo(encoder.SampleRate, 1).Samples.ToArray();
             Assert.Equal(r.GetProperty("samples").GetInt32(), samples.Length);
             var mel = Env.ReadFloats(Path.Combine(refDir, clip + ".mel.f32"));
             var (melAbs, _, _) = Env.Compare(encoder.FeatureRows(samples), mel);
@@ -141,7 +141,7 @@ public class MiniCpmoAudioTowerTests
             var slot = gpu ? Env.Vulkan() : Env.Cpu();
             Assert.SkipWhen(slot is null, "no GPU under test");
             using var encoder = PooledWhisperAudioEncoder.Create(src, [slot!], TestContext.Current.CancellationToken);
-            var samples = WavFile.Read(wav).ToModelInput(encoder.SampleRate).Samples.ToArray();
+            var samples = WavFile.Read(wav).ConvertTo(encoder.SampleRate, 1).Samples.ToArray();
             Assert.Equal(r.GetProperty("samples").GetInt32(), samples.Length);
             var mel = Env.ReadFloats(Path.Combine(refDir, clip + ".mel.f32"));
             var (melAbs, _, _) = Env.Compare(encoder.FeatureRows(samples), mel);

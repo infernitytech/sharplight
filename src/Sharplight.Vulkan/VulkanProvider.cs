@@ -16,11 +16,10 @@ namespace Sharplight.Vulkan;
 /// process-wide piece is a safety net: devices still open at process exit are disposed on <see cref="AppDomain.ProcessExit"/> before
 /// the driver's own teardown (which can crash against live devices); disposing devices normally stays the owner's job.
 /// </remarks>
-/// <param name="options">Provider options, or <see langword="null"/> for the defaults.</param>
-public sealed unsafe class VulkanProvider(VulkanProviderOptions? options = null) : IExecutionProvider, IKnownDeviceCatalog
+public sealed unsafe class VulkanProvider : IExecutionProvider, IKnownDeviceCatalog
 {
-    /// <summary>The provider's name (<see cref="Name"/>).</summary>
-    internal const string ProviderName = "vulkan";
+    /// <summary>The provider name used in <see cref="DeviceInfo.Provider"/> and for <see cref="ExecutionProviderCatalog.TryFind"/>.</summary>
+    public const string ProviderName = "vulkan";
 
     private static readonly IReadOnlyList<KnownDevice> s_knownDevices = [.. VulkanMobileProfiles.All.Select(c => new KnownDevice(ProviderName, c.Id, c.Name,
         $"{c.Vendor} class, subgroup {c.SubgroupSize} ({c.SubgroupRange}), {c.MaxSharedMemory / 1024} KiB shared, no matrix units", VulkanMobileProfiles.OptionalFeatures))];
@@ -28,7 +27,21 @@ public sealed unsafe class VulkanProvider(VulkanProviderOptions? options = null)
     private static readonly Lock s_lock = new();
     private static VulkanInstance? s_instance;
     private static string? s_initError;
-    private readonly bool _enableValidation = (options ?? new VulkanProviderOptions()).EnableValidation;
+    private readonly bool _enableValidation;
+    private readonly bool _includeIntegrated;
+    private readonly IReadOnlySet<int>? _visibleDevices;
+
+    /// <summary>A provider with <paramref name="options"/>.</summary>
+    /// <param name="options">Provider options, or <see langword="null"/> for the defaults.</param>
+    /// <exception cref="InvalidOperationException"><see cref="VulkanProviderOptions.LibraryPath"/> differs from the library this process already loaded.</exception>
+    public VulkanProvider(VulkanProviderOptions? options = null)
+    {
+        options ??= new VulkanProviderOptions();
+        VulkanLibrary.Configure(options.LibraryPath);
+        _enableValidation = options.EnableValidation || DiagnosticSwitches.Validation;
+        _includeIntegrated = options.IncludeIntegrated;
+        _visibleDevices = options.VisibleDevices is { } visible ? new HashSet<int>(visible) : DiagnosticSwitches.VisibleDevices;
+    }
 
     /// <inheritdoc />
     public string Name => ProviderName;
@@ -61,14 +74,18 @@ public sealed unsafe class VulkanProvider(VulkanProviderOptions? options = null)
         }
     }
 
+    /// <summary>Whether <see cref="VulkanProviderOptions.IncludeIntegrated"/> lets the provider list <paramref name="device"/>.</summary>
+    private bool Listed(PhysicalDeviceInfo device)
+        => _includeIntegrated || device.Type is not (VkPhysicalDeviceType.IntegratedGpu or VkPhysicalDeviceType.Cpu);
+
     /// <inheritdoc />
     public ProviderAvailability CheckAvailability()
     {
         try
         {
             var inst = Instance;
-            var visible = DiagnosticSwitches.VisibleDevices;
-            var usable = inst.PhysicalDevices.Where((p, i) => p.MissingFeatures.Count == 0 && (visible is null || visible.Contains(i))).ToList();
+            var visible = _visibleDevices;
+            var usable = inst.PhysicalDevices.Where((p, i) => p.MissingFeatures.Count == 0 && (visible is null || visible.Contains(i)) && Listed(p)).ToList();
             if (usable.Count == 0)
             {
                 return ProviderAvailability.Unavailable("No Vulkan device with the required features: " +
@@ -90,18 +107,19 @@ public sealed unsafe class VulkanProvider(VulkanProviderOptions? options = null)
     /// <inheritdoc />
     /// <remarks>
     /// Devices lacking a required feature are not listed; their index in <see cref="DeviceInfo.Index"/> still refers to the
-    /// Vulkan enumeration order. <c>SHARPLIGHT_VK_DEVICES=1,2</c> lists only the devices with those enumeration indices,
-    /// which pins a process to some GPUs of a multi-GPU machine.
+    /// Vulkan enumeration order. <see cref="VulkanProviderOptions.VisibleDevices"/> (else <c>SHARPLIGHT_VK_DEVICES=1,2</c>) lists only the
+    /// devices with those enumeration indices, which pins a process to some GPUs of a multi-GPU machine;
+    /// <see cref="VulkanProviderOptions.IncludeIntegrated"/> = false leaves out integrated GPUs and CPU implementations.
     /// </remarks>
     public IReadOnlyList<DeviceInfo> GetDevices()
     {
         var inst = Instance;
-        var visible = DiagnosticSwitches.VisibleDevices;
+        var visible = _visibleDevices;
         var list = new List<DeviceInfo>();
         for (int i = 0; i < inst.PhysicalDevices.Count; i++)
         {
             var p = inst.PhysicalDevices[i];
-            if (p.MissingFeatures.Count > 0 || (visible is not null && !visible.Contains(i)))
+            if (p.MissingFeatures.Count > 0 || (visible is not null && !visible.Contains(i)) || !Listed(p))
             {
                 continue;
             }
@@ -154,7 +172,6 @@ public sealed unsafe class VulkanProvider(VulkanProviderOptions? options = null)
     /// <exception cref="ArgumentException"><paramref name="device"/> was listed by another provider.</exception>
     public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null)
     {
-        FeatureToggles.Apply(options?.FeatureToggles);
         if (device.Provider != Name)
         {
             throw new ArgumentException($"Device belongs to provider '{device.Provider}'.");

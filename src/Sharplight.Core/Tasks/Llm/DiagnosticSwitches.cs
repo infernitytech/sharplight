@@ -9,7 +9,7 @@ namespace Sharplight.Llm;
 /// <item><c>SHARPLIGHT_DEVICE_SAMPLING=0</c>: never sample tokens on the accelerator; logits are downloaded and sampled on the CPU
 /// (same as <see cref="LlmLoadOptions.DeviceSampling"/> = false).</item>
 /// <item><c>SHARPLIGHT_RECURRENT_STATE=f32|bf16|f16</c>: element type of 16-bit-capable recurrent states, overriding
-/// <see cref="LlmLoadOptions.RecurrentStateType"/> and the bf16 default of <see cref="Tasks.TaskLoadOptions.AllowReducedPrecision"/>
+/// <see cref="Tasks.TaskLoadOptions.RecurrentStateType"/> and the bf16 default of <see cref="Runtime.MatrixPrecision.Reduced"/>
 /// (e.g. f32 isolates the other reduced-precision paths, bf16 without reduced precision isolates the state).</item>
 /// <item><c>SHARPLIGHT_SCHED_TRACE=1</c>: the serving scheduler writes one line per step to stderr (duration, rows, decode rows, prompt
 /// chunks with the reason they end, prefix-cache attaches and state snapshots).</item>
@@ -20,16 +20,18 @@ namespace Sharplight.Llm;
 /// <item><c>SHARPLIGHT_STEP_SNAPSHOTS=0</c>: recurrent-state snapshots for prefix caching are only copied after a step, so a snapshot
 /// inside a prompt chunk cuts the chunk (<see cref="Serving.IBatchDecoder.SnapshotsInsideSteps"/> is false; for A/B measurements).</item>
 /// <item><c>SHARPLIGHT_DEVICE_RESERVE_MIB=&lt;n&gt;</c>: device memory kept free on every device by a placement that
-/// <see cref="Tasks.TaskLoadOptions.ReservePerDevice"/> leaves at its default (for measurements).</item>
+/// <see cref="Tasks.TaskLoadOptions.DeviceReserveBytes"/> leaves at its default (for measurements).</item>
 /// <item><c>SHARPLIGHT_STEP_TILE_AWARE=0|1</c>: prompt rows scheduled around token tiles on measured prices, overriding
 /// <see cref="Serving.EngineOptions.TileAwarePrompts"/>.</item>
+/// <item><c>SHARPLIGHT_STEP_SHAPE_BUCKETS=0|1</c>: prompt-bearing steps padded to shape buckets (default on), overriding
+/// <see cref="Serving.EngineOptions.StepShapeBuckets"/> (the hosting key <c>stepShapeBuckets</c> before #1093).</item>
 /// <item><c>SHARPLIGHT_STEP_SHAPE_PRICED=0|1</c>: overrides <see cref="Serving.EngineOptions.PricedStepShapes"/> (A/B of #651's padding price).</item>
 /// <item><c>SHARPLIGHT_STEP_FLOOR_WAVES=1|0|full</c>: the serving scheduler's step-floor policy, overriding
 /// <see cref="Serving.EngineOptions.StepFloor"/> (waves, always, full).</item>
 /// <item><c>SHARPLIGHT_KV_ADMISSION=queue|preempt</c>: how the serving scheduler admits requests when the paged KV cache runs short,
 /// overriding <see cref="Serving.EngineOptions.KvAdmission"/>.</item>
 /// <item><c>SHARPLIGHT_FP8_BLOCK_SCALED=1|0</c>: the block-scaled FP8 mode on (where the device has it) or off for every load of the
-/// process, overriding <see cref="Tasks.TaskLoadOptions.BlockScaledFp8"/>.</item>
+/// process, overriding <see cref="Tasks.TaskLoadOptions.DisabledFeatures"/> for <see cref="DeviceFeatures.BlockScaledFp8"/>.</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
@@ -74,6 +76,15 @@ internal static class DiagnosticSwitches
         _ => null,
     };
 
+    /// <summary>
+    /// The <see cref="Serving.EngineOptions.StepShapeBuckets"/> forced for the process (<c>SHARPLIGHT_STEP_SHAPE_BUCKETS=0|1</c>), or null.
+    /// </summary>
+    public static bool? StepShapeBuckets { get; } = FeatureToggles.Read("SHARPLIGHT_STEP_SHAPE_BUCKETS") switch
+    {
+        "1" => true,
+        "0" => false,
+        _ => null,
+    };
 
     /// <summary>
     /// The step-floor policy forced for the process (<c>SHARPLIGHT_STEP_FLOOR_WAVES</c>, benchmarks.md section 93.4), overriding
@@ -101,9 +112,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// The block-scaled FP8 mode forced for the process (<c>SHARPLIGHT_FP8_BLOCK_SCALED=1|0</c>), overriding
-    /// <see cref="Tasks.TaskLoadOptions.BlockScaledFp8"/>; null: the load options decide.
+    /// <see cref="DeviceFeatures.BlockScaledFp8"/> in <see cref="Tasks.TaskLoadOptions.DisabledFeatures"/>; null: the load options decide.
     /// </summary>
-    public static bool? Fp8BlockScaled { get; } = FeatureToggles.Read("SHARPLIGHT_FP8_BLOCK_SCALED") is { Length: > 0 } v ? v != "0" : null;
+    public static bool? Fp8BlockScaled { get; } = FeatureToggles.ReadBool("SHARPLIGHT_FP8_BLOCK_SCALED");
 
     /// <summary>
     /// False when block drafters (DFlash / DSpark) feed context rows through their draft graph instead of the context pass

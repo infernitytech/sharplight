@@ -1,0 +1,25 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 64 | 13.0 | 439 / 0 | 7.53 / 7.97, 7.49; mean 7.95 ± 0.40 |
+--- profile batch 64 (greedy)
+GPU time 171.62 ms
+    41.053 ms  23.9%    720x  min     55.0 us  matmul2 [4096→12288]x2 nvfp4_gs fused[Silu,Mul] fp4 gemm_fp4_native T=64,U=64,R=64|2,3
+    39.688 ms  23.1%    720x  min     51.7 us  attention attn_decode_native T=64,U=64,R=64|2,3
+    23.577 ms  13.7%    720x  min     31.8 us  matmul [12288→4096] nvfp4_gs fp4 gemm_fp4_native T=64,U=64,R=64|2,3
+    16.965 ms   9.9%     20x  min    837.5 us  matmul [4096→151936] f16 gemm_cm2 T=64,U=64,R=64|2,3
+    11.737 ms   6.8%    720x  min     14.5 us  matmul [4096→4096+1024+1024] nvfp4_gs fp4 gemm_fp4_native T=64,U=64,R=64|2,3
+    11.642 ms   6.8%    720x  min     14.2 us  matmul [4096→4096] nvfp4_gs fp4 gemm_fp4_native T=64,U=64,R=64|2,3
+     6.295 ms   3.7%   1440x  min      3.6 us  fused[Add]+RmsNorm main T=64,U=64,R=64|2,3
+     6.183 ms   3.6%    720x  min      7.7 us  matmul [12288→4096] nvfp4_gs x→fp4 quantize_fp4 T=64,U=64,R=64|2,3
+     6.056 ms   3.5%   1440x  min      3.6 us  matmul [4096→4096] nvfp4_gs x→fp4 quantize_fp4 T=64,U=64,R=64|2,3
+     4.169 ms   2.4%    720x  min      4.3 us  rope+qkv+cache_write rope_qkv T=64,U=64,R=64|2,3
+     3.003 ms   1.7%    720x  min      3.5 us  matmul2 [4096→12288]x2 nvfp4_gs fused[Silu,Mul] x→fp4 quantize_fp4 T=64,U=64,R=64|2,3
+     0.722 ms   0.4%     20x  min     34.5 us  sample sample T=64,U=64,R=64|2,3
+     0.235 ms   0.1%     40x  min      3.6 us  gather gather T=64,U=64,R=64|2,3
+     0.124 ms   0.1%     20x  min      5.7 us  matmul [4096→151936] f16 f16 range f16_range_unscale T=64,U=64,R=64|2,3
+     0.088 ms   0.1%     20x  min      3.9 us  RmsNorm main T=64,U=64,R=64|2,3
+     0.082 ms   0.0%     20x  min      3.0 us  matmul [4096→151936] f16 x→ranged f16 to_f16_ranged T=64,U=64,R=64|2,3
+

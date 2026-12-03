@@ -329,7 +329,7 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
 
 - **Weight-only checkpoints** (`WeightInfo.Activations` unquantized: ModelOpt `W4A16_*` / `*_WO`, compressed-tensors groups without
   `input_activations`, torchao `Float8WeightOnlyConfig`, ...): their products never quantize activations to E2M1 or E4M3, whatever
-  the device offers (`LowPrecisionActivationsAllowed` in the lowering; `CompileOptions.AllowReducedPrecision` lifts it). NVFP4 weights
+  the device offers (`LowPrecisionActivationsAllowed` in the lowering; `MatrixPrecision.Reduced` (`CompileOptions.AllowReducedPrecision`) lifts it). NVFP4 weights
   then keep the integer-dot matvec (q8 blocks), the skinny GEMM and the GEMMs on decoded weights from 9 rows; block-scaled E4M3
   weights keep their stored layout (no 128-row groups, so no hand-written FP8 GEMM and no power-of-two requantization) and run the
   f16 tensor-core GEMM on decoded weights. Formats that declare activation quantization (W4A4, W8A8, `quant_method fp8`) and
@@ -513,9 +513,9 @@ checkpoints' f32 scales and the promoting GEMM, bit for bit the earlier default:
 
 | where | setting |
 |---|---|
-| code | `TaskLoadOptions.BlockScaledFp8 = false` (`LlmLoadOptions`, ...), or `block_scaled_fp8` in `DisabledFeatures` |
+| code | `block_scaled_fp8` (`DeviceFeatures.BlockScaledFp8`) in `TaskLoadOptions.DisabledFeatures` (`LlmLoadOptions`, ...) |
 | CLI (`sharplight`, `run`, `serve`, `segment-worker`) | `--fp8-block-scaled off` (same as `--disable-features block_scaled_fp8`) |
-| hosting JSON (`sharplight serve --config`, Sharplight.Hosting) | `"blockScaledFp8": false` in `defaults` or per model |
+| hosting JSON (`sharplight serve --config`, Sharplight.Hosting) | `"disabledFeatures": ["block_scaled_fp8"]` in `defaults` (host level) or per model |
 | environment (process-wide override) | `SHARPLIGHT_FP8_BLOCK_SCALED=0` (off) / `=1` (on even where a load's options turned it off) |
 
 The Vulkan provider has no block-scaled MMA (no `block_scaled_fp8`), so FP8 models on Vulkan keep the f32 scales and their results do
@@ -641,7 +641,7 @@ Not shipped, and why:
   likewise `linux-arm64`, `win-x64`), and even then exceeds nuget.org's 250 MB per package: it can be published to a feed without that
   limit, or fetched on first use from NVIDIA's server into the storage location (the same pinned archive and SHA-256), which is the
   plan for Studio. Builds of this repository copy it next to the application only
-  with `-p:SharplightBundleCudaBlas=true`; `SHARPLIGHT_CUDA_BLAS_DIR` names another directory with it. Neither `Sharplight.Cuda` nor
+  with `-p:SharplightBundleCudaBlas=true`; `CudaProviderOptions.BlasDirectory` (else `SHARPLIGHT_CUDA_BLAS_DIR`) names another directory with it. Neither `Sharplight.Cuda` nor
   Studio depends on it.
 - **nvJitLink** is not needed: the driver's `cuLink*` API links PTX into a cubin.
 
@@ -942,18 +942,21 @@ State of `cuda/provider-r4` (merged with `develop` at `47f9af79`, builds clean) 
 
 ## Diagnostics
 
-`DiagnosticSwitches` of `Sharplight.Cuda`: `SHARPLIGHT_CUDA_RUNTIME_DIR` (directory with NVRTC and the headers, searched first),
+Native library locations are provider options (#1091), with the variables as fallback: `CudaProviderOptions.RuntimeDirectory`
+(`SHARPLIGHT_CUDA_RUNTIME_DIR`: directory with NVRTC and the headers, searched first) and `BlasDirectory` (`SHARPLIGHT_CUDA_BLAS_DIR`:
+directory with cuBLASLt, searched first); the libraries load once per process, so set them before the first provider use.
+`CudaProviderOptions.IncludeIntegrated = false` leaves out integrated GPUs.
+`DiagnosticSwitches` of `Sharplight.Cuda`:
 `SHARPLIGHT_CUDA_DUMP_SOURCE=dir` (CUDA C++ and PTX of every kernel compiled), `SHARPLIGHT_CUDA_TRACE=1` (module loads, recordings),
 `SHARPLIGHT_CUDA_PROFILE=1` (per-launch event timing in `--bench`, summed per launch kind like the Vulkan profile),
 `SHARPLIGHT_CUDA_SYNC=1` (synchronize after every launch, so a faulting kernel is named), `SHARPLIGHT_CUDA_MAX_SHARED=bytes` (shared
-memory the kernels are lowered for; 49152 keeps the static limit), `SHARPLIGHT_CUDA_BLAS_DIR` (directory with cuBLASLt, searched
-first); of `Sharplight.Shaders`: `SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS` (rows from which matmuls take the library GEMM or the hand-written
+memory the kernels are lowered for; 49152 keeps the static limit); of `Sharplight.Shaders`: `SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS` (rows from which matmuls take the library GEMM or the hand-written
 f16 GEMM, default 256), `SHARPLIGHT_NATIVE_GEMM_MIN_ROWS` (rows from which the hand-written FP8 GEMM serves, default 65),
 `SHARPLIGHT_FP8_GROUPED=1|0` (FP8 weights in 128-row groups on every target or none; default: where the hand-written FP8 GEMM runs),
 `SHARPLIGHT_STREAM_K_FEWER=0` (the f16 GEMM's stream-K launches only on the SMs' blocks, as before #559),
 `SHARPLIGHT_NATIVE_MOE_MIN_ROWS` (average routed rows per expert from which the hand-written grouped MXFP4 GEMM serves, default 12),
 `SHARPLIGHT_FP8_TMA=0` (128-row FP8 tiles on `gemm_fp8_native.cu` instead of `gemm_fp8_tma.cu`), `SHARPLIGHT_FP8_BLOCK_SCALED=1|0`
-(the block-scaled FP8 mode where `block_scaled_fp8` exists: off / on, overriding `TaskLoadOptions.BlockScaledFp8`; default on where it applies), `SHARPLIGHT_FP8_QSTORE_MIN_ROWS=n` (block-scaled mode: rows from
+(the block-scaled FP8 mode where `block_scaled_fp8` exists: off / on, overriding `DisabledFeatures` `block_scaled_fp8`; default on where it applies), `SHARPLIGHT_FP8_QSTORE_MIN_ROWS=n` (block-scaled mode: rows from
 which the dual gate / up GEMM stores E4M3 rows; 0: never, default 256), `SHARPLIGHT_FP8_UE8M0_WEIGHTS=1` (diagnostic: the block-scaled mode's weight
 requantization alone), `SHARPLIGHT_FP8_DECODE_KERNEL=0|1` (FP8 matmuls at 9-16 rows on `gemm_fp8_decode.cu`: off / dual pairs too), `SHARPLIGHT_FP8_L2_PREFETCH=n`
 (K blocks of its weight rows each FP8 decode block asks L2 for before the dependency wait; slower in every setting measured), `SHARPLIGHT_FP8_TALL_COST` (relative
@@ -971,7 +974,7 @@ launches instead of `rope_qkv`; `SHARPLIGHT_ROPE_QKV_DEBUG=1` names the layers t
 `SHARPLIGHT_MULTI_GEMM_TALL=0`, `SHARPLIGHT_MOE_SORTED_STORE=0`, `SHARPLIGHT_MOE_TOKEN_ROWS=0`, `SHARPLIGHT_ATTN_HG=0|1` (benchmarks.md §82);
 `SHARPLIGHT_ROPE_QKV_WARP=0|n` (`rope_qkv`'s 64-thread workgroups per row instead of a warp per row, or n rows per warp) and
 `SHARPLIGHT_ATTN_MIXED_RUN_ROWS=n` (mean rows per run below which a multi-sequence step takes the mixed attention form, default 64)
-(benchmarks.md §90); plus `SHARPLIGHT_LOAD_TIMING`, `SHARPLIGHT_SUBMISSION_BUDGET_MS`, `SHARPLIGHT_CONCURRENT_WORKGROUPS` and
+(benchmarks.md §90); plus `SHARPLIGHT_LOAD_TIMING` (`TaskLoadOptions.LoadTiming`), `SHARPLIGHT_SUBMISSION_BUDGET_MS`, `SHARPLIGHT_CONCURRENT_WORKGROUPS` and
 `SHARPLIGHT_DEVICE_FORWARDING` as for Vulkan. `compute-sanitizer` works on the provider as on any CUDA application.
 
 ## Roadmap

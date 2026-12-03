@@ -16,16 +16,16 @@ public class PromptMappingTests
         Assert.Equal(0.5f, g.Sampling.TopP);
         Assert.Equal(7, g.Sampling.TopK);
         Assert.Equal(42, g.Sampling.Seed);
-        Assert.Equal(33, g.MaxNewTokens);
+        Assert.Equal(33, g.MaxTokens);
         Assert.Equal(["a", "b"], g.StopStrings);
     }
 
     [Fact]
     public void DefaultsComeFromClientOptions()
     {
-        var o = new SharplightChatClientOptions { DefaultMaxOutputTokens = 99, Sampling = new() { Temperature = 0.3f } };
+        var o = new SharplightChatClientOptions { DefaultMaxOutputTokens = 99, DefaultSampling = new() { Temperature = 0.3f } };
         var g = PromptBuilder.MapOptions(null, o);
-        Assert.Equal(99, g.MaxNewTokens);
+        Assert.Equal(99, g.MaxTokens);
         Assert.Equal(0.3f, g.Sampling.Temperature);
     }
 

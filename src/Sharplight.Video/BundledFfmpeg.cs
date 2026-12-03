@@ -9,7 +9,10 @@ namespace Sharplight.Video;
 /// </summary>
 public static class BundledFfmpeg
 {
-    /// <summary>Environment variable naming a directory with the FFmpeg libraries; searched before the application's own.</summary>
+    /// <summary>
+    /// Environment variable naming a directory with the FFmpeg libraries, searched before the application's own; the fallback of
+    /// <see cref="SharplightVideoOptions.FfmpegDirectory"/>.
+    /// </summary>
     public const string DirectoryVariable = "SHARPLIGHT_FFMPEG_DIR";
 
     /// <summary>Whether the libraries for this platform were found and match the bindings' major versions.</summary>

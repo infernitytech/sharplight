@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Graph;
 using Sharplight.Runtime;
 using Xunit;
@@ -127,14 +128,30 @@ public sealed class ImageDecoderRuntimeTests
     }
 
     [Fact]
-    public void TheImporterRegistersTheDecoder_TheCpuProviderDoesNotCarryTheCodecs()
+    public void AddOnnxImporter_GivesTheCpuProviderTheDecoder_TheCpuProviderDoesNotCarryTheCodecs()
     {
-        // #933: the CPU provider runs ImageDecode through ImageDecodeKernel; Sharplight.ImageCodecs is plugged in by the ONNX importer.
+        // #933 / #1089: the CPU provider decodes through the IImageDecoder it was created with; AddOnnxImporter registers the codecs'
+        // decoder and AddCpuProvider passes it on. The provider project itself does not reference Sharplight.ImageCodecs.
         var model = new TestModel().Opset(20).Input(TestModel.ValueInfo("bytes", UInt8, "n")).Output(TestModel.ValueInfo("y", UInt8, "h", "w", 3))
             .Node("ImageDecoder", ["bytes"], ["y"]);
-        model.Build(new OnnxImportOptions());
-        Assert.NotNull(ImageDecodeKernel.Decoder);
-        Assert.Null(ImageDecodeKernel.MissingDecoderReason);
+        var definition = model.Build(new OnnxImportOptions());
+        var decode = definition.Graph(OnnxGraphAdapter.MainGraph).Nodes.Single(n => n.Op.Name == "ImageDecode");
+        using var services = new ServiceCollection().AddOnnxImporter().AddCpuProvider().BuildServiceProvider();
+        Assert.IsType<OnnxImageDecoder>(services.GetRequiredService<IImageDecoder>());
+        var provider = services.GetServices<IExecutionProvider>().OfType<Cpu.CpuProvider>().Single();
+        using (var device = provider.OpenDevice(provider.GetDevices()[0]))
+        {
+            Assert.True(device.Supports(decode).IsSupported);
+        }
+
+        var bare = new Cpu.CpuProvider();
+        using (var device = bare.OpenDevice(bare.GetDevices()[0]))
+        {
+            var support = device.Supports(decode);
+            Assert.False(support.IsSupported);
+            Assert.Contains("IImageDecoder", support.Reason!, StringComparison.Ordinal);
+        }
+
         Assert.DoesNotContain(typeof(Cpu.CpuProvider).Assembly.GetReferencedAssemblies(), a => a.Name == "Sharplight.ImageCodecs");
     }
 

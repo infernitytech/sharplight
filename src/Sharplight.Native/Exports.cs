@@ -100,8 +100,9 @@ internal static unsafe class Exports
                 throw NativeApiException.InvalidArgument("options.storage_root is required.");
             }
 
+            var settings = ReadProcessSettings(read);
             var log = new LogSink(read.LogCallback, read.LogUserData, LogSink.LevelOf(read.LogLevel));
-            *engine = NativeHandles.Engines.Add(new NativeEngine(root, providers, log));
+            *engine = NativeHandles.Engines.Add(new NativeEngine(root, providers, settings, log));
         });
     }
 
@@ -117,8 +118,8 @@ internal static unsafe class Exports
         });
     }
 
-    [UnmanagedCallersOnly(EntryPoint = "sharplight_engine_devices", CallConvs = [typeof(CallConvCdecl)])]
-    public static int EngineDevices(nint engine, nint* devices, byte** error)
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_engine_get_devices", CallConvs = [typeof(CallConvCdecl)])]
+    public static int EngineGetDevices(nint engine, nint* devices, byte** error)
     {
         return Guard(error, devices, "devices", () =>
         {
@@ -139,8 +140,8 @@ internal static unsafe class Exports
         });
     }
 
-    [UnmanagedCallersOnly(EntryPoint = "sharplight_engine_restart_required", CallConvs = [typeof(CallConvCdecl)])]
-    public static int EngineRestartRequired(nint engine, nint* result, byte** error)
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_engine_get_restart_required", CallConvs = [typeof(CallConvCdecl)])]
+    public static int EngineGetRestartRequired(nint engine, nint* result, byte** error)
     {
         return Guard(error, result, "result", () =>
         {
@@ -158,14 +159,14 @@ internal static unsafe class Exports
         });
     }
 
-    [UnmanagedCallersOnly(EntryPoint = "sharplight_engine_prepare", CallConvs = [typeof(CallConvCdecl)])]
-    public static int EnginePrepare(nint engine, void* model, void* options, nint* result, byte** error)
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_engine_precompile", CallConvs = [typeof(CallConvCdecl)])]
+    public static int EnginePrecompile(nint engine, void* model, void* options, nint* result, byte** error)
     {
         return Guard(error, result, "result", () =>
         {
             var hosted = ReadModelOptions(model);
-            var call = ReadCallOptions(options, "sharplight_prepare_options");
-            if ((call.Flags & ~PrepareIntoPackage) != 0)
+            var call = ReadCallOptions(options, "sharplight_precompile_options");
+            if ((call.Flags & ~PrecompileIntoPackage) != 0)
             {
                 throw NativeApiException.InvalidArgument($"options.flags 0x{call.Flags:x} has unknown flags.");
             }
@@ -173,7 +174,7 @@ internal static unsafe class Exports
             var cancellation = Cancellation(call.Cancellation);
             NativeHandles.Engines.Use(engine, e => Run(call, sink =>
             {
-                *result = (nint)NativeResults.Prepare(e.Prepare(hosted, (call.Flags & PrepareIntoPackage) != 0, sink, cancellation));
+                *result = (nint)NativeResults.Precompile(e.Precompile(hosted, (call.Flags & PrecompileIntoPackage) != 0, sink, cancellation));
             }));
         });
     }
@@ -201,7 +202,7 @@ internal static unsafe class Exports
             var call = ReadCallOptions(options, "sharplight_load_options");
             if (call.Flags != 0)
             {
-                throw NativeApiException.InvalidArgument("options.reserved is not 0.");
+                throw NativeApiException.InvalidArgument($"options.flags 0x{call.Flags:x} has unknown flags.");
             }
 
             var cancellation = Cancellation(call.Cancellation);
@@ -281,8 +282,8 @@ internal static unsafe class Exports
         });
     }
 
-    [UnmanagedCallersOnly(EntryPoint = "sharplight_transcription_live_start", CallConvs = [typeof(CallConvCdecl)])]
-    public static int TranscriptionLiveStart(nint model, void* options, nint* live, byte** error)
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_live_transcription_start", CallConvs = [typeof(CallConvCdecl)])]
+    public static int LiveTranscriptionStart(nint model, void* options, nint* live, byte** error)
     {
         return Guard(error, live, "live", () =>
         {
@@ -304,8 +305,8 @@ internal static unsafe class Exports
         });
     }
 
-    [UnmanagedCallersOnly(EntryPoint = "sharplight_transcription_live_push", CallConvs = [typeof(CallConvCdecl)])]
-    public static int TranscriptionLivePush(nint live, float* samples, nuint frames, uint sampleRate, uint channels, byte** error)
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_live_transcription_push", CallConvs = [typeof(CallConvCdecl)])]
+    public static int LiveTranscriptionPush(nint live, float* samples, nuint frames, uint sampleRate, uint channels, byte** error)
     {
         return Guard(error, () =>
         {
@@ -314,8 +315,8 @@ internal static unsafe class Exports
         });
     }
 
-    [UnmanagedCallersOnly(EntryPoint = "sharplight_transcription_live_finish", CallConvs = [typeof(CallConvCdecl)])]
-    public static int TranscriptionLiveFinish(nint live, byte** error)
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_live_transcription_finish", CallConvs = [typeof(CallConvCdecl)])]
+    public static int LiveTranscriptionFinish(nint live, byte** error)
     {
         return Guard(error, () =>
         {
@@ -392,16 +393,19 @@ internal static unsafe class Exports
         });
     }
 
-    /// <summary>Flag <c>SHARPLIGHT_PREPARE_INTO_PACKAGE</c>.</summary>
-    private const uint PrepareIntoPackage = 1;
+    /// <summary>Flag <c>SHARPLIGHT_PRECOMPILE_INTO_PACKAGE</c>.</summary>
+    private const uint PrecompileIntoPackage = 1;
+
+    /// <summary>Flag <c>SHARPLIGHT_MODEL_CPU_OFFLOAD</c>.</summary>
+    private const uint ModelCpuOffload = 1;
 
     /// <summary>Audio rates and channels a push may have (#959).</summary>
     private const uint MinSampleRate = 1000;
     private const uint MaxSampleRate = 768_000;
     private const uint MaxChannels = 64;
 
-    /// <summary>Flag <c>SHARPLIGHT_TRANSCRIBE_TRANSLATE</c> (#982).</summary>
-    private const uint TranscribeTranslate = 1;
+    /// <summary>Flag <c>SHARPLIGHT_TRANSCRIBE_TRANSLATE</c> (#982), of whole-recording and live transcriptions.</summary>
+    internal const uint TranscribeTranslate = 1;
 
     /// <summary>The flags <c>SHARPLIGHT_TRANSCRIBE_*</c>.</summary>
     private const uint TranscribeFlags = TranscribeTranslate;
@@ -433,7 +437,7 @@ internal static unsafe class Exports
     }
 
     /// <summary>The flags <c>SHARPLIGHT_LIVE_*</c>.</summary>
-    private const uint LiveFlags = NativeLiveTranscription.NoPartials | NativeLiveTranscription.Translate;
+    private const uint LiveFlags = NativeLiveTranscription.NoPartials | TranscribeTranslate;
 
     /// <summary>Reads <c>sharplight_live_transcription_options</c> into recognition options; every value is checked here.</summary>
     private static Speech.SpeechRecognitionOptions LiveOptions(NativeLiveOptions read)
@@ -468,14 +472,14 @@ internal static unsafe class Exports
             throw NativeApiException.InvalidArgument($"options.agreement_passes {read.AgreementPasses} is not between 0 (the default) and 10.");
         }
 
-        var defaults = Speech.LiveTranscriptionOptions.Default;
+        var defaults = new Speech.LiveTranscriptionOptions();
         var language = Utf8.Read(read.Language, "options.language");
         var prompt = Utf8.Read(read.Prompt, "options.prompt");
         return new Speech.SpeechRecognitionOptions
         {
             Language = string.IsNullOrWhiteSpace(language) ? null : language,
             Prompt = string.IsNullOrWhiteSpace(prompt) ? null : prompt,
-            Translate = (read.Flags & NativeLiveTranscription.Translate) != 0,
+            Translate = (read.Flags & TranscribeTranslate) != 0,
             Live = new Speech.LiveTranscriptionOptions
             {
                 UpdateInterval = read.UpdateIntervalMs > 0 ? TimeSpan.FromMilliseconds(read.UpdateIntervalMs) : defaults.UpdateInterval,
@@ -488,6 +492,92 @@ internal static unsafe class Exports
 
     /// <summary>More providers than the library has can only be a garbage count.</summary>
     private const nuint MaxProviders = 64;
+
+    /// <summary>A garbage count of toggles or device indices must not read through the host's memory.</summary>
+    private const nuint MaxListEntries = 4096;
+
+    /// <summary>
+    /// The process-wide settings of <c>sharplight_engine_options</c> as feature toggles (canonical names), checked here; the typed fields
+    /// become the toggles of their environment variables. Applied by <see cref="NativeEngine"/> once the engine's own options are valid.
+    /// </summary>
+    private static List<KeyValuePair<string, string>> ReadProcessSettings(NativeEngineOptions read)
+    {
+        var toggles = new List<KeyValuePair<string, string>>();
+        if (read.FeatureToggles == null && read.FeatureToggleCount > 0)
+        {
+            throw NativeApiException.InvalidArgument("options.feature_toggles is NULL but feature_toggle_count is not 0.");
+        }
+
+        if (read.FeatureToggleCount > MaxListEntries)
+        {
+            throw NativeApiException.InvalidArgument($"options.feature_toggle_count {read.FeatureToggleCount} is not valid.");
+        }
+
+        for (int i = 0; i < (int)read.FeatureToggleCount; i++)
+        {
+            var text = Utf8.Read(read.FeatureToggles[i], "options.feature_toggles") ?? throw NativeApiException.InvalidArgument($"options.feature_toggles[{i}] is NULL.");
+            try
+            {
+                toggles.Add(Runtime.FeatureToggles.ParseAssignment(text));
+            }
+            catch (FormatException exception)
+            {
+                throw NativeApiException.InvalidArgument($"options.feature_toggles[{i}]: {exception.Message}");
+            }
+        }
+
+        void Typed(string field, string name, string? value)
+        {
+            if (value is null)
+            {
+                return;
+            }
+
+            if (toggles.Any(toggle => toggle.Key == name))
+            {
+                throw NativeApiException.InvalidArgument($"options.{field} and options.feature_toggles both set {name}.");
+            }
+
+            toggles.Add(new KeyValuePair<string, string>(name, value));
+        }
+
+        var library = Utf8.Read(read.VulkanLibrary, "options.vulkan_library");
+        if (library is not null && string.IsNullOrWhiteSpace(library))
+        {
+            throw NativeApiException.InvalidArgument("options.vulkan_library is empty.");
+        }
+
+        Typed("vulkan_library", "SHARPLIGHT_VULKAN_LIBRARY", library);
+        if (read.VulkanDevices == null && read.VulkanDeviceCount > 0)
+        {
+            throw NativeApiException.InvalidArgument("options.vulkan_devices is NULL but vulkan_device_count is not 0.");
+        }
+
+        if (read.VulkanDeviceCount > MaxListEntries)
+        {
+            throw NativeApiException.InvalidArgument($"options.vulkan_device_count {read.VulkanDeviceCount} is not valid.");
+        }
+
+        if (read.VulkanDeviceCount > 0)
+        {
+            var indices = new ReadOnlySpan<uint>(read.VulkanDevices, (int)read.VulkanDeviceCount).ToArray();
+            if (indices.Any(index => index > int.MaxValue))
+            {
+                throw NativeApiException.InvalidArgument("options.vulkan_devices has an index above INT32_MAX.");
+            }
+
+            Typed("vulkan_devices", "SHARPLIGHT_VK_DEVICES", string.Join(',', indices.Distinct().Order()));
+        }
+
+        if (read.DeviceMemoryLimit > long.MaxValue || read.MaxAllocation > long.MaxValue)
+        {
+            throw NativeApiException.InvalidArgument("options.device_memory_limit and max_allocation must be below 2^63.");
+        }
+
+        Typed("device_memory_limit", Runtime.DeviceMemoryLimits.DeviceMemoryVariable, read.DeviceMemoryLimit > 0 ? read.DeviceMemoryLimit.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
+        Typed("max_allocation", Runtime.DeviceMemoryLimits.MaxAllocationVariable, read.MaxAllocation > 0 ? read.MaxAllocation.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
+        return toggles;
+    }
 
     /// <summary>Runs <paramref name="call"/> with the model and its engine, holding both.</summary>
     private static void OnModel(nint model, Action<NativeEngine, NativeModel> call)
@@ -544,9 +634,9 @@ internal static unsafe class Exports
             throw NativeApiException.InvalidArgument("options.context_length, slots, kv_tokens and batch_tokens must not be negative.");
         }
 
-        if (read.CpuOffload is not (0 or 1))
+        if ((read.Flags & ~ModelCpuOffload) != 0)
         {
-            throw NativeApiException.InvalidArgument("options.cpu_offload is neither 0 nor 1.");
+            throw NativeApiException.InvalidArgument($"options.flags 0x{read.Flags:x} has unknown flags.");
         }
 
         var kvType = Utf8.Read(read.KvType, "options.kv_type");
@@ -558,8 +648,8 @@ internal static unsafe class Exports
         var task = Utf8.Read(read.Task, "options.task");
         var kind = task switch
         {
-            null or "chat" => Llm.Serving.Hosting.ModelKind.Chat,
-            Models.ModelKinds.SpeechRecognition => Llm.Serving.Hosting.ModelKind.Task,
+            null or "chat" => Llm.Serving.Hosting.HostedModelKind.Chat,
+            Models.ModelKinds.SpeechRecognition => Llm.Serving.Hosting.HostedModelKind.TaskModel,
             _ => throw NativeApiException.InvalidArgument($"options.task '{task}' is not a task of the C API (\"chat\", \"{Models.ModelKinds.SpeechRecognition}\")."),
         };
 
@@ -567,7 +657,7 @@ internal static unsafe class Exports
         {
             Name = "model",
             Kind = kind,
-            Task = kind == Llm.Serving.Hosting.ModelKind.Task ? task : null,
+            Task = kind == Llm.Serving.Hosting.HostedModelKind.TaskModel ? task : null,
             Path = Path.GetFullPath(path),
             Device = Utf8.Read(read.Device, "options.device"),
             ContextLength = read.ContextLength > 0 ? read.ContextLength : null,
@@ -575,7 +665,7 @@ internal static unsafe class Exports
             KvCacheTokens = read.KvTokens > 0 ? read.KvTokens : null,
             KvCacheType = kvType,
             BatchTokens = read.BatchTokens > 0 ? read.BatchTokens : null,
-            CpuOffload = read.CpuOffload == 1,
+            CpuOffload = (read.Flags & ModelCpuOffload) != 0,
             Projector = Utf8.Read(read.Projector, "options.projector"),
         };
     }

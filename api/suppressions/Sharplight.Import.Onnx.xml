@@ -2,6 +2,13 @@
 <!-- https://learn.microsoft.com/dotnet/fundamentals/package-validation/diagnostic-ids -->
 <Suppressions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <Suppression>
+    <DiagnosticId>CP0001</DiagnosticId>
+    <Target>T:Sharplight.Import.Onnx.OnnxNodeParameters</Target>
+    <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
+    <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Microsoft.Extensions.DependencyInjection.OnnxServiceCollectionExtensions.&lt;G&gt;$7B30185E57B8298C6754F16C0BCF4773.AddOnnxImporter</Target>
     <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
@@ -11,6 +18,83 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Microsoft.Extensions.DependencyInjection.OnnxServiceCollectionExtensions.AddOnnxImporter(Microsoft.Extensions.DependencyInjection.IServiceCollection)</Target>
+    <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
+    <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Import.Onnx.OnnxGraphAdapter.Build(Sharplight.Models.ModelSourceSet,Sharplight.Models.AdapterOptions)</Target>
+    <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
+    <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Import.Onnx.OnnxImporter.#ctor</Target>
+    <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
+    <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Import.Onnx.OnnxImporter.NodeParameters(Sharplight.Models.ModelSource)</Target>
+    <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
+    <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Import.Onnx.OnnxImportOptions.get_AbsentInputs</Target>
+    <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
+    <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Import.Onnx.OnnxImportOptions.get_ConstantInputs</Target>
+    <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
+    <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Import.Onnx.OnnxImportOptions.get_InputShapes</Target>
+    <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
+    <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Import.Onnx.OnnxImportOptions.get_InputValueBounds</Target>
+    <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
+    <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Import.Onnx.OnnxImportOptions.get_SequenceInputLengths</Target>
+    <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
+    <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Import.Onnx.OnnxOutputLayout.#ctor(System.Int32,System.Int32[])</Target>
+    <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
+    <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Import.Onnx.OnnxOutputLayout.Deconstruct(System.Int32@,System.Int32[]@)</Target>
+    <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
+    <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Import.Onnx.OnnxOutputLayout.get_Permutation</Target>
     <Left>lib/net11.0/Sharplight.Import.Onnx.dll</Left>
     <Right>lib/net11.0/Sharplight.Import.Onnx.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>

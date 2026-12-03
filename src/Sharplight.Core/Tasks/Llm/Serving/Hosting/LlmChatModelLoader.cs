@@ -14,7 +14,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
 {
     private readonly ChatModelOptions _chat = chat ?? new();
     /// <inheritdoc/>
-    public ModelKind Kind => ModelKind.Chat;
+    public HostedModelKind Kind => HostedModelKind.Chat;
     /// <summary>The model file or directory.</summary>
     public string Path => path;
 
@@ -26,14 +26,14 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            bool mtp = UsesDraftHead(model, _chat);
-            bool media = TakesMedia(model, _chat);
+            bool mtp = ChatEngineBuilder.UsesDraftHead(model, _chat);
+            bool media = ChatEngineBuilder.TakesMedia(model, _chat);
             // Micro-batches: the lanes' decoders share the weights and split the slots and the cache; each has its own activations.
-            int lanes = Lanes(mtp);
+            int lanes = ChatEngineBuilder.Lanes(_chat, ChatEngineBuilder.Speculates(model, _chat), [.. load.Devices.Select(d => d.Device.Info)], load.Log);
             var fp = EstimateFootprint(model, _chat, load.ContextLength, mtp);
             fp = fp with { ActivationBytes = fp.ActivationBytes * lanes };
             long headBytes = mtp ? fp.Total - EstimateFootprint(model, _chat, load.ContextLength, draftHead: false).Total : 0;
-            long visionBytes = (TakesImages(model, _chat) ? model.EstimateVisionFootprint().Total : 0) + (TakesAudio(model, _chat) ? model.EstimateAudioFootprint().Total : 0);
+            long visionBytes = (ChatEngineBuilder.TakesImages(model, _chat) ? model.EstimateVisionFootprint().Total : 0) + (ChatEngineBuilder.TakesAudio(model, _chat) ? model.EstimateAudioFootprint().Total : 0);
             // The model is split over the pipeline devices in proportion to their weights (equal when unset).
             var devs = load.Devices;
             double sum = devs.Sum(d => d.Weight ?? 1);
@@ -71,7 +71,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(chat);
-        return EstimateFootprint(model, chat, contextLength, UsesDraftHead(model, chat));
+        return EstimateFootprint(model, chat, contextLength, ChatEngineBuilder.UsesDraftHead(model, chat));
     }
 
     /// <summary>
@@ -81,60 +81,11 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     /// </summary>
     private static ModelFootprint EstimateFootprint(LlmModel model, ChatModelOptions chat, int contextLength, bool draftHead)
     {
-        int drafts = UsesDraftHead(model, chat) ? chat.MtpDraftTokens : 0;
+        int drafts = ChatEngineBuilder.UsesDraftHead(model, chat) ? chat.MtpDraftTokens : 0;
         int? rows = drafts > 0 ? chat.Slots + Math.Min(chat.Slots, chat.Engine.SpeculationMaxBatch) * drafts : null;
         return model.EstimateFootprint(chat.Slots, contextLength, chat.KvCacheTokens, drafts, draftHead, rows, chat.KvStateSnapshots,
-            TakesMedia(model, chat), chat.KvWindowSlots, SingleSlotSession(chat, drafts));
+            ChatEngineBuilder.TakesMedia(model, chat), chat.KvWindowSlots, ChatEngineBuilder.SingleSlotSession(chat, drafts));
     }
-
-    /// <summary>
-    /// Whether a one-slot engine runs on a single-sequence session (<see cref="LlmModel.CreateBatchDecoder(int, int?, long?, int?, long?, int, int?, bool, int?)"/>'s
-    /// default) rather than a one-slot multi-sequence decoder: only without prefix caching. The session can only continue its whole context,
-    /// so every prompt that does not extend the previous request's prompt and reply (a shared system prompt, the same prompt again, a chat
-    /// template that drops the previous turn's thinking) was computed from scratch; the one-slot decoder truncates and attaches cached
-    /// blocks like more slots do (#714). With drafts a one-slot decoder is multi-sequence anyway.
-    /// </summary>
-    private static bool SingleSlotSession(ChatModelOptions chat, int drafts) => drafts > 0 || !chat.Engine.PrefixCache;
-
-    private static bool UsesDraftHead(LlmModel model, ChatModelOptions chat) => chat.MtpDraftTokens > 0 && model.HasDraftHead;
-
-    private static bool TakesMedia(LlmModel model, ChatModelOptions chat) => TakesImages(model, chat) || TakesAudio(model, chat);
-
-    private static bool TakesImages(LlmModel model, ChatModelOptions chat)
-        => chat.ImageInput && model.SupportsImages && model.SupportsMediaInput && model.Architectures.TryFindMultimodal(model.Definition.Architecture, out _);
-
-    private static bool TakesAudio(LlmModel model, ChatModelOptions chat) => chat.AudioInput && model.SupportsAudio;
-
-    /// <summary>
-    /// Scheduler lanes of the engine: <see cref="ChatModelOptions.MicroBatches"/> (at most one per slot), when 0 the automatic rule over the
-    /// pipeline's stages (<see cref="ChatModelOptions.AutomaticMicroBatches"/>), one when speculating.
-    /// </summary>
-    private int Lanes(bool mtp)
-    {
-        bool speculating = mtp || _chat.Speculator is not null || _chat.Engine.Speculator is not null;
-        if (_chat.MicroBatches <= 0)
-        {
-            int auto = speculating ? 1 : ChatModelOptions.AutomaticMicroBatches(_chat.Slots, ConcurrentStages());
-            if (auto > 1)
-            {
-                load.Log?.Invoke($"Decode micro-batches: {auto} lanes of {_chat.Slots / auto} slots over {load.Devices.Count} pipeline stages (automatic).");
-            }
-
-            return auto;
-        }
-
-        int lanes = Math.Clamp(_chat.MicroBatches, 1, Math.Max(1, _chat.Slots));
-        if (lanes > 1 && speculating)
-        {
-            load.Log?.Invoke($"Decode micro-batches ({lanes}) are not combined with speculative decoding; serving one lane.");
-            return 1;
-        }
-
-        return lanes;
-    }
-
-    /// <summary>Pipeline stages whose steps overlap for the automatic rule (<see cref="ChatModelOptions.ConcurrentStages"/> of the placement's devices).</summary>
-    private int ConcurrentStages() => ChatModelOptions.ConcurrentStages([.. load.Devices.Select(d => d.Device.Info)]);
 
     private sealed class Prepared(LlmChatModelLoader owner, LlmModel model, ModelFootprint fp, long headBytes, long visionBytes, bool media,
         IReadOnlyList<MemoryRequirement> reqs, int lanes) : IPreparedModel
@@ -178,8 +129,6 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
         }
         public ModelFootprint Footprint => fp;
 
-        public LoadedModel Load(long? primaryLimit) => Load(primaryLimit, CancellationToken.None);
-
         /// <summary>Builds the parts of <see cref="Load(long?, CancellationToken)"/> without an engine and releases them.</summary>
         public void Compile(CancellationToken cancellationToken)
         {
@@ -189,12 +138,12 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
                 cancellationToken.ThrowIfCancellationRequested();
                 if (media && decoders[0].EmbeddingWidth > 0)
                 {
-                    if (TakesImages(model, owner._chat))
+                    if (ChatEngineBuilder.TakesImages(model, owner._chat))
                     {
                         model.CreateVisionEncoder().Dispose();
                     }
 
-                    if (TakesAudio(model, owner._chat))
+                    if (ChatEngineBuilder.TakesAudio(model, owner._chat))
                     {
                         model.CreateAudioPrompts().Dispose();
                     }
@@ -211,46 +160,23 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             }
         }
 
-        public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken)
+        public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken = default)
         {
             var (speculator, options, decoders) = CreateDecoders(primaryLimit, cancellationToken);
-            ImagePrompts? images = null;
-            AudioPrompts? audio = null;
-            InferenceEngine? engine = null;
+            var engine = ChatEngineBuilder.Start(model, owner._chat, speculator, options, decoders, media, cancellationToken);
             try
             {
-                // The vision encoder before the engine starts its scheduler thread (which prepares the decode steps on the device).
-                cancellationToken.ThrowIfCancellationRequested();
-                bool rows = media && decoders[0].EmbeddingWidth > 0;
-                images = rows && TakesImages(model, owner._chat) ? new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true) : null;
-                audio = rows && TakesAudio(model, owner._chat) ? model.CreateAudioPrompts() : null;
-                engine = new InferenceEngine(decoders, model.Tokenizer, options);
                 var serviceOptions = owner._chat.Service.Copy();
                 serviceOptions.ModelName = owner.ModelName;
-                var service = new ModelService(engine, model.ChatTemplate, serviceOptions, images, audio);
+                var service = new ModelService(engine, serviceOptions);
                 _consumed = true;   // the instance owns the model now
                 long head = speculator?.DeviceMemoryBytes ?? 0;
                 return new ChatModelInstance(model, engine, service,
-                    decoders.Sum(d => d.DeviceMemoryBytes) + head + (images?.DeviceMemoryBytes ?? 0) + (audio?.DeviceMemoryBytes ?? 0), images: images, audio: audio);
+                    decoders.Sum(d => d.DeviceMemoryBytes) + head + (engine.Images?.DeviceMemoryBytes ?? 0) + (engine.Audio?.DeviceMemoryBytes ?? 0));
             }
             catch
             {
-                images?.Dispose();
-                audio?.Dispose();
-                if (engine is null)
-                {
-                    foreach (var d in decoders)
-                    {
-                        d.Dispose();
-                    }
-
-                    speculator?.Dispose();
-                }
-                else
-                {
-                    engine.Dispose();
-                }
-
+                engine.Dispose();
                 throw;
             }
         }
@@ -258,52 +184,10 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
         /// <summary>The speculator, the engine options and the batch decoders of every lane; released again when one fails.</summary>
         private (Speculative.ISpeculator? Speculator, EngineOptions Options, List<IBatchDecoder> Decoders) CreateDecoders(long? primaryLimit, CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
             // The limit covers the whole model on the primary device; placement only sees weights + state, so leave room for activations.
             // The draft head (compiled first) and the vision encoder take their shares of the limit too.
             long? limit = primaryLimit is { } l ? Math.Max(0, l - fp.ActivationBytes - headBytes - visionBytes) : null;
-            var chat = owner._chat;
-            long? kvTokens = KvTokensFor(primaryLimit);
-            var speculator = chat.MtpDraftTokens > 0 && model.HasDraftHead
-                ? model.CreateMtpSpeculator(chat.Slots, chat.MtpDraftTokens, owner.Load.ContextLength, kvTokens, media)
-                : chat.Speculator?.Invoke(model);
-            if (speculator is Speculative.BlockDraftSpeculator block)
-            {
-                block.MinConfidence = chat.DraftMinConfidence;
-            }
-            var options = owner._chat.Engine.Copy();
-            options.Speculator = speculator ?? owner._chat.Engine.Speculator;
-            int? logitsRows = options.Speculator is { } spec
-                ? owner._chat.Slots + Math.Min(owner._chat.Slots, options.SpeculationMaxBatch) * spec.MaxDraftTokens
-                : null;
-            var decoders = new List<IBatchDecoder>(lanes);
-            try
-            {
-                // Lane i takes its share of the slots (the first ones one more where they do not divide evenly), of the cache and of the
-                // window pool.
-                for (int i = 0; i < lanes; i++)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    int slots = chat.Slots / lanes + (i < chat.Slots % lanes ? 1 : 0);
-                    long? laneKv = lanes == 1 || kvTokens is not > 0 ? kvTokens : Math.Max(1, kvTokens.Value * slots / chat.Slots);
-                    int? windowSlots = lanes == 1 || chat.KvWindowSlots is not { } w ? chat.KvWindowSlots : Math.Max(1, (w * slots + chat.Slots - 1) / chat.Slots);
-                    int drafts = options.Speculator?.MaxDraftTokens ?? 0;
-                    decoders.Add(model.CreateBatchDecoder(slots, owner.Load.ContextLength, limit, logitsRows, laneKv,
-                        drafts, chat.KvStateSnapshots, media, SingleSlotSession(chat, drafts), windowSlots));
-                }
-            }
-            catch
-            {
-                foreach (var d in decoders)
-                {
-                    d.Dispose();
-                }
-
-                speculator?.Dispose();
-                throw;
-            }
-
-            return (speculator, options, decoders);
+            return ChatEngineBuilder.CreateDecoders(model, owner._chat, owner.Load.ContextLength, limit, KvTokensFor(primaryLimit), media, lanes, cancellationToken);
         }
 
         /// <summary>

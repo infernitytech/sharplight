@@ -6,15 +6,21 @@ namespace Sharplight.Extensions.AI;
 
 /// <summary>
 /// Qwen3.5 / Qwen3-Coder style:
-/// <c>&lt;function=name&gt;&lt;parameter=key&gt;value&lt;/parameter&gt;&lt;/function&gt;</c> inside the tool-call tags.
+/// <c>&lt;function=name&gt;&lt;parameter=key&gt;value&lt;/parameter&gt;&lt;/function&gt;</c> inside <c>&lt;tool_call&gt;</c> / <c>&lt;/tool_call&gt;</c>.
 /// Parameter values are coerced to the declared schema type (string values stay strings).
 /// </summary>
-public sealed partial class XmlToolCallParser : IToolCallParser
+internal sealed partial class XmlToolCallParser : IToolCallParser
 {
     [GeneratedRegex(@"<function=([^>\s]+)>", RegexOptions.CultureInvariant)]
     private static partial Regex FunctionRegex();
     [GeneratedRegex(@"<parameter=([^>\s]+)>(.*?)</parameter>", RegexOptions.CultureInvariant | RegexOptions.Singleline)]
     private static partial Regex ParameterRegex();
+
+    /// <inheritdoc/>
+    public string StartMarker => JsonToolCallParser.HermesStart;
+
+    /// <inheritdoc/>
+    public string EndMarker => JsonToolCallParser.HermesEnd;
 
     /// <inheritdoc/>
     public FunctionCallContent? TryParse(string body, ToolSchemas tools)

@@ -4,7 +4,7 @@ namespace Sharplight.Distributed.Transport;
 /// A persistent, ordered, reliable stream of frames between two processes (a coordinator and a segment worker, or two neighbouring
 /// workers). One thread may send while another receives; concurrent sends are serialized.
 /// </summary>
-public interface ISegmentConnection : IDisposable
+internal interface ISegmentConnection : IDisposable
 {
     /// <summary>The other end, for messages.</summary>
     public string RemoteName { get; }

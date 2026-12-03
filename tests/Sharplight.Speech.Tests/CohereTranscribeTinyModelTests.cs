@@ -32,7 +32,7 @@ public sealed class CohereTranscribeTinyModelTests
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] });
         using var fixture = SpeechEnvironment.Fixture(Model + ".json");
         var expected = fixture.RootElement;
-        var samples = WavFile.Read(SpeechEnvironment.Jfk).ToModelInput(16000).Samples.ToArray();
+        var samples = WavFile.Read(SpeechEnvironment.Jfk).ConvertTo(16000, 1).Samples.ToArray();
         var features = AudioFeatureExtractors.Create(model).Extract(samples);
         var window = new float[features.Channels * features.Frames];
         features.CopyWindow(0, features.Frames, window);
