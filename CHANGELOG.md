@@ -10,6 +10,13 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Gemma 4 KV-shared layers compute only the output rows (#1317, benchmarks §382): the last layers of Gemma 4 (E2B / E4B, and Gemma 3n) read the
+  KV caches of earlier layers and write none, so the token decode graph runs them for the rows whose outputs are read (each run's rows from
+  its first output row: one row per sequence in a prompt pass) instead of every row, as llama.cpp's `prune_shared` does. On every provider;
+  Gemma 4 E4B prefill on the Apple M6 (Metal) 1.6-1.7x (Q4_K_M 1,703 → 2,759 tok/s at 512 tokens, 1,009 → 1,743 at 32K), now 1.2-1.4x of
+  llama.cpp. Sessions and batch decoders fill the new inputs (`InputRole.PrunedRows` and its tables); runtimes that read the hidden states
+  of every row compute every row. `SHARPLIGHT_PRUNE_ROWS=0` builds the graphs without pruning.
+
 AQLM on integrated GPUs (#630, benchmarks §243.6): the load picks the dense (dequantized) form of AQLM products when every accelerator of
   the placement is an integrated GPU and the dense weights and states fit 80 % of its budget; discrete GPUs and the CPU keep the codebook
   form. On the Ryzen 9950X iGPU (RADV) the codebook kernels decode TinyLlama-1.1B AQLM 1x16 at 3.4 tok/s against 18.2 dense (§243.4).

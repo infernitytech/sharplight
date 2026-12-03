@@ -97,6 +97,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Slang cannot build an `__intrinsic_asm` string from adjacent literals: one full-string macro per (BN, K, SIMD-groups) case. The dual form
   (`EmitDualSmallMatrixGemm`, `SHARPLIGHT_GEMM_SG_DUAL=0`) runs a gate / up pair as 128 x 32 tiles of each matrix with the epilogue and the
   f16 copy for the down projection in its store; 64 rows of each spill (2-3x slower) and 128 x 32 tiles on 8 SIMD-groups gave NaN.
+  #1317 (benchmarks §385): the rest of E4B's gap to llama.cpp was its graph (llama.cpp runs Gemma 4's 18 KV-shared layers on the output rows
+  only), not the kernels: time llama.cpp's Metal graph per op with `bench/results/s1317/llama-metal-profile-ops.patch` before tuning a kernel
+  against `test-backend-ops perf`. `GemmThroughputTests` with `SHARPLIGHT_MTL_PROFILE=1` prints each launch's GPU time.
   Norm-written f16 copies (`NormCopyDevice`) also cover `TensorOpsGemm` devices (Metal has no `MatrixF16`). A gemm_sg kernel that fails to
   compile falls back to a SIMT form that gave NaN outputs during #1310's development (not investigated).
   `moe_gemm_cm` on tensor operations (#855, `MOE_TM`, benchmarks §337): 32-item tiles on 4 SIMD-groups, 64-item tiles on 8 (the routing's
