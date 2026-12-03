@@ -1,3 +1,5 @@
+using Sharplight.Runtime;
+
 namespace Sharplight.Vulkan;
 
 /// <summary>
@@ -38,7 +40,8 @@ internal static class VulkanLibrary
             return null;
         }
 
-        string? configured = Environment.GetEnvironmentVariable(EnvironmentVariable);
+        // Through the toggle registry, so that a host without an environment of its own (the C API's vulkan_library) can set it.
+        string? configured = FeatureToggles.Read(EnvironmentVariable);
         if (!string.IsNullOrWhiteSpace(configured))
         {
             return configured;

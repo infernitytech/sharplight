@@ -11,6 +11,10 @@ internal unsafe struct NativeChatRequest
     public NativeChatMessage* Messages;
     public nuint MessageCount;
     public byte* JsonSchema;
+    public ulong Seed;
+    public nint Cancellation;
+    public delegate* unmanaged[Cdecl]<void*, byte*, void> OnText;
+    public void* UserData;
     public int MaxTokens;
     public float Temperature;
     public float TopP;
@@ -19,8 +23,4 @@ internal unsafe struct NativeChatRequest
     public float RepetitionPenalty;
     public uint TimeoutMs;
     public uint Reserved;
-    public ulong Seed;
-    public nint Cancellation;
-    public delegate* unmanaged[Cdecl]<void*, byte*, void> OnText;
-    public void* UserData;
 }

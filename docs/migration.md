@@ -90,6 +90,41 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   or `SharplightChatClientOptions.DefaultReasoning`, and stays off without either. On a Gemma 4 chat template the built-in tool-call parsing
   uses only the Gemma 4 parser (before, the JSON and XML parsers were also tried on Gemma 4 blocks).
 
+### C API (ABI 2)
+
+The C API (`sharplight.h`, `Sharplight.Native`, docs/c-api.md) is not covered by ApiCompat, so its changes are listed here by hand
+(#1090). `SHARPLIGHT_ABI_VERSION` / `sharplight_abi_version()` is now 2: a host built with the 0.5 header gets
+`SHARPLIGHT_ERROR_ABI_MISMATCH` from `sharplight_engine_create` and must be rebuilt with the new header. Struct fields moved, so code
+that initializes structs positionally (without the `*_INIT` macros) or keeps its own bindings (Rust, C#, Python) must follow the new
+order; the `*_INIT` macros and designated initializers need only the renames below.
+
+| Old (ABI 1) | New (ABI 2) | Note |
+|---|---|---|
+| `sharplight_engine_devices` | `sharplight_engine_get_devices` | queries returning a result are `<object>_get_<what>` |
+| `sharplight_engine_restart_required` | `sharplight_engine_get_restart_required` | |
+| `sharplight_engine_prepare` | `sharplight_engine_precompile` | the .NET name (`IModelHostManager.PrecompileAsync`) |
+| `sharplight_prepare_options`, `SHARPLIGHT_PREPARE_OPTIONS_INIT` | `sharplight_precompile_options`, `SHARPLIGHT_PRECOMPILE_OPTIONS_INIT` | |
+| `sharplight_prepare_result` | `sharplight_precompile_result` | same fields |
+| `SHARPLIGHT_PREPARE_INTO_PACKAGE` | `SHARPLIGHT_PRECOMPILE_INTO_PACKAGE` | same value (1) |
+| `sharplight_transcription_live_start` / `_push` / `_finish` | `sharplight_live_transcription_start` / `_push` / `_finish` | named after the type `sharplight_live_transcription` |
+| `SHARPLIGHT_LIVE_TRANSLATE` (2) | `SHARPLIGHT_TRANSCRIBE_TRANSLATE` (1) | one translate flag for whole-recording and live transcriptions |
+| `SHARPLIGHT_LIVE_NO_PARTIALS` = 1 | `SHARPLIGHT_LIVE_NO_PARTIALS` = 2 | value changed (1 is the translate flag) |
+| `SHARPLIGHT_LOG_DEFAULT` (0) | `SHARPLIGHT_LOG_INFO` (3) | removed; `log_level` 0 is now `INVALID_ARGUMENT`, `SHARPLIGHT_ENGINE_OPTIONS_INIT` sets `SHARPLIGHT_LOG_INFO` |
+| `sharplight_model_options.cpu_offload` (`int32_t`, 1 = on) | `sharplight_model_options.flags` with `SHARPLIGHT_MODEL_CPU_OFFLOAD` | |
+| `sharplight_model_options` order: `context_length` second, `task` last (after `reserved`) | `struct_size, flags, path, task, device, kv_type, projector, kv_tokens, context_length, slots, batch_tokens, reserved` | `task` next to `path` |
+| `sharplight_chat_request`: `reserved` between `timeout_ms` and `seed` | `..., json_schema, seed, cancellation, on_text, user_data, max_tokens, temperature, top_p, top_k, min_p, repetition_penalty, timeout_ms, reserved` | reserved space last |
+| `sharplight_live_transcription_options`: `reserved` before `cancellation` | `..., prompt, cancellation, on_update, user_data, update_interval_ms, max_pending_audio_ms, agreement_passes, reserved` | |
+| `sharplight_load_options.reserved` | `sharplight_load_options.flags` | no flags yet: 0 |
+| `sharplight_chat_result`: token counts before the timings | `..., finish_reason, queue_ms, prefill_ms, decode_ms, total_ms, text, reasoning, prompt_tokens, cached_tokens, generated_tokens, reserved` | result struct: read fields by name |
+| `sharplight_fit.loads_as_configured` third | `loads_as_configured, reserved` last | |
+| `sharplight_model_info.active_requests` before `path` | `active_requests, reserved` last | |
+| `sharplight_restart_required`: `device_count, reserved` before `device_id` | `restart_required, device_id, reason, device_count, reserved` | |
+| `SHARPLIGHT_VULKAN_LIBRARY`, `SHARPLIGHT_VK_DEVICES`, `SHARPLIGHT_LIMIT_DEVICE_MEMORY`, `SHARPLIGHT_LIMIT_MAX_ALLOCATION`, other `SHARPLIGHT_*` switches (environment only) | also `sharplight_engine_options.vulkan_library`, `vulkan_devices` / `vulkan_device_count`, `device_memory_limit`, `max_allocation`, `feature_toggles` / `feature_toggle_count` | new fields before `log_level`; process-wide (docs/c-api.md "Process-wide settings"). `SHARPLIGHT_MALLOC_TRIM_THRESHOLD` stays an environment variable |
+| header and docs: `"cuda:0"`, "CUDA sticky errors" | removed | the C API registers Metal, Vulkan and CPU only |
+
+Unchanged on purpose: `sharplight_model_unload(model, drain_ms, error)` keeps its plain parameter (an unload has no progress and no
+cancellation; docs/c-api.md "State, unload, idle"), and `sharplight_model_warm_up` keeps the name of .NET's `ModelService.WarmUpAsync`.
+
 ### API (old → new)
 
 **Sharplight.Core: arrays → read-only buffers** (#371, finishing #364's convention; arrays convert implicitly without a copy, so

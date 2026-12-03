@@ -13,6 +13,7 @@ tokenization and Unicode normalization give the same results as with ICU, docs/n
 | 4 (#665) | distribution: release archives and the `Sharplight.Native` NuGet package per runtime, CI on each runtime, samples | done |
 | 5 (#959) | speech recognition models (`task`), live transcription: push audio, partial / final text by callback | done |
 | 6 (#982) | whole-recording transcription (`sharplight_model_transcribe`), speech in CI and in the Rust sample | done |
+| ABI 2 (#1090) | 0.6: consistent names, no mid-struct `reserved`, flags instead of booleans, process-wide settings in the engine options ([migration.md](migration.md#c-api-abi-2)) | done |
 
 ## Build and files
 
@@ -128,7 +129,9 @@ streamed answer cancelled from its callback), built against a package as in `sam
 ## Versions
 
 - `sharplight_abi_version()` is the number of the binary interface, `SHARPLIGHT_ABI_VERSION` in the header. **Check it first.** It changes
-  only when hosts built with an older header would break (a changed signature, struct field, constant or meaning).
+  only when hosts built with an older header would break (a changed signature, struct field, constant or meaning). It is 2 since
+  Sharplight 0.6 (#1090: every rename and moved field is in [migration.md](migration.md#c-api-abi-2), "C API (ABI 2)"); until 1.0 a minor
+  version may raise it again, after 1.0 only a major version.
 - `sharplight_engine_create` also compares `options.abi_version` and refuses a mismatch with `SHARPLIGHT_ERROR_ABI_MISMATCH` and a message
   that names both numbers.
 - `sharplight_version()` is the Sharplight version with the commit (`0.5.324-alpha+67eea8bf11`), for logs.
@@ -167,7 +170,7 @@ results may be read on any thread.
 | `FILE` | file or folder missing, unreadable, not writable |
 | `MODEL_UNSUPPORTED` | format, architecture or weights not supported, or the file is damaged |
 | `OUT_OF_MEMORY` | the model does not fit, or the device or host is out of memory |
-| `DEVICE_LOST` | the driver lost the device; `sharplight_engine_restart_required` tells whether to reload or restart the process ("Device loss") |
+| `DEVICE_LOST` | the driver lost the device; `sharplight_engine_get_restart_required` tells whether to reload or restart the process ("Device loss") |
 | `CANCELLED` | cancelled by the host |
 | `INTERNAL` | anything else; the message names the exception |
 
@@ -189,8 +192,8 @@ worker process. In the code an export is a body in `Exports.Guard`; `NativeError
   Text callbacks (`on_text` of a chat request) come on the thread that called `sharplight_model_chat`, one at a time.
 - The library cannot be unloaded: NativeAOT does not support `dlclose` / `FreeLibrary`. It installs handlers for hardware faults
   (SIGSEGV, SIGFPE) that pass on faults outside its own code to the handlers installed before.
-- Several engines may exist at once; GPU devices are not shared between them, the CPU kernels' threads and the feature toggles
-  (`SHARPLIGHT_*` switches) are process-wide.
+- Several engines may exist at once; GPU devices are not shared between them, the CPU kernels' threads, the feature toggles
+  (`SHARPLIGHT_*` switches) and the device settings of the engine options are process-wide ("Process-wide settings").
 
 ## Engine
 
@@ -204,13 +207,39 @@ worker process. In the code an export is a body in `Exports.Guard`; `NativeError
 - `log_callback`, `log_user_data`, `log_level`: with a callback nothing the engine says goes to stderr. That includes the lines of the diagnostic
   switches (`SHARPLIGHT_LOAD_TIMING=1` and others), which arrive at debug level with the category `diagnostics`; they carry no engine, so
   every engine with a callback gets them. Drivers and Slang may still write to stderr on their own. Without a callback the messages of
-  `log_level` and above go to stderr.
+  `log_level` and above go to stderr. `log_level` is one of `SHARPLIGHT_LOG_TRACE` (1) to `SHARPLIGHT_LOG_ERROR` (5);
+  `SHARPLIGHT_ENGINE_OPTIONS_INIT` sets `SHARPLIGHT_LOG_INFO`, and 0 is refused (`INVALID_ARGUMENT`).
+- the process-wide settings below.
 
 Creating an engine opens no device.
 
+### Process-wide settings
+
+A host that cannot set environment variables for itself (a library inside another program, an Android app) passes these in the
+engine options. They are the settings the engine otherwise reads from the environment, and like those they hold for the whole
+process, not for one engine:
+
+| Field | Environment variable | |
+| --- | --- | --- |
+| `vulkan_library` | `SHARPLIGHT_VULKAN_LIBRARY` | macOS and Android: the Vulkan library to load (e.g. the Vulkan SDK's `libvulkan.1.dylib`); NULL = MoltenVK next to the library / the system's `libvulkan.so` |
+| `vulkan_devices`, `vulkan_device_count` | `SHARPLIGHT_VK_DEVICES` | list only the Vulkan devices with these enumeration indices; NULL / 0 = all |
+| `device_memory_limit` | `SHARPLIGHT_LIMIT_DEVICE_MEMORY` | bytes of memory each device may hold: allocations beyond it fail as on a device with that much memory; 0 = all of it |
+| `max_allocation` | `SHARPLIGHT_LIMIT_MAX_ALLOCATION` | the largest single device allocation in bytes; 0 = the driver's |
+| `feature_toggles`, `feature_toggle_count` | any `SHARPLIGHT_*` switch | `"NAME=VALUE"` strings, with or without the `SHARPLIGHT_` prefix (e.g. `"LIMIT_PINNED_HOST_MEMORY=0"`, `"LOAD_TIMING=1"`) |
+
+- The fields win over the environment. NULL / 0 leaves a setting as it is (the environment's, or what an earlier engine set). A typed
+  field and a toggle of the same name in one call are `INVALID_ARGUMENT`, as is a toggle without `=`.
+- A setting cannot change once the engine has used it (the toggle registry of .NET, `FeatureToggles`): creating an engine with a value
+  other than the one in effect fails with `INVALID_STATE` and changes none of the settings. Give every engine of the process the same
+  values, or set them on the first engine only. Settings nothing has read yet may still change.
+- `SHARPLIGHT_MALLOC_TRIM_THRESHOLD` stays an environment variable: it is a decision about the C host's heap that should hold from the
+  process's first allocation ("Native heap (Linux, #681)" below), and `MallocSpaceEfficient` on macOS is read by the system when the
+  process starts.
+- .NET has the same settings as `DeviceOptions.MemoryLimits` / `DeviceOptions.FeatureToggles` / `FeatureToggles.Set`.
+
 ## Devices
 
-`sharplight_engine_devices` lists the devices of the available providers, GPUs first, without opening them: id (`provider:index`), provider,
+`sharplight_engine_get_devices` lists the devices of the available providers, GPUs first, without opening them: id (`provider:index`), provider,
 name, kind (discrete, integrated, virtual GPU, CPU, other), vendor, driver, UUID, total and free memory, features. `free_memory_is_exact`
 is 0 when the figure was not measured. The same GPU can be listed by several providers; its `uuid` is then the same.
 A software Vulkan device (llvmpipe) has the kind CPU, and is not the CPU provider's device.
@@ -223,19 +252,19 @@ The chosen device is logged.
 ### Device loss
 
 `SHARPLIGHT_ERROR_DEVICE_LOST` (from a load, a chat request or a warm-up) does not say whether the device can be used again in this
-process. `sharplight_engine_restart_required(engine, &result, &error)` does (#757; .NET: `ModelHost.RestartRequired`,
+process. `sharplight_engine_get_restart_required(engine, &result, &error)` does (#757; .NET: `ModelHost.RestartRequired`,
 `DeviceLostException.RequiresRestart`, #744). It opens nothing and may be called any time:
 
 - `restart_required` 0: the loss is recoverable. The engine unloads the model and opens the device again; unload and load the model
   (or destroy the engine and create a new one) and it serves again.
-- `restart_required` 1: the driver refuses the device for the rest of the process (CUDA after a sticky error such as an illegal address).
+- `restart_required` 1: the driver refuses the device for the rest of the process (a sticky error).
   The models of `device_id` fail every request, and a new engine in the same process cannot use the device either: restart the process
   (a host that must not restart runs the library in a worker process). `reason` is the driver's message, `device_count` the number of
   devices with such a loss. Once set it stays set for the engine.
 
-Only drivers that report it set it (today the CUDA provider, which the C API does not register yet); Metal, Vulkan and CPU losses
-are recoverable as far as Sharplight knows, so the result stays 0 there. The status enum is unchanged, so hosts built before the query
-keep their handling of `DEVICE_LOST`.
+Only drivers that report it set it. The C API registers Metal, Vulkan and CPU, whose losses are recoverable as far as Sharplight knows,
+so the result stays 0 with the providers of this library; it is there for providers that do report one (in .NET the CUDA provider, which the
+C API does not include).
 
 ## Models
 
@@ -250,7 +279,7 @@ A model is created from `sharplight_model_options` and loaded and unloaded expli
 | `kv_tokens` | every slot's full context | the KV pool the slots share, fixed at load |
 | `kv_type` | the model's (f16) | `f16`, `bf16`, `q8_0`, ...; an unknown name is `INVALID_ARGUMENT` |
 | `batch_tokens` | automatic | prompt tokens per step |
-| `cpu_offload` | 0 | 1 = layers that do not fit run on the CPU |
+| `flags` | 0 | `SHARPLIGHT_MODEL_CPU_OFFLOAD`: layers that do not fit run on the CPU |
 | `projector` | found next to the model | vision projector (mmproj) |
 | `task` | `chat` | `speech-recognition`: a speech recognizer ("Transcription", "Live transcription"); another name is `INVALID_ARGUMENT` |
 
@@ -265,16 +294,16 @@ only the description at the start of the file, so the first megabytes of a downl
 the bytes the model needs on the device (weights, KV cache, activations), the device's free and total memory and the reserve, and the
 device it would load on (`auto` resolved).
 
-### Prepare
+### Precompile
 
-`sharplight_engine_prepare` compiles a model for the device it would load on, with exactly these options (context, slots, KV pool and
+`sharplight_engine_precompile` compiles a model for the device it would load on, with exactly these options (context, slots, KV pool and
 type change the kernels), and stores both stages where a later load finds them:
 
 1. Kernels (portable code: SPIR-V, MSL, PTX), compiled by Slang on a compile-only device of the device's profile.
 2. Device programs: Vulkan pipeline binaries per kernel (or the driver's pipeline cache), a Metal binary archive, CUDA cubins.
 
 By default into the engine's artifact store (`cache/artifacts` under the storage root), which works for GGUF files too; with
-`SHARPLIGHT_PREPARE_INTO_PACKAGE` into the model's `.slm` package. No weights are uploaded. Devices it had to open, the Slang sessions
+`SHARPLIGHT_PRECOMPILE_INTO_PACKAGE` into the model's `.slm` package. No weights are uploaded. Devices it had to open, the Slang sessions
 (about 190 MB each) and the freed native heap are released before it returns, so a worker process that only prepares stays small (on macOS
 only when it was started with `MallocSpaceEfficient=1`: see "Native heap (macOS, #809)" below). The
 result counts kernels (compiled now / stored already), device programs (stored already; -1 where the driver's own cache does not tell)
@@ -284,7 +313,7 @@ and the time of each stage. A second prepare of the same model and options compi
 ### Load, progress, cancellation
 
 `sharplight_model_load` blocks until the model is loaded; it is a no-op when it is, and a second caller during a load waits for it.
-Slots and the KV pool are allocated now. The progress callback (in `sharplight_load_options`, also for prepare) gets phases that
+Slots and the KV pool are allocated now. The progress callback (in `sharplight_load_options`, and in `sharplight_precompile_options` for a precompile) gets phases that
 overlap and each rise to their total:
 
 | Phase | Numbers |
@@ -322,7 +351,8 @@ that is not loaded gives `SHARPLIGHT_ERROR_INVALID_STATE`.
 returns the model's device memory. When no model of the engine is loaded any more, the engine also closes its devices (driver context,
 pipelines, memory pools), releases the compilers' sessions and returns freed memory to the system: an idle engine holds about what a
 new one does (macOS: with `MallocSpaceEfficient=1`, below; Metal frees the GPU memory a few seconds after the unload). `sharplight_model_destroy` unloads and releases the handle; destroying the engine cancels its loads and destroys its
-models.
+models. `drain_ms` is a plain parameter, not an options struct (#1090): an unload reports no progress and cannot be cancelled, so the
+drain time is all it takes; anything more would be a new function.
 
 Resident memory of the smoke test's process (`tools/c-api-check/run.sh` with SmolLM2-135M Q8_0, Linux x64, 2 slots, 1024 KV tokens):
 
@@ -563,10 +593,10 @@ sharplight_live_transcription_options options = SHARPLIGHT_LIVE_TRANSCRIPTION_OP
 options.on_update = on_update;  /* (user_data, const sharplight_transcript_update *) */
 options.language = "en";        /* NULL = detected */
 sharplight_live_transcription *live;
-sharplight_transcription_live_start(model, &options, &live, &error);
+sharplight_live_transcription_start(model, &options, &live, &error);
 while (microphone_running)      /* any rate and channel count, interleaved floats */
-    sharplight_transcription_live_push(live, samples, frames, 48000, 2, &error);
-sharplight_transcription_live_finish(live, &error); /* the rest is transcribed, then the handle is released */
+    sharplight_live_transcription_push(live, samples, frames, 48000, 2, &error);
+sharplight_live_transcription_finish(live, &error); /* the rest is transcribed, then the handle is released */
 ```
 
 - **Updates**: `kind` `SHARPLIGHT_TRANSCRIPT_FINAL` is newly confirmed text, appended to the earlier final texts and never changed;
@@ -574,7 +604,7 @@ sharplight_transcription_live_finish(live, &error); /* the rest is transcribed, 
   ""). The transcript so far is the final texts followed by the latest partial text; texts carry the space that separates them from what
   precedes them. `start_ms` / `end_ms` are the text's times from the first pushed sample, `received_ms` the audio received when the update
   was made (the latency is `received_ms - end_ms`), `language` the given or detected language. `SHARPLIGHT_LIVE_NO_PARTIALS` sends final
-  texts only.
+  texts only; `SHARPLIGHT_TRANSCRIBE_TRANSLATE`, the flag of whole-recording transcriptions, translates into English here too.
 - **How**: the same `ISpeechRecognizer.TranscribeLiveAsync` as .NET and the HTTP WebSocket (docs/model-support.md section 13 "Live
   transcription"): streaming models (Kyutai STT) step through the audio; every other recognizer decodes the unconfirmed audio again every
   `update_interval_ms` (default 1000) of new audio and confirms the words `agreement_passes` (default 2) consecutive decodes agree on;
@@ -582,7 +612,7 @@ sharplight_transcription_live_finish(live, &error); /* the rest is transcribed, 
 - **Push** copies the samples and returns at once (microseconds; the audio is converted to the model's rate and decoded on the engine's
   threads). The rate and channel count may change between pushes. Pushes from several threads are accepted, but their order is then
   theirs. Once the transcription failed, was cancelled or its model unloaded, push returns that error.
-- **Callbacks** come on an engine thread, one at a time and in order, from the start until `sharplight_transcription_live_finish`
+- **Callbacks** come on an engine thread, one at a time and in order, from the start until `sharplight_live_transcription_finish`
   returns, never after. The transcription waits for the callback: return quickly (copy the text, hand it to your UI thread). It may call
   `sharplight_cancellation_cancel`; a push from it is refused (`INVALID_STATE`).
 - **Finish** ends the input, waits until the rest is transcribed (the last updates are final ones) and releases the handle, also when the
@@ -601,7 +631,10 @@ finish; the transcript has the whole-file transcription's words (one comma less)
 
 ## Adding to the API
 
-1. Declare the function and its structs in `sharplight.h`; structs start with `uint32_t struct_size` and grow at the end only.
+1. Declare the function and its structs in `sharplight.h`; structs start with `uint32_t struct_size` and grow at the end only. Names are
+   `sharplight_<object>_<verb>` (`sharplight_live_transcription_push`); a query returning a result struct is `sharplight_<object>_get_<what>`
+   (`sharplight_model_get_info`). Boolean options are bits of a `flags` field. Padding is an explicit `uint32_t reserved` (0), last, or
+   right after `struct_size` when every other field is 8 bytes wide (`sharplight_transcription_segment`); never between other fields.
 2. Add the managed struct (same order) and the export in `Exports`, with its body in `Guard`.
 3. Put shared logic into Core, Serving or Hosting; the native layer only translates.
 4. Extend `tools/c-api-check/smoke.c`. `run.sh` also compares the library's exports with the header.
