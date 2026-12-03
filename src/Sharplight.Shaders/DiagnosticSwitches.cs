@@ -1208,6 +1208,13 @@ internal static class DiagnosticSwitches
     public static bool NormGroupedCopy { get; } = IsNotZero("SHARPLIGHT_NORM_GROUPED_COPY");
 
     /// <summary>
+    /// Whether a gated delta rule whose output only a fused row norm reads, and whose norm output the fp8 GEMMs read as E4M3 rows, stores its
+    /// output as bf16 at prefill sizes (#1229: the gated DeltaNet layer's gated output norm; the norm then loads 2 bytes per value instead of 4).
+    /// <c>SHARPLIGHT_DELTA_OUT_BF16=0</c> keeps the f32 output.
+    /// </summary>
+    public static bool DeltaOutputBf16 { get; } = IsNotZero("SHARPLIGHT_DELTA_OUT_BF16");
+
+    /// <summary>
     /// Whether a row norm read by fp8 GEMMs and f16 tensor-core GEMMs at once writes the E4M3 rows of the former and the f16 copy of the
     /// latter at prefill sizes (#1214: a gated DeltaNet layer's pre-norm; <c>SHARPLIGHT_NORM_MIXED_COPIES=0</c>: the readers convert
     /// the f32 rows themselves).

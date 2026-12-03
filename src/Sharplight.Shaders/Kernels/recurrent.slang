@@ -671,7 +671,7 @@ void delta_rule(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform D
 #if STATE_FMT
             [ForceUnroll] for (int e = 0; e < EPL; e++) M[e] = state_round(M[e]);
 #endif
-            if (part == 0 && r0 + tt >= replay) p.o[(uint64_t(tBeg + r0 + tt - replay) * HV + h) * DV + j] = od * SCALE;
+            if (part == 0 && r0 + tt >= replay) out_store(p.o, p.T, (uint64_t(tBeg + r0 + tt - replay) * HV + h) * DV + j, od * SCALE);
 #if SNAPSHOT
             if (r0 + tt + 1 == snapEnd)
             {

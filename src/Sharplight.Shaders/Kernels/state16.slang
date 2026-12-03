@@ -21,6 +21,25 @@
 #define KEY_HEAD(h) ((h) % HK)
 #endif
 
+// O16_MIN (#1229): from steps of O16_MIN rows (T, every run), the delta rule's output is stored as bf16 (round to nearest even) in
+// the first half of o's bytes, element i at 16-bit word i; its only reader (the gated row norm) loads it from there at those steps.
+// 0: always f32.
+#ifndef O16_MIN
+#define O16_MIN 0
+#endif
+void out_store(float* o, uint T, uint64_t i, float x)
+{
+#if O16_MIN
+    if (T >= O16_MIN)
+    {
+        uint b = asuint(x);
+        ((uint16_t*)o)[i] = (b & 0x7FFFFFFFu) > 0x7F800000u ? uint16_t((b >> 16) | 0x40u) : uint16_t((b + 0x7FFFu + ((b >> 16) & 1u)) >> 16);
+        return;
+    }
+#endif
+    o[i] = x;
+}
+
 #ifndef STATE_FMT
 #define STATE_FMT 0
 #endif

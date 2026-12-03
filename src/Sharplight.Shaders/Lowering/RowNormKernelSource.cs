@@ -44,6 +44,13 @@ internal sealed class RowNormKernelSource
     /// <summary>Tensors read by the statements, as <c>a0 .. aN</c>.</summary>
     public required List<TensorRef> Inputs { get; init; }
 
+    /// <summary>
+    /// f32 inputs (by index) that hold bf16 values instead while the step's row count <c>p.rows</c> is at least the given one (#1229): their
+    /// writer then stores element e as the 16-bit word e of the input's bytes, so the norm loads half the bytes (see <c>out_store</c> in
+    /// state16.slang). Such inputs are dense in <see cref="Shape"/>.
+    /// </summary>
+    public IReadOnlyDictionary<int, long> Bf16Inputs { get; init; } = new Dictionary<int, long>();
+
     /// <summary>Statements evaluated in both passes before the norm.</summary>
     public required List<string> PreStatements { get; init; }
 
@@ -412,6 +419,15 @@ internal sealed class RowNormKernelSource
         _sb.AppendLine("  }");
     }
 
+    /// <summary>The load expression of input <paramref name="i"/> (see <see cref="Bf16Inputs"/>).</summary>
+    private string LoadInput(int i)
+    {
+        string load = ElementwiseCodegen.Load(Inputs[i], i, Shape);
+        return Bf16Inputs.TryGetValue(i, out long minRows)
+            ? $"(p.rows >= {minRows}u ? bf2f(((uint16_t*)p.in{i})[{ElementwiseCodegen.Offset(Inputs[i], Shape)}]) : {load})"
+            : load;
+    }
+
     private void AppendParams()
     {
         _sb.AppendLine("#include \"math_ext.slang\"");
@@ -469,7 +485,7 @@ internal sealed class RowNormKernelSource
         AppendIndices("    ", body);
         for (int i = 0; i < Inputs.Count; i++)
         {
-            body.AppendLine(_unroll ? $"    float a{i} = ar{i}[j];" : $"    float a{i} = {ElementwiseCodegen.Load(Inputs[i], i, Shape)};");
+            body.AppendLine(_unroll ? $"    float a{i} = ar{i}[j];" : $"    float a{i} = {LoadInput(i)};");
         }
 
         body.AppendLine($"    ssh += ({HeadNormExpression}) * ({HeadNormExpression});");
@@ -496,7 +512,7 @@ internal sealed class RowNormKernelSource
         AppendIndices("    ");
         for (int i = 0; i < Inputs.Count; i++)
         {
-            _sb.AppendLine($"    float a{i} = {ElementwiseCodegen.Load(Inputs[i], i, Shape)};");
+            _sb.AppendLine($"    float a{i} = {LoadInput(i)};");
         }
 
         AppendPassBody(second, weightExpression: "p.w[i]", headWeightExpression: "p.wh[i]");
@@ -526,7 +542,7 @@ internal sealed class RowNormKernelSource
         AppendIndices("    ", loads);
         for (int i = 0; i < Inputs.Count; i++)
         {
-            loads.AppendLine($"    ar{i}[j] = {ElementwiseCodegen.Load(Inputs[i], i, Shape)};");
+            loads.AppendLine($"    ar{i}[j] = {LoadInput(i)};");
         }
 
         if (HasWeight)

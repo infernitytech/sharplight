@@ -378,16 +378,33 @@ internal sealed partial class GraphLowerer
         {
             int Warps(Bindings b) => DeltaChunkRowsWarps(plan.Parts, hv * Runs(b), dv);
             var rowVariants = new List<KernelVariant>();
+            // A bf16 output (O16_MIN, #1229): one kernel per store form, so neither carries the other's store path (a runtime branch cost the
+            // RTX 4090 ~10 us per 27B-shaped 2,048-row pass).
+            long o16Min = macros.TryGetValue("O16_MIN", out var o16) ? long.Parse(o16, CultureInfo.InvariantCulture) : 0;
             foreach (int warps in DeltaChunkRowsWarpOptions(plan.Parts, dv))
             {
-                var rowMacros = new Dictionary<string, string>(macros, StringComparer.Ordinal) { ["DCR_WARPS"] = warps.ToString(CultureInfo.InvariantCulture) };
-                // The two-part cross products in f16 only where f32 accumulation runs at half rate (RTX 4090: 338 → 269 µs at 8 x 256); at
-                // full rate (RTX PRO 6000) the f32 sums are faster and more precise (benchmarks §358). SHARPLIGHT_DELTA_CHUNK_MACROS overrides.
-                rowMacros.TryAdd("DCR_COR16", _opt.Has(DeviceFeatures.HalfRateF32Accumulation) ? "1" : "0");
-                var kernel = _compiler.CompileCuda("delta_chunk_rows.cu", "", "delta_chunk_rows", warps * 32, (int)DeltaChunkRowsSharedBytes(dk, plan.Parts),
-                    _opt.Target, rowMacros, _opt.Cache, null, _opt.Compile.CancellationToken);
-                int w = warps;
-                rowVariants.Add(new KernelVariant(b => when(b) && Warps(b) == w, kernel, b => new Grid((uint)hv, (uint)(dv / (16 * w)), Runs(b))));
+                foreach (bool bf16 in o16Min > 0 ? new[] { false, true } : [false])
+                {
+                    var rowMacros = new Dictionary<string, string>(macros, StringComparer.Ordinal) { ["DCR_WARPS"] = warps.ToString(CultureInfo.InvariantCulture) };
+                    // The two-part cross products in f16 only where f32 accumulation runs at half rate (RTX 4090: 338 → 269 µs at 8 x 256); at
+                    // full rate (RTX PRO 6000) the f32 sums are faster and more precise (benchmarks §358). SHARPLIGHT_DELTA_CHUNK_MACROS overrides.
+                    rowMacros.TryAdd("DCR_COR16", _opt.Has(DeviceFeatures.HalfRateF32Accumulation) ? "1" : "0");
+                    if (o16Min > 0 && !bf16)
+                    {
+                        rowMacros.Remove("O16_MIN");
+                    }
+                    else if (bf16)
+                    {
+                        rowMacros["O16_ALL"] = "1";
+                    }
+
+                    var kernel = _compiler.CompileCuda("delta_chunk_rows.cu", "", "delta_chunk_rows", warps * 32, (int)DeltaChunkRowsSharedBytes(dk, plan.Parts),
+                        _opt.Target, rowMacros, _opt.Cache, null, _opt.Compile.CancellationToken);
+                    int w = warps;
+                    bool store16 = bf16;
+                    rowVariants.Add(new KernelVariant(b => when(b) && Warps(b) == w && (o16Min == 0 || (QRows(b) >= o16Min) == store16), kernel,
+                        b => new Grid((uint)hv, (uint)(dv / (16 * w)), Runs(b))));
+                }
             }
 
             if (rowVariants.Count > 0)

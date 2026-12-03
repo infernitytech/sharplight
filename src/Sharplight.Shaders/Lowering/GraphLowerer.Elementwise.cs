@@ -133,7 +133,8 @@ internal sealed partial class GraphLowerer
             EmitRowNormKernel($"{prefix}fused[{label}]+{normTail.Op.Name}", [.. normHead is null ? [] : new[] { normHead }, .. group, normTail], shape,
                 shapeValue.Symbol, inputs, preStmts: statements, normExpr: names[normTail.Inputs[0]], pass1Outputs: outs, postStmts: [],
                 pass2Outputs: [(Produce(normTail.Output), "nrm")], weight, normTail.Op.Name == "RmsNorm" ? 0 : 1, normTail.Attributes.Get<float>("eps"), [normTail.Output],
-                head, slotSum is null ? null : ([.. statements.Select(s => s == plainStatement ? slotSumStatement! : s)], slotSum.Serves));
+                head, slotSum is null ? null : ([.. statements.Select(s => s == plainStatement ? slotSumStatement! : s)], slotSum.Serves),
+                Bf16NormInputs(inputIndex, inputs, shape));
             return;
         }
 
@@ -142,7 +143,8 @@ internal sealed partial class GraphLowerer
             TensorRef? weight = normHead.Inputs.Length > 1 ? Ref(normHead.Inputs[1]) : null;
             EmitRowNormKernel($"{normHead.Op.Name}+fused[{label}]", [normHead, .. group], shape, shapeValue.Symbol,
                 inputs, preStmts: [], normExpr: headInput!, pass1Outputs: [], postStmts: statements,
-                pass2Outputs: outs, weight, normHead.Op.Name == "RmsNorm" ? 0 : 1, normHead.Attributes.Get<float>("eps"), [.. outputs]);
+                pass2Outputs: outs, weight, normHead.Op.Name == "RmsNorm" ? 0 : 1, normHead.Attributes.Get<float>("eps"), [.. outputs],
+                bf16Inputs: Bf16NormInputs(inputIndex, inputs, shape));
             return;
         }
 
@@ -216,7 +218,7 @@ internal sealed partial class GraphLowerer
     private void EmitRowNormKernel(string name, IEnumerable<Node> nodes, long[] shape, string? symbol, List<TensorRef> inputs,
         List<string> preStmts, string normExpr, List<(TensorRef Ref, string Expr)> pass1Outputs, List<string> postStmts,
         List<(TensorRef Ref, string Expr)> pass2Outputs, TensorRef? w, int mode, float eps, IReadOnlyList<Value>? pass2Values = null, RowNormHead? head = null,
-        (List<string> PreStatements, Func<Bindings, bool> Serves)? alternative = null)
+        (List<string> PreStatements, Func<Bindings, bool> Serves)? alternative = null, IReadOnlyDictionary<int, long>? bf16Inputs = null)
     {
         pass2Outputs = [.. pass2Outputs];
         int valueOutputs = pass2Outputs.Count;
@@ -257,6 +259,7 @@ internal sealed partial class GraphLowerer
             Fp8Output = fp8Output is { } index ? (index, prefillRows * fp8Group, fp8Group) : null,
             Fp8DenseScaleCapacity = fp8Output is { } dense ? DenseScaleCapacityOf(pass2Outputs[dense].Ref) : 0,
             Q8Output = q8Output,
+            Bf16Inputs = bf16Inputs ?? new Dictionary<int, long>(),
             Fp4Output = fp4Output is { } fp4Index ? (fp4Index, fp4MinRows) : null,
             Fp4QuadCoding = fp4WideCoding && threads == wideThreads,
             HasWeight = w is not null,

@@ -37281,3 +37281,57 @@ bench/results/s1209/scripts/ab.sh e3 3          # main worktree / branch / wide 
 $B $M --provider cuda --slots 64 --ctx 512 --batch 2048 --modes greedy --reps 10 --text --mixed 0+256x8 --profile 0 --profile-top 3
 bench/PplBench/bin/Release/net11.0/PplBench $M --provider cuda --text wikitext2_test.txt --seq 3072 --chunk 1024 --tokens 288768
 ```
+
+## 367. bf16 delta-rule output for the gated output norm (#1229, follow-up of §353): from the prefill copy rows on, the gated delta rule stores its output as bf16 where only the E4M3-writing gated norm reads it — 27B-shaped norm at 2,048 rows 141-142 → 104 µs, state pass +10 µs; Qwen3.5-0.8B-FP8 2,048-row step 14.16-14.18 → 14.13-14.14 ms GPU, PPL +0.07 % (RTX 4090, CUDA) (2026-12-03)
+
+§353 left the gated DeltaNet layer's gated output norm (`RmsNorm+fused[Silu,Mul]`) at DRAM bandwidth with f32 inputs: the delta rule's
+output and the z gate, 50.3 MB each per 2,048-row step at Qwen3.8-27B's shape. This round halves the first (piece 2 of #1229). z (#1247) and the
+conv input / v under `MatrixPrecision.Reduced` (#1248) are follow-ups.
+
+**Change.** A `GatedDeltaRule` whose output only a fused head norm reads stores that output as bf16 from `NormCopyPrefillMinRows` (17) step
+rows on (`DeltaOutputBf16MinRows`). The condition is that the norm's group is read only by fp8 GEMMs, so the norm writes their E4M3 rows
+(3 mantissa bits). The bf16 values sit in the first half of the f32 tensor's bytes, so no buffer or argument changes. Every writer stores
+bf16 at those steps: `delta_chunk_state`, `delta_chunk_rows.cu` (its own kernel variant per store form; lanes swap a value so that each stores
+two adjacent columns as one word), and the token-by-token `delta_rule` for short batches, short runs and the rollback form. All recurrent
+forms therefore still round at one point. The norm loads bf16 under the same `p.rows` guard (`RowNormKernelSource.Bf16Inputs`). This holds under
+every matrix precision. `SHARPLIGHT_DELTA_OUT_BF16=0` turns it off.
+
+**Kernel times** (BenchTests `DeltaRuleIntoGatedNorm`: 16 key / 48 value heads of 128, out projection 6144 → 5120 E4M3; per-launch minima, µs,
+two alternated runs each, off / on):
+
+| T | state pass (`delta_chunk_rows`) | gated norm |
+|---:|---:|---:|
+| 512 | 117.8-118.8 / 120.6-121.6 | 20.4-20.5 / 20.5 |
+| 2048 | 394.2-396.2 / 405.5-407.3 | 141.3-142.3 / 104.4 |
+
+At 2,048 rows the norm moves 88 instead of 113 MB, a net −26 to −28 µs per layer. At 512 rows the output (12.6 MB) stays in the RTX 4090's
+L2, so the norm gains nothing and the state pass's +2-3 µs is a small loss. The state pass costs ~2.5 % more with bf16 stores. The cause is not
+the store pattern (pairing lanes for full 32-byte rows changed nothing) and not the runtime branch (separate kernels per store form changed nothing).
+
+**Qwen3.5-0.8B-FP8** (block-128 FP8 copy of the in-projections, out projections and MLP, as in §353; 2,048-row step = 8 prompts of 256, three
+alternated runs off / on, after #1228's one-part default): gated norm 28.7 / 25.6-26.5 µs, `delta_chunk_rows` 41.0 / 42.0 µs, step GPU min
+14.16-14.18 / 14.13-14.14 ms. On the 0.8B the planes partly sit in L2 (§353). The 27B profile on the RTX PRO 6000 is #1253.
+
+**Quality** (PplBench, wikitext-2, 32 × 2,048 tokens in 2,048-row steps; KL over the first sequence's logits):
+
+| | PPL | KL to bf16 | top-1 to bf16 |
+|---|---:|---:|---:|
+| Qwen3.5-0.8B bf16 | 17.8660 | — | — |
+| FP8 copy, f32 output | 17.9230 | 1.331e-2 | 93.13 % |
+| FP8 copy, bf16 output | 17.9347 | 1.227e-2 | 93.04 % |
+
+The two FP8 runs differ from each other by KL 9.6e-3, about as much as each differs from bf16. This is the propagated noise of moved
+E4M3 codes, not a bias: the KL to the bf16 model does not grow.
+
+**Tests** (RTX 4090, CUDA and Vulkan): `DeltaOutputBf16Tests` (new). It checks single sequences against the CPU for chunked and token-by-token steps
+below and above the threshold, at 4 and 64 value heads (64: CUDA's row form), and multi-sequence steps with long and short runs. Child runs with the
+switch on and off show decode steps bit-identical and prefill steps changed. `RecurrentFormInvarianceTests.GatedDeltaRuleIntoFp8GatedNorm` (new) checks
+that the single, multi-sequence and rollback forms stay bit-identical. Also `ChunkedDeltaRuleTests`, `DeltaChunkPartsTests`, `GroupedNormCopyTests`, `ConvQkPlanesTests`, `NormTests`.
+
+```bash
+SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH=1 SHARPLIGHT_DELTA_OUT_BF16=0|1 dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll \
+  -method Sharplight.Vulkan.Tests.BenchTests.DeltaRuleIntoGatedNorm
+dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll <Qwen3.5-0.8B-FP8> --provider cuda --slots 64 --ctx 512 --batch 2048 \
+  --mixed 0+256x8 --profile 0 --toggle SHARPLIGHT_DELTA_OUT_BF16=0|1
+dotnet bench/PplBench/bin/Release/net11.0/PplBench.dll <model> --provider cuda --text ~/data/wikitext2_test.txt --seq 2048 --chunk 2048 \
+  --tokens 65536 --dump <out.f16> --toggle SHARPLIGHT_DELTA_OUT_BF16=0|1
