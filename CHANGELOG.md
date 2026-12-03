@@ -15,6 +15,9 @@ Audio quotas end live speech sessions (#1177, docs/serving-multitenant.md "Usage
   `AudioApiOptions.LiveAudioReportInterval` (1 s) and end with an `error` event (code `quota_exceeded`) and close 1008 when it is used up;
   `SharplightUsage.MeteredAudioSeconds` is what was reported.
 
+Studio Classify shows GLiNER bi-encoders (#1169, docs/studio.md "Classify"): in entity mode a model whose extractor reports
+  `PrecomputesEntityTypes` gets the hint that its entity types are encoded once and reused.
+
 Typed decisions on decision models (#1150, docs/api-overview.md "Typed decisions"): llama.cpp's `POST /v1/systemone` (`{state, questions: {id:
   {type, instructions, criteria}}}` → `answers`, 400 / 501 like llama-server) renders Clef and vLLM Decision 2.0 prompts from typed questions, and
   `GET /v1/models` marks decision models with `"output_modalities": ["decisions"]`. New API: `ISpanScorer.DecideAsync(DecisionRequest)` /
