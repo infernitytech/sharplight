@@ -595,10 +595,29 @@ internal sealed partial class GraphLowerer
         return w.Type == DataType.F8E4M3_B32 && k % 128 == 0 ? WeightRepack.Fp8B32Split : null;
     }
 
+    /// <summary>
+    /// The weight a buffer holds for <paramref name="w"/>: its Q4_0 / Q8_0 form where <see cref="LoweringOptions.SymmetricZeroBlocks"/> applies
+    /// (one derived source per model weight, so every compilation uploads the same), else <paramref name="w"/>. Streamed weights keep the stored
+    /// blocks (they are copied from the mapped file at every execution).
+    /// </summary>
+    private WeightInfo SymmetricBlockWeight(WeightInfo w)
+    {
+        if (!_opt.SymmetricZeroBlocks || !w.SymmetricZero || _opt.Compile.StreamWeights || SymmetricBlockSource.Target(w.Type) is not { } type)
+        {
+            return w;
+        }
+
+        return DerivedWeightCache.Get(w, "symmetric-blocks", () => new WeightInfo
+        {
+            Name = w.Name, Type = type, Shape = w.Shape, Source = new SymmetricBlockSource(w.Source, w.Type), InputOrder = w.InputOrder,
+            Activations = w.Activations,
+        });
+    }
+
     /// <summary>Sets the device-friendly layout of weight buffer <paramref name="wb"/> of <paramref name="v"/> where one applies (aligned quants for wide loads, same byte size).</summary>
     private void ChooseRepack(Value v, BufferDecl wb)
     {
-        var w = v.Weight!;
+        var w = wb.Weight ?? v.Weight!;
         if (!DiagnosticSwitches.NoWeightRepack && w.Type == DataType.Q8_0 && w.Shape.Rank >= 1 && !w.Shape[-1].IsSymbolic && w.Shape[-1].Fixed % 128 == 0)
         {
             wb.Repack = WeightRepack.Q8_0Split;
@@ -646,7 +665,8 @@ internal sealed partial class GraphLowerer
                 var w = v.Weight!;
                 if (!_weightBuffers.TryGetValue(w, out var wb))
                 {
-                    _weightBuffers[w] = wb = NewBuffer(BufferKind.Weight, w.Name, w.ByteSize, w: w);
+                    var stored = SymmetricBlockWeight(w);
+                    _weightBuffers[w] = wb = NewBuffer(BufferKind.Weight, stored.Name, stored.ByteSize, w: stored);
                     // Streamed and sparse expert compilations keep the stored layout: they copy their weights from the mapped file at every
                     // execution, which page-locked or imported pages allow without the host (repacking would take it, and staging).
                     if (!_opt.Compile.StreamWeights)
@@ -656,6 +676,11 @@ internal sealed partial class GraphLowerer
                 }
 
                 r = Dense(wb, v);
+                if (wb.Weight is { } held && held.Type != w.Type)
+                {
+                    r = r with { Type = held.Type };
+                }
+
                 if (wb.Repack == WeightRepack.Q8_0Split)
                 {
                     r = r with { Type = ShaderTypes.Q8_0R };

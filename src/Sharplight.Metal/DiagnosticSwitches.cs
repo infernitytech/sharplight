@@ -94,6 +94,12 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_MTL_MV_SK_SG</c>: SIMD-groups per output row of <c>matvec_sk</c> (1, 2, 4, 8; 0: the shape rule), or null.</summary>
     public static int? MatvecSplitKSimdgroups { get; } = ReadInt("SHARPLIGHT_MTL_MV_SK_SG");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_MTL_SYMMETRIC_BLOCKS=0</c>: keeps symmetric Q4Z_G32 / Q8Z_G32 weights (W4A16 / W8A16 compressed-tensors, GPTQ <c>sym</c>) in
+    /// their stored blocks instead of Q4_0 / Q8_0 (#1314, A/B).
+    /// </summary>
+    public static bool SymmetricZeroBlocks { get; } = ReadBool("SHARPLIGHT_MTL_SYMMETRIC_BLOCKS") ?? true;
+
     /// <summary><c>SHARPLIGHT_MTL_MV_Q4_HALF</c>: Q4_0 half-block steps in the split-K matvecs (1 / 0), or null.</summary>
     public static bool? MatvecQ4HalfSteps { get; } = ReadBool("SHARPLIGHT_MTL_MV_Q4_HALF");
 
