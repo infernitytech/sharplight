@@ -66,9 +66,11 @@ internal sealed class SharplightServerContext
     /// Resolves the request's <c>model</c> (null/empty = the default model of <paramref name="kind"/>), loading it when needed, admits
     /// the request (<see cref="IRequestAdmission"/>) and returns a lease that keeps the model loaded until disposed (dispose after the
     /// response is written). Unknown names, and names the request's context does not allow, raise a 404 in the API's error shape
-    /// (unless <see cref="SharplightServerOptions.UnknownModelFallsBackToDefault"/> without per-request models).
+    /// (unless <see cref="SharplightServerOptions.UnknownModelFallsBackToDefault"/> without per-request models). <paramref name="admit"/> false leases a companion
+    /// model of a request that was admitted for its main model already (the synthesizer of a spoken chat answer, #1060): no second admission, and the request's
+    /// model (usage, response name) stays the main one.
     /// </summary>
-    public async Task<ModelLease> AcquireAsync(HttpContext http, string? requested, HostedModelKind kind = HostedModelKind.Chat)
+    public async Task<ModelLease> AcquireAsync(HttpContext http, string? requested, HostedModelKind kind = HostedModelKind.Chat, bool admit = true)
     {
         var feature = SharplightRequestFeature.Of(http);
         var (alias, name) = Resolve(http, feature?.Context, requested, kind);
@@ -84,6 +86,11 @@ internal sealed class SharplightServerContext
         catch (ModelKindMismatchException ex)
         {
             throw ApiException.ModelNotFound(ex.Message, ApiErrors.IsAnthropic(http));
+        }
+
+        if (!admit)
+        {
+            return lease;
         }
 
         try

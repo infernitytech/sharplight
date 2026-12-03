@@ -120,6 +120,11 @@ internal sealed partial class LoadedModelViewModel : ObservableObject
         Detail = BuildDetail();
     }
 
+    /// <summary>The KV cache type of the detail line: the type the model built once loaded, else the setting (Auto as <c>auto</c>).</summary>
+    /// <param name="model">The model.</param>
+    internal static string KvCacheText(ILoadedModel model)
+        => model.KvCacheType ?? (model.Settings.IsAutoKvCache ? LoadSettings.AutoKvCacheType : model.Settings.KvCacheType!);
+
     private string BuildDetail()
     {
         var settings = Model.Settings;
@@ -127,7 +132,7 @@ internal sealed partial class LoadedModelViewModel : ObservableObject
         {
             $"{ByteFormat.Count(Model.ContextLength)} ctx",
             settings.Slots == 1 ? "1 slot" : $"{settings.Slots.ToString(CultureInfo.InvariantCulture)} slots",
-            $"KV {settings.KvCacheType}",
+            $"KV {KvCacheText(Model)}",
         };
         if (settings.NgramDraftTokens > 0)
         {

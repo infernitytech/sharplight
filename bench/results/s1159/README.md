@@ -2,7 +2,7 @@
 
 RTX PRO 6000 Blackwell Max-Q (fedora-blackwell), 2026-12-03. Builds: `good` = 54747867d (section 333), `bad` = 00feace49, `main` =
 84ed972a6, `i1107` = origin/issue-1107 (28015c8f3), `base` = i1107 with GraphLowerer.Moe.cs and GraphLowerer.Fp4Gemm.cs from main,
-`i1107old` = i1107 with only GraphLowerer.Moe.cs from main (what section 339.1's "old path" switch amounts to).
+`i1107old` = i1107 with only GraphLowerer.Moe.cs from main (what section 346.1's "old path" switch amounts to).
 
 * `serve_nvfp4/`: `bench/s234_gate.sh serve serve_nvfp4` on main against vLLM 0.33 (`--gpu-memory-utilization 0.6 --linear-backend
   cutlass --moe-backend cutlass`), `MAX_LOAD=16`. Process names other than the engines' replaced by `other`.

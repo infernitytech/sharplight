@@ -1,0 +1,16 @@
+03:15:01 gap gap_nvfp4 sharplight q30nvfp4 try 1
+rc=0
+foreign mean max secs: 11.7 27 3
+03:16:11 gap gap_nvfp4 sharplight q30nvfp4 try 2
+rc=0
+foreign mean max secs: 7.0 15 3
+03:17:24 gap gap_nvfp4 sharplight q30nvfp4 try 3
+rc=0
+foreign mean max secs: 9.5 19 2
+03:18:42 gap gap_nvfp4 sharplight q30nvfp4 try 4
+rc=0
+foreign mean max secs: 13.0 17 2
+03:20:03 gap gap_nvfp4 vllm q30nvfp4 try 1
+rc=0
+foreign mean max secs: 3.2 12 17
+ALLDONE

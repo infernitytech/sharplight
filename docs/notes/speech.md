@@ -79,7 +79,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   (fakes) and `StudioSpeechPagesRealTests.TranscribeLive_TranscribesJfkFromTheMicrophone` (Kyutai STT + whisper tiny, jfk.wav as the fake microphone).
 
 - Spoken chat answers (#998, docs/api-overview.md "Spoken chat answers"): `ChatAudioOutput` (AspNetCore) speaks `/v1/chat/completions` answers with a synthesizer
-  (`audio.model` → `ChatSpeechModel` → default; lookup shared with `/v1/audio/speech` via `AudioApi.AcquireSynthesizerAsync`); streamed, `InterleaveAsync` merges
+  (`audio.model` → `SharplightRequestContext.ChatSpeechModel` (per request, #1060) → `ChatSpeechModel` → default; `SharplightEndpointOptions.Audio` off → 400; lookup shared with `/v1/audio/speech` via `AudioApi.AcquireSynthesizerAsync`); streamed, `InterleaveAsync` merges
   chat events and per-sentence PCM chunks (`SpeakableSentences`, Core) and holds the finish event until the speech is done. Tests: Serving.Tests
   `ChatAudioOutputTests` (`FakeSpeechSynthesizer`, `ApiHost.Create(services:)`), Core.Tests `SpeakableSentencesTests`. MiniCPM-o's native voice is not wired in yet: its token generator (`MiniCpmoTts`, #992) needs the LLM's final hidden states at the spoken tokens (`InferenceSession.CaptureHidden`), see model-support section 12.6.
   MiniCPM-o 2.6 speaks differently (#995, model-support section 12.7): `MiniCpmoChatTts` (ChatTTS decoder + DVAE + Vocos, folder from

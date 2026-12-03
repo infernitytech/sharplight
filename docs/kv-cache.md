@@ -102,7 +102,7 @@ Checkpoints that declare an FP8 KV cache (#1023, benchmarks.md §334): NVIDIA Mo
 of `num_bits` 8 / `type` float. The Hugging Face importer records the declaration as `general.kv_cache_quantization` (`fp8`; other
 declarations, e.g. ModelOpt `NVFP4` or an int8 scheme, keep their own token and are only logged), and `ArchitectureCatalog` builds such
 a checkpoint's caches as `f8e4m3_b32` when the load sets no KV cache type (`LlmLoadOptions.KvCacheType` null, hosting `kvCacheType`
-unset, no `--kv-type`), as vLLM serves them with its FP8 cache (`--kv-cache-dtype auto`). An explicit type, f16 included, wins. The
+unset, no `--kv-type`, Studio's *Auto (model's default)* KV cache choice, the default of its settings since #1056), as vLLM serves them with its FP8 cache (`--kv-cache-dtype auto`). An explicit type, f16 included, wins. The
 checkpoints' static per-tensor `k_scale` / `v_scale` (and vLLM's `q_scale`) are not read: the `f8e4m3_b32` blocks carry their own
 dynamic scale per 32 values, so no calibration is needed. A package converted from such a checkpoint stores FP8 caches (its build
 record says so), and keeps them under `PackageGraphs.Auto` unless another type is requested.
