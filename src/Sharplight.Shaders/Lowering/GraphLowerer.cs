@@ -815,6 +815,8 @@ internal sealed partial class GraphLowerer
 
         BufferRange[] written = [.. writes.Select(Range)];
         BufferRange[] read = [.. reads.Select(Range)];
+        Node[] launchNodes = [.. nodes];
+        variants = GuardBf16Writers(launchNodes, variants, written);
         FlushBatchBefore(read, written);
         object? group = _writeGroup;
         if (group is null && written.Length > 0 && _sliceWriteGroups.TryGetValue(written[0].Buffer, out var sliceGroup)
@@ -830,7 +832,7 @@ internal sealed partial class GraphLowerer
             Args = WithGridArgument(args),
             Reads = read,
             Writes = written,
-            Nodes = [.. nodes],
+            Nodes = launchNodes,
             WriteGroup = group,
         });
     }

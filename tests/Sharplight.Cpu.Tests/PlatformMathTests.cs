@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Text.RegularExpressions;
 
@@ -116,9 +115,11 @@ public sealed class PlatformMathTests
         Assert.True(offenders.Count == 0, "Use VectorExp.Exp(float) / VectorActivations.Tanh(float) instead of:\n" + string.Join("\n", offenders));
     }
 
-    private static string RepositoryRoot([CallerFilePath] string path = "")
+    // From the test assembly's output directory, not [CallerFilePath]: deterministic CI builds
+    // (ContinuousIntegrationBuild=true) map source paths to /_/, so the source path has no root above it.
+    private static string RepositoryRoot()
     {
-        var dir = new DirectoryInfo(Path.GetDirectoryName(path)!);
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "Sharplight.slnx")))
         {
             dir = dir.Parent;

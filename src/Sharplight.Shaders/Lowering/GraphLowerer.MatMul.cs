@@ -1602,7 +1602,8 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        // Decode batches of f16 projections on the hand-written f16 GEMM's decode form: one launch for the split GEMM and its reduction.
+        // Decode batches of f16 projections on the hand-written f16 GEMM's decode form, and prompt batches of narrow ones on its narrow
+        // form (#1283): one launch for the split GEMM and its reduction.
         var notMultiAlone = notMulti;
         var decode = EmitNativeF16DecodeGemm(p, activations, epilogue, b => notMultiAlone(b) && p.RowCount(b) > MatvecMaxRows && p.Split(b) > 1);
         // K-quant projections likewise on the hand-written K-quant decode GEMM.
@@ -1673,34 +1674,50 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The decode form of the hand-written f16 GEMM for the batches of <see cref="NativeF16DecodeMinRows"/> to 64 rows that
-    /// <paramref name="serves"/> (the split-K batches its multi-output group leaves to it), when the matmul reads the f16 copy of x
-    /// with f16 weights (<see cref="UseNativeF16Decode"/>) into dense rows and its epilogue is none or a lone bias row, which the store adds (and undoes
-    /// a row-ranged copy's row scales). Returns the batches it serves, or null.
+    /// <paramref name="serves"/> (the split-K batches its multi-output group leaves to it), and its narrow form for the larger batches of
+    /// narrow products it is estimated faster for (<see cref="UseNativeF16Narrow"/>, <see cref="NativeF16NarrowFaster"/>; #1283), when the
+    /// matmul reads the f16 copy of x with f16 weights (<see cref="UseNativeF16Decode"/>) into dense rows and its epilogue is none or a lone
+    /// bias row, which the store adds (and undoes a row-ranged copy's row scales). Returns the batches it serves, or null.
     /// </summary>
     private Func<Bindings, bool>? EmitNativeF16DecodeGemm(MatMulPlan p, TensorRef activations, MatMulEpilogueCode? epilogue, Func<Bindings, bool> serves)
     {
         var bias = EpilogueBias(epilogue);
-        if (!MultiGemmCandidate(p) || p.RowsPerLead != 1 || p.WeightParts is not null || (epilogue is not null && bias is null)
-            || !UseNativeF16Decode(p.W.Type, p.N, p.K, p.Macros))
+        if (!MultiGemmCandidate(p) || p.RowsPerLead != 1 || p.WeightParts is not null || (epilogue is not null && bias is null))
         {
             return null;
         }
 
+        bool decodeForm = UseNativeF16Decode(p.W.Type, p.N, p.K, p.Macros);
+        bool narrowForm = UseNativeF16Narrow(p.W.Type, p.N, p.K, p.Macros);
         var y = epilogue?.Output ?? p.Y;
-        if (!DenseRowsOf(y, p.N))
+        if ((!decodeForm && !narrowForm) || !DenseRowsOf(y, p.N))
         {
             return null;
         }
 
-        Func<Bindings, bool> decode = b => serves(b) && p.RowCount(b) >= NativeF16DecodeMinRows && p.RowCount(b) <= NativeF16DecodeTileRows;
+        Func<Bindings, bool> decode = b => decodeForm && serves(b) && p.RowCount(b) >= NativeF16DecodeMinRows && p.RowCount(b) <= NativeF16DecodeTileRows;
+        Func<Bindings, bool> narrow = b => narrowForm && serves(b) && NativeF16NarrowFaster(p.RowCount(b), p.N, p.K, Gemm2TileRowsFor(p, p.RowCount(b)),
+            Gemm2Columns(Gemm2TileRowsFor(p, p.RowCount(b))));
         long? rangeScales = _rangeScales.TryGetValue(activations, out long xrs) ? xrs : null;
+        var variants = new List<KernelVariant>();
+        if (decodeForm)
+        {
+            variants.Add(NativeF16DecodeVariant(p.N, p.K, decode, p.RowCount, bias is not null, rangeScales));
+        }
+
+        if (narrowForm)
+        {
+            variants.Add(NativeF16DecodeVariant(p.N, p.K, narrow, p.RowCount, bias is not null, rangeScales, columns: NativeF16NarrowColumns));
+        }
+
         KernelArg[] biasArgs = bias is null ? [] : [Pointer(bias)];
         TensorRef[] biasReads = bias is null ? [] : [bias];
-        Emit($"{MatMulLabel(p)} native decode{epilogue?.Label}", [p.Node, .. epilogue?.Group ?? []],
-            [NativeF16DecodeVariant(p.N, p.K, decode, p.RowCount, bias is not null, rangeScales)],
+        string form = decodeForm && narrowForm ? "decode/narrow" : decodeForm ? "decode" : "narrow";
+        Emit($"{MatMulLabel(p)} native {form}{epilogue?.Label}", [p.Node, .. epilogue?.Group ?? []],
+            [.. variants],
             [Pointer(activations), Pointer(p.W), Pointer(y), .. biasArgs, TokenArg(p.X, p.RowsPerLead)],
             [activations, p.W, .. biasReads], [y]);
-        return decode;
+        return b => decode(b) || narrow(b);
     }
 
     /// <summary>

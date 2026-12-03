@@ -13,6 +13,7 @@
     <ProjectReference Include="../../src/Sharplight/Sharplight.csproj" />
     <ProjectReference Include="../../src/Sharplight.Cuda/Sharplight.Cuda.csproj" />
     <Compile Include="../Shared/TestGpu.cs" Link="Shared/TestGpu.cs" />
+    <Compile Include="../Shared/GpuTestGateAttribute.cs" Link="Shared/GpuTestGateAttribute.cs" />
     <Compile Include="../Shared/DeviceMemoryTraceAttribute.cs" Link="Shared/DeviceMemoryTraceAttribute.cs" />
   </ItemGroup>
   <ItemGroup>

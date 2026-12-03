@@ -37473,4 +37473,108 @@ alternated (`bench/results/s1237/serve_8b`):
 cd bench/results/s1237/harness && cp ../../../../src/Sharplight.Shaders/Kernels/gemm_fp4_native.cu k.cu && python3 grid.py k.cu gateup.csv gateup
 bench/results/s1237/batchbench/run.sh <main checkout> <branch checkout> ~/models/hfsnap/Qwen3-8B-FP4 2
 bash bench/results/s1159/ab2.sh <tag> samples/Sharplight.Cli/bin/Release/net11.0/sharplight ~/models/hfsnap/Qwen3-8B-FP4 "32 64"
+
+## 370. bf16 z gate for the gated output norm (#1247, piece 1 of #1229, follow-up of §367): the CUDA FP8 GEMM stores the z gate as bf16 at prefill sizes where only the gated norm's group reads it — Qwen3.5-0.8B-FP8 gated norm at 2,048 rows 25.6-26.6 → 17.4-18.4 µs, z GEMM 39.9-41.0 → 37.7-37.9 µs, step 13.88-13.89 → 13.49-13.50 ms GPU, PPL +0.05 % (RTX 4090, CUDA) (2026-12-03)
+
+§367 made the gated DeltaNet layer's delta-rule output bf16 for the gated output norm (`RmsNorm+fused[Silu,Mul]`). This round does the same for
+its other input, the z gate (`linear_attention.z`, `z = Linear(h)`, read through a reshape by the norm group's Silu / Sigmoid).
+
+**Change.** `GemmOutputBf16MinRows` plans a bf16 plane for a weight matmul whose only reader is a reshape read only inside the group of a fused
+head norm, when that group feeds fp8 GEMMs (the norm writes their E4M3 rows; same rule as §367). Its GEMM stores the plane where it can: so far
+the single-matrix tiles of gemm_fp8_native.cu (`Y16_MIN` / `Y16_ALL`), i.e. CUDA FP8 without tensor copies (Ada), from 65 rows (above the
+decode form). In the store, the quad of lanes holding a row's two 8-column fragments trades column pairs, so each lane stores 4 adjacent values
+as one 8-byte word and each row's 32 bytes are one full sector. A first version with a 4-byte store per lane (two 16-byte halves per row)
+made the GEMM ~2 µs slower; the traded form makes it 2-3 µs faster. The values sit in the first half of the f32 tensor's bytes, as in §367.
+`Bf16NormInputs` now also matches views of a plane (same root, bytes and step-row size). `GuardBf16Writers` (in `Emit`) makes every other
+launch of the matmul that writes the plane throw if it would run at those rows, so a writer path that cannot store bf16 fails loudly instead
+of handing f32 bytes to the norm. Blackwell's TMA tiles / stream-K / tall multi-output form (#1300) and bf16 models' f16 GEMMs (#1301) keep
+f32 for now (the plan is not made there). `SHARPLIGHT_GEMM_OUT_BF16=0` turns it off.
+
+**Qwen3.5-0.8B-FP8** (the block-128 FP8 copy of §367, 2,048-row step = 8 prompts of 256; BatchBench, alternated runs, off / on):
+
+| | off | on |
+|---|---:|---:|
+| gated norm (min µs, 5 runs each) | 25.6-26.6 | 17.4-18.4 |
+| z GEMM `[1024→2048]` (min µs, 2 runs each, final store) | 39.9-41.0 | 37.7-37.9 |
+| step GPU min (ms, 3 runs each) | 13.88-13.89 | 13.49-13.50 |
+
+The step gains more than the two launches (18 GDN layers x ~11 µs = 0.2 ms); the rest is probably L2: 8 MB of z per layer less to write and read.
+
+**Quality** (PplBench, wikitext-2, 32 × 2,048 tokens in 2,048-row steps; KL over the first sequence's logits; delta output bf16 in both):
+
+| | PPL | KL to bf16 | top-1 to bf16 |
+|---|---:|---:|---:|
+| Qwen3.5-0.8B bf16 | 17.8660 | — | — |
+| FP8 copy, f32 z | 17.9347 | 1.227e-2 | 93.04 % |
+| FP8 copy, bf16 z | 17.9441 | 1.238e-2 | 93.49 % |
+
+The two FP8 runs differ from each other by KL 9.2e-3, the same noise of moved E4M3 codes as in §367.
+
+**Tests** (RTX 4090, CUDA): `GemmOutputBf16Tests` (new): single sequences against the CPU at 4 and 16 value heads, with and without a second
+projection of the same activations (a multi-output group), steps on both sides of 65 rows; multi-sequence steps; child runs with the switch on
+and off show steps of up to 64 rows bit-identical and larger ones changed.
+
+```bash
+dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll <Qwen3.5-0.8B-FP8> --provider cuda --slots 64 --ctx 512 --batch 2048 \
+  --mixed 0+256x8 [--profile 0] --toggle SHARPLIGHT_GEMM_OUT_BF16=0|1
+dotnet bench/PplBench/bin/Release/net11.0/PplBench.dll <model> --provider cuda --text ~/data/wikitext2_test.txt --seq 2048 --chunk 2048 \
+  --tokens 65536 --dump <out.f16> --toggle SHARPLIGHT_GEMM_OUT_BF16=0|1
+```
+
+## 371. Narrow f16 products at prompt sizes on the f16 GEMM's decode form (#1283, follow-up of §362 / #1219): no K split, no reduction — [5120 → 96] (Qwen3.8-27B's merged β / α) at 2,048 rows 28.7 + 5.4 → 27.6 µs, [1024 → 32] (Qwen3.5-0.8B's) 12.3 + 2.8 → 7.2 µs; Qwen3.5-0.8B 2,048-row step 19.78-19.79 → 19.70 ms GPU (RTX 4090, CUDA) (2026-12-03)
+
+§362 found the merged β / α product of Qwen3.8-27B-FP8 (`[5120→96]` f16, #1214) on gemm_cm2 with 16 K splits: 37 µs + 6 µs `splitk_reduce`
+per layer on the RTX PRO 6000, vLLM 21.8 µs. gemm_cm2's tiles are 128 weight rows wide. 96 outputs fill three quarters of one, so 2,048 rows
+give 16 tiles, and only a deep K split (5 K steps per workgroup) fills the GPU.
+
+**What limits it (RTX 4090, `BenchTests.MatMulPrefill`, min µs).** The decode form of `gemm_f16_native.cu` (`H_CFG 2`: 64 tokens x 32
+weight rows, 4 warps, four `cp.async` stages, no K split) already serves f16 products of 33-64 rows. Grown to every row count, it runs
+`[5120→96]` in 26.6-27.6 µs whether it has 6 blocks (128 rows) or 96 (2,048 rows). Its time is K/64 x ~0.33 µs and does not depend on rows,
+stages (4 / 6 / 8: 27.6 / 28.7 / 27.6) or warps (8 warps of 16 x 16: 27.6). So it is bound by one block's rate on its SM: 64 x 32 x 64
+products per 0.33 µs ≈ 0.8 TFLOPS, 60 % of an SM's f16 rate with f32 sums. Other tiles were slower: 16 columns (192 blocks, x read six times)
+38.6 µs, 64 / 96 / 128 columns (fewer blocks) 48 / 72 / 82 µs, the prompt tiles' stream-K 35.8 µs. gemm_cm2 on 64-token tiles split 4 is 29.3 + 3.1 µs.
+
+**Change.** `UseNativeF16Narrow` / `NativeF16NarrowFaster` (GraphLowerer.NativeGemm.cs): f16 weights (bf16 stored as f16) with at most 128
+outputs, read by the f16 copy of x, take the decode form's 64 x 32 tiles for the batches past 64 rows that gemm_cm2 would split over K, when
+an estimate in 64 x 32 tile K steps says so: whole waves of narrow blocks (at most two) x K / 64 < the split tiles' padded steps / SMs + 24.
+The 24 steps are the split launches' fixed cost, fitted on the rows below. One launch replaces the split GEMM and its reduction (label
+`native narrow`; a bias row and a row-ranged x copy's scales go into the store as in the decode form). `SHARPLIGHT_NATIVE_F16_NARROW=0` turns it
+off, `=1` takes every such batch. Batches of up to 64 rows keep gemm_cm2's 32 / 64-token split tiles, which won there (48-64 rows: 9.2-11.2 µs
+against 26.6-30.6 for `[5120→96]` / `[5120→128]`).
+
+**Isolated products** (RTX 4090, f16, GEMM + reduction min µs, `bench/results/s1283/sweep.sh`; split = `SHARPLIGHT_NATIVE_F16_NARROW=0`, the
+second number is the estimate's choice, **bold** where it took the narrow form):
+
+| rows | [5120→96] | [5120→128] | [5120→64] | [4096→48] | [2048→32] | [1024→32] |
+|---:|---|---|---|---|---|---|
+| 128 | 20.0 / 19.1 | 16.3 / 17.1 | 18.3 / 18.4 | 15.1 / 15.2 | 14.3 / 14.3 | 14.3 / **6.9** |
+| 512 | 20.4 / 20.4 | 18.5 / 18.5 | 19.3 / 19.3 | 16.2 / 16.0 | 14.3 / 14.3 | 14.3 / **7.0** |
+| 1,024 | 22.3 / 22.2 | 21.5 / 21.5 | 20.5 / 20.4 | 17.4 / 17.4 | 15.1 / **12.3** | 14.3 / **7.2** |
+| 2,048 | 33.8 / **27.6** | 36.5 / **31.6** | 31.7 / **26.6** | 25.3 / **24.2** | 16.1 / **12.3** | 14.3 / **7.2** |
+| 4,096 | 61.1 / **50.2** | 62.4 / **60.3** | 56.3 / **37.1** | 41.8 / **38.5** | 23.6 / **12.9** | 15.2 / **7.2** |
+| 8,192 | 124.9 / 124.9 | 129.8 / 129.3 | 117.0 / **89.9** | 78.9 / **74.8** | 39.4 / **16.4** | 23.6 / **10.0** |
+
+No cell got slower. The misses are small: `[2048→32]` at 128-512 rows (narrow 12.3 against 14.3) and `[5120→96]` at 8,192 rows (three waves,
+a tie with split-K).
+
+**Qwen3.5-0.8B bf16** (18 GDN layers, β / α merged to `[1024→32]`; BatchBench 2,048-row step = 8 prompts of 256, two alternated runs each):
+
+| | narrow off | narrow (default) |
+|---|---:|---:|
+| β / α per layer (mean µs) | 13.4 + 2.9 reduce | 9.7 |
+| dispatches per step | 348 | 330 |
+| step GPU min (ms) | 19.78-19.79 | 19.70 |
+| step wall min / median (ms) | 21.43-21.54 / 21.67-21.70 | 21.44-21.51 / 21.57-21.59 |
+
+The Qwen3.8-27B-FP8 step and the estimate on 188 SMs (it may keep split-K for `[5120→96]` at 2,048 rows there: 96 blocks for 188 SMs) are
+#1304 (RTX PRO 6000).
+
+**Tests** (RTX 4090, CUDA): `CudaCodeTests.NativeF16NarrowGemmMatchesTheCpu` (new) checks 96 / 40 outputs at 2,000 / 2,048 rows with and
+without a bias row. It compares against the CPU (2e-3) and the generated split-K GEMM (1e-4), and requires a `native narrow` launch and no
+split-K launch. It fails with `SHARPLIGHT_NATIVE_F16_NARROW=0`.
+
+```bash
+RLIST="128 512 1024 2048 4096 8192" bench/results/s1283/sweep.sh | sort -k3,3n -k4,4 -s
+dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll ~/models/hf/Qwen3.5-0.8B --provider cuda --slots 64 --ctx 512 --batch 2048 \
+  --mixed 0+256x8 [--profile 0] [--toggle SHARPLIGHT_NATIVE_F16_NARROW=0]
 ```

@@ -1222,6 +1222,14 @@ internal static class DiagnosticSwitches
     public static bool DeltaOutputBf16 { get; } = IsNotZero("SHARPLIGHT_DELTA_OUT_BF16");
 
     /// <summary>
+    /// Whether a weight matmul whose output only the elementwise group of a fused row norm reads (through a reshape), and whose group output
+    /// the fp8 GEMMs read as E4M3 rows, stores its output as bf16 at prefill sizes (#1247: the gated DeltaNet layer's z gate, read by the
+    /// gated output norm's Silu / Sigmoid; on the CUDA FP8 GEMM of Ada, gemm_fp8_native.cu <c>Y16_MIN</c>). <c>SHARPLIGHT_GEMM_OUT_BF16=0</c>
+    /// keeps the f32 output.
+    /// </summary>
+    public static bool GemmOutputBf16 { get; } = IsNotZero("SHARPLIGHT_GEMM_OUT_BF16");
+
+    /// <summary>
     /// Whether a row norm read by fp8 GEMMs and f16 tensor-core GEMMs at once writes the E4M3 rows of the former and the f16 copy of the
     /// latter at prefill sizes (#1214: a gated DeltaNet layer's pre-norm; <c>SHARPLIGHT_NORM_MIXED_COPIES=0</c>: the readers convert
     /// the f32 rows themselves).
@@ -1475,6 +1483,12 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_NATIVE_F16_DECODE_MIN_ROWS=n</c>: fewest rows the hand-written f16 GEMM's decode form serves, or null for the default.</summary>
     public static long? NativeF16DecodeMinRows { get; } = ReadLong("SHARPLIGHT_NATIVE_F16_DECODE_MIN_ROWS");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_F16_NARROW=0|1</c>: prompt batches of narrow f16 products (at most 128 outputs) that gemm_cm2 would split over K
+    /// never (0) or always (1) run on the narrow tiles of the hand-written f16 GEMM's decode form, or null for the estimate per batch (#1283).
+    /// </summary>
+    public static bool? NativeF16Narrow { get; } = ReadBool("SHARPLIGHT_NATIVE_F16_NARROW");
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_KQ_MIN_ROWS=n</c>: fewest rows the hand-written K-quant decode GEMM serves, or null for the default (the first batch past

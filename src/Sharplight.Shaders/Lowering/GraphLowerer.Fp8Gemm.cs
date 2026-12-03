@@ -44,7 +44,11 @@ internal sealed partial class GraphLowerer
         bool uniform = UniformFp8ScaleGroups(p.Node.Inputs[1], p.W);
         // On tensor copies the stream-K variants of the 128-row tiles are a launch of their own (with the partial sums and flags).
         bool? streamK = NativeFp8TensorCopies ? false : null;
-        var variants = NativeFp8Variants(p.N, p.K, null, xcap, min, max, p.RowCount, uniform, streamK);
+        // Without tensor copies every batch from 65 rows (above the decode form) runs gemm_fp8_native.cu's tiles, which then store the
+        // output as bf16 where only a fused norm group reads it (#1247). The tensor-copy tiles (gemm_fp8_tma.cu, stream-K) and the
+        // multi-output forms do not store bf16, so such GEMMs keep f32.
+        long y16Min = NativeFp8TensorCopies ? 0 : GemmOutputBf16MinRows(p, Math.Max(min, NativeFp8DecodeFormMaxRows + 1));
+        var variants = NativeFp8Variants(p.N, p.K, null, xcap, min, max, p.RowCount, uniform, streamK, y16Min);
         var streamKVariants = streamK is null ? [] : NativeFp8Variants(p.N, p.K, null, xcap, min, max, p.RowCount, uniform, streamK: true);
         void EmitMatMulStreamK(KernelVariant[] sk) => EmitStreamK($"{MatMulLabel(p)} fp8 native", [p.Node], sk,
             [Pointer(quantized), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)], [quantized, p.W], [p.Y], NativeFp8StreamKSlotBytes);
