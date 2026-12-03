@@ -91,7 +91,7 @@ public sealed partial class GraphLowerer
         foreach (int columns in candidates)
         {
             if (columns % 16 == 0 && dv % columns == 0 && DeltaChunkSharedBytes(dk, columns, parts) <= _opt.MaxSharedMemory
-                && DeltaChunkPrepSharedBytes() <= _opt.MaxSharedMemory)
+                && DeltaChunkPrepSharedBytes(1) <= _opt.MaxSharedMemory)
             {
                 // Four subgroups for the two-part form on 32 columns: fewer registers, so two workgroups fit on a
                 // multiprocessor, which outweighs the halved parallelism inside one (27B at T = 2048: 520 vs 609 us); the
@@ -119,8 +119,29 @@ public sealed partial class GraphLowerer
                + Math.Max(2L * DeltaChunkRows, dk) * columns * 4 + 4L * DeltaChunkRows * 4 + 16;
     }
 
-    /// <summary>Shared memory of <c>delta_chunk_prep</c>: two f32 64x68 tiles, G and beta.</summary>
-    private static long DeltaChunkPrepSharedBytes() => 2L * DeltaChunkRows * (DeltaChunkRows + 4) * 4 + 2 * DeltaChunkRows * 4;
+    /// <summary>Shared memory of <c>delta_chunk_prep</c> for <paramref name="heads"/> value heads per workgroup: an f32 64x68 tile, G and
+    /// beta per head (the SSD form needs less).</summary>
+    private static long DeltaChunkPrepSharedBytes(int heads) => heads * (DeltaChunkRows * (DeltaChunkRows + 4) * 4L + 2 * DeltaChunkRows * 4);
+
+    /// <summary>
+    /// Value heads of one key head per <c>delta_chunk_prep</c> workgroup of the gated delta rule (<c>PREP_HPW</c>, #1108): the largest
+    /// divisor of <paramref name="repeats"/> (value heads per key head) up to four whose tiles fit the shared memory. The workgroup
+    /// computes K K^T and Q K^T once for them and runs their triangular solves side by side.
+    /// RTX 4090, CUDA, 16 key / 48 value heads (Qwen3.8-27B), T = 2048, prep µs at 1 / 3 heads: see docs/benchmarks.md (#1108).
+    /// </summary>
+    private int DeltaChunkPrepHeads(long repeats)
+    {
+        int forced = DiagnosticSwitches.DeltaChunkPrepHeads;
+        for (int heads = forced > 0 ? forced : 4; heads > 1; heads--)
+        {
+            if (repeats % heads == 0 && DeltaChunkPrepSharedBytes(heads) <= _opt.MaxSharedMemory)
+            {
+                return heads;
+            }
+        }
+
+        return 1;
+    }
 
     /// <summary>
     /// Emits the three launches of the chunked delta rule (<c>chunked.slang</c>): normalized f16 q / k planes, the per-chunk
@@ -190,12 +211,14 @@ public sealed partial class GraphLowerer
 
         // SSD: one prep workgroup computes C Bᵀ once for `heads` heads of a B / C group; the variant is chosen per batch (SsdPrepHeads).
         uint PrepChunks(Bindings b) => Grid.Div((maxRunRows > 0 ? maxRunRows : QRows(b)) + extraRows, DeltaChunkRows);
-        int[] headOptions = ssd is null ? [1] : SsdPrepHeadOptions(hv / hk);
+        // Gated delta rule: the value heads of a key head share a prep workgroup (DeltaChunkPrepHeads; not LinearAttention's virtual heads).
+        int deltaPrepHeads = ssd is null && valueHeads == 0 && prepGroup == 1 && hv % hk == 0 ? DeltaChunkPrepHeads(hv / hk) : 1;
+        int[] headOptions = ssd is null ? [deltaPrepHeads] : SsdPrepHeadOptions(hv / hk);
         int PrepHeads(Bindings b) => SsdPrepHeads(headOptions, hv, Grid.Div(QRows(b), DeltaChunkRows));
         var prepVariants = headOptions.Select(heads =>
         {
             var prepMacros = new Dictionary<string, string>(macros, StringComparer.Ordinal);
-            foreach (var (key, value) in Macros(("SSD_HPW", heads)))
+            foreach (var (key, value) in Macros((ssd is null ? "PREP_HPW" : "SSD_HPW", heads)))
             {
                 prepMacros[key] = value;
             }
