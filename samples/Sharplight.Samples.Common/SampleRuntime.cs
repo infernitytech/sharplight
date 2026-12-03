@@ -51,6 +51,8 @@ public sealed class SampleRuntime : IDisposable
         services.AddSingleton(Loader);
         services.AddSingleton(Providers);
         services.AddSingleton(_services.GetRequiredService<TaskClientProvider>());
+        // Image inputs of served requests (chat image parts, visual document embeddings) decode through it (#1055).
+        services.AddSingleton(_services.GetRequiredService<IImageDecoder>());
     }
 
     /// <summary>Returns the first available provider: the CPU provider when <paramref name="cpu"/> is set, otherwise a GPU provider.</summary>
