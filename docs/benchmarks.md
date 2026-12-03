@@ -35791,7 +35791,9 @@ launches). Raw data: [`bench/results/s1126/`](../bench/results/s1126).
   rows) a warp holds 16 consecutive outputs of each row, one scale group; the quad of lanes holding a group reduces its maximum, picks the
   scale candidate by squared error (quad shuffles) and stores 8 code bytes, plus the group's exact f32 scale. The row's maximum spans
   tiles, so a 5 µs `fp4_rescale` launch per step sets gx = max scale / 448 and rounds each scale / gx to E4M3. The f32 product rows are no
-  longer written.
+  longer written once every reader is known to take the FP4 rows (checked after lowering like the norm copies, `ReadersUseCopy`). Otherwise
+  (input statistics, a reader that quantizes the product itself) the plain launch writes the f32 rows and `quantize_fp4` fills the FP4
+  rows; `InputStatisticsTests` (nvfp4) covers it: unwritten rows put the down projection's statistics 86 % off, the fallback 6 %.
 * Toggles: `SHARPLIGHT_NORM_FP4_COPY=0`, `SHARPLIGHT_FP4_QSTORE_MIN_ROWS=n` (0 = never, default 65).
 
 ### 349.2 Results

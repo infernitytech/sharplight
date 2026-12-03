@@ -140,8 +140,8 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Emits the dual FP4 GEMM of a matmul pair sharing x (gate / up) with the elementwise group as its store (<paramref name="cudaEpilogue"/>,
     /// <see cref="DualEpilogueCudaSource"/>) for batches from <see cref="NativeFp4MinRows"/> rows, and returns the row counts it serves
-    /// (none when it does not apply). From <see cref="Fp4StoreMinRows"/> rows (when every reader of <paramref name="output"/> is the FP4 GEMM)
-    /// the launch stores the readers' FP4 activation rows instead of f32 rows (<c>F4_QOUT</c>) and <c>fp4_rescale</c> completes their scales
+    /// (none when it does not apply). From <see cref="Fp4StoreMinRows"/> rows (when every reader of <paramref name="output"/> takes the FP4 rows, checked
+    /// after lowering; otherwise the f32 launch and <c>quantize_fp4</c> into the same rows) the launch stores the readers' FP4 activation rows instead of f32 rows (<c>F4_QOUT</c>) and <c>fp4_rescale</c> completes their scales
     /// (#1126): the f32 round trip and the readers' <c>quantize_fp4</c> launches go.
     /// </summary>
     private Func<long, bool> EmitDualFp4Gemm(string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead, TensorRef weightA,
@@ -162,13 +162,20 @@ internal sealed partial class GraphLowerer
             storeMin = long.MaxValue;
         }
 
-        if (storeMin > minRows)
+        // From storeMin rows the store replaces the f32 rows only once every reader is known to take the FP4 rows (decided after
+        // lowering: ReadersUseCopy, false with input statistics or a reader quantizing y itself). Otherwise the plain launch writes y
+        // there too and quantize_fp4 fills the copy rows for the readers that took them (ProducerFp4Copy skips those steps).
+        bool qOnly = false;
+        if (storeMin != long.MaxValue)
         {
-            long below = Math.Min(rowsMax, storeMin - 1);
-            Emit($"{label} fp4", nodes, NativeFp4Variants(weightA.Type, n, k, n, cudaEpilogue, minRows, below, rows, [n]),
-                [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(y), TokenArg(x, rowsPerLead)],
-                [quantized, weightA, weightB], [y]);
+            _deferredCopyChecks.Add(() => qOnly = ReadersUseCopy(output!, storeMin, rowsMax));
         }
+
+        Emit($"{label} fp4", nodes,
+            [.. NativeFp4Variants(weightA.Type, n, k, n, cudaEpilogue, minRows, rowsMax, rows, [n])
+                .Select(v => v with { When = b => v.When(b) && (rows(b) < storeMin || !qOnly) })],
+            [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(y), TokenArg(x, rowsPerLead)],
+            [quantized, weightA, weightB], [y]);
 
         if (storeMin != long.MaxValue)
         {
@@ -179,11 +186,14 @@ internal sealed partial class GraphLowerer
             var copy = AllocateFp4Copy(output!, outRows, n, y.Symbol);
             var scales = Temp(DataType.U8, [outRows, n / 4], y.Symbol);
             var store = new Dictionary<string, string> { ["F4_QOUT"] = "1" };
-            Emit($"{label} fp4 out", nodes, NativeFp4Variants(weightA.Type, n, k, n, cudaEpilogue, storeMin, rowsMax, rows, [n], store),
+            Emit($"{label} fp4 out", nodes,
+                [.. NativeFp4Variants(weightA.Type, n, k, n, cudaEpilogue, storeMin, rowsMax, rows, [n], store).Select(v => v with { When = b => qOnly && v.When(b) })],
                 [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(copy), Pointer(scales), TokenArg(x, rowsPerLead)],
                 [quantized, weightA, weightB], [copy, scales]);
-            Emit($"{label} fp4 rescale", nodes, [new KernelVariant(b => rows(b) >= storeMin, Fp4RescaleKernel(n), b => new Grid((uint)rows(b)))],
+            Emit($"{label} fp4 rescale", nodes, [new KernelVariant(b => qOnly && rows(b) >= storeMin, Fp4RescaleKernel(n), b => new Grid((uint)rows(b)))],
                 [Pointer(scales), Pointer(copy), TokenArg(x, rowsPerLead)], [scales], [copy]);
+            Emit($"{label} y→fp4", nodes, [new KernelVariant(b => !qOnly && rows(b) >= storeMin, QuantizeFp4Kernel(n, n), b => new Grid((uint)rows(b)))],
+                [Pointer(y), Pointer(copy), TokenArg(x, rowsPerLead)], [y], [copy]);
             _fp4Copies[output!] = (copy, n, storeMin);
         }
 
