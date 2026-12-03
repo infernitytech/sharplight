@@ -29,6 +29,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
 - Against vLLM (#1020, benchmarks §329 = current gap table and open follow-ups): vLLM 0.33 is in `~/.venvs/vllm` on fedora-blackwell only.
   `bench/s234_gate.sh gap|serve <out>` runs `s42_gap.sh` / `s16_serve.sh` for both engines gated on foreign SM use of the measured GPU
   (`MODELS` = table names or `name=checkpoint-dir` pairs, `VLLM_ARGS` / `VLLM_SERVE_ARGS` / `SL_SERVE_ARGS`, `CONCS`, `PMON_GPU`); compare within one gated hold, never across days.
+  #1021 (§333 = the re-measured points, follow-ups #1106-#1110): the NVFP4 checkpoints are in `~/models/hfsnap/{Qwen3-8B-FP4,Qwen3-8B-NVFP4,Qwen3-30B-A3B-NVFP4}`;
+  vLLM runs them with `--linear-backend cutlass --moe-backend cutlass` (FlashInfer's FP4 JIT fails), the ModelOpt one also with `JIT_MODELS=<name>` (its FP8-KV
+  attention is JIT-compiled). fedora-blackwell is a desktop shared with other agents: ~27 GB of the GPU is taken (vLLM `--gpu-memory-utilization 0.6`), its
+  load average sits at 9-14 (`MAX_LOAD=16`), and an agent's leftover `llama-server` makes `s16_serve.sh` refuse to start (rc=2; the queue moves on).
+  Per-kernel profiles of both engines: `bench/results/s1021/profile.sh` (vLLM without FlashInfer's sampler, like `s16_serve.sh`); `bench/s1021_summarize.py`
+  pools the serving rounds of several passes. Replace non-engine process names in `*.pmon.txt` / `*.gpu.txt` before committing (the desktop's apps show up).
 
 - Batch decoders fit themselves to the device (#210, benchmarks §154, docs/kv-cache.md "Defaults and sizing"): without a fallback,
   `CreateBatchDecoder` shrinks a default-sized paged pool, then halves its rows per step below `LlmModel.BatchTokens` (≥ 128) until

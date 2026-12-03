@@ -34223,6 +34223,12 @@ to the serving runs, so the follow-ups can run it on other checkpoints, with oth
 | saturation 128-256 streams, Qwen3-8B-FP8 / Llama / gpt-oss | | | 0.97-1.05 fixed load, 1.04-1.22 length mix | §105.2 |
 | gpt-oss-20b 4 x 128K decode | | 0.95 | | §78, §58.8 |
 
+**Re-measured in §333 (#1021, 2026-12-03, current main):** serving at 16 / 64 streams Qwen3-8B-FP8 0.92 / 0.99, Llama-3.1-8B bf16 1.05 / 0.98,
+gpt-oss-20b 1.00 / 0.98, Qwen3-8B NVFP4 ModelOpt 1.27 / **0.89** and RedHat 1.34 / 0.98, Qwen3-30B-A3B NVFP4 1.17 / **0.91**, Qwen3.8-27B-FP8
+0.98 / 0.94 / **0.86** / **0.93** at 1 / 4 / 16 / 64; prefill pp2048 / pp8192 NVFP4 dense **0.74-0.78**, MoE **0.68 / 0.75**, 27B 0.92 / 0.89;
+single-stream decode NVFP4 1.5-2.4x, 27B 1.00. The remaining deficits are four kernels: #1106 (FP4 prompt GEMM), #1107 (FP4 MoE expert GEMMs),
+#1108 (chunked delta rule), #1109 (FP8 GEMMs at 16 rows).
+
 Latency at 16 / 64 streams (§234.2): TTFT p50 0.31-0.42x of vLLM's (better), ITL p99 2.4-4.2x / 1.6-4.2x of vLLM's (worse; e.g.
 Qwen3-8B-FP8 34.1 against 9.5 ms at 16 streams, Llama-3.1-8B 142.5 against 33.7 ms at 64).
 
@@ -34252,6 +34258,11 @@ Qwen3-8B-FP8 34.1 against 9.5 ms at 16 streams, Llama-3.1-8B 142.5 against 33.7 
 | #1023 | FP8 KV cache like vLLM: take a checkpoint's FP8 KV setting (ModelOpt `kv_cache_quant_algo`, compressed-tensors `kv_cache_scheme`), serve with `f8e4m3_b32` against `--kv-cache-dtype fp8` | gpu, blackwell |
 | #1024 | ITL tail: TTFT / ITL Pareto of the existing step-budget knobs, a latency-bounded scheduling option if none reaches vLLM's p99 | gpu, blackwell |
 | #1025 | vLLM baseline on Ada (RTX 4090, fedora-ws): §234's tables plus Qwen3-30B-A3B | gpu, ada |
+| #1106 | (from #1021) NVFP4 dense prompt GEMM `gemm_fp4_native`: 49.2 vs 31.9 ms per 2,048-row Qwen3-8B step | gpu, blackwell |
+| #1107 | (from #1021) NVFP4 MoE expert GEMMs: down projection on the dequantizing `gemm_cm2`; 155.6 vs 94.8 µs per layer at 64 rows | gpu, blackwell |
+| #1108 | (from #1021) chunked gated delta rule: 29.9 vs 7.2 ms per 2,048-row Qwen3.8-27B prompt step | gpu, cuda |
+| #1109 | (from #1021) FP8 blockwise GEMMs at 16 decode rows: dual gate/up and q/k/v on `gemm_fp8_native`, 15 % behind per layer | gpu, blackwell |
+| #1110 | (from #1021) NVFP4 W4A4 serving is not batch invariant (text check 0/16 identical; vLLM 16/16) | gpu, blackwell |
 
 Kernel issues are to come out of #1021 / #1025's profiles, named by kernel and shape rather than by model.
 
@@ -34453,3 +34464,110 @@ row-invariant buckets first.
 **Defaults** (`MetalMatvecTuning`, Sharplight.Metal; the lowering only reads `LoweringOptions.Matvec`): Apple10 the M6's winner above; Apple7-9
 the layout of before, since nothing has been measured there. The M1 Pro numbers of `bench/results/s332/matvec-ab.sh` (decode at depth 512 /
 2048, KV f16 / q8_0, GPU ms per step, per variant) decide the Apple7 default; they go here as §332.1 (follow-up #1104).
+
+## 333. The stale vLLM points re-measured on current main (#1021, follow-up of §329): NVFP4 serving at 16 streams 1.17-1.34x (was 0.93-1.01), at 64 0.89-0.98x (was 0.75-0.85); the hybrid Qwen3.8-27B-FP8 0.98 / 0.94 / 0.86 / 0.93x at 1 / 4 / 16 / 64 (was 0.81 / 0.82 / 0.69 / 0.77); 8B serving after #270 0.92-1.05x; four kernel-level gaps named (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+Issue #1021. Main at 2418dc73 (Release build of the CLI and BatchBench), vLLM 0.33.0 in `~/.venvs/vllm`, one gated round with `bench/s234_gate.sh`
+(foreign SM ≤ 6 % over the engine's busy seconds, 4 tries per cell). The host was the shared fedora-blackwell desktop: other agents' builds and tests
+kept the 1-minute load average at 9-14 of 32 CPUs, so the queue ran with `MAX_LOAD=16` (§234 used 4; the serving runs are GPU-bound), and the
+desktop's compositor and browser took 2-11 % of the SMs at times: 6 cells needed a second or third try, vLLM's RedHat 8B cell failed all four
+in the first pass and was taken in the second (`disturbed/` keeps the discarded tries). Other processes held ~27 GB of the 96 GB, so vLLM ran
+with `--gpu-memory-utilization 0.6` (KV cache needs are small at 64 × 512 tokens). Raw data: [`bench/results/s1021/`](../bench/results/s1021)
+(`serve_*` folders, `gap_*`, `prof/`, `queue_*.log`; process names other than the engines' replaced by `other`).
+
+Checkpoints: `nvidia/Qwen3-8B-FP4` (ModelOpt NVFP4, `q8nvfp4`; vLLM serves it with the checkpoint's FP8 KV cache, ours is f16),
+`RedHatAI/Qwen3-8B-NVFP4` (`q8nvfp4rh`, both 16-bit KV), `RedHatAI/Qwen3-30B-A3B-NVFP4` (`q30nvfp4`, MoE), all three loaded from the
+Hugging Face folders (no package); `Qwen/Qwen3.8-27B-FP8` (hybrid, 48 gated-delta-rule + 16 attention layers); §234's three models. vLLM on the
+FP4 checkpoints with `--linear-backend cutlass --moe-backend cutlass` as in §106.6. New in the scripts: `vllm_single.py` / `s54_vllm_decode_profile.py`
+take `--linear-backend` / `--moe-backend` (and s54 `--kv`); `s234_gate.sh`'s `JIT_MODELS` gives more vLLM cells the CUDA toolkit for FlashInfer's
+JIT kernels (the ModelOpt checkpoint's FP8-KV attention needs it, as gpt-oss's did); `bench/s1021_summarize.py` pools the rounds of several
+passes; `bench/results/s1021/profile.sh` takes both engines' per-kernel profiles.
+
+### 333.1 Serving (`bench/s16_serve.sh` through the gate, closed loop, ~250-token prompts, 128 output tokens, 3 rounds per server; two passes with the engine order reversed where 6 rounds are listed)
+
+Aggregate tok/s of every round, ratio of the medians, medians of TTFT p50 / ITL p50 / ITL p99 (ms):
+
+| model | streams | Sharplight tok/s | vLLM tok/s | **ratio** | SL TTFT / ITL p50 / p99 | vLLM TTFT / ITL p50 / p99 | §329 |
+|---|---:|---|---|---:|---|---|---:|
+| Qwen3-8B-FP8 | 16 | 1621 / 1607 / 1607 | 1788 / 1783 / 1770 / 1739 / 1736 / 1728 | **0.92** | 54 / 8.5 / 17.5 | 160 / 7.8 / 9.2 | 0.95 |
+| Qwen3-8B-FP8 | 64 | 4114 / 4111 / 4084 | 4232 / 4192 / 4178 / 4123 / 4097 / 4055 | **0.99** | 173 / 10.5 / 86.2 | 518 / 10.5 / 49.5 | 1.02 |
+| Llama-3.1-8B bf16 | 16 | 1208 / 1198 / 1196 / 1193 / 1166 / 1149 | 1162 / 1154 / 1141 / 1142 / 1134 / 1126 | **1.05** | 68 / 11.5 / 23.8 | 259 / 12.0 / 13.8 | 1.03 |
+| Llama-3.1-8B bf16 | 64 | 2828 / 2794 / 2774 / 2683 / 2754 / 2690 | 2854 / 2847 / 2832 / 2820 / 2786 / 2765 | **0.98** | 269 / 15.3 / 133.8 | 724 / 14.6 / 24.4 | 0.97 |
+| gpt-oss-20b | 16 | 2141 / 1960 / 2206 / 2211 / 2259 / 2261 | 2171 / 2222 / 2228 / 2168 / 2200 / 2212 | **1.00** | 63 / 5.9 / 31.2 | 147 / 6.1 / 7.7 | 1.03 |
+| gpt-oss-20b | 64 | 4249 / 4909 / 4895 / 4875 / 4910 / 4893 | 5056 / 4989 / 4949 / 4986 / 5041 / 4921 | **0.98** | 145 / 8.9 / 72.2 | 409 / 8.5 / 26.5 | 0.96 |
+| Qwen3-8B NVFP4 ModelOpt (vLLM: FP8 KV) | 16 | 2386 / 2434 / 2405 / 2379 / 2433 / 2424 | 1902 / 1905 / 1899 | **1.27** | 52 / 5.5 / 27.7 | 81 / 7.8 / 10.1 | 0.93 |
+| the same | 64 | 5097 / 4885 / 4506 / 5092 / 5092 / 5067 | 5754 / 5733 / 5539 | **0.89** | 138 / 8.6 / 68.8 | 274 / 8.6 / 27.6 | 0.75 |
+| Qwen3-8B NVFP4 RedHat | 16 | 2347 / 2342 / 2397 / 2408 / 2450 / 2387 | 1792 / 1789 / 1782 | **1.34** | 53 / 5.5 / 27.6 | 86 / 8.2 / 10.8 | 0.97 |
+| the same | 64 | 4977 / 5119 / 5114 / 5049 / 5141 / 5004 | 5205 / 5212 / 5143 | **0.98** | 137 / 8.6 / 68.4 | 270 / 9.7 / 23.4 | 0.85 |
+| Qwen3-30B-A3B NVFP4 (MoE) | 16 | 1962 / 2088 / 1997 / 1955 / 2065 / 2094 | 1732 / 1742 / 1713 / 1729 / 1735 / 1706 | **1.17** | 64 / 6.5 / 32.8 | 104 / 8.5 / 10.3 | 1.01 |
+| the same | 64 | 3871 / 3883 / 3890 / 3878 / 3931 / 3900 | 4324 / 4260 / 4262 / 4221 / 4254 / 4141 | **0.91** | 158 / 12.0 / 78.3 | 311 / 12.3 / 19.5 | 0.82 |
+| Qwen3.8-27B-FP8 (hybrid) | 1 | 46 / 46 / 46 | 47 / 47 / 46 | **0.98** | 55 / 21.5 / 24.0 | 59 / 21.1 / 23.7 | 0.81 |
+| the same | 4 | 154 / 153 / 155 | 163 / 164 / 164 | **0.94** | 112 / 24.6 / 55.1 | 185 / 23.1 / 25.6 | 0.82 |
+| the same | 16 | 471 / 473 / 474 | 546 / 547 / 547 | **0.86** | 138 / 28.1 / 69.6 | 598 / 24.7 / 27.4 | 0.69 |
+| the same | 64 | 1057 / 1062 / 1065 | 1144 / 1131 / 1146 | **0.93** | 740 / 39.7 / 353.8 | 1712 / 38.1 / 44.0 | 0.77 |
+
+Qwen3-8B-FP8 has one Sharplight pass (the first pass's cell found another agent's orphaned llama-server and did not start; it was stopped).
+The ITL tail stays where §329 put it (p99 2-8x vLLM's, TTFT 0.3-0.6x; #1024).
+
+Text check (`TEXT_CHECK`, batched greedy against single requests): no garbage on any dense server. Batch invariance differs: Qwen3-8B-FP8 on
+Sharplight and the ModelOpt checkpoint on vLLM give 16/16 and 64/64 identical texts, but Sharplight's NVFP4 servers 0/16 and 0-2/64 (fluent texts that
+part after 2-28 words; #1110). The MoE fails the garbage heuristic on **both** engines (and in each pass): its single-request text for one prompt is
+itself a " 1. 2. 3." repetition, which every batched variant repeats too. vLLM's gpt-oss-20b failed it once (one batched text of 16).
+
+### 333.2 Prefill and decode (`bench/s42_gap.sh` through the gate, single stream, tok/s, median of 5)
+
+| model | pp512 | pp2048 | pp8192 | tg after 512 / at depth 16 | tg at depth 8192 |
+|---|---|---|---|---|---|
+| Qwen3-8B NVFP4 ModelOpt | 28685 / 27505 = **1.04** | 30915 / 40951 = **0.75** | 24419 / 33065 = **0.74** | 215 / 126 = 1.71 | 186 / 122 = 1.53 |
+| Qwen3-8B NVFP4 RedHat | 29449 / 33361 = **0.88** | 31174 / 41865 = **0.74** | 24646 / 31667 = **0.78** | 219 / 123 = 1.79 | 187 / 113 = 1.65 |
+| Qwen3-30B-A3B NVFP4 | 20093 / 23694 = **0.85** | 25316 / 37336 = **0.68** | 19965 / 26461 = **0.75** | 342 / 144 = 2.36 | 290 / 137 = 2.11 |
+| Qwen3.8-27B-FP8 | 6198 / 6174 = 1.00 | 6570 / 7110 = **0.92** | 6244 / 7050 = **0.89** | 47 / 47 = 1.00 | 46 / 46 = 1.00 |
+
+(Sharplight / vLLM. vLLM's single-stream FP4 decode on its CUTLASS W4A4 GEMMs is slow; that is vLLM's backend choice here, FlashInfer's FP4
+GEMMs did not build on this machine in §106.6 and were not retried.)
+
+### 333.3 Where the points below 0.95x go, per kernel
+
+`bench/results/s1021/profile.sh <name> <dir>`: Sharplight `BatchBench --profile` (serialized launches with event timing, 20 steps; the step time is
+the unprofiled GPU minimum) against `bench/s54_vllm_decode_profile.py` (torch profiler, warm run; its annotated step range leaves out the LM head
+and sampling). Decode: N sequences 256 tokens deep, random-word prompts, chosen tokens fed back. Prompt: 8 prompts of 256 tokens in one 2,048-row
+step (vLLM split the dense NVFP4 one into 1,280 + 768 rows and the MoE one into 1,792 rows).
+
+* **NVFP4 dense, 64 streams (0.89x ModelOpt) and prefill 0.74-0.78x → the FP4 prompt GEMM (#1106).** The 64-row decode step is ahead
+  (GPU 7.49 ms against vLLM's 8.02 ms with its FP8 KV cache; our f16-cache attention 1.98 ms against 1.27 ms is the only kernel behind, #1023),
+  so the serving deficit is in the prompt rows of mixed steps. Per 2,048-row prompt step: FP4 GEMMs 49.2 ms (gate/up dual 25.4, down 12.1,
+  q/k/v 7.3, o 4.4) against CUTLASS's 31.9 ms for vLLM's two smaller steps (1.54x); FP4 quantize launches 4.0 vs ~1.6 ms (fused into
+  vLLM's norms); step 62.9 vs 43.2 ms.
+* **NVFP4 MoE, 64 streams (0.91x) and prefill 0.68-0.75x → the expert GEMMs (#1107).** The down projection `matmul-id [128x768→2048]` runs
+  the dequantizing `gemm_cm2`, not the FP4 MMA. 64-row decode step 12.85 vs 11.09 ms: experts 89.6 + 66.0 = 155.6 µs per layer against vLLM's
+  grouped CUTLASS 2 × 47.4 = 94.8 µs. Prompt step 70.9 ms (2,048 rows) vs 40.95 ms (1,792 rows): experts 43.8 vs 15.4 ms.
+* **Qwen3.8-27B-FP8, 64 streams (0.93x) and prefill 0.89-0.92x → the chunked delta rule (#1108).** The 64-row decode step is level: FP8 GEMMs
+  20.0 vs 20.0 ms, `delta_rule` 11.3 vs vLLM's packed recurrent kernel 11.4 ms (each ~30 % of the step); step 36.4 ms with the LM head vs
+  35.6 ms without. Per 2,048-row prompt step (331.5 vs 268.0 ms): FP8 GEMMs at par (237.2 vs 233.7 ms with vLLM's SiLU·mul quantize), the
+  chunked delta rule 29.9 ms (`delta_chunk_state` 19.8, `_prep` 8.8, `_qk` 1.3) against FlashInfer's fused sm_120 GDN kernel's 7.2 ms (4.2x),
+  norms / gates / conv 20.5 vs ~9 ms.
+* **16 streams: Qwen3-8B-FP8 0.92x, Qwen3.8-27B-FP8 0.86x → FP8 GEMMs at 16 rows (#1109).** The 16-row decode step's FP8 GEMMs per layer:
+  8B 171.5 µs (~1.13 TB/s of weights) against vLLM's 147.6 µs (~1.31 TB/s); 27B 20.7 vs 18.0 ms per step. The dual gate/up and the fused
+  q/k/v products run `gemm_fp8_native` at that size, the single ones `gemm_fp8_decode`. The 27B's delta rule is at par there (1.9 vs 1.9 ms).
+
+### 333.4 Reading
+
+* §106.6's 64-stream NVFP4 gap and §28.6's hybrid gap were mostly old builds: both moved by 0.1-0.2, and NVFP4 at 16 streams is now well ahead.
+* All remaining points below 0.95x come down to four kernels, three of them in prompt rows (FP4 dense GEMM, FP4 MoE experts, chunked delta rule)
+  and one at 16 decode rows (FP8 GEMM tiles). Decode steps at 64 rows are level or ahead on all three re-measured families.
+* The 8B points after #270 sit within ±5 % (0.98-1.05x) except Qwen3-8B-FP8 at 16 streams (0.92x, one pass), which #1109 explains.
+
+### 333.5 Reproduce
+
+```bash
+export OUT_ROOT=$PWD/bench/results/s1021 MAX_LOAD=16 M=~/models/hfsnap   # nvidia/Qwen3-8B-FP4, RedHatAI/Qwen3-8B-NVFP4, RedHatAI/Qwen3-30B-A3B-NVFP4 there
+VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6 --linear-backend cutlass --moe-backend cutlass" JIT_MODELS=q8nvfp4 \
+  MODELS="q8nvfp4=$M/Qwen3-8B-FP4 q8nvfp4rh=$M/Qwen3-8B-NVFP4 q30nvfp4=$M/Qwen3-30B-A3B-NVFP4" bench/s234_gate.sh serve serve_nvfp4   # + ENGINES="vllm sharplight" … serve_nvfp4_b
+VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6" bench/s234_gate.sh serve serve_8b                                                 # + ENGINES="vllm sharplight" … serve_8b_b
+VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6" CONCS="1 4 16 64" MODELS="qwen38-27b-fp8=$HOME/models/hf/Qwen3.8-27B-FP8" bench/s234_gate.sh serve serve_27b
+VLLM_ARGS="--gpu-util 0.6 --linear-backend cutlass --moe-backend cutlass" JIT_MODELS=q8nvfp4 MODELS="…the three FP4 pairs…" bench/s234_gate.sh gap gap_nvfp4
+VLLM_ARGS="--gpu-util 0.6" MODELS="qwen38-27b-fp8=…" bench/s234_gate.sh gap gap_27b
+python3 bench/s1021_summarize.py bench/results/s1021/serve_nvfp4 bench/results/s1021/serve_nvfp4_b
+python3 bench/s42_summarize.py bench/results/s1021/gap_nvfp4 q8nvfp4:vllm:nvfp4 q8nvfp4rh:vllm:nvfp4 q30nvfp4:vllm:nvfp4
+bench/results/s1021/profile.sh q8nvfp4 $M/Qwen3-8B-FP4 --gpu-util 0.6 --linear-backend cutlass --moe-backend cutlass   # ROWS=16 for 16-row decode
+```
