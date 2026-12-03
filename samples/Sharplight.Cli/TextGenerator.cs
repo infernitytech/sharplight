@@ -1,17 +1,17 @@
 using System.Diagnostics;
+using Sharplight.Cli.Diagnostics;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Samples;
 using Sharplight.Templating;
-using Sharplight.Vision;
 
 namespace Sharplight.Cli;
 
 /// <summary>
-/// Generates text for a prompt (optionally with images) and streams it to the console with timing statistics. With speculative
-/// decoding (<see cref="GenerationSettings.DraftTokens"/>) the text prompt runs through a one-slot <see cref="InferenceEngine"/>
-/// whose decoder verifies the drafts.
+/// Generates text for a text prompt through a one-slot <see cref="InferenceEngine"/> (text only: no vision or audio tower) and streams it to the
+/// console with timing statistics; with speculative decoding (<see cref="GenerationSettings.DraftTokens"/>) its decoder verifies the drafts.
+/// Prompts with images, recordings or videos go through <see cref="MediaChat"/>.
 /// </summary>
 internal sealed class TextGenerator
 {
@@ -27,29 +27,7 @@ internal sealed class TextGenerator
         _settings = settings;
     }
 
-    public void Run(IReadOnlyList<RgbImage> images, TextWriter output, TextWriter log, CancellationToken cancellationToken)
-    {
-        if (_settings.DraftTokens > 0 && images.Count == 0)
-        {
-            RunSpeculative(output, log, cancellationToken);
-            return;
-        }
-
-        using var vision = images.Count > 0 ? _loaded.Model.CreateVisionEncoder() : null;
-        var generator = new Generator(_loaded.Session, _loaded.Model.Tokenizer, vision);
-        var options = CreateOptions();
-
-        foreach (var token in StartGeneration(generator, vision, images, options, output))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            output.Write(token.Text);
-        }
-
-        output.WriteLine();
-        PrintStatistics(generator, images.Count, log);
-    }
-
-    private void RunSpeculative(TextWriter output, TextWriter log, CancellationToken cancellationToken)
+    public void Run(TextWriter output, TextWriter log, CancellationToken cancellationToken)
     {
         var model = _loaded.Model;
         int drafts = _settings.DraftTokens;
@@ -67,10 +45,10 @@ internal sealed class TextGenerator
         else
         {
             output.Write(_settings.Prompt);
-            prompt = model.Tokenizer.Encode(_settings.Prompt);
+            prompt = model.Tokenizer.Encode(_settings.Prompt, addSpecial: true, parseSpecial: true);
         }
 
-        // One text-only slot (no vision / audio tower loaded) speculating with the model's draft head or n-gram drafts.
+        // One text-only slot (no vision / audio tower loaded), speculating with the model's draft head or n-gram drafts when asked to.
         using var engine = model.CreateEngine(new ChatModelOptions
         {
             Slots = 1,
@@ -79,7 +57,7 @@ internal sealed class TextGenerator
             RgbImage = false,
             AudioInput = false,
         });
-        if (!engine.Speculates)
+        if (drafts > 0 && !engine.Speculates)
         {
             log.WriteLine("speculative decoding is not available for this model; decoding without it");
         }
@@ -113,40 +91,30 @@ internal sealed class TextGenerator
         output.WriteLine();
         var total = sw.Elapsed;
         var prefill = firstToken ?? total;
-        var m = engine.GetMetrics();
         double decodeSeconds = (total - prefill).TotalSeconds;
-        log.WriteLine(
-            $"prompt: {usage.PromptTokens} tok in {prefill.TotalMilliseconds:F0} ms ({usage.PromptTokens / Math.Max(1e-9, prefill.TotalSeconds):F1} tok/s)"
-            + $" | generated: {usage.CompletionTokens} tok, {Math.Max(0, usage.CompletionTokens - 1) / Math.Max(1e-9, decodeSeconds):F2} tok/s"
-            + $" | {(mtp ? "mtp" : "n-gram")} drafts: {m.AcceptedDraftTokens}/{m.DraftTokens} accepted ({m.DraftAcceptanceRate:P0})");
-    }
-
-    private TextGenerationOptions CreateOptions()
-    {
-        float temperature = _settings.Temperature;
-        return new TextGenerationOptions
+        string statistics = $"prompt: {usage.PromptTokens} tok in {prefill.TotalMilliseconds:F0} ms ({usage.PromptTokens / Math.Max(1e-9, prefill.TotalSeconds):F1} tok/s)"
+            + $" | generated: {usage.CompletionTokens} tok, {Math.Max(0, usage.CompletionTokens - 1) / Math.Max(1e-9, decodeSeconds):F2} tok/s";
+        if (drafts > 0)
         {
-            MaxTokens = _settings.MaxNewTokens,
-            ReasoningEffort = _settings.ReasoningEffort,
-            Sampling = temperature <= 0 ? SamplingOptions.Greedy : new SamplingOptions { Temperature = temperature, Seed = SamplingSeed },
-        };
-    }
-
-    private IEnumerable<GeneratedToken> StartGeneration(Generator generator, VisionEncoder? vision, IReadOnlyList<RgbImage> images, TextGenerationOptions options, TextWriter output)
-    {
-        if (images.Count > 0)
-        {
-            return generator.Generate(RenderImageChat(_loaded, _settings, images.Count, vision!.ImageToken), images, options);
+            var m = engine.GetMetrics();
+            statistics += $" | {(mtp ? "mtp" : "n-gram")} drafts: {m.AcceptedDraftTokens}/{m.DraftTokens} accepted ({m.DraftAcceptanceRate:P0})";
         }
 
-        if (_settings.UseChatTemplate)
-        {
-            var promptIds = RenderChatPrompt(output);
-            return generator.Generate(promptIds, options);
-        }
+        log.WriteLine(statistics);
+    }
 
-        output.Write(_settings.Prompt);
-        return generator.Generate(_settings.Prompt, options);
+    /// <summary>
+    /// What <c>--trace</c> decodes: the chat template's text with images (<see cref="RenderImageChat"/>), the chat template's text
+    /// (<c>--chat</c>, which emits BOS itself) or the plain prompt.
+    /// </summary>
+    public static GreedyTraceSettings TraceSettings(LoadedModel loaded, GenerationSettings settings, int imageCount)
+    {
+        return new GreedyTraceSettings(
+            imageToken => imageToken is not null ? RenderImageChat(loaded, settings, imageCount, imageToken)
+                : settings.UseChatTemplate ? RenderChat(loaded, settings.Prompt) : settings.Prompt,
+            AddSpecialTokens: !settings.UseChatTemplate,
+            settings.MaxNewTokens,
+            settings.ReasoningEffort);
     }
 
     /// <summary>
@@ -154,7 +122,7 @@ internal sealed class TextGenerator
     /// string content only (Qwen2 chatml of MiniCPM-o 2.6 / MiniCPM-V 2.6, InternVL3) gets <paramref name="imageToken"/> in the text where the
     /// image parts were, as the serving path does (#136, #779).
     /// </summary>
-    internal static string RenderImageChat(LoadedModel loaded, GenerationSettings settings, int imageCount, string imageToken)
+    private static string RenderImageChat(LoadedModel loaded, GenerationSettings settings, int imageCount, string imageToken)
     {
         // The template turns each image part into the model's placeholder tokens.
         var template = new ChatTemplate(RequireChatTemplate(loaded), bosToken: "", eosToken: "");
@@ -179,7 +147,7 @@ internal sealed class TextGenerator
     }
 
     /// <summary>The model's chat template applied to one user message, with the generation prompt.</summary>
-    internal static string RenderChat(LoadedModel loaded, string prompt)
+    private static string RenderChat(LoadedModel loaded, string prompt)
     {
         var tokenizer = loaded.Model.Tokenizer;
         string? TokenText(int? id) => id is { } tokenId ? tokenizer.TokenString(tokenId) : null;
@@ -190,17 +158,5 @@ internal sealed class TextGenerator
     private static string RequireChatTemplate(LoadedModel loaded)
     {
         return loaded.Model.ChatTemplate ?? throw new SampleException(NoChatTemplateMessage);
-    }
-
-    private static void PrintStatistics(Generator generator, int imageCount, TextWriter log)
-    {
-        var stats = generator.LastStats!;
-        log.WriteLine(
-            $"prompt: {stats.PromptTokens} tok in {stats.PrefillTime.TotalMilliseconds:F0} ms ({stats.PrefillTokensPerSecond:F1} tok/s)"
-            + $" | generated: {stats.GeneratedTokens} tok, {stats.DecodeTokensPerSecond:F2} tok/s");
-        if (imageCount > 0)
-        {
-            log.WriteLine($"images: {imageCount} preprocessed and encoded in {generator.LastImageTime.TotalMilliseconds:F0} ms");
-        }
     }
 }

@@ -1,0 +1,56 @@
+01:39:40 serve base sharplight qwen3-8b-fp8 try 1
+rc=0
+foreign mean max secs: 2.6 28 44
+01:41:01 serve base sharplight llama-3.1-8b-bf16 try 1
+rc=0
+foreign mean max secs: 1.0 19 62
+ALLDONE
+01:42:37 serve minstep0 sharplight qwen3-8b-fp8 try 1
+rc=0
+foreign mean max secs: 1.6 14 43
+01:43:56 serve minstep0 sharplight llama-3.1-8b-bf16 try 1
+rc=0
+foreign mean max secs: 2.0 30 62
+ALLDONE
+01:45:31 serve wave4k sharplight qwen3-8b-fp8 try 1
+rc=0
+foreign mean max secs: 2.3 23 44
+01:46:51 serve wave4k sharplight llama-3.1-8b-bf16 try 1
+rc=0
+foreign mean max secs: 2.2 20 62
+ALLDONE
+01:48:29 serve wave8k sharplight qwen3-8b-fp8 try 1
+rc=0
+foreign mean max secs: 2.6 14 43
+01:49:49 serve wave8k sharplight llama-3.1-8b-bf16 try 1
+rc=0
+foreign mean max secs: 1.4 19 63
+ALLDONE
+01:51:28 serve itl12 sharplight qwen3-8b-fp8 try 1
+rc=0
+foreign mean max secs: 1.3 16 67
+01:53:15 serve itl12 sharplight llama-3.1-8b-bf16 try 1
+rc=0
+foreign mean max secs: 1.4 19 187
+ALLDONE
+01:56:59 serve itl16 sharplight qwen3-8b-fp8 try 1
+rc=0
+foreign mean max secs: 2.2 22 52
+01:58:28 serve itl16 sharplight llama-3.1-8b-bf16 try 1
+rc=0
+foreign mean max secs: 0.5 14 93
+ALLDONE
+02:00:35 serve itl20 sharplight qwen3-8b-fp8 try 1
+rc=0
+foreign mean max secs: 2.8 27 46
+02:01:57 serve itl20 sharplight llama-3.1-8b-bf16 try 1
+rc=0
+foreign mean max secs: 1.8 18 69
+ALLDONE
+02:03:40 serve itl30 sharplight qwen3-8b-fp8 try 1
+rc=0
+foreign mean max secs: 0.6 9 44
+02:04:59 serve itl30 sharplight llama-3.1-8b-bf16 try 1
+rc=0
+foreign mean max secs: 0.8 10 63
+ALLDONE
