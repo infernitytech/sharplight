@@ -9,7 +9,8 @@ namespace Sharplight.Import.CosyVoice;
 /// Names the parameters of the release's ONNX exports (the S3 tokenizer v3 and CAM++) by the module path of the node that reads them: the exporter
 /// gives folded and transposed tensors generated names (<c>onnx::MatMul_3998</c>), but its node names keep the PyTorch module path
 /// (<c>/blocks.0/attn/query/MatMul</c>, <c>/head/layer1/layer1.0/conv1/Conv</c>). MatMul weights are stored <c>[in, out]</c> and are transposed to the
-/// <c>[out, in]</c> layout of a linear layer; convolutions with a batch norm folded in by the exporter keep the bias it produced.
+/// <c>[out, in]</c> layout of a linear layer; convolutions with a batch norm folded in by the exporter keep the bias it produced; fused
+/// <c>LayerNormalization</c> nodes give their scale and bias.
 /// </summary>
 internal static class CosyVoiceOnnxMapping
 {
@@ -38,6 +39,11 @@ internal static class CosyVoiceOnnxMapping
             switch (node.OpType)
             {
                 case "Conv":
+                    AddGenerated(result, module + ".weight", node.Inputs.ElementAtOrDefault(1), transpose: false);
+                    AddGenerated(result, module + ".bias", node.Inputs.ElementAtOrDefault(2), transpose: false);
+                    break;
+                case "LayerNormalization":
+                    // The S3 tokenizer v2 export (speech_tokenizer_v2_25hz.onnx) keeps its LayerNorms as one node; v3's are decomposed (Mul / Add).
                     AddGenerated(result, module + ".weight", node.Inputs.ElementAtOrDefault(1), transpose: false);
                     AddGenerated(result, module + ".bias", node.Inputs.ElementAtOrDefault(2), transpose: false);
                     break;

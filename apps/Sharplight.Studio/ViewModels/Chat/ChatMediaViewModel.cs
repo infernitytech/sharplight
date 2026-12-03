@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Threading.Channels;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Sharplight.ImageGeneration;
 using Sharplight.Imaging;
@@ -8,6 +10,7 @@ using Sharplight.Speech;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services;
 using Sharplight.Studio.Services.Audio;
+using Sharplight.Studio.Services.Runtime;
 using Sharplight.Studio.ViewModels.Inference;
 
 namespace Sharplight.Studio.ViewModels.Chat;
@@ -137,7 +140,7 @@ internal sealed partial class ChatMediaViewModel : ObservableObject
     /// <summary>The resident image-generation models and the chosen one (the <c>/image</c> command).</summary>
     public ModelPickerViewModel Painters { get; }
 
-    /// <summary>Read every finished answer aloud.</summary>
+    /// <summary>Read every answer aloud while it is generated.</summary>
     [ObservableProperty]
     public partial bool ReadAloud { get; set; }
 
@@ -292,6 +295,108 @@ internal sealed partial class ChatMediaViewModel : ObservableObject
             }
 
             speech.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Starts reading an answer aloud while it is generated (Read aloud on): feed its content into the returned <see cref="SpokenAnswer"/> as it
+    /// streams, and each sentence is synthesized and played as soon as it is complete, in one playback (Stop, or the next answer, ends it).
+    /// The chat model's own voice is preferred when it has one (<see cref="ModelCapabilities.SpeechOutput"/>); otherwise the chosen speech-synthesis
+    /// model reads with the chosen voice. Replaces what is being read.
+    /// </summary>
+    /// <param name="chatModel">The model that writes the answer, or null.</param>
+    /// <param name="notice">Receives a problem to show the user, or null.</param>
+    /// <returns>The answer to feed, or null when nothing can read it (no synthesis model, no voice of its own, no audio device).</returns>
+    public SpokenAnswer? BeginSpeaking(ILoadedModel? chatModel, Action<string?> notice)
+    {
+        var own = chatModel is not null && chatModel.Capabilities.HasFlag(ModelCapabilities.SpeechOutput) ? chatModel : null;
+        var chosen = Synthesizers.SelectedModel?.Model;
+        if (own is null && chosen is null)
+        {
+            return null;
+        }
+
+        if (!_services.Player.IsAvailable)
+        {
+            notice(_services.Player.Description);
+            return null;
+        }
+
+        StopSpeaking();
+        string? voice = SelectedVoice == DefaultVoice ? null : SelectedVoice;
+        var speech = new CancellationTokenSource();
+        _speech = speech;
+        IsSpeaking = true;
+        _services.Player.Hub.Claim(this, StopSpeaking);
+        var answer = new SpokenAnswer(speech);
+        answer.Playback = PlayAnswerAsync(answer, own, chosen, voice, speech, notice);
+        return answer;
+    }
+
+    private async Task PlayAnswerAsync(SpokenAnswer answer, ILoadedModel? own, ILoadedModel? chosen, string? voice, CancellationTokenSource speech, Action<string?> notice)
+    {
+        try
+        {
+            await Task.Run(async () =>
+            {
+                var (lease, ownVoice) = await AcquireVoiceAsync(own, chosen, speech.Token).ConfigureAwait(false);
+                using (lease)
+                {
+                    // The chosen voice belongs to the chosen synthesis model; the chat model speaks with its own default.
+                    var options = ownVoice || voice is null ? null : new SpeechSynthesisOptions { Voice = voice };
+                    await _services.Player.PlayStreamAsync(SynthesizeSentencesAsync(lease.Client, answer.Sentences, options, speech.Token), speech.Token).ConfigureAwait(false);
+                }
+            }, CancellationToken.None);
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopped by the user, replaced by another answer, or the answer failed.
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            notice($"The answer could not be read aloud: {error.GetBaseException().Message}");
+        }
+        finally
+        {
+            answer.Cancel();
+            if (ReferenceEquals(_speech, speech))
+            {
+                _speech = null;
+                IsSpeaking = false;
+                _services.Player.Hub.Release(this);
+            }
+
+            speech.Dispose();
+        }
+    }
+
+    // The chat model's own synthesizer when it serves one, else the chosen synthesis model's.
+    private static async Task<(TaskClientLease<ISpeechSynthesizer> Lease, bool Own)> AcquireVoiceAsync(ILoadedModel? own, ILoadedModel? chosen, CancellationToken cancellationToken)
+    {
+        if (own is not null)
+        {
+            try
+            {
+                return (await own.AcquireClientAsync<ISpeechSynthesizer>(cancellationToken).ConfigureAwait(false), true);
+            }
+            catch (NotSupportedException) when (chosen is not null)
+            {
+                // Its voice is not available (companions missing): read with the chosen model.
+            }
+        }
+
+        return (await chosen!.AcquireClientAsync<ISpeechSynthesizer>(cancellationToken).ConfigureAwait(false), false);
+    }
+
+    private static async IAsyncEnumerable<Sharplight.Audio.AudioBuffer> SynthesizeSentencesAsync(ISpeechSynthesizer synthesizer, ChannelReader<string> sentences,
+        SpeechSynthesisOptions? options, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (string sentence in sentences.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+        {
+            await foreach (var chunk in synthesizer.SynthesizeStreamingAsync(sentence, options, cancellationToken).ConfigureAwait(false))
+            {
+                yield return chunk;
+            }
         }
     }
 

@@ -20,6 +20,12 @@ internal sealed class FakeSynthesizer(string architecture = "outetts") : ISpeech
     /// <summary>Blocking work per step (a stand-in for a graph run that holds its thread), or zero.</summary>
     public TimeSpan StepWork { get; set; }
 
+    /// <summary>
+    /// Streamed chunks carry their origin instead of a tone: two samples, the 1-based request number and the 0-based word number, so a test can
+    /// read the order of what was played.
+    /// </summary>
+    public bool LabelChunks { get; set; }
+
     /// <summary>Texts and options of every request.</summary>
     public List<(string Text, SpeechSynthesisOptions? Options, bool Streaming)> Requests { get; } = [];
 
@@ -35,13 +41,20 @@ internal sealed class FakeSynthesizer(string architecture = "outetts") : ISpeech
     public async IAsyncEnumerable<AudioBuffer> SynthesizeStreamingAsync(string text, SpeechSynthesisOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        Requests.Add((text, options, true));
-        foreach (var word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        int request;
+        lock (Requests)
+        {
+            Requests.Add((text, options, true));
+            request = Requests.Count;
+        }
+
+        string[] words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < words.Length; i++)
         {
             await Task.Yield();
             cancellationToken.ThrowIfCancellationRequested();
             SlowWork.Block(StepWork);
-            yield return Tone(0.2);
+            yield return LabelChunks ? new AudioBuffer(new float[] { request, i }, SampleRate) : Tone(0.2);
         }
     }
 

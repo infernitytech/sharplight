@@ -98,7 +98,10 @@ internal static class ChatAudioOutput
                 throw ApiException.BadRequest(e.Message, "audio.voice");
             }
 
-            return new Speaker(null, null, new SpeechSynthesisOptions { Voice = answer.Voice }, request.Format, ServerAudioFiles.Encoder(http), answer);
+            return new Speaker(null, null, new SpeechSynthesisOptions { Voice = answer.Voice }, request.Format, ServerAudioFiles.Encoder(http), answer)
+            {
+                Usage = SharplightRequestFeature.Of(http),
+            };
         }
 
         var models = http.RequestServices.GetService<AudioApiOptions>() ?? new AudioApiOptions();
@@ -109,7 +112,10 @@ internal static class ChatAudioOutput
         }
 
         var (synthesizer, lease) = await AudioApi.AcquireSynthesizerAsync(http, models, name, "audio.model");
-        return new Speaker(synthesizer, lease, new SpeechSynthesisOptions { Voice = request.Voice }, request.Format, ServerAudioFiles.Encoder(http));
+        return new Speaker(synthesizer, lease, new SpeechSynthesisOptions { Voice = request.Voice }, request.Format, ServerAudioFiles.Encoder(http))
+        {
+            Usage = SharplightRequestFeature.Of(http),
+        };
     }
 
     /// <summary>The chat request with the model's own voice attached (<see cref="ChatRequest.Speech"/>), unchanged for a synthesizer.</summary>
@@ -149,6 +155,7 @@ internal static class ChatAudioOutput
             mono = result.Audio.ToMono();
         }
 
+        speaker.Usage?.AddOutputAudio(mono.Duration);
         string data;
         if (speaker.Format == "wav")
         {
@@ -180,7 +187,7 @@ internal static class ChatAudioOutput
         var sentences = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var speech = speaker.Answer is { } own
-            ? Task.Run(() => ForwardAsync(own, output.Writer, stop.Token), CancellationToken.None)
+            ? Task.Run(() => ForwardAsync(own, speaker, output.Writer, stop.Token), CancellationToken.None)
             : Task.Run(() => SpeakSentencesAsync(sentences.Reader, output.Writer, speaker, stop.Token), CancellationToken.None);
         var producer = Task.Run(async () =>
         {
@@ -246,11 +253,13 @@ internal static class ChatAudioOutput
     }
 
     /// <summary>The model's own voice: its chunks as they are decoded (after the text is complete).</summary>
-    private static async Task ForwardAsync(ChatSpokenAnswer answer, ChannelWriter<object> output, CancellationToken cancellationToken)
+    private static async Task ForwardAsync(ChatSpokenAnswer answer, Speaker speaker, ChannelWriter<object> output, CancellationToken cancellationToken)
     {
         await foreach (var chunk in answer.ReadAudioAsync(cancellationToken))
         {
-            output.TryWrite(new AudioChunk(chunk.ToMono()));
+            var mono = chunk.ToMono();
+            speaker.Usage?.AddOutputAudio(mono.Duration);
+            output.TryWrite(new AudioChunk(mono));
         }
     }
 
@@ -262,7 +271,9 @@ internal static class ChatAudioOutput
             {
                 if (chunk.Samples.Length > 0)
                 {
-                    output.TryWrite(new AudioChunk(chunk.ToMono()));
+                    var mono = chunk.ToMono();
+                    speaker.Usage?.AddOutputAudio(mono.Duration);
+                    output.TryWrite(new AudioChunk(mono));
                 }
             }
         }
@@ -284,6 +295,9 @@ internal static class ChatAudioOutput
     public sealed record Speaker(ISpeechSynthesizer? Synthesizer, IDisposable? Lease, SpeechSynthesisOptions Options, string Format, IAudioFileEncoder Encoder,
         ChatSpokenAnswer? Answer = null) : IDisposable
     {
+        /// <summary>The request's usage, which counts the spoken seconds as output audio, or <see langword="null"/> outside the server pipeline.</summary>
+        internal SharplightRequestFeature? Usage { get; init; }
+
         public void Dispose()
         {
             Answer?.Dispose();

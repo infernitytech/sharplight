@@ -5,13 +5,15 @@ using Sharplight.Tasks;
 namespace Sharplight.Architectures;
 
 /// <summary>
-/// A token2wav voice's prompt cache (<see cref="MiniCpmoToken2WavAdapter"/>'s <c>voices/{name}/*</c> attachments): the small parts read once, the
-/// estimator's keys and values read per evaluation from the attachment. Never changed; a <see cref="MiniCpmoToken2WavStream"/> starts from it.
+/// A token2wav voice's prompt cache: either a model's built-in voice (<see cref="MiniCpmoToken2WavAdapter"/>'s <c>voices/{name}/*</c> attachments; the
+/// small parts read once, the estimator's keys and values read per evaluation from the attachment) or one taken from a recording
+/// (<see cref="MiniCpmoToken2WavCloning"/>; every part in memory). Never changed; a <see cref="MiniCpmoToken2WavStream"/> starts from it.
 /// </summary>
 internal sealed class MiniCpmoToken2WavVoice
 {
     private const int HeadWidth = MiniCpmoToken2WavGraphs.Heads * 2 * MiniCpmoToken2WavGraphs.HeadDim;
-    private readonly IWeightSource _estimatorKv;
+    private readonly IWeightSource? _estimatorKv;
+    private readonly float[][]? _blockKv;
     private readonly float[] _estimatorConv;
     private readonly float[][] _layerCaches;
     private readonly int _blocks;
@@ -66,6 +68,33 @@ internal sealed class MiniCpmoToken2WavVoice
         }
     }
 
+    /// <summary>A voice from its parts in memory (the prompt pass's outputs, time-major).</summary>
+    /// <param name="speaker">The x-vector [192].</param>
+    /// <param name="lookaheadCache">The last two pre-lookahead rows [2, 512].</param>
+    /// <param name="upsampleCache">The last four upsampled rows [4, 512].</param>
+    /// <param name="layerCaches">Every conformer layer's keys | values [rows, heads, 128] (token-rate layers first: P rows, then 2P).</param>
+    /// <param name="blockKv">Every estimator block's keys | values [2P, heads, 128], indexed ((batch · steps) + step) · blocks + block.</param>
+    /// <param name="estimatorConv">Every estimator block's convolution rows [2, 1024] in the same order.</param>
+    /// <param name="promptTokens">The prompt's speech tokens P.</param>
+    /// <param name="blocks">Estimator blocks.</param>
+    /// <param name="steps">Euler steps.</param>
+    public MiniCpmoToken2WavVoice(float[] speaker, float[] lookaheadCache, float[] upsampleCache, float[][] layerCaches, float[][] blockKv, float[] estimatorConv,
+        int promptTokens, int blocks, int steps)
+    {
+        ArgumentOutOfRangeException.ThrowIfNotEqual(blockKv.Length, 2 * steps * blocks, nameof(blockKv));
+        ArgumentOutOfRangeException.ThrowIfNotEqual(estimatorConv.Length, 2 * steps * blocks * 4 * MiniCpmoToken2WavGraphs.Hidden, nameof(estimatorConv));
+        Speaker = speaker;
+        LookaheadCache = lookaheadCache;
+        UpsampleCache = upsampleCache;
+        _layerCaches = layerCaches;
+        _blockKv = blockKv;
+        _estimatorConv = estimatorConv;
+        _blocks = blocks;
+        _steps = steps;
+        PromptTokens = promptTokens;
+        PromptFrames = 2 * promptTokens;
+    }
+
     /// <summary>The x-vector [192].</summary>
     public float[] Speaker { get; }
 
@@ -97,8 +126,14 @@ internal sealed class MiniCpmoToken2WavVoice
         int length = PromptFrames * HeadWidth;
         const int width = 2 * MiniCpmoToken2WavGraphs.HeadDim;
         long index = (((long)batch * _steps) + step) * _blocks + block;
+        int convLength = 4 * MiniCpmoToken2WavGraphs.Hidden;
+        if (_blockKv is not null)
+        {
+            return ((float[])_blockKv[index].Clone(), _estimatorConv.AsSpan((int)(index * convLength), convLength).ToArray());
+        }
+
         var stored = new float[length];
-        _estimatorKv.Read(index * length * sizeof(float), MemoryMarshal.AsBytes(stored.AsSpan()));
+        _estimatorKv!.Read(index * length * sizeof(float), MemoryMarshal.AsBytes(stored.AsSpan()));
         var kv = new float[length];
         for (int h = 0; h < MiniCpmoToken2WavGraphs.Heads; h++)
         {
@@ -108,7 +143,6 @@ internal sealed class MiniCpmoToken2WavVoice
             }
         }
 
-        int convLength = 4 * MiniCpmoToken2WavGraphs.Hidden;
         return (kv, _estimatorConv.AsSpan((int)(index * convLength), convLength).ToArray());
     }
 
