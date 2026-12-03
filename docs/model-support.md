@@ -7198,6 +7198,7 @@ remember further back than any window: 0.14 relative RMS with 32 frames, 2.2e-2 
 
 Artifacts `models/tiny-moshi-tts-guidance-issue-1042.tar.gz` (into `~/models/s2s`; add the Mimi file as its description says) and `refs/moshi-tts-075b-ref-issue-1042.tar.gz`
 (the real model's references; the release's own files go beside them in `~/models/s2s/tts-0.75b-en-public`, `~/models/audio/jfk.wav` is whisper.cpp's sample).
+Catalog entry `kyutai-tts-0.75b-en-public` (pinned release files) and Studio's Speak page (guidance, recorded / saved voices): #1069.
 
 ### 45.4 Qwen2.5-Omni talker (2026-12-03, issue #1028)
 
