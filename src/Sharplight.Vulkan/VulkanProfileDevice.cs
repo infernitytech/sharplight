@@ -92,6 +92,7 @@ internal sealed class VulkanProfileDevice : IComputeDevice
     {
         var cache = options.CacheFor?.Invoke(this) ?? _ownArtifacts.For(this);
         var program = _code.Lower(segment, this, options, cache, out var kernels);
+        ActivationArenaLimit.Check(program, segment.Index, options, LargestWeightBuffer, Info.Name);
         foreach (var kernel in kernels)
         {
             _kernelNames.TryAdd(SlangCompiler.KernelKeyPrefix + kernel.CacheKey, $"{kernel.Name}:{kernel.EntryPoint}");

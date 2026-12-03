@@ -116,7 +116,11 @@ row set, the group's own launch, a materialized repeat).
   budget refuses such a load first. States are therefore not split. The arena exceeds the limit only at an explicit 8192 rows per pass;
   the automatic choice is 2048 rows (the automatic maximum) on phones: the rows-per-pass check compares the arena estimate
   (`PlacementPlanner.EstimateArena`, 1.1-1.25x the lowered arena here) with the limit. Before #1153 it compared the whole activation
-  bound (four largest outputs, with every row's logits) and stayed at the 512 floor. An explicit value above the limit should fail clearly (#1154). The 1 MiB limit of the tests fails on activations already.
+  bound (four largest outputs, with every row's logits) and stayed at the 512 floor. An explicit value above the limit fails clearly at compile time (#1154): after lowering a segment, the Vulkan and Metal
+  devices and their profile devices (`VulkanProfileDevice` / `MetalProfileDevice`, so precompiling for a phone profile reports it too)
+  compare the lowered arena with `LargestWeightBuffer` and throw `DeviceOutOfMemoryException` naming the arena, the rows per pass and the
+  largest that fits (the rows halved until the arena, which grows with the rows, is within the limit): Llama-3.2-3B at 8192 rows on
+  `vulkan:android-adreno` names 4096. The explicit value is not capped silently: a larger pass was asked for, and the error says what fits. The 1 MiB limit of the tests fails on activations already.
 - Metal reports `maxBufferLength` (or `DeviceMemoryLimits.MaxAllocation` / `SHARPLIGHT_LIMIT_MAX_ALLOCATION`) as
   `LargestWeightBuffer` (#758), so the same splits run on iOS-class devices; Metal profiles captured from a device use its
   `max_buffer_bytes`, known-family profiles have no limit.
