@@ -40,6 +40,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   each group is coded against its exact scale and the rescale sets gx = max scale / 448: keep the row maximum exact — power-of-two row scales
   with codes against the rounded scales cost 0.6 % PPL. **The CUDA provider loads a `.cu` source's first `.entry` only** (`CudaPtx.Parse`):
   one `extern "C"` kernel per file, or `CompileCuda(..., entryPoint)` silently runs the first one.
+- FP4 decode GEMM tiles (#1176, benchmarks §354): the 9-64-row tiles are bound by **blocks per SM** more than by instructions: #1106's 144-byte
+  activation rows let the dual 16-row tile (64 weight rows, 4 stages, 50,176 B) fit two blocks per SM (sm_120: 100 KB per SM, 1 KB reserved
+  per block), which cost 2 µs per [4096 → 12288] x 2 layer, while compiling out the persistent scaffolding (1,496 → 872 SASS instructions)
+  gained nothing. Sweep tile shapes (`NativeFp4Tile`) in isolation before touching kernel code; stage counts are erratic (3 stages
+  slower than 2 or 4 at the same tile). Rows past T are not copied: a clamped last row read by every block is an L2 hot spot.
 - NVFP4 MoE experts (#1107, benchmarks §346): every expert product above the matvec range runs `gemm_fp4_native.cu`'s `F4_MOE` form. Its
   single-product epilogue (router weights, expert bias rows) is the `NM_EPI1` / `NM_EPI_FIELDS` CUDA source of `gemm_moe_native.cu`
   (`ExpertSumEpilogueSource(cuda: true)`, `BiasEpilogueCudaSource`), so a new epilogue needs only that one CUDA form. Routing tiles: 16 / 32 / 128

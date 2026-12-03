@@ -207,9 +207,14 @@ internal sealed partial class GraphLowerer
     /// 64 rows 49 µs, 256 rows 100 µs, 2,048 rows 497 µs (415 TFLOPS). The prompt tiles run with tensor copies where the device has them
     /// (<paramref name="tma"/>, <see cref="NativeFp4TensorCopies"/>): four stages of 128 values of K, 128-row token tiles from 193 rows
     /// (RTX PRO 6000 Max-Q, dual [4096 → 12288] x 2: 256 rows 88 → 76 µs, 2,048 rows 563 → 545 µs; benchmarks.md section 348).
+    /// The dense dual form up to 16 rows takes 32-row weight tiles of two warps (16 outputs per block, three blocks per SM): RTX PRO 6000
+    /// Max-Q, dual [4096 → 12288] x 2 at 16 rows 48.1 → 42.2 µs (the 64-row tiles of four warps run two blocks per SM since #1106's
+    /// 144-byte activation rows and lost 2 µs against one per SM; benchmarks.md section 354). The expert-grouped form
+    /// (<paramref name="moe"/>) keeps the 64-row tiles.
     /// </summary>
-    private static (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) NativeFp4Tile(long rows, bool dual, bool tma = false) => rows switch
+    private static (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) NativeFp4Tile(long rows, bool dual, bool tma = false, bool moe = false) => rows switch
     {
+        <= 16 when dual && !moe => (16, 32, 1, 2, 4, 3),
         <= 16 => (16, dual ? 64 : 32, 1, 4, 4, dual ? 2 : 3),
         <= 32 => (32, 64, 1, 4, 4, 2),
         <= 64 => (64, 64, 2, 4, 4, 1),
@@ -375,7 +380,7 @@ internal sealed partial class GraphLowerer
         bool isDual = dual is not null;
         foreach (int bm in NativeFp4MoeTiles)
         {
-            var shape = NativeFp4Tile(bm, isDual);
+            var shape = NativeFp4Tile(bm, isDual, moe: true);
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("F4_BM", shape.Bm), ("F4_BN", shape.Bn), ("F4_WM", shape.Wm), ("F4_WN", shape.Wn),
                 ("F4_STAGES", shape.Stages), ("F4_MINB", shape.MinBlocks), ("F4_GS", w.Type == DataType.NVFP4_GS ? 1 : 0), ("DUAL", isDual ? 1 : 0), ("F4_MOE", 1),
                 ("EXPERT_BYTES", w.Type.ByteSize(k) * n + "ull"), ("S", slots), ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1));

@@ -25,7 +25,9 @@
 // codes are copied before the wait (no launch of a step writes them).
 //
 // F4_PERSIST: gridDim.x persistent blocks (a 1-D grid of at most the tile count) walk the tiles blockIdx.x, + gridDim.x, ... as one
-// pipeline over all their K steps, so a tile's first stages load under the previous tile's last products and store.
+// pipeline over all their K steps, so a tile's first stages load under the previous tile's last products and store. Without it a block
+// computes one tile in a plain loop over its K steps and stores after it: the persistent scaffolding (copy position, tile walk, store in
+// the loop) is compiled out (#1176). Activation rows past T are not copied (their products are never stored).
 //
 // F4_TMA (implies F4_PERSIST; prompt tiles, DeviceFeatures.TensorCopies, benchmarks.md sections 338 and 348): one thread of an extra
 // copy warp fills the stages by tensor copies (cp.async.bulk.tensor) instead of cp.async copies of every thread, and a stage holds 128
@@ -462,9 +464,8 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
     }
     __syncthreads();
     // One tile per block.
-    const f4n_u32 tiles = 1, stride = 1;
-    f4n_u32 cid = 0;
     auto xrow = [&](const F4nTile&, f4n_u32 r) { return xrows[r]; };
+    auto xlive = [&](const F4nTile&, f4n_u32) { return true; };
     auto yrow = [&](const F4nTile&, f4n_u32 r) { return yrows[r]; };
 #else
 #if F4_PERSIST
@@ -478,15 +479,20 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
     }
 #else
     // Grid x = token tiles, y = weight tiles; one tile per block.
-    const f4n_u32 gx = gridDim.x, gy = gridDim.y, tiles = gx * gy, stride = tiles;
-    f4n_u32 cid = blockIdx.y * gridDim.x + blockIdx.x;
+    const f4n_u32 gx = gridDim.x, gy = gridDim.y, cid = blockIdx.y * gridDim.x + blockIdx.x;
 #endif
     ct = f4n_tile(p, cid, gx, gy);
     auto xrow = [&](const F4nTile& t, f4n_u32 r) { return min(t.t0 + r, p.T - 1); };
+    // Rows past T are not copied (#1176): their products are never stored (each output row depends on its own A row only), and every
+    // block copying the clamped last row makes its bytes an L2 hot spot (dual [4096 -> 12288] x 2 in 16-row tiles of 32 weight rows,
+    // RTX PRO 6000: 9 rows 54.1 -> 41.8 µs, 12 rows 46.7 -> 42.0).
+    auto xlive = [&](const F4nTile& t, f4n_u32 r) { return t.t0 + r < p.T; };
     auto yrow = [&](const F4nTile& t, f4n_u32 r) { return t.t0 + r < p.T ? t.t0 + r : ~0u; };
 #endif
+#if F4_PERSIST
     // Steps of all this block's tiles: one pipeline over them.
     const f4n_u32 total = ((tiles - 1 - cid) / stride + 1) * nk;
+#endif
 
     // The weight bytes of step kb of tile t into stage s: 9 (NVFP4) or 10 (NVFP4_GS) 16-byte chunks per row. An NVFP4 step starting on
     // the second half of a sector lands 16 bytes into its row, so sector halves share a granule.
@@ -522,7 +528,7 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
         for (f4n_u32 i = 0; i < (F4_BM * 10 + F4_THREADS - 1) / F4_THREADS; i++)
         {
             f4n_u32 idx = tid + i * F4_THREADS;
-            if (idx < F4_BM * 10)
+            if (idx < F4_BM * 10 && xlive(t, idx / 10))
             {
                 f4n_u32 r = idx / 10, c = idx % 10, xr = xrow(t, r);
                 if (c < 8)
@@ -537,6 +543,7 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
         }
     };
 
+#if F4_PERSIST
     // The copy side's position: tile lt (id lid), step lkb.
     F4nTile lt = ct;
     f4n_u32 lid = cid, lkb = 0;
@@ -553,6 +560,7 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
 #endif
         }
     };
+#endif
 
     float acc[F4_FM][F4_FN][4];
 #pragma unroll
@@ -649,50 +657,50 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
 #pragma unroll
     for (int s = 0; s < F4_STAGES - 1; s++)
     {
+#if F4_PERSIST
         if (s < (int)total)
         {
             loadW(s, lkb, lt);
         }
         advance();
+#else
+        if (s < (int)nk)
+        {
+            loadW(s, s, ct);
+        }
+#endif
     }
+#if F4_PERSIST
     lt = ct;
     lid = cid;
     lkb = 0;
+#endif
 #if !F4_MOE
     asm volatile("griddepcontrol.wait;\n" ::: "memory");
 #endif
 #pragma unroll
     for (int s = 0; s < F4_STAGES - 1; s++)
     {
+#if F4_PERSIST
         if (s < (int)total)
         {
             loadX(s, lkb, lt);
         }
         advance();
+#else
+        if (s < (int)nk)
+        {
+            loadX(s, s, ct);
+        }
+#endif
         f4n_commit();
     }
 
 #endif
 
     const f4n_u32 g = lane >> 2, c4 = lane & 3;
-    f4n_u32 ckb = 0;
-    for (f4n_u32 it = 0; it < total; it++)
-    {
-#if F4_TMA
-        f4n_bar_wait(full + (it % F4_STAGES) * 8, (it / F4_STAGES) & 1);
-#else
-        f4n_wait<F4_STAGES - 2>();
-        __syncthreads();
-        if (it + F4_STAGES - 1 < total)
-        {
-            const f4n_u32 next = (it + F4_STAGES - 1) % F4_STAGES;
-            loadW(next, lkb, lt);
-            loadX(next, lkb, lt);
-            advance();
-        }
-        f4n_commit();
-#endif
-
+    // The products of step ckb of the current tile ct from stage it % F4_STAGES.
+    auto products = [&](f4n_u32 it, f4n_u32 ckb) {
         const f4n_u32 sa = f4n_smem(smem + (it % F4_STAGES) * F4_STAGE_BYTES);
         const f4n_u32 sx = sa + F4_BM * F4_XCODES, sb = sa + F4_BM * F4_XROW;
         // Shared-memory offsets of this lane's B rows within the stage's B tile (the NVFP4 shift is the same in every step of a row when
@@ -773,12 +781,9 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
             }
         }
 
-        if (++ckb < nk)
-        {
-            continue;
-        }
-
-        // The tile's last step: store it (the next tile's first copies are in flight) and move on.
+    };
+    // The store of the current tile ct.
+    auto store = [&]() {
         // The weight rows' second-level scales of this thread's outputs.
         float ws[F4_FN][2];
 #pragma unroll
@@ -892,7 +897,34 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                 }
             }
         }
+    };
 
+#if F4_PERSIST
+    f4n_u32 ckb = 0;
+    for (f4n_u32 it = 0; it < total; it++)
+    {
+#if F4_TMA
+        f4n_bar_wait(full + (it % F4_STAGES) * 8, (it / F4_STAGES) & 1);
+#else
+        f4n_wait<F4_STAGES - 2>();
+        __syncthreads();
+        if (it + F4_STAGES - 1 < total)
+        {
+            const f4n_u32 next = (it + F4_STAGES - 1) % F4_STAGES;
+            loadW(next, lkb, lt);
+            loadX(next, lkb, lt);
+            advance();
+        }
+        f4n_commit();
+#endif
+        products(it, ckb);
+        if (++ckb < nk)
+        {
+            continue;
+        }
+
+        // The tile's last step: store it (the next tile's first copies are in flight) and move on.
+        store();
 #pragma unroll
         for (int i = 0; i < F4_FM; i++)
         {
@@ -916,4 +948,22 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
 #endif
     }
     f4n_wait<0>();
+#else
+    // One tile per block (the pre-persistent loop: the copy position is the step itself, the store follows the loop; #1176).
+    for (f4n_u32 it = 0; it < nk; it++)
+    {
+        f4n_wait<F4_STAGES - 2>();
+        __syncthreads();
+        const f4n_u32 next = it + F4_STAGES - 1;
+        if (next < nk)
+        {
+            loadW(next % F4_STAGES, next, ct);
+            loadX(next % F4_STAGES, next, ct);
+        }
+        f4n_commit();
+        products(it, it);
+    }
+    f4n_wait<0>();
+    store();
+#endif
 }

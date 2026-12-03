@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+FP4 decode GEMM, 9-16 rows (#1176, docs/benchmarks.md section 354): the dense dual gate / up FP4 GEMM takes 32-row weight tiles of two
+  warps up to 16 rows, the FP4 GEMM no longer copies activation rows past T (an L2 hot spot), and its one-tile form drops the persistent
+  scaffolding. Qwen3-8B-NVFP4 on the RTX PRO 6000: gate / up 51.0 → 44.8 µs per layer at 16 rows, decode step 5.52 → 5.28 ms (16 rows) and
+  5.50 → 5.10 ms (12 rows), 16-stream serving +4 %; the 2,048-row prompt step is unchanged.
+
 Short-row norms and the token-parallel conv1d (#1215, docs/benchmarks.md section 353): CUDA row norms over rows of up to 256 values (a gated DeltaNet
   layer's per-head gated norm) run one subgroup per row, four rows per workgroup, with no barriers, and quantize their E4M3 copy from
   registers. `conv1d_tokens` loads its rows before the first store. Qwen3.8-27B-shaped gated norm at 512 rows: 24.4 → 14.0 µs (RTX 4090);

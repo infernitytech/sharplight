@@ -38,8 +38,12 @@ public sealed class Fp4GemmTests
             what: $"T={t}");
     }
 
-    /// <summary>The gate / up pair with SiLU · mul in the FP4 GEMM's dual store, on exactly representable activations.</summary>
+    /// <summary>
+    /// The gate / up pair with SiLU · mul in the FP4 GEMM's dual store, on exactly representable activations. T = 9 and 12: the
+    /// 16-row decode tile with rows past T, which the CUDA FP4 GEMM does not copy (#1176).
+    /// </summary>
     [Theory]
+    [InlineData("nvfp4_gs", 9)]
     [InlineData("nvfp4", 12)]
     [InlineData("nvfp4_gs", 40)]
     [InlineData("nvfp4_gs", 130)]

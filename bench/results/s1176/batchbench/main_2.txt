@@ -1,0 +1,25 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 16, vocab 151936, device sampling: True, KV paged 512 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 40 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 16 | 11.1 | 474 / 0 | 5.49 / 5.52, 5.45; mean 5.55 ± 0.12 |
+--- profile batch 16 (greedy)
+GPU time 131.86 ms
+    36.726 ms  27.9%    720x  min     47.2 us  matmul2 [4096→12288]x2 nvfp4_gs fused[Silu,Mul] fp4 gemm_fp4_native T=16,U=16,R=16,empty_runs=0|2,3
+    18.033 ms  13.7%    720x  min     23.7 us  matmul [12288→4096] nvfp4_gs fp4 gemm_fp4_native T=16,U=16,R=16,empty_runs=0|2,3
+    15.568 ms  11.8%     20x  min    771.6 us  matmul [4096→151936] f16 skinny gemm_sk T=16,U=16,R=16,empty_runs=0|2,3
+    14.565 ms  11.0%    720x  min     18.1 us  attention attn_decode_native T=16,U=16,R=16,empty_runs=0|2,3
+    10.395 ms   7.9%    720x  min     13.5 us  matmul [4096→4096+1024+1024] nvfp4_gs fp4 gemm_fp4_native T=16,U=16,R=16,empty_runs=0|2,3
+     7.933 ms   6.0%    720x  min      9.8 us  matmul [4096→4096] nvfp4_gs fp4 gemm_fp4_native T=16,U=16,R=16,empty_runs=0|2,3
+     5.971 ms   4.5%   1440x  min      3.6 us  fused[Add]+RmsNorm main T=16,U=16,R=16,empty_runs=0|2,3
+     5.900 ms   4.5%    720x  min      7.4 us  matmul [12288→4096] nvfp4_gs x→fp4 quantize_fp4 T=16,U=16,R=16,empty_runs=0|2,3
+     5.896 ms   4.5%   1440x  min      3.4 us  matmul [4096→4096] nvfp4_gs x→fp4 quantize_fp4 T=16,U=16,R=16,empty_runs=0|2,3
+     3.645 ms   2.8%    720x  min      3.9 us  rope+qkv+cache_write rope_qkv T=16,U=16,R=16,empty_runs=0|2,3
+     3.257 ms   2.5%    720x  min      3.8 us  attention combine decode_combine T=16,U=16,R=16,empty_runs=0|2,3
+     2.959 ms   2.2%    720x  min      3.3 us  matmul2 [4096→12288]x2 nvfp4_gs fused[Silu,Mul] x→fp4 quantize_fp4 T=16,U=16,R=16,empty_runs=0|2,3
+     0.656 ms   0.5%     20x  min     32.3 us  sample sample T=16,U=16,R=16,empty_runs=0|2,3
+     0.182 ms   0.1%     40x  min      3.0 us  gather gather T=16,U=16,R=16,empty_runs=0|2,3
+     0.090 ms   0.1%     20x  min      3.6 us  RmsNorm main T=16,U=16,R=16,empty_runs=0|2,3
+     0.082 ms   0.1%     20x  min      3.6 us  matmul [4096→151936] f16 x→ranged f16 to_f16_ranged T=16,U=16,R=16,empty_runs=0|2,3
+

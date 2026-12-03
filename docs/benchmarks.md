@@ -36295,3 +36295,81 @@ dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll ~/models/hf/Qwen3.5-0
 dotnet bench/BatchBench/bin/Release/net11.0/BatchBench.dll <Qwen3.5-0.8B-FP8> --provider cuda --slots 64 --ctx 512 --depth 256 \
   --sizes 1,16,64 --modes greedy --reps 20 --text
 ```
+
+## 354. FP4 decode GEMM at 9-16 rows (#1176, follow-up of §341 / §338): #1106's 2 µs per layer were blocks per SM, not its scaffolding — narrower dual tiles and no copies of rows past T: Qwen3-8B-NVFP4 gate / up 51.0 → 44.8 µs per layer at 16 rows, decode step 5.52 → 5.28 ms (16 rows) and 5.50 → 5.10 ms (12 rows), 16-stream serving +5 % (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+§341 (#1159) traced a 16-stream Qwen3-8B-NVFP4 serving loss of ~2.5 % to the #1106 merge: the dual gate / up FP4 GEMM
+(`matmul2 [4096→12288]x2 nvfp4_gs fused[Silu,Mul] fp4 gemm_fp4_native`) went from 48.0 to 51.0 µs per layer at 16 rows. At 16 rows it runs
+the per-thread `cp.async` form (tile 16 x 64 weight rows, four warps, four stages), not `F4_TMA`.
+
+**SASS first.** The 16-row dual specialization (NVFP4_GS, K 4096, N 12288), isolated (`bench/results/s1176/harness`: back to back over
+8 weight copies, no L2 reuse):
+
+| kernel | registers | SASS instructions | µs |
+|---|---|---|---|
+| before #1106 (c3f089abf^) | 85 | 808 | 46.3 |
+| #1106 (c3f089abf) | 104 | 1,376 | 48.0 |
+| main (after #1125 / #1126) | 103 | 1,496 | 48.2 |
+| main with the persistent scaffolding compiled out | 92 | 872 | 48.0 |
+| same, one block per SM (2 KB of padding) | 92 | 872 | **46.0** |
+| main, one block per SM | 103 | 1,496 | 46.7 |
+
+Compiling out the persistent scaffolding (copy position, tile walk, store inside the loop) removes most of the extra instructions and
+gains nothing. The cost is occupancy. #1106 cut the `cp.async` stage's activation rows from 160 to 144 bytes, so the tile's four
+stages need 50,176 instead of 51,200 bytes. On sm_120 (100 KB per SM, 1 KB reserved per block) that is exactly two blocks per SM, and
+the 384 blocks then run slower than at one per SM.
+
+**Tile sweep** (isolated, µs per launch, dual [4096 → 12288] x 2 NVFP4_GS; tile = weight rows, warps along them, stages, blocks per SM):
+
+| tile | T = 9 | T = 12 | T = 16 |
+|---|---|---|---|
+| 64, 4 warps, 4 stages, 2 (main) | 48.5 | 48.2 | 47.9 |
+| 32, 2 warps, 4 stages, 3 | 54.1 | 46.7 | 41.8 |
+| 32, 2 warps, 4 stages, 3, rows past T not copied | **41.8** | **42.0** | **42.2** |
+| 64, 4 warps, 2 stages, 2 | | | 42.7 |
+| 64, 4 warps, 3 stages, 2 | | | 47.6 |
+| 128, 4 warps, 4 stages, 1 | | | 50.0 |
+
+Stage counts behave erratically (3 stages slower than 2 or 4). The narrow tile alone gets worse below 16 rows: rows past T read the
+clamped last row, and 768 blocks reading the same few KB make an L2 hot spot. Skipping those copies fixes that, and the outputs are
+not affected: their products are never stored, and each output row depends only on its own A row. The non-dual 16-row shapes
+(o [4096 → 4096], down [12288 → 4096], q / k / v-sized [4096 → 6144]) are already at or near their best tile (32 rows, four warps), so
+they stay unchanged. 17-32 dual rows: a 2-stage tile gave 49.5 → 44.0 µs in isolation; that is #1237 (with an RTX 5090 check).
+
+**Change.** `NativeFp4Tile`: the dense dual form up to 16 rows uses (16, 32, 1, 2, 4, 3) (the MoE form keeps its tiles).
+`gemm_fp4_native.cu`: activation rows past T are not copied, and without `F4_PERSIST` the kernel is the plain one-tile loop with the
+store after it. The `F4_TMA` kernel has the same instruction count and opcode histogram (register allocation only).
+
+BatchBench, Qwen3-8B-NVFP4, builds alternated (`bench/results/s1176/batchbench`):
+
+| | main (fa70a01ed) | #1176 |
+|---|---|---|
+| 16-row step, wall ms min / median (3 runs) | 5.48-5.49 / 5.51-5.53 | **5.25 / 5.27-5.28** |
+| gate / up per layer at 16 rows, mean / min µs | 51.0 / 47.1-47.5 | **44.8 / 42.5-42.8** |
+| 12-row step, wall ms min / median (2 runs) | 5.46 / 5.49-5.50 | **5.07-5.09 / 5.09-5.11** |
+| gate / up per layer at 12 rows, mean / min µs | 51.7 / 48.6-48.7 | **43.4 / 42.4-42.5** |
+| 2,048-row prompt step (`--mixed 0+256x8`), GPU ms min | 49.97 / 50.72 | 50.75 / 50.82 |
+
+The prompt step is unchanged within run-to-run noise.
+
+Serving, `bench/s16_serve.sh` through `bench/results/s1159/ab2.sh`, 16 streams, two passes of two rounds per build, alternated
+(`bench/results/s1176/serve_8b`):
+
+| | main | #1176 |
+|---|---|---|
+| tok/s | 2435, 2380, 2406, 2339 | **2504, 2506, 2484, 2558** (+5.1 % mean) |
+| ITL p50 ms | 5.56-5.68 | **5.37-5.38** |
+
+Before #1106 (§341) the same setup gave 2428-2488 tok/s, so the loss is recovered and slightly exceeded.
+
+**Tests** (CUDA, RTX PRO 6000): `Fp4GemmTests` 44 / 44, with the new `DualGateUp(nvfp4_gs, 9)` (a 16-row tile with 7 rows past T).
+In `ElementwiseTests` / `FullAttentionTests` / `MatMulTests` / `NormTests` / `RopeTests`, the only failures are
+`MatMulTests.FewRowSiblingProjections(q8_0, T=5 / 8)`, which fail on main the same way (#1190).
+
+```bash
+B=bench/BatchBench/bin/Release/net11.0/BatchBench.dll; M=~/models/hfsnap/Qwen3-8B-NVFP4
+dotnet $B $M --provider cuda --slots 16 --ctx 512 --depth 300 --sizes 16 --modes greedy --reps 40 --text --profile 16 --profile-mode greedy
+dotnet $B $M --provider cuda --slots 64 --ctx 512 --batch 2048 --modes greedy --reps 10 --text --mixed 0+256x8
+bash bench/results/s1159/ab2.sh <tag> samples/Sharplight.Cli/bin/Release/net11.0/sharplight $M 16
+cd bench/results/s1176/harness && ./sweep.sh fix.cu 16 32 2 4 3     # fix.cu = a copy of gemm_fp4_native.cu
+```
