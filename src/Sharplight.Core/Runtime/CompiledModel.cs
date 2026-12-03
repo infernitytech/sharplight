@@ -537,7 +537,7 @@ public sealed class CompiledModel : IDisposable
         // Narrow products of one x (a gated DeltaNet layer's β / α) become one product over their concatenated rows (#1214).
         graph = Sharplight.Graph.Optimization.NarrowProductMerging.Merge(graph);
         // Weights larger than a device's largest buffer (Vulkan without sparse binding) become row ranges, which the planner then places (#747).
-        graph =Sharplight.Graph.Optimization.WeightSplitting.Split(graph, LargestWeightBuffer(placement));
+        graph = Sharplight.Graph.Optimization.WeightSplitting.Split(graph, LargestWeightBuffer(placement));
         var plan = PlacementPlanner.Plan(graph, placement);
         if (Experts.ExpertPrediction.Rewrite(graph, plan, placement.Compile.DiskExperts) is { } predicted)
         {
