@@ -35569,6 +35569,7 @@ VLLM_ARGS="--gpu-util 0.6 --linear-backend cutlass --moe-backend cutlass" MODELS
 python3 bench/s1021_summarize.py bench/results/s1107/serve_nvfp4
 ONLY=sl bench/results/s1021/profile.sh q30nvfp4 $M/Qwen3-30B-A3B-NVFP4          # ROWS=16 for the 16-row decode step
 bench/results/s1107/sweep/mixed.sh <tag> 2048 0+256x8                             # prompt steps; decode.sh <tag> <rows> for decode steps
+```
 
 ## 347. gemm_cm2's unconditional K-loop prefetch on Ada and on Vulkan (#515, follow-up of §241): on the RTX 4090 CUDA keeps MXFP4 at every K split (slices of 56-136 steps −4 to −6 % instead of the conditional form) and Q4_K only unsplit (every split launch +2 to +20 %); Vulkan on NVIDIA takes it for f16 / bf16 (−4 to −22 % on every launch with a wave of tiles), quantized weights fit no rule and stay conditional (RTX 4090, CUDA and Vulkan) (2026-12-03)
 
