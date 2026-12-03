@@ -1,0 +1,97 @@
+using System.Globalization;
+using System.Text;
+using Sharplight.Cuda;
+using Sharplight.Llm;
+using Sharplight.Llm.Serving;
+using Sharplight.Metal;
+using Sharplight.Models;
+using Sharplight.Runtime;
+using Sharplight.Shaders.Lowering;
+using Sharplight.Tasks;
+using Sharplight.Vulkan;
+
+namespace Sharplight.Families.Tests;
+
+/// <summary>
+/// The activation arena estimate (<see cref="PlacementPlanner.EstimateArena"/>, #1153) against the arena the GPU lowering allocates for the
+/// same decoder (<see cref="CompileOnlySegment.Buffers"/> of a profile device; no GPU needed): at least the lowered arena and at most 1.5 times
+/// it, on the Android Adreno Vulkan profile at 512 / 2048 / 4096 rows and on the Apple family 10 Metal and RTX 4090 CUDA profiles at 2048
+/// rows (CUDA only where NVRTC loads). The estimate before #1153 (four largest outputs, with every row's logits in the rows-per-pass
+/// choice) counted 4-40 times the arena, which pinned the automatic rows per pass of 1 GiB-allocation devices to the 512 floor.
+/// </summary>
+/// <remarks>Models: as <see cref="PhoneAllocationLimitTests"/> (skipped when absent).</remarks>
+[Collection(WindowKvPrecompileCollection.Name)]
+public sealed class ActivationEstimateTests
+{
+    private const int Context = 32768;
+
+    private static readonly string Models = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "gguf");
+
+    public static TheoryData<string> Cases() => PhoneAllocationLimitTests.Cases();
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void ArenaEstimateTracksTheLoweredArena(string name)
+    {
+        string path = Path.Combine(Models, name);
+        Assert.SkipUnless(File.Exists(path), $"{path} not present.");
+        var known = new KnownDeviceOptions();
+        known.OptionalFeatures.Add(DeviceFeatures.Float16);
+        var devices = new List<(IComputeDevice Device, int[] Rows)>
+        {
+            (new VulkanProfileDevice(new VulkanProvider().CreateKnownProfile("android-adreno", known), new DeviceOptions()), [512, 2048, 4096]),
+            (new MetalProfileDevice(new MetalProvider().CreateKnownProfile("apple10"), new DeviceOptions()), [2048]),
+        };
+        if (NvrtcTranslator.NvrtcVersion is not null)
+        {
+            using var cuda = new CudaProvider();
+            devices.Add((new CudaProfileDevice(cuda.CreateKnownProfile("rtx-4090"), new DeviceOptions()), [2048]));
+        }
+
+        var report = new StringBuilder();
+        var failures = new List<string>();
+        try
+        {
+            foreach (var (device, rowsList) in devices)
+            {
+                foreach (int rows in rowsList)
+                {
+                    using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
+                    {
+                        ModelPath = path,
+                        Devices = [new DeviceSlot { Device = device }],
+                        ContextLength = Context,
+                        MaxBatchTokens = rows,
+                        DeviceReserveBytes = 0,
+                    }));
+                    using var decoder = model.CreateBatchDecoder(1, Context, null, null, null, 0, null, false, singleSlotSession: false);
+                    var compiled = Assert.IsType<MultiSequenceDecoder>(decoder).Compiled;
+                    long arena = compiled.Segments.OfType<CompileOnlySegment>().SelectMany(s => s.Buffers).Where(b => b.Kind == BufferKind.Activations).Max(b => b.Bytes);
+                    long estimate = PlacementPlanner.EstimateArena(model.Definition.Graph(WellKnown.DecodeGraph), new CompileOptions
+                    {
+                        MaxTokens = rows,
+                        ContextLength = Context,
+                        SymbolBounds = new Dictionary<string, long> { ["R"] = 1 },
+                    });
+                    double ratio = estimate / (double)arena;
+                    string line = string.Create(CultureInfo.InvariantCulture, $"{device.Info.Name}, {rows} rows: arena {arena >> 20} MiB, estimate {estimate >> 20} MiB ({ratio:F2}x)");
+                    report.AppendLine(line);
+                    if (ratio is < 1 or > 1.5)
+                    {
+                        failures.Add(line);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            foreach (var (device, _) in devices)
+            {
+                device.Dispose();
+            }
+        }
+
+        TestContext.Current.TestOutputHelper?.WriteLine(report.ToString());
+        Assert.True(failures.Count == 0, "the arena estimate is outside 1-1.5 times the lowered arena:\n" + string.Join("\n", failures));
+    }
+}

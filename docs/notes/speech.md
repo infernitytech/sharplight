@@ -82,6 +82,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   (`audio.model` → `ChatSpeechModel` → default; lookup shared with `/v1/audio/speech` via `AudioApi.AcquireSynthesizerAsync`); streamed, `InterleaveAsync` merges
   chat events and per-sentence PCM chunks (`SpeakableSentences`, Core) and holds the finish event until the speech is done. Tests: Serving.Tests
   `ChatAudioOutputTests` (`FakeSpeechSynthesizer`, `ApiHost.Create(services:)`), Core.Tests `SpeakableSentencesTests`. MiniCPM-o's native voice is not wired in yet: its token generator (`MiniCpmoTts`, #992) needs the LLM's final hidden states at the spoken tokens (`InferenceSession.CaptureHidden`), see model-support section 12.6.
+  MiniCPM-o 2.6 speaks differently (#995, model-support section 12.7): `MiniCpmoChatTts` (ChatTTS decoder + DVAE + Vocos, folder from
+  `tests/Sharplight.TextToSpeech.Tests/tools/fetch_minicpmo26_tts.py`) takes the LLM's hidden state at `<|spk|>` as its one speaker row; chat wiring is #1162.
+  Its streaming text mask (text revealed ten tokens per 50 audio steps) is a `CachedAttention` key `selection` input fed by the host, a pattern for other
+  decoders whose mask is not causal / windowed. Its reference needs transformers 4.44.2 (`~/venvs/minicpmo26-tts` on fedora-blackwell).
 
 - Graph log-mel front end (#752, model-support section 13 "Host"): `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES`; the default `Auto` is Graph on CUDA, #817; exposed as hosting `audioFeatureExtraction`, CLI `--audio-features`, Studio *Audio features*, #819)
   gives the speech recognizers `GraphLogMelSpectrogram` (`AudioFeatureExtractors.CreateRecognizerFrontEnd`; recognizers dispose it); other
