@@ -1,4 +1,4 @@
-# #1159: Qwen3-30B-A3B-NVFP4 16-stream "regression" bisect (docs/benchmarks.md section 341)
+# #1159: Qwen3-30B-A3B-NVFP4 16-stream "regression" bisect (docs/benchmarks.md section 343)
 
 RTX PRO 6000 Blackwell Max-Q (fedora-blackwell), 2026-12-03. Builds: `good` = 54747867d (section 333), `bad` = 00feace49, `main` =
 84ed972a6, `i1107` = origin/issue-1107 (28015c8f3), `base` = i1107 with GraphLowerer.Moe.cs and GraphLowerer.Fp4Gemm.cs from main,

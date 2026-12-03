@@ -33,7 +33,7 @@ num_requests_waiting / kv_cache_usage_perc) are stored as "gauges".
 Output diversity: "out_distinct_chunks_mean" is the mean number of distinct streamed text pieces (about tokens) per completion.
 Greedy continuations of random words often loop on a few tokens ("car car car ..."); then the batch's tokens route to few
 experts and a mixture-of-experts decode step gets much cheaper, so tok/s of MoE models on random-word prompts moves with the
-text, not only with the kernels (docs/benchmarks.md section 341: Qwen3-30B-A3B at 16 streams, ~2.9 vs ~14.6 distinct tokens per
+text, not only with the kernels (docs/benchmarks.md section 343: Qwen3-30B-A3B at 16 streams, ~2.9 vs ~14.6 distinct tokens per
 completion, 2,050 vs 1,760 tok/s on the same kernels for the decode step). Compare MoE runs only at similar diversity.
 
 Arrivals: by default all N workers start together (closed loop), so with equal prompt and output lengths the streams finish

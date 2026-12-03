@@ -127,23 +127,12 @@ typealias MCH = CoopMat<half, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.Mat
 uint64_t qk_off(uint part, uint which, uint row, uint hk) { return ((uint64_t(part * 2 + which) * SROWS + row) * HK + hk) * DK; }
 uint64_t tp_off(uint part, uint which, uint row, uint h) { return ((uint64_t(part * 2 + which) * SROWS + row) * HV + h) * CH; }
 
-#define LO_SCALE 2048.0
+#include "chunk_planes.slang"
 
-// The f16 parts of x: hi = f16(x), lo = f16((x - hi) * LO_SCALE).
-// hi is x rounded to f16 precision with integer operations: drivers may fold an f32 -> f16 -> f32 round trip into x,
-// which would leave lo = 0. Below the f16 normal range everything goes into the scaled lo part.
+// The f16 parts of x (chunk_planes.slang).
 void split2(float x, out half hi, out half lo)
 {
-#if PARTS == 1
-    hi = half(x);
-    lo = half(0.0);
-    return;
-#endif
-    uint u = asuint(x);
-    float h = asfloat((u + 0xFFFu + ((u >> 13) & 1u)) & 0xFFFFE000u);
-    h = abs(h) < 6.103515625e-5 ? 0.0 : h;
-    hi = half(h);
-    lo = half((x - h) * LO_SCALE);
+    split_planes(x, PARTS, hi, lo);
 }
 
 struct ChunkParams
@@ -218,16 +207,18 @@ void delta_chunk_qk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
         uint i = lane + e * 32;
         qv[e] = live && i < DK ? p.q[uint64_t(row) * QS0 + uint64_t(hk) * QS1 + i] : 0.0;
         kv[e] = live && i < DK && writeK ? p.k[uint64_t(row) * KS0 + uint64_t(hk / KV_REP) * KS1 + i] : 0.0;
-        qs += qv[e] * qv[e];
-        ks += kv[e] * kv[e];
+        // Each 32-value slice summed over the subgroup, then the slices in order: the order of conv1d_tokens' QK_PLANES form
+        // (recurrent.slang, one subgroup per slice), so the planes are bit-identical whichever kernel writes them (#1117).
+        qs += WaveActiveSum(qv[e] * qv[e]);
+        ks += WaveActiveSum(kv[e] * kv[e]);
     }
 #if NORM_Q
-    float qn = live ? rsqrt(WaveActiveSum(qs) + EPS_Q) : 0.0;
+    float qn = live ? rsqrt(qs + EPS_Q) : 0.0;
 #else
     float qn = 1.0;
 #endif
 #if NORM_K
-    float kn = live ? rsqrt(WaveActiveSum(ks) + EPS_K) : 0.0;
+    float kn = live ? rsqrt(ks + EPS_K) : 0.0;
 #else
     float kn = 1.0;
 #endif

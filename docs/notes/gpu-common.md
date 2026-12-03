@@ -58,6 +58,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   of `ChunkedDeltaRuleTests` (fewer heads stay on `delta_chunk_state` by default). Keep its fragment addresses at a lane base plus a
   compile-time offset (`DcrAddr`): per-fragment XOR-swizzled addresses stayed live and made it spill. Check registers / spills with
   `nvcc -arch=sm_89 -cubin -Xptxas -v` on the file with the lowering's macros prepended.
+  A gated DeltaNet's token-parallel conv writes the rule's q / k planes itself (#1117, benchmarks §341; `PlanConvQkPlanes` finds a
+  `GatedDeltaRule` whose q / k are slices / reshapes of a `CausalConv1d` output, `QK_PLANES` in recurrent.slang: DK-wide workgroups, one head
+  each, L2 norm and plane split as `delta_chunk_qk`), and leaves out the f32 q / k rows of runs the chunked form serves when nothing else
+  reads them (`QK_F32_ROWS`); `delta_chunk_qk` then runs only where the conv did not (rollback compiles, `SHARPLIGHT_CONV_QK_PLANES=0`).
+  Both sum a head's squares per 32-value slice over the subgroup, then the slices in order: keep the two kernels' orders equal, the
+  recurrent forms must stay bit-identical (`RecurrentFormInvarianceTests`).
   `delta_chunk_state` skips the Tb / P tiles above the diagonal, so prep kernels must keep both lower triangular in 16-row tiles; the SSD
   prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants; at least 3/5 of the compute units in workgroups, #556 §308). State plan (#422, §229): 16 columns
   × 8 subgroups while heads × blocks × runs ≤ `ComputeUnits`, else 32 × 8 (`DeltaChunkFitColumns`, per-batch variants); beyond that 32 × 4, and on
@@ -78,7 +84,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Metal (and MoltenVK) have no `matrix_f16` (only `matrix_f16_8x8`), so `ChunkedDeltaPlan` is null there and every SSD run, ChunkedSsdTests'
   included, takes the token-by-token `ssm_scan`. That kernel applies the decay as `fma(S, ssm_expm1(dt' A), S)` (#783): with small dt' the decay is
   within ~1e-5 of 1, where the Apple GPUs' `exp` is off by a consistent ulp, which the state summed to 24x the CPU's float64 distance. Check scan
-  precision against float64 (`ChunkedSsdTests.SequentialScanMatchesFloat64Reference`), not against the oracle alone.
+  precision against float64 (`ChunkedSsdTests.SequentialScanMatchesFloat64Reference`, `SegmentedScanMatchesFloat64Reference`), not against the
+  oracle alone. The CPU oracle (`SelectiveScanOp`) uses the same expm1 form (#1157): its libm-free Cephes exp (#1019) is about an ulp off near 1
+  too and put the oracle 5x further from float64 than the CUDA segmented pass. Few-row matmul oracles likewise: the CPU's f32 GEMM (from 8 rows)
+  is ~10x further from a float64 product than the CUDA int-dot matvec, so bound few-row comparisons by the outputs' RMS, not by atol alone.
 
 - Split-K variants (#479): a loop that probes row counts for (tile height, split) pairs must visit every tile count of every height, or a row
   count below the compiled maximum has a reduction but no partial GEMM and sums stale scratch. The splits depend on the compute units, so
@@ -186,7 +195,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Projections sharing x (q / k / v) run one `matvec_sk_multi` launch at one row and in the row-invariant 2-row bucket (#156, benchmarks
   §216; `SHARPLIGHT_MULTI_MATVEC_MAX_ROWS`, run `SharedInputMatMul` with it at 8 too); each member keeps its own launch's K split, rows per
   workgroup and fma chain (`MultiMatvecVariant`), which keeps it bit-identical. Judge launch merging by unprofiled steps: timestamps keep
-  separate launches from overlapping, so `--profile` sums overstate the gain. `bench/*` projects are not in Sharplight.slnx: build them
+  separate launches from overlapping, so `--profile` sums overstate the gain. Int-dot members (SPIR-V, `MQ_FMA_CHAIN` formats) run as one
+  mmvq.slang `mmvq_multi` launch the same way (#470, §158.8: each member's own subgroups per row, packed as row teams; recorded by
+  `EmitIntDotMatvec(member:)` in `MultiGemmGroup.IntDotParts`; `SHARPLIGHT_INTDOT_MULTI_MATVEC=0` off): neutral on 8B / 14B steps, a
+  little faster on recording-bound small models. `bench/*` projects are not in Sharplight.slnx: build them
   explicitly before an A/B, or it measures stale binaries. The Vulkan index of fedora-blackwell's NVIDIA GPU moves (1 as of #404, 0 on 2026-12-01): read it from `vulkaninfo --summary`, and check the device in each result line.
   q / k / v with a bias row (Qwen2.5, gpt-oss-20b): their single rows' fused-bias launches (`LowerMatMulBias`) are recorded in
   `MultiGemmGroup.BiasMatvecParts` and replaced by the MULTI_BIAS form (`EmitBiasMultiMatvec`, #60, benchmarks §215); under

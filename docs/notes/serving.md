@@ -35,7 +35,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   load average sits at 9-14 (`MAX_LOAD=16`), and an agent's leftover `llama-server` makes `s16_serve.sh` refuse to start (rc=2; the queue moves on).
   Per-kernel profiles of both engines: `bench/results/s1021/profile.sh` (vLLM without FlashInfer's sampler, like `s16_serve.sh`); `bench/s1021_summarize.py`
   pools the serving rounds of several passes. Replace non-engine process names in `*.pmon.txt` / `*.gpu.txt` before committing (the desktop's apps show up).
-  MoE serving tok/s on loadgen's random words depends on the generated text (#1159, benchmarks §341): greedy continuations loop on a few tokens, the
+  MoE serving tok/s on loadgen's random words depends on the generated text (#1159, benchmarks §343): greedy continuations loop on a few tokens, the
   batch routes to few experts and decode gets cheaper. A kernel change that moves prefill numerics can move Qwen3-30B-A3B at 16 streams by ±15 %
   through the text alone. Check `out_distinct_chunks_mean` in the loadgen JSON before blaming main. Pin MoE kernel claims on BatchBench steps
   (`--text`, `--mixed`, `--engine N --engine-profile`) or on `NATURAL=1` serves. A/B builds by alternating them, never against an old day's number.

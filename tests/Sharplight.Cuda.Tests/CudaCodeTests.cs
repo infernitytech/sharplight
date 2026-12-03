@@ -132,6 +132,39 @@ public sealed class CudaCodeTests
     }
 
     /// <summary>
+    /// The workgroup FFT of Dft (#1022) compiles to PTX through NVRTC: one kernel per transform (Whisper's 400-point spectrum, an 840-point complex transform, a 1024-point inverse with real output), with
+    /// the double-f32 products on fused multiply-adds (<c>fma.rn.f32</c>: a TwoProduct with a separately rounded product would lose its error term).
+    /// </summary>
+    [Fact]
+    public async Task ProfileDeviceCompilesTheDftFft()
+    {
+        RequireNvrtc();
+        var provider = new CudaProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(89), DftWorkload), TestContext.Current.CancellationToken);
+
+        var fft = portable.Entries.Values.Select(code => Encoding.UTF8.GetString(code.Span)).Where(ptx => ptx.Contains(".shared", StringComparison.Ordinal)).ToList();
+        Assert.Equal(3, fft.Count);
+        Assert.All(fft, ptx => Assert.Contains("fma.rn.f32", ptx));
+    }
+
+    private static void DftWorkload(IComputeDevice device, CompilationArtifacts artifacts, CancellationToken cancellationToken)
+    {
+        var tg = new TG("dft-fft");
+        var frames = tg.InF("frames", TG.T, 400, 1);
+        var complex = tg.InF("complex", TG.T, 840, 2);
+        var spectrum = tg.InF("spectrum", TG.T, 513, 2);
+        tg.B.Output("bins", tg.B.Emit1("Dft", [frames], Attributes.From(("length", 400L), ("out_bins", 201L))));
+        tg.B.Output("transform", tg.B.Emit1("Dft", [complex], Attributes.From(("length", 840L), ("out_bins", 840L))));
+        tg.B.Output("signal", tg.B.Emit1("Dft", [spectrum], Attributes.From(("length", 1024L), ("out_bins", 1024L), ("inverse", true), ("real_output", true))));
+        using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For },
+            DeviceReserveBytes = 0,
+        });
+    }
+
+    /// <summary>
     /// The offline device stage (#250): one pass gives the same PTX as the portable stage and an <c>sm_XY</c> cubin from NVRTC for every
     /// kernel, matched on the architecture; stored PTX without its cubin is translated again, stored pairs are reused.
     /// </summary>

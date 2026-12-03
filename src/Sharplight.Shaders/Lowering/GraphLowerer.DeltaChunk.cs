@@ -158,7 +158,8 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private void EmitChunkedDeltaRule(Node[] nodes, DeltaChunkPlan plan, Dictionary<string, string> common, int chunkMin,
         TensorRef q, TensorRef k, TensorRef v, TensorRef g, TensorRef beta, TensorRef st, TensorRef o, TensorRef? runs, TensorRef? snapshots = null,
-        long rowsPerSymbol = 1, long maxRunRows = 0, (TensorRef A, TensorRef D)? ssd = null, long valueHeads = 0, long prepGroup = 1)
+        long rowsPerSymbol = 1, long maxRunRows = 0, (TensorRef A, TensorRef D)? ssd = null, long valueHeads = 0, long prepGroup = 1,
+        Func<Bindings, bool>? qkWritten = null)
     {
         // A static view already counts every row.
         long perSymbol = q.Symbol is null ? 1 : rowsPerSymbol;
@@ -177,7 +178,7 @@ internal sealed partial class GraphLowerer
         long segBytes = segments > 1 ? Align256((segments * hv * (dv * dk + 1) + 63) / 64 * 64 * 4 + (segments - 1) * plan.Parts * dk * hv * dv * 2) : 0;
         _deltaChunkScratch ??= NewBuffer(BufferKind.Activations, "delta-chunk", 0);
         _deltaChunkScratch.Bytes = Math.Max(_deltaChunkScratch.Bytes, qkBytes + tpBytes + gBytes + segBytes);
-        var qkPlanes = new TensorRef(_deltaChunkScratch, 0, DataType.F16, [qkBytes / 2], [1], null);
+        var qkPlanes = DeltaChunkQkPlanes(plan.Parts, scratchRows, hk, dk);
         var tpPlanes = new TensorRef(_deltaChunkScratch, qkBytes, DataType.F16, [tpBytes / 2], [1], null);
         var cumDecay = new TensorRef(_deltaChunkScratch, qkBytes + tpBytes, DataType.F32, [gBytes / 4], [1], null);
         var segScratch = new TensorRef(_deltaChunkScratch, qkBytes + tpBytes + gBytes, DataType.F32, [Math.Max(segBytes / 4, 1)], [1], null);
@@ -206,8 +207,10 @@ internal sealed partial class GraphLowerer
         long extraRows = snapshots is null ? 0 : DeltaChunkRows - 1;
         string name = nodes[^1].Outputs[0].Name;
 
+        // The steps whose q / k planes the producing conv did not write (qkWritten, #1117).
         var qkKernel = Lib("chunked.slang", "delta_chunk_qk", macros);
-        Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, qkKernel, b => new Grid(Grid.Div(QRows(b) + DeltaChunkRows, 4), (uint)hk))],
+        Func<Bindings, bool> qkWhen = qkWritten is null ? when : b => when(b) && !qkWritten(b);
+        Emit($"delta_chunk {name}", nodes, [new KernelVariant(qkWhen, qkKernel, b => new Grid(Grid.Div(QRows(b) + DeltaChunkRows, 4), (uint)hk))],
             args, [q, k], [qkPlanes]);
 
         // SSD: one prep workgroup computes C Bᵀ once for `heads` heads of a B / C group; the variant is chosen per batch (SsdPrepHeads).

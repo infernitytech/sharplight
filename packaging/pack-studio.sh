@@ -137,6 +137,9 @@ case "$rid" in
             echo "vpk bundle made no .app in $work/bundle" >&2
             exit 1
         fi
+        # vpk writes its own Info.plist: add build-app.sh's LSEnvironment (MallocSpaceEfficient=1, #902, docs/macos.md "Freed memory and
+        # MallocSpaceEfficient") before vpk pack seals the bundle.
+        plutil -replace LSEnvironment -json "$(plutil -extract LSEnvironment json -o - "$repo/packaging/macos/Info.plist")" "${app[0]}/Contents/Info.plist"
         "$repo/packaging/macos/relocate-bundle-data.sh" "${app[0]}"
         args_app=()
         for ((i = 0; i < ${#args[@]}; i++)); do

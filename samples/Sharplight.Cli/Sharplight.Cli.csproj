@@ -14,6 +14,10 @@
     <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
   </PropertyGroup>
   <ItemGroup>
+    <!-- macOS: relaunch with MallocSpaceEfficient=1 (#902). -->
+    <Compile Include="../../apps/Shared/SpaceEfficientMalloc.cs" Link="Platform/SpaceEfficientMalloc.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Image file decoding lives in samples only; the libraries take raw RGB pixels. -->
     <PackageReference Include="StbImageSharp" />
     <PackageReference Include="System.CommandLine" />

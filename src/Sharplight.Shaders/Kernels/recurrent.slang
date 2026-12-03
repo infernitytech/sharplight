@@ -32,6 +32,9 @@ struct ConvParams
     float* state;
     float* y;
     float* bias;
+#if QK_PLANES
+    half* qk;   // the chunked delta rule's q / k planes (conv1d_tokens' QK_PLANES form)
+#endif
 #if MULTI_SEQ
     int* runs;   // [U, 4] (slot, first row, row count, first position); grid z = run; state [S, KS-1, C]
 #endif
@@ -145,94 +148,180 @@ float conv_in(ConvParams p, float* state, uint tBeg, bool fresh, int i, uint c)
     return fresh ? 0.0 : state[uint64_t(KS - 1 + i) * C + c];
 }
 
+// QK_PLANES (#1117): the conv also writes the chunked delta rule's q / k operand planes (chunked.slang's qk scratch, which
+// delta_chunk_qk writes otherwise): channels [Q_C0, Q_C0 + HK * DK) are q's heads, [K_C0, K_C0 + HK * DK) k's, both multiples of
+// DK, and the workgroups are DK wide (CONV_NT), so a q / k workgroup holds one head of every row it computes and L2-normalizes
+// it (NORM_Q / EPS_Q, NORM_K / EPS_K, as delta_chunk_qk) before splitting it into PARTS f16 planes of SROWS rows. The grid covers
+// 64 rows more than the batch: q / k rows [T, T + 64) are written as zeros (chunk tiles read up to 63 rows past a run's end).
+// QK_F32_ROWS > 0: q / k channels keep their f32 outputs only for rows of runs (single sequence: batches) shorter than that, the
+// ones the token-by-token delta_rule reads; nothing else reads them.
+#ifndef QK_PLANES
+#define QK_PLANES 0
+#endif
+#ifndef CONV_NT
+#define CONV_NT 128
+#endif
+#ifndef QK_F32_ROWS
+#define QK_F32_ROWS 0
+#endif
+#if QK_PLANES
+#include "chunk_planes.slang"
+#define QK_ROW_PLANE (uint64_t(SROWS) * HK * DK)
+groupshared float conv_qk_sum[TOK * (CONV_NT / 32)];
+#endif
+
 [shader("compute")]
-[numthreads(128, 1, 1)]
-void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uniform ConvParams p)
+[numthreads(CONV_NT, 1, 1)]
+void conv1d_tokens(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform ConvParams p)
 {
     uint c = dtid.x;
+#if QK_PLANES
+    // 0: not a q / k workgroup, 1: q, 2: k (uniform per workgroup).
+    uint c0 = gid.x * CONV_NT;
+    uint which = c0 >= Q_C0 && c0 < Q_C0 + HK * DK ? 1u : c0 >= K_C0 && c0 < K_C0 + HK * DK ? 2u : 0u;
+    if (which == 0 && (c >= C || dtid.y * TOK >= p.T)) return;
+#else
     if (c >= C) return;
+#endif
+    float sv[TOK];
+    [ForceUnroll] for (uint i = 0; i < TOK; i++) sv[i] = 0.0;
 #if MULTI_SEQ
     uint r0 = dtid.y * TOK;
-    if (r0 >= p.T) return;
-    // Run of the block's first row (runs cover the rows consecutively, in order).
-    uint lo = 0, hi = p.U - 1;
-    while (lo < hi)
+    if (r0 < p.T)
     {
-        uint mid = (lo + hi + 1) / 2;
-        if (uint(p.runs[mid * 4 + 1]) <= r0) lo = mid; else hi = mid - 1;
-    }
-
-    uint u = lo;
-    int4 run = int4(p.runs[u * 4], p.runs[u * 4 + 1], p.runs[u * 4 + 2], p.runs[u * 4 + 3]);
-    float wk[KS];
-    [ForceUnroll] for (int j = 0; j < KS; j++) wk[j] = p.w[uint64_t(c) * KS + j];
-#if HAS_BIAS
-    float bias = p.bias[c];
-#endif
-    // Sliding window as in the single-sequence form (same arithmetic), refilled from x / the state where a run begins.
-    float* state = p.state + uint64_t(run.x) * (KS - 1) * C;
-    float win[KS];
-    [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = conv_in(p, state, uint(run.y), run.w == 0, int(r0) - run.y - (KS - 1) + j, c);
-    for (uint i = 0; i < TOK; i++)
-    {
-        uint t = r0 + i;
-        if (t >= p.T) break;
-        if (t >= uint(run.y + run.z))
+        // Run of the block's first row (runs cover the rows consecutively, in order).
+        uint lo = 0, hi = p.U - 1;
+        while (lo < hi)
         {
-            while (t >= uint(run.y + run.z))
-            {
-                u++;
-                run = int4(p.runs[u * 4], p.runs[u * 4 + 1], p.runs[u * 4 + 2], p.runs[u * 4 + 3]);
-            }
-
-            state = p.state + uint64_t(run.x) * (KS - 1) * C;
-            [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = conv_in(p, state, uint(run.y), run.w == 0, int(t) - run.y - (KS - 1) + j, c);
+            uint mid = (lo + hi + 1) / 2;
+            if (uint(p.runs[mid * 4 + 1]) <= r0) lo = mid; else hi = mid - 1;
         }
 
-        win[KS - 1] = p.x[uint64_t(t) * XS + c];
-        float s = 0;
-        [ForceUnroll] for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);
-        [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = win[j + 1];
+        uint u = lo;
+        int4 run = int4(p.runs[u * 4], p.runs[u * 4 + 1], p.runs[u * 4 + 2], p.runs[u * 4 + 3]);
+        float wk[KS];
+        [ForceUnroll] for (int j = 0; j < KS; j++) wk[j] = p.w[uint64_t(c) * KS + j];
+#if HAS_BIAS
+        float bias = p.bias[c];
+#endif
+        // Sliding window as in the single-sequence form (same arithmetic), refilled from x / the state where a run begins.
+        float* state = p.state + uint64_t(run.x) * (KS - 1) * C;
+        float win[KS];
+        [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = conv_in(p, state, uint(run.y), run.w == 0, int(r0) - run.y - (KS - 1) + j, c);
+        for (uint i = 0; i < TOK; i++)
+        {
+            uint t = r0 + i;
+            if (t >= p.T) break;
+            if (t >= uint(run.y + run.z))
+            {
+                while (t >= uint(run.y + run.z))
+                {
+                    u++;
+                    run = int4(p.runs[u * 4], p.runs[u * 4 + 1], p.runs[u * 4 + 2], p.runs[u * 4 + 3]);
+                }
+
+                state = p.state + uint64_t(run.x) * (KS - 1) * C;
+                [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = conv_in(p, state, uint(run.y), run.w == 0, int(t) - run.y - (KS - 1) + j, c);
+            }
+
+            win[KS - 1] = p.x[uint64_t(t) * XS + c];
+            float s = 0;
+            [ForceUnroll] for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);
+            [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = win[j + 1];
 #if PAR_MIN
-        if (run.z < PAR_MIN) continue;   // walked by conv1d
+            if (run.z < PAR_MIN) continue;   // walked by conv1d
 #endif
 #if HAS_BIAS
-        s += bias;
+            s += bias;
 #endif
 #if ACT_SILU
-        s = s / (1.0 + exp(-s));
+            s = s / (1.0 + exp(-s));
 #endif
-        p.y[uint64_t(t) * C + c] = s;
+            sv[i] = s;
+#if QK_PLANES && QK_F32_ROWS > 0
+            if (which != 0 && run.z >= QK_F32_ROWS) continue;
+#endif
+            p.y[uint64_t(t) * C + c] = s;
+        }
     }
 #else
     float* state = p.state;
     uint tBeg = 0, n = p.T;
     bool fresh = false;
     uint i0 = dtid.y * TOK;
-    if (i0 >= n) return;
-    float win[KS];
-    [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = conv_in(p, state, tBeg, fresh, int(i0) - (KS - 1) + j, c);
-    float wk[KS];
-    [ForceUnroll] for (int j = 0; j < KS; j++) wk[j] = p.w[uint64_t(c) * KS + j];
+    uint r0 = i0;
+    if (i0 < n)
+    {
+        float win[KS];
+        [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = conv_in(p, state, tBeg, fresh, int(i0) - (KS - 1) + j, c);
+        float wk[KS];
+        [ForceUnroll] for (int j = 0; j < KS; j++) wk[j] = p.w[uint64_t(c) * KS + j];
 #if HAS_BIAS
-    float bias = p.bias[c];
+        float bias = p.bias[c];
 #endif
+#if QK_PLANES && QK_F32_ROWS > 0
+        bool keepF32 = which == 0 || n < QK_F32_ROWS;
+#else
+        bool keepF32 = true;
+#endif
+        [ForceUnroll]
+        for (uint i = 0; i < TOK; i++)
+        {
+            if (i0 + i >= n) break;
+            uint t = tBeg + i0 + i;
+            win[KS - 1] = p.x[uint64_t(t) * XS + c];
+            float s = 0;
+            [ForceUnroll] for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);
+#if HAS_BIAS
+            s += bias;
+#endif
+#if ACT_SILU
+            s = s / (1.0 + exp(-s));
+#endif
+            sv[i] = s;
+            if (keepF32) p.y[uint64_t(t) * C + c] = s;
+            [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = win[j + 1];
+        }
+    }
+#endif
+#if QK_PLANES
+    if (which == 0) return;
+    // One head per workgroup: the squared sums of its rows, per subgroup, then over the subgroups.
+    uint lane = ltid.x % 32, sg = ltid.x / 32;
     [ForceUnroll]
     for (uint i = 0; i < TOK; i++)
     {
-        if (i0 + i >= n) break;
-        uint t = tBeg + i0 + i;
-        win[KS - 1] = p.x[uint64_t(t) * XS + c];
-        float s = 0;
-        [ForceUnroll] for (int j = 0; j < KS; j++) s = fma(win[j], wk[j], s);
-#if HAS_BIAS
-        s += bias;
+        float part = WaveActiveSum(sv[i] * sv[i]);
+        if (lane == 0) conv_qk_sum[i * (CONV_NT / 32) + sg] = part;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint head = (c - (which == 1 ? Q_C0 : K_C0)) / DK;
+    uint e = c % DK;
+    [ForceUnroll]
+    for (uint i = 0; i < TOK; i++)
+    {
+        uint t = r0 + i;
+        if (t >= p.T + 64 || t >= SROWS) break;
+        float total = 0;
+        [ForceUnroll] for (uint w = 0; w < CONV_NT / 32; w++) total += conv_qk_sum[i * (CONV_NT / 32) + w];
+#if NORM_Q
+        float qn = rsqrt(total + EPS_Q);
+#else
+        float qn = 1.0;
 #endif
-#if ACT_SILU
-        s = s / (1.0 + exp(-s));
+#if NORM_K
+        float kn = rsqrt(total + EPS_K);
+#else
+        float kn = 1.0;
 #endif
-        p.y[uint64_t(t) * C + c] = s;
-        [ForceUnroll] for (int j = 0; j < KS - 1; j++) win[j] = win[j + 1];
+        float x = t < p.T ? sv[i] * (which == 1 ? qn : kn) : 0.0;
+        half xh, xl;
+        split_planes(x, PARTS, xh, xl);
+        uint64_t off = (uint64_t(which - 1) * SROWS + t) * HK * DK + uint64_t(head) * DK + e;
+        p.qk[off] = xh;
+#if PARTS > 1
+        p.qk[off + 2 * QK_ROW_PLANE] = xl;
+#endif
     }
 #endif
 }

@@ -133,7 +133,15 @@ public sealed class MatMulTests
         }
 
         tg.B.Output("y", y);
-        Diff.Check($"MatMul.fewrows.{fmt}{(dual ? ".dual" : "")}", tg.B.Build(), new Step(t, 0, (x, Rnd.ExactInt8((long)t * k, 11))), atol: 2e-3, rtol: 1e-3,
+        var g = tg.B.Build();
+        var step = new Step(t, 0, (x, Rnd.ExactInt8((long)t * k, 11)));
+        // The CPU oracle's own f32 error grows with the products' magnitude, not with the (possibly cancelled) output: from 8 rows its
+        // f32 GEMM accumulates every output over all of K in its register tiles (#1157: q6_k [2048 -> 2056] at 8 rows, outputs of RMS 1.1e3, 8e-7 relative RMS
+        // and up to 8.6e-3 from a float64 product; the CUDA int-dot matvec 7e-8 and 5e-4). So the absolute bound is at least 2e-5 of the
+        // outputs' RMS; a lost MMA accumulator (#907, ~1e-3 relative) still misses it by 50x.
+        var reference = Diff.RunCpu(g, [step])[0];
+        double rms = Math.Sqrt(reference.Sum(v => (double)v * v) / reference.Length);
+        Diff.Check($"MatMul.fewrows.{fmt}{(dual ? ".dual" : "")}", g, step, atol: Math.Max(2e-3, 2e-5 * rms), rtol: 1e-3,
             what: $"N={n} K={k} T={t}");
     }
 

@@ -170,8 +170,9 @@ public sealed class ChunkedSsdTests
         int[] chunks = [1500, 1, 1100, 70, 1, 2049];
         var steps = chunks.Select((c, i) => new Step(c, 0, Inputs(inputs, c, h, p, n, groups, true, 100 * i, dtOffset, amp))).ToList();
         var (atol, rtol) = Tolerance(stateType);
-        // Outputs of RMS ~1e3 after 2000 rows of a state that hardly decays: both forms carry an absolute error up to ~3e-2
-        // (RMS ~2e-3; the segmented one slightly below the sequential pass, benchmarks §224).
+        // Outputs of RMS ~1e3 after 2000 rows of a state that hardly decays: both forms carry an absolute error up to ~2e-2 against
+        // float64, the CPU oracle as much (RMS ~2e-3; the segmented one slightly below the sequential pass, benchmarks §224;
+        // SegmentedScanMatchesFloat64Reference, #1157).
         atol = dtOffset < 0 ? 4e-2 : atol;
         Diff.Check("SelectiveScan.segmented", g, steps, atol: atol, rtol: rtol, maxTokens: 2049,
             what: $"H={h} P={p} N={n} G={groups} aScale={aScale} state={stateType}");
@@ -254,17 +255,31 @@ public sealed class ChunkedSsdTests
     public void SequentialScanMatchesFloat64Reference(int h, float aScale, float dtOffset, float amp)
     {
         Gpu.Require();
-        const int P = 64, N = 128, Groups = 2;
+        foreach (var (si, gpuRms, cpuRms, _, _) in AgainstFloat64(h, 2, aScale, dtOffset, amp, [1500, 1, 600], new HashSet<string> { DeviceFeatures.MatrixF16 }))
+        {
+            Assert.True(cpuRms < 1e-5, $"step {si}: CPU oracle relative RMS {cpuRms:E2} against float64");
+            Assert.True(gpuRms <= 2 * cpuRms + 1e-7, $"step {si}: GPU relative RMS {gpuRms:E2} against float64, CPU {cpuRms:E2}");
+        }
+    }
+
+    /// <summary>
+    /// Runs the scan of <see cref="Build"/> (P = 64, N = 128, sliced inputs) over the row <paramref name="chunks"/> on the GPU and the CPU oracle and
+    /// returns per step both outputs' relative RMS and largest absolute distance from a float64 scan of the same inputs.
+    /// </summary>
+    private static List<(int Step, double GpuRms, double CpuRms, double GpuMax, double CpuMax)> AgainstFloat64(int h, int groups, float aScale, float dtOffset,
+        float amp, int[] chunks, IReadOnlySet<string>? disabledFeatures = null)
+    {
+        const int P = 64, N = 128;
         float dtMin = dtOffset < 0 ? 0f : 0.001f;
-        var (g, inputs) = Build(h, P, N, Groups, sliced: true, aScale, DataType.F32, dtMin);
-        int[] chunks = [1500, 1, 600];
-        var steps = chunks.Select((c, i) => new Step(c, 0, Inputs(inputs, c, h, P, N, Groups, true, 100 * i, dtOffset, amp))).ToList();
-        var gpu = Diff.RunVulkan(g, steps, maxTokens: chunks.Max(), disabledFeatures: new HashSet<string> { DeviceFeatures.MatrixF16 });
+        var (g, inputs) = Build(h, P, N, groups, sliced: true, aScale, DataType.F32, dtMin);
+        var steps = chunks.Select((c, i) => new Step(c, 0, Inputs(inputs, c, h, P, N, groups, true, 100 * i, dtOffset, amp))).ToList();
+        var gpu = Diff.RunVulkan(g, steps, maxTokens: chunks.Max(), disabledFeatures: disabledFeatures);
         var cpu = Diff.RunCpu(g, steps, maxTokens: chunks.Max());
         // Build's weights in RandW order (seeds from 1000): dt bias, A, D.
         float[] dtb = Rnd.F(h, 1000, 1f), a = Rnd.F(h, 1001, 1f), d = Rnd.F(h, 1002, 1f);
-        int width = h * P + 2 * Groups * N;
+        int width = h * P + 2 * groups * N;
         var state = new double[h * P * N];
+        var result = new List<(int, double, double, double, double)>();
         for (int si = 0; si < steps.Count; si++)
         {
             int rows = chunks[si];
@@ -273,14 +288,14 @@ public sealed class ChunkedSsdTests
             var reference = new double[rows * h * P];
             Parallel.For(0, h, head =>
             {
-                int group = head / (h / Groups);
+                int group = head / (h / groups);
                 double decayRate = -aScale * (Math.Abs(a[head]) + 0.1);
                 for (int t = 0; t < rows; t++)
                 {
                     double v = dt[t * h + head] + (double)dtb[head];
                     double s = Math.Max(v > 20 ? v : Math.Log(1 + Math.Exp(v)), dtMin);
                     double decay = Math.Exp(s * decayRate);
-                    int row = t * width, bo = row + h * P + group * N, co = row + h * P + (Groups + group) * N;
+                    int row = t * width, bo = row + h * P + group * N, co = row + h * P + (groups + group) * N;
                     for (int p = 0; p < P; p++)
                     {
                         double xp = x[row + head * P + p], sum = 0;
@@ -295,16 +310,36 @@ public sealed class ChunkedSsdTests
                     }
                 }
             });
-            double gpuErr = 0, cpuErr = 0, norm = 0;
+            double gpuErr = 0, cpuErr = 0, norm = 0, gpuMax = 0, cpuMax = 0;
             for (int i = 0; i < reference.Length; i++)
             {
-                gpuErr += (gpu[si][i] - reference[i]) * (gpu[si][i] - reference[i]);
-                cpuErr += (cpu[si][i] - reference[i]) * (cpu[si][i] - reference[i]);
+                double dg = gpu[si][i] - reference[i], dc = cpu[si][i] - reference[i];
+                gpuErr += dg * dg;
+                cpuErr += dc * dc;
                 norm += reference[i] * reference[i];
+                gpuMax = Math.Max(gpuMax, Math.Abs(dg));
+                cpuMax = Math.Max(cpuMax, Math.Abs(dc));
             }
 
-            double gpuRms = Math.Sqrt(gpuErr / norm), cpuRms = Math.Sqrt(cpuErr / norm);
-            Assert.True(cpuRms < 1e-5, $"step {si}: CPU oracle relative RMS {cpuRms:E2} against float64");
+            result.Add((si, Math.Sqrt(gpuErr / norm), Math.Sqrt(cpuErr / norm), gpuMax, cpuMax));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// SegmentedLongRunsMatchCpu's granite-4.0-h-tiny-like case (a state that hardly decays over 4700 rows) against a float64 scan (#1157): the
+    /// GPU's chunked / segmented passes and the CPU oracle. The oracle's decay exp(dt A), within ~1e-5 of 1, went through the Cephes exp after
+    /// #1019, about an ulp off there, which the state summed to 5x the GPU's float64 distance (relative RMS 5.3e-6, outputs off by 0.1) and
+    /// past the 4e-2 bound of the CPU comparison; it now applies the decay as row + row·expm1(dt A) as the GPU's ssm_scan does (#783).
+    /// </summary>
+    [Fact]
+    public void SegmentedScanMatchesFloat64Reference()
+    {
+        Gpu.Require();
+        foreach (var (si, gpuRms, cpuRms, _, _) in AgainstFloat64(48, 1, 1f, -10f, 40f, [1500, 1, 1100, 70, 1, 2049]))
+        {
+            Assert.True(cpuRms < 3e-6, $"step {si}: CPU oracle relative RMS {cpuRms:E2} against float64");
             Assert.True(gpuRms <= 2 * cpuRms + 1e-7, $"step {si}: GPU relative RMS {gpuRms:E2} against float64, CPU {cpuRms:E2}");
         }
     }
