@@ -45,7 +45,7 @@ public class MusicGenTests
         Assert.Equal(request.Melody is not null, generator.Capabilities.SupportsMelody);
         var options = new MusicGenerationOptions { Greedy = true };
 
-        var codes = await generator.GenerateCodesAsync(request, options);
+        var codes = await generator.GenerateCodesAsync(request, options, TestContext.Current.CancellationToken);
         Assert.Equal(frames, codes.Frames);
         Assert.Equal(4 * channels, codes.Codebooks);
         int wrong = expected.Where((v, i) => v != codes.Values.Span[i]).Count();
@@ -53,7 +53,7 @@ public class MusicGenTests
         ParityReport.Write($"{name} {AudioModels.Provider(gpu)}: {wrong} of {expected.Length} greedy codes differ" + (wrong > 0 ? $" (from frame {first})" : ""));
         Assert.True(wrong == 0, $"{wrong} of {expected.Length} codes differ");
 
-        var audio = (await generator.GenerateAsync(request, options)).Audio;
+        var audio = (await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken)).Audio;
         var reference = AudioModels.Floats(ReferenceOf(name, "audio.f32"));
         Assert.Equal(channels, audio.Channels);
         Assert.Equal(reference.Length, audio.Samples.Length);
@@ -86,7 +86,7 @@ public class MusicGenTests
         var samples = new List<float>();
         int pieces = 0;
         AudioGenerationResult? result = null;
-        await foreach (var update in generator.GenerateStreamingAsync(request, new MusicGenerationOptions { Greedy = true }))
+        await foreach (var update in generator.GenerateStreamingAsync(request, new MusicGenerationOptions { Greedy = true }, TestContext.Current.CancellationToken))
         {
             if (update.Preview is { } piece)
             {
@@ -138,7 +138,7 @@ public class MusicGenTests
         using var generator = AudioModels.Client<IMusicGenerator>(model);
         Assert.False(generator.Capabilities.SupportsMelody);
         var request = new MusicGenerationRequest { Prompt = Prompt, Duration = TimeSpan.FromSeconds(0.1), Melody = new AudioBuffer(new float[32000], 32000) };
-        await Assert.ThrowsAsync<ArgumentException>(() => generator.GenerateCodesAsync(request));
+        await Assert.ThrowsAsync<ArgumentException>(() => generator.GenerateCodesAsync(request, cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -149,10 +149,10 @@ public class MusicGenTests
         using var generator = AudioModels.Client<IMusicGenerator>(model);
         var request = new MusicGenerationRequest { Prompt = Prompt, Duration = TimeSpan.FromSeconds(0.5) };
         var options = new MusicGenerationOptions { Seed = 7 };
-        var a = await generator.GenerateCodesAsync(request, options);
-        var b = await generator.GenerateCodesAsync(request, options);
+        var a = await generator.GenerateCodesAsync(request, options, TestContext.Current.CancellationToken);
+        var b = await generator.GenerateCodesAsync(request, options, TestContext.Current.CancellationToken);
         Assert.Equal(a.Values, b.Values);
-        var c = await generator.GenerateCodesAsync(request, options with { Seed = 8 });
+        var c = await generator.GenerateCodesAsync(request, options with { Seed = 8 }, TestContext.Current.CancellationToken);
         Assert.NotEqual(a.Values, c.Values);
     }
 }

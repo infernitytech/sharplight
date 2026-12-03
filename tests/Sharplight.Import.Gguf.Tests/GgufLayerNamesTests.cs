@@ -145,7 +145,7 @@ public class GgufLayerNamesTests
         Assert.Empty(unmapped);
         Assert.Equal(["layers.0.ssm.in.weight", "layers.0.ssm.out.weight", "layers.1.attention.q.weight"], mapped.Keys.Order(StringComparer.Ordinal));
         var generic = ImportanceMatrixFile.ToCanonical(values);
-        Assert.Empty(generic.Canonical.Keys.Where(k => k.StartsWith("blk.", StringComparison.Ordinal)));
+        Assert.DoesNotContain(generic.Canonical.Keys, k => k.StartsWith("blk.", StringComparison.Ordinal));
         Assert.Empty(generic.Unmapped);
     }
 }

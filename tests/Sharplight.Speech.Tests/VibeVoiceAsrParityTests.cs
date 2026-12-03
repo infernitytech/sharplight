@@ -76,7 +76,7 @@ public sealed class VibeVoiceAsrParityTests
         using var model = Load(clip, device);
         using var recognizer = new VibeVoiceRecognizer(model);
         var samples = Floats(clip, "audio");
-        var embeddings = recognizer.Encode(samples);
+        var embeddings = recognizer.Encode(samples, TestContext.Current.CancellationToken);
         var reference = Floats(clip, "audio_rows");
         var tokens = recognizer.PromptTokens(embeddings.Length / 3584, (double)samples.Length / 24000, null);
         Assert.Equal(Info(clip).GetProperty("input_ids").EnumerateArray().Select(v => v.GetInt32()), tokens);
@@ -97,7 +97,7 @@ public sealed class VibeVoiceAsrParityTests
     {
         using var model = Load(clip, device);
         using var recognizer = new VibeVoiceRecognizer(model);
-        var embeddings = recognizer.Encode(Floats(clip, "audio"));
+        var embeddings = recognizer.Encode(Floats(clip, "audio"), TestContext.Current.CancellationToken);
         var prompt = recognizer.PromptTokens(embeddings.Length / 3584, (double)Floats(clip, "audio").Length / 24000, null);
         var reference = Ints(clip, "tokens");
         var top2 = Ints(clip, "top2_ids");
@@ -174,7 +174,7 @@ public sealed class VibeVoiceAsrParityTests
         string path = Path.Combine(folder, $"vibevoice-asr-{Guid.NewGuid():N}.slm");
         try
         {
-            TestHost.Packages.Convert(Model, path);
+            TestHost.Packages.Convert(Model, path, cancellationToken: TestContext.Current.CancellationToken);
             var package = Sharplight.Package.ModelPackage.Inspect(path);
             Assert.Equal(Sharplight.Models.ModelKinds.SpeechRecognition, package.Definition.Description.Kind);
             var samples = Floats(Clip, "audio");
@@ -208,14 +208,14 @@ public sealed class VibeVoiceAsrParityTests
         Assert.SkipUnless(gpu is not null, "no Vulkan device");
         const string Script = "Speaker 1: Good morning, how are you today?\nSpeaker 2: I am doing well, thank you. And you?\nSpeaker 1: Very well. Shall we begin the meeting?\nSpeaker 2: Yes, let us start with the first item.";
         AudioBuffer speech;
-        using (var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = tts, Devices = [new DeviceSlot { Device = gpu! }] }))
+        using (var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = tts, Devices = [new DeviceSlot { Device = gpu! }] }, TestContext.Current.CancellationToken))
         {
             var synthesizer = TestHost.Services.GetRequiredService<TaskClientProvider>().Create<ISpeechSynthesizer>(model);
             var result = await synthesizer.SynthesizeAsync(Script, new SpeechSynthesisOptions { TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None, Sampling = new Sharplight.Llm.SamplingOptions { Seed = 11 } }, TestContext.Current.CancellationToken);
             speech = result.Audio;
         }
 
-        using var asr = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model, Devices = [new DeviceSlot { Device = gpu! }] });
+        using var asr = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model, Devices = [new DeviceSlot { Device = gpu! }] }, TestContext.Current.CancellationToken);
         using var recognizer = (ISpeechRecognizer)new VibeVoiceRecognizer(asr);
         var transcription = await recognizer.TranscribeAsync(speech, cancellationToken: TestContext.Current.CancellationToken);
         static string[] Words(string text) => System.Text.RegularExpressions.Regex.Replace(text.ToLowerInvariant(), "[^a-z ]", " ").Split(' ', StringSplitOptions.RemoveEmptyEntries);

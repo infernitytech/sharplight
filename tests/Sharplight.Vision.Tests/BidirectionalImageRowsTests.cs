@@ -39,7 +39,7 @@ public class BidirectionalImageRowsTests
         {
             ModelPath = gguf,
             Devices = [slot!], ContextLength = 256, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj }, ImageTokens = new ImageTokenLimits(null, 128),
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal(attention, VisionParameters.Of(model.Definition)!.ImageAttention);
 
         using var doc = JsonDocument.Parse(File.ReadAllBytes(refPath));

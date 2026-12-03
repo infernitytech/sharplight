@@ -23,7 +23,7 @@ public sealed class SpirvPortabilityTests
     public void WorkgroupLoadsReachTheirUsesThroughACopy()
     {
         var macros = WindowedMain.Split(' ').Select(x => x.Split('=')).ToDictionary(x => x[0], x => x[1], StringComparer.Ordinal);
-        byte[] code = new SlangCompiler().CompileLibrary("attention.slang", "main", ShaderTarget.SpirV, macros).Code;
+        byte[] code = new SlangCompiler().CompileLibrary("attention.slang", "main", ShaderTarget.SpirV, macros, null, TestContext.Current.CancellationToken).Code;
         Assert.True(Count(Words(code), OpControlBarrier) > 0);
         var before = WorkgroupLoads(Words(code));
         Assert.NotEmpty(before);
@@ -47,7 +47,7 @@ public sealed class SpirvPortabilityTests
         // `combine` (merges split-K partials) has no barriers: its loads stay as compiled.
         var macros = (WindowedMain.Replace("KERNEL_MAIN=1", "SPLITS=2 KERNEL_COMBINE=1", StringComparison.Ordinal)).Split(' ').Select(x => x.Split('='))
             .ToDictionary(x => x[0], x => x[1], StringComparer.Ordinal);
-        byte[] code = new SlangCompiler().CompileLibrary("attention.slang", "combine", ShaderTarget.SpirV, macros).Code;
+        byte[] code = new SlangCompiler().CompileLibrary("attention.slang", "combine", ShaderTarget.SpirV, macros, null, TestContext.Current.CancellationToken).Code;
         Assert.Equal(0, Count(Words(code), OpControlBarrier));
         Assert.Equal(Count(Words(code), OpCopyObject), Count(Words(SpirvPortability.Rewrite(code)), OpCopyObject));
     }

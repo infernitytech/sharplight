@@ -129,7 +129,7 @@ public class MiniCpmVVisionTests
         string? copy = fourX ? FourXCopy(dir) : null;
         try
         {
-            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = copy ?? dir, Devices = [slot!], ContextLength = 2048 }));
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = copy ?? dir, Devices = [slot!], ContextLength = 2048 }, cancellationToken: TestContext.Current.CancellationToken));
             CheckAgainstReference(model, png, refPath, $"MiniCPM-V {variant} safetensors {size}", gpu, GpuBound(size, fourX), GpuTie(version, size, fourX));
         }
         finally

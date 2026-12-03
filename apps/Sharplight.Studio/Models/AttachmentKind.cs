@@ -14,4 +14,7 @@ internal enum AttachmentKind
 
     /// <summary>A recording (WAV), sent to the model's chat audio tower.</summary>
     Audio,
+
+    /// <summary>A video file, sampled into frames (and its audio track) for the model's vision tower.</summary>
+    Video,
 }

@@ -59,7 +59,7 @@ public partial class SpeculativeDecodingTests
             ModelPath = target,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64, DeviceSampling = vulkan,
             Auxiliary = { [AuxiliaryRoles.Draft] = assistant },
-        }));
+        }, cancellationToken: TestContext.Current.CancellationToken));
         var decoder = model.CreateBatchDecoder(Slots, maxLogitsRows: Slots * (Drafts + 1), draftTokens: Drafts);
         var recorder = new RecordingSpeculator(model.CreateMtpSpeculator(Slots, Drafts));
         var outputs = await Generate(model, decoder, recorder, [.. cases.Select(c => c.Prompt)], SamplingOptions.Greedy, TestContext.Current.CancellationToken);

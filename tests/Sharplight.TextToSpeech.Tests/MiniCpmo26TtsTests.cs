@@ -67,7 +67,7 @@ public class MiniCpmo26TtsTests
             options.KvCacheType = Sharplight.Tensors.DataType.F32;
         }
 
-        using var model = TaskModel.Load(TtsModels.Services.GetRequiredService<ModelLoader>(), options);
+        using var model = TaskModel.Load(TtsModels.Services.GetRequiredService<ModelLoader>(), options, TestContext.Current.CancellationToken);
         using var tts = Decoder(model);
         var ids = PromptIds();
         var speaker = Floats("speaker");
@@ -76,7 +76,7 @@ public class MiniCpmo26TtsTests
         int steps = Info.GetProperty("logit_steps").GetInt32();
         int width = tts.Codebooks * tts.CodeCount;
         var observed = new List<float[]>();
-        tts.Codes(ids, speaker, observe: observed.Add, forced: reference[..((steps - 1) * tts.Codebooks)]);
+        tts.Codes(ids, speaker, observe: observed.Add, forced: reference[..((steps - 1) * tts.Codebooks)], cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(observed.Count >= steps - 1);
         double worst = 0;
         for (int s = 0; s < steps - 1; s++)
@@ -84,7 +84,7 @@ public class MiniCpmo26TtsTests
             worst = Math.Max(worst, RelativeError(logits.AsSpan(s * width, width).ToArray(), observed[s]));
         }
 
-        var greedy = tts.Codes(ids, speaker, tts.DefaultSampling with { Greedy = true });
+        var greedy = tts.Codes(ids, speaker, tts.DefaultSampling with { Greedy = true }, cancellationToken: TestContext.Current.CancellationToken);
         int same = 0;
         while (same < Math.Min(greedy.Length, reference.Length) && greedy[same] == reference[same])
         {
@@ -110,7 +110,7 @@ public class MiniCpmo26TtsTests
         using var model = TtsModels.Load(TtsModels.Open(gpu), Model);
         using var tts = Decoder(model);
         var codes = Ints("codes");
-        var mel = tts.Mel(codes);
+        var mel = tts.Mel(codes, TestContext.Current.CancellationToken);
         int frames = mel.Length / tts.MelBins;
         Assert.Equal(Info.GetProperty("mel_frames").GetInt32(), frames);
         var referenceMel = Floats("mel");   // [bins, frames]
@@ -124,9 +124,9 @@ public class MiniCpmo26TtsTests
         }
 
         double melError = RelativeError(transposed, mel);
-        var audio = tts.Vocode(transposed);
+        var audio = tts.Vocode(transposed, TestContext.Current.CancellationToken);
         double audioError = RelativeError(Floats("audio"), audio);
-        var chain = tts.Vocode(mel);
+        var chain = tts.Vocode(mel, TestContext.Current.CancellationToken);
         double chainError = RelativeError(Floats("audio"), chain);
         ParityReport.Write($"MiniCPM-o 2.6 TTS {(gpu ? "gpu" : "cpu")}: mel relative RMS error {melError:E2} ({frames} frames), Vocos audio {audioError:E2}, codes to audio {chainError:E2}");
         double tolerance = gpu ? 1e-2 : 1e-4;

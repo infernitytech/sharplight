@@ -578,7 +578,7 @@ public class Qwen3TtsGgufTests
         string path = Path.Combine(folder, $"qwen3tts-gguf-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<PackageTools>().Convert(Text, path, null, [new(AuxiliaryRoles.Mmproj, Projector)]);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(Text, path, null, [new(AuxiliaryRoles.Mmproj, Projector)], cancellationToken: TestContext.Current.CancellationToken);
             using var original = LoadGguf(false);
             using var packaged = TtsModels.Load(TtsModels.Open(false), path);
             using var a = (Qwen3TtsSynthesizer)TtsModels.Synthesizer(original);

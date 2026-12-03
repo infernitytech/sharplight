@@ -48,7 +48,7 @@ public sealed class ImageGalleryTests
         Assert.True(File.Exists(Path.ChangeExtension(store.PathOf(newer), ".json")));
         Assert.StartsWith(services.Directory, store.Folder, StringComparison.Ordinal);
 
-        var loaded = new ImageGalleryStore(store.Folder).Load();
+        var loaded = new ImageGalleryStore(store.Folder).Load(TestContext.Current.CancellationToken);
         Assert.Equal(["new", "old"], loaded.Select(entry => entry.Prompt));
         Assert.Equal(newer.Id, loaded[0].Id);
         Assert.Equal("euler", loaded[0].Sampler);
@@ -56,7 +56,7 @@ public sealed class ImageGalleryTests
         Assert.Equal(Png(2), store.ReadPng(loaded[0]));
 
         store.Delete(older);
-        Assert.Equal(["new"], store.Load().Select(entry => entry.Prompt));
+        Assert.Equal(["new"], store.Load(TestContext.Current.CancellationToken).Select(entry => entry.Prompt));
         Assert.False(Directory.Exists(Path.GetDirectoryName(store.PathOf(older))));
     }
 
@@ -69,7 +69,7 @@ public sealed class ImageGalleryTests
         File.WriteAllText(Path.ChangeExtension(store.PathOf(good), ".json").Replace(good.Id, "broken"), "{ nope");
         File.WriteAllBytes(store.PathOf(good).Replace(good.Id, "broken"), Png());
         File.WriteAllText(store.PathOf(good).Replace(good.Id, "orphan").Replace(".png", ".json"), "{}");
-        Assert.Equal(["good"], store.Load().Select(entry => entry.Prompt));
+        Assert.Equal(["good"], store.Load(TestContext.Current.CancellationToken).Select(entry => entry.Prompt));
     }
 
     [Fact]
@@ -129,7 +129,7 @@ public sealed class ImageGalleryTests
 
         Assert.Equal(["kept"], gallery.Visible.Select(entry => entry.Entry.Prompt));
         Assert.False(File.Exists(store.PathOf(stored)));
-        Assert.Equal(["kept"], store.Load().Select(entry => entry.Prompt));
+        Assert.Equal(["kept"], store.Load(TestContext.Current.CancellationToken).Select(entry => entry.Prompt));
     }
 
     [Fact]

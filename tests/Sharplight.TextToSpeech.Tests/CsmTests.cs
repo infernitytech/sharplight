@@ -135,7 +135,7 @@ public class CsmTests
         RequireFiles();
         using var model = TtsModels.Load(TtsModels.Open(gpu), TtsModels.Csm);
         using var synthesizer = (CsmSynthesizer)TtsModels.Synthesizer(model);
-        var audio = synthesizer.Decode(ReferenceFrames());
+        var audio = synthesizer.Decode(ReferenceFrames(), TestContext.Current.CancellationToken);
         var reference = Floats("audio");
         Assert.Equal(reference.Length, audio.Samples.Length);
         double error = RelativeRms(audio.Samples.Span, reference);
@@ -164,7 +164,7 @@ public class CsmTests
         string path = Path.Combine(folder, $"csm-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.Csm, path);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TtsModels.Csm, path, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(ModelKinds.SpeechSynthesis, ModelPackage.Inspect(path).Definition.Description.Kind);
             var options = new SpeechSynthesisOptions { Voice = "0", TextNormalizer = Sharplight.Speech.Normalization.TextNormalizers.None, Sampling = new SamplingOptions { Temperature = 0f } };
             using var original = TtsModels.Load(TtsModels.Open(false), TtsModels.Csm);
@@ -180,7 +180,7 @@ public class CsmTests
                 Assert.Equal(expected[i], actual[i]);
             }
 
-            Assert.Equal(a.Decode(expected).Samples.ToArray(), b.Decode(actual).Samples.ToArray());
+            Assert.Equal(a.Decode(expected, TestContext.Current.CancellationToken).Samples.ToArray(), b.Decode(actual, TestContext.Current.CancellationToken).Samples.ToArray());
         }
         finally
         {

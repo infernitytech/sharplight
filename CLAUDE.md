@@ -52,7 +52,9 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
 - Build: the affected projects (`tools/affected-tests.py`, see "Test policy"); the whole solution is `dotnet build Sharplight.slnx -c Release`.
   Keep builds niced on shared machines (`nice -n 10`).
   The solution builds without compiler warnings (#852, #919): Directory.Build.props makes those kinds errors (ambiguous / unresolved crefs:
-  write the overload's signature or the `M:` form; nullable CS860x: `!` where non-null is known). xUnit analyzer warnings remain (#1031).
+  write the overload's signature or the `M:` form; nullable CS860x: `!` where non-null is known). The test projects too (#1031): xUnit analyzer
+  rules are errors — pass `TestContext.Current.CancellationToken` to every call that takes a token (xUnit1051; `dotnet format analyzers <csproj>
+  --diagnostics xUnit1051 --severity info` applies the fix, check its overload choice), no `.Result` / `.Wait()` in tests (async test + `await`).
   The bench tools (`bench/BatchBench`, `bench/SpecBench`, ...) are not in the solution: build them on their own
   (`dotnet build bench/BatchBench -c Release`) or they run stale engine DLLs.
 - Tests are xunit v3 executables: `dotnet run --project tests/<Suite> -c Release --no-build` (or `dotnet test`).

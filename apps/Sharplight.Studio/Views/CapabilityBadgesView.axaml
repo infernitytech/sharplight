@@ -10,6 +10,9 @@
     <Border Classes="badge vision" IsVisible="{Binding Audio}" ToolTip.Tip="Listens to recordings: the engine runs this model's audio tower, so WAV files can be attached">
       <TextBlock Text="Audio" />
     </Border>
+    <Border Classes="badge vision" IsVisible="{Binding Video}" ToolTip.Tip="Takes video: the engine samples video files into frames, so they can be attached">
+      <TextBlock Text="Video" />
+    </Border>
     <Border Classes="badge" IsVisible="{Binding TextOnly}" ToolTip.Tip="Text only: images and recordings cannot be attached">
       <TextBlock Text="Text only" />
     </Border>

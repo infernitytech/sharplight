@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json;
+using Sharplight.AspNetCore;
+using Sharplight.Llm.Serving.Chat;
 
 namespace Sharplight.Serving.Tests;
 
@@ -11,15 +13,15 @@ public class OpenAiApiTests
     public async Task Models_List_And_Get()
     {
         await using var h = await ApiHost.Create();
-        var (st, body) = (HttpStatusCode.OK, JsonDocument.Parse(await h.Client.GetStringAsync("/v1/models")).RootElement);
+        var (st, body) = (HttpStatusCode.OK, JsonDocument.Parse(await h.Client.GetStringAsync("/v1/models", TestContext.Current.CancellationToken)).RootElement);
         Assert.Equal("list", body.GetProperty("object").GetString());
         var m = body.GetProperty("data")[0];
         Assert.Equal("fake-model", m.GetProperty("id").GetString());
         Assert.Equal("model", m.GetProperty("object").GetString());
         Assert.True(m.TryGetProperty("created", out _) && m.TryGetProperty("owned_by", out _));
-        var one = JsonDocument.Parse(await h.Client.GetStringAsync("/v1/models/fake-model")).RootElement;
+        var one = JsonDocument.Parse(await h.Client.GetStringAsync("/v1/models/fake-model", TestContext.Current.CancellationToken)).RootElement;
         Assert.Equal("fake-model", one.GetProperty("id").GetString());
-        using var missing = await h.Client.GetAsync("/v1/models/nope");
+        using var missing = await h.Client.GetAsync("/v1/models/nope", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
@@ -254,7 +256,7 @@ public class OpenAiApiTests
 
         using var bad = await h.PostAsync("/v1/chat/completions", "{nope");
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
-        Assert.Contains("\"error\"", await bad.Content.ReadAsStringAsync());
+        Assert.Contains("\"error\"", await bad.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
 
         var (s2, b2) = await h.PostJson("/v1/chat/completions", Hi + ",\"n\":99}");
         Assert.Equal(HttpStatusCode.BadRequest, s2);
@@ -268,6 +270,33 @@ public class OpenAiApiTests
         var (s5, b5) = await h.PostJson("/v1/chat/completions", """{"messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"format":"wav"}}]}]}""");
         Assert.Equal(HttpStatusCode.BadRequest, s5);
         Assert.Contains("input_audio.data", b5.GetProperty("error").GetProperty("message").GetString());
+        // video_url parts (#1067): base64 data URLs parse (a model without video input rejects them), remote URLs are refused.
+        var (s6, b6) = await h.PostJson("/v1/chat/completions", """{"messages":[{"role":"user","content":[{"type":"video_url","video_url":{"url":"data:video/mp4;base64,AAAA"}},{"type":"text","text":"Describe."}]}]}""");
+        Assert.Equal(HttpStatusCode.BadRequest, s6);
+        Assert.Contains("Video inputs are not supported", b6.GetProperty("error").GetProperty("message").GetString());
+        var (s7, b7) = await h.PostJson("/v1/chat/completions", """{"messages":[{"role":"user","content":[{"type":"video_url","video_url":{"url":"https://example.com/a.mp4"}}]}]}""");
+        Assert.Equal(HttpStatusCode.BadRequest, s7);
+        Assert.Contains("data URL", b7.GetProperty("error").GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public void VideoUrlPartsAndUseAudioInVideoParse()
+    {
+        var video = OpenAiApi.ParseVideoUrl(JsonDocument.Parse("""{"url":"data:video/webm;base64,AAEC"}""").RootElement, 0);
+        Assert.Equal("video/webm", video.MediaType);
+        Assert.Equal(new byte[] { 0, 1, 2 }, video.Bytes.ToArray());
+        Assert.True(video.UseAudio);
+        Assert.Equal("video/mp4", OpenAiApi.ParseVideoUrl(JsonDocument.Parse("\"data:video/mp4;base64,AAEC\"").RootElement, 0).MediaType);
+
+        List<ChatTurn> messages = [new ChatTurn("user", Parts: [ChatPart.FromText("Hi"), ChatPart.FromVideo(video)])];
+        Assert.Same(messages, OpenAiApi.ApplyAudioInVideo(JsonDocument.Parse("{}").RootElement, messages));
+        Assert.Same(messages, OpenAiApi.ApplyAudioInVideo(JsonDocument.Parse("""{"use_audio_in_video":true}""").RootElement, messages));
+        foreach (string body in new[] { """{"use_audio_in_video":false}""", """{"mm_processor_kwargs":{"use_audio_in_video":false}}""" })
+        {
+            var muted = OpenAiApi.ApplyAudioInVideo(JsonDocument.Parse(body).RootElement, messages);
+            Assert.False(muted[0].Parts![1].Video!.UseAudio);
+            Assert.Equal("Hi", muted[0].Parts![0].Text);
+        }
     }
 
     [Fact]
@@ -286,12 +315,12 @@ public class OpenAiApiTests
         await using var h = await ApiHost.Create(slots: 1, eo: new Sharplight.Llm.Serving.EngineOptions { MaxQueue = 1 });
         h.Decoder.StepDelay = TimeSpan.FromMilliseconds(5);
         h.Decoder.Script("a", loop: true);
-        var r1 = h.Engine.Submit(new Sharplight.Llm.Serving.GenerationRequest { PromptTokens = T.Prompt("busy"), MaxTokens = 100000 });
+        var r1 = h.Engine.Submit(new Sharplight.Llm.Serving.GenerationRequest { PromptTokens = T.Prompt("busy"), MaxTokens = 100000 }, TestContext.Current.CancellationToken);
         await T.WaitUntil(() => h.Engine.GetMetrics().ActiveSequences == 1);
-        var r2 = h.Engine.Submit(new Sharplight.Llm.Serving.GenerationRequest { PromptTokens = T.Prompt("queued"), MaxTokens = 1 });
+        var r2 = h.Engine.Submit(new Sharplight.Llm.Serving.GenerationRequest { PromptTokens = T.Prompt("queued"), MaxTokens = 1 }, TestContext.Current.CancellationToken);
         using var resp = await h.PostAsync("/v1/chat/completions", Hi + "}");
         Assert.Equal((HttpStatusCode)429, resp.StatusCode);
-        Assert.Equal("rate_limit_exceeded", JsonDocument.Parse(await resp.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetProperty("type").GetString());
+        Assert.Equal("rate_limit_exceeded", JsonDocument.Parse(await resp.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).RootElement.GetProperty("error").GetProperty("type").GetString());
         Assert.True(resp.Headers.Contains("Retry-After"));
         r1.Cancel();
         r2.Cancel();
@@ -311,7 +340,7 @@ public class OpenAiApiTests
         Assert.Equal(HttpStatusCode.OK, s3);
         var (s4, _) = await h.PostJson("/v1/chat/completions", Hi + "}", ("x-api-key", "secret"));
         Assert.Equal(HttpStatusCode.OK, s4);
-        using var health = await h.Client.GetAsync("/health");
+        using var health = await h.Client.GetAsync("/health", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, health.StatusCode);
         // Anthropic style errors on the Anthropic path
         var (s5, b5) = await h.PostJson("/v1/messages", "{}");
@@ -327,12 +356,12 @@ public class OpenAiApiTests
         var pre = new HttpRequestMessage(HttpMethod.Options, "/v1/chat/completions");
         pre.Headers.Add("Origin", "https://app.example");
         pre.Headers.Add("Access-Control-Request-Method", "POST");
-        using var r = await h.Client.SendAsync(pre);
+        using var r = await h.Client.SendAsync(pre, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.NoContent, r.StatusCode);
         Assert.Equal("https://app.example", r.Headers.GetValues("Access-Control-Allow-Origin").Single());
         var get = new HttpRequestMessage(HttpMethod.Get, "/v1/models");
         get.Headers.Add("Origin", "https://evil.example");
-        using var r2 = await h.Client.SendAsync(get);
+        using var r2 = await h.Client.SendAsync(get, TestContext.Current.CancellationToken);
         Assert.False(r2.Headers.Contains("Access-Control-Allow-Origin"));
     }
 
@@ -354,7 +383,7 @@ public class OpenAiApiTests
         using var cts = new CancellationTokenSource();
         var req = new HttpRequestMessage(HttpMethod.Post, "/v1/chat/completions") { Content = new StringContent(Hi + ",\"stream\":true,\"max_tokens\":100000}", System.Text.Encoding.UTF8, "application/json") };
         using var resp = await h.Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-        using var stream = await resp.Content.ReadAsStreamAsync();
+        using var stream = await resp.Content.ReadAsStreamAsync(TestContext.Current.CancellationToken);
         var buf = new byte[256];
         Assert.True(await stream.ReadAsync(buf, cts.Token) > 0);
         // The first chunk (the role) can be written before the engine counts the sequence as active.
@@ -373,10 +402,10 @@ public class OpenAiApiTests
         await using var h = await ApiHost.Create();
         h.Decoder.Script("ok");
         await h.PostJson("/v1/chat/completions", Hi + "}");
-        var health = JsonDocument.Parse(await h.Client.GetStringAsync("/health")).RootElement;
+        var health = JsonDocument.Parse(await h.Client.GetStringAsync("/health", TestContext.Current.CancellationToken)).RootElement;
         Assert.Equal("ok", health.GetProperty("status").GetString());
         Assert.Equal(2, health.GetProperty("slots").GetInt32());
-        var metrics = await h.Client.GetStringAsync("/metrics");
+        var metrics = await h.Client.GetStringAsync("/metrics", TestContext.Current.CancellationToken);
         Assert.Contains("# TYPE sharplight_requests_finished_total counter", metrics);
         Assert.Contains("sharplight_requests_finished_total{model=\"fake-model\",reason=\"stop\"} 1", metrics);
         Assert.Contains("sharplight_time_to_first_token_seconds_bucket{model=\"fake-model\",le=\"+Inf\"} 1", metrics);

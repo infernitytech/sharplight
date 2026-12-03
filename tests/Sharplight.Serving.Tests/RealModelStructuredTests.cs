@@ -30,7 +30,7 @@ public class RealModelStructuredTests
         var avail = TestHost.Providers.Discover().Where(x => x.Availability.IsAvailable).ToList();
         var provider = avail.Where(x => x.Provider.Name != "cpu").Concat(avail).First().Provider;
         using var device = provider.OpenDevice(TestHost.DefaultDevice(provider)!, new DeviceOptions());
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = ModelPath, Devices = [new DeviceSlot { Device = device }], ContextLength = 2048, MaxBatchTokens = 256 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = ModelPath, Devices = [new DeviceSlot { Device = device }], ContextLength = 2048, MaxBatchTokens = 256 }, cancellationToken: TestContext.Current.CancellationToken));
         var log = TestContext.Current.TestOutputHelper!;
 
         // Mask cost on a 151k vocabulary: trie build once, then a walk per new grammar state (cached afterwards).
@@ -80,7 +80,7 @@ public class RealModelStructuredTests
         {
             Messages = [new ChatTurn("user", "Describe Paris as JSON.")], Sampling = SamplingOptions.Greedy, MaxTokens = 200,
             Reasoning = ChatReasoning.Off, ResponseFormat = OutputFormat.JsonSchema(Schema),
-        }).CompleteAsync();
+        }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         log.WriteLine($"json answer in {sw.Elapsed.TotalMilliseconds:F0} ms ({r.Usage.CompletionTokens} tokens): {r.Choices[0].Text}");
         using (var doc = JsonDocument.Parse(r.Choices[0].Text))
         {
@@ -97,7 +97,7 @@ public class RealModelStructuredTests
         };
         Assert.Equal(svc.CountTokens(plainRequest), svc.CountTokens(noHint));
         Assert.True(svc.CountTokens(noHint) < r.Usage.PromptTokens);
-        var unhinted = await svc.Submit(noHint).CompleteAsync();
+        var unhinted = await svc.Submit(noHint, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         log.WriteLine($"json answer without hint ({unhinted.Usage.PromptTokens} vs {r.Usage.PromptTokens} prompt tokens): {unhinted.Choices[0].Text}");
         using (var doc = JsonDocument.Parse(unhinted.Choices[0].Text))
         {
@@ -111,7 +111,7 @@ public class RealModelStructuredTests
         {
             Messages = [new ChatTurn("user", "Tell me a joke.")], Tools = [tool], ToolChoice = ToolChoice.Required,
             Sampling = SamplingOptions.Greedy, MaxTokens = 100, Reasoning = ChatReasoning.Off,
-        }).CompleteAsync();
+        }, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         var call = Assert.Single(t.Choices[0].ToolCalls);
         log.WriteLine($"forced call: {call.Name} {call.ArgumentsJson}");
         using var args = JsonDocument.Parse(call.ArgumentsJson);

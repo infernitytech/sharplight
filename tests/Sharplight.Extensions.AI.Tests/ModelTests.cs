@@ -17,7 +17,7 @@ public class ModelTests(QwenFixture fx) : IClassFixture<QwenFixture>
     [Fact]
     public async Task ChatNonStreaming()
     {
-        var r = await Client.GetResponseAsync("What is the capital of France? Answer in one word.", new ChatOptions { MaxOutputTokens = 12, Temperature = 0 });
+        var r = await Client.GetResponseAsync("What is the capital of France? Answer in one word.", new ChatOptions { MaxOutputTokens = 12, Temperature = 0 }, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Contains("Paris", r.Text);
         Assert.True(r.Usage!.InputTokenCount > 5);
         Assert.True(r.Usage.OutputTokenCount > 0);
@@ -31,13 +31,13 @@ public class ModelTests(QwenFixture fx) : IClassFixture<QwenFixture>
         var text = new System.Text.StringBuilder();
         int n = 0;
         ChatFinishReason? finish = null;
-        await foreach (var u in Client.GetStreamingResponseAsync("Count from one to twenty.", opts))
+        await foreach (var u in Client.GetStreamingResponseAsync("Count from one to twenty.", opts, cancellationToken: TestContext.Current.CancellationToken))
         {
             text.Append(u.Text);
             n++;
             finish = u.FinishReason ?? finish;
         }
-        var full = await Client.GetResponseAsync("Count from one to twenty.", opts);
+        var full = await Client.GetResponseAsync("Count from one to twenty.", opts, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(full.Text, text.ToString());
         Assert.True(n >= 2);
         Assert.Equal(ChatFinishReason.Length, finish);
@@ -48,7 +48,7 @@ public class ModelTests(QwenFixture fx) : IClassFixture<QwenFixture>
     {
         var weather = AIFunctionFactory.Create(([Description("City name")] string city) => $"Sunny, 21C in {city}", "get_weather", "Get the current weather for a city");
         var opts = new ChatOptions { Tools = [weather], MaxOutputTokens = 80, Temperature = 0 };
-        var r = await Client.GetResponseAsync("What is the weather in Paris? Use the tool.", opts);
+        var r = await Client.GetResponseAsync("What is the weather in Paris? Use the tool.", opts, cancellationToken: TestContext.Current.CancellationToken);
         // A 0.8B model may or may not call the tool; when it does, the call must be parsed.
         var call = r.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().FirstOrDefault();
         if (call is not null)
@@ -59,7 +59,7 @@ public class ModelTests(QwenFixture fx) : IClassFixture<QwenFixture>
             var history = new List<ChatMessage> { new(ChatRole.User, "What is the weather in Paris? Use the tool.") };
             history.AddRange(r.Messages);
             history.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent(call.CallId, "Sunny, 21C in Paris")]));
-            var r2 = await Client.GetResponseAsync(history, new ChatOptions { Tools = [weather], MaxOutputTokens = 32, Temperature = 0 });
+            var r2 = await Client.GetResponseAsync(history, new ChatOptions { Tools = [weather], MaxOutputTokens = 32, Temperature = 0 }, TestContext.Current.CancellationToken);
             Assert.True(r2.Usage!.InputTokenCount > 0);
         }
         else

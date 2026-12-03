@@ -46,7 +46,7 @@ public class PaliGemmaVisionTests
         var r = doc.RootElement;
         var greedy = r.GetProperty("greedy").EnumerateArray().Select(e => e.GetInt32()).Where(t => t != 1).ToArray();
         int imageTokens = r.GetProperty("image_tokens").GetInt32();
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot!], ContextLength = imageTokens + 256 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot!], ContextLength = imageTokens + 256 }, cancellationToken: TestContext.Current.CancellationToken));
         Assert.True(model.BatchTokens >= imageTokens + LlmModel.PrefixTextRows, $"{model.BatchTokens} rows per pass");
         using var vision = model.CreateVisionEncoder();
         Assert.Equal(VisionParameters.PrefixImageAttention, vision.Parameters.ImageAttention);

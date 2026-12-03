@@ -160,7 +160,7 @@ public sealed class GigaAmV3ParityTests
         try
         {
             string package = Path.Combine(directory, name + ".slm");
-            TestHost.Packages.Convert(source, package);
+            TestHost.Packages.Convert(source, package, cancellationToken: TestContext.Current.CancellationToken);
             var info = ModelPackage.Inspect(package);
             Assert.Contains(info.Attachments, a => a.Name == SpeechRecognitionDescription.WindowAttachment);
             Assert.Contains(info.Attachments, a => a.Name == SpeechRecognitionDescription.MelFiltersAttachment);

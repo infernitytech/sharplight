@@ -21,6 +21,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
     private const string ExitCommand = "/bye";
     private const string ClearCommand = "/clear";
     private const string AudioCommand = "/audio ";
+    private const string VideoCommand = "/video ";
     private const string Dim = "\e[2m";
     private const string Normal = "\e[0m";
     private const int ChatSlots = 2;
@@ -28,11 +29,13 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
     private readonly bool _interactiveOutput = !Console.IsOutputRedirected;
     private readonly List<ChatTurn> _history = [];
     private readonly List<Audio.AudioBuffer> _pendingAudio = [];
+    private readonly List<Video.VideoClip> _pendingVideos = [];
 
     public async Task RunAsync(string modelPath, CancellationToken cancellationToken)
     {
         // Recordings are read before the (slow) model load so a bad path fails fast.
         _pendingAudio.AddRange(AudioChat.LoadRecordings(settings.AudioPaths));
+        _pendingVideos.AddRange(VideoFiles.Load(settings.VideoPaths, cancellationToken));
         var runtime = settings.Runtime;
         var services = new ServiceCollection();
         sampleRuntime.AddSharedServices(services);
@@ -86,6 +89,11 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
             throw new SampleException(NoAudioMessage);
         }
 
+        if (_pendingVideos.Count > 0 && !service.SupportsVideo)
+        {
+            throw new SampleException(NoVideoMessage);
+        }
+
         StartConversation();
         if (settings.Prompt is { } prompt)
         {
@@ -130,6 +138,12 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
                 continue;
             }
 
+            if (line.StartsWith(VideoCommand, StringComparison.Ordinal))
+            {
+                AttachVideo(service, line[VideoCommand.Length..].Trim(), cancellationToken);
+                continue;
+            }
+
             if (line.Trim().Length > 0)
             {
                 await AnswerAsync(service, line, cancellationToken);
@@ -160,6 +174,29 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
         }
     }
 
+    private const string NoVideoMessage = "The model takes no video input.";
+
+    /// <summary>Decodes a video for the next message (<c>/video FILE</c>); errors are reported and the chat goes on.</summary>
+    private void AttachVideo(ModelService service, string path, CancellationToken cancellationToken)
+    {
+        if (!service.SupportsVideo)
+        {
+            Console.Error.WriteLine($"error: {NoVideoMessage}");
+            return;
+        }
+
+        try
+        {
+            var video = VideoFiles.Load([path.Trim('"')], cancellationToken)[0];
+            _pendingVideos.Add(video);
+            Console.Error.WriteLine($"[{_pendingVideos.Count} video(s) attached to the next message, this one {VideoFiles.Describe(video)}]");
+        }
+        catch (SampleException error)
+        {
+            Console.Error.WriteLine($"error: {error.Message}");
+        }
+    }
+
     private void StartConversation()
     {
         _history.Clear();
@@ -171,8 +208,11 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
 
     private async Task AnswerAsync(ModelService service, string message, CancellationToken cancellationToken)
     {
-        _history.Add(_pendingAudio.Count > 0 ? AudioChat.UserTurn(message, [], _pendingAudio) : new ChatTurn("user", message));
+        _history.Add(_pendingAudio.Count > 0 || _pendingVideos.Count > 0
+            ? AudioChat.UserTurn(message, [], _pendingAudio, _pendingVideos)
+            : new ChatTurn("user", message));
         _pendingAudio.Clear();
+        _pendingVideos.Clear();
         var request = new ChatRequest
         {
             Messages = [.. _history],
