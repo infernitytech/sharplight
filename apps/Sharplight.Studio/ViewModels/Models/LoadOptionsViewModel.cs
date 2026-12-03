@@ -26,7 +26,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     {
         nameof(SelectedDevice), nameof(ContextLength), nameof(BatchTokens), nameof(KvCache), nameof(Slots), nameof(CpuOffload),
         nameof(ExpertsOnDisk), nameof(MtpDraftTokens), nameof(MatrixPrecision),
-        nameof(PackageGraphs),
+        nameof(PackageGraphs), nameof(OwnVoice),
     };
 
     private readonly StudioServices _services;
@@ -121,6 +121,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         MatrixPrecision = MatrixPrecisionChoice.All.FirstOrDefault(choice => choice.Value == defaults.MatrixPrecision) ?? MatrixPrecisionChoice.All[0];
         PackageGraphs = PackageGraphsChoice.All.FirstOrDefault(choice => choice.Value == defaults.PackageGraphs) ?? PackageGraphsChoice.All[0];
         AudioFeatures = AudioFeaturesChoice.All.FirstOrDefault(choice => choice.Value == defaults.AudioFeatureExtraction) ?? AudioFeaturesChoice.All[0];
+        OwnVoice = defaults.OwnVoice;
         NgramDraftTokens = defaults.NgramDraftTokens;
         MtpDraftTokens = defaults.MtpDraftTokens;
         BlockScaledFp8 = defaults.BlockScaledFp8;
@@ -286,6 +287,13 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     /// <summary>The audio feature choices.</summary>
     public IReadOnlyList<AudioFeaturesChoice> AudioFeaturesChoices => AudioFeaturesChoice.All;
 
+    /// <summary>
+    /// Speak answers in the model's own voice when its speech models lie beside it (MiniCPM-o 4.5's TTS and token2wav; only for <see cref="IsLanguageModel"/>).
+    /// Off: they are not loaded and take no memory.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool OwnVoice { get; set; }
+
     /// <summary>Prompt-lookup draft tokens (0 = off).</summary>
     [ObservableProperty]
     public partial double NgramDraftTokens { get; set; }
@@ -449,6 +457,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
             MatrixPrecision = MatrixPrecision.Value,
             PackageGraphs = IsPackage ? PackageGraphs.Value : default,
             AudioFeatureExtraction = IsSpeechRecognizer ? AudioFeatures.Value : Sharplight.Tasks.AudioFeatureExtraction.Auto,
+            OwnVoice = !IsLanguageModel || OwnVoice,
             NgramDraftTokens = Math.Max(0, (int)NgramDraftTokens),
             MtpDraftTokens = Math.Max(0, (int)MtpDraftTokens),
             BlockScaledFp8 = BlockScaledFp8 || !CanUseBlockScaledFp8,

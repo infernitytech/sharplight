@@ -18,7 +18,7 @@ public sealed class HeaderPlanFitTests : IDisposable
 
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 
-    private static byte[] TinyLlama()
+    internal static byte[] TinyLlama()
     {
         const int Vocabulary = 64, Width = 32, Feed = 64;
         string[] tokens = ["<unk>", "<s>", "</s>", .. Enumerable.Range(3, Vocabulary - 3).Select(i => $"t{i}")];

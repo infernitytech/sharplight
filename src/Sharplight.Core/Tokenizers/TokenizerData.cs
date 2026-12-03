@@ -35,6 +35,9 @@ public sealed record TokenizerData
     /// <summary>SentencePiece and unigram: prepend a space to the text (default depends on the tokenizer model).</summary>
     public bool? AddSpacePrefix { get; init; }
 
+    /// <summary>Byte-level BPE: prepend a space to every text fragment that does not start with one (<see cref="CanonicalKeys.TokenizerByteLevelPrefixSpace"/>).</summary>
+    public bool? ByteLevelPrefixSpace { get; init; }
+
     /// <summary>SentencePiece-style: where the space prefix goes (<see cref="CanonicalKeys.TokenizerSpacePrefixScheme"/>); null = llama.cpp's placement.</summary>
     public string? SpacePrefixScheme { get; init; }
 
@@ -58,6 +61,15 @@ public sealed record TokenizerData
 
     /// <summary>WordPiece: strip accents (default: same as <see cref="Lowercase"/>).</summary>
     public bool? StripAccents { get; init; }
+
+    /// <summary>
+    /// Ids of special / added tokens that absorb the whitespace to their left when matched in text (<see cref="CanonicalKeys.TokenizerLstripIds"/>),
+    /// or <see langword="null"/> for none.
+    /// </summary>
+    public int[]? LstripIds { get; init; }
+
+    /// <summary>Ids of special / added tokens that absorb the whitespace to their right (<see cref="CanonicalKeys.TokenizerRstripIds"/>), or <see langword="null"/> for none.</summary>
+    public int[]? RstripIds { get; init; }
 
     /// <summary>Id of the beginning-of-sequence token, if any.</summary>
     public int? BosId { get; init; }
@@ -150,6 +162,7 @@ public sealed record TokenizerData
             Merges = TokenizerMetadataReader.GetStringArray(md, KeyMerges),
             Scores = TokenizerMetadataReader.GetFloatArray(md, CanonicalKeys.TokenizerScores),
             AddSpacePrefix = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerAddSpacePrefix),
+            ByteLevelPrefixSpace = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerByteLevelPrefixSpace),
             SpacePrefixScheme = TokenizerMetadataReader.GetString(md, CanonicalKeys.TokenizerSpacePrefixScheme),
             SplitAtSpaceMarker = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerSplitAtSpaceMarker),
             Lowercase = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerLowercase),
@@ -158,6 +171,8 @@ public sealed record TokenizerData
             UnicodeNormalization = TokenizerMetadataReader.GetString(md, CanonicalKeys.TokenizerUnicodeNormalization),
             SplitPunctuation = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerSplitPunctuation),
             StripAccents = TokenizerMetadataReader.GetBool(md, CanonicalKeys.TokenizerStripAccents),
+            LstripIds = TokenizerMetadataReader.GetIntArray(md, CanonicalKeys.TokenizerLstripIds),
+            RstripIds = TokenizerMetadataReader.GetIntArray(md, CanonicalKeys.TokenizerRstripIds),
             BosId = TokenizerMetadataReader.GetInt(md, CanonicalKeys.TokenizerBosId),
             EosId = eos,
             EosIds = eosIds.ToArray(),

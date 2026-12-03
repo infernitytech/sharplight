@@ -36079,3 +36079,74 @@ PER_OVERRIDE=8 MODELS=llama-3.1-8b-bf16 RATES="16:7 64:17" MAX_LOAD=8 bench/resu
 python3 bench/results/s350/pareto.py bench/results/s350/a; python3 bench/results/s350/pareto.py bench/results/s350/c
 # step counts: SHARPLIGHT_SCHED_TRACE=1 on the server (stderr), ROUNDS=2 CONCS=16 bench/s16_serve.sh sharplight ... [setting]
 ```
+
+## 351. The hybrid GDN layer after #1117 on Qwen3.8-27B-FP8 (#1146, follow-up of §341 / §333): `delta_chunk_qk` and the GDN out projection's `quantize_fp8` gone, 2,048-row prompt step 291.5 → 287.0 ms GPU (−1.5 %); against vLLM 0.33 prefill 0.92 → 0.96x at 2,048 tokens and 0.89 → 0.92x at 8,192, serving 0.86 → 0.98x at 16 streams and 0.93 → 0.96x at 64 (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+§341 measured #1117 on Qwen3.5-0.8B (RTX 4090), since the 27B does not fit a 24 GB GPU. This is the 27B on fedora-blackwell. Main at
+5d44be4b (Release BatchBench and CLI); "before #1117" is the same day's build of 0f2dce5e^1 (main just before the #1117 merge, so #1108 / #1116 /
+#1109 are in both). vLLM 0.33.0 in `~/.venvs/vllm`, `--gpu-memory-utilization 0.6` as in §333 (other processes held ~5 GB). Raw data:
+[`bench/results/s1146/`](../bench/results/s1146) (`prof/`, `gap_27b/`, `serve_27b/`; process names other than the engines' replaced by `other`).
+
+**The broken s1021 profile.** `bench/results/s1021/prof/sl_qwen38-27b-fp8_prompt2048.txt` held only `profile.sh: line 16: 6x8: command not
+found`. The script itself was right (it runs cleanly now): bash reads a script while it runs it, and the queued run's file changed under it
+(a checkout / edit of `profile.sh` during the queue), so bash resumed at a shifted offset in the middle of `--mixed 0+256x8`. The script body
+is now one `{ …; exit; }` block that bash parses before it runs anything, and it takes `BB` (another build's BatchBench) and `OUT`. The
+s1021 file is regenerated from current main (its numbers are the "after" column below, not §333's build).
+
+### 351.1 Per-kernel, 2,048-row prompt step (8 x 256)
+
+`bench/results/s1021/profile.sh qwen38-27b-fp8 ~/models/hf/Qwen3.8-27B-FP8` with `ONLY=sl` (and `BB=`/`OUT=` for the before build); ms per step
+(profile totals over 10 steps / 10), per-launch mean in µs in brackets; vLLM from §333's torch profile (`s1021/prof/vllm_qwen38-27b-fp8_prompt2048.txt`):
+
+| launch (48 GDN layers unless noted) | §333 (2418dc73) | before #1117 | **after #1117** | vLLM 0.33 |
+|---|---:|---:|---:|---:|
+| `conv1d_tokens` (now writes the q / k planes) | | 4.85 (101) | 5.66 (118) | `_causal_conv1d_fwd` 2.47 + `_fused_post_conv` 1.79 |
+| `delta_chunk_qk` | 1.3 | 1.33 (28) | **—** | (in the post-conv kernel) |
+| `RmsNorm+fused[Silu,Mul]` (gated norm, now writes E4M3 rows) | 6.1 | 6.18 (129) | 5.74 (120) | 1.24 (norm + fp8 quant fused) |
+| out projection `[6144→5120] x→fp8` | | 1.47 (64 launches) | 0.39 (16: the attention layers' o only, #1148) | in its fused kernels |
+| `fused[Add]+RmsNorm` (2 per layer, 64 layers) | | 8.51 (66) | 8.48 (66) | 3.93 (#1149) |
+| `fused[Sigmoid,Mul]` (16 attention layers) | | 1.12 (70) | 1.12 (70) | ~1.55 (q/k norm + rope + gate, sigmoid quant) |
+| in-projection `[5120→10240] x→fp8` | | 0.92 | 0.92 | in its norm_quant fusion (#1214) |
+| β / α `[5120→48]` x2: split-K `gemm_cm2` + `to_f16` + reduce | | 3.91 | 3.94 | 1.25 (#1214) |
+| chunked delta rule (`delta_chunk_rows` + `_prep` + `delta_rule`) | 29.9 | 19.27 | 19.29 | FlashInfer GDN 7.20 (#1155, #1156) |
+| FP8 GEMMs (incl. the fused SiLU·mul store) | 237.2 | 240.4 | 236.6 | 233.7 (CUTLASS 216.0 + SiLU·mul quant 17.7) |
+| **step, GPU min (unprofiled)** | 331.5 | **291.45** | **287.03** | 267.96 (annotated range, no LM head) |
+
+* `delta_chunk_qk` is absent and the GDN out projection's `quantize_fp8` launches went from 64 to 16 per step, as §341 predicted. The conv
+  grew by 0.81 ms writing the planes, so conv + q / k is 6.18 → 5.66 ms (−0.52); the gated norm lost its f32 stores (−0.44 ms) and the
+  out projection its quantization (−1.08 ms). Together −2.0 ms of kernel time; the unprofiled step −4.4 ms (−1.5 %, the GEMM rows moved by
+  1-2 % between the two runs as well, which is the Max-Q clock, not #1117). 64-row decode step GPU min 36.75 → 36.35 ms.
+* The norms / gates / conv group (conv, gated norm, add + norm, attention gate, GDN gates, quantize passes) is 22.8 ms against vLLM's
+  ~13.4 (its conv, norms, gates and per-token-group quantization). The step is 19.1 ms behind vLLM's; per kernel against vLLM's counterparts:
+  delta rule +12.1 (#1155 re-measures #1116's state pass here; #1156), add + norm +4.6 (#1149, the f32 residual), gated norm +4.5 and conv
+  +1.6 (#1215), β / α + in-projection quantize +3.6 (#1214), attention o quantize +0.4 (#1148), FP8 GEMMs +2.9 (+1 %), our LM head
+  and sampling +1.7; vLLM's own gathers, index copies, fills and zeroing (~6 ms) that Sharplight does not launch offset part of it.
+
+### 351.2 Prefill and serving against vLLM (`bench/s234_gate.sh`, one gated round, foreign SM ≤ 1 % mean)
+
+| | §333 Sharplight / vLLM | **now** Sharplight / vLLM |
+|---|---|---|
+| pp512 tok/s | 6198 / 6174 = 1.00 | 6468 / 6310 = **1.03** |
+| pp2048 | 6570 / 7110 = 0.92 | 6941 / 7200 = **0.96** |
+| pp8192 | 6244 / 7050 = 0.89 | 6577 / 7166 = **0.92** |
+| tg after 512 / at depth 8192 | 47 / 47, 46 / 46 | 48 / 48, 47 / 47 (1.00) |
+| serving, 16 streams (tok/s of 3 rounds) | 471-474 / 546-547 = 0.86 | 542-564 / 553-569 = **0.98** |
+| serving, 64 streams | 1057-1065 / 1131-1146 = 0.93 | 1091-1111 / 1153-1162 = **0.96** |
+
+Serving TTFT p50 / ITL p50 / ITL p99 (ms): 16 streams Sharplight 138 / 23.6 / 69.5, vLLM 585 / 24.1 / 33.9; 64 streams 674 / 38.8 / 329.7
+against 2110 / 37.7 / 53.4 (the ITL tail is #1024). Text check (8 prompts, batched against single): ok on both. The prefill points moved by
++4-6 % since §333, mostly through #1108 / #1116's delta rule (−10.6 ms per 2,048 rows) and #1117 (−4.4 ms); the 16-stream point mostly by
+#1109's FP8 decode GEMMs at 9-16 rows (§345).
+
+### 351.3 Reproduce
+
+```bash
+ONLY=sl bench/results/s1021/profile.sh qwen38-27b-fp8 ~/models/hf/Qwen3.8-27B-FP8 --gpu-util 0.6
+git worktree add /tmp/before 0f2dce5e^1 && (cd /tmp/before && dotnet build bench/BatchBench -c Release)
+ONLY=sl OUT=bench/results/s1146/prof BB=/tmp/before/bench/BatchBench/bin/Release/net11.0/BatchBench \
+  bench/results/s1021/profile.sh qwen38-27b-fp8-before1117 ~/models/hf/Qwen3.8-27B-FP8
+export OUT_ROOT=$PWD/bench/results/s1146 MAX_LOAD=16 MODELS="qwen38-27b-fp8=$HOME/models/hf/Qwen3.8-27B-FP8"
+VLLM_ARGS="--gpu-util 0.6" bench/s234_gate.sh gap gap_27b
+VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6" CONCS="16 64" bench/s234_gate.sh serve serve_27b
+python3 bench/s42_summarize.py bench/results/s1146/gap_27b qwen38-27b-fp8:vllm:fp8; python3 bench/s1021_summarize.py bench/results/s1146/serve_27b
+```
