@@ -57,6 +57,8 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   --diagnostics xUnit1051 --severity info` applies the fix, check its overload choice), no `.Result` / `.Wait()` in tests (async test + `await`).
   The bench tools (`bench/BatchBench`, `bench/SpecBench`, ...) are not in the solution: build them on their own
   (`dotnet build bench/BatchBench -c Release`) or they run stale engine DLLs.
+  A bench tool that calls `SharplightDefaults.CreateServiceProvider` (returns `ServiceProvider`) references
+  `Microsoft.Extensions.DependencyInjection` itself (#1255).
 - Tests are xunit v3 executables: `dotnet run --project tests/<Suite> -c Release --no-build` (or `dotnet test`).
   Memory (#430): run big suites in a scope, `systemd-run --user --scope -p MemoryMax=24G -p MemorySwapMax=0 dotnet <Suite>.dll`; a log without
   a summary line was killed (`journalctl -k`), and a pipe to `tail` hides the exit code. `Sharplight.Vulkan.Tests` runs serially
