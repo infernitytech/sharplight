@@ -61,7 +61,8 @@ internal sealed unsafe partial class CpuCompiledSegment
         string? count = a.Get("count_symbol", "") is { Length: > 0 } symbol ? symbol : null;
         string? height = count is null ? null : a.Get<string>("height_symbol");
         string? width = count is null ? null : a.Get<string>("width_symbol");
-        AddStep(new ImageDecodeOp(x, y, format, count, height, width), x, y);
+        var decoder = _device.ImageDecoder ?? throw new NotSupportedException(CpuDevice.MissingImageDecoder);
+        AddStep(new ImageDecodeOp(x, y, decoder, format, count, height, width), x, y);
         _refs[n.Output] = y;
     }
 }

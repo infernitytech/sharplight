@@ -3,11 +3,11 @@ using Sharplight.Runtime;
 namespace Sharplight.Cpu;
 
 /// <summary>
-/// Decodes an encoded image file (i32 byte values) to i32 HWC pixels with the registered <see cref="ImageDecodeKernel"/> decoder (#933: the codecs live outside the CPU provider) (see <c>StandardOps.ImageDecode</c>).
+/// Decodes an encoded image file (i32 byte values) to i32 HWC pixels with the provider's <see cref="IImageDecoder"/> (#933: the codecs live outside the CPU provider) (see <c>StandardOps.ImageDecode</c>).
 /// With <paramref name="countSymbol"/> the output is <c>[height · width, channels]</c> sized for its bound, and the op publishes the pixel
 /// count, height and width; otherwise the output is a fixed <c>[height, width, channels]</c> and another image size fails.
 /// </summary>
-internal sealed unsafe class ImageDecodeOp(TRef x, TRef y, string format, string? countSymbol, string? heightSymbol, string? widthSymbol)
+internal sealed unsafe class ImageDecodeOp(TRef x, TRef y, IImageDecoder decoder, string format, string? countSymbol, string? heightSymbol, string? widthSymbol)
     : CpuOp
 {
     public override string Name => "ImageDecode";
@@ -24,7 +24,7 @@ internal sealed unsafe class ImageDecodeOp(TRef x, TRef y, string format, string
 
         // The compiled bound is checked on the header, before the decoder allocates (hostile headers declaring huge sizes fail fast).
         long maxPixels = countSymbol is null ? y.Dims[0] * y.Dims[1] : y.Dims[0];
-        var image = ImageDecodeKernel.Decode(encoded, format, maxPixels);
+        var image = decoder.Decode(encoded, format, maxPixels);
 
         long pixels = (long)image.Width * image.Height;
         if (countSymbol is null)
