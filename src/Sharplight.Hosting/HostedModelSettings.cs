@@ -34,8 +34,9 @@ public sealed record HostedModelSettings
     public required int Slots { get; init; }
 
     /// <summary>
-    /// Concurrent conversations of a speech-to-speech model (<see cref="HostedModelOptions.Slots"/>, default 1, not <see cref="HostedModelDefaults.Slots"/>): one conversation client
-    /// each over the shared weights (<see cref="Loaders.TaskKindClients.ClientCount"/>).
+    /// Concurrent conversations of a speech-to-speech model, or concurrent live transcriptions of a speech-recognition model (<see cref="HostedModelOptions.Slots"/>, default 1,
+    /// not <see cref="HostedModelDefaults.Slots"/>): one conversation / recognizer client each over the shared weights
+    /// (<see cref="Loaders.TaskKindClients.ClientCount(string, HostedModelSettings)"/>).
     /// </summary>
     public int ConversationSlots { get; init; } = 1;
 

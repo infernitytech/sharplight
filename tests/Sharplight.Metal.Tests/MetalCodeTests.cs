@@ -2,6 +2,7 @@ using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Shaders;
+using Sharplight.Shaders.Lowering;
 using Sharplight.Tensors;
 using Sharplight.Vulkan.Tests;
 
@@ -325,7 +326,10 @@ public sealed class MetalCodeTests
     /// K-quant matmuls on Metal (#816): single rows take the f32 matvec like Q8_0's (exact single-row activations), so row-invariant
     /// (speculative verification) rows of 4-8-row steps leave the integer-dot matvec, which Apple's compiler makes 10-30x slower from 4
     /// columns. Plain compiles keep 2-row steps on it (one <c>mmvq</c> bucket); <c>ExactSingleRowActivations = false</c> brings back
-    /// single rows on it and with them every row-invariant bucket (1, 2, 4 and 8 columns).
+    /// single rows on it and with them every row-invariant bucket (1, 2, 4 and 8 columns). Since #794 a row-invariant compile also holds
+    /// the plain form for steps that are no speculative verification (prompt chunks, plain decode rows; <c>RowInvariantSteps</c>), so it
+    /// carries the plain compile's <c>mmvq</c> kernels too; the count is of the ones only the row-invariant form adds (with
+    /// <c>ExactSingleRowActivations = false</c> one of its four buckets is a kernel the plain form has as well).
     /// </summary>
     [Theory]
     [InlineData("q4_k", 0, null, 1)]
@@ -333,28 +337,38 @@ public sealed class MetalCodeTests
     [InlineData("q4_k", 4, null, 0)]
     [InlineData("q4_k", 8, null, 0)]
     [InlineData("q6_k", 8, null, 0)]
-    [InlineData("q4_k", 8, false, 4)]
+    [InlineData("q4_k", 8, false, 3)]
     public async Task RowInvariantKQuantRowsLeaveTheIntDotMatvec(string format, int invariantRows, bool? exactSingleRows, int intDotKernels)
     {
-        var provider = new MetalProvider();
-        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true), (device, artifacts, _) =>
-        {
-            var tg = new TG();
-            var x = tg.InF("x", TG.T, 4096);
-            tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(format), 0.1f, 4096, 4096)));
-            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
-            {
-                Devices = [new DeviceSlot { Device = device }],
-                Compile = new CompileOptions
-                {
-                    MaxTokens = 8, ContextLength = 16, CacheFor = artifacts.For, RowInvariantRows = invariantRows, ExactSingleRowActivations = exactSingleRows,
-                },
-                ReservePerDevice = 0,
-            });
-        }), TestContext.Current.CancellationToken);
+        var compiled = await IntDotSources(invariantRows);
+        var plain = invariantRows == 0 ? compiled : await IntDotSources(0);
+        // The plain form's kernels are all there (#794), the row-invariant form adds intDotKernels.
+        Assert.Subset(compiled, plain);
+        Assert.Equal(intDotKernels, invariantRows == 0 ? compiled.Count : compiled.Except(plain).Count());
 
-        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span));
-        Assert.Equal(intDotKernels, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmmvq\(")));
+        async Task<HashSet<string>> IntDotSources(int rows)
+        {
+            var provider = new MetalProvider();
+            var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true), (device, artifacts, _) =>
+            {
+                var tg = new TG();
+                var x = tg.InF("x", TG.T, 4096);
+                tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(format), 0.1f, 4096, 4096)));
+                using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+                {
+                    Devices = [new DeviceSlot { Device = device }],
+                    Compile = new CompileOptions
+                    {
+                        MaxTokens = 8, ContextLength = 16, CacheFor = artifacts.For, RowInvariantRows = rows, ExactSingleRowActivations = exactSingleRows,
+                    },
+                    ReservePerDevice = 0,
+                });
+            }), TestContext.Current.CancellationToken);
+
+            return [.. portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
+                .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span))
+                .Where(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmmvq\("))];
+        }
     }
 
     /// <summary>
@@ -458,6 +472,49 @@ public sealed class MetalCodeTests
         var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
         Assert.Equal(splitKKernels, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_sk\(")));
         Assert.Equal(1, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_mma\(")));
+    }
+
+    /// <summary>
+    /// The single-row matvec layout is chosen per Apple GPU family (#1051, <see cref="MetalMatvecTuning"/>): family 10 (M5 / M6, measured on
+    /// the M6) takes Q4_0 half-block steps and 8 SIMD-groups per row from K = 2048, families 7-9 keep the layout of before until measured,
+    /// so the known profiles' <c>matvec_sk</c> kernels of a Q4_0 [3840 → 2048] matmul differ between apple10 and the others only.
+    /// </summary>
+    [Fact]
+    public async Task SingleRowMatvecLayoutFollowsTheGpuFamily()
+    {
+        Assert.Equal(MatvecTuning.Default, MetalMatvecTuning.FamilyDefault(7));
+        Assert.Equal(MatvecTuning.Default, MetalMatvecTuning.FamilyDefault(9));
+        var m6 = MetalMatvecTuning.FamilyDefault(10);
+        Assert.True(m6.Q4HalfSteps);
+        Assert.Equal(8, m6.SplitKSubgroups);
+        Assert.Equal(2048, m6.SplitKSubgroupsMinK);
+        Assert.Empty(m6.RowsPerSubgroupFormats);
+
+        var provider = new MetalProvider();
+        async Task<string> SingleRowKernel(string family)
+        {
+            var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(provider.CreateKnownProfile(family), (device, artifacts, _) =>
+            {
+                var tg = new TG();
+                var x = tg.InF("x", TG.T, 3840);
+                tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Q4_0, 0.1f, 2048, 3840)));
+                using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+                {
+                    Devices = [new DeviceSlot { Device = device }],
+                    Compile = new CompileOptions { MaxTokens = 1, ContextLength = 16, CacheFor = artifacts.For },
+                    ReservePerDevice = 0,
+                });
+            }), TestContext.Current.CancellationToken);
+            var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
+                .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span))
+                .Where(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_sk\(")).Order(StringComparer.Ordinal).ToList();
+            Assert.NotEmpty(sources);
+            return string.Join("\n----\n", sources);
+        }
+
+        string apple7 = await SingleRowKernel("apple7");
+        Assert.Equal(apple7, await SingleRowKernel("apple9"));
+        Assert.NotEqual(apple7, await SingleRowKernel("apple10"));
     }
 
     /// <summary>

@@ -11,7 +11,7 @@ internal sealed class TestFeed : IDisposable
 
     public TestFeed()
     {
-        Root = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "modelfeed-tests", Guid.NewGuid().ToString("N"));
+        Root = Path.Combine(Path.GetTempPath(), "modelfeed-tests", Guid.NewGuid().ToString("N"));
         Folder = Path.Combine(Root, "feed");
         Staging = Path.Combine(Root, "staging");
         Directory.CreateDirectory(Folder);

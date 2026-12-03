@@ -39,6 +39,11 @@
     <CudaRedistFetch Condition="'$(CudaRedistFetch)' == '' And '$(CudaHostRid)' != '' And '$(SharplightBundleCudaBlas)' == 'true'">true</CudaRedistFetch>
     <CudaPackRid Condition="'$(CudaBlasRid)' != ''">$(CudaBlasRid)</CudaPackRid>
     <CudaPackRid Condition="'$(CudaBlasRid)' == ''">$(CudaHostRid)</CudaPackRid>
+    <!--
+      NVIDIA ships cuBLASLt for no other runtime (macOS, Android, ...): without -p:CudaBlasRid there is nothing to pack on such hosts, so
+      the project is not packable there and `dotnet pack Sharplight.slnx` packs every other package (target SkipCudaBlasPack says so).
+    -->
+    <IsPackable Condition="'$(CudaPackRid)' == ''">false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>
@@ -68,14 +73,15 @@
   </ItemGroup>
 
   <!-- Downloads, verifies and extracts the archives this build or pack needs into $(CudaRedistDirectory)<rid>/. -->
-  <Target Name="FetchCudaRedist" BeforeTargets="PrepareForBuild" Condition="'$(CudaRedistFetch)' == 'true' Or '$(_IsPacking)' == 'true'">
+  <Target Name="FetchCudaRedist" BeforeTargets="PrepareForBuild" Condition="('$(CudaRedistFetch)' == 'true' Or '$(_IsPacking)' == 'true') And '$(CudaPackRid)' != ''">
     <ItemGroup>
       <_CudaFetch Include="@(CudaRedistArchive)" Condition="('$(_IsPacking)' == 'true' And '%(Rid)' == '$(CudaPackRid)') Or ('$(_IsPacking)' != 'true' And '%(Rid)' == '$(CudaHostRid)')">
         <Archive>$([System.IO.Path]::GetFileName('%(Path)'))</Archive>
         <Destination>$(CudaRedistDirectory)%(Rid)/</Destination>
       </_CudaFetch>
     </ItemGroup>
-    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="_FetchCudaArchive" Properties="CudaArchiveId=%(_CudaFetch.Identity);CudaArchivePath=%(_CudaFetch.Path);CudaArchiveSha256=%(_CudaFetch.Sha256);CudaArchiveFiles=%(_CudaFetch.Files);CudaArchiveName=%(_CudaFetch.Archive);CudaArchiveDestination=%(_CudaFetch.Destination)" />
+    <Error Condition="'@(_CudaFetch)' == ''" Text="Sharplight.Cuda.Blas: no CUDA redistributable archive for runtime '$(CudaPackRid)' (one of: @(CudaRedistArchive->'%(Rid)', ', '))." />
+    <MSBuild Condition="'@(_CudaFetch)' != ''" Projects="$(MSBuildProjectFullPath)" Targets="_FetchCudaArchive" Properties="CudaArchiveId=%(_CudaFetch.Identity);CudaArchivePath=%(_CudaFetch.Path);CudaArchiveSha256=%(_CudaFetch.Sha256);CudaArchiveFiles=%(_CudaFetch.Files);CudaArchiveName=%(_CudaFetch.Archive);CudaArchiveDestination=%(_CudaFetch.Destination)" />
   </Target>
 
   <Target Name="_FetchCudaArchive">
@@ -121,8 +127,12 @@
     </ItemGroup>
   </Target>
 
+  <Target Name="SkipCudaBlasPack" BeforeTargets="Pack" Condition="'$(_IsPacking)' == 'true' And '$(CudaPackRid)' == ''">
+    <Message Importance="high" Text="Sharplight.Cuda.Blas: not packed, NVIDIA ships no cuBLASLt for this host; pack it with -p:CudaBlasRid=linux-x64 (or linux-arm64, win-x64)." />
+  </Target>
+
   <!-- Pack: the runtime's file under runtimes/<rid>/native/, NVIDIA's license at the root. -->
-  <Target Name="AddCudaRedistPackFiles" BeforeTargets="_GetPackageFiles" DependsOnTargets="FetchCudaRedist">
+  <Target Name="AddCudaRedistPackFiles" BeforeTargets="_GetPackageFiles" DependsOnTargets="FetchCudaRedist" Condition="'$(CudaPackRid)' != ''">
     <ItemGroup>
       <None Include="$(CudaRedistDirectory)$(CudaPackRid)/*" Exclude="$(CudaRedistDirectory)$(CudaPackRid)/LICENSE-NVIDIA-CUDA.txt" Visible="false" Pack="true" PackagePath="runtimes/$(CudaPackRid)/native/" />
       <None Include="$(CudaRedistDirectory)$(CudaPackRid)/LICENSE-NVIDIA-CUDA.txt" Visible="false" Pack="true" PackagePath="/" />

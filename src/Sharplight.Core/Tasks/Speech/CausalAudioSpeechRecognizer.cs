@@ -17,9 +17,10 @@ namespace Sharplight.Speech;
 /// into one embedding row per decoder step (80 ms), and the language model then runs one step per row: its input is the previous token's embedding plus
 /// the row of the step. Most steps emit the pad token; a word is emitted a fixed number of steps (the delay) after it was spoken, preceded by the word
 /// marker. The prompt is the start token and the pad token for the silent prefix and the delay. Recordings longer than the window are cut into
-/// consecutive windows; <see cref="TranscribeStreamingAsync"/> yields one segment per window.
+/// consecutive windows; <see cref="TranscribeStreamingAsync"/> yields one segment per window. A word starts with the word marker; its time is the step of its
+/// marker less the delay (<see cref="WordTimings"/>). Live audio runs incrementally (<see cref="TranscribeLiveAsync"/>, CausalAudioSpeechRecognizer.Live.cs).
 /// </summary>
-internal sealed class CausalAudioSpeechRecognizer : ISpeechRecognizer
+internal sealed partial class CausalAudioSpeechRecognizer : ISpeechRecognizer
 {
     private readonly TaskModel _model;
     private readonly IAudioFeatureExtractor _features;
@@ -33,6 +34,7 @@ internal sealed class CausalAudioSpeechRecognizer : ISpeechRecognizer
     private readonly int _delay;
     private readonly int _rightPad;
     private readonly int _positionAxes;
+    private readonly int _wordMarker;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private CompiledModel? _encoder;
     private InferenceSession? _session;
@@ -53,9 +55,12 @@ internal sealed class CausalAudioSpeechRecognizer : ISpeechRecognizer
         _delay = encoder.ConfigValue("delayTokens", 0);
         _rightPad = encoder.ConfigValue("rightPadTokens", 0);
         _prompt = AudioPromptSettings.FromComponent(model.Description.Component(ModelComponentRoles.Decoder));
-        _llm = LlmModel.FromTaskModel(model);
+        _llm = new LlmModel(model, leaveOpen: true);
         _tokenizer = _llm.Tokenizer;
         _positionAxes = model.Definition.Property(WellKnown.PositionAxes, 1);
+        var marker = _tokenizer.Encode(WordMarkerToken, addSpecial: false, parseSpecial: true);
+        _wordMarker = marker.Length == 1 ? marker[0] : -1;
+        _fftSize = model.Description.Component(ModelComponentRoles.FeatureExtractor).ConfigValue("fftSize", 0);
         Metadata = TaskClientMetadata.For(model.Definition);
     }
 
@@ -127,7 +132,7 @@ internal sealed class CausalAudioSpeechRecognizer : ISpeechRecognizer
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            _encoder ??= await Task.Run(() => _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken), cancellationToken).ConfigureAwait(false);
+            _encoder ??= await Task.Run(() => _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(false);
             _session ??= await Task.Run(() => _llm.CreateSession(WellKnown.DecodeMultimodalGraph), cancellationToken).ConfigureAwait(false);
             var samples = audio.ToModelInput(SampleRate).Samples;
             int step = _framesPerToken * _features.HopLength;
@@ -185,6 +190,8 @@ internal sealed class CausalAudioSpeechRecognizer : ISpeechRecognizer
         _disposed = true;
         _session?.Dispose();
         _encoder?.Dispose();
+        _stem?.Dispose();
+        _stream?.Dispose();
         (_features as IDisposable)?.Dispose();
         _gate.Dispose();
     }
@@ -201,7 +208,7 @@ internal sealed class CausalAudioSpeechRecognizer : ISpeechRecognizer
 
     private float[] EncodeFeatures(AudioFeatures features, CancellationToken cancellationToken)
     {
-        var encoder = _encoder ??= _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken);
+        var encoder = _encoder ??= _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken: cancellationToken);
         int frames = features.Frames;
         int channels = features.Channels;
         var map = new float[(long)frames * channels];
@@ -246,56 +253,199 @@ internal sealed class CausalAudioSpeechRecognizer : ISpeechRecognizer
     {
         var embeddings = Encode(samples, cancellationToken);
         int width = _model.Definition.Property(WellKnown.EmbeddingLength, 0);
-        int rows = embeddings.Length / width;
-        var prompt = PromptTokens();
-        var session = _session!;
-        session.Reset();
-        var sampler = new Sampler(options.Sampling);
-        foreach (int t in prompt)
+        var decoder = new WindowDecoder(this, _session!, options.Sampling);
+        for (int row = 0; row < embeddings.Length / width; row++)
         {
-            sampler.Accept(t);
+            decoder.Rows.Add(embeddings.AsSpan(row * width, width).ToArray());
         }
 
-        var generated = new List<int>();
-        double logProbabilities = 0;
-        int budget = Math.Min(rows, session.ContextLength) - prompt.Length;
-        var logits = session.Process(Rows(prompt, 0, session.RopePosition), [embeddings.AsSpan(0, prompt.Length * width).ToArray()]);
-        for (int i = 0; i < budget; i++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            int id = sampler.Sample(logits);
-            if (_tokenizer.IsEndOfGeneration(id))
-            {
-                break;
-            }
+        decoder.Advance(closed: true, cancellationToken);
+        return Segment(decoder, firstSample, samples.Length, options);
+    }
 
-            logProbabilities += LogProbabilities.Of(logits, id);
-            sampler.Accept(id);
-            generated.Add(id);
-            if (i + 1 < budget)
-            {
-                int row = prompt.Length + i;
-                logits = session.Process(Rows([id], 0, session.RopePosition), [embeddings.AsSpan(row * width, width).ToArray()]);
-            }
-        }
-
+    // The segment of a decoded window (null when it has no text), with the words of its tokens.
+    private TranscriptionSegment? Segment(WindowDecoder decoder, long firstSample, long length, SpeechRecognitionOptions options)
+    {
+        var generated = decoder.Generated;
         string text = _tokenizer.Decode([.. generated], skipSpecial: true).Trim();
         if (text.Length == 0)
         {
             return null;
         }
 
-        double stepSeconds = (double)_framesPerToken * _features.HopLength / SampleRate;
-        double start = (double)firstSample / SampleRate;
+        var start = SampleTime(firstSample);
         return new TranscriptionSegment
         {
-            Start = TimeSpan.FromSeconds(start),
-            End = TimeSpan.FromSeconds(start + (samples.Length / (double)SampleRate)),
+            Start = start,
+            End = SampleTime(firstSample + length),
             Text = text,
+            Words = WordTimings(generated, 0, generated.Count, start, closeLast: true).Words,
             Tokens = [.. generated],
             Language = options.Language,
-            AverageLogProbability = generated.Count > 0 ? logProbabilities / generated.Count : null,
+            AverageLogProbability = generated.Count > 0 ? decoder.LogProbabilitySum / generated.Count : null,
         };
+    }
+
+    /// <summary>The name of the word-marker token, which starts every word of the output.</summary>
+    public const string WordMarkerToken = "[STREAMING_WORD]";
+
+    /// <summary>
+    /// The words of a window's generated tokens from token <paramref name="from"/> on (the first must start a word): a word is the text after a word marker
+    /// up to the next marker; it starts at the step of its marker and ends after the step of its last text token. Generated token k comes from the decoder
+    /// step that saw audio step k + delay, so step k is the word's time (relative to the window's audio). A word is complete once the next marker came,
+    /// or when <paramref name="closeLast"/> is set (the window ended).
+    /// </summary>
+    /// <param name="tokens">The window's generated tokens.</param>
+    /// <param name="from">The first token to read (a word marker or the window's first token).</param>
+    /// <param name="to">The tokens to read.</param>
+    /// <param name="offset">The time of the window's first audio sample.</param>
+    /// <param name="closeLast">Whether the last word is complete.</param>
+    /// <returns>The complete words, the token after the last of them (where the next word starts) and the open word's text and start.</returns>
+    internal (List<WordTiming> Words, int Next, string Open, TimeSpan OpenStart) WordTimings(IReadOnlyList<int> tokens, int from, int to, TimeSpan offset, bool closeLast)
+    {
+        double step = (double)_framesPerToken * _features.HopLength / SampleRate;
+        TimeSpan At(int k) => offset + TimeSpan.FromSeconds(k * step);
+        var words = new List<WordTiming>();
+        var text = new List<int>();
+        int start = from;
+        int last = -1;
+        void Close()
+        {
+            string word = _tokenizer.Decode([.. text], skipSpecial: true).Trim();
+            if (word.Length > 0)
+            {
+                words.Add(new WordTiming(word, At(start), At(last + 1)));
+            }
+
+            text.Clear();
+            last = -1;
+        }
+
+        for (int k = from; k < to; k++)
+        {
+            int id = tokens[k];
+            if (id == _wordMarker)
+            {
+                if (k > start)
+                {
+                    Close();
+                }
+
+                start = k;
+            }
+            else if (id != _prompt.AudioToken)
+            {
+                text.Add(id);
+                last = k;
+            }
+        }
+
+        if (closeLast)
+        {
+            Close();
+            return (words, to, "", At(to));
+        }
+
+        return (words, start, _tokenizer.Decode([.. text], skipSpecial: true).Trim(), At(start));
+    }
+
+    private TimeSpan SampleTime(long samples) => TimeSpan.FromTicks(samples * TimeSpan.TicksPerSecond / SampleRate);
+
+    /// <summary>
+    /// The decoder of one window: the prompt over the first rows, then one step per further audio row, the previous token in. The last row of a window
+    /// is never fed (its token would come after the window), so a stream that is still open keeps the rows of its right padding to come.
+    /// </summary>
+    private sealed class WindowDecoder
+    {
+        private readonly CausalAudioSpeechRecognizer _owner;
+        private readonly InferenceSession _session;
+        private readonly Sampler _sampler;
+        private readonly int[] _prompt;
+        private float[]? _logits;
+        private bool _prompted;
+
+        public WindowDecoder(CausalAudioSpeechRecognizer owner, InferenceSession session, SamplingOptions sampling)
+        {
+            _owner = owner;
+            _session = session;
+            _prompt = owner.PromptTokens();
+            session.Reset();
+            _sampler = new Sampler(sampling);
+            foreach (int t in _prompt)
+            {
+                _sampler.Accept(t);
+            }
+        }
+
+        /// <summary>The audio embedding rows of the window so far.</summary>
+        public List<float[]> Rows { get; } = [];
+
+        /// <summary>The generated tokens.</summary>
+        public List<int> Generated { get; } = [];
+
+        /// <summary>The summed log-probabilities of <see cref="Generated"/>.</summary>
+        public double LogProbabilitySum { get; private set; }
+
+        /// <summary>Whether the model ended the window (end of generation).</summary>
+        public bool Ended { get; private set; }
+
+        /// <summary>Runs every step the rows allow (all of them when <paramref name="closed"/>: the window's rows are all in).</summary>
+        public void Advance(bool closed, CancellationToken cancellationToken)
+        {
+            int rows = Rows.Count;
+            int limit = (closed ? Math.Min(rows, _session.ContextLength) : _session.ContextLength) - _prompt.Length;
+            // An open window's rows are all followed by its right padding; without padding the last received row may be the window's last.
+            int feedable = closed || _owner._rightPad > 0 ? rows : rows - 1;
+            if (!_prompted)
+            {
+                if (rows < _prompt.Length || (!closed && feedable < _prompt.Length))
+                {
+                    return;
+                }
+
+                var head = new float[_prompt.Length * Rows[0].Length];
+                for (int i = 0; i < _prompt.Length; i++)
+                {
+                    Rows[i].CopyTo(head, i * Rows[0].Length);
+                }
+
+                _logits = _session.Process(_owner.Rows(_prompt, 0, _session.RopePosition), [head]);
+                _prompted = true;
+            }
+
+            while (!Ended)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_logits is not null)
+                {
+                    if (Generated.Count >= limit)
+                    {
+                        break;
+                    }
+
+                    int id = _sampler.Sample(_logits);
+                    if (_owner._tokenizer.IsEndOfGeneration(id))
+                    {
+                        Ended = true;
+                        break;
+                    }
+
+                    LogProbabilitySum += LogProbabilities.Of(_logits, id);
+                    _sampler.Accept(id);
+                    Generated.Add(id);
+                    _logits = null;
+                    continue;
+                }
+
+                int row = _prompt.Length + Generated.Count - 1;
+                if (row >= feedable || Generated.Count >= limit)
+                {
+                    break;
+                }
+
+                _logits = _session.Process(_owner.Rows([Generated[^1]], 0, _session.RopePosition), [Rows[row]]);
+            }
+        }
     }
 
     // The rows of consecutive steps as the multimodal graph's prompt: every row is a token whose embedding gets the step's audio row added.

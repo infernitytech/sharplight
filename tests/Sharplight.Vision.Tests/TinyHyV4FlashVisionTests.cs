@@ -4,6 +4,7 @@ using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Vision.Tests;
 
@@ -71,11 +72,12 @@ public class TinyHyV4FlashVisionTests
         try
         {
             File.WriteAllBytes(gguf, WithSlidingWindow(File.ReadAllBytes(Gguf), 64, 8));
-            using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
             {
+                ModelPath = gguf,
                 Devices = [slot!], ContextLength = 256, MaxBatchTokens = maxBatchTokens, Auxiliary = { [AuxiliaryRoles.Mmproj] = Mmproj },
                 KvCacheType = Sharplight.Tensors.DataType.F32,
-            });
+            }));
             using var vision = model.CreateVisionEncoder();
             int[] expected = s_window8Ids[image];
             using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
@@ -151,13 +153,13 @@ public class TinyHyV4FlashVisionTests
                 File.WriteAllBytes(source, WithU32(bytes, "hy_v4_flash.attention.sliding_window", 64, 256));
             }
 
-            var load = new LlmLoadOptions { Devices = [slot!], ContextLength = 256, MaxBatchTokens = maxBatchTokens, KvCacheType = Sharplight.Tensors.DataType.F32 };
+            var load = new LlmLoadOptions { ModelPath = source, Devices = [slot!], ContextLength = 256, MaxBatchTokens = maxBatchTokens, KvCacheType = Sharplight.Tensors.DataType.F32 };
             if (!huggingFace)
             {
                 load.Auxiliary[AuxiliaryRoles.Mmproj] = Mmproj;
             }
 
-            using var model = LlmModel.Load(TestHost.Loader, source, load);
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, load));
             using var vision = model.CreateVisionEncoder();
             int[] expected = s_sparseIds[image];
             using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
@@ -184,7 +186,13 @@ public class TinyHyV4FlashVisionTests
         string partial = path + "." + Guid.NewGuid().ToString("N");
         File.WriteAllBytes(partial, WithU32(File.ReadAllBytes(Gguf), "hy_v4_flash.attention.indexer.top_k", 64, 8));
         File.Move(partial, path, overwrite: true);
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => File.Delete(path);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        };
         return path;
     });
 
@@ -271,13 +279,13 @@ public class TinyHyV4FlashVisionTests
 
     private static LlmModel Load(DeviceSlot slot, bool huggingFace)
     {
-        var options = new LlmLoadOptions { Devices = [slot], ContextLength = 256, KvCacheType = Sharplight.Tensors.DataType.F32 };
+        var options = new LlmLoadOptions { ModelPath = huggingFace ? Dir : Gguf, Devices = [slot], ContextLength = 256, KvCacheType = Sharplight.Tensors.DataType.F32 };
         if (!huggingFace)
         {
             options.Auxiliary[AuxiliaryRoles.Mmproj] = Mmproj;
         }
 
-        return LlmModel.Load(TestHost.Loader, huggingFace ? Dir : Gguf, options);
+        return new LlmModel(TaskModel.Load(TestHost.Loader, options));
     }
 
     // int32 rows, int32 width, rows × width float32 (mtmd_image_embeddings.c).

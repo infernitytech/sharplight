@@ -390,6 +390,24 @@ the next step then is an A/B of `SHARPLIGHT_VK_PIPELINE_CACHE=store` against `me
   - **Headroom:** the row-invariance part is the one near the limit (4800). Before it grows past about 5500 pipelines ("vulkan-pipelines"
     notice), split it by test method.
 
+## Disk space on the fleet Mac (#1048)
+
+The fleet's Mac mini has a 228 GB data volume shared by every workspace slot, and it filled up twice in one day: once with
+117 GB of Metal `com.apple.gpuarchiver` work dirs (fixed for the CLI in #683), once with 28 GB of them left by test processes,
+plus ~10 GB of issue scratch in `/tmp` and 11 GB of `.slm` copies in `~/scratch`. `tools/infra/disk-guard.sh` keeps it in check:
+
+| When | What it deletes (only entries no process holds open, owned by the user) |
+|---|---|
+| every run (20 min) | `$(getconf DARWIN_USER_CACHE_DIR)[<bundle id>/]com.apple.gpuarchiver/*`, `archive-*.metallib` in the Sharplight cache, test temp entries in `$TMPDIR` and `/tmp` (`sl-*`, `sharplight-*`, `studio-*`, `*-tests`, `*.slm`, `*.gguf`, GUID names, ...), all older than 2 h; issue scratch (`i123`, `rv123-x`, `*-issue-N.tar.gz` in `~/scratch` and `/tmp`) older than 24 h |
+| below 40 GB free | bin/obj (beside a project file) older than a day in workspace slots without a running process; issue scratch older than 6 h; then whole model entries of `~/models/<category>/` and `~/.cache/huggingface/hub/models--*`, least recently accessed first, never idle less than 3 days, never in the keep list |
+| below 15 GB free | nothing more: a warning on stderr, in `~/Library/Logs/sharplight-disk-guard/warning` and through `DISK_GUARD_NOTIFY_CMD` |
+
+Install or update it with `tools/infra/disk-guard-install.sh` (a LaunchAgent in `~/Library/LaunchAgents`, no sudo; `--uninstall`
+removes it). `disk-guard.sh --dry-run` only logs what it would delete. Thresholds and paths are environment variables listed
+in the script's header. Every deletion is logged with its size in `~/Library/Logs/sharplight-disk-guard/deleted.log`, and
+`status` there holds the last run's free space. The keep list `~/.config/sharplight/disk-guard-keep.txt` holds one path or
+glob per line; keeping a file keeps its model folder. On Linux the script runs from cron.
+
 ## Vulkan through MoltenVK
 
 macOS has no system Vulkan driver. MoltenVK is a Vulkan implementation layered on Metal (it translates SPIR-V to the Metal
@@ -890,7 +908,13 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
 - **Diagnostics** (`DiagnosticSwitches`): `SHARPLIGHT_MTL_SERIAL=1` (serial dispatches instead of concurrent ones with
   barriers), `SHARPLIGHT_MTL_FAST_MATH=1`, `SHARPLIGHT_MTL_TRACE=1`, `SHARPLIGHT_MTL_PROFILE=1` (one command buffer per launch,
   per-kernel GPU times in `--bench`), `SHARPLIGHT_MTL_DUMP_SOURCE=dir`, `SHARPLIGHT_MTL_ARCHIVE_STORE=0` (#655: no binary archive
-  in the artifact store).
+  in the artifact store), `SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0` (#827: Slang may then fold groupshared loads past barriers).
+- **Decode matvec layout per GPU family** (#1051, benchmarks §332, `MetalMatvecTuning`): single decode rows run the split-K `matvec_sk`;
+  Apple10 (M5 / M6) takes Q4_0 half-block steps and 8 SIMD-groups per row from K = 2048 (Gemma 4 12B QAT 18.8 → 19.5 tok/s on the M6),
+  Apple7-9 the layout of before until measured. Switches for measuring other layouts without a rebuild: `SHARPLIGHT_MTL_MV_NR=q4_0|all`
+  (llama.cpp's mul_mv layout, `matvec_nr`; `_NR_R0` / `_NR_SG` its rows per SIMD-group / SIMD-groups; breaks bit-equality of speculative
+  verification with plain decoding), `SHARPLIGHT_MTL_MV_SK_SG=1|2|4|8`, `SHARPLIGHT_MTL_MV_Q4_HALF=1|0`, `SHARPLIGHT_MTL_MV_MACROS=NAME=v,...`,
+  `SHARPLIGHT_MTL_MV_FAMILY=n` (another family's defaults); `bench/results/s332/matvec-ab.sh` runs them interleaved.
 - **Asynchronous submission (#624; the default since #683, `SHARPLIGHT_MTL_ASYNC=0` turns it off).** On the Mac mini (M6) both modes
   decode at the same speed in warm, interleaved runs (Llama-3.1-8B Q4_K_M 28.2-28.5 vs 27.4-28.6 tok/s, Gemma 4 12B and Qwen3-0.6B within
   1 %; benchmarks.md §297): the M6's host gap is 0.2-0.4 ms per step. It is the default because it costs nothing there, hides the host
@@ -1335,17 +1359,31 @@ large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE
   (APFS's delayed allocation gives 8 MB extents), so our sequential downloaders (`FileTransfer`, `PackageDownloader`) are not
   suspected. A model file that loads far below the disk's speed with `SHARPLIGHT_LOAD_TIMING`'s `file reads` may be fragmented. Copying it
   to a new file on a volume with free space fixes it.
-- **Fragmentation warning (#938, Linux #947).** Every model load from a path (`ModelLoader.Load`, so `LlmModel.Load` / `TaskModel.Load`, the
+- **Fragmentation warning (#938, Linux #947).** Every model load from a path (`TaskModel.Load`, the
   CLI, hosting, Studio) starts `ModelFileFragmentation.StartCheck` on a thread-pool thread: the model's files of at least 1 GB (a folder's
   largest 16, two levels deep, links followed; auxiliary files too) get their extents counted over the first GiB (physically contiguous
-  neighbours count as one, at most 250 ms per file). Pieces averaging under 1 MiB give the load log a line starting "Model file is fragmented:"
-  with the estimated piece count and the fix (`cp`, on Linux `cp --reflink=never`: a reflink copy shares the pieces). The Llama file above:
+  neighbours count as one, at most 250 ms per file). Pieces averaging under 128 KiB (`FileFragmentation.MinAverageExtentBytes`; 1 MiB before
+  #1053) give the load log a line starting "Model file is fragmented:" with the estimated piece count and the fix (`cp`, on Linux
+  `cp --reflink=never`: a reflink copy shares the pieces). When the file's volume is nearly full (under 15 % free, or not room for two copies of
+  the file: `FileFragmentation.IsVolumeNearlyFull`, from `Measure`'s `VolumeFreeBytes` / `VolumeTotalBytes`), the line says to free disk space
+  first, because APFS then hands out small extents and the copy is fragmented again. A process warns once per file (until its length or write
+  time changes), so a long-running host or Studio does not repeat it on every load. The Llama file above:
   ~511k pieces of 9 KiB, 41 ms for its first GiB. The CLI prints it on stderr, hosting logs it as a warning (`HostedLoadWarnings` when no load
   log is configured), Studio writes it to its log. `SHARPLIGHT_FRAGMENTATION_CHECK=0` turns it off; `ModelFileFragmentation.Measure(path)` /
   `FindFragmented(path)` are public for tools. Studio (#946) also checks its library in the background: fragmented models get a badge, a load
   banner and a notice in the package inspector, with *Defragment (copy)*, a preallocated stream copy renamed over the original (docs/studio.md
   "Fragmented files"). .NET's `File.Copy` clones on APFS (0 ms, the same 581,235 extents), so the copy must be a stream copy; the stream copy of
   that file has 19 extents and took 10 s.
+  - Threshold (#1053): a user's GGUF of 9423 extents of ~0.7 MiB and `.slm` of 1 MiB extents (M1 Pro, 90 % full disk) read at 3.6-4.4 GB/s,
+    yet the 1 MiB limit warned on every load. Cold reads (`F_NOCACHE`, 8 MiB `pread`s by 1-8 threads, as the prefault does) on the Mac mini,
+    of files whose extents were made a fixed size (a clone with every other piece rewritten, so it gets new blocks):
+
+    | Average extent | 8 KiB (#932 file) | 16 KiB | 32 KiB | 64 KiB | 128 KiB | 256 KiB | 512 KiB | 1 MiB | ≥ 4 MiB (healthy files) |
+    |---|---|---|---|---|---|---|---|---|---|
+    | GB/s | 0.8-1.2 | 1.1-1.9 | 1.3 | 1.2-2.3 | 1.8-3.0 | 1.7-3.2 | 2.0-2.9 | 2.6-3.1 | 3.2-3.4 |
+
+    Real files on the same disk: 1.1 MiB extents (gliner's `pytorch_model.bin`) 3.36 GB/s, 2.2-200 MiB 3.2-3.4 GB/s. The new limit warns where a
+    file reads at about half the disk's speed or worse (the alternating test layout is a worst case; a real 0.7-1 MiB file reads at full speed).
   - macOS: `fcntl(F_LOG2PHYS_EXT)`, one call per extent. `fcntl` is variadic: on Apple arm64 its third argument goes on the stack, so the
     P/Invoke passes the pointer as every argument (registers and the first stack slot).
   - Linux (and Android): `ioctl(FS_IOC_FIEMAP)`, 512 extents per call (x86-64 / arm64 pass variadic arguments in registers). Extents without
@@ -1493,6 +1531,54 @@ Issue text for upstream (not posted):
 > `simdgroup_load` from `threadgroup half*`), and the vector-array form compiles for SPIR-V. Expected: the Metal backend
 > reinterprets the vector array as its scalar element type (as for SPIR-V), or reports an unsupported-feature diagnostic.
 > Repro: (the kernel above). Slang 2026.22 (via SlangShaderSharp), `-target metal -profile metal`.
+
+### Slang: groupshared loads folded past barriers on Metal (#827)
+
+Slang's MSL emitter (SlangShaderSharp / slangc 2026.22) folds a local variable that is used once into its use, and it does so
+across `GroupMemoryBarrierWithGroupSync` (and across function calls); only a store in between stops it. Its CUDA C++ emitter keeps
+the order. The workgroup reductions of `rows_split.slang` end with
+
+```slang
+float r = sRed[0];
+GroupMemoryBarrierWithGroupSync();
+return r;
+```
+
+and came out as `threadgroup_barrier(mem_flags::mem_threadgroup); return (*_S2)[int(0)];`. The read of the total thus happens
+after the barrier that lets thread 0 start the next reduction and overwrite `sRed[0]` with its own partial value. Some threads then
+used a wrong mean / variance. CogVideoX's VAE decode (`TinyCogVideoXTests.GraphsMatchDiffusers`, GroupNorms of 2 × 27 648 elements
+per group on the split kernels) failed in 1-2 of 5 variants per run at 1e-4 to 2e-3 relative RMS, on native Metal as on MoltenVK. In
+repeated runs, the first output that differed was always a GroupNorm whose input was the same, also with `SHARPLIGHT_MTL_SERIAL=1`.
+MoltenVK showed the same race through SPIRV-Cross, which #967 fixed in `SpirvPortability`.
+
+Since #827 Metal kernels are compiled with Slang's standard debug information (`CompilerOptionName.DebugInformation`), and Slang
+then emits every named local where the kernel assigns it. This is the generic fix: the text scan for `x = shared[..]; barrier`
+patterns found more than a dozen such sites (attention, sample, radix_select, nonzero, rope, spatial). Metal's own compiler still
+optimizes the code. The kernel cache key has a `metal-keep-locals-1` component, so stored MSL compiled without it is not reused.
+`SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0` compiles without it (diagnostics only). Measured on the Mac mini (M6, Qwen3-0.6B Q8_0, `--bench 512`,
+three interleaved runs per mode), the fix costs nothing: prefill medians were 9109-9219 tok/s with it and 9192-9210 without, decode
+178.2-178.9 and 178.0-178.6 tok/s, and the `decode` compile took 328-344 ms and 326-330 ms. With it, the GPU kernel suite on Metal
+(`Sharplight.Vulkan.Tests`, `SHARPLIGHT_TEST_PROVIDER=metal`) passes: 3217 tests, 0 failed. So does `Sharplight.Metal.Tests` (129 tests).
+`TinyCogVideoXTests` passed 5 runs in a row on the CPU, MoltenVK and Metal. `MetalBarrierOrderCodeTests` (Sharplight.Vulkan.Tests, no
+device) checks the order in the Metal code of `wg_sum`.
+
+Repro (`slangc t.slang -target metal -entry k -stage compute`, with and without `-g`):
+
+```slang
+groupshared float sRed[256];
+float wg_sum(float v, uint tid)
+{
+    sRed[tid] = v;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint s = 128; s > 0; s >>= 1) { if (tid < s) sRed[tid] += sRed[tid + s]; GroupMemoryBarrierWithGroupSync(); }
+    float r = sRed[0];
+    GroupMemoryBarrierWithGroupSync();
+    return r;
+}
+RWStructuredBuffer<float> o;
+[shader("compute")][numthreads(256,1,1)]
+void k(uint3 t : SV_GroupThreadID) { float a = wg_sum(float(t.x), t.x); o[t.x] = wg_sum(a * 2, t.x); }
+```
 
 ## Native Metal provider plan (original design notes)
 

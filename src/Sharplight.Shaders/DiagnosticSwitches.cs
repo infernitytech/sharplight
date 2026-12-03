@@ -175,6 +175,8 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_FP8_SHORT_TILES=1</c>: the fp8 GEMM takes 64-row tiles at 129-192 and 257-320 rows (opt-in).</item>
 /// <item><c>SHARPLIGHT_MMQ_SHORT_MAX_ROWS=n</c>: the int8 / fp8 GEMMs take 64-row tiles exactly up to n rows.</item>
 /// <item><c>SHARPLIGHT_CONV_NO_MATRIX=1</c>: run convolutions on the SIMT conv_gemm instead of the cooperative-matrix conv_cm.</item>
+/// <item><c>SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0</c>: compile Metal kernels without Slang's standard debug information, which lets Slang fold
+/// groupshared loads past barriers (#827, <see cref="MetalKeepsLocals"/>).</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
@@ -187,6 +189,16 @@ internal static class DiagnosticSwitches
     public static bool TensorOpsGemm { get; } = Read("SHARPLIGHT_GEMM_TM") != "0";
 
     public static string? DumpKernelsDirectory { get; } = Read("SHARPLIGHT_DUMP_KERNELS");
+
+    /// <summary>
+    /// Metal code keeps Slang's named locals (#827): Slang's MSL emitter folds a local that is used once into its use, also past a
+    /// <c>GroupMemoryBarrierWithGroupSync</c> (stores stop the folding, barriers do not; its CUDA emitter keeps the order). A reduction that
+    /// reads its result from groupshared memory before the barrier that lets other threads overwrite it
+    /// (<c>float r = sRed[0]; GroupMemoryBarrierWithGroupSync(); return r;</c>) then reads it after that barrier, racing the next reduction's
+    /// writes: rows_split's GroupNorm statistics came out wrong in some runs. With standard debug information Slang emits every named local
+    /// where the kernel assigns it; Metal's compiler optimizes the code as before. <c>SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0</c> turns it off.
+    /// </summary>
+    public static bool MetalKeepsLocals { get; } = Read("SHARPLIGHT_MTL_SLANG_KEEP_LOCALS") != "0";
 
     /// <summary>Idle time after which a compile worker releases its Slang global session; negative = never (#640).</summary>
     public static int CompileIdleMilliseconds { get; } = int.Parse(Read("SHARPLIGHT_COMPILE_IDLE_MS") ?? "5000", CultureInfo.InvariantCulture);
@@ -677,6 +689,12 @@ internal static class DiagnosticSwitches
     /// <c>SHARPLIGHT_GEMM_SPLIT_COPY=0</c> keeps the f32 output and the split pass.
     /// </summary>
     public static bool GemmSplitCopy { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_COPY");
+
+    /// <summary>
+    /// <see cref="GemmSplitCopy"/> under fast matrix precision: the single-product GEMMs write block-scaled rows (hi parts, one scale per 32
+    /// values) for the next one (#835); <c>SHARPLIGHT_GEMM_SCALED_COPY=0</c> keeps the split pass there only.
+    /// </summary>
+    public static bool GemmScaledCopy { get; } = IsNotZero("SHARPLIGHT_GEMM_SCALED_COPY");
 
     /// <summary>False (<c>SHARPLIGHT_F16_RANGE=0</c>) when f16 activation copies are plain f16 rows even for values no norm bounds.</summary>
     public static bool F16RangeGuard { get; } = IsNotZero("SHARPLIGHT_F16_RANGE");

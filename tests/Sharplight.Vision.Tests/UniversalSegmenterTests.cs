@@ -131,13 +131,159 @@ public class UniversalSegmenterTests
         }
     }
 
+    /// <summary>
+    /// OneFormer (#970) against transformers on a 512 px image (the processor's size): the task token ids computed at import, the semantic scores at the mask
+    /// resolution and the label map, the per-query outputs with the instance and panoptic task tokens, and OneFormer's instance (non-overlapping segments)
+    /// and panoptic post-processing, from the folder and from an .slm. <c>tools/vision-reference.py</c> writes the reference next to the checkpoint.
+    /// </summary>
+    [Theory]
+    [InlineData("oneformer-ade20k-swin-tiny", false)]
+    [InlineData("oneformer-ade20k-swin-tiny", true)]
+    public async Task OneFormerMatchesTransformers(string name, bool package)
+    {
+        if (!Available(name))
+        {
+            return;
+        }
+
+        string dir = Path.Combine(Path.GetTempPath(), "sl-slm-" + Guid.NewGuid().ToString("N"));
+        string path = Model(name);
+        if (package)
+        {
+            Directory.CreateDirectory(dir);
+            path = Path.Combine(dir, "model.slm");
+            TestHost.Converter.Convert(Model(name), path);
+        }
+
+        try
+        {
+            await CheckOneFormer(name, path);
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+    }
+
+    private static async Task CheckOneFormer(string name, string path)
+    {
+
+        var reference = JsonDocument.Parse(File.ReadAllText(Path.Combine(Model(name), "sharplight-reference.json"))).RootElement;
+        var image = PngCodec.Read(Path.Combine(Model(name), "sharplight-sample.png"));
+        var backends = new List<(string, DeviceSlot)> { ("cpu", Env.Cpu()) };
+        if (Env.Vulkan() is { } gpu)
+        {
+            backends.Add(("gpu", gpu));
+        }
+
+        foreach (var (backend, slot) in backends)
+        {
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [slot] });
+            Assert.Equal("image-segmentation-semantic", model.Description.Kind);
+            var tasks = model.Description.Component(Models.ModelComponentRoles.VisionEncoder).Config["taskInputs"];
+            foreach (string task in new[] { "semantic", "instance", "panoptic" })
+            {
+                Assert.Equal(Ints(reference.GetProperty("tasks").GetProperty(task).GetProperty("task_inputs")), Ints(tasks.GetProperty(task)));
+            }
+
+            var provider = new TaskClientProvider([.. Env.TaskFactories()]);
+            using var segmenter = provider.Create<IUniversalSegmenter>(model);
+
+            // Semantic: the graph's scores at the mask resolution, the client's label map at the image size.
+            var extractor = model.Description.Component(Models.ModelComponentRoles.FeatureExtractor);
+            var pixels = new ImageProcessor(ImageProcessorConfig.FromJson(extractor.Config[ImageProcessor.ComponentKey])).Process(image).Planes;
+            using (var semantic = model.CompileComponent(Models.ModelComponentRoles.VisionEncoder, Models.WellKnown.SemanticSegmentGraph))
+            {
+                semantic.SetInput<float>(semantic.Graph.Inputs.First(v => v.Input!.Name == "pixels"), pixels.Span);
+                semantic.Run(new RunParameters());
+                var all = new float[reference.GetProperty("scores_shape").EnumerateArray().Aggregate(1, (a, v) => a * v.GetInt32())];
+                semantic.GetOutput<float>(Models.WellKnown.SemanticLogitsOutput, all);
+                int stride = reference.GetProperty("scores_stride").GetInt32();
+                var expected = Floats(reference.GetProperty("scores_sample"));
+                var (abs, _, rms) = Env.Compare([.. Enumerable.Range(0, expected.Length).Select(i => all[i * stride])], expected);
+                TestContext.Current.SendDiagnosticMessage($"{name} {backend}: semantic scores relative rms {rms:e2} (max abs {abs:e2})");
+                Assert.True(rms < 1e-3, $"{backend}: semantic scores relative rms {rms}");
+            }
+
+            var labels = (await segmenter.SegmentAsync(image, null, TestContext.Current.CancellationToken)).Labels;
+            double labelAgreement = Agreement(Ints(reference.GetProperty("label_map")), labels.ToArray());
+            TestContext.Current.SendDiagnosticMessage($"{name} {backend}: label map agreement {labelAgreement:p3}");
+            Assert.True(labelAgreement > 0.995, $"{backend}: label map agreement {labelAgreement}");
+
+            foreach (string task in new[] { "instance", "panoptic" })
+            {
+                CheckQueries(model, image, reference.GetProperty("tasks").GetProperty(task), $"{backend} {task}", Ints(tasks.GetProperty(task)));
+            }
+
+            // Instances: OneFormer's segments, in order.
+            var instances = await segmenter.SegmentInstancesAsync(image, null, TestContext.Current.CancellationToken);
+            var expectedInstances = reference.GetProperty("instances").EnumerateArray().ToArray();
+            TestContext.Current.SendDiagnosticMessage($"{name} {backend}: instances {string.Join(", ", instances.Objects.Select(o => $"{o.Label} {o.Score:f3} ({o.Mask!.Area} px)"))}");
+            Assert.Equal(expectedInstances.Length, instances.Objects.Count);
+            var bySegment = expectedInstances.OrderByDescending(e => e.GetProperty("score").GetSingle()).ToArray();
+            for (int i = 0; i < bySegment.Length; i++)
+            {
+                var found = instances.Objects[i];
+                Assert.Equal(bySegment[i].GetProperty("label_id").GetInt32(), found.ClassIndex);
+                Assert.True(Math.Abs(bySegment[i].GetProperty("score").GetSingle() - found.Score) < 2e-3, $"{backend}: instance {i} score {found.Score}");
+                int area = bySegment[i].GetProperty("area").GetInt32();
+                Assert.True(Math.Abs(area - found.Mask!.Area) <= Math.Max(16, area / 100), $"{backend}: instance {i} area {found.Mask.Area} vs {area}");
+            }
+
+            foreach (string key in new[] { "panoptic", "panoptic_fused" })
+            {
+                var expectedPanoptic = reference.GetProperty(key);
+                var fuse = Ints(expectedPanoptic.GetProperty("fuse")).ToHashSet();
+                var result = await segmenter.SegmentPanopticAsync(image, new PanopticSegmentationOptions { FuseClasses = fuse }, TestContext.Current.CancellationToken);
+                var segments = expectedPanoptic.GetProperty("segments").EnumerateArray().ToArray();
+                TestContext.Current.SendDiagnosticMessage($"{name} {backend} {key}: {string.Join(", ", result.Segments.Select(s => $"{s.Id}:{s.Label} {s.Score:f3} ({s.Area} px)"))}");
+                Assert.Equal(segments.Length, result.Segments.Count);
+                for (int i = 0; i < segments.Length; i++)
+                {
+                    Assert.Equal(segments[i].GetProperty("id").GetInt32(), result.Segments[i].Id);
+                    Assert.Equal(segments[i].GetProperty("label_id").GetInt32(), result.Segments[i].ClassIndex);
+                    Assert.Equal(segments[i].GetProperty("was_fused").GetBoolean(), result.Segments[i].WasFused);
+                    Assert.True(Math.Abs(segments[i].GetProperty("score").GetSingle() - result.Segments[i].Score) < 2e-3, $"{backend} {key}: segment {i} score");
+                }
+
+                double agreement = Agreement([.. Ints(expectedPanoptic.GetProperty("segmentation")).Select(v => Math.Max(0, v))], result.SegmentIds.ToArray());
+                TestContext.Current.SendDiagnosticMessage($"{name} {backend} {key}: segment map agreement {agreement:p3}");
+                Assert.True(agreement > 0.995, $"{backend} {key}: segment map agreement {agreement}");
+            }
+        }
+    }
+
+    private static int[] Ints(JsonElement e) => [.. e.EnumerateArray().Select(v => v.GetInt32())];
+
+    private static float[] Floats(JsonElement e) => [.. e.EnumerateArray().Select(v => v.GetSingle())];
+
+    private static double Agreement(int[] expected, int[] actual)
+    {
+        Assert.Equal(expected.Length, actual.Length);
+        int agree = 0;
+        for (int i = 0; i < expected.Length; i++)
+        {
+            agree += expected[i] == actual[i] ? 1 : 0;
+        }
+
+        return (double)agree / expected.Length;
+    }
+
     // The raw segment_queries outputs: all class logits, every 7th mask logit.
-    private static void CheckQueries(TaskModel model, ImageInput image, JsonElement reference, string backend)
+    private static void CheckQueries(TaskModel model, ImageInput image, JsonElement reference, string backend, int[]? task = null)
     {
         var extractor = model.Description.Component(Models.ModelComponentRoles.FeatureExtractor);
         var processor = new ImageProcessor(ImageProcessorConfig.FromJson(extractor.Config[ImageProcessor.ComponentKey]));
         using var compiled = model.CompileComponent(Models.ModelComponentRoles.VisionEncoder, Models.WellKnown.SegmentQueriesGraph);
         compiled.SetInput<float>(compiled.Graph.Inputs.First(v => v.Input!.Name == "pixels"), processor.Process(image).Planes.Span);
+        if (task is not null)
+        {
+            compiled.SetInput<float>(compiled.Graph.Inputs.First(v => v.Input!.Name == "task"), task.Select(i => (float)i).ToArray());
+        }
+
         compiled.Run(new RunParameters());
         var expectedClasses = reference.GetProperty("class_logits").EnumerateArray().Select(v => v.GetSingle()).ToArray();
         var classes = new float[expectedClasses.Length];

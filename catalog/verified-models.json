@@ -25633,6 +25633,103 @@
       "doc": []
     },
     {
+      "id": "oneformer-swin-tiny-ade",
+      "name": "OneFormer Swin-T ADE20K",
+      "kind": "image-segmentation-semantic",
+      "family": "OneFormer",
+      "architecture": "oneformer",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "SHI Labs (OneFormer)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/SHI-Labs/OneFormer"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 636551110,
+          "companions": [],
+          "repository": "shi-labs/oneformer_ade20k_swin_tiny",
+          "revision": "05f2812b1eccf9909b3897777450f8d68148cafc",
+          "include": [
+            "config.json",
+            "preprocessor_config.json",
+            "pytorch_model.bin",
+            "vocab.json",
+            "merges.txt",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 84284,
+              "gitOid": "6c7669710c9f39b98e6f35e3c53a3b3d343ea9ec"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 8709,
+              "gitOid": "b20c190f44df6d96d9d848c620afa744479decb5"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 203389501,
+              "sha256": "909b07dbf4129c2bbb8df4498e35dcd46f305e3ec45329d3ff6d4f0360de27f3"
+            },
+            {
+              "path": "vocab.json",
+              "size": 1059962,
+              "gitOid": "469be27c5c010538f845f518c4f5e8574c78f7c8"
+            },
+            {
+              "path": "merges.txt",
+              "size": 524619,
+              "gitOid": "76e821f1b6f0a9709293c3b6b51ed90980b3166b"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 807,
+              "gitOid": "ff922fde52c7c398017e928789536d87dd1a08dd"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 472,
+              "gitOid": "2c2130b544c0c5a72d5d00da071ba130a9800fb2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "class / mask logits 7e-7 / 1e-6 relative, semantic scores 8.6e-5, label map 99.997 %, instances and panoptic segments identical on a 512 px image; also from an .slm",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "fixed 512 px square input (the processor\u0027s shortest edge); the task token needs the repository\u0027s \u0060vocab.json\u0060 \u002B \u0060merges.txt\u0060; semantic, instance and panoptic outputs (\u0060IUniversalSegmenter\u0060); \u0060pytorch_model.bin\u0060 only",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "model": "OneFormer Swin-T ADE20K",
+            "repositories": "shi-labs/oneformer_ade20k_swin_tiny",
+            "task": "image-segmentation-semantic"
+          }
+        }
+      ]
+    },
+    {
       "id": "trocr-base-handwritten",
       "name": "TrOCR base handwritten",
       "kind": "ocr",

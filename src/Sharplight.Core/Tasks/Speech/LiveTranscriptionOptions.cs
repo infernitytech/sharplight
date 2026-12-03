@@ -6,7 +6,7 @@ public sealed record LiveTranscriptionOptions
     /// <summary>
     /// How much new audio triggers the next update (1 s by default). Recognizers that re-decode the unconfirmed audio (every model without a native streaming form)
     /// run one pass per interval, so shorter intervals cost more compute; when a pass takes longer than the interval, the next one takes all audio received meanwhile.
-    /// Streaming models (Kyutai STT) step their frames in chunks of this length.
+    /// Streaming models (Kyutai STT, Nemotron ASR streaming) step their frames in chunks of this length (Nemotron: whole attention chunks, 320 ms at the default lookahead).
     /// </summary>
     public TimeSpan UpdateInterval { get; init; } = TimeSpan.FromSeconds(1);
 

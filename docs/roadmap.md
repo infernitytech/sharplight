@@ -13,7 +13,7 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
 
 ## In progress
 
-- **Remaining gaps to vLLM (§329 / §330, #1020 / #1021, 2026-12-03)**: re-measured on current main, the dense / MXFP4 8B-20B models serve at
+- **Remaining gaps to vLLM (§329 / §333, #1020 / #1021, 2026-12-03)**: re-measured on current main, the dense / MXFP4 8B-20B models serve at
   0.92-1.05x (prefill 0.97-1.23x, decode 1.08-1.28x), NVFP4 at 16 streams 1.17-1.34x (single-stream decode 1.5-2.4x). Open, each named by
   kernel: NVFP4 at 64 streams (dense ModelOpt 0.89x, MoE 0.91x) and NVFP4 prefill (0.68-0.78x at 2,048-8,192 tokens) — the FP4 prompt GEMM
   (#1106) and the FP4 MoE expert GEMMs (#1107); Qwen3.8-27B-FP8 0.98 / 0.94 / 0.86 / 0.93x at 1 / 4 / 16 / 64 streams (was 0.69-0.82) — the

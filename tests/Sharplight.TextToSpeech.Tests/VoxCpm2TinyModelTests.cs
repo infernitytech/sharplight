@@ -128,7 +128,7 @@ public class VoxCpm2TinyModelTests
     {
         RequireModel();
         var c = Case("clone");
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "tts-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "tts-tests");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"voxcpm2-{Guid.NewGuid():N}.slm");
         try

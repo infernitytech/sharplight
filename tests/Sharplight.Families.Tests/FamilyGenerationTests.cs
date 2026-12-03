@@ -3,6 +3,7 @@ using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -284,11 +285,12 @@ public class FamilyGenerationTests
         // Exact greedy strings have no tolerance: the integer-dot matvec (DeviceFeatures.IntDot, on by default for short batches)
         // quantizes activations to 8 bits per 32 values like llama.cpp's MMVQ and flips near-tied tokens of some quantized models.
         // It is off here so these cases check the model wiring; its precision is covered by the Vulkan kernel tests.
-        var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions
+        var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = path,
             Devices = [slot], Fallback = gpu && cpuFallback ? fallback : null, ContextLength = context, MaxBatchTokens = 256,
             DisabledFeatures = new HashSet<string> { DeviceFeatures.IntDot }, KvCacheType = f32Kv ? Sharplight.Tensors.DataType.F32 : null,
-        });
+        }));
         return (model, gpu && cpuFallback ? [slot, fallback] : [slot]);
     }
 

@@ -6,6 +6,15 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+The first published version since 0.3.3: 0.4 and 0.5 were cut but never published, and 0.6 includes all of their changes (sections
+"0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
+"0.5 → 0.6", in that order).
+
+Spoken chat answers (#998, docs/api-overview.md "Spoken chat answers"): `/v1/chat/completions` takes OpenAI's `modalities: ["text", "audio"]` and
+  `audio` (`voice`, `format` wav / pcm16, extension `model`) and speaks the answer with a speech synthesis model (`SharplightServerOptions.ChatSpeechModel`
+  or the default registered synthesizer): `message.audio`, or streamed `delta.audio` transcript and PCM chunks, sentence by sentence while the text is
+  generated. `SpeakableText` (moved from Studio into Sharplight.Speech) and the new `SpeakableSentences` turn Markdown answers into speakable text.
+
 GLiNER bi-encoders (#832, docs/model-support.md section 44.1): knowledgator/gliner-bi-small-v1.0 and other `labels_encoder` GLiNER models import
   (text through the DeBERTa backbone, entity types through their own label encoder). `IEntityExtractor.PrepareEntityTypesAsync` computes the types'
   embeddings once for many requests (`PreparedEntityTypes`, new `ExtractAsync` overload, `PrecomputesEntityTypes`); bi-encoder extractors also keep
@@ -29,6 +38,11 @@ Fragmented model files (#938, docs/macos.md "Cold loads of large packages"): on 
   (copy it to a new file) when the pieces average under 1 MiB: such files read at a fraction of the disk's speed. The CLI prints it, hosting logs it
   as a warning (also without a configured load log), Studio writes it to its log. New `ModelFileFragmentation` (`Measure`, `FindFragmented`) and
   `FileFragmentation`; `SHARPLIGHT_FRAGMENTATION_CHECK=0` turns the load's check off.
+
+Kyutai delayed-streams TTS (#930, docs/model-support.md section 45.3): `kyutai/tts-1.6b-en_fr` folders (moshi package layout, `model_type` `tts`) import through
+  `MoshiImporter` as `speech-synthesis` models (`ISpeechSynthesizer`): conditioners (the voice by cross-attention, the distilled CFG value and the control condition
+  summed into the input), the second text stream, the depformer's weight schedule and low-rank embeddings. Voices are kyutai/tts-voices' embeddings placed in the
+  release folder's `voices/`; `SpeechSynthesisOptions.GuidanceScale` picks the CFG value (1 to 4 in steps of 0.5, default 2).
 
 Kyutai delayed-streams STT (#875, docs/model-support.md section 45.1): `kyutai/stt-1b-en_fr` / `kyutai/stt-2.6b-en` folders (moshi package layout with its
   `config.json`) import through `MoshiImporter` as `speech-recognition` models: streaming-trained transcription with word timestamps (`ISpeechRecognizer`).
@@ -74,6 +88,11 @@ Gemma 4 tool calls in `SharplightChatClient` (#733, docs/extensions-ai.md): with
 C API, restart required after a device loss (#757, docs/c-api.md "Device loss"): `sharplight_engine_restart_required` →
   `sharplight_restart_required` (`restart_required`, `device_id`, `reason`) tells a host after `SHARPLIGHT_ERROR_DEVICE_LOST` whether to load
   the model again or restart the process (`ModelHost.RestartRequired`, #744). Additive: the status enum and ABI 1 are unchanged.
+
+Mistral Large 4 image input (#927, docs/model-support.md `mistral-large4` row): the release's Pixtral tower and projector (native `vision_encoder.*`,
+  `pre_mm_projector_norm`, `patch_merger`, `vision_language_adapter`, or transformers' `model.vision_tower.*` / `model.multi_modal_projector.*`) now
+  import onto the `latent_decoder` instead of being skipped (also from a params.json-only folder), the same tower as llama.cpp's `--mistral-format
+  --mmproj`; the GGUF target loads that mmproj too.
 
 Mistral Large 4 targets from Hugging Face (#877, docs/model-support.md `mistral-large4` row): the HF importer maps transformers' `mistral_large4`
   (`MistralLarge4ForConditionalGeneration`) onto the latent decoder, in transformers' tensor names and in the release's layout (config.json naming
@@ -143,9 +162,11 @@ Read-only buffers, second pass (#371, docs/code-style.md "Public API conventions
   empty instead of `null`), `VoiceTensor.Shape` and `HistogramSnapshot.UpperBounds` / `Counts` are `IReadOnlyList<T>`. Configuration
   records (`*HyperParameters`) and engine plumbing (`HostTensor`, `TensorRef`, ...) keep arrays.
 
-## 0.5
+## 0.5 (never published)
 
-The first published version after 0.3.3 (0.4 was cut but never published): NativeAOT-capable libraries and CLI, the C API, a failed or
+`release/v0.5` was cut (2026-12-02) but never published on nuget.org; its content ships in 0.6.
+
+NativeAOT-capable libraries and CLI, the C API, a failed or
 lost device never looks like an answer, cancellable loads, plan-fit and precompile APIs, packages that rebuild their graphs, and everything
 of 0.4. Details, numbers, breaking changes since 0.3.3 and known issues: [docs/release-notes/v0.5.md](docs/release-notes/v0.5.md); every
 break old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4" and "0.4 → 0.5"). The entries below list the API changes since 0.4.
@@ -314,7 +335,7 @@ Default devices (#407):
 
 ## 0.4 (never published)
 
-`release/v0.4` was cut (2026-11-29) but never published on nuget.org; its content ships in 0.5.
+`release/v0.4` was cut (2026-11-29) but never published on nuget.org; its content ships in 0.6 (through 0.5, also never published).
 
 Metal and Arm64 CPU performance, CUDA int8 prompt GEMMs on Ada and Blackwell, many new model architectures and vision towers, time
 series, 3D, retrieval and classification task kinds, `sharplight-convert quantize` / `imatrix` / `optimize`, and an API consistency pass.

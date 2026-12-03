@@ -4,7 +4,9 @@ using Sharplight.Imaging;
 using Sharplight.Import.Gguf;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
+using Sharplight.Tests;
 
 namespace Sharplight.Vision.Tests;
 
@@ -17,7 +19,9 @@ namespace Sharplight.Vision.Tests;
 /// skips without them.
 /// The tower (SigLIP-400M with NaViT position buckets, Idefics2 for 2.5) and the resampler against openbmb's remote code in float32 on the mmproj's
 /// own weights (minicpmv_resampler_vision_reference.py; vision-moon-*.json next to the GGUFs), every view on its own: 2e-3 relative rms on the CPU,
-/// 1e-2 on Vulkan (float16 matmuls over 27 layers). End to end against llama.cpp HEAD's libmtmd (mtmd_greedy.c, CPU) on the same rendered prompt
+/// 1e-2 on the GPU (float16 matmuls over 27 layers; the GPU is <see cref="Env.Vulkan"/>, <c>SHARPLIGHT_TEST_PROVIDER</c> picks the provider).
+/// MiniCPM-o 2.6 on the Mac mini (M6, #843): Vulkan on MoltenVK 1.8e-5 / 1.8e-4 / 1.5e-3 (448×448 / 896×448 / 700×448), Metal 1.5e-3 / 4.0e-3 /
+/// 3.0e-3; MoltenVK was 0.17-0.27 before #967 (SPIRV-Cross forwarding the cross-attention's workgroup loads past barriers). End to end against llama.cpp HEAD's libmtmd (mtmd_greedy.c, CPU) on the same rendered prompt
 /// text (the rendered chat template; mtmd_greedy adds the BOS like the engine): the engine writes the processor's <c>&lt;image_id&gt;0&lt;/image_id&gt;</c> before every image of version 3 and later, which llama.cpp
 /// leaves out, so the llama.cpp prompt carries it as text in front of the media marker. MiniCPM-Llama3-V 2.5's tower reads every packed view as one
 /// row of patches (its position buckets come from that row, <c>bucket_row</c>), where llama.cpp uses the 2-D grid; it is compared with the remote
@@ -100,7 +104,7 @@ public class MiniCpmVResamplerTests
         string refPath = Path.Combine(Root, r.Dir, $"vision-moon-{size}.json");
         Assert.SkipUnless(File.Exists(mmproj) && File.Exists(png) && File.Exists(refPath), $"MiniCPM-V {release} mmproj, moon-{size}.png or its reference not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
-        Assert.SkipWhen(slot is null, "no Vulkan device");
+        Assert.SkipWhen(slot is null, $"no {TestGpu.ProviderName} device");
         var src = GgufImporter.Open(mmproj);
         try
         {
@@ -122,7 +126,7 @@ public class MiniCpmVResamplerTests
             var embeddings = vision.Encode(image);
             var expected = root.GetProperty("embeddings").EnumerateArray().Select(e => e.GetSingle()).ToArray();
             var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
-            Console.Error.WriteLine($"MiniCPM-V {release} tower {size} ({(gpu ? "Vulkan" : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
+            Console.Error.WriteLine($"MiniCPM-V {release} tower {size} ({(gpu ? TestGpu.ProviderName : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
             // A resized view (700×448) differs from Pillow in a few rounding ties, which the tower turns into ~4e-3 (as for MiniCPM-V 4.6).
             bool resized = size == "700x448";
             double tolerance = gpu ? (resized ? 1.5e-2 : 1e-2) : (resized ? 6e-3 : 2e-3);
@@ -161,10 +165,11 @@ public class MiniCpmVResamplerTests
         string png = Path.Combine(Root, $"moon-{size}.png");
         string? expected = size == "448x448" ? r.Single : r.Sliced;
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png), $"MiniCPM-V {release} GGUF, mmproj or moon-{size}.png not available");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
-        });
+        }));
         DescribeTestImage(model, release, size, expected);
     }
 
@@ -193,7 +198,7 @@ public class MiniCpmVResamplerTests
         var greedy = root.GetProperty("greedy").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var margins = root.GetProperty("greedy_margins").EnumerateArray().Select(e => e.GetSingle()).ToArray();
 
-        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [Env.Cpu()], ContextLength = 2048 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [Env.Cpu()], ContextLength = 2048 }));
         using var vision = model.CreateVisionEncoder();
         var pre = vision.Preprocess(PngCodec.Read(png));
         // The BOS string as the serving path passes it: MiniCPM-Llama3-V 2.5's template writes bos_token itself.

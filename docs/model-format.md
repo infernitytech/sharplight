@@ -39,7 +39,7 @@ Implemented in `Sharplight.Graph.Optimization` (pipeline id `sharplight-ir/1`): 
 `ViewChainSimplification`, `ConstantFolding` (bit-exact with the CPU backend, results up to 256 KiB), `CommonSubexpressionElimination`
 and `DeadNodeElimination`, also inside `If` branches. Values that are graph outputs, nodes that read or write state, own
 data-dependent symbols or run subgraphs are never removed or merged; graph inputs are kept as they are.
-`ArchitectureCatalog.Build` (and so `ModelLoader.Build`) and `OnnxGraphAdapter.Build` call `GraphOptimizer.PrepareForLoad`; `AdapterOptions.OptimizeGraphs = false`
+`ModelLoader.Build` (and so every load) and `OnnxGraphAdapter.Build` call `GraphOptimizer.PrepareForLoad`; `AdapterOptions.OptimizeGraphs = false`
 or `SHARPLIGHT_NO_GRAPH_OPT=1` skips the phase. A converter calls `GraphOptimizer.Default.Optimize(definition)` and gets per-pass
 node counts (`ModelOptimizationResult.Statistics`).
 
@@ -139,7 +139,7 @@ attachment exists); `Compact` keeps DESC and ATCH with the model part.
 graphs of every component, each with the given bounds plus the component's `symbolBounds`, into the same artifact sets. Code-tier
 entries are content addressed (`kernel/<hash>`), so the kernels of all components coexist in one set per device profile and a load
 finds them whichever component asks; `TaskModel.Compile` / `CompileComponent` consult and record into the package's sets through the
-same `CompilationArtifacts` routing as `LlmModel`, and `TaskModel.ExportCompilation` returns what a load compiled.
+same `CompilationArtifacts` routing as `LlmModel` (a view of the `TaskModel`), and `TaskModel.Artifacts.Export()` returns what a load compiled.
 
 **Inspection.** `PackageInfo.Attachments` lists the attachments, `DefinitionInfo.Description` gives the (resolved) description and
 `DefinitionInfo.HasDescription` tells whether the package stores one. `sharplight-convert info` prints the kind and components; the
@@ -165,7 +165,7 @@ not needed for it.
 | quantization | the stored weight types themselves (adapters accept any type); WLAY / WACT / WCBK facts travel with the weights |
 | builder | BILD: engine version (informational) and **builder revision** (`ModelBuildRecord.CurrentBuilderRevision`) |
 
-`ArchitectureCatalog.Build` records this (`ModelDefinition.BuildRecord`) for every definition an adapter or composite adapter builds;
+`ModelLoader.Build` records this (`ModelDefinition.BuildRecord`) for every definition an adapter or composite adapter builds;
 `ModelPackage.Save` writes it as the BILD section (`BuildRecordCodec`, layout 1: engine version, revision, not-rebuildable reason,
 options, then per source role, format, architecture, metadata unless it is the definition's own, weight / attachment name maps with
 an empty target for unchanged names, missing weight names). A weight counts as the source's when the definition holds the same
@@ -266,7 +266,7 @@ Loading (`CompilationArtifacts`, used by `LlmModel`, `TaskModel` (and its text e
 `sharplight-onnxrun` that compile a package's graph with `CompileOptions.CacheFor = new CompilationArtifacts(source.CompilationCaches).For`;
 the load options' `Artifacts` lets several loads share one recording): per device one cache that routes each key to the tier claiming it (the Vulkan
 code tier claims `kernel/`, the binary tiers `vulkan/pipeline_binary/` and `vulkan/pipeline_cache`), consults all matching stored
-sets of that tier newest first, and records the portable code compilation used for `ExportCompilation`. Each kernel uses the best
+sets of that tier newest first, and records the portable code compilation used for `CompilationArtifacts.Export`. Each kernel uses the best
 stage stored for the device automatically: its binary when one matches (no driver compilation), else its portable code (no Slang
 compilation; the driver compiles), else it is compiled from source. Device code is not recorded while loading; produce it with
 `CompilationArtifacts.CompileDeviceCodeAsync(providers)` (the device stage of each device's provider, as `sharplight --save` does).
@@ -400,7 +400,7 @@ Precedence when a device compiles a kernel:
 1. matching sets stored with the model (the package's `code` and `binary` tiers),
 2. the store: the code-tier set of the device's exact descriptor; device code (`pipeline-binary` and `pipeline-cache` sets of the
    device model and driver) is read by the device itself,
-3. compilation; the new portable code is recorded for the model (`ExportCompilation`) and written to the store, and the driver
+3. compilation; the new portable code is recorded for the model (`TaskModel.Artifacts`) and written to the store, and the driver
    pipeline cache is saved to the store's `pipeline-cache` set in the background (`PipelineCacheSaver`): at once after the first
    compile that created pipelines, then at least 10 s apart, and when the device is disposed; only when the blob grew, and not any
    more in a process whose blob passed the 256 MB cap. Not on MoltenVK, which neither loads nor stores

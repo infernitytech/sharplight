@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Sharplight.Audio;
 using Sharplight.Hosting;
 using Sharplight.Hosting.Fit;
 using Sharplight.Llm.Serving.Chat;
@@ -388,54 +390,117 @@ internal sealed class NativeEngine : IDisposable
 
     /// <summary>
     /// Starts a live transcription on a loaded speech recognition model (#959), holding a lease on it until the run ends. A model that is not loaded, is no speech
-    /// recognition model or runs a live transcription already is an error.
+    /// recognition model or runs a transcription already is an error.
     /// </summary>
     public unsafe NativeLiveTranscription StartLive(NativeModel model, SpeechRecognitionOptions options, CancellationToken cancellationToken,
         delegate* unmanaged[Cdecl]<void*, NativeTranscriptUpdate*, void> callback, void* userData)
     {
         var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
         ModelLease lease;
-        try
-        {
-            stop.Token.ThrowIfCancellationRequested();
-            lock (model.Gate)
-            {
-                var state = model.Registered ? Manager.Host.Get(model.Name)?.State : null;
-                if (state != ModelState.Loaded)
-                {
-                    throw new NativeApiException(NativeStatus.InvalidState,
-                        $"The model is not loaded ({(state ?? ModelState.Unloaded).ToString().ToLowerInvariant()}); load it with sharplight_model_load() first.");
-                }
-
-                if (model.Options.Kind != ModelKind.Task)
-                {
-                    throw new NativeApiException(NativeStatus.ModelUnsupported,
-                        "The model is not a speech recognition model; create it with task \"speech-recognition\" (sharplight_model_options.task).");
-                }
-
-                lease = Manager.Host.AcquireAsync(model.Name, ModelKind.Task, stop.Token).GetAwaiter().GetResult();
-            }
-        }
-        catch
-        {
-            stop.Dispose();
-            throw;
-        }
-
         ISpeechRecognizer recognizer;
         try
         {
-            recognizer = (lease.Model as Hosting.Loaders.ITaskClientModel)?.FindClient<ISpeechRecognizer>()
-                ?? throw new NativeApiException(NativeStatus.ModelUnsupported, "The model is not a speech recognition model.");
+            (lease, recognizer) = AcquireRecognizer(model, stop.Token);
         }
         catch
         {
-            lease.Dispose();
             stop.Dispose();
             throw;
         }
 
         return NativeLiveTranscription.Start(model, lease, recognizer, options, stop, cancellationToken, callback, userData);
+    }
+
+    /// <summary>
+    /// Transcribes a whole recording on a loaded speech recognition model (#982), holding a lease on it for the call. Whole-recording transcriptions of one model
+    /// run one after the other (a recognizer runs one request at a time); while a live transcription runs on the model, it is an error.
+    /// </summary>
+    /// <returns>The transcription and the time spent waiting for the model.</returns>
+    public (Transcription Transcription, TimeSpan Wait) Transcribe(NativeModel model, AudioBuffer audio, SpeechRecognitionOptions options, CancellationToken cancellationToken)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
+        var token = linked.Token;
+        var (lease, recognizer) = AcquireRecognizer(model, token);
+        using (lease)
+        {
+            var started = Stopwatch.GetTimestamp();
+            ThrowIfLive(model);
+
+            // Other whole-recording transcriptions end by themselves: wait for them. A live transcription may run for hours: refuse it, also
+            // when it started while this call waited.
+            while (!model.Recognizer.Wait(TimeSpan.FromMilliseconds(50), token))
+            {
+                ThrowIfLive(model);
+            }
+
+            try
+            {
+                // Not under model.Gate: an unload holds it while it waits for this call's lease.
+                var wait = Stopwatch.GetElapsedTime(started);
+                if (!IsLoaded(model))
+                {
+                    throw new NativeApiException(NativeStatus.InvalidState, "The model was unloaded while the transcription waited for it.");
+                }
+
+                var transcription = recognizer.TranscribeAsync(audio, options, token).GetAwaiter().GetResult();
+                return (transcription, wait);
+            }
+            catch (Exception error) when (error is not (NativeApiException or OperationCanceledException) && !IsLoaded(model))
+            {
+                throw new NativeApiException(NativeStatus.InvalidState, "The model was unloaded during the transcription.");
+            }
+            finally
+            {
+                model.Recognizer.Release();
+            }
+        }
+    }
+
+    private bool IsLoaded(NativeModel model) => Manager.Host.Get(model.Name)?.State == ModelState.Loaded;
+
+    private static void ThrowIfLive(NativeModel model)
+    {
+        if (Volatile.Read(ref model.Live) is not null)
+        {
+            throw new NativeApiException(NativeStatus.InvalidState,
+                "A live transcription runs on this model; finish it first (a speech model runs one transcription at a time).");
+        }
+    }
+
+    /// <summary>A lease on a loaded speech recognition model and its recognizer; a model that is not loaded or is no speech recognition model is an error.</summary>
+    private (ModelLease Lease, ISpeechRecognizer Recognizer) AcquireRecognizer(NativeModel model, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ModelLease lease;
+        lock (model.Gate)
+        {
+            var state = model.Registered ? Manager.Host.Get(model.Name)?.State : null;
+            if (state != ModelState.Loaded)
+            {
+                throw new NativeApiException(NativeStatus.InvalidState,
+                    $"The model is not loaded ({(state ?? ModelState.Unloaded).ToString().ToLowerInvariant()}); load it with sharplight_model_load() first.");
+            }
+
+            if (model.Options.Kind != ModelKind.Task)
+            {
+                throw new NativeApiException(NativeStatus.ModelUnsupported,
+                    "The model is not a speech recognition model; create it with task \"speech-recognition\" (sharplight_model_options.task).");
+            }
+
+            lease = Manager.Host.AcquireAsync(model.Name, ModelKind.Task, cancellationToken).GetAwaiter().GetResult();
+        }
+
+        try
+        {
+            var recognizer = (lease.Model as Hosting.Loaders.ITaskClientModel)?.FindClient<ISpeechRecognizer>()
+                ?? throw new NativeApiException(NativeStatus.ModelUnsupported, "The model is not a speech recognition model.");
+            return (lease, recognizer);
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Remembers a live transcription handle, which the engine's disposal ends.</summary>

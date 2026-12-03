@@ -1,0 +1,172 @@
+# Other task models: vision, time series, 3D, retrieval, classification
+
+Agent notes moved from CLAUDE.md (#1065). Vision task models, time-series models, 3D generation, retrieval (ColBERT, rerankers), DeBERTa, text / token classification, GLiNER. Coverage: docs/model-support.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+
+- Vision task models (#20, docs/model-support.md section 14): references from `tools/vision-reference.py <dir> <image>` (68a2a82ba96a: venv `~/venvs/internvl`,
+  transformers 5.24 + scipy; checkpoints in `~/models/vision`). Fixed-canvas models whose output is sensitive to input noise (Mask2Former: transformers itself
+  moves 3-8 % under 8-bit-sized noise) are compared on an image already at the processor size, since the host resize rounds to 8 bits per pass.
+  transformers' `SwinBackbone` passes `always_partition` (windows and shifts also on grids not larger than the window); `SwinBackbone` (Core) follows it.
+  Mask2Former instance / panoptic (#723): `IUniversalSegmenter` over graph `segment_queries`, host post-processing in `Mask2FormerPostProcessing` (a port of
+  transformers' processor, including `compute_segments`' id reuse for fused classes); kind stays `image-segmentation-semantic` and `UniversalSegmenterFactory`
+  (registered after `SemanticSegmenterFactory`; the provider searches factories last-first) also serves `ISemanticSegmenter` / `IObjectDetector` requests.
+  References: `vision-reference.py` on the coco-instance / coco-panoptic folders with the ADE sample PNG (`UniversalSegmenterTests`).
+  ResNet backbones (#790, `mask2former.backbone.type` `resnet` → Core `ResNetBackbone`, batch norms folded at import): no public checkpoint, so `tools/make-tiny-mask2former-resnet.py`
+  writes random ones (artifact `models/tiny-mask2former-resnet-issue-790.tar.gz`, into `~/models/vision`). DiNAT: #971.
+  OneFormer (#970, `OneFormerHfMapping` → canonical `oneformer`, built by `Mask2FormerAdapter`): the task token's 77 CLIP ids are tokenized at import (needs the repo's
+  `vocab.json` + `merges.txt`); `segment_semantic` bakes in the semantic token, `segment_queries` takes input `task` (ids per task in the encoder's component config
+  `taskInputs`, set by `UniversalSegmenterClient`). Its processor post-processes from the mask resolution (no resample to the input size) and its instances are
+  `compute_segments` segments (`QueryOutputs.Direct`, `OneFormerInstances`). The Mac mini has `~/models/vision/oneformer-ade20k-swin-tiny` with the reference
+  (`vision-reference.py` with `~/venvs/diffusers` on a 512 px image; artifact `refs/oneformer-swin-tiny-ref-issue-970.tar.gz`).
+  PaddleOCR PP-OCRv5 (#725): `pp_ocr_det` / `pp_ocr_rec` (`PpOcrAdapter`; a detector loads only with its recognizer: auxiliary `text-recognizer`, auto-found as the
+  sibling folder with `_rec` for `_det`; `PpOcrPairAdapter` merges both into one source so `DefinitionFor` rebuilds per size work). Graphs are rebuilt per detector input size
+  and recognizer width bucket (`PaddleOcrRecognizerClient`). References `tools/paddleocr-reference.py <det> <rec> ~/models/vision/ppocr-refs` (`~/venvs/internvl` + torchvision +
+  opencv-python-headless); `PaddleOcrTests`, `TextDetectionPostProcessingTests` (fixtures from `tests/Sharplight.Vision.Tests/tools/make_text_detection_fixtures.py`).
+  Server detector (#804): `pp_ocr_det.backbone` `hgnet_v2` → LKPAN + PFHead in `PpOcrAdapter.DetectorBuilder`; the Mac mini has both server checkpoints in `~/models/vision` (`~/venvs/diffusers` has transformers 5.25 with `pp_ocrv5_server_det`).
+  PP-OCRv6 recognizers (#859): `pp_ocrv6_{tiny,small}_rec` → `pp_ocr_rec` on `PpLcNetV4Backbone` (heads `svtr_v6` / `conv` by metadata `pp_ocr_rec.head`); weights and refs
+  on the Mac mini (`~/models/vision/PP-OCRv6_*_rec_safetensors`, `tools/paddleocr-reference.py` with `~/venvs/diffusers` reuses the existing PNGs; artifact `refs/ppocr-v6-rec-refs-issue-859.tar.gz`, into `~/models/vision`). PP-OCRv6 small / tiny detectors (#860): `pp_ocrv6_small_det` → `pp_ocr_det` with `backbone` `pp_lcnet_v4` and `neck` `rse_fpn_dw` (`PpOcrHfWeights.LcNetV4Metadata` / `ValidateLcNetV4` are shared with the recognizer); their checkpoints and refs are on the Mac mini too (artifact `refs/ppocr-v6-det-refs-issue-860.tar.gz`). Medium (#861): `pp_ocrv6_medium_det` → `backbone` `pp_lcnet_v4` + `neck` `lkpan` (`PpOcrDetHfMapping.MapLkpan`, shared with the server)
+  + `head` `db`; fedora-ws has the checkpoints and refs in `~/models/vision` (venv `~/venvs/ppocr`: transformers 5.25 + torchvision + opencv; artifact `refs/ppocr-v6-medium-det-refs-issue-861.tar.gz`).
+  Text-line orientation (#806): `pp_lcnet` → `pp_lcnet_cls` (`PpLcNetClassifierAdapter`, weights `cls.*`), merged by `PpOcrPairAdapter` as auxiliary `text-line-orientation`
+  (auto-found: a sibling `*textline_ori*` folder / HF cache repo); references `tools/paddleocr-textline-ori-reference.py` (Mac mini venv `~/venvs/diffusers` + torchvision).
+  DPT variants (#724): `dpt-hybrid-midas` / `dpt-dinov2-small-nyu` ship only `pytorch_model.bin` on main; use the Hub bot's safetensors (catalog revisions).
+  `vision-reference.py --size 518` for the DINOv2 DPT heads (it forces `do_resize`: they pad the unresized image in transformers). `tools/make-tiny-dpt-batchnorm.py` writes the fusion batch-norm case; references + tiny model: artifact `models/dpt-variants-refs-issue-724.tar.gz` (into `~/models/vision`).
+  DPT on Swin-v2 (#793): `Swinv2Backbone` (Core; cosine attention, continuous position bias, post-norm, windows clamped by the grid, unlike `SwinBackbone`'s `always_partition`);
+  references `vision-reference.py` without `--size`, artifact `refs/dpt-swinv2-refs-issue-793.tar.gz` (reference JSON + sample PNG per `dpt-swinv2-*` folder, into `~/models/vision`).
+  GOT-OCR 2.0 (#726): `GotOcr2HfMapping` = Qwen2 + the SAM stage of `SamTowerGraph` with `sam.encoder` `linear` (projector only, no newline /
+  separator rows), `sam.global_view` `stretch`, `max_tiles` 0; the release has no chat template, the importer writes GotOcr2Processor's prompt.
+  References `tools/got-ocr2-reference.py ~/models/vision/GOT-OCR-2.0-hf` (Mac mini venv `~/venvs/diffusers`, transformers 5.25, ~20 s on the CPU).
+  Studio (#803): chat models with `recognition.tasks` get `ModelCapabilities.TextRecognition` and serve `ITextRecognizer` from `EngineLoadedModel`
+  as greedy chat requests on their engine (`EngineChatTextRecognizer`, not the engine's own-session `LanguageModelTextRecognizerClient`); the Vision picker
+  offers them in OCR mode (`ModelPickerViewModel.Offers`). 68a2a82ba96a has `~/models/vision/GOT-OCR-2.0-hf` with the #726 references (`VisionRealModelTests`).
+  Before load (#858): `ModelInspector` marks HF folders by config.json `model_type` (`HfRecognitionTasks`, the importer's own task table) and the tasks travel
+  `InspectedModel` → `LibraryEntry` → `ModelLoadRequest.RecognitionTasks` → `EngineLoadedModel.RecognitionTasks`. GGUF GLM-OCR (#969, `GgufRecognitionTasks`): a `glm4` file with M-RoPE sections and "OCR" in
+  `general.name` / basename / finetune / its file name gets the tasks at import and its `glm4v` mmproj as companion (ggml-org's files have no name);
+  `ModelInspector` marks it when that mmproj is beside it. fedora-ws has `~/models/gguf/GLM-OCR-GGUF` (Q8_0 pair + the #858 refs; `GlmOcrTests.Gguf_pair_*`). The Mac mini
+  has `~/models/vision-r10/glm-ocr` with references (artifact `refs/glm-ocr-refs-issue-858.tar.gz`, Georgia font: not the Linux refs' DejaVu image).
+
+- Time-series models (Sharplight.TimeSeries.Tests, #25): Hub downloads `amazon/chronos-bolt-*` / `amazon/chronos-t5-*` in
+  `~/models/timeseries/<name>`, references from `tools/timeseries-reference/reference_chronos.py <name>...` (venv with torch CPU +
+  chronos-forecasting; writes `~/models/timeseries/refs/<name>.json`). fedora-ws has the four chronos-bolt sizes, all five chronos-t5 sizes (tiny/mini/base #119), refs for all of them and the
+  venv `~/venvs/timeseries` (#118; the stored HF token is expired, so download public models with `HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_TOKEN= hf download ...`). `ChronosBoltTests.Batch_speed` (explicit) measures 64 series one by one vs batched; see the output with `-showLiveOutput`. Chronos-T5 parity runs greedy (top-k 1); sampling is seeded, not torch-RNG equal.
+  TimesFM (#89): `google/timesfm-2.0-500m-pytorch`, `google/timesfm-2.5-200m-pytorch` and `-transformers` in the same folder, references from
+  `reference_timesfm.py` (venv with torch CPU, transformers >= 5 and the timesfm package from GitHub; fedora-blackwell has it in `~/venvs/timeseries`).
+  Moirai (#90): `Salesforce/moirai-2.0-R-small`, `moirai-1.1-R-{small,base,large}` (config.json + model.safetensors), references from
+  `reference_moirai.py` (uni2ts installed `--no-deps` from GitHub plus its imports, jax included for jaxtyping's PyTree; fedora-blackwell: `~/venvs/uni2ts`).
+  Moirai 1.1 samples a mixture: parity is on the distribution parameters, sampled quantiles are compared in probability space.
+  #108: `reference_moirai.py --auto <moirai-1.x>` writes `refs/<name>-auto.json` (uni2ts' `patch_size="auto"` validation losses); Moirai-MoE
+  (`moirai-moe-1.0-R-{small,base}`, arch `moirai_moe`, detected by `encoder.centroid` in the safetensors header) references take ~15 min for the
+  4000 torch sample paths (`MOIRAI_MOE_SAMPLES=20` for a quick parameter-only run). Spans inputs are (first row, row count), not (start, end).
+  Chronos-2 (#91): `amazon/chronos-2`, references from `reference_chronos2.py` (chronos-forecasting >= 2.0; fedora-blackwell: `~/venvs/chronos2`);
+  multivariate requests and covariates go through `ITimeSeriesForecaster.ForecastAsync(TimeSeriesForecastRequest)` (default implementation for univariate models).
+  Moirai 1.1 / 2.0 multivariate (#112, model-support 29.1): graphs rebuilt with adapter dimension `variateColumns` (one-hot `variates` input carrying the
+  variate attention bias); references `reference_moirai.py --multivariate <name>` → `refs/<name>-multivariate.json` (patches a uni2ts multi-target recursion bug).
+  Moirai-MoE multivariate and 1.1 multivariate `AutoPatchSize` (#218, 29.2): `--multivariate moirai-moe-*` (fast with `MOIRAI_MOE_SAMPLES=20`), `--auto --multivariate` → `refs/<name>-auto-multivariate.json`; the refs are in artifact `refs/moirai-multivariate-issue-218.tar.gz`.
+  HTTP (#92): `POST /v1/timeseries/forecast` (`TimeSeriesApi`, Sharplight.Serving.Tests `TimeSeriesApiTests` / `TimeSeriesRealTests`); independent series go through
+  `ForecastBatchAsync` — Chronos-Bolt's graph has a symbolic series axis `S` (old `.slm` files keep the rank-2 graph, one series per pass).
+  Chronos-T5 masks missing values (#93) through the encode graph's `key_bias` input (`encoder.key_bias`) and gives the cross-attention only the observed
+  encoder rows; the fused `Attention` op's f32 mask combines with `position_bias` / ALiBi on GPU (kernels `main` / `fa`), not with causal or a window.
+  Chronos-T5 sample paths decode batched (#116): `TokenPathBatching` rewrites the stored `decode` graph (KV caches in slot form, cross-attention states
+  shared by up to N series); each path draws from its own seeded generator, so seeded paths don't depend on the pass grouping (`SamplePathsAsync(…, lanesPerPass)`). Lanes (≤ 256) and contexts (≤ 8) come from a state budget of 256 MiB, 1 GiB on a discrete GPU (#122).
+
+- 3D (`3d-generation`, #188): the task contract is `Sharplight.ThreeD.IMeshGenerator` → `Mesh3D` (triangles or a point cloud, vertex colours; `MeshFiles`
+  writes PLY / OBJ / GLB and reads PLY), and Studio's 3D page (*Images* → *3D*, `ThreeDPageViewModel`, software `MeshViewer`) is done. TripoSR (#27,
+  model-support section 36): `TripoSrImporter` (Import.PyTorch, `config.yaml` + `model.ckpt` in `~/models/3d/TripoSR`), `TripoSrAdapter` (graphs `triplane`,
+  `triplane_density` per grid resolution via the adapter dimension `resolution`, `triplane_points`), `TriplaneMeshGeneratorClient` (host lattice sampling,
+  `MarchingCubes`); references `tools/triposr-reference.py` (needs transformers 4.x: 5.x renamed the ViT modules; the 68a2a82ba96a and fedora-ws venvs are `~/venvs/triposr`; fedora-ws has the authors' checkout in `~/src/TripoSR`).
+  The photo case (#288: BiRefNet matte → `ForegroundAlpha`) reads `~/models/3d/TripoSR/sharplight-photo/` (artifact `models/triposr-photo-reference-issue-288.tar.gz`) and `~/models/vision/BiRefNet`
+  (`ZhengPeng7/BiRefNet`: config.json, model.safetensors and birefnet.py, which the importer reads the settings from; on fedora-ws and fedora-blackwell).
+  Background removal (#231): callers pass a matte as `MeshGenerationRequest.ForegroundAlpha` (bytes); Studio's 3D page runs a resident
+  `image-segmentation-semantic` matting model (BiRefNet / RMBG-2.0) first; the border-colour heuristic is only the fallback.
+  RGBA input files (#287): `PngCodec.Decode(png, out alpha)` / `ImageFiles.Read(path, out alpha)` return the transparency (null when all-opaque;
+  the platform decoders re-encode to PNG and keep it), `ImageInputViewModel.Alpha` holds it, and the 3D page passes it as `ForegroundAlpha`
+  instead of running the background model.
+  Hunyuan3D 2.0 / 2mini (#228, section 43): `Hunyuan3DImporter` (Import.HuggingFace), `Hunyuan3DAdapter` (graphs `shape_condition` / `shape_denoise` /
+  `shape_decode` / `shape_query`), `ShapeDiffusionMeshGeneratorClient` (`ShapeVolume` refines the grid coarse to fine). Time-embedding period is 1000, not 10000.
+  Weights in `~/models/3d/Hunyuan3D-2{mini,}/hunyuan3d-dit-*` (fedora-ws; license excludes the EU / UK / KR: never in the catalog or the artifact store),
+  references `tools/hunyuan3d-reference.py` (fedora-ws venv `~/venvs/hunyuan3d`, checkout `~/src/Hunyuan3D-2`).
+  2mv / 2.1 (#457): multi-view (`MeshGenerationRequest.Sides`, view embedding added on the host, denoiser rebuilt per view count via the adapter
+  dimension `views`) and 2.1's `HunYuanDiTPlain` (`dit.type` `plain`: skips, `MoeBlock` experts; time embedding period 10000 on t in [0, 1]).
+  68a2a82ba96a has `~/models/3d/Hunyuan3D-2mv/hunyuan3d-dit-v2-mv` and `Hunyuan3D-2.1/hunyuan3d-dit-v2-1` with references, the venv `~/venvs/hunyuan3d`
+  (`HUNYUAN3D_CUDA=1` for f32 references on the GPU) and both authors' checkouts in `~/src`.
+  VGGT (#229, model-support section 42): multi-view reconstruction through `ISceneReconstructor` (an `IMeshGenerator` too; `MeshGenerationRequest.Images`,
+  `MeshGeneratorCapabilities.MaxImages`), `VggtHfMapping` (config.json without model type: `img_size` / `patch_size` / `embed_dim`) → `VggtAdapter`
+  (graph `reconstruct` rebuilt per view count / height / width via adapter dimensions), `MultiViewReconstructionClient` (host activations, cameras,
+  point cloud). Weights in `~/models/3d/VGGT-1B` on 68a2a82ba96a and fedora-blackwell, references `tools/vggt-reference.py` (venv `~/venvs/triposr`, authors' checkout
+  `~/src/vggt`), artifact `models/vggt-reference-issue-229.tar.gz` (into `~/models/3d/VGGT-1B`); Studio's 3D page adds *Add views…* for such models.
+  Tracking (#448, section 42 "Tracking"): `TrackQueries` → `SceneReconstruction.Tracks`; feature maps as an extra `reconstruct` output (dimension `tracking`),
+  the loop on the host (`MultiViewTracking`), graph `track_update` per view / query count. Low-confidence tracks are chaotic (the authors' CPU and GPU runs
+  differ by up to 16 px): compare confident tracks only. References `--queries`, artifact `models/vggt-track-reference-issue-448.tar.gz`.
+  Studio (#810): the 3D page's *Track points* (`ThreeDPageViewModel.PlaceTrackPoint`, `TrackDrawing`, `TrackPointsView`, `MeshViewer.Markers`); tests use
+  `Fakes/FakeSceneReconstructor` (an `ISceneReconstructor` returning `Tracks`).
+
+- Retrieval (#26, docs/model-support.md section 35): ColBERT (`multi-vector-embedding`, `IMultiVectorEmbedder`, also an `ITextReranker`) and
+  SPLADE (`sparse-embedding`, `ISparseEmbedder`) on the encoder graphs; references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_retrieval_reference.py`
+  (fedora-ws venv `~/venvs/retrieval`: torch, transformers, sentence-transformers 5.3, pylate 1.6), models in `~/models/hf/{colbertv2.0,
+  answerai-colbert-small-v1,GTE-ModernColBERT-v1,splade-cocondenser-ensembledistil,Splade_PP_en_v1}`. Studio's Search page indexes with
+  either (#220: `ISearchEncoder` per kind, `.slsx` version 2 stores sparse pairs / f16 token vectors; ColBERT also fills the *Rerank* picker). Vulkan sees every GPU of the machine
+  even with `CUDA_VISIBLE_DEVICES` empty: in a session without a GPU pin it to llvmpipe (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`).
+  ColPali / ColQwen2 (#221, section 35.2): `VisualRetrievalHfMapping` (`vlm.*` through the PaliGemma / Qwen2-VL mappings), `IVisualDocumentEmbedder`,
+  the `embed` graph with media inputs when `late_interaction.image_prompt` is set (no decode graphs). `VisualRetrievalTests`, references
+  `make_visual_retrieval_reference.py` (fedora-blackwell venv `~/venvs/colpali`, models `~/models/hf/{colpali-v1.3-hf,colqwen2-v1.0-hf}`; a full ColPali
+  reference run takes about a minute). transformers' ColQwen2 numbers image rows consecutively without `position_ids`; we use M-RoPE as trained.
+  ColQwen2.5 (#529): `colqwen2.5-v0.2-hf` = Sahil-Kabir/colqwen2.5-v0.2-hf, bit-identical to `Fixtures/merge_colqwen_adapter.py` on vidore's base + LoRA
+  (68a2a82ba96a: `~/venvs/colpali`, models in `~/models/hf`; fedora-blackwell has the merged folder too, Vulkan rows #562); one row of its page 0 hinges on the resampler (transformers itself: 0.49), so the test allows it.
+  ColModernVBERT (#560): `ColModernVBertHfMapping` (release folder `colmodernvbert-merged` and, via `Fixtures/convert_colmodernvbert.py`, `colmodernvbert-hf`,
+  which has the references; fedora-ws, venv `~/venvs/vlprep`). ModernBERT's embedding norm also applies to the image rows (`decoder.embedding_norm.media`).
+  ColQwen3 (#561): TomoroAI's remote-code `colqwen3` (`tomoro-colqwen3-embed-4b` on 68a2a82ba96a) maps through `VisualRetrievalHfMapping` as `qwen3_vl`;
+  the DeepStack blocks ride in the packed `embed` graph's media rows (`DecoderGraphBuilder.VisualDeepstackLayers`). Its reference rebuilds the remote code on
+  transformers' `Qwen3VLModel` without running it (`ColQwen3Reference`). `qwen3_vl`-typed retrievers (#571, section 35.2.1: SauerkrautLM-ColQwen3,
+  tomaarsen's ColQwen3-VL-Embedding, goodman2001/colqwen3-v0.2) are routed by `HfArchitectureMappings.Find(HfConfig)` (`IsQwen3VlRetriever`: a
+  `MultiVectorMask` in modules.json or a `ColQwen3` architecture); sentence-transformers chat-template prompts are rendered at import (`HfMessagePrompts`).
+  Their references need sentence-transformers ≥ 6 (installed in 68a2a82ba96a's `~/venvs/colpali`).
+  Page images (#528): `{"image": ...}` items on both routes (`MultiVectorInputs`), Studio's Search page indexes image files
+  (`ISearchEncoder.EncodesImages`; a chunk is an image when its file name is one) and, since #534, PDFs as one rendered page per
+  chunk (`PdfPageRenderer`: own `LibraryImport`s of PDFium from the bblanchon.PDFium.<OS> package picked by `StudioPdfium`, one process-wide lock;
+  `IndexedChunk.IsPageImage` / `SearchHitRecord.PageImage`, `.slsx` version 3 adds a flags byte per chunk; thumbnails and *Ask* render the page again). `sharplight-studio --pdf-check`
+  (#720) checks the library next to the executable; studio.yml runs `packaging/smoke/studio-pdfium-check.sh` on every RID's publish output and packages. fedora-ws has colqwen2-v1.0-hf too.
+  The packaged macOS Studio (#844, docs/studio.md "PDFium check") keeps only Mach-O files in `Contents/MacOS`: everything else lives in
+  `Contents/Resources/app` behind symlinks (and links back to the Mach-O files), so `AppContext.BaseDirectory` there is `Contents/Resources/app/`, not the
+  executable's folder: find files beside the app through it (never `Path.GetDirectoryName(Environment.ProcessPath)`) and never write into the bundle.
+  *Ask* attaches page images to vision chat models (#533: `AnswerPrompt.Build`, `ILoadedModel.CountImageTokensAsync` loads the model and counts exactly).
+  HTTP (#222): both on `/v1/embeddings` (sparse `{indices, values}`, ColBERT per-token arrays; `RetrievalApi`), ColBERT also on Jina's
+  `/v1/multi-vector` and as a `reranker`; hosted `embedding` models without `task` auto-detect the kind. `RetrievalKindsApiTests` (fakes),
+  `RetrievalKindsRealTests` (the two real models on the CPU; fedora-blackwell has colbertv2.0 and splade-cocondenser-ensembledistil too).
+  More sparse models (#223, section 35.1): DistilBERT, RoBERTa `lm_head`, ModernBERT MLM heads (`SparseHead`), sentence-transformers Routers
+  with inference-free queries (`sparse_query.weight`, `SparseEmbeddingOptions.Query`) and Linkup SparseUp (per-token top-k pooled on the
+  host). `make_retrieval_reference.py MODELS OUT name...` runs only the named models (no pylate needed for SPLADE); 68a2a82ba96a has the
+  venv `~/venvs/retrieval` (sentence-transformers 6.3, no pylate) and all the test models in `~/models/hf`.
+
+- DeBERTa-v2 / v3 (#196, docs/model-support.md section 38): disentangled attention is an optional last `Attention` input (f32 [T, H, 2W] c2p | p2c
+  rows plus the `disentangled_index` attribute, `DisentangledAttention`; checked on RTX 4090 Vulkan + CUDA, #273). It runs on the CPU's tiled attention, which
+  takes packed spans since #275 (`SHARPLIGHT_CPU_NO_TILED_SPANS=1` = the general path), and on GPU `fe` (`DIS_BIAS`, spans since #397; `SHARPLIGHT_ATTN_FE=0` = `fa`,
+  `SHARPLIGHT_ATTN_DIS_FLASH=0` = `main`; CUDA and NVIDIA Vulkan, benchmarks §221, §225). `DebertaTests.Throughput` (explicit; GPU row alone: `-preEnumerateTheories
+  -displayName '*vulkan")'`; `SHARPLIGHT_VK_PROFILE=2` prints GPU times, use them on a loaded host). Token
+  classifiers get the `classify_tokens` graph. References: `Fixtures/make_deberta_reference.py` (Embeddings.Tests; fedora-blackwell venv
+  `~/venvs/llama4`, transformers 5.24), real models in `~/models/hf/{deberta-v3-base,deberta-v3-xsmall,DeBERTa-v3-base-mnli-fever-anli,EdgeCoder-31M}`,
+  tiny ones in artifact `models/tiny-deberta-v2-issue-196.tar.gz` (into `~/models/hf`); the conv-layer / split_by_punct tiny models and
+  deberta-v2-xlarge (safetensors) of #276 in `models/deberta-v2-conv-issue-276.tar.gz`; its legacy (non-zip) `pytorch_model.bin` loads too since #772
+  (`MaxPickleBytes` bounds only the legacy pickles, read from a growing window of the file start; storages through the mapped view, no 2 GB cap).
+
+- Classification (#274, docs/model-support.md section 39): `ITextClassifier` / `IZeroShotTextClassifier` / `ITokenClassifier`
+  (`Sharplight.Llm.Classification`) over `classify` / `classify_tokens`, scored and aggregated like the transformers pipelines; token offsets
+  are found by matching decoded tokens in the text (`TokenOffsets`; the tokenizers have no offset mapping). References:
+  `Fixtures/make_classification_reference.py` (Embeddings.Tests, `~/venvs/llama4`), which also writes the tiny
+  `tiny-random-{bert,roberta,modernbert}-ner` models (tokenizers from `~/models/hf/{wikineural-multilingual-ner,roberta-base-go_emotions}`
+  and `~/scratch/tok/modernbert`); assets in artifact `models/classification-issue-274.tar.gz`. Checked on RTX PRO 6000 Vulkan + CUDA (#281). HTTP `/v1/classify{,/zero-shot,/tokens}`.
+
+- GLiNER (#771, docs/model-support.md section 44): `GlinerImporter` (gliner_config.json folders, DeBERTa backbone through `DebertaV2HfMapping`,
+  the backbone tokenizer from a sibling folder / the HF cache) → `encoder` + `GlinerSpanHead` (`extract_entities`, one text per pass, 64 type rows)
+  → `IEntityExtractor` / `POST /v1/classify/entities`. References `Fixtures/make_gliner_reference.py` (68a2a82ba96a venv `~/venvs/gliner`:
+  gliner 0.2.30, torch CPU; `--tiny` writes the tiny models); models in `~/models/hf/gliner`, artifact `models/gliner-issue-771.tar.gz`.
+  #833: catalog entries for the four v2.1 releases install the backbone's config.json + spm.model as a `besideVariantFolder` companion (sibling folder
+  named like its repository; `ModelPuller`), Studio's Classify page has an *Entity extraction* mode, hosted `task` models without `task` detect
+  `entity-extraction` / `token-classification` by graph (`TaskKindClients.DetectTaskKind`). The Mac mini has gliner_medium / _large + backbones in
+  `~/models/hf/gliner` and gliner 0.2.30 in `~/venvs/gliner-pkgs` (`PYTHONPATH=~/venvs/gliner-pkgs ~/venvs/diffusers/bin/python make_gliner_reference.py ...`).
+  Token-level models (#831, `span_mode` `token_level`, knowledgator gliner-multitask-*): `GlinerSpanHead.TokenScores` (output [W, 3·64]) and the
+  host `TokenDecoder` port `EntityExtractorClient.DecodeTokens`; the Mac mini has `gliner-multitask-large-v0.5` and `tiny-random-gliner-token`
+  (`make_gliner_reference.py --tiny-token <tiny-random-deberta-v2-v3>`) in `~/models/hf/gliner`, artifact `models/gliner-token-issue-831.tar.gz`;
+  fedora-ws has both too (the full Hub snapshot with `model.{bf16,fp16}.safetensors` beside `pytorch_model.bin`: `GlinerImporter.CheckpointFile` picks one file).
+  Bi-encoders (#832, section 44.1): label encoder in the checkpoint → `gliner.labels.*` weights + metadata, graph `encode_entity_types`,
+  `extract_entities` takes `type_embeddings` [64, D]; no LSTM for bi-encoders (gliner never runs it); `IEntityExtractor.PrepareEntityTypesAsync`
+  caches type embeddings. fedora-blackwell has the venv `~/venvs/gliner` too; run the reference script from `~/models/hf/gliner` (the tiny
+  bi-encoder names its label encoder by folder); gliner-bi-small-v1.0 needs `all-MiniLM-L6-v2` as a sibling folder.

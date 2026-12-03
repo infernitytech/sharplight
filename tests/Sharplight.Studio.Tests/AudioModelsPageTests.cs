@@ -679,6 +679,69 @@ public sealed class AudioModelsPageTests
         Assert.Equal("", new TranscriptSegmentRecord(0, 1, "x").SpeakerLabel);
     }
 
+    // ---- Audio page: tagging (CLAP) ----
+
+    private static async Task<(AudioPageViewModel Page, FakeAudioEmbedder Client)> Tagger(TestServices services, int? views)
+    {
+        var client = new FakeAudioEmbedder { Views = views };
+        var model = new FakeModel(views > 1 ? "clap-htsat-fused" : "clap-htsat-unfused") { Kind = ModelKinds.AudioEmbedding };
+        model.Clients[typeof(IAudioEmbedder)] = client;
+        services.Runtime.Add(model);
+        var page = new AudioPageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        string wav = services.Directory + "/long.wav";
+        WavFile.Write(wav, new AudioBuffer(new float[48000 * 25], 48000));
+        await page.SetAudioAsync(wav);
+        return (page, client);
+    }
+
+    private static ChoiceParameterViewModel LongAudio(AudioPageViewModel page) =>
+        page.Panel.Parameters.OfType<ChoiceParameterViewModel>().First(parameter => parameter.Key == "longaudio");
+
+    [Fact]
+    public async Task Audio_Tagging_FusionModel_DefaultsToFusion_AndPassesItToTheClient()
+    {
+        using var services = new TestServices();
+        var (page, client) = await Tagger(services, views: 4);
+        await WaitFor(() => LongAudio(page).Value == "fusion");
+
+        Assert.True(page.IsTagging);
+        Assert.True(Visible(page.Panel, "longaudio"));
+        page.RunCommand.Execute(null);
+        await page.Queue.Items.Single().Completion.WaitAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(LongAudioMode.Fusion, Assert.Single(client.Requests)!.LongAudio);
+    }
+
+    [Fact]
+    public async Task Audio_Tagging_UnfusedModel_DefaultsToTheFirstClip_AndSendsTheChosenMode()
+    {
+        using var services = new TestServices();
+        var (page, client) = await Tagger(services, views: null);
+        page.RunCommand.Execute(null);
+        await page.Queue.Items.Single().Completion.WaitAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal("first", LongAudio(page).Value);
+        Assert.Equal(LongAudioMode.First, Assert.Single(client.Requests)!.LongAudio);
+
+        page.Panel.Apply(new Dictionary<string, string> { ["longaudio"] = "average" });
+        page.RunCommand.Execute(null);
+        await page.Queue.Items.Last().Completion.WaitAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(LongAudioMode.Average, client.Requests[^1]!.LongAudio);
+    }
+
+    [Fact]
+    public async Task Audio_LongAudio_IsShownForTaggingOnly()
+    {
+        using var services = new TestServices();
+        services.Runtime.Add(new FakeModel("musicgen-small") { Kind = ModelKinds.MusicGeneration });
+        var page = new AudioPageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+
+        Assert.False(Visible(page.Panel, "longaudio"));
+    }
+
     // ---- Licence notices ----
 
     [Theory]

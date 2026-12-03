@@ -24,7 +24,7 @@ internal sealed class LanguageModelTextRecognizerClient : ITextRecognizer
     public LanguageModelTextRecognizerClient(TaskModel model)
     {
         _model = model;
-        _llm = LlmModel.FromTaskModel(model);
+        _llm = new LlmModel(model, leaveOpen: true);
         _template = new ChatTemplate(_llm.ChatTemplate ?? throw new NotSupportedException("A text recognizer built on a language model needs the model's chat template."), "", "");
         foreach (var entry in ((IEnumerable)model.Definition.SourceMetadata[CanonicalKeys.RecognitionTasks]).Cast<object>().Select(o => o.ToString() ?? ""))
         {

@@ -105,10 +105,11 @@ All registrations are idempotent. Options are Microsoft.Extensions.Options with 
 `LlmLoadOptions`, `SpanScorerLoadOptions`, `VulkanProviderOptions`, `HuggingFaceImportOptions`, `TorchCheckpointOptions`, `SharplightServerOptions`, ...), so they
 also bind from configuration. What the container hands out:
 
-- `ModelLoader` opens and builds models: `Importers` (`ModelImporterCatalog`: `Open`, `OpenSet`, `TryFind`) and `Architectures`
-  (`ArchitectureCatalog`: `Build`, `TryFindAdapter`, `TryFindMultimodal`). Every load takes it: `TaskModel.Load(loader, options)`,
-  `LlmModel.Load(loader, path, options)`, `SpanScorer.Load(loader, ...)`,
-  `new LlmChatModelLoader(loader, ...)`.
+- `ModelLoader` is the one public way to open and build a model: `Open(path, auxiliary)` and `OpenHeader(path, auxiliary)` (the start of
+  the files, e.g. of a partial download) give a `ModelSourceSet`, `Build(sources, adapterOptions, log)` its `ModelDefinition`. Its
+  `Importers` (`ModelImporterCatalog`: `TryFind`, `FindCompanions`, `DescribeCompanions`) and `Architectures` (`ArchitectureCatalog`:
+  `TryFindAdapter`, `TryFindMultimodal`) only look up formats and architectures. Every load takes it: `TaskModel.Load(loader, options)`
+  (the one model load; `LlmModel` and `SpanScorer` are constructed from the `TaskModel`), `new LlmChatModelLoader(loader, ...)`.
 - `ExecutionProviderCatalog` lists the providers (`Discover()` → `DiscoveredProvider(Provider, Availability)`, `TryFind(name)`,
   `TryFindForProfile(profile, out provider)` for offline precompilation); the container owns the providers.
 - `ModelConverter` converts any loadable model to `.slm`; `ModelPuller` (Sharplight.Hub) takes one.
@@ -128,12 +129,13 @@ var generator = provider.GetRequiredService<ITextGenerator>();
 
 // The lower-level model objects take the loader explicitly:
 var loader = provider.GetRequiredService<ModelLoader>();
-using var model = LlmModel.Load(loader, "qwen3-4b-q4_k_m.gguf", new LlmLoadOptions { Devices = [slot], ContextLength = 8192 });
+using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions { ModelPath = "qwen3-4b-q4_k_m.gguf", Devices = [slot], ContextLength = 8192 }));
+var definition = loader.Build(loader.Open("model.onnx"));   // only the definition, nothing loaded for devices
 ```
 
 Scripts, samples and tests without a host of their own use `SharplightDefaults.CreateServiceProvider()` (a disposable container with
-`AddSharplight()`); a single-format tool can also build the catalogs by hand, e.g.
-`new ArchitectureCatalog([new OnnxGraphAdapter()]).Build(new ModelSourceSet { Primary = OnnxImporter.Open(path) })`. The only
+`AddSharplight()`); a single-format tool can also build a loader by hand, e.g.
+`new ModelLoader(new ModelImporterCatalog([]), new ArchitectureCatalog([new OnnxGraphAdapter()])).Build(new ModelSourceSet { Primary = OnnxImporter.Open(path) })`. The only
 process-wide state left is the Vulkan instance (`VulkanProvider` remarks: devices opened by any provider object share it, and drivers
 leak when instances are created repeatedly), so only the options of the provider that creates it take effect.
 
@@ -146,11 +148,11 @@ leak when instances are created repeatedly), so only the options of the provider
 | `ModelAdapterRegistry.RegisterComposite(a)` (an `IModelAdapter` with `CanLoad(ModelSourceSet)`) | `services.AddCompositeModelAdapter<T>()` with `T : ICompositeModelAdapter` (`CanLoad(sources)`, `Build(sources, options, architectures)`: component models are built with the catalog it gets) |
 | `services.AddSharplightSpeechSynthesis()` (now in Sharplight.Core) | part of `services.AddBuiltinArchitectures()` |
 | `CpuProvider.Register()`, `ProviderRegistry.Register(() => new VulkanProvider())`, `VulkanProvider.EnableValidation = true` | `services.AddCpuProvider()`, `.AddVulkanProvider(o => o.EnableValidation = true)` |
-| `ModelImporterRegistry.Open/OpenSet(path)`, `ModelAdapterRegistry.Build(sources)` | `loader.Importers.Open(path)`, `loader.Open(path, auxiliary)`, `loader.Build(sources)` (or `loader.Build(path)`) |
+| `ModelImporterRegistry.Open/OpenSet(path)`, `ModelAdapterRegistry.Build(sources)` | `loader.Open(path, auxiliary)`, `loader.Build(sources)` |
 | `ProviderRegistry.Discover()` (tuples), `ProviderRegistry.ForProfile(p)`, `devicePool.Open("vulkan", 0)` | `providers.Discover()` (`DiscoveredProvider`), `providers.TryFindForProfile(p, out var provider)`, `devicePool.Open(providers, "vulkan", 0)` |
 | `DiffusersImporter.Register()`, `WhisperCppImporter.Register()` | `services.AddDiffusersImporter()`, `.AddWhisperCppImporter()` |
 | `MultimodalRegistry.Find(arch)` | `model.Architectures.TryFindMultimodal(arch, out var m)`, or `visionEncoder.Multimodal` |
-| `LlmModel.Load(path, o)`, `SpanScorer.Load`, `TaskModel.Load(o)` | the same with the `ModelLoader` first |
+| `LlmModel.Load(path, o)`, `SpanScorer.Load`, `TaskModel.Load(o)` | `TaskModel.Load(loader, o)` (path in `o.ModelPath`), then `new LlmModel(model)` / `new SpanScorer(model)` (0.6, see migration.md) |
 | `ModelConverter.Convert(...)` (static), `new ModelPuller(hub, downloader, store)`, `PackagePrecompiler.Precompile(path, profile, o)` | `converter.Convert(...)` (service), `new ModelPuller(hub, downloader, store, converter)`, `PackagePrecompiler.Precompile(path, providers, profile, o)` |
 | `Auxiliary = [("mmproj", path)]` | `Auxiliary = { [AuxiliaryRoles.Mmproj] = path }` (a dictionary, so it binds from configuration) |
 | `services.AddSharplight(host, ...)`, `app.UseSharplight()`, `app.MapSharplight()` (AspNetCore) | `services.AddSharplightServer(host, ...)`, `app.UseSharplightServer()`, `app.MapSharplightServer()` |
@@ -258,7 +260,9 @@ Transcription text = await recognizer.TranscribeAsync(WavFile.Read("talk.wav"));
 Without task registrations: `using var model = TaskModel.Load(loader, new TaskLoadOptions { ModelPath = path, Devices = [slot] })`, then
 `taskClientProvider.Create<ISpeechRecognizer>(model)`. Task implementations use `TaskModel.CompileComponent(role)` (compiles a
 component graph with the component's default bounds, consulting the package's precompiled artifacts), `CreateTokenizer(role)`,
-`Metadata(role)` and `ReadAttachment(role, name)`.
+`Metadata(role)` and `ReadAttachment(role, name)`. `TaskModel` is the one loaded-model type: the lower-level text-generation API is a
+view of it (`new LlmModel(model)`, sessions, batch decoders), and so is the decision-model scorer (`new SpanScorer(model)`); the
+compilation artifacts of all of them are `model.Artifacts` (`Export(tiers)` to store them with a package).
 
 Audio and image I/O for the task layer: `AudioBuffer` (interleaved float samples; `ToMono`, `Resample`, `ToModelInput`),
 `AudioResampler` (band-limited windowed sinc), `WavFile` (read: integer PCM 8/16/24/32-bit and float 32/64-bit, plain or
@@ -288,7 +292,7 @@ Task clients are safe to call from a UI thread, and implementations (built-in or
 - **One request at a time per client**: built-in clients serialize requests (later ones wait for the earlier). Disposing a client while
   a request runs is not supported.
 - **Loads and compilations are cancellable** (#638): `TaskLoadOptions.CancellationToken` (also on `LlmLoadOptions`, `SpanScorerLoadOptions`)
-  or the token of `TaskModel.Load` / `LoadAsync` / `LlmModel.Load` abandons the model: it is checked between load stages and inside every
+  or the token of `TaskModel.Load` / `LoadAsync` abandons the model (and its `LlmModel` view): it is checked between load stages and inside every
   compilation of the model (segments, kernels, weight uploads; `TaskModel.CancellationToken`, also for clients' lazy first compiles), which then
   throws `OperationCanceledException` after releasing what it allocated. Cancel it only to abandon the model. `ModelHost.CancelLoad(name)`
   (`IModelHostManager.CancelLoad`) stops a hosted load; `UnloadAsync` of a loading model cancels it too (a pinned one's only with `force`), and so
@@ -300,8 +304,8 @@ Task clients are safe to call from a UI thread, and implementations (built-in or
   a client that gives up does not throw away a load the next request would need. HTTP: `POST /admin/models/{name}/cancel-load` (response
   `canceled`: whether a load was in progress); `POST /admin/models/{name}/load` passes the connection's abort token, so a caller that disconnects
   while it is the only one waiting cancels the load.
-- **Requests cancel their client's lazy first compile** (#647): `TaskModel.CompileComponent(..., CancellationToken)` and
-  `TaskModel.Compile(graph, symbolBounds, maxTokens, contextLength, CancellationToken)` compile with the model's token linked to the request's,
+- **Requests cancel their client's lazy first compile** (#647): `TaskModel.CompileComponent(role, ..., cancellationToken: token)` and
+  `TaskModel.Compile(graph, ..., cancellationToken: token)` (one method each, optional parameters, the token last) compile with the model's token linked to the request's,
   and the built-in clients pass the request's token. The request's token is detached once the compilation returns, so the compiled graph a client
   caches is not tied to it; a cancelled compile caches nothing and the next request compiles again.
   A cancel during a cold load's kernel compiles takes effect at the next kernel (CUDA, Qwen3-0.6B, no compilation cache: ~0.1 s after the
@@ -764,11 +768,17 @@ ImageInput still = await enhancer.EnhanceImageAsync(PngCodec.Read("photo.png"), 
 
 ## 1. Load a model (text generation)
 
-The rest of this page covers text generation in depth: `LlmModel` and the serving stack around it. `LlmModel.Load` reads the file and builds the compute graphs. Nothing is compiled or uploaded to a device until you create a
-session, a batch decoder or a vision encoder from the model. Dispose the model after everything created from it.
+The rest of this page covers text generation in depth: `LlmModel` and the serving stack around it. A model of every kind is loaded the
+same way, `TaskModel.Load(loader, options)` (the path in `options.ModelPath`): it reads the file and builds the compute graphs.
+`LlmModel` is the text-generation view of the loaded `TaskModel` (`new LlmModel(model)`; disposing the view disposes the model unless it
+was created with `leaveOpen: true`). Nothing is compiled or uploaded to a device until you create a session, a batch decoder or a vision
+encoder from the model. Dispose the model after everything created from it. `TaskLoadOptions.Devices` may be empty for a model that is
+only inspected or sized; a model of which only the start of the files is there (a partial download) is loaded from
+`loader.OpenHeader(path)` with `TaskModel.Load(loader, sources, options)` and can be sized (`EstimateFootprint`) but not run.
 
 ```csharp
-using var model = LlmModel.Load(loader, "qwen3-4b-q4_k_m.gguf", load);   // loader: the container's ModelLoader
+var load = new LlmLoadOptions { ModelPath = "qwen3-4b-q4_k_m.gguf", Devices = [slot] };
+using var model = new LlmModel(TaskModel.Load(loader, load));   // loader: the container's ModelLoader
 Console.WriteLine(model.Definition.Name);        // architecture, weights, metadata
 string? template = model.ChatTemplate;           // the model's Jinja chat template, if it has one
 ```
@@ -962,10 +972,11 @@ unchanged.
 
 ```csharp
 using var remote = new RemoteProvider(new RemoteSegmentOptions { Workers = ["10.0.0.2:7070", "10.0.0.3:7070"] });
-using var model = LlmModel.Load(loader, path, new LlmLoadOptions
+using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
 {
+    ModelPath = path,
     Devices = [new DeviceSlot { Device = gpu }, .. remote.OpenAll().Select(w => new DeviceSlot { Device = w })],
-});
+}));
 ```
 
 ### Several models
@@ -1030,7 +1041,8 @@ on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 
   The event names are our own (`transcript.partial` / `.final`), since OpenAI's Realtime transcription deltas only append while partial text
   here is replaced. A recognizer runs one live transcription at a time: a connection waits for a free one up to
   `AudioModels.LiveTranscriptionQueueTimeout` (default 30 s), then gets 429 `model_busy`; uploads are not gated (the recognizer queues them
-  between passes). `AudioModels.MaxLiveTranscriptionDuration` ends long sessions' input. Closing the socket before `input_audio_buffer.end`
+  between passes). A hosted `speech-recognition` model has `slots` recognizers (default 1; docs/hosting.md), so it runs that many live
+  transcriptions at once, and uploads go to its least busy recognizer. `AudioModels.MaxLiveTranscriptionDuration` ends long sessions' input. Closing the socket before `input_audio_buffer.end`
   abandons the session. Authentication, the `sharplight-realtime` / `sharplight-insecure-api-key.<key>` subprotocols, back-pressure and
   `app.UseWebSockets()` work as on the conversation WebSocket below; the usage record's API name is `openai.audio.transcriptions` for both forms.
 
@@ -1066,7 +1078,22 @@ one up to `AudioModels.ConversationQueueTimeout` (default 30 s), then gets 429 `
   then the server stops reading the socket), so a client that sends faster than real time is slowed by TCP. `AudioModels.MaxConversationDuration`
   ends the input of long conversations. Browsers cannot set headers on a WebSocket: they offer the subprotocols `sharplight-realtime` (selected by the
   server) and `sharplight-insecure-api-key.<key>` (read as the API key), as with OpenAI's Realtime API. The WebSocket needs `app.UseWebSockets()`
-  (`UseSharplightServer` adds it). The usage record's API name is `audio.conversation` (`SharplightApiNames.AudioConversation`).
+  (`UseSharplightServer` adds it); it opens over HTTP/1.1 (`GET` upgrade) and over HTTP/2 (RFC 8441 extended `CONNECT`, which Kestrel offers over TLS and
+  browsers use then; both WebSocket routes are mapped for `GET` and `CONNECT`, #929). The usage record's API name is `audio.conversation` (`SharplightApiNames.AudioConversation`).
+
+### Spoken chat answers
+
+`/v1/chat/completions` answers with speech when the request asks for it as OpenAI's audio models do (#998): `"modalities": ["text", "audio"]` and
+`"audio": {"voice": ..., "format": "wav" | "pcm16"}` (both optional; `wav` is the default, streams need `pcm16`; `n` must be 1). The answer is spoken by a
+speech synthesis model: `audio.model` (extension) names a synthesizer registered with `AddSharplightSpeechSynthesizer` or (with `ServeHostModels`) a host
+model; without it `SharplightServerOptions.ChatSpeechModel`, else the default registered synthesizer (none at all: 400, an unknown name: 404). Markdown
+markup and code blocks are not spoken (`SpeakableText`).
+- Not streamed: `message.audio` = `{id, data (base64 WAV or 16-bit PCM), transcript, expires_at, format, sample_rate}` and `content` null, as OpenAI answers.
+- Streamed: the text arrives as `delta.audio.transcript`, the speech as `delta.audio.data` chunks (base64 16-bit little-endian mono PCM at `sample_rate`,
+  the synthesizer's rate). The answer is spoken sentence by sentence while it is generated (`SpeakableSentences`: cut after `. ! ? …` plus white space
+  or at a blank line, never inside a code fence), so audio starts after the first sentence; the finish chunk follows the last audio chunk (and a
+  `delta.audio.expires_at`). Reasoning and tool calls are streamed as without audio.
+MiniCPM-o's own speech head (its TTS GGUF + token2wav) is not wired in yet: it needs the S3-token generator (#992), see the follow-ups of #998.
 
 Control tokens in the text (#677): like llama.cpp's server and vLLM, generated control / special tokens are left out of the text
 (`skip_special_tokens`, default true on `/v1/chat/completions` and `/v1/completions`; `ChatRequest` / `CompletionRequest.SkipSpecialTokens`;

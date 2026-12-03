@@ -5,6 +5,7 @@ using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -15,6 +16,8 @@ namespace Sharplight.Families.Tests;
 /// the sliding window, the relative-bias extent and the temperature floor, and the short-convolution states follow each sequence). Inkling 2
 /// (tiny-random-inkling2, HF and GGUF) adds per-token sinks, the per-token convolution windows and the loop's per-pass caches and windows;
 /// Inkling-2-Small (tiny-random-inkling2-small) the same blocks without the loop.
+/// Batched passes round differently from single-sequence ones (up to ~1e-3 in a log-probability here), so a sequence may part at a near tie of
+/// the single run (#984: tiny-random-inkling2-small's 5-token prompt, step 1: 470 vs 953 by 3.3e-5, flipped on NEON); the comparison stops there.
 /// </summary>
 public class InklingFamilyServingTests
 {
@@ -61,7 +64,7 @@ public class InklingFamilyServingTests
         foreach (string path in new[] { hf, gguf })
         {
             using var device = OpenDevice(vulkan: false);
-            using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64 });
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64 }));
             Assert.Equal(1024, model.Tokenizer.VocabSize);
         }
     }
@@ -89,7 +92,7 @@ public class InklingFamilyServingTests
         for (int i = 0; i < paths.Length; i++)
         {
             using var device = OpenDevice(vulkan: false);
-            using var model = LlmModel.Load(TestHost.Loader, paths[i], new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64 });
+            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = paths[i], Devices = [new DeviceSlot { Device = device }], ContextLength = 64 }));
             Assert.Equal(vocabularies[i], model.Tokenizer.VocabSize);
         }
     }
@@ -100,7 +103,7 @@ public class InklingFamilyServingTests
     {
         string hf = Path.Combine(Models, "hf/tiny-random-inkling2");
         Assert.SkipUnless(Directory.Exists(hf), "tiny Inkling 2 checkpoint not present");
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "families-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "families-tests");
         Directory.CreateDirectory(folder);
         string package = Path.Combine(folder, $"inkling2-{Guid.NewGuid():N}.slm");
         try
@@ -110,7 +113,7 @@ public class InklingFamilyServingTests
             float[] Logits(string path)
             {
                 using var device = OpenDevice(vulkan: false);
-                using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64 });
+                using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64 }));
                 using var session = model.CreateSession(WellKnown.DecodeGraph);
                 return session.Process(prompt);
             }
@@ -130,12 +133,12 @@ public class InklingFamilyServingTests
         string path = Path.Combine(Models, name);
         Assert.SkipUnless(Directory.Exists(path) || File.Exists(path), $"{path} not present");
         using var device = OpenDevice(vulkan);
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], ContextLength = 128, MaxBatchTokens = 16 }));
         var rng = new Random(3);
         int[][] prompts = [.. new[] { 5, 13, 22, 37 }.Select(n => Enumerable.Range(0, n).Select(_ => rng.Next(10, 1000)).ToArray())];
         var ct = TestContext.Current.CancellationToken;
 
-        var expected = new int[prompts.Length][];
+        var expected = new TokenLogprob[prompts.Length][];
         for (int i = 0; i < prompts.Length; i++)
         {
             expected[i] = (await Generate(model, model.CreateBatchDecoder(slots: 1), [prompts[i]], ct))[0];
@@ -144,16 +147,45 @@ public class InklingFamilyServingTests
         var actual = await Generate(model, model.CreateBatchDecoder(slots: prompts.Length), prompts, ct);
         for (int i = 0; i < prompts.Length; i++)
         {
-            Assert.Equal(expected[i], actual[i]);
+            AssertSameUpToNearTie(expected[i], actual[i], $"prompt {i}");
         }
     }
 
-    private static async Task<int[][]> Generate(LlmModel model, IBatchDecoder decoder, int[][] prompts, CancellationToken ct)
+    /// <summary>Largest top-2 log-probability margin of the single run at which the batched run may take the runner-up (and the sequences part).</summary>
+    private const float NearTie = 5e-3f;
+
+    /// <summary>
+    /// The batched ids equal the single run's, except that at a step whose top-2 margin in the single run is below <see cref="NearTie"/> the
+    /// batched run may pick the runner-up; the sequences continue from different histories after that, so the comparison ends there.
+    /// </summary>
+    private static void AssertSameUpToNearTie(TokenLogprob[] single, TokenLogprob[] batched, string what)
+    {
+        Assert.Equal(single.Length, batched.Length);
+        for (int t = 0; t < single.Length; t++)
+        {
+            if (single[t].TokenId == batched[t].TokenId)
+            {
+                continue;
+            }
+
+            var top = single[t].TopAlternatives;
+            float margin = top.Count > 1 ? top[0].Logprob - top[1].Logprob : float.PositiveInfinity;
+            bool runnerUp = top.Count > 1 && top[1].TokenId == batched[t].TokenId;
+            Assert.True(runnerUp && margin < NearTie,
+                $"{what}, step {t}: batched {batched[t].TokenId} vs single {single[t].TokenId} (single run's runner-up "
+                + $"{(top.Count > 1 ? top[1].TokenId : -1)}, margin {margin:G3}); single [{string.Join(", ", single.Select(l => l.TokenId))}], "
+                + $"batched [{string.Join(", ", batched.Select(l => l.TokenId))}]");
+            TestContext.Current.SendDiagnosticMessage($"{what}: parted at step {t}, a near tie of the single run (margin {margin:G3})");
+            return;
+        }
+    }
+
+    private static async Task<TokenLogprob[][]> Generate(LlmModel model, IBatchDecoder decoder, int[][] prompts, CancellationToken ct)
     {
         using var engine = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions());
         var handles = prompts.Select(p => engine.Submit(new GenerationRequest
         {
-            PromptTokens = p, MaxTokens = 24, StopAtEog = false, Logprobs = true, Sampling = SamplingParams.GreedyDefault,
+            PromptTokens = p, MaxTokens = 24, StopAtEog = false, Logprobs = true, TopLogprobs = 2, Sampling = SamplingParams.GreedyDefault,
         }, ct)).ToList();
         var results = await Task.WhenAll(handles.Select(h => h.CompleteAsync(ct)));
         foreach (var r in results)
@@ -161,7 +193,7 @@ public class InklingFamilyServingTests
             Assert.Null(r.Error);
         }
 
-        return [.. results.Select(r => r.Logprobs.Select(l => l.TokenId).ToArray())];
+        return [.. results.Select(r => r.Logprobs.ToArray())];
     }
 
     private static IComputeDevice OpenDevice(bool vulkan)

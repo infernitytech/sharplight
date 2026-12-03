@@ -5,7 +5,7 @@
 //
 // For every GGUF variant (all shards) the header (metadata + tensor table) is read with HTTP range requests; for a safetensors
 // checkpoint the small files and every shard's JSON header. They are written into sparse files of the real size under the
-// scratch dir, so the real import (LlmModel.Load: importer mapping, adapter graph build, tokenizer) runs on them; tensor data
+// scratch dir, so the real import (TaskModel.Load + LlmModel: importer mapping, adapter graph build, tokenizer) runs on them; tensor data
 // reads as zeros and is never needed for that. Then the chat template is rendered and a test string tokenized.
 // A checkpoint the text-generation load rejects is built once more through the loader alone, so models of the other task kinds (speech,
 // text to speech, embeddings, image generation) report their kind instead of a text-model error.
@@ -24,6 +24,7 @@ using Sharplight.Import.Gguf;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 using ModelSweep;
 
@@ -421,7 +422,7 @@ namespace ModelSweep
             var sw = Stopwatch.StartNew();
             try
             {
-                using var model = LlmModel.Load(Loader, path, new LlmLoadOptions { Devices = [], ContextLength = 4096 });
+                using var model = new LlmModel(TaskModel.Load(Loader, new LlmLoadOptions { ModelPath = path, Devices = [], ContextLength = 4096 }));
                 var kernels = model.Definition.Weights.Values.Select(w => w.Type).Distinct().Where(type => !CpuProvider.SupportsWeightType(type)).ToList();
                 string kind = ModelDescription.Resolve(model.Definition).Kind;
                 import = kernels.Count == 0 ? $"ok {model.Definition.Architecture}{(kind == "text-generation" ? "" : $" ({kind})")}"
@@ -471,7 +472,7 @@ namespace ModelSweep
         {
             try
             {
-                var definition = Loader.Build(path);
+                var definition = Loader.Build(Loader.Open(path));
                 var description = ModelDescription.Resolve(definition);
                 if (description.Kind == "text-generation")
                 {

@@ -9,7 +9,7 @@ namespace Sharplight.Llm.Serving;
 /// <see cref="Denoise"/> (the model's bidirectional <see cref="Models.WellKnown.DenoiseGraph"/> over each whole sequence, packed into passes of
 /// at most <see cref="MaxBatchTokens"/> rows). <see cref="Step"/> is not used. Not thread-safe.
 /// </summary>
-public sealed class DiffusionBatchDecoder : IBatchDecoder
+internal sealed class DiffusionBatchDecoder : IBatchDecoder
 {
     private readonly PackedBatchRunner _runner;
 

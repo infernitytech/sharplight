@@ -16,7 +16,7 @@ namespace Sharplight.Speech;
 /// <see cref="TimestampGranularity.Word"/> the words carry the times of their tokens. The graphs compile on the first request. One request
 /// runs at a time; concurrent requests wait.
 /// </summary>
-internal sealed class FrameSpeechRecognizer : ISpeechRecognizer
+internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
 {
     /// <summary>The word-start marker of SentencePiece vocabularies.</summary>
     private const char WordStart = '▁';
@@ -167,6 +167,7 @@ internal sealed class FrameSpeechRecognizer : ISpeechRecognizer
         }
 
         _disposed = true;
+        _stream?.Dispose();
         _transducer?.Dispose();
         _encoder?.Dispose();
         (_features as IDisposable)?.Dispose();

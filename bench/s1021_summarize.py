@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serving table of docs/benchmarks.md section 330 (#1021) from bench/s234_gate.sh serve output folders: per model and concurrency the
+"""Serving table of docs/benchmarks.md section 333 (#1021) from bench/s234_gate.sh serve output folders: per model and concurrency the
 aggregate tok/s of every round for both engines, the ratio of the medians (Sharplight / vLLM), and medians of TTFT p50, ITL p50 / p99.
 usage: s1021_summarize.py <serve out dir> [<serve out dir> ...]   (the rounds of several passes are pooled)"""
 import collections, glob, json, os, re, statistics, sys

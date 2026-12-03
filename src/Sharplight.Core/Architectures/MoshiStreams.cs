@@ -31,7 +31,7 @@ internal static class MoshiStreams
     /// <returns>Per frame, the codes of the first <paramref name="codebooks"/> codebooks.</returns>
     public static int[][] Encode(TaskModel model, ref CompiledModel? encoder, float[] samples, int context, int count, int codebooks, CancellationToken cancellationToken)
     {
-        encoder ??= model.CompileComponent(MoshiAdapter.CodecEncoderRole, AudioCodecGraphs.EncodeGraph, null, cancellationToken);
+        encoder ??= model.CompileComponent(MoshiAdapter.CodecEncoderRole, AudioCodecGraphs.EncodeGraph, null, cancellationToken: cancellationToken);
         var component = model.Description.Component(MoshiAdapter.CodecEncoderRole);
         int frameSamples = component.ConfigValue(AudioCodecGraphs.SamplesPerFrameKey, 1920);
         int rowSamples = component.ConfigValue(AudioCodecGraphs.PositionsDenominatorKey, 960);
@@ -86,6 +86,9 @@ internal static class MoshiStreams
 
     /// <summary>The graph input named <paramref name="name"/>.</summary>
     public static Value Input(CompiledModel compiled, string name) => compiled.Graph.Inputs.First(i => i.Input!.Name == name);
+
+    /// <summary>Whether a compiled graph has the input (graphs of older packages may lack newer inputs).</summary>
+    public static bool HasInput(CompiledModel compiled, string name) => compiled.Graph.Inputs.Any(i => i.Input!.Name == name);
 
     /// <summary>One temporal-transformer step over a composed embedding row; returns the text logits.</summary>
     public static float[] Process(InferenceSession session, float[] row)

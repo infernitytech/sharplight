@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Templating;
 using Sharplight.Tests;
 
@@ -40,7 +41,7 @@ public class PixtralHfVisionTests
         using var doc = JsonDocument.Parse(File.ReadAllBytes(refJson));
         var r = doc.RootElement;
 
-        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [slot!], ContextLength = 2048 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot!], ContextLength = 2048 }));
         using var vision = model.CreateVisionEncoder();
         var img = PngCodec.Read(png);
         var pre = vision.Preprocess(img);
@@ -79,7 +80,7 @@ public class PixtralHfVisionTests
         catch (InsufficientMemoryException error) when (gpu)
         {
             Console.Error.WriteLine($"{name} ({where}): {error.Message} Offloading the rest to the CPU.");
-            offloaded = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [slot!], Fallback = Env.Cpu(), ContextLength = 2048 });
+            offloaded = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = dir, Devices = [slot!], Fallback = Env.Cpu(), ContextLength = 2048 }));
             try
             {
                 session = offloaded.CreateSession(WellKnown.DecodeMultimodalGraph);

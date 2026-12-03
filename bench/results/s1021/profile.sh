@@ -1,5 +1,5 @@
 #!/bin/bash
-# Per-kernel profiles of docs/benchmarks.md section 330 (#1021): the 64-row decode step (64 sequences ~256 tokens deep, random-word
+# Per-kernel profiles of docs/benchmarks.md section 333 (#1021): the 64-row decode step (64 sequences ~256 tokens deep, random-word
 # prompts, chosen tokens fed back) and a 2,048-row prompt step (8 prompts of 256 tokens) on both engines.
 # usage: [ROWS=64] profile.sh <name> <checkpoint dir> [extra s54 arguments for vLLM...]   (run from the repository root, GPU idle)
 # ROWS: decode rows (= sequences) of the profiled decode step; ONLY=sl|vllm: one engine only.

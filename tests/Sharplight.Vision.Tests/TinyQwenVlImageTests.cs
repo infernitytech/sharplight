@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
+using Sharplight.Tests;
 
 namespace Sharplight.Vision.Tests;
 
@@ -127,11 +129,12 @@ public class TinyQwenVlImageTests
         // The reference's greedy step 9 is a near tie (14.2145 vs 14.2117) that the default f16 KV cache flips on the CPU, Vulkan and CUDA; with an
         // f32 cache all three reproduce its margin and the whole continuation (#173).
         bool f32Kv = name == "tiny-random-paligemma2-vl";
-        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = dir,
             Devices = [slot!], ContextLength = 256, ImageTokens = new ImageTokenLimits(null, 128),
             KvCacheType = f32Kv ? Sharplight.Tensors.DataType.F32 : null,
-        });
+        }));
         CheckImagePrompt(model, refPath, name, gpu);
     }
 
@@ -192,10 +195,11 @@ public class TinyQwenVlImageTests
         Assert.SkipUnless(File.Exists(refPath) && File.Exists(gguf) && File.Exists(mmproj), $"{name}: reference_image.json, GGUF or mmproj not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = gguf,
             Devices = [slot!], ContextLength = 256, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj }, ImageTokens = new ImageTokenLimits(null, 128),
-        });
+        }));
         CheckImagePrompt(model, refPath, name + " GGUF", gpu);
     }
 
@@ -220,7 +224,7 @@ public class TinyQwenVlImageTests
         Assert.Equal(r.GetProperty("image_tokens").GetInt32(), image.TokenCount);
         var embeddings = vision.Encode(image);
         var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
-        Console.Error.WriteLine($"{name} ({(gpu ? "Vulkan" : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
+        Console.Error.WriteLine($"{name} ({(gpu ? TestGpu.ProviderName : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
         // The GPU's reduced-precision accumulation leaves ~5e-4 relative rms on the GLM-4V and HunyuanVL towers (O(1) outputs after their norms).
         Assert.True(maxAbs < (gpu ? 3e-3f : 2e-4f), $"embeddings differ by {maxAbs}");
 
@@ -279,7 +283,7 @@ public class TinyQwenVlImageTests
             int k = Enumerable.Range(0, greedy.Length).FirstOrDefault(i => ids[i] != greedy[i], greedy.Length);
             if (k < greedy.Length && margins[k] < 2 * (gpu ? 5e-2f : 1e-2f) && ids[k] == runnerUp[k])
             {
-                Console.Error.WriteLine($"{name} ({(gpu ? "Vulkan" : "CPU")}): greedy step {k} takes the runner-up {ids[k]} of a near tie (margin {margins[k]})");
+                Console.Error.WriteLine($"{name} ({(gpu ? TestGpu.ProviderName : "CPU")}): greedy step {k} takes the runner-up {ids[k]} of a near tie (margin {margins[k]})");
                 compared = k;
             }
         }

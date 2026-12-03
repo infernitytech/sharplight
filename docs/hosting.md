@@ -125,8 +125,15 @@ Per model: `name`, `path`, `kind` (`chat` default, `embedding`, `reranker`, `tas
 
 `slots` of a `task` model with `task` `speech-to-speech` (Moshi; #876) is its number of concurrent conversations, default 1 (the defaults' `slots` do not
 apply): the loader creates that many `ISpeechConversation` clients over the one loaded model (shared weights; each holds its own temporal-transformer
-state and codec graphs, so memory grows per slot beyond the file-size estimate). `/v1/audio/conversation` takes a free client per request and refuses
+state and codec graphs, so memory grows per slot). `/v1/audio/conversation` takes a free client per request and refuses
 with 429 `model_busy` when none frees up within `AudioModels.ConversationQueueTimeout` (default 30 s).
+
+`slots` of a `task` model with `task` `speech-recognition` (#979) is likewise its number of concurrent live transcriptions, default 1 (the defaults'
+`slots` do not apply): that many `ISpeechRecognizer` clients over the one loaded model. They share the weights; each compiles its own graphs on its first
+request (encoder, decoder with its KV caches, feature front end) and holds its own decoding state. The `/v1/audio/transcriptions` WebSocket takes a free
+client per connection (429 `model_busy` after `AudioModels.LiveTranscriptionQueueTimeout`); uploads take no client of their own but run on the least busy
+one (no live transcription and the fewest uploads in flight; sequential uploads stay on the first client, so idle slots compile nothing). For both
+kinds the file-size estimate of the footprint (weights plus a quarter for activations and state plus 256 MiB) counts the activation part once per slot.
 
 `responseFormatHint` (defaults or per model, chat models, default `true`; #650): `false` leaves the JSON instruction of a
 `response_format` / `output_format` out of the system prompt (`ModelServiceOptions.ResponseFormatHint`); the grammar still enforces
@@ -262,7 +269,7 @@ var report = manager.PlanFit(new HostedModelOptions { Name = "m", Path = "m.gguf
     new ModelSourceSet { Primary = source });
 ```
 
-`LlmModel.LoadHeader(loader, path, options)` is the same for an incomplete file on disk. Such a model can be sized but not run. A start
+`TaskModel.Load(loader, loader.OpenHeader(path), options)` (viewed with `new LlmModel(model)`) is the same for an incomplete file on disk. Such a model can be sized but not run. A start
 that ends within the header fails with `InvalidDataException`. Other model kinds are sized from the weights the header lists (as their loads are
 from the file sizes); other formats need their complete files.
 

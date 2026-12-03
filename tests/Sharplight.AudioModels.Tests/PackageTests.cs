@@ -10,7 +10,7 @@ public class PackageTests
 {
     private static string TempPackage(string name)
     {
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "audio-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "audio-tests");
         Directory.CreateDirectory(folder);
         return Path.Combine(folder, $"{name}-{Guid.NewGuid():N}.slm");
     }
