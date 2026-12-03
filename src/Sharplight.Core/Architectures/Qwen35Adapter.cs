@@ -1,5 +1,6 @@
 using Sharplight.Graph;
 using Sharplight.Models;
+using Sharplight.Scoring;
 using Sharplight.Tensors;
 using Sharplight.Vision;
 
@@ -361,6 +362,7 @@ internal sealed class Qwen35Adapter : IModelAdapter
         {
             graphs[WellKnown.ScoreSpansGraph] = BuildTrunk(WellKnown.ScoreSpansGraph, embeddingsInput: false, scoreSpans: true);
             props[WellKnown.SpanHeadType] = SpanScoring.HeadType(src);
+            DecisionCalibration.CopyToProperties(src.Metadata, props);
         }
 
         if (vision is not null)
