@@ -7,7 +7,7 @@ namespace Sharplight.Video;
 /// 256 colors (exact when the frame has no more than 256 distinct colors, otherwise median cut); with <see cref="VideoEncodeOptions.Quality"/>
 /// below 100 quantized frames are dithered with a 4x4 ordered pattern. Frame delays are in hundredths of a second and keep the average rate.
 /// </summary>
-public sealed class GifVideoEncoder : IVideoEncoder
+internal sealed class GifVideoEncoder : IVideoEncoder
 {
     /// <inheritdoc />
     public string Format => VideoFormats.Gif;

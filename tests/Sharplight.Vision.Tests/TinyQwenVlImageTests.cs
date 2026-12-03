@@ -126,6 +126,10 @@ public class TinyQwenVlImageTests
         Assert.SkipUnless(File.Exists(refPath), $"{name} or its reference_image.json not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
+        // #141's assets kept the HF patch kernel at full f32 precision; the references (and the mmproj) use its f16 values, so an old extract misses
+        // them by ~2e-3 (#1133). #172 re-uploaded the checkpoints with the kernel rounded.
+        Assert.True(name is not ("tiny-random-minicpmv4_5" or "tiny-random-minicpmv2_5") || PatchKernelIsF16(Path.Combine(dir, "model.safetensors")),
+            $"{name}: stale #141 checkpoint (patch kernel not at f16 values); re-extract artifact models/tiny-minicpmv-resampler-assets-issue-172.tar.gz into ~/models");
         // The reference's greedy step 9 is a near tie (14.2145 vs 14.2117) that the default f16 KV cache flips on the CPU, Vulkan and CUDA; with an
         // f32 cache all three reproduce its margin and the whole continuation (#173).
         bool f32Kv = name == "tiny-random-paligemma2-vl";
@@ -201,6 +205,29 @@ public class TinyQwenVlImageTests
             Devices = [slot!], ContextLength = 256, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj }, ImageTokens = new ImageTokenLimits(null, 128),
         }));
         CheckImagePrompt(model, refPath, name + " GGUF", gpu);
+    }
+
+    // Whether the F32 vpm.embeddings.patch_embedding.weight of a single-file safetensors checkpoint holds only values f16 represents exactly.
+    private static bool PatchKernelIsF16(string path)
+    {
+        using var file = File.OpenRead(path);
+        using var reader = new BinaryReader(file);
+        long headerLength = reader.ReadInt64();
+        using var header = JsonDocument.Parse(reader.ReadBytes((int)headerLength));
+        var tensor = header.RootElement.GetProperty("vpm.embeddings.patch_embedding.weight");
+        Assert.Equal("F32", tensor.GetProperty("dtype").GetString());
+        var offsets = tensor.GetProperty("data_offsets").EnumerateArray().Select(e => e.GetInt64()).ToArray();
+        file.Position = 8 + headerLength + offsets[0];
+        var values = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(reader.ReadBytes((int)(offsets[1] - offsets[0])));
+        foreach (float v in values)
+        {
+            if ((float)(Half)v != v)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     // The tower's embeddings, the prompt's top logits and the greedy continuation against reference_image.json.

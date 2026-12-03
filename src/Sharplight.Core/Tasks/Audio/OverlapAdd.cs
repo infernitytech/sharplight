@@ -5,7 +5,7 @@ namespace Sharplight.Audio;
 /// by the summed squared window (the envelope), with the 'same' padding of Vocos-style vocoders trimmed from both ends. The frames themselves
 /// (inverse DFT and window multiplication) come from the model graph.
 /// </summary>
-public static class OverlapAdd
+internal static class OverlapAdd
 {
     /// <summary>
     /// Overlap-adds frames and normalizes by the window envelope.

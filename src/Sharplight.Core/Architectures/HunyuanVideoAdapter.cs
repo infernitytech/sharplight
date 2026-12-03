@@ -22,7 +22,7 @@ namespace Sharplight.Architectures;
 /// defaults <c>default_width</c>, <c>default_height</c>, <c>default_frames</c>, <c>default_steps</c>, <c>default_guidance</c>,
 /// <c>frames_per_second</c>.
 /// </remarks>
-public sealed class HunyuanVideoAdapter : IModelAdapter
+internal sealed class HunyuanVideoAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "hunyuan_video";

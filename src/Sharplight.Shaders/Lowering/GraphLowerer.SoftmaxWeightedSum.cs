@@ -4,7 +4,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Shaders.Lowering;
 
 /// <summary>Softmax-weighted sums: a Softmax, the Mul of its probabilities and the ReduceSum over the softmax axis in one launch (#425).</summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Longest softmax axis a softmax-weighted sum keeps in registers (one thread per output).</summary>
     private const long SoftmaxWeightedSumMaxLength = 32;

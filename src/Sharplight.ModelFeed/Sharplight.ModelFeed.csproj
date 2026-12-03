@@ -7,5 +7,6 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Sharplight.ModelFeed.Tests" />
+    <InternalsVisibleTo Include="Sharplight.ModelFeed.Publishing" />
   </ItemGroup>
 </Project>

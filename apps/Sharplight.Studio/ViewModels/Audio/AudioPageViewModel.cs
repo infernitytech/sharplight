@@ -131,7 +131,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
     public bool NeedsAudio => Mode != AudioMode.Music || IsMelodyMusic;
 
     /// <summary>
-    /// The chosen model is a MusicGen melody model (judged by its id until it is resident; the generator's <see cref="IMusicGenerator.AcceptsMelody"/> decides): the
+    /// The chosen model is a MusicGen melody model (judged by its id until it is resident; the generator's <see cref="IMusicGenerator.Capabilities"/> decides): the
     /// input audio, when one is chosen, is the melody the music follows.
     /// </summary>
     public bool IsMelodyMusic => Mode == AudioMode.Music && SelectedModel?.Kind == ModelKinds.MusicGeneration
@@ -531,7 +531,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                     {
                         Prompt = prompt,
                         Duration = TimeSpan.FromSeconds(Math.Min(30, settings.Music.Duration.TotalSeconds)),
-                        Melody = lease.Client.AcceptsMelody ? audio : null,
+                        Melody = lease.Client.Capabilities.SupportsMelody ? audio : null,
                     };
                     music = await GenerateAsync(lease.Client.GenerateStreamingAsync(request, settings.MusicOptions, context.CancellationToken), context).ConfigureAwait(false);
                 }

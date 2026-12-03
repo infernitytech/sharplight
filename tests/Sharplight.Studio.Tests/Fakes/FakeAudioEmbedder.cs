@@ -25,11 +25,11 @@ internal sealed class FakeAudioEmbedder : IAudioEmbedder
 
     public TimeSpan ClipDuration => TimeSpan.FromSeconds(10);
 
-    public Task<ReadOnlyMemory<float>> EmbedAudioAsync(AudioBuffer audio, AudioEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
-        => Task.FromResult<ReadOnlyMemory<float>>(new float[Dimensions]);
+    public Task<AudioEmbeddingResult> EmbedAudioAsync(AudioBuffer audio, AudioEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+        => Task.FromResult(new AudioEmbeddingResult(new float[Dimensions]));
 
-    public Task<ReadOnlyMemory<float>> EmbedTextAsync(string text, AudioEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
-        => Task.FromResult<ReadOnlyMemory<float>>(new float[Dimensions]);
+    public Task<AudioEmbeddingResult> EmbedTextAsync(string text, AudioEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+        => Task.FromResult(new AudioEmbeddingResult(new float[Dimensions]));
 
     public Task<AudioClassification> ClassifyZeroShotAsync(AudioBuffer audio, IReadOnlyList<string> candidates, AudioClassificationOptions? options = null,
         CancellationToken cancellationToken = default)

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Sharplight.Audio;
 using Sharplight.Models;
@@ -16,6 +17,9 @@ public sealed class LiveTranscriptionTests
     private const int Rate = 16000;
     private const int Block = Rate / 2;
 
+    // How long the paced source waits for the recognizer's passes before the test fails (a hang guard: the pace itself is the pass count).
+    private static readonly TimeSpan PaceTimeout = TimeSpan.FromSeconds(30);
+
     /// <summary>The confirmed text is the whole transcript, each word once, and most of it is confirmed while the audio still runs.</summary>
     [Theory]
     [InlineData(true)]
@@ -32,7 +36,8 @@ public sealed class LiveTranscriptionTests
         Assert.True(finals.Count > 5, $"{finals.Count} final updates");
         Assert.True(finals.Count(f => f.Received < duration) > finals.Count / 2, "most text is confirmed before the audio ends");
         Assert.Contains(updates, u => u.Kind == SpeechRecognitionUpdateKind.Partial && u.Text.Length > 0);
-        Assert.All(finals.Where(f => f.Received < duration), f => Assert.True(f.Received - f.End < TimeSpan.FromSeconds(4), $"latency {f.Received - f.End}"));
+        // With the strict pace the latency is the same on every machine (2.1 s at most here); the earlier timing-dependent pace gave 1.8-3.8 s (#1145).
+        Assert.All(finals.Where(f => f.Received < duration), f => Assert.True(f.Received - f.End < TimeSpan.FromSeconds(3), $"latency {f.Received - f.End}"));
         Assert.DoesNotContain(finals, f => f.Text.Contains('x', StringComparison.Ordinal));
 
         // Word times follow the script.
@@ -190,14 +195,32 @@ public sealed class LiveTranscriptionTests
         return samples;
     }
 
-    // The audio in chunks, paced like a live source: a chunk comes only once the passes the audio before it triggers (one per second of new audio, which arrives a chunk at a time) have run, but for the last two seconds.
+    // The audio in chunks, paced like a live source whose passes take no time: a chunk comes only once every pass the audio before it triggers has run (a pass
+    // starts once UpdateInterval, 1 s, of new audio arrived), so each pass sees exactly the audio up to its trigger and the update times do not depend on how fast
+    // the machine runs the passes. #1145: the earlier pace (wait for (at - 2 s) / (1 s + chunk) passes, at most 500 x Task.Delay(1)) let the source run up to
+    // 2 s + 0.3 s per pass ahead; when the first passes started late (a busy thread pool in the whole Core suite, macOS timer coalescing at utility QoS) each
+    // pass took in 1.3 s and a final arrived 4 s after its words ("latency 00:00:04"). The timeout only turns a hang into a failure.
     private static async IAsyncEnumerable<AudioBuffer> Chunks(int[] script, int chunk, ScriptedRecognizer pace)
     {
         var samples = Audio(script);
+        int triggered = 0;
+        long passed = 0;
         for (int at = 0; at < samples.Length; at += chunk)
         {
-            for (int wait = 0; pace.Passes < (at - (2 * Rate)) / (Rate + chunk) && wait < 500; wait++)
+            if (at - passed >= Rate)
             {
+                triggered++;
+                passed = at;
+            }
+
+            var waited = Stopwatch.StartNew();
+            while (pace.Passes < triggered)
+            {
+                if (waited.Elapsed > PaceTimeout)
+                {
+                    throw new TimeoutException($"pass {triggered} (audio up to {(double)passed / Rate} s) did not run within {PaceTimeout}; {pace.Passes} passes ran");
+                }
+
                 await Task.Delay(1);
             }
 

@@ -4,7 +4,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Shaders.Lowering;
 
 // Dense linear algebra beyond matrix products: Det and Inverse of small square matrices.
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Det of x [..., M, M]: one thread per matrix runs an LU decomposition with partial pivoting (in f32; the CPU provider

@@ -29,7 +29,7 @@ namespace Sharplight.Architectures;
 /// experts as <c>blocks.{i}.moe.experts.{up,down}</c> [E, ...] with <c>moe.router</c> and <c>moe.shared_mlp.{fc1,fc2}</c>). The geometry decoder's cross-attention norms its queries and keys when
 /// <c>ln_post</c> is there; <c>vae.geo_decoder.latents_proj</c> narrows the latents of the turbo VAEs.
 /// </remarks>
-public sealed class Hunyuan3DAdapter : IModelAdapter
+internal sealed class Hunyuan3DAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "hunyuan3d";

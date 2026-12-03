@@ -255,8 +255,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
     private void Time(CompiledModel compiled, ComputeGraph graph, RunParameters run)
     {
         var buffers = graph.Outputs.Select(o => (o.Key, Buffer: new byte[(int)o.Value.Type.ByteSize(o.Value.Shape.Elements(run.Symbols))])).ToArray();
-        var vulkanSegments = compiled.Segments.OfType<VulkanSegment>().ToArray();
-        var cudaSegments = compiled.Segments.OfType<CudaSegment>().ToArray();
+        var profiledSegments = compiled.Segments.OfType<IProfiledSegment>().ToArray();
         var wall = new List<double>();
         var gpu = new List<double>();
         var reads = new List<double>();
@@ -279,9 +278,9 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
 
             wall.Add(watch.Elapsed.TotalMilliseconds);
             reads.Add(wall[^1] - ran);
-            if (vulkanSegments.Length + cudaSegments.Length > 0)
+            if (profiledSegments.Length > 0)
             {
-                gpu.Add(vulkanSegments.Sum(s => s.LastGpuMs) + cudaSegments.Sum(s => s.LastGpuMs));
+                gpu.Add(profiledSegments.Sum(s => s.LastGpuMs));
             }
         }
 
@@ -302,15 +301,8 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
 
     private void Profile(CompiledModel compiled, RunParameters run)
     {
-        var vulkanSegments = compiled.Segments.OfType<VulkanSegment>().ToArray();
-        var cudaSegments = compiled.Segments.OfType<CudaSegment>().ToArray();
-        foreach (var segment in vulkanSegments)
-        {
-            segment.Profile = true;
-            segment.ResetProfile();
-        }
-
-        foreach (var segment in cudaSegments)
+        var profiledSegments = compiled.Segments.OfType<IProfiledSegment>().ToArray();
+        foreach (var segment in profiledSegments)
         {
             segment.Profile = true;
             segment.ResetProfile();
@@ -321,7 +313,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
             compiled.Run(run);
         }
 
-        result["profile"] = string.Join("\n", vulkanSegments.Select(s => s.ProfileReport(ProfileTop)).Concat(cudaSegments.Select(s => s.ProfileReport(ProfileTop))));
+        result["profile"] = string.Join("\n", profiledSegments.Select(s => s.ProfileReport(ProfileTop)));
     }
 
     /// <summary>Ops of the nodes placed on the fallback device (views excluded), with their count and the main device's refusal.</summary>

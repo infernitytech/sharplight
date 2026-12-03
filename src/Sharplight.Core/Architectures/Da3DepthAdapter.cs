@@ -22,7 +22,7 @@ namespace Sharplight.Architectures;
 /// <c>norm</c>, <c>blocks.{i}.{norm1,norm2,attn.qkv,attn.proj,attn.q_norm,attn.k_norm,ls1.gamma,ls2.gamma,mlp.fc1,mlp.fc2}</c>) and the head's
 /// under <c>head.</c> with the source names (<c>norm</c>, <c>projects.{i}</c>, <c>resize_layers.{i}</c>, <c>scratch.*</c> of the main branch).
 /// </remarks>
-public sealed class Da3DepthAdapter : IModelAdapter
+internal sealed class Da3DepthAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "da3_depth";

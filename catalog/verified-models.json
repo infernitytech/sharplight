@@ -1,7 +1,7 @@
 {
   "$schema": "./verified-models.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-12-02",
+  "updated": "2026-12-03",
   "docSections": [
     {
       "id": "1.1",
@@ -13721,6 +13721,52 @@
               "gitOid": "75ab89d504fc6473b4238bed7aba2e1bf7cec754"
             }
           ]
+        },
+        {
+          "id": "q8-0-gguf",
+          "label": "Q8_0 GGUF",
+          "format": "gguf",
+          "quantization": "Q8_0",
+          "recommended": false,
+          "memoryBytes": 1718586702,
+          "companions": [],
+          "level": "partial",
+          "verification": "Text equal to transcribe.cpp\u0027s CPU run on jfk and a 29 s LibriSpeech recording (CanaryGgufParityTests, CPU and Metal); not compared with transformers.",
+          "repository": "handy-computer/canary-1b-v2-gguf",
+          "revision": "692af661b140183b60e44f55ad03c59e1e77d078",
+          "include": [
+            "canary-1b-v2-Q8_0.gguf"
+          ],
+          "primary": "canary-1b-v2-Q8_0.gguf",
+          "files": [
+            {
+              "path": "canary-1b-v2-Q8_0.gguf",
+              "size": 1144290016,
+              "sha256": "224f83d1bc487b3303b495a7d6874912fdece93de19d1a04b550829c30a5d289"
+            }
+          ]
+        },
+        {
+          "id": "f16-gguf",
+          "label": "F16 GGUF",
+          "format": "gguf",
+          "quantization": "F16",
+          "recommended": false,
+          "memoryBytes": 2663681358,
+          "companions": [],
+          "repository": "handy-computer/canary-1b-v2-gguf",
+          "revision": "692af661b140183b60e44f55ad03c59e1e77d078",
+          "include": [
+            "canary-1b-v2-F16.gguf"
+          ],
+          "primary": "canary-1b-v2-F16.gguf",
+          "files": [
+            {
+              "path": "canary-1b-v2-F16.gguf",
+              "size": 1966111456,
+              "sha256": "eadda53cd1652d65cd12ff7ac4b7dc64cba1ce9837aae0c86e4222e8db89e320"
+            }
+          ]
         }
       ],
       "companions": [],
@@ -13742,8 +13788,185 @@
             "repositories": "nvidia/canary-1b-v2",
             "formats": "HF, \u0060.slm\u0060"
           }
+        },
+        {
+          "section": "2",
+          "cells": {
+            "model": "Canary as GGUF (1B v2, 1B flash, 180M flash, 1B)",
+            "repositories": "handy-computer/canary-1b-v2-gguf, handy-computer/canary-1b-flash-gguf, handy-computer/canary-180m-flash-gguf, handy-computer/canary-1b-gguf",
+            "formats": "transcribe.cpp GGUF F16, Q8_0",
+            "verification": "1B v2 F16: encoder within 2.5e-3 (CPU) / 5.5e-3 (Metal) relative of transformers, greedy ids identical to transformers on jfk and LibriSpeech; Q8_0 files: text equal to transcribe.cpp up to one near-tie word in 50",
+            "notes": "canary-1b uses the older \u0060canary\u0060 prompt format; Q4_K_M, Q5_K_M, Q6_K map the same way, not run; CUDA / Vulkan not run",
+            "date": "2026-12-03"
+          }
         }
       ]
+    },
+    {
+      "id": "canary-1b-flash",
+      "name": "Canary 1B Flash",
+      "kind": "speech-recognition",
+      "family": "Canary",
+      "architecture": "canary",
+      "level": "verified",
+      "license": "cc-by-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "NVIDIA",
+        "countryOfOrigin": "US",
+        "url": "https://www.nvidia.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "q8-0-gguf",
+          "label": "Q8_0 GGUF",
+          "format": "gguf",
+          "quantization": "Q8_0",
+          "recommended": true,
+          "memoryBytes": 1608004321,
+          "companions": [],
+          "repository": "handy-computer/canary-1b-flash-gguf",
+          "revision": "c1a2a0729e7fe5c0ac99b5919fe274930b1b0793",
+          "include": [
+            "canary-1b-flash-Q8_0.gguf"
+          ],
+          "primary": "canary-1b-flash-Q8_0.gguf",
+          "files": [
+            {
+              "path": "canary-1b-flash-Q8_0.gguf",
+              "size": 1048131424,
+              "sha256": "b23202a996d716c8d90c2c0da708ef72c9d340eda0e90c9e4a4436064de980ea"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transcribe.cpp",
+        "summary": "text equal to transcribe.cpp\u0027s CPU run on jfk and a 29 s LibriSpeech recording, case-insensitive (Metal: \u0022up guards\u0022 for \u0022Up Guards\u0022)",
+        "providers": [
+          "CPU",
+          "Metal"
+        ],
+        "date": "2026-12-03",
+        "tests": [
+          "Sharplight.Speech.Tests.CanaryGgufParityTests"
+        ]
+      },
+      "notes": "transcribe.cpp GGUF (handy-computer); documented in the \u0022Canary as GGUF\u0022 row",
+      "doc": []
+    },
+    {
+      "id": "canary-180m-flash",
+      "name": "Canary 180M Flash",
+      "kind": "speech-recognition",
+      "family": "Canary",
+      "architecture": "canary",
+      "level": "verified",
+      "license": "cc-by-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "NVIDIA",
+        "countryOfOrigin": "US",
+        "url": "https://www.nvidia.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "q8-0-gguf",
+          "label": "Q8_0 GGUF",
+          "format": "gguf",
+          "quantization": "Q8_0",
+          "recommended": true,
+          "memoryBytes": 653867979,
+          "companions": [],
+          "repository": "handy-computer/canary-180m-flash-gguf",
+          "revision": "8b01fc77ac169a0a05c5c0332bbfe54acf65c26f",
+          "include": [
+            "canary-180m-flash-Q8_0.gguf"
+          ],
+          "primary": "canary-180m-flash-Q8_0.gguf",
+          "files": [
+            {
+              "path": "canary-180m-flash-Q8_0.gguf",
+              "size": 218447648,
+              "sha256": "f942ab746040b531a29ab78ca3afc8dc9564efd8e4c942b5541e53644be9c408"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transcribe.cpp",
+        "summary": "text equal to transcribe.cpp\u0027s CPU run on jfk and a 29 s LibriSpeech recording up to one near-tie word (CPU: \u0022an\u0022 for \u0022and\u0022)",
+        "providers": [
+          "CPU",
+          "Metal"
+        ],
+        "date": "2026-12-03",
+        "tests": [
+          "Sharplight.Speech.Tests.CanaryGgufParityTests"
+        ]
+      },
+      "notes": "transcribe.cpp GGUF (handy-computer); documented in the \u0022Canary as GGUF\u0022 row",
+      "doc": []
+    },
+    {
+      "id": "canary-1b",
+      "name": "Canary 1B",
+      "kind": "speech-recognition",
+      "family": "Canary",
+      "architecture": "canary",
+      "level": "verified",
+      "license": "cc-by-nc-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "NVIDIA",
+        "countryOfOrigin": "US",
+        "url": "https://www.nvidia.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "q8-0-gguf",
+          "label": "Q8_0 GGUF",
+          "format": "gguf",
+          "quantization": "Q8_0",
+          "recommended": true,
+          "memoryBytes": 1739804588,
+          "companions": [],
+          "repository": "handy-computer/canary-1b-gguf",
+          "revision": "0661f4894fc17556061f5ba2a16d30d516b6fd1b",
+          "include": [
+            "canary-1b-Q8_0.gguf"
+          ],
+          "primary": "canary-1b-Q8_0.gguf",
+          "files": [
+            {
+              "path": "canary-1b-Q8_0.gguf",
+              "size": 1162740352,
+              "sha256": "e43f56067a2683a27147c852a26fc352a6791c240535ed6b6813adc9246186ca"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transcribe.cpp",
+        "summary": "text equal to transcribe.cpp\u0027s CPU run on jfk and a 29 s LibriSpeech recording, identical on CPU and Metal",
+        "providers": [
+          "CPU",
+          "Metal"
+        ],
+        "date": "2026-12-03",
+        "tests": [
+          "Sharplight.Speech.Tests.CanaryGgufParityTests"
+        ]
+      },
+      "notes": "transcribe.cpp GGUF (handy-computer); documented in the \u0022Canary as GGUF\u0022 row; the older \u0060canary\u0060 prompt format",
+      "licenseNotice": "CC BY-NC 4.0: the Canary 1B weights are for non-commercial use only.",
+      "doc": []
     },
     {
       "id": "gigaam-v3",
@@ -18885,7 +19108,7 @@
           "FluxDevControlNetTests"
         ]
       },
-      "notes": "Takes a control image (a Canny edge map; ImageGenerationRequest.ControlImage); ControlScale 0.6 as on the model card. FLUX.1-dev non-commercial license: accept its terms on the Hub. Other InstantX-layout FLUX.1 ControlNets load the same way; only Canny was compared with diffusers.",
+      "notes": "Takes a control image (a Canny edge map; a ControlCondition in ImageGenerationRequest.Controls); a Scale of 0.6 as on the model card. FLUX.1-dev non-commercial license: accept its terms on the Hub. Other InstantX-layout FLUX.1 ControlNets load the same way; only Canny was compared with diffusers.",
       "licenseNotice": "FLUX non-commercial licence: the weights are for non-commercial use only; commercial use needs a licence from Black Forest Labs.",
       "doc": [
         {
@@ -34919,7 +35142,7 @@
       "companions": [],
       "verification": {
         "reference": "diffusers",
-        "summary": "Second stage after the SDXL base (ImageGenerationOptions.Refiner, switch 0.8): base \u002B refiner 48.3 dB vs diffusers\u0027 StableDiffusionXLPipeline (denoising_end) and StableDiffusionXLImg2ImgPipeline (denoising_start) on the same fp16 files (upcast to f32), 1024, 20 Euler steps, guidance 5, same latents; refiner UNet 4.4e-5 and OpenCLIP bigG 5.7e-4 relative RMS",
+        "summary": "Second stage after the SDXL base (generator.WithRefiner(refiner), switch 0.8): base \u002B refiner 48.3 dB vs diffusers\u0027 StableDiffusionXLPipeline (denoising_end) and StableDiffusionXLImg2ImgPipeline (denoising_start) on the same fp16 files (upcast to f32), 1024, 20 Euler steps, guidance 5, same latents; refiner UNet 4.4e-5 and OpenCLIP bigG 5.7e-4 relative RMS",
         "providers": [
           "Vulkan"
         ],
@@ -34928,7 +35151,7 @@
           "SdxlRefinerTests"
         ]
       },
-      "notes": "A refiner, not a text-to-image model on its own: load it next to the SDXL base and choose it as the refiner (Studio\u0027s Image page; ImageGenerationOptions.Refiner), or use it alone for image to image at a low strength (diffusers\u0027 default 0.3).",
+      "notes": "A refiner, not a text-to-image model on its own: load it next to the SDXL base and choose it as the refiner (Studio\u0027s Image page; WithRefiner), or use it alone for image to image at a low strength (diffusers\u0027 default 0.3).",
       "licenseNotice": "OpenRAIL licence: free to use, also commercially, but it bans listed harmful uses and passes those restrictions on to anything you share. Read it on the model page.",
       "doc": [
         {
@@ -36068,7 +36291,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "page OCR: DB text detection (boxes per line, reading order) and the SVTR / CTC recognizer (18383 characters: Chinese, English, Japanese, digits, symbols) through ITextRecognizer (TextRecognition.Regions with boxes and confidence); the recognizer alone reads one text line; lines the PP-LCNet text-line orientation companion scores as upside down are turned before they are read (PaddleOCR\u0027s use_textline_orientation)",
+      "notes": "page OCR: DB text detection (boxes per line, reading order) and the SVTR / CTC recognizer (18383 characters: Chinese, English, Japanese, digits, symbols) through ITextRecognizer (TextRecognitionResult.Regions with boxes and confidence); the recognizer alone reads one text line; lines the PP-LCNet text-line orientation companion scores as upside down are turned before they are read (PaddleOCR\u0027s use_textline_orientation)",
       "doc": [
         {
           "section": "5",
@@ -36588,7 +36811,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "page OCR: DB text detection on HGNetV2 with the LKPAN neck and PFHead (boxes per line, reading order) and the HGNetV2 SVTR / CTC recognizer (18383 characters: Chinese, English, Japanese, digits, symbols) through ITextRecognizer (TextRecognition.Regions with boxes and confidence); larger and more accurate than the mobile pair",
+      "notes": "page OCR: DB text detection on HGNetV2 with the LKPAN neck and PFHead (boxes per line, reading order) and the HGNetV2 SVTR / CTC recognizer (18383 characters: Chinese, English, Japanese, digits, symbols) through ITextRecognizer (TextRecognitionResult.Regions with boxes and confidence); larger and more accurate than the mobile pair",
       "doc": [
         {
           "section": "5",
@@ -36699,7 +36922,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "page OCR: DB text detection on PP-LCNetV4 with the depthwise RSE-FPN neck (boxes per line, reading order) and the PP-LCNetV4 SVTR / CTC recognizer (18709 characters) through ITextRecognizer (TextRecognition.Regions with boxes and confidence); the detector also pairs with the PP-OCRv5 mobile recognizer",
+      "notes": "page OCR: DB text detection on PP-LCNetV4 with the depthwise RSE-FPN neck (boxes per line, reading order) and the PP-LCNetV4 SVTR / CTC recognizer (18709 characters) through ITextRecognizer (TextRecognitionResult.Regions with boxes and confidence); the detector also pairs with the PP-OCRv5 mobile recognizer",
       "doc": [
         {
           "section": "5",
@@ -36810,7 +37033,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "page OCR: the smallest PP-OCRv6 pair, DB text detection on a narrow PP-LCNetV4 with the depthwise RSE-FPN neck and the tiny convolution-head CTC recognizer through ITextRecognizer (TextRecognition.Regions with boxes and confidence)",
+      "notes": "page OCR: the smallest PP-OCRv6 pair, DB text detection on a narrow PP-LCNetV4 with the depthwise RSE-FPN neck and the tiny convolution-head CTC recognizer through ITextRecognizer (TextRecognitionResult.Regions with boxes and confidence)",
       "doc": [
         {
           "section": "5",
@@ -36921,7 +37144,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "page OCR: DB text detection on PP-LCNetV4 with the PP-OCRv5 server\u0027s LKPAN neck (intraclass blocks) and the mobile DB head (boxes per line, reading order) and the PP-LCNetV4 SVTR / CTC recognizer (18709 characters) through ITextRecognizer (TextRecognition.Regions with boxes and confidence); the largest PP-OCRv6 pair",
+      "notes": "page OCR: DB text detection on PP-LCNetV4 with the PP-OCRv5 server\u0027s LKPAN neck (intraclass blocks) and the mobile DB head (boxes per line, reading order) and the PP-LCNetV4 SVTR / CTC recognizer (18709 characters) through ITextRecognizer (TextRecognitionResult.Regions with boxes and confidence); the largest PP-OCRv6 pair",
       "doc": [
         {
           "section": "5",
@@ -38676,7 +38899,7 @@
           "ControlNetTests"
         ]
       },
-      "notes": "Takes a control image (a Canny edge map; ImageGenerationRequest.ControlImage, Studio does not show it yet); ControlScale 1 by default. Other v1.1 SD 1.5 ControlNets (depth, openpose, lineart, ...) share the layout and load the same way; only Canny was compared with diffusers.",
+      "notes": "Takes a control image (a Canny edge map; a ControlCondition in ImageGenerationRequest.Controls, Studio does not show it yet); Scale 1 by default. Other v1.1 SD 1.5 ControlNets (depth, openpose, lineart, ...) share the layout and load the same way; only Canny was compared with diffusers.",
       "licenseNotice": "OpenRAIL licence: free to use, also commercially, but it bans listed harmful uses and passes those restrictions on to anything you share. Read it on the model page.",
       "doc": [
         {
@@ -38892,7 +39115,7 @@
           "ControlNetTests"
         ]
       },
-      "notes": "Takes a control image (a Canny edge map; ImageGenerationRequest.ControlImage, Studio does not show it yet); the model card recommends ControlScale 0.5.",
+      "notes": "Takes a control image (a Canny edge map; a ControlCondition in ImageGenerationRequest.Controls, Studio does not show it yet); the model card recommends a Scale of 0.5.",
       "licenseNotice": "OpenRAIL licence: free to use, also commercially, but it bans listed harmful uses and passes those restrictions on to anything you share. Read it on the model page.",
       "doc": [
         {

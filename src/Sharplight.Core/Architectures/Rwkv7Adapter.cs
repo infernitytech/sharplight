@@ -22,7 +22,7 @@ namespace Sharplight.Architectures;
 /// <c>time_mix.lerp.weight</c> has 5 rows (no <c>xg</c>) and <c>time_mix.out_norm.*</c> is absent in models without output gate / group norm.
 /// Per-layer states: the last time-mix input and, with the channel-mix, its last input (token shift) and the [H, N, N] wkv state.
 /// </remarks>
-public sealed class Rwkv7Adapter : IModelAdapter
+internal sealed class Rwkv7Adapter : IModelAdapter
 {
     private const float GroupNormEps = 64e-5f;
     private const float DecayScale = -0.606531f;

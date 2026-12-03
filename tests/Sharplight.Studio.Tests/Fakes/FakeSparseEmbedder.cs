@@ -1,6 +1,7 @@
-using Sharplight.Llm.Embeddings;
+using Sharplight.Embeddings;
 using Sharplight.Models;
 using Sharplight.Tasks;
+using Sharplight.Tokenizers;
 
 namespace Sharplight.Studio.Tests.Fakes;
 
@@ -21,9 +22,7 @@ internal sealed class FakeSparseEmbedder : ISparseEmbedder
     /// <summary>Every text embedded so far.</summary>
     public List<string> Texts { get; } = [];
 
-    public int[] Tokenize(string text, SparseEmbeddingOptions? options = null) => [.. Words(text).Take(MaxSequenceLength).Select(word => word.Length)];
-
-    public string? TokenText(int index) => index >= 0 && index < s_topics.Length ? s_topics[index] : null;
+    public ITokenizer Tokenizer { get; } = new FakeWordTokenizer();
 
     public Task<SparseEmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, SparseEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {

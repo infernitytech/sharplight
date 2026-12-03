@@ -20,7 +20,7 @@ namespace Sharplight.Architectures;
 /// <c>pad_token_id</c>; <c>scoring</c> ("softmax" or "sigmoid") of zero-shot scores; <see cref="CanonicalKeys.ImageProcessor"/>. Tokenizer
 /// metadata is stored as the tokenizer component's attachment.
 /// </remarks>
-public sealed class ImageTextAdapter : IModelAdapter
+internal sealed class ImageTextAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "image_text";

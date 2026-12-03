@@ -1,9 +1,9 @@
 using System.Runtime.CompilerServices;
 using Sharplight.Llm.Serving;
 using Sharplight.Speech;
-using Sharplight.Tasks;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Studio.Tests.Fakes;
 
@@ -101,7 +101,7 @@ internal sealed class FakeModel(string id, ModelCapabilities capabilities = Mode
     }
 
     /// <summary>The embedder of an embedding model (kind <c>embeddings</c>).</summary>
-    public Sharplight.Llm.Embeddings.ITextEmbedder? Embedder { get; set; }
+    public Sharplight.Embeddings.ITextEmbedder? Embedder { get; set; }
 
     public Task<EmbedderLease> AcquireEmbedderAsync(CancellationToken cancellationToken)
     {
@@ -111,7 +111,7 @@ internal sealed class FakeModel(string id, ModelCapabilities capabilities = Mode
     }
 
     /// <summary>The reranker of a reranking model (kind <c>reranker</c>).</summary>
-    public Sharplight.Llm.Embeddings.ITextReranker? Reranker { get; set; }
+    public Sharplight.Embeddings.ITextReranker? Reranker { get; set; }
 
     public Task<RerankerLease> AcquireRerankerAsync(CancellationToken cancellationToken)
     {

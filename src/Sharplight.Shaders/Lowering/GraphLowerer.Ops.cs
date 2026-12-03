@@ -7,7 +7,7 @@ namespace Sharplight.Shaders.Lowering;
 /// blocks (norm, rope, gather), attention and caches, recurrent layers, elementwise codegen, spatial ops, general ops
 /// and mixture-of-experts.
 /// </summary>
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Scratch allocations of the node being lowered; freed as soon as the node is done.</summary>
     private readonly List<object> _temps = [];

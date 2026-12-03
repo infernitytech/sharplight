@@ -70,13 +70,13 @@ public sealed class FfmpegDecoderTests
             List<VideoFrame> scaled = await ReadAsync(path, new VideoDecodeOptions { Width = 32, MaxFrames = 1 });
 
             Assert.Equal(5, range.Count);
-            Assert.True(range[0].Data.AsSpan().SequenceEqual(clip.Frames[5].Rgb.Span));
+            Assert.True(range[0].Data.Span.SequenceEqual(clip.Frames[5].Rgb.Span));
             Assert.Equal(0.5, range[0].Timestamp.TotalSeconds, 3);
             Assert.Equal(3, limited.Count);
             Assert.Equal(40, doubled.Count);
-            Assert.True(doubled[7].Data.AsSpan().SequenceEqual(clip.Frames[3].Rgb.Span));
+            Assert.True(doubled[7].Data.Span.SequenceEqual(clip.Frames[3].Rgb.Span));
             Assert.Equal(10, halved.Count);
-            Assert.True(halved[3].Data.AsSpan().SequenceEqual(clip.Frames[6].Rgb.Span));
+            Assert.True(halved[3].Data.Span.SequenceEqual(clip.Frames[6].Rgb.Span));
             Assert.Equal((32, 24), (scaled[0].Width, scaled[0].Height));
             Assert.Equal(32 * 24 * 3, scaled[0].Data.Length);
         }

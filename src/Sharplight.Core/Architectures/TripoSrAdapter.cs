@@ -23,7 +23,7 @@ namespace Sharplight.Architectures;
 /// with the diffusers names; <c>upsample.{weight [channels, C, 2, 2], bias}</c>; <c>nerf.layers.{n}.{weight,bias}</c> and the first layer's weight split
 /// by plane as <c>nerf.layers.0.{xy,xz,yz}</c> [width, C].
 /// </remarks>
-public sealed class TripoSrAdapter : IModelAdapter
+internal sealed class TripoSrAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "triposr";

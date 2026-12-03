@@ -6,7 +6,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Activation rows from which the FP4 GEMM (<c>gemm_fp4_native.cu</c>) serves matmuls of NVFP4 weights: right above the integer-dot
@@ -14,7 +14,7 @@ public sealed partial class GraphLowerer
     /// </summary>
     private static long NativeFp4MinRows => DiagnosticSwitches.NativeFp4MinRows ?? 9;
 
-    /// <summary>Dynamic shared memory the FP4 GEMM's largest tile needs (64 x 128 rows of 160 bytes, three stages).</summary>
+    /// <summary>Dynamic shared memory the FP4 GEMM's largest tile needs (64 x 128 rows of 160 bytes, three stages; with tensor copies 64 bytes of barriers more).</summary>
     private const int NativeFp4SharedBytes = 3 * (64 + 128) * 160;
 
     /// <summary>Bytes of one activation row of the FP4 GEMM (<see cref="ActivationCode.Fp4"/>): 160 per 256 values and 32 for the row's scale.</summary>
@@ -70,7 +70,7 @@ public sealed partial class GraphLowerer
         string label = MatMulLabel(p);
         var quantized = QuantizedActivations(label, [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, p.K, minRows, rowsMax, ActivationCode.Fp4);
         long yStride = long.Parse(p.Macros["Y_STRIDE"], CultureInfo.InvariantCulture);
-        var variants = NativeFp4Variants(p.W.Type, p.N, p.K, yStride, null, minRows, rowsMax, p.RowCount);
+        var variants = NativeFp4Variants(p.W.Type, p.N, p.K, yStride, null, minRows, rowsMax, p.RowCount, [p.N]);
         if (!hasEpilogue && p.RowsPerLead == 1 && DiagnosticSwitches.MultiGemmTall && _multiGemmOf.TryGetValue(p.Node, out var group)
             && group.Fp4Parts.TryAdd(p.Node, new MultiGemmTallPart(quantized, p.W, p.Y, null, null, p.RowCount, minRows, rowsMax,
                 TallCondition(minRows, p.RowCount), TokenArg(p.X, p.RowsPerLead))))
@@ -116,7 +116,7 @@ public sealed partial class GraphLowerer
             ["MULTI_O1"] = widths[0].ToString(CultureInfo.InvariantCulture),
             ["MULTI_O2"] = (widths.Length > 2 ? widths[0] + widths[1] : n).ToString(CultureInfo.InvariantCulture),
         };
-        var variants = NativeFp4Variants(first.Weight.Type, n, k, n, null, first.MinRows, first.MaxRows, rowsOf, multi);
+        var variants = NativeFp4Variants(first.Weight.Type, n, k, n, null, first.MinRows, first.MaxRows, rowsOf, widths, multi);
         KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
         var outer = _launchCondition;
@@ -145,7 +145,7 @@ public sealed partial class GraphLowerer
 
         var quantized = QuantizedActivations(label, nodes, source, x, xStride, rowsPerLead, k, minRows, rowsMax, ActivationCode.Fp4);
         Func<Bindings, long> rows = b => Rows(b, x) * rowsPerLead;
-        Emit($"{label} fp4", nodes, NativeFp4Variants(weightA.Type, n, k, n, cudaEpilogue, minRows, rowsMax, rows),
+        Emit($"{label} fp4", nodes, NativeFp4Variants(weightA.Type, n, k, n, cudaEpilogue, minRows, rowsMax, rows, [n]),
             [Pointer(quantized), Pointer(weightA), Pointer(weightB), Pointer(y), TokenArg(x, rowsPerLead)],
             [quantized, weightA, weightB], [y]);
         return r => r >= minRows;
@@ -155,7 +155,8 @@ public sealed partial class GraphLowerer
     /// The tile shapes of the FP4 GEMM by batch: (token rows, weight rows, warps along tokens, warps along weight rows, stages, blocks
     /// per SM). Up to 64 rows (decode batches) one token tile and narrow weight tiles, so the weights stream from many blocks; above, 64-
     /// and 128-row token tiles over 128 weight rows. RTX PRO 4500, [4096 → 12288] NVFP4_GS after an L2 flush: 16 rows 43 µs (733 GB/s),
-    /// 64 rows 49 µs, 256 rows 100 µs, 2,048 rows 497 µs (415 TFLOPS).
+    /// 64 rows 49 µs, 256 rows 100 µs, 2,048 rows 497 µs (415 TFLOPS). The prompt tiles run with tensor copies where the device has them
+    /// (<see cref="NativeFp4TensorCopies"/>; RTX 5090, 2,048 rows: 245 → 207 µs, benchmarks.md section 338).
     /// </summary>
     private static (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) NativeFp4Tile(long rows, bool dual) => rows switch
     {
@@ -168,10 +169,12 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Launch variants of the FP4 GEMM for batches of <paramref name="minRows"/> to <paramref name="maxRows"/> rows, one per tile shape, with
-    /// the <paramref name="extra"/> macros (the multi-output form's).
+    /// the <paramref name="extra"/> macros (the multi-output form's). <paramref name="weightRows"/> are the rows of each weight matrix (one
+    /// entry per member of the multi-output form; the dual form's two matrices have the same): the tensor copies' maps
+    /// (<see cref="NativeFp4TensorCopies"/>) cover them.
     /// </summary>
     private KernelVariant[] NativeFp4Variants(DataType type, long n, long k, long yStride, string? dualEpilogue, long minRows, long maxRows,
-        Func<Bindings, long> rows, IReadOnlyDictionary<string, string>? extra = null)
+        Func<Bindings, long> rows, long[] weightRows, IReadOnlyDictionary<string, string>? extra = null)
     {
         bool dual = dualEpilogue is not null;
         long[] bounds = [16, 32, 64, 256, long.MaxValue];
@@ -190,6 +193,8 @@ public sealed partial class GraphLowerer
             }
 
             var tile = NativeFp4Tile(low, dual);
+            int outputs = dual ? tile.Bn / 2 : tile.Bn;
+            bool tma = NativeFp4TensorCopies(tile, low);
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", yStride), ("F4_BM", tile.Bm), ("F4_BN", tile.Bn), ("F4_WM", tile.Wm), ("F4_WN", tile.Wn),
                 ("F4_STAGES", tile.Stages), ("F4_MINB", tile.MinBlocks), ("F4_GS", type == DataType.NVFP4_GS ? 1 : 0), ("DUAL", dual ? 1 : 0));
             foreach (var (name, value) in extra ?? new Dictionary<string, string>())
@@ -197,16 +202,69 @@ public sealed partial class GraphLowerer
                 macros[name] = value;
             }
 
+            string? maps = null;
+            if (tma)
+            {
+                macros["F4_TMA"] = "1";
+                maps = NativeFp4TensorMaps(type, k, maxRows, tile.Bm, outputs, dual, weightRows);
+            }
+
             var kernel = _compiler.CompileCuda("gemm_fp4_native.cu", dualEpilogue?.Replace("F8N_EPI2", "F4N_EPI2", StringComparison.Ordinal) ?? "",
-                "gemm_fp4_native", tile.Wm * tile.Wn * 32, tile.Stages * (tile.Bm + tile.Bn) * 160, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
+                "gemm_fp4_native", (tile.Wm * tile.Wn + (tma ? 1 : 0)) * 32, NativeFp4Shared(tile, tma), _opt.Target, macros, _opt.Cache, maps,
+                _opt.Compile.CancellationToken);
             long from = low, to = high;
-            int outputs = dual ? tile.Bn / 2 : tile.Bn;
+            // Tensor copies: persistent blocks (a 1-D grid, at most one per SM) walk the tiles.
             variants.Add(new KernelVariant(b => rows(b) >= from && rows(b) <= to, kernel,
-                b => new Grid(Grid.Div(rows(b), tile.Bm), Grid.Div(n, outputs))));
+                b => tma ? new Grid((uint)Math.Min(Math.Max(1L, _opt.ComputeUnits) * tile.MinBlocks, (long)Grid.Div(rows(b), tile.Bm) * Grid.Div(n, outputs)))
+                    : new Grid(Grid.Div(rows(b), tile.Bm), Grid.Div(n, outputs))));
             low = high + 1;
         }
 
         return [.. variants];
+    }
+
+    /// <summary>
+    /// True when the FP4 GEMM's <paramref name="tile"/> for batches from <paramref name="rows"/> rows runs with tensor copies and persistent
+    /// blocks (<c>F4_TMA</c> of <c>gemm_fp4_native.cu</c>, <see cref="DeviceFeatures.TensorCopies"/>): the prompt tiles (above 64 rows), where
+    /// a copy warp's tensor copies leave the computing warps' shared-memory pipe to their fragment loads. The same results bit for bit.
+    /// Disabling <c>tensor_copies</c> or <c>SHARPLIGHT_NATIVE_FP4_TMA=0</c> keeps the per-thread asynchronous copies.
+    /// </summary>
+    private bool NativeFp4TensorCopies((int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) tile, long rows)
+        => rows > 64 && DiagnosticSwitches.NativeFp4Tma && _opt.Has(DeviceFeatures.TensorCopies) && _opt.MaxSharedMemory >= NativeFp4Shared(tile, true);
+
+    /// <summary>
+    /// Dynamic shared memory of the FP4 GEMM's <paramref name="tile"/>: per stage the activation records (160 bytes per row with tensor copies,
+    /// the 144 of codes and scales otherwise) and the weight steps (160 bytes per row), and with tensor copies the stages' full and empty barriers.
+    /// </summary>
+    private static int NativeFp4Shared((int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) tile, bool tma)
+        => tile.Stages * (tile.Bm * (tma ? 160 : 144) + tile.Bn * 160) + (tma ? NativeFp4BarrierBytes : 0);
+
+    /// <summary>Full and empty barriers of the FP4 GEMM's tensor-copy form (two per stage, at most four stages) after its stages.</summary>
+    private const int NativeFp4BarrierBytes = 64;
+
+    /// <summary>
+    /// The tensor maps of <c>F4_TMA</c> (unswizzled boxes of 160-byte rows): the FP4 activation rows (pointer 0, <paramref name="maxRows"/>
+    /// rows of <see cref="Fp4ActivationRowBytes"/>) in boxes of the tile's token rows, and each weight matrix (<paramref name="weightRows"/>:
+    /// its rows, one entry per member of the multi-output form; the dual form's second matrix has the first's) in boxes of
+    /// <paramref name="outputs"/> rows. Pointers: x, w (, w2), y, then the multi-output members' further weights.
+    /// </summary>
+    private static string NativeFp4TensorMaps(DataType type, long k, long maxRows, int tileRows, long outputs, bool dual, long[] weightRows)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        long xRow = Fp4ActivationRowBytes(k), wRow = type.ByteSize(k);
+        string Map(int pointer, long bytes, long rows, long box) => string.Create(inv, $"{pointer} 2 {bytes},{rows} {bytes} 160,{box} 0");
+        var maps = new List<string> { Map(0, xRow, maxRows, tileRows), Map(1, wRow, weightRows[0], outputs) };
+        if (dual)
+        {
+            maps.Add(Map(2, wRow, weightRows[0], outputs));
+        }
+
+        for (int m = 1; m < weightRows.Length; m++)
+        {
+            maps.Add(Map(2 + m, wRow, weightRows[m], outputs));
+        }
+
+        return string.Join(';', maps);
     }
 
     /// <summary>
@@ -264,7 +322,7 @@ public sealed partial class GraphLowerer
                 ("F4_STAGES", shape.Stages), ("F4_MINB", shape.MinBlocks), ("F4_GS", w.Type == DataType.NVFP4_GS ? 1 : 0), ("DUAL", isDual ? 1 : 0), ("F4_MOE", 1),
                 ("EXPERT_BYTES", w.Type.ByteSize(k) * n + "ull"), ("S", slots), ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1));
             var kernel = _compiler.CompileCuda("gemm_fp4_native.cu", dual?.Epilogue.Replace("F8N_EPI2", "F4N_EPI2", StringComparison.Ordinal) ?? single?.Epilogue ?? "", "gemm_fp4_native",
-                shape.Wm * shape.Wn * 32, shape.Stages * (shape.Bm + shape.Bn) * 160, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
+                shape.Wm * shape.Wn * 32, NativeFp4Shared(shape, false), _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
             int columns = isDual ? shape.Bn / 2 : shape.Bn;
             variants.Add(new KernelVariant(b => items(b) > matvecMaxItems && tile(b) == bm, kernel, b => new Grid(Grid.Div(n, columns), tiles(b))));
         }

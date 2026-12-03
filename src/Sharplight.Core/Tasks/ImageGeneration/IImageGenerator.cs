@@ -11,10 +11,13 @@ namespace Sharplight.ImageGeneration;
 public interface IImageGenerator : ITaskClient
 {
     /// <summary>
-    /// The model's own defaults (native size, steps, guidance, sampler and what it supports), which the <see langword="null"/> values of the
-    /// per-request options resolve to.
+    /// The model's own defaults (native size, steps, guidance, sampler), which the <see langword="null"/> values of the per-request options
+    /// resolve to.
     /// </summary>
     public ImageGenerationDefaults Defaults { get; }
+
+    /// <summary>What the model accepts beyond a prompt (guidance, reference images, control images, tiny autoencoder, ...).</summary>
+    public ImageGenerationCapabilities Capabilities { get; }
 
     /// <summary>Generates images.</summary>
     /// <param name="request">The prompt and optional input image.</param>

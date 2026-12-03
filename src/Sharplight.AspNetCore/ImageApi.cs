@@ -101,7 +101,7 @@ internal static class ImageApi
             Steps = body.Int("steps"),
             GuidanceScale = body.Float("guidance_scale"),
             Seed = body.Get("seed") is { ValueKind: JsonValueKind.Number } seed ? seed.GetInt64() : null,
-            Scheduler = body.Str("sampler"),
+            Sampler = body.Str("sampler"),
         };
         var gate = models.GateOf(generator);
         await gate.WaitAsync(http.RequestAborted);

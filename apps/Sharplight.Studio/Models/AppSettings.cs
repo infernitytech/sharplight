@@ -15,7 +15,7 @@ internal sealed record AppSettings
     /// <summary>The custom model store directory (<see cref="ModelStoreLocation.Custom"/>).</summary>
     public string? ModelsDirectory { get; init; }
 
-    /// <summary>The offer to move the models of a previous store (the system store, or the folder next to the app of earlier versions) was answered; it is made once.</summary>
+    /// <summary>The offer to move the models of a previous store (the system store or the portable store) was answered; it is made once.</summary>
     public bool StoreMigrationAnswered { get; init; }
 
     /// <summary>

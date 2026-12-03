@@ -4,7 +4,7 @@ namespace Sharplight.Hub.Tests;
 public sealed class DiffusersSelectionTests
 {
     private static HubRepository Repo(params (string Path, long Size)[] files)
-        => new("o/r", "main", "abc", false, [.. files.Select(file => new HubFile(file.Path, file.Size, null, null))]);
+        => new HubRepository { Id = "o/r", Revision = "main", Commit = "abc", Files = [.. files.Select(file => new HubFile(file.Path, file.Size, null, null))] };
 
     private static string Index(string className, params string[] components)
     {

@@ -16,7 +16,7 @@ namespace Sharplight.Architectures;
 /// <c>text.*</c> (the Qwen3 caption encoder: <c>embed_tokens</c>, <c>layers.{i}</c>, <c>norm</c>) and <c>vae.decoder.*</c> (weight normalization folded, snake parameters
 /// flattened to <c>[C]</c>); the attachment <c>silence-latent</c> holds the silence latent (little-endian f32, <c>[frames, 64]</c>).
 /// </remarks>
-public sealed class AceStepAdapter : IModelAdapter
+internal sealed class AceStepAdapter : IModelAdapter
 {
     /// <summary>The attachment that carries the tokenizer's JSON.</summary>
     public const string TokenizerAttachment = "tokenizer/json";

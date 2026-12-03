@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Sharplight.ImageCodecs;
 using Sharplight.ImageGeneration;
 using Sharplight.Imaging;
 using Sharplight.Runtime;
@@ -115,7 +116,7 @@ internal sealed class ImageGenerationRunner(GenerateImageSettings settings)
         GuidanceScale = settings.Guidance,
         Seed = settings.Seed,
         Count = settings.Count,
-        Scheduler = settings.Sampler,
+        Sampler = settings.Sampler,
         InitialNoise = settings.Noise is null ? null : ReadFloats(settings.Noise),
         PreviewInterval = settings.PreviewInterval,
     };
@@ -127,7 +128,7 @@ internal sealed class ImageGenerationRunner(GenerateImageSettings settings)
             throw new SampleException($"Image '{path}' does not exist.", ExitCodes.InvalidInput);
         }
 
-        return PngCodec.Read(path);
+        return ImageCodec.Read(path);
     }
 
     private static float[] ReadFloats(string path)

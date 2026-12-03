@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
-using Sharplight.Llm.Classification;
+using Sharplight.Classification;
 using Sharplight.Tasks;
 
 namespace Sharplight.AspNetCore;
@@ -77,7 +77,7 @@ internal static class ClassificationApi
         }
     }
 
-    private static async Task Handle(HttpContext http, Func<Task> body)
+    internal static async Task Handle(HttpContext http, Func<Task> body)
     {
         try
         {
@@ -198,7 +198,7 @@ internal static class ClassificationApi
         return labels;
     }
 
-    private static async Task WriteLabels(HttpContext http, string model, IReadOnlyList<TextClassification> results)
+    private static async Task WriteLabels(HttpContext http, string model, IReadOnlyList<TextClassificationResult> results)
     {
         long tokens = results.Sum(result => (long)result.TokenCount);
         SharplightRequestFeature.Of(http)?.AddInput(tokens);
@@ -298,7 +298,7 @@ internal static class ClassificationApi
             throw ApiException.BadRequest($"'labels' has {labels.Count} items; the model takes at most {leased.Client.MaxEntityTypes}.", "labels");
         }
 
-        IReadOnlyList<EntityExtraction> results;
+        IReadOnlyList<EntityExtractionResult> results;
         try
         {
             results = await leased.Client.ExtractAsync(texts, labels, options, http.RequestAborted);
@@ -345,7 +345,7 @@ internal static class ClassificationApi
 
     // ---- shared -------------------------------------------------------------------------------------------------------
 
-    private static JsonObject List(string model, JsonArray data, long tokens) => new()
+    internal static JsonObject List(string model, JsonArray data, long tokens) => new()
     {
         ["object"] = "list",
         ["model"] = model,
@@ -354,9 +354,9 @@ internal static class ClassificationApi
     };
 
     // JSON cannot carry NaN or infinity (a diverging model); they become null.
-    private static JsonNode? Finite(float value) => float.IsFinite(value) ? JsonValue.Create(value) : null;
+    internal static JsonNode? Finite(float value) => float.IsFinite(value) ? JsonValue.Create(value) : null;
 
-    private static JsonElement RequireObject(JsonDocument document)
+    internal static JsonElement RequireObject(JsonDocument document)
         => document.RootElement.ValueKind == JsonValueKind.Object
             ? document.RootElement
             : throw ApiException.BadRequest("The request body must be a JSON object.");
@@ -398,7 +398,7 @@ internal static class ClassificationApi
     /// The classifier a request names: a registered one, else a model of the server's host (leased until the response is written). A single
     /// registered classifier answers to any name.
     /// </summary>
-    private static async Task<Leased<T>> Pick<T>(HttpContext http, string? requested, Dictionary<string, T> registered, string? fallback, string what)
+    internal static async Task<Leased<T>> Pick<T>(HttpContext http, string? requested, Dictionary<string, T> registered, string? fallback, string what)
         where T : class, ITaskClient
     {
         if (requested is not null && registered.TryGetValue(requested, out var named))
@@ -424,7 +424,7 @@ internal static class ClassificationApi
             ? $"'model' is required: name the {what} model." : $"The {what} model '{requested}' does not exist{available}.", "model_not_found", "model");
     }
 
-    private readonly record struct Leased<T>(T Client, IDisposable? Lease, string Name) : IDisposable
+    internal readonly record struct Leased<T>(T Client, IDisposable? Lease, string Name) : IDisposable
     {
         public void Dispose() => Lease?.Dispose();
     }

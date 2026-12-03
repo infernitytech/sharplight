@@ -5,7 +5,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Shaders.Lowering;
 
 // Sequence convolutions over a time axis (audio codecs, vocoders, speech encoders).
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Conv1d (see <c>StandardOps.Conv1d</c>) as a generated kernel: one thread per output (position, channel) sums the taps of its group's

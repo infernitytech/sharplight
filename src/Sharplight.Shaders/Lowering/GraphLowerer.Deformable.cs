@@ -3,7 +3,7 @@ using Sharplight.Graph;
 namespace Sharplight.Shaders.Lowering;
 
 // Deformable convolution.
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// DeformConv (see <c>StandardOps.DeformConv</c>): one thread per output element sums, over the input channels of its group and

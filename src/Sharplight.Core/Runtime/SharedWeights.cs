@@ -18,7 +18,7 @@ namespace Sharplight.Runtime;
 /// of freeing the buffers. Weights must be read-only on the device. A segment's <see cref="ICompiledSegment.DeviceMemoryBytes"/>
 /// counts the shared buffers it allocated, not the ones it found.
 /// </remarks>
-public sealed class SharedWeights
+internal sealed class SharedWeights
 {
     private readonly Dictionary<(object Device, WeightBufferKey Key), SharedWeightEntry> _entries = [];
     private readonly Dictionary<IWeightSource, int> _residentSources = new(ReferenceEqualityComparer.Instance);

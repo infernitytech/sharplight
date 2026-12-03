@@ -3,7 +3,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Split-f16 activation rows of root values written by the LayerNorm that produced them (#69): the rows in <c>split_rows</c>'

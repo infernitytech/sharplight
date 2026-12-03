@@ -78,7 +78,7 @@ public sealed class HotSweepTests
             Height = manifest.TryGetProperty("height", out var h) ? h.GetInt32() : size,
             Steps = manifest.GetProperty("steps").GetInt32(),
             GuidanceScale = manifest.TryGetProperty("guidance", out var g) ? g.GetSingle() : null,
-            Scheduler = manifest.TryGetProperty("sampler", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null,
+            Sampler = manifest.TryGetProperty("sampler", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null,
             InitialNoise = Tensor("noise"),
         };
         var request = new ImageGenerationRequest

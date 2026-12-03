@@ -18,12 +18,12 @@ public class MoiraiTests
         using var model = TimeSeriesModels.Load(TimeSeriesModels.Open(gpu), TimeSeriesModels.Model(name));
         using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
         Assert.Equal(1680, forecaster.ContextLength);
-        Assert.Equal(64, forecaster.PredictionLength);
+        Assert.Equal(64, forecaster.DefaultHorizon);
         Assert.Equal([0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f], forecaster.QuantileLevels);
         const double bound = 1e-4;
         foreach (var expected in TimeSeriesModels.Cases(name))
         {
-            var forecast = await forecaster.ForecastAsync(expected.History, new TimeSeriesForecastOptions { Horizon = expected.Horizon, QuantileLevels = expected.Levels },
+            var forecast = await forecaster.ForecastSeriesAsync(expected.History, new TimeSeriesForecastOptions { Horizon = expected.Horizon, QuantileLevels = expected.Levels },
                 TestContext.Current.CancellationToken);
             Assert.Equal(expected.Levels, forecast.QuantileLevels);
             Assert.Equal(expected.Horizon, forecast.Horizon);
@@ -76,7 +76,7 @@ public class MoiraiTests
         using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
         var history = TimeSeriesModels.Cases(name)[0].History;
         var options = new TimeSeriesForecastOptions { Horizon = 40 };
-        var single = await forecaster.ForecastAsync(history, options, TestContext.Current.CancellationToken);
+        var single = await forecaster.ForecastSeriesAsync(history, options, TestContext.Current.CancellationToken);
         var request = await forecaster.ForecastAsync(TimeSeriesForecastRequest.Univariate(history), options, TestContext.Current.CancellationToken);
         Assert.Equal(single.Quantiles, request.Targets[0].Quantiles);
         var covariate = new TimeSeriesCovariate { Name = "ramp", History = Enumerable.Range(0, history.Length).Select(i => (float)Math.Sin(i * 0.3)).ToArray() };
@@ -149,7 +149,7 @@ public class MoiraiTests
         }
 
         var options = new TimeSeriesForecastOptions { Horizon = 24, SampleCount = 20, Seed = 1, PatchSize = TimeSeriesForecastOptions.AutoPatchSize };
-        var forecast = await forecaster.ForecastAsync(cases[0].History, options, TestContext.Current.CancellationToken);
+        var forecast = await forecaster.ForecastSeriesAsync(cases[0].History, options, TestContext.Current.CancellationToken);
         Assert.Equal(24, forecast.Horizon);
     }
 
@@ -210,7 +210,7 @@ public class MoiraiTests
         foreach (var expected in TimeSeriesModels.Cases(name))
         {
             float[] bracket = [.. expected.Levels.SelectMany(l => new[] { Math.Max(0.001f, l - delta), Math.Min(0.999f, l + delta) })];
-            var forecast = await forecaster.ForecastAsync(expected.History,
+            var forecast = await forecaster.ForecastSeriesAsync(expected.History,
                 new TimeSeriesForecastOptions { Horizon = expected.Horizon, QuantileLevels = bracket, SampleCount = 8000, Seed = 5 },
                 TestContext.Current.CancellationToken);
             int caseOutside = 0;
@@ -285,12 +285,12 @@ public class MoiraiTests
         TimeSeriesModels.Require(TimeSeriesModels.Model(name), TimeSeriesModels.Reference(name));
         using var model = TimeSeriesModels.Load(TimeSeriesModels.Open(gpu: false), TimeSeriesModels.Model(name));
         using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
-        Assert.Equal(64, forecaster.PredictionLength);
+        Assert.Equal(64, forecaster.DefaultHorizon);
         const float delta = 0.025f;
         foreach (var expected in TimeSeriesModels.Cases(name))
         {
             float[] bracket = [.. expected.Levels.SelectMany(l => new[] { l - delta, l + delta })];
-            var forecast = await forecaster.ForecastAsync(expected.History,
+            var forecast = await forecaster.ForecastSeriesAsync(expected.History,
                 new TimeSeriesForecastOptions { Horizon = expected.Horizon, QuantileLevels = bracket, SampleCount = 20000, Seed = 5 },
                 TestContext.Current.CancellationToken);
             int outside = 0;
@@ -543,11 +543,11 @@ public class MoiraiTests
         using var forecaster = TimeSeriesModels.Client<ITimeSeriesForecaster>(model);
         var history = TimeSeriesModels.Cases(name)[0].History;
         var options = new TimeSeriesForecastOptions { Horizon = 40, SampleCount = 50, Seed = 3, PatchSize = 16 };
-        var a = await forecaster.ForecastAsync(history, options, TestContext.Current.CancellationToken);
-        var b = await forecaster.ForecastAsync(history, options, TestContext.Current.CancellationToken);
+        var a = await forecaster.ForecastSeriesAsync(history, options, TestContext.Current.CancellationToken);
+        var b = await forecaster.ForecastSeriesAsync(history, options, TestContext.Current.CancellationToken);
         Assert.Equal(a.Quantiles, b.Quantiles);
         Assert.Equal(a.Mean, b.Mean);
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => forecaster.ForecastAsync(history, options with { PatchSize = 12 }, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => forecaster.ForecastSeriesAsync(history, options with { PatchSize = 12 }, TestContext.Current.CancellationToken));
     }
 
     private static (double Worst, string Name) ParameterError(JsonElement p, double[][] parameters, int horizon)

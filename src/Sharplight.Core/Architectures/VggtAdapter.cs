@@ -25,7 +25,7 @@ namespace Sharplight.Architectures;
 /// <c>aggregator.patch_embed.cls_token</c> [1, hidden], <c>aggregator.patch_embed.register_tokens</c> [registers, hidden],
 /// <c>aggregator.camera_token</c> [2, hidden], <c>aggregator.register_token</c> [2 · registers, hidden] and <c>camera_head.empty_pose_tokens</c> [1, 9].
 /// </remarks>
-public sealed partial class VggtAdapter : IModelAdapter
+internal sealed partial class VggtAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "vggt";

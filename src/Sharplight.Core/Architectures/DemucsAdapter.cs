@@ -14,7 +14,7 @@ namespace Sharplight.Architectures;
 /// position_weight}</c>, <c>segment_samples</c>. Weights keep the names of the reference implementation, with every convolution weight as a 4-D tensor (<c>[O, C, KH, KW]</c>, the
 /// waveform branch with <c>KH</c> = 1) and the fused attention projections split into <c>{q,k,v}.{weight,bias}</c> next to <c>out_proj</c>.
 /// </remarks>
-public sealed class DemucsAdapter : IModelAdapter
+internal sealed class DemucsAdapter : IModelAdapter
 {
     /// <inheritdoc/>
     public string Name => "Demucs source separator";

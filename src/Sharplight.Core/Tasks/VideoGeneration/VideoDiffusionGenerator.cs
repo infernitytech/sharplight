@@ -7,6 +7,7 @@ using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
 using Sharplight.Tokenizers;
+using Sharplight.Video;
 using Sharplight.Vision;
 
 namespace Sharplight.VideoGeneration;
@@ -161,8 +162,17 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
 
     /// <inheritdoc/>
     public VideoGenerationDefaults Defaults => new(_defaultWidth, _defaultHeight, _defaultFrames, _framesPerSecond, _defaultSteps, _defaultGuidance,
-        _schedule.Sampler, SizeMultiple, _temporalDownscale, _firstFrameConditioning || RequiresImage, _defaultNegative, RequiresImage,
-        SupportsLastImage, _defaultDynamicGuidance);
+        _schedule.Sampler, _defaultNegative, _defaultDynamicGuidance);
+
+    /// <inheritdoc/>
+    public VideoGenerationCapabilities Capabilities => new()
+    {
+        SupportsImage = _firstFrameConditioning || RequiresImage,
+        RequiresImage = RequiresImage,
+        SupportsLastImage = SupportsLastImage,
+        SizeMultiple = SizeMultiple,
+        FrameStep = _temporalDownscale,
+    };
 
     /// <summary>Image-to-video by channel concatenation (Wan) or latent concatenation (CogVideoX): generation needs a start image.</summary>
     private bool RequiresImage => _conditionChannels > 0 || _imageLatentConcat;
@@ -247,7 +257,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
             sampler.Step(index, prediction, latents, () => LatentNoise.Draw(run.Seed, noiseStream, latents.Length));
             bool preview = run.PreviewInterval > 0 && _rgbFactors.Length > 0 && (index + 1) % run.PreviewInterval == 0;
             yield return new VideoGenerationUpdate(VideoGenerationPhase.Denoising, index + 1, evaluations,
-                Preview: preview ? Preview(sampler.PredictedOriginal ?? latents, denoise, firstFrame) : null);
+                Preview: preview ? new VideoClip(Preview(sampler.PredictedOriginal ?? latents, denoise, firstFrame), run.FramesPerSecond / _temporalDownscale) : null);
         }
 
         if (firstFrame is not null)
@@ -271,13 +281,13 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         {
             var decoded = await Task.Run(() => DecodeWhole(run, latents, cancellationToken), cancellationToken).ConfigureAwait(false);
             frames.AddRange(decoded);
-            yield return new VideoGenerationUpdate(VideoGenerationPhase.Decoding, frames.Count, run.Frames, Frames: decoded);
+            yield return new VideoGenerationUpdate(VideoGenerationPhase.Decoding, frames.Count, run.Frames, Preview: new VideoClip(decoded, run.FramesPerSecond));
         }
         else if (TilesStreamedDecode(run))
         {
             var decoded = await Task.Run(() => DecodeStreamedTiles(run, latents, cancellationToken), cancellationToken).ConfigureAwait(false);
             frames.AddRange(decoded);
-            yield return new VideoGenerationUpdate(VideoGenerationPhase.Decoding, frames.Count, run.Frames, Frames: decoded);
+            yield return new VideoGenerationUpdate(VideoGenerationPhase.Decoding, frames.Count, run.Frames, Preview: new VideoClip(decoded, run.FramesPerSecond));
         }
         else
         {
@@ -298,11 +308,11 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
                     Release(CompiledKey(VideoDiffusionGraphs.VaeDecodeFirst, run.Dimensions));
                 }
 
-                yield return new VideoGenerationUpdate(VideoGenerationPhase.Decoding, frames.Count, run.Frames, Frames: decoded);
+                yield return new VideoGenerationUpdate(VideoGenerationPhase.Decoding, frames.Count, run.Frames, Preview: new VideoClip(decoded, run.FramesPerSecond));
             }
         }
 
-        var result = new VideoGenerationResult(frames, run.FramesPerSecond, run.Seed);
+        var result = new VideoGenerationResult(new VideoClip(frames, run.FramesPerSecond), run.Seed);
         yield return new VideoGenerationUpdate(VideoGenerationPhase.Completed, run.Frames, run.Frames, result);
     }
 
@@ -353,7 +363,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
             DynamicGuidance = options.DynamicGuidance ?? _defaultDynamicGuidance,
             TiledDecode = options.TiledDecode,
             Seed = options.Seed ?? Random.Shared.NextInt64(1L << 53),
-            Sampler = options.Scheduler ?? _schedule.Sampler,
+            Sampler = options.Sampler ?? _schedule.Sampler,
             PreviewInterval = options.PreviewInterval,
             InitialNoise = options.InitialNoise,
             Dimensions = native

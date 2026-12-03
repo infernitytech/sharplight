@@ -1,7 +1,7 @@
 namespace Sharplight.ImageCodecs;
 
-/// <summary>The channel layout <see cref="ImageCodec.Decode(ReadOnlySpan{byte}, ImagePixelFormat, long)"/> returns.</summary>
-public enum ImagePixelFormat
+/// <summary>The channel layout <see cref="ImageCodec.DecodeSamples(ReadOnlySpan{byte}, ImagePixelFormat, long)"/> returns.</summary>
+internal enum ImagePixelFormat
 {
     /// <summary>Three channels, red first (a gray image is replicated into all three).</summary>
     Rgb,

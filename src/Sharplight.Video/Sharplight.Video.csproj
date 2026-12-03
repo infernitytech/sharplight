@@ -20,6 +20,7 @@
     <PackageReference Include="FFmpeg.AutoGen" />
     <ProjectReference Include="../Sharplight.Core/Sharplight.Core.csproj" />
     <InternalsVisibleTo Include="Sharplight.Video.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Studio.Tests" />
   </ItemGroup>
   <ItemGroup>
     <SharplightFfmpegRid Include="linux-x64;linux-arm64;win-x64;win-arm64;osx-arm64" />

@@ -261,7 +261,7 @@ internal sealed partial class TimeSeriesPageViewModel : InferencePageViewModel
         {
             using var lease = await model.AcquireClientAsync<ITimeSeriesForecaster>(CancellationToken.None).ConfigureAwait(false);
             int context = lease.Client.ContextLength;
-            int prediction = lease.Client.PredictionLength;
+            int prediction = lease.Client.DefaultHorizon;
             bool covariates = lease.Client.SupportsCovariates;
             Services.Dispatcher.Post(() =>
             {
@@ -336,14 +336,14 @@ internal sealed partial class TimeSeriesPageViewModel : InferencePageViewModel
             var forecaster = lease.Client;
             if (covariates.Count > 0 && forecaster.SupportsCovariates)
             {
-                var (request, resolved, length) = BuildRequest(column, covariates, horizon, options.Horizon ?? forecaster.PredictionLength);
+                var (request, resolved, length) = BuildRequest(column, covariates, horizon, options.Horizon ?? forecaster.DefaultHorizon);
                 var multivariate = await forecaster.ForecastAsync(request, options with { Horizon = resolved }, context.CancellationToken).ConfigureAwait(false);
                 var history = new TimeSeriesColumn(column.Name, column.Values[..length]);
                 file = BuildFile(table, history, multivariate.Targets[0], options, forecaster);
             }
             else
             {
-                var forecast = await forecaster.ForecastAsync(column.Values, options, context.CancellationToken).ConfigureAwait(false);
+                var forecast = await forecaster.ForecastSeriesAsync(column.Values, options, context.CancellationToken).ConfigureAwait(false);
                 file = BuildFile(table, column, forecast, options, forecaster);
             }
         }
@@ -473,7 +473,7 @@ internal sealed partial class TimeSeriesPageViewModel : InferencePageViewModel
             LowLevel = low,
             HighLevel = high,
             ContextLength = model.ContextLength,
-            PredictionLength = model.PredictionLength,
+            PredictionLength = model.DefaultHorizon,
         };
     }
 

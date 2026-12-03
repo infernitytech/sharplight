@@ -80,6 +80,46 @@ public sealed class Fp4GemmTests
     }
 
     /// <summary>
+    /// Prompt batches with more 128 x 128 tiles than SMs: on CUDA with <c>tensor_copies</c> the FP4 GEMM's persistent blocks walk several
+    /// tiles each, the copy warp loading a block's next tile under its current one (single, dual gate / up and q / k / v forms; K = 1,280
+    /// has NVFP4 steps on either half of a 32-byte sector). Exact activations, so every output matches the oracle.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4", "single")]
+    [InlineData("nvfp4_gs", "single")]
+    [InlineData("nvfp4_gs", "dual")]
+    [InlineData("nvfp4", "multi")]
+    public void PersistentTiles(string fmt, string form)
+    {
+        const int T = 2100;
+        const int K = 1280;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        var type = DataType.Get(fmt);
+        double scale = 1;
+        switch (form)
+        {
+            case "single":
+                tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", type, 1f, 2048, K)));
+                break;
+            case "dual":
+                var gate = tg.B.MatMul(x, tg.RandW("wg", type, 0.2f, 1536, K));
+                var up = tg.B.MatMul(x, tg.RandW("wu", type, 0.2f, 1536, K));
+                tg.B.Output("y", tg.B.Mul(tg.B.Silu(gate), up));
+                scale = 6;
+                break;
+            default:
+                tg.B.Output("q", tg.B.MatMul(x, tg.RandW("wq", type, 1f, 1536, K)));
+                tg.B.Output("k", tg.B.MatMul(x, tg.RandW("wk", type, 1f, 256, K)));
+                tg.B.Output("v", tg.B.MatMul(x, tg.RandW("wv", type, 1f, 256, K)));
+                break;
+        }
+
+        Diff.Check($"Fp4Gemm.persistent.{form}.{fmt}", tg.B.Build(), new Step(T, 0, (x, ExactFp4(T, K, 17))), atol: Atol(fmt) * scale, rtol: Rtol(fmt),
+            maxTokens: T, what: $"{form}, T={T}");
+    }
+
+    /// <summary>
     /// Random activations: the FP4 GEMM quantizes them to E2M1 with an E4M3 scale per 16 values (about 9 % relative error per value,
     /// the W4A4 mode), so the products are about 9 % (relative L2) away from the oracle's; the other paths quantize activations to
     /// 8 bits or none. A wrong scale or layout gives errors of order 1.

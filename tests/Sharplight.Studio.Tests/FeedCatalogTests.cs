@@ -31,7 +31,7 @@ public sealed class FeedCatalogTests
                 TrustedRoots = [Feed.RootKey.PublicKey],
                 StateFile = Path.Combine(Services.Directory, "feed-state.json"),
                 CacheDirectory = Path.Combine(Services.Directory, "feed-cache"),
-                TransportFactory = _ => Offline ? new OfflineTransport() : new FolderFeedTransport(Feed.Folder),
+                TransportFactory = _ => Offline ? new OfflineTransport() : FeedTransports.Create(Feed.Folder),
                 Time = Feed.Time,
             });
             All = Services.Services with { Feed = Service };
@@ -231,7 +231,7 @@ public sealed class FeedCatalogTests
             TrustedRoots = [stranger.RootKey.PublicKey],
             StateFile = Path.Combine(rig.Services.Directory, "other-state.json"),
             CacheDirectory = Path.Combine(rig.Services.Directory, "other-cache"),
-            TransportFactory = _ => new FolderFeedTransport(rig.Feed.Folder),
+            TransportFactory = _ => FeedTransports.Create(rig.Feed.Folder),
             Time = rig.Feed.Time,
         });
 

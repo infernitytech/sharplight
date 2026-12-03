@@ -1,3 +1,4 @@
+using Sharplight.ImageCodecs;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.ViewModels.Search;
 
@@ -139,7 +140,7 @@ public sealed class SearchRealModelTests
         for (int i = 0; i < 4; i++)
         {
             byte[] png = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", $"visual-page-{i}.png"));
-            var image = Sharplight.Imaging.PngCodec.Decode(png);
+            var image = ImageCodec.Decode(png);
             var pdfPage = builder.AddPage(UglyToad.PdfPig.Content.PageSize.A4);
             double height = 595.0 * image.Height / image.Width;
             pdfPage.AddPng(png, new UglyToad.PdfPig.Core.PdfRectangle(0, 842 - height, 595, 842));

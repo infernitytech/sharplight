@@ -11,7 +11,7 @@ namespace Sharplight.Architectures;
 /// conditions on the CLIP encoders' penultimate layers without the final norm and pads CLIP-G prompts with <c>!</c>: those keys stay the
 /// primary's.
 /// </summary>
-public sealed class Sd3CompanionAdapter : DiffusionCompanionAdapter
+internal sealed class Sd3CompanionAdapter : DiffusionCompanionAdapter
 {
     private static readonly Dictionary<string, CompanionSlot> s_slots = new(StringComparer.Ordinal)
     {

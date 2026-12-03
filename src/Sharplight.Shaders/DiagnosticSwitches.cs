@@ -31,6 +31,8 @@ namespace Sharplight.Shaders;
 /// as its own launch instead of in the int-dot matvec's store.</item>
 /// <item><c>SHARPLIGHT_GEMM_TM=0</c>: devices with Metal 4 tensor operations (<c>matrix_tensor_ops</c>) run the 8x8 prefill GEMM's products on
 /// simdgroup matrices instead of <c>matmul2d</c> (#717).</item>
+/// <item><c>SHARPLIGHT_MOE_TM=0</c>: devices with Metal 4 tensor operations run the grouped expert GEMM's (<c>moe_gemm_cm</c>) products on
+/// simdgroup matrices instead of <c>matmul2d</c> (#855).</item>
 /// <item><c>SHARPLIGHT_GEMM_SG=0</c>: devices with only 8x8 subgroup matrices (Metal) run prefill matmuls on the SIMT GEMM instead of
 /// <c>gemm_sg</c>.</item>
 /// <item><c>SHARPLIGHT_NO_BIAS_FOLD=1</c>: do not add matmul biases in the single-row matvec's store.</item>
@@ -187,6 +189,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>False (<c>SHARPLIGHT_GEMM_TM=0</c>) when <c>gemm_sg</c> keeps its simdgroup-matrix products on devices with tensor operations.</summary>
     public static bool TensorOpsGemm { get; } = Read("SHARPLIGHT_GEMM_TM") != "0";
+
+    /// <summary>False (<c>SHARPLIGHT_MOE_TM=0</c>) when <c>moe_gemm_cm</c> keeps its simdgroup-matrix products on devices with tensor operations.</summary>
+    public static bool TensorOpsMoe { get; } = Read("SHARPLIGHT_MOE_TM") != "0";
 
     public static string? DumpKernelsDirectory { get; } = Read("SHARPLIGHT_DUMP_KERNELS");
 
@@ -1458,6 +1463,13 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_NATIVE_FP4=0</c>: keep NVFP4 matmuls off the FP4 GEMM (<c>gemm_fp4_native.cu</c>) where the device has <c>block_scaled_fp4</c>.</summary>
     public static bool NativeFp4 { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_TMA=0</c> keeps the prompt tiles (above 64 rows) of the FP4 GEMM on per-thread asynchronous copies where the
+    /// device has <c>tensor_copies</c> (default: tensor copies by a copy warp and persistent blocks, <c>F4_TMA</c> of gemm_fp4_native.cu; the
+    /// same results bit for bit).
+    /// </summary>
+    public static bool NativeFp4Tma { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_TMA");
 
     /// <summary><c>SHARPLIGHT_NATIVE_FP4_MOE=0</c>: keep NVFP4 expert products off the grouped FP4 GEMM (the dense ones keep it).</summary>
     public static bool NativeFp4Moe { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE");

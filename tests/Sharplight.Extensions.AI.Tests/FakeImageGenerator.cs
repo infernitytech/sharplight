@@ -17,6 +17,8 @@ internal sealed class FakeImageGenerator : IImageGenerator
 
     public ImageGenerationDefaults Defaults { get; } = new(64, 64, 20, 7.5f, "euler");
 
+    public ImageGenerationCapabilities Capabilities { get; } = new() { SupportsClassifierFreeGuidance = true };
+
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
     public Task<ImageGenerationResult> GenerateAsync(ImageGenerationRequest request, ImageGenerationOptions? options = null,

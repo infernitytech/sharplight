@@ -8,7 +8,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>Queries up to which decode attention splits the keys over several workgroups (flash decoding).</summary>
     private const long SplitMaxRows = 4;

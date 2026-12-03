@@ -41,7 +41,7 @@ namespace Sharplight.Architectures;
 /// <see cref="WellKnown.VisionEncodeGraph"/> and <see cref="WellKnown.DecodeMultimodalGraph"/> graphs (token or image rows per prompt row) and prompts
 /// are assembled by <see cref="Qwen35Multimodal"/> on one position axis.
 /// </remarks>
-public sealed class HybridAdapter : IModelAdapter
+internal sealed class HybridAdapter : IModelAdapter
 {
     /// <inheritdoc/>
     public string Name => "Hybrid (Mamba-2 / attention / gated feed-forward layer stack)";

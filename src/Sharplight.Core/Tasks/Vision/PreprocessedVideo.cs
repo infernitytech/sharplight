@@ -4,7 +4,7 @@ namespace Sharplight.Vision;
 /// A video converted to vision-encoder inputs (<see cref="VisionPreprocessor.ProcessVideo"/>): one slice per <see cref="VisionParameters.TemporalPatchSize"/>
 /// frames (the last frame repeated to fill the last slice), each encoded like an image whose patches hold those frames.
 /// </summary>
-public sealed class PreprocessedVideo
+internal sealed class PreprocessedVideo
 {
     /// <summary>The slices in time order, all of one grid.</summary>
     public required IReadOnlyList<PreprocessedImage> Slices { get; init; }

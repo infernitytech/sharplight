@@ -135,17 +135,18 @@ public sealed class SeedVrDiscoverTests
     {
         using var services = new TestServices();
         services.Hub.Catalog = Catalog();
-        var repository = new HubRepository("ByteDance-Seed/SeedVR2-3B", "main", Commit, false,
-        [
-            new HubFile("README.md", 5_250, null, null), new HubFile("apex-0.1-cp39-cp39-linux_x86_64.whl", 4_839_299, Sha, null),
-            new HubFile("ema_vae.pth", 1_002_691_902, Sha, null), new HubFile("neg_emb.pt", 656_540, Sha, null), new HubFile("pos_emb.pt", 595_100, Sha, null),
-            new HubFile("seedvr2_ema_3b.pth", 13_566_090_228, Sha, null),
-        ]);
+        var repository = new HubRepository
+        {
+            Id = "ByteDance-Seed/SeedVR2-3B",
+            Revision = "main",
+            Commit = Commit,
+            Files = [ new HubFile("README.md", 5_250, null, null), new HubFile("apex-0.1-cp39-cp39-linux_x86_64.whl", 4_839_299, Sha, null), new HubFile("ema_vae.pth", 1_002_691_902, Sha, null), new HubFile("neg_emb.pt", 656_540, Sha, null), new HubFile("pos_emb.pt", 595_100, Sha, null), new HubFile("seedvr2_ema_3b.pth", 13_566_090_228, Sha, null), ],
+        };
         var selection = ModelFileSelector.Select(repository, null);
         services.Hub.Details = _ => new RepositoryDetails(repository, selection.Format,
             [new VariantInfo(selection.Tag, selection.TotalBytes, selection.Files.Count, false, true, selection.PrimaryPath)]);
         // The formats as HubJson.ParseSearch reads them from the official repository's file list (Sharplight.Hub.Tests.PyTorchSelectionTests).
-        services.Hub.Results.Add(new HubModelSummary("ByteDance-Seed/SeedVR2-3B", 10, 1, false, "seedvr", "video-to-video", null, [ModelFormat.PyTorch], [], License: "apache-2.0"));
+        services.Hub.Results.Add(new HubModelSummary { Id = "ByteDance-Seed/SeedVR2-3B", Downloads = 10, Likes = 1, Library = "seedvr", Pipeline = "video-to-video", Formats = [ModelFormat.PyTorch], License = "apache-2.0" });
         var downloads = new DownloadsViewModel(services.Services);
         var search = new HubSearchViewModel(services.Services, downloads, () => new HashSet<string>());
         await search.Verified.LoadAsync();

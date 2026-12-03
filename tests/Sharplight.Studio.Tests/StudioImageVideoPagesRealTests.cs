@@ -1,4 +1,4 @@
-using Sharplight.Imaging;
+using Sharplight.ImageCodecs;
 using Sharplight.Models;
 using Sharplight.Studio.ViewModels.Image;
 using Sharplight.Studio.ViewModels.Video;
@@ -70,17 +70,17 @@ public sealed class StudioImageVideoPagesRealTests
         byte[] first = await GenerateAsync(page);
         long seed = page.Images[0].Seed;
         Assert.InRange(seed, 0, long.MaxValue);
-        Assert.Equal((128, 128), (PngCodec.Decode(first).Width, PngCodec.Decode(first).Height));
+        Assert.Equal((128, 128), (ImageCodec.Decode(first).Width, ImageCodec.Decode(first).Height));
 
         // A random seed gives another picture; reusing the shown picture's seed gives the same one.
         byte[] second = await GenerateAsync(page);
         Assert.NotEqual(seed, page.Images[0].Seed);
-        Assert.NotEqual(PngCodec.Decode(first).Rgb, PngCodec.Decode(second).Rgb);
+        Assert.NotEqual(ImageCodec.Decode(first).Rgb, ImageCodec.Decode(second).Rgb);
         page.ReuseSeedCommand.Execute(null);
         Assert.Equal(page.Images[0].Seed.ToString(System.Globalization.CultureInfo.InvariantCulture), page.Panel.GetText("seed"));
         page.Panel.Apply(new Dictionary<string, string> { ["seed"] = seed.ToString(System.Globalization.CultureInfo.InvariantCulture) });
         byte[] third = await GenerateAsync(page);
-        Assert.Equal(PngCodec.Decode(first).Rgb, PngCodec.Decode(third).Rgb);
+        Assert.Equal(ImageCodec.Decode(first).Rgb, ImageCodec.Decode(third).Rgb);
 
         // The gallery lives on disk: a new page instance lists the three pictures, newest first, and takes one back.
         var reopened = new ImagePageViewModel(session.Services, new Fakes.FakeNavigator());
@@ -108,14 +108,14 @@ public sealed class StudioImageVideoPagesRealTests
         page.Panel.Apply(new Dictionary<string, string> { ["strength"] = "0.6" });
         byte[] edited = await GenerateAsync(page);
         Assert.Contains("mode: image to image", page.Gallery.Items[0].Facts);
-        var editedPicture = PngCodec.Decode(edited);
+        var editedPicture = ImageCodec.Decode(edited);
         Assert.Equal((128, 64), (editedPicture.Width, editedPicture.Height));
-        Assert.NotEqual(PngCodec.Decode(text).Rgb, editedPicture.Rgb);
+        Assert.NotEqual(ImageCodec.Decode(text).Rgb, editedPicture.Rgb);
 
         page.Mask.Set(HalfMask(128, 64), "mask.png");
         byte[] inpainted = await GenerateAsync(page);
         Assert.Contains("mode: inpainting", page.Gallery.Items[0].Facts);
-        var inpaintedPicture = PngCodec.Decode(inpainted);
+        var inpaintedPicture = ImageCodec.Decode(inpainted);
         Assert.Equal((128, 64), (inpaintedPicture.Width, inpaintedPicture.Height));
         Assert.NotEqual(editedPicture.Rgb, inpaintedPicture.Rgb);
 
@@ -146,10 +146,10 @@ public sealed class StudioImageVideoPagesRealTests
         await Task.Delay(200, ct);
 
         Assert.Equal(3, page.Result!.Seed);
-        Assert.Equal(9, page.Result.Frames.Count);
+        Assert.Equal(9, page.Result.Video.Frames.Count);
         Assert.Equal(9, page.Player.Frames.Count);
-        Assert.All(page.Result.Frames, frame => Assert.Equal((64, 64), (frame.Width, frame.Height)));
-        Assert.NotEqual(page.Result.Frames[0].Rgb, page.Result.Frames[^1].Rgb);
+        Assert.All(page.Result.Video.Frames, frame => Assert.Equal((64, 64), (frame.Width, frame.Height)));
+        Assert.NotEqual(page.Result.Video.Frames[0].Rgb, page.Result.Video.Frames[^1].Rgb);
 
         var mp4 = page.Export.Formats.Single(format => format.Format == VideoFormats.Mp4);
         Assert.SkipUnless(mp4.IsAvailable, mp4.Tip);

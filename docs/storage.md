@@ -33,7 +33,7 @@ System mode follows the platform conventions. Each folder below gets a `sharplig
 | Logs | `$XDG_STATE_HOME/sharplight/logs` or `~/.local/state/sharplight/logs` | `%LOCALAPPDATA%\sharplight\logs` | `~/Library/Logs` |
 
 Relative `XDG_*` values are ignored, as the XDG specification requires. The system model store
-(`~/.local/share/sharplight/models` on Linux) is the per-user store of earlier versions. The settings of earlier versions are in the
+(`~/.local/share/sharplight/models` on Linux) is the shared per-user store. The settings of earlier versions are in the
 same place on Linux and Windows. Compiled kernels move from `~/.local/share/sharplight/artifacts` to the cache folder. The old
 folder can be deleted, because the kernels are compiled again when they are needed.
 

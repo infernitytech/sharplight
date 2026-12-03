@@ -93,7 +93,7 @@ Outcome of the first runs (#685):
   - `RID=osx-arm64 AOT_CODESIGN=…/hardened-runtime.entitlements tools/aot-check/run.sh model.gguf metal cpu`: passes, no IL2xxx /
     IL3xxx warning (ILC prints only `xcodebuild requires Xcode` from `xcode-select` and linker debug-map warnings, both harmless).
     `codesign.sh` signs `libslang-glslang.dylib`, `libslang-compiler.dylib`, `libMoltenVK.dylib` and `Sharplight.AotCheck` (4 files;
-    the CLI: the two Slang libraries and `sharplight`, 3 files). `find -perm -u+x` picks exactly these: `.pdb` / `.xml` / `include/` /
+    the CLI: the two Slang libraries and `sharplight`, 3 files; since #1112 publishes have no `libslang-glslang.dylib`, one file less). `find -perm -u+x` picks exactly these: `.pdb` / `.xml` / `include/` /
     `licenses/` are not executable, and `Sharplight.AotCheck.dSYM/Contents/Resources/DWARF/…` is skipped by its path. The
     `codesign --verify --strict` and runtime-flag checks pass. Every HTTP check passes on Metal (MoltenVK lists the GPU too) and on the CPU.
   - `AOT_CODESIGN=none` with a new `SHARPLIGHT_COMPILATION_CACHE` on Metal: fails, library validation refuses Slang (above). The

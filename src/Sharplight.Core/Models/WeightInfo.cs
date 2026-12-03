@@ -38,7 +38,7 @@ public sealed class WeightInfo
     /// these tensors, and <see cref="Source"/> holds the dequantized fallback. Kept by renames and <see cref="WithFacts"/> of the same
     /// shape; reshapes, slices, stacks and concatenations drop it (they read the dense bytes).
     /// </summary>
-    public CodebookWeight? Codebook { get; init; }
+    internal CodebookWeight? Codebook { get; init; }
     /// <summary>Size of the tensor in bytes, from <see cref="Type"/> and <see cref="Shape"/>.</summary>
     public long ByteSize => Type.ByteSize(Shape.Elements());
     /// <inheritdoc/>

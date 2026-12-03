@@ -112,7 +112,7 @@ GGUF files and 72 Hugging Face checkpoints, 1080 and 49 of which import after br
 | Encoder | `t5encoder`, `bert`, `nomic-bert`, `nomic-bert-moe`, `modern-bert`, `neo-bert`, `jina-bert-v2`, `jina-bert-v3`, `eurobert` |
 | Multimodal | `clip`, `hunyuan_vl`, `cogvlm` |
 | Speculative drafters | `eagle3`, `gemma4-assistant`, `dflash` (plain DFlash and DFlash2; loaded as the `draft` auxiliary source of their target; MTP / NextN heads of the target itself also draft) |
-| Decision models | `clef`, `vllm-decision2` (option scores of question spans through `SpanScorer`) |
+| Decision models | `clef`, `vllm-decision2` (option scores of question spans through the `ISpanScorer` task client) |
 | Fork architectures | `inkling` (text decoder; unsloth's llama.cpp fork) |
 
 Weight types (CPU and Vulkan): F32, F16, BF16, Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K–Q6_K, IQ1_S/M, IQ2_XXS/XS/S, IQ3_XXS/S,
@@ -254,7 +254,7 @@ three modes: **system** (the default: `~/.config`, `~/.local/share` and `~/.cach
 macOS), **portable** (a `data` folder next to the AppImage, install folder or executable, selected by a `sharplight.portable` file
 there) or **custom** (one folder). `sharplight storage use portable|system|DIR` switches between them and moves the files along,
 and Studio does the same on its settings page ([docs/storage.md](docs/storage.md)). `--models-dir`, `SHARPLIGHT_MODELS` or
-`sharplight store use user|default|DIR` move only the models, and `store migrate` takes over the models of earlier versions
+`sharplight store use user|default|DIR` move only the models, and `store migrate` takes over the models of the system or portable store
 ([docs/model-hub.md](docs/model-hub.md#store)).
 
 ## Sharplight Studio

@@ -6,7 +6,7 @@ namespace Sharplight.TimeSeries;
 
 /// <summary>
 /// The built-in <see cref="ITimeSeriesForecaster"/> over the quantile-decoder form of <see cref="TimeSeriesGraphs"/> (Moirai 2.0), following uni2ts'
-/// <c>Moirai2Forecast</c>: the last row of the context predicts <see cref="PredictionLength"/> steps at every level. Longer horizons extend one sequence
+/// <c>Moirai2Forecast</c>: the last row of the context predicts <see cref="DefaultHorizon"/> steps at every level. Longer horizons extend one sequence
 /// per level with that level's forecast (each re-scaled with its own statistics, which include the fed-back values), run them packed in one pass, and take
 /// the levels of all levels × levels forecasts of every step as the next block. Multivariate requests (several targets, covariates) pack every series as a
 /// variate (<see cref="MoiraiVariates"/>, the graph built for <see cref="TimeSeriesGraphs.VariateColumnsDimension"/>), the rows ordered by time id so that
@@ -36,7 +36,7 @@ internal sealed class QuantileDecoderForecasterClient : ITimeSeriesForecaster
         ContextLength = component.ConfigValue(TimeSeriesGraphs.ContextLengthKey, 0);
         _patchSize = component.ConfigValue(TimeSeriesGraphs.PatchSizeKey, 0);
         _tokens = component.ConfigValue(TimeSeriesGraphs.PredictTokensKey, 1);
-        PredictionLength = component.ConfigValue(TimeSeriesGraphs.PredictionLengthKey, _tokens * _patchSize);
+        DefaultHorizon = component.ConfigValue(TimeSeriesGraphs.PredictionLengthKey, _tokens * _patchSize);
         _maxHorizon = component.ConfigValue(TimeSeriesGraphs.MaxHorizonKey, 2048);
         _levels = TimeSeriesQuantiles.Parse(component.ConfigValue(TimeSeriesGraphs.QuantilesKey, ""));
         _compiled = model.CompileComponent(ModelComponentRoles.Decoder, TimeSeriesGraphs.QuantileDecoderGraph);
@@ -51,7 +51,7 @@ internal sealed class QuantileDecoderForecasterClient : ITimeSeriesForecaster
 
     public int ContextLength { get; }
 
-    public int PredictionLength { get; }
+    public int DefaultHorizon { get; }
 
     public IReadOnlyList<float> QuantileLevels => _levels;
 
@@ -61,11 +61,11 @@ internal sealed class QuantileDecoderForecasterClient : ITimeSeriesForecaster
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<TimeSeriesForecast> ForecastAsync(ReadOnlyMemory<float> history, TimeSeriesForecastOptions? options = null, CancellationToken cancellationToken = default)
+    private Task<TimeSeriesForecast> ForecastOneAsync(ReadOnlyMemory<float> history, TimeSeriesForecastOptions? options = null, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         TimeSeriesHistory.Validate(history.Span);
-        int horizon = options?.Horizon ?? PredictionLength;
+        int horizon = options?.Horizon ?? DefaultHorizon;
         ArgumentOutOfRangeException.ThrowIfLessThan(horizon, 1, nameof(options));
         if (horizon > _maxHorizon)
         {
@@ -77,12 +77,12 @@ internal sealed class QuantileDecoderForecasterClient : ITimeSeriesForecaster
         return BackgroundCompute.RunAsync(_gate, () => Forecast(context, horizon, levels, cancellationToken), cancellationToken);
     }
 
-    public async Task<TimeSeriesMultivariateForecast> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
+    public async Task<TimeSeriesForecastResult> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(request);
-        int horizon = TimeSeriesHistory.Horizon(request, options, PredictionLength);
+        int horizon = TimeSeriesHistory.Horizon(request, options, DefaultHorizon);
         TimeSeriesHistory.Validate(request, horizon);
         if (horizon > _maxHorizon)
         {
@@ -91,7 +91,7 @@ internal sealed class QuantileDecoderForecasterClient : ITimeSeriesForecaster
 
         if (request.Targets.Count == 1 && request.Covariates.Count == 0)
         {
-            return new TimeSeriesMultivariateForecast([await ForecastAsync(request.Targets[0], (options ?? new()) with { Horizon = horizon }, cancellationToken).ConfigureAwait(false)]);
+            return new TimeSeriesForecastResult([await ForecastOneAsync(request.Targets[0], (options ?? new()) with { Horizon = horizon }, cancellationToken).ConfigureAwait(false)]);
         }
 
         var levels = TimeSeriesQuantiles.Requested(options?.QuantileLevels, _levels);
@@ -259,7 +259,7 @@ internal sealed class QuantileDecoderForecasterClient : ITimeSeriesForecaster
     }
 
     // The multivariate counterpart of Forecast: per target the native forecasts of every level, fed back per level for longer horizons.
-    private TimeSeriesMultivariateForecast Forecast(MoiraiVariates m, int horizon, IReadOnlyList<float> levels, CancellationToken cancellationToken)
+    private TimeSeriesForecastResult Forecast(MoiraiVariates m, int horizon, IReadOnlyList<float> levels, CancellationToken cancellationToken)
     {
         int ps = _patchSize;
         int count = _levels.Length;
@@ -328,7 +328,7 @@ internal sealed class QuantileDecoderForecasterClient : ITimeSeriesForecaster
             forecasts[d] = new TimeSeriesForecast(levels, TimeSeriesQuantiles.Select(_levels, rows, levels), mean);
         }
 
-        return new TimeSeriesMultivariateForecast(forecasts);
+        return new TimeSeriesForecastResult(forecasts);
     }
 
     // One pass over `sequences` packed sequences of the request; sequence s feeds every target the first `filled` patches of its level s forecast

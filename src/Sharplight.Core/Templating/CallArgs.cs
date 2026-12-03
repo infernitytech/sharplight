@@ -1,7 +1,7 @@
 namespace Sharplight.Templating;
 
 /// <summary>Positional and keyword arguments of a call.</summary>
-public sealed class CallArgs
+internal sealed class CallArgs
 {
     /// <summary>A call without arguments.</summary>
     public static readonly CallArgs Empty = new(new List<object?>(), null);

@@ -1,7 +1,7 @@
 namespace Sharplight.Templating;
 
 /// <summary>Converts host objects into the template value model.</summary>
-public static class JinjaValue
+internal static class JinjaValue
 {
     /// <summary>
     /// Normalizes a host value: integers become long, floats double, char string, dictionaries with string keys

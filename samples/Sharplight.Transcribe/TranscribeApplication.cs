@@ -40,6 +40,7 @@ public static class TranscribeApplication
         {
             ModelPath = settings.ModelPath,
             Devices = [new DeviceSlot { Device = device }],
+            AudioFeatureExtraction = settings.AudioFeatureExtraction,
             Log = settings.Verbose ? message => Console.Error.WriteLine(message) : null,
         }, cancellationToken);
         using var recognizer = runtime.Services.GetRequiredService<TaskClientProvider>().Create<ISpeechRecognizer>(model);
