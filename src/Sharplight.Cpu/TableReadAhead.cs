@@ -36,7 +36,7 @@ internal sealed unsafe class TableReadAhead
     }
 
     /// <summary>Whether the toggle allows it and the platform has the hint.</summary>
-    public static bool Enabled => MappedMemory.IsSupported && FeatureToggles.Read("SHARPLIGHT_TABLE_READ_AHEAD") is not ("0" or "off" or "false");
+    public static bool Enabled => MappedMemory.IsSupported && FeatureToggles.ReadBool("SHARPLIGHT_TABLE_READ_AHEAD") is not false;
 
     /// <summary>
     /// Adds a gather's indices. False when they lie in another buffer than the first gather's, so they may not be computed yet when that
