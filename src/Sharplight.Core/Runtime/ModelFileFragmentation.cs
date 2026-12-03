@@ -37,6 +37,9 @@ public static unsafe partial class ModelFileFragmentation
     /// <summary>Extents asked for per FIEMAP call.</summary>
     private const int FiemapBatch = 512;
 
+    /// <summary><c>FIEMAP_FLAG_SYNC</c>: the kernel writes the range's dirty pages back first, so freshly written data has its place (#1128).</summary>
+    private const uint FiemapFlagSync = 0x1;
+
     private const uint FiemapExtentLast = 0x1;
     private const uint FiemapExtentUnknown = 0x2;
     private const uint FiemapExtentDelalloc = 0x4;
@@ -157,7 +160,10 @@ public static unsafe partial class ModelFileFragmentation
     /// Linux: <c>ioctl(FS_IOC_FIEMAP)</c>, <see cref="FiemapBatch"/> extents per call. Extents whose place on the disk says nothing about the
     /// read speed are left out of the scanned bytes and the count: not yet written ones (<c>UNKNOWN</c> / <c>DELALLOC</c>, no place yet),
     /// compressed ones (<c>ENCODED</c>: btrfs with <c>compress=</c> stores 128 KiB per extent) and data stored in metadata
-    /// (<c>DATA_INLINE</c> / <c>DATA_TAIL</c>). Holes are not counted either. A file whose looked-at bytes are at least 1/8 compressed gives
+    /// (<c>DATA_INLINE</c> / <c>DATA_TAIL</c>). Holes are not counted either. The calls pass <c>FIEMAP_FLAG_SYNC</c> (#1128): without it a file
+    /// still in the page cache (just written, a download that finished seconds ago) is one <c>DELALLOC</c> extent on btrfs and ext4, i.e. no
+    /// extents at all; with it the kernel writes the scanned range back first (a no-op for files already on the disk). A filesystem that
+    /// rejects the flag is asked again without it. A file whose looked-at bytes are at least 1/8 compressed gives
     /// null: the uncompressed stretches between compressed extents are small pieces whatever the disk's state (a bf16 safetensors shard on
     /// Fedora's default btrfs: 269 pieces of 807 KiB on average), and a copy is compressed the same way. Filesystems without FIEMAP (tmpfs,
     /// most network filesystems) give null too.
@@ -176,11 +182,18 @@ public static unsafe partial class ModelFileFragmentation
             long extents = 0;
             long lastEnd = -1;
             bool first = true;
+            uint flags = FiemapFlagSync;
             while (offset < limit)
             {
-                *map = new Fiemap { Start = (ulong)offset, Length = (ulong)(limit - offset), ExtentCount = FiemapBatch };
+                *map = new Fiemap { Start = (ulong)offset, Length = (ulong)(limit - offset), Flags = flags, ExtentCount = FiemapBatch };
                 if (Ioctl(fd, FsIocFiemap, map) < 0)
                 {
+                    if (first && flags != 0)
+                    {
+                        flags = 0;
+                        continue;
+                    }
+
                     if (first)
                     {
                         return null;
