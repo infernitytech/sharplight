@@ -1,0 +1,7 @@
+03:11:46 serve serve_nvfp4 sharplight q30nvfp4 try 1
+rc=0
+foreign mean max secs: 1.6 20 40
+03:13:17 serve serve_nvfp4 vllm q30nvfp4 try 1
+rc=3
+foreign mean max secs: 0.4 8 41
+ALLDONE

@@ -3581,10 +3581,7 @@ public sealed class InferenceEngine : IDisposable
         var usage = new GenerationUsage(s.Prompt.Length, s.Generated, s.Cached);
         var timings = Timings(s, Stopwatch.GetTimestamp());
         failure ??= error is null ? null : reason == FinishReason.Timeout ? new TimeoutException(error) : new EngineException(error, "engine_error");
-        s.Writer.TryWrite(new GenerationChunk("", null, reason, usage, failure, stopSeq, timings));
-        s.Writer.TryComplete();
-        s.Registration.Dispose();
-        Metrics.Finished(reason, timings.Total);
+        // The sink hears the end before the request's reader sees the finish (a consumer may rely on the sink being complete then).
         if (s.Request.HiddenStates is { } sink)
         {
             try
@@ -3598,6 +3595,10 @@ public sealed class InferenceEngine : IDisposable
             }
         }
 
+        s.Writer.TryWrite(new GenerationChunk("", null, reason, usage, failure, stopSeq, timings));
+        s.Writer.TryComplete();
+        s.Registration.Dispose();
+        Metrics.Finished(reason, timings.Total);
         if (_opt.RequestFinished is { } finished)
         {
             try

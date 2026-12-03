@@ -15,11 +15,12 @@ namespace Sharplight.AspNetCore;
 /// Spoken chat answers on <c>/v1/chat/completions</c> (#998), in OpenAI's shape: a request with <c>"modalities": ["text", "audio"]</c> and
 /// <c>"audio": {"voice": ..., "format": "wav" | "pcm16"}</c> gets the answer as <c>message.audio</c> (<c>id</c>, base64 <c>data</c>, <c>transcript</c>,
 /// <c>expires_at</c>, <c>format</c>, plus <c>sample_rate</c>) with <c>content</c> null; streamed, <c>delta.audio.transcript</c> carries the text and
-/// <c>delta.audio.data</c> base64 16-bit PCM chunks. A chat model with its own voice (<see cref="ModelServiceOptions.SpeechOutput"/>, MiniCPM-o 4.5, #1058) speaks
-/// itself when the request names no <c>audio.model</c>: the answer's hidden states drive its speech models, and the audio streams in chunks once the text is complete.
-/// Otherwise a speech synthesis model speaks it: <c>audio.model</c> (extension), else <see cref="SharplightServerOptions.ChatSpeechModel"/>, else the registered
-/// default synthesizer. Streamed answers are then spoken sentence by sentence while the text is still generated (<see cref="SpeakableSentences"/>), so audio starts
-/// after the first sentence; Markdown markup and code are not spoken.
+/// <c>delta.audio.data</c> base64 16-bit PCM chunks; endpoints mapped with <see cref="SharplightEndpointOptions.Audio"/> off refuse audio output (400). A chat model
+/// with its own voice (<see cref="ModelServiceOptions.SpeechOutput"/>, MiniCPM-o 4.5, #1058) speaks itself when the request names no <c>audio.model</c>: the answer's
+/// hidden states drive its speech models, and the audio streams in chunks once the text is complete. Otherwise a speech synthesis model speaks it: <c>audio.model</c>
+/// (extension), else the request context's <see cref="SharplightRequestContext.ChatSpeechModel"/>, else <see cref="SharplightServerOptions.ChatSpeechModel"/>, else the
+/// registered default synthesizer. Streamed answers are then spoken sentence by sentence while the text is still generated (<see cref="SpeakableSentences"/>), so audio
+/// starts after the first sentence; Markdown markup and code are not spoken.
 /// </summary>
 internal static class ChatAudioOutput
 {
@@ -77,15 +78,26 @@ internal static class ChatAudioOutput
         return new Request(settings?.Str("model"), settings?.Str("voice") is { Length: > 0 } voice ? voice : null, format);
     }
 
+    /// <summary>Refuses audio output on an endpoint mapped with <see cref="SharplightEndpointOptions.Audio"/> off (#1060), before any model is leased.</summary>
+    /// <exception cref="ApiException">400: audio is off on the endpoint.</exception>
+    public static void CheckAllowed(HttpContext http)
+    {
+        if (SharplightRequestFeature.Of(http) is { Endpoint.Audio: false })
+        {
+            throw ApiException.BadRequest("Audio output is turned off on this endpoint: leave \"audio\" out of 'modalities'.", "modalities");
+        }
+    }
+
     /// <summary>
     /// What speaks the answers of <paramref name="request"/>: the chat model's own voice when it has one and the request names no <c>audio.model</c> (attach
     /// <see cref="Speaker.Answer"/> to the chat request, <see cref="Attach"/>), else a leased synthesizer; dispose it after the response.
     /// </summary>
     /// <exception cref="ApiException">
-    /// No synthesizer is named or registered (400), the named one does not exist (404), or the model's own voice has no voice <c>audio.voice</c> (400).
+    /// Audio is off on the endpoint or no synthesizer is named or registered (400), the named one does not exist (404), or the model's own voice has no voice <c>audio.voice</c> (400).
     /// </exception>
     public static async Task<Speaker> AcquireAsync(HttpContext http, SharplightServerContext ctx, Request request, ModelService chat)
     {
+        CheckAllowed(http);
         if (request.Model is null && chat.Options.SpeechOutput is { } own)
         {
             ChatSpokenAnswer answer;
@@ -105,16 +117,17 @@ internal static class ChatAudioOutput
         }
 
         var models = http.RequestServices.GetService<AudioApiOptions>() ?? new AudioApiOptions();
-        string? name = request.Model ?? ctx.Options.ChatSpeechModel;
+        var usage = SharplightRequestFeature.Of(http);
+        string? name = request.Model ?? usage?.Context.ChatSpeechModel ?? ctx.Options.ChatSpeechModel;
         if (name is null && models.Synthesizers.Count == 0)
         {
             throw ApiException.BadRequest("Audio output needs a speech synthesis model: name one in 'audio.model' (or configure ChatSpeechModel on the server).", "audio.model");
         }
 
-        var (synthesizer, lease) = await AudioApi.AcquireSynthesizerAsync(http, models, name, "audio.model");
+        var (synthesizer, lease) = await AudioApi.AcquireSynthesizerAsync(http, models, name, "audio.model", admit: false);   // the request is admitted and metered for its chat model
         return new Speaker(synthesizer, lease, new SpeechSynthesisOptions { Voice = request.Voice }, request.Format, ServerAudioFiles.Encoder(http))
         {
-            Usage = SharplightRequestFeature.Of(http),
+            Usage = usage,
         };
     }
 
@@ -186,8 +199,10 @@ internal static class ChatAudioOutput
         var output = Channel.CreateUnbounded<object>(new UnboundedChannelOptions { SingleReader = true });
         var sentences = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        // Set once every text event before the finish is in the output: the own voice's chunks follow the transcript.
+        var textWritten = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var speech = speaker.Answer is { } own
-            ? Task.Run(() => ForwardAsync(own, speaker, output.Writer, stop.Token), CancellationToken.None)
+            ? Task.Run(() => ForwardAsync(own, speaker, textWritten.Task, output.Writer, stop.Token), CancellationToken.None)
             : Task.Run(() => SpeakSentencesAsync(sentences.Reader, output.Writer, speaker, stop.Token), CancellationToken.None);
         var producer = Task.Run(async () =>
         {
@@ -218,6 +233,7 @@ internal static class ChatAudioOutput
                             }
 
                             sentences.Writer.TryComplete();
+                            textWritten.TrySetResult();
                             await speech;
                         }
                     }
@@ -235,6 +251,7 @@ internal static class ChatAudioOutput
             finally
             {
                 sentences.Writer.TryComplete();
+                textWritten.TrySetResult();
             }
         }, CancellationToken.None);
 
@@ -252,9 +269,10 @@ internal static class ChatAudioOutput
         }
     }
 
-    /// <summary>The model's own voice: its chunks as they are decoded (after the text is complete).</summary>
-    private static async Task ForwardAsync(ChatSpokenAnswer answer, Speaker speaker, ChannelWriter<object> output, CancellationToken cancellationToken)
+    /// <summary>The model's own voice: its chunks as they are decoded, once the producer has written every text event before the finish.</summary>
+    private static async Task ForwardAsync(ChatSpokenAnswer answer, Speaker speaker, Task textWritten, ChannelWriter<object> output, CancellationToken cancellationToken)
     {
+        await textWritten.WaitAsync(cancellationToken);
         await foreach (var chunk in answer.ReadAudioAsync(cancellationToken))
         {
             var mono = chunk.ToMono();
