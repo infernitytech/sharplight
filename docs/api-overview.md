@@ -784,7 +784,7 @@ var clip = await provider.GetRequiredService<VideoDecoderCatalog>().ReadClipAsyn
 var options = new VideoEnhancementOptions { Height = 1080, FramesPerBatch = 33, Seed = 7 };
 await foreach (var update in enhancer.EnhanceStreamingAsync(VideoEnhancementRequest.FromClip(clip), options))
 {
-    Console.Write($"\r{update.Phase} batch {update.Batch + 1}/{update.TotalBatches}");   // update.Frames: a finished batch
+    Console.Write($"\r{update.Phase} batch {update.Step + 1}/{update.TotalSteps}");   // update.Preview: a finished batch as a VideoClip
     if (update.Result is { } result)
     {
         await provider.GetRequiredService<VideoEncoderCatalog>().SaveAsync(result.Video, "output-1080p.mp4");
