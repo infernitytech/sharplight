@@ -20143,7 +20143,8 @@ Vulkan is now 0.95x of llama.cpp CUDA's 12160 (section 133.1) and 1.12x of llama
 
   Peeling the last step instead (a branch-free body without the redundant fetch) was slower on Vulkan (q4_k 4096→14336
   343 µs). Neither was kept; a shape rule for the first is follow-up work. Section 241: on CUDA it is now the default for
-  MXFP4 / Q4_K weights without a K split or with short K slices (`GEMM_FETCH_ALWAYS`).
+  MXFP4 / Q4_K weights without a K split or with short K slices (`GEMM_FETCH_ALWAYS`). Section 347: Vulkan on NVIDIA takes it for f16 / bf16; the
+  quantized formats' losses depend on the shape, not on the K split, and keep the conditional prefetch.
 
 ### 139.5 Commands
 
@@ -28402,6 +28403,8 @@ int8 GEMM off, so Q4_K runs gemm_cm2).
 Not done here: Ada (RTX 4090) and the Vulkan rule (#190's other parts; follow-up issue), and gpt-oss's MXFP4 expert GEMMs (`MoePrefill`
 runs on Vulkan only).
 
+Section 347 (#515): on Ada MXFP4 takes it at every split and Q4_K only unsplit; Vulkan on NVIDIA takes it for f16 / bf16.
+
 ## 242. CUDA prefill attention: the tail split is taken where the replayed block schedule gains ≥ 5 % (4 % above head size 128) — on the RTX PRO 6000 (188 SMs) no longer for 2,048 rows x 32 heads at head size 128 (the +1 to +5 % loss is gone), still for the shapes where it takes 5-12 % off (2026-11-30)
 
 Issue #205 (follow-up of §143.2 and §141.3). RTX PRO 6000 Blackwell Max-Q (188 SMs, 300 W, driver 610.57.04), nvcc 13.2, `bench/s58_attn`
@@ -35566,3 +35569,83 @@ VLLM_ARGS="--gpu-util 0.6 --linear-backend cutlass --moe-backend cutlass" MODELS
 python3 bench/s1021_summarize.py bench/results/s1107/serve_nvfp4
 ONLY=sl bench/results/s1021/profile.sh q30nvfp4 $M/Qwen3-30B-A3B-NVFP4          # ROWS=16 for the 16-row decode step
 bench/results/s1107/sweep/mixed.sh <tag> 2048 0+256x8                             # prompt steps; decode.sh <tag> <rows> for decode steps
+
+## 347. gemm_cm2's unconditional K-loop prefetch on Ada and on Vulkan (#515, follow-up of §241): on the RTX 4090 CUDA keeps MXFP4 at every K split (slices of 56-136 steps −4 to −6 % instead of the conditional form) and Q4_K only unsplit (every split launch +2 to +20 %); Vulkan on NVIDIA takes it for f16 / bf16 (−4 to −22 % on every launch with a wave of tiles), quantized weights fit no rule and stay conditional (RTX 4090, CUDA and Vulkan) (2026-12-03)
+
+Issue #515. fedora-ws, GPU 1 (RTX 4090 24 GB, 128 SMs, driver 610.57.04), CUDA and Vulkan (`SHARPLIGHT_VK_DEVICES=1`). `MatMulPrefill`
+at 512 rows, 4 weight copies, minimum µs per gemm_cm2 launch. Raw output and scripts in [`bench/results/s515/`](../bench/results/s515).
+
+### 347.1 Method: compare within a round
+
+The first pass (`first_pass/`, `s190/sweep.sh`, now with variants base / cond / always) gave medians that did not hold: the same kernel
+(`base` and `always` of an unsplit MXFP4 launch, identical macros) measured 825 µs in one phase and 893 µs a few minutes later, and
+`cond` moved with it (801 → 864). Absolute times on this GPU drift by up to 8 % over minutes; other agents' test processes also open
+Vulkan on both GPUs and inflate single processes (up to 3x). So `ab.sh` runs cond, always, always, cond (ABBA) per format and round, with all
+ten shapes in one process each, and `summarize.py` reports the median over three rounds of each round's always / cond. The per-round
+ratios agree within 1-2 points except for the 32-136 µs launches.
+
+On the RTX 4090 (wave of 128 tiles, 128 x 128 tiles, 64-value K steps) the launches are: [5120 → 17408] 544 tiles, unsplit, 80 steps;
+[17408 → 5120] split 2, 136 steps per slice; [5120 → 6144] split 2, 40; [4096 → 14336] split 2, 32; [14336 → 4096] and [4096 → 4096]
+128 tiles, unsplit, 224 / 64 steps; [14336 → 1024] split 4, 56; [17408 → 2048] split 2, 136; [8192 → 2048] split 2, 64;
+[4096 → 1024] split 4, 16.
+
+### 347.2 CUDA on Ada
+
+`cuda_mxfp4.txt` (MXFP4's default prompt GEMM on CUDA), `cuda_forced.txt` (`SHARPLIGHT_NATIVE_MMQ=0 SHARPLIGHT_MMQ=0`: Q4_K and Q6_K run
+the native int8 GEMM / K-quant decode GEMM by default on Ada and reach gemm_cm2 only like this). Always vs cond:
+
+| shape | split, steps | mxfp4 | q4_k | q6_k |
+|---|---|---:|---:|---:|
+| 5120→17408 | 1, 80 | −0.6 % | −6.5 % | +0.1 % |
+| 17408→5120 | 2, 136 | −5.4 % | −0.8 % | −4.5 % |
+| 5120→6144 | 2, 40 | −8.2 % | +8.9 % (−5 / +9 / +18) | −8.0 % |
+| 4096→14336 | 2, 32 | −3.1 % | +1.5 % | +0.5 % |
+| 14336→4096 | 1, 224 | −1.7 % | −3.4 % | −2.4 % |
+| 4096→4096 | 1, 64 | −1.1 % | −2.4 % | −1.5 % |
+| 14336→1024 | 4, 56 | −3.9 % | +20.0 % | +5.6 % |
+| 17408→2048 | 2, 136 | −6.3 % | +12.2 % | +3.5 % |
+| 8192→2048 | 2, 64 | −6.4 % | +9.3 % | +5.3 % |
+| 4096→1024 | 4, 16 | +1.8 % (+2 / −4 / +6) | +3.6 % | +8.0 % |
+
+§241's slice-length rule does not carry over: on Ada MXFP4 gains at every slice length (the rule left the 56-136-step slices
+conditional, 4-6 % slower), and Q4_K loses on every split launch, the short slices included, while it gains unsplit. Q6_K is mixed
+and not on gemm_cm2 by default. `GraphLowerer.FetchAlwaysRule` now has an Ada form (`DeviceFeatures.NativeGemmInt8Preferred`, set for
+compute capability 8.9 only): MXFP4 at every split, Q4_K without a K split. Other CUDA GPUs keep §241's rule.
+
+### 347.3 Vulkan on the RTX 4090
+
+`vulkan.txt`, same shapes and method. Always vs cond:
+
+| shape | split, steps | f16 | bf16 | mxfp4 | q4_k | q6_k | q8_0 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 5120→17408 | 1, 80 | −5.1 % | −8.2 % | +28.3 % | +14.8 % | +12.6 % | |
+| 17408→5120 | 2, 136 | −4.4 % | −10.3 % | −5.8 % | +17.0 % | −7.5 % | |
+| 5120→6144 | 2, 40 | −19.9 % | −19.7 % | −14.8 % | +4.7 % | −7.0 % | |
+| 4096→14336 | 2, 32 | −3.9 % | −11.7 % | −5.0 % | −9.2 % | −2.9 % | |
+| 14336→4096 | 1, 224 | −19.3 % | −21.9 % | −1.0 % | −9.9 % | −6.1 % | |
+| 4096→4096 | 1, 64 | −19.0 % | −19.3 % | −0.8 % | −9.3 % | −6.0 % | |
+| 14336→1024 | 4, 56 | +4.4 % | −0.6 % | +9.8 % | +4.0 % | +17.0 % | +5.3 % |
+| 17408→2048 | 2, 136 | −7.7 % (−35 / +25 / −8) | +1.5 % (−21 / +1 / +11) | +9.3 % | +5.3 % | +17.3 % | +4.3 % |
+| 8192→2048 | 2, 64 | −8.9 % (−25 / +17 / −9) | −16.2 % (−19 / +14 / −16) | +10.7 % | +7.6 % | +10.7 % | +6.5 % |
+| 4096→1024 | 4, 16 | −1.5 % (−14 / +21 / −1) | −5.7 % (−6 / +20 / −11) | +8.9 % | +8.9 % | +8.7 % | +7.3 % |
+
+(Q8_0 runs gemm_cm2 only on the four smaller-N shapes.) f16 / bf16 gain wherever the launch has at least a wave of tiles, 4-22 %,
+and are level or noisy on the launches of 32-64 tiles; the one consistent loss is f16 [14336 → 1024] (+4 %, 4 µs). The quantized
+formats split by shape, not by K slice: every one loses at [5120 → 17408] (the unsplit launch of 4.25 waves, as §139.4 found on the RTX
+PRO 6000: MXFP4 +19 %, Q6_K +9 %) and on the launches of few tiles, and gains on the others, except Q4_K at [17408 → 5120] (+17 %)
+and [5120 → 6144] (+5 %). Neither the split nor the slice length explains §139.4's Vulkan losses, so no rule for them. f16 / bf16
+take the unconditional prefetch on SPIR-V where the device has `DeviceFeatures.MatrixMmaLayout` (detected for NVIDIA only; the
+RTX PRO 6000's §139.4 points agree: f16 / bf16 [4096 → 14336] −7 %). The f16 bench path is the model one (ranged f16 activations).
+The bench's copies are not merged into multi-output launches on Vulkan (§139.4: opt-in), so those were not measured.
+
+Not measured: Vulkan on the RTX PRO 6000 beyond §139.4's points, and gpt-oss's MXFP4 expert GEMMs (`MOE`, `MoePrefill`); both stay
+as they were (follow-up issue).
+
+### 347.4 Commands
+
+```bash
+bench/results/s515/ab.sh cuda 3 mxfp4 > cuda_mxfp4.txt
+bench/results/s515/ab.sh cuda 3 "q4_k q6_k" SHARPLIGHT_NATIVE_MMQ=0 SHARPLIGHT_MMQ=0 > cuda_forced.txt
+VKDEV=1 bench/results/s515/ab.sh vulkan 3 "f16 bf16 q4_k q6_k mxfp4 q8_0" > vulkan.txt
+bench/results/s515/summarize.py vulkan.txt
+```
