@@ -716,7 +716,8 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
 // ---------------------------------------------------------------------------------------------
 // The step of the split-K matvecs (matvec_sk, matvec_sk_multi): the weights one thread loads per iteration. MV_STEP_GROUPS 8-weight
 // groups per step: 1, or for Q4_0 2 (MV_Q4_HALF): half a block, the 8 code bytes of groups 2j and 2j + 1 holding their low and high
-// nibbles, so one load of 8 bytes and one scale load serve 16 weights (benchmarks section 212). CUDA C++ only: on NVIDIA's Vulkan driver (RTX 4090) the
+// nibbles, so one load of 8 bytes and one scale load serve 16 weights (benchmarks section 212). CUDA C++ by default, Metal where the GPU family's
+// matvec tuning sets it (MatvecTuning.Q4HalfSteps: Apple10, #1051, benchmarks section 332); on NVIDIA's Vulkan driver (RTX 4090) the
 // half-block matvecs are 30-45 % slower than the group steps (section 212.5); on CUDA they are 1 % faster (RTX PRO 4500) or equal (RTX 4090). The step's groups are added in order,
 // so a row's sum depends only on the step, which every variant of a format shares.
 #if defined(WFMT) && WFMT == FMT_Q4_0 && !defined(MV_Q4_HALF)
@@ -979,6 +980,124 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
             s = s + p.bias[row];
 #endif
             p.y[uint64_t(c) * Y_STRIDE + row] = s;
+        }
+    }
+}
+#endif
+
+// ---------------------------------------------------------------------------------------------
+// Rows-per-SIMD-group matvec (#1051, one row of x; Metal behind SHARPLIGHT_MTL_MV_NR): llama.cpp's mul_mv layout. Each SIMD-group computes
+// MV_NR_R0 whole output rows (no K split across SIMD-groups, so no threadgroup memory and no barrier; one simd_sum per row), MV_NR_SG
+// SIMD-groups per workgroup. Every activation value a lane loads is applied to all MV_NR_R0 rows. Q4_0 runs llama.cpp's
+// kernel_mul_mv_q4_0_f32 step: a lane takes half a block (16 weights: 8 code bytes as four 16-bit loads, low nibbles = values il..il + 7,
+// high nibbles = values il + 16..il + 23), multiplies the masked nibbles in place by x pre-scaled by 1 / 16, 1 / 256, 1 / 4096 (exact powers
+// of two) and applies the -8 offset once through the sum of x; 16 lanes cover 16 blocks per iteration. Other formats walk 8-weight groups
+// (load8) lane by lane. Sums in another order than matvec_sk: plain compiles only (never row-invariant rows).
+#ifdef KERNEL_MATVEC_NR
+#ifndef MV_NR_R0
+#define MV_NR_R0 4
+#endif
+#ifndef MV_NR_SG
+#define MV_NR_SG 2
+#endif
+[shader("compute")]
+[numthreads(SG * MV_NR_SG, 1, 1)]
+void matvec_nr(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
+{
+    GRID_BIND(p);
+    uint lane = ltid.x % SG, sg = ltid.x / SG;
+    uint row0 = (gid.x * MV_NR_SG + sg) * MV_NR_R0;
+    if (row0 >= N) return;
+    uint rows[MV_NR_R0];
+    [ForceUnroll] for (int r = 0; r < MV_NR_R0; r++) rows[r] = min(row0 + uint(r), uint(N) - 1);   // rows past N read the last row, not stored
+    float acc[MV_NR_R0];
+    [ForceUnroll] for (int r = 0; r < MV_NR_R0; r++) acc[r] = 0;
+#if DUAL
+    float acc2[MV_NR_R0];
+    [ForceUnroll] for (int r = 0; r < MV_NR_R0; r++) acc2[r] = 0;
+#endif
+#if WFMT == FMT_Q4_0
+    uint ix = lane / 2;          // block of the lane within 16
+    uint il = (lane % 2) * 8;    // first value (and code byte) of the lane's half block
+    [unroll(MV_UNROLL)]
+    for (uint ib = ix; ib < K / 32; ib += SG / 2)
+    {
+        float* xb = p.x + ib * 32 + il;
+        float4 x0 = MV_F4((float4*)xb), x1 = MV_F4((float4*)(xb + 4)), x2 = MV_F4((float4*)(xb + 16)), x3 = MV_F4((float4*)(xb + 20));
+        float sumy = (x0.x + x0.y + x0.z + x0.w) + (x1.x + x1.y + x1.z + x1.w) + (x2.x + x2.y + x2.z + x2.w) + (x3.x + x3.y + x3.z + x3.w);
+        // yl[2i], yl[2i + 1]: values il + 2i, il + 2i + 1 (low nibbles of 16-bit word i: bits 0-3, 8-11);
+        // yl[8 + 2i], yl[9 + 2i]: values il + 16 + 2i, il + 17 + 2i (high nibbles: bits 4-7, 12-15).
+        float yl[16] = {
+            x0.x, x0.y / 256.0, x0.z, x0.w / 256.0, x1.x, x1.y / 256.0, x1.z, x1.w / 256.0,
+            x2.x / 16.0, x2.y / 4096.0, x2.z / 16.0, x2.w / 4096.0, x3.x / 16.0, x3.y / 4096.0, x3.z / 16.0, x3.w / 4096.0 };
+        [ForceUnroll]
+        for (int r = 0; r < MV_NR_R0; r++)
+        {
+            uint8_t* blk = p.w + ROW_BYTES * rows[r] + uint64_t(ib) * 18;
+            float d = h2f(*(uint16_t*)blk);
+            uint16_t* qs = (uint16_t*)(blk + 2 + il);
+            float a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+            [ForceUnroll]
+            for (int i = 0; i < 4; i++)
+            {
+                uint q = uint(qs[i]);
+                a0 += yl[2 * i] * float(q & 0x000Fu);
+                a1 += yl[2 * i + 1] * float(q & 0x0F00u);
+                a2 += yl[8 + 2 * i] * float(q & 0x00F0u);
+                a3 += yl[9 + 2 * i] * float(q & 0xF000u);
+            }
+            acc[r] += d * (sumy * -8.0 + a0 + a1 + a2 + a3);
+#if DUAL
+            uint8_t* blk2 = p.w2 + ROW_BYTES * rows[r] + uint64_t(ib) * 18;
+            float d2 = h2f(*(uint16_t*)blk2);
+            uint16_t* qs2 = (uint16_t*)(blk2 + 2 + il);
+            float b0 = 0, b1 = 0, b2 = 0, b3 = 0;
+            [ForceUnroll]
+            for (int i = 0; i < 4; i++)
+            {
+                uint q = uint(qs2[i]);
+                b0 += yl[2 * i] * float(q & 0x000Fu);
+                b1 += yl[2 * i + 1] * float(q & 0x0F00u);
+                b2 += yl[8 + 2 * i] * float(q & 0x00F0u);
+                b3 += yl[9 + 2 * i] * float(q & 0xF000u);
+            }
+            acc2[r] += d2 * (sumy * -8.0 + b0 + b1 + b2 + b3);
+#endif
+        }
+    }
+#else
+    [unroll(MV_UNROLL)]
+    for (uint g = lane; g < K / 8; g += SG)
+    {
+        float4* xp = (float4*)(p.x + g * 8);
+        float4 a = MV_F4(xp), b = MV_F4(xp + 1);
+        [ForceUnroll]
+        for (int r = 0; r < MV_NR_R0; r++)
+        {
+            float w[8];
+            load8(p.w, ROW_BYTES, rows[r], g, w);
+            acc[r] += dot8(w, a, b);
+#if DUAL
+            float w2[8];
+            load8(p.w2, ROW_BYTES, rows[r], g, w2);
+            acc2[r] += dot8(w2, a, b);
+#endif
+        }
+    }
+#endif
+    [ForceUnroll]
+    for (int r = 0; r < MV_NR_R0; r++)
+    {
+        float s = WaveActiveSum(acc[r]);
+#if DUAL && !MOE
+        s = epi2(s, WaveActiveSum(acc2[r]));
+#endif
+        if (lane == 0 && row0 + uint(r) < N)
+        {
+#if BIAS
+            s = s + p.bias[row0 + uint(r)];
+#endif
+            p.y[row0 + uint(r)] = s;
         }
     }
 }

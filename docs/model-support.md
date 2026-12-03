@@ -2537,15 +2537,17 @@ How it is built (2026-11-15):
   container, weights zero-copy from the memory map, the stored filter bank, and the vocabulary rebuilt into a byte-level BPE tokenizer
   whose merges are recovered from the token ranks, plus Whisper's special tokens and non-speech suppression list; the rebuilt tokenizer
   encodes exactly like the transformers tokenizer and yields the same suppress lists).
-- **Host**: `LogMelSpectrogram` (feature-extractor type `log-mel`, behind the internal `IAudioFeatureExtractor`; the default) or, with
-  `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES=graph|host`, #752), `GraphLogMelSpectrogram`: framing
+- **Host**: `LogMelSpectrogram` (feature-extractor type `log-mel`, behind the internal `IAudioFeatureExtractor`) or, with
+  `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES=graph|host|auto`, #752), `GraphLogMelSpectrogram`: framing
   (rows of one hop joined by slices, no gather table), window, the generic `Dft` op, power / magnitude, the mel filter bank MatMul and the
   logarithm as a graph on the model's devices in static passes of 2048 frames; padding and pre-emphasis before it and the parts that need
   the whole recording after it (Whisper's dynamic-range clamp against the recording's peak, the affine rescale, NeMo's per-channel
   normalization: `LogMelSpectrogram.Finish`, a second pass) stay on the host. All four speech recognizers take it; on the CPU it equals the
   host extractor to 1e-5 (Whisper, NeMo) / 4e-5 (GigaAM) with their configurations (`GraphLogMelSpectrogramTests`; real checkpoints:
-  the `GraphFeatures…` theories of the Whisper / Parakeet / GigaAM parity classes). Host stays the default: on the CPU the graph is
-  faster for NeMo and for long Whisper recordings (mixed-radix FFT since #820; a 30 s Whisper recording is still 0.66x), GPU parity and timing are #817 (NVIDIA) and #818 (Metal), benchmarks §301.
+  the `GraphFeatures…` theories of the Whisper / Parakeet / GigaAM parity classes; on CUDA, Vulkan and Metal within the same bounds, #817 /
+  #818). The default `Auto` (#817) takes the graph when the model's first device is a CUDA GPU (1.3-9x faster than the host on an RTX 4090)
+  and the host otherwise: Vulkan's graph is 0.7-3.2x (long Whisper recordings lose in 2 of 5 rounds), Metal's is slower than the CPU graph, and on the CPU
+  the graph does not win every case (benchmarks §301-301.4).
   Recognition: `EncoderDecoderSpeechRecognizer`: language detection,
   transcribe / translate, greedy, sampled or beam-search decoding with the timestamp rules (`SpeechRecognitionOptions.BeamSize`;
   `SpeechBeamSearch` follows transformers' `num_beams` selection and length normalization, and evaluates the beams on the single KV
@@ -6678,22 +6680,29 @@ transformers 5.22.2; models in `~/models/hf/gliner` with the backbone folders `d
 cases (English, German, an empty result), prompt ids and word rows identical; logits of every candidate span and type, max error relative to the
 largest logit; `predict_entities` at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4.
 
-| Model | CPU logits |
-|---|---|
-| tiny random (LSTM, projection 32 → 24, max_width 4; also as `.slm`) | 1.3e-6 |
-| tiny random (`embed_ent_token` false, no LSTM, no projection) | 4.1e-6 |
-| urchade/gliner_small-v2.1 | 1.2e-6 |
-| urchade/gliner_multi-v2.1 (mDeBERTa-v3-base) | 1.5e-5 |
-| urchade/gliner_medium-v2.1 (DeBERTa-v3-base; #833, gliner 0.2.30 on transformers 5.25) | 2.0e-6 |
-| urchade/gliner_large-v2.1 (DeBERTa-v3-large; #833) | 1.7e-6 |
-| tiny random token-level (LSTM, projection 32 → 24; also as `.slm`; #831) | 6.5e-7 |
-| knowledgator/gliner-multitask-large-v0.5 (token-level, DeBERTa-v3-large, tokenizer in the model folder; #831) | 1.8e-6 |
+| Model | CPU logits | CUDA logits (RTX 4090) | Vulkan logits (RTX 4090) |
+|---|---|---|---|
+| tiny random (LSTM, projection 32 → 24, max_width 4; also as `.slm`) | 1.3e-6 | 1.3e-3 | 1.3e-3 |
+| tiny random (`embed_ent_token` false, no LSTM, no projection) | 4.1e-6 | 7.0e-3 | 7.0e-3 |
+| urchade/gliner_small-v2.1 | 1.2e-6 | 5.4e-4 | 3.8e-4 |
+| urchade/gliner_multi-v2.1 (mDeBERTa-v3-base) | 1.5e-5 | 2.9e-3 | 2.3e-3 |
+| urchade/gliner_medium-v2.1 (DeBERTa-v3-base; #833, gliner 0.2.30 on transformers 5.25) | 2.0e-6 | | |
+| urchade/gliner_large-v2.1 (DeBERTa-v3-large; #833) | 1.7e-6 | | |
+| tiny random token-level (LSTM, projection 32 → 24; also as `.slm`; #831) | 6.5e-7 | 4.4e-4 | 4.4e-4 |
+| knowledgator/gliner-multitask-large-v0.5 (token-level, DeBERTa-v3-large, tokenizer in the model folder; #831) | 1.8e-6 | 4.0e-4 | 3.8e-4 |
 
 GPU rows (#831 review, RTX 4090 Vulkan): the token logits of both token-level models match, and so do multitask-large-v0.5's entities. The tiny
 token model's types score within ~1e-4 of each other for every word (Funchal: person 0.53404, location 0.53395), so a GPU may label such a span
 with another type. On a GPU the test accepts a result with the reference's spans when each differing label's reference span score (recomputed
 from the recorded start / end / inside logits) is within 5e-3 of the reference label's. Rerun after that fix on lavapipe (llvmpipe Vulkan); the
 RTX rows are #830.
+
+GPU columns (#830, RTX 4090, CUDA and NVIDIA Vulkan; f16 GEMM inputs, limit 2e-2): every logits and entities row passes (medium / large not
+run). The tiny random models give the same error on both providers (it is the f16 rounding of the inputs). Two entity checks needed wider
+GPU limits: the tiny span model's types also tie within 1e-3 (CUDA: date for location on "born 5 February", "1985 in", "Funchal, Madeira,";
+Vulkan: "Portugal."), so the type-tie rule (a differing label is accepted when the reference span scores of both types are within 5e-3; span
+models: the sigmoid of the recorded span logit) now applies to span models too; and gliner_multi-v2.1's scores are ~2e-2 logits off on CUDA
+(0.5440 vs 0.5494), so GPU entity scores are compared within 1e-2 (was 5e-3).
 
 ### 44.1 Bi-encoders (2026-12-02, issue #832)
 
@@ -6723,10 +6732,10 @@ Verification (`GlinerTests`, the same six cases; references from `make_gliner_re
 embeddings and span logits; `predict_entities` at 0.5 / 0.3 flat and nested: the same spans and labels; `PrepareEntityTypesAsync` gives the
 same entities as names, and a type's embedding is the same whatever it is packed with.
 
-| Model | CPU logits | CPU type embeddings | Vulkan (llvmpipe) logits |
-|---|---|---|---|
-| tiny random (DeBERTa 32 → projection 24, random BERT label encoder 16 → 24; also as `.slm`) | 2.7e-6 | 4.4e-7 | 3.7e-6 |
-| knowledgator/gliner-bi-small-v1.0 (deberta-v3-small + all-MiniLM-L6-v2) | 2.4e-6 | 1.8e-7 | 8.8e-7 |
+| Model | CPU logits | CPU type embeddings | Vulkan (llvmpipe) logits | CUDA logits / type embeddings (RTX 4090) | Vulkan logits / type embeddings (RTX 4090) |
+|---|---|---|---|---|---|
+| tiny random (DeBERTa 32 → projection 24, random BERT label encoder 16 → 24; also as `.slm`) | 2.7e-6 | 4.4e-7 | 3.7e-6 | 5.6e-3 / 6.0e-4 | 5.6e-3 / 6.0e-4 |
+| knowledgator/gliner-bi-small-v1.0 (deberta-v3-small + all-MiniLM-L6-v2) | 2.4e-6 | 1.8e-7 | 8.8e-7 | 1.1e-3 / 8.2e-5 | 6.2e-4 / 5.9e-5 |
 
 ## 45. Speech to speech: Moshi (2026-12-02, issue #21)
 

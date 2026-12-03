@@ -23,7 +23,7 @@ public sealed class SampleRuntime : IDisposable
         _services = SharplightDefaults.CreateServiceProvider(services =>
         {
             // The built-in WAV IAudioFileDecoder / IAudioFileEncoder the speech samples read and write their files with.
-            services.AddWavAudio();
+            services.AddWavAudioCodecs();
             configure?.Invoke(services);
         });
     }

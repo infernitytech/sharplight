@@ -80,7 +80,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public CosyVoiceSynthesizer(TaskModel model)
     {
         _model = model;
-        _llm = LlmModel.FromTaskModel(model);
+        _llm = new LlmModel(model, leaveOpen: true);
         _tokenizer = _llm.Tokenizer;
         var text = model.Description.Component(CosyVoiceAdapter.TextModelRole);
         _speechTokens = text.ConfigValue("speechTokens", 6561);
@@ -293,7 +293,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
             throw new ArgumentException($"At most {CosyVoiceAdapter.MaxFlowTokens} flow tokens are decoded at once, got {tokens.Length}.", nameof(speech));
         }
 
-        var encoder = _flowEncoder ??= _model.CompileComponent(CosyVoiceAdapter.FlowEncoderRole, null, null, cancellationToken);
+        var encoder = _flowEncoder ??= _model.CompileComponent(CosyVoiceAdapter.FlowEncoderRole, null, null, cancellationToken: cancellationToken);
         encoder.SetInput<int>(Input(encoder, CosyVoiceFlowGraph.TokensInput), tokens);
         encoder.SetInput<float>(Input(encoder, CosyVoiceFlowGraph.SpeakerInput), Normalized(voice.XVector));
         var run = new RunParameters();
@@ -317,8 +317,8 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public float[] Velocity(float[] x, float[] mu, float[] speaker, float[] cond, float t, int[]? spans = null, CancellationToken cancellationToken = default)
     {
         var estimator = spans is null
-            ? _estimator ??= _model.CompileComponent(CosyVoiceAdapter.EstimatorRole, CosyVoiceFlowGraph.EstimatorGraph, null, cancellationToken)
-            : _chunkedEstimator ??= _model.CompileComponent(CosyVoiceAdapter.EstimatorRole, CosyVoiceFlowGraph.ChunkedEstimatorGraph, null, cancellationToken);
+            ? _estimator ??= _model.CompileComponent(CosyVoiceAdapter.EstimatorRole, CosyVoiceFlowGraph.EstimatorGraph, null, cancellationToken: cancellationToken)
+            : _chunkedEstimator ??= _model.CompileComponent(CosyVoiceAdapter.EstimatorRole, CosyVoiceFlowGraph.ChunkedEstimatorGraph, null, cancellationToken: cancellationToken);
         int frames = x.Length / _mels;
         estimator.SetInput<float>(Input(estimator, CosyVoiceFlowGraph.SampleInput), x);
         estimator.SetInput<float>(Input(estimator, CosyVoiceFlowGraph.MuInput), mu);
@@ -443,7 +443,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public float[] F0(float[] mel, CancellationToken cancellationToken = default)
     {
         int frames = mel.Length / _mels;
-        var predictor = _f0Predictor ??= _model.CompileComponent(CosyVoiceAdapter.VocoderRole, CosyVoiceVocoderGraph.F0GraphName, null, cancellationToken);
+        var predictor = _f0Predictor ??= _model.CompileComponent(CosyVoiceAdapter.VocoderRole, CosyVoiceVocoderGraph.F0GraphName, null, cancellationToken: cancellationToken);
         predictor.SetInput<float>(Input(predictor, CosyVoiceVocoderGraph.MelInput), mel);
         var run = new RunParameters();
         run.Symbols[WellKnown.TokenSymbol] = frames;
@@ -466,7 +466,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
         int frames = mel.Length / _mels;
         int samples = frames * _samplesPerFrame;
         f0 ??= F0(mel, cancellationToken);
-        var vocoder = _vocoder ??= _model.CompileComponent(CosyVoiceAdapter.VocoderRole, CosyVoiceVocoderGraph.GraphName, null, cancellationToken);
+        var vocoder = _vocoder ??= _model.CompileComponent(CosyVoiceAdapter.VocoderRole, CosyVoiceVocoderGraph.GraphName, null, cancellationToken: cancellationToken);
         noise ??= (SourceNoiseSource ?? (n => Uniform(n, 1)))(samples * _harmonics);
         vocoder.SetInput<float>(Input(vocoder, CosyVoiceVocoderGraph.MelInput), mel);
         var (sines, voiced) = CosyVoiceVocoderGraph.Harmonics(f0, _harmonics, SampleRate, _samplesPerFrame);

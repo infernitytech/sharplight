@@ -2,6 +2,7 @@ using System.Text.Json;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tasks;
 using Sharplight.Tests;
 
 namespace Sharplight.Vision.Tests;
@@ -54,13 +55,13 @@ public class TinyMistralLarge4VisionTests
         int[] ids = [.. r.GetProperty("ids").EnumerateArray().Select(e => e.GetInt32())];
         float[][] logits = [.. r.GetProperty("logits").EnumerateArray().Select(l => l.EnumerateArray().Select(e => e.GetSingle()).ToArray())];
 
-        var options = new LlmLoadOptions { Devices = [slot!], ContextLength = 128, MaxBatchTokens = 64, KvCacheType = Sharplight.Tensors.DataType.F32 };
+        var options = new LlmLoadOptions { ModelPath = source, Devices = [slot!], ContextLength = 128, MaxBatchTokens = 64, KvCacheType = Sharplight.Tensors.DataType.F32 };
         if (gguf)
         {
             options.Auxiliary[AuxiliaryRoles.Mmproj] = Mmproj;
         }
 
-        using var model = LlmModel.Load(TestHost.Loader, source, options);
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, options));
         Assert.Equal("latent_decoder", model.Definition.Architecture);
         Assert.True(model.Definition.Graphs.ContainsKey(WellKnown.DecodeMultimodalGraph));
         using var vision = model.CreateVisionEncoder();
@@ -83,7 +84,7 @@ public class TinyMistralLarge4VisionTests
                 return;
             }
 
-            using var hf = LlmModel.Load(TestHost.Loader, HfDir, new LlmLoadOptions { Devices = [slot!], ContextLength = 128 });
+            using var hf = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = HfDir, Devices = [slot!], ContextLength = 128 }));
             using var hfVision = hf.CreateVisionEncoder();
             Assert.Equal(hfVision.Encode(hfVision.Preprocess(input)), embeddings);
             return;

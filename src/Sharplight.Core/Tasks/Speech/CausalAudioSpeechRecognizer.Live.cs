@@ -117,13 +117,13 @@ internal sealed partial class CausalAudioSpeechRecognizer
         _session ??= _llm.CreateSession(WellKnown.DecodeMultimodalGraph);
         int rows = StreamRowsPerPass;
         _stem ??= _model.CompileComponent(ModelComponentRoles.Encoder, CausalAudioTowerGraph.StemGraph,
-            new Dictionary<string, long>(StringComparer.Ordinal) { [WellKnown.AudioFrameSymbol] = (2 * rows) + StemContextFrames }, cancellationToken);
+            new Dictionary<string, long>(StringComparer.Ordinal) { [WellKnown.AudioFrameSymbol] = (2 * rows) + StemContextFrames }, cancellationToken: cancellationToken);
         _stream ??= _model.CompileComponent(ModelComponentRoles.Encoder, CausalAudioTowerGraph.StreamGraph,
             new Dictionary<string, long>(StringComparer.Ordinal)
             {
                 [WellKnown.AudioFrameSymbol] = rows,
                 [WellKnown.EncoderSymbol] = rows / Downsample,
-            }, cancellationToken);
+            }, cancellationToken: cancellationToken);
     }
 
     private int Downsample => _model.Description.Component(ModelComponentRoles.Encoder).ConfigValue("downsample", 4);

@@ -1,6 +1,7 @@
 using Sharplight.Cpu;
 using Sharplight.Llm;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 
 namespace Sharplight.Extensions.AI.Tests;
 
@@ -19,7 +20,7 @@ public class DiffusionBackendTests
         Assert.SkipUnless(File.Exists(Path), $"model not found: {Path}");
         var cpu = new CpuProvider();
         using var device = cpu.OpenDevice(cpu.GetDevices()[0]);
-        using var model = LlmModel.Load(TestHost.Loader, Path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 64 });
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Path, Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 64 }));
         var options = new TextGenerationOptions { MaxNewTokens = 16, StopAtEog = false, Diffusion = new DiffusionOptions { Steps = 8 } };
         const string prompt = "The quick brown fox";
 

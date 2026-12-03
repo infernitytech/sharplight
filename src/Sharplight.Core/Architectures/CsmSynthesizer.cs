@@ -44,7 +44,7 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
     public CsmSynthesizer(TaskModel model)
     {
         _model = model;
-        _llm = LlmModel.FromTaskModel(model);
+        _llm = new LlmModel(model, leaveOpen: true);
         var text = model.Description.Component(CsmAdapter.TextModelRole);
         _codebooks = text.ConfigValue("codebooks", 32);
         _vocabulary = text.ConfigValue("codebookVocabulary", 2051);
@@ -276,7 +276,7 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
             return new AudioBuffer(ReadOnlyMemory<float>.Empty, SampleRate);
         }
 
-        _codec ??= _model.CompileComponent(CsmAdapter.CodecRole, AudioCodecGraphs.DecodeGraph, null, cancellationToken);
+        _codec ??= _model.CompileComponent(CsmAdapter.CodecRole, AudioCodecGraphs.DecodeGraph, null, cancellationToken: cancellationToken);
         var mask = new float[_codebooks];
         mask.AsSpan().Fill(1f);
         _codec.SetInput<float>(Input(AudioCodecGraphs.MaskInput), mask);

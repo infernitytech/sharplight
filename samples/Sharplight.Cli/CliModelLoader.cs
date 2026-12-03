@@ -3,6 +3,7 @@ using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Samples;
+using Sharplight.Tasks;
 using Sharplight.Vision;
 
 namespace Sharplight.Cli;
@@ -46,6 +47,7 @@ internal static class CliModelLoader
 
         var loadOptions = new LlmLoadOptions
         {
+            ModelPath = modelPath,
             Auxiliary = Auxiliary(settings.MmprojPath, settings.DraftPath, settings.AudioTowerPath),
             ImageTokens = settings.ImageTokens,
             Devices = slots,
@@ -68,7 +70,7 @@ internal static class CliModelLoader
             CancellationToken = cancellationToken,
         };
 
-        var model = LlmModel.Load(sampleRuntime.Loader, modelPath, loadOptions);
+        var model = new LlmModel(TaskModel.Load(sampleRuntime.Loader, loadOptions));
         var graph = settings.ImagePaths.Count > 0 ? WellKnown.DecodeMultimodalGraph : WellKnown.DecodeGraph;
         return new LoadedModel(model, graph, slots, fallback);
     }

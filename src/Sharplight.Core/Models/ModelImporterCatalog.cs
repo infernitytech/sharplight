@@ -4,8 +4,8 @@ namespace Sharplight.Models;
 
 /// <summary>
 /// The model formats a host supports: the <see cref="IModelImporter"/> services registered with the container
-/// (<c>services.AddGgufImporter()</c>, <c>services.AddHuggingFaceImporter()</c>, ... or <c>services.AddModelImporter&lt;T&gt;()</c>).
-/// Registered as a singleton by every importer registration; thread-safe.
+/// (<c>services.AddSharplightImporters()</c>, <c>services.AddGgufImporter()</c>, ... or <c>services.AddModelImporter&lt;T&gt;()</c>).
+/// Registered as a singleton by every importer registration; thread-safe. Opening a model goes through <see cref="ModelLoader.Open"/>.
 /// </summary>
 public sealed class ModelImporterCatalog
 {
@@ -42,21 +42,25 @@ public sealed class ModelImporterCatalog
     /// <param name="path">File or directory to open.</param>
     /// <returns>The canonical source; the caller owns its resources (<see cref="ModelSource.OwnedResources"/>).</returns>
     /// <exception cref="NotSupportedException">No registered importer can open the path.</exception>
-    public ModelSource Open(string path) => Find(path).Open(path);
+    internal ModelSource Open(string path) => Find(path).Open(path);
 
     /// <summary>Opens the start of a model file with the matching importer (<see cref="IModelImporter.OpenHeader"/>), to size the model.</summary>
     /// <param name="path">File or directory, possibly incomplete.</param>
     /// <returns>The canonical source; the caller owns its resources (<see cref="ModelSource.OwnedResources"/>).</returns>
     /// <exception cref="NotSupportedException">No registered importer can open the path.</exception>
-    public ModelSource OpenHeader(string path) => Find(path).OpenHeader(path);
+    internal ModelSource OpenHeader(string path) => Find(path).OpenHeader(path);
 
     private IModelImporter Find(string path)
     {
         if (!TryFind(path, out var importer))
         {
-            string formats = _importers.Length == 0 ? "(none; register importers with services.AddSharplight() or services.AddGgufImporter() and friends)"
+            string formats = _importers.Length == 0
+                ? "(none; register importers with services.AddSharplight(), services.AddSharplightImporters() or services.AddGgufImporter() and friends)"
                 : string.Join(", ", _importers.Select(i => i.Format));
-            throw new NotSupportedException($"No registered importer can open '{path}'. Registered formats: {formats}");
+            string? hint = WellKnownModelFormats.MissingRegistration(path, _importers.Select(i => i.Format));
+            throw new NotSupportedException(hint is null
+                ? $"No registered importer can open '{path}'. Registered formats: {formats}"
+                : $"No registered importer can open '{path}': {hint} Registered formats: {formats}");
         }
 
         return importer;
@@ -86,14 +90,14 @@ public sealed class ModelImporterCatalog
     /// <param name="auxiliary">Auxiliary files by role, or <see langword="null"/> for none.</param>
     /// <returns>The opened sources; on failure everything opened so far is released.</returns>
     /// <exception cref="NotSupportedException">No registered importer can open one of the paths.</exception>
-    public ModelSourceSet OpenSet(string path, IEnumerable<KeyValuePair<string, string>>? auxiliary = null) => OpenSet(path, auxiliary, Open);
+    internal ModelSourceSet OpenSet(string path, IEnumerable<KeyValuePair<string, string>>? auxiliary = null) => OpenSet(path, auxiliary, Open);
 
     /// <summary>The same as <see cref="OpenSet(string, IEnumerable{KeyValuePair{string, string}}?)"/> with <see cref="OpenHeader"/> for every file.</summary>
     /// <param name="path">The primary model file or directory, possibly incomplete.</param>
     /// <param name="auxiliary">Auxiliary files by role, or <see langword="null"/> for none.</param>
     /// <returns>The opened sources; on failure everything opened so far is released.</returns>
     /// <exception cref="NotSupportedException">No registered importer can open one of the paths.</exception>
-    public ModelSourceSet OpenHeaderSet(string path, IEnumerable<KeyValuePair<string, string>>? auxiliary = null) => OpenSet(path, auxiliary, OpenHeader);
+    internal ModelSourceSet OpenHeaderSet(string path, IEnumerable<KeyValuePair<string, string>>? auxiliary = null) => OpenSet(path, auxiliary, OpenHeader);
 
     private ModelSourceSet OpenSet(string path, IEnumerable<KeyValuePair<string, string>>? auxiliary, Func<string, ModelSource> open)
     {

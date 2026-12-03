@@ -246,7 +246,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
         cancellationToken.ThrowIfCancellationRequested();
         var audio = new float[frames * _frameSamples];
         mono.Span.CopyTo(audio);
-        var encoder = _encoder ??= _model.CompileComponent(DiaGraphs.CodecEncoderRole, AudioCodecGraphs.EncodeGraph, null, cancellationToken);
+        var encoder = _encoder ??= _model.CompileComponent(DiaGraphs.CodecEncoderRole, AudioCodecGraphs.EncodeGraph, null, cancellationToken: cancellationToken);
         encoder.SetInput<float>(encoder.Graph.Inputs.First(v => v.Input!.Name == AudioCodecGraphs.AudioInput), audio);
         var parameters = new RunParameters();
         parameters.Symbols[WellKnown.TokenSymbol] = audio.Length;
@@ -433,7 +433,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
     // The conditioning rows of a text: the encoder over its tokens.
     private float[] Encode(int[] tokens, CancellationToken cancellationToken)
     {
-        var text = _text ??= _model.CompileComponent(DiaGraphs.TextRole, DiaGraphs.TextGraph, null, cancellationToken);
+        var text = _text ??= _model.CompileComponent(DiaGraphs.TextRole, DiaGraphs.TextGraph, null, cancellationToken: cancellationToken);
         text.SetInput<int>(text.Graph.Inputs.First(v => v.Input!.Name == DiaGraphs.TokensInput), tokens);
         text.SetInput<int>(text.Graph.Inputs.First(v => v.Input!.Name == DiaGraphs.PositionsInput), Enumerable.Range(0, tokens.Length).ToArray());
         var parameters = new RunParameters();
@@ -458,7 +458,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
             return new AudioBuffer(ReadOnlyMemory<float>.Empty, SampleRate);
         }
 
-        var codec = _decoder ??= _model.CompileComponent(DiaGraphs.CodecDecoderRole, AudioCodecGraphs.DecodeGraph, null, cancellationToken);
+        var codec = _decoder ??= _model.CompileComponent(DiaGraphs.CodecDecoderRole, AudioCodecGraphs.DecodeGraph, null, cancellationToken: cancellationToken);
         var mask = new float[_channels];
         mask.AsSpan().Fill(1f);
         codec.SetInput<float>(codec.Graph.Inputs.First(v => v.Input!.Name == AudioCodecGraphs.MaskInput), mask);

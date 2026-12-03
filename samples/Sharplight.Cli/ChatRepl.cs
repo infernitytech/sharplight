@@ -47,7 +47,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
                 Device = HostingOptionsBuilder.DeviceSpecification(runtime),
                 ContextLength = runtime.ContextLength,
                 BatchTokens = runtime.BatchTokens,
-                KvCacheType = runtime.KvCacheType.Name,
+                KvCacheType = runtime.KvCacheType?.Name,
                 CpuOffload = runtime.CpuOffload,
                 ExpertsOnDisk = runtime.ExpertsOnDisk,
                 ExpertCacheGiB = runtime.ExpertCacheBytes is { } cache ? cache / (double)(1L << 30) : null,

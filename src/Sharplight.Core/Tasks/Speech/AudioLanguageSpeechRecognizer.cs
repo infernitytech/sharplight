@@ -57,7 +57,7 @@ internal sealed class AudioLanguageSpeechRecognizer : ISpeechRecognizer
         _maxFrames = encoder.ConfigValue("maxFrames", 3000) / _layout.ChunkFrames * _layout.ChunkFrames;
         _minFrames = encoder.ConfigValue("minFrames", 0);
         _prompt = AudioPromptSettings.FromComponent(model.Description.Component(ModelComponentRoles.Decoder));
-        _llm = LlmModel.FromTaskModel(model);
+        _llm = new LlmModel(model, leaveOpen: true);
         _tokenizer = _llm.Tokenizer;
         _positionAxes = model.Definition.Property(WellKnown.PositionAxes, 1);
         Metadata = TaskClientMetadata.For(model.Definition);
@@ -132,7 +132,7 @@ internal sealed class AudioLanguageSpeechRecognizer : ISpeechRecognizer
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            _encoder ??= await Task.Run(() => _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken), cancellationToken).ConfigureAwait(false);
+            _encoder ??= await Task.Run(() => _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(false);
             _session ??= await Task.Run(() => _llm.CreateSession(WellKnown.DecodeMultimodalGraph), cancellationToken).ConfigureAwait(false);
             var samples = audio.ConvertTo(SampleRate, 1).Samples;
             var features = await Task.Run(() => _features.Extract(samples.Span), cancellationToken).ConfigureAwait(false);
@@ -161,7 +161,7 @@ internal sealed class AudioLanguageSpeechRecognizer : ISpeechRecognizer
     /// <param name="cancellationToken">Cancels the lazy compilation of the encoder on the first call.</param>
     public float[] Encode(AudioFeatures features, int first, int frames, CancellationToken cancellationToken = default)
     {
-        var encoder = _encoder ??= _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken);
+        var encoder = _encoder ??= _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken: cancellationToken);
         if (_wholeWindow)
         {
             return EncodeWholeWindow(encoder, features, first);

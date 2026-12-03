@@ -46,6 +46,10 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   `Sharplight.ImageCodecs` only through `Sharplight.Cpu` references the package itself; a graph with `ImageDecode` run without the ONNX
   importer (hand-built, or saved and reloaded in a process that never imported ONNX) calls `OnnxImageDecoding.Register()` or sets
   `ImageDecodeKernel.Decoder` first, else the CPU provider rejects the op.
+- **Speech log-mel features on the GPU under CUDA** (#817): `TaskLoadOptions.AudioFeatureExtraction` has a new default,
+  `AudioFeatureExtraction.Auto`: speech recognizers whose first device is a CUDA GPU compute their log-mel features as a graph on it
+  (`GraphLogMelSpectrogram`, same parity bounds as the host extractor, 1.3-9x faster; benchmarks §301.4); other devices keep the host
+  extractor. Set `AudioFeatureExtraction.Host` (or `SHARPLIGHT_AUDIO_FEATURES=host`) for the old behavior.
 
 ### API (old → new)
 
@@ -87,6 +91,51 @@ constructors and object initializers compile unchanged; read through `.Span`, co
 | `FeedDigest`, `FeedClient.VerifyManifest` | internal; `FeedClient` verifies manifests itself | source / binary |
 | `UltralyticsAdapter` | internal; `AddUltralyticsImporter()` registers it | source / binary |
 
+**Sharplight.Core: one model type, one load path** (#1080, docs/api-review-0.6.md area 1). `TaskModel` is the only loaded-model type;
+`LlmModel` and `SpanScorer` are views constructed from it. The model path is `TaskLoadOptions.ModelPath` (no separate path parameter).
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `LlmModel.Load(loader, path, options, token)` | `new LlmModel(TaskModel.Load(loader, options, token))` with `options.ModelPath = path` (the view disposes the model; `new LlmModel(model, leaveOpen: true)` leaves it to the caller) | source / binary |
+| `LlmModel.Load(loader, options, token)` | `new LlmModel(TaskModel.Load(loader, options, token))` | source / binary |
+| `LlmModel.Load(loader, ModelSourceSet sources, options, token)` | `new LlmModel(TaskModel.Load(loader, sources, options, token))` | source / binary |
+| `LlmModel.LoadHeader(loader, path, options, token)` | `new LlmModel(TaskModel.Load(loader, loader.OpenHeader(path, options.Auxiliary), options, token))` | source / binary |
+| `LlmModel.FromTaskModel(model)` | `new LlmModel(model, leaveOpen: true)` (the view shares `TaskModel.Artifacts` now, also when the options set none) | source / binary |
+| — | `LlmModel.Model`, `SpanScorer.Model`: the `TaskModel` behind the view | addition |
+| `LlmModel.ExportCompilation(tiers)`, `TaskModel.ExportCompilation(tiers)`, `SpanScorer.ExportCompilation(tiers)` | `model.Artifacts.Export(tiers)` (`TaskModel.Artifacts`; `LlmModel.Artifacts` is the same object) | source / binary |
+| `SpanScorer.Load(loader, path, SpanScorerLoadOptions)` | `new SpanScorer(TaskModel.Load(loader, options))` with `options.ModelPath = path` | source / binary |
+| `TaskModel.Compile(graph, bounds, maxTokens, contextLength)` and the overload with a `CancellationToken` | one method: `Compile(graph, symbolBounds = null, maxTokens = null, contextLength = null, cancellationToken = default)` | binary; source where the token was passed positionally after fewer arguments |
+| `TaskModel.CompileComponent` (4 overloads) | one method: `CompileComponent(role, graph = null, symbolBounds = null, dimensions = null, cancellationToken = default)`; pass a token by name (`cancellationToken: token`) when `dimensions` is not given | binary; source for `CompileComponent(role, graph, bounds, token)` |
+| `ModelLoader.Build(path, auxiliary, options)` | `loader.Build(loader.Open(path, auxiliary), options)` | source / binary |
+| `ModelLoader.Build(sources, options, log)` | unchanged; now also releases the sources when the build fails | behavior |
+| `ModelImporterCatalog.Open` / `OpenSet` / `OpenHeader` / `OpenHeaderSet` | internal; `ModelLoader.Open(path, auxiliary)` / `OpenHeader(path, auxiliary)` (`.Primary` for the one source) | source / binary |
+| `ArchitectureCatalog.Build` / `Rebuild` | internal; `ModelLoader.Build(sources, options, log)` (a hand-made loader: `new ModelLoader(new ModelImporterCatalog([]), new ArchitectureCatalog([adapter]))`); `PackageRebuilder` rebuilds packages | source / binary |
+| `TaskModel.Load` with empty `TaskLoadOptions.Devices` threw `ArgumentException` | loads (for inspection and sizing, as `LlmModel.Load` did); compiling throws `InvalidOperationException`. Task clients registered with `services.Add…(o => …)` still refuse a load without devices | behavior |
+| `Sharplight.Extensions.AI`: `SharplightChatClient.Load(loader, path, load, options)` | `new SharplightChatClient(new LlmModel(TaskModel.Load(loader, load)), options, ownsModel: true)` with `load.ModelPath = path` | source / binary |
+
+**Registration** (#1083, `Microsoft.Extensions.DependencyInjection`; the 0.6 API review area 4: one name per aggregate, one overload per adder)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `SharplightServiceCollectionExtensions.AddSharplightModelFormats()` (importers, the built-in architectures and the video-enhancement architectures) | `AddSharplightImporters()` (importers only) + `AddSharplightArchitectures()` + `AddVideoEnhancementArchitectures()`; `AddSharplight()` calls all three | source / binary |
+| `SharplightServiceCollectionExtensions.AddSharplight()` | `AddSharplight(Action<SharplightOptions>? configure = null)`: `SharplightOptions` turns `Metal`, `Vulkan`, `Audio`, `Video`, `VideoEnhancement` off (calls without arguments compile unchanged). CUDA stays the `Sharplight.Cuda` package's `AddCudaProvider()` | binary |
+| `ArchitectureServiceCollectionExtensions.AddBuiltinArchitectures()` | `AddSharplightArchitectures()` | source / binary |
+| `AudioServiceCollectionExtensions.AddWavAudio()` | `AddWavAudioCodecs()`; `AddSharplightTasks()` now calls it | source / binary |
+| `VideoServiceCollectionExtensions.AddVideoEncoders()` (it also registered the `VideoDecoderCatalog`) | `AddVideoCodecCatalogs()`; `AddSharplightTasks()` calls it | source / binary |
+| `ModelServiceCollectionExtensions.AddModelLoader()` | internal: every importer / architecture registration and `AddSharplightTasks()` add the `ModelLoader` (and the `ModelConverter`) | source / binary |
+| `PackageServiceCollectionExtensions.AddPackageImporter()` registering the `ModelConverter` | the `ModelConverter` comes with the loader of any registration; `AddPackageImporter()` adds only the `.slm` importer | behavior |
+| `TaskServiceCollectionExtensions`: the `Add{Client}(Action<TaskLoadOptions, IServiceProvider>, object?)` overloads (`AddTextGenerator`, `AddSpeechRecognizer`, `AddSpeechSynthesizer`, `AddImageClassifier`, `AddImageEmbedder`, `AddObjectDetector`, `AddSemanticSegmenter`, `AddDepthEstimator`, `AddImageSegmenter`, `AddTextRecognizer`, `AddImageUpscaler`, `AddImageGenerator`, `AddVideoGenerator`, `AddVideoEnhancer`, `AddAudioCodec`, `AddVoiceActivityDetector`, `AddAudioEmbedder`, `AddAudioSeparator`, `AddTimeSeriesForecaster`, `AddMeshGenerator`, `AddAudioGenerator`, `AddMusicGenerator`, `AddTextEmbedder`, `AddTextReranker`, `AddMultiVectorEmbedder`, `AddSparseEmbedder`, `AddTextClassifier`, `AddZeroShotTextClassifier`, `AddTokenClassifier`, `AddEntityExtractor`) and `AddTaskClient<TClient>(Action<TaskLoadOptions, IServiceProvider>, object?)` | `Add{Client}(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)`; settings that need services: `services.AddOptions<TaskLoadOptions>(TaskLoadOptions.NameFor<TClient>(serviceKey)).Configure<TDep>((o, dep) => ...)` | source / binary |
+| `TaskServiceCollectionExtensions.Add{Client}(Action<TaskLoadOptions> configure, object?)` | `configure` is optional (`= null`) | binary |
+| `TaskServiceCollectionExtensions.AddTaskClientFactory<TClient>(string kind, Func<TaskModel, TClient>, Func<TaskModel, bool>?)` | `AddTaskClientDelegate<TClient>(kind, create, canCreate)` (`AddTaskClientFactory<TFactory>()` stays the factory-type registration) | source / binary |
+| `SharplightAIServiceCollectionExtensions.AddSharplightChatClient(Action<LlmLoadOptions, IServiceProvider>, …)`, `AddSharplightEmbeddingGenerator(Action<TaskLoadOptions, IServiceProvider>, …)` | the `Action<LlmLoadOptions>` / `Action<TaskLoadOptions>` overloads (now optional) plus the options builder: `services.AddOptions<LlmLoadOptions>(TaskLoadOptions.NameFor<IChatClient>(serviceKey))` | source / binary |
+| the chat client's options name `"IChatClient"` / `"IChatClient:{key}"` | `TaskLoadOptions.NameFor<IChatClient>(key)` (`"Microsoft.Extensions.AI.IChatClient"`, `":{key}"` appended), the same scheme as the task clients | behavior |
+
+New: `TaskLoadOptions.NameFor<TClient>(serviceKey)`, `AddModelAdapter<T>(Func<IServiceProvider, T>)` and
+`AddCompositeModelAdapter<T>(Func<IServiceProvider, T>)` (the factory form importers and providers already had). Without an importer
+for a file of a well-known format (`.slm`, GGUF, ONNX, safetensors / Hugging Face folders, diffusers folders, whisper.cpp, `.pth`), the
+"No registered importer can open" error now names the missing registration (`services.AddPackageImporter()`, ..., #1054); without any
+architecture adapters the error names `services.AddSharplightArchitectures()`.
+
 **Speech and audio task clients** (#1084, area 5 of the 0.6 API review)
 
 | Old (0.5) | New (0.6) | Kind |
@@ -101,7 +150,7 @@ constructors and object initializers compile unchanged; read through `.Span`, co
 | `TranscriptionSegment.Tokens` | internal (model token ids; `/v1/audio/transcriptions` `verbose_json` now writes an empty `tokens` array) | source / binary |
 | `ISpeechConversation.ConverseAsync` | `RespondStreamingAsync` | source / binary |
 | `IVoiceActivityDetector.ComputeProbabilitiesAsync` | `GetProbabilitiesAsync` | source / binary |
-| `IAudioDecoder` / `IAudioEncoder` | `IAudioFileDecoder` / `IAudioFileEncoder` (same members), resolved from the container: `services.AddWavAudio()` (WAV) or `services.AddSharplightAudio()` (FLAC, MP3, Ogg); `AddSharplightServer` registers the WAV ones | source / binary |
+| `IAudioDecoder` / `IAudioEncoder` | `IAudioFileDecoder` / `IAudioFileEncoder` (same members), resolved from the container: `services.AddWavAudioCodecs()` (WAV) or `services.AddSharplightAudio()` (FLAC, MP3, Ogg); `AddSharplightServer` registers the WAV ones | source / binary |
 | `WavFile`, `WavAudioDecoder`, `WavAudioEncoder`, `NativeAudioDecoder`, `NativeAudioEncoder` | internal; use `IAudioFileDecoder.Decode(path)` / `IAudioFileEncoder.Save(audio, path)` from the container | source / binary |
 | `WavSampleFormat` (`Pcm16`, `Pcm24`, `Pcm32`, `Float32`) | `AudioEncodingFormat` (`WavPcm16`, `WavPcm24`, new `WavPcm32`, `WavFloat32`; `OggOpus`); `WavFloat32` and `OggOpus` have new numeric values | source / binary |
 | `AudioEncodeOptions.BitrateBitsPerSecond` (`int`, 0 = default) | `BitrateKilobitsPerSecond` (`int?`, `null` = default), as `VideoEncodeOptions` | source / binary |

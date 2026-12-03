@@ -6,7 +6,7 @@ using Sharplight.Vision;
 namespace Sharplight.Llm;
 
 /// <summary>
-/// Options for loading and compiling a language model with <see cref="LlmModel.Load(ModelLoader, string, LlmLoadOptions, CancellationToken)"/>: the
+/// Options for loading and compiling a language model with <see cref="TaskModel.Load(ModelLoader, TaskLoadOptions, CancellationToken)"/> (viewed as an <see cref="LlmModel"/>): the
 /// settings every model kind shares (<see cref="TaskLoadOptions"/>; <see cref="TaskLoadOptions.ContextLength"/> defaults to 8192 here
 /// and <see cref="TaskLoadOptions.MaxBatchTokens"/> to 0, the automatic choice of <see cref="LlmModel.BatchTokens"/>) plus the
 /// text-generation ones. Settable properties, so it binds with Microsoft.Extensions.Options.
@@ -60,4 +60,16 @@ public sealed class LlmLoadOptions : TaskLoadOptions
     /// penalties, logit bias, alternatives for logprobs) still run on the CPU. Also disabled by <c>SHARPLIGHT_DEVICE_SAMPLING=0</c>.
     /// </summary>
     public bool DeviceSampling { get; set; } = true;
+
+    /// <summary>
+    /// The adapter options a load builds the model with: <see cref="TaskLoadOptions.Adapter"/> with <see cref="KvCacheType"/>,
+    /// <see cref="TaskLoadOptions.ContextLength"/> (when the adapter sets none) and the resolved <see cref="RecurrentStateType"/>.
+    /// </summary>
+    internal override AdapterOptions LoadAdapter()
+    {
+        var adapter = Adapter.With(KvCacheType ?? Adapter.KvCacheType, Adapter.ContextLength > 0 ? Adapter.ContextLength : ContextLength,
+            DiagnosticSwitches.RecurrentState ?? RecurrentStateType ?? (AllowReducedPrecision ? DataType.BF16 : Adapter.RecurrentStateType));
+        adapter.RequireKvCacheType |= KvCacheType is not null;
+        return adapter;
+    }
 }

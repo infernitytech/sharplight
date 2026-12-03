@@ -55,7 +55,7 @@ internal sealed partial class CausalAudioSpeechRecognizer : ISpeechRecognizer
         _delay = encoder.ConfigValue("delayTokens", 0);
         _rightPad = encoder.ConfigValue("rightPadTokens", 0);
         _prompt = AudioPromptSettings.FromComponent(model.Description.Component(ModelComponentRoles.Decoder));
-        _llm = LlmModel.FromTaskModel(model);
+        _llm = new LlmModel(model, leaveOpen: true);
         _tokenizer = _llm.Tokenizer;
         _positionAxes = model.Definition.Property(WellKnown.PositionAxes, 1);
         var marker = _tokenizer.Encode(WordMarkerToken, addSpecial: false, parseSpecial: true);
@@ -132,7 +132,7 @@ internal sealed partial class CausalAudioSpeechRecognizer : ISpeechRecognizer
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            _encoder ??= await Task.Run(() => _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken), cancellationToken).ConfigureAwait(false);
+            _encoder ??= await Task.Run(() => _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(false);
             _session ??= await Task.Run(() => _llm.CreateSession(WellKnown.DecodeMultimodalGraph), cancellationToken).ConfigureAwait(false);
             var samples = audio.ConvertTo(SampleRate, 1).Samples;
             int step = _framesPerToken * _features.HopLength;
@@ -208,7 +208,7 @@ internal sealed partial class CausalAudioSpeechRecognizer : ISpeechRecognizer
 
     private float[] EncodeFeatures(AudioFeatures features, CancellationToken cancellationToken)
     {
-        var encoder = _encoder ??= _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken);
+        var encoder = _encoder ??= _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken: cancellationToken);
         int frames = features.Frames;
         int channels = features.Channels;
         var map = new float[(long)frames * channels];

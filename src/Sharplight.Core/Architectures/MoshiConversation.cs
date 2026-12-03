@@ -50,7 +50,7 @@ internal sealed class MoshiConversation : ISpeechConversation
     public MoshiConversation(TaskModel model)
     {
         _model = model;
-        _llm = LlmModel.FromTaskModel(model);
+        _llm = new LlmModel(model, leaveOpen: true);
         var text = model.Description.Component(MoshiAdapter.TextModelRole);
         _textCard = text.ConfigValue("textCard", 32000);
         _card = text.ConfigValue("card", 2048);

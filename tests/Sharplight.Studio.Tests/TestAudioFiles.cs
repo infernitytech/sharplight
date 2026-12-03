@@ -3,10 +3,10 @@ using Sharplight.Audio;
 
 namespace Sharplight.Studio.Tests;
 
-/// <summary>The audio file codecs of the tests, resolved the way an application gets them: WAV only (<c>AddWavAudio</c>) or native (<c>AddSharplightAudio</c>).</summary>
+/// <summary>The audio file codecs of the tests, resolved the way an application gets them: WAV only (<c>AddWavAudioCodecs</c>) or native (<c>AddSharplightAudio</c>).</summary>
 internal static class TestAudioFiles
 {
-    private static readonly ServiceProvider s_wav = new ServiceCollection().AddWavAudio().BuildServiceProvider();
+    private static readonly ServiceProvider s_wav = new ServiceCollection().AddWavAudioCodecs().BuildServiceProvider();
     private static readonly ServiceProvider s_native = new ServiceCollection().AddSharplightAudio().BuildServiceProvider();
 
     /// <summary>The built-in WAV decoder.</summary>

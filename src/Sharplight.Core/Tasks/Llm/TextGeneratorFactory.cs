@@ -17,5 +17,5 @@ internal sealed class TextGeneratorFactory : ITaskClientFactory
     public bool CanCreate(TaskModel model)
         => model.Definition.Graphs.ContainsKey(WellKnown.DecodeGraph) || model.Definition.Graphs.ContainsKey(WellKnown.DenoiseGraph);
 
-    public ITaskClient Create(TaskModel model) => new TextGenerator(LlmModel.FromTaskModel(model), WellKnown.DecodeGraph, ownsModel: true);
+    public ITaskClient Create(TaskModel model) => new TextGenerator(new LlmModel(model, leaveOpen: true), WellKnown.DecodeGraph, ownsModel: true);
 }

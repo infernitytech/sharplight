@@ -2,7 +2,7 @@ namespace Sharplight.Audio;
 
 /// <summary>
 /// Decodes audio files to <see cref="AudioBuffer"/>s; the format is detected from the content, not the extension. Resolve it from the container:
-/// <c>services.AddWavAudio()</c> registers the built-in WAV-only decoder, <c>services.AddSharplightAudio()</c> (package <c>Sharplight.Audio</c>)
+/// <c>services.AddWavAudioCodecs()</c> registers the built-in WAV-only decoder, <c>services.AddSharplightAudio()</c> (package <c>Sharplight.Audio</c>)
 /// one that also reads FLAC, MP3, Ogg Vorbis and Ogg Opus. Not to be confused with neural audio codecs (<see cref="IAudioCodec"/>).
 /// </summary>
 public interface IAudioFileDecoder

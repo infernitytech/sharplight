@@ -64,6 +64,8 @@ Each area is one follow-up issue (files kept apart so they can run in parallel).
 
 ### 1. Model loading: one model type, one load path (#1080, high)
 
+Done in #1080 (old → new in migration.md "one model type, one load path"); the path stays in `TaskLoadOptions.ModelPath`.
+
 Today: `LlmModel.Load` (3 overloads + `LoadHeader`, no async twin), `TaskModel.Load` / `LoadAsync`, `LlmModel.FromTaskModel` as a bridge,
 `SpanScorer.Load` (no token), and `ModelLoader.Open` / `OpenHeader` / `Build` (2 overloads with different parameter orders) forwarding
 to `ModelImporterCatalog.Open` / `OpenSet` / `OpenHeader` / `OpenHeaderSet` and `ArchitectureCatalog.Build`. `TaskLoadOptions.ModelPath`
@@ -182,7 +184,7 @@ Server: `EngineChatModelProvider`, `ServingChatClient` users and the gateway bui
 Done in #1084 (migration.md "Speech and audio task clients"). Deviations: the language list became
 `ISpeechSynthesizer.SupportedLanguages` (the interface was implemented by synthesizers); `TranscriptionSegment.Tokens` is internal (the
 recognizers use it); `WavFile` and the WAV / native codec classes are internal, files go through `IAudioFileDecoder` / `IAudioFileEncoder`
-from DI (`AddWavAudio`, `AddNativeAudio`); `SpeakableText` / `SpeakableSentences` stay public (AspNetCore's chat audio output).
+from DI (`AddWavAudioCodecs`, `AddSharplightAudio`); `SpeakableText` / `SpeakableSentences` stay public (AspNetCore's chat audio output).
 
 ### 6. Task clients: vision, generation, 3D, time series (#1085, high)
 

@@ -200,7 +200,7 @@ internal sealed class F5Synthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <param name="cancellationToken">Stops between steps.</param>
     public float[] Sample(int[] ids, float[] cond, int duration, float[]? noise, CancellationToken cancellationToken)
     {
-        var transformer = _transformer ??= _model.CompileComponent(F5Adapter.TransformerRole, null, null, cancellationToken);
+        var transformer = _transformer ??= _model.CompileComponent(F5Adapter.TransformerRole, null, null, cancellationToken: cancellationToken);
         int width = _melBins;
         int condFrames = cond.Length / width;
         var condition = new float[duration * width];
@@ -253,7 +253,7 @@ internal sealed class F5Synthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <param name="cancellationToken">Cancels the lazy compilation of the transformer on the first call.</param>
     public float[] Velocity(float[] x, int[] ids, float[] cond, float t, bool unconditional, CancellationToken cancellationToken = default)
     {
-        var transformer = _transformer ??= _model.CompileComponent(F5Adapter.TransformerRole, null, null, cancellationToken);
+        var transformer = _transformer ??= _model.CompileComponent(F5Adapter.TransformerRole, null, null, cancellationToken: cancellationToken);
         int duration = x.Length / _melBins;
         var condition = new float[x.Length];
         if (!unconditional)
@@ -281,7 +281,7 @@ internal sealed class F5Synthesizer : ISpeechSynthesizer, IVoiceCloner
     public float[] Vocode(float[] mel, CancellationToken cancellationToken = default)
     {
         int frames = mel.Length / _melBins;
-        var vocoder = _vocoder ??= _model.CompileComponent(F5Adapter.VocoderRole, null, null, cancellationToken);
+        var vocoder = _vocoder ??= _model.CompileComponent(F5Adapter.VocoderRole, null, null, cancellationToken: cancellationToken);
         vocoder.SetInput<float>(vocoder.Graph.Inputs.First(v => v.Input!.Name == VocosGraph.MelInput), mel);
         var run = new RunParameters();
         run.Symbols[WellKnown.TokenSymbol] = frames;

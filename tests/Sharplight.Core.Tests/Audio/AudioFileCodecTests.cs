@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Sharplight.Core.Tests.Audio;
 
-/// <summary>The one public audio file path (<see cref="IAudioFileDecoder"/> / <see cref="IAudioFileEncoder"/> from <c>AddWavAudio</c>) and <see cref="AudioBuffer.ConvertTo"/> (#1084).</summary>
+/// <summary>The one public audio file path (<see cref="IAudioFileDecoder"/> / <see cref="IAudioFileEncoder"/> from <c>AddWavAudioCodecs</c>) and <see cref="AudioBuffer.ConvertTo"/> (#1084).</summary>
 public sealed class AudioFileCodecTests
 {
     [Theory]
@@ -14,7 +14,7 @@ public sealed class AudioFileCodecTests
     [InlineData(AudioEncodingFormat.WavFloat32, 32)]
     public void The_registered_wav_codecs_write_and_read_every_wav_format(AudioEncodingFormat format, int bits)
     {
-        using var services = new ServiceCollection().AddWavAudio().BuildServiceProvider();
+        using var services = new ServiceCollection().AddWavAudioCodecs().BuildServiceProvider();
         var encoder = services.GetRequiredService<IAudioFileEncoder>();
         var decoder = services.GetRequiredService<IAudioFileDecoder>();
         var audio = new AudioBuffer(new[] { 0.25f, -0.5f, 0.75f, 0f }, 8000, 2);
@@ -30,7 +30,7 @@ public sealed class AudioFileCodecTests
     [Fact]
     public void The_wav_encoder_refuses_opus()
     {
-        using var services = new ServiceCollection().AddWavAudio().BuildServiceProvider();
+        using var services = new ServiceCollection().AddWavAudioCodecs().BuildServiceProvider();
         var encoder = services.GetRequiredService<IAudioFileEncoder>();
         Assert.False(encoder.SupportsFormat(AudioEncodingFormat.OggOpus));
         Assert.Throws<NotSupportedException>(() => encoder.Encode(new AudioBuffer(new float[8], 8000), new AudioEncodeOptions { Format = AudioEncodingFormat.OggOpus }));

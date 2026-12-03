@@ -69,7 +69,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public Qwen3TtsSynthesizer(TaskModel model)
     {
         _model = model;
-        _llm = LlmModel.FromTaskModel(model);
+        _llm = new LlmModel(model, leaveOpen: true);
         var text = model.Description.Component(Qwen3TtsAdapter.TextModelRole);
         _textBos = text.ConfigValue("textBos", 0);
         _textEos = text.ConfigValue("textEos", 0);
@@ -230,7 +230,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     {
         RequireCloning();
         var features = _speakerFeatures!.Value.Extract(samples);
-        var encoder = _speakerEncoder ??= _model.CompileComponent(Qwen3TtsAdapter.SpeakerEncoderRole, EcapaTdnnGraph.GraphName, null, cancellationToken);
+        var encoder = _speakerEncoder ??= _model.CompileComponent(Qwen3TtsAdapter.SpeakerEncoderRole, EcapaTdnnGraph.GraphName, null, cancellationToken: cancellationToken);
         encoder.SetInput<float>(encoder.Graph.Inputs.First(v => v.Input!.Name == EcapaTdnnGraph.FeaturesInput), S3SpeechEncoders.TimeMajor(features));
         var run = new RunParameters();
         run.Symbols[WellKnown.TokenSymbol] = features.Frames;
@@ -246,7 +246,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public IReadOnlyList<int[]> ReferenceFrames(ReadOnlySpan<float> samples, CancellationToken cancellationToken = default)
     {
         RequireCloning();
-        var encoder = _codecEncoder ??= _model.CompileComponent(Qwen3TtsAdapter.CodecEncoderRole, AudioCodecGraphs.EncodeGraph, null, cancellationToken);
+        var encoder = _codecEncoder ??= _model.CompileComponent(Qwen3TtsAdapter.CodecEncoderRole, AudioCodecGraphs.EncodeGraph, null, cancellationToken: cancellationToken);
         var component = _model.Description.Component(Qwen3TtsAdapter.CodecEncoderRole);
         int rowsPerSample = component.ConfigValue(AudioCodecGraphs.PositionsDenominatorKey, 1);
         int frames = (samples.Length + _frameSamples - 1) / _frameSamples;
@@ -684,7 +684,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             return new AudioBuffer(ReadOnlyMemory<float>.Empty, SampleRate);
         }
 
-        _codec ??= _model.CompileComponent(Qwen3TtsAdapter.CodecRole, AudioCodecGraphs.DecodeGraph, null, cancellationToken);
+        _codec ??= _model.CompileComponent(Qwen3TtsAdapter.CodecRole, AudioCodecGraphs.DecodeGraph, null, cancellationToken: cancellationToken);
         var mask = new float[_groups];
         mask.AsSpan().Fill(1f);
         _codec.SetInput<float>(Input(AudioCodecGraphs.MaskInput), mask);

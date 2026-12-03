@@ -234,7 +234,7 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
         _density?.Compiled.Dispose();
         _density = null;
         var compiled = resolution == _builtResolution
-            ? _model.CompileComponent(ModelComponentRoles.Decoder, TriplaneGraphs.Density, null, cancellationToken)
+            ? _model.CompileComponent(ModelComponentRoles.Decoder, TriplaneGraphs.Density, null, cancellationToken: cancellationToken)
             : _model.CompileComponent(ModelComponentRoles.Decoder, TriplaneGraphs.Density, symbolBounds: null,
                 new Dictionary<string, long> { [TriplaneGraphs.ResolutionDimension] = resolution }, cancellationToken);
         _density = (resolution, compiled);

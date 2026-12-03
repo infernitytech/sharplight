@@ -19,7 +19,7 @@ namespace Sharplight.Models;
 /// and weights <c>vision.*</c> (<c>vision.patch_embed.weight</c>, <c>vision.layers.{i}.attention.qkv.weight</c>,
 /// <c>vision.merger.*</c>, ...) — documented on <see cref="Vision.VisionParameters"/>. They may come in the primary
 /// source (Hugging Face checkpoints) or in an auxiliary source with role <see cref="Vision.AuxiliaryRoles.Mmproj"/>
-/// (<see cref="M:Sharplight.Models.ModelImporterCatalog.OpenSet(System.String,System.Collections.Generic.IEnumerable{System.Collections.Generic.KeyValuePair{System.String,System.String}})"/>); the architecture adapter treats both alike.</para>
+/// (<see cref="ModelLoader.Open"/>); the architecture adapter treats both alike.</para>
 /// </remarks>
 public static class CanonicalKeys
 {
@@ -40,6 +40,15 @@ public static class CanonicalKeys
     /// name the source file's tensors. Packages converted before #408 lack it.
     /// </summary>
     public const string SourceFusedTensors = "general.source_fused_tensors";
+
+    /// <summary>
+    /// The KV cache quantization a checkpoint declares (string; absent when it declares none): <c>fp8</c> for an 8-bit float (E4M3) cache
+    /// (NVIDIA ModelOpt <c>kv_cache_quant_algo: FP8</c>, compressed-tensors <c>kv_cache_scheme</c> with <c>num_bits 8</c> and <c>type float</c>),
+    /// the checkpoint's own token for anything else. When the load does not set a KV cache type
+    /// (<see cref="AdapterOptions.RequireKvCacheType"/> unset), <c>fp8</c> builds the caches as <c>f8e4m3_b32</c> (#1023); the checkpoint's static
+    /// per-tensor k / v scales are not used (the blocks carry their own scales).
+    /// </summary>
+    public const string KvCacheQuantization = "general.kv_cache_quantization";
 
     /// <summary>Tokenizer family (string), for example "bpe", "spm" or "wordpiece".</summary>
     public const string TokenizerModel = "tokenizer.model";
