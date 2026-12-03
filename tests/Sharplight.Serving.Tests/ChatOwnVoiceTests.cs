@@ -68,7 +68,7 @@ public sealed class ChatOwnVoiceTests
     public void Engine_refuses_a_sink_on_a_decoder_without_hidden_states()
     {
         using var e = new InferenceEngine(new FakeBatchDecoder(1), new FakeTokenizer());
-        var ex = Assert.Throws<EngineException>(() => e.Submit(new GenerationRequest { PromptTokens = T.Prompt("hi"), HiddenStates = new RecordingSink() }));
+        var ex = Assert.Throws<EngineException>(() => e.Submit(new GenerationRequest { PromptTokens = T.Prompt("hi"), HiddenStates = new RecordingSink() }, TestContext.Current.CancellationToken));
         Assert.Equal("invalid_request", ex.Code);
     }
 
