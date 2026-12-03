@@ -143,6 +143,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   form from 5 to 64 rows; q / k / v stay separate launches below 9 rows); `SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9` restores the skinny GEMM; also the winner on 188 SMs (#600, §276.1: no SM-count gate). Vulkan keeps the matvec to 8
   rows: tight per-output test bounds there need `Rnd.ExactInt8` activations (random ones: an RMS bound; #620, §276). Its dual gate / up form takes the K split of one member's own launch (not of
   its 2 n-row grid), so it stays bit-identical to the separate launches (#387, `DualGemmTests`).
+  `gemm_kq_native` (like `gemm_sk`) multiplies the weights rounded to f16: about 2^-11 / sqrt(3) = 2.8e-4 relative RMS against an f32 oracle, so
+  f32-exact test activations do not make its 5-8-row outputs f32-tight (#1161: q6_k [2048 -> 2056] on the RTX PRO 6000 2.9e-4 relative RMS, single
+  outputs off by 0.34 at RMS 1.1e3; the int-dot matvec, `SHARPLIGHT_CUDA_KQ_SKINNY=0`, 1.4e-7 / 8e-7). Tests bound such cases by relative RMS
+  (`MatMulTests.KQuantF16Weights`).
 
 - CUDA prefill attention (`attn_prefill_native.cu`): single-sequence passes of 16-64 query tiles split the last wave's tiles into key
   ranges (`FN_TAIL`, #59, benchmarks §141; `SHARPLIGHT_ATTN_TAIL=0` off, `=1` forced) where `TailSplitModel` (host replay of the block
