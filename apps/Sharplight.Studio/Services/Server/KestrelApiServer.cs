@@ -67,6 +67,8 @@ internal sealed class KestrelApiServer(ModelHost host) : IApiServer
         builder.WebHost.ConfigureKestrel(kestrel => kestrel.Limits.MaxRequestBodySize = null);
         builder.Logging.ClearProviders();
         SetServedModels(settings.ServedModels);
+        // Image inputs of the retrieval endpoints decode in this container's request services (chat images decode in the host's).
+        builder.Services.AddImageCodecs();
         builder.Services.AddSharplightServer(host, options =>
         {
             if (!string.IsNullOrWhiteSpace(settings.ApiKey))

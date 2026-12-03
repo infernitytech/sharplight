@@ -1,0 +1,6 @@
+[0m[37m   Sharplight.Core.Tests  Total: 1854, Errors: 0, Failed: 0, Skipped: 4, Not Run: 0, Time: 7.106s
+[0m[37m   Sharplight.Cpu.Tests  Total: 2647, Errors: 0, Failed: 0, Skipped: 112, Not Run: 0, Time: 7.965s
+[0m[37m   Sharplight.Cuda.Tests  Total: 21, Errors: 0, Failed: 0, Skipped: 3, Not Run: 0, Time: 0.520s
+[0m[37m   Sharplight.Metal.Tests  Total: 80, Errors: 0, Failed: 0, Skipped: 17, Not Run: 0, Time: 9.920s
+[0m[37m   Sharplight.Vulkan.Tests  Total: 1016, Errors: 0, Failed: 0, Skipped: 28, Not Run: 0, Time: 340.700s
+Sharplight.Families.Tests -class *VerificationRowInvarianceTests (Vulkan, RTX 4090): Total 25, Failed 0, Skipped 6 (27B Q8_0 / FP8 absent)

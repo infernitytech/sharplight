@@ -119,19 +119,13 @@ internal sealed partial class GraphLowerer
             return [.. variants];
         }
 
-        KernelVariant[] own = [.. variants];
-        // The bindings whose first matching variant (the one the launch runs) is the one-tile matvec_mma (#908).
-        Func<Bindings, bool>? runsMma = own.Any(v => v.Kernel.EntryPoint == "matvec_mma")
-            ? b => p.RowCount(b) <= MatvecMaxRows && own.FirstOrDefault(v => v.When(b)) is { Kernel.EntryPoint: "matvec_mma" }
-            : null;
-        if (!group.MatvecParts.TryAdd(p.Node, new MultiMatvecPart(p.X, p.W, p.Y, macros, _launchCondition, p.RowCount, TokenArg(p.X, 1),
-                RunsFewRowMma: runsMma)))
+        if (!group.MatvecParts.TryAdd(p.Node, new MultiMatvecPart(p.X, p.W, p.Y, macros, _launchCondition, p.RowCount, TokenArg(p.X, 1))))
         {
             group.MatvecUsable = false;
-            return own;
+            return [.. variants];
         }
 
-        return Unless(own, b => !(group.MatvecServes?.Invoke(b) ?? false));
+        return Unless([.. variants], b => !(group.MatvecServes?.Invoke(b) ?? false));
     }
 
     /// <summary>
@@ -178,12 +172,6 @@ internal sealed partial class GraphLowerer
             previous = columns;
         }
 
-        var mma = MultiFewRowMmaVariant(parts, shared, k, widths);
-        if (mma is not null)
-        {
-            variants.Add(mma);
-        }
-
         if (variants.Count == 0)
         {
             return;
@@ -194,7 +182,7 @@ internal sealed partial class GraphLowerer
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
         var outer = _launchCondition;
         _launchCondition = null;
-        Emit($"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} {(mma is null ? "matvec_sk" : "matvec_sk+mma")}", group.Members, [.. variants],
+        Emit($"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} matvec_sk", group.Members, [.. variants],
             [Pointer(first.Activations), Pointer(first.Weight), Pointer(first.Output), Pointer(first.Output), .. weights, .. outputs, first.Tokens],
             [first.Activations, .. parts.Select(pt => pt.Weight)], [.. parts.Select(pt => pt.Output)]);
         _launchCondition = outer;
@@ -321,57 +309,103 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// The MULTI form of the few-row MMA kernel (matmul.slang <c>matvec_mma</c>, #908) for the Metal steps on which every member's own launch
-    /// runs <c>matvec_mma</c> (3-8 rows): one launch over the members' 8-row weight tiles instead of three, so k and v (Llama-3.1-8B: 128
-    /// workgroups each) share the GPU with q. Each member keeps the SIMD-groups of its own launch (<see cref="FewRowMmaShape"/>; members that
-    /// would differ keep their launches), so its outputs are those of its launch; the tiles per workgroup are the members' fewest.
-    /// <c>SHARPLIGHT_MULTI_MV_MMA=0</c> keeps the members' launches.
+    /// Records a member's int-dot matvec launch for the multi-output int-dot matvec of its group (<see cref="EmitIntDotMultiMatvec"/>):
+    /// only SPIR-V compiles of formats whose single rows take that matvec, where every variant sums by the explicit chunk chain
+    /// (<c>MQ_FMA_CHAIN</c>), so the merged launch reproduces each member's own launch bit for bit. Returns whether it was recorded.
     /// </summary>
-    private KernelVariant? MultiFewRowMmaVariant(List<MultiMatvecPart> parts, Dictionary<string, string> shared, long k, long[] widths)
+    private bool NoteIntDotMultiPart(MultiGemmGroup group, Node member, TensorRef quantized, TensorRef w, TensorRef y, long yStride,
+        Dictionary<int, (Dictionary<string, string> Macros, int Subgroups, Func<Bindings, bool> Selects)> buckets, KernelArg tokens)
     {
-        if (!DiagnosticSwitches.MultiFewRowMma || !UseFewRowMma(k) || parts.Any(pt => pt.RunsFewRowMma is null))
+        if (!DiagnosticSwitches.MultiMatvec || !DiagnosticSwitches.IntDotMultiMatvec || _opt.Target != ShaderTarget.SpirV
+            || IntDotMinRows(w.Type) != 1 || buckets.Count == 0 || !buckets.Values.All(bk => bk.Macros.ContainsKey("MQ_FMA_CHAIN")))
         {
-            return null;
+            return false;
         }
 
-        var shapes = widths.Select(n => FewRowMmaShape(n, k, dual: false, xTiles: 1)).ToList();
-        if (shapes.Any(sh => sh.Nsg != shapes[0].Nsg))
+        if (!group.IntDotParts.TryAdd(member, new IntDotMultiPart(quantized, w, y, yStride, _launchCondition, tokens, buckets)))
         {
-            return null;
+            group.IntDotUsable = false;
+            return false;
         }
 
-        var macros = new Dictionary<string, string>(shared, StringComparer.Ordinal)
+        return true;
+    }
+
+    /// <summary>
+    /// The multi-output int-dot matvec of a group (mmvq.slang <c>mmvq_multi</c>, #470) for the single-row steps and the row-invariant
+    /// buckets in the single-row layout (up to <see cref="MultiMatvecMaxRows"/> rows): one launch over the members' weights instead of
+    /// one per member, as <see cref="EmitMultiMatvec"/> for the f32 matvec. Each member keeps its own K split (subgroups per row) and
+    /// chunk sum, so every output equals its own launch's. Emitted when every member recorded a launch over the same q8_1 rows, format
+    /// and K (<see cref="NoteIntDotMultiPart"/>); <c>SHARPLIGHT_INTDOT_MULTI_MATVEC=0</c> keeps the members' launches.
+    /// </summary>
+    private void EmitIntDotMultiMatvec(MultiGemmGroup group)
+    {
+        if (!group.IntDotUsable || group.Members.Count > 3 || !group.Members.All(group.IntDotParts.ContainsKey))
         {
-            ["N"] = widths.Sum().ToString(CultureInfo.InvariantCulture),
-            ["Y_STRIDE"] = widths.Sum().ToString(CultureInfo.InvariantCulture),
-            ["MULTI"] = parts.Count.ToString(CultureInfo.InvariantCulture),
-            ["MM_NSG"] = shapes[0].Nsg.ToString(CultureInfo.InvariantCulture),
-            ["MM_NT"] = shapes.Min(sh => sh.Nt).ToString(CultureInfo.InvariantCulture),
-            ["KERNEL_MATVEC_MMA"] = "1",
-        };
-        foreach (var (key, value) in DiagnosticSwitches.MatvecExtraMacros)
-        {
-            macros[key] = value;
+            return;
         }
 
-        // The SIMD-group count sets each member's K split: an override applies to the members' launches too.
-        long perGroup = 8 * long.Parse(macros["MM_NT"], CultureInfo.InvariantCulture);
-        long workgroups = 0;
-        for (int i = 0; i < parts.Count; i++)
+        var parts = group.Members.Select(m => group.IntDotParts[m]).ToList();
+        var first = parts[0];
+        if (parts.Any(pt => pt.Quantized.Buffer != first.Quantized.Buffer || pt.Quantized.ByteOffset != first.Quantized.ByteOffset
+                            || pt.Weight.Type != first.Weight.Type || pt.Weight.Shape[1] != first.Weight.Shape[1]))
         {
-            macros[$"MVM_N{i}"] = widths[i].ToString(CultureInfo.InvariantCulture);
-            macros[$"MVM_YS{i}"] = parts[i].Macros.TryGetValue("Y_STRIDE", out var ys) ? ys : widths[i].ToString(CultureInfo.InvariantCulture);
-            if (i > 0)
+            return;
+        }
+
+        static IEnumerable<KeyValuePair<string, string>> Shared(Dictionary<string, string> m)
+            => m.Where(kv => kv.Key is not ("N" or "Y_STRIDE" or "MQ_SG")).OrderBy(kv => kv.Key, StringComparer.Ordinal);
+        var variants = new List<KernelVariant>();
+        foreach (int columns in first.Buckets.Keys.Order())
+        {
+            if (!parts.All(pt => pt.Buckets.TryGetValue(columns, out var bk) && Shared(bk.Macros).SequenceEqual(Shared(first.Buckets[columns].Macros))))
             {
-                macros[$"MVM_WG{i}"] = workgroups.ToString(CultureInfo.InvariantCulture);
+                continue;
             }
 
-            workgroups += Grid.Div(widths[i], perGroup);
+            var members = parts.Select(pt => pt.Buckets[columns]).ToList();
+            int subgroups = members.Max(bk => bk.Subgroups);
+            var macros = new Dictionary<string, string>(Shared(first.Buckets[columns].Macros).ToDictionary(kv => kv.Key, kv => kv.Value), StringComparer.Ordinal)
+            {
+                ["MQ_SG"] = subgroups.ToString(CultureInfo.InvariantCulture),
+                ["MQ_MULTI"] = parts.Count.ToString(CultureInfo.InvariantCulture),
+                ["N"] = parts.Sum(pt => pt.Weight.Shape[0]).ToString(CultureInfo.InvariantCulture),
+                ["Y_STRIDE"] = "1",
+            };
+            long workgroups = 0;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                macros[$"MQM_SG{i}"] = members[i].Subgroups.ToString(CultureInfo.InvariantCulture);
+                macros[$"MQM_N{i}"] = parts[i].Weight.Shape[0].ToString(CultureInfo.InvariantCulture);
+                macros[$"MQM_YS{i}"] = parts[i].YStride.ToString(CultureInfo.InvariantCulture);
+                if (i > 0)
+                {
+                    macros[$"MQM_WG{i}"] = workgroups.ToString(CultureInfo.InvariantCulture);
+                }
+
+                workgroups += Grid.Div(parts[i].Weight.Shape[0], subgroups / members[i].Subgroups);
+            }
+
+            uint grid = (uint)workgroups;
+            var selects = parts.Select(pt => (pt.Condition, pt.Buckets[columns].Selects)).ToList();
+            variants.Add(new KernelVariant(b => selects.All(s => (s.Condition?.Invoke(b) ?? true) && s.Selects(b)),
+                Lib("mmvq.slang", "mmvq_multi", macros), _ => new Grid(grid)));
         }
 
-        Func<Bindings, bool> serves = b => parts.All(pt => (pt.Condition?.Invoke(b) ?? true) && pt.RunsFewRowMma!(b));
-        uint grid = (uint)workgroups;
-        return new KernelVariant(serves, Lib("matmul.slang", "matvec_mma", macros), _ => new Grid(grid));
+        if (variants.Count == 0)
+        {
+            return;
+        }
+
+        Func<Bindings, bool> serves = b => variants.Any(v => v.When(b));
+        var outer = _launchCondition;
+        _launchCondition = null;
+        long k = first.Weight.Shape[1];
+        Emit($"matmul multi [{k}→{string.Join("+", parts.Select(pt => pt.Weight.Shape[0]))}] {first.Weight.Type} int-dot", group.Members, [.. variants],
+            [Pointer(first.Quantized), .. parts.Select(pt => Pointer(pt.Weight)), .. parts.Select(pt => Pointer(pt.Output)), first.Tokens],
+            [first.Quantized, .. parts.Select(pt => pt.Weight)], [.. parts.Select(pt => pt.Output)]);
+        _launchCondition = outer;
+        group.IntDotServes = serves;
     }
 
     /// <summary>The bias row of a split-K reduction epilogue that is a lone Add of a row vector, else null.</summary>
@@ -384,6 +418,7 @@ internal sealed partial class GraphLowerer
         if (_multiGemmOf.TryGetValue(matmul, out var group) && ++group.Lowered == group.Members.Count)
         {
             EmitMultiMatvec(group);
+            EmitIntDotMultiMatvec(group);
             EmitNativeF16TallMultiGemm(group);
             EmitNativeFp8TallMultiGemm(group);
             EmitNativeFp4MultiGemm(group);

@@ -6,7 +6,8 @@ namespace Sharplight.AspNetCore;
 /// <c>System.Diagnostics.Metrics</c> instruments of the API layer (meter <see cref="MeterName"/>), for OpenTelemetry or
 /// <c>dotnet-counters</c>: requests, tokens and latency per API, model and scope. Tags: <c>sharplight.api</c> (the operation, <see cref="SharplightApiNames"/>),
 /// <c>sharplight.model</c> (the alias), <c>sharplight.scope</c> (empty for the default scope), <c>http.response.status_code</c>
-/// (requests and duration) and <c>sharplight.token.type</c> (<c>input</c>, <c>cached_input</c>, <c>output</c>).
+/// (requests and duration), <c>sharplight.token.type</c> (<c>input</c>, <c>cached_input</c>, <c>output</c>) and <c>sharplight.audio.direction</c>
+/// (<c>input</c>, <c>output</c>: seconds of audio of speech requests).
 /// </summary>
 public sealed class SharplightServerMetrics : IDisposable
 {
@@ -17,6 +18,7 @@ public sealed class SharplightServerMetrics : IDisposable
     private readonly bool _ownsMeter;
     private readonly Counter<long> _requests;
     private readonly Counter<long> _tokens;
+    private readonly Counter<double> _audio;
     private readonly Histogram<double> _duration;
     private readonly Histogram<double> _timeToFirstToken;
 
@@ -28,6 +30,7 @@ public sealed class SharplightServerMetrics : IDisposable
         _meter = meterFactory?.Create(MeterName) ?? new Meter(MeterName);
         _requests = _meter.CreateCounter<long>("sharplight.server.requests", "{request}", "API requests completed.");
         _tokens = _meter.CreateCounter<long>("sharplight.server.tokens", "{token}", "Tokens processed, by type (input, cached_input, output).");
+        _audio = _meter.CreateCounter<double>("sharplight.server.audio", "s", "Seconds of audio of speech requests, by direction (input, output).");
         _duration = _meter.CreateHistogram<double>("sharplight.server.request.duration", "s", "Time from the request reaching the endpoint to the end of the response.");
         _timeToFirstToken = _meter.CreateHistogram<double>("sharplight.server.time_to_first_token", "s", "Time to the first generated token of streamed responses.");
     }
@@ -51,6 +54,8 @@ public sealed class SharplightServerMetrics : IDisposable
         AddTokens(usage.InputTokens, "input", api, model, scope);
         AddTokens(usage.CachedInputTokens, "cached_input", api, model, scope);
         AddTokens(usage.OutputTokens, "output", api, model, scope);
+        AddAudio(usage.InputAudioSeconds, "input", api, model, scope);
+        AddAudio(usage.OutputAudioSeconds, "output", api, model, scope);
     }
 
     /// <summary>Disposes the meter when it is not the factory's.</summary>
@@ -59,6 +64,14 @@ public sealed class SharplightServerMetrics : IDisposable
         if (_ownsMeter)
         {
             _meter.Dispose();
+        }
+    }
+
+    private void AddAudio(double seconds, string direction, KeyValuePair<string, object?> api, KeyValuePair<string, object?> model, KeyValuePair<string, object?> scope)
+    {
+        if (seconds > 0)
+        {
+            _audio.Add(seconds, api, model, scope, new KeyValuePair<string, object?>("sharplight.audio.direction", direction));
         }
     }
 

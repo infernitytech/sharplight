@@ -204,12 +204,17 @@ internal sealed partial class GraphLowerer
     /// Emits the activation quantization and the integer-dot matvec launches of a matmul (or of a dual matmul when
     /// <paramref name="weights"/> holds two matrices), both conditioned on the row count being in the int-dot range.
     /// <paramref name="compile"/> builds the matvec entry from its macros (library or generated dual or store-epilogue source);
-    /// <paramref name="epilogueArgs"/> are the tensors a store epilogue reads (<c>e0</c> .. <c>e2</c>).
+    /// <paramref name="epilogueArgs"/> are the tensors a store epilogue reads (<c>e0</c> .. <c>e2</c>). With <paramref name="member"/>
+    /// (a plain single matmul), the launch is recorded for the multi-output int-dot matvec of the matmul's group, if it has one
+    /// (<see cref="NoteIntDotMultiPart"/>), and skips the bindings that launch serves.
     /// </summary>
     private void EmitIntDotMatvec(string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead, TensorRef[] weights, TensorRef y,
-        long n, long k, Func<Dictionary<string, string>, CompiledKernel> compile, TensorRef[]? epilogueArgs = null, long? yStride = null)
+        long n, long k, Func<Dictionary<string, string>, CompiledKernel> compile, TensorRef[]? epilogueArgs = null, long? yStride = null, Node? member = null)
     {
         epilogueArgs ??= [];
+        var group = member is not null && weights.Length == 1 && epilogueArgs.Length == 0 && rowsPerLead == 1 && _multiGemmOf.TryGetValue(member, out var g)
+            ? g : null;
+        var buckets = new Dictionary<int, (Dictionary<string, string> Macros, int Subgroups, Func<Bindings, bool> Selects)>();
         var w = weights[0];
         long minRows = IntDotFirstRow(w.Type);
         Func<Bindings, long> rows = b => Rows(b, x) * rowsPerLead;
@@ -256,7 +261,18 @@ internal sealed partial class GraphLowerer
             long rowsPerWorkgroup = layout.LanesPerRow < _opt.SubgroupSize
                 ? layout.Subgroups * (_opt.SubgroupSize / layout.LanesPerRow) * layout.Rows
                 : layout.Rows;
+            int previous = variants.Count == 0 ? 0 : s_intDotColumnBuckets[Array.IndexOf(s_intDotColumnBuckets, columns) - 1];
+            if (group is not null && layout.Rows == 1 && layout.LanesPerRow == _opt.SubgroupSize && columns <= MultiMatvecMaxRows)
+            {
+                buckets[columns] = (macros, layout.Subgroups, b => InRange(b) && rows(b) <= bucket && rows(b) > previous);
+            }
+
             variants.Add(new KernelVariant(b => InRange(b) && rows(b) <= bucket, compile(macros), _ => new Grid(Grid.Div(n, rowsPerWorkgroup))));
+        }
+
+        if (group is not null && NoteIntDotMultiPart(group, member!, quantized, w, y, yStride ?? n, buckets, TokenArg(x, rowsPerLead)))
+        {
+            variants = [.. variants.Select(v => v with { When = b => v.When(b) && !(group.IntDotServes?.Invoke(b) ?? false) })];
         }
 
         Emit($"{label} int-dot", nodes, variants,

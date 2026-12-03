@@ -94,6 +94,8 @@ internal static class AudioConversationApi
             audio = ServerAudioFiles.Decode(http, buffer);
         }
 
+        var usage = SharplightRequestFeature.Of(http);
+        usage?.AddInputAudio(audio.Duration);
         var (slot, lease) = await AcquireAsync(http, models, form["model"].FirstOrDefault());
         SpeechConversationResult result;
         using (lease)
@@ -101,6 +103,8 @@ internal static class AudioConversationApi
         {
             result = await slot.Client.RespondAsync(audio, options, http.RequestAborted);
         }
+
+        usage?.AddOutputAudio(result.Audio.Duration);
 
         byte[] wav = ServerAudioFiles.Wav(http, result.Audio);
         if (format == "wav")
@@ -157,7 +161,10 @@ internal static class AudioConversationApi
             SharplightRequestFeature.Of(http)?.MarkStreaming();
             string? protocol = http.WebSockets.WebSocketRequestedProtocols.Contains(Subprotocol) ? Subprotocol : null;
             using var socket = await http.WebSockets.AcceptWebSocketAsync(protocol);
-            var session = new LiveConversation(socket, client, options, inputFormat, outputFormat, rate, binaryAudio, models.MaxConversationDuration, http.RequestAborted);
+            var session = new LiveConversation(socket, client, options, inputFormat, outputFormat, rate, binaryAudio, models.MaxConversationDuration, http.RequestAborted)
+            {
+                Usage = SharplightRequestFeature.Of(http),
+            };
             await session.RunAsync(new JsonObject
             {
                 ["model"] = SharplightRequestFeature.Of(http)?.Model ?? Get("model") ?? client.Metadata.ModelName,
@@ -319,6 +326,7 @@ internal static class AudioConversationApi
             var end = TimeSpan.Zero;
             await foreach (var update in client.RespondStreamingAsync(Input.ReadAllAsync(cancellationToken), options, cancellationToken))
             {
+                Usage?.AddOutputAudio(update.Audio.Duration);
                 var audio = Encode(update.Audio.ToMono().Samples.Span, outputFormat);
                 if (binaryAudio)
                 {
