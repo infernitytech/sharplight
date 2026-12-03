@@ -1,3 +1,4 @@
 e4b-q4_k_m	sharplight-metal	unsloth/gemma-4-E4B-it-GGUF	gemma-4-E4B-it-Q4_K_M.gguf
 e4b-q4_k_m	llama-metal	unsloth/gemma-4-E4B-it-GGUF	gemma-4-E4B-it-Q4_K_M.gguf
 e4b-mlx-4bit	vllm-metal	lmstudio-community/gemma-4-E4B-it-MLX-4bit	-
+e4b-w4a16	sharplight-metal	google/gemma-4-E4B-it-qat-w4a16-ct	-
