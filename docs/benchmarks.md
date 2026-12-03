@@ -35497,7 +35497,7 @@ f16; against the CPU with f32-exact activations) and `bench/results/s908/` (`ab.
 
 RTX 5090 (32 GB, 170 SMs; machine 9031898e6dc8), CUDA provider, vLLM 0.33 from `~/.venvs/vllm`. Raw output in
 [`bench/results/s1109/`](../bench/results/s1109). §333 measured the gap on the RTX PRO 6000; the 27B does not fit this card, so the
-Qwen3.8-27B-FP8 numbers below are its shapes in isolation (#1179 re-measures both models on the RTX PRO 6000).
+Qwen3.8-27B-FP8 numbers below are its shapes in isolation (#1179 re-measures both models on the RTX PRO 6000: §357).
 
 **Why the dual and q / k / v products ran `gemm_fp8_native`.** §84 kept the dual gate / up pair off `gemm_fp8_decode.cu` (slower on the
 RTX PRO 4500's 82 SMs: one row fragment of each matrix per warp), and the q / k / v multi-output group had no form of it at all, so
@@ -36432,4 +36432,110 @@ stays the A/B override. Tests: `DeltaChunkPartsTests` (the rule on f32 / bf16 / 
 PplBench <model> --provider cuda --text wikitext2_test.txt --seq 8192 --chunk 2048 --tokens 65536 --dump q08_pN.f16   # 35B-A3B: --chunk 512 --tokens 32768
 python bench/results/s1228/cmp.py q08_p2.f16 q08_p1.f16 248320 8192
 BatchBench ~/models/hf/Qwen3.5-0.8B --provider cuda --slots 16 --ctx 640 --depth 256 --batch 2048 --modes greedy --reps 5 --mixed 0+256x8 --profile 0
+```
+
+## 357. FP8 decode GEMMs at 9-16 rows on the RTX PRO 6000 (#1179, follow-up of §345 / §333): Qwen3-8B-FP8 GEMMs 171.5 → 140.9 µs per layer at 16 rows (~1.37 TB/s, vLLM's CUTLASS blockwise ~1.31), Qwen3.8-27B-FP8 20.7 → 17.8 ms per step (vLLM 18.0); decode steps at 9-16 rows −13 to −25 %; 16-stream serving 0.92 → 1.09x (8B) and 0.86 → 1.00x (27B) of vLLM 0.33; `Fp8DecodeConfig` within 1.5 % of the best configuration on 188 SMs except [4096 → 4096] (3 %), unchanged (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+§345 measured #1109 on the RTX 5090; the 27B does not fit that card. This is both models on fedora-blackwell (RTX PRO 6000 Blackwell
+Max-Q, 96 GB, 188 SMs, 300 W). Main at 4d3486a2d (Release BatchBench and CLI; #1228's one-part delta rule is not in it); "before" is
+c4958e3df^1, main just before the #1109 merge (for the 27B it also lacks #1117 / #1214 and the like: 1,094 → 998 dispatches per step).
+vLLM 0.33.0 in `~/.venvs/vllm` with `--gpu-memory-utilization 0.6` as in §333; the vLLM per-kernel profiles are §333's
+(`bench/results/s1021/prof/vllm_*_decode16.txt`), not re-taken. Raw data: [`bench/results/s1179/`](../bench/results/s1179) (process names
+other than the engines' replaced by `other`).
+
+### 357.1 Per layer at 16 decode rows
+
+`ROWS=16 ONLY=sl bench/results/s1021/profile.sh` (64 slots, 256 tokens deep, launch minima in µs; §333's build from
+`s1021/prof/sl_*_decode16.txt`; TB/s = FP8 weight bytes / minimum):
+
+| launch | §333 (2418dc73) | **now** | now TB/s |
+|---|---:|---:|---:|
+| 8B `matmul2 [4096→12288]x2 fused[Silu,Mul]` | 92.9 (`gemm_fp8_native`) | **70.5** (`gemm_fp8_decode`) | 1.43 |
+| 8B `matmul [12288→4096]` | 36.7 | 36.3 | 1.39 |
+| 8B `matmul multi [4096→4096+1024+1024]` | 28.1 (`gemm_fp8_native`) | **20.0** (`gemm_fp8_decode`, `MULTI`) | 1.26 |
+| 8B `matmul [4096→4096]` | 13.8 | 14.1 | 1.19 |
+| **8B sum (193 MB)** | 171.5 (1.13 TB/s) | **140.9 (1.37 TB/s)** | |
+| 27B `matmul2 [5120→17408]x2 fused[Silu,Mul]` (64 layers) | 144.2 | **119.4** | 1.49 |
+| 27B `matmul [17408→5120]` (64) | 60.5 | 60.5 | 1.47 |
+| 27B GDN in-projection `multi [5120→10240+6144]` (48) | 72.1 | **58.3** | 1.44 |
+| 27B attention q / k / v `multi [5120→12288+1024+1024]` (16) | 69.3 | **54.4** | 1.35 |
+| 27B `matmul [6144→5120]` (64) | 23.7 | 23.7 | 1.33 |
+
+Per step (profile totals / 20 steps, means of the serialized launches): 8B FP8 GEMMs 6.57 → **5.34 ms** against vLLM's
+`cutlass_3x_gemm_fp8_blockwise` 5.32 ms (36.9 µs per call, ~1.31 TB/s of the same 193 MB per layer); 27B 20.66 → **17.80 ms** against
+vLLM's 18.0 ms. The target of the issue (≥ 1.3 TB/s) holds for every product of K ≥ 5120 and for the 8B's gate / up and down; the
+small 8B q / k / v and o products (25 / 17 MB) stay at 1.19-1.26 TB/s, as on the 5090. The two 8B shapes the issue named "worse than
+main" moved by +0.3 / −0.4 µs (o / down), within the run-to-run spread of the minima (a second 8B profile:
+`prof/sl_qwen3-8b-fp8_decode16_rerun.txt`, 70.4 / 36.1 / 19.7 / 14.3 µs).
+
+### 357.2 Kernel configurations on 188 SMs
+
+`bench/s84_fp8dec/run.sh` at 16 rows, `-DUNCAPPED`, back to back over ≥ 1 GB of weight copies, RF 2 / 4 x KS 2 / 4 / 8 / 16, RT 1
+(`harness/sweep_t16.txt`; KS 16 does not divide K 5120's 40 or K 17408's 136 blocks, so those cells are not valid). Read ceiling of
+this card 1.56 TB/s at 100 MB (`bw.cu`, `harness/bw_100mb.txt`; the 5090's was 1.60):
+
+| shape (K → N) | `Fp8DecodeConfig` (RF 4, KS 8) | best valid | best's config |
+|---|---:|---:|---|
+| gate / up 4096 → 2 x 12288 | 69.9 | 69.7 | RF 2, KS 4 / 16 |
+| gate / up 5120 → 2 x 17408 | **118.3** | 118.3 | |
+| down 12288 → 4096 | **35.6** | 35.6 | |
+| down 17408 → 5120 | **60.4** | 60.4 | |
+| o 4096 → 4096 | 13.4 (3 repeats 13.3-13.4) | 12.9-13.0 | RF 2, KS 4 |
+| o 6144 → 5120 | **22.7** | 22.7 | |
+| q / k / v 4096 → 6144 (as one matrix) | 18.5 | 18.3 | RF 2, KS 4 |
+| in-projection 5120 → 16384 | 56.7 | 56.4 | RF 4, KS 4 |
+| attention q / k / v 5120 → 14336 | 51.8 | 51.0 | RF 2, KS 8 |
+
+The rule picks the best or within 1.5 % of it everywhere except the 8B's [4096 → 4096] o projection, where two fragments with a split
+of 4 (128 blocks on 188 SMs instead of 64) are 0.4 µs faster, as on the 5090 (§345: 12.3 against 12.8). That is 15 µs of a 6.8 ms step
+(0.2 %), and no structural rule separates it from [12288 → 4096] (also 64 blocks, where four fragments win), so `Fp8DecodeConfig`
+stays as it is.
+
+### 357.3 Decode steps (BatchBench without profiling, GPU ms min of two alternated runs per build; `steps/`)
+
+| rows | 8B before #1109 | **8B now** | 27B before | **27B now** |
+|---:|---:|---:|---:|---:|
+| 9 | 8.79 / 8.80 | **6.55** / 7.04 | 26.41 / 27.01 | **21.20 / 21.22** |
+| 12 | 8.23 / 8.95 | **6.70 / 6.69** | 26.63 / 26.86 | **22.02 / 22.03** |
+| 16 | 7.89 / 7.90 | **6.85 / 6.82** | 26.38 / 26.68 | **22.94 / 23.16** |
+| 24 | 7.84 / 7.92 | 8.00 / 7.99 | 27.25 / 27.30 | 29.73 / 27.14 |
+| 32 | 8.38 / 8.38 | 8.40 / 8.37 | 28.68 / 28.81 | 28.64 / 28.68 |
+
+`BatchBench --slots 64 --ctx 512 --depth 256 --sizes 9,12,16,24,32 --modes greedy --reps 20 --text`. As on the 5090, the old 9-12-row
+steps were slower than 16-24 (32-row token tiles padding 9 rows); now 9-16 rows are the fastest. Against vLLM's 16-row steps from
+§333 (annotated range, no LM head): 8B 6.82-6.85 ms with our 0.77 ms LM head against 7.16 ms; 27B 22.94-23.16 with a 1.64 ms LM head
+against 22.37 ms. The 27B's "before" column also lacks the later hybrid-layer changes; the 9-16-row FP8 GEMMs account for 2.9 of its
+~3.5-4.5 ms. 24 / 32 rows do not run #1109's paths (17-32 rows stay on `gemm_fp8_native`'s tiles); the 8B's 24-row step is 1-2 %
+slower in both runs, which this issue does not explain. The step line in `prof/sl_qwen3-8b-fp8_decode16.txt` (7.88 ms) is from the
+first run after the build; the rerun gives 6.78.
+
+### 357.4 Serving at 16 streams (`bench/s234_gate.sh serve`, closed loop, ~250-token prompts, 128 output tokens, 3 rounds per server, two passes with the engine order reversed)
+
+| model | Sharplight tok/s | vLLM tok/s | **ratio** | SL TTFT / ITL p50 / p99 | vLLM TTFT / ITL p50 / p99 | §333 | §351 |
+|---|---|---|---:|---|---|---:|---:|
+| Qwen3-8B-FP8 | 1874 / 1904 / 1884 / 1817 / 1806 / 1805 | 1757 / 1715 / 1559 / 1728 / 1660 / 1685 | **1.09** | 65 / 7.3 / 33.7 | 154 / 8.0 / 10.5 | 0.92 | |
+| Qwen3.8-27B-FP8 | 568 / 555 / 533 / 548 / 545 / 543 | 554 / 540 / 542 / 560 / 552 / 538 | **1.00** | 218 / 24.0 / 121.5 | 587 / 24.6 / 27.8 | 0.86 | 0.98 |
+
+Per pass: 8B 1.10 / 1.07, 27B 1.02 / 0.99. The 8B's vLLM cells ran with 5.0-5.5 % mean foreign SM use (the desktop's compositor,
+just under the gate's 6 %), the Sharplight cells with 0.3-3.1 % (one Sharplight try at 10.7 % went to `serve_b/disturbed/`); that may
+cost vLLM a few percent here (§333 had 1728-1788 tok/s for it), so the 8B ratio is 1.0-1.1x rather than exactly 1.09. Sharplight's
+own 8B throughput moved 1607-1621 → 1805-1904 tok/s since §333 (ITL p50 8.5 → 7.3 ms), the decode-step gain of §357.3. The 27B's
+Sharplight ITL p99 (99.8-123.7 ms) and TTFT (194-237 ms) are above §351's (69.5 / 138) at the same throughput: the prompt steps
+between decode steps, #1024's subject. Text check (16 batched requests against single ones): no garbage on either engine; identical
+texts Sharplight 12 + 10 / 16 (8B), 7 + 7 / 16 (27B), vLLM 16 + 16 / 16 (8B), 6 / 16 (27B; the first pass's vLLM 27B cell ended with
+rc 130 after its three rounds, before the text check).
+
+### 357.5 Reproduce
+
+```bash
+dotnet build bench/BatchBench -c Release; dotnet build samples/Sharplight.Cli -c Release
+for m in qwen3-8b-fp8=$HOME/models/hfsnap/Qwen3-8B-FP8 qwen38-27b-fp8=$HOME/models/hf/Qwen3.8-27B-FP8; do
+  OUT=bench/results/s1179/prof ONLY=sl ROWS=16 bench/results/s1021/profile.sh ${m%%=*} ${m#*=}; done
+git worktree add --detach $SHARPLIGHT_SCRATCH/before c4958e3df^1 && (cd $SHARPLIGHT_SCRATCH/before && dotnet build bench/BatchBench -c Release)
+BatchBench <dir> --provider cuda --slots 64 --ctx 512 --depth 256 --sizes 9,12,16,24,32 --modes greedy --reps 20 --text   # both builds, alternated
+BIN_DIR=$SHARPLIGHT_SCRATCH/s84bin bench/s84_fp8dec/run.sh "4096,4096,0,16,-DUNCAPPED:-DF8D_RF=2:-DF8D_KS=4:-DF8D_RT=1 ..."   # every shape x RF 2 / 4 x KS 2-16
+export OUT_ROOT=$PWD/bench/results/s1179 MAX_LOAD=16 CONCS=16 VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6" \
+  MODELS="qwen3-8b-fp8 qwen38-27b-fp8=$HOME/models/hf/Qwen3.8-27B-FP8"
+bench/s234_gate.sh serve serve; ENGINES="vllm sharplight" bench/s234_gate.sh serve serve_b
+python3 bench/s1021_summarize.py bench/results/s1179/serve bench/results/s1179/serve_b
 ```
