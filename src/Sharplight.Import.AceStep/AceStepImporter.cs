@@ -20,7 +20,7 @@ namespace Sharplight.Import.AceStep;
 /// the base and SFT variants need classifier-free guidance.</para>
 /// <para>Register with <c>services.AddAceStepImporter()</c> so that the <see cref="ModelLoader"/> opens the folders, or call <see cref="Open"/>.</para>
 /// </remarks>
-public sealed class AceStepImporter : IModelImporter
+internal sealed class AceStepImporter : IModelImporter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "acestep";
@@ -37,14 +37,11 @@ public sealed class AceStepImporter : IModelImporter
     public bool CanOpen(string path) => Directory.Exists(path) && FindTransformer(path) is not null && Directory.Exists(Path.Combine(path, "vae"))
         && FindTextEncoder(path) is not null;
 
-    /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
-
     /// <summary>Opens an ACE-Step 1.5 checkpoint folder.</summary>
     /// <param name="path">The folder with the diffusion transformer, <c>vae</c> and text encoder subfolders.</param>
     /// <exception cref="InvalidDataException">The folder is not an ACE-Step checkpoint.</exception>
     /// <exception cref="NotSupportedException">The transformer is not the distilled variant.</exception>
-    public static ModelSource Open(string path)
+    public ModelSource Open(string path)
     {
         string transformer = FindTransformer(path) ?? throw new InvalidDataException($"'{path}' has no ACE-Step diffusion transformer folder.");
         string textDir = FindTextEncoder(path) ?? throw new InvalidDataException($"'{path}' has no Qwen3 text encoder folder.");

@@ -26,14 +26,11 @@ public sealed partial class WhisperCppImporter : IModelImporter
     /// <remarks>True when <paramref name="path"/> is an existing file starting with the ggml magic of whisper.cpp model files.</remarks>
     public bool CanOpen(string path) => WhisperCppFile.HasMagic(path);
 
-    /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
-
     /// <summary>Opens a whisper.cpp model file.</summary>
     /// <param name="path">The <c>.bin</c> file.</param>
     /// <exception cref="InvalidDataException">The file is not a well-formed whisper.cpp model.</exception>
     /// <exception cref="NotSupportedException">The model uses a tensor type or layout that is not supported.</exception>
-    public static ModelSource Open(string path)
+    public ModelSource Open(string path)
     {
         var file = WhisperCppFile.Open(path);
         try

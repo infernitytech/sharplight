@@ -22,7 +22,7 @@ namespace Sharplight.Import.Xtts;
 /// [32, 1024]) and <c>voices/{name}/speaker.f32</c> (the decoder's speaker embedding [512]).</para>
 /// <para>Register with <c>services.AddXttsImporter()</c> so that the <see cref="ModelLoader"/> opens XTTS checkpoints, or call <see cref="Open"/>.</para>
 /// </remarks>
-public sealed partial class XttsImporter : IModelImporter
+internal sealed partial class XttsImporter : IModelImporter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "xtts";
@@ -56,9 +56,6 @@ public sealed partial class XttsImporter : IModelImporter
         }
     }
 
-    /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
-
     // Coqui writes Python's bare Infinity / NaN (max_audio_len, max_text_len), which JSON does not have: read them as null.
     private static JsonDocument ReadConfig(string path)
         => JsonDocument.Parse(NonFinite().Replace(File.ReadAllText(Path.Combine(path, "config.json")), "${prefix}null"));
@@ -69,7 +66,7 @@ public sealed partial class XttsImporter : IModelImporter
     /// <summary>Opens an XTTS v2 checkpoint folder.</summary>
     /// <param name="path">The folder.</param>
     /// <exception cref="InvalidDataException">The folder is not an XTTS checkpoint.</exception>
-    public static ModelSource Open(string path)
+    public ModelSource Open(string path)
     {
         using var configDocument = ReadConfig(path);
         var args = configDocument.RootElement.GetProperty("model_args");

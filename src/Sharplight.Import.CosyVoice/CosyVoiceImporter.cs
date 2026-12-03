@@ -24,7 +24,7 @@ namespace Sharplight.Import.CosyVoice;
 /// (<c>&lt;|endofprompt|&gt;</c>, the breath and noise marks, the phoneme tokens) in the release's order.</para>
 /// <para>Register with <c>services.AddCosyVoiceImporter()</c> so that the <see cref="ModelLoader"/> opens CosyVoice folders, or call <see cref="Open"/>.</para>
 /// </remarks>
-public sealed partial class CosyVoiceImporter : IModelImporter
+internal sealed partial class CosyVoiceImporter : IModelImporter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "cosyvoice3";
@@ -44,13 +44,10 @@ public sealed partial class CosyVoiceImporter : IModelImporter
         => Directory.Exists(path) && File.Exists(Path.Combine(path, "cosyvoice3.yaml")) && File.Exists(Path.Combine(path, "llm.pt"))
            && File.Exists(Path.Combine(path, "flow.pt")) && File.Exists(Path.Combine(path, "hift.pt")) && Directory.Exists(Path.Combine(path, TokenizerFolder));
 
-    /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
-
     /// <summary>Opens a Fun-CosyVoice3 release folder.</summary>
     /// <param name="path">The folder.</param>
     /// <exception cref="InvalidDataException">The folder is not a CosyVoice 3 release.</exception>
-    public static ModelSource Open(string path)
+    public ModelSource Open(string path)
     {
         var owned = new List<IDisposable>();
         try

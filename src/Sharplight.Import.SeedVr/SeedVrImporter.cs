@@ -27,13 +27,10 @@ public sealed class SeedVrImporter : IModelImporter
     /// <inheritdoc/>
     public bool CanOpen(string path) => SeedVrFiles.TryLocate(path) is not null;
 
-    /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
-
     /// <summary>Opens a SeedVR2 model folder or DiT file.</summary>
     /// <param name="path">The folder, or the DiT file with the VAE and the text embeddings beside it.</param>
     /// <exception cref="InvalidDataException">The files are missing or are not SeedVR2 checkpoints.</exception>
-    public static ModelSource Open(string path)
+    public ModelSource Open(string path)
     {
         var files = SeedVrFiles.TryLocate(path) ?? throw new InvalidDataException(
             $"'{path}' is not a SeedVR2 model: expected a seedvr2_*.pth / .safetensors DiT, an ema_vae*.pth / .safetensors VAE and pos_emb.pt in one folder.");

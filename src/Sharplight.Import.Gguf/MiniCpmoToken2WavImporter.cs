@@ -11,7 +11,7 @@ namespace Sharplight.Import.Gguf;
 /// <c>n_timesteps</c> fixes the flow's Euler steps). Every file stores float32 tensors; the data are shared zero-copy from the mapped files.
 /// </summary>
 /// <remarks>Opens the folder or any of its five files. Registered by <c>services.AddGgufImporter()</c>.</remarks>
-public sealed class MiniCpmoToken2WavImporter : IModelImporter
+internal sealed class MiniCpmoToken2WavImporter : IModelImporter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "minicpmo_token2wav";
@@ -51,13 +51,10 @@ public sealed class MiniCpmoToken2WavImporter : IModelImporter
     /// <inheritdoc/>
     public bool CanOpen(string path) => Folder(path) is not null;
 
-    /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
-
     /// <summary>Opens the token2wav GGUF set.</summary>
     /// <param name="path">The <c>token2wav-gguf</c> folder or one of its files.</param>
     /// <exception cref="InvalidDataException">A file is missing or not what its name says.</exception>
-    public static ModelSource Open(string path)
+    public ModelSource Open(string path)
     {
         string folder = Folder(path) ?? throw new InvalidDataException($"{path} is not openbmb's token2wav GGUF set (encoder, flow_extra, flow_matching, hifigan2 and prompt_cache .gguf).");
         var owned = new List<IDisposable>();

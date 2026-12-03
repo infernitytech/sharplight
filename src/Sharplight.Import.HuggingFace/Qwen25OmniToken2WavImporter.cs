@@ -37,14 +37,10 @@ public sealed class Qwen25OmniToken2WavImporter(HuggingFaceImportOptions? option
     /// <inheritdoc/>
     public bool CanOpen(string path) => Folder(path) is not null;
 
-    /// <inheritdoc/>
-    public ModelSource Open(string path) => Open(path, options);
-
     /// <summary>Opens the token2wav model of a release folder.</summary>
     /// <param name="path">The folder's <c>spk_dict.pt</c>.</param>
-    /// <param name="options">Import options, or <see langword="null"/> for the defaults.</param>
     /// <exception cref="NotSupportedException">The path is not the <c>spk_dict.pt</c> of a Qwen2.5-Omni folder with token2wav weights.</exception>
-    public static ModelSource Open(string path, HuggingFaceImportOptions? options)
+    public ModelSource Open(string path)
     {
         options ??= HuggingFaceImportOptions.Default;
         string dir = Folder(path) ?? throw new NotSupportedException($"'{path}' is not the {SpeakersFile} of a Qwen2.5-Omni folder (config.json model_type qwen2_5_omni).");

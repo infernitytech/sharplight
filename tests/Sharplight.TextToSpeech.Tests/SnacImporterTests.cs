@@ -12,7 +12,7 @@ public class SnacImporterTests
         var importer = new SnacImporter();
         Assert.True(importer.CanOpen(TtsModels.Snac));
         Assert.True(importer.Priority > 0);
-        var source = SnacImporter.Open(TtsModels.Snac);
+        var source = importer.Open(TtsModels.Snac);
         try
         {
             Assert.Equal("snac", source.Architecture);

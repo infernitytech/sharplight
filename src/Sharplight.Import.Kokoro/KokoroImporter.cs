@@ -43,13 +43,10 @@ public sealed class KokoroImporter : IModelImporter
         return directory is not null && KokoroConfig.Matches(Path.Combine(directory, "config.json")) && CheckpointOf(path, directory) is not null;
     }
 
-    /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
-
     /// <summary>Opens a Kokoro checkpoint.</summary>
     /// <param name="path">The checkpoint directory, or its <c>.pth</c> file.</param>
     /// <exception cref="InvalidDataException">The directory is not a Kokoro checkpoint.</exception>
-    public static ModelSource Open(string path)
+    public ModelSource Open(string path)
     {
         string directory = Directory.Exists(path) ? path : Path.GetDirectoryName(path) ?? ".";
         string checkpoint = CheckpointOf(path, directory) ?? throw new InvalidDataException($"{path}: no Kokoro .pth checkpoint found.");

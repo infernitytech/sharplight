@@ -10,7 +10,7 @@ namespace Sharplight.Import.PyTorch;
 /// canonical <c>rrdbnet</c> model source documented on <c>RrdbNetAdapter</c>; the net scale follows from the input channels of the first convolution
 /// (3: ×4, 12: ×2, 48: ×1, the networks that pixel-unshuffle their input).
 /// </summary>
-public sealed partial class SuperResolutionImporter : IModelImporter
+internal sealed partial class SuperResolutionImporter : IModelImporter
 {
     /// <summary>The format id.</summary>
     public const string FormatName = "esrgan";

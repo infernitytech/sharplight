@@ -50,15 +50,11 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : I
     /// <inheritdoc/>
     public bool CanOpen(string path) => Folder(path) is not null;
 
-    /// <inheritdoc/>
-    public ModelSource Open(string path) => Open(path, options);
-
     /// <summary>Opens a GLiNER model folder (or its weights file).</summary>
     /// <param name="path">The folder holding <c>gliner_config.json</c>, or a weights file inside it.</param>
-    /// <param name="options">Import options, or <see langword="null"/> for the defaults.</param>
     /// <returns>The canonical source; it owns the memory-mapped weights.</returns>
     /// <exception cref="NotSupportedException">The model's span mode, backbone or options are not supported, or its backbone (config or tokenizer) is not found.</exception>
-    public static ModelSource Open(string path, HuggingFaceImportOptions? options)
+    public ModelSource Open(string path)
     {
         options ??= HuggingFaceImportOptions.Default;
         string dir = Folder(path) ?? throw new NotSupportedException($"'{path}' is not a GLiNER model ({ConfigName} with model.safetensors, pytorch_model.bin or model.<dtype>.safetensors).");

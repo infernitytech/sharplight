@@ -57,13 +57,10 @@ public sealed partial class UltralyticsImporter : IModelImporter
         }
     }
 
-    /// <inheritdoc/>
-    ModelSource IModelImporter.Open(string path) => Open(path);
-
     /// <summary>Opens an Ultralytics ONNX export.</summary>
     /// <param name="path">The file.</param>
     /// <exception cref="InvalidDataException">The file is not an Ultralytics export.</exception>
-    public static ModelSource Open(string path)
+    public ModelSource Open(string path)
     {
         var onnx = OnnxImporter.Open(path);
         try

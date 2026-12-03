@@ -26,7 +26,7 @@ public sealed class WhisperCppVocabularyTests
             Assert.Skip($"{binPath} or {hfPath} is missing.");
         }
 
-        var bin = WhisperCppImporter.Open(binPath);
+        var bin = new WhisperCppImporter().Open(binPath);
         var hf = Import.HuggingFace.HuggingFaceImporter.Open(hfPath);
         try
         {
