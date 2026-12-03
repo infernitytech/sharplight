@@ -143,6 +143,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `PYTHONPATH=gguf-py`) with `llamacpp-ref/` (`llama-tts --temp 0 -ctk f32 -ctv f32 -fa off`; an f16 KV cache alone moves temperature-0 audio by 0.5 relative RMS, so
   compare frame counts, first frames and loudness, not whole waveforms); artifact `models/pocket-tts-gguf-issue-737.tar.gz` (into `~/models/tts`). Speech gen projectors share `clip` with vision mmprojs: `ClipGgufMapping.ForLayout` routes them,
   `GgufImporter.FindCompanions` finds them beside the text GGUF (`s_genProjectors`; of several pairs in one folder, the projector name sharing the longest prefix).
+  Voice cloning (#739, `PocketTtsCloningTests`): the gated `kyutai/pocket-tts` is not readable with our token; the human-approved stand-in is the CC-BY-4.0 re-upload
+  `3podi/pocket-tts-complete` (`tts_b6369a24_complete.safetensors` = b6369a24 with the encoder, f16; package config `english_2026-01`) as
+  `~/models/tts/pocket-tts-cloning/languages/english_2026-01/model.safetensors` + the public root `tokenizer.json` (Mac mini; artifact `models/pocket-tts-cloning-issue-739.tar.gz`,
+  with the reference case `pocket-tts-ref/clone`). The public release zeroes only the SEANet encoder and encoder transformer (speaker projection and downsampling are real), so the
+  importer tests the encoder bytes. Reference: `make_pocket_tts_reference.py out text voice.wav seed "" <config.yaml> 10` with a copy of `english_2026-01.yaml` whose
+  `weights_path` is a local file without `mimi.quantizer.input_proj.weight` (the package loads strictly). Free running with a cloned voice drifts from the reference after ~20
+  frames (f32 rounding amplifies ~10x per 2-3 frames; teacher forced it agrees to 1e-6), so compare early frames and the frame count.
+  `PocketTtsImporter.FormatName` is the kebab-case format id (`pocket-tts`, #1089); the architecture and metadata prefix stay `pockettts` (#739 fixed an import that used the format id).
 
 - Qwen3-TTS GGUF pair (#821, `Qwen3TtsGgufTests`, docs/model-support.md 12): `~/models/tts/qwen3-tts-gguf` (0.6B CustomVoice + Base, b12774 `convert_hf_to_gguf.py
   --outtype f32 [--mmproj]`; the CustomVoice mmproj needs `tools/qwen3-tts-gguf/convert_qwen3tts_mmproj.py`, llama.cpp's converter expects a speaker encoder) with

@@ -283,10 +283,11 @@ internal sealed class KvWindowBlocks
 
     /// <summary>
     /// Marks the slot's held window blocks that a continuation at any block boundary in [<paramref name="from"/>, <paramref name="to"/>]
-    /// reads (<see cref="KvBlockPool.Keep"/>): once trimmed they stay cached after every other cached window block, so a later prompt that
-    /// shares the context up to such a boundary still finds its window (<see cref="Reaches"/>) when its own context went on far beyond it.
+    /// reads (<see cref="KvBlockPool.Keep"/>): once trimmed they stay cached after the unmarked cached window blocks (<paramref name="firm"/>:
+    /// after the plainly marked ones too), so a later prompt that shares the context up to such a boundary still finds its window
+    /// (<see cref="Reaches"/>) when its own context went on far beyond it.
     /// </summary>
-    public void Keep(int slot, long from, long to)
+    public void Keep(int slot, long from, long to, bool firm = true)
     {
         long first = (Math.Max(0, from) + BlockSize - 1) / BlockSize;
         long last = Math.Max(0, to) / BlockSize;
@@ -305,10 +306,13 @@ internal sealed class KvWindowBlocks
         {
             if (list[j] != None)
             {
-                _pool.Keep(list[j]);
+                _pool.Keep(list[j], firm);
             }
         }
     }
+
+    /// <summary>Turns the firm marks of the cached window blocks into plain ones (<see cref="KvBlockPool.Loosen"/>).</summary>
+    public void Loosen() => _pool.Loosen();
 
     /// <summary>Forgets all published content (see <see cref="KvBlockCache.DropPublished"/>).</summary>
     public void DropPublished() => _pool.UnpublishAll();

@@ -386,6 +386,36 @@ public sealed class WindowKvCacheTests
         Assert.All(rs.Skip(1), r => Assert.True(r.Usage.CachedTokens >= 64, $"cached {r.Usage.CachedTokens}"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BranchInsideThePrompt_AfterAReplyBeyondTheWindow_ReusesTheSharedPrefix(bool earlierRequest)
+    {
+        // #1259 (Gemma 4 12B on Metal, one slot): request A (a system prompt with a schema hint appended, then a user part) gets a reply longer
+        // than the window; request B is the same request without the hint, so it branches inside A's prompt, before the prompt end whose
+        // window blocks were kept. The window blocks at the branch point had left the slot's window during A and were plain cached blocks,
+        // evicted before the kept windows of earlier requests: B found 0 cached tokens and recomputed the whole prompt. The window blocks of
+        // a running prompt now rank above those of earlier requests. One-slot pool: 2 windows of 32 keys + one step of 32 rows (30 blocks).
+        const int window = 32, rows = 32;
+        var d = new FakeBatchDecoder(1, kvBlockSize: BlockSize, kvBlocks: 512, maxBatchTokens: rows, kvWindow: window, windowMargin: 0);
+        d.Script(Loop, loop: true);
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { PrefillChunk = rows });
+        var ct = TestContext.Current.CancellationToken;
+        if (earlierRequest)
+        {
+            // Another conversation before: its prompt end's window stays kept.
+            await e.Submit(Req(new string('x', 100), max: 40), ct).CompleteAsync(ct);
+        }
+
+        string system = new('s', 72), hint = new('h', 12), user = new('u', 16);
+        var a = await e.Submit(Req(system + hint + user, max: 50), ct).CompleteAsync(ct);
+        var b = await e.Submit(Req(system + user, max: 8), ct).CompleteAsync(ct);
+        Assert.Equal(Looped(50), a.Text);
+        Assert.Equal(Looped(8), b.Text);
+        Assert.True(d.PeakWindowBlocksHeld <= d.KvWindowBlocksTotal);
+        Assert.True(b.Usage.CachedTokens >= system.Length - BlockSize, $"B: cached {b.Usage.CachedTokens}");
+    }
+
     [Fact]
     public void KeptBlocks_AreEvictedAfterOtherCachedBlocks()
     {
@@ -412,6 +442,53 @@ public sealed class WindowKvCacheTests
         pool.Release(b[1]);
         Assert.Equal(b[1], pool.Allocate());
         Assert.False(pool.IsKept(b[1]));           // its content (and mark) went with the eviction
+    }
+
+    [Fact]
+    public void FirmlyKeptBlocks_OutlastPlainlyKeptOnes_UntilLoosened()
+    {
+        // #1259: plain marks (the window blocks of a prompt) rank between unmarked blocks and firm ones (prompt ends, shared prefixes);
+        // Loosen turns the firm marks of free blocks into plain ones behind the plainly kept blocks that are free now.
+        var pool = new KvBlockPool(5);
+        int[] b = [.. Enumerable.Range(0, 5).Select(_ => pool.Allocate())];
+        for (int i = 0; i < 5; i++)
+        {
+            pool.Publish(b[i], (UInt128)(200 + i));
+        }
+
+        pool.Keep(b[0], firm: true);
+        pool.Keep(b[1], firm: false);
+        pool.Keep(b[2], firm: false);
+        pool.Keep(b[2], firm: true);              // raised to firm
+        pool.Keep(b[0], firm: false);             // a mark never weakens by Keep
+        foreach (int x in b)
+        {
+            pool.Release(x);
+        }
+
+        Assert.True(pool.IsKeptFirmly(b[0]) && pool.IsKeptFirmly(b[2]) && !pool.IsKeptFirmly(b[1]) && pool.IsKept(b[1]) && !pool.IsKept(b[3]));
+        pool.Loosen();                            // b0, b2 now plainly kept, behind b1
+        Assert.False(pool.IsKeptFirmly(b[0]) || pool.IsKeptFirmly(b[2]));
+        Assert.True(pool.IsKept(b[0]) && pool.IsKept(b[2]));
+        int[] order = [.. Enumerable.Range(0, 5).Select(_ => pool.Allocate())];
+        Assert.Equal([b[3], b[4], b[1], b[0], b[2]], order);
+        Assert.Equal(0, pool.Free);
+
+        // Blocks held while loosening keep their firm mark and go back behind the plain ones.
+        var held = new KvBlockPool(3);
+        int[] h = [held.Allocate(), held.Allocate(), held.Allocate()];
+        for (int i = 0; i < 3; i++)
+        {
+            held.Publish(h[i], (UInt128)(300 + i));
+        }
+
+        held.Keep(h[0], firm: true);
+        held.Keep(h[1], firm: false);
+        held.Loosen();
+        held.Release(h[0]);
+        held.Release(h[1]);
+        held.Release(h[2]);
+        Assert.Equal([h[2], h[1], h[0]], [held.Allocate(), held.Allocate(), held.Allocate()]);
     }
 
     [Fact]

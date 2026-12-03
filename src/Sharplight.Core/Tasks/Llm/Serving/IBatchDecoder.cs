@@ -221,11 +221,20 @@ internal interface IBatchDecoder : IDisposable
     }
     /// <summary>
     /// Window-sized caches (<see cref="KvWindowSlotBlocks"/> &gt; 0): the window blocks that a later prompt continuing the slot's context at a
-    /// block boundary between <paramref name="from"/> and <paramref name="to"/> tokens reads stay cached longest once the slot's window
-    /// leaves them (evicted after every other cached window block), so a prompt end or a shared prefix stays attachable after a long
-    /// continuation. Only published blocks the slot holds are marked.
+    /// block boundary between <paramref name="from"/> and <paramref name="to"/> tokens reads stay cached long once the slot's window
+    /// leaves them (evicted after every unmarked cached window block; <paramref name="firm"/>: after the plainly marked ones too), so a
+    /// prompt end, a shared prefix or a branch inside a prompt stays attachable after a long continuation. Only published blocks the slot
+    /// holds are marked.
     /// </summary>
-    public void KeepKvWindow(int slot, int from, int to)
+    public void KeepKvWindow(int slot, int from, int to, bool firm)
+    {
+    }
+
+    /// <summary>
+    /// Window-sized caches: the firm marks of <see cref="KeepKvWindow"/> on cached (free) window blocks become plain ones, so the windows
+    /// that earlier requests marked rank below those of the prompts admitted from now on (the engine calls it when it admits a prompt).
+    /// </summary>
+    public void LoosenKeptKvWindows()
     {
     }
     /// <summary>Free blocks that still hold published content (counted in <see cref="KvBlocksFree"/>).</summary>

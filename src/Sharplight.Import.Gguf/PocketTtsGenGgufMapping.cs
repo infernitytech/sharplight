@@ -133,8 +133,6 @@ internal sealed partial class PocketTtsGenGgufMapping : IGgufArchitectureMapping
             [a + "flow.dim"] = (int)Dim(Gen + "flow.input_proj.weight", 0),
             [a + "flow.depth"] = Count(g, i => $"{Gen}flow.blk.{i}.norm.weight"),
             [a + "flow.time_conditions"] = Count(g, i => $"{Gen}flow.time.{i}.freqs"),
-            [a + "sampling.temperature"] = 0.3f,
-            [a + "eos_threshold"] = -4f,
             [a + "decode_steps"] = 1,
             [a + "max_chunk_tokens"] = 50,
             [c + "sample_rate"] = SampleRate,
