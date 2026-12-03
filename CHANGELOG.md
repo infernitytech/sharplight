@@ -10,6 +10,9 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Studio credits third-party software (#1243): *Settings > Data and about* lists the libraries Studio ships or is built on (use,
+  license, website) and links the repository's notices; the About dialog has a *Credits* button.
+
 GPU `Dft` FFT above 1024 points (#1172): the workgroup FFT takes every 2 / 3 / 5 / 7-smooth length whose row fits the device's
   workgroup memory (up to 2048 on Metal and llvmpipe, 3072 on NVIDIA) instead of stopping at 1024, so WavTokenizer's 1280-point iSTFT,
   2048-point vocoders and 1500-point ONNX DFTs leave the direct O(L²) kernel.

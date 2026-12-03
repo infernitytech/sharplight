@@ -14,13 +14,16 @@ internal sealed partial class AboutViewModel : ObservableObject
     public const string RepositoryUrl = "https://github.com/infernitytech/sharplight";
 
     private readonly IPlatformServices _platform;
+    private readonly Func<Task>? _showCredits;
 
     /// <param name="platform">Opens the links.</param>
     /// <param name="version">The version the app runs (the update service's current version).</param>
-    public AboutViewModel(IPlatformServices platform, string version)
+    /// <param name="showCredits">Shows the third-party credits (Settings, Data and about); null hides the button.</param>
+    public AboutViewModel(IPlatformServices platform, string version, Func<Task>? showCredits = null)
     {
         _platform = platform;
         Version = version;
+        _showCredits = showCredits;
     }
 
     /// <summary>The application's name.</summary>
@@ -41,6 +44,9 @@ internal sealed partial class AboutViewModel : ObservableObject
     /// <summary>The repository.</summary>
     public string Repository => RepositoryUrl;
 
+    /// <summary>The third-party credits can be shown.</summary>
+    public bool HasCredits => _showCredits is not null;
+
     /// <summary>The dialog is shown.</summary>
     [ObservableProperty]
     public partial bool IsOpen { get; set; }
@@ -53,6 +59,14 @@ internal sealed partial class AboutViewModel : ObservableObject
         {
             _platform.Open(url);
         }
+    }
+
+    /// <summary>Closes the dialog and shows the third-party credits.</summary>
+    [RelayCommand]
+    private Task ShowCreditsAsync()
+    {
+        IsOpen = false;
+        return _showCredits?.Invoke() ?? Task.CompletedTask;
     }
 
     /// <summary>Closes the dialog.</summary>
