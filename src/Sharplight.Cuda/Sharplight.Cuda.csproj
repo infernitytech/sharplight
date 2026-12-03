@@ -16,5 +16,6 @@
     <ProjectReference Include="../Sharplight.Cuda.Blas/Sharplight.Cuda.Blas.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
     <InternalsVisibleTo Include="Sharplight.Cuda.Tests" />
     <InternalsVisibleTo Include="Sharplight.Vulkan.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Families.Tests" />
   </ItemGroup>
 </Project>

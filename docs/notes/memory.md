@@ -101,3 +101,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
 - States and the activation arena are not split (#990, measured in docs/hardware.md): a K/V cache above 1 GiB implies >= 2 · layers GiB
   of KV in total, so the memory budget binds first. The profile devices' `CompileOnlySegment.Buffers` list every buffer a device of that
   profile would allocate (kind, name, bytes): measure buffer sizes for a phone without one there (`PhoneAllocationLimitTests`, Families).
+- Activation estimate (#1153): `PlacementPlanner.EstimateArena` is 1.5x the peak of live intermediate values in graph order
+  (`ActivationLiveness`; views keep their source alive; graph inputs / outputs are separate buffers), 3x with routed experts, at least two
+  largest intermediates. Measured on profile devices (`ActivationEstimateTests`, Families): lowered arena = 1.21-1.33x live (Adreno Vulkan),
+  1.21-1.37x (Apple 10), 1.41-1.43x (RTX 4090 CUDA) for dense Q4_K_M LLMs. When a lowering adds scratch, re-run that test. `Estimate`'s
+  `ActivationBytes` = arena + graph I/O + 256 MiB granule + resident share / 25; `ResolveBatchTokens` bounds rows by the arena alone against
+  `LargestWeightBuffer`, with R = slots logits rows.
