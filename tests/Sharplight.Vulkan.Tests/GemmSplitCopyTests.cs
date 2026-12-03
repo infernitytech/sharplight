@@ -6,7 +6,7 @@ namespace Sharplight.Vulkan.Tests;
 /// <summary>
 /// Split-f16 GEMMs whose output feeds another split-f16 GEMM write it as block-split rows (one scale per 32 values) in their store or
 /// split-K reduction, after the fused epilogue (a transformer / ConvNeXt MLP's GELU), and the reading GEMM applies the block scales per
-/// K step (<c>SHARPLIGHT_GEMM_SPLIT_COPY</c>, #429, CUDA C++): against the CPU on the matvec, split-K and plain GEMM row counts, with the
+/// K step (<c>SHARPLIGHT_GEMM_SPLIT_COPY</c>, #429; CUDA C++ and, #834, Vulkan on NVIDIA): against the CPU on the matvec, split-K and plain GEMM row counts, with the
 /// GELU output also read by an elementwise op or a graph output (the store keeps its f32 rows), and the error against an f64 reference
 /// at most the f32 SIMT GEMMs' (as <see cref="SplitHalfGemmTests"/>), for activations spanning 2^±20 within a row too. Under fast matrix precision
 /// (#835) the rows are block-scaled (hi parts only) and the error stays at TF32's.
