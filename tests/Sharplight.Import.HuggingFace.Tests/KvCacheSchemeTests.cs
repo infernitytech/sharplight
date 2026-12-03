@@ -110,7 +110,7 @@ public sealed class KvCacheSchemeTests
 
         var source = new ModelSource { Format = "test", Architecture = "decoder", Metadata = md, Weights = w };
         options.OptimizeGraphs = false;
-        return TestHost.Loader.Architectures.Build(new ModelSourceSet { Primary = source }, options, log);
+        return TestHost.Loader.Build(new ModelSourceSet { Primary = source }, options, log);
     }
 
     private static IEnumerable<StateDefinition> KvCaches(ModelDefinition definition)
