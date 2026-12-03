@@ -10,6 +10,10 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Gated DeltaNet prompt steps (#1214, docs/notes/gpu-common.md): narrow sibling products of one input (β / α projections) run as one product,
+  and a pre-norm read by fp8 and 16-bit GEMMs writes both activation copies itself (no `quantize_fp8` / `to_f16` launches). Qwen3.5-0.8B-FP8,
+  2,048-row prompt step on an RTX 4090: 414 → 342 launches, β / α + conversions 0.75 → 0.32 ms (profiled); logits bit-identical.
+
 Remote speech synthesizers per request (#1181, docs/api-overview.md "Spoken chat answers"): `SharplightRequestContext.RemoteSynthesizer` lets a resolver
   serve a speech-synthesis name the host does not hold (the enterprise server's cluster: a replica on another node) for chat audio output and
   `/v1/audio/speech`.

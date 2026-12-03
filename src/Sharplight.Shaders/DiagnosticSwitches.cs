@@ -1192,6 +1192,13 @@ internal static class DiagnosticSwitches
     public static bool NormGroupedCopy { get; } = IsNotZero("SHARPLIGHT_NORM_GROUPED_COPY");
 
     /// <summary>
+    /// Whether a row norm read by fp8 GEMMs and f16 tensor-core GEMMs at once writes the E4M3 rows of the former and the f16 copy of the
+    /// latter at prefill sizes (#1214: a gated DeltaNet layer's pre-norm; <c>SHARPLIGHT_NORM_MIXED_COPIES=0</c>: the readers convert
+    /// the f32 rows themselves).
+    /// </summary>
+    public static bool NormMixedCopies { get; } = IsNotZero("SHARPLIGHT_NORM_MIXED_COPIES");
+
+    /// <summary>
     /// Fewest output rows from which a dense Conv1d runs as an im2col copy and the GEMMs (#939; <c>SHARPLIGHT_CONV1D_GEMM_MIN_ROWS</c>,
     /// 0 = never, unset = the lowering's default).
     /// </summary>
