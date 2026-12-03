@@ -167,7 +167,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   results (`GlinerTests.Batched_texts_give_the_entities_of_one_by_one`). `.slm` files with packaged graphs from before #1015 lack the new inputs.
 
 - Span scoring (decision models, `ISpanScorer`, #1086): HTTP `POST /v1/score/spans` (#1115, `SpanScoringApi`) takes the prompt as segments in the
-  model's own format (no server-side prompt builder; llama.cpp's typed `/v1/systemone` renders its own). Not `/v1/score`: vLLM uses that for
+  model's own format. Typed questions (#1150): `DecisionPrompts` renders llama.cpp-style `{state, questions}` per `DecisionPromptFormat` (Clef /
+  Decision 2.0, from `span_head_type`); its spec is llama.cpp's `conversion/clef.py` / `vllm_decision2.py` "systemone" templates and
+  `tools/server/server-decision.cpp` (option order, validation, confidence; b12774 source in `~/src/llama.cpp-b12774` on the Mac mini), served as
+  `POST /v1/systemone` (`DecisionApi`). Tests: Families.Tests `DecisionPromptTests` (token ids of the tiny models' reference prompts; the tiny
+  models come from `tests/Sharplight.Families.Tests/tools/mk_tiny_{clef,vllm_decision2}.py` with the repos' `joint_schema_model.py` /
+  `decision2/_vendor/dev2model` and the Qwen3.5-0.8B / Qwen3-0.6B tokenizers in `~/models/hf`, transformers 5.25: `~/venvs/diffusers` on the
+  Mac mini), Serving.Tests `DecisionApiTests`. Not calibrated yet: llama.cpp applies `decision.temperature.*` and Decision 2.0's
+  `decision.score_bias.*`, which the importers drop. Not `/v1/score`: vLLM uses that for
   cross-encoder pairs. Structure errors (no question, a question without options) are checked before the scorer runs, with the
   association rule of `SpanScorerClient.Encode`. Tests: Serving.Tests `SpanScoringApiTests` (`FakeSpanScorer`).
   #833: catalog entries for the four v2.1 releases install the backbone's config.json + spm.model as a `besideVariantFolder` companion (sibling folder

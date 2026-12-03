@@ -177,7 +177,7 @@ public static class SharplightServerServiceCollectionExtensions
             return services;
         }
 
-        /// <summary>Serves <paramref name="scorer"/> (a decision model) on <c>/v1/score/spans</c> under <paramref name="name"/> (default: its own name).</summary>
+        /// <summary>Serves <paramref name="scorer"/> (a decision model) on <c>/v1/score/spans</c> and <c>/v1/systemone</c> under <paramref name="name"/> (default: its own name).</summary>
         /// <param name="scorer">The span scorer; the caller keeps ownership.</param>
         /// <param name="name">The model name clients request, or <see langword="null"/> for the scorer's name.</param>
         /// <param name="configure">Adjusts the registered <see cref="SpanScoringApiOptions"/> (default model, limits), or <see langword="null"/>.</param>

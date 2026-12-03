@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -23,7 +24,8 @@ namespace Sharplight.Studio.ViewModels.Classify;
 /// optionally several at once (multi-label) through a hypothesis template, and classifies with the labels of its own head when there are no
 /// candidates; token classification shows the text with its entities highlighted, a list of them (label, text, confidence, character range) and an
 /// aggregation choice; entity extraction (GLiNER) finds the entities of the types the user names (threshold, nested, several types per span) and shows
-/// them the same way. Results export as JSON. Built from the shared inference blocks.
+/// them the same way; a GLiNER bi-encoder (<see cref="IEntityExtractor.PrecomputesEntityTypes"/>) gets a hint that its entity types are encoded once
+/// and reused. Results export as JSON. Built from the shared inference blocks.
 /// </summary>
 internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
 {
@@ -35,7 +37,14 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
     /// <summary>The entity types the box starts with.</summary>
     internal const string DefaultEntityTypes = "person, organization, location, date";
 
+    /// <summary>The hint shown in entity mode when the model is a GLiNER bi-encoder.</summary>
+    internal const string BiEncoderHint = "Bi-encoder: the entity types are encoded once, apart from the text, and reused while they stay the same, so further runs only read the text.";
+
     private ClassificationResultFile? _file;
+
+    // What the entity extractor of a model reported for PrecomputesEntityTypes (learned from a lease of the loaded model, never by loading it).
+    private readonly ConditionalWeakTable<ILoadedModel, StrongBox<bool>> _precomputes = [];
+    private ILoadedModel? _probing;
 
     /// <param name="services">The services.</param>
     /// <param name="navigator">Moves to the library and Discover.</param>
@@ -75,6 +84,18 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
 
     /// <summary>The entity types box is shown (an entity extraction model).</summary>
     public bool ShowEntityTypes => Mode == ClassifyMode.Entities;
+
+    /// <summary>
+    /// The chosen entity extraction model is a GLiNER bi-encoder (<see cref="IEntityExtractor.PrecomputesEntityTypes"/>): it encodes the entity types
+    /// apart from the text and its client keeps their embeddings, so <see cref="BiEncoderHint"/> is shown. Known once the model is loaded.
+    /// </summary>
+    public bool ShowBiEncoderHint => Mode == ClassifyMode.Entities && SelectedModel is { } model && _precomputes.TryGetValue(model, out var known) && known.Value;
+
+    /// <summary>The bi-encoder hint (<see cref="BiEncoderHint"/>).</summary>
+    public string BiEncoderHintText => BiEncoderHint;
+
+    /// <summary>The last probe of the chosen model's entity extractor (for tests); completed when none ran.</summary>
+    internal Task EntityTypesProbe { get; private set; } = Task.CompletedTask;
 
     /// <summary>The page is classifying (a run is queued or running).</summary>
     public bool IsRunning => Queue.IsBusy;
@@ -146,6 +167,58 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
         {
             ClearResult();
         }
+
+        ProbeEntityTypes(model);
+    }
+
+    /// <inheritdoc/>
+    protected override void OnModelStateChanged(ILoadedModel model) => ProbeEntityTypes(model);
+
+    /// <summary>
+    /// Asks a loaded entity extraction model whether it precomputes entity types (<see cref="ShowBiEncoderHint"/>). Only a resident model is asked, so
+    /// choosing a sleeping model does not load it; its first run (or its load finishing) tells instead.
+    /// </summary>
+    private void ProbeEntityTypes(ILoadedModel? model)
+    {
+        OnPropertyChanged(nameof(ShowBiEncoderHint));
+        if (Mode != ClassifyMode.Entities || model is null || model.State is not (ResidentState.Ready or ResidentState.Busy)
+            || _precomputes.TryGetValue(model, out _) || ReferenceEquals(_probing, model))
+        {
+            return;
+        }
+
+        _probing = model;
+        EntityTypesProbe = ProbeAsync(model);
+    }
+
+    private async Task ProbeAsync(ILoadedModel model)
+    {
+        try
+        {
+            using var lease = await model.AcquireClientAsync<IEntityExtractor>(CancellationToken.None).ConfigureAwait(false);
+            bool precomputes = lease.Client.PrecomputesEntityTypes;
+            Services.Dispatcher.Post(() => Learned(model, precomputes));
+        }
+        catch (Exception failure) when (failure is not OutOfMemoryException)
+        {
+            // The hint is optional: a model that fails here fails visibly on its run.
+        }
+        finally
+        {
+            Services.Dispatcher.Post(() =>
+            {
+                if (ReferenceEquals(_probing, model))
+                {
+                    _probing = null;
+                }
+            });
+        }
+    }
+
+    private void Learned(ILoadedModel model, bool precomputes)
+    {
+        _precomputes.AddOrUpdate(model, new StrongBox<bool>(precomputes));
+        OnPropertyChanged(nameof(ShowBiEncoderHint));
     }
 
     /// <inheritdoc/>
@@ -191,6 +264,7 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
         OnPropertyChanged(nameof(ModeDescription));
         OnPropertyChanged(nameof(ShowCandidates));
         OnPropertyChanged(nameof(ShowEntityTypes));
+        OnPropertyChanged(nameof(ShowBiEncoderHint));
         OnPropertyChanged(nameof(RunHint));
         RunCommand.NotifyCanExecuteChanged();
     }
@@ -264,6 +338,8 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
                 case ClassifyMode.Entities:
                 {
                     using var lease = await model.AcquireClientAsync<IEntityExtractor>(token).ConfigureAwait(false);
+                    bool precomputes = lease.Client.PrecomputesEntityTypes;
+                    Services.Dispatcher.Post(() => Learned(model, precomputes));
                     context.Report(null, "Finding entities");
                     var result = (await lease.Client.ExtractAsync([text], candidates, options.Entities, token).ConfigureAwait(false))[0];
                     file = new ClassificationResultFile

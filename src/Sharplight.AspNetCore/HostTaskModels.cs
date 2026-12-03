@@ -33,6 +33,15 @@ internal static class HostTaskModels
         where TClient : class, ITaskClient
         => await TryAcquireCoreAsync(http, requested, what, task => task.FindClients<TClient>() is { Count: > 0 } clients ? clients : null);
 
+    /// <summary>
+    /// Leases the host's task model <paramref name="requested"/> when one of its clients takes voices from recordings (<see cref="Speech.IVoiceCloner"/>: voice-cloning
+    /// speech synthesizers, MiniCPM-o 4.5's token2wav codec); <see langword="null"/> when the host serves no task model of that name.
+    /// </summary>
+    /// <exception cref="ApiException">The model exists but takes no voices from recordings.</exception>
+    public static Task<(Speech.IVoiceCloner Client, IDisposable Lease)?> TryAcquireVoiceClonerAsync(HttpContext http, string requested)
+        => TryAcquireCoreAsync(http, requested, "voice-cloning", task => task.FindClients<ITaskClient>()
+            .Select(c => c.GetService(typeof(Speech.IVoiceCloner)) as Speech.IVoiceCloner).FirstOrDefault(c => c is not null));
+
     private static async Task<(T Client, IDisposable Lease)?> TryAcquireCoreAsync<T>(HttpContext http, string? requested, string what, Func<ITaskClientModel, T?> find, bool admit = true)
         where T : class
     {

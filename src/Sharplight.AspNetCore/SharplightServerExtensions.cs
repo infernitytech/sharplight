@@ -156,6 +156,11 @@ public static class SharplightServerExtensions
                 api.MapSharplightSpanScoring();
             }
 
+            if (endpoint.Decisions)
+            {
+                api.MapSharplightDecisions();
+            }
+
             return routes;
         }
 
@@ -203,7 +208,7 @@ public static class SharplightServerExtensions
                     return;
                 }
 
-                await HttpJson.WriteAsync(http, anthropic ? AnthropicApi.ModelObject(info) : OpenAiApi.ModelObject(info, ctx.Host));
+                await HttpJson.WriteAsync(http, anthropic ? AnthropicApi.ModelObject(info) : OpenAiApi.ModelObject(info, ctx.Host, OpenAiApi.DecisionModels(ctx, http).Contains(info.Name)));
             });
         }
     }
