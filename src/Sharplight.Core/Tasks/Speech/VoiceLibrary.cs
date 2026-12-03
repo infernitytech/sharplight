@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using Sharplight.Storage;
@@ -7,7 +8,8 @@ namespace Sharplight.Speech;
 /// <summary>
 /// The saved voices of an application: one folder per voice in the layout's <c>voices</c> data folder (<see cref="StorageLayout.GetDataDirectory(string)"/>),
 /// holding <c>voice.json</c> (name, architecture, reference text, where each tensor lies) and <c>tensors.bin</c> (the raw arrays). A voice is
-/// the conditioning of one model family (<see cref="VoiceProfile.Architecture"/>); the library lists the voices of every family.
+/// the conditioning of one model family (<see cref="VoiceProfile.Architecture"/>); the library lists the voices of every family. A library can be bounded
+/// (<see cref="MaxVoices"/>, <see cref="MaxBytes"/>; a multi-tenant server's per-tenant libraries, #1206): <see cref="Save"/> then refuses a voice that does not fit.
 /// </summary>
 public sealed class VoiceLibrary
 {
@@ -16,6 +18,9 @@ public sealed class VoiceLibrary
 
     private const string ManifestFile = "voice.json";
     private const string TensorFile = "tensors.bin";
+
+    // Saves into one folder are serialized across the library instances that open it (a server opens one per request), so two concurrent saves cannot both pass the bounds.
+    private static readonly ConcurrentDictionary<string, object> s_gates = new(StringComparer.Ordinal);
 
     /// <summary>Opens the library of a storage layout (in its <c>voices</c> data folder).</summary>
     /// <param name="layout">Where the application keeps its files.</param>
@@ -34,6 +39,71 @@ public sealed class VoiceLibrary
 
     /// <summary>The folder that holds the voices.</summary>
     public string Root { get; }
+
+    /// <summary>
+    /// The most voices the library holds, or <see langword="null"/> for no bound: <see cref="Save"/> refuses a new voice (not the replacement of a saved one)
+    /// beyond it with <see cref="VoiceLibraryFullException"/>.
+    /// </summary>
+    public int? MaxVoices { get; init; }
+
+    /// <summary>
+    /// The most bytes the saved voices take on disk together (<see cref="SizeInBytes()"/>), or <see langword="null"/> for no bound: <see cref="Save"/> refuses a voice
+    /// that would exceed it with <see cref="VoiceLibraryFullException"/> (a replaced voice's bytes are freed first). Voices of voice-cloning codecs are large:
+    /// MiniCPM-o 4.5's token2wav caches take about 33 MB per second of recording.
+    /// </summary>
+    public long? MaxBytes { get; init; }
+
+    /// <summary>The bytes the saved voices take on disk (their tensors and descriptions).</summary>
+    public long SizeInBytes()
+    {
+        if (!Directory.Exists(Root))
+        {
+            return 0;
+        }
+
+        long total = 0;
+        foreach (string folder in Directory.EnumerateDirectories(Root))
+        {
+            total += FolderSize(folder);
+        }
+
+        return total;
+    }
+
+    /// <summary>The bytes a saved voice takes on disk, or 0 when none of that name is saved.</summary>
+    /// <param name="name">The voice's name.</param>
+    public long SizeOf(string name) => FolderSize(FolderOf(name));
+
+    /// <summary>
+    /// Checks that a voice of that name and size fits the bounds (<see cref="MaxVoices"/>, <see cref="MaxBytes"/>), e.g. before taking a voice from a recording,
+    /// which costs a model pass; <see cref="Save"/> checks again with the voice's real size.
+    /// </summary>
+    /// <param name="name">The voice's name (a saved voice of that name is replaced, so it does not count).</param>
+    /// <param name="bytes">The voice's size in bytes, 0 when not known yet.</param>
+    /// <exception cref="VoiceLibraryFullException">The voice does not fit.</exception>
+    public void EnsureRoomFor(string name, long bytes = 0)
+    {
+        if (MaxVoices is null && MaxBytes is null)
+        {
+            return;
+        }
+
+        bool replaces = Contains(name);
+        if (MaxVoices is { } voices && !replaces && List().Count >= voices)
+        {
+            throw new VoiceLibraryFullException($"The voice library is full: it holds at most {voices} voices; delete one first.");
+        }
+
+        if (MaxBytes is { } limit)
+        {
+            long used = SizeInBytes() - (replaces ? SizeOf(name) : 0);
+            if (used + bytes > limit || (bytes == 0 && used >= limit))
+            {
+                throw new VoiceLibraryFullException(
+                    $"The voice library is full: its voices may take {Megabytes(limit)} MB, {Megabytes(used)} MB are used" + (bytes > 0 ? $" and the voice needs {Megabytes(bytes)} MB." : "."));
+            }
+        }
+    }
 
     /// <summary>The names of the saved voices, in alphabetical order.</summary>
     /// <param name="architecture">Only the voices of this architecture family, or <see langword="null"/> for all.</param>
@@ -63,9 +133,41 @@ public sealed class VoiceLibrary
 
     /// <summary>Saves a voice (replacing one of the same name).</summary>
     /// <param name="voice">The voice.</param>
-    public void Save(VoiceProfile voice)
+    /// <exception cref="VoiceLibraryFullException">The voice does not fit the library's bounds (<see cref="MaxVoices"/>, <see cref="MaxBytes"/>).</exception>
+    public void Save(VoiceProfile voice) => SaveBounded(voice, replaces: null);
+
+    private void SaveBounded(VoiceProfile voice, string? replaces)
     {
         ArgumentNullException.ThrowIfNull(voice);
+        if (MaxVoices is null && MaxBytes is null)
+        {
+            Write(voice);
+            return;
+        }
+
+        lock (s_gates.GetOrAdd(Path.GetFullPath(Root), _ => new object()))
+        {
+            if (replaces is null || Contains(voice.Name))
+            {
+                EnsureRoomFor(voice.Name, voice.Tensors.Values.Sum(tensor => (long)tensor.Data.Length));
+            }
+            else if (MaxBytes is { } limit)
+            {
+                // A rename: the voice takes the old one's place (count and bytes), so only a larger voice can exceed the bound.
+                long used = SizeInBytes() - SizeOf(replaces);
+                long bytes = voice.Tensors.Values.Sum(tensor => (long)tensor.Data.Length);
+                if (used + bytes > limit)
+                {
+                    throw new VoiceLibraryFullException($"The voice library is full: its voices may take {Megabytes(limit)} MB.");
+                }
+            }
+
+            Write(voice);
+        }
+    }
+
+    private void Write(VoiceProfile voice)
+    {
         string folder = FolderOf(voice.Name);
         Directory.CreateDirectory(folder);
         var manifest = new VoiceProfileManifest
@@ -171,12 +273,17 @@ public sealed class VoiceLibrary
         }
 
         var voice = Load(name).Renamed(newName);
-        Save(voice);
+        SaveBounded(voice, replaces: name);
         if (!string.Equals(FolderOf(name), FolderOf(newName), StringComparison.Ordinal))
         {
             Delete(name);
         }
     }
+
+    private static long FolderSize(string folder)
+        => Directory.Exists(folder) ? new DirectoryInfo(folder).EnumerateFiles().Sum(file => file.Length) : 0;
+
+    private static string Megabytes(long bytes) => (bytes / 1e6).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
 
     private static string DirectoryOf(StorageLayout layout)
     {

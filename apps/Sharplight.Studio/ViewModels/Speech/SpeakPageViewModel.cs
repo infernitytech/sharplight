@@ -404,7 +404,10 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
         }
     }
 
-    /// <summary>Lists the saved voices of the chosen model's family (all of them while no model is resident) and selects <paramref name="select"/> when given.</summary>
+    /// <summary>
+    /// Lists the saved voices of the chosen model's family (none while no model is resident: the library also holds voices no synthesizer takes, such as MiniCPM-o 4.5's
+    /// token2wav caches of ~350 MB, which <see cref="VoiceLibrary.Load"/> would read whole; #1205) and selects <paramref name="select"/> when given.
+    /// </summary>
     /// <param name="select">The voice to choose, or <see langword="null"/> to keep the choice.</param>
     /// <returns>A task that completes when the choices are set.</returns>
     internal async Task RefreshSavedVoicesAsync(string? select)
@@ -424,7 +427,7 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
             }
         }
 
-        var names = architecture is { Length: 0 } ? [] : await Task.Run(() => VoiceLibrary.List(architecture));
+        var names = architecture is null or { Length: 0 } ? [] : await Task.Run(() => VoiceLibrary.List(architecture));
         var parameter = SavedVoiceParameter;
         parameter.SetChoices([new ParameterChoice("", "None"), .. names.Select(name => new ParameterChoice(name, name))]);
         if (select is not null)

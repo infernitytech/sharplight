@@ -102,7 +102,12 @@ is chosen when it loads).
   model (*Read answers aloud* is then enabled too). Such a voice speaks only the answer it generates, from the answer's hidden states and with its
   own spoken prompt, so it can't read finished text sentence by sentence. Read-aloud therefore sends a `ChatVoice` with the chat request
   (`ChatInput.Voice` → `ChatRequest.Speech`, #1180) and plays the model's audio, which arrives after the text. The voice holds the model's
-  lease until the audio has played or was stopped. The model's default voice is used (the voice picker belongs to the text-to-speech model).
+  lease until the audio has played or was stopped. Its voice is picked under *Chat model's own voice* (#1205): *List the voices* lists the model's
+  built-in voices and the saved voices of its family (`ILoadedModel.GetOwnVoicesAsync` → `IChatSpeechOutput.GetVoicesAsync`; on request only, since it
+  loads the speech models), the choice is remembered (`Voice.ChatModelVoice`) and sent as `ChatVoice.Name`; a voice the model lacks (deleted, another
+  model's) speaks in its default voice. *Create voice* takes a voice from a recording (an audio file or *Record*; the speaker alone, at most 30 s;
+  `ILoadedModel.CreateOwnVoiceAsync` → `IChatSpeechOutput.CreateVoiceAsync`), which the model saves to Studio's voice library (Studio loads chat
+  models with `ChatModelOptions.VoiceLibrary` = the storage layout's library); a chosen saved voice can be deleted.
   When the model declines (no companions, or its speech models fail to start), the chosen text-to-speech model reads the sentences. The speaker
   button on an older answer always uses the text-to-speech model. Markdown is not spoken (code blocks, link addresses, table and list markup are dropped). The audio is
   played while it is generated (the streaming synthesis call, so the first words start before the whole answer is synthesized);
@@ -756,6 +761,12 @@ user made stays (#957). The library recognizes the ACE-Step checkpoint folder, w
 `acestep-v15-*` transformer folder (with its `config.json`), a `vae` folder and a `Qwen3-Embedding*` text-encoder folder is an audio-generation model
 (`ModelInspector.IsAceStepFolder`); a `config.json` with `model_type` `vibevoice` is speech synthesis, or speech recognition when its architecture names
 ASR, and `csm`, `omnivoice` and `dia` (also the original Dia checkpoint's `config.json`, which has no `model_type` but a `data` section with the delay pattern) are speech synthesis.
+A codec that decodes in voices (`IVoicedAudioCodec` from `GetService`: MiniCPM-o 4.5's token2wav, #1205) gets a *Voice* choice: its built-in voices
+(*Default* first) and the saved voices of its family (`VoiceArchitecture`); the round trip decodes in the chosen one (`IVoicedAudioCodec.DecodeAsync(codes,
+voice)`). When it also clones (`IVoiceCloner`), *Create voice* takes a voice from the input recording and saves it in the voice library; a chosen saved
+voice can be deleted. Saved voices join the decoder with `IVoicedAudioCodec.AddVoice(library, name)`, which streams token2wav's estimator cache from the
+library's file; Studio never `VoiceLibrary.Load`s them (~33 MB per second of recording). The Speak page lists no saved voices until its model is resident
+and offers only that model's family, so token2wav voices never reach it.
 
 **Licence notices.** A verified-catalog entry whose licence is `other` or a non-commercial one (`cc-by-nc-*`, `*-non-commercial-*`: OmniVoice, XTTS,
 Depth Anything 3 large, FLUX dev) shows its notes prominently: in Discover's *Verified* detail as a warning callout "Read the licence before you use this

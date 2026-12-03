@@ -117,6 +117,43 @@ internal sealed class FakeModel(string id, ModelCapabilities capabilities = Mode
         }
     }
 
+    /// <summary>The built-in voices of the model's own voice (<see cref="ModelCapabilities.SpeechOutput"/>; the first is the default).</summary>
+    public IReadOnlyList<string> OwnBuiltInVoices { get; set; } = ["default"];
+
+    /// <summary>Where the own voice saves voices taken from recordings and finds saved ones (family <c>fake-token2wav</c>), or null: it takes none.</summary>
+    public VoiceLibrary? OwnVoiceLibrary { get; set; }
+
+    /// <summary>The recordings own voices were taken from.</summary>
+    public List<(string Name, Sharplight.Audio.AudioBuffer Recording)> OwnVoicesCreated { get; } = [];
+
+    /// <summary>How often the own voices were listed.</summary>
+    public int OwnVoiceListings { get; private set; }
+
+    public Task<ChatOwnVoices> GetOwnVoicesAsync(CancellationToken cancellationToken)
+    {
+        if (!Capabilities.HasFlag(ModelCapabilities.SpeechOutput))
+        {
+            throw new NotSupportedException($"{Id} has no voice of its own.");
+        }
+
+        OwnVoiceListings++;
+        IReadOnlyList<string> saved = OwnVoiceLibrary?.List("fake-token2wav") ?? [];
+        return Task.FromResult(new ChatOwnVoices(OwnBuiltInVoices[0], [.. OwnBuiltInVoices.Union(saved).Order(StringComparer.Ordinal)], OwnVoiceLibrary is null ? null : "fake-token2wav"));
+    }
+
+    public Task CreateOwnVoiceAsync(string name, Sharplight.Audio.AudioBuffer recording, CancellationToken cancellationToken)
+    {
+        var library = OwnVoiceLibrary ?? throw new NotSupportedException($"{Id} takes no voices from recordings.");
+        OwnVoicesCreated.Add((name, recording));
+        library.Save(new VoiceProfile
+        {
+            Name = name,
+            Architecture = "fake-token2wav",
+            Tensors = new Dictionary<string, VoiceTensor> { ["cache"] = VoiceTensor.From([1f]) },
+        });
+        return Task.CompletedTask;
+    }
+
     /// <summary>The task clients of the model, by interface type (<see cref="ISpeechRecognizer"/>, <see cref="ISpeechSynthesizer"/>).</summary>
     public Dictionary<Type, ITaskClient> Clients { get; } = [];
 
