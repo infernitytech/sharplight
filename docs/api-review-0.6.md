@@ -201,6 +201,11 @@ from DI (`AddWavAudioCodecs`, `AddSharplightAudio`); `SpeakableText` / `Speakabl
 
 ### 6. Task clients: vision, generation, 3D, time series (#1085, high)
 
+Done in #1085 (old → new in migration.md "Vision, image / video / audio generation, 3D and time-series task clients"). Decisions: the refiner
+is a composition (`generator.WithRefiner(refiner)`), the video update's preview is a `VideoClip`, `PngCodec` only encodes and
+`Sharplight.ImageCodecs.ImageCodec` is the one decoder (returns `ImageInput`), the time-series helpers are `ForecastSeriesAsync` /
+`ForecastSeriesBatchAsync`, `ITimeSeriesForecaster.PredictionLength` is `DefaultHorizon`.
+
 - Results named as nouns (`ImageClassification`, `ObjectDetection`, `TextRecognition`, `ImageSegmentation`, `SemanticSegmentation`,
   `PanopticSegmentation`) next to `{Kind}Options` → `{Kind}Result`; `IMeshGenerator` returns a bare `Mesh3D` (no seed) and the embedders a
   bare vector → result records.
@@ -232,6 +237,16 @@ from DI (`AddWavAudioCodecs`, `AddSharplightAudio`); `SpeakableText` / `Speakabl
   is public for importers and tests → internal with `InternalsVisibleTo` (importers have it already).
 
 ### 7. Task clients: embeddings, reranking, classification, scoring (#1086, medium-high)
+
+Done in #1086 (old → new in migration.md "Embeddings, reranking, classification, span scoring"). Decisions: namespaces
+`Sharplight.Embeddings` (embedding and reranking kinds), `Sharplight.Classification`, `Sharplight.Scoring`; item lists named after their items
+(`Embeddings`, `Predictions`, `Entities`, `Scores`), `TokenCount` on a per-input result and `TokenCounts` + `TotalTokens` on a batch result
+(classifiers keep returning one result per text); `TextEntity` replaces both entity records; named prompts only (`Prompt`), literal text goes
+in the input; query vs document is `EmbeddingInputType? InputType` on all three embedder options; the embedders expose `Tokenizer`;
+`SparseVector` copies spans; `ISpanScorer` is a task client (kind `span-scoring`, `AddSpanScorer`, hosted as a `TaskModel` model; served on
+`POST /v1/score/spans` since #1115), its graph bounds (64 questions, 512 options) are fixed instead of `SpanScorerLoadOptions`; the tokenized prompt types are internal and
+`SpanQuestionKind` is `QuestionKind`; the encoder load defaults come from `TaskLoadOptions.ForKind(kind)`, which the registrations, the
+hosting loader and Studio use.
 
 - Namespaces: `Sharplight.Llm.Embeddings` / `.Classification` / `.Scoring` hold task kinds that are not text generation → their own
   namespaces next to the other kinds.
@@ -423,6 +438,17 @@ the draft-head-else-n-gram fallback). `Sampler` stays public (`Sharplight.Import
   `AddModelFeed()` registers the publisher in every app; `FeedJsonContext` exposes ~80 `JsonTypeInfo` properties; no `FeedClient`
   registration; transport classes public next to `FeedTransports.Create`; `FeedClient.Transport` / `StateKey`.
 - Done by #1062: `ModelStore.Resolve(string)` / `ResolveRoot(string)`, `FeedDigest`, `FeedClient.VerifyManifest`.
+
+Done in #1095 (migration.md "Sharplight.Hub" and "Sharplight.ModelFeed: publishing in its own package"). Publishing and signing moved
+to a new package `Sharplight.ModelFeed.Publishing` (same namespaces; `FeedPublisher`, `FeedMirror`, `FeedVerifier`, `PackageFileHasher`,
+`FeedSigningKey`), which the server's tests and `tools/model-feed` reference; `DetachedSignature`, `FeedTrust`, `FeedKeyFile`, `JwsHeader`
+became internal. `FeedJsonContext` is internal behind `FeedJson.Read<T>` / `Write<T>` (the server reads and writes `PackageManifest` and
+`FeedPackageSummary` that way). `FeedClient.Transport` / `StateKey` are internal; callers keep the transport they create
+(`FeedTransports.Create`, whose `HttpClient` is optional for folders). `IFeedTransport` and `PackageDownloader` stay public (Studio's
+caching transports, mirrors). Deviations: the store settings stay in Sharplight.Hub (they configure `ModelStore`; Core does not use
+them); the portable store candidate (`<portable root>/models`) stays with the system one; `ModelManifest.Directory` is `init` (not
+internal: Studio builds manifests in initializers); Studio's `HubService` keeps building its Hub objects per call (token and store root
+change with the settings) instead of `AddSharplightHub`, which the Hub sample uses.
 
 ### 17. Core internals sweep (#1096, low user impact, large surface)
 

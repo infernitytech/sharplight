@@ -135,7 +135,7 @@ internal sealed class CatalogCommands
 
     private static bool Validate(VerifiedCatalog catalog)
     {
-        var problems = CatalogValidator.Validate(catalog).ToList();
+        var problems = CatalogValidator.Validate(catalog).Concat(CatalogDocuments.Validate(catalog)).ToList();
 
         // Hosts replace their copy only with a catalog whose date is later: an entry verified after it would never reach them.
         var latest = catalog.Entries.Select(entry => entry.Verification.Date).Where(date => date.Length > 0).DefaultIfEmpty("").Max(StringComparer.Ordinal)!;

@@ -16,7 +16,7 @@ public static class VideoEnhancerExtensions
         {
             ArgumentNullException.ThrowIfNull(enhancer);
             var result = await enhancer.EnhanceAsync(VideoEnhancementRequest.FromImage(image), options, cancellationToken).ConfigureAwait(false);
-            return result.Frames[0];
+            return result.Video.Frames[0];
         }
     }
 }

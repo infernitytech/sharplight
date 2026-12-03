@@ -83,7 +83,7 @@ public class UniversalSegmenterTests
             using var segmenter = provider.Create<IUniversalSegmenter>(model);
             CheckQueries(model, image, reference, backend);
 
-            var instances = await segmenter.SegmentInstancesAsync(image, null, TestContext.Current.CancellationToken);
+            var instances = await segmenter.DetectAsync(image, null, TestContext.Current.CancellationToken);
             var expected = reference.GetProperty("instances").EnumerateArray()
                 .Select(e => (Label: e.GetProperty("label_id").GetInt32(), Score: e.GetProperty("score").GetSingle(), Area: e.GetProperty("area").GetInt32()))
                 .OrderByDescending(e => e.Score).ToArray();
@@ -221,7 +221,7 @@ public class UniversalSegmenterTests
             }
 
             // Instances: OneFormer's segments, in order.
-            var instances = await segmenter.SegmentInstancesAsync(image, null, TestContext.Current.CancellationToken);
+            var instances = await segmenter.DetectAsync(image, null, TestContext.Current.CancellationToken);
             var expectedInstances = reference.GetProperty("instances").EnumerateArray().ToArray();
             TestContext.Current.SendDiagnosticMessage($"{name} {backend}: instances {string.Join(", ", instances.Objects.Select(o => $"{o.Label} {o.Score:f3} ({o.Mask!.Area} px)"))}");
             Assert.Equal(expectedInstances.Length, instances.Objects.Count);

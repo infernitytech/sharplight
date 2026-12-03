@@ -43,7 +43,7 @@ public class ClapFusionTests
         using var model = AudioModels.Load(AudioModels.Open(gpu), AudioModels.Model(Fused));
         using var embedder = AudioModels.Client<IAudioEmbedder>(model);
         var input = new AudioBuffer(AudioModels.Floats("clap_fused_in.f32"), 48000);
-        var audio = await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions { LongAudio = LongAudioMode.Fusion });
+        var audio = (await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions { LongAudio = LongAudioMode.Fusion })).Embedding;
         double error = AudioModels.RelativeRms(audio.Span, AudioModels.Floats("clap_fused_audio_embed.f32"));
         ParityReport.Write($"clap-htsat-fused {AudioModels.Provider(gpu)}: fused 29.4 s audio embedding relative RMS {error:E2}");
         Assert.True(error < 2e-3, $"fused audio embedding relative RMS {error}");
@@ -52,7 +52,7 @@ public class ClapFusionTests
         CheckLogits(result, AudioModels.Floats("clap_fused_logits.f32"), $"clap-htsat-fused {AudioModels.Provider(gpu)} (29.4 s)");
 
         // The first clip alone (four equal views) is another embedding.
-        var first = await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions());
+        var first = (await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions())).Embedding;
         Assert.True(AudioModels.RelativeRms(first.Span, audio.Span) > 1e-2);
     }
 
@@ -66,7 +66,7 @@ public class ClapFusionTests
         using var model = AudioModels.Load(AudioModels.Open(gpu), AudioModels.Model(Fused));
         using var embedder = AudioModels.Client<IAudioEmbedder>(model);
         var input = new AudioBuffer(AudioModels.Floats("clap_in.f32"), 48000);
-        var audio = await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions { LongAudio = LongAudioMode.Fusion });
+        var audio = (await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions { LongAudio = LongAudioMode.Fusion })).Embedding;
         double error = AudioModels.RelativeRms(audio.Span, AudioModels.Floats("clap_fused_short_audio_embed.f32"));
         ParityReport.Write($"clap-htsat-fused {AudioModels.Provider(gpu)}: 10 s audio embedding relative RMS {error:E2}");
         Assert.True(error < 2e-3, $"10 s audio embedding relative RMS {error}");
@@ -85,7 +85,7 @@ public class ClapFusionTests
         using var model = AudioModels.Load(AudioModels.Open(gpu), AudioModels.Model(name));
         using var embedder = AudioModels.Client<IAudioEmbedder>(model);
         var input = new AudioBuffer(AudioModels.Floats("clap_in.f32"), 48000);
-        var audio = await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions());
+        var audio = (await embedder.EmbedAudioAsync(input, new AudioEmbeddingOptions())).Embedding;
         double error = AudioModels.RelativeRms(audio.Span, AudioModels.Floats(name + "_audio_embed.f32"));
         ParityReport.Write($"{name} {AudioModels.Provider(gpu)}: audio embedding relative RMS {error:E2}");
         Assert.True(error < 2e-3, $"audio embedding relative RMS {error}");
@@ -100,7 +100,7 @@ public class ClapFusionTests
         int dimensions = embedder.Dimensions;
         for (int i = 0; i < s_labels.Length; i++)
         {
-            var text = await embedder.EmbedTextAsync(s_labels[i], new AudioEmbeddingOptions());
+            var text = (await embedder.EmbedTextAsync(s_labels[i], new AudioEmbeddingOptions())).Embedding;
             double error = AudioModels.RelativeRms(text.Span, expected.AsSpan(i * dimensions, dimensions));
             ParityReport.Write($"{label}: text embedding '{s_labels[i]}' relative RMS {error:E2}");
             Assert.True(error < 2e-3, $"text embedding '{s_labels[i]}' relative RMS {error}");

@@ -49,7 +49,7 @@ internal sealed class ObjectDetectorClient : IObjectDetector
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<ObjectDetection> DetectAsync(ImageInput image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ObjectDetectionResult> DetectAsync(ImageInput image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         cancellationToken.ThrowIfCancellationRequested();
@@ -73,7 +73,7 @@ internal sealed class ObjectDetectorClient : IObjectDetector
         _gate.Dispose();
     }
 
-    private ObjectDetection Decode(float[] logits, float[] boxes, int width, int height, ObjectDetectionOptions options)
+    private ObjectDetectionResult Decode(float[] logits, float[] boxes, int width, int height, ObjectDetectionOptions options)
     {
         var candidates = new List<DetectedObject>();
         int real = _background ? _classes - 1 : _classes;
@@ -83,7 +83,7 @@ internal sealed class ObjectDetectorClient : IObjectDetector
             if (_background)
             {
                 var (best, score) = BestSoftmax(row);
-                if (best < real && score >= options.ScoreThreshold)
+                if (best < real && score >= (options.ScoreThreshold ?? ObjectDetectionOptions.DefaultScoreThreshold))
                 {
                     candidates.Add(Make(best, score, boxes.AsSpan(q * 4, 4), width, height));
                 }
@@ -95,7 +95,7 @@ internal sealed class ObjectDetectorClient : IObjectDetector
             for (int c = 0; c < real; c++)
             {
                 float score = 1f / (1f + MathF.Exp(-row[c]));
-                if (score >= options.ScoreThreshold)
+                if (score >= (options.ScoreThreshold ?? ObjectDetectionOptions.DefaultScoreThreshold))
                 {
                     candidates.Add(Make(c, score, boxes.AsSpan(q * 4, 4), width, height));
                 }
@@ -110,12 +110,13 @@ internal sealed class ObjectDetectorClient : IObjectDetector
             objects = [.. keep.Select(i => objects[i])];
         }
 
-        if (options.MaxDetections > 0 && objects.Count > options.MaxDetections)
+        int maxDetections = options.MaxDetections ?? ObjectDetectionOptions.DefaultMaxDetections;
+        if (maxDetections > 0 && objects.Count > maxDetections)
         {
-            objects = objects.GetRange(0, options.MaxDetections);
+            objects = objects.GetRange(0, maxDetections);
         }
 
-        return new ObjectDetection(objects);
+        return new ObjectDetectionResult(objects);
     }
 
     private DetectedObject Make(int index, float score, ReadOnlySpan<float> box, int width, int height)

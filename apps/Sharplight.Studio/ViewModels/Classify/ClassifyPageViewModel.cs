@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Sharplight.Llm.Classification;
+using Sharplight.Classification;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services;
@@ -367,7 +367,7 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
         }
     }
 
-    private static ClassificationResultFile Labels(string mode, string text, string model, TextClassification result, int topK, IReadOnlyList<string> candidates)
+    private static ClassificationResultFile Labels(string mode, string text, string model, TextClassificationResult result, int topK, IReadOnlyList<string> candidates)
     {
         var labels = result.Predictions.OrderByDescending(prediction => prediction.Score).Select(prediction => new ClassificationLabelRecord(prediction.Label, prediction.Score));
         return new ClassificationResultFile

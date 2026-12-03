@@ -42,15 +42,16 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
     {
         ArgumentNullException.ThrowIfNull(image);
         image.Validate();
-        options ??= new ImageUpscalingOptions();
-        ArgumentOutOfRangeException.ThrowIfNegative(options.TileSize);
-        ArgumentOutOfRangeException.ThrowIfNegative(options.TilePadding);
+        int tileSize = options?.TileSize ?? ImageUpscalingOptions.DefaultTileSize;
+        int tilePadding = options?.TilePadding ?? ImageUpscalingOptions.DefaultTilePadding;
+        ArgumentOutOfRangeException.ThrowIfNegative(tileSize);
+        ArgumentOutOfRangeException.ThrowIfNegative(tilePadding);
         cancellationToken.ThrowIfCancellationRequested();
         return Task.Run(() =>
         {
             lock (_gate)
             {
-                return Upscale(image, options, progress, cancellationToken);
+                return Upscale(image, tileSize, tilePadding, progress, cancellationToken);
             }
         }, cancellationToken);
     }
@@ -68,7 +69,7 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
         }
     }
 
-    private ImageInput Upscale(ImageInput image, ImageUpscalingOptions options, IProgress<double>? progress, CancellationToken cancellationToken)
+    private ImageInput Upscale(ImageInput image, int tileSize, int tilePadding, IProgress<double>? progress, CancellationToken cancellationToken)
     {
         // The network wants multiples of its unshuffle factor: the missing edge pixels repeat the last ones and are cut off again.
         int sourceWidth = image.Width;
@@ -81,19 +82,19 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
             planes = Crop(planes, sourceWidth, sourceHeight, 0, 0, width, height);
         }
 
-        int pad = options.TilePadding;
+        int pad = tilePadding;
         int outWidth = width * Scale;
         int outHeight = height * Scale;
         float[] result;
-        if (options.TileSize == 0 || (width <= options.TileSize && height <= options.TileSize))
+        if (tileSize == 0 || (width <= tileSize && height <= tileSize))
         {
             result = Run(planes, width, height, cancellationToken);
             progress?.Report(1);
         }
         else
         {
-            int canvasWidth = Math.Min(width, RoundUp(options.TileSize + (2 * pad), _multiple));
-            int canvasHeight = Math.Min(height, RoundUp(options.TileSize + (2 * pad), _multiple));
+            int canvasWidth = Math.Min(width, RoundUp(tileSize + (2 * pad), _multiple));
+            int canvasHeight = Math.Min(height, RoundUp(tileSize + (2 * pad), _multiple));
             var xs = Starts(width, canvasWidth, pad);
             var ys = Starts(height, canvasHeight, pad);
             result = new float[3 * outWidth * outHeight];

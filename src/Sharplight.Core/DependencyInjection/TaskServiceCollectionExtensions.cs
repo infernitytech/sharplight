@@ -2,17 +2,18 @@ using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Sharplight.Audio;
+using Sharplight.Classification;
+using Sharplight.Embeddings;
 using Sharplight.ImageGeneration;
-using Sharplight.VideoEnhancement;
-using Sharplight.VideoGeneration;
 using Sharplight.Llm;
-using Sharplight.Llm.Classification;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Models;
+using Sharplight.Scoring;
 using Sharplight.Speech;
 using Sharplight.Tasks;
 using Sharplight.ThreeD;
 using Sharplight.TimeSeries;
+using Sharplight.VideoEnhancement;
+using Sharplight.VideoGeneration;
 using Sharplight.Vision;
 
 namespace Microsoft.Extensions.DependencyInjection;
@@ -122,6 +123,13 @@ public static class TaskServiceCollectionExtensions
                 services.AddSingleton<ITaskClientFactory>(new TokenClassifierFactory(ModelKinds.TokenClassification));
                 services.AddSingleton<ITaskClientFactory>(new EntityExtractorFactory(ModelKinds.TextGeneration));
                 services.AddSingleton<ITaskClientFactory>(new EntityExtractorFactory(ModelKinds.EntityExtraction));
+            }
+
+            if (!services.Any(d => d.ServiceType == typeof(ITaskClientFactory) && d.ImplementationInstance is SpanScorerFactory))
+            {
+                // Decision models import as language models with a span scoring head.
+                services.AddSingleton<ITaskClientFactory>(new SpanScorerFactory(ModelKinds.TextGeneration));
+                services.AddSingleton<ITaskClientFactory>(new SpanScorerFactory(ModelKinds.SpanScoring));
             }
 
             return services;
@@ -235,12 +243,12 @@ public static class TaskServiceCollectionExtensions
         public IServiceCollection AddDepthEstimator(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
             => services.AddTaskClient<IDepthEstimator>(configure, serviceKey);
 
-        /// <summary>Adds an <see cref="IImageSegmenter"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
+        /// <summary>Adds an <see cref="IPromptableSegmenter"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddImageSegmenter(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
-            => services.AddTaskClient<IImageSegmenter>(configure, serviceKey);
+        public IServiceCollection AddPromptableSegmenter(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
+            => services.AddTaskClient<IPromptableSegmenter>(configure, serviceKey);
 
         /// <summary>Adds an <see cref="ITextRecognizer"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).</summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
@@ -338,84 +346,96 @@ public static class TaskServiceCollectionExtensions
 
         /// <summary>
         /// Adds an <see cref="ITextEmbedder"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
-        /// start from the text-embedding load defaults (<see cref="TextEmbeddingLoadDefaults"/>: 8192 tokens per batch, F16 matrices on GPUs) before
+        /// start from the encoder load defaults (<see cref="TaskLoadOptions.ForKind"/>: 8192 tokens per batch, F16 matrices on GPUs) before
         /// <paramref name="configure"/> runs.
         /// </summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddTextEmbedder(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
-        => AddTaskClientCore<ITextEmbedder>(services, TextEmbeddingLoadDefaults.Apply, configure, serviceKey);
+        => AddTaskClientCore<ITextEmbedder>(services, EncoderLoadDefaults.Apply, configure, serviceKey);
 
         /// <summary>
         /// Adds an <see cref="ITextReranker"/> for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
-        /// start from the text-embedding load defaults (<see cref="TextEmbeddingLoadDefaults"/>) before <paramref name="configure"/> runs.
+        /// start from the encoder load defaults (<see cref="TaskLoadOptions.ForKind"/>) before <paramref name="configure"/> runs.
         /// </summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddTextReranker(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
-        => AddTaskClientCore<ITextReranker>(services, TextEmbeddingLoadDefaults.Apply, configure, serviceKey);
+        => AddTaskClientCore<ITextReranker>(services, EncoderLoadDefaults.Apply, configure, serviceKey);
 
         /// <summary>
         /// Adds an <see cref="IMultiVectorEmbedder"/> (late-interaction (ColBERT)) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
-        /// start from the text-embedding load defaults (<see cref="TextEmbeddingLoadDefaults"/>) before <paramref name="configure"/> runs.
+        /// start from the encoder load defaults (<see cref="TaskLoadOptions.ForKind"/>) before <paramref name="configure"/> runs.
         /// </summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddMultiVectorEmbedder(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
-        => AddTaskClientCore<IMultiVectorEmbedder>(services, TextEmbeddingLoadDefaults.Apply, configure, serviceKey);
+        => AddTaskClientCore<IMultiVectorEmbedder>(services, EncoderLoadDefaults.Apply, configure, serviceKey);
 
         /// <summary>
         /// Adds an <see cref="ISparseEmbedder"/> (sparse (SPLADE)) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
-        /// start from the text-embedding load defaults (<see cref="TextEmbeddingLoadDefaults"/>) before <paramref name="configure"/> runs.
+        /// start from the encoder load defaults (<see cref="TaskLoadOptions.ForKind"/>) before <paramref name="configure"/> runs.
         /// </summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddSparseEmbedder(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
-        => AddTaskClientCore<ISparseEmbedder>(services, TextEmbeddingLoadDefaults.Apply, configure, serviceKey);
+        => AddTaskClientCore<ISparseEmbedder>(services, EncoderLoadDefaults.Apply, configure, serviceKey);
 
         /// <summary>
         /// Adds an <see cref="ITextClassifier"/> (sequence classification) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
-        /// start from the text-embedding load defaults (<see cref="TextEmbeddingLoadDefaults"/>) before <paramref name="configure"/> runs.
+        /// start from the encoder load defaults (<see cref="TaskLoadOptions.ForKind"/>) before <paramref name="configure"/> runs.
         /// </summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddTextClassifier(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
-        => AddTaskClientCore<ITextClassifier>(services, TextEmbeddingLoadDefaults.Apply, configure, serviceKey);
+        => AddTaskClientCore<ITextClassifier>(services, EncoderLoadDefaults.Apply, configure, serviceKey);
 
         /// <summary>
         /// Adds an <see cref="IZeroShotTextClassifier"/> (zero-shot classification through NLI) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
-        /// start from the text-embedding load defaults (<see cref="TextEmbeddingLoadDefaults"/>) before <paramref name="configure"/> runs.
+        /// start from the encoder load defaults (<see cref="TaskLoadOptions.ForKind"/>) before <paramref name="configure"/> runs.
         /// </summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddZeroShotTextClassifier(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
-        => AddTaskClientCore<IZeroShotTextClassifier>(services, TextEmbeddingLoadDefaults.Apply, configure, serviceKey);
+        => AddTaskClientCore<IZeroShotTextClassifier>(services, EncoderLoadDefaults.Apply, configure, serviceKey);
 
         /// <summary>
         /// Adds an <see cref="ITokenClassifier"/> (token classification, NER) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options
-        /// start from the text-embedding load defaults (<see cref="TextEmbeddingLoadDefaults"/>) before <paramref name="configure"/> runs.
+        /// start from the encoder load defaults (<see cref="TaskLoadOptions.ForKind"/>) before <paramref name="configure"/> runs.
         /// </summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddTokenClassifier(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
-        => AddTaskClientCore<ITokenClassifier>(services, TextEmbeddingLoadDefaults.Apply, configure, serviceKey);
+        => AddTaskClientCore<ITokenClassifier>(services, EncoderLoadDefaults.Apply, configure, serviceKey);
 
         /// <summary>
         /// Adds an <see cref="IEntityExtractor"/> (zero-shot entity extraction, GLiNER) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).
-        /// The options start from the text-embedding load defaults (<see cref="TextEmbeddingLoadDefaults"/>) before <paramref name="configure"/> runs.
+        /// The options start from the encoder load defaults (<see cref="TaskLoadOptions.ForKind"/>) before <paramref name="configure"/> runs.
         /// </summary>
         /// <param name="configure">Configures the model path, devices and compile settings.</param>
         /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddEntityExtractor(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
-        => AddTaskClientCore<IEntityExtractor>(services, TextEmbeddingLoadDefaults.Apply, configure, serviceKey);
+        => AddTaskClientCore<IEntityExtractor>(services, EncoderLoadDefaults.Apply, configure, serviceKey);
+
+        /// <summary>
+        /// Adds an <see cref="ISpanScorer"/> (decision models with a span scoring head: Clef, vLLM Decision 2.0) for one model (see
+        /// <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>). The options start from the encoder load defaults
+        /// (<see cref="TaskLoadOptions.ForKind"/>; <see cref="TaskLoadOptions.MaxBatchTokens"/> bounds the prompt length) before
+        /// <paramref name="configure"/> runs.
+        /// </summary>
+        /// <param name="configure">Configures the model path, devices and compile settings.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddSpanScorer(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)
+        => AddTaskClientCore<ISpanScorer>(services, EncoderLoadDefaults.Apply, configure, serviceKey);
     }
 
     private static IServiceCollection AddTaskClientCore<TClient>(IServiceCollection services, Action<TaskLoadOptions>? defaults,

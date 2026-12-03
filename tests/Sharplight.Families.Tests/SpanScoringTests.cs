@@ -1,14 +1,15 @@
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Cpu;
-using Sharplight.Llm.Scoring;
 using Sharplight.Runtime;
+using Sharplight.Scoring;
 using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
 
 /// <summary>
-/// Decision models through <see cref="SpanScorer"/>: the prompts of a tiny model's <c>reference_scores.json</c> (written by its generator in
+/// Decision models through <see cref="ISpanScorer"/>: the prompts of a tiny model's <c>reference_scores.json</c> (written by its generator in
 /// <c>tools/</c>) are given as segments, tokenized like the reference and scored; every option's score matches the reference.
 /// </summary>
 public class SpanScoringTests
@@ -39,25 +40,32 @@ public class SpanScoringTests
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void Scores_match_reference(string model, string reference, bool vulkan, float tolerance)
+    public async Task Scores_match_reference(string model, string reference, bool vulkan, float tolerance)
     {
         string path = Path.Combine(Models, model);
         string refPath = Path.Combine(Models, reference, "reference_scores.json");
         Assert.SkipUnless((Directory.Exists(path) || File.Exists(path)) && File.Exists(refPath), $"{path} or {refPath} not present");
         using var device = OpenDevice(vulkan);
-        using var scorer = new SpanScorer(TaskModel.Load(TestHost.Loader, new SpanScorerLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = device }], MaxBatchTokens = 512 }));
+        var options = TaskLoadOptions.ForKind(Sharplight.Models.ModelKinds.SpanScoring);
+        options.ModelPath = path;
+        options.Devices = [new DeviceSlot { Device = device }];
+        options.MaxBatchTokens = 512;
+        using var loaded = TaskModel.Load(TestHost.Loader, options);
+        // The registered factory serves decision models (they import as language models).
+        using var scorer = TestHost.Services.GetRequiredService<TaskClientProvider>().Create<ISpanScorer>(loaded);
+        Assert.Equal(Sharplight.Models.ModelKinds.SpanScoring, scorer.Metadata.Kind);
         using var json = JsonDocument.Parse(File.ReadAllText(refPath));
         foreach (var p in json.RootElement.GetProperty("prompts").EnumerateArray())
         {
             var segments = p.GetProperty("segments").EnumerateArray().Select(s => new PromptSegment(
                 s.GetProperty("text").GetString()!,
                 s.GetProperty("role").GetString() switch { "question" => PromptSegmentRole.Question, "option" => PromptSegmentRole.Option, _ => PromptSegmentRole.Text },
-                s.TryGetProperty("kind", out var k) ? (SpanQuestionKind)k.GetInt32() : SpanQuestionKind.Choice)).ToList();
-            var prompt = scorer.Encode(segments);
+                s.TryGetProperty("kind", out var k) ? (QuestionKind)k.GetInt32() : QuestionKind.Choice)).ToList();
+            var prompt = ((SpanScorerClient)scorer).Encode(segments);
             Assert.Equal(p.GetProperty("token_ids").EnumerateArray().Select(e => e.GetInt32()), prompt.Tokens.ToArray());
 
             var expected = p.GetProperty("scores").EnumerateArray().Select(e => e.GetSingle()).ToArray();
-            var result = scorer.Score(prompt);
+            var result = await scorer.ScoreAsync(segments, cancellationToken: TestContext.Current.CancellationToken);
             Assert.Equal(expected.Length, result.Scores.Count);
             for (int i = 0; i < expected.Length; i++)
             {

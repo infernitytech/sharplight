@@ -1,3 +1,5 @@
+using Sharplight.Video;
+
 namespace Sharplight.Vision;
 
 /// <summary>
@@ -9,7 +11,7 @@ namespace Sharplight.Vision;
 /// layout. Two-stage towers of fixed-size views (<see cref="VisionParameters.Sam"/>) get a global view and local tiles instead (see
 /// <see cref="PreprocessedImage.TileColumns"/>).
 /// </summary>
-public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? limits = null)
+internal sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? limits = null)
 {
     /// <summary>The vision tower parameters this preprocessor follows.</summary>
     public VisionParameters Parameters => p;
@@ -171,7 +173,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     /// <param name="video">The decoded video.</param>
     /// <exception cref="ArgumentException">A frame has no pixels or its byte count does not match its size.</exception>
     /// <exception cref="NotSupportedException">The tower takes no video (<see cref="VisionParameters.TakesVideo"/>) or lays images out in views / tiles.</exception>
-    public PreprocessedVideo ProcessVideo(VideoInput video)
+    public PreprocessedVideo ProcessVideo(VideoClip video)
     {
         ArgumentNullException.ThrowIfNull(video);
         if (!p.TakesVideo || p.InChannels != 3 || p.Sam is not null || p.TileLayout.Length > 0 || p.TileSize > 0 || p.ImageSize > 0

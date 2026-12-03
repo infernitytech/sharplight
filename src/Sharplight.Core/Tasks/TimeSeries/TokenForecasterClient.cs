@@ -8,7 +8,7 @@ namespace Sharplight.TimeSeries;
 /// <summary>
 /// The built-in <see cref="ITimeSeriesForecaster"/> over the token form of <see cref="TimeSeriesGraphs"/> (Chronos), following the chronos-forecasting pipeline:
 /// the context is mean-scaled and quantized into bin tokens (plus the end token), encoded once, and every sample path is drawn token by token from the decoder
-/// (temperature, top-k; the end token is suppressed); the tokens map back to the bin centers. Horizons beyond <see cref="PredictionLength"/> continue from the
+/// (temperature, top-k; the end token is suppressed); the tokens map back to the bin centers. Horizons beyond <see cref="DefaultHorizon"/> continue from the
 /// context extended by the median path. Leading missing values are dropped (the reference masks them); missing values inside the context become padding tokens
 /// that, as in the reference's <c>attention_mask</c>, the encoder's self-attention masks through its key-bias input (<see cref="Architectures.EncoderDecoderAdapter.KeyBiasInput"/>)
 /// and the decoder's cross-attention does not see (it gets the encoder output of the observed rows only). Graphs stored before #93 lack the key-bias input: their
@@ -17,8 +17,8 @@ namespace Sharplight.TimeSeries;
 /// <remarks>
 /// <para>Batched sample paths (#116): the decoder runs the stored <c>decode</c> graph rewritten by <see cref="TokenPathBatching"/>, so one pass draws the next
 /// token of many paths (lanes): up to <see cref="LanesPerPass"/> paths, of up to <see cref="ContextsPerPass"/> series of a
-/// <see cref="ForecastBatchAsync"/> call (each lane's cross-attention sees its own series' encoder rows). Both are sized from the model's state memory.</para>
-/// <para>Seeded sampling: each series draws from <c>new Random(seed)</c> as a single <see cref="ForecastAsync(ReadOnlyMemory{float}, TimeSeriesForecastOptions?, CancellationToken)"/>
+/// <see cref="ForecastAsync"/> call (each lane's cross-attention sees its own series' encoder rows). Both are sized from the model's state memory.</para>
+/// <para>Seeded sampling: each series draws from <c>new Random(seed)</c> as a single-target <see cref="ForecastAsync"/>
 /// would; per 64-step block it hands every path its own generator, <c>new Random(series.Next())</c> in path order, and the path draws its tokens from that
 /// alone. A seed therefore gives the same paths however the lanes are grouped into passes (other series in the batch, lane capacity) — up to float
 /// differences in the batched logits — but not the draws of the one-path-at-a-time decoder before #116.</para>
@@ -67,7 +67,7 @@ internal sealed class TokenForecasterClient : ITimeSeriesForecaster
         _model = model;
         var component = model.Description.Component(ModelComponentRoles.Encoder);
         ContextLength = component.ConfigValue(TimeSeriesGraphs.ContextLengthKey, 512);
-        PredictionLength = component.ConfigValue(TimeSeriesGraphs.PredictionLengthKey, 64);
+        DefaultHorizon = component.ConfigValue(TimeSeriesGraphs.PredictionLengthKey, 64);
         _vocabulary = component.ConfigValue(TimeSeriesGraphs.BinCountKey, 4096);
         _specialTokens = component.ConfigValue(TimeSeriesGraphs.SpecialTokensKey, 2);
         _padToken = component.ConfigValue(TimeSeriesGraphs.PadTokenKey, 0);
@@ -113,7 +113,7 @@ internal sealed class TokenForecasterClient : ITimeSeriesForecaster
 
     public int ContextLength { get; }
 
-    public int PredictionLength { get; }
+    public int DefaultHorizon { get; }
 
     public IReadOnlyList<float> QuantileLevels => s_levels;
 
@@ -126,28 +126,20 @@ internal sealed class TokenForecasterClient : ITimeSeriesForecaster
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    // The arguments are checked before the returned task starts, as the one-path client did.
-    public Task<TimeSeriesForecast> ForecastAsync(ReadOnlyMemory<float> history, TimeSeriesForecastOptions? options = null, CancellationToken cancellationToken = default)
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        TimeSeriesHistory.Validate(history.Span);
-        return First(ForecastBatchAsync([history], options, cancellationToken));
-
-        static async Task<TimeSeriesForecast> First(Task<IReadOnlyList<TimeSeriesForecast>> forecasts) => (await forecasts.ConfigureAwait(false))[0];
-    }
-
-    public Task<IReadOnlyList<TimeSeriesForecast>> ForecastBatchAsync(IReadOnlyList<ReadOnlyMemory<float>> histories, TimeSeriesForecastOptions? options = null,
+    public Task<TimeSeriesForecastResult> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        TimeSeriesHistory.ValidateIndependent(request, Metadata.ModelName);
         var levels = TimeSeriesQuantiles.Requested(options?.QuantileLevels, s_levels);
-        return Summarized(SamplePathsAsync(histories, options, LanesPerPass, cancellationToken), levels);
+        return Summarized(SamplePathsAsync(request.Targets, options, LanesPerPass, cancellationToken), levels);
 
-        static async Task<IReadOnlyList<TimeSeriesForecast>> Summarized(Task<float[][][]> paths, IReadOnlyList<float> levels)
-            => [.. (await paths.ConfigureAwait(false)).Select(p => Summarize(p, levels))];
+        static async Task<TimeSeriesForecastResult> Summarized(Task<float[][][]> paths, IReadOnlyList<float> levels)
+            => new([.. (await paths.ConfigureAwait(false)).Select(p => Summarize(p, levels))]);
     }
 
     /// <summary>
-    /// The sample paths behind <see cref="ForecastBatchAsync"/>: [series][path][step], with at most <paramref name="lanesPerPass"/> paths per decoder pass
+    /// The sample paths behind <see cref="ForecastAsync"/>: [series][path][step], with at most <paramref name="lanesPerPass"/> paths per decoder pass
     /// (1: one path at a time, as before #116).
     /// </summary>
     internal Task<float[][][]> SamplePathsAsync(IReadOnlyList<ReadOnlyMemory<float>> histories, TimeSeriesForecastOptions? options, int lanesPerPass,
@@ -156,7 +148,7 @@ internal sealed class TokenForecasterClient : ITimeSeriesForecaster
         ObjectDisposedException.ThrowIf(_disposed, this);
         TimeSeriesHistory.Validate(histories);
         ArgumentOutOfRangeException.ThrowIfLessThan(lanesPerPass, 1);
-        int horizon = options?.Horizon ?? PredictionLength;
+        int horizon = options?.Horizon ?? DefaultHorizon;
         ArgumentOutOfRangeException.ThrowIfLessThan(horizon, 1, nameof(options));
         int samples = options?.SampleCount ?? _defaultSamples;
         ArgumentOutOfRangeException.ThrowIfLessThan(samples, 1, nameof(options));
@@ -167,7 +159,7 @@ internal sealed class TokenForecasterClient : ITimeSeriesForecaster
         }
 
         int topK = options?.TopK ?? _defaultTopK;
-        int? seed = options?.Seed;
+        long? seed = options?.Seed;
         int lanes = Math.Min(lanesPerPass, LanesPerPass);
         var contexts = histories.Select(history => history.ToArray()).ToArray();
         return BackgroundCompute.RunAsync(_gate, () => SamplePaths(contexts, horizon, samples, temperature, topK, seed, lanes, cancellationToken), cancellationToken);
@@ -192,7 +184,7 @@ internal sealed class TokenForecasterClient : ITimeSeriesForecaster
     {
         var component = model.Description.Component(ModelComponentRoles.Decoder);
         var graph = model.ComponentGraph(ModelComponentRoles.Decoder);
-        long laneContext = component.SymbolBounds.GetValueOrDefault(WellKnown.ContextSymbol, PredictionLength + 1);
+        long laneContext = component.SymbolBounds.GetValueOrDefault(WellKnown.ContextSymbol, DefaultHorizon + 1);
         long budget = model.Options.Devices.FirstOrDefault()?.Device.Info.Kind == DeviceKind.DiscreteGpu ? DiscreteStateBudget : StateBudget;
         double laneBytes = 0;
         double contextBytes = 0;
@@ -243,7 +235,7 @@ internal sealed class TokenForecasterClient : ITimeSeriesForecaster
         return (centers, boundaries);
     }
 
-    private float[][][] SamplePaths(float[][] histories, int horizon, int sampleCount, float temperature, int topK, int? seed, int lanesPerPass,
+    private float[][][] SamplePaths(float[][] histories, int horizon, int sampleCount, float temperature, int topK, long? seed, int lanesPerPass,
         CancellationToken cancellationToken)
     {
         int seriesCount = histories.Length;
@@ -252,7 +244,7 @@ internal sealed class TokenForecasterClient : ITimeSeriesForecaster
         var contexts = new float[seriesCount][];
         for (int i = 0; i < seriesCount; i++)
         {
-            generators[i] = seed is { } value ? new Random(value) : new Random();
+            generators[i] = Seeds.CreateRandom(seed);
             contexts[i] = histories[i];
             paths[i] = new float[sampleCount][];
             for (int s = 0; s < sampleCount; s++)
@@ -272,7 +264,7 @@ internal sealed class TokenForecasterClient : ITimeSeriesForecaster
         var median = new float[sampleCount];
         for (int done = 0; done < horizon;)
         {
-            int steps = Math.Min(horizon - done, PredictionLength);
+            int steps = Math.Min(horizon - done, DefaultHorizon);
             for (int i = 0; i < seriesCount; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();

@@ -7,7 +7,7 @@ namespace Sharplight.TimeSeries;
 /// <summary>
 /// The built-in <see cref="ITimeSeriesForecaster"/> over the masked-encoder form of <see cref="TimeSeriesGraphs"/> (Moirai 1.x), following uni2ts'
 /// <c>MoiraiForecast</c> at a fixed patch size: one bidirectional pass over the context patches and the masked patches of the whole horizon (up to
-/// <see cref="TimeSeriesGraphs.MaxHorizonKey"/> steps; <see cref="PredictionLength"/> is only the default horizon) gives a mixture distribution per step,
+/// <see cref="TimeSeriesGraphs.MaxHorizonKey"/> steps; <see cref="DefaultHorizon"/> is only the default horizon) gives a mixture distribution per step,
 /// from which <see cref="TimeSeriesForecastOptions.SampleCount"/> values are drawn; the quantiles are the samples' empirical quantiles, the mean their mean.
 /// Missing values are 0 with a false observation flag, as uni2ts' gluonts pipeline passes them; the patch size comes from
 /// <see cref="TimeSeriesForecastOptions.PatchSize"/> (default <see cref="TimeSeriesGraphs.PatchSizeKey"/>), each size compiling its graph on first use.
@@ -39,7 +39,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         _model = model;
         var component = model.Description.Component(ModelComponentRoles.Encoder);
         ContextLength = component.ConfigValue(TimeSeriesGraphs.ContextLengthKey, 0);
-        PredictionLength = component.ConfigValue(TimeSeriesGraphs.PredictionLengthKey, 64);
+        DefaultHorizon = component.ConfigValue(TimeSeriesGraphs.PredictionLengthKey, 64);
         _defaultPatchSize = component.ConfigValue(TimeSeriesGraphs.PatchSizeKey, 32);
         _patchSizes = [.. component.ConfigValue(TimeSeriesGraphs.PatchSizesKey, "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse)];
         _maxHorizon = component.ConfigValue(TimeSeriesGraphs.MaxHorizonKey, 2048);
@@ -53,7 +53,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
 
     public int ContextLength { get; }
 
-    public int PredictionLength { get; }
+    public int DefaultHorizon { get; }
 
     public IReadOnlyList<float> QuantileLevels => s_levels;
 
@@ -66,43 +66,43 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<TimeSeriesForecast> ForecastAsync(ReadOnlyMemory<float> history, TimeSeriesForecastOptions? options = null, CancellationToken cancellationToken = default)
+    private Task<TimeSeriesForecast> ForecastOneAsync(ReadOnlyMemory<float> history, TimeSeriesForecastOptions? options = null, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         TimeSeriesHistory.Validate(history.Span);
-        int horizon = CheckHorizon(options?.Horizon ?? PredictionLength);
+        int horizon = CheckHorizon(options?.Horizon ?? DefaultHorizon);
         int samples = options?.SampleCount ?? _defaultSamples;
         ArgumentOutOfRangeException.ThrowIfLessThan(samples, 1, nameof(options));
         int patchSize = CheckPatchSize(options?.PatchSize);
         var levels = TimeSeriesQuantiles.Requested(options?.QuantileLevels, s_levels);
-        var random = options?.Seed is { } seed ? new Random(seed) : new Random();
+        var random = options?.Seed is { } seed ? new Random(Seeds.ToInt32(seed)) : new Random();
         var context = history.ToArray();
         return BackgroundCompute.RunAsync(_gate, () => Forecast(context, horizon, patchSize, samples, new VariateSampler(random), levels, cancellationToken), cancellationToken);
     }
 
-    public async Task<TimeSeriesMultivariateForecast> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
+    public async Task<TimeSeriesForecastResult> ForecastAsync(TimeSeriesForecastRequest request, TimeSeriesForecastOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(request);
-        int horizon = CheckHorizon(TimeSeriesHistory.Horizon(request, options, PredictionLength));
+        int horizon = CheckHorizon(TimeSeriesHistory.Horizon(request, options, DefaultHorizon));
         TimeSeriesHistory.Validate(request, horizon);
         if (request.Targets.Count == 1 && request.Covariates.Count == 0)
         {
-            return new TimeSeriesMultivariateForecast([await ForecastAsync(request.Targets[0], (options ?? new()) with { Horizon = horizon }, cancellationToken).ConfigureAwait(false)]);
+            return new TimeSeriesForecastResult([await ForecastOneAsync(request.Targets[0], (options ?? new()) with { Horizon = horizon }, cancellationToken).ConfigureAwait(false)]);
         }
 
         int samples = options?.SampleCount ?? _defaultSamples;
         ArgumentOutOfRangeException.ThrowIfLessThan(samples, 1, nameof(options));
         int patchSize = CheckMultivariatePatchSize(request, horizon, options?.PatchSize);
         var levels = TimeSeriesQuantiles.Requested(options?.QuantileLevels, s_levels);
-        var sampler = new VariateSampler(options?.Seed is { } seed ? new Random(seed) : new Random());
+        var sampler = new VariateSampler(options?.Seed is { } seed ? new Random(Seeds.ToInt32(seed)) : new Random());
         return await BackgroundCompute.RunAsync(_gate, () =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             int size = patchSize == TimeSeriesForecastOptions.AutoPatchSize ? AutoPatchSize(request, horizon, cancellationToken) : patchSize;
             var distributions = Pass(MoiraiVariates.Create(request, ContextLength, horizon, size), horizon, cancellationToken);
-            return new TimeSeriesMultivariateForecast([.. distributions.Select(d => Sample(d.Loc, d.Scale, d.Parameters, horizon, samples, sampler, levels))]);
+            return new TimeSeriesForecastResult([.. distributions.Select(d => Sample(d.Loc, d.Scale, d.Parameters, horizon, samples, sampler, levels))]);
         }, cancellationToken).ConfigureAwait(false);
     }
 

@@ -1,6 +1,12 @@
+using System.Text.Json.Serialization;
+
 namespace Sharplight.Tasks;
 
-/// <summary>Where a speech recognizer computes its log-mel features (<see cref="TaskLoadOptions.AudioFeatureExtraction"/>).</summary>
+/// <summary>
+/// Where a speech recognizer computes its log-mel features (<see cref="TaskLoadOptions.AudioFeatureExtraction"/>).
+/// In JSON (hosting files) the names, case-insensitive: <c>auto</c>, <c>host</c>, <c>graph</c>.
+/// </summary>
+[JsonConverter(typeof(JsonStringEnumConverter<AudioFeatureExtraction>))]
 public enum AudioFeatureExtraction
 {
     /// <summary>On the host CPU in double precision.</summary>

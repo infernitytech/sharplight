@@ -142,7 +142,7 @@ public class ImageEncoderTests
             using var model = Load(name, slot);
             Assert.Equal("image-embedding", model.Description.Kind);
             using var embedder = new TaskClientProvider([.. Env.TaskFactories()]).Create<IImageEmbedder>(model);
-            var embedding = await embedder.EmbedImageAsync(image, new ImageEmbeddingOptions { Normalize = false });
+            var embedding = (await embedder.EmbedImageAsync(image, new ImageEmbeddingOptions { Normalize = false })).Embedding;
             Assert.Equal(expected.Length, embedder.Dimensions);
             var (maxAbs, _, rms) = Env.Compare(embedding.ToArray(), expected);
             Assert.True(rms < 2e-3, $"{backend}: embedding relative rms {rms}, max abs {maxAbs}");
@@ -170,7 +170,7 @@ public class ImageEncoderTests
             {
                 using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = package, Devices = [slot] });
                 using var embedder = new TaskClientProvider([.. Env.TaskFactories()]).Create<IImageEmbedder>(model);
-                var embedding = await embedder.EmbedImageAsync(image, new ImageEmbeddingOptions { Normalize = false }, TestContext.Current.CancellationToken);
+                var embedding = (await embedder.EmbedImageAsync(image, new ImageEmbeddingOptions { Normalize = false }, TestContext.Current.CancellationToken)).Embedding;
                 var (maxAbs, _, rms) = Env.Compare(embedding.ToArray(), expected);
                 Assert.True(rms < 2e-3, $"{backend}: embedding relative rms {rms}, max abs {maxAbs}");
             }
@@ -217,13 +217,13 @@ public class ImageEncoderTests
 
             using var embedder = new TaskClientProvider([.. Env.TaskFactories()]).Create<IImageEmbedder>(model);
             Assert.True(embedder.SupportsText);
-            var embedding = await embedder.EmbedImageAsync(image, new ImageEmbeddingOptions { Normalize = false }, TestContext.Current.CancellationToken);
+            var embedding = (await embedder.EmbedImageAsync(image, new ImageEmbeddingOptions { Normalize = false }, TestContext.Current.CancellationToken)).Embedding;
             double imageRms = Env.Compare(embedding.ToArray(), imageExpected).Rms;
             TestContext.Current.SendDiagnosticMessage($"{name} {backend}: image embedding rms {imageRms:e2}");
             Assert.True(imageRms < 3e-3, $"{name} {backend}: image embedding rms {imageRms}");
             for (int i = 0; i < texts.Length; i++)
             {
-                var text = await embedder.EmbedTextAsync(texts[i], new ImageEmbeddingOptions { Normalize = false }, TestContext.Current.CancellationToken);
+                var text = (await embedder.EmbedTextAsync(texts[i], new ImageEmbeddingOptions { Normalize = false }, TestContext.Current.CancellationToken)).Embedding;
                 var (maxAbs, _, rms) = Env.Compare(text.ToArray(), textExpected[i]);
                 TestContext.Current.SendDiagnosticMessage($"{name} {backend}: text {i} rms {rms:e2}");
                 Assert.True(rms < 3e-3, $"{name} {backend}: text '{texts[i]}' relative rms {rms}, max abs {maxAbs}");

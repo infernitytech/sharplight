@@ -38,6 +38,7 @@
     <InternalsVisibleTo Include="Sharplight.Cpu.Tests" />
     <InternalsVisibleTo Include="Sharplight.Package.Tests" />
     <InternalsVisibleTo Include="Sharplight.ImageGeneration.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Video.Tests" />
     <InternalsVisibleTo Include="Sharplight.TextToSpeech.Tests" />
     <InternalsVisibleTo Include="Sharplight.Speech.Tests" />
     <InternalsVisibleTo Include="BatchBench" />
@@ -60,5 +61,8 @@
     <InternalsVisibleTo Include="Sharplight.Audio.Tests" />
     <InternalsVisibleTo Include="Sharplight.Architectures.VideoEnhancement" />
     <InternalsVisibleTo Include="Sharplight.Distributed.Tests" />
+    <!-- The vision-language plumbing (VisionParameters, VisionPreprocessor, IMultimodalArchitecture, MultimodalPrompt) is internal (#1085): the CLI's
+         greedy trace with images assembles prompts like the reference (mtmd_greedy.c). -->
+    <InternalsVisibleTo Include="Sharplight.Cli" />
   </ItemGroup>
 </Project>

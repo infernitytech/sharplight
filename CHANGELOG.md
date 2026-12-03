@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Span scoring over HTTP (#1115, docs/api-overview.md section 5): `POST /v1/score/spans` serves decision models (`ISpanScorer`: Clef, vLLM
+  Decision 2.0) registered with `services.AddSharplightSpanScorer(scorer, name)` or hosted as `span-scoring` task models; a prompt is a list of
+  `text` / `question` / `option` segments, the answer one score and probability per option and the best option per question
+  (`SharplightEndpointOptions.SpanScoring`, `SpanScoringApiOptions`).
+
 Core internals sweep (#1096, migration.md "Core internals sweep"): about 200 engine-internal types are internal now: the built-in architectures,
   graph passes, the Jinja engine, provider helpers, Sharplight.Shaders and the provider segments. Benchmarks profile segments through the new
   provider-neutral `IProfiledSegment`. CUDA execution failures surface as `DeviceExecutionException`. `WellKnown.ClassifierLabels` is now
@@ -19,6 +24,10 @@ Slang's `slang-glslang` (#1112, docs/notes/gpu-common.md "SPIR-V optimization"):
   applications through the `Sharplight.Shaders` package; −6-10 MB per runtime). SPIR-V is compiled at optimization level 0 on every OS; before,
   Windows alone ran spirv-opt (Slang loads the library unversioned there and as `libslang-glslang-<version>` elsewhere), so its Vulkan kernels
   differed from Linux's and macOS's.
+
+Speech recognizers' log-mel front end where loads are configured (#819): `TaskLoadOptions.AudioFeatureExtraction` (`auto` / `host` /
+  `graph`, #752 / #817) as hosting JSON `audioFeatureExtraction` (defaults and per model), the CLI's `--audio-features` (`serve --model` key
+  `audio-features`, also `sharplight-transcribe`) and Studio's load panel (*Audio features*, speech recognition models).
 
 Hosting API 0.6 (#1087, docs/hosting.md, migration.md "Hosting"): `ModelHostingOptions` is `SharplightHostingOptions` (`ReserveBytes`,
   `BudgetBytes`, `RestartExitDelay`), a model and the defaults share one tuning shape (`HostedModelTuning`: every key per model and as a default),

@@ -2,6 +2,7 @@ using Sharplight.ImageGeneration;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
+using Sharplight.Video;
 using Sharplight.VideoEnhancement;
 using Sharplight.VideoGeneration;
 using Sharplight.Vision;
@@ -41,10 +42,13 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
         _spatialDownscale = vae.ConfigValue(SeedVrConfigKeys.SpatialDownscale, 8);
         Defaults = new VideoEnhancementDefaults(
             (float)description.ConfigValue(SeedVrConfigKeys.DefaultScale, 2.0),
-            description.ConfigValue(SeedVrConfigKeys.SizeMultiple, 16),
-            description.ConfigValue(SeedVrConfigKeys.FrameMultiple, 4),
             ParseColorCorrection(description.ConfigValue(SeedVrConfigKeys.ColorCorrection, "wavelet")),
             0);
+        Capabilities = new VideoEnhancementCapabilities
+        {
+            SizeMultiple = description.ConfigValue(SeedVrConfigKeys.SizeMultiple, 16),
+            FrameMultiple = description.ConfigValue(SeedVrConfigKeys.FrameMultiple, 4),
+        };
         Metadata = TaskClientMetadata.For(model.Definition);
     }
 
@@ -53,6 +57,9 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
 
     /// <inheritdoc/>
     public VideoEnhancementDefaults Defaults { get; }
+
+    /// <inheritdoc/>
+    public VideoEnhancementCapabilities Capabilities { get; }
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
@@ -87,7 +94,7 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var plan = EnhancementPlan.Create(request, options ?? VideoEnhancementOptions.Default, Defaults);
+        var plan = EnhancementPlan.Create(request, options ?? VideoEnhancementOptions.Default, Defaults, Capabilities);
         var settings = options ?? VideoEnhancementOptions.Default;
         if ((!settings.InitialNoise.IsEmpty || !settings.EncoderNoise.IsEmpty) && plan.Batches.Count > 1)
         {
@@ -146,10 +153,10 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
                 var images = Decode(plan, plan.Batches[b], restored[b], kept ?? Prepare(request, plan, b), cancellationToken);
                 restored[b] = [];
                 all.AddRange(images);
-                emit(new VideoEnhancementUpdate(VideoEnhancementPhase.Decoding, b, batches, Frames: images));
+                emit(new VideoEnhancementUpdate(VideoEnhancementPhase.Decoding, b, batches, Preview: new VideoClip(images, plan.FramesPerSecond)));
             }
 
-            var result = new VideoEnhancementResult(all, plan.FramesPerSecond, plan.Seed);
+            var result = new VideoEnhancementResult(new VideoClip(all, plan.FramesPerSecond), plan.Seed);
             emit(new VideoEnhancementUpdate(VideoEnhancementPhase.Completed, batches - 1, batches, Result: result));
         }
         finally

@@ -150,6 +150,11 @@ public static class SharplightServerExtensions
                 api.MapSharplightClassification();
             }
 
+            if (endpoint.SpanScoring)
+            {
+                api.MapSharplightSpanScoring();
+            }
+
             return routes;
         }
 

@@ -93,24 +93,27 @@ internal static class HubJson
             var formats = Formats(files);
             var config = model.TryGetProperty("config", out var configValue) && configValue.ValueKind == JsonValueKind.Object ? configValue : default;
             var gguf = model.TryGetProperty("gguf", out var ggufValue) && ggufValue.ValueKind == JsonValueKind.Object ? ggufValue : default;
-            results.Add(new HubModelSummary(
-                id,
-                Int64(model, "downloads") ?? 0,
-                Int64(model, "likes") ?? 0,
-                IsGated(model),
-                String(model, "library_name"),
-                String(model, "pipeline_tag"),
-                Parameters(model),
-                formats,
-                ModelFileSelector.ListVariants(files),
-                gguf.ValueKind == JsonValueKind.Object ? String(gguf, "architecture") : null,
-                config.ValueKind == JsonValueKind.Object ? String(config, "model_type") : null,
-                config.ValueKind == JsonValueKind.Object ? QuantizationMethod(config) : null,
-                files.Any(GgufFileName.IsGguf) && files.Where(GgufFileName.IsGguf).All(file => GgufFileName.IsProjector(file) || GgufFileName.InAudioDirectory(file)),
-                Date(model, "createdAt"),
-                License(model),
-                Date(model, "lastModified"),
-                formats.Count == 0 ? RepoLayouts.UnsupportedFormat(files) : null));
+            results.Add(new HubModelSummary
+            {
+                Id = id,
+                Downloads = Int64(model, "downloads") ?? 0,
+                Likes = Int64(model, "likes") ?? 0,
+                Gated = IsGated(model),
+                Library = String(model, "library_name"),
+                Pipeline = String(model, "pipeline_tag"),
+                Parameters = Parameters(model),
+                Formats = formats,
+                Variants = ModelFileSelector.ListVariants(files),
+                GgufArchitecture = gguf.ValueKind == JsonValueKind.Object ? String(gguf, "architecture") : null,
+                ModelType = config.ValueKind == JsonValueKind.Object ? String(config, "model_type") : null,
+                QuantizationMethod = config.ValueKind == JsonValueKind.Object ? QuantizationMethod(config) : null,
+                HasProjectorOnly = files.Any(GgufFileName.IsGguf)
+                    && files.Where(GgufFileName.IsGguf).All(file => GgufFileName.IsProjector(file) || GgufFileName.InAudioDirectory(file)),
+                CreatedAt = Date(model, "createdAt"),
+                License = License(model),
+                LastModified = Date(model, "lastModified"),
+                UnsupportedFormat = formats.Count == 0 ? RepoLayouts.UnsupportedFormat(files) : null,
+            });
         }
 
         return results;

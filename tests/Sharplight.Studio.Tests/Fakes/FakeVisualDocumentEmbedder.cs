@@ -1,6 +1,7 @@
-using Sharplight.Llm.Embeddings;
+using Sharplight.Embeddings;
 using Sharplight.Models;
 using Sharplight.Tasks;
+using Sharplight.Tokenizers;
 using Sharplight.Vision;
 
 namespace Sharplight.Studio.Tests.Fakes;
@@ -26,13 +27,10 @@ internal sealed class FakeVisualDocumentEmbedder : IVisualDocumentEmbedder
     /// <summary>Images embedded so far.</summary>
     public int Images { get; private set; }
 
-    public int[] Tokenize(string text, bool query, MultiVectorEmbeddingOptions? options = null) => _texts.Tokenize(text, query, options);
+    public ITokenizer Tokenizer => _texts.Tokenizer;
 
-    public Task<MultiVectorEmbeddingResult> EmbedQueriesAsync(IReadOnlyList<string> queries, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
-        => _texts.EmbedQueriesAsync(queries, options, cancellationToken);
-
-    public Task<MultiVectorEmbeddingResult> EmbedDocumentsAsync(IReadOnlyList<string> documents, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
-        => _texts.EmbedDocumentsAsync(documents, options, cancellationToken);
+    public Task<MultiVectorEmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+        => _texts.EmbedAsync(texts, options, cancellationToken);
 
     public Task<MultiVectorEmbeddingResult> EmbedImagesAsync(IReadOnlyList<ImageInput> images, CancellationToken cancellationToken = default)
     {

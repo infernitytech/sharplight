@@ -8,19 +8,20 @@ namespace Sharplight.ModelFeed.Signing;
 /// <c>BASE64URL(header) '.' BASE64URL(document)</c>, algorithm ES384. The document itself is not embedded, so the signed file stays
 /// readable and its bytes are exactly what is hashed.
 /// </summary>
-public static class DetachedSignature
+internal static class DetachedSignature
 {
     /// <summary>Signs a document.</summary>
     /// <param name="document">Document bytes.</param>
-    /// <param name="key">Signing key.</param>
+    /// <param name="keyId">Id of the signing key.</param>
+    /// <param name="sign">Signs the signing input with the key (ES384, IEEE P1363 format).</param>
     /// <param name="type">Content type for the header, or <see langword="null"/>.</param>
     /// <returns>The compact detached JWS.</returns>
-    public static string Create(ReadOnlySpan<byte> document, FeedSigningKey key, string? type)
+    public static string Create(ReadOnlySpan<byte> document, string keyId, Func<byte[], byte[]> sign, string? type)
     {
-        ArgumentNullException.ThrowIfNull(key);
-        var header = FeedJson.Write(new JwsHeader { Alg = FeedPublicKey.Algorithm, Kid = key.KeyId, Typ = type }, FeedJsonContext.Default.JwsHeader);
+        ArgumentNullException.ThrowIfNull(sign);
+        var header = FeedJson.Write(new JwsHeader { Alg = FeedPublicKey.Algorithm, Kid = keyId, Typ = type }, FeedJsonContext.Default.JwsHeader);
         var encodedHeader = Base64Url.EncodeToString(header.AsSpan(0, header.Length - 1));
-        var signature = key.Sign(SigningInput(encodedHeader, document));
+        var signature = sign(SigningInput(encodedHeader, document));
         return $"{encodedHeader}..{Base64Url.EncodeToString(signature)}";
     }
 

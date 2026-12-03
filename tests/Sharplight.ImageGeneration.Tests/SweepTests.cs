@@ -56,7 +56,7 @@ public sealed class SweepTests
             Height = size,
             Steps = index.GetProperty("steps").GetInt32(),
             GuidanceScale = index.GetProperty("guidance").GetSingle(),
-            Scheduler = index.GetProperty("sampler").GetString(),
+            Sampler = index.GetProperty("sampler").GetString(),
             InitialNoise = Tensor("noise"),
         };
         var request = new ImageGenerationRequest

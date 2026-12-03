@@ -2,7 +2,7 @@ namespace Sharplight.ImageGeneration;
 
 /// <summary>
 /// Names of the samplers (schedulers) the built-in latent-diffusion pipeline implements, for
-/// <see cref="ImageGenerationOptions.Scheduler"/> and the model's configured default. Each follows the corresponding diffusers
+/// <see cref="ImageGenerationOptions.Sampler"/> and the model's configured default. Each follows the corresponding diffusers
 /// scheduler step by step, so a run with the same initial noise reproduces it.
 /// </summary>
 public static class Samplers

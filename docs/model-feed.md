@@ -13,7 +13,7 @@ installable form:
 | Verified catalog (source) | Feed (product) |
 |---|---|
 | upstream files (GGUF, safetensors, ...) at a pinned commit | the converted `.slm`; hosts never convert |
-| entry + variant + companions | one self-contained package per variant; companions (projector, encoders, VAE, vocoder) merged into the `.slm` exactly as `ModelPuller.InstallAsync` does |
+| entry + variant + companions | one self-contained package per variant; companions (projector, encoders, VAE, vocoder) merged into the `.slm` exactly as `ModelPuller.PullAsync(CatalogInstallPlan)` does |
 | `updated` date | a semantic version per package; published versions are immutable |
 | no signatures | signed manifests and a signed index |
 
@@ -122,7 +122,7 @@ packages/<id>/<version>/manifest.json, manifest.sig,
 - New versions are published to `unstable`; **promotion** lists an already published version in `stable` as well, without copying
   or re-uploading anything. State (deprecated, yanked, unlisted) is per channel.
 - The service index names its channel (`"channel": "stable"`) under the signature, so one channel's index cannot be served as
-  another's. Sequence numbers and the rollback state of clients are per channel (`FeedClient.StateKey` = location + `#channel`).
+  another's. Sequence numbers and the rollback state of clients are per channel (the `IFeedStateStore` key is the location + `#channel`).
 - A host configures the feed root URL plus a channel (default `stable`); switching the channel re-syncs.
 - A feed without channels keeps the channel documents at the root (`index.json`, `catalog/`, `packages/<id>/index.json` beside the
   version folders); clients use it with no channel set.
@@ -298,22 +298,30 @@ version and no update offered to installed copies. A manifest keeps the ratings 
   index digest → manifest digest and signature → `.slm` chunk hashes while downloading and the file's SHA-256 at the end (and again
   before the first load).
 
-## Library: Sharplight.ModelFeed
+## Libraries: Sharplight.ModelFeed and Sharplight.ModelFeed.Publishing
+
+`Sharplight.ModelFeed` is the client library applications reference (read, verify, resolve, download);
+`Sharplight.ModelFeed.Publishing` holds what only feed operators and tools need (signing keys, publisher, mirror, verifier), so
+applications don't carry it (#1095).
 
 | Type | Purpose |
 |---|---|
-| `PackageManifest` and parts, `FeedServiceIndex`, `FeedCatalogPage`, `FeedPackageIndex`, `FeedJson` | documents (source-generated JSON) |
-| `FeedClient` (`FeedTransports.Create`: `HttpFeedTransport`, `FolderFeedTransport`) | `GetSnapshotAsync` (all checks above, records the sequence in an `IFeedStateStore`), `GetPackageIndexAsync`, `GetManifestAsync` → `VerifiedManifest` |
-| `FeedClientOptions` | `Channel`, trusted roots (several for key rotation), `RequireSignature` (default on), `AllowExpiredIndex` (offline), document size limit |
+| `PackageManifest` and parts, `FeedServiceIndex`, `FeedCatalogPage`, `FeedPackageIndex`, `FeedJson` | documents (source-generated JSON; `FeedJson.Read<T>` / `Write<T>` for any feed document type) |
+| `FeedClient` (transport from `FeedTransports.Create`: HTTP(S) URL or folder; or an own `IFeedTransport`) | `GetSnapshotAsync` (all checks above, records the sequence in an `IFeedStateStore`), `GetPackageIndexAsync`, `GetManifestAsync` → `VerifiedManifest` |
+| `FeedClientOptions` | `Location` (for `AddModelFeedClient`), `Channel`, trusted roots (several for key rotation), `RequireSignature` (default on), `AllowExpiredIndex` (offline), document size limit |
 | `DependencyResolver`, `FeedCandidates`, `PackageCompatibility` | highest (or preferred, e.g. installed) version per id satisfying every range, host compatibility, not yanked; required and selected optional dependencies; conflicts reported, nothing partial |
 | `SemanticVersion`, `VersionRange` | SemVer 2 precedence; ranges as NuGet intervals (`[1.0.0,2.0.0)`, `1.0.0` = at least) or comparator sets (`>=1.0.0 <2.0.0`) |
 | `PackageDownloader` | download with resume (complete chunks of a `.part` file are re-checked and kept), chunk verification, fallback to the next source, final SHA-256 |
-| `FeedPublisher`, `FeedVerifier`, `FeedMirror`, `PackageFileHasher` | write and sign a feed folder (`PublishAsync` into a channel, `PromoteAsync` between channels, `SetStateAsync`, `ReindexAsync`), check a channel, copy channels as an offline bundle |
+| `FeedPublisher`, `FeedVerifier`, `FeedMirror`, `PackageFileHasher`, `FeedSigningKey` (Sharplight.ModelFeed.Publishing) | write and sign a feed folder (`PublishAsync` into a channel, `PromoteAsync` between channels, `SetStateAsync`, `ReindexAsync`), check a channel, copy channels as an offline bundle; progress goes to an optional `ILogger` |
 
-`services.AddModelFeed()` registers the stateless services; hosts create one `FeedClient` per configured feed.
+`services.AddModelFeed()` registers the stateless services (`DependencyResolver`, `PackageDownloader`, an in-memory `IFeedStateStore`).
+An application that follows one feed registers its client with `services.AddModelFeedClient(o => { o.Location = ...; o.Channel = ...;
+o.TrustedRoots = [...]; })` (it uses the registered `IFeedStateStore` and `TimeProvider`); hosts that follow several feeds create one
+`FeedClient` per feed:
 
 ```csharp
-var client = new FeedClient(FeedTransports.Create("https://download.sharplight.dev/models/", http),
+var transport = FeedTransports.Create("https://download.sharplight.dev/models/", http);
+var client = new FeedClient(transport,
     new FeedClientOptions { Channel = FeedChannels.Stable, TrustedRoots = [FeedPublicKey.Load("sharplight-feed.pub.pem")] },
     new FileFeedStateStore("feeds.json"));
 var snapshot = await client.GetSnapshotAsync();
@@ -322,7 +330,7 @@ var plan = await resolver.ResolveAsync([new PackageRequest("whisper-tiny.q5-1-wh
 foreach (var package in plan.Packages)
 {
     var manifest = await client.GetManifestAsync(snapshot, package.Id, package.Version);
-    await downloader.DownloadAsync(manifest.Manifest, [client.Transport], Path.Combine(store, $"{package.Id}.{package.Version}.slm"));
+    await downloader.DownloadAsync(manifest.Manifest, [transport], Path.Combine(store, $"{package.Id}.{package.Version}.slm"));
 }
 ```
 

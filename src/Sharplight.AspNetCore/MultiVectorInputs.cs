@@ -1,6 +1,6 @@
 using System.Text.Json;
+using Sharplight.Embeddings;
 using Sharplight.ImageCodecs;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Vision;
 
 namespace Sharplight.AspNetCore;
@@ -75,7 +75,7 @@ internal sealed class MultiVectorInputs
 
     /// <summary>Embeds the texts in one call and the images in groups of bounded decoded size; the results are in request order.</summary>
     /// <exception cref="ApiException">An image cannot be decoded (HTTP 400).</exception>
-    public async Task<MultiVectorEmbeddingResult> EmbedAsync(IMultiVectorEmbedder model, RetrievalApiOptions models, MultiVectorEmbeddingOptions options, bool query,
+    public async Task<MultiVectorEmbeddingResult> EmbedAsync(IMultiVectorEmbedder model, RetrievalApiOptions models, MultiVectorEmbeddingOptions options,
         CancellationToken cancellationToken)
     {
         var embeddings = new MultiVectorEmbedding[_items.Count];
@@ -84,9 +84,7 @@ internal sealed class MultiVectorInputs
         if (texts.Count > 0)
         {
             List<string> values = [.. texts.Select(i => _items[i].Text!)];
-            Store(texts, query
-                ? await model.EmbedQueriesAsync(values, options, cancellationToken).ConfigureAwait(false)
-                : await model.EmbedDocumentsAsync(values, options, cancellationToken).ConfigureAwait(false));
+            Store(texts, await model.EmbedAsync(values, options, cancellationToken).ConfigureAwait(false));
         }
 
         if (model is IVisualDocumentEmbedder visual)
@@ -174,8 +172,7 @@ internal sealed class MultiVectorInputs
     {
         try
         {
-            var image = ImageCodec.Decode(encoded, ImagePixelFormat.Rgb, maxPixels);
-            return new ImageInput(image.Width, image.Height, image.Pixels);
+            return ImageCodec.Decode(encoded, maxPixels);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

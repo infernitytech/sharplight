@@ -56,6 +56,18 @@ public sealed class PullerTests : IDisposable
     }
 
     [Fact]
+    public async Task PullLogsItsStagesThroughTheLogger()
+    {
+        var logger = new ListLogger();
+
+        await CreatePuller().PullAsync(ModelReference.Parse(RepositoryId), new PullOptions { Logger = logger }, TestContext.Current.CancellationToken);
+
+        Assert.StartsWith("Resolving owner/Model-GGUF", logger.Lines[0], StringComparison.Ordinal);
+        Assert.Contains(logger.Lines, line => line.StartsWith("Converting to model.slm", StringComparison.Ordinal));
+        Assert.StartsWith("Stored owner/Model-GGUF:Q4_K_M", logger.Lines[^1], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task PullPassesTheChatAudioTowerToTheConverter()
     {
         const string audioRepository = "openbmb/Omni-GGUF";

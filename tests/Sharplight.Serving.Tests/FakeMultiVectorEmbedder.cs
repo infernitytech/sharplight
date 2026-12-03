@@ -1,6 +1,7 @@
-using Sharplight.Llm.Embeddings;
+using Sharplight.Embeddings;
 using Sharplight.Models;
 using Sharplight.Tasks;
+using Sharplight.Tokenizers;
 
 namespace Sharplight.Serving.Tests;
 
@@ -17,19 +18,18 @@ internal sealed class FakeMultiVectorEmbedder : IMultiVectorEmbedder, ITextReran
     public List<(bool Query, MultiVectorEmbeddingOptions Options)> Calls { get; } = [];
     public int MaxSequenceLength => DocumentLength;
 
-    public int[] Tokenize(string text, bool query, MultiVectorEmbeddingOptions? options = null)
+    public ITokenizer Tokenizer { get; } = new FakeTokenizer();
+
+    public int[] Tokenize(string text, bool query)
         => [.. (query ? [-1] : Array.Empty<int>()).Concat(text.Select(c => (int)c)).Take(query ? QueryLength : DocumentLength)];
 
-    public Task<MultiVectorEmbeddingResult> EmbedQueriesAsync(IReadOnlyList<string> queries, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
-        => Embed(queries, true, options);
-
-    public Task<MultiVectorEmbeddingResult> EmbedDocumentsAsync(IReadOnlyList<string> documents, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
-        => Embed(documents, false, options);
+    public Task<MultiVectorEmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+        => Embed(texts, options?.InputType == EmbeddingInputType.Query, options);
 
     public async Task<TextRerankingResult> RerankAsync(string query, IReadOnlyList<string> documents, TextRerankingOptions? options = null, CancellationToken cancellationToken = default)
     {
-        var q = (await EmbedQueriesAsync([query], cancellationToken: cancellationToken)).Embeddings[0];
-        var d = await EmbedDocumentsAsync(documents, cancellationToken: cancellationToken);
+        var q = (await EmbedAsync([query], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query }, cancellationToken)).Embeddings[0];
+        var d = await EmbedAsync(documents, cancellationToken: cancellationToken);
         var scores = d.Embeddings.Select(e => LateInteraction.MaxSim(q, e)).ToArray();
         return new TextRerankingResult(scores, scores, d.TokenCounts);
     }
@@ -53,7 +53,7 @@ internal sealed class FakeMultiVectorEmbedder : IMultiVectorEmbedder, ITextReran
                 return Task.FromException<MultiVectorEmbeddingResult>(new ArgumentException($"Input has {text.Length} tokens; the model accepts at most {limit}."));
             }
 
-            var ids = Tokenize(text, query, options);
+            var ids = Tokenize(text, query);
             var values = new float[ids.Length * Dimensions];
             for (int i = 0; i < ids.Length; i++)
             {
