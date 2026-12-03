@@ -10,7 +10,7 @@ namespace Sharplight.Shaders.Lowering;
 /// <param name="Shape">Extent per axis, in elements (the upper bound for a symbolic outermost axis).</param>
 /// <param name="Strides">Distance between neighbouring elements per axis, in elements.</param>
 /// <param name="Symbol">Name of the symbolic outermost dimension, or null when the shape is static.</param>
-public sealed record TensorRef(BufferDecl Buffer, long ByteOffset, DataType Type, long[] Shape, long[] Strides, string? Symbol)
+internal sealed record TensorRef(BufferDecl Buffer, long ByteOffset, DataType Type, long[] Shape, long[] Strides, string? Symbol)
 {
     /// <summary>Number of axes.</summary>
     public int Rank => Shape.Length;

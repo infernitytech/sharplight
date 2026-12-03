@@ -5,7 +5,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Fewest rows a matmul runs on the library path with (<c>SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS</c> overrides it): on the provider's

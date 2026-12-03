@@ -1220,7 +1220,8 @@ against openbmb's own `MiniCPMWhisperEncoder` / `get_audio_embedding` / `MiniCPM
 32-s concatenation): the engine is 5.4e-5 / 1.2e-4 from the reference, log-mel features to 1e-4. Assets: artifact
 `models/minicpmo45-audio-tower-issue-171.tar.gz` (into `~/models/gguf/`). GPU cases (#778, 1e-2 of the peak): CUDA (RTX PRO 4500 Blackwell) lowers the
 whole tower (symbolic frame axis, `Conv1d` row mask, `Gather` positions, block-causal `Attention` row spans, `Reshape [0, 5, 4096]` + `Reduce mean`
-pooling) at 8.8e-3 of 7 and 2.2e-2 of 15 (rms 5.7e-4 / 4.9e-4); Vulkan (#886) and Metal (#887) not measured yet. Chat with audio: #777 (below); MiniCPM-o 2.6's tower
+pooling) at 8.8e-3 of 7 and 2.2e-2 of 15 (rms 5.7e-4 / 4.9e-4); Metal (Apple M6, #887) lowers it too, at 9.4e-3 of 7 and 1.7e-2 of 15.2 (rms 5.6e-4 /
+4.5e-4); Vulkan (#886) not measured yet. Chat with audio: #777 (below); MiniCPM-o 2.6's tower
 from the safetensors: #780 (below).
 
 **MiniCPM-o 2.6 audio tower from the safetensors (#780).** openbmb ships no audio GGUF for 2.6; its tower is in `openbmb/MiniCPM-o-2_6`'s
@@ -1234,7 +1235,8 @@ mapping's audio part, the full checkpoint being 17 GB) against `minicpmo_audio_r
 weights), which `minicpmo_audio_remote_check.py` checks against 2.6's own remote code (8.6e-6 of 10.5 on the 3-s clip, 7.8e-5 of 30 on the 32-s
 concatenation): the engine is 2.9e-5 of 10.5, 5.5e-4 of 30 and 2.6e-4 of 29.5 (the 29-s `indian-accent` clip) from it. Assets: artifact
 `models/minicpmo26-audio-tower-issue-780.tar.gz` (into `~/models/hf/`: config.json and a model.safetensors holding only the audio tensors, fetched
-by byte ranges of shard 4, plus the wavs and references). GPU on CUDA (#778): 7.8e-3 of 10.5 and 5.5e-2 of 30 (rms 4.8e-4 / 9.5e-4).
+by byte ranges of shard 4, plus the wavs and references). GPU on CUDA (#778): 7.8e-3 of 10.5 and 5.5e-2 of 30 (rms 4.8e-4 / 9.5e-4); on Metal (Apple M6, #887): 3.5e-3 of 10.5 and
+4.1e-2 of 30.1 (rms 4.1e-4 / 9.8e-4).
 
 **MiniCPM-o audio chat (#777, 2026-12-02).** The audio GGUF loads as the `audio` auxiliary source (`AuxiliaryRoles.Audio`; hosted `auxiliary: {audio: …}`,
 `LlmLoadOptions.Auxiliary`), and `GgufImporter.FindCompanions` finds it beside a text GGUF on its own: the first `whisper` GGUF with `audio_pool_step` in

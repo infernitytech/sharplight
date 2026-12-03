@@ -1,7 +1,7 @@
 namespace Sharplight.Shaders;
 
 /// <summary>Code generation target for kernels.</summary>
-public enum ShaderTarget
+internal enum ShaderTarget
 {
     /// <summary>SPIR-V for Vulkan compute (pointers = physical storage buffers / BDA).</summary>
     SpirV,

@@ -4,7 +4,7 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// Largest batch the multi-output GEMM serves (<c>SHARPLIGHT_MULTI_GEMM_MAX_ROWS</c>; it bounds its split-K scratch). It serves only

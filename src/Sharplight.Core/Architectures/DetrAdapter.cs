@@ -22,7 +22,7 @@ namespace Sharplight.Architectures;
 /// <c>encoder.layers.{i}.</c> and <c>decoder.layers.{i}.</c> with <c>self_attn.{q,k,v,o}</c> (decoder also <c>cross_attn.{q,k,v,o}</c>), the norms
 /// <c>self_attn_norm</c> (<c>cross_attn_norm</c>), <c>ffn_norm</c> and <c>ffn.{up,down}</c>; <c>decoder.norm</c>; <c>class_head</c> and <c>box_head.{0,1,2}</c>.</para>
 /// </remarks>
-public sealed class DetrAdapter : IModelAdapter
+internal sealed class DetrAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "detr";

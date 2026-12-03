@@ -19,7 +19,7 @@ namespace Sharplight.Architectures;
 /// <c>patch_embed.norm</c>, <c>layers.{i}.blocks.{j}.*</c>, <c>layers.{i}.downsample.{norm, reduction}</c>, <c>norm{i}</c>), <c>squeeze.*</c> and <c>dec.*</c> (decoder blocks, lateral and
 /// input-patch convolutions, gradient attention convolutions) with every batch norm folded into its convolution.
 /// </remarks>
-public sealed class BiRefNetAdapter : IModelAdapter
+internal sealed class BiRefNetAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "birefnet";

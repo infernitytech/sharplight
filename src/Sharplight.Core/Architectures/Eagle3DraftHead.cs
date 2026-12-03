@@ -28,7 +28,7 @@ namespace Sharplight.Architectures;
 /// optional <c>draft_to_target</c> (integer [V_draft]: the target token of every draft token, <see cref="WellKnown.DraftTokenMap"/>).
 /// </para>
 /// </remarks>
-public static class Eagle3DraftHead
+internal static class Eagle3DraftHead
 {
     /// <summary>Canonical architecture id of EAGLE-3 drafter sources.</summary>
     public const string Architecture = "eagle3";

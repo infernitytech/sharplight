@@ -4,7 +4,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Shaders.Lowering;
 
 // The batched LinearAttention recurrence (linear, gated, delta and gated delta rules) with its state passed in and out.
-public sealed partial class GraphLowerer
+internal sealed partial class GraphLowerer
 {
     /// <summary>
     /// LinearAttention (see <c>StandardOps.LinearAttention</c>). Every column m of a key/value head's [Dk, Dv] state evolves on its own:

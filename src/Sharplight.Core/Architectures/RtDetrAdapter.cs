@@ -21,7 +21,7 @@ namespace Sharplight.Architectures;
 /// <c>backbone.depths</c>, <c>hybrid.block_count</c> (3), <c>norm_eps</c>. Weights are listed on <c>RtDetrHfMapping</c> (the names it produces);
 /// every convolution carries a folded batch norm.
 /// </remarks>
-public sealed class RtDetrAdapter : IModelAdapter
+internal sealed class RtDetrAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "rt_detr";

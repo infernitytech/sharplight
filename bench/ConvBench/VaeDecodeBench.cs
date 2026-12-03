@@ -114,26 +114,16 @@ internal static class VaeDecodeBench
 
         foreach (var segment in compiled.Segments)
         {
-            switch (segment)
+            if (segment is IProfiledSegment profiled)
             {
-                case CudaSegment cuda:
-                    cuda.Profile = true;
-                    break;
-                case VulkanSegment vulkan:
-                    vulkan.Profile = true;
-                    break;
+                profiled.Profile = true;
             }
         }
 
         compiled.Run(parameters);
         foreach (var segment in compiled.Segments)
         {
-            Console.WriteLine(segment switch
-            {
-                CudaSegment cuda => cuda.ProfileReport(top),
-                VulkanSegment vulkan => vulkan.ProfileReport(top),
-                _ => "",
-            });
+            Console.WriteLine((segment as IProfiledSegment)?.ProfileReport(top) ?? "");
         }
 
         return image;
