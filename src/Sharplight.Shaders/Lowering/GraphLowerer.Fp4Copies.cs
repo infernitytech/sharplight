@@ -14,6 +14,12 @@ internal sealed partial class GraphLowerer
     private readonly Dictionary<Value, (TensorRef Copy, long K, long MinRows)> _fp4Copies = [];
 
     /// <summary>
+    /// The values of <see cref="_fp4Copies"/> whose copy has a row per row of K values of the value and counts MinRows in those rows (the grouped
+    /// dual FP4 GEMM's per-item rows, read by expert products whose x has several rows per token).
+    /// </summary>
+    private readonly HashSet<Value> _fp4ItemCopies = [];
+
+    /// <summary>
     /// Adds an output of FP4 activation rows (the FP4 GEMM's x, see <see cref="RowNormKernelSource.Fp4Output"/>) for the first pass-2 value
     /// every reader of which is the FP4 GEMM (<see cref="PrefillCopyCode(Value, long)"/>), written for steps of <paramref name="minRows"/> rows
     /// or more (#1126: before, every such reader launched <c>quantize_fp4</c> on the norm's f32 rows; smaller steps still do, into the same
@@ -75,7 +81,8 @@ internal sealed partial class GraphLowerer
     /// dense rows of <paramref name="k"/> values, one activation row per row of x); else null.
     /// </summary>
     private (TensorRef Copy, long MinRows)? ProducerFp4Copy(Value root, TensorRef x, long xStride, long k, long rowsPerLead)
-        => _fp4Copies.TryGetValue(root, out var copy) && rowsPerLead == 1 && xStride == k && copy.K == k && x.ByteOffset == Ref(root).ByteOffset
+        => _fp4Copies.TryGetValue(root, out var copy) && (rowsPerLead == 1 || _fp4ItemCopies.Contains(root)) && xStride == k && copy.K == k
+           && x.ByteOffset == Ref(root).ByteOffset
             ? (copy.Copy, copy.MinRows) : null;
 
     /// <summary>Rows from which the dual FP4 GEMM stores FP4 rows (<see cref="Fp4StoreMinRows"/>): its 128-column tiles, above 64 rows.</summary>
@@ -100,10 +107,14 @@ internal sealed partial class GraphLowerer
         return Math.Max(min, DefaultFp4StoreMinRows);
     }
 
+    /// <summary>Rows per block of <c>fp4_rescale</c> (<see cref="Fp4RescaleKernel"/>).</summary>
+    private const long Fp4RescaleRows = 4;
+
     /// <summary>
     /// The <c>fp4_rescale</c> kernel (<c>fp4_rescale.cu</c>) completing the FP4 rows of <paramref name="k"/> values that the dual FP4 GEMM
     /// stored with <c>F4_QOUT</c>: from the groups' exact scales it sets the row's global scale (the largest / 448) and writes the E4M3 scale plane.
     /// </summary>
+    /// <remarks>One warp per row: a block of 128 threads covers <see cref="Fp4RescaleRows"/> rows.</remarks>
     private CompiledKernel Fp4RescaleKernel(long k)
         => _compiler.CompileCuda("fp4_rescale.cu", "", "fp4_rescale", 128, 0, _opt.Target, Macros(("K", k)), _opt.Cache, null, _opt.Compile.CancellationToken);
 }

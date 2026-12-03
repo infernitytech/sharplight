@@ -45,9 +45,15 @@
 // routing tile of moe_route (moe.slang; S slots, MAXTILES) against F4_BN weight rows of the tile's expert, reading the FP4 rows of its
 // items' tokens (X_TOKEN: row item / S) or of the items themselves, and stores y[item, n]; with NM_EPI1(m, e, n, t, s) (the single-product
 // epilogue of gemm_moe_native.cu over the tables NM_EPI_FIELDS after y: expert bias rows, router weights per token t and slot s) it
-// stores that instead of the product (not with DUAL).
+// stores that instead of the product (not with DUAL). With F4_TMA (#1160) the grouped form runs persistent blocks over the (routing tile,
+// weight tile) pairs, waiting for the routing words once per block: the copy warp's lane 0 copies the expert's weight steps by tensor copies
+// over the stacks as one matrix of E x N rows (mw / mw2; rows past an expert's N belong to the next expert and are never stored), and its 32
+// lanes gather the routed activation rows by cp.async into the layout of the dense form's swizzled box (each lane's copies arrive on the full
+// barrier through cp.async.mbarrier.arrive.noinc, 33 arrivals per stage). The products and the order of every sum are those of the
+// cp.async form: the same results bit for bit.
 //
-// F4_QOUT (DUAL, not F4_MOE, 128-column tiles: a warp holds 16 consecutive outputs of each of its rows, one 16-value scale group; #1126):
+// F4_QOUT (DUAL, 128-column tiles: a warp holds 16 consecutive outputs of each of its rows, one 16-value scale group; #1126; with F4_MOE one
+// FP4 row per item, the down projection's x, #1160):
 // instead of f32 rows, y receives the FP4 activation rows of the products' readers (the layout of x, with N values per row) and ys the
 // groups' scales (f32, N / 16 per row): since the row's maximum spans tiles, each group is coded against its own exact scale, amax / 6
 // or amax / 4 (of the two the one with the smaller squared error, as quantize_fp4.cu chooses). fp4_rescale (fp4_rescale.cu) then sets
@@ -111,8 +117,8 @@ typedef unsigned long long f4n_u64;
 #if defined(NM_EPI1) && (DUAL || !F4_MOE)
 #error "gemm_fp4_native: NM_EPI1 needs F4_MOE without DUAL"
 #endif
-#if F4_PERSIST && F4_MOE
-#error "gemm_fp4_native: F4_PERSIST with F4_MOE"
+#if F4_PERSIST && F4_MOE && !F4_TMA
+#error "gemm_fp4_native: F4_PERSIST with F4_MOE needs F4_TMA"
 #endif
 #if F4_TMA && !F4_PERSIST
 #error "gemm_fp4_native: F4_TMA without F4_PERSIST"
@@ -145,16 +151,19 @@ typedef unsigned long long f4n_u64;
 #endif
 #define F4_XCODES (F4_KS / 2)
 #define F4_STAGE_BYTES (F4_BM * F4_XROW + F4_BN * F4_BROW)
-#if F4_TMA && F4_STAGE_BYTES % 512 != 0
+#if F4_TMA && !F4_MOE && F4_STAGE_BYTES % 512 != 0
 #error "gemm_fp4_native: F4_TMA stages must keep the 64-byte swizzle's 512-byte alignment"
+#endif
+#if F4_TMA && F4_MOE && (F4_STAGE_BYTES % 128 != 0 || (F4_BM * F4_XROW) % 128 != 0)
+#error "gemm_fp4_native: F4_TMA with F4_MOE needs 128-byte aligned stages and weight boxes"
 #endif
 #if DUAL
 #define F4_BOUT (F4_BN / 2)
 #else
 #define F4_BOUT F4_BN
 #endif
-#if F4_QOUT && (!DUAL || F4_MOE || F4_TN != 32 || N % 256 != 0)
-#error "gemm_fp4_native: F4_QOUT needs DUAL without F4_MOE, 32 weight rows per warp and N % 256 == 0"
+#if F4_QOUT && (!DUAL || F4_TN != 32 || N % 256 != 0)
+#error "gemm_fp4_native: F4_QOUT needs DUAL, 32 weight rows per warp and N % 256 == 0"
 #endif
 #if F4_FM < 1 || F4_FN < 1 || (DUAL && F4_TN % 16 != 0)
 #error "gemm_fp4_native: tile too small for the warps"
@@ -196,7 +205,9 @@ struct F4nParams
 #endif
     f4n_u32 T;
 #if F4_TMA
+#if !F4_MOE
     F4nTensorMap mx;
+#endif
     F4nTensorMap mw;
 #if DUAL
     F4nTensorMap mw2;
@@ -361,10 +372,43 @@ static __device__ __forceinline__ float f4n_wscale(const f4n_u8* w, f4n_u32 n)
 struct F4nTile
 {
     f4n_u32 t0, n0, nb, ys;
+#if F4_MOE
+    // The routing tile's expert, first sorted position and rows (moe_route).
+    f4n_u32 expert, offset, rows;
+#endif
     const f4n_u8* wb;
     const f4n_u8* wb2;
     float* yb;
 };
+
+#if F4_MOE
+// Sorted item list of the routing words (moe_route: [0] tile count, [1 + 3i] {expert, offset, rows}, [F4_ROWBASE + o] item).
+#define F4_ROWBASE (1 + 3 * MAXTILES)
+
+// Tile id of gx routing tiles x gy weight tiles (F4_PERSIST): groups of 16 routing tiles walk all weight tiles, as f4n_tile.
+static __device__ __forceinline__ F4nTile f4n_moe_tile(const F4nParams& p, f4n_u32 id, f4n_u32 gx, f4n_u32 gy)
+{
+    const f4n_u32 groupBlocks = 16 * gy;
+    const f4n_u32 first = id / groupBlocks * 16, groupRows = min(gx - first, 16u);
+    const f4n_u32 rt = first + id % groupBlocks % groupRows;
+    F4nTile t;
+    t.t0 = 0;
+    t.n0 = id % groupBlocks / groupRows * F4_BOUT;
+    t.nb = N;
+    t.ys = Y_STRIDE;
+    t.yb = p.y;
+    t.expert = p.route[1 + 3 * rt];
+    t.offset = p.route[2 + 3 * rt];
+    t.rows = p.route[3 + 3 * rt];
+    t.wb = p.w + (f4n_u64)t.expert * EXPERT_BYTES;
+#if DUAL
+    t.wb2 = p.w2 + (f4n_u64)t.expert * EXPERT_BYTES;
+#else
+    t.wb2 = t.wb;
+#endif
+    return t;
+}
+#endif
 
 #if !F4_MOE
 // Tile id of gx token tiles x gy weight tiles: groups of 16 token tiles walk all weight tiles, so the group's activations stay in L2
@@ -431,7 +475,24 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
     const f4n_u32 wm = warp / F4_WN, wn = warp % F4_WN;
     const f4n_u32 nk = K / F4_KS;
     F4nTile ct;
-#if F4_MOE
+#if F4_MOE && F4_PERSIST
+    // Persistent blocks over (routing tile, weight tile): the routing words come from the launch before, so the tile count, the
+    // experts and the item rows are known only after the wait. The rows of a tile are read from the sorted item list where needed.
+    asm volatile("griddepcontrol.wait;\n" ::: "memory");
+    const f4n_u32 gx = p.route[0], gy = (N + F4_BOUT - 1) / F4_BOUT, tiles = gx * gy, stride = gridDim.x;
+    f4n_u32 cid = blockIdx.x;
+    if (cid >= tiles)
+    {
+        return;
+    }
+
+    ct = f4n_moe_tile(p, cid, gx, gy);
+    auto xrow = [&](const F4nTile& t, f4n_u32 r) {
+        f4n_u32 item = p.route[F4_ROWBASE + t.offset + min(r, t.rows - 1)];
+        return X_TOKEN ? item / S : item;
+    };
+    auto yrow = [&](const F4nTile& t, f4n_u32 r) { return r < t.rows ? p.route[F4_ROWBASE + t.offset + r] : ~0u; };
+#elif F4_MOE
     // Activation row read by each tile row, and output row it stores (~0u: none).
     __shared__ f4n_u32 xrows[F4_BM], yrows[F4_BM];
     // Grid x = weight tiles, y = routing tiles (moe_route: [0] tile count, [1 + 3i] {expert, offset, rows}, [1 + 3 MAXTILES + o] item).
@@ -444,6 +505,9 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
 
     const f4n_u32 expert = p.route[1 + 3 * blockIdx.y], offset = p.route[2 + 3 * blockIdx.y], tileRows = p.route[3 + 3 * blockIdx.y];
     ct.t0 = 0;
+    ct.expert = expert;
+    ct.offset = offset;
+    ct.rows = tileRows;
     ct.n0 = blockIdx.x * F4_BOUT;
     ct.nb = N;
     ct.ys = Y_STRIDE;
@@ -545,7 +609,12 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
         {
             lkb = 0;
             lid += stride;
-#if !F4_MOE
+#if F4_MOE && F4_PERSIST
+            if (lid < tiles)
+            {
+                lt = f4n_moe_tile(p, lid, gx, gy);
+            }
+#elif !F4_MOE
             if (lid < tiles)
             {
                 lt = f4n_tile(p, lid, gx, gy);
@@ -573,13 +642,16 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
     // A copy warp (the last; one thread) fills every stage of the ring by tensor copies (activation records: unswizzled 160-byte rows; weight
     // steps), counted by the stage's full barrier; the computing warps arrive on its empty barrier as soon as they hold their last
     // fragments of the stage, and the copy thread refills it after all of them. The weight copies of the first stages are issued
-    // before the wait for the launch that wrote x.
+    // before the wait for the launch that wrote x. F4_MOE: the routed rows are gathered, so all 32 lanes of the copy warp copy the
+    // activation bytes (cp.async into the layout the tensor copies would write) and each lane's copies arrive on the full barrier
+    // (cp.async.mbarrier.arrive.noinc: 32 arrivals besides the weight copies' one); the weights' tensor copies start after the wait
+    // (the expert comes from the routing words).
     const f4n_u32 ring = f4n_smem(smem), full = ring + F4_STAGES * F4_STAGE_BYTES, empty = full + F4_STAGES * 8;
     if (tid == 0)
     {
         for (int s = 0; s < F4_STAGES; s++)
         {
-            asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(full + s * 8), "r"(1));
+            asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(full + s * 8), "r"(F4_MOE ? 33 : 1));
             asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(empty + s * 8), "r"(F4_CWARPS));
         }
         asm volatile("fence.mbarrier_init.release.cluster;\n" ::: "memory");
@@ -592,7 +664,14 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
             // Step kb's 72 (NVFP4) or 80 (NVFP4_GS) weight bytes per row from the 32-byte boundary at or before them: 96-byte rows of
             // whole sectors.
             const int c0 = (int)(kb * F4_WSTEP) & ~31;
+#if F4_MOE
+            // The expert stacks as one matrix of E x N rows: the tile's rows from the expert's first.
+            asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.expect_tx.shared::cta.b64 st, [%0], %1;\n}\n" :: "r"(bar), "r"(F4_BN * F4_BROW) : "memory");
+            const int r0 = (int)(t.expert * N + t.n0);
+#else
             asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.expect_tx.shared::cta.b64 st, [%0], %1;\n}\n" :: "r"(bar), "r"(F4_STAGE_BYTES) : "memory");
+            const int r0 = (int)t.n0;
+#endif
             const F4nTensorMap* map = &p.mw;
 #if MULTI
             map = t.wb == p.w_1 ? &p.mw_1 : map;
@@ -600,11 +679,60 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
             map = t.wb == p.w_2 ? &p.mw_2 : map;
 #endif
 #endif
-            f4n_tma2(dst, map, c0, t.n0, bar);
+            f4n_tma2(dst, map, c0, r0, bar);
 #if DUAL
-            f4n_tma2(dst + F4_BOUT * F4_BROW, &p.mw2, c0, t.n0, bar);
+            f4n_tma2(dst + F4_BOUT * F4_BROW, &p.mw2, c0, r0, bar);
 #endif
         };
+#if F4_MOE
+        // Activation row of each tile row of the copy side's tile (tile id xid).
+        __shared__ f4n_u32 cxrows[F4_BM];
+        f4n_u32 xid = ~0u;
+        // Step kb's activation codes of the tile's gathered rows (64 bytes each, as the 64-byte swizzle of the dense form's box) and their
+        // 8 scale bytes, copied by every lane; the lane's copies then arrive on the stage's full barrier.
+        auto issueX = [&](f4n_u32 s, f4n_u32 kb, const F4nTile& t) {
+            if (xid != lid)
+            {
+                __syncwarp();
+                for (f4n_u32 r = lane; r < F4_BM; r += 32)
+                {
+                    cxrows[r] = xrow(t, r);
+                }
+                __syncwarp();
+                xid = lid;
+            }
+            const f4n_u32 dst = ring + s * F4_STAGE_BYTES, bar = full + s * 8;
+#pragma unroll
+            for (f4n_u32 i = lane; i < F4_BM * 4; i += 32)
+            {
+                const f4n_u32 r = i >> 2, c = i & 3;
+                f4n_cp16(dst + r * 64 + ((c ^ ((r >> 1) & 3u)) << 4), f4n_xcodes(p.x, cxrows[r]) + kb * F4_XCODES + c * 16);
+            }
+#pragma unroll
+            for (f4n_u32 r = lane; r < F4_BM; r += 32)
+            {
+                f4n_cp8(dst + F4_BM * F4_XCODES + r * 8, f4n_xscales(p.x, cxrows[r], kb));
+            }
+            asm volatile("cp.async.mbarrier.arrive.noinc.shared::cta.b64 [%0];\n" :: "r"(bar) : "memory");
+        };
+        // Everything after the wait (prologue above); all lanes walk the same positions.
+        for (f4n_u32 li = 0; li < total; li++)
+        {
+            const f4n_u32 s = li % F4_STAGES;
+            if (li >= F4_STAGES)
+            {
+                f4n_bar_wait(empty + s * 8, (li / F4_STAGES - 1) & 1);
+            }
+            if (lane == 0)
+            {
+                issueW(s, lkb, lt);
+            }
+            issueX(s, lkb, lt);
+            advance();
+        }
+        f4n_wait<0>();
+        return;
+#else
         // Step kb's activation codes (64-byte rows, 64-byte swizzle) and its 1 KB scale block's part of the tile's rows.
         auto issueX = [&](f4n_u32 s, f4n_u32 kb, const F4nTile& t) {
             const f4n_u32 dst = ring + s * F4_STAGE_BYTES, bar = full + s * 8;
@@ -641,6 +769,7 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
             }
         }
         return;
+#endif
     }
     asm volatile("griddepcontrol.wait;\n" ::: "memory");
 #else
@@ -873,11 +1002,11 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
 #ifdef NM_EPI1
                     if (n + 1 < ct.nb)
                     {
-                        *(float2*)(yr + n) = make_float2(NM_EPI1(v0, expert, n, t / S, t % S), NM_EPI1(v1, expert, n + 1, t / S, t % S));
+                        *(float2*)(yr + n) = make_float2(NM_EPI1(v0, ct.expert, n, t / S, t % S), NM_EPI1(v1, ct.expert, n + 1, t / S, t % S));
                     }
                     else if (n < ct.nb)
                     {
-                        yr[n] = NM_EPI1(v0, expert, n, t / S, t % S);
+                        yr[n] = NM_EPI1(v0, ct.expert, n, t / S, t % S);
                     }
 #else
                     if (n + 1 < ct.nb)
@@ -908,7 +1037,12 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
         }
         ckb = 0;
         cid += stride;
-#if !F4_MOE
+#if F4_MOE && F4_PERSIST
+        if (cid < tiles)
+        {
+            ct = f4n_moe_tile(p, cid, gx, gy);
+        }
+#elif !F4_MOE
         if (cid < tiles)
         {
             ct = f4n_tile(p, cid, gx, gy);
