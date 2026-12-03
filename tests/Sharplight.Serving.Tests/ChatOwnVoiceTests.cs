@@ -1,0 +1,178 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Sharplight.Llm;
+using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Chat;
+
+namespace Sharplight.Serving.Tests;
+
+/// <summary>
+/// Spoken chat answers in the chat model's own voice (#1058, MiniCPM-o 4.5): <see cref="ModelServiceOptions.SpeechOutput"/>, the engine's hidden-state sink
+/// (<see cref="GenerationRequest.HiddenStates"/>) and <c>/v1/chat/completions</c> with <c>modalities: ["text", "audio"]</c> and no <c>audio.model</c>.
+/// </summary>
+public sealed class ChatOwnVoiceTests
+{
+    private const int Width = 4;
+
+    private static string Request(string extra) => """{"model":"m","messages":[{"role":"user","content":"hi"}],"temperature":0""" + extra + "}";
+
+    private static async Task<ApiHost> Create(FakeChatSpeechOutput voice, Action<IServiceCollection>? services = null)
+    {
+        var h = await ApiHost.Create(mo: new ModelServiceOptions { ModelName = "fake-model", DefaultMaxTokens = 256, SpeechOutput = voice }, services: services);
+        h.Decoder.HiddenSize = Width;
+        return h;
+    }
+
+    /// <summary>The answer's tokens and, per token, the fake decoder's hidden row of it: [token, position in the slot, slot, 0].</summary>
+    private static void AssertSpokenRows(FakeChatSpeechOutput voice, string answer)
+    {
+        var (tokens, hidden, _) = Assert.Single(voice.Spoken);
+        Assert.Equal(Encoding.UTF8.GetBytes(answer).Select(b => (int)b), tokens);
+        Assert.Equal(tokens.Length * Width, hidden.Length);
+        for (int i = 0; i < tokens.Length; i++)
+        {
+            Assert.Equal(tokens[i], hidden[i * Width]);
+            if (i > 0)
+            {
+                Assert.Equal(hidden[(i - 1) * Width + 1] + 1, hidden[i * Width + 1]);   // consecutive positions
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Engine_hands_the_sink_every_fed_answer_token_and_the_end()
+    {
+        var d = new FakeBatchDecoder(1) { HiddenSize = Width };
+        d.Script("hello");
+        using var e = new InferenceEngine(d, new FakeTokenizer());
+        var sink = new RecordingSink();
+        var r = await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("hi"), MaxTokens = 100, Sampling = SamplingOptions.Greedy, HiddenStates = sink }, TestContext.Current.CancellationToken)
+            .CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("hello", r.Text);
+        Assert.Equal((FinishReason.Stop, 5), sink.End);
+        Assert.Equal("hello", Encoding.UTF8.GetString([.. sink.Tokens.Take(sink.End!.Value.Fed).Select(t => (byte)t)]));
+        Assert.Equal(Enumerable.Range(3, 5).Select(p => (float)p), sink.Positions.Take(5));   // prompt rows (3) are left out
+
+        // Ended by the length: the last sampled token was never fed.
+        d.Script("abcdefghij");
+        sink = new RecordingSink();
+        await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("x"), MaxTokens = 4, Sampling = SamplingOptions.Greedy, HiddenStates = sink }, TestContext.Current.CancellationToken)
+            .CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal((FinishReason.Length, 3), sink.End);
+        Assert.Equal("abc", Encoding.UTF8.GetString([.. sink.Tokens.Take(3).Select(t => (byte)t)]));
+    }
+
+    [Fact]
+    public void Engine_refuses_a_sink_on_a_decoder_without_hidden_states()
+    {
+        using var e = new InferenceEngine(new FakeBatchDecoder(1), new FakeTokenizer());
+        var ex = Assert.Throws<EngineException>(() => e.Submit(new GenerationRequest { PromptTokens = T.Prompt("hi"), HiddenStates = new RecordingSink() }, TestContext.Current.CancellationToken));
+        Assert.Equal("invalid_request", ex.Code);
+    }
+
+    [Fact]
+    public async Task Spoken_requests_render_the_speech_template_and_need_one_choice()
+    {
+        var voice = new FakeChatSpeechOutput();
+        await using var h = await Create(voice);
+        using var answer = await voice.BeginAnswerAsync(cancellationToken: TestContext.Current.CancellationToken);
+        var request = new ChatRequest { Messages = [new ChatTurn("user", "hi")], Speech = answer };
+        Assert.Contains("<tts>", h.Model.BuildPrompt(request).Text);
+        Assert.DoesNotContain("<tts>", h.Model.BuildPrompt(request with { Speech = null }).Text);
+        Assert.Throws<EngineException>(() => h.Model.Submit(request with { N = 2 }, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task NonStreaming_answer_is_spoken_in_the_models_voice_from_its_hidden_states()
+    {
+        var voice = new FakeChatSpeechOutput();
+        await using var h = await Create(voice);
+        h.Decoder.Script("One two three.");
+        var (status, body) = await h.PostJson("/v1/chat/completions", Request(""","modalities":["text","audio"],"audio":{"voice":"warm","format":"pcm16"}"""));
+        Assert.Equal(HttpStatusCode.OK, status);
+        var message = body.GetProperty("choices")[0].GetProperty("message");
+        Assert.Equal(JsonValueKind.Null, message.GetProperty("content").ValueKind);
+        var audio = message.GetProperty("audio");
+        Assert.Equal("One two three.", audio.GetProperty("transcript").GetString());
+        Assert.Equal(FakeChatSpeechOutput.Rate, audio.GetProperty("sample_rate").GetInt32());
+        Assert.Equal("One two three.".Length * 10 * 2, Convert.FromBase64String(audio.GetProperty("data").GetString()!).Length);
+        AssertSpokenRows(voice, "One two three.");
+        Assert.Equal("warm", voice.Spoken[0].Voice);
+    }
+
+    [Fact]
+    public async Task Streaming_sends_the_models_audio_after_the_text_and_before_the_finish()
+    {
+        var voice = new FakeChatSpeechOutput();
+        await using var h = await Create(voice);
+        h.Decoder.Script("Hi there.");
+        var events = await h.PostSse("/v1/chat/completions", Request(""","stream":true,"modalities":["text","audio"]"""));
+        Assert.Equal("[DONE]", events[^1].Data);
+        var deltas = events[..^1].Select(e => JsonDocument.Parse(e.Data).RootElement.GetProperty("choices")[0]).ToList();
+        var audio = deltas.Where(d => d.GetProperty("delta").TryGetProperty("audio", out _)).Select(d => d.GetProperty("delta").GetProperty("audio")).ToList();
+        Assert.Equal("Hi there.", string.Concat(audio.Where(a => a.TryGetProperty("transcript", out _)).Select(a => a.GetProperty("transcript").GetString())));
+        Assert.Equal("Hi there.".Length, audio.Count(a => a.TryGetProperty("data", out _)));
+        int lastTranscript = deltas.FindLastIndex(d => d.GetProperty("delta").TryGetProperty("audio", out var a) && a.TryGetProperty("transcript", out _));
+        int firstData = deltas.FindIndex(d => d.GetProperty("delta").TryGetProperty("audio", out var a) && a.TryGetProperty("data", out _));
+        int lastData = deltas.FindLastIndex(d => d.GetProperty("delta").TryGetProperty("audio", out var a) && a.TryGetProperty("data", out _));
+        int finish = deltas.FindIndex(d => d.GetProperty("finish_reason").ValueKind == JsonValueKind.String);
+        Assert.True(lastTranscript < firstData);
+        Assert.True(lastData < finish);
+        Assert.Equal("stop", deltas[finish].GetProperty("finish_reason").GetString());
+        AssertSpokenRows(voice, "Hi there.");
+    }
+
+    [Fact]
+    public async Task A_named_speech_model_wins_over_the_models_voice()
+    {
+        var voice = new FakeChatSpeechOutput();
+        using var synthesizer = new FakeSpeechSynthesizer();
+        await using var h = await Create(voice, s => s.AddSharplightSpeechSynthesizer(synthesizer, "tts"));
+        h.Decoder.Script("Hi.");
+        var (status, _) = await h.PostJson("/v1/chat/completions", Request(""","modalities":["text","audio"],"audio":{"model":"tts"}"""));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("Hi.", synthesizer.LastText);
+        Assert.Empty(voice.Spoken);
+        Assert.False(h.Decoder.CaptureHiddenStates);
+    }
+
+    [Fact]
+    public async Task An_unknown_voice_is_a_bad_request()
+    {
+        var voice = new FakeChatSpeechOutput();
+        await using var h = await Create(voice);
+        h.Decoder.Script("x");
+        var (status, error) = await h.PostJson("/v1/chat/completions", Request(""","modalities":["text","audio"],"audio":{"voice":"alloy"}"""));
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal("audio.voice", error.GetProperty("error").GetProperty("param").GetString());
+    }
+
+    private sealed class RecordingSink : IHiddenStateSink
+    {
+        public List<int> Tokens { get; } = [];
+
+        public List<float> Positions { get; } = [];
+
+        public (FinishReason Reason, int Fed)? End { get; private set; }
+
+        public void Rows(int position, ReadOnlySpan<int> tokens, ReadOnlySpan<float> hidden)
+        {
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                int p = position + i;
+                while (Tokens.Count <= p)
+                {
+                    Tokens.Add(-1);
+                    Positions.Add(-1);
+                }
+
+                Tokens[p] = tokens[i];
+                Positions[p] = hidden[i * Width + 1];
+            }
+        }
+
+        public void Complete(FinishReason reason, int fed, Exception? failure) => End = (reason, fed);
+    }
+}
