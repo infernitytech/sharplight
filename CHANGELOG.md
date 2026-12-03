@@ -10,6 +10,15 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Gemma 4 KV-shared layers compute only the output rows (#1317, benchmarks §385): the last layers of Gemma 4 (E2B / E4B, and Gemma 3n) read the
+  KV caches of earlier layers and write none, so the token decode graph runs them for the rows whose outputs are read (each run's rows from
+  its first output row: one row per sequence in a prompt pass) instead of every row, as llama.cpp's `prune_shared` does. On every provider;
+  Gemma 4 E4B prefill on the Apple M6 (Metal) 1.6-1.7x (Q4_K_M 1,703 → 2,759 tok/s at 512 tokens, 1,009 → 1,743 at 32K), now 1.2-1.4x of
+  llama.cpp. Sessions and batch decoders fill the new inputs (`InputRole.PrunedRows` and its tables); runtimes that read the hidden states
+  of every row compute every row. `SHARPLIGHT_PRUNE_ROWS=0` builds the graphs without pruning.
+  The multimodal graph prunes the same layers (#1326), so models served with a projector (where serving runs every prompt on that graph)
+  get the gain too: the pruned layers read the pruned rows' image lookahead (`InputRole.PrunedAttentionLookahead`), media mask and DeepStack blocks.
+
 Vulkan device code on NVIDIA (#1324, docs/load-times.md): precompiled packages for NVIDIA GPUs store the driver pipeline cache instead of
   VK_KHR_pipeline_binary binaries. NVIDIA's binaries (driver 610) are compressed against a dictionary of the capturing machine's shader disk
   cache — a 2 MiB binary added to every pipeline, which made a Qwen3-0.6B package 397 MiB larger — and every other machine rejected them, so
@@ -23,14 +32,6 @@ AQLM prompts on the decoded panels, fused forms (#635, benchmarks §382): from 9
   they read — and on CUDA the panels alternate between two slots so a panel's decode runs next to the previous GEMMs
   (`SHARPLIGHT_CODEBOOK_PANEL_SLOTS=0|1`). TinyLlama AQLM prompt 512 on an RTX 4090: CUDA 44.3k → 47.1k tok/s (0.86x the dense path),
   Vulkan 37.9k → 39.5k (0.81x); outputs equal the dense weights' products.
-Gemma 4 KV-shared layers compute only the output rows (#1317, benchmarks §382): the last layers of Gemma 4 (E2B / E4B, and Gemma 3n) read the
-  KV caches of earlier layers and write none, so the token decode graph runs them for the rows whose outputs are read (each run's rows from
-  its first output row: one row per sequence in a prompt pass) instead of every row, as llama.cpp's `prune_shared` does. On every provider;
-  Gemma 4 E4B prefill on the Apple M6 (Metal) 1.6-1.7x (Q4_K_M 1,703 → 2,759 tok/s at 512 tokens, 1,009 → 1,743 at 32K), now 1.2-1.4x of
-  llama.cpp. Sessions and batch decoders fill the new inputs (`InputRole.PrunedRows` and its tables); runtimes that read the hidden states
-  of every row compute every row. `SHARPLIGHT_PRUNE_ROWS=0` builds the graphs without pruning.
-  The multimodal graph prunes the same layers (#1326), so models served with a projector (where serving runs every prompt on that graph)
-  get the gain too: the pruned layers read the pruned rows' image lookahead (`InputRole.PrunedAttentionLookahead`), media mask and DeepStack blocks.
 
 AQLM on integrated GPUs (#630, benchmarks §243.6): the load picks the dense (dequantized) form of AQLM products when every accelerator of
   the placement is an integrated GPU and the dense weights and states fit 80 % of its budget; discrete GPUs and the CPU keep the codebook
@@ -79,10 +80,15 @@ Narrow f16 products at prompt sizes on CUDA (#1283, benchmarks §371): products 
   split-K GEMM and its reduction. RTX 4090 at 2,048 rows: [5120 → 96] 34.1 → 27.6 µs, [1024 → 32] 15.1 → 7.2 µs; Qwen3.5-0.8B 2,048-row step
   19.79 → 19.70 ms GPU. `SHARPLIGHT_NATIVE_F16_NARROW=0` turns it off.
 
+bf16 z gate and conv input on Blackwell (#1300, benchmarks §386): the tensor-copy FP8 GEMM (`gemm_fp8_tma.cu`: 128-row tiles, stream-K,
+  the merged [qkv | z] multi-output launch, one threshold per member) stores the planned outputs of #1247 / #1305 as bf16 too, so the
+  gated DeltaNet z gate (and under Reduced the conv's in-projection) no longer stays f32 on Blackwell. RTX 5090, Qwen3.5-0.8B-FP8 2,048-row
+  step: 7.43 → 7.37 ms GPU (Reduced 7.38 → 7.27 ms), gated norm 13 → 11.7 µs.
+
 Gated DeltaNet conv input at prefill sizes under `MatrixPrecision.Reduced` (#1305, benchmarks §374): on CUDA FP8 (Ada) the in-projection
   GEMM read only by the causal conv stores its output as bf16 from 65-row steps on, and every conv kernel (walk, token-parallel, state) loads
   it so. RTX 4090 at 2,048 rows: 27B-shaped `conv1d_tokens` 119.8 → 74.6 µs, in-projection 834 → 817 µs; Qwen3.5-0.8B-FP8 step 13.55 →
-  13.30 ms GPU. Blackwell's tensor-copy / multi-output in-projection keeps f32 (#1300). `SHARPLIGHT_CONV_IN_BF16=0` turns it off.
+  13.30 ms GPU. `SHARPLIGHT_CONV_IN_BF16=0` turns it off.
 
 Gated DeltaNet v at prefill sizes under `MatrixPrecision.Reduced` (#1248, benchmarks §372): the causal conv stores the delta rule's v as bf16
   from 17-row steps on and every delta rule kernel loads it so; the chunked rule also takes one f16 part under every Reduced activation

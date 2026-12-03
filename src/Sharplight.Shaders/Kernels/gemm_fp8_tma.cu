@@ -70,7 +70,14 @@
 // A block waits only for work its partners do before their wait (the chain's heads come first, the partial sums of a range that
 // starts inside a tile too), and all blocks are resident at once (at most one per SM), so the waits end.
 //
-// Specialization macros: K, N, Y_STRIDE, XCAP, DUAL, F8N_EPI2 (DUAL), F8N_BLOCK_SCALED, F8N_WG, F8N_WUNI, MULTI, MULTI_O1, MULTI_O2, QOUT, QCAP, F8N_PARTIAL and F8N_SK. Requires K % 512 == 0, N % 128 == 0, XCAP % 128 == 0 and an
+// Y16_MIN (#1300; not with DUAL or QOUT): at steps of Y16_MIN rows or more, y is stored as bf16 (rounded to nearest even) in the first
+// half of its bytes, element e as 16-bit word e (dense rows: Y_STRIDE == N, MULTI: each member's width), for the fused row norm or the
+// causal conv that loads it so, as gemm_fp8_native.cu's Y16_MIN. 0: never, 1: at every step (no runtime test; the lowering sets it
+// when no step the launch serves has fewer rows). MULTI: Y16_MIN is member 0's (y), Y16_MIN_1 member 1's (y_1), Y16_MIN_2 member 2's
+// (y_2), so only the members whose reader loads bf16 store it. The tile epilogue is the stream-K fix-up's too: both store so.
+//
+// Specialization macros: K, N, Y_STRIDE, XCAP, DUAL, F8N_EPI2 (DUAL), F8N_BLOCK_SCALED, F8N_WG, F8N_WUNI, MULTI, MULTI_O1, MULTI_O2, QOUT, QCAP, F8N_PARTIAL, F8N_SK and
+// Y16_MIN (Y16_MIN_1, Y16_MIN_2). Requires K % 512 == 0, N % 128 == 0, XCAP % 128 == 0 and an
 // even Y_STRIDE. Grid: x = persistent blocks (at most the number of tiles), 288 threads (F8N_WG: 384), F8N_SHARED bytes of dynamic shared memory.
 //
 // SL_NVRTC_SASS: NVRTC also compiles this kernel to machine code for the GPU (compute capability 12.x), which the device loads instead
@@ -101,6 +108,24 @@
 #if F8N_SK && QOUT
 #error "gemm_fp8_tma: F8N_SK with QOUT"
 #endif
+#ifndef Y16_MIN
+#define Y16_MIN 0
+#endif
+#ifndef Y16_MIN_1
+#define Y16_MIN_1 0
+#endif
+#ifndef Y16_MIN_2
+#define Y16_MIN_2 0
+#endif
+#define F8N_Y16 (Y16_MIN || Y16_MIN_1 || Y16_MIN_2)
+#if F8N_Y16 && (DUAL || QOUT)
+#error "gemm_fp8_tma: Y16_MIN with DUAL or QOUT"
+#endif
+#if (Y16_MIN_1 && MULTI < 2) || (Y16_MIN_2 && MULTI < 3)
+#error "gemm_fp8_tma: Y16_MIN_1 / Y16_MIN_2 without that member"
+#endif
+// True when a step of p.T rows stores bf16 for threshold m (0: never, 1: always, folded by the compiler).
+#define F8N_Y16_AT(m) ((m) == 1 || ((m) > 1 && p.T >= (m)))
 #define F8N_BM 128
 #define F8N_BN 128
 #define F8N_STAGES 3
@@ -191,6 +216,16 @@ struct F8nParams
 #endif
 #endif
 };
+
+#if F8N_Y16
+// f32 -> bf16, rounded to nearest even (PTX: NVRTC compiles this file without the fp16 headers).
+static __device__ __forceinline__ f8n_u32 f8n_f2bf(float x)
+{
+    unsigned short r;
+    asm("{ .reg .b16 t; cvt.rn.bf16.f32 t, %1; mov.b16 %0, t; }" : "=h"(r) : "f"(x));
+    return r;
+}
+#endif
 
 // The member of a MULTI launch whose rows hold output column n0 of the concatenation: its index, first column and width.
 static __device__ __forceinline__ f8n_u32 f8n_member(f8n_u32 n0, f8n_u32& first, f8n_u32& width)
@@ -1071,6 +1106,11 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
         // The output and its row stride (MULTI: the member the tile's columns lie in, dense rows of its width).
         float* yb = p.y;
         f8n_u32 ys = Y_STRIDE;
+#if F8N_Y16
+        bool y16 = F8N_Y16_AT(Y16_MIN);
+        // The member's first column of the concatenation (yb is offset by it in floats; the bf16 rows need it in 16-bit words).
+        f8n_u32 col0 = 0;
+#endif
 #if MULTI
         {
             f8n_u32 first, width;
@@ -1081,6 +1121,53 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
 #endif
             yb -= first;
             ys = width;
+#if F8N_Y16
+            y16 = mi == 0 ? y16 : mi == 1 ? F8N_Y16_AT(Y16_MIN_1) : F8N_Y16_AT(Y16_MIN_2);
+            col0 = first;
+#endif
+        }
+#endif
+#if F8N_Y16
+        if (y16)
+        {
+            // The quad of lanes holding a row's two 8-column fragments j, j + 1 (a pair of columns each) trades pairs so that lane c4
+            // holds columns 4 c4 .. 4 c4 + 3 of the 16: each row's 32 bytes are one 8-byte store per lane (gemm_fp8_native.cu's store).
+            // The shuffles run in every lane; only the store is per row. Tiles lie inside a member's columns (multiples of 128).
+            unsigned short* yh = (unsigned short*)(yb + col0) - col0;
+            const f8n_u32 s1 = (lane & ~3u) | ((c4 * 2) & 3u), s2 = s1 | 1u;
+#pragma unroll
+            for (int i = 0; i < F8N_FM; i++)
+            {
+#pragma unroll
+                for (int h = 0; h < 2; h++)
+                {
+                    const f8n_u32 t = t0 + wm * F8N_TM + i * 16 + g + h * 8;
+                    unsigned short* yr = yh + (f8n_u64)t * ys;
+#pragma unroll
+                    for (int j = 0; j < F8N_FN; j += 2)
+                    {
+                        const f8n_u32 a = f8n_f2bf(acc[i][j][h * 2]) | (f8n_f2bf(acc[i][j][h * 2 + 1]) << 16);
+                        const f8n_u32 b = f8n_f2bf(acc[i][j + 1][h * 2]) | (f8n_f2bf(acc[i][j + 1][h * 2 + 1]) << 16);
+                        const f8n_u32 a1 = __shfl_sync(0xffffffffu, a, s1), b1 = __shfl_sync(0xffffffffu, b, s1);
+                        const f8n_u32 a2 = __shfl_sync(0xffffffffu, a, s2), b2 = __shfl_sync(0xffffffffu, b, s2);
+                        const f8n_u32 lo = c4 < 2 ? a1 : b1, hi = c4 < 2 ? a2 : b2;
+                        const f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 4;
+                        if (t < p.T)
+                        {
+                            *(uint2*)(yr + n) = make_uint2(lo, hi);
+                        }
+                    }
+
+#pragma unroll
+                    for (int j = 0; j < F8N_FN; j++)
+                    {
+                        acc[i][j][h * 2] = 0.0f;
+                        acc[i][j][h * 2 + 1] = 0.0f;
+                    }
+                }
+            }
+
+            continue;
         }
 #endif
 #pragma unroll
