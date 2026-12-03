@@ -1,6 +1,6 @@
 using Sharplight.Models;
 
-namespace Sharplight.Architectures.VideoEnhancement;
+namespace Sharplight.Architectures;
 
 /// <summary>Hyper-parameters of the SeedVR2 causal video VAE, read from <c>seedvr.vae.*</c>.</summary>
 internal sealed record SeedVrVaeHyperParameters

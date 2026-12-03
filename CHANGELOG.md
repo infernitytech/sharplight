@@ -14,6 +14,22 @@ Gemma 4 E2B / E4B mmproj files load (#1335): the llama.cpp converter's `gemma4v`
   linear (`*.input_min` / `*.output_max` scalars, now applied by the vision tower), have no standardization tensors (now optional) and carry
   a `gemma4a` audio conformer, which the importer leaves out (images only; audio is #1337). E4B's tower matches libmtmd within 5.4e-3 relative rms.
 
+SeedVR2 moved into Core (#1338): the package `Sharplight.Architectures.VideoEnhancement` is gone; its adapter, graph builders and
+  `IVideoEnhancer` factory are built-in architectures of `Sharplight.Core` (namespace `Sharplight.Architectures`), registered by
+  `AddSharplightArchitectures()`. `AddVideoEnhancementArchitectures()` and `SharplightOptions.VideoEnhancement` are removed
+  ([migration.md](docs/migration.md)).
+
+Studio keeps each device's own reserve too (#1334, follows #1333): *Settings > Residency > Keep free per device* is *Automatic (per device)*
+  by default — fit estimates, the residency view, split weights and the model host keep each device's `DeviceInfo.PlacementReserveBytes`
+  free (512 MiB on unified-memory Metal), else 1 GiB, instead of a flat 1024 MiB; the page shows the figure per device. Settings files
+  that held the old default (1024) become automatic; other stored values stay.
+
+IQ4 decode on Metal back to its speed before #1277 (#1299, benchmarks §390): #1277's packed IQ4 codebook (selects) made the f32 matvec of
+  IQ4_XS / IQ4_NL weights 1.8x slower on Apple GPUs. Metal kernels now look the codebook up in a local array, one entry per call
+  (`SL_TARGET_METAL`, new target macro), also in the int-dot matvec. Qwen3.8-27B UD-IQ3_XXS on the M6: decode 10.3-10.6 → 11.4-11.6 tok/s
+  (83-86 GPU ms per step, as before #1277). Two-row steps keep IQ4_XS on the int-dot matvec (fused gate/up 998 → 705 µs). Elsewhere outside
+  CUDA, the f32 values look up only the nibbles they use.
+
 Hosting keeps each device's own reserve (#1333, follows #1297): `SharplightHostingOptions.ReserveBytes` and `ModelHostOptions.ReserveBytes`
   are nullable and unset by default; the host's fit plans, admission, `auto` placement and status then keep a device's
   `DeviceInfo.PlacementReserveBytes` free (512 MiB on unified-memory Metal) instead of a flat 1 GiB, so `PlanFit` agrees with what the load

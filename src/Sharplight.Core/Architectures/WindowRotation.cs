@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using Sharplight.Graph;
 using Sharplight.Tensors;
 
-namespace Sharplight.Architectures.VideoEnhancement;
+namespace Sharplight.Architectures;
 
 /// <summary>
 /// The rotary position embedding of SeedVR2's window attention for one window layout. Positions are local to each token's window; every axis

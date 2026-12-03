@@ -454,10 +454,15 @@ internal sealed class SlangCompiler : IDisposable
 
     /// <summary>
     /// Macros naming the code generation target, for the kernels with target-specific forms: <c>SL_TARGET_CUDA</c> for CUDA C++ (the
-    /// cooperative-matrix fragments of <c>cuda_mma.slang</c>). The target is part of every cache key, so they are not.
+    /// cooperative-matrix fragments of <c>cuda_mma.slang</c>), <c>SL_TARGET_METAL</c> for MSL (the IQ4 codebook lookup of
+    /// <c>common.slang</c>, #1299). The target is part of every cache key, so they are not.
     /// </summary>
-    private static IEnumerable<KeyValuePair<string, string>> TargetMacros(ShaderTarget target)
-        => target == ShaderTarget.CudaSource ? [new KeyValuePair<string, string>("SL_TARGET_CUDA", "1")] : [];
+    private static IEnumerable<KeyValuePair<string, string>> TargetMacros(ShaderTarget target) => target switch
+    {
+        ShaderTarget.CudaSource => [new KeyValuePair<string, string>("SL_TARGET_CUDA", "1")],
+        ShaderTarget.Metal => [new KeyValuePair<string, string>("SL_TARGET_METAL", "1")],
+        _ => [],
+    };
 
     private static string FormatMacros(IReadOnlyDictionary<string, string> m) => string.Join(" ", m.Select(kv => $"{kv.Key}={kv.Value}"));
 

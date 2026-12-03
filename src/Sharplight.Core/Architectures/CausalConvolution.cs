@@ -1,7 +1,7 @@
 using Sharplight.Graph;
 using Sharplight.Tensors;
 
-namespace Sharplight.Architectures.VideoEnhancement;
+namespace Sharplight.Architectures;
 
 /// <summary>
 /// Causal 3-D convolutions over frames-first activations [F, C, H, W] that are processed chunk by chunk along time within one graph. A

@@ -1,6 +1,6 @@
 using Sharplight.Graph;
 
-namespace Sharplight.Architectures.VideoEnhancement;
+namespace Sharplight.Architectures;
 
 /// <summary>
 /// The frames a causal convolution slides over, without copying them into one tensor: <c>prefix</c> leading frames (the convolution's cache

@@ -2,7 +2,7 @@ using Sharplight.Models;
 using Sharplight.Tasks;
 using Sharplight.VideoEnhancement;
 
-namespace Sharplight.Architectures.VideoEnhancement;
+namespace Sharplight.Architectures;
 
 /// <summary>Creates a <see cref="SeedVrEnhancer"/> for every <see cref="ModelKinds.VideoEnhancement"/> model built by <see cref="SeedVrAdapter"/>.</summary>
 internal sealed class SeedVrEnhancerFactory : ITaskClientFactory
