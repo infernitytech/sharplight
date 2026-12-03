@@ -15,6 +15,9 @@ Fused FP4 activation quantization on CUDA (#1126, docs/benchmarks.md section 349
   the row scales), so three of the four `quantize_fp4` launches per layer go. Qwen3-8B-FP4 on an RTX 5090: 2,048-row prompt step GPU time
   41.6-41.8 → 38.7-39.9 ms, prefill +4.6 % at 2,048 tokens; wikitext-2 PPL unchanged (9.3211 → 9.3318 on 49k tokens).
 
+Studio Classify shows GLiNER bi-encoders (#1169, docs/studio.md "Classify"): in entity mode a model whose extractor reports
+  `PrecomputesEntityTypes` gets the hint that its entity types are encoded once and reused.
+
 Typed decisions on decision models (#1150, docs/api-overview.md "Typed decisions"): llama.cpp's `POST /v1/systemone` (`{state, questions: {id:
   {type, instructions, criteria}}}` → `answers`, 400 / 501 like llama-server) renders Clef and vLLM Decision 2.0 prompts from typed questions, and
   `GET /v1/models` marks decision models with `"output_modalities": ["decisions"]`. New API: `ISpanScorer.DecideAsync(DecisionRequest)` /

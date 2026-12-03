@@ -19,6 +19,9 @@ internal sealed class FakeEntityExtractor : IEntityExtractor
 
     public int MaxSequenceLength => 512;
 
+    /// <summary>Whether it acts as a GLiNER bi-encoder (<see cref="IEntityExtractor.PrecomputesEntityTypes"/>).</summary>
+    public bool PrecomputesEntityTypes { get; init; }
+
     /// <summary>The entity types of the last request.</summary>
     public IReadOnlyList<string>? EntityTypes { get; private set; }
 

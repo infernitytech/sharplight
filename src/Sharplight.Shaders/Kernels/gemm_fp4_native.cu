@@ -27,7 +27,7 @@
 // F4_PERSIST: gridDim.x persistent blocks (a 1-D grid of at most the tile count) walk the tiles blockIdx.x, + gridDim.x, ... as one
 // pipeline over all their K steps, so a tile's first stages load under the previous tile's last products and store.
 //
-// F4_TMA (implies F4_PERSIST; prompt tiles, DeviceFeatures.TensorCopies, benchmarks.md sections 338 and 343): one thread of an extra
+// F4_TMA (implies F4_PERSIST; prompt tiles, DeviceFeatures.TensorCopies, benchmarks.md sections 338 and 348): one thread of an extra
 // copy warp fills the stages by tensor copies (cp.async.bulk.tensor) instead of cp.async copies of every thread, and a stage holds 128
 // values of K, so four fit (21 KB at 128 x 128): per stage one box of the tile's activation codes (64-byte rows, 64-byte swizzle: the
 // ldmatrix reads XOR a 16-byte chunk's index with bits 1-2 of its row), one bulk copy of the tile's part of the step's scale block, and
@@ -753,7 +753,7 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
             {
                 // The warp holds its last fragments of the stage. Its reads (generic proxy) are ordered before the copy thread's next
                 // tensor copies into the stage (async proxy) by a proxy fence: without it, deeper rings (three or four stages) read
-                // stale steps now and then (benchmarks.md section 343).
+                // stale steps now and then (benchmarks.md section 348).
                 __syncwarp();
                 if (lane == 0)
                 {
