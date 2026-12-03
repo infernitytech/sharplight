@@ -105,6 +105,7 @@ keys are errors):
     "lazy": false,
     "idleTimeout": "10m",
     "experts": { "onDisk": false, "readDepth": null, "predictionLayers": 1 },
+    "maxInterTokenLatency": null,
     "kvAdmission": "queue",
     "maxQueue": 64
   },
@@ -127,7 +128,7 @@ keys are errors):
 | `restartExitCode` | exit the process with this code a few seconds (`restartExitDelay`, seconds or a span, default 3 s) after a device loss that needs a process restart (CUDA sticky errors, below; default: keep serving) |
 | `disabledFeatures` | device features no model may use (fallback testing, broken drivers) |
 | `cpuThreads` | threads of the CPU kernels (`DeviceOptions.Threads` of the CPU device the host opens, shared by its models and CPU offload; default one per logical processor or `SHARPLIGHT_CPU_THREADS`) |
-| `defaults` | the tuning keys of the models that do not set their own (every key of a model entry except `name`, `path`, `kind`, `task`, `auxiliary`, `workers`, `description`, `disabledFeatures`; `HostedModelTuning`): load on the first request (`lazy`), idle unload (`idleTimeout`: seconds or a span, unset or 0 = never), `pinned`, device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type (`kvCacheType`; unset = the model's: f16, or `f8e4m3_b32` for checkpoints that declare an FP8 KV cache, docs/kv-cache.md), CPU offload, routed experts (`experts`, below; a model's `experts` overrides the defaults' member by member), matrix precision (`matrixPrecision`, below; `reduced` is the old `reducedPrecision`), package graphs (`packageGraphs`, below), speech recognizers' log-mel front end (`audioFeatureExtraction`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), n-gram and MTP speculation, projector, chat template, JSON format hint (`responseFormatHint`, below) |
+| `defaults` | the tuning keys of the models that do not set their own (every key of a model entry except `name`, `path`, `kind`, `task`, `auxiliary`, `workers`, `description`, `disabledFeatures`; `HostedModelTuning`): load on the first request (`lazy`), idle unload (`idleTimeout`: seconds or a span, unset or 0 = never), `pinned`, device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type (`kvCacheType`; unset = the model's: f16, or `f8e4m3_b32` for checkpoints that declare an FP8 KV cache, docs/kv-cache.md), CPU offload, routed experts (`experts`, below; a model's `experts` overrides the defaults' member by member), matrix precision (`matrixPrecision`, below; `reduced` is the old `reducedPrecision`), package graphs (`packageGraphs`, below), speech recognizers' log-mel front end (`audioFeatureExtraction`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, below), latency-bounded steps (`maxInterTokenLatency`, "Streaming latency or throughput" below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), n-gram and MTP speculation, projector, chat template, JSON format hint (`responseFormatHint`, below) |
 
 Per model (`HostedModelOptions`): `name`, `path`, `kind` (`chat` default, `embedding`, `reranker`, `task` (`HostedModelKind.TaskModel`) with `task` = the
 task kind; optional for `embedding` / `reranker`, see above), `auxiliary` (files by role), `workers` (segment workers for the later pipeline stages),
@@ -186,6 +187,28 @@ need blocks, as vLLM does: at KV saturation a lower time to first token for some
 has room.
 
 The step floor policy, the prompt rows per sequence and the shape buckets are not hosting keys; they are process-wide feature toggles (the `featureToggles` section, or `--toggle NAME=VALUE` on the CLI and bench tools): `SHARPLIGHT_STEP_FLOOR_WAVES=1|0|full` (`waves`, `always`, `full`; default `waves`), `SHARPLIGHT_STEP_ROWS_PER_SEQUENCE=n` (default 48) and `SHARPLIGHT_STEP_SHAPE_BUCKETS=0|1` (default on: prompt-bearing steps may be padded to 64-row shape buckets so that the device replays a recorded step; the pad rows are priced, `SHARPLIGHT_STEP_SHAPE_PRICED=0|1`). The step profile (`SHARPLIGHT_STEP_PROFILE`) shows each step's `pad_rows` and the price after it (`shape_row_ms` per row, `shape_record_ms` per recording; empty until both were measured).
+
+### Streaming latency or throughput
+
+Chat users watching a stream notice stalls (the inter-token latency tail, ITL p99) more than the time to the first token (TTFT); batch jobs
+care about tokens per second only. The engine's defaults favour TTFT: a prompt that arrives while others stream is prefilled in the steps
+the running streams decode in, so it streams its first token after a few tens of milliseconds, and those steps are longer for everyone.
+Measured on the RTX PRO 6000 against vLLM 0.33 (Qwen3-8B-FP8 and Llama-3.1-8B bf16 at 16 and 64 streams, benchmarks.md §349):
+
+| Traffic and goal | Setting | Effect (against vLLM) |
+|---|---|---|
+| Batch throughput, offline jobs | defaults | level tokens per second; TTFT p50 a third of vLLM's; ITL p99 up to 3x vLLM's when requests arrive in synchronized waves |
+| Chat streaming, independent arrivals (a public endpoint, many users) | `maxInterTokenLatency` `"20ms"`-`"30ms"` (`serve --max-itl-ms`) | ITL p99 0.43-0.79x of vLLM's at 20 ms, throughput unchanged at the same arrival rate; TTFT p50 at or below vLLM's (pick the value above 1.5x the decode-only step at the expected load: Llama bf16 at 64 streams decodes in 16 ms, so 30 ms there) |
+| Requests that arrive in waves (a client fanning out a batch, an evaluation harness) and need a smooth stream | `minStepTokens` 0 with `batchTokens` 8192 (`serve --min-step-tokens 0 --batch 8192`) | each wave is prefilled in one or two steps before anyone decodes, as vLLM does: ITL p99 0.33-1.03x of vLLM's, TTFT p50 0.78-1.04x, throughput level; nothing changes for independent arrivals (up to ~16 streams `minStepTokens` 0 alone does it: ITL p99 0.53-0.97x of vLLM's at TTFT p50 0.59-0.85x, benchmarks.md §350; the defaults keep a lower TTFT at the same throughput) |
+
+`maxInterTokenLatency` (defaults or per model, a span such as `"20ms"`; `EngineOptions.MaxInterTokenLatency`, off by default): while some sequence decodes, a step carries no more
+rows than the engine's own measured step prices fit into the target (rounded down to whole 128-row token tiles), so arriving prompts take more,
+shorter steps. A step always carries its decode rows and 16 prompt rows, so a target below the decode-only step time stops bounding and only
+slows prompts down (Llama bf16, 64 streams in a closed loop at 12 ms: TTFT 12 s); a target near it costs throughput when the engine is
+saturated (closed loop at 64 streams, 20 ms: -11 % Qwen3-8B-FP8, -20 % Llama bf16). Steps of an idle engine (nobody is streaming) and the
+first steps after start, before the prices are measured, are not bounded. Without a GPU of the size measured here, start from twice the
+decode step time a step profile or the scheduler trace (`SHARPLIGHT_STEP_PROFILE`, `SHARPLIGHT_SCHED_TRACE=1`; bounded steps are marked
+`itl-bound`) shows at the expected load.
 
 Delegates that are not part of the JSON form: `Log` (load, unload and eviction messages; default the manager's `ILogger`),
 `ConfigureLoad` (adjust each model's load options: progress, logging, compilation artifacts) and `ConfigureChat` (adjust each chat

@@ -1,0 +1,16 @@
+Graph optimization (sharplight-ir/1): decode 708 -> 708 nodes, decode_embeddings 707 -> 707 nodes, embed 644 -> 644 nodes, classify 644 -> 644 nodes [36 ms]
+Loaded Llama-3.1-8B-Instruct (decoder, text-generation, components decoder): 292 tensors, 16.06 GB [393 ms]
+[load] lower segment 0: 707 ms (2665 launches, 380 buffers)
+Uploading weights 16.06 / 16.06 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+[load] upload segment 0: 1899 ms, 16.06 GB; Runtime 0.0 MiB, Activations 1271.5 MiB, Input 0.1 MiB, State 4096.0 MiB, Output 95.3 MiB
+Compiling 172 / 172, 101 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+[load] kernels segment 0: waited 1301 ms for 172 kernels; slang CompileStatistics { Compiled = 33, CompileTime = 00:00:11.6932824 }; nvrtc 71 kernels 15050 ms; 172 linked, 0 cubins cached, 7765 ms summed
+[load] NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition after compiling 'decode': 71445 MiB available, 20780 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+Compiled 'decode' for 64 sequences x 512 tokens, paged KV cache of 32768 tokens in 4150 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 34 groups, 18.96 GiB weights+state
+1 segment(s): [0@0: 709 nodes]
+Ready (decode)
+Model 'Llama-3' loaded in 5220 ms (estimated 21178 MiB, resident 20780 MiB).
+Serving 'Llama-3' (both API, VRAM reserve 1 GiB) on http://127.0.0.1:18080
+  Llama-3 [Chat] Loaded 20779 MiB
+  NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: total 97285 MiB, budget 97285 MiB, used 25839 MiB (ours 20780 MiB), available 71445 MiB

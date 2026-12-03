@@ -1,0 +1,112 @@
+using Sharplight.Llm;
+using Sharplight.Llm.Serving;
+
+namespace Sharplight.Serving.Tests;
+
+/// <summary>
+/// <see cref="EngineOptions.MaxInterTokenLatency"/> (#1024, benchmarks.md §349): while some sequence decodes, a step carries no more rows than
+/// the engine's step prices fit into the target. The decoder simulates its step times and the step prices are frozen, so nothing here
+/// depends on the host's load or on wall-clock time (the §114.5 pattern).
+/// </summary>
+public class LatencyBoundStepTests
+{
+    /// <summary>A context (and generation length) that sequences decoding at simulated step times do not reach during a test.</summary>
+    private const int LongContext = 1 << 24;
+
+    /// <summary>Step price of the simulated device and of the frozen cost model: 2 ms plus 0.05 ms per row.</summary>
+    private static double StepMs(int rows) => 2 + 0.05 * rows;
+
+    private static GenerationRequest Req(string prompt, int max) => new()
+    {
+        PromptTokens = T.Prompt(prompt), MaxTokens = max, Sampling = SamplingOptions.Greedy,
+    };
+
+    private static (FakeBatchDecoder Decoder, InferenceEngine Engine) Create(TimeSpan? target)
+    {
+        var d = new FakeBatchDecoder(8, contextLength: LongContext, maxBatchTokens: 512)
+        {
+            StepDelayForRows = rows => TimeSpan.FromMilliseconds(StepMs(rows)),
+            SimulatesStepTime = true,
+        };
+        d.Script("a", loop: true);
+        var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions
+        {
+            MinBatchTokens = 0, BatchTokensGranule = 32, TileAwarePrompts = false, PricedPromptChunks = false,
+            StepCost = new StepCostModel(fixedMs: 2, perRowMs: 0.05, copyMs: 0, frozen: true),
+            MaxInterTokenLatency = target,
+        });
+        return (d, e);
+    }
+
+    [Fact]
+    public void MaxInterTokenLatency_IsOffByDefault()
+    {
+        Assert.Null(new EngineOptions().MaxInterTokenLatency);
+    }
+
+    /// <summary>
+    /// Two sequences decode while a 300-row prompt arrives. Unbounded, it rides one step of all its rows (17 ms). With an 8 ms target the
+    /// prices allow 120 rows, rounded down to 96 (three 32-row tiles); with a 1 ms target (below the decode-only step) the steps still carry
+    /// the decode rows and 16 prompt rows, so the prompt progresses. Every bounded step keeps the running sequences decoding.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(8)]
+    [InlineData(1)]
+    public async Task PromptStepsWhileOthersDecode_StayWithinTheTarget(int targetMs)
+    {
+        var (d, e) = Create(targetMs > 0 ? TimeSpan.FromMilliseconds(targetMs) : null);
+        using (e)
+        {
+            using var cts = new CancellationTokenSource();
+            var running = Enumerable.Range(0, 2).Select(i => e.Submit(Req(((char)('r' + i)).ToString(), LongContext), cts.Token)).ToList();
+            // The cost model counts as measured after 16 steps.
+            await T.WaitUntil(() => d.Steps.Count > 20);
+
+            string prompt = new('b', 300);
+            int length = T.Prompt(prompt).Length;
+            int start = d.Steps.Count;
+            Assert.Equal("aa", (await e.Submit(Req(prompt, 2), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Text);
+
+            // Steps that carry prompt rows beside the two decoding sequences.
+            var steps = d.Steps.ToList().Skip(start).Where(s => s.Count(x => x.Rows == 1) >= 2 && s.Any(x => x.Rows > 1)).ToList();
+            var rows = steps.Select(s => s.Sum(x => x.Rows)).ToList();
+            Assert.NotEmpty(rows);
+            switch (targetMs)
+            {
+                case 0:
+                    Assert.Contains(rows, r => r >= length);
+                    break;
+                case 8:
+                    Assert.All(rows, r => Assert.True(r <= 96, string.Join(",", rows)));
+                    Assert.Contains(96, rows);
+                    break;
+                default:
+                    Assert.All(rows, r => Assert.True(r <= 2 + 16, string.Join(",", rows)));
+                    break;
+            }
+
+            cts.Cancel();
+            await Task.WhenAll(running.Select(h => h.CompleteAsync()));
+        }
+    }
+
+    /// <summary>A prompt on an idle engine (no sequence decodes, nobody waits for a token) takes its whole step even with a tight target.</summary>
+    [Fact]
+    public async Task PromptOnAnIdleEngine_IsNotBounded()
+    {
+        var (d, e) = Create(TimeSpan.FromMilliseconds(8));
+        using (e)
+        {
+            // Enough steps for the cost model to count as measured.
+            Assert.Equal(new string('a', 24), (await e.Submit(Req("w", 24), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken)).Text);
+            Assert.True(d.Steps.Count > 16);
+
+            string prompt = new('b', 300);
+            int length = T.Prompt(prompt).Length;
+            int start = d.Steps.Count;
+            await e.Submit(Req(prompt, 2), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(length, d.Steps.ToList()[start].Sum(x => x.Rows));
+        }
+    }
+}

@@ -918,6 +918,12 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   32 KiB). Slang cannot splice macros into `__intrinsic_asm` text, so the prelude templates take every tile size from the array types Slang
   emits (`array<array<half, QS>, BQ>&` and so on). A destination cooperative tensor holds more elements per thread than its share
   for narrow tiles (at least 8, and N rounded up to 64: `bench/results/s315/capacity.swift`), which the thread array must cover.
+  That formula was measured on the M6 only, and `get_capacity()` is a runtime intrinsic (no `static_assert`), so the copies guard it
+  (#913): elements past the thread array's size are set to NaN before each product and before the store, so on a chip whose capacity
+  exceeds it the attention output turns NaN (sampling then fails with `InvalidLogitsException`) instead of silently losing those elements
+  between tiles. On the M6 the guard's loop runs no iteration; a halved thread array made every `fm` case of the paged / full / window
+  attention tests return NaN. Should a newer chip trip it, run `capacity.swift` there and widen `FMT_CAP`; `SHARPLIGHT_ATTN_FM_TM=0` is the
+  workaround meanwhile.
   `matmul2d`'s K must be a multiple of 16, a float × half product needs a cooperative destination (stored to threadgroup memory after
   it), and `const device` operands are rejected. Profiled attention of a pp2048 prefill, q8_0 cache (benchmarks.md §315): Gemma 4 12B
   605 → 393 ms (head size 256 per layer and pass 9.0 → 5.2 ms, 512 30.6 → 23.2), Llama-3.1-8B 288 → 220, Qwen3-0.6B 133 → 102;
