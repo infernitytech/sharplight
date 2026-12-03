@@ -15,11 +15,14 @@ internal sealed class PrunedRowInputs
     private readonly Value? _positions;
     private readonly Value? _sequenceRows;
     private readonly Value? _sequenceRuns;
+    private readonly Value? _lookahead;
     private readonly int _positionAxes;
-    private int[] _rowBuf = [], _positionBuf = [], _sequenceRowBuf = [], _sequenceRunBuf = [], _start = [], _first = [];
+    private int[] _lookBuf = [], _rowBuf = [], _positionBuf = [], _sequenceRowBuf = [], _sequenceRunBuf = [], _start = [], _first = [];
 
-    private PrunedRowInputs(int positionAxes, Value? rows = null, Value? positions = null, Value? sequenceRows = null, Value? sequenceRuns = null)
+    private PrunedRowInputs(int positionAxes, Value? rows = null, Value? positions = null, Value? sequenceRows = null, Value? sequenceRuns = null,
+        Value? lookahead = null)
     {
+        _lookahead = lookahead;
         _positionAxes = positionAxes;
         _rows = rows;
         _positions = positions;
@@ -37,7 +40,8 @@ internal sealed class PrunedRowInputs
         }
 
         var positions = graph.Input(InputRole.PrunedPositions);
-        return new PrunedRowInputs((int)positions.Shape[-1].Fixed, rows, positions, graph.TryInput(InputRole.PrunedSequenceRows), graph.TryInput(InputRole.PrunedSequenceRuns));
+        return new PrunedRowInputs((int)positions.Shape[-1].Fixed, rows, positions, graph.TryInput(InputRole.PrunedSequenceRows), graph.TryInput(InputRole.PrunedSequenceRuns),
+            graph.TryInput(InputRole.PrunedAttentionLookahead));
     }
 
     /// <summary>
@@ -69,10 +73,21 @@ internal sealed class PrunedRowInputs
     /// With a positive value the pruned row count is rounded up to a multiple of it (or to all rows), by starting the runs' suffixes earlier from
     /// the last run back: a step padded to a shape bucket keeps a bucketed shape in the pruned layers too.
     /// </param>
+    /// <param name="lookahead">
+    /// The pass's <see cref="InputRole.AttentionLookahead"/> entries, one per row, or empty when no row looks ahead; the graph's
+    /// <see cref="InputRole.PrunedAttentionLookahead"/> (when it has one) gets those of the pruned rows (#1326).
+    /// </param>
     public void Set(CompiledModel model, RunParameters run, ReadOnlySpan<int> runs, int runCount, Span<int> outputRows, ReadOnlySpan<int> positions, bool allRows,
-        int bucket = 0)
+        int bucket = 0, ReadOnlySpan<int> lookahead = default)
     {
         int p = Fill(runs, runCount, outputRows, positions, allRows, bucket);
+        if (_lookahead is not null)
+        {
+            int entries = GatherLookahead(lookahead, p);
+            model.SetInput<int>(_lookahead, _lookBuf.AsSpan(0, entries));
+            run.Symbols[WellKnown.PrunedLookaheadSymbol] = entries;
+        }
+
         LastRows = p;
         model.SetInput<int>(_rows!, _rowBuf.AsSpan(0, p));
         model.SetInput<int>(_positions!, _positionBuf.AsSpan(0, p * _positionAxes));
@@ -84,6 +99,42 @@ internal sealed class PrunedRowInputs
 
         run.Symbols[WellKnown.PrunedSymbol] = p;
         run.Scalars[WellKnown.PrunedPastScalar] = runCount > 0 ? _sequenceRunBuf[3] : 0;
+    }
+
+    /// <summary>
+    /// The lookahead entries of the <paramref name="p"/> pruned rows of the last <see cref="Fill"/> (tests: <see cref="PrunedLookahead"/>):
+    /// one per pruned row when one of them looks ahead, else a single 0 (the plain kernels). Each run's pruned rows are its suffix, so an
+    /// entry (clipped to its run by the runtimes) reaches pruned rows of its run only. Returns the entry count.
+    /// </summary>
+    private int GatherLookahead(ReadOnlySpan<int> lookahead, int p)
+    {
+        Grow(ref _lookBuf, Math.Max(p, 1));
+        bool any = false;
+        if (lookahead.Length > 1)
+        {
+            for (int i = 0; i < p; i++)
+            {
+                _lookBuf[i] = lookahead[_rowBuf[i]];
+                any |= _lookBuf[i] != 0;
+            }
+        }
+
+        if (!any)
+        {
+            _lookBuf[0] = 0;
+            return 1;
+        }
+
+        return p;
+    }
+
+    /// <summary>The <see cref="InputRole.PrunedAttentionLookahead"/> entries of a pass (see <see cref="Set"/>; tests).</summary>
+    internal static int[] PrunedLookahead(ReadOnlySpan<int> runs, int runCount, ReadOnlySpan<int> outputRows, ReadOnlySpan<int> lookahead, bool allRows, int bucket)
+    {
+        var plan = new PrunedRowInputs(1);
+        int p = plan.Fill(runs, runCount, outputRows.ToArray(), [], allRows, bucket);
+        int entries = plan.GatherLookahead(lookahead, p);
+        return plan._lookBuf[..entries];
     }
 
     // Fills the buffers and rewrites the output rows; returns the pruned row count.

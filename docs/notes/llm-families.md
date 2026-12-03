@@ -128,7 +128,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   layers' KV caches (Gemma 4 / 3n `kv_source_layers`) gathers `InputRole.PrunedRows` before the first such layer (`DecoderGraphBuilder.PruneLayer`;
   symbol `P`, offset `pruned_past`, pruned rows / runs tables after `MultiSequence.Transform`), and its output rows index the pruned rows. Every
   runtime that runs such a graph must fill them (`PrunedRowInputs`: each run's suffix from its first output row; all rows when it reads every
-  row's hidden states). Not in the multimodal graph, nor with taps, KV exports, a draft head, value embeddings or token weight sets.
+  row's hidden states). The multimodal graph prunes too (#1326): the pruned layers gather the DeepStack blocks and the media weight-set mask,
+  and their cached attention reads `InputRole.PrunedAttentionLookahead` (symbol `PA`: the pruned rows' lookahead entries, or one ignored
+  entry so text passes keep the plain kernels; `PrunedRowInputs.Set(..., lookahead)`); not with `lookahead_block` (PaliGemma 2, whose rows need
+  earlier rows' entries). Not with taps, KV exports, a draft head or value embeddings. Pruned layers' non-output rows only show in captured
+  hidden states, so parity tests of their per-row inputs compare those (`PrunedRowsTests` image cases).
   `SHARPLIGHT_PRUNE_ROWS=0` builds unpruned graphs (peeked at each build: `PrunedRowsTests` loads an unpruned reference next to the pruned model).
   Compare a model's per-op time with llama.cpp's own graph through `bench/results/s1317/llama-metal-profile-ops.patch` (Metal), not through
   `test-backend-ops perf`: llama.cpp's graphs can skip work (E4B runs 24 of 42 layers over prompt rows).

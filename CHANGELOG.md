@@ -16,12 +16,20 @@ Smaller device reserve on Apple GPUs (#1297, benchmarks §388): a load that sets
   loads with a 16K context on a 16 GB Mac (Metal holds 202 MiB beyond the plan at 512 rows per pass, 739 MiB at 2048, no out-of-memory).
   `sharplight --bench` prints each device's memory against the plan; PplBench steps at the decoder's rows per step when `--chunk` is larger.
 
+Vulkan prompt attention over FP8 KV caches at head size 512 (#1325, benchmarks §387): the register-softmax flash kernel `fe` takes
+  f8e4m3_b32 caches as it takes q8_0 (rows converted to its f16 tiles). Before, Gemma 4's global layers (head size 512) over an FP8 cache
+  (checkpoints that declare an FP8 `kv_cache_scheme`, e.g. unsloth/gemma-4-E4B-it-NVFP4) ran the per-(head, query) kernel, so prefill
+  fell with context: E4B NVFP4 on the RTX 4090 at 32K tokens 1,625 → 20,829 tok/s (f16 KV: 21,310). `SHARPLIGHT_ATTN_FE_Q8=0` restores the
+  old kernels.
+
 Gemma 4 KV-shared layers compute only the output rows (#1317, benchmarks §385): the last layers of Gemma 4 (E2B / E4B, and Gemma 3n) read the
   KV caches of earlier layers and write none, so the token decode graph runs them for the rows whose outputs are read (each run's rows from
   its first output row: one row per sequence in a prompt pass) instead of every row, as llama.cpp's `prune_shared` does. On every provider;
   Gemma 4 E4B prefill on the Apple M6 (Metal) 1.6-1.7x (Q4_K_M 1,703 → 2,759 tok/s at 512 tokens, 1,009 → 1,743 at 32K), now 1.2-1.4x of
   llama.cpp. Sessions and batch decoders fill the new inputs (`InputRole.PrunedRows` and its tables); runtimes that read the hidden states
   of every row compute every row. `SHARPLIGHT_PRUNE_ROWS=0` builds the graphs without pruning.
+  The multimodal graph prunes the same layers (#1326), so models served with a projector (where serving runs every prompt on that graph)
+  get the gain too: the pruned layers read the pruned rows' image lookahead (`InputRole.PrunedAttentionLookahead`), media mask and DeepStack blocks.
 
 Vulkan device code on NVIDIA (#1324, docs/load-times.md): precompiled packages for NVIDIA GPUs store the driver pipeline cache instead of
   VK_KHR_pipeline_binary binaries. NVIDIA's binaries (driver 610) are compressed against a dictionary of the capturing machine's shader disk

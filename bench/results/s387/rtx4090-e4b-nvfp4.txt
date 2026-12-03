@@ -1,0 +1,47 @@
+# #1325, RTX 4090 (fedora-ws, Vulkan device 0, driver 610.57), unsloth/gemma-4-E4B-it-NVFP4, sharplight --provider vulkan --bench N --ctx N+128 --batch 2048
+# fp8 = f8e4m3_b32 KV (checkpoint default), fp8-old = same with --toggle SHARPLIGHT_ATTN_FE_Q8=0 (the kernels before #1325), f16 = --kv-type f16
+# merged with origin/main f5411479b (includes #1317's KV-shared row pruning)
+== pp512 fp8
+prefill 512 tok: best 29 ms = 17569.9 tok/s | decode: best 160.04, median 158.97, mean 158.32 tok/s | median 29.2 ms = 17547.6 tok/s
+== pp512 fp8-old
+prefill 512 tok: best 33 ms = 15459.7 tok/s | decode: best 160.10, median 159.13, mean 157.97 tok/s | median 33.2 ms = 15422.2 tok/s
+== pp512 f16
+prefill 512 tok: best 29 ms = 17720.7 tok/s | decode: best 161.77, median 161.05, mean 160.59 tok/s | median 29.0 ms = 17666.4 tok/s
+== pp4096 fp8
+prefill 4096 tok: best 147 ms = 27869.4 tok/s | decode: best 157.56, median 156.92, mean 155.60 tok/s | median 147.2 ms = 27830.8 tok/s
+== pp4096 fp8-old
+prefill 4096 tok: best 378 ms = 10829.7 tok/s | decode: best 158.20, median 157.26, mean 156.50 tok/s | median 381.2 ms = 10744.0 tok/s
+== pp4096 f16
+prefill 4096 tok: best 147 ms = 27939.4 tok/s | decode: best 157.97, median 157.38, mean 156.31 tok/s | median 147.0 ms = 27869.6 tok/s
+== pp16384 fp8
+prefill 16384 tok: best 676 ms = 24230.3 tok/s | decode: best 150.90, median 150.38, mean 149.37 tok/s | median 677.6 ms = 24177.7 tok/s
+== pp16384 fp8-old
+prefill 16384 tok: best 5250 ms = 3120.5 tok/s | decode: best 150.97, median 150.24, mean 149.41 tok/s | median 5291.5 ms = 3096.3 tok/s
+== pp16384 f16
+prefill 16384 tok: best 667 ms = 24576.7 tok/s | decode: best 146.94, median 146.39, mean 145.51 tok/s | median 670.2 ms = 24445.0 tok/s
+== pp32768 fp8
+prefill 32768 tok: best 1569 ms = 20887.5 tok/s | decode: best 145.39, median 144.33, mean 143.34 tok/s | median 1573.2 ms = 20829.1 tok/s
+== pp32768 fp8-old
+prefill 32768 tok: best 20082 ms = 1631.7 tok/s | decode: best 144.67, median 143.87, mean 142.50 tok/s | median 20159.8 ms = 1625.4 tok/s
+== pp32768 f16
+prefill 32768 tok: best 1530 ms = 21414.2 tok/s | decode: best 136.98, median 136.33, mean 135.98 tok/s | median 1537.7 ms = 21309.5 tok/s
+
+# before merging origin/main (2c3256bda, without #1317)
+== pp512 fp8
+prefill 512 tok: best 47 ms = 10782.0 tok/s | decode: best 160.07, median 158.65, mean 157.39 tok/s | median 47.5 ms = 10771.6 tok/s
+== pp512 fp8-old
+prefill 512 tok: best 55 ms = 9334.2 tok/s | decode: best 159.87, median 158.99, mean 158.25 tok/s | median 55.0 ms = 9303.4 tok/s
+== pp512 f16
+prefill 512 tok: best 47 ms = 10866.5 tok/s | decode: best 161.38, median 160.70, mean 159.83 tok/s | median 47.2 ms = 10836.7 tok/s
+== pp16384 fp8
+prefill 16384 tok: best 1171 ms = 13991.5 tok/s | decode: best 151.22, median 150.35, mean 149.46 tok/s | median 1175.2 ms = 13941.1 tok/s
+== pp16384 fp8-old
+prefill 16384 tok: best 9218 ms = 1777.5 tok/s | decode: best 151.37, median 150.66, mean 150.34 tok/s | median 9296.5 ms = 1762.4 tok/s
+== pp16384 f16
+prefill 16384 tok: best 1158 ms = 14150.2 tok/s | decode: best 147.00, median 146.10, mean 145.05 tok/s | median 1164.0 ms = 14075.9 tok/s
+== pp32768 fp8
+prefill 32768 tok: best 2722 ms = 12038.4 tok/s | decode: best 145.09, median 144.20, mean 143.06 tok/s | median 2736.3 ms = 11975.5 tok/s
+== pp32768 fp8-old
+prefill 32768 tok: best 35219 ms = 930.4 tok/s | decode: best 144.81, median 144.18, mean 143.98 tok/s | median 35305.6 ms = 928.1 tok/s
+== pp32768 f16
+prefill 32768 tok: best 2659 ms = 12324.2 tok/s | decode: best 136.93, median 136.04, mean 135.29 tok/s | median 2676.0 ms = 12244.9 tok/s

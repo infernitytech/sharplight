@@ -297,8 +297,13 @@ internal sealed partial class DecoderGraphBuilder
         {
             // Rows of one image attend to each other (Gemma 3; Gemma 4 in its sliding-window layers only): the rows of an image span see the
             // rest of their span.
-            _lookahead ??= b.Input("attention_lookahead", InputRole.AttentionLookahead, DataType.I32, new Shape(Dim.Sym(WellKnown.LookaheadSymbol)));
-            attnIn = [.. attnIn, _lookahead];
+            // The layers that compute only the pruned rows take those rows' entries (#1326): each run's pruned rows are a suffix of the run, so a
+            // row's entry still reaches only pruned rows of its run.
+            Value look = _pruned
+                ? _prunedLookahead ??= b.Input("attention_lookahead_pruned", InputRole.PrunedAttentionLookahead, DataType.I32,
+                    new Shape(Dim.Sym(WellKnown.PrunedLookaheadSymbol)))
+                : _lookahead ??= b.Input("attention_lookahead", InputRole.AttentionLookahead, DataType.I32, new Shape(Dim.Sym(WellKnown.LookaheadSymbol)));
+            attnIn = [.. attnIn, look];
             attrs.Add(("lookahead", true));
             if (_lookaheadBlock && _hp.Windowed(il))
             {
