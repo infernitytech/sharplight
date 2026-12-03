@@ -14,6 +14,10 @@ Studio chat in MiniCPM-o's own voice (#1180, docs/studio.md "Read aloud"): a cha
   reads its answers aloud itself, with no text-to-speech model needed. The request carries the spoken answer (`ChatRequest.Speech`), and the
   audio from token2wav plays once the text is complete.
 
+Remote speech synthesizers per request (#1181, docs/api-overview.md "Spoken chat answers"): `SharplightRequestContext.RemoteSynthesizer` lets a resolver
+  serve a speech-synthesis name the host does not hold (the enterprise server's cluster: a replica on another node) for chat audio output and
+  `/v1/audio/speech`.
+
 Audio quotas end live speech sessions (#1177, docs/serving-multitenant.md "Usage and metrics"): an `IRequestAdmission` attaches an `ILiveAudioBudget`
   (`HttpContext.SetSharplightAudioBudget`); live transcription / conversation WebSockets report their audio to it every
   `AudioApiOptions.LiveAudioReportInterval` (1 s) and end with an `error` event (code `quota_exceeded`) and close 1008 when it is used up;

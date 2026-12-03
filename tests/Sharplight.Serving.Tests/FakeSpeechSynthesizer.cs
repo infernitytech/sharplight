@@ -40,7 +40,10 @@ internal sealed class FakeSpeechSynthesizer : ISpeechSynthesizer
         }
     }
 
+    public bool Disposed { get; private set; }
+
     public void Dispose()
     {
+        Disposed = true;
     }
 }
