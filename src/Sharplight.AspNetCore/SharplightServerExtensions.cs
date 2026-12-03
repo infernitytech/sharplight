@@ -70,6 +70,7 @@ public static class SharplightServerExtensions
         /// app.MapGroup("/e/{endpoint}").MapSharplightServer(o =>            // per endpoint: own keys, models and defaults
         /// {
         ///     o.Operations = false;
+        ///     o.Metrics = false;
         ///     o.Admin = false;
         ///     o.KeyValidator = endpointKeys;
         ///     o.Resolver = endpointResolver;
