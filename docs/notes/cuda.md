@@ -71,8 +71,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   copies over the stacks as one E x N matrix; the copy warp's lanes gather the routed x rows by `cp.async` and arrive with
   `cp.async.mbarrier.arrive.noinc`, so the full barrier counts 33 arrivals), `SHARPLIGHT_NATIVE_FP4_MOE_TMA=n` = largest tile with them. A routing tile's
   kernel shape comes from `NativeFp4MoeTile`, never from `NativeFp4Tile(rows)` (that gave the 128-row routing tile a 64-row kernel since #1107:
-  half its rows were never computed); without tensor copies the 128-row tile uses 4 x 2 warps (2 x 4 gives wrong NVFP4_GS products, cause
-  unknown). The dual gate / up's FP4 row store (`F4_QOUT` with `F4_MOE`, `_fp4ItemCopies`: MinRows counted in items) is off by default
+  half its rows were never computed); without tensor copies the 128-row tile uses 4 x 2 warps (0.5-1 % faster than 2 x 4; 2 x 4 was wrong
+  on partial tiles until #1274, see the `mma.sync` rule below). The dual gate / up's FP4 row store (`F4_QOUT` with `F4_MOE`, `_fp4ItemCopies`: MinRows counted in items) is off by default
   (`SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=n`; slower and PPL +1 %).
   The serialized profile times the 16-row tile's launches ~15 % slower than they run in the step (nsys with `--cuda-graph-trace=node`).
   A launch runs as a programmatic dependent only when it and the previous one are one wave (`CudaSegment`): big non-persistent grids never are.
@@ -80,6 +80,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous
   launch (#500; intermittent, so repeat new CUDA tests ~10 times).
+  Never branch on a per-lane condition (a row past T / past the routing tile) around code that reads `mma.sync` accumulators, when that is
+  their only reader: ptxas may sink the producing MMAs into the branch (with a `WARPSYNC.ALL`), and where lanes split the warp-collective MMA runs
+  on half-warps — wrong products only on partial tiles, nondeterministic, hangs with a `printf`, right with `ptxas -O0`, sanitizers clean
+  (#1274, §381: `gemm_fp4_native.cu`'s 2 x 4 grouped tile at K = 256). Store through predicated PTX (`f4n_st2` / `f4n_st1`) with a clamped row
+  instead, and check `cuobjdump -sass | grep -c MMA` against the expected count. `SHARPLIGHT_DUMP_KERNELS` writes CUDA C++ kernels as `.cu`
+  (headers and macros; buildable with nvcc, `bench/results/s1274/harness.cu`) and `.cu.txt`.
   Kernel stores through `float2` / `float4` must check the address (rows of an odd width start at odd floats every other row; `gemm_kq_native.cu`'s
   `kq_aligned8`, #1032). Ada's lowering differs from Blackwell's mainly by `native_gemm_int8_preferred` (K-quant 5-8 rows on the int-dot matvec
   instead of `gemm_kq_native` / `gemm_sk`): `SHARPLIGHT_DISABLE_FEATURES=native_gemm_int8_preferred` runs Blackwell's choices on an RTX 4090.

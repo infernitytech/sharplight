@@ -9,7 +9,8 @@ namespace Sharplight.Shaders;
 /// selects a kernel that is also the portable fallback on devices lacking the feature.
 /// <list type="bullet">
 /// <item><c>SHARPLIGHT_DUMP_KERNELS=&lt;dir&gt;</c>: write the source and macros of every compiled kernel to the directory, and next to it the
-/// code it compiled to (<c>.spv</c> SPIR-V, <c>.cu.txt</c> CUDA C++ / PTX, <c>.metal</c>).</item>
+/// code it compiled to (<c>.spv</c> SPIR-V, <c>.cu.txt</c> CUDA C++ / PTX, <c>.metal</c>); kernels written in CUDA C++ as <c>.cu</c> (the source with its
+/// headers and macros, buildable with nvcc) and <c>.cu.txt</c>.</item>
 /// <item><c>SHARPLIGHT_COMPILE_THREADS=n</c>: number of kernels compiled with Slang at the same time (default: half the processor
 /// count, between 2 and 8; more threads make the weight upload that overlaps the compilation slower).</item>
 /// <item><c>SHARPLIGHT_COMPILE_IDLE_MS=n</c>: a compile worker idle for n ms releases its Slang global session (~190 MB of native memory)
