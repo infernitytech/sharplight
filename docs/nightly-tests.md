@@ -147,6 +147,16 @@ script and files the drafts with `create_issue`.
 - **Session steps** (the issue body): `python3 tools/nightly/run.py --class <class> --upload --state-store`, then
   `create_issue` for each draft in the printed `new-failures.json` (each draft carries `title`, `body`, `priority`, `labels` and
   `requires`; skip tests that already have an open issue), `report.md` as a comment, no commits, `complete_work`.
+- **GPU pinning (#1288):** the board hands the session its GPU through `CUDA_VISIBLE_DEVICES`, which Vulkan ignores (the tests
+  default to the first discrete Vulkan device, `tests/Shared/TestGpu.cs`). For `cuda` and `vulkan`, when `SHARPLIGHT_VK_DEVICES` is
+  unset and `CUDA_VISIBLE_DEVICES` lists GPUs, run.py maps each of them (index or `GPU-<uuid>`) to its Vulkan enumeration index by UUID
+  (`nvidia-smi --query-gpu=index,uuid`, `vulkaninfo --summary` `deviceUUID`) and sets `SHARPLIGHT_VK_DEVICES` for every suite and
+  bisect probe. The mapping is the first line of the output, run.log and report.md; "WARNING: Vulkan devices NOT pinned" means it
+  failed (no vulkaninfo, unknown GPU): set `SHARPLIGHT_VK_DEVICES` by hand. A value set by the caller is kept. The pin is left out of
+  the drafts' reproduce commands (another machine picks its own GPU).
+- **Work folder:** `--workdir`, else `$SHARPLIGHT_SCRATCH/nightly/<class>` (`/tmp/sharplight/nightly/<class>`), holds the worktree, the
+  builds and the runs. run.py warns (stderr, run.log, report.md) when it lies on a tmpfs; on fedora-ws `/tmp` is a small tmpfs, so
+  the session sets `SHARPLIGHT_SCRATCH` to a disk-backed folder (the issue bodies say so).
 - **Baseline per host:** `--state-store` keeps `state.json` in the artifact store as `nightly/state/<class>-<host>.json`. It is
   fetched before the run and put back after it, because an agent session's work folder (`$SHARPLIGHT_SCRATCH`, else `/tmp/sharplight`)
   may not survive until the class next lands on that host. The baseline is per host, not per class, because the GPUs differ (an
