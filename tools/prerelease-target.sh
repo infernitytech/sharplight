@@ -86,17 +86,21 @@ nuget_due() {
   fetch "$NUGET_REGISTRATION" "$tmp/registration.json" || rc=$?
   if ((rc == 1)); then return 1; fi
   if ((rc == 2)); then echo "the package has no registration on nuget.org yet"; return 0; fi
-  # Registration pages above 128 versions are not inlined: fetch them. Unlisted versions have the published date 1900-01-01.
+  # Registration pages above 128 versions are not inlined: fetch them (gzip-encoded). Unlisted versions have the published date 1900-01-01.
   python3 - "$tmp/registration.json" "$version" "$NUGET_MIN_AGE_HOURS" "${NOW:-}" <<'EOF'
-import json, sys, time, urllib.request
+import gzip, json, sys, time, urllib.request
 from datetime import datetime
 path, version, min_age_hours, now = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4]
 now = float(now) if now else time.time()
 newest = None
 for page in json.load(open(path))["items"]:
     if "items" not in page:
+        # registration5-gz pages are served gzip-encoded whatever the request says; urllib does not decode them.
         with urllib.request.urlopen(page["@id"]) as response:
-            page = json.load(response)
+            body = response.read()
+            if response.headers.get("Content-Encoding") == "gzip":
+                body = gzip.decompress(body)
+            page = json.loads(body)
     for leaf in page["items"]:
         entry = leaf["catalogEntry"]
         published = datetime.fromisoformat(entry["published"].replace("Z", "+00:00")).timestamp()
