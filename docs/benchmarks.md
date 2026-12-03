@@ -37494,7 +37494,7 @@ the store pattern (pairing lanes for full 32-byte rows changed nothing) and not 
 
 **Qwen3.5-0.8B-FP8** (block-128 FP8 copy of the in-projections, out projections and MLP, as in §353; 2,048-row step = 8 prompts of 256, three
 alternated runs off / on, after #1228's one-part default): gated norm 28.7 / 25.6-26.5 µs, `delta_chunk_rows` 41.0 / 42.0 µs, step GPU min
-14.16-14.18 / 14.13-14.14 ms. On the 0.8B the planes partly sit in L2 (§353). The 27B profile on the RTX PRO 6000 is #1253.
+14.16-14.18 / 14.13-14.14 ms. On the 0.8B the planes partly sit in L2 (§353). The 27B profile on the RTX PRO 6000 is §400 (#1253).
 
 **Quality** (PplBench, wikitext-2, 32 × 2,048 tokens in 2,048-row steps; KL over the first sequence's logits):
 
@@ -39702,7 +39702,169 @@ of the logits 99.4 %, mean KL 4.2e-4: 8-bit activations); E4B W4A16 102.03 → 1
 
 All runs on the RTX 5090 (32 GB) at b91517da plus the change; "before" = the same build with `SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q6_k,q8_0,iq4_nl,iq4_xs`.
 
-## 400. Lossless block-scaled FP8 for per-channel checkpoints (#1339, #1329 finding): rows with one scale keep their E4M3 codes, the GEMM epilogue applies the scale's mantissa — Qwen3.8-27B-NVFP4 wikitext-2 PPL +0.82 ± 0.16 % → −0.10 ± 0.14 % against the f32-scale path (6.3432 → 6.2849, f32 path 6.2916), pp4096 unchanged (12,570 → 12,522 tok/s; f32 path 10,805), Qwen3-8B-FP8 (128 x 128 blocks) bit-identical (RTX 5090, CUDA) (2026-12-03)
+## 400. bf16 delta-rule output on Qwen3.8-27B-FP8 (#1253, Blackwell re-measure of §367 / #1229): with the RTX PRO 6000's 128 MB L2 the f32 output of a ≤ 2,048-row step is read from L2 anyway — gated norm only −1.1 µs per layer at 2,048 rows, state pass +4.6 µs (8 sequences), net +0.16 ms per step; at 4,096 rows the norm gains 12.4 µs and the switch pays (−0.5 ms). Step GPU min unchanged within noise at every size; proposed: bf16 only when the norm's input planes exceed the L2 (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+Issue #1253. fedora-blackwell, RTX PRO 6000 Blackwell Max-Q (300 W, driver 610.57.04), main at 5860b2ca (with #1229's bf16 output, #1247's bf16 z gate,
+#1248, #1228's one-part rule and #1215's subgroup norm), Release BatchBench. Every run pairs `SHARPLIGHT_DELTA_OUT_BF16=1` and `=0` within a round, odd
+rounds on first, even rounds off first (the Max-Q clocks drift the step within a round, §395). Raw data: [`bench/results/s1253/`](../bench/results/s1253)
+(`prof/`: 2,048-row step, 8 rounds; `rows/`: 512 / 1,024 / 4,096 rows, 4 rounds; `bench/`: BenchTests, 4 rounds; `parse.py` makes the tables below).
+
+### 400.1 The model: per-layer kernels and the step
+
+BatchBench `--mixed 0+<len>x<seqs> --profile 0` as `s1021/profile.sh` (ONLY=sl). Per-launch means over 48 GDN layers x 10 steps, µs, off → on, and the
+median of the paired on − off differences over the rounds (spread in brackets). Step: unprofiled GPU min.
+
+| step rows (prompts) | gated norm `RmsNorm+fused[Silu,Mul]` | state pass `delta_chunk_rows` | net per layer | x 48 layers | step GPU min, on − off |
+|---|---:|---:|---:|---:|---:|
+| 512 (2 x 256) | 13.7 → +0.3 (−0.1…+0.3) | 39.1 → **+2.2** (+2.0…+2.5) | +2.5 | +0.12 ms | −0.5 ms (−1.1…+1.3) |
+| 1,024 (4 x 256) | 22.7 → +0.0 (−0.7…+0.1) | 70.1 → **+3.7** (+0.3…+4.5) | +3.7 | +0.18 ms | (−0.6…+4.2, one outlier round) |
+| 2,048 (8 x 256) | 47.8 → **−1.1** (−1.9…−0.9) | 114.9 → **+4.6** (+3.0…+5.0) | +3.4 | +0.16 ms | −0.3 ms (−3.4…+1.4) |
+| 4,096 (8 x 512) | 106.2 → **−12.4** (−15.1…−12.2) | 229.4 → +1.5 (−5.1…+1.8) | −10.8 | −0.52 ms | −1.5 ms (−14…+19) |
+
+`delta_chunk_prep` and `conv1d_tokens` do not move (±0.5 µs). The 2,048-row step is 268-280 ms GPU min over the 8 rounds (drift), so neither the
++0.16 ms loss at ≤ 2,048 rows nor the −0.5 ms gain at 4,096 is visible in the step: the switch is worth ≤ 0.1 % of the 27B's prompt step either way.
+
+Against §351 (norm 110-120 µs per layer, vLLM's fused norm + quant 26 µs): the norm is now 46.6 µs with the switch, 47.8 without. Almost all of that
+came from #1215's subgroup rows (§395: 129 → 55 µs) and #1247's bf16 z, not from this switch. The remaining 1.8x to vLLM is not plane width: at
+2,048 rows the norm reads 25 MB of bf16 output + 25 MB of bf16 z and writes 12.6 MB of E4M3, which at 46.6 µs is 1.35 TB/s, from L2.
+
+### 400.2 The kernel bench
+
+BenchTests `DeltaRuleIntoGatedNorm` (now T = 256 / 512 / 1,024 / 2,048 / 4,096). Per-launch minima, µs, ranges over 4 alternated runs, off / on:
+
+| T | state pass (`delta_chunk_rows`) | gated norm |
+|---:|---:|---:|
+| 256 | 47.0-47.6 / 46.8-47.0 | 6.0-6.1 / 6.1-6.2 |
+| 512 | 93.6-97.2 / 94.0-94.3 | 9.8-10.0 / 10.0-10.2 |
+| 1024 | 188.3-191.2 / 185.9-188.4 | 18.9-20.1 / 19.5-20.2 |
+| 2048 | 362.2-364.9 / 360.5-362.7 | 48.7-49.2 / 38.6-40.7 |
+| 4096 | 712.4-716.8 / 710.7-716.5 | 119.1-120.4 / 88.2-89.9 |
+
+Here the state pass shows no bf16-store cost, unlike §367's RTX 4090 (+10 µs at 2,048). The bench is one sequence: 48 heads over 188 SMs, a long
+serial chain of chunks, latency-bound, so the stores hide. The model's 8 sequences fill the GPU (384 head blocks, 8-warp blocks since §358) and
+there the bf16 form is +2-5 µs per layer. The bench's norm gains 10 µs at 2,048 rows because its z is an f32 input: o + z are 100 MB in f32 and
+75 MB with bf16 o. In the model z is already bf16 (#1247), so the norm's inputs are 75 → 50 MB, both inside the 128 MB L2.
+
+### 400.3 When bf16 pays: the L2, not the row count
+
+The norm gains only once its input planes (delta-rule output + z) no longer fit in the L2 (sizes in 10^6 bytes, L2 72 MiB = 75.5 MB, 128 MiB = 134 MB). The measured points fit that rule on both GPUs:
+
+| GPU (L2) | case | norm inputs f32 o / bf16 o | norm gain |
+|---|---|---:|---:|
+| RTX 4090 (72 MB) | §367 bench, 512 rows (f32 z) | 25 / 19 MB | none |
+| RTX 4090 (72 MB) | §367 bench, 2,048 rows (f32 z) | 101 / 75 MB | −37 µs |
+| RTX PRO 6000 (128 MB) | model, ≤ 2,048 rows (bf16 z) | ≤ 75 / 50 MB | 0 to −1 µs |
+| RTX PRO 6000 (128 MB) | bench, 2,048 rows (f32 z) | 101 / 75 MB | −10 µs |
+| RTX PRO 6000 (128 MB) | model, 4,096 rows (bf16 z) | 151 / 101 MB | −12 µs |
+
+Proposed threshold: store bf16 when the f32 output plus z at its stored width exceeds the device's L2 — rows x value heads x head dim x (4 + z bytes)
+> L2 bytes. On the 27B with bf16 z (48 x 128 x 6 bytes per row) that is > 2,048 rows on the RTX 4090 (72 MiB: a 2,048-row step sits exactly at the
+boundary) and > ~3,640 rows on the RTX PRO 6000 (128 MiB). It needs an L2 size in the lowering
+(`DeltaOutputBf16MinRows` is a fixed 17 rows today) and a re-check on the 4090 with the model-shaped (multi-sequence, bf16 z) bench: follow-up #1347.
+The stakes are small (≤ 0.2 ms of a 270 ms step), but below the threshold the switch is also not free in quality (§392 / §393: +0.57 % PPL on
+Qwen3.8-27B-NVFP4, +0.07 % on Qwen3.5-0.8B-FP8), so restricting it to where it pays is the better default.
+
+```bash
+bench/results/s1253/prof.sh 8                           # 2,048-row step, on / off alternated, 8 rounds
+bench/results/s1253/rows.sh 4                           # 512 / 1,024 / 4,096 rows
+python3 -I bench/results/s1253/parse.py bench/results/s1253/prof sl_prompt2048 8
+python3 -I bench/results/s1253/parse.py bench/results/s1253/rows sl_512x8 4
+SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH=1 SHARPLIGHT_DELTA_OUT_BF16=0|1 dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll \
+  -method Sharplight.Vulkan.Tests.BenchTests.DeltaRuleIntoGatedNorm
+```
+
+## 401. Safetensors weight formats on Metal (#1314, #1294 finding): the kernels were at bandwidth, the bytes were not — symmetric W4A16 read as Q4_0 (5.0 → 4.5 bits per weight) and quantized checkpoints' 16-bit output heads stored as Q8_0; Gemma 4 E4B W4A16 decode 35.2 → 44.7 tok/s (0.84x → 1.07x Q4_K_M), FP8-dynamic 25.4 → 28.4 (0.94x → 1.05x Q8_0), PPL unchanged (Apple M6, Metal) (2026-12-04)
+
+§378 / #1294 measured google/gemma-4-E4B-it-qat-w4a16-ct (compressed-tensors int4, group 32, symmetric) at 35.0 tok/s decode against
+42.0 for Sharplight's own Q4_K_M, and axteam/gemma-4-E4B-it-FP8-dynamic (E4M3, per-channel scales) at 25.0 against Q8_0's 27.0.
+
+### 401.1 Where the time went
+
+Decode profiles (`SHARPLIGHT_MTL_PROFILE=1 sharplight <model> --provider metal --bench 512 --ctx 640`, 64 steps; FP8 with
+`SHARPLIGHT_MTL_PREFAULT_LOCK=0 SHARPLIGHT_MTL_NO_COPY=0`, #1307):
+
+| kernel (per step) | W4A16 | Q4_K_M | FP8-dynamic | Q8_0 |
+|---|---|---|---|---|
+| gate / up [2560→10240]x2, fused GeluTanh | q4z_g32 222 µs (148 GB/s) | q4_k 227 µs (130 GB/s) | f8e4m3_b128r 364 µs (149 GB/s) | — |
+| output head [2560→262144] | **bf16 8.9 ms** (151 GB/s) | q4_k 2.8 ms | **bf16** (as W4A16) | q8_0 |
+
+Every matvec already ran at the M6's ~150 GB/s, Q4Z / FP8 at least as close to it as the K-quants (the #1051 split-K layout covers
+all of them; `matvec_sk`, Apple 10 defaults). The gap was bytes: both checkpoints keep the tied embedding / head in bf16
+(1.34 GB per token, a third of the W4A16 step), and Q4Z_G32 carries an f16 zero point in each 32-value block (20 bytes,
+5.0 bits per weight) that a symmetric checkpoint never needs.
+
+### 401.2 What changed
+
+- **Symmetric Q4Z / Q8Z as Q4_0 / Q8_0 on Metal.** The HF integer importers mark weights whose zero points are all 2^(bits-1)
+  (compressed-tensors without `weight_zero_point`, GPTQ `sym`, Marlin; internal `WeightInfo.SymmetricZero`). Metal's lowering
+  (`LoweringOptions.SymmetricZeroBlocks`) reads such Q4Z_G32 / Q8Z_G32 weights through `SymmetricBlockSource` as Q4_0 / Q8_0 blocks:
+  the same values (Q4_0: d · (q − 8)), 18 instead of 20 bytes per block. Uploaded weights 2.49 → 2.24 GB. CUDA keeps Q4Z_G32,
+  whose native MMQ prompt GEMM (#1330) has no Q4_0 form. `SHARPLIGHT_MTL_SYMMETRIC_BLOCKS=0` turns it off.
+- **Quantized checkpoints' output heads as Q8_0** (human decision on #1314: automatic, with opt-out). When a Hugging Face checkpoint
+  has block-quantized matrix weights and keeps `lm_head` (or the tied token embedding) in 16 / 32 bits, the importer stores the head as
+  Q8_0 (llama.cpp's reference quantizer, converted row by row while read; `HfQuantizedHead`), on every provider.
+  `HuggingFaceImportOptions.QuantizeOutputHead = false` / `SHARPLIGHT_HF_QUANTIZED_HEAD=0` keeps it. W4A16 head 8.9 → ~4.7 ms per token.
+
+### 401.3 Results
+
+`bench/results/s1310/ctx.sh` (§364 protocol: ppN from an empty cache at 2,048 rows per pass, tgN = 64 decode steps at depth N),
+Apple M6 16 GB, main c8f118e08 + this change, tok/s. "Before" = the same build with `SHARPLIGHT_HF_QUANTIZED_HEAD=0
+SHARPLIGHT_MTL_SYMMETRIC_BLOCKS=0` (512 / 4K), and §378 / #1294 at 16K / 32K.
+
+| checkpoint | decode tg512 / 4K / 16K / 32K before | after | reference (same build) | after / reference |
+|---|---|---|---|---|
+| W4A16 (google qat-w4a16-ct) | 35.2 / 34.1 / 31.4 / 28.3 | 44.7 / 43.2 / 38.8 / 34.3 | Q4_K_M 41.7 / 40.4 / 36.3 / 31.9 | 1.07 / 1.07 / 1.07 / 1.08 |
+| FP8-dynamic (axteam) | 25.4 / 25.0 | 28.4 / 27.8 | Q8_0 27.2 / 26.5 | 1.05 / 1.05 |
+
+Each part alone, W4A16 tg512: Q4_0 blocks only 37.7, Q8_0 head only 41.3, both 44.7.
+
+Prefill: both formats already take the #1310 `gemm_sg` tensor-op path (with #1317's pruned KV-shared layers). W4A16 pp512 / 4K / 16K
+/ 32K = 3,005 / 2,916 / 2,390 / 1,809 tok/s (1.09 / 1.09 / 1.15 / 1.04x of Q4_K_M's 2,756 / 2,679 / 2,075 / 1,748, and 1.22 / 1.08 /
+1.15 / 1.12x of vllm-metal's MLX 4-bit from #1294: 2,465 / 2,705 / 2,081 / 1,610); FP8 pp512 / 4K 2,828 / 2,722 (Q8_0 2,738 / 2,669).
+No separate prompt kernel was needed.
+
+Quality: W4A16 PplBench (`--seq 2048 --chunk 2048 --tokens 8192 --score-from 1024`, Metal, on a fixed 8,192-token text from the
+repository's docs, as wikitext-2 was not on the host) PPL 14.6919 with the bf16 head, 14.6490 with the Q8_0 head. Greedy chat answers
+are unchanged (W4A16 identical text; FP8 identical text with the head on and off).
+
+## 402. Open performance gaps after the 2026-12-03 benchmarks (#1350): every cell below 1.0x of the best reference engine, what has closed it since, and the issue that owns the rest (2026-12-04)
+
+No new measurement: this section collects the gaps of §373-§401 (mostly the #1292 matrix, §392.8) in one place, with what has merged
+since the measurement and the issue that owns the remainder. Ratios are Sharplight / best reference, tok/s (> 1 = Sharplight faster).
+
+**Gaps already closed in code, waiting for a re-measure in the matrix:**
+
+| gap (as measured) | where | closed by | expected now | re-measure |
+|---|---|---|---|---|
+| Qwen3.8-27B 4-bit CUDA prefill 0.92-0.93x vLLM (AWQ-INT4 same-file 0.80-0.86x) | §392.8, RTX PRO 6000 | #1330 (§399: W4A16 on `gemm_mmq_native`) | 1.48-1.70x the old Sharplight number on the RTX 5090, i.e. above vLLM's Marlin if it carries over to the 300 W PRO 6000 | **#1351** |
+| Gemma 4 E4B Metal prefill 0.38-0.62x (all bit widths) | §392.8, Apple M6 | #1310 (§381), #1317 (§385) | ~2.2x: Q4_K_M 1.17-1.39x llama.cpp, ~1.1x vllm-metal | **#1342** |
+| Gemma 4 E4B Metal NVFP4 decode 0.73-0.79x llama.cpp | §392.8 | #1311 (§396) | 1.00-1.06x | **#1342** |
+| Gemma 4 E4B Metal W4A16 / FP8-dynamic decode below their GGUF twins (0.84x / 0.94x) | §378 | #1314 (§401) | 1.07x Q4_K_M / 1.05x Q8_0 | **#1342** |
+| Gemma 4 E4B Vulkan NVFP4 + FP8 KV prefill collapse (1,651 tok/s at 32K) | §392.8 | #1325 (§387, Vulkan) | 0.98x of the f16-KV run, 12.8x at 32K on the RTX 4090 | **#1343** |
+| Qwen3.8-27B UD-IQ3_XXS Metal decode 0.90-0.92x llama.cpp | §387 (Metal) | #1299 (§390) | step 90-92 → 83-86 ms, back to §364.7's 1.01-1.06x | next Metal matrix run |
+
+**Open gaps (kernel work still to do):**
+
+| gap | where | owner |
+|---|---|---|
+| Qwen3.8-27B-NVFP4 CUDA prefill 0.91-0.94x vLLM from 4K: FP4 gate / up 946 vs 798 µs, down 467 vs 391 µs at 2,048 rows on the 300 W card | §393 | **#1340** |
+| same model, FP8 (block-scaled) q / k / v and in-projection GEMMs 1.17x vLLM's `cutlass_scaled_mm` time | §393 | **#1341** |
+| Qwen3.8-27B-NVFP4 PPL +0.47-0.57 % above vLLM (UE8M0 weight requantization) | §393 | #1339 (in progress) |
+| Qwen3.8-27B GGUF Vulkan prefill lead shrinks with context (Q4_K_M 1.07x → 0.99x, Q8_0 1.09x → 1.00x at 32K, same file) | §364.8 / §392 | **#1332** |
+| Qwen3.8-27B-FP8 CUDA prefill 0.97-0.98x vLLM at 8K, serving 0.96x at 64 streams | §395 / §397 | #1149 (residual stream), #1148 (output gate), #1347 |
+| Qwen3.8-27B-FP8 serving TTFT p50 137 → 297 ms (16 streams) since 66b88c3e | §395 | #1284 |
+| Qwen3-30B-A3B-NVFP4 PPL 9.3491 → 9.4182 at ≥ 1,024-row steps (router on the narrow f16 form) | §389 | #1349 |
+| CUDA Q4Z_G128 (GPTQ / AWQ g128) prompt GEMM ~25 % slower than Q4Z_G32's raw ring | §399 | #1345 |
+| Metal f32 per-layer-embedding projections (77 ms of a 2,048-row E4B pass) | §381 | #1318 (in progress) |
+| Metal IQ2_XXS / IQ2_S matvecs at 95-112 GB/s vs 133-144 GB/s for IQ3 / IQ4 | §364.7 | #1298 |
+| AQLM prompts 0.86x (CUDA) / 0.81x (Vulkan) of dense: the panel decode | §382 | #1321 (backlog) |
+| multimodal graph text-only steps upload a zero embedding input (2-3.5 % of an E4B prompt step) | §391 | #1336 |
+
+Every cell of §392.8 that is not in these two tables is ≥ 0.99x of the best reference. The re-measures (#1342, #1343, #1351) all
+regenerate the same merged table and §392.8; whoever merges second regenerates it again. #1332, #1340, #1341, #1342, #1343 and #1351
+were raised to high priority so the matrix-visible gaps are worked on first.
+
+## 403. Lossless block-scaled FP8 for per-channel checkpoints (#1339, #1329 finding): rows with one scale keep their E4M3 codes, the GEMM epilogue applies the scale's mantissa — Qwen3.8-27B-NVFP4 wikitext-2 PPL +0.82 ± 0.16 % → −0.10 ± 0.14 % against the f32-scale path (6.3432 → 6.2849, f32 path 6.2916), pp4096 unchanged (12,570 → 12,522 tok/s; f32 path 10,805), Qwen3-8B-FP8 (128 x 128 blocks) bit-identical (RTX 5090, CUDA) (2026-12-03)
 
 #1329 (§392, fedora-blackwell) found the block-scaled FP8 GEMM (`gemm_fp8_tma.cu` with `F8N_BLOCK_SCALED`, on by default on 12.x) worth
 ~2.3 % prefill on unsloth/Qwen3.8-27B-NVFP4 but +0.47 % PPL against vLLM, about 0.31 % of it from `WeightRepack.Fp8B128GroupedUe8m0`:
@@ -39742,7 +39904,7 @@ same requantization path.
 q / k / v multi-output and an MLP through the dual form's E4M3 store, 300 and 2,048 rows, weights with per-channel rows and every third
 row with differing block scales, against the CPU on the checkpoint's own values; each form fails with the epilogue factor removed).
 
-### 400.1 Reproduce
+### 403.1 Reproduce
 
 ```bash
 dotnet build bench/PplBench -c Release && dotnet build samples/Sharplight.Cli -c Release

@@ -33,7 +33,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   precision switch on all 145 wikitext-2 windows (`bench/s1329/ppl.sh` with `PPL_ARGS="--tokens 1000000"`, ~4 min on the RTX PRO 6000 when the
   host is idle) and `bench/s1329/paired.py` (window-by-window ΔNLL ± standard error), against vLLM's PPL on the same ids (`bench/s1329/vllm_ppl.py`).
   The bf16 planes (#1229 / #1247 / #1300) cost nothing measurable there. The block-scaled FP8 MMA's UE8M0 weight requantization cost ~0.8 %
-  on per-channel FP8 checkpoints until #1339 (benchmarks §400): rows whose 128-value blocks share one scale now keep their codes and exact
+  on per-channel FP8 checkpoints until #1339 (benchmarks §403): rows whose 128-value blocks share one scale now keep their codes and exact
   f32 scale s (`Fp8PowerOfTwoScales.KeepsRow`), the MMA takes s's exponent field and `gemm_fp8_tma.cu` multiplies each output column by s's
   mantissa once all K blocks are summed (`f8n_residuals`: before F8N_EPI2 / QOUT's maxima / stores, after the stream-K fix-up). Every other
   reader of `F8E4M3_B128G` multiplies by the f32 scales, so it needs nothing; 128 x 128 block checkpoints are requantized as before.

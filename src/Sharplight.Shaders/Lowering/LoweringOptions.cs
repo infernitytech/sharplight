@@ -48,6 +48,12 @@ internal sealed record LoweringOptions
     public bool AlignedVectorAccess { get; init; }
     /// <summary>The device's choices of the single-row matvecs (#1051; Metal: per GPU family, <c>MetalMatvecTuning</c>).</summary>
     internal MatvecTuning Matvec { get; init; } = MatvecTuning.Default;
+    /// <summary>
+    /// Keep Q4Z_G32 / Q8Z_G32 weights whose zero points are all the midpoint code (<c>WeightInfo.SymmetricZero</c>: symmetric
+    /// compressed-tensors / GPTQ checkpoints) as Q4_0 / Q8_0 blocks, the same values in 10 % / 6 % fewer bytes (<see cref="SymmetricBlockSource"/>,
+    /// #1314). Metal sets it (its decode matvecs are bandwidth-bound); CUDA keeps Q4Z_G32 for its native MMQ GEMMs (#1330).
+    /// </summary>
+    internal bool SymmetricZeroBlocks { get; init; }
     /// <summary>Model-level compile options (symbol bounds, context length, precision policy).</summary>
     public required CompileOptions Compile { get; init; }
 
