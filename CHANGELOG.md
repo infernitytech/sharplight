@@ -13,6 +13,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 `ImageInput` → `RgbImage` (#1092, API review area 13): the RGB image type of the task layer is also the type of results, so it is named
   for what it is; `PlanarImage`'s converters are `RgbImage.FromPlanar` / `ToPlanar` (docs/migration.md "0.5 → 0.6").
 
+MiniCPM-o 4.5 token2wav voices from a recording (#994, docs/model-support.md section 12.5): with openbmb's `speech_tokenizer_v2_25hz.onnx` and
+  `campplus.onnx` beside the token2wav GGUF set (or in a sibling `token2wav/`), the model takes a voice from up to 30 s of audio the way
+  `Token2wav.set_stream_cache` does (S3 tokens, CAM++ x-vector, prompt mel, the flow's prompt pass filling the conformer and estimator caches), and
+  `EncodeAsync` returns a recording's S3 tokens. The cache matches minicpmo-utils 1.0.7 to float32 precision.
+
 MiniCPM-o 4.5 TTS token generator (#992, docs/model-support.md section 12.6): openbmb's `tts/MiniCPM-o-4_5-tts-F16.gguf` imports as
   `minicpmo_tts`; `MiniCpmoTts` turns the LLM's tokens and final hidden states into S3 speech tokens for MiniCPM-o's token2wav (greedy tokens equal
   to openbmb's remote code). Not yet wired into chat speech output.

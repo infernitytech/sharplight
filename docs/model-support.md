@@ -2451,8 +2451,8 @@ newer English variants of the gated repository (same architecture; the importer 
 
 MiniCPM-o 4.5 speaks through Step-Audio2's token2wav: S3 speech tokens (25 Hz, 6561 codes) → flow matching → 80-bin mel at 50 Hz → CosyVoice 2's
 HiFT → 24 kHz audio. `MiniCpmoToken2WavImporter` (Import.Gguf, priority 10) opens openbmb's `MiniCPM-o-4_5-gguf/token2wav-gguf/` folder (or one of its
-files) as one model of architecture `minicpmo_token2wav` (kind `audio-codec`, decode only: `IAudioCodec.DecodeAsync`; `EncodeAsync` throws, because the
-S3 tokenizer is not in the set). The files: `encoder.gguf` → `flow.encoder.*`, `flow_extra.gguf` → `flow.*` (token embedding, `encoder_proj`,
+files) as one model of architecture `minicpmo_token2wav` (kind `audio-codec`: `IAudioCodec.DecodeAsync`; `EncodeAsync` throws unless the S3 tokenizer
+was imported too, see "Voices from a recording" below). The files: `encoder.gguf` → `flow.encoder.*`, `flow_extra.gguf` → `flow.*` (token embedding, `encoder_proj`,
 `spk_embed_affine_layer`), `flow_matching.gguf` → `flow.decoder.*` (DiT estimator), `hifigan2.gguf` → `hift.*` (weight norms folded), and
 `prompt_cache.gguf` → attachments `voices/default/*` (the built-in voice). The flow weights are bit-identical to `assets/token2wav/flow.pt`.
 
@@ -2524,13 +2524,41 @@ References: artifact `refs/minicpmo45-token2wav-ref-issue-993.tar.gz`, a superse
 #781's `tokens.bin`. Extract it into `~/models/gguf/MiniCPM-o-4_5/`. The GGUFs come from the Hub. `SHARPLIGHT_MINICPMO_T2W` / `_REF` point the tests
 elsewhere.
 
+Voices from a recording (#994), as `Token2wav.set_stream_cache` does it (`_prepare_prompt`, then `flow.setup_cache`):
+- Import: `MiniCpmoToken2WavCloningImporter` (Import.CosyVoice, priority 20, registered by `AddCosyVoiceImporter`) opens the GGUF set when
+  `speech_tokenizer_v2_25hz.onnx` and `campplus.onnx` from openbmb/MiniCPM-o-4_5's `assets/token2wav/` are beside it or in a sibling `token2wav/` folder.
+  The ONNX parameters become `speech_tokenizer.*` / `campplus.*` weights named by module path (`CosyVoiceOnnxMapping`, which now also reads fused
+  `LayerNormalization` nodes: the v2 export keeps them, v3 decomposes them). Without the ONNX files the plain set importer opens the folder as before.
+- The model then has `S3SpeechEncoders`' roles: the S3 tokenizer v2 (6 blocks of 1280, `S3TokenizerGraph`), CAM++ (`CamPlusGraph`), the 16 kHz
+  Whisper log-mel, the Kaldi filter bank and the 24 kHz Matcha mel of Step-Audio2's `mel_spectrogram` (n_fft 1920, hop 480, 80 Slaney bins up to
+  8 kHz, unlike CosyVoice 3's Nyquist). `MiniCpmoToken2Wav.SupportsCloning` says so; `EncodeAsync` then returns a recording's S3 tokens.
+- `MiniCpmoToken2Wav.CreateVoice(name, recording)` (`MiniCpmoToken2WavCloning`): the recording (≤ 30 s, mixed down) at 16 kHz gives the tokens and the
+  x-vector, at 24 kHz the mel, replicate-padded or cut to 2 frames per token. The prompt pass then fills the cache:
+  - `t2w_encode_prompt` (`MiniCpmoToken2WavPromptGraphs`): the encoder without caches over the P tokens plus their first three as the lookahead (the
+    reference's `torch.cat([prompt_tokens, prompt_tokens[:, :3]])`). Zero rows stand in front of the pre-lookahead's second convolution and the
+    up-layer's. Outputs mu, every layer's keys / values and the two / four tail rows.
+  - `t2w_estimate_prompt`, per Euler step and cond / uncond: the DiT without caches over the 2P prompt frames with cond = the prompt mel (zero for
+    uncond), starting from noise. Outputs each block's keys / values and conv tail rows.
+  - The voice (`MiniCpmoToken2WavVoice`, in memory, the layout the chunk graphs read) joins `Voices` for `Decode` / `OpenStream`.
+    `CreateVoice(name, tokens, xvector, mel, noise)` takes the parts directly and works without the ONNX encoders.
+- A 10.7-s prompt (267 tokens) holds about 2 × 5 × 16 × 534 frames × 1024 × 4 B ≈ 350 MB of estimator cache, like a built-in voice of that length.
+
+Checked by `MiniCpmoToken2WavVoiceTests` (TextToSpeech.Tests, CPU) against minicpmo-utils 1.0.7's `_prepare_prompt` + `flow.setup_cache`
+(`tests/Sharplight.TextToSpeech.Tests/tools/make_minicpmo_token2wav_voice_reference.py`, float32 CPU, seeded noise) on openbmb's `HT_ref_audio.wav`
+(6.0 s, 151 tokens):
+
+PARITY_TABLE
+
+openbmb's built-in `prompt_cache.gguf` has the same 151 tokens and comes from this recording: its x-vector is 1.7e-3 from the reference's (CAM++ run
+elsewhere), and its conformer rows match exactly except the last 3 tokens' (and so the conv tail rows and the estimator caches). The GGUF was built with
+other lookahead tokens than `setup_cache`'s first three. Sharplight follows the Python reference.
+
+References: artifact `refs/minicpmo45-token2wav-voice-ref-issue-994.tar.gz` (`token2wav-voice-ref/`; extract it into `~/models/gguf/MiniCPM-o-4_5/`).
+The tests also need openbmb/MiniCPM-o-4_5's `assets/token2wav/` as `~/models/gguf/MiniCPM-o-4_5/token2wav/`. `SHARPLIGHT_MINICPMO_T2W_VOICE_REF`
+points them elsewhere.
+
 Not done yet (follow-ups):
-<<<<<<< HEAD
-- the TTS model that turns LLM hidden states into S3 tokens;
-=======
-- streaming chunks;
->>>>>>> origin/main
-- voices from a recording;
+- saving a voice taken from a recording (`.slm` / a prompt-cache file) and the hosting / Studio surface for it;
 - MiniCPM-o 2.6's ChatTTS + Vocos;
 - GPU runs;
 - the chat speech-output API.
