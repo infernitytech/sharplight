@@ -47,7 +47,7 @@ public sealed class AudioConversationApiTests : IAsyncLifetime
         hostBuilder.WebHost.UseTestServer();
         hostBuilder.Logging.ClearProviders();
         hostBuilder.Services.AddSharplightServer(_host, o => o.ServeHostModels = true);
-        hostBuilder.Services.AddSingleton(new AudioModels { ConversationQueueTimeout = TimeSpan.Zero });
+        hostBuilder.Services.AddSingleton(new AudioApiOptions { ConversationQueueTimeout = TimeSpan.Zero });
         _hostApp = hostBuilder.Build();
         _hostApp.UseSharplightServer();
         _hostApp.MapSharplightServer();

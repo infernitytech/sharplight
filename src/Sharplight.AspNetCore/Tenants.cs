@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Http;
 namespace Sharplight.AspNetCore;
 
 /// <summary>
-/// Identifies who a request is charged to for fair queuing (<see cref="Llm.Serving.GenerationRequest.Tenant"/>): the
+/// Identifies who a request is charged to for fair queuing (<see cref="Llm.Serving.GenerationRequestBase.Tenant"/>): the
 /// client-supplied end-user id (OpenAI <c>user</c>, Anthropic <c>metadata.user_id</c>), else the API key, else nobody.
 /// </summary>
 internal static class Tenants

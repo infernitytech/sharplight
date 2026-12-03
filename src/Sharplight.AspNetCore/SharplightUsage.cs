@@ -1,6 +1,6 @@
 namespace Sharplight.AspNetCore;
 
-/// <summary>What one API request used, reported to the <see cref="ISharplightUsageObserver"/>s after its response is complete.</summary>
+/// <summary>What one API request used, reported to the <see cref="IUsageObserver"/>s after its response is complete.</summary>
 public sealed record SharplightUsage
 {
     /// <summary>The operation, a short stable name (<see cref="SharplightApiNames"/>: <c>openai.chat.completions</c>, <c>anthropic.messages</c>, <c>openai.embeddings</c>, ...).</summary>

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Audio;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Samples;
@@ -83,15 +84,14 @@ internal static class AudioChat
         {
             Messages = [UserTurn(settings.Prompt, imagePaths, recordings)],
             MaxTokens = settings.MaxNewTokens,
-            Sampling = temperature <= 0 ? SamplingParams.GreedyDefault : new SamplingParams { Temperature = temperature, Seed = SamplingSeed },
-            EnableThinking = settings.EnableThinking,
-            ReasoningEffort = settings.ReasoningEffort,
+            Sampling = temperature <= 0 ? SamplingOptions.Greedy : new SamplingOptions { Temperature = temperature, Seed = SamplingSeed },
+            Reasoning = !settings.EnableThinking ? ChatReasoning.Off : settings.ReasoningEffort is { } effort ? ChatReasoning.WithEffort(effort) : ChatReasoning.On,
         };
 
         var stopwatch = Stopwatch.StartNew();
         TimeSpan? firstToken = null;
         GenerationUsage? usage = null;
-        foreach (var chunk in service.StartChat(request, cancellationToken).ReadAllAsync(cancellationToken).ToBlockingEnumerable(cancellationToken))
+        foreach (var chunk in service.Submit(request, cancellationToken).ReadAllAsync(cancellationToken).ToBlockingEnumerable(cancellationToken))
         {
             if (chunk.Reasoning is { } thought)
             {
@@ -99,16 +99,16 @@ internal static class AudioChat
                 log.Write(thought);
             }
 
-            if (chunk.Content is { } text)
+            if (chunk.Text is { } text)
             {
                 firstToken ??= stopwatch.Elapsed;
                 output.Write(text);
             }
 
             usage = chunk.Usage ?? usage;
-            if (chunk.Error is { } error)
+            if (chunk.Failure is { } failure)
             {
-                throw new SampleException(error);
+                throw new SampleException(failure.Message);
             }
         }
 

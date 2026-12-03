@@ -255,7 +255,7 @@ internal sealed class OrpheusSynthesizer : ISpeechSynthesizer
         _session.Reset();
         var generator = new Generator(_session, _llm.Tokenizer);
         int budget = Math.Max(1, Math.Min(_session.ContextLength - prompt.Length, (OrpheusAdapter.MaxCodecFrames * TokensPerFrame) + 16));
-        var generation = new TextGenerationOptions { MaxNewTokens = budget, Sampling = sampling, StopAtEog = false };
+        var generation = new TextGenerationOptions { MaxTokens = budget, Sampling = sampling, StopAtEog = false };
         using var tokens = generator.Generate(prompt, generation).GetEnumerator();
         int index = 0;
         while (await Task.Run(tokens.MoveNext, cancellationToken).ConfigureAwait(false))

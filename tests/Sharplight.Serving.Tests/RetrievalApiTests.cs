@@ -33,9 +33,10 @@ public sealed class RetrievalApiTests : IAsyncLifetime
         if (full)
         {
             _engine = new Sharplight.Llm.Serving.InferenceEngine(new FakeBatchDecoder(1), new FakeTokenizer());
-            b.Services.AddSharplightServer(new Sharplight.Llm.Serving.Chat.ModelService(_engine, ApiHost.Template, new() { ModelName = "fake-model" }));
+            b.Services.AddSharplightServer(ApiHost.SingleModelHost(new Sharplight.Llm.Serving.Chat.ModelService(_engine, ApiHost.Template, new() { ModelName = "fake-model" })),
+                o => o.UnknownModelFallsBackToDefault = true);
         }
-        b.Services.AddSharplightEmbeddings(_embedder).AddSharplightReranker(new FakeReranker());
+        b.Services.AddSharplightTextEmbedder(_embedder).AddSharplightTextReranker(new FakeReranker());
         var app = b.Build();
         if (full)
         {

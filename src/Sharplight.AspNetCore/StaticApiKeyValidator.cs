@@ -9,7 +9,7 @@ namespace Sharplight.AspNetCore;
 /// accepted key is <c>key:</c> plus the first 16 hex digits of its SHA-256 (keys never appear in usage records or logs).
 /// </summary>
 /// <param name="keys">The accepted keys.</param>
-public sealed class StaticApiKeyValidator(IEnumerable<string> keys) : IApiKeyValidator
+internal sealed class StaticApiKeyValidator(IEnumerable<string> keys) : IApiKeyValidator
 {
     private readonly byte[][] _keys = [.. keys.Select(key => Encoding.UTF8.GetBytes(key))];
 

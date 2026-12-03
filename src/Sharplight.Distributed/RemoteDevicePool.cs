@@ -7,7 +7,7 @@ namespace Sharplight.Distributed;
 /// <summary>
 /// Opens each segment worker once and hands the same <see cref="RemoteComputeDevice"/> to every load that names it, like
 /// <see cref="Runtime.DevicePool"/> for local devices; a worker whose connection failed is connected again on the next open (its segments
-/// were released when the connection failed). Hosts register it with <c>services.AddRemoteSegments()</c>. Thread-safe.
+/// were released when the connection failed). Hosts register it with <c>services.AddSharplightRemoteSegments()</c>. Thread-safe.
 /// </summary>
 public sealed class RemoteDevicePool : IDisposable
 {

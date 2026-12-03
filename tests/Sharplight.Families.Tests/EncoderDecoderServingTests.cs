@@ -38,11 +38,11 @@ public class EncoderDecoderServingTests
         {
             var handle = engine.Submit(new GenerationRequest
             {
-                PromptTokens = prompt, MaxTokens = Expected.Length, StopAtEog = false, Logprobs = true, Sampling = new SamplingParams { Temperature = 0 },
+                PromptTokens = prompt, MaxTokens = Expected.Length, StopAtEog = false, Logprobs = true, Sampling = new SamplingOptions { Temperature = 0 },
             }, ct);
             var result = await handle.CompleteAsync(ct);
-            Assert.Null(result.Error);
-            Assert.Equal(Expected, result.Logprobs.Select(l => l.TokenId).ToArray());
+            Assert.Null(result.Failure);
+            Assert.Equal(Expected, result.Logprobs.Select(l => l.Id).ToArray());
         }
     }
 }

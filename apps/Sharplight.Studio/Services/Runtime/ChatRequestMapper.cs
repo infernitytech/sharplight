@@ -1,4 +1,5 @@
 using System.Text;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Studio.Models;
@@ -19,15 +20,15 @@ internal static class ChatRequestMapper
             Messages = [.. input.Messages.Select(ToTurn)],
             Sampling = ToSamplingParams(input.Sampling),
             MaxTokens = Math.Max(0, input.Sampling.MaxTokens),
-            EnableThinking = reasoningTemplate ? input.EnableThinking : null,
+            Reasoning = reasoningTemplate ? (input.EnableThinking ? ChatReasoning.On : ChatReasoning.Off) : null,
             Tenant = StudioTenant,
         };
     }
 
     /// <summary>The engine's sampling parameters.</summary>
-    public static SamplingParams ToSamplingParams(SamplingSettings sampling)
+    public static SamplingOptions ToSamplingParams(SamplingSettings sampling)
     {
-        return new SamplingParams
+        return new SamplingOptions
         {
             Temperature = (float)sampling.Temperature,
             TopP = (float)sampling.TopP,
@@ -35,7 +36,6 @@ internal static class ChatRequestMapper
             MinP = (float)sampling.MinP,
             RepetitionPenalty = (float)sampling.RepetitionPenalty,
             Seed = sampling.Seed,
-            Greedy = sampling.Temperature <= 0,
         };
     }
 
@@ -69,7 +69,7 @@ internal static class ChatRequestMapper
     }
 
     /// <summary>Statistics from the engine's usage and timings.</summary>
-    public static MessageStats ToStats(GenerationUsage usage, GenerationTimings? timings, ChatFinishReason? finish)
+    public static MessageStats ToStats(GenerationUsage usage, GenerationTimings? timings, FinishReason? finish)
     {
         var t = timings ?? default;
         return new MessageStats
@@ -95,12 +95,12 @@ internal static class ChatRequestMapper
     }
 
     /// <summary>The lower-case finish reason (<c>stop</c>, <c>length</c>, ...).</summary>
-    public static string FinishName(ChatFinishReason? finish)
+    public static string FinishName(FinishReason? finish)
     {
         return finish switch
         {
             null => "stop",
-            ChatFinishReason.ToolCalls => "tool_calls",
+            FinishReason.ToolCalls => "tool_calls",
             var reason => reason.Value.ToString().ToLowerInvariant(),
         };
     }

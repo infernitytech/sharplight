@@ -72,7 +72,7 @@ public class Raon1EffortTests
         foreach (string effort in new[] { "low", "default", "none" })
         {
             session.Reset();
-            var options = new TextGenerationOptions { MaxNewTokens = 24, StopAtEog = false, Sampling = SamplingOptions.Greedy, ReasoningEffort = Effort(effort) };
+            var options = new TextGenerationOptions { MaxTokens = 24, StopAtEog = false, Sampling = SamplingOptions.Greedy, ReasoningEffort = Effort(effort) };
             int[] ids = [.. generator.Generate(reference.PromptIds, options).Where(t => t.Id >= 0).Select(t => t.Id)];
             AssertMatchesReference(effort, reference.Efforts[effort], ids);
         }
@@ -154,15 +154,15 @@ public class Raon1EffortTests
     {
         var handles = efforts.Select(effort => engine.Submit(new GenerationRequest
         {
-            PromptTokens = prompt, MaxTokens = 24, StopAtEog = false, Logprobs = true, Sampling = SamplingParams.GreedyDefault, ReasoningEffort = Effort(effort),
+            PromptTokens = prompt, MaxTokens = 24, StopAtEog = false, Logprobs = true, Sampling = SamplingOptions.Greedy, ReasoningEffort = Effort(effort),
         }, ct)).ToList();
         var results = await Task.WhenAll(handles.Select(h => h.CompleteAsync(ct)));
         foreach (var r in results)
         {
-            Assert.Null(r.Error);
+            Assert.Null(r.Failure);
         }
 
-        return [.. results.Select(r => r.Logprobs.Select(l => l.TokenId).ToArray())];
+        return [.. results.Select(r => r.Logprobs.Select(l => l.Id).ToArray())];
     }
 
     private sealed record EffortReference(int[] Ids, float[] Margins, float Alpha);

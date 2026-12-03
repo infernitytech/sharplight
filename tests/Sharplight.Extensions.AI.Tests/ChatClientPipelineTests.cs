@@ -21,7 +21,7 @@ public class ChatClientPipelineTests
         Assert.Equal("fake", r.ModelId);
         Assert.Contains("<|im_start|>user\nhi<|im_end|>", backend.Last!.Prompt);
         Assert.EndsWith("<|im_start|>assistant\n", backend.Last.Prompt);
-        Assert.Equal(8, backend.Last.Options.MaxNewTokens);
+        Assert.Equal(8, backend.Last.Options.MaxTokens);
         Assert.Equal(0, backend.Last.Options.Sampling.Temperature);
     }
 
@@ -75,10 +75,36 @@ public class ChatClientPipelineTests
     {
         using var backend = new FakeBackend("hmm\n</think>\n\n42");
         using var client = new SharplightChatClient(backend);
-        var r = await client.GetResponseAsync("q", new ChatOptions { AdditionalProperties = new() { ["enable_thinking"] = true } });
+        var r = await client.GetResponseAsync("q", new ChatOptions { Reasoning = new ReasoningOptions { Effort = ReasoningEffort.High } });
         Assert.EndsWith("<think>\n", backend.Last!.Prompt);
         Assert.Equal("42", r.Text);
         Assert.Equal("hmm", r.Messages.SelectMany(m => m.Contents).OfType<TextReasoningContent>().Single().Text);
+    }
+
+    [Fact]
+    public async Task ReasoningOptionsSetEnableThinking()
+    {
+        // The template opens <think> only for enable_thinking = true: the call's ChatOptions.Reasoning wins over DefaultReasoning,
+        // and without either thinking is off.
+        async Task<bool> Thinks(ChatOptions? options, SharplightChatClientOptions? clientOptions = null)
+        {
+            using var backend = new FakeBackend("42");
+            using var client = new SharplightChatClient(backend, clientOptions);
+            await client.GetResponseAsync("q", options, TestContext.Current.CancellationToken);
+            return backend.Last!.Prompt.EndsWith("<think>\n", StringComparison.Ordinal);
+        }
+
+        var on = new SharplightChatClientOptions { DefaultReasoning = Sharplight.Llm.Serving.Chat.ChatReasoning.On };
+        var none = new ChatOptions { Reasoning = new ReasoningOptions { Effort = ReasoningEffort.None } };
+        var low = new ChatOptions { Reasoning = new ReasoningOptions { Effort = ReasoningEffort.Low } };
+        var modelDefault = new ChatOptions { AdditionalProperties = new() { [ServingChatClient.ReasoningModelDefaultProperty] = true } };
+
+        Assert.False(await Thinks(null));
+        Assert.True(await Thinks(null, on));
+        Assert.False(await Thinks(none, on));
+        Assert.True(await Thinks(low));
+        Assert.True(await Thinks(modelDefault));
+        Assert.False(await Thinks(new ChatOptions(), new SharplightChatClientOptions { DefaultReasoning = Sharplight.Llm.Serving.Chat.ChatReasoning.Off }));
     }
 
     [Fact]

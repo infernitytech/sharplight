@@ -1,4 +1,5 @@
 using System.Text;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Structured;
@@ -71,7 +72,7 @@ internal static unsafe class NativeChat
             throw NativeApiException.InvalidArgument("request.json_schema is empty.");
         }
 
-        var sampling = warmUp ? new SamplingParams() : Sampling(read);
+        var sampling = warmUp ? new SamplingOptions() : Sampling(read);
         if (!warmUp && read.MaxTokens < 0)
         {
             throw NativeApiException.InvalidArgument("request.max_tokens must not be negative.");
@@ -80,18 +81,16 @@ internal static unsafe class NativeChat
         return new ChatRequest
         {
             Messages = messages,
-            ResponseFormat = schema is null ? null : OutputFormat.JsonSchema(schema),
-            JsonMode = jsonObject,
-            ResponseFormatHint = (read.Flags & NoSchemaHint) != 0 ? false : null,
+            ResponseFormat = (schema is not null ? OutputFormat.JsonSchema(schema) : jsonObject ? OutputFormat.JsonObject : null)?.WithPromptHint((read.Flags & NoSchemaHint) != 0 ? false : null),
             // Reasoning is off unless asked for: the template's enable_thinking, and "none" for models that steer by effort.
-            EnableThinking = (read.Flags & Thinking) != 0,
+            Reasoning = (read.Flags & Thinking) != 0 ? ChatReasoning.On : ChatReasoning.Off,
             Sampling = sampling,
             MaxTokens = read.MaxTokens > 0 ? read.MaxTokens : DefaultMaxTokens,
             Timeout = read.TimeoutMs > 0 ? TimeSpan.FromMilliseconds(read.TimeoutMs) : null,
         };
     }
 
-    private static SamplingParams Sampling(in NativeChatRequest read)
+    private static SamplingOptions Sampling(in NativeChatRequest read)
     {
         if (!(read.Temperature >= 0) || float.IsInfinity(read.Temperature))
         {
@@ -118,7 +117,7 @@ internal static unsafe class NativeChat
             throw NativeApiException.InvalidArgument($"request.repetition_penalty {read.RepetitionPenalty} is not valid.");
         }
 
-        return new SamplingParams
+        return new SamplingOptions
         {
             Temperature = read.Temperature,
             TopP = read.TopP > 0 ? read.TopP : 1f,
@@ -136,7 +135,7 @@ internal static unsafe class NativeChat
     /// <param name="cancellationToken">The host's cancellation, linked with the engine's (a request cut off without it was cut off by an unload).</param>
     public static nint Run(ModelService service, ChatRequest request, TextSink? sink, CancellationToken cancellationToken)
     {
-        var run = service.StartChat(request, cancellationToken);
+        var run = service.Submit(request, cancellationToken);
         var text = new StringBuilder();
         var reasoning = new StringBuilder();
         ChatEvent? final = null;
@@ -146,7 +145,7 @@ internal static unsafe class NativeChat
             while (events.MoveNextAsync().AsTask().GetAwaiter().GetResult())
             {
                 var e = events.Current;
-                if (e.Content is { Length: > 0 } content)
+                if (e.Text is { Length: > 0 } content)
                 {
                     text.Append(content);
                     sink?.Send(content);
@@ -171,14 +170,14 @@ internal static unsafe class NativeChat
 
         int reason = final?.Finish switch
         {
-            ChatFinishReason.Stop or ChatFinishReason.ToolCalls => 0,
-            ChatFinishReason.Length => 1,
-            ChatFinishReason.Timeout => 2,
-            ChatFinishReason.Cancelled when cancellationToken.IsCancellationRequested => throw new OperationCanceledException(cancellationToken),
-            ChatFinishReason.Cancelled => throw new NativeApiException(NativeStatus.InvalidState, "The request was cut off: the model was unloaded."),
+            FinishReason.Stop or FinishReason.ToolCalls => 0,
+            FinishReason.Length => 1,
+            FinishReason.Timeout => 2,
+            FinishReason.Cancelled when cancellationToken.IsCancellationRequested => throw new OperationCanceledException(cancellationToken),
+            FinishReason.Cancelled => throw new NativeApiException(NativeStatus.InvalidState, "The request was cut off: the model was unloaded."),
             // A lost device (#668) keeps its own status (SHARPLIGHT_ERROR_DEVICE_LOST) through NativeErrors.
-            ChatFinishReason.Error when DeviceLostException.Find(final.Failure) is { } lost => throw lost.Again(),
-            ChatFinishReason.Error => throw new NativeApiException(NativeStatus.Internal, "The generation failed: " + (final.Error ?? "unknown error")),
+            FinishReason.Error when DeviceLostException.Find(final.Failure) is { } lost => throw lost.Again(),
+            FinishReason.Error => throw new NativeApiException(NativeStatus.Internal, "The generation failed: " + (final.Failure?.Message ?? "unknown error")),
             _ => throw new NativeApiException(NativeStatus.Internal, "The request ended without a result."),
         };
 

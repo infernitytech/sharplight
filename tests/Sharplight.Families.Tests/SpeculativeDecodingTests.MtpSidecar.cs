@@ -2,7 +2,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Sharplight.Llm;
 using Sharplight.Models;
-using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
 using Sharplight.Vision;
@@ -37,7 +36,7 @@ public partial class SpeculativeDecodingTests
             Assert.NotEmpty(whole);
             Assert.Equal(whole, split);
 
-            await Matches_NonSpeculativeDecoding(trunk, vulkan, "mtp", vulkan, SamplingParams.GreedyDefault,
+            await Matches_NonSpeculativeDecoding(trunk, vulkan, "mtp", vulkan, SamplingOptions.Greedy,
                 m => Assert.Equal(1, m.Definition.Properties[WellKnown.DraftLayers]), new Dictionary<string, string> { [AuxiliaryRoles.Draft] = sidecar });
         }
         finally
@@ -60,7 +59,7 @@ public partial class SpeculativeDecodingTests
         var decoder = model.CreateBatchDecoder(Slots, maxLogitsRows: Slots * (Drafts + 1), draftTokens: Drafts);
         var recorder = new RecordingSpeculator(model.CreateMtpSpeculator(Slots, Drafts));
         int[][] prompts = [[11, 22, 33, 44, 55, 66], [101, 202, 303, 404], [7, 8, 9, 7, 8, 9, 7, 8]];
-        await Generate(model, decoder, recorder, prompts, SamplingParams.GreedyDefault, TestContext.Current.CancellationToken);
+        await Generate(model, decoder, recorder, prompts, SamplingOptions.Greedy, TestContext.Current.CancellationToken);
         return [.. recorder.Proposals.Select(p => string.Join(',', p.Context) + " -> " + string.Join(',', p.Drafts)).Order(StringComparer.Ordinal)];
     }
 

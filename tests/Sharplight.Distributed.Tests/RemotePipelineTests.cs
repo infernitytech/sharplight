@@ -164,7 +164,7 @@ public class RemotePipelineTests
     public void SessionGeneratesTheSameText()
     {
         string path = TestModels.Require(TestModels.SmolLm);
-        var options = new TextGenerationOptions { MaxNewTokens = 10, Sampling = SamplingOptions.Greedy };
+        var options = new TextGenerationOptions { MaxTokens = 10, Sampling = SamplingOptions.Greedy };
         string expected;
         using (var cpu = TestModels.Cpu())
         using (var single = TestModels.Load(path, [cpu]))

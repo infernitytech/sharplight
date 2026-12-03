@@ -9,9 +9,9 @@ internal sealed class EngineSlot(int index)
     public List<int> Tokens { get; } = [];
     /// <summary>Logical time of the last release (least recently used slots are evicted first).</summary>
     public long LastUsed { get; set; }
-    /// <summary>The <see cref="GenerationRequest.CachePartition"/> of the request whose context the slot holds.</summary>
+    /// <summary>The <see cref="GenerationRequestBase.CachePartition"/> of the request whose context the slot holds.</summary>
     public string? Partition { get; set; }
-    /// <summary>The <see cref="GenerationRequest.CacheSalt"/> of that request.</summary>
+    /// <summary>The <see cref="GenerationRequestBase.CacheSalt"/> of that request.</summary>
     public string? Salt { get; set; }
     /// <summary>The <see cref="GenerationRequest.PromptContent"/> of that request.</summary>
     public IReadOnlyList<PromptContentKey> Content { get; set; } = [];

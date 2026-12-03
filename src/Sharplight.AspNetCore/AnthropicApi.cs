@@ -182,26 +182,19 @@ internal static class AnthropicApi
         var tools = b.Arr("tools").Where(t => t.Str("type") is null or "custom")
             .Select(t => new ToolSpec(t.Str("name") ?? throw ApiException.BadRequest("tools.name: Field required"), t.Str("description"), t.Obj("input_schema")?.GetRawText(), t.Bool("strict") ?? false)).ToList();
         SharplightServerContext.CheckTools(http, tools.Select(tool => tool.Name));
-        var mode = ToolChoiceMode.Auto;
-        string? fname = null;
+        var toolChoice = ToolChoice.Auto;
         if (b.Obj("tool_choice") is { } tc)
         {
-            switch (tc.Str("type"))
+            toolChoice = tc.Str("type") switch
             {
-                case "any":
-                    mode = ToolChoiceMode.Required;
-                    break;
-                case "none":
-                    mode = ToolChoiceMode.None;
-                    break;
-                case "tool":
-                    mode = ToolChoiceMode.Function;
-                    fname = tc.Str("name");
-                    break;
-            }
+                "any" => ToolChoice.Required,
+                "none" => ToolChoice.None,
+                "tool" => ToolChoice.Function(tc.Str("name") ?? throw ApiException.BadRequest("tool_choice.name: Field required")),
+                _ => ToolChoice.Auto,
+            };
         }
 
-        bool? thinking = b.Obj("thinking")?.Str("type") switch { "enabled" => true, "disabled" => false, _ => null };
+        var reasoning = b.Obj("thinking")?.Str("type") switch { "enabled" => ChatReasoning.On, "disabled" => ChatReasoning.Off, _ => null };
         var defaults = ctx.DefaultSampling(http);
         var sampling = defaults with
         {
@@ -211,9 +204,9 @@ internal static class AnthropicApi
         };
         return new ChatRequest
         {
-            Messages = SharplightServerContext.WithSystemPrompt(http, turns), Tools = tools, ToolChoice = mode, ToolChoiceFunction = fname, Sampling = sampling, MaxTokens = maxTokens,
-            StopStrings = [.. b.Arr("stop_sequences").Select(s => s.GetString() ?? "")], EnableThinking = thinking, Timeout = ctx.RequestTimeout(http),
-            ResponseFormat = ParseOutputFormat(b), ResponseFormatHint = ctx.ResponseFormatHint(http, b.Bool("response_format_hint")), Tenant = SharplightServerContext.TenantOf(http, b.Obj("metadata")?.Str("user_id")),
+            Messages = SharplightServerContext.WithSystemPrompt(http, turns), Tools = tools, ToolChoice = toolChoice, Sampling = sampling, MaxTokens = maxTokens,
+            StopStrings = [.. b.Arr("stop_sequences").Select(s => s.GetString() ?? "")], Reasoning = reasoning, Timeout = ctx.RequestTimeout(http),
+            ResponseFormat = ParseOutputFormat(b)?.WithPromptHint(ctx.ResponseFormatHint(http, b.Bool("response_format_hint"))), Tenant = SharplightServerContext.TenantOf(http, b.Obj("metadata")?.Str("user_id")),
             CachePartition = SharplightServerContext.CachePartition(http), CacheSalt = ctx.CacheSalt(http, b.Str("cache_salt")),
         };
     }
@@ -222,9 +215,9 @@ internal static class AnthropicApi
 
     private static string ToolUseId(string id) => id.StartsWith("call_", StringComparison.Ordinal) ? "toolu_" + id[5..] : id;
 
-    private static string StopReason(ChatFinishReason r, string? stopSeq) => r switch
+    private static string StopReason(FinishReason r, string? stopSeq) => r switch
     {
-        ChatFinishReason.Length => "max_tokens", ChatFinishReason.ToolCalls => "tool_use",
+        FinishReason.Length => "max_tokens", FinishReason.ToolCalls => "tool_use",
         _ => stopSeq is not null ? "stop_sequence" : "end_turn",
     };
 
@@ -262,7 +255,7 @@ internal static class AnthropicApi
         var req = ParseRequest(b, ctx, http, requireMaxTokens: true);
         bool stream = b.Bool("stream") ?? false;
         using var lease = await ctx.AcquireAsync(http, b.Str("model"));   // held until the response is complete
-        var run = SharplightServerContext.ChatOf(lease).StartChat(req, http.RequestAborted);
+        var run = SharplightServerContext.ChatOf(lease).Submit(req, http.RequestAborted);
         string id = "msg_" + Guid.NewGuid().ToString("N")[..24];
 
         if (stream)
@@ -295,10 +288,10 @@ internal static class AnthropicApi
 
     private static (int Status, string Type, string Message)? FailureOf(ChatChoice choice) => choice.Finish switch
     {
-        ChatFinishReason.Timeout => (504, "api_error", choice.Error ?? "The request timed out."),
-        ChatFinishReason.Error when choice.Failure is DeviceLostException => (503, "api_error", choice.Error ?? "The model's device was lost."),
-        ChatFinishReason.Error => (500, "api_error", choice.Error ?? "Generation failed."),
-        ChatFinishReason.Cancelled => (529, "overloaded_error", "The request was cancelled because the server is shutting down."),
+        FinishReason.Timeout => (504, "api_error", choice.Failure?.Message ?? "The request timed out."),
+        FinishReason.Error when choice.Failure is DeviceLostException => (503, "api_error", choice.Failure?.Message ?? "The model's device was lost."),
+        FinishReason.Error => (500, "api_error", choice.Failure?.Message ?? "Generation failed."),
+        FinishReason.Cancelled => (529, "overloaded_error", "The request was cancelled because the server is shutting down."),
         _ => null,
     };
 
@@ -310,9 +303,9 @@ internal static class AnthropicApi
             content.Add((JsonNode)new JsonObject { ["type"] = "thinking", ["thinking"] = choice.Reasoning, ["signature"] = "" });
         }
 
-        if (choice.Content.Length > 0 || choice.ToolCalls.Count == 0)
+        if (choice.Text.Length > 0 || choice.ToolCalls.Count == 0)
         {
-            content.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = choice.Content });
+            content.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = choice.Text });
         }
 
         foreach (var t in choice.ToolCalls)
@@ -341,9 +334,9 @@ internal static class AnthropicApi
         var blocks = new AnthropicBlockWriter(sse);
         await SsePump.PumpAsync(run.ReadAllAsync(http.RequestAborted), sse, e =>
         {
-            if (e.Content is not null)
+            if (e.Text is not null)
             {
-                blocks.Text(e.Content);
+                blocks.Text(e.Text);
             }
             else if (e.Reasoning is not null)
             {
@@ -355,12 +348,12 @@ internal static class AnthropicApi
             }
             else if (e.Finish is { } f)
             {
-                if (f is ChatFinishReason.Error or ChatFinishReason.Timeout or ChatFinishReason.Cancelled)
+                if (f is FinishReason.Error or FinishReason.Timeout or FinishReason.Cancelled)
                 {
                     sse.Event("error", new JsonObject
                     {
                         ["type"] = "error",
-                        ["error"] = new JsonObject { ["type"] = f == ChatFinishReason.Cancelled ? "overloaded_error" : "api_error", ["message"] = e.Error ?? "generation " + f.ToString().ToLowerInvariant() },
+                        ["error"] = new JsonObject { ["type"] = f == FinishReason.Cancelled ? "overloaded_error" : "api_error", ["message"] = e.Failure?.Message ?? "generation " + f.ToString().ToLowerInvariant() },
                     });
                     return false;
                 }
