@@ -151,7 +151,7 @@ public sealed class MatMulTests
     /// <summary>
     /// q / k / v projections of the same rows (widths 1,024 / 256 / 130: the last one ends in a partial 8-row tile) at decode row counts,
     /// against the CPU oracle with f32-exact activations: one row runs the multi-output split-K matvec, 3-8 rows on Metal each member's
-    /// <c>matvec_mma</c> (#908 measured a multi-output form of it, benchmarks §343, and kept the members' launches).
+    /// <c>matvec_mma</c> (#908 measured a multi-output form of it, benchmarks §344, and kept the members' launches).
     /// </summary>
     [Theory]
     [MemberData(nameof(FewRowSiblingCases))]

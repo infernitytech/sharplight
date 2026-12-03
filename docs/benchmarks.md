@@ -35253,8 +35253,60 @@ it loads the model), the footprint right after and 5 s later, the idle unload, 5
   interactions are milliseconds, so that is not noticeable, while a load that compiles saves ~0.5 GB of a 16 GB Mac. Decision: Studio's window
   process and the CLI's long-lived commands run with the variable; one-shot CLI runs don't (docs/macos.md "Freed memory and MallocSpaceEfficient").
 
+## 343. The Qwen3-30B-A3B-NVFP4 16-stream "regression" (#1159, follow-up of §339.1): main is unchanged since §333; the serving number moves with the greedy text of the random-word prompts (MoE routing concentration), not with the kernels. Qwen3-8B-NVFP4 at 16 streams -2.5 % from #1106 (RTX PRO 6000 Blackwell, CUDA) (2026-12-03)
 
-## 343. matvec_mma refinements measured and not kept (#908, follow-up of §314): q / k / v as one MULTI launch (GPU time per layer 132 → 122 µs on Llama-3.1-8B, 30 → 26 µs on Qwen3-0.6B, steps 0 ± 1 %) and 16-weight Q4_K / Q6_K word decodes (no change) (Apple M6, Metal) (2026-12-03)
+Issue #1159. Machine fedora-blackwell (RTX PRO 6000 Blackwell Max-Q, 300 W). Raw data: [`bench/results/s1159/`](../bench/results/s1159)
+(README there names the builds). §339.1 reported Qwen3-30B-A3B-NVFP4 at 16 streams falling from §333's ~2,000 tok/s to 1,257-1,456 tok/s with
+#1107's down projection forced back to the old path, and suspected a change on main between 54747867d (§333) and 00feace49.
+
+**No regression on main.** `s16_serve.sh` (random words, 128 tokens, greedy, `ignore_eos`), builds alternated in one hold, tok/s per round:
+
+| build | 16 streams | 64 streams |
+|---|---|---|
+| 54747867d (§333) | 1664 / 1780, 1944 / 2114, 2051 / 2150, 1763 / 2118 / 2062, 1955 / 2125 / 2053 | 4039 / 3884 / 3816, 3952 / 3922 / 3887 |
+| main 84ed972a6 | 1719 / 2093, 1930 / 2138, 1958 / 2116, 1934 / 2087 / 2069, 1914 / 2140 / 2025 | 4034 / 3997 / 3785, 3942 / 3982 / 3879 |
+| #1107 (28015c8f3) | 1761 / 1754 / 1761, 1628 / 1817 / 1750, 1801 / 1824 | 3891 / 3895 / 3786, 3878 / 3897 / 3889, 3896 / 3927 |
+
+Through `s234_gate.sh serve` against vLLM 0.33 (CUTLASS backends, §339.2's arguments), main reproduces §333: 16 streams 2069 / 2129 / 1988 vs
+1746 / 1754 / 1717 tok/s (**1.18x**, §333 1.17x), 64 streams 3833 / 3883 / 3888 vs 4423 / 4320 / 4161 (**0.90x**, §333 0.91x); TTFT p50 / ITL p50 / p99
+62 / 6.2 / 31.6 and 156 / 12.1 / 77.5 ms (vLLM 110 / 8.4 / 10.2 and 298 / 12.0 / 22.5). The text check fails on both engines as in §333 (the
+" 1. 2. 3." prompt). Round 1 is usually the slowest (seed 1's prompts); an early unalternated pass (`serve_early/`) caught a 6-minute window in which
+main and 00feace49 both ran 1,650-1,850 / 3,320-3,470, so compare builds alternated, never against an old day's number.
+
+**Why #1107 is slower in serving although every step is faster.** BatchBench (GPU ms min): 16-row decode main 6.94 vs #1107 6.11-6.29 (slots 64,
+`--text`), 15 decode + 250 prompt rows 18.12 vs 16.23, 2,048 prompt rows 71.0 vs 43.2. The serving engine itself, though (`BatchBench --engine 16
+--gen 128 --depth 250`, the 16-stream wave), runs 1,915 / 1,679-1,941 tok/s on main and 1,532-1,749 on #1107, and its per-kernel profile
+(`--engine-profile`, new) of the 16-row decode steps has #1107's gate/up `gemm_fp4_native` at 65.8 µs per launch against main's 35.0 µs, the same
+kernel and routing tile. The text differs: greedy continuations of random words loop, and on main each of the 16 completions repeats ~2.9 distinct
+tokens (" car car car ...", 5.8 distinct tokens across the 16 rows per step), so the batch routes to few experts; #1107's 128-row prompt tile changes the
+prefill numerics and with them the loops ("1998-03-23 1998-03-23 ...", 14.6 distinct tokens per completion, 12.3 per step). In `s16_serve.sh`,
+`out_distinct_chunks_mean` (new in `bench/loadgen.py`) is 6-10 on main and 18 on #1107 at 16 streams. Taking only GraphLowerer.Fp4Gemm.cs (#1107's
+tile list and rule) back to main's restores main's ids exactly and ~1,900 tok/s. §339.1's "old path" (main's GraphLowerer.Moe.cs on #1107's tile
+list) is not the §333 path: its requests fail or end early (2-5 errors per engine run here; 7,309-7,689 of 8,192 completion tokens in §339.1), which
+is where its 1,257-1,456 tok/s came from.
+
+With natural instructions (`NATURAL=1`, prose, `out_distinct_chunks_mean` ~75) the order turns at 16 streams: #1107 2166 / 2104 vs main 1911 / 1892
+tok/s (ITL p50 7.2-7.4 vs 8.2-8.3 ms). At 64 streams main leads, 4902 / 4828 vs 4655 / 4534; #1107's natural completions are less varied there (45-48 vs 73-76
+distinct pieces), and both pass the text check. So #1107's kernels are faster; random-word MoE serving rounds measure the text as much as the
+engine. `docs/notes/serving.md` records the rule: check the diversity field, pin MoE kernel claims on BatchBench steps or natural serves.
+
+**Dense models.** Qwen3-8B-FP8 at 16 streams is unchanged (good 1612-1625, main 1607-1621 tok/s). Qwen3-8B-NVFP4 lost 2.5 %: good 2428-2488,
+main 2365-2412 tok/s (ITL p50 5.41-5.44 vs 5.56-5.68 ms). BatchBench's 16-row step puts it on the #1106 merge (b980e3dec): 5.38 → 5.52 ms
+median, its dual gate/up `gemm_fp4_native` [4096→12288]x2 48.0 → 51.0 µs per layer (the non-TMA path at 16 rows, after #1106's restructuring of the
+kernel around its tile context); follow-up #1176.
+
+### 343.1 Reproduce
+
+```bash
+B=<worktree of the build>; bench/results/s1159/ab.sh <tag> $B/samples/Sharplight.Cli/bin/Release/net11.0/sharplight "16 64"   # ROUNDS, NATURAL
+bench/BatchBench/bin/Release/net11.0/BatchBench ~/models/hfsnap/Qwen3-30B-A3B-NVFP4 --provider cuda --slots 16 --ctx 512 --batch 2048 \
+  --depth 250 --engine 16 --gen 128 [--engine-profile --profile-top 14] [--engine-out ids.txt]
+export OUT_ROOT=$PWD/bench/results/s1159 MAX_LOAD=16 M=~/models/hfsnap
+VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6 --linear-backend cutlass --moe-backend cutlass" MODELS="q30nvfp4=$M/Qwen3-30B-A3B-NVFP4" \
+  bench/s234_gate.sh serve serve_nvfp4
+```
+
+## 344. matvec_mma refinements measured and not kept (#908, follow-up of §314): q / k / v as one MULTI launch (GPU time per layer 132 → 122 µs on Llama-3.1-8B, 30 → 26 µs on Qwen3-0.6B, steps 0 ± 1 %) and 16-weight Q4_K / Q6_K word decodes (no change) (Apple M6, Metal) (2026-12-03)
 
 Mac mini (Apple M6, 16 GB), branch issue-908 on main 4d8daa48c, Q4_K_M GGUFs. BatchBench `--provider metal --slots 8 --ctx 1024 --depth 256
 --reps 30 --modes greedy --feedback`, arms in rotated order (`bench/results/s908/ab.sh`). Other slots were running test suites during the runs

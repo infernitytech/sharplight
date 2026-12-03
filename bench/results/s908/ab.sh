@@ -1,7 +1,7 @@
 #!/bin/zsh
 # usage: ab.sh <model> <rounds> <outdir> [sizes] [armB-env]  (#908: rotated A/B of a matvec_mma refinement against its toggle-off arm)
 # Arm "new" runs the default build, arm "old" the toggle in $5 (default SHARPLIGHT_MULTI_MV_MMA=0, the switch of multi-mma.patch;
-# the wide-load arm was SHARPLIGHT_MV_MACROS=MM_LOAD16=0). Run from the repository root (benchmarks §343).
+# the wide-load arm was SHARPLIGHT_MV_MACROS=MM_LOAD16=0). Run from the repository root (benchmarks §344).
 M=$1; R=$2; O=$3; S=${4:-3,4,5,8}; mkdir -p $O
 B=${BATCHBENCH:-bench/BatchBench/bin/Release/net11.0/BatchBench.dll}
 typeset -A E
