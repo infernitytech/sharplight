@@ -77,7 +77,7 @@ internal static class TrackDrawing
     /// </summary>
     /// <param name="reconstruction">The reconstruction with its tracks.</param>
     /// <param name="source">Where the point cloud's positions came from.</param>
-    public static IReadOnlyList<MeshMarker> ScenePoints(SceneReconstruction reconstruction, ReconstructionPointSource source)
+    public static IReadOnlyList<MeshMarker> ScenePoints(SceneReconstructionResult reconstruction, ReconstructionPointSource source)
     {
         if (reconstruction.Tracks is not { Count: > 0 } tracks || reconstruction.Views.Count == 0)
         {
@@ -98,8 +98,8 @@ internal static class TrackDrawing
 
             int at = (v * view.Width) + u;
             Vector3 p = source == ReconstructionPointSource.PointMap
-                ? new(view.WorldPoints[3 * at], view.WorldPoints[(3 * at) + 1], view.WorldPoints[(3 * at) + 2])
-                : view.Camera.Unproject(u, v, view.Depth[at]);
+                ? new(view.WorldPoints.Span[3 * at], view.WorldPoints.Span[(3 * at) + 1], view.WorldPoints.Span[(3 * at) + 2])
+                : view.Camera.Unproject(u, v, view.Depth.Span[at]);
             if (float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z))
             {
                 markers.Add(new MeshMarker(new Vector3(p.X, -p.Y, -p.Z), ColorOf(i)));

@@ -2,7 +2,7 @@ namespace Sharplight.ThreeD;
 
 /// <summary>
 /// Which side of an object a view shows, for multi-view image-to-3D models that know the views' directions (Hunyuan3D-2mv:
-/// <see cref="MeshGenerationRequest.Sides"/>). The object turns about its vertical axis between them, in the order of the values.
+/// <see cref="MeshGenerationView.Side"/>). The object turns about its vertical axis between them, in the order of the values.
 /// </summary>
 public enum ObjectSide
 {

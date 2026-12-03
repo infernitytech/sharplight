@@ -3,7 +3,7 @@ using System.Numerics;
 namespace Sharplight.ThreeD;
 
 /// <summary>
-/// The query points of <see cref="MeshGenerationRequest.TrackQueries"/> followed into one view of a <see cref="SceneReconstruction"/> (VGGT's tracking head):
+/// The query points of <see cref="MeshGenerationRequest.TrackQueries"/> followed into one view of a <see cref="SceneReconstructionResult"/> (VGGT's tracking head):
 /// one entry per query point, in request order. Positions are pixel positions with the first pixel's centre at (0, 0), x right, y down.
 /// </summary>
 /// <param name="Positions">Where each point is in the view as the model saw it (<see cref="ReconstructedView.Width"/> x <see cref="ReconstructedView.Height"/>,
