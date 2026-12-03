@@ -551,7 +551,32 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
     uint sg = ltid.x / 32;
     uint fm = mm_row(lane);
     uint fn = mm_col(lane);
-    uint row0 = gid.x * (8 * MM_NT);
+    // MULTI 2 / 3 (#908): the q / k / v projections of a 3-8-row step in one launch. Workgroups [0, MVM_WG1) compute tiles of p.w into
+    // p.y, [MVM_WG1, MVM_WG2) of p.mw1 into p.yout1, (MULTI 3) the rest of p.mw2 into p.yout2; MVM_N<i> / MVM_YS<i>: each member's rows
+    // and output row stride. A tile's sums are those of the member's own launch with the same MM_NSG (MM_NT does not change them).
+#if MULTI > 1
+    uint8_t* mmW = p.w;
+    float* mmY = p.y;
+    uint mmN = MVM_N0, mmYs = MVM_YS0, wg = gid.x;
+    if (gid.x >= MVM_WG1)
+    {
+#if MULTI > 2
+        if (gid.x >= MVM_WG2)
+        {
+            mmW = p.mw2; mmY = p.yout2; mmN = MVM_N2; mmYs = MVM_YS2; wg = gid.x - MVM_WG2;
+        }
+        else
+#endif
+        {
+            mmW = p.mw1; mmY = p.yout1; mmN = MVM_N1; mmYs = MVM_YS1; wg = gid.x - MVM_WG1;
+        }
+    }
+#else
+    uint8_t* mmW = p.w;
+    float* mmY = p.y;
+    uint mmN = uint(N), mmYs = uint(Y_STRIDE), wg = gid.x;
+#endif
+    uint row0 = wg * (8 * MM_NT);
     uint T = p.T;
 #if MM_BLK
     uint xo = 2 * fm;
@@ -569,7 +594,7 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
         xr1[rt] = p.x + uint64_t(min(uint(8 * rt) + fn + 1, T - 1)) * X_STRIDE + xo;
     }
     uint wr[MM_NT];
-    [ForceUnroll] for (int t = 0; t < MM_NT; t++) wr[t] = min(row0 + uint(8 * t) + fm, uint(N) - 1);
+    [ForceUnroll] for (int t = 0; t < MM_NT; t++) wr[t] = min(row0 + uint(8 * t) + fm, mmN - 1);
 
     float2 c[MM_RT][MM_NT];
     [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) [ForceUnroll] for (int t = 0; t < MM_NT; t++) c[rt][t] = float2(0.0);
@@ -580,7 +605,7 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
 
 #if MM_BLK
     uint8_t* wrow[MM_NT];
-    [ForceUnroll] for (int t = 0; t < MM_NT; t++) wrow[t] = rowStart(p.w, ROW_BYTES, wr[t]);
+    [ForceUnroll] for (int t = 0; t < MM_NT; t++) wrow[t] = rowStart(mmW, ROW_BYTES, wr[t]);
 #if DUAL
     uint8_t* wrow2[MM_NT];
     [ForceUnroll] for (int t = 0; t < MM_NT; t++) wrow2[t] = rowStart(p.w2, ROW_BYTES, wr[t]);
@@ -648,8 +673,8 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
         for (int t = 0; t < MM_NT; t++)
         {
             float w0[8], w1[8];
-            load8(p.w, ROW_BYTES, wr[t], g, w0);
-            load8(p.w, ROW_BYTES, wr[t], g + 1, w1);
+            load8(mmW, ROW_BYTES, wr[t], g, w0);
+            load8(mmW, ROW_BYTES, wr[t], g + 1, w1);
             MmC tc[MM_RT];
             [ForceUnroll]
             for (int s = 0; s < 8; s++)
@@ -708,7 +733,7 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
         uint l = (idx % 64) / 2;
         uint r = row0 + 8 * ((idx / 64) % MM_NT) + mm_row(l);
         uint tok = 8 * rt + mm_col(l) + idx % 2;
-        if (r < N && tok < T) p.y[uint64_t(tok) * Y_STRIDE + r] = s;
+        if (r < mmN && tok < T) mmY[uint64_t(tok) * mmYs + r] = s;
     }
 }
 #endif

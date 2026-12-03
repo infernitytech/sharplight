@@ -200,21 +200,7 @@ internal sealed partial class GraphLowerer
     private KernelVariant FewRowMma(Func<string, Dictionary<string, string>, CompiledKernel> lib, Dictionary<string, string> m, long N, long K,
         Func<Bindings, long> rows, bool dual, DataType type, int xTiles = 1)
     {
-        // The two-tile form at most 8: it holds twice the B fragments and accumulators (Llama-3.1-8B Q4_K_M 9 rows on the M6: 80 ms per step
-        // with 16 SIMD-groups up to 6144 weight rows, 69 ms with 8, 80 ms with 4 everywhere).
-        int nsg = N <= 6144 && xTiles == 1 ? 16 : 8;
-        while (nsg > 1 && nsg > K / 64)
-        {
-            nsg /= 2;
-        }
-
-        long ntLimit = Math.Min(16384 / (nsg * 256), N / (128 * 8));
-        int nt = dual ? 1 : 2;
-        while (nt > 1 && nt > ntLimit)
-        {
-            nt /= 2;
-        }
-
+        var (nsg, nt) = FewRowMmaShape(N, K, dual, xTiles);
         var macros = new Dictionary<string, string>(m)
         {
             ["MM_NSG"] = nsg.ToString(CultureInfo.InvariantCulture), ["MM_NT"] = nt.ToString(CultureInfo.InvariantCulture), ["KERNEL_MATVEC_MMA"] = "1",
@@ -241,6 +227,30 @@ internal sealed partial class GraphLowerer
         long minRows = xTiles > 1 ? MatvecMaxRows + 1 : FewRowMmaMinRows(type);
         long maxRows = xTiles > 1 ? FewRowMmaMaxRows : MatvecMaxRows;
         return new KernelVariant(b => rows(b) >= minRows && rows(b) <= maxRows, lib("matvec_mma", macros), b => new Grid(Grid.Div(N, perGroup)));
+    }
+
+    /// <summary>
+    /// The SIMD-groups (<c>MM_NSG</c>) and 8-row weight tiles per workgroup (<c>MM_NT</c>) <see cref="FewRowMma"/> picks for <paramref name="n"/>
+    /// weight rows, before the <c>SHARPLIGHT_MV_MACROS</c> overrides.
+    /// </summary>
+    private static (int Nsg, int Nt) FewRowMmaShape(long n, long k, bool dual, int xTiles)
+    {
+        // The two-tile form at most 8: it holds twice the B fragments and accumulators (Llama-3.1-8B Q4_K_M 9 rows on the M6: 80 ms per step
+        // with 16 SIMD-groups up to 6144 weight rows, 69 ms with 8, 80 ms with 4 everywhere).
+        int nsg = n <= 6144 && xTiles == 1 ? 16 : 8;
+        while (nsg > 1 && nsg > k / 64)
+        {
+            nsg /= 2;
+        }
+
+        long ntLimit = Math.Min(16384 / (nsg * 256), n / (128 * 8));
+        int nt = dual ? 1 : 2;
+        while (nt > 1 && nt > ntLimit)
+        {
+            nt /= 2;
+        }
+
+        return (nsg, nt);
     }
 
     /// <summary>Subgroups per output row of the single-row split-K matvec (<c>MV_SK_SG</c> in <c>matvec_sk</c>).</summary>

@@ -145,6 +145,32 @@ public sealed class MatMulTests
             what: $"N={n} K={k} T={t}");
     }
 
+    public static IEnumerable<object[]> FewRowSiblingCases()
+        => from fmt in new[] { "q4_k", "q6_k", "q8_0", "q4_0", "f16" } from t in new[] { 1, 3, 5, 8 } select new object[] { fmt, t };
+
+    /// <summary>
+    /// q / k / v projections of the same rows (widths 1,024 / 256 / 130: the last one ends in a partial 8-row tile) at decode row counts,
+    /// against the CPU oracle with f32-exact activations: on Metal, 3-8 rows run one multi-output <c>matvec_mma</c> launch over the three
+    /// weights (#908), each member's tiles stored into its own output; one row the multi-output split-K matvec.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(FewRowSiblingCases))]
+    public void FewRowSiblingProjections(string fmt, int t)
+    {
+        Gpu.Require();
+        int k = 2048;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, k);
+        foreach (var (name, n) in new[] { ("q", 1024L), ("k", 256L), ("v", 130L) })
+        {
+            tg.B.Output(name, tg.B.MatMul(x, tg.RandW("w" + name, DataType.Get(fmt), 1f, n, k)));
+        }
+
+        var g = tg.B.Build();
+        var step = new Step(t, 0, (x, Rnd.ExactInt8((long)t * k, 13)));
+        Diff.Check($"MatMul.fewrow-siblings.{fmt}", g, step, atol: 2e-3, rtol: 1e-3, what: $"T={t}");
+    }
+
     public static IEnumerable<object[]> UnalignedRowCases()
         => from fmt in new[] { "q8_0", "q4_0", "q5_0", "iq4_nl", "mxfp4", "q4z_g32", "q8z_g32" } from k in new[] { 32, 96, 160 } from t in new[] { 1, 2, 3, 5, 8 } select new object[] { fmt, k, t };
 

@@ -830,6 +830,12 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_MV_MMA=0</c>: Metal steps of 3-8 rows keep the f32 matvec instead of the few-row MMA kernel <c>matvec_mma</c> (#825), and 9-16 rows the GEMM path (#907).</summary>
     public static bool FewRowMma { get; } = IsNotZero("SHARPLIGHT_MV_MMA");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_MULTI_MV_MMA=0</c>: the members of a q / k / v group keep their own <c>matvec_mma</c> launches on Metal steps of 3-8 rows
+    /// instead of one multi-output launch of it (#908).
+    /// </summary>
+    public static bool MultiFewRowMma { get; } = IsNotZero("SHARPLIGHT_MULTI_MV_MMA");
+
     /// <summary>Fewest rows of x of the few-row MMA kernel on Metal (<c>SHARPLIGHT_MV_MMA_MIN_ROWS</c>, default 3; #825), or null for the default.</summary>
     public static long? FewRowMmaMinRows { get; } = Read("SHARPLIGHT_MV_MMA_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
