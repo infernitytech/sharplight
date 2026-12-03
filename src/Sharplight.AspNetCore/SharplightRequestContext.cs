@@ -65,6 +65,24 @@ public sealed record SharplightRequestContext
     /// </summary>
     public Func<string, Speech.ISpeechSynthesizer?>? RemoteSynthesizer { get; init; }
 
+    /// <summary>
+    /// The saved voices of this request (#1206): the library <c>/v1/audio/voices</c> creates, lists and deletes voices in and <c>/v1/audio/speech</c> and chat
+    /// completions' <c>audio.voice</c> resolve saved names from, instead of the application's (a registered <see cref="Speech.VoiceLibrary"/> service, else
+    /// <see cref="Storage.StorageLayout"/>'s <c>voices</c> folder). A multi-tenant host gives each tenant (space, endpoint) a library of its own, optionally bounded
+    /// (<see cref="Speech.VoiceLibrary.MaxVoices"/>, <see cref="Speech.VoiceLibrary.MaxBytes"/>), so one tenant cannot list, use or delete another's voices.
+    /// With a request library, chat models whose own voice keeps voices in a library of the model (MiniCPM-o 4.5, <c>ChatModelOptions.VoiceLibrary</c>, shared by
+    /// every request of the model) take no voices over <c>/v1/audio/voices</c> (400). Null = the application's library.
+    /// </summary>
+    public Speech.VoiceLibrary? VoiceLibrary { get; init; }
+
+    /// <summary>
+    /// No saved voices for this request (#1225): <c>/v1/audio/voices</c> answers 404 and <c>/v1/audio/speech</c> and chat completions' <c>audio.voice</c> resolve
+    /// no saved names, also not from the application's library (a registered <see cref="Speech.VoiceLibrary"/> service, <see cref="Storage.StorageLayout"/>'s
+    /// <c>voices</c> folder), which <see cref="VoiceLibrary"/> = null falls back to. Takes precedence over <see cref="VoiceLibrary"/>. Not covered: a chat model's own
+    /// voice (MiniCPM-o 4.5) speaks the voices of its model library (<c>ChatModelOptions.VoiceLibrary</c>, #1222).
+    /// </summary>
+    public bool SavedVoicesDisabled { get; init; }
+
     /// <summary>Names of the tools a request may declare; null = any, empty = none. Other tools are refused with 400.</summary>
     public IReadOnlySet<string>? AllowedTools { get; init; }
 

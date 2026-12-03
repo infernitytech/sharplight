@@ -1,0 +1,27 @@
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 128, vocab 151936, device sampling: True, KV paged 4096 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 64 | 16.1 | 547 / 0 | 6.21 / 6.23, 6.15; mean 6.99 ± 3.37 |
+--- profile batch 64 (greedy)
+GPU time 176.77 ms
+    34.969 ms  19.8%    720x  min     46.9 us  matmul2 [4096→12288]x2 nvfp4_gs fused[Silu,Mul] fp4 gemm_fp4_native T=64,U=64,R=64,empty_runs=0|2,3
+    27.876 ms  15.8%    720x  min     36.5 us  attention attn_decode_native T=64,U=64,R=64,empty_runs=0|2,3
+    21.378 ms  12.1%    720x  min     28.3 us  matmul [12288→4096] nvfp4_gs fp4 gemm_fp4_native T=64,U=64,R=64,empty_runs=0|2,3
+    21.029 ms  11.9%   1440x  min      2.7 us  rope+norm rope_row T=64,U=64,R=64,empty_runs=0|2,3
+    15.499 ms   8.8%     20x  min    772.4 us  matmul [4096→151936] f16 gemm_cm2 T=64,U=64,R=64,empty_runs=0|2,3
+    11.338 ms   6.4%    720x  min     14.0 us  matmul [4096→4096+1024+1024] nvfp4_gs fp4 gemm_fp4_native T=64,U=64,R=64,empty_runs=0|2,3
+     9.635 ms   5.5%    720x  min     12.1 us  matmul [4096→4096] nvfp4_gs fp4 gemm_fp4_native T=64,U=64,R=64,empty_runs=0|2,3
+     8.855 ms   5.0%   1440x  min      3.7 us  cache_write cache_write_q T=64,U=64,R=64,empty_runs=0|2,3
+     7.536 ms   4.3%   1440x  min      3.5 us  fused[Add]+RmsNorm main T=64,U=64,R=64,empty_runs=0|2,3
+     7.453 ms   4.2%   1440x  min      3.7 us  matmul [4096→4096] nvfp4_gs x→fp4 quantize_fp4 T=64,U=64,R=64,empty_runs=0|2,3
+     6.227 ms   3.5%    720x  min      6.0 us  matmul [12288→4096] nvfp4_gs x→fp4 quantize_fp4 T=64,U=64,R=64,empty_runs=0|2,3
+     3.701 ms   2.1%    720x  min      3.8 us  matmul2 [4096→12288]x2 nvfp4_gs fused[Silu,Mul] x→fp4 quantize_fp4 T=64,U=64,R=64,empty_runs=0|2,3
+     0.670 ms   0.4%     20x  min     31.6 us  sample sample T=64,U=64,R=64,empty_runs=0|2,3
+     0.277 ms   0.2%     40x  min      4.6 us  gather gather T=64,U=64,R=64,empty_runs=0|2,3
+     0.124 ms   0.1%     20x  min      4.7 us  RmsNorm main T=64,U=64,R=64,empty_runs=0|2,3
+     0.115 ms   0.1%     20x  min      5.0 us  matmul [4096→151936] f16 f16 range f16_range_unscale T=64,U=64,R=64,empty_runs=0|2,3
+     0.087 ms   0.0%     20x  min      3.2 us  matmul [4096→151936] f16 x→ranged f16 to_f16_ranged T=64,U=64,R=64,empty_runs=0|2,3
+
+| 128 | 13.1 | 582 / 0 | 8.13 / 8.18, 8.05; mean 8.66 ± 1.77 |

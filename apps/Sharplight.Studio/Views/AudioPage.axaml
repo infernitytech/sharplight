@@ -34,6 +34,18 @@
                 <views:AudioPlayerView DataContext="{Binding InputPlayer}" />
               </Panel>
             </Panel>
+            <!-- A codec that decodes in voices (MiniCPM-o 4.5's token2wav): the input recording becomes a saved voice; the Voice choice of the panel decodes in it. -->
+            <StackPanel Spacing="6" IsVisible="{Binding IsVoicedCodec}">
+              <TextBlock Classes="label" Text="Voice from the recording" />
+              <DockPanel IsVisible="{Binding CanCloneCodecVoice}">
+                <Button DockPanel.Dock="Right" Classes="small" Content="Create voice" Command="{Binding SaveCodecVoiceCommand}" Margin="6,0,0,0"
+                        ToolTip.Tip="Takes the voice of the chosen recording (the speaker alone, at most 30 s) and saves it in the voice library" />
+                <TextBox Text="{Binding CodecVoiceName}" PlaceholderText="Name of the new voice" />
+              </DockPanel>
+              <TextBlock Classes="caption" Text="This codec was imported without the encoders that take a voice from a recording." TextWrapping="Wrap"
+                         IsVisible="{Binding !CanCloneCodecVoice}" />
+              <Button Classes="small" Content="Delete the chosen voice" Command="{Binding DeleteCodecVoiceCommand}" IsVisible="{Binding IsSavedCodecVoiceChosen}" />
+            </StackPanel>
             <TextBox Text="{Binding Labels}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" MaxHeight="140" VerticalContentAlignment="Top" IsVisible="{Binding IsTagging}"
                      PlaceholderText="One candidate text per line" />
             <!-- Docked so the hint wraps next to the buttons instead of running out of the card -->

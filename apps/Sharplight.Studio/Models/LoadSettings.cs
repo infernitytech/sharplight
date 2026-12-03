@@ -102,6 +102,12 @@ internal sealed record LoadSettings
     /// <summary>Where a speech recognizer computes its log-mel features (<c>TaskLoadOptions.AudioFeatureExtraction</c>); other models ignore it.</summary>
     public Sharplight.Tasks.AudioFeatureExtraction AudioFeatureExtraction { get; init; } = Sharplight.Tasks.AudioFeatureExtraction.Auto;
 
+    /// <summary>
+    /// Speak a chat model's answers in its own voice when its speech models lie beside it (<c>ChatModelOptions.OwnVoice</c>: MiniCPM-o 4.5's TTS and token2wav,
+    /// whose memory the load then counts); other models ignore it.
+    /// </summary>
+    public bool OwnVoice { get; init; } = true;
+
     /// <summary>Draft length of prompt-lookup (n-gram) speculative decoding; 0 disables it.</summary>
     public int NgramDraftTokens { get; init; }
 
