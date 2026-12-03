@@ -165,6 +165,9 @@ uint16_t f2h(float f) { return uint16_t(f32tof16(f)); }
 #define FMT_MXFP4 39
 #define FMT_MXFP4R 139
 #define FMT_NVFP4 40
+// NVFP4 / NVFP4_GS rows in planar groups of 128 rows (WeightRepack.Nvfp4Planar / Nvfp4GsPlanar, nvfp4p_* below).
+#define FMT_NVFP4P 140
+#define FMT_NVFP4P_GS 141
 // FP8 formats decoded in quant_fp8.slang.
 #define FMT_F8E4M3 50
 #define FMT_F8E5M2 51
@@ -567,6 +570,42 @@ uint mxfp4r_scale(uint8_t* table, uint64_t rowBytes, uint row, uint block)
     return uint(*(uint8_t*)(uint64_t(table) + uint64_t(row >> 4) * 16 * rowBytes + 256 * (rowBytes / 17) + uint64_t(block) * 16 + (row & 15)));
 }
 
+// NVFP4P / NVFP4P_GS (WeightRepack.Nvfp4Planar / Nvfp4GsPlanar): rows in groups of 128, each group (128 rowBytes; rowBytes = 36 or 40
+// bytes per 64 values as in NVFP4 / NVFP4_GS) [128 rows x K/2 code bytes][K/128 blocks of 1 KB: the 128 rows' 8 UE4M3 scales]
+// [NVFP4P_GS: 128 rows' f32 second-level scales][unused], the layout of the FP4 activation rows (quantize_fp4.cu). Each 16-value
+// sub-block's 8 code bytes hold value i in the low nibble of byte i and i + 8 in the high one. `table` is the start of the matrix.
+#if WFMT == FMT_NVFP4P_GS
+#define NVFP4P_BLOCK 40
+#else
+#define NVFP4P_BLOCK 36
+#endif
+uint64_t nvfp4p_group(uint8_t* table, uint64_t rowBytes, uint row)
+{
+    return uint64_t(table) + uint64_t(row >> 7) * 128 * rowBytes;
+}
+
+// The row's code bytes (16-byte aligned).
+uint64_t nvfp4p_codes(uint8_t* table, uint64_t rowBytes, uint row)
+{
+    return nvfp4p_group(table, rowBytes, row) + uint64_t(row & 127) * (rowBytes / NVFP4P_BLOCK * 32);
+}
+
+// The address of the scale of 16-value sub-block j of the row.
+uint64_t nvfp4p_scale_at(uint8_t* table, uint64_t rowBytes, uint row, uint j)
+{
+    return nvfp4p_group(table, rowBytes, row) + 128 * (rowBytes / NVFP4P_BLOCK * 32) + uint64_t(j >> 3) * 1024 + (row & 127) * 8 + (j & 7);
+}
+
+// The row's second-level scale (1 for NVFP4P).
+float nvfp4p_g(uint8_t* table, uint64_t rowBytes, uint row)
+{
+#if WFMT == FMT_NVFP4P_GS
+    return asfloat(*(uint*)(nvfp4p_group(table, rowBytes, row) + 128 * (rowBytes / NVFP4P_BLOCK * 36) + (row & 127) * 4));
+#else
+    return 1.0;
+#endif
+}
+
 // Accesses to data one workgroup of a launch writes and another one of the same launch reads (fused reductions: decode, gemm_kq, splitk).
 // On SPIR-V, fences alone do not make plain accesses visible across workgroups: an SM whose L1 holds the data's cache line (a neighbour in
 // the line was accessed there earlier) may read the old bytes (#433, RTX 4090). Kernels compiled with SL_VULKAN_MEMORY_MODEL
@@ -910,6 +949,14 @@ void load8(uint8_t* table, uint64_t rowBytes, uint tableRow, uint g, out float v
     [ForceUnroll]
     for (int i = 0; i < 8; i++)
         v[i] = fp4_value(((i < 4 ? q.x : q.y) >> (8 * (i & 3))) & 0xF) * d;
+#elif WFMT == FMT_NVFP4P || WFMT == FMT_NVFP4P_GS
+    // Group g: the low (g even) or high nibbles of sub-block g / 2's 8 code bytes.
+    uint2 q = *(uint2*)(nvfp4p_codes(table, rowBytes, tableRow) + uint64_t(g >> 1) * 8);
+    uint shift = (g & 1) * 4;
+    float d = ue4m3_half(uint(*(uint8_t*)nvfp4p_scale_at(table, rowBytes, tableRow, g >> 1))) * nvfp4p_g(table, rowBytes, tableRow);
+    [ForceUnroll]
+    for (int i = 0; i < 8; i++)
+        v[i] = fp4_value(((i < 4 ? q.x : q.y) >> (8 * (i & 3) + shift)) & 0xF) * d;
 #elif WFMT == FMT_NVFP4
     load8_nvfp4(base, rowBytes, row, g, v);
 #elif WFMT == FMT_NVFP4_GS

@@ -10,6 +10,12 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+CUDA NVFP4 weights in a planar layout (#1188, docs/benchmarks.md section 361): on Blackwell (`block_scaled_fp4`), dense NVFP4 / NVFP4_GS
+  matrices are repacked at upload into 128-row groups of K-contiguous codes and a scale plane, the layout of the FP4 activations. Weight
+  tiles of the FP4 GEMM cost 72 instead of 96 bytes per row per 128 values and take `ldmatrix`; the decode matvec reads aligned codes. Same
+  memory, bit-identical results. Qwen3-8B-FP4 on the RTX PRO 6000: 2,048-row prompt step 53.2 → 50.3 ms, prefill +4-6 %, decode (1 / 16 /
+  64 rows) −5 / −6 / −6 % per step. `SHARPLIGHT_FP4_PLANAR=0` keeps the stored blocks.
+
 CUDA gated delta rule state pass per device (#1155, benchmarks §358): the row form (`delta_chunk_rows.cu`) sums its two-part cross products
   in f16 only on GPUs with the new device feature `half_rate_f32_accumulation` (GeForce cards); professional / data-center GPUs sum them in f32,
   faster there and more precise (RTX PRO 6000: 246 → 231 µs per Qwen3.8-27B layer at 8 x 256 rows, 413 → 350 at 1 x 2048). Eight warps per
@@ -88,6 +94,11 @@ Metal cold loads start the prefault at compile start (#936, docs/benchmarks.md s
 `VoiceLibrary.Empty` (#1236): a library without a folder that lists no voice and refuses saves; requests with saved voices off (#1225) give a chat
   model's own voice this one instead of a never-created folder under the temp directory.
 
+FP4 decode GEMM, 9-16 rows (#1176, docs/benchmarks.md section 360): the dense dual gate / up FP4 GEMM takes 32-row weight tiles of two
+  warps up to 16 rows, the FP4 GEMM no longer copies activation rows past T (an L2 hot spot), and its one-tile form drops the persistent
+  scaffolding. Qwen3-8B-NVFP4 on the RTX PRO 6000: gate / up 51.0 → 44.8 µs per layer at 16 rows, decode step 5.52 → 5.28 ms (16 rows) and
+  5.50 → 5.10 ms (12 rows), 16-stream serving +5 %; the 2,048-row prompt step is unchanged.
+
 Metal offline toolchain behind the Command Line Tools (#1235): when `xcode-select` points at the Command Line Tools and `DEVELOPER_DIR`
 is unset, `MetalToolchain` retries `xcrun` with an installed Xcode's developer directory (child processes only), so portable stages get
 metallibs on Macs with Xcode.app without `sudo xcode-select -s` or a `DEVELOPER_DIR` export.
@@ -114,6 +125,13 @@ Added tokens' `single_word` and GGUF strip attributes (#1226): the Hugging Face 
   derives `tokenizer.lstrip_token_ids` / `rstrip_token_ids` with llama.cpp's name rules (`<mask>` lstrip for jina-v2-de/es/code, mmbert,
   nomic-bert-moe and jina-bert-v3, `[MASK]` lstrip for modern-bert, rstrip special tokens for Phi-3). GGUF models imported before keep the old behaviour.
 
+Grouped NVFP4 MoE GEMM fixes and tensor copies on CUDA (#1160, docs/benchmarks.md section 359): the 128-row routing tiles (from 32 items
+  per expert, e.g. Qwen3-30B-A3B prompts from 512 tokens per step) computed only their first 64 rows since #1107, so experts with more than 64
+  items in a step gave wrong outputs (Qwen3-30B-A3B-NVFP4 wikitext-2 PPL 26,438 → 9.35 at 2,048-row steps). Fixed; the 128-row tile now runs
+  1,024- / 2,048-row prompt steps 12 / 19 % faster than the 32-row one. The 16- / 32-row tiles run persistent blocks with a copy warp (tensor
+  copies of the expert weights, gathered activation rows): decode −1.7 / −2.3 % at 16 / 64 rows, 256-row prompt step 12.08 → 10.94 ms on an
+  RTX 5090. `fp4_rescale` runs a warp per row (19 → 7 µs per layer at 16k rows). The gate / up storing the down projection's FP4 rows
+  (`SHARPLIGHT_NATIVE_FP4_MOE_QSTORE`) measured slower and is off.
 Fused FP4 activation quantization on CUDA (#1126, docs/benchmarks.md section 352): the add + RmsNorm in front of NVFP4 q / k / v and gate / up
   writes the FP4 GEMM's activation rows itself, and the dual gate / up FP4 GEMM stores the down projection's FP4 rows (a 6 µs `fp4_rescale` sets
   the row scales), so three of the four `quantize_fp4` launches per layer go. Qwen3-8B-FP4 on an RTX 5090: 2,048-row prompt step GPU time

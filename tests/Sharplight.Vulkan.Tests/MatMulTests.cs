@@ -185,13 +185,18 @@ public sealed class MatMulTests
     }
 
     /// <summary>
-    /// True when CUDA's hand-written K-quant decode GEMM (<c>gemm_kq_native</c>) can take <paramref name="t"/> rows of [<paramref name="n"/>,
-    /// <paramref name="k"/>] weights of <paramref name="fmt"/>: Q4_K / Q5_K / Q6_K at 5-8 rows (#599; on Ada since #601, benchmarks §276.2), from
-    /// 1,024 outputs (below that the int-dot matvec keeps 8 rows, <c>KQuantSkinnyFromFiveRows</c>) and whole 256-value blocks. Like the GEMMs from 9 rows it multiplies the weights
-    /// rounded to f16, so activations that are exact in f16 do not make its outputs f32-tight (#1178).
+    /// True when <paramref name="t"/> rows of [<paramref name="n"/>, <paramref name="k"/>] weights of <paramref name="fmt"/> run a GEMM that
+    /// multiplies the weights rounded to f16, so activations that are exact in f16 do not make its outputs f32-tight (#1178, #1161):
+    /// CUDA's hand-written K-quant decode GEMM (<c>gemm_kq_native</c>) for Q4_K / Q5_K / Q6_K at 5-8 rows (#599; on Ada since #601,
+    /// benchmarks §276.2), from 1,024 outputs (below that the int-dot matvec keeps 8 rows, <c>KQuantSkinnyFromFiveRows</c>) and whole
+    /// 256-value blocks; and the skinny GEMM (<c>gemm_sk</c>, on NVIDIA its direct form) for Q8_0 at 5-8 rows from 1,024 outputs, where the
+    /// Q8_0 int-dot matvec stops at 4 rows (<c>Q8DirectSkinnyIntDotMaxRows</c>) on CUDA and Vulkan: it decodes each weight to f16 (code × f16 block
+    /// scale, rounded) before its MMA. Metal's 3-8 rows run <c>matvec_mma</c>, which stays f32-tight.
     /// </summary>
     private static bool KQuantF16Weights(string fmt, int n, int k, int t)
-        => TestSwitches.Provider == "cuda" && fmt is "q4_k" or "q5_k" or "q6_k" && t is >= 5 and <= 8 && n >= 1024 && k % 256 == 0;
+        => t is >= 5 and <= 8 && n >= 1024
+           && (fmt is "q4_k" or "q5_k" or "q6_k" && TestSwitches.Provider == "cuda" && k % 256 == 0
+               || fmt == "q8_0" && TestSwitches.Provider is "cuda" or "vulkan" && k % 64 == 0);
 
     /// <summary>
     /// Bounds the relative RMS error against the CPU oracle of outputs computed with the weights rounded to f16 (<see cref="KQuantF16Weights"/>):

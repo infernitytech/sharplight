@@ -13,7 +13,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   hoists every independent branch's first steps together. `PrefersGraphOrder` estimates the activation peak of both orders
   (`EstimatePeakActivations`) and keeps graph order (levels still set) when the level order's is above 2x and 256 MiB more
   (`ScheduleMemoryRatio` / `ScheduleMemorySlack`): DiNAT's chunked neighborhood attention gathered all ~20 chunks of a layer at one level
-  (OneFormer DiNAT-L 640 px: 18 GB in level order vs 560 MiB). A reshape that is a copy (`LowerReshape`'s fallback) is scratch of its input's
+  (OneFormer DiNAT-L 640 px: 18 GB in level order vs 560 MiB, benchmarks §362). A reshape that is a copy (`LowerReshape`'s fallback) is scratch of its input's
   root (`RootScratch`), released with it; it used to stay in the arena for the whole segment (56 GB there). Graph builders that chunk work to
   bound memory can rely on graph order being kept when the chunks' sizes matter; `SHARPLIGHT_NO_SCHEDULE=1` forces graph order for A/B.
 

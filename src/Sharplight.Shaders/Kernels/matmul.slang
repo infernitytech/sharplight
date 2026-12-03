@@ -2275,6 +2275,17 @@ void load16h(uint8_t* w, uint row, uint g16, out uint4 lo, out uint4 hi)
     half2 s2 = half2(half(max(sc / 32768.0, 1.0)));
     lo = uint4(fp4_h2(q.x, false, s1, s2), fp4_h2(q.x, true, s1, s2), fp4_h2(q.y, false, s1, s2), fp4_h2(q.y, true, s1, s2));
     hi = uint4(fp4_h2(q.z, false, s1, s2), fp4_h2(q.z, true, s1, s2), fp4_h2(q.w, false, s1, s2), fp4_h2(q.w, true, s1, s2));
+#elif WFMT == FMT_NVFP4P || WFMT == FMT_NVFP4P_GS
+    // As NVFP4 above, from the planar 128-row groups (common.slang).
+    uint64_t codes = nvfp4p_codes(w, ROW_BYTES, row) + uint64_t(g16) * 8;
+    float sc = ue4m3_half(uint(*(uint8_t*)nvfp4p_scale_at(w, ROW_BYTES, row, g16))) * nvfp4p_g(w, ROW_BYTES, row) * 32768.0;
+    uint c0 = *(uint*)codes;
+    uint c1 = *(uint*)(codes + 4);
+    uint4 q = uint4(c0 & 0x0F0F0F0Fu, c1 & 0x0F0F0F0Fu, (c0 >> 4) & 0x0F0F0F0Fu, (c1 >> 4) & 0x0F0F0F0Fu);
+    half2 s1 = half2(half(min(sc, 32768.0)));
+    half2 s2 = half2(half(max(sc / 32768.0, 1.0)));
+    lo = uint4(fp4_h2(q.x, false, s1, s2), fp4_h2(q.x, true, s1, s2), fp4_h2(q.y, false, s1, s2), fp4_h2(q.y, true, s1, s2));
+    hi = uint4(fp4_h2(q.z, false, s1, s2), fp4_h2(q.z, true, s1, s2), fp4_h2(q.w, false, s1, s2), fp4_h2(q.w, true, s1, s2));
 #elif WFMT == FMT_MXFP4R
     // As MXFP4 below, from the aligned split layout (common.slang): one aligned 16-byte load holds both nibble halves of the block.
     uint4 q = (LOAD16A(mxfp4r_codes(w, ROW_BYTES, row) + uint64_t(g16 >> 1) * 16) >> (4 * (g16 & 1))) & 0x0F0F0F0Fu;

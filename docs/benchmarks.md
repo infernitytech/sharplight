@@ -36625,7 +36625,273 @@ VLLM_SERVE_ARGS="--gpu-memory-utilization 0.6" CONCS="16 64" bench/s234_gate.sh 
 python3 bench/s42_summarize.py bench/results/s1155/gap_27b qwen38-27b-fp8:vllm:fp8; python3 bench/s1021_summarize.py bench/results/s1155/serve_27b
 ```
 
-## 359. GPU activation arena with many independent branches (#1273): reshape copies released with their input, graph order when level order would hold far more — OneFormer DiNAT-L at 640 px 57,186 MiB → 560 MiB on Metal, fits the M6's 9,093 MiB largest buffer (Apple M6, Metal) (2026-12-03)
+## 359. Grouped FP4 MoE GEMM with tensor copies (#1160, follow-up of §346): the 128-row routing tile computed only 64 of its rows since #1107 (Qwen3-30B-A3B-NVFP4 wikitext-2 PPL 26,438 → 9.349 at 2,048-row steps); with it fixed the 128-row tile is 2-19 % faster than the 32-row one from 32 items per expert. Persistent blocks with a copy warp for the 16- / 32-row tiles: decode −1.7 / −2.3 % at 16 / 64 rows, 256-row prompt step 12.08 → 10.94 ms. The dual gate / up storing the down projection's FP4 rows measured slower and stays off (RTX 5090, CUDA) (2026-12-03)
+
+Issue #1160. Machine 9031898e6dc8: RTX 5090 (32 GB, sm_120, 1.79 TB/s), `RedHatAI/Qwen3-30B-A3B-NVFP4` (imported as NVFP4_GS), BatchBench as in
+§346 (`bench/results/s1160/dec.sh` / `mix.sh`: the profile scripts of §346 with `--slots 8` for prompt steps, which do not fit 32 GB at 64
+slots), PplBench on wikitext-2 (`--seq 2048 --tokens 8192`, steps of `--chunk` rows). Step numbers are BatchBench's GPU-time minimum of the
+free-running steps. Raw data: [`bench/results/s1160/`](../bench/results/s1160) (`prof/` per-kernel profiles, `sweep/` decode tiles, `mixed/`
+prompt sizes, `final.log` / `rep.log` the first runs, `fix.log` / `tile.log` / `ppl.log` the runs after the tile fix).
+
+**The 128-row routing tile (a correctness fix).** `EmitNativeFp4Moe` took the kernel shape of a 128-row routing tile from the dense GEMM's rule
+for 128-row batches, `NativeFp4Tile(128)`, which is the 64-row tile of 65-256-row batches. moe_route sorts the items into tiles of 128, so
+every block computed and stored rows 0-63 of its routing tile and never rows 64-127: from 32 items per expert on average (Qwen3-30B-A3B: 512
+prompt rows a step, 8 slots of 128 experts), wrong expert outputs for any expert with more than 64 items in the step. `NativeFp4MoeTile` now
+gives the 128-row tile and throws when a shape's rows differ from the routing tile's. Without tensor copies it has 4 x 2 warps of 32 x 64
+outputs: the dense prompt tile's 2 x 4 of 64 x 32 gave wrong NVFP4_GS products on partial routing tiles (`Fp4GemmTests.RoutedExperts`
+nvfp4_gs at T = 12 / 70 / 300 with the 128-row tile, NVFP4 right; the cause is not found, #1160 follow-up issue), and runs as fast (table
+below). `Fp4GemmTests.RoutedExperts(nvfp4_gs, 300)` covers the tile (75 items per expert); the routed tests passed before because their
+batches stayed at or below 64 items per expert.
+
+| wikitext-2, Qwen3-30B-A3B-NVFP4 | main (b03180d4) | #1160 |
+|---|---:|---:|
+| steps of 2,048 rows (128 items per expert) | 26,438 | 9.3491 |
+| steps of 512 rows (32) | 3,027 | 9.3491 |
+
+The same NLL as with the 32-row tile at every step (`SHARPLIGHT_NATIVE_FP4_MOE_TILE=32`: 9.3491). Every prompt-step number of §346 at 512
+rows and more, and its 128-row tile sweep, were measured while the tile skipped half its rows.
+
+**The tile rule, re-measured** (prompt step GPU ms, two runs; `tile.log`, `fix.log`):
+
+| prompt step (items per expert) | 32-row tile | 128-row tile, 2 x 4 warps | 128-row tile, 4 x 2 warps (kept) |
+|---|---:|---:|---:|
+| 8 x 32 (16) | 10.89 / 10.89 | 11.64 / 11.62 | |
+| 8 x 48 (24) | 12.59 / 12.77 | 12.98 / 12.95 | |
+| 8 x 64 (32) | 14.89 / 14.68 | 14.36 / 14.29 | 14.40 / 14.43 |
+| 8 x 128 (64) | 23.75 / 24.26 | 21.10 / 20.82 | 20.89 / 20.83 |
+| 8 x 256 (128) | 43.81 / 43.78 | 35.31 / 35.35 | 35.77 / 35.19 |
+
+The rule stays: 16 rows up to 12 items per expert, 32 below 32, 128 from 32. The step numbers of main's build (33.39 ms at 2,048 rows, 22.1
+at 1,024) are below the fixed ones because its tiles did half the work.
+
+**What changed besides.**
+* `F4_MOE` with `F4_TMA` (`gemm_fp4_native.cu`): persistent blocks walk the (routing tile, weight tile) pairs, so the wait for the routing words
+  and the pipeline's start are paid once per block, and the launch is one wave (so it may run as a programmatic dependent; the old grid of
+  weight tiles x (items / tile + E) blocks never was). The copy warp's lane 0 copies the expert's weight steps by tensor copies over the stacks
+  as one E x N matrix (expert offset in the row coordinate); its 32 lanes gather the routed activation rows by `cp.async` into the layout of the
+  dense form's swizzled box, and each lane's copies arrive on the stage's full barrier (`cp.async.mbarrier.arrive.noinc`, 33 arrivals per
+  stage). The same results bit for bit as the `cp.async` form. Default for the 16- and 32-row tiles; `SHARPLIGHT_NATIVE_FP4_MOE_TMA=n` sets the
+  largest tile with tensor copies (0: none).
+* `F4_QOUT` with `F4_MOE` (item 3): the dual gate / up can store the down projection's FP4 rows itself, one per item, with `fp4_rescale`
+  completing the scales (as #1126 does for dense pairs), so the f32 rows and the down projection's `quantize_fp4` go. Off by default
+  (`SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=n`: from n items per expert, on the 128-row tile with tensor copies), see below.
+* `fp4_rescale` runs a warp per row (it ran a 128-thread block per row, of which K / 64 = 12 threads worked at K = 768): 19.3 → 6.8 µs per
+  layer at 16,384 rows; this is also the dense store of #1126.
+* `SHARPLIGHT_NATIVE_FP4_MOE_TILE=16|32|128` fixes the routing tile (the sweep's override, now a switch).
+
+**Decode** (GPU ms; "main" is this branch with `SHARPLIGHT_NATIVE_FP4_MOE_TMA=0`, the code path of main; decode tiles hold at most 64 rows, so
+the tile bug did not touch these numbers):
+
+| step | main | #1160 | Δ |
+|---|---:|---:|---:|
+| decode 16 rows | 6.36 / 6.36 | 6.25 / 6.25 | −1.7 % |
+| decode 32 rows (16-row tile) | 7.93 | 7.84 | −1.1 % |
+| decode 64 rows | 10.11 / 10.14 | 9.88 / 9.90 | −2.3 % |
+| prompt 8 x 32 (32-row tile) | 12.08 | 10.94 | −9.4 % |
+
+**The FP4 row store loses.** With the store, prompt steps are 0.3-0.9 ms slower (`fix.log`, two runs: 512 rows 14.85 / 14.76 against
+14.41 / 14.44 ms without, 1,024 rows 21.42 / 21.45 against 21.00 / 20.89, 2,048 rows 36.17 / 36.36 against 35.39 / 35.46), and the stored
+codes lose a little: PPL 9.4422 against 9.3491 at 2,048-row steps (the rows' 16-value groups are coded against the warp's provisional scale and
+re-coded by `fp4_rescale` against the row's global scale, two roundings where `quantize_fp4` has one). The 128-row tile's 4 x 2 warps without
+tensor copies have no `F4_QOUT` form (64 outputs per warp); the tensor-copy tile (2 x 4) does. So `NativeFp4MoeStorePerExpert` is 0 and the
+`RoutedExpertsStoreFp4Rows` tests run with `SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=128 SHARPLIGHT_NATIVE_FP4_MOE_TMA=128` only. Tensor copies at
+128 rows are behind too (with the store: 14.93-15.01 / 21.48-21.51 / 36.63-36.67 ms), so the tile stays on `cp.async` above 32 rows.
+
+**Decode is bandwidth-bound.** A temporary count of the routing tiles (printf in the kernel, not committed) gives 79 active experts per layer at
+16 decode rows and up to 98 at 64. The dual gate / up streams 1.97 MB of NVFP4_GS weights per expert, so 75.5 µs (16 rows) and 101.9 µs (64
+rows) are 2.06 and 1.9 TB/s, at the 5090's DRAM rate (some L2 hits). The down projection likewise (98 x 0.98 MB in 54 µs). §346's comparison
+with CUTLASS's 2 x 47.4 µs per layer does not hold kernel for kernel: vLLM's profile (`bench/results/s1021/prof/vllm_q30nvfp4_decode64.txt`)
+averages the grouped kernel over its prefill calls too (60.5 µs over 6,240 calls), and its greedy text routes differently (§343).
+
+**The decode tile rule (item 2 of the issue).** At 32 decode rows the serialized profile puts the 128-row tile ahead (gate / up + down
+81.1 + 42.3 against 85.6 + 46.9 µs per layer) and the free-running step behind (8.04 against 7.93 ms; §346: 9.57 against 8.60). It is not the
+dependent launches nor concurrent launches: without them (`SHARPLIGHT_DISABLE_FEATURES=dependent_launches`, `SHARPLIGHT_CUDA_CONCURRENT=0`) the
+gap stays (8.72 vs 8.04, 8.56 vs 7.98). An nsys trace of the free-running step with graph nodes (`--cuda-graph-trace=node`,
+`bench/results/s1160/nsys_gaps.py`) shows the same gaps between kernels for both tiles (0.39 µs before, 0.18 µs after each grouped GEMM) and the
+grouped GEMMs themselves at 56.6 µs (16-row tile) against 59.5 µs (128) per launch, +0.28 ms per step, the whole step difference (8.59 →
+8.90 ms). The serialized profile times the 16-row tile's launches 15 % slower than they run in the step (66.3 against 56.6 µs) and the
+128-row tile's 4 % (61.7 against 59.5): its per-launch timing misjudges the many-small-blocks kernel, so decode tiles keep following the
+step time. (At 32 decode rows the experts see at most 64 items, so these 128-row numbers are unaffected by the tile bug.)
+
+**Left.** The cause of the 2 x 4-warp tile's NVFP4_GS error without tensor copies; the down projection's f32 per-item rows (134 MB per layer at
+2,048 rows) summed over the slots by a separate pass; the RTX PRO 6000 re-measure of the prompt steps against vLLM, since §346's were
+measured with the broken tile.
+
+## 360. FP4 decode GEMM at 9-16 rows (#1176, follow-up of §341 / §338): #1106's 2 µs per layer were blocks per SM, not its scaffolding — narrower dual tiles and no copies of rows past T: Qwen3-8B-NVFP4 gate / up 51.0 → 44.8 µs per layer at 16 rows, decode step 5.52 → 5.28 ms (16 rows) and 5.50 → 5.10 ms (12 rows), 16-stream serving +5 % (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+§341 (#1159) traced a 16-stream Qwen3-8B-NVFP4 serving loss of ~2.5 % to the #1106 merge: the dual gate / up FP4 GEMM
+(`matmul2 [4096→12288]x2 nvfp4_gs fused[Silu,Mul] fp4 gemm_fp4_native`) went from 48.0 to 51.0 µs per layer at 16 rows. At 16 rows it runs
+the per-thread `cp.async` form (tile 16 x 64 weight rows, four warps, four stages), not `F4_TMA`.
+
+**SASS first.** The 16-row dual specialization (NVFP4_GS, K 4096, N 12288), isolated (`bench/results/s1176/harness`: back to back over
+8 weight copies, no L2 reuse):
+
+| kernel | registers | SASS instructions | µs |
+|---|---|---|---|
+| before #1106 (c3f089abf^) | 85 | 808 | 46.3 |
+| #1106 (c3f089abf) | 104 | 1,376 | 48.0 |
+| main (after #1125 / #1126) | 103 | 1,496 | 48.2 |
+| main with the persistent scaffolding compiled out | 92 | 872 | 48.0 |
+| same, one block per SM (2 KB of padding) | 92 | 872 | **46.0** |
+| main, one block per SM | 103 | 1,496 | 46.7 |
+
+Compiling out the persistent scaffolding (copy position, tile walk, store inside the loop) removes most of the extra instructions and
+gains nothing. The cost is occupancy. #1106 cut the `cp.async` stage's activation rows from 160 to 144 bytes, so the tile's four
+stages need 50,176 instead of 51,200 bytes. On sm_120 (100 KB per SM, 1 KB reserved per block) that is exactly two blocks per SM, and
+the 384 blocks then run slower than at one per SM.
+
+**Tile sweep** (isolated, µs per launch, dual [4096 → 12288] x 2 NVFP4_GS; tile = weight rows, warps along them, stages, blocks per SM):
+
+| tile | T = 9 | T = 12 | T = 16 |
+|---|---|---|---|
+| 64, 4 warps, 4 stages, 2 (main) | 48.5 | 48.2 | 47.9 |
+| 32, 2 warps, 4 stages, 3 | 54.1 | 46.7 | 41.8 |
+| 32, 2 warps, 4 stages, 3, rows past T not copied | **41.8** | **42.0** | **42.2** |
+| 64, 4 warps, 2 stages, 2 | | | 42.7 |
+| 64, 4 warps, 3 stages, 2 | | | 47.6 |
+| 128, 4 warps, 4 stages, 1 | | | 50.0 |
+
+Stage counts behave erratically (3 stages slower than 2 or 4). The narrow tile alone gets worse below 16 rows: rows past T read the
+clamped last row, and 768 blocks reading the same few KB make an L2 hot spot. Skipping those copies fixes that, and the outputs are
+not affected: their products are never stored, and each output row depends only on its own A row. The non-dual 16-row shapes
+(o [4096 → 4096], down [12288 → 4096], q / k / v-sized [4096 → 6144]) are already at or near their best tile (32 rows, four warps), so
+they stay unchanged. 17-32 dual rows: a 2-stage tile gave 49.5 → 44.0 µs in isolation; that is #1237 (with an RTX 5090 check).
+
+**Change.** `NativeFp4Tile`: the dense dual form up to 16 rows uses (16, 32, 1, 2, 4, 3) (the MoE form keeps its tiles).
+`gemm_fp4_native.cu`: activation rows past T are not copied, and without `F4_PERSIST` the kernel is the plain one-tile loop with the
+store after it. The `F4_TMA` kernel has the same instruction count and opcode histogram (register allocation only).
+
+BatchBench, Qwen3-8B-NVFP4, builds alternated (`bench/results/s1176/batchbench`):
+
+| | main (fa70a01ed) | #1176 |
+|---|---|---|
+| 16-row step, wall ms min / median (3 runs) | 5.48-5.49 / 5.51-5.53 | **5.25 / 5.27-5.28** |
+| gate / up per layer at 16 rows, mean / min µs | 51.0 / 47.1-47.5 | **44.8 / 42.5-42.8** |
+| 12-row step, wall ms min / median (2 runs) | 5.46 / 5.49-5.50 | **5.07-5.09 / 5.09-5.11** |
+| gate / up per layer at 12 rows, mean / min µs | 51.7 / 48.6-48.7 | **43.4 / 42.4-42.5** |
+| 2,048-row prompt step (`--mixed 0+256x8`), GPU ms min | 49.97 / 50.72 | 50.75 / 50.82 |
+
+The prompt step is unchanged within run-to-run noise.
+
+Serving, `bench/s16_serve.sh` through `bench/results/s1159/ab2.sh`, 16 streams, two passes of two rounds per build, alternated
+(`bench/results/s1176/serve_8b`):
+
+| | main | #1176 |
+|---|---|---|
+| tok/s | 2435, 2380, 2406, 2339 | **2504, 2506, 2484, 2558** (+5.1 % mean) |
+| ITL p50 ms | 5.56-5.68 | **5.37-5.38** |
+
+Before #1106 (§341) the same setup gave 2428-2488 tok/s, so the loss is recovered and slightly exceeded.
+
+**Tests** (CUDA, RTX PRO 6000): `Fp4GemmTests` 44 / 44, with the new `DualGateUp(nvfp4_gs, 9)` (a 16-row tile with 7 rows past T).
+In `ElementwiseTests` / `FullAttentionTests` / `MatMulTests` / `NormTests` / `RopeTests`, the only failures are
+`MatMulTests.FewRowSiblingProjections(q8_0, T=5 / 8)`, which fail on main the same way (#1190).
+
+```bash
+B=bench/BatchBench/bin/Release/net11.0/BatchBench.dll; M=~/models/hfsnap/Qwen3-8B-NVFP4
+dotnet $B $M --provider cuda --slots 16 --ctx 512 --depth 300 --sizes 16 --modes greedy --reps 40 --text --profile 16 --profile-mode greedy
+dotnet $B $M --provider cuda --slots 64 --ctx 512 --batch 2048 --modes greedy --reps 10 --text --mixed 0+256x8
+bash bench/results/s1159/ab2.sh <tag> samples/Sharplight.Cli/bin/Release/net11.0/sharplight $M 16
+cd bench/results/s1176/harness && ./sweep.sh fix.cu 16 32 2 4 3     # fix.cu = a copy of gemm_fp4_native.cu
+```
+
+## 361. FP4 prompt GEMM, round 3 (#1188, follow-up of §348): NVFP4 weights repacked at load into the planar FP4 activation layout — weight tiles 72 instead of 96 bytes per row per 128 values with `ldmatrix` B fragments; isolated GEMMs −7 to −8 % at 2,048 rows and −2 to −15 % at decode batches, Qwen3-8B-FP4 2,048-row prompt step 53.2 → 50.3 ms, prefill +3.5-5.6 %, decode +4.3 % (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+Issue #1188. RTX PRO 6000 Blackwell Max-Q (188 SMs, 300 W cap), CUDA 13.2, one GPU reserved for this session (the desktop's compositor and a
+browser on it too). Checkpoint `nvidia/Qwen3-8B-FP4` (ModelOpt NVFP4_GS). Every A/B runs the same build with `--toggle SHARPLIGHT_FP4_PLANAR=0 | 1`,
+in alternating rounds. Raw data: [`bench/results/s1188/`](../bench/results/s1188) (`harness/`, `prof/`, `gap/`).
+
+### 361.1 Which kernels read NVFP4 weights on CUDA, and the decision
+
+Readers of a dense NVFP4 / NVFP4_GS matrix on a device with `block_scaled_fp4`: the integer-dot matvec (`mmvq`, 1-8 rows, also the dual,
+epilogue and q / k / v member forms), every form of the FP4 GEMM (`gemm_fp4_native.cu`: the `cp.async` decode tiles 9-64 rows, `F4_TMA` above,
+`DUAL`, `MULTI`, `F4_QOUT`), and, only where the FP4 GEMM does not apply to a matmul, the GEMMs on decoded weights (`load8`, `load16h`). The
+grouped MoE form (`F4_MOE`) reads expert stacks, the embedding gather reads tables; neither is a dense matmul weight. One buffer serves every row
+count of a weight (the variants of one launch), so a second copy for the GEMM would double FP4 weight memory: instead the weight is stored only
+in the new layout, and every reader above decodes it.
+
+* **Layout** (`WeightRepack.Nvfp4Planar` / `Nvfp4GsPlanar`, types `nvfp4p` / `nvfp4p_gs`): per 128-row group (128 × 36 or 40 bytes per 64
+  values, the source's bytes) the rows' K / 2 code bytes, per 128 values of K a 1 KB block of the 128 rows' 8 UE4M3 scales, then (NVFP4_GS) the
+  rows' f32 g and unused bytes — the FP4 activation layout of §348 with the matrix's rows. Same byte size as the blocks, so no memory change;
+  NVFP4_GS streams 36 instead of 40 bytes per 64 values.
+* **When**: a [N, K] matrix with N % 128 == 0 and K % 256 == 0 whose only readers are matmuls (as their weight) that may quantize their
+  activations, on a device where the FP4 GEMM serves them (`NativeFp4PlanarWeight`). Repacked on the host during the upload (+0.2 s for
+  Qwen3-8B's 6.8 GB, within the upload's run-to-run spread of 3.9-4.4 s).
+* **FP4 GEMM (`F4_WP`)**: the B tile is copied and read like the A tile. With tensor copies one box of 64-byte code rows (64-byte swizzle) and one
+  bulk copy of the tile's 512 / 1,024 bytes of scales per matrix and stage (stage 18 KB at 128 x 128, was 21 KB); with `cp.async` 128 code bytes per
+  row (swizzled) and the tile's rows' adjacent scales as 16-byte copies. B fragments by `ldmatrix.x4` per two fragments plus one 32-bit scale
+  load each, instead of three 32-bit loads per fragment.
+* **Matvec**: one aligned 16-byte load per 32-value chunk instead of four 4-byte loads of an unaligned block.
+
+### 361.2 Isolated GEMMs
+
+`harness/perf.sh` (NVFP4_GS; "sustained" = mean of 400 back-to-back launches, L2-warm for the small shapes; "best" = min of 5 after a 256 MB L2
+flush), µs, blocks → planar:
+
+| shape | rows | sustained | best |
+|---|---:|---:|---:|
+| gate / up dual [4096 → 12288] x 2 | 16 | 19.6 → 17.9 | 49.2 → 45.1 |
+| | 32 | 25.7 → 24.1 | 50.8 → 49.2 |
+| | 64 | 37.8 → 34.6 | 55.3 → 53.2 |
+| | 128 | 50.9 → 43.7 | 63.5 → 57.0 |
+| | 256 | 76.3 → 71.1 | 82.0 → 77.3 |
+| | 1,024 | 250.3 → 234.3 | 245.8 → 225.3 |
+| | 2,048 | 550.0 → 508.2 | 477.2 → 440.5 |
+| down [12288 → 4096] | 16 / 64 / 2,048 | 13.9 → 13.4 / 32.4 → 27.7 / 225.7 → 210.0 | 24.6 → 24.5 / 34.8 → 32.8 / 211.0 → 196.6 |
+| q / k / v [4096 → 6144] | 16 / 64 / 2,048 | 7.3 → 7.2 / 12.4 → 11.2 / 133.2 → 123.5 | 14.3 → 14.3 / 16.4 → 16.4 / 127.0 → 120.9 |
+| o [4096 → 4096] | 2,048 | 84.2 → 77.3 | 79.9 → 72.3 |
+
+vLLM's CUTLASS kernel (§348, same GPU): dual 409 / 381, down 212 / 220, q / k / v 114 / 119, o 76 / 80 — the gap of the dual shape shrinks from
+1.34x to 1.24x (sustained), o reaches parity. Tried and not kept: five stages with tensor copies (they fit now: 92 KB), 2-4 % slower than four
+at every prompt shape. A first `cp.async` form with one 8-byte scale copy per row per 128 values (as the activations do) was 1-2 µs slower than
+the blocks on the L2-warm decode tiles; the 16-byte copies of the tile's adjacent scales fixed that.
+
+Correctness: `harness/sweep.sh` builds every tile (16 x 32, 16 x 64 dual, 32 x 64, 64 x 64, 64 x 128 and 128 x 128 with tensor copies, 128 x 128
+`cp.async`), single and dual, NVFP4 and NVFP4_GS, in both layouts: all 24 pairs print the same error against the CPU reference (`sweep.txt`). The
+race check of §348 (`./g 4096`, 8 runs each, dual / single, NVFP4 / NVFP4_GS): the same result every run. `Fp4GemmTests.PlanarWeights` (new; 1-300
+rows, single and dual, N % 128 == 0 so the weights are repacked; the kernel dump shows every FP4 GEMM compiled with `F4_WP 1`): 22 / 22, the whole
+class 65 / 65 on CUDA. Up to 8 rows the matvec's 8-bit activations are off the exact activations' oracle by up to ~4 % of an output's RMS —
+the same values as on the blocks. With the FP4 GEMM moved out of reach (`SHARPLIGHT_NATIVE_FP4_MIN_ROWS=100000`, so the GEMMs on decoded weights
+read the planar types) the planar and block runs give identical outputs too. Greedy text (96 tokens after a 520-token prompt) is identical.
+
+### 361.3 Model
+
+2,048-row prompt step (BatchBench `--mixed 0+256x8 --profile 0`, two rounds, `prof/planar*.txt`): wall median 53.19 / 53.52 → 50.25 / 50.56 ms,
+GPU min 52.69 / 53.07 → 49.95 / 50.08 ms. FP4 GEMMs per step 39.9 → 37.2 ms: gate / up 21.2 → 19.9, down 9.6 → 8.8, q / k / v 5.85 → 5.5, o 3.28 → 3.05.
+
+Batched decode steps (BatchBench `--mixed 1+0,16+0,64+0`, wall median ms, two rounds, `prof/dec*.txt`): 1 row 4.57 / 4.58 → 4.35 / 4.38,
+16 rows 5.48 / 5.47 → 5.14 / 5.15, 64 rows 7.59 / 7.60 → 7.15 / 7.11.
+
+`bench/s42_gap.sh` (tok/s, median of 5, two rounds, `gap/`):
+
+| | pp512 | pp2048 | pp8192 | tg (depth 512 / 2,048 / 8,192) |
+|---|---:|---:|---:|---:|
+| blocks (`SHARPLIGHT_FP4_PLANAR=0`) | 33,567 / 33,492 | 35,099 / 34,958 | 25,745 / 25,609 | 213.9 / 207.7 / 193.5 |
+| planar | 35,485 / 35,237 | 37,053 / 36,749 | 26,737 / 26,505 | 223.3 / 216.7 / 201.4 |
+| vLLM 0.33 CUTLASS (§348) | 30,448 | 42,976 | 33,670 | 128 / - / 124 |
+
+Prefill at 2,048 tokens is 0.86x of vLLM's (0.79x in §348; this session's blocks runs reach 35.0k against §348's 34.0k).
+
+### 361.4 What is left
+
+The dual shape is still 1.24x of CUTLASS: its ablation in §348.3 put both the copies and the fragment loads / MMAs above CUTLASS's whole kernel.
+Open: the tile count tail (2,048 x 12,288 dual = 3,072 tiles over 188 SMs = 16.3 waves; stream-K or a wider tile now that stages are 18 KB),
+the activations' decode-tile scale copies (still one 8-byte copy per row per 128 values; the weights' 16-byte form applies), and the NVFP4_GS
+group's unused 128 · (K / 16 − 4) bytes (the layout keeps the source's size; freeing them would save 10 % of NVFP4_GS weight memory).
+
+### 361.5 Reproduce
+
+```bash
+export CUDA_VISIBLE_DEVICES=0 M=~/models/hfsnap/Qwen3-8B-FP4
+dotnet build samples/Sharplight.Cli -c Release && dotnet build bench/BatchBench -c Release   # stale CLI builds run the old engine
+SL_ARGS="--provider cuda" bench/s42_gap.sh out/on q8nvfp4 sharplight $M
+SL_ARGS="--provider cuda --toggle SHARPLIGHT_FP4_PLANAR=0" bench/s42_gap.sh out/off q8nvfp4 sharplight $M
+bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 64 --ctx 512 --batch 2048 --modes greedy --reps 10 --text \
+  --mixed 0+256x8 --profile 0 --profile-top 20 --toggle SHARPLIGHT_FP4_PLANAR=1   # and =0; decode: --ctx 1024 --reps 20 --mixed 1+0,16+0,64+0
+# isolated (replace <tree> in harness/wrap_*.cu first; nvcc of CUDA 12.8+, PATH=~/.local/cuda-13.2/bin:$PATH on fedora-blackwell)
+cd bench/results/s1188/harness && NVFLAGS="-ccbin g++-15" ./sweep.sh && NOCHECK=1 NVFLAGS="-ccbin g++-15" ./perf.sh
+
+## 362. GPU activation arena with many independent branches (#1273): reshape copies released with their input, graph order when level order would hold far more — OneFormer DiNAT-L at 640 px 57,186 MiB → 560 MiB on Metal, fits the M6's 9,093 MiB largest buffer (Apple M6, Metal) (2026-12-03)
 
 The first Metal nightly (#1241) failed `UniversalSegmenterTests.OneFormerMatchesTransformers(oneformer-ade20k-dinat-large)`: segment 0 asked for a 57,186 MiB arena.
 DiNAT's neighborhood attention (`DinatBackbone`) gathers every query's 11 x 11 keys and values in chunks of queries that fit 128 MiB
