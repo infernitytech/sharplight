@@ -10,6 +10,10 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Gated DeltaNet prompt steps (#1214, docs/notes/gpu-common.md): narrow sibling products of one input (β / α projections) run as one product,
+  and a pre-norm read by fp8 and 16-bit GEMMs writes both activation copies itself (no `quantize_fp8` / `to_f16` launches). Qwen3.5-0.8B-FP8,
+  2,048-row prompt step on an RTX 4090: 414 → 342 launches, β / α + conversions 0.75 → 0.32 ms (profiled); logits bit-identical.
+
 Calibrated typed decisions (#1203, docs/api-overview.md "Typed decisions"): `/v1/systemone` and `ISpanScorer.DecideAsync` apply the model's
   score biases (Decision 2.0's `score_bias.json`, GGUF `decision.score_bias.*`) and answer temperatures (GGUF `decision.temperature.*`) as
   llama.cpp does; `ISpanScorer.DecisionCalibration` exposes them, `DecisionPrompts.Answer` takes them.
@@ -22,6 +26,10 @@ Metal prompt attention without K / V staging (#910, docs/macos.md "`fm` without 
   reads K / V tiles from device memory (f16 caches in place, quantized caches through an f16 copy a pass of its own writes for single-run prompt
   steps) with 32-key tiles, and above head size 256 an f16 copy of the queries. Profiled pp2048 attention: Gemma 4 12B q8_0 329 → 262 ms,
   Llama-3.1-8B q8_0 240 → 133 ms (benchmarks §348). `SHARPLIGHT_ATTN_FM_TM_KVDEV=0` / `SHARPLIGHT_ATTN_FM_TM_KVCONV=0` restore staging.
+
+MiniCPM-o 4.5 voices in Studio (#1205, docs/studio.md): the Audio page offers token2wav's voices and the saved ones for its round trip and
+  creates or deletes voices from the input recording; the chat picks, creates and deletes the chat model's own voices, saved in Studio's voice
+  library. New `IVoicedAudioCodec` (`GetService` on a codec): decode in a chosen voice and add saved voices streamed from a `VoiceLibrary`.
 
 Studio chat in MiniCPM-o's own voice (#1180, docs/studio.md "Read aloud"): a chat model with speech companions (`tts/` + `token2wav-gguf/`)
   reads its answers aloud itself, with no text-to-speech model needed. The request carries the spoken answer (`ChatRequest.Speech`), and the

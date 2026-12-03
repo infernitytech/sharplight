@@ -1180,6 +1180,13 @@ A saved voice's name then works as `voice` of `/v1/audio/speech` and `audio.voic
 that name, the library's voice of its `VoiceArchitecture` is passed as `SpeechVoice.FromProfile`; a chat model's own voice (MiniCPM-o 4.5) lists the
 library's `minicpmo-token2wav` voices among its voices and streams them from the library's file (`ChatModelOptions.VoiceLibrary`, set by hosting).
 
+Multi-tenant hosts (#1206) give each request a library of its own with `SharplightRequestContext.VoiceLibrary` (from their `IModelEndpointResolver`): the three
+routes, `/v1/audio/speech` and chat `audio.voice` then use only that library, so a tenant cannot list, use or delete another's voices. A library can be bounded
+(`VoiceLibrary.MaxVoices`, `MaxBytes`; `Save` throws `VoiceLibraryFullException`, a voice of the same name is replaced and does not count twice): `POST` checks
+the bounds before the model pass and again at the save, and answers 409 `voice_library_full`. With a request library, chat models whose own voice keeps its
+voices in the model's library (MiniCPM-o 4.5, shared by every request of the model) take no voices (400). Usage is reported as `audio.voices`
+(`SharplightApiNames.AudioVoices`, all three routes); a creation carries the recording as input audio once the model has taken the voice.
+
 ### Spoken conversation over HTTP
 
 `/v1/audio/conversation` (#876) serves `speech-to-speech` models (`ISpeechConversation`, Moshi): registered ones

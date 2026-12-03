@@ -74,9 +74,11 @@ public class Gemma4UnifiedAudioTests
         Assert.Equal((at + 1, 75), (media.Start, media.Content.Rows));
 
         var ours = audio.Encode([media.Content])[0];
-        Check(ours, Numpy, "numpy f64", gpu ? 5e-3 : 1e-4, gpu);
+        // GPU (#922, Metal on the M6): 1.67e-4 from numpy, 1.36e-3 from libmtmd (its own 1.34e-3 bf16 floor); the bounds leave room for f16
+        // activations on Vulkan / CUDA (one weightless RMS norm and one projection, no accumulation over layers).
+        Check(ours, Numpy, "numpy f64", gpu ? 1e-3 : 1e-4, gpu);
         // libmtmd's bf16 projection rounds the normed frames (1.34e-3 relative rms from the numpy reference, as 1.2e-3 for the image rows).
-        Check(ours, Embeddings, "libmtmd", gpu ? 6e-3 : 2e-3, gpu);
+        Check(ours, Embeddings, "libmtmd", gpu ? 3e-3 : 2e-3, gpu);
     }
 
     private static void Check(float[] ours, string reference, string name, double bound, bool gpu)
@@ -114,12 +116,14 @@ public class Gemma4UnifiedAudioTests
         public override IMediaEncoder Encoder => throw new NotSupportedException();
     }
 
-    [Fact]
-    public async Task Audio_part_through_the_chat_service_matches_libmtmd()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Audio_part_through_the_chat_service_matches_libmtmd(bool gpu)
     {
         Assert.SkipUnless(Available, "gemma-4-12b-it-qat-q4_0 GGUF pair or audio references not available");
         var ct = TestContext.Current.CancellationToken;
-        using var model = Load(false);
+        using var model = Load(gpu);
         using var audio = model.CreateAudioPrompts();
         using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, mediaInput: true), model.Tokenizer);
         var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "gemma-4-12b-qat" }, null, audio);
@@ -137,7 +141,7 @@ public class Gemma4UnifiedAudioTests
 
         var result = await service.Submit(request, ct).CompleteAsync(ct);
         string answer = result.Choices[0].Text ?? "";
-        Console.Error.WriteLine($"Gemma 4 12B QAT audio chat: {answer}");
+        Console.Error.WriteLine($"Gemma 4 12B QAT audio chat ({(gpu ? "GPU" : "CPU")}): {answer}");
         Assert.Equal(ExpectedAnswer, model.Tokenizer.Decode(ExpectedIds[..^1]));
         Assert.Equal(ExpectedAnswer, answer);
     }

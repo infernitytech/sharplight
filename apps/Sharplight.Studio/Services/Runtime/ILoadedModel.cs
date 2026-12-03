@@ -105,6 +105,26 @@ internal interface ILoadedModel
     public Task<RerankerLease> AcquireRerankerAsync(CancellationToken cancellationToken)
         => throw new NotSupportedException($"{Id} ({Kind}) is not a reranking model.");
 
+    /// <summary>
+    /// The voices of the model's own voice (<see cref="ModelCapabilities.SpeechOutput"/>: MiniCPM-o 4.5's built-in voices and the saved voices of its family), loading
+    /// the model first when it sleeps and its speech models on first use.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels waiting for the load.</param>
+    /// <exception cref="NotSupportedException">The model has no voice of its own.</exception>
+    public Task<ChatOwnVoices> GetOwnVoicesAsync(CancellationToken cancellationToken)
+        => throw new NotSupportedException($"{Id} has no voice of its own.");
+
+    /// <summary>
+    /// Takes a voice from a recording for the model's own voice and saves it in the voice library (<see cref="ChatOwnVoices.CanCreate"/>), loading the model first
+    /// when it sleeps; afterwards the voice is one of <see cref="GetOwnVoicesAsync"/>.
+    /// </summary>
+    /// <param name="name">The voice's name (not a built-in voice's).</param>
+    /// <param name="recording">The recording: the speaker alone (MiniCPM-o: at most 30 s).</param>
+    /// <param name="cancellationToken">Stops between the stages.</param>
+    /// <exception cref="NotSupportedException">The model has no voice of its own, or takes no voices from recordings.</exception>
+    public Task CreateOwnVoiceAsync(string name, Sharplight.Audio.AudioBuffer recording, CancellationToken cancellationToken)
+        => throw new NotSupportedException($"{Id} takes no voices from recordings.");
+
     /// <summary>Tokens <paramref name="text"/> occupies (an estimate until the model loaded once).</summary>
     public int CountTokens(string text);
 

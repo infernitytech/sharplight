@@ -8,7 +8,7 @@ using Sharplight.Tasks;
 namespace Sharplight.Vision.Tests;
 
 /// <summary>
-/// MiniCPM-o 4.5 chat with audio input (#777): openbmb's text GGUF (<c>MiniCPM-o-4_5-gguf</c> Q8_0, or another quantization) with the audio GGUF found
+/// MiniCPM-o 4.5 chat with audio input (#777): openbmb's text GGUF (<c>MiniCPM-o-4_5-gguf</c> Q8_0, preferred when present; with another quantization only the prompt is checked and the answer logged) with the audio GGUF found
 /// beside it as the <see cref="AuxiliaryRoles.Audio"/> companion, an audio part through <see cref="ModelService"/> (the README's ASR question, the
 /// recording after it) against <c>tests/Sharplight.Families.Tests/tools/minicpmo_audio_chat_reference.py</c>: openbmb's <c>MiniCPMO.chat</c> in float32 on
 /// the CPU (bf16 checkpoint), plain greedy (<c>num_beams</c> 1, no repetition penalty: <c>do_sample=False</c> alone is beam search), thinking off. Checks the prompt ids exactly (<c>use_tts_template</c>, one
@@ -22,12 +22,26 @@ public class MiniCpmoAudioChatTests
     private static readonly string Dir = Environment.GetEnvironmentVariable("SHARPLIGHT_MINICPMO45_DIR")
         ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/gguf/MiniCPM-o-4_5");
 
-    private static string? TextGguf() => Directory.Exists(Dir)
-        ? Directory.EnumerateFiles(Dir, "MiniCPM-o-4_5-*.gguf").Order(StringComparer.Ordinal)
-            .FirstOrDefault(f => !Path.GetFileName(f).Contains("audio", StringComparison.OrdinalIgnoreCase)
+    /// <summary>
+    /// The text GGUF: Q8_0 when the folder has it (the answer checks hold on it), else the first other quantization in ordinal order
+    /// (not the audio / vision companions, not F16).
+    /// </summary>
+    private static string? TextGguf()
+    {
+        if (!Directory.Exists(Dir))
+        {
+            return null;
+        }
+
+        var candidates = Directory.EnumerateFiles(Dir, "MiniCPM-o-4_5-*.gguf").Order(StringComparer.Ordinal)
+            .Where(f => !Path.GetFileName(f).Contains("audio", StringComparison.OrdinalIgnoreCase)
                 && !Path.GetFileName(f).Contains("vision", StringComparison.OrdinalIgnoreCase)
                 && !Path.GetFileName(f).Contains("F16", StringComparison.Ordinal))
-        : null;
+            .ToList();
+        return candidates.FirstOrDefault(IsQ8_0) ?? candidates.FirstOrDefault();
+    }
+
+    private static bool IsQ8_0(string gguf) => Path.GetFileNameWithoutExtension(gguf).EndsWith("Q8_0", StringComparison.OrdinalIgnoreCase);
 
     [Theory]
     [InlineData("jfk")]
@@ -71,6 +85,15 @@ public class MiniCpmoAudioChatTests
         Console.Error.WriteLine($"  reference: {expectedAnswer}");
         // With f32 activations on the CPU the answers are equal (checked for both cases). The default 8-bit activations flip a punctuation near tie
         // in the 40-s case ("says" / "says,"), after which the words still follow the reference until the token limit cuts them.
+        // The reference answers are checked on openbmb's Q8_0. A coarser quantization (Q4_K_M: "country." for "country", "Atom" for "Adam") drifts
+        // from them word by word, so for it the prompt ids and the audio rows above are the check and the answer is only logged.
+        if (!IsQ8_0(gguf!))
+        {
+            Assert.False(string.IsNullOrWhiteSpace(answer));
+            Console.Error.WriteLine($"  answer not compared: {Path.GetFileName(gguf)} is not Q8_0");
+            return;
+        }
+
         bool f32Activations = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_DOT_EXCLUDE") == "." && Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_INT_GEMM") == "0";
         if (f32Activations || name == "jfk")
         {
