@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Studio KV cache Auto (#1056, docs/studio.md): the load panel and *Settings* offer *Auto (model's default)*, the new default; it loads with no
+  KV cache type, so checkpoints that declare an FP8 KV cache (ModelOpt `kv_cache_quant_algo: FP8`, compressed-tensors 8-bit float) get
+  `f8e4m3_b32` as with `serve` and the CLI (#1023). Saved explicit choices stay. Estimates size Auto with the type the model gets, and a loaded
+  model's line shows the type it built.
+
 NVFP4 MoE experts on CUDA (#1107, docs/benchmarks.md section 346): the down projection (with the router weights or expert bias rows in its
   store) runs on the grouped FP4 GEMM instead of the dequantizing `gemm_cm2`, and prompt batches use 128-row routing tiles.
   Qwen3-30B-A3B-NVFP4 on an RTX PRO 6000: 2,048-row prompt step 70.9 → 43.3 ms, prefill 1.07-1.11x of vLLM's CUTLASS backend (was 0.68-0.85x).

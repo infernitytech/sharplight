@@ -532,7 +532,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
         ContextLength = load.ContextLength;
         BatchTokens = load.BatchTokens;
         Slots = load.Slots;
-        KvCache = KvCacheChoice.All.FirstOrDefault(choice => choice.Value == load.KvCacheType) ?? KvCacheChoice.All[0];
+        KvCache = KvCacheChoice.For(load.KvCacheType);
         CpuOffload = load.CpuOffload;
         NgramDraftTokens = load.NgramDraftTokens;
         MatrixPrecision = MatrixPrecisionChoice.All.FirstOrDefault(choice => choice.Value == load.MatrixPrecision) ?? MatrixPrecisionChoice.All[0];

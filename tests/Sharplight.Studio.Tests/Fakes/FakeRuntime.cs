@@ -138,6 +138,12 @@ internal sealed class FakeRuntime : IModelRuntime
 
     public Task<ModelWeightFormats> DescribeWeightFormatsAsync(ModelLoadRequest request, CancellationToken cancellationToken) => Task.FromResult(WeightFormats);
 
+    /// <summary>The KV cache type <see cref="ResolveKvCacheTypeAsync"/> reports for Auto loads (the model's own).</summary>
+    public string ModelKvCacheType { get; set; } = LoadSettings.DefaultKvCacheType;
+
+    public Task<string> ResolveKvCacheTypeAsync(ModelLoadRequest request, CancellationToken cancellationToken)
+        => Task.FromResult(request.Settings.ConcreteKvCacheType(ModelKvCacheType));
+
     public Task<IReadOnlyList<DeviceMemory>> GetDeviceMemoryAsync(IReadOnlyList<string> disabledFeatures, CancellationToken cancellationToken) =>
         Task.FromResult(Memory?.Invoke() ??
         [

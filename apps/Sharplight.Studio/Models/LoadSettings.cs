@@ -20,8 +20,33 @@ internal sealed record LoadSettings
     /// <summary>Maximum rows per forward pass (prompt chunk size).</summary>
     public int BatchTokens { get; init; } = 512;
 
-    /// <summary>KV cache element type: <c>f16</c>, <c>f32</c>, <c>q8_0</c>, <c>f8e4m3_b32</c> or <c>q4_0</c>.</summary>
-    public string KvCacheType { get; init; } = "f16";
+    /// <summary>The <see cref="KvCacheType"/> that leaves the type to the model (<see cref="IsAutoKvCache"/>).</summary>
+    public const string AutoKvCacheType = "auto";
+
+    /// <summary>The KV cache type estimates assume for <see cref="AutoKvCacheType"/> when the model's own is not known (the engine's default).</summary>
+    public const string DefaultKvCacheType = "f16";
+
+    /// <summary>
+    /// KV cache element type: <see cref="AutoKvCacheType"/> (default, #1056) for the model's own (the engine's default, f16, unless the checkpoint
+    /// declares an FP8 KV cache, then <c>f8e4m3_b32</c>; docs/kv-cache.md), or <c>f16</c>, <c>f32</c>, <c>q8_0</c>, <c>f8e4m3_b32</c>, <c>q4_0</c>.
+    /// Null or empty (a settings file that stored none) is Auto too.
+    /// </summary>
+    public string? KvCacheType { get; init; } = AutoKvCacheType;
+
+    /// <summary>The KV cache type is left to the model (<see cref="AutoKvCacheType"/>, null or empty).</summary>
+    [JsonIgnore]
+    public bool IsAutoKvCache => string.IsNullOrEmpty(KvCacheType) || KvCacheType.Equals(AutoKvCacheType, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The KV cache type the engine loads with: null for Auto (the model's own), else the explicit type.</summary>
+    [JsonIgnore]
+    public Sharplight.Tensors.DataType? EngineKvCacheType => IsAutoKvCache ? null : Sharplight.Tensors.DataType.Get(KvCacheType!);
+
+    /// <summary>
+    /// A concrete KV cache type for estimates: the explicit type, or for Auto <paramref name="resolved"/> (the type the model gets,
+    /// <see cref="Services.Runtime.IModelRuntime.ResolveKvCacheTypeAsync"/>), else <see cref="DefaultKvCacheType"/> as a conservative fallback.
+    /// </summary>
+    /// <param name="resolved">The type an Auto load of the model builds, when known.</param>
+    public string ConcreteKvCacheType(string? resolved = null) => IsAutoKvCache ? resolved ?? DefaultKvCacheType : KvCacheType!;
 
     /// <summary>
     /// Concurrent sequences batched together (chat plus API requests). One by default: a single-sequence session, whose window-sized caches

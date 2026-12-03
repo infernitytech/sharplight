@@ -58,6 +58,9 @@ internal sealed class EngineLoadedModel : IEngineModel
     public ModelCapabilities Capabilities { get; private set; }
 
     /// <inheritdoc/>
+    public string? KvCacheType { get; private set; }
+
+    /// <inheritdoc/>
     public int ContextLength { get; private set; }
 
     /// <inheritdoc/>
@@ -241,6 +244,7 @@ internal sealed class EngineLoadedModel : IEngineModel
 
         Capabilities = capabilities;
         ContextLength = instance.Engine.ContextLength;
+        KvCacheType = instance.Model is { } built ? FootprintEstimator.BuiltKvCacheType(built.Definition) : null;
         var tokenizer = instance.Service.Tokenizer;
         _countTokens = text => tokenizer.Encode(text, addSpecial: false, parseSpecial: false).Length;
         LoadStatus = null;
