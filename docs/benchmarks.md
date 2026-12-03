@@ -29172,7 +29172,7 @@ ConvMatrixTests, ConvTests, SplitHalfGemmTests 176 / 176 (new scaled case with K
 `SHARPLIGHT_CONV_CL_SCALED_TBK=32`; Sharplight.Cuda.Tests ConvChannelsLastCudaTests 4 / 4. On Vulkan the scaled form already ran
 64-value steps; it now also takes the small-output split rule there (opt-in, unmeasured: #468).
 
-## 250. Coherent K-split slices in gemm_kq and the fused split-K GEMMs on Vulkan (#445): Q4_K_M decode steps of 9-64 rows cost 0-2.5 % more GPU time, the split itself saves 10-16 % (Qwen3-0.6B, RTX PRO 6000 Blackwell Max-Q) (2026-11-30)
+## 250. Coherent K-split slices in gemm_kq and the fused split-K GEMMs on Vulkan (#445): Q4_K_M decode steps of 9-64 rows cost 0-2.5 % more GPU time, the split itself saves 10-16 % (Qwen3-0.6B, RTX PRO 6000 Blackwell Max-Q) (2026-11-30); RTX 4090 (§250.3, #541): tests pass, +0-0.8 % per step (2026-12-03)
 
 Follow-up of #433. `gemm_kq` with `KQ_SPLIT` > 1 and the fused split-K reduction (`splitk.slang`) have the same hand-over as the fused decode
 combine: workgroups write partial slices, the last one to arrive sums them. No wrong output was observed here; the change is preventive.
@@ -29217,11 +29217,51 @@ Reading column pairs gains nothing and was dropped. Not splitting costs 11-18 % 
 round: 8.50 vs 6.91 at 16 rows, 18.97 vs 16.86 at 64; its later rounds are noisy).
 
 The note of §61 that the fused `gemm_fp8` returned a few wrong elements on NVIDIA Vulkan fits the same cause; it stays CUDA-only
-(not re-tested here). The RTX 4090, where #433 failed, was not measured.
+(not re-tested here; #540 did). The RTX 4090, where #433 failed, is in 250.3 (#541).
 
 Tests: `CrossWorkgroupAccessCodeTests` (SPIR-V of both kernels has coherent loads and stores; no K split without
 `CrossWorkgroupFences`; no device), `KQuantDecodeGemmTests` / `FusionTests` / the MatMul suites on Vulkan, also with
 `SHARPLIGHT_NATIVE_KQ_SPLIT=2` and with `SHARPLIGHT_SPLITK_FUSED=1 SHARPLIGHT_MULTI_FUSED=1`.
+
+### 250.3 RTX 4090 (#541, 2026-12-03)
+
+The stale reads of #433 showed on an RTX 4090 (128 SMs), so the change was checked there too: fedora-ws GPU 0
+(`SHARPLIGHT_VK_DEVICES=0`), NVIDIA Vulkan, driver 610.57.04, desktop on the other GPU.
+
+Tests on main (dc89c0224): `KQuantDecodeGemmTests` + `FusionTests` (161 cases), three runs each in three settings (default,
+`SHARPLIGHT_NATIVE_KQ_SPLIT=4`, `SHARPLIGHT_SPLITK_FUSED=1 SHARPLIGHT_MULTI_FUSED=1`): 9 of 9 runs pass, 0 failed, 0 skipped.
+
+Decode steps: `bench/results/s250/ab.sh` with "main" = main just before #445 (d69b18b13) and "branch" = #445's merged tip (6542f8480),
+so the pair differs only by #445; GPU ms (minimum of a run), three pairs, raw output in `bench/results/s250/rtx4090/`. "no split" is
+the #445 build with `--toggle SHARPLIGHT_NATIVE_KQ_SPLIT=1` (two runs):
+
+| model | rows | before #445 | #445 (coherent) | no split |
+|---|---|---|---|---|
+| Qwen3-0.6B Q4_K_M | 9 | 1.70 / 1.70 / 1.70 | 1.71 / 1.71 / 1.71 | 2.08 / 2.08 |
+| | 16 | 2.07 / 2.07 / 2.07 | 2.07 / 2.08 / 2.08 | 2.43 / 2.43 |
+| | 32 | 3.05 / 3.04 / 3.05 | 3.06 / 3.05 / 3.05 | 3.55 / 3.54 |
+| | 48 | 4.62 / 4.62 / 4.62 | 4.64 / 4.64 / 4.63 | 5.14 / 5.13 |
+| | 64 | 6.19 / 6.20 / 6.20 | 6.21 / 6.23 / 6.22 | 6.85 / 6.84 |
+| Qwen3-8B Q4_K_M | 9 | 7.48 / 7.48 / 7.47 | 7.49 / 7.50 / 7.54 | 8.46 / 8.46 |
+| | 16 | 8.00 / 8.01 / 7.99 | 8.01 / 8.02 / 8.02 | 8.94 / 8.94 |
+| | 32 | 9.87 / 9.88 / 9.87 | 9.89 / 9.89 / 9.94 | 11.72 / 11.74 |
+| | 48 | 13.93 / 13.92 / 13.96 | 13.94 / 13.93 / 13.95 | 16.00 / 15.98 |
+| | 64 | 17.70 / 17.70 / 17.71 | 17.72 / 17.71 / 17.75 | 20.27 / 20.27 |
+
+`gemm_kq` GPU time over 20 profiled steps (`--profile`, sum of all `gemm_kq` launches; whole step GPU time in brackets), ms:
+
+| model | rows | before #445 | #445 | no split |
+|---|---|---|---|---|
+| Qwen3-0.6B Q4_K_M | 16 | 28.81 (57.02) | 29.08 (57.24) | 37.51 (65.64) |
+| | 32 | 35.32 (83.59) | 35.69 (83.99) | 47.27 (95.10) |
+| | 64 | 53.13 (158.51) | 53.75 (159.14) | 71.91 (174.51) |
+| Qwen3-8B Q4_K_M | 16 | 138.38 (181.26) | 138.85 (181.68) | 179.35 (222.18) |
+| | 32 | 158.17 (233.68) | 158.41 (233.84) | 223.75 (298.71) |
+| | 64 | 248.08 (397.53) | 248.67 (398.13) | 356.60 (502.58) |
+
+On the 4090 the coherent accesses cost 0-0.8 % per step (`gemm_kq` +0.2-1.2 %), less than the 0-2.5 % on the RTX PRO 6000, and the
+runs are stable (pairs within 0.5 %). The split itself saves 9-18 % of the step against `SHARPLIGHT_NATIVE_KQ_SPLIT=1` (`gemm_kq` -22 to
+-30 %), so it stays on here too.
 
 ## 251. Verification steps of 8 rows stay on the decode attention kernel (#450): bit-identical to single rows; 4096 keys -54 % on Vulkan, -26 % on CUDA, CUDA at 256 keys +5 to 8 % (Qwen3-0.6B, RTX PRO 6000 Blackwell Max-Q) (2026-11-30)
 
