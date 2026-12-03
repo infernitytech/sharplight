@@ -263,7 +263,7 @@ public class Qwen25OmniTalkerTests
         string path = Path.Combine(folder, $"qwen25-omni-talker-{Guid.NewGuid():N}.slm");
         try
         {
-            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TalkerPath("tiny"), path);
+            TtsModels.Services.GetRequiredService<PackageTools>().Convert(TalkerPath("tiny"), path, cancellationToken: TestContext.Current.CancellationToken);
             var meta = Meta("tiny", "jfk");
             var positions = Positions(meta);
             using var original = TtsModels.Load(TtsModels.Open(false), TalkerPath("tiny"));

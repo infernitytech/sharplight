@@ -30,7 +30,7 @@ public class Qwen25OmniVideoFileTests
         string clip = Path.Combine(AppContext.BaseDirectory, "Fixtures", "clip-with-sound.mp4");
         byte[] bytes = await File.ReadAllBytesAsync(clip, ct);
 
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = TinyDir, Devices = [Env.Cpu()], ContextLength = 2048 }));
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = TinyDir, Devices = [Env.Cpu()], ContextLength = 2048 }, ct));
         using var audio = model.CreateAudioPrompts();
         using var images = new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true);
         using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, mediaInput: true), model.Tokenizer);
