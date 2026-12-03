@@ -8,9 +8,10 @@ namespace Sharplight.Import.HuggingFace;
 /// Importer for GLiNER zero-shot entity extraction models as released by the <c>gliner</c> package (urchade/gliner_small-v2.1, -medium, -large,
 /// -multi-v2.1 and their fine-tunes: a folder with <c>gliner_config.json</c> and <c>pytorch_model.bin</c> or <c>model.safetensors</c>, no
 /// <c>config.json</c>) → canonical <c>encoder</c> with a GLiNER head (<see cref="CanonicalKeys.GlinerSpanMode"/>, weights below <c>gliner.</c>;
-/// documented on <c>GlinerSpanHead</c>). The DeBERTa-v2 / v3 backbone (<c>token_rep_layer.bert_layer.model.*</c>) goes through
-/// <see cref="DebertaV2HfMapping"/> with the configuration of <c>encoder_config</c> in <c>gliner_config.json</c> or else the backbone's own
-/// <c>config.json</c>.
+/// documented on <c>GlinerSpanHead</c>). The backbone (<c>token_rep_layer.bert_layer.model.*</c>) goes through <see cref="DebertaV2HfMapping"/>
+/// (DeBERTa-v2 / v3, canonical <c>encoder</c>) or <see cref="ModernBertHfMapping"/> (ModernBERT and Ettin encoders of knowledgator's
+/// gliner-bi-*-v2.0 and modern-gliner-bi-*-v1.0, canonical bidirectional <c>decoder</c>) with the configuration of <c>encoder_config</c> in
+/// <c>gliner_config.json</c> or else the backbone's own <c>config.json</c>.
 /// </summary>
 /// <remarks>
 /// The tokenizer is the backbone's (<c>model_name</c>, e.g. microsoft/deberta-v3-small) unless the model folder has tokenizer files itself;
@@ -80,12 +81,12 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null, Tor
             : backbone is not null && HasTokenizer(backbone) ? backbone
             : throw new NotSupportedException($"{name}: the backbone tokenizer ({modelName}) is not found (tokenizer.json or spm.model in the model folder, a sibling folder or the Hugging Face cache).");
         using var config = HfConfig.Parse(configText, tokenizerDir);
-        if (config.ModelType != "deberta-v2")
+        IHfArchitectureMapping mapping = config.ModelType switch
         {
-            throw new NotSupportedException($"{name}: GLiNER backbone '{config.ModelType}' is not supported (deberta-v2).");
-        }
-
-        var mapping = new DebertaV2HfMapping();
+            "deberta-v2" => new DebertaV2HfMapping(),
+            "modernbert" => new ModernBertHfMapping(),
+            _ => throw new NotSupportedException($"{name}: GLiNER backbone '{config.ModelType}' is not supported (deberta-v2, modernbert)."),
+        };
         if (mapping.Validate(config).ToList() is { Count: > 0 } problems)
         {
             throw new NotSupportedException($"{name}: {string.Join(" ", problems)}");
@@ -169,6 +170,11 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null, Tor
             md[CanonicalKeys.GlinerSeparatorTokenId] = separator;
             md[CanonicalKeys.GlinerEmbedEntityToken] = !g.TryGetProperty("embed_ent_token", out var embed) || embed.ValueKind != JsonValueKind.False;
             md[CanonicalKeys.GlinerWordSplitter] = Text(g, "words_splitter_type") ?? "whitespace";
+            if (ByteLevelPrefixSpace(tokenizerDir))
+            {
+                md[CanonicalKeys.GlinerWordPrefixSpace] = true;
+            }
+
             md[CanonicalKeys.EmbeddingPooling] = "cls";
             return new ModelSource
             {
@@ -469,6 +475,34 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null, Tor
         }
 
         return node.ToJsonString();
+    }
+
+    // Whether tokenizer.json has a ByteLevel pre-tokenizer with add_prefix_space: gliner's pre-split words then each get a leading space (Ettin).
+    private static bool ByteLevelPrefixSpace(string tokenizerDir)
+    {
+        string path = Path.Combine(tokenizerDir, "tokenizer.json");
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+
+        using var tokenizer = JsonDocument.Parse(File.ReadAllText(path));
+        return tokenizer.RootElement.TryGetProperty("pre_tokenizer", out var preTokenizer) && PrefixSpace(preTokenizer);
+
+        static bool PrefixSpace(JsonElement p)
+        {
+            if (p.ValueKind != JsonValueKind.Object || Text(p, "type") is not { } type)
+            {
+                return false;
+            }
+
+            if (type == "Sequence" && p.TryGetProperty("pretokenizers", out var children) && children.ValueKind == JsonValueKind.Array)
+            {
+                return children.EnumerateArray().Any(PrefixSpace);
+            }
+
+            return type == "ByteLevel" && p.TryGetProperty("add_prefix_space", out var add) && add.ValueKind == JsonValueKind.True;
+        }
     }
 
     private static bool HasTokenizer(string dir) => File.Exists(Path.Combine(dir, "tokenizer.json")) || File.Exists(Path.Combine(dir, "spm.model"));

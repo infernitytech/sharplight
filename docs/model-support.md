@@ -6959,6 +6959,12 @@ same entities as names, and a type's embedding is the same whatever it is packed
 | knowledgator/gliner-bi-large-v1.0 (deberta-v3-large + BAAI/bge-base-en-v1.5; #1018) | 1.7e-6 | 7.8e-7 | 2.3e-6 | | |
 | Ihor/gliner-biomed-bi-base-v1.0 (biomedical fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 1.3e-6 | 2.4e-7 | 1.9e-6 | | |
 | gretelai/gretel-gliner-bi-base-v1.0 (PII / PHI fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 4.9e-6 | 3.7e-7 | 4.7e-6 | | |
+| knowledgator/gliner-bi-edge-v2.0 (Ettin jhu-clsp/ettin-encoder-32m + all-MiniLM-L6-v2; #1167; also as `.slm`) | 1.6e-6 | 2.1e-7 | | | |
+| knowledgator/gliner-bi-small-v2.0 (ettin-encoder-68m + sentence-transformers/all-MiniLM-L12-v2; #1167) | 1.3e-6 | 1.8e-7 | | | |
+| knowledgator/gliner-bi-base-v2.0 (ettin-encoder-150m + bge-small-en-v1.5; #1167) | 2.8e-6 | 1.8e-7 | | | |
+| knowledgator/gliner-bi-large-v2.0 (ettin-encoder-400m + bge-base-en-v1.5; #1167) | 7.3e-6 | 6.0e-7 | | | |
+| knowledgator/modern-gliner-bi-base-v1.0 (answerdotai/ModernBERT-base + bge-small-en-v1.5; #1167) | 2.2e-6 | 3.0e-7 | | | |
+| knowledgator/modern-gliner-bi-large-v1.0 (answerdotai/ModernBERT-large + bge-base-en-v1.5; #1167) | 1.9e-6 | 6.6e-7 | | | |
 
 Releases (#1018; `labels_encoder` and `span_mode` of each gliner_config.json, Hub listing of 2026-12-03). gliner 0.2.30 on transformers 5.22.2;
 CPU and Vulkan on llvmpipe (every logits, type embedding and entity check passes; the RTX columns are #1168); models in `~/models/hf/gliner`
@@ -6968,14 +6974,24 @@ tokenizer.json, tokenizer_config.json and the companion folder; no Hugging Face 
 
 - Same architecture, not run: the other sizes of the fine-tunes (Ihor/gliner-biomed-bi-small / -large-v1.0, gretelai/gretel-gliner-bi-small /
   -large-v1.0: deberta-v3-small / -large with all-MiniLM-L6-v2 / bge-base-en-v1.5). All are span (`markerV0`) models with a BERT label encoder.
-- Not supported (text encoder not DeBERTa): knowledgator/gliner-bi-{edge,small,base,large}-v2.0 (Ettin, i.e. ModernBERT, encoders
-  jhu-clsp/ettin-encoder-32m to -400m, with all-MiniLM-L6-v2 / -L12-v2, bge-small / bge-base), modern-gliner-bi-base / -large-v1.0
-  (answerdotai/ModernBERT-base / -large with bge-small / bge-base) and gliner-bi-llama-v1.0 (Sheared-LLaMA encoder). Their label encoders are
-  BERT models, so the ModernBERT ones only need a ModernBERT text encoder in `GlinerImporter` (#1167).
-- Catalog (#1018): gliner-bi-small / -base / -large-v1.0, gliner-biomed-bi-base-v1.0 and gretel-gliner-bi-base-v1.0 are verified entries. The
+- ModernBERT text encoders (#1167): knowledgator/gliner-bi-{edge,small,base,large}-v2.0 (Ettin encoders jhu-clsp/ettin-encoder-32m to -400m,
+  i.e. ModernBERT, with all-MiniLM-L6-v2 / -L12-v2, bge-small / bge-base) and modern-gliner-bi-base / -large-v1.0 (answerdotai/ModernBERT-base /
+  -large with bge-small / bge-base). `GlinerImporter` maps a `modernbert` backbone (`encoder_config`) through `ModernBertHfMapping`, so the
+  model is the canonical bidirectional `decoder` (pre-norm, rope, GeGLU, alternating global / local attention); `DecoderGraphBuilder` builds
+  `extract_entities` on its normed final hidden states and `DecoderAdapter` adds the BERT label encoder's `encode_entity_types` (built by
+  `EncoderAdapter`, as for DeBERTa models). Bi-encoders do not use `<<ENT>>` / `<<SEP>>`, and these tokenizer.json files do not have them.
+  Tokens: gliner tokenizes the words as pre-split words (`is_split_into_words`). The v2.0 tokenizers (Ettin's) have a ByteLevel pre-tokenizer with
+  `add_prefix_space` true, so every word gets a leading space (`ĠCristiano`), while modern-gliner-bi-*-v1.0's ModernBERT tokenizer has it
+  false (`Cristiano`). Sharplight's byte-level BPE does not apply `add_prefix_space`, so the importer records it as `gliner.word_prefix_space`
+  (`CanonicalKeys.GlinerWordPrefixSpace`) and `EntityExtractorClient` encodes " " + word. Plain text encoding with such a tokenizer
+  (e.g. Ettin embedding models) is #1212.
+  Batching (`Batched_texts_give_the_entities_of_one_by_one`) and the `.slm` round trip are checked with gliner-bi-edge-v2.0.
+- Not supported: gliner-bi-llama-v1.0 (Sheared-LLaMA encoder).
+- Catalog (#1018, #1167): gliner-bi-small / -base / -large-v1.0, gliner-biomed-bi-base-v1.0, gretel-gliner-bi-base-v1.0, gliner-bi-edge /
+  -small / -base / -large-v2.0 and modern-gliner-bi-base / -large-v1.0 are verified entries. The
   releases ship the text tokenizer (tokenizer.json) and the label encoder's weights and config, but not its tokenizer, so each entry installs
   the label encoder's config.json, tokenizer.json, tokenizer_config.json and vocab.txt as a companion folder beside the model folder, named like
-  the `labels_encoder` repository (`besideVariantFolder`: `all-MiniLM-L6-v2`, `bge-small-en-v1.5`, `bge-base-en-v1.5`).
+  the `labels_encoder` repository (`besideVariantFolder`: `all-MiniLM-L6-v2`, `all-MiniLM-L12-v2`, `bge-small-en-v1.5`, `bge-base-en-v1.5`).
 
 ## 45. Speech to speech: Moshi (2026-12-02, issue #21)
 
