@@ -1533,6 +1533,13 @@ internal static class DiagnosticSwitches
     public static bool NativeFp4Tma { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_TMA");
 
     /// <summary>
+    /// <c>SHARPLIGHT_FP4_PLANAR=0</c> keeps NVFP4 / NVFP4_GS matrices in their stored blocks where the FP4 GEMM serves them (default: the
+    /// planar 128-row groups of <c>WeightRepack.Nvfp4Planar</c>, #1188: K-contiguous codes and a scale plane, read like the FP4 activation
+    /// rows; the same results bit for bit).
+    /// </summary>
+    public static bool Fp4Planar { get; } = IsNotZero("SHARPLIGHT_FP4_PLANAR");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NORM_FP4_COPY=0</c>: row norms whose every reader is the FP4 GEMM keep writing f32 rows that <c>quantize_fp4</c> converts,
     /// instead of writing the FP4 activation rows themselves at prefill sizes (#1126).
     /// </summary>

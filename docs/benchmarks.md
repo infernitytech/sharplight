@@ -36513,3 +36513,99 @@ Gemma's 4-row step is now faster than its 8-row step was before.
 `FullAttentionTests`, `NormTests`, `RopeTests` 1324 / 0 failed / 1 skipped; new `MetalFewRowKernelTests` (Q4_0 3 rows `matvec_sk`, 4-8 rows
 `matvec_mma`; Q4_K 3-8 `matvec_mma`) 2 / 0; `Sharplight.Metal.Tests` 153 / 2 failed (`CausalPromptAttentionTakesTheFragmentFlashKernel`
 q8_0 with tensor ops, fails on main too: #1254) / 1 skipped.
+## 358. FP4 prompt GEMM, round 3 (#1188, follow-up of §348): NVFP4 weights repacked at load into the planar FP4 activation layout — weight tiles 72 instead of 96 bytes per row per 128 values with `ldmatrix` B fragments; isolated GEMMs −7 to −8 % at 2,048 rows and −2 to −15 % at decode batches, Qwen3-8B-FP4 2,048-row prompt step 53.2 → 50.3 ms, prefill +3.5-5.6 %, decode +4.3 % (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
+
+Issue #1188. RTX PRO 6000 Blackwell Max-Q (188 SMs, 300 W cap), CUDA 13.2, one GPU reserved for this session (the desktop's compositor and a
+browser on it too). Checkpoint `nvidia/Qwen3-8B-FP4` (ModelOpt NVFP4_GS). Every A/B runs the same build with `--toggle SHARPLIGHT_FP4_PLANAR=0 | 1`,
+in alternating rounds. Raw data: [`bench/results/s1188/`](../bench/results/s1188) (`harness/`, `prof/`, `gap/`).
+
+### 358.1 Which kernels read NVFP4 weights on CUDA, and the decision
+
+Readers of a dense NVFP4 / NVFP4_GS matrix on a device with `block_scaled_fp4`: the integer-dot matvec (`mmvq`, 1-8 rows, also the dual,
+epilogue and q / k / v member forms), every form of the FP4 GEMM (`gemm_fp4_native.cu`: the `cp.async` decode tiles 9-64 rows, `F4_TMA` above,
+`DUAL`, `MULTI`, `F4_QOUT`), and, only where the FP4 GEMM does not apply to a matmul, the GEMMs on decoded weights (`load8`, `load16h`). The
+grouped MoE form (`F4_MOE`) reads expert stacks, the embedding gather reads tables; neither is a dense matmul weight. One buffer serves every row
+count of a weight (the variants of one launch), so a second copy for the GEMM would double FP4 weight memory: instead the weight is stored only
+in the new layout, and every reader above decodes it.
+
+* **Layout** (`WeightRepack.Nvfp4Planar` / `Nvfp4GsPlanar`, types `nvfp4p` / `nvfp4p_gs`): per 128-row group (128 × 36 or 40 bytes per 64
+  values, the source's bytes) the rows' K / 2 code bytes, per 128 values of K a 1 KB block of the 128 rows' 8 UE4M3 scales, then (NVFP4_GS) the
+  rows' f32 g and unused bytes — the FP4 activation layout of §348 with the matrix's rows. Same byte size as the blocks, so no memory change;
+  NVFP4_GS streams 36 instead of 40 bytes per 64 values.
+* **When**: a [N, K] matrix with N % 128 == 0 and K % 256 == 0 whose only readers are matmuls (as their weight) that may quantize their
+  activations, on a device where the FP4 GEMM serves them (`NativeFp4PlanarWeight`). Repacked on the host during the upload (+0.2 s for
+  Qwen3-8B's 6.8 GB, within the upload's run-to-run spread of 3.9-4.4 s).
+* **FP4 GEMM (`F4_WP`)**: the B tile is copied and read like the A tile. With tensor copies one box of 64-byte code rows (64-byte swizzle) and one
+  bulk copy of the tile's 512 / 1,024 bytes of scales per matrix and stage (stage 18 KB at 128 x 128, was 21 KB); with `cp.async` 128 code bytes per
+  row (swizzled) and the tile's rows' adjacent scales as 16-byte copies. B fragments by `ldmatrix.x4` per two fragments plus one 32-bit scale
+  load each, instead of three 32-bit loads per fragment.
+* **Matvec**: one aligned 16-byte load per 32-value chunk instead of four 4-byte loads of an unaligned block.
+
+### 358.2 Isolated GEMMs
+
+`harness/perf.sh` (NVFP4_GS; "sustained" = mean of 400 back-to-back launches, L2-warm for the small shapes; "best" = min of 5 after a 256 MB L2
+flush), µs, blocks → planar:
+
+| shape | rows | sustained | best |
+|---|---:|---:|---:|
+| gate / up dual [4096 → 12288] x 2 | 16 | 19.6 → 17.9 | 49.2 → 45.1 |
+| | 32 | 25.7 → 24.1 | 50.8 → 49.2 |
+| | 64 | 37.8 → 34.6 | 55.3 → 53.2 |
+| | 128 | 50.9 → 43.7 | 63.5 → 57.0 |
+| | 256 | 76.3 → 71.1 | 82.0 → 77.3 |
+| | 1,024 | 250.3 → 234.3 | 245.8 → 225.3 |
+| | 2,048 | 550.0 → 508.2 | 477.2 → 440.5 |
+| down [12288 → 4096] | 16 / 64 / 2,048 | 13.9 → 13.4 / 32.4 → 27.7 / 225.7 → 210.0 | 24.6 → 24.5 / 34.8 → 32.8 / 211.0 → 196.6 |
+| q / k / v [4096 → 6144] | 16 / 64 / 2,048 | 7.3 → 7.2 / 12.4 → 11.2 / 133.2 → 123.5 | 14.3 → 14.3 / 16.4 → 16.4 / 127.0 → 120.9 |
+| o [4096 → 4096] | 2,048 | 84.2 → 77.3 | 79.9 → 72.3 |
+
+vLLM's CUTLASS kernel (§348, same GPU): dual 409 / 381, down 212 / 220, q / k / v 114 / 119, o 76 / 80 — the gap of the dual shape shrinks from
+1.34x to 1.24x (sustained), o reaches parity. Tried and not kept: five stages with tensor copies (they fit now: 92 KB), 2-4 % slower than four
+at every prompt shape. A first `cp.async` form with one 8-byte scale copy per row per 128 values (as the activations do) was 1-2 µs slower than
+the blocks on the L2-warm decode tiles; the 16-byte copies of the tile's adjacent scales fixed that.
+
+Correctness: `harness/sweep.sh` builds every tile (16 x 32, 16 x 64 dual, 32 x 64, 64 x 64, 64 x 128 and 128 x 128 with tensor copies, 128 x 128
+`cp.async`), single and dual, NVFP4 and NVFP4_GS, in both layouts: all 24 pairs print the same error against the CPU reference (`sweep.txt`). The
+race check of §348 (`./g 4096`, 8 runs each, dual / single, NVFP4 / NVFP4_GS): the same result every run. `Fp4GemmTests.PlanarWeights` (new; 1-300
+rows, single and dual, N % 128 == 0 so the weights are repacked; the kernel dump shows every FP4 GEMM compiled with `F4_WP 1`): 22 / 22, the whole
+class 65 / 65 on CUDA. Up to 8 rows the matvec's 8-bit activations are off the exact activations' oracle by up to ~4 % of an output's RMS —
+the same values as on the blocks. With the FP4 GEMM moved out of reach (`SHARPLIGHT_NATIVE_FP4_MIN_ROWS=100000`, so the GEMMs on decoded weights
+read the planar types) the planar and block runs give identical outputs too. Greedy text (96 tokens after a 520-token prompt) is identical.
+
+### 358.3 Model
+
+2,048-row prompt step (BatchBench `--mixed 0+256x8 --profile 0`, two rounds, `prof/planar*.txt`): wall median 53.19 / 53.52 → 50.25 / 50.56 ms,
+GPU min 52.69 / 53.07 → 49.95 / 50.08 ms. FP4 GEMMs per step 39.9 → 37.2 ms: gate / up 21.2 → 19.9, down 9.6 → 8.8, q / k / v 5.85 → 5.5, o 3.28 → 3.05.
+
+Batched decode steps (BatchBench `--mixed 1+0,16+0,64+0`, wall median ms, two rounds, `prof/dec*.txt`): 1 row 4.57 / 4.58 → 4.35 / 4.38,
+16 rows 5.48 / 5.47 → 5.14 / 5.15, 64 rows 7.59 / 7.60 → 7.15 / 7.11.
+
+`bench/s42_gap.sh` (tok/s, median of 5, two rounds, `gap/`):
+
+| | pp512 | pp2048 | pp8192 | tg (depth 512 / 2,048 / 8,192) |
+|---|---:|---:|---:|---:|
+| blocks (`SHARPLIGHT_FP4_PLANAR=0`) | 33,567 / 33,492 | 35,099 / 34,958 | 25,745 / 25,609 | 213.9 / 207.7 / 193.5 |
+| planar | 35,485 / 35,237 | 37,053 / 36,749 | 26,737 / 26,505 | 223.3 / 216.7 / 201.4 |
+| vLLM 0.33 CUTLASS (§348) | 30,448 | 42,976 | 33,670 | 128 / - / 124 |
+
+Prefill at 2,048 tokens is 0.86x of vLLM's (0.79x in §348; this session's blocks runs reach 35.0k against §348's 34.0k).
+
+### 358.4 What is left
+
+The dual shape is still 1.24x of CUTLASS: its ablation in §348.3 put both the copies and the fragment loads / MMAs above CUTLASS's whole kernel.
+Open: the tile count tail (2,048 x 12,288 dual = 3,072 tiles over 188 SMs = 16.3 waves; stream-K or a wider tile now that stages are 18 KB),
+the activations' decode-tile scale copies (still one 8-byte copy per row per 128 values; the weights' 16-byte form applies), and the NVFP4_GS
+group's unused 128 · (K / 16 − 4) bytes (the layout keeps the source's size; freeing them would save 10 % of NVFP4_GS weight memory).
+
+### 358.5 Reproduce
+
+```bash
+export CUDA_VISIBLE_DEVICES=0 M=~/models/hfsnap/Qwen3-8B-FP4
+dotnet build samples/Sharplight.Cli -c Release && dotnet build bench/BatchBench -c Release   # stale CLI builds run the old engine
+SL_ARGS="--provider cuda" bench/s42_gap.sh out/on q8nvfp4 sharplight $M
+SL_ARGS="--provider cuda --toggle SHARPLIGHT_FP4_PLANAR=0" bench/s42_gap.sh out/off q8nvfp4 sharplight $M
+bench/BatchBench/bin/Release/net11.0/BatchBench $M --provider cuda --slots 64 --ctx 512 --batch 2048 --modes greedy --reps 10 --text \
+  --mixed 0+256x8 --profile 0 --profile-top 20 --toggle SHARPLIGHT_FP4_PLANAR=1   # and =0; decode: --ctx 1024 --reps 20 --mixed 1+0,16+0,64+0
+# isolated (replace <tree> in harness/wrap_*.cu first; nvcc of CUDA 12.8+, PATH=~/.local/cuda-13.2/bin:$PATH on fedora-blackwell)
+cd bench/results/s1188/harness && NVFLAGS="-ccbin g++-15" ./sweep.sh && NOCHECK=1 NVFLAGS="-ccbin g++-15" ./perf.sh
+```

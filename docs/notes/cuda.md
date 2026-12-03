@@ -27,7 +27,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   layout (groups of 128 rows: K-contiguous codes, a 1 KB scale block per 128 values, row scales; `quantize_fp4.cu` writes it, every FP4 form reads
   it) and 96-byte weight boxes over the unchanged blocks (112-byte rows copy at 5.5 TB/s: partial sectors). **Any tensor-copy ring of three or more
   stages needs `fence.proxy.async.shared::cta` before the consumers' empty-barrier arrive** (without it stale K steps were read now and then;
-  check a pipeline change with repeated runs at 4,096 rows, `bench/results/s1125/harness`). The RTX PRO 6000 Max-Q hits its 300 W cap in these
+  check a pipeline change with repeated runs at 4,096 rows, `bench/results/s1125/harness`). #1188 (§358): dense NVFP4 weights in the planar
+  128-row groups (`WeightRepack.Nvfp4Planar` / `Nvfp4GsPlanar`, types `nvfp4p` / `nvfp4p_gs`, `F4_WP`); every kernel that may read such a weight
+  decodes it (FP4 GEMM, `mmvq`, `load8`, `load16h`), so a new NVFP4 reader must handle `FMT_NVFP4P*` too or the weight must fail
+  `NativeFp4PlanarWeight` (`bench/results/s1188/harness`: `sweep.sh` = every tile planar vs blocks, `perf.sh`). The RTX PRO 6000 Max-Q hits its 300 W cap in these
   GEMMs (SM clock 2.2 → 1.33 GHz): compare kernels there by cold "best" and sustained both, and prefer the 5090 for issue-rate questions. Copy rules measured on the RTX 5090 (`bench/results/s1106/micro/`): TMA box rows of 16 / 32 / 80 bytes copy at
   1.8 / 3.7 / 4.2 TB/s against 7.3 for 64-, 128- or 160-byte rows on 32-byte boundaries (keep boxes record-wide, never a separate 16-byte
   scale box); `cp.async` of one 16-byte half of each 32-byte sector moves 1.9 TB/s of useful bytes against 7.0 for whole sectors. Without

@@ -39,6 +39,41 @@ public sealed class Fp4GemmTests
             what: $"T={t}");
     }
 
+    public static IEnumerable<object[]> PlanarCases()
+    {
+        foreach (var fmt in new[] { "nvfp4", "nvfp4_gs" })
+        {
+            foreach (var t in new[] { 1, 3, 8, 9, 16, 17, 33, 64, 65, 200, 300 })
+            {
+                yield return [fmt, t];
+            }
+        }
+    }
+
+    /// <summary>
+    /// <see cref="ExactActivations"/> with a row count divisible by 128: on CUDA with <c>block_scaled_fp4</c> the weights are stored in the
+    /// planar 128-row groups (<c>WeightRepack.Nvfp4Planar</c>, #1188), read by the integer-dot matvec (up to 8 rows), every tile of the FP4
+    /// GEMM (<c>F4_WP</c>) and, gate / up, its dual store. Up to 8 rows the matvec quantizes the activations to 8 bits per 32 values, which
+    /// these activations do not survive exactly: up to about 4 % of an output's RMS (the same results as on the stored blocks), so there the
+    /// bound adds 8 % of the RMS; a wrong layout or scale is off by the order of the outputs.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(PlanarCases))]
+    public void PlanarWeights(string fmt, int t)
+    {
+        const int K = 1280;
+        const int N = 384;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        var type = DataType.Get(fmt);
+        tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", type, 1f, N, K)));
+        var gate = tg.B.MatMul(x, tg.RandW("wg", type, 0.2f, 256, K));
+        var up = tg.B.MatMul(x, tg.RandW("wu", type, 0.2f, 256, K));
+        tg.B.Output("z", tg.B.Mul(tg.B.Silu(gate), up));
+        Diff.Check("Fp4Gemm.planar." + fmt, tg.B.Build(), new Step(t, 0, (x, ExactFp4(t, K, 19))), atol: Atol(fmt) * 6, rtol: Rtol(fmt), maxTokens: 300,
+            what: $"T={t}", rmsTol: t <= 8 ? 8e-2 : OtherPathsRmsTol());
+    }
+
     /// <summary>The gate / up pair with SiLU · mul in the FP4 GEMM's dual store, on exactly representable activations.</summary>
     [Theory]
     [InlineData("nvfp4", 12)]

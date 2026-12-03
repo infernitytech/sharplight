@@ -10,6 +10,12 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+CUDA NVFP4 weights in a planar layout (#1188, docs/benchmarks.md section 358): on Blackwell (`block_scaled_fp4`), dense NVFP4 / NVFP4_GS
+  matrices are repacked at upload into 128-row groups of K-contiguous codes and a scale plane, the layout of the FP4 activations. Weight
+  tiles of the FP4 GEMM cost 72 instead of 96 bytes per row per 128 values and take `ldmatrix`; the decode matvec reads aligned codes. Same
+  memory, bit-identical results. Qwen3-8B-FP4 on the RTX PRO 6000: 2,048-row prompt step 53.2 → 50.3 ms, prefill +4-6 %, decode (1 / 16 /
+  64 rows) −5 / −6 / −6 % per step. `SHARPLIGHT_FP4_PLANAR=0` keeps the stored blocks.
+
 Metal few-row matmuls, per-block form round 2 (#949, docs/benchmarks.md section 357): `matvec_mma` builds half A fragments from the raw quants
   now also in its one-tile form (3-8 rows) for Q4_0 and Q4_K. Q4_K folds its 6-bit sub-block scales into the fragments, so one tile covers a
   sub-block pair. Q4_0's 4-row steps run this kernel instead of the single-row bucket, which keeps 3 rows. Q8_0 weights that are not repacked

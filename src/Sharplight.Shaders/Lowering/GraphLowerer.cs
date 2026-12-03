@@ -595,6 +595,11 @@ internal sealed partial class GraphLowerer
             wb.Repack = WeightRepack.Mxfp4Split;
             wb.RepackRowElements = w.Shape[-1].Fixed;
         }
+        else if (NativeFp4PlanarWeight(v))
+        {
+            wb.Repack = w.Type == DataType.NVFP4_GS ? WeightRepack.Nvfp4GsPlanar : WeightRepack.Nvfp4Planar;
+            wb.RepackRowElements = w.Shape[-1].Fixed;
+        }
         else if (NativeFp8GroupedWeight(v))
         {
             wb.Repack = Fp8BlockScaled || DiagnosticSwitches.Fp8Ue8m0WeightsOnly ? WeightRepack.Fp8B128GroupedUe8m0 : WeightRepack.Fp8B128Grouped;
@@ -656,6 +661,10 @@ internal sealed partial class GraphLowerer
                 else if (wb.Repack is WeightRepack.Fp8B128Grouped or WeightRepack.Fp8B128GroupedUe8m0)
                 {
                     r = r with { Type = ShaderTypes.F8E4M3_B128G };
+                }
+                else if (wb.Repack is WeightRepack.Nvfp4Planar or WeightRepack.Nvfp4GsPlanar)
+                {
+                    r = r with { Type = wb.Repack == WeightRepack.Nvfp4GsPlanar ? ShaderTypes.NVFP4P_GS : ShaderTypes.NVFP4P };
                 }
                 else if (wb.Repack == WeightRepack.Bf16ToF16)
                 {

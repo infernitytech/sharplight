@@ -186,7 +186,7 @@ internal sealed partial class GraphLowerer
     private static readonly HashSet<DataType> s_intDotBlockFormats =
     [
         DataType.Q8_0, DataType.Q4_0, DataType.Q5_0, DataType.IQ4_NL, DataType.MXFP4, ShaderTypes.MXFP4R,
-        DataType.Q4Z_G32, DataType.Q4Z_G128, DataType.Q8Z_G32, DataType.Q8Z_G128, DataType.NVFP4, DataType.NVFP4_GS,
+        DataType.Q4Z_G32, DataType.Q4Z_G128, DataType.Q8Z_G32, DataType.Q8Z_G128, DataType.NVFP4, DataType.NVFP4_GS, ShaderTypes.NVFP4P, ShaderTypes.NVFP4P_GS,
     ];
 
     /// <summary>
