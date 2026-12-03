@@ -101,12 +101,6 @@ internal sealed record LoadSettings
     /// </summary>
     public bool Fp4Activations { get; init; } = true;
 
-    /// <summary>When the floor of the engine's load-adaptive step budget applies, or null for the engine's default (several slots only).</summary>
-    public StepFloorPolicy? StepFloor { get; init; }
-
-    /// <summary>Rows per sequence holding a slot that the adaptive step budget allows, or null for the engine's default (several slots only).</summary>
-    public int? StepRowsPerSequence { get; init; }
-
     /// <summary>What happens to new requests when the KV cache is full, or null for the engine's default, queueing (several slots only).</summary>
     public KvAdmissionPolicy? KvAdmission { get; init; }
 

@@ -102,8 +102,8 @@ range, frame limit, frame-rate resampling, scaling) and decodes the audio track 
 
 The FFmpeg libraries (avutil, swresample, swscale, avcodec, avformat, avfilter of FFmpeg 9.0) are built by `native/ffmpeg/build.sh` (LGPL
 only, see `src/Sharplight.Video/THIRD-PARTY-NOTICES.md`), shipped as `runtimes/<rid>/native/` assets for win-x64, win-arm64, linux-x64,
-linux-arm64 and osx-arm64, and loaded by full path (`BundledFfmpeg`; `SHARPLIGHT_FFMPEG_DIR` points at another build of the same major
-versions). A system FFmpeg is never used.
+linux-arm64 and osx-arm64, and loaded by full path (`BundledFfmpeg`; `SharplightVideoOptions.FfmpegDirectory`, else `SHARPLIGHT_FFMPEG_DIR`, points at another build
+of the same major versions; FFmpeg loads once per process, so set it before the first encoder or decoder). A system FFmpeg is never used.
 
 All registrations are idempotent. Options are Microsoft.Extensions.Options with settable properties (`TaskLoadOptions`,
 `LlmLoadOptions`, `SpanScorerLoadOptions`, `VulkanProviderOptions`, `HuggingFaceImportOptions`, `TorchCheckpointOptions`, `SharplightServerOptions`, ...), so they
@@ -818,45 +818,41 @@ has settable properties, so it binds from configuration like every options class
 
 ## 2. Generate
 
-The simplest path is one sequence: an `InferenceSession` holds the context (KV cache), a `Generator` runs the sampling loop.
-Generation is a lazy iterator; successive calls continue the same context.
+One sequence at a time: `LlmModel.CreateTextGenerator()` returns an `ITextGenerator` (the text-generation task client, also resolved from
+the container with `services.AddTextGenerator(...)`). Each call starts from an empty context. The low-level single-sequence types
+behind it (`InferenceSession` with its raw logits, `Generator`) are internal since #1093.
 
 ```csharp
-using var session = model.CreateSession();
-var generator = new Generator(session, model.Tokenizer);
+using var generator = model.CreateTextGenerator();
 var options = new TextGenerationOptions
 {
     MaxTokens = 128,
     Sampling = new SamplingOptions { Temperature = 0.7f, TopP = 0.95f, Seed = 42 },   // defaults: the model's distribution; SamplingOptions.Greedy = arg-max
     StopStrings = ["\n\n"],
 };
-foreach (var token in generator.Generate("The capital of France is", options))
+await foreach (var token in generator.GenerateStreamingAsync("The capital of France is", options))
 {
     Console.Write(token.Text);
 }
 
-Console.WriteLine($"{generator.LastStats!.DecodeTokensPerSecond:F1} tok/s");
+var result = await generator.GenerateAsync("The capital of France is", options);
+Console.WriteLine($"{result.Stats?.DecodeTokensPerSecond:F1} tok/s");
 ```
 
-Images: create the session on `WellKnown.DecodeMultimodalGraph`, pass a `VisionEncoder` to the generator and give the prompt
-one image placeholder per image.
-
-```csharp
-using var vision = model.CreateVisionEncoder();
-using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
-var generator = new Generator(session, model.Tokenizer, vision);
-var image = new ImageInput(width, height, rgbBytes);          // Sharplight.Vision
-foreach (var token in generator.Generate(promptWithImagePlaceholder, [image], options)) { /* ... */ }
-```
+Images and audio go through the engine and the chat layer (section 3): `LlmModel.CreateEngine` loads the vision and audio towers with the
+decoder (`ChatModelOptions.ImageInput` / `AudioInput`), and `ModelService` takes image and audio parts in chat messages.
 
 ## 3. Serve many requests: the engine
 
 `InferenceEngine` is a continuous-batching scheduler. It owns a batch decoder (several sequence slots advanced in one forward
 pass), admits requests from any thread, shares cached prompt prefixes between them and streams results. Use it instead of
-sessions whenever more than one caller is involved.
+a text generator whenever more than one caller is involved. `LlmModel.CreateEngine(ChatModelOptions)` builds it: `Slots`, the paged KV
+cache (`KvCacheTokens`, `KvStateSnapshots`, `KvWindowSlots`), the scheduler settings (`Engine`, an `EngineOptions`), speculative decoding
+(`MtpDraftTokens`, `NgramDraftTokens`), decode micro-batches and image / audio input; it is the same engine a hosted chat model serves. The
+batch decoders, their KV-block interface and the engine's constructors are internal (#1093). Dispose the engine before the model.
 
 ```csharp
-using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 4), model.Tokenizer);
+using var engine = model.CreateEngine(new ChatModelOptions { Slots = 4 });
 
 var request = new GenerationRequest
 {
@@ -890,11 +886,11 @@ CUDA results that leave the context unusable: 46, 214, 700, 702, 714-719, 999). 
 On top of the engine, `ModelService` is the chat layer: it renders messages and tools through the chat template, parses
 reasoning blocks and tool calls out of the output (`ToolCallFormats`, picked from the chat template: Hermes / Qwen `<tool_call>`,
 Mistral `[TOOL_CALLS]`, Llama 3 `<|python_tag|>`, Gemma 4 `<|tool_call>call:name{...}<tool_call|>` with arguments in Gemma 4's
-own notation, converted to JSON by `Gemma4Values`) and returns typed events. Gemma 4 may start a call inside its open thought
+own notation, converted to JSON) and returns typed events. Gemma 4 may start a call inside its open thought
 channel: the call's start marker then ends the reasoning (`ReasoningMarkers.EndsAtToolCall`).
 
 ```csharp
-var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen3" });
+var service = new ModelService(engine, new ModelServiceOptions { ModelName = "qwen3" });   // the model's chat template comes with the engine
 var result = await service.Submit(new ChatRequest
 {
     Messages = [new ChatTurn("system", "Answer briefly."), new ChatTurn("user", "Name three primary colours.")],
@@ -921,7 +917,7 @@ generated text on `GenerationChunk` / `GenerationResult` / `ChatEvent` / `ChatCh
 Every engine step has a token budget (`EngineOptions.MaxBatchTokens`, default the decoder's batch size): decoding sequences
 get their rows first, prompts fill the rest in chunks of at most `PrefillChunk` rows, so a long prompt never stalls running
 streams for more than one step (chunked prefill). Queued requests are admitted by `Priority`, then by fair share: among
-equal priorities the `Tenant` with the least recent usage (tokens, decaying with `FairShareHalfLife`) goes first. A
+equal priorities the `Tenant` with the least recent usage (tokens, decaying with a 60 s half-life) goes first. A
 cancelled request (token or client disconnect) frees its slot at the next step boundary. `MinTokens` suppresses end-of-
 generation and stop tokens until reached; `StopAtEog = false` generates through them (benchmarks).
 
@@ -951,7 +947,8 @@ anyOf / oneOf, local `$ref`, array items; bounds and patterns are not enforced).
 
 ### Speculative decoding
 
-`EngineOptions.Speculator` proposes draft tokens that the target model verifies in one multi-row forward pass; a draft token
+`ChatModelOptions.MtpDraftTokens` / `NgramDraftTokens` turn on speculative decoding for `LlmModel.CreateEngine` and hosted models (the
+speculators themselves are internal since #1093; custom speculators are not supported). A speculator proposes draft tokens that the target model verifies in one multi-row forward pass; a draft token
 is kept while it equals what the target samples at that position. That is speculative rejection sampling for a point draft
 (accept with probability p(draft), else sample from p without the draft), so greedy output is token-identical and sampled
 output is distributed exactly as without speculation. Numerically, a speculative target decoder computes its verification steps
@@ -963,11 +960,12 @@ one such as 516 tokens at `MaxBatchTokens` 512 with k = 3, or the uncached rest 
 session's logits too; until #794 such chunks took the row-invariant kernels, and the logits from there on differed in the last bits
 (#536: up to 0.19-0.25 on Qwen3-0.6B Q8_0 / Q4_K_M on CUDA). The cost is a second lowering of the target's segments at load
 (the plain form's launches run over the same weights, states and activation arena). `SHARPLIGHT_ROW_INVARIANT_STEPS=0` keeps
-one form, row-invariant for every step. Two speculators exist:
+one form, row-invariant for every step. Two speculators exist (`MtpDraftTokens` takes the draft head where the model has one, else
+`NgramDraftTokens` the n-gram drafts):
 
-- `NgramSpeculator` drafts by prompt lookup (continuations of the last n-gram earlier in the context), which pays off for
+- The n-gram speculator (`NgramDraftTokens`) drafts by prompt lookup (continuations of the last n-gram earlier in the context), which pays off for
   edits, code and quoting.
-- `MtpSpeculator` (`LlmModel.CreateMtpSpeculator(slots, draftTokens)`, when `LlmModel.HasDraftHead`) runs the model's own
+- The draft-head speculator (`MtpDraftTokens`, when `LlmModel.HasDraftHead`) runs the model's own
   multi-token-prediction head (the `mtp_draft` graph that adapters build from MTP / NextN layers, see `MtpDraftHead`): its
   own multi-sequence decoder with one attention layer and KV cache per MTP layer, fed the target's hidden states
   (`ISpeculator.UsesHiddenStates`, `Observe`; the decoder captures them through `IBatchDecoder.CaptureHiddenStates` /
@@ -983,9 +981,8 @@ every verification row is sampled (greedy or from the sequence's seeded stream a
 and the step reads back one token and log-probability per row instead of logits rows. The decoder downloads hidden states
 only for the rows the draft head asks for (`HiddenStates(input, rows)`), and not at all when nothing captures them.
 
-The decoder must be created with room for the verification rows and the drafts
-(`CreateBatchDecoder(slots, maxLogitsRows: ..., draftTokens: k)`; `ChatModelOptions.Speculator` / `MtpDraftTokens` do that
-for hosted models). Attention-only models roll back any number of rows by truncation; models with recurrent state (gated
+The decoder is created with room for the verification rows and the drafts (`ChatModelOptions.MtpDraftTokens` /
+`NgramDraftTokens` size it). Attention-only models roll back any number of rows by truncation; models with recurrent state (gated
 delta nets, Mamba, RWKV, short convs) get their recurrent ops compiled in rollback form for `k + 1` rows
 (`Graph.RecurrentRollback`, `IBatchDecoder.MaxSpeculativeRows`): a speculative run records its per-row op inputs and leaves
 the state at the run start, `Truncate` picks how many rows to keep, and the slot's next run replays them inside the same
@@ -1418,9 +1415,10 @@ loaded straight from their files, graphs built in code (tests), and kernel devel
 changed kernels compile again). Device code a host made for such a model can be kept there with `ArtifactStore.Add(deviceCodeSet)`.
 Every entry file holds its key and a SHA-256, and every descriptor must hash to its directory name, so damaged, foreign or stale
 entries are ignored rather than trusted. Writes are atomic, several processes can share the store, and it is size capped
-(least recently used entries are evicted past 2 GiB). `SHARPLIGHT_COMPILATION_CACHE=<dir>` moves the store, `=off` turns it off,
-and per device `DeviceOptions.KernelCacheDirectory` picks the directory and `DeviceOptions.UseCompilationCache = false` turns it
-off.
+(least recently used entries are evicted past 2 GiB). It lives in the storage layout (`StorageLayout.ArtifactsDirectory`, or the
+layout in `DeviceOptions.Storage`); per device `DeviceOptions.KernelCacheDirectory` picks another directory and
+`DeviceOptions.UseCompilationCache = false` turns it off (`ArtifactStore.For` has the precedence). `SHARPLIGHT_COMPILATION_CACHE=<dir>` / `=off`
+stays a process override of the process's own layout (CI, measurements).
 
 ```csharp
 var options = new DeviceOptions { KernelCacheDirectory = "/data/sharplight-artifacts" };  // or leave it null: the storage layout's store
@@ -1434,7 +1432,7 @@ foreach (var set in store?.ArtifactSets ?? [])
 
 ## Conventions
 
-- Types that own device memory or threads (`LlmModel`, `TaskModel`, every task client, `InferenceSession`, `InferenceEngine`,
+- Types that own device memory or threads (`LlmModel`, `TaskModel`, every task client, `InferenceEngine`,
   `ModelHost`, `VisionEncoder`) are `IDisposable`; dispose them in reverse order of creation (a
   service container does that for the clients and models it created).
 - `InferenceEngine`, `ModelHost`, and `ModelService` are thread-safe (task clients serialize their requests). Sessions, generators and
@@ -1443,21 +1441,44 @@ foreach (var set in store?.ArtifactSets ?? [])
   Microsoft.Extensions.Options: `TaskLoadOptions` and its kind-specific subclasses `LlmLoadOptions`,
   `SpanScorerLoadOptions`, plus `AdapterOptions`, the provider and importer options and `SharplightServerOptions`.
   Only `Devices` is required (checked when the model is compiled or loaded).
+- Collections on options: a settable options class has `ISet<string> DisabledFeatures { get; set; }` (`DeviceOptions`,
+  `KnownDeviceOptions`, `TaskLoadOptions`), initialized empty and case-insensitive; an immutable record has
+  `IReadOnlySet<string> DisabledFeatures { get; init; }` (`CompileOptions`, `PrecompileOptions`). The hosting JSON shapes keep lists.
+- Execution providers have one shape (#1091): a single constructor `XxxProvider(XxxProviderOptions? options = null)` (what
+  `services.AddXxxProvider(o => ...)` calls), a `public const string ProviderName` (`cpu`, `vulkan`, `cuda`, `metal`), and
+  provider-specific compile stages and capability queries only through the Core interfaces (`IExecutionProvider.CompletePortableCodeAsync` /
+  `SupportsWeightType`, `IOfflineDeviceCodeCompiler`). Which GPUs a provider lists is an `Include*` switch named after the kind it adds:
+  `VulkanProviderOptions.IncludeIntegrated` / `CudaProviderOptions.IncludeIntegrated` (default true), `MetalProviderOptions.IncludeDiscrete`
+  (default false: Apple silicon only); `VulkanProviderOptions.VisibleDevices` pins enumeration indices.
+  Device-level choices are typed `DeviceOptions` properties: `Threads` (CPU; overrides `CpuProviderOptions.Threads`, the provider's
+  default), `MemoryBudget`, `SubmissionBudget`, `ConcurrentWorkgroups`, `SubgroupSize` / `MaxSharedMemoryBytes` (Vulkan diagnostics), the
+  kernel store (`UseCompilationCache`, `KernelCacheDirectory`, `Storage`, in that precedence, see `ArtifactStore.For`), `DisabledFeatures`
+  and `MemoryLimits`.
+- Native libraries are located by options (#1091), with the old variable as the fallback: `VulkanProviderOptions.LibraryPath`
+  (`SHARPLIGHT_VULKAN_LIBRARY`, macOS / Android), `CudaProviderOptions.RuntimeDirectory` / `BlasDirectory` (`SHARPLIGHT_CUDA_RUNTIME_DIR` /
+  `SHARPLIGHT_CUDA_BLAS_DIR`), `SharplightVideoOptions.FfmpegDirectory` (`SHARPLIGHT_FFMPEG_DIR`), `NativeAudioDeviceOptions.LibraryPath`
+  (`SHARPLIGHT_AUDIO_LIBRARY`). The loaders are process-wide and load once: an option takes effect when the provider / codec that carries it
+  is created before the first load, and a different value afterwards throws `InvalidOperationException`.
 - Failures that a caller can act on are typed exceptions: `EngineException` and its subclasses for admission, `ModelHostException`
   and its subclasses for hosting, `DeviceOutOfMemoryException` (an `OutOfMemoryException`) when a device has no memory left after
   every fallback.
 - Feature toggles (#491): the engine's diagnostic, tuning and A/B switches (`SHARPLIGHT_NO_DUAL`, `SHARPLIGHT_CPU_INT_GEMM`, ...,
   documented on each project's `DiagnosticSwitches`) are process-wide and read through `Sharplight.Runtime.FeatureToggles`. Hosts set
   them process-wide — `SharplightHostingOptions.FeatureToggles` (`"featureToggles": { "NO_DUAL": "1" }` in the hosting JSON / configuration
-  section), `DeviceOptions.FeatureToggles` (applied when a provider opens the device) or `FeatureToggles.Set` at startup; names may leave
-  out the `SHARPLIGHT_` prefix. Per-model options carry no toggles (#1081: `TaskLoadOptions.FeatureToggles` is gone — a second model with
-  other values could only fail). On / off toggles parse through `FeatureToggles.ReadBool` (`1` / `true` / `on` / `yes`, `0` / `false` /
-  `off` / `no`).
+  section) or `FeatureToggles.Set` / `Apply` at startup; names may leave out the `SHARPLIGHT_` prefix. Options carry no toggles (#1081:
+  `TaskLoadOptions.FeatureToggles`, #1091: `DeviceOptions.FeatureToggles` are gone — a second model or device with other values could only
+  fail). Reading is engine-internal (#1091: `Read`, `Peek`, `Normalize`, `Prefix` are internal; `FeatureToggles.ParseAssignment(name + "=").Key`
+  gives a canonical name); every on / off toggle parses the same way (`1` / `true` / `on` / `yes`, `0` / `false` / `off` / `no`) and numeric
+  toggles ignore malformed values instead of throwing.
   A value set from code wins over the environment variable of the same name, which remains the fallback. Most toggles are read once,
   so changing one that was already read to another value throws `InvalidOperationException` instead of being ignored.
   `FeatureToggles.InEffect` lists the toggles read with a value.
   Choices made per model or deployment are typed properties instead (#493), with the toggle of the same meaning only as a process-wide
   measurement override: `DeviceOptions.Threads` (CPU kernel threads; `SHARPLIGHT_CPU_THREADS` is the default for devices opened without it),
+  `DeviceOptions.SubmissionBudget` / `ConcurrentWorkgroups` (`SHARPLIGHT_SUBMISSION_BUDGET_MS` / `SHARPLIGHT_CONCURRENT_WORKGROUPS`),
+  `VulkanProviderOptions.EnableValidation` / `VisibleDevices` (`SHARPLIGHT_VK_VALIDATION` / `SHARPLIGHT_VK_DEVICES`), the native library
+  locations above, the kernel store (`StorageLayout` + `DeviceOptions.UseCompilationCache`; `SHARPLIGHT_COMPILATION_CACHE=<dir>|off` relocates
+  or disables the store of the process's own layout),
   `TaskLoadOptions.MatrixPrecision` `Strict` / `Fast` / `Full` / `Reduced` (`SHARPLIGHT_MATRIX_PRECISION`; the one precision knob,
   #1081, with the precedence of the rest in its documentation), `.Experts` (`ExpertOptions`: `.ReadDepth` `SHARPLIGHT_EXPERT_READ_DEPTH`,
   `.PredictionLayers` 0 / 1 / 2 `SHARPLIGHT_EXPERT_PREDICT` / `_PREDICT_AHEAD`, `.Reader` `SHARPLIGHT_EXPERT_READER`, `.CachePolicy`
@@ -1467,8 +1488,9 @@ foreach (var set in store?.ArtifactSets ?? [])
   (`SHARPLIGHT_FRAGMENTATION_CHECK`), `.Adapter.OptimizeGraphs` (`SHARPLIGHT_NO_GRAPH_OPT`), `.AudioFeatureExtraction` `Auto` / `Host` /
   `Graph` (speech recognizers' log-mel front end, `SHARPLIGHT_AUDIO_FEATURES=auto|host|graph`, #752; `Auto`, the default, is the graph on
   CUDA, #817), next to `DeviceReserveBytes`,
-  `RecurrentStateType` (`SHARPLIGHT_RECURRENT_STATE`), `LlmLoadOptions.DeviceSampling` and `EngineOptions.StepFloor` / `KvAdmission` /
-  `TileAwarePrompts` / `BatchTokensPerSequence`. The overrides are read in one internal place (`ProcessOverrides`) when a load resolves
+  `RecurrentStateType` (`SHARPLIGHT_RECURRENT_STATE`), `LlmLoadOptions.DeviceSampling` and `EngineOptions.KvAdmission` (the step-floor, rows-per-sequence,
+  tile-aware and shape-bucket switches are toggles only since #1093: `SHARPLIGHT_STEP_FLOOR_WAVES`, `SHARPLIGHT_STEP_ROWS_PER_SEQUENCE`,
+  `SHARPLIGHT_STEP_TILE_AWARE`, `SHARPLIGHT_STEP_SHAPE_BUCKETS`). The overrides are read in one internal place (`ProcessOverrides`) when a load resolves
   its settings or `CompiledModel.Compile` runs, never in option initializers.
   Where loads are configured (#497, #1081): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full` /
   `reduced`), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserve`, `splitFromLayers`, ...) and the host-wide

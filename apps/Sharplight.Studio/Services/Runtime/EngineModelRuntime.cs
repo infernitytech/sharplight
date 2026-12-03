@@ -8,7 +8,6 @@ using Sharplight.Llm.Embeddings;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
-using Sharplight.Llm.Serving.Speculative;
 using Sharplight.Runtime;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Threading;
@@ -461,7 +460,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
         TextEmbeddingLoadDefaults.Apply(options);
         options.ModelPath = request.Path;
         options.Devices = [.. slots];
-        options.DisabledFeatures = disabled;
+        options.DisabledFeatures.UnionWith(disabled);
         options.MatrixPrecision = request.Settings.MatrixPrecision;
         options.Adapter.PackageGraphs = request.Settings.PackageGraphs;
         options.Log = LoadLog(model.OnLoadMessage);
@@ -540,11 +539,9 @@ internal sealed class EngineModelRuntime : IModelRuntime
             Engine = new EngineOptions
             {
                 RequestFinished = finished => OnRequestFinished(id, device, finished),
-                StepFloor = settings.StepFloor ?? defaults.StepFloor,
-                BatchTokensPerSequence = settings.StepRowsPerSequence is > 0 and var rows ? rows : defaults.BatchTokensPerSequence,
                 KvAdmission = settings.KvAdmission ?? defaults.KvAdmission,
             },
-            Speculator = settings.NgramDraftTokens > 0 ? _ => new NgramSpeculator(settings.NgramDraftTokens) : null,
+            NgramDraftTokens = settings.NgramDraftTokens,
             MtpDraftTokens = settings.MtpDraftTokens,
             Service = new ModelServiceOptions { DefaultMaxTokens = 0, ImageDecoder = ChatRequestMapper.DecodeImage },
             // A chat audio tower (the request's audio auxiliary, or the one the importer finds beside the GGUF) is loaded for audio parts.

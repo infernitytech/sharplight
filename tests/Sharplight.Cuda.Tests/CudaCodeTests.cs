@@ -132,11 +132,11 @@ public sealed class CudaCodeTests
         var provider = new CudaProvider();
         var profile = Profile(computeCapability);
         var noStore = new DeviceOptions { UseCompilationCache = false };
-        Assert.True(provider.CanCompileDeviceCodeFor(profile));
+        Assert.True(((IOfflineDeviceCodeCompiler)provider).CanCompileDeviceCodeFor(profile));
         var portableOnly = await provider.CompilePortableAsync(new PortableCompilationRequest(profile, Workload) { DeviceOptions = noStore },
             TestContext.Current.CancellationToken);
 
-        var sets = await provider.CompileWithDeviceCodeAsync(new PortableCompilationRequest(profile, Workload) { DeviceOptions = noStore },
+        var sets = await ((IOfflineDeviceCodeCompiler)provider).CompileWithDeviceCodeAsync(new PortableCompilationRequest(profile, Workload) { DeviceOptions = noStore },
             TestContext.Current.CancellationToken);
 
         Assert.Equal(portableOnly.Id, sets.Portable.Id);
@@ -155,13 +155,13 @@ public sealed class CudaCodeTests
         Assert.False(CudaCodeGenerator.CreateArchCubinTarget("cuda", computeCapability == 89 ? 86 : 89, null).Matches(device.Descriptor));
 
         // PTX stored alone is compiled again for its cubins; PTX stored with them is reused as it is.
-        var again = await provider.CompileWithDeviceCodeAsync(new PortableCompilationRequest(profile, Workload)
+        var again = await ((IOfflineDeviceCodeCompiler)provider).CompileWithDeviceCodeAsync(new PortableCompilationRequest(profile, Workload)
         {
             DeviceOptions = noStore,
             Stored = new MemoryStore([portableOnly.ToArtifactSet()]),
         }, TestContext.Current.CancellationToken);
         Assert.Equal(device.Entries.Keys.Order(StringComparer.Ordinal), again.DeviceCode.Entries.Keys.Order(StringComparer.Ordinal));
-        var reused = await provider.CompileWithDeviceCodeAsync(new PortableCompilationRequest(profile, Workload)
+        var reused = await ((IOfflineDeviceCodeCompiler)provider).CompileWithDeviceCodeAsync(new PortableCompilationRequest(profile, Workload)
         {
             DeviceOptions = noStore,
             Stored = new MemoryStore([sets.Portable.ToArtifactSet(), device.ToArtifactSet()]),
@@ -178,7 +178,7 @@ public sealed class CudaCodeTests
         var options = new DeviceOptions { UseCompilationCache = false };
         options.DisabledFeatures.Add(DeviceFeatures.KernelBinaries);
 
-        var sets = await provider.CompileWithDeviceCodeAsync(new PortableCompilationRequest(Profile(89), Workload) { DeviceOptions = options },
+        var sets = await ((IOfflineDeviceCodeCompiler)provider).CompileWithDeviceCodeAsync(new PortableCompilationRequest(Profile(89), Workload) { DeviceOptions = options },
             TestContext.Current.CancellationToken);
 
         Assert.NotEmpty(sets.Portable.Entries);

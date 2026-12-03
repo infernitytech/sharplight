@@ -37,7 +37,7 @@ internal static class HostingOptionsBuilder
         foreach (var (name, value) in settings.Runtime.FeatureToggles ?? new Dictionary<string, string>())
         {
             // The file may spell the same toggle without its prefix.
-            foreach (var other in options.FeatureToggles.Keys.Where(key => FeatureToggles.Normalize(key) == name).ToList())
+            foreach (var other in options.FeatureToggles.Keys.Where(key => FeatureToggles.IsValidName(key) && FeatureToggles.ParseAssignment(key + "=").Key == name).ToList())
             {
                 options.FeatureToggles.Remove(other);
             }
@@ -119,8 +119,6 @@ internal static class HostingOptionsBuilder
         ApplyExperts(defaults.Experts ??= new(), runtime);
         defaults.StepTokens = settings.StepTokens ?? defaults.StepTokens;
         defaults.MinStepTokens = settings.MinStepTokens ?? defaults.MinStepTokens;
-        defaults.StepFloor = settings.StepFloor ?? defaults.StepFloor;
-        defaults.StepRowsPerSequence = settings.StepRowsPerSequence ?? defaults.StepRowsPerSequence;
         defaults.KvAdmission = settings.KvAdmission ?? defaults.KvAdmission;
         defaults.KvCacheTokens = settings.KvCacheTokens ?? defaults.KvCacheTokens;
         defaults.PrefixCache = settings.NoPrefixCache ? false : defaults.PrefixCache;

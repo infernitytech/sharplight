@@ -15,7 +15,7 @@ public static class NativeAudioServiceCollectionExtensions
         /// this platform, the decoder and encoder fall back to the built-in WAV implementations and the device provider reports
         /// <see cref="IAudioDeviceProvider.IsAvailable"/> false. Replaces the services of <c>AddWavAudioCodecs()</c>; idempotent.
         /// </summary>
-        /// <param name="configure">Optional settings of the device provider.</param>
+        /// <param name="configure">Optional settings of the device provider and the native library (<see cref="NativeAudioDeviceOptions.LibraryPath"/>).</param>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddSharplightAudio(Action<NativeAudioDeviceOptions>? configure = null)
         {
@@ -32,13 +32,20 @@ public static class NativeAudioServiceCollectionExtensions
                 services.TryAddSingleton<NativeAudioRegistration>();
                 services.RemoveAll<IAudioFileDecoder>();
                 services.RemoveAll<IAudioFileEncoder>();
-                services.TryAddSingleton<IAudioFileDecoder>(_ => NativeAudioLibrary.IsAvailable ? new NativeAudioFileDecoder() : new WavAudioFileDecoder());
-                services.TryAddSingleton<IAudioFileEncoder>(_ => NativeAudioLibrary.IsAvailable ? new NativeAudioFileEncoder() : new WavAudioFileEncoder());
+                services.TryAddSingleton<IAudioFileDecoder>(provider => NativeAvailable(provider) ? new NativeAudioFileDecoder() : new WavAudioFileDecoder());
+                services.TryAddSingleton<IAudioFileEncoder>(provider => NativeAvailable(provider) ? new NativeAudioFileEncoder() : new WavAudioFileEncoder());
             }
 
             services.TryAddSingleton<NativeAudioDeviceProvider>();
             services.TryAddSingleton<IAudioDeviceProvider>(provider => provider.GetRequiredService<NativeAudioDeviceProvider>());
             return services;
         }
+    }
+
+    /// <summary>Whether the native library loads, after <see cref="NativeAudioDeviceOptions.LibraryPath"/> of the container is configured.</summary>
+    private static bool NativeAvailable(IServiceProvider provider)
+    {
+        NativeAudioLibrary.Configure(provider.GetService<Microsoft.Extensions.Options.IOptions<NativeAudioDeviceOptions>>()?.Value.LibraryPath);
+        return NativeAudioLibrary.IsAvailable;
     }
 }

@@ -99,7 +99,7 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   `RecurrentStateType = DataType.F32` for the old behaviour of task models.
 - **Toggles parse one way** (#1081): `SHARPLIGHT_LOAD_TIMING`, `SHARPLIGHT_WEIGHT_WARMUP`, `SHARPLIGHT_FRAGMENTATION_CHECK`,
   `SHARPLIGHT_SPLIT_EXPERTS` and `SHARPLIGHT_NO_GRAPH_OPT` accept `1` / `true` / `on` / `yes` and `0` / `false` / `off` / `no`
-  (`FeatureToggles.ReadBool`); before, the providers took only `1` for load timing and some switches ignored `on` / `off`. Load timing
+  (one internal parser); before, the providers took only `1` for load timing and some switches ignored `on` / `off`. Load timing
   lines of a load with a `Log` go to that log instead of standard error (the providers' own lines stay on standard error).
 - **Segment protocol 5** (#1081): coordinators and segment workers must both run 0.6 (reduced precision travels as `MatrixPrecision`).
 
@@ -128,6 +128,13 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
 - **Model store** (#1095): the store no longer looks for the models that earlier versions kept in the `data` or `models` folder next to the
   executable (`ModelStore.FindPreviousStore`, the `store migrate` default and Studio's one-time offer now find the system store and the
   portable store only). Point `store migrate --from <dir>` at such a folder, or move the models by hand.
+
+- **Serving engine tuning keys** (#1093): the hosting JSON keys `stepFloor`, `stepRowsPerSequence` and `stepShapeBuckets` (defaults and
+  per model), the CLI's serve options for the step floor and rows per sequence and Studio's *Step floor* / *Step rows* load options are
+  gone. Their engine settings are measurement switches now and are set process-wide through feature toggles (hosting `featureToggles`, CLI
+  `--toggle`): `SHARPLIGHT_STEP_FLOOR_WAVES` (`1` waves, `0` always, `full`), `SHARPLIGHT_STEP_ROWS_PER_SEQUENCE=n` and the new
+  `SHARPLIGHT_STEP_SHAPE_BUCKETS=0|1`. The defaults are unchanged. A configuration file that still has one of the keys fails to bind
+  where unknown keys are rejected; remove the key.
 
 ### C API (ABI 2)
 
@@ -434,6 +441,54 @@ format-id vocabulary, pickle limits from the container)
 | `OnnxImportOptions.InputShapes` / `ConstantInputs` / `SequenceInputLengths` / `InputValueBounds` / `ImageSizes` (`Dictionary<…>`), `AbsentInputs` (`HashSet<string>`) | `IDictionary<…>` / `ISet<string>` | source / binary |
 | `OnnxOutputLayout(int, int[] Permutation)` | `OnnxOutputLayout(int, IReadOnlyList<int> Permutation)` | source / binary |
 
+**Device and provider options, native library locations, toggle API** (#1091)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `DeviceOptions.Settings` (string dictionary: `threads`, `subgroup_size`, `max_shared_memory`, `submission_budget_ms`, `concurrent_workgroups`) | typed properties: `Threads`, `SubgroupSize`, `MaxSharedMemoryBytes`, `SubmissionBudget` (`TimeSpan?`), `ConcurrentWorkgroups` | source / binary |
+| `DeviceOptions.FeatureToggles` | removed: set toggles process-wide with `FeatureToggles.Set` / `Apply` or `SharplightHostingOptions.FeatureToggles` before devices open | source / binary |
+| `DeviceOptions.ResolveSubmissionBudgetMs`, `ResolveConcurrentWorkgroups` | internal (providers resolve them; set `SubmissionBudget` / `ConcurrentWorkgroups`) | source / binary |
+| `DeviceOptions.DisabledFeatures`, `KnownDeviceOptions.DisabledFeatures` (`ISet<string>`, get-only) | `{ get; set; }` (one rule: settable options classes `ISet<string> { get; set; }`, records `IReadOnlySet<string> { get; init; }`) | none (setter added) |
+| `TaskLoadOptions.DisabledFeatures` (ordinal comparer) | case-insensitive like every other feature set | behavior |
+| `PrecompileOptions.DisabledFeatures`: `IReadOnlyCollection<string>` | `IReadOnlySet<string>` (`new HashSet<string>(list, StringComparer.OrdinalIgnoreCase)`) | source / binary |
+| `DeviceFeatures.DisabledByEnvironment` | internal; `DeviceFeatures.Effective(set)` applies `SHARPLIGHT_DISABLE_FEATURES` | source / binary |
+| `FeatureToggles.Read`, `ReadBool`, `Peek`, `Normalize`, `Prefix` | internal (engine code reads toggles; `ParseAssignment(name + "=").Key` gives the canonical name) | source / binary |
+| `FileCompilationCache.EnvironmentVariable`, `FileCompilationCache.ResolveDirectory` | internal: place the kernel store with `StorageLayout` + `DeviceOptions.UseCompilationCache` (or `KernelCacheDirectory`); `SHARPLIGHT_COMPILATION_CACHE` stays the documented process override (now read as a feature toggle) | source / binary |
+| `new CpuProvider()` and `new CpuProvider(CpuProviderOptions)` | one `CpuProvider(CpuProviderOptions? options = null, IImageDecoder? imageDecoder = null)` (the decoder parameter is from #1089) | binary |
+| `CpuProvider.SupportsWeightType(type)` (static) | capability query `IExecutionProvider.SupportsWeightType(type)` (default true; the CPU provider answers from its kernels): `((IExecutionProvider)new CpuProvider()).SupportsWeightType(type)` | source / binary |
+| `MetalProvider.CompletePortableCodeAsync`, `CudaProvider.CompileWithDeviceCodeAsync` / `CanCompileDeviceCodeFor` (public on the class) | through `IExecutionProvider` / `IOfflineDeviceCodeCompiler` only | source / binary |
+| `VulkanProvider.ProviderName` (internal) | public const, as on the other providers | none |
+| `MetalProviderOptions.UnifiedMemoryOnly` (default true) | `IncludeDiscrete` (default false; the inverse) | source / binary |
+| — | `VulkanProviderOptions.IncludeIntegrated` (default true), `VisibleDevices` (`SHARPLIGHT_VK_DEVICES` is the fallback) | new |
+| `VulkanProviderOptions.EnableValidation` default read from `SHARPLIGHT_VK_VALIDATION` | default false; the variable is applied by the provider as a process override | behavior |
+| `SHARPLIGHT_VULKAN_LIBRARY` | `VulkanProviderOptions.LibraryPath` (variable = fallback) | new option |
+| `SHARPLIGHT_CUDA_RUNTIME_DIR`, `SHARPLIGHT_CUDA_BLAS_DIR` | `CudaProviderOptions.RuntimeDirectory`, `BlasDirectory` (variables = fallback) | new option |
+| `SHARPLIGHT_FFMPEG_DIR` | `SharplightVideoOptions.FfmpegDirectory` (variable = fallback); `new FfmpegVideoDecoder()` → `FfmpegVideoDecoder(IOptions<SharplightVideoOptions>? options = null)` | new option; binary for the constructor |
+| `SHARPLIGHT_AUDIO_LIBRARY` | `NativeAudioDeviceOptions.LibraryPath` (variable = fallback) | new option |
+
+The native loaders are process-wide and load once: a library option takes effect when its provider / codec is created before the
+first load; a different value afterwards throws `InvalidOperationException`. Toggles parse alike (#1091): `SHARPLIGHT_FP8_BLOCK_SCALED`
+takes `on` / `off` (an empty value is unset everywhere), `SHARPLIGHT_SSD_SEGMENTS=off` turns the segments off instead of failing,
+`SHARPLIGHT_COMPILE_THREADS` and `SHARPLIGHT_EXPERT_PREDICT_RANKS` / `_MASS` ignore malformed values.
+
+**Serving engine surface** (#1093, area 14 of docs/api-review-0.6.md: one way to build an engine, the decoders, speculators and prompt
+assembly internal). The engine comes from `LlmModel.CreateEngine(ChatModelOptions)` (slots, KV cache, `EngineOptions`, speculation,
+micro-batches, image / audio input), the same engine a hosted chat model serves. Custom speculators and the token-level media path are no
+longer public.
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `new InferenceEngine(model.CreateBatchDecoder(slots, ...), model.Tokenizer, options)`, `new InferenceEngine(IReadOnlyList<IBatchDecoder>, ...)` | `model.CreateEngine(new ChatModelOptions { Slots = slots, KvCacheTokens = ..., MicroBatches = ..., Engine = options })` | source / binary |
+| `LlmModel.CreateBatchDecoder(...)`, `IBatchDecoder`, `MultiSequenceDecoder`, `SessionBatchDecoder`, `SequenceInput`, `EmbeddingRun` | internal (`LlmModel.CreateEngine`) | source / binary |
+| `new ModelService(engine, chatTemplate, options, images[, audio])` | `new ModelService(engine, options)`: the model's chat template and the image / audio prompts come with an engine from `CreateEngine` (`ModelServiceOptions.ChatTemplate` still overrides the template) | source / binary |
+| `LlmModel.CreateSession`, `InferenceSession`, `Generator` (single-sequence generation over raw logits) | `LlmModel.CreateTextGenerator()` (`ITextGenerator.GenerateAsync` / `GenerateStreamingAsync`), or `CreateEngine` | source / binary |
+| `ChatModelOptions.Speculator` (`Func<LlmModel, ISpeculator?>`), `EngineOptions.Speculator` | `ChatModelOptions.NgramDraftTokens` (n-gram drafts; `MtpDraftTokens` keeps precedence for models with a draft head). A `SpeculationMode` enum as the review suggested would have needed a second draft count for the fallback that hosting, the CLI and Studio all use, so the two counts stay | source / binary |
+| `NgramSpeculator`, `MtpSpeculator`, `BlockDraftSpeculator`, `ISpeculator`, `SpeculationRequest`, `LlmModel.CreateMtpSpeculator` | internal (`ChatModelOptions.NgramDraftTokens`, `MtpDraftTokens`, `DraftMinConfidence`) | source / binary |
+| `EngineOptions.StepFloor`, `BatchTokensPerSequence`, `BatchTokensGranule`, `TileAwarePrompts`, `PricedPromptChunks`, `SmallChunkRowsPerSequence`, `StepShapeBuckets`, `PricedStepShapes`, `PrepareDecodeSteps`, `FairShareHalfLife`; `StepFloorPolicy` | internal (defaults unchanged; process-wide toggles, see "Changed behavior") | source / binary |
+| `GenerationRequest.PromptContent`, `PromptMedia`, `PromptPositions`, `NextPosition`, `PromptMediaWeights`, `PromptLookahead`, `BypassPrefixCache`; `PromptLayout`, `PromptMedia`, `PromptContentKey`, `MediaContent`, `EncodedMedia`, `IMediaEncoder`, `ImagePrompts`, `AudioPrompts`, `LlmModel.CreateAudioPrompts` | internal: image and audio input go through `ModelService` (chat parts) over an engine created with `ChatModelOptions.ImageInput` / `AudioInput` | source / binary |
+| `HostedModelTuning.StepFloor`, `StepRowsPerSequence`, `StepShapeBuckets` (`Sharplight.Hosting`) | removed (toggles, see "Changed behavior") | source / binary |
+| `ChatOutputParser`, `ChatOutputParserOptions`, `Gemma4Values`, `JsonClr` | internal (used by `ModelService`, `Sharplight.Extensions.AI` and `Sharplight.AspNetCore`) | source / binary |
+
 **Sharplight.Hub** (#1095)
 
 | Old (0.5) | New (0.6) | Kind |
@@ -449,6 +504,24 @@ format-id vocabulary, pickle limits from the container)
 | `CatalogDocSection`, `CatalogDocRow`, `CatalogDocColumn` | internal types of the catalog tool (`tools/catalog`): the documentation tables are tooling | source / binary |
 | `VerifiedCatalog.DocSections` (`IReadOnlyList<CatalogDocSection>`), `CatalogEntry.Doc` (`IReadOnlyList<CatalogDocRow>`) | `JsonArray?`: kept as written in the file and ignored by the library; only the catalog tool reads them | source / binary |
 | (new) | `services.AddSharplightHub(Action<HubClientOptions>? configure = null)` (`HubServiceCollectionExtensions`): registers `HubClientOptions`, `HubClient`, `FileDownloader`, `ModelStore` and `ModelPuller` on one container-owned `HttpClient` | new |
+
+**Sharplight.ModelFeed: publishing in its own package, client registration** (#1095; applications that only read feeds keep
+`Sharplight.ModelFeed`, feed operators and tools add `Sharplight.ModelFeed.Publishing`)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `FeedPublisher`, `FeedPublishOptions`, `FeedPublishResult`, `FeedMirror`, `FeedVerifier`, `PackageFileHasher` (namespace `Sharplight.ModelFeed.Publishing`) in package `Sharplight.ModelFeed` | same names and namespace in the new package `Sharplight.ModelFeed.Publishing` | source (add the package) / binary |
+| `FeedSigningKey` (namespace `Sharplight.ModelFeed.Signing`) in package `Sharplight.ModelFeed` | same name and namespace in package `Sharplight.ModelFeed.Publishing` | source (add the package) / binary |
+| `services.AddModelFeed()` registered `FeedPublisher` | not registered (`new FeedPublisher(time)` where a feed is written) | source where the publisher was resolved |
+| `FeedMirror.CopyAsync(client, folder, filter, Action<string>? log, ct)`, `FeedVerifier.VerifyAsync(client, packageFiles, Action<string>? log, ct)` | `ILogger? logger` (Microsoft.Extensions.Logging) | source / binary |
+| `FeedJsonContext` (public, a `JsonTypeInfo` per document type) | internal; read and write documents with `FeedJson.Read<T>(bytes, what)` / `FeedJson.Write<T>(value)` | source |
+| `FeedJson.Read<T>(bytes, JsonTypeInfo<T> type, what)`, `FeedJson.Write<T>(value, JsonTypeInfo<T> type)` | `FeedJson.Read<T>(bytes, what)`, `FeedJson.Write<T>(value)` (`NotSupportedException` for a type that is no feed document) | source / binary |
+| `HttpFeedTransport`, `FolderFeedTransport` | internal; `FeedTransports.Create(location, http)` | source |
+| `FeedTransports.Create(string location, HttpClient http)` | `Create(string location, HttpClient? http = null)` (folders need no client; an HTTP(S) location without one throws `ArgumentException`) | binary |
+| `FeedClient.Transport` | internal; keep the `IFeedTransport` you passed to the constructor (e.g. for `PackageDownloader`) | source |
+| `FeedClient.StateKey` | internal (the key passed to `IFeedStateStore`: the location, plus `#channel`) | source |
+| `DetachedSignature`, `FeedTrust`, `FeedKeyFile`, `JwsHeader` (Sharplight.ModelFeed.Signing) | internal: signing is `FeedSigningKey.SignDocument`, verification happens in `FeedClient` | source |
+| (none) | new: `services.AddModelFeedClient(o => { o.Location = ...; o.Channel = ...; o.TrustedRoots = [...]; })` registers one `FeedClient`; `FeedClientOptions.Location` | addition |
 
 ## 0.4 → 0.5
 

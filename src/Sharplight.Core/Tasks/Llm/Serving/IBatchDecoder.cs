@@ -7,7 +7,7 @@ namespace Sharplight.Llm.Serving;
 /// after another) and the multi-sequence decoder of the runtime, which batches rows of different slots together.
 /// Not thread-safe: one scheduler thread drives it.
 /// </summary>
-public interface IBatchDecoder : IDisposable
+internal interface IBatchDecoder : IDisposable
 {
     /// <summary>Number of independent sequence contexts (slots) the decoder holds.</summary>
     public int SlotCount { get; }

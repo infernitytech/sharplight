@@ -144,11 +144,12 @@ public class EngineTests
     /// prompt's rest plus a row per sequence), the old policy applies it, the full policy gives the step the whole budget.
     /// </summary>
     [Theory]
-    [InlineData(StepFloorPolicy.Waves)]
-    [InlineData(StepFloorPolicy.Always)]
-    [InlineData(StepFloorPolicy.Full)]
-    public async Task StepFloor_PolicyWhileSomeSequenceDecodes(StepFloorPolicy policy)
+    [InlineData((int)StepFloorPolicy.Waves)]
+    [InlineData((int)StepFloorPolicy.Always)]
+    [InlineData((int)StepFloorPolicy.Full)]
+    public async Task StepFloor_PolicyWhileSomeSequenceDecodes(int policyValue)
     {
+        var policy = (StepFloorPolicy)policyValue;
         var d = new FakeBatchDecoder(8, maxBatchTokens: 400) { StepDelay = TimeSpan.FromMilliseconds(3) };
         d.Script("x", loop: true);
         using var e = Engine(d, new EngineOptions { MinBatchTokens = 200, BatchTokensPerSequence = 10, BatchTokensGranule = 1, StepFloor = policy });

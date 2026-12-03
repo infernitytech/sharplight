@@ -185,6 +185,20 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.get_StepFloor</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.get_StepRowsPerSequence</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hosting.HostedModelSettings.Resolve(Sharplight.Hosting.HostedModelOptions,Sharplight.Hosting.HostedModelDefaults,System.Boolean)</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
@@ -214,6 +228,20 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hosting.HostedModelSettings.set_ReducedPrecision(System.Boolean)</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.set_StepFloor(System.Nullable{Sharplight.Llm.Serving.StepFloorPolicy})</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostedModelSettings.set_StepRowsPerSequence(System.Nullable{System.Int32})</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>

@@ -101,49 +101,27 @@ public sealed class ModelHostingJsonTests
     }
 
     [Fact]
-    public void NumericsAndStepFloorSettingsRoundTrip()
+    public void DisabledFeaturesRoundTrip()
     {
         var defaults = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
         Assert.Empty(defaults.DisabledFeatures);
-        Assert.Null(defaults.StepFloor);
 
         var options = ModelHostingJson.Parse("""
             {
-              "defaults": { "stepFloor": "always" },
               "models": [
                 { "name": "a", "path": "/a.slm" },
                 { "name": "b", "path": "/b.slm", "disabledFeatures": ["block_scaled_fp8"] },
               ],
             }
             """);
-        Assert.Equal(StepFloorPolicy.Always, options.Defaults.StepFloor);
         var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults);
         var b = HostedModelSettings.Resolve(options.Models[1], options.Defaults);
         Assert.Empty(a.DisabledFeatures);
         Assert.Equal([Sharplight.Runtime.DeviceFeatures.BlockScaledFp8], b.DisabledFeatures);
-        Assert.Equal(StepFloorPolicy.Always, a.StepFloor);
 
         var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
-        Assert.Equal(StepFloorPolicy.Always, again.Defaults.StepFloor);
         Assert.Equal([Sharplight.Runtime.DeviceFeatures.BlockScaledFp8], again.Models[1].DisabledFeatures);
         Assert.Null(again.Models[0].DisabledFeatures);
-        Assert.Equal(StepFloorPolicy.Full, ModelHostingJson.Parse("""{ "defaults": { "stepFloor": "Full" } }""").Defaults.StepFloor);
-    }
-
-    [Fact]
-    public void StepRowsPerSequenceRoundTripsAndReachesTheEngine()
-    {
-        var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning());
-        Assert.Null(unset.StepRowsPerSequence);
-        Assert.Equal(48, EngineOf(unset).BatchTokensPerSequence);
-        Assert.Equal(48, new EngineOptions().BatchTokensPerSequence);
-
-        var options = ModelHostingJson.Parse("""{ "defaults": { "stepRowsPerSequence": 32 }, "models": [ { "name": "a", "path": "/a.slm" } ] }""");
-        Assert.Equal(32, options.Defaults.StepRowsPerSequence);
-        var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults);
-        Assert.Equal(32, a.StepRowsPerSequence);
-        Assert.Equal(32, EngineOf(a).BatchTokensPerSequence);
-        Assert.Equal(32, ModelHostingJson.Parse(ModelHostingJson.Serialize(options)).Defaults.StepRowsPerSequence);
     }
 
     [Fact]

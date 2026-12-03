@@ -3,7 +3,7 @@ using Sharplight.Llm.Serving.Speculative;
 namespace Sharplight.Serving.Tests;
 
 /// <summary>Test speculator: drafts the most likely continuation according to <paramref name="mostLikely"/>, applied repeatedly.</summary>
-public sealed class GreedyGuessSpeculator(int maxDraftTokens, Func<IReadOnlyList<int>, int> mostLikely) : ISpeculator
+internal sealed class GreedyGuessSpeculator(int maxDraftTokens, Func<IReadOnlyList<int>, int> mostLikely) : ISpeculator
 {
     public int MaxDraftTokens => maxDraftTokens;
 

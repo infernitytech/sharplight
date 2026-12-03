@@ -18,6 +18,9 @@ namespace Sharplight.Studio.Services.Compatibility;
 /// </summary>
 internal static class CompatibilityChecker
 {
+    /// <summary>The CPU provider's weight-type capability (<see cref="Sharplight.Runtime.IExecutionProvider.SupportsWeightType"/>): the fallback of every provider.</summary>
+    internal static readonly Sharplight.Runtime.IExecutionProvider CpuKernels = new CpuProvider();
+
     /// <summary>Tensor types named in a reason before the rest are summarized.</summary>
     private const int ListedTypes = 6;
 
@@ -257,7 +260,7 @@ internal static class CompatibilityChecker
 
     /// <summary>The first stored type (in the importer's order) that this version does not know or that has no kernels.</summary>
     private static WeightTypeCount? UnsupportedWeightType(IReadOnlyList<WeightTypeCount> weightTypes)
-        => weightTypes.FirstOrDefault(type => type.Type is not { } known || !CpuProvider.SupportsWeightType(known));
+        => weightTypes.FirstOrDefault(type => type.Type is not { } known || !CpuKernels.SupportsWeightType(known));
 
     private static string DescribeTypes(IReadOnlyList<WeightTypeCount> weightTypes)
     {

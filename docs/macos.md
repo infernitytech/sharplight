@@ -431,7 +431,7 @@ Shading Language with SPIRV-Cross). Sharplight ships it in a separate NuGet pack
   unavailable — Vulkan loader/driver not available: no Vulkan library on macOS. ... add the Sharplight.Vulkan.MoltenVK package
   ...`, `VulkanLibrary.MissingOnMacOS`), and calls that need the instance throw `InvalidOperationException` with that text; it
   does not crash. A Vulkan SDK install that Vortice.Vulkan's default probing finds still works.
-- Loading (`VulkanLibrary`): on macOS the provider tries, in order, `SHARPLIGHT_VULKAN_LIBRARY` (e.g. the Vulkan SDK's
+- Loading (`VulkanLibrary`): on macOS the provider tries, in order, `VulkanProviderOptions.LibraryPath` (else `SHARPLIGHT_VULKAN_LIBRARY`; e.g. the Vulkan SDK's
   `libvulkan.1.dylib` to use the loader and validation layers), `libMoltenVK.dylib` next to the app, in
   `runtimes/osx-arm64/native/`, in `../Frameworks` (app bundles) and in the host's native search directories, and then
   Vortice.Vulkan's default probing (`libvulkan.dylib`, `libMoltenVK.dylib`, the frameworks). Other platforms always use the
@@ -538,7 +538,7 @@ rows too, so it is off for every row count there, not only for the small-device 
 627.3 (`SHARPLIGHT_MV_ROWS=1`) and 630.5 (`SHARPLIGHT_DISABLE_FEATURES=kernel_binaries`), all within the runner's
 noise. Decode is unchanged (about 52-58 tok/s best).
 
-**Diagnostics added.** `SHARPLIGHT_CONCURRENT_WORKGROUPS=n` (or the device setting `concurrent_workgroups`) overrides the
+**Diagnostics added.** `SHARPLIGHT_CONCURRENT_WORKGROUPS=n` (or `DeviceOptions.ConcurrentWorkgroups`) overrides the
 sizing hint per device, like `SHARPLIGHT_SUBMISSION_BUDGET_MS`; `sharplight --devices` prints `concurrent_workgroups` and
 `submission_budget_ms`. `SHARPLIGHT_VK_PROFILE=1` lists the kernels on MoltenVK, but its per-dispatch times read 0 there:
 Metal samples GPU timestamps only at encoder boundaries, so per-kernel timing needs Xcode's Metal tools.

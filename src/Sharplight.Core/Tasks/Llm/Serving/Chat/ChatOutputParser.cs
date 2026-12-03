@@ -14,7 +14,7 @@ namespace Sharplight.Llm.Serving.Chat;
 /// Microsoft.Extensions.AI clients), so they all split the same text the same way. An instance parses one output; it is not
 /// thread-safe.
 /// </remarks>
-public sealed class ChatOutputParser
+internal sealed class ChatOutputParser
 {
     private enum Mode { Content, Reasoning, Tool }
 

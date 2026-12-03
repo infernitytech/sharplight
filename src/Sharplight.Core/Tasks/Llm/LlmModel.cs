@@ -117,7 +117,6 @@ public sealed class LlmModel : IDisposable
             ContextLength = load.ContextLength > 0 ? load.ContextLength : Math.Min(8192, model.Definition.Property(WellKnown.ContextLength, 8192)),
             MaxBatchTokens = load.MaxBatchTokens,
             Adapter = load.Adapter,
-            DisabledFeatures = new HashSet<string>(load.DisabledFeatures, StringComparer.Ordinal),
             MatrixPrecision = load.MatrixPrecision,
             KvCacheType = load.KvCacheType,
             RecurrentStateType = load.RecurrentStateType,
@@ -133,6 +132,10 @@ public sealed class LlmModel : IDisposable
             Artifacts = model.Artifacts,
             Experts = load.Experts,
         };
+        if (!ReferenceEquals(options, load))
+        {
+            options.DisabledFeatures.UnionWith(load.DisabledFeatures);
+        }
         Model = model;
         _leaveOpen = leaveOpen;
         // The task model's token already holds its options' token: the view's compilations are cancelled with the task model's.
@@ -181,7 +184,7 @@ public sealed class LlmModel : IDisposable
     /// </summary>
     /// <param name="graph">The graph to compile: <see cref="WellKnown.DecodeGraph"/> (text) or <see cref="WellKnown.DecodeMultimodalGraph"/> (text and images).</param>
     /// <param name="memoryLimit">Caps the bytes of the primary device used by this session (null: the devices as configured).</param>
-    public InferenceSession CreateSession(string graph = WellKnown.DecodeGraph, long? memoryLimit = null)
+    internal InferenceSession CreateSession(string graph = WellKnown.DecodeGraph, long? memoryLimit = null)
     {
         var definition = Definition.Graph(graph);
         var layout = SessionLayout(definition, _options.ContextLength, BatchTokens);
@@ -339,6 +342,40 @@ public sealed class LlmModel : IDisposable
     public bool IsEncoderDecoder => Definition.Graphs.ContainsKey(WellKnown.EncodeGraph);
 
     /// <summary>
+    /// Creates a continuous-batching <see cref="Serving.InferenceEngine"/> over this model, sized and configured by <paramref name="options"/>:
+    /// <see cref="Serving.Hosting.ChatModelOptions.Slots"/> sequences per forward pass (each with the load option's context length), the paged
+    /// KV cache, scheduler settings (<see cref="Serving.Hosting.ChatModelOptions.Engine"/>), speculative decoding
+    /// (<see cref="Serving.Hosting.ChatModelOptions.MtpDraftTokens"/>, <see cref="Serving.Hosting.ChatModelOptions.NgramDraftTokens"/>), decode
+    /// micro-batches and image / audio input for models with a vision or audio tower. This is what a hosted chat model
+    /// (<see cref="Serving.Hosting.LlmChatModelLoader"/>) serves; a <see cref="Serving.Chat.ModelService"/> over the engine adds the chat layer
+    /// with the model's chat template. The engine does not own the model: dispose the engine first.
+    /// </summary>
+    /// <param name="options">Slots, cache, engine, speculation and media settings (defaults when null; <see cref="Serving.Hosting.ChatModelOptions.Service"/> is not used).</param>
+    /// <example>
+    /// <code>
+    /// using var engine = model.CreateEngine(new ChatModelOptions { Slots = 4 });
+    /// await foreach (var chunk in engine.GenerateAsync(new GenerationRequest
+    /// {
+    ///     PromptTokens = model.Tokenizer.Encode("Once upon a time", addSpecial: true, parseSpecial: false),
+    ///     MaxTokens = 64,
+    /// }))
+    /// {
+    ///     Console.Write(chunk.Text);
+    /// }
+    /// </code>
+    /// </example>
+    public Serving.InferenceEngine CreateEngine(Serving.Hosting.ChatModelOptions? options = null)
+    {
+        var chat = options ?? new();
+        bool media = Serving.Hosting.ChatEngineBuilder.TakesMedia(this, chat);
+        int lanes = Serving.Hosting.ChatEngineBuilder.Lanes(chat, Serving.Hosting.ChatEngineBuilder.Speculates(this, chat),
+            [.. _options.Devices.Select(d => d.Device.Info)], _options.Log);
+        var (speculator, engineOptions, decoders) = Serving.Hosting.ChatEngineBuilder.CreateDecoders(this, chat, _options.ContextLength, null,
+            chat.KvCacheTokens, media, lanes, CancellationToken.None);
+        return Serving.Hosting.ChatEngineBuilder.Start(this, chat, speculator, engineOptions, decoders, media, CancellationToken.None);
+    }
+
+    /// <summary>
     /// Creates the decoder the serving layer batches requests over: with <paramref name="slots"/> &gt; 1 and a graph whose
     /// stateful ops all have multi-sequence forms, a <see cref="Serving.MultiSequenceDecoder"/> (rows of up to
     /// <paramref name="slots"/> sequences per forward pass, each with <paramref name="contextLength"/> tokens of context,
@@ -385,7 +422,7 @@ public sealed class LlmModel : IDisposable
     /// admits, schedules and preempts by free window blocks too, so more sequences than that run at once only while some of them are
     /// shorter than a window (<see cref="Serving.IBatchDecoder.KvWindowBlocksFree"/>).
     /// </param>
-    public Serving.IBatchDecoder CreateBatchDecoder(int slots, int? contextLength = null, long? memoryLimit = null, int? maxLogitsRows = null,
+    internal Serving.IBatchDecoder CreateBatchDecoder(int slots, int? contextLength = null, long? memoryLimit = null, int? maxLogitsRows = null,
         long? kvCacheTokens = null, int draftTokens = 0, int? stateSnapshots = null, bool mediaInput = false, int? windowSlots = null)
         => CreateBatchDecoder(slots, contextLength, memoryLimit, maxLogitsRows, kvCacheTokens, draftTokens, stateSnapshots, mediaInput, singleSlotSession: true, windowSlots);
 
@@ -680,7 +717,7 @@ public sealed class LlmModel : IDisposable
     /// <see cref="WellKnown.DraftMultimodalGraph"/> where the model has it, so rows before an image or audio row see that row's embedding.
     /// </param>
     /// <exception cref="NotSupportedException">The model has no draft head.</exception>
-    public Serving.Speculative.ISpeculator CreateMtpSpeculator(int slots, int draftTokens, int? contextLength = null, long? kvCacheTokens = null, bool mediaInput = false)
+    internal Serving.Speculative.ISpeculator CreateMtpSpeculator(int slots, int draftTokens, int? contextLength = null, long? kvCacheTokens = null, bool mediaInput = false)
     {
         kvCacheTokens ??= DefaultKvCacheTokens(slots, contextLength);
         if (!HasDraftHead)
@@ -1200,7 +1237,7 @@ public sealed class LlmModel : IDisposable
     /// <see cref="Serving.InferenceEngine"/> runs as the media encoder of audio requests.
     /// </summary>
     /// <exception cref="NotSupportedException">The model takes no audio (<see cref="SupportsAudio"/>).</exception>
-    public Serving.AudioPrompts CreateAudioPrompts()
+    internal Serving.AudioPrompts CreateAudioPrompts()
     {
         if (!SupportsAudio)
         {
