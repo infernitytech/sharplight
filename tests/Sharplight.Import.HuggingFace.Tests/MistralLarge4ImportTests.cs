@@ -98,7 +98,8 @@ public sealed class MistralLarge4ImportTests
 
     private static void CheckAgainstGguf(string dir, string gguf, bool blockFp8)
     {
-        var hf = HuggingFaceImporter.Open(dir);
+        // the GGUF keeps the checkpoint's 16-bit head; compare it unquantized (#1314)
+        var hf = HuggingFaceImporter.Open(dir, new HuggingFaceImportOptions { QuantizeOutputHead = false });
         using var _hf = new Owned(hf);
         var gg = GgufImporter.Open(gguf);
         using var _gg = new Owned(gg);

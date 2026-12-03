@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Sharplight.Import.HuggingFace;
 using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Runtime;
@@ -11,7 +12,9 @@ namespace Sharplight.Families.Tests;
 /// </summary>
 internal static class TestHost
 {
-    private static readonly Lazy<ServiceProvider> s_services = new(() => SharplightDefaults.CreateServiceProvider());
+    // The references (transformers, llama.cpp) keep quantized checkpoints' 16-bit output heads, so the tests import them unquantized (#1314).
+    private static readonly Lazy<ServiceProvider> s_services = new(() => SharplightDefaults.CreateServiceProvider(
+        services => services.Configure<HuggingFaceImportOptions>(options => options.QuantizeOutputHead = false)));
 
     /// <summary>The container.</summary>
     public static IServiceProvider Services => s_services.Value;
