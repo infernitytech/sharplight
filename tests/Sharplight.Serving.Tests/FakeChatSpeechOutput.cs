@@ -21,6 +21,9 @@ internal sealed class FakeChatSpeechOutput : IChatSpeechOutput
 
     public bool IncludesPrompt { get; init; }
 
+    /// <summary>The voice's own chat template (MiniCPM-o 2.6's TTS template, #1162), or null for the model's.</summary>
+    public string? Template { get; init; }
+
     public ValueTask<IReadOnlyList<string>> GetVoicesAsync(CancellationToken cancellationToken = default) => new(["default", "warm"]);
 
     public ValueTask<ChatSpokenAnswer> BeginAnswerAsync(string? voice = null, CancellationToken cancellationToken = default)
@@ -32,7 +35,10 @@ internal sealed class FakeChatSpeechOutput : IChatSpeechOutput
         }
 
         return new(new ChatSpokenAnswer(voice, Rate, new Dictionary<string, object?> { ["use_tts_template"] = true }, ["<|tts_eos|>"],
-            (rows, ct) => SpeakAsync(rows, voice, ct), IncludesPrompt, IncludesPrompt ? "Speak." : null));
+            (rows, ct) => SpeakAsync(rows, voice, ct), IncludesPrompt, IncludesPrompt ? "Speak." : null)
+        {
+            Template = Template is null ? null : new Templating.ChatTemplate(Template, null, null),
+        });
     }
 
     private async IAsyncEnumerable<AudioBuffer> SpeakAsync(ChatAnswerRows rows, string voice, [EnumeratorCancellation] CancellationToken cancellationToken)

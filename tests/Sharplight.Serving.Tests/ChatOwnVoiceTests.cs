@@ -131,6 +131,44 @@ public sealed class ChatOwnVoiceTests
         Assert.Throws<EngineException>(() => h.Model.Submit(request with { N = 2 }, TestContext.Current.CancellationToken));
     }
 
+    /// <summary>
+    /// MiniCPM-o 2.6 (#1162): a voice with its own chat template (the release's <c>default_tts_chat_template</c>) renders the spoken prompt with it instead of the
+    /// model's template; the prompt ends in the speaker and TTS spans and gets no default system prompt.
+    /// </summary>
+    [Fact]
+    public async Task A_voice_with_its_own_template_renders_the_spoken_prompt_with_it()
+    {
+        var voice = new FakeChatSpeechOutput { Template = Architectures.MiniCpmo26ChatSpeech.TtsChatTemplate };
+        await using var h = await Create(voice);
+        using var answer = await voice.BeginAnswerAsync(cancellationToken: TestContext.Current.CancellationToken);
+        var request = new ChatRequest { Messages = [new ChatTurn("user", "hi")], Speech = answer };
+        Assert.Equal("<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n<|spk_bos|><|spk|><|spk_eos|><|tts_bos|>", h.Model.BuildPrompt(request).Text);
+        Assert.DoesNotContain("<|spk|>", h.Model.BuildPrompt(request with { Speech = null }).Text);
+    }
+
+    /// <summary>
+    /// MiniCPM-o 2.6's speaker row is the final hidden state of the prompt's last <c>&lt;|spk|&gt;</c> (<c>_get_last_spk_embeds</c>), and the spoken text the answer
+    /// up to <c>&lt;|tts_eos|&gt;</c> (#1162).
+    /// </summary>
+    [Fact]
+    public void MiniCpmo26_speaks_the_answer_text_with_the_speaker_row_of_the_prompt()
+    {
+        const int Spk = 300;
+        int[] prompt = [1, Spk, 2, Spk, 3];
+        int[] answer = [.. Encoding.UTF8.GetBytes(" Hello there.<|tts_eos|>").Select(b => (int)b)];
+        int[] tokens = [.. prompt, .. answer];
+        var hidden = new float[tokens.Length * Width];
+        for (int i = 0; i < tokens.Length; i++)
+        {
+            hidden[i * Width] = i;
+        }
+
+        var rows = new ChatAnswerRows(tokens, hidden, Width, prompt.Length);
+        Assert.Equal([3f, 0, 0, 0], Architectures.MiniCpmo26ChatSpeech.SpeakerRow(rows, Spk));
+        Assert.Equal("Hello there.", Architectures.MiniCpmo26ChatSpeech.SpokenText(new FakeTokenizer(), rows));
+        Assert.Throws<InvalidOperationException>(() => Architectures.MiniCpmo26ChatSpeech.SpeakerRow(rows with { PromptRows = 1 }, Spk));
+    }
+
     [Fact]
     public async Task NonStreaming_answer_is_spoken_in_the_models_voice_from_its_hidden_states()
     {

@@ -233,15 +233,27 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
 
     /// <summary>
     /// The model's own voice when its speech models lie beside it (<see cref="ModelImporterCatalog.FindPairedModels"/>): MiniCPM-o 4.5's TTS GGUF and token2wav
-    /// set (#1058), or Qwen2.5-Omni's talker and token2wav (#1029, a thinker marked by <see cref="Architectures.Qwen25OmniChatSpeech.Speaks"/>); else null. They
-    /// load on the first spoken answer, on the chat model's first device, and are not part of its footprint.
+    /// set (#1058), or Qwen2.5-Omni's talker and token2wav (#1029, a thinker marked by <see cref="Architectures.Qwen25OmniChatSpeech.Speaks"/>), or MiniCPM-o 2.6's
+    /// TTS folder alone (#1162, a generator without a decoder, for a vocabulary with <c>&lt;|spk|&gt;</c>); else null. They load on the first spoken answer, on the
+    /// chat model's first device, and are not part of its footprint.
     /// </summary>
     private IChatSpeechOutput? CreateSpeechOutput(LlmModel model, CancellationToken lifetime)
     {
         var paired = loader.Importers.FindPairedModels(path);
-        if (!paired.TryGetValue(Vision.AuxiliaryRoles.SpeechGenerator, out var generator) || !paired.TryGetValue(Vision.AuxiliaryRoles.SpeechDecoder, out var decoder))
+        if (!paired.TryGetValue(Vision.AuxiliaryRoles.SpeechGenerator, out var generator))
         {
             return null;
+        }
+
+        if (!paired.TryGetValue(Vision.AuxiliaryRoles.SpeechDecoder, out var decoder))
+        {
+            if (!Architectures.MiniCpmo26ChatSpeech.Speaks(model.Tokenizer))
+            {
+                return null;
+            }
+
+            load.Log?.Invoke($"Speech output: {generator} (loaded on the first spoken answer).");
+            return new Architectures.MiniCpmo26ChatSpeech(model.Tokenizer, token => Tasks.TaskModel.Load(loader, generator, PairedLoadOptions(), token), lifetime);
         }
 
         load.Log?.Invoke($"Speech output: {generator} and {decoder} (loaded on the first spoken answer).");
