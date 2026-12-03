@@ -1,6 +1,7 @@
-using Sharplight.Llm.Embeddings;
+using Sharplight.Embeddings;
 using Sharplight.Models;
 using Sharplight.Tasks;
+using Sharplight.Tokenizers;
 
 namespace Sharplight.Serving.Tests;
 
@@ -13,9 +14,12 @@ internal sealed class FakeEmbedder : ITextEmbedder
     public IReadOnlyDictionary<string, string> Prompts { get; } = new Dictionary<string, string> { ["query"] = "q: " };
     public List<TextEmbeddingOptions> Calls { get; } = [];
 
+    public ITokenizer Tokenizer { get; } = new FakeTokenizer();
+
     public int[] Tokenize(string text, TextEmbeddingOptions? options = null)
     {
-        string prefix = options?.Prompt is { } p ? Prompts[p] : "";
+        string? name = options?.Prompt ?? (options?.InputType == EmbeddingInputType.Query ? "query" : null);
+        string prefix = name is { } p ? Prompts[p] : "";
         return [.. (prefix + text).Select(c => (int)c)];
     }
 
