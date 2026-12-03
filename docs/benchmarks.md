@@ -39826,3 +39826,40 @@ No separate prompt kernel was needed.
 Quality: W4A16 PplBench (`--seq 2048 --chunk 2048 --tokens 8192 --score-from 1024`, Metal, on a fixed 8,192-token text from the
 repository's docs, as wikitext-2 was not on the host) PPL 14.6919 with the bf16 head, 14.6490 with the Q8_0 head. Greedy chat answers
 are unchanged (W4A16 identical text; FP8 identical text with the head on and off).
+
+## 402. Open performance gaps after the 2026-12-03 benchmarks (#1350): every cell below 1.0x of the best reference engine, what has closed it since, and the issue that owns the rest (2026-12-04)
+
+No new measurement: this section collects the gaps of §373-§401 (mostly the #1292 matrix, §392.8) in one place, with what has merged
+since the measurement and the issue that owns the remainder. Ratios are Sharplight / best reference, tok/s (> 1 = Sharplight faster).
+
+**Gaps already closed in code, waiting for a re-measure in the matrix:**
+
+| gap (as measured) | where | closed by | expected now | re-measure |
+|---|---|---|---|---|
+| Qwen3.8-27B 4-bit CUDA prefill 0.92-0.93x vLLM (AWQ-INT4 same-file 0.80-0.86x) | §392.8, RTX PRO 6000 | #1330 (§399: W4A16 on `gemm_mmq_native`) | 1.48-1.70x the old Sharplight number on the RTX 5090, i.e. above vLLM's Marlin if it carries over to the 300 W PRO 6000 | **#1351** |
+| Gemma 4 E4B Metal prefill 0.38-0.62x (all bit widths) | §392.8, Apple M6 | #1310 (§381), #1317 (§385) | ~2.2x: Q4_K_M 1.17-1.39x llama.cpp, ~1.1x vllm-metal | **#1342** |
+| Gemma 4 E4B Metal NVFP4 decode 0.73-0.79x llama.cpp | §392.8 | #1311 (§396) | 1.00-1.06x | **#1342** |
+| Gemma 4 E4B Metal W4A16 / FP8-dynamic decode below their GGUF twins (0.84x / 0.94x) | §378 | #1314 (§401) | 1.07x Q4_K_M / 1.05x Q8_0 | **#1342** |
+| Gemma 4 E4B Vulkan NVFP4 + FP8 KV prefill collapse (1,651 tok/s at 32K) | §392.8 | #1325 (§387, Vulkan) | 0.98x of the f16-KV run, 12.8x at 32K on the RTX 4090 | **#1343** |
+| Qwen3.8-27B UD-IQ3_XXS Metal decode 0.90-0.92x llama.cpp | §387 (Metal) | #1299 (§390) | step 90-92 → 83-86 ms, back to §364.7's 1.01-1.06x | next Metal matrix run |
+
+**Open gaps (kernel work still to do):**
+
+| gap | where | owner |
+|---|---|---|
+| Qwen3.8-27B-NVFP4 CUDA prefill 0.91-0.94x vLLM from 4K: FP4 gate / up 946 vs 798 µs, down 467 vs 391 µs at 2,048 rows on the 300 W card | §393 | **#1340** |
+| same model, FP8 (block-scaled) q / k / v and in-projection GEMMs 1.17x vLLM's `cutlass_scaled_mm` time | §393 | **#1341** |
+| Qwen3.8-27B-NVFP4 PPL +0.47-0.57 % above vLLM (UE8M0 weight requantization) | §393 | #1339 (in progress) |
+| Qwen3.8-27B GGUF Vulkan prefill lead shrinks with context (Q4_K_M 1.07x → 0.99x, Q8_0 1.09x → 1.00x at 32K, same file) | §364.8 / §392 | **#1332** |
+| Qwen3.8-27B-FP8 CUDA prefill 0.97-0.98x vLLM at 8K, serving 0.96x at 64 streams | §395 / §397 | #1149 (residual stream), #1148 (output gate), #1347 |
+| Qwen3.8-27B-FP8 serving TTFT p50 137 → 297 ms (16 streams) since 66b88c3e | §395 | #1284 |
+| Qwen3-30B-A3B-NVFP4 PPL 9.3491 → 9.4182 at ≥ 1,024-row steps (router on the narrow f16 form) | §389 | #1349 |
+| CUDA Q4Z_G128 (GPTQ / AWQ g128) prompt GEMM ~25 % slower than Q4Z_G32's raw ring | §399 | #1345 |
+| Metal f32 per-layer-embedding projections (77 ms of a 2,048-row E4B pass) | §381 | #1318 (in progress) |
+| Metal IQ2_XXS / IQ2_S matvecs at 95-112 GB/s vs 133-144 GB/s for IQ3 / IQ4 | §364.7 | #1298 |
+| AQLM prompts 0.86x (CUDA) / 0.81x (Vulkan) of dense: the panel decode | §382 | #1321 (backlog) |
+| multimodal graph text-only steps upload a zero embedding input (2-3.5 % of an E4B prompt step) | §391 | #1336 |
+
+Every cell of §392.8 that is not in these two tables is ≥ 0.99x of the best reference. The re-measures (#1342, #1343, #1351) all
+regenerate the same merged table and §392.8; whoever merges second regenerates it again. #1332, #1340, #1341, #1342, #1343 and #1351
+were raised to high priority so the matrix-visible gaps are worked on first.
