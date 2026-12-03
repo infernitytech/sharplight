@@ -37,7 +37,7 @@ public sealed class RetrievalKindsApiTests : IAsyncLifetime
         var b = WebApplication.CreateBuilder();
         b.WebHost.UseTestServer();
         b.Logging.ClearProviders();
-        b.Services.AddSharplightServer(_host, options => options.ServeHostModels = true);
+        b.Services.AddImageCodecs().AddSharplightServer(_host, options => options.ServeHostModels = true);
         b.Services.AddSharplightTextEmbedder(_dense).AddSharplightSparseEmbedder(_sparse).AddSharplightMultiVectorEmbedder(_colbert)
             .AddSharplightMultiVectorEmbedder(_colpali).AddSharplightTextReranker(_colbert, "colbert-rerank");
         _app = b.Build();

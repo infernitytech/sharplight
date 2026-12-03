@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Embeddings;
 using Sharplight.Hosting.Loaders;
 using Sharplight.Llm.Serving.Hosting;
+using Sharplight.Runtime;
 using Sharplight.Tasks;
 
 namespace Sharplight.AspNetCore;
@@ -324,7 +325,8 @@ internal static class RetrievalApi
         }
 
         var inputType = InputType(b);
-        var inputs = MultiVectorInputs.Parse(b, model, models, inputType == EmbeddingInputType.Query);
+        var inputs = MultiVectorInputs.Parse(b, model, models, inputType == EmbeddingInputType.Query,
+            http.RequestServices.GetService<IImageDecoder>());
         var options = new MultiVectorEmbeddingOptions { InputType = inputType, Truncate = b.Bool("truncate") ?? true };
         var result = await inputs.EmbedAsync(model, models, options, http.RequestAborted);
         SharplightRequestFeature.Of(http)?.AddInput(result.TotalTokens);

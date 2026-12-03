@@ -15,7 +15,8 @@ public sealed class ModelServiceOptions
     public string? ChatTemplate { get; set; }
     /// <summary>
     /// Decodes the encoded image files of image parts (<see cref="ImageData.Bytes"/>, e.g. PNG or JPEG) for a model served with image input;
-    /// null: PNG only (<see cref="Imaging.PngCodec"/>). Hosts with a general image decoder set it.
+    /// null: PNG only (<see cref="Imaging.PngCodec"/>; other formats fail with an error naming <c>services.AddImageCodecs()</c>). Hosts with a
+    /// general image decoder set it: <c>Sharplight.Hosting</c> sets it to the registered <see cref="Runtime.IImageDecoder"/>, if any.
     /// </summary>
     public Func<ImageData, Vision.RgbImage>? ImageDecoder { get; set; }
     /// <summary>
