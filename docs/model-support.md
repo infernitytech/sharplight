@@ -6691,15 +6691,22 @@ GLiNER models (the `gliner` package's span models: urchade/gliner_small-v2.1, -m
   the model folder, `model_name` as a local path, a sibling folder named like the repository (`deberta-v3-small` or `microsoft--deberta-v3-small`)
   and the Hugging Face hub cache. GLiNER's added tokens (`[FLERT]`, `<<ENT>>`, `<<SEP>>`) follow the vocabulary; their ids come from the
   tokenizer when it has them, else `class_token_index` (+1), else the last two embedding rows (`gliner.entity_token_id`, `gliner.separator_token_id`).
-- **Graph** (`extract_entities`, one sequence per pass): the encoder's final rows, the optional projection to the head width, the rows of every
-  word's first token and of every type (`word_rows` [W], `type_rows` [64], fixed capacity, `WellKnown.ExtractEntitiesGraph`), the optional
-  bidirectional LSTM over the words (two `Lstm` ops, `bias_hh` added to the gates), the markerV0 span representation
-  `out(relu(start(w[i]) ‖ end(w[j])))` of every candidate span (`spans` [N, 2], N = W x max_width less those past the end), the prompt MLP on
-  the types and the dot products → logits [N, 64].
+- **Graph** (`extract_entities`, packed sequences since #1015): the encoder's final rows, the optional projection to the head width, the rows of
+  every word's first token and of every sequence's types (`word_rows` [W], the words of all sequences one after the other; `type_rows` [64 · B],
+  fixed capacity per sequence, `WellKnown.ExtractEntitiesGraph`), the optional bidirectional LSTM over the words (two `Lstm` ops, `bias_hh` added
+  to the gates; the op's `spans` input `word_spans` [B, 2] runs one recurrence per sequence: zero state at each start, the reverse direction from
+  each sequence's last word), the markerV0 span representation `out(relu(start(w[i]) ‖ end(w[j])))` of every candidate span, the prompt MLP on
+  the types and the dot products of every span with its own sequence's types. Spans come in groups of 32 of one sequence (`spans` [32 · G, 2],
+  `group_sequences` [G], unused rows of a sequence's last group repeat its first span): the grouped spans [G, 32, D] times the group's prompt rows
+  [G, 64, D] (one `BatchMatMul`) → logits [32 · G, 64]. Bi-encoders take the shared type embeddings [64, D] (no `group_sequences`).
 - **Host** (`EntityExtractorClient`): GLiNER's prompt `[CLS] <<ENT>> type ... <<SEP>> words [SEP]`, every type and word tokenized on its own;
   words from the whitespace splitter `\w+(?:[-_]\w+)*|\S` with Python's `\w` (letters, numbers, `_`; offsets are UTF-16 indices, GLiNER's
   are code points); sigmoid scores; `greedy_search` (flat: no overlap; nested: overlap only by nesting; `MultiLabel`). Texts longer than
-  `max_len` words (384) or the token limit are read in consecutive word windows (GLiNER truncates).
+  `max_len` words (384) or the token limit are read in consecutive word windows (GLiNER truncates). The windows of all texts of a request are
+  packed into passes (#1015): up to 64 windows, the model's batch tokens (`TaskLoadOptions.MaxBatchTokens`, 8192 by default) and the span groups
+  of one full window (384 · max_width spans; token-level models: 384 words), so the head's buffers stay those of a single window. Batched results
+  equal one-by-one results (`Batched_texts_give_the_entities_of_one_by_one`, CPU to 1e-5). Throughput on the Mac mini CPU (M6, gliner_small-v2.1,
+  64 texts of ~20 words, 4 types, a loaded machine): 5.9-6.4 texts/s one window per pass → 22.5-23.8 texts/s.
 - **HTTP**: `POST /v1/classify/entities` (`model`, `input`, `labels`, `threshold`, `flat_ner`, `multi_label` → `entities`
   `[{"label", "score", "text", "start", "end"}]`); a hosted `task` model without a `task` is detected as `entity-extraction` by its graph (#833).
 - **Catalog and Studio** (#833): urchade/gliner_small-v2.1, -medium, -large and gliner_multi-v2.1 are verified catalog entries; the released
@@ -6710,7 +6717,8 @@ GLiNER models (the `gliner` package's span models: urchade/gliner_small-v2.1, -m
   the same prompt, words, projection and LSTM, no prompt MLP; the `Scorer` (`scorer.proj_token` / `proj_label` [2D, D], `out_mlp` [4D, 3D] →
   ReLU → [3, 4D]) gives start / end / inside logits per word and type. The importer stores `out_mlp.0`'s three column blocks (token, label,
   pair) as separate [4D, D] weights (`gliner.scorer.in.{token,label,pair}.weight`), so the graph runs the token and label blocks once per word /
-  type and only the pair block (`p1 ⊙ l1`) per (word, type): no [W · 64, 3D] concatenation. Graph output [W, 3 · 64] (no `spans` input).
+  type and only the pair block (`p1 ⊙ l1`) per (word, type): no [W · 64, 3D] concatenation. The words are scored in groups of 32 of one
+  sequence (`group_words` [32 · G] instead of `spans`, against the group's types): graph output [32 · G, 3 · 64].
   The host port of `TokenDecoder` (`EntityExtractorClient.DecodeTokens`) pairs every start above the threshold with every same-type end at or
   after it (both in (word, type) order), drops spans with an inside score below the threshold, scores a span by its minimum of start, end and
   inside scores, then `greedy_search` as for span models. `max_width` (100 there) bounds nothing: `MaxEntityWords` is the window (`MaxWords`).

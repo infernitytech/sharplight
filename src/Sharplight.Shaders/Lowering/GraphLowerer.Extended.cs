@@ -60,6 +60,10 @@ internal sealed partial class GraphLowerer
                 return IsFloatType(node.Inputs[0].Type) && node.Attributes.Get<long>("length") <= MaxDeviceDftLength && node.Inputs[0].Shape.Dims.Skip(1).All(d => !d.IsSymbolic)
                     ? OpSupport.Yes
                     : OpSupport.No($"Dft longer than {MaxDeviceDftLength} or with a symbolic inner axis");
+            case "Lstm" when node.Inputs.Length > 2:
+                return node.Inputs.Take(2).All(v => IsFloatType(v.Type)) && node.Inputs[2].Type == DataType.I32 && !node.Inputs[0].Shape[1].IsSymbolic
+                    ? OpSupport.Yes
+                    : OpSupport.No("Lstm needs float inputs and i32 spans");
             case "Conv1d" or "ConvTranspose1d" or "Interpolate1d" or "Lstm":
                 return node.Inputs.All(v => IsFloatType(v.Type)) && !node.Inputs[0].Shape[1].IsSymbolic ? OpSupport.Yes : OpSupport.No($"{op} needs float inputs");
             case "SequenceConv2d":
