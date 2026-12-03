@@ -1,0 +1,165 @@
+using System.Runtime.CompilerServices;
+using System.Threading.Channels;
+using Sharplight.Audio;
+using Sharplight.Llm.Serving.Chat;
+using Sharplight.Tasks;
+
+namespace Sharplight.Architectures;
+
+/// <summary>
+/// MiniCPM-o 4.5's own voice for its chat answers (#1058): the prompt ends in <c>&lt;|tts_bos|&gt;</c> (the template's <c>use_tts_template</c>, thinking off) and the
+/// answer stops at <c>&lt;|tts_eos|&gt;</c>, as <c>MiniCPMO.chat(generate_audio=True)</c> asks for it; the language model's final hidden states of the answer tokens
+/// condition the TTS model (<see cref="MiniCpmoTts"/>), whose S3 tokens (after the silence prefix) token2wav (<see cref="MiniCpmoToken2Wav"/>) decodes chunk by chunk
+/// as they are generated. Both models are loaded on the first spoken answer (or voice list) and live as long as this object; answers are spoken one at a time.
+/// </summary>
+internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
+{
+    private static readonly Dictionary<string, object?> s_templateContext = new(StringComparer.Ordinal) { ["use_tts_template"] = true, ["enable_thinking"] = false };
+
+    private readonly Func<CancellationToken, (TaskModel Generator, TaskModel Decoder)> _load;
+    private readonly CancellationToken _lifetime;
+    private readonly Lock _gate = new();
+    private Task<Loaded>? _loadTask;
+    private bool _disposed;
+
+    /// <summary>Creates the voice; nothing is loaded yet.</summary>
+    /// <param name="load">Loads the TTS model and token2wav with the model's lifetime token (the caller's load token, not a request's).</param>
+    /// <param name="lifetime">The chat model's lifetime token, passed to <paramref name="load"/>.</param>
+    public MiniCpmoChatSpeech(Func<CancellationToken, (TaskModel Generator, TaskModel Decoder)> load, CancellationToken lifetime)
+    {
+        ArgumentNullException.ThrowIfNull(load);
+        _load = load;
+        _lifetime = lifetime;
+    }
+
+    /// <inheritdoc/>
+    public string DefaultVoice => MiniCpmoToken2Wav.DefaultVoice;
+
+    /// <inheritdoc/>
+    public async ValueTask<IReadOnlyList<string>> GetVoicesAsync(CancellationToken cancellationToken = default)
+        => (await LoadAsync(cancellationToken).ConfigureAwait(false)).Decoder.Voices;
+
+    /// <inheritdoc/>
+    public async ValueTask<ChatSpokenAnswer> BeginAnswerAsync(string? voice = null, CancellationToken cancellationToken = default)
+    {
+        var loaded = await LoadAsync(cancellationToken).ConfigureAwait(false);
+        voice ??= DefaultVoice;
+        if (!loaded.Decoder.Voices.Contains(voice))
+        {
+            throw new ArgumentException($"The model has no voice '{voice}'; it has {string.Join(", ", loaded.Decoder.Voices)}.", nameof(voice));
+        }
+
+        return new ChatSpokenAnswer(voice, loaded.Decoder.SampleRate, s_templateContext, ["<|tts_eos|>"],
+            (tokens, hidden, ct) => SpeakAsync(loaded, voice, tokens, hidden, ct));
+    }
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        Task<Loaded>? load;
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            load = _loadTask;
+        }
+
+        // A load still running is released when it ends.
+        load?.ContinueWith(t =>
+        {
+            if (t.IsCompletedSuccessfully)
+            {
+                t.Result.Dispose();
+            }
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    /// <summary>
+    /// The audio of an answer: the TTS model's tokens (seeded by nothing: the release's sampling) stream into token2wav through a channel, with the silence prefix
+    /// MiniCPM-o puts before each turn's tokens.
+    /// </summary>
+    private static async IAsyncEnumerable<AudioBuffer> SpeakAsync(Loaded loaded, string voice, int[] tokens, float[] hidden, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var codes = Channel.CreateUnbounded<int>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+        var tts = loaded.Generator;
+        var producer = Task.Run(() =>
+        {
+            try
+            {
+                foreach (int silence in tts.WithSilence([]))
+                {
+                    codes.Writer.TryWrite(silence);
+                }
+
+                tts.SpeechTokens(tts.Condition(tokens, hidden), tts.DefaultSampling, cancellationToken: cancellationToken, produced: t => codes.Writer.TryWrite(t));
+                codes.Writer.TryComplete();
+            }
+            catch (Exception e)
+            {
+                codes.Writer.TryComplete(e);
+            }
+        }, CancellationToken.None);
+        try
+        {
+            await foreach (var chunk in loaded.Decoder.DecodeStreamingAsync(codes.Reader.ReadAllAsync(cancellationToken), voice, cancellationToken).ConfigureAwait(false))
+            {
+                yield return chunk;
+            }
+        }
+        finally
+        {
+            await producer.ConfigureAwait(false);
+        }
+    }
+
+    private Task<Loaded> LoadAsync(CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_loadTask is { IsFaulted: true } or { IsCanceled: true })
+            {
+                _loadTask = null;   // a failed load is tried again by the next request
+            }
+
+            // The load runs with the model's lifetime token; a request that stops waiting leaves it to finish for the next one.
+            _loadTask ??= Task.Run(() => Create(_load(_lifetime)), CancellationToken.None);
+            return _loadTask.WaitAsync(cancellationToken);
+        }
+    }
+
+    private static Loaded Create((TaskModel Generator, TaskModel Decoder) models)
+    {
+        try
+        {
+            if (!MiniCpmoTts.Handles(models.Generator) || !MiniCpmoToken2Wav.Handles(models.Decoder))
+            {
+                throw new NotSupportedException("The chat model's speech models are not MiniCPM-o 4.5's TTS GGUF and token2wav set.");
+            }
+
+            return new Loaded(models.Generator, new MiniCpmoTts(models.Generator), models.Decoder, new MiniCpmoToken2Wav(models.Decoder));
+        }
+        catch
+        {
+            models.Generator.Dispose();
+            models.Decoder.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>The loaded speech models.</summary>
+    private sealed record Loaded(TaskModel GeneratorModel, MiniCpmoTts Generator, TaskModel DecoderModel, MiniCpmoToken2Wav Decoder) : IDisposable
+    {
+        public void Dispose()
+        {
+            Generator.Dispose();
+            Decoder.Dispose();
+            GeneratorModel.Dispose();
+            DecoderModel.Dispose();
+        }
+    }
+}

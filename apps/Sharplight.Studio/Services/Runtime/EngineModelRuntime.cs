@@ -559,7 +559,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
     {
         if (services.GetService(typeof(Sharplight.Video.VideoDecoderCatalog)) is Sharplight.Video.VideoDecoderCatalog catalog && catalog.TryFind(out var decoder))
         {
-            return new ChatVideoDecoder(decoder).Decode;
+            return new ChatVideoDecoder(decoder, storage: services.GetService(typeof(Sharplight.Storage.StorageLayout)) as Sharplight.Storage.StorageLayout).Decode;
         }
 
         return null;

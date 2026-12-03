@@ -51,7 +51,7 @@ internal static class ExpertPrediction
             return 0;
         }
 
-        if (int.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_AHEAD"), out int ahead))
+        if (FeatureToggles.ReadInt("SHARPLIGHT_EXPERT_PREDICT_AHEAD") is { } ahead)
         {
             return Math.Clamp(ahead, 1, MaxLayers);
         }

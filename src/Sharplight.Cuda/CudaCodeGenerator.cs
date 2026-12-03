@@ -160,9 +160,9 @@ internal sealed class CudaCodeGenerator
         {
             Console.Error.WriteLine($"[cuda] segment {segment.Index}: {program.PlacementAlternatives.Count} arena placement alternative(s)");
         }
-        if (DiagnosticSwitches.LoadTiming)
+        if (DiagnosticSwitches.TimingLog(options) is { } timingLog)
         {
-            Console.Error.WriteLine($"[load] lower segment {segment.Index}: {stopwatch.ElapsedMilliseconds} ms ({program.Launches.Count} launches, {program.Buffers.Count} buffers)");
+            timingLog($"[load] lower segment {segment.Index}: {stopwatch.ElapsedMilliseconds} ms ({program.Launches.Count} launches, {program.Buffers.Count} buffers)");
         }
 
         return program;

@@ -18,10 +18,14 @@ name: C API
 #   android (linux-bionic-arm64,           .github/workflows/android.yml with packages-only (#799): the NativeAOT publish with the runner's
 #            linux-bionic-x64)             Android NDK, the package (the library alone, no Slang) and its C smoke test and CPU check in Android's
 #                                          user space (termux-docker on ubuntu-24.04-arm / ubuntu-24.04); uploads c-api-<rid> like build
+#                                          and, opt-in (#1114), Slang built for Android (its slang job, cached): c-api-linux-bionic-slang with
+#                                          sharplight-c-<version>-linux-bionic-<arch>-slang.tar.gz
 #   floor (almalinux:9, ubuntu:22.04)      the linux-x64 package's smoke test on the CPU in the oldest userlands it supports (#706)
-#   nuget                                  the NuGet package Sharplight.Native (runtimes/<rid>/native) from the seven packages
-#   publish (release/* pushes)             the archives as assets of the GitHub release v<version>, the NuGet package to nuget.org
-#   prerelease (main pushes)               the NuGet package to the GitHub Packages feed of the owner (docs/releasing.md)
+#   nuget                                  the NuGet package Sharplight.Native (runtimes/<rid>/native) from the seven packages, and the opt-in
+#                                          Sharplight.Native.KernelCompiler.Android (runtimes/linux-bionic-<arch>/native/libslang-compiler.so)
+#                                          from the two Slang archives (packaging/c-api/pack-nuget.sh)
+#   publish (release/* pushes)             the archives (with the Slang ones) as assets of the GitHub release v<version>, the NuGet packages to nuget.org
+#   prerelease (main pushes)               the NuGet packages to the GitHub Packages feed of the owner (docs/releasing.md)
 #   nightly-pack, nightly-publish          daily (03:47 UTC) and manually with nuget-org-prerelease (#1074): no build. Sharplight.Native of the
 #     (schedule; dispatch with             newest green c-api.yml push run of main, repacked from that run's c-api-<rid> archives as
 #      nuget-org-prerelease)               0.X.0-alpha.<height> (tools/prerelease-target.sh, as prerelease.yml's managed packages) and pushed to
@@ -334,7 +338,7 @@ jobs:
           path: dist
 
       # The package's native files as an annotation (the log needs a token, #754); fails when a runtime or import library is missing.
-      - name: Pack Sharplight.Native
+      - name: Pack Sharplight.Native and Sharplight.Native.KernelCompiler.Android
         run: tools/aot-check/ci-step.sh "nuget" packaging/c-api/pack-nuget.sh dist nupkg
 
       - uses: actions/upload-artifact@v4
@@ -388,7 +392,7 @@ jobs:
         with:
           user: ${{ vars.NUGET_USER }}
 
-      - name: Push Sharplight.Native
+      - name: Push Sharplight.Native (and Sharplight.Native.KernelCompiler.Android)
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: dotnet nuget push assets/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
@@ -410,7 +414,7 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
-      - name: Push Sharplight.Native
+      - name: Push Sharplight.Native (and Sharplight.Native.KernelCompiler.Android)
         run: >
           dotnet nuget push "nupkg/*.nupkg"
           --api-key "${{ github.token }}"
@@ -486,10 +490,12 @@ jobs:
           run-id: ${{ steps.run.outputs.id }}
           github-token: ${{ github.token }}
 
+      # With Sharplight.Native.KernelCompiler.Android when that run has the Slang archives (runs before #1114 do not).
       - name: Pack Sharplight.Native
         if: steps.target.outputs.skip != 'true'
         env:
           VERSION: ${{ steps.target.outputs.version }}
+          CAPI_REQUIRE_SLANG_ANDROID: 'false'
         run: tools/aot-check/ci-step.sh "nuget nightly" packaging/c-api/pack-nuget.sh dist nupkg "$VERSION"
 
       - uses: actions/upload-artifact@v4
@@ -537,7 +543,8 @@ jobs:
         with:
           user: ${{ vars.NUGET_USER }}
 
-      # As in prerelease.yml: nuget.org rejects packages above 250 MB. Sharplight.Native is the only package here, so a too large one
+      # As in prerelease.yml: nuget.org rejects packages above 250 MB. Sharplight.Native (and its opt-in companion
+      # Sharplight.Native.KernelCompiler.Android) are the only packages here, so a too large one
       # fails the job instead of publishing nothing with a warning.
       - name: Push Sharplight.Native
         env:
@@ -552,4 +559,4 @@ jobs:
             fi
             dotnet nuget push "$package" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
           done
-          echo "Published Sharplight.Native $VERSION to nuget.org" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published $(cd nupkg && ls *.nupkg | sed 's/\.nupkg$//' | tr '\n' ' ')to nuget.org" >> "$GITHUB_STEP_SUMMARY"

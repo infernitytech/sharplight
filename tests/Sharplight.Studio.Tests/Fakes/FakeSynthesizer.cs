@@ -13,6 +13,12 @@ internal sealed class FakeSynthesizer(string architecture = "outetts") : ISpeech
     /// <summary>The language names the model takes (OmniVoice), empty for none.</summary>
     public IReadOnlyList<string> SupportedLanguages { get; set; } = [];
 
+    /// <summary>The only guidance scales the model takes (a distilled Kyutai TTS), empty for any.</summary>
+    public IReadOnlyList<float> GuidanceScales { get; set; } = [];
+
+    /// <summary>Whether <see cref="GetService"/> offers the cloner (a Kyutai TTS model with voice embeddings implements it but offers none).</summary>
+    public bool OffersCloner { get; set; } = true;
+
     public int SampleRate => 24000;
 
     public IReadOnlyList<string> Voices { get; set; } = [];
@@ -58,7 +64,7 @@ internal sealed class FakeSynthesizer(string architecture = "outetts") : ISpeech
         }
     }
 
-    public string VoiceArchitecture => "fake";
+    public string VoiceArchitecture { get; set; } = "fake";
 
     /// <summary>The recordings voices were made from.</summary>
     public List<(string Name, AudioBuffer Recording, string? ReferenceText)> Cloned { get; } = [];
@@ -75,7 +81,7 @@ internal sealed class FakeSynthesizer(string architecture = "outetts") : ISpeech
         });
     }
 
-    public object? GetService(Type serviceType, object? serviceKey = null) => serviceType == typeof(IVoiceCloner) ? this : null;
+    public object? GetService(Type serviceType, object? serviceKey = null) => serviceType == typeof(IVoiceCloner) && OffersCloner ? this : null;
 
     public void Dispose()
     {

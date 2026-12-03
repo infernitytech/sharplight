@@ -8,15 +8,16 @@ namespace Sharplight.Studio.ViewModels.Inspector;
 /// <summary>The tab view models of an opened package; built off the UI thread by <see cref="Read"/>.</summary>
 internal sealed partial class PackageInspection : ObservableObject
 {
-    private PackageInspection(PackageInfo info, DefinitionInfo? definition, string? definitionError, ModelManifest? manifest)
+    private PackageInspection(PackageInfo info, PackageLayout layout, DefinitionInfo? definition, string? definitionError, ModelManifest? manifest)
     {
         Info = info;
+        Layout = layout;
         var weights = info.Weights.GroupBy(w => w.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
-        Sections = new SectionsViewModel(info);
-        Overview = new OverviewViewModel(info, definition, definitionError, manifest, Sections.KindTotals);
+        Sections = new SectionsViewModel(layout);
+        Overview = new OverviewViewModel(info, layout, definition, definitionError, manifest, Sections.KindTotals);
         Graphs = new GraphsViewModel(definition?.Graphs ?? [], weights);
-        Weights = new WeightsViewModel(info.Weights, info.Sections.Where(s => s.Kind == "WDAT").Sum(s => s.Length));
-        Artifacts = new ArtifactsViewModel(info.ArtifactSets);
+        Weights = new WeightsViewModel(info.Weights, layout.Sections.Where(s => s.Kind == "WDAT").Sum(s => s.Length));
+        Artifacts = new ArtifactsViewModel(info.ArtifactSets, layout);
         Metadata = new MetadataViewModel(definition);
         Sections.ShowRequested += ShowSection;
     }
@@ -27,6 +28,9 @@ internal sealed partial class PackageInspection : ObservableObject
 
     /// <summary>The package structure.</summary>
     public PackageInfo Info { get; }
+
+    /// <summary>The file layout (header and section table).</summary>
+    public PackageLayout Layout { get; }
 
     /// <summary>Overview tab.</summary>
     public OverviewViewModel Overview { get; }
@@ -56,7 +60,7 @@ internal sealed partial class PackageInspection : ObservableObject
 
         if (row.View.Tab == InspectorTab.Artifacts)
         {
-            Artifacts.Select(row.Offset);
+            Artifacts.Select(row.Name);
         }
 
         SelectedTab = (int)row.View.Tab;
@@ -71,6 +75,7 @@ internal sealed partial class PackageInspection : ObservableObject
     /// <exception cref="IOException">The file cannot be read.</exception>
     public static PackageInspection Read(string path, ModelManifest? manifest)
     {
+        var layout = PackageLayout.Read(path);
         var info = ModelPackage.Inspect(path);
         DefinitionInfo? definition = null;
         string? error = null;
@@ -83,6 +88,6 @@ internal sealed partial class PackageInspection : ObservableObject
             error = e.Message;
         }
 
-        return new PackageInspection(info, definition, error, manifest);
+        return new PackageInspection(info, layout, definition, error, manifest);
     }
 }

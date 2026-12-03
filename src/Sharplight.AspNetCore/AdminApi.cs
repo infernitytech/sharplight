@@ -61,7 +61,7 @@ internal static class AdminApi
 
                 string name = (string)http.Request.RouteValues["name"]!;
                 await host.LoadAsync(name, http.RequestAborted);   // errors map to 404 / 503 through the shared handler
-                await HttpJson.WriteAsync(http, ModelJson(host.Get(name)!));
+                await HttpJson.WriteAsync(http, ModelJson(host.Get(name)!, host));
             });
             routes.MapPost("/admin/models/{name}/unload", async http =>
             {
@@ -73,7 +73,7 @@ internal static class AdminApi
                 string name = (string)http.Request.RouteValues["name"]!;
                 bool force = http.Request.Query.TryGetValue("force", out var f) && f.ToString() is "1" or "true";
                 await host.UnloadAsync(name, null, force);
-                await HttpJson.WriteAsync(http, ModelJson(host.Get(name)!));
+                await HttpJson.WriteAsync(http, ModelJson(host.Get(name)!, host));
             });
             routes.MapPost("/admin/models/{name}/cancel-load", async http =>
             {
@@ -89,7 +89,7 @@ internal static class AdminApi
                 }
 
                 bool canceled = host.CancelLoad(name);
-                var json = ModelJson(host.Get(name)!);
+                var json = ModelJson(host.Get(name)!, host);
                 json["canceled"] = canceled;
                 await HttpJson.WriteAsync(http, json);
             });
@@ -114,11 +114,16 @@ internal static class AdminApi
         return false;
     }
 
-    internal static JsonObject ModelJson(ModelInfo m) => new()
+    /// <summary>
+    /// The admin view of <paramref name="m"/>; with <paramref name="host"/>, a loaded image generator also carries its defaults and capabilities
+    /// (<c>image_generation</c>, <see cref="ImageApi.Describe"/>).
+    /// </summary>
+    internal static JsonObject ModelJson(ModelInfo m, ModelHost? host = null) => new()
     {
         ["id"] = m.Name, ["kind"] = HostedModelKindNames.Of(m.Kind), ["state"] = m.State.ToString().ToLowerInvariant(),
         ["pinned"] = m.Pinned, ["load_at_startup"] = !m.Lazy, ["resident_bytes"] = m.ResidentBytes, ["estimated_bytes"] = m.EstimatedBytes,
         ["active_requests"] = m.ActiveLeases, ["loaded_at"] = m.LoadedAt, ["last_used"] = m.LastUsed, ["error"] = m.Error, ["description"] = m.Description,
+        ["image_generation"] = ImageApi.DescribeHosted(host, m.Name),
     };
 
     internal static JsonObject Describe(ModelHost host)
@@ -135,7 +140,7 @@ internal static class AdminApi
 
         return new JsonObject
         {
-            ["models"] = new JsonArray(host.List().Select(m => (JsonNode)ModelJson(m)).ToArray()),
+            ["models"] = new JsonArray(host.List().Select(m => (JsonNode)ModelJson(m, host)).ToArray()),
             ["devices"] = devices,
             ["reserve_bytes"] = host.Options.ReserveBytes, ["max_loaded_models"] = host.Options.MaxLoadedModels,
         };

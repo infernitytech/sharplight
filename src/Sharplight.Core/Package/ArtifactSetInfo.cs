@@ -31,10 +31,10 @@ public sealed class ArtifactSetInfo
     public string Kind => ArtifactDescriptor.Get(Descriptor, ArtifactDescriptorKeys.Kind);
 
     /// <summary>Absolute file offset of the section.</summary>
-    public long Offset { get; }
+    internal long Offset { get; }
 
     /// <summary>Section length in bytes (entries, directory and padding).</summary>
-    public long Length { get; }
+    internal long Length { get; }
 
     /// <summary>Entries in key order.</summary>
     public IReadOnlyList<ArtifactEntryInfo> Entries { get; }

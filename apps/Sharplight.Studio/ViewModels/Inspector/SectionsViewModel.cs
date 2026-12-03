@@ -1,6 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Sharplight.Package;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Inspection;
 
@@ -12,8 +11,8 @@ namespace Sharplight.Studio.ViewModels.Inspector;
 /// </summary>
 internal sealed partial class SectionsViewModel : ObservableObject
 {
-    /// <param name="info">The package.</param>
-    public SectionsViewModel(PackageInfo info)
+    /// <param name="info">The package's layout.</param>
+    public SectionsViewModel(PackageLayout info)
     {
         double file = Math.Max(1, info.FileSize);
         var regions = new List<SectionRow>
@@ -21,9 +20,9 @@ internal sealed partial class SectionsViewModel : ObservableObject
             new(SectionViews.HeaderKind, "", 0, info.HeaderLength, 100 * info.HeaderLength / file),
         };
         regions.AddRange(info.Sections.Select(s => new SectionRow(s.Kind, s.Name, s.Offset, s.Length, 100 * s.Length / file)));
-        if (info.SectionTableLength > 0)
+        if (info.TableLength > 0)
         {
-            regions.Add(new SectionRow(SectionViews.TableKind, "", info.SectionTableOffset, info.SectionTableLength, 100 * info.SectionTableLength / file));
+            regions.Add(new SectionRow(SectionViews.TableKind, "", info.TableOffset, info.TableLength, 100 * info.TableLength / file));
         }
 
         regions.Sort((a, b) => a.Offset.CompareTo(b.Offset));

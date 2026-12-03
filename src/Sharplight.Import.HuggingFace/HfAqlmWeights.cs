@@ -23,7 +23,7 @@ internal static class HfAqlmWeights
     private const string ScalesSuffix = ".scales";
 
     /// <summary><c>SHARPLIGHT_AQLM_DENSE=1</c>: dense (dequantized) weights only, no <see cref="WeightInfo.Codebook"/>.</summary>
-    private static readonly bool s_dense = FeatureToggles.Read("SHARPLIGHT_AQLM_DENSE") == "1";
+    private static readonly bool s_dense = FeatureToggles.ReadBool("SHARPLIGHT_AQLM_DENSE") is true;
 
     /// <summary>The checkpoint tensors with AQLM modules replaced by dense weights; <paramref name="tensors"/> itself when there are none.</summary>
     /// <exception cref="NotSupportedException">A module has an unreadable layout (codebook dtype, code dtype, shapes).</exception>

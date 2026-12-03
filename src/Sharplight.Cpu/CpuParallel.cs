@@ -86,7 +86,7 @@ internal static class CpuParallel
     }
 
     private static int InitialThreads() =>
-        int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_THREADS"), out var t) && t > 0 ? t : DefaultThreads(RuntimeInformation.ProcessArchitecture, Environment.ProcessorCount, CpuTopology.PerformanceCpus);
+        FeatureToggles.ReadInt("SHARPLIGHT_CPU_THREADS") is { } t && t > 0 ? t : DefaultThreads(RuntimeInformation.ProcessArchitecture, Environment.ProcessorCount, CpuTopology.PerformanceCpus);
 
     /// <summary>
     /// The degree of parallelism without <c>SHARPLIGHT_CPU_THREADS</c> or <see cref="DeviceOptions.Threads"/>: the logical processors, except
@@ -101,7 +101,7 @@ internal static class CpuParallel
 
     private static CpuThreadPool CreatePool()
     {
-        int spin = int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_SPIN_US"), out var s) && s >= 0 ? s : DefaultSpinMicroseconds;
+        int spin = FeatureToggles.ReadInt("SHARPLIGHT_CPU_SPIN_US") is { } s && s >= 0 ? s : DefaultSpinMicroseconds;
         return new CpuThreadPool(Math.Max(Environment.ProcessorCount, s_threads) - 1, spin);
     }
 }

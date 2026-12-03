@@ -40,6 +40,9 @@ internal sealed class MiniCpmoTtsGgufMapping : IGgufArchitectureMapping
     /// <inheritdoc/>
     public string Architecture => CanonicalArchitecture;
 
+    /// <summary>The tensors that tell MiniCPM-o's TTS from other <c>llama</c> files (<see cref="Matches"/>).</summary>
+    public static IReadOnlyList<string> TensorNames { get; } = [CodeEmbedding, CodeHead, TextEmbedding];
+
     /// <summary>Whether a <c>llama</c> file is MiniCPM-o's TTS (it has the code embedding, code head and text embedding).</summary>
     /// <param name="g">The metadata view.</param>
     public static bool Matches(GgufMetadataView g)

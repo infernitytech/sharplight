@@ -658,9 +658,27 @@ using var model = TaskModel.Load(loader, new TaskLoadOptions
   `force_zeros_for_empty_prompt`); an explicit `NegativePrompt = ""` encodes the empty prompt.
 - `sharplight-generate-image` (samples/Sharplight.GenerateImage) is a command-line front end for all of this.
 - HTTP: `services.AddSharplightImageGenerator(name: "sd15")` serves the container's `IImageGenerator` on the OpenAI-compatible
-  `POST /v1/images/generations` (`prompt`, `n`, `size`, `response_format: "b64_json"` with PNG data, plus the extensions
-  `negative_prompt`, `steps`, `guidance_scale`, `seed` and `sampler`); `MapSharplightServer()` maps it when a generator is registered
-  (`SharplightEndpointOptions.Images`). Requests to one generator run one at a time.
+  `POST /v1/images/generations` and `POST /v1/images/edits` (`prompt`, `n`, `size`, `response_format: "b64_json"` with PNG data, plus the extensions
+  `negative_prompt`, `steps`, `guidance_scale`, `seed`, `sampler`, `image_guidance_scale`, `aesthetic_score`, `negative_aesthetic_score`,
+  `refiner_start` and `tiny_autoencoder`); `MapSharplightServer()` maps them when a generator is registered (`SharplightEndpointOptions.Images`;
+  host task models with `ServeHostModels`). Requests to one generator run one at a time. Image inputs (#1151): both routes take a JSON body
+  (images as base64 or data URLs; remote URLs are not fetched) or a multipart form (images as file parts, numbers as text, `controls` as a JSON
+  text field):
+  - `image` + `mask` + `strength` → `ImageGenerationRequest.Image` / `Mask` / `Strength` (image-to-image, inpainting). A mask with transparency
+    is read as OpenAI's (transparent pixels are regenerated), an opaque one as the engine's (bright pixels are regenerated). `/v1/images/edits`
+    is OpenAI's edit form: `image` (or `image[]`) is required; an image with transparency and no mask is its own mask; without a mask, the
+    images of an editing model (`MaxReferenceImages` > 0: FLUX.1 Kontext, FLUX.2) become its reference images.
+  - `reference_images` (array) → `ReferenceImages`, at most the model's `MaxReferenceImages`.
+  - `controls: [{"image", "scale", "mode", "start", "end"}]` → `Controls` (condition k runs ControlNet k), or the single-condition shorthand
+    `control_image` + `control_scale` / `control_mode` / `control_start` / `control_end`. With an inpainting ControlNet
+    (`SupportsInpaintingControl`) the ControlNet's input is `image` + `mask`: a control image is refused, and the control settings without an
+    image set the scale and step range of that condition.
+  PNG inputs need no codec; other formats use the host's `IImageDecoder` (`AddImageCodecs()`). Limits: `ImageApiOptions.MaxRequestBodyBytes`
+  (32 MB) and `MaxInputPixels` (4096 × 4096). Model info: a loaded image-generation host model carries `image_generation` (in the
+  `sharplight` extension of `GET /v1/models[/{id}]`, and in `/admin/models`) with its `ImageGenerationDefaults` and
+  `ImageGenerationCapabilities`: `width`, `height`, `steps`, `guidance_scale`, `sampler`, `classifier_free_guidance`,
+  `image_guidance_scale` / `aesthetic_score` (null when the model has none), `reference_images` (the maximum), `controlnet`, `controlnets`,
+  `control_modes`, `inpainting_controlnet`, `tiny_autoencoder`. Models load on first use, so an unloaded model has no entry yet.
 
 ### Video generation
 
@@ -1196,7 +1214,15 @@ markup and code blocks are not spoken (`SpeakableText`).
   the synthesizer's rate). The answer is spoken sentence by sentence while it is generated (`SpeakableSentences`: cut after `. ! ? …` plus white space
   or at a blank line, never inside a code fence), so audio starts after the first sentence; the finish chunk follows the last audio chunk (and a
   `delta.audio.expires_at`). Reasoning and tool calls are streamed as without audio.
-MiniCPM-o's own speech head (its TTS GGUF + token2wav) is not wired in yet: it needs the S3-token generator (#992), see the follow-ups of #998.
+- The model's own voice (#1058): a chat model with `ModelServiceOptions.SpeechOutput` (an `IChatSpeechOutput`) speaks itself when the request names no
+  `audio.model`. That covers MiniCPM-o 4.5: hosting sets it when `tts/MiniCPM-o-4_5-tts-*.gguf` and `token2wav-gguf/` lie beside the text GGUF (the Hub
+  repo's layout, `IModelImporter.FindPairedModels`, roles `AuxiliaryRoles.SpeechGenerator` / `SpeechDecoder`). Both models load on the first spoken answer,
+  on the chat model's first device, and are not counted in its footprint. `audio.voice` picks one of token2wav's prompt caches (`default`; an unknown voice
+  is a 400 naming the voices). In code: `var answer = await service.Options.SpeechOutput!.BeginAnswerAsync(voice)`, then submit
+  `request with { Speech = answer }` (n = 1). The prompt is rendered with `use_tts_template` (it ends in `<|tts_bos|>`, thinking off) and stops at
+  `<|tts_eos|>`. The engine keeps the final hidden states of the answer tokens (`GenerationRequest.HiddenStates`, a per-request sink). Once the text is
+  complete, the TTS model turns them into S3 tokens, and token2wav decodes those in one-second chunks as they arrive (`answer.ReadAudioAsync()`).
+  Streamed, the audio follows the whole transcript rather than each sentence.
 
 Control tokens in the text (#677): like llama.cpp's server and vLLM, generated control / special tokens are left out of the text
 (`skip_special_tokens`, default true on `/v1/chat/completions` and `/v1/completions`; `ChatRequest` / `CompletionRequest.SkipSpecialTokens`;

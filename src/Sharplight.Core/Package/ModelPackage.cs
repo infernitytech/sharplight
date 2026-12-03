@@ -332,8 +332,9 @@ public static class ModelPackage
         => ArtifactCompatibility.Check(device, Inspect(path).ArtifactSets.Select(s => s.Descriptor), includeStore);
 
     /// <summary>
-    /// Reads the structure of a package without loading it: the header, section table, weight index, the definition and the artifact
-    /// directories, but no weight bytes and no artifact entry bytes. For viewers and tools (<c>sharplight-convert info</c>, Studio's inspector).
+    /// Describes a package without loading it: the definition, weight index, attachments and artifact directories, but no weight bytes and
+    /// no artifact entry bytes. For viewers and tools (<c>sharplight-convert info</c>, Studio's inspector). The file layout (header and
+    /// section table) is not part of the result; its format is documented in docs/model-format.md.
     /// </summary>
     /// <param name="path">A package file (version 1 to <see cref="Version"/>).</param>
     /// <returns>A snapshot of the package; the file is closed again.</returns>
@@ -345,7 +346,7 @@ public static class ModelPackage
     /// <c>ARTS</c>, <c>DESC</c>, <c>ATCH</c>, <c>WLAY</c>, <c>WACT</c>, <c>WCBK</c> and <c>BILD</c>. A <see cref="PackageSectionInfo.Kind"/> that is not in this list is a section of a
     /// newer format version or a retired one (version 1 kernel sets, kind 4), shown as its number, which readers skip.
     /// </summary>
-    public static IReadOnlyList<string> SectionKinds { get; } =
+    internal static IReadOnlyList<string> SectionKinds { get; } =
         [.. Enum.GetValues<PackageSectionKind>().Where(kind => kind != PackageSectionKind.RetiredKernelSet).Select(kind => new PackageSection(kind, "", 0, 0).Tag)];
 
 

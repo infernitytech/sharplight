@@ -22,10 +22,10 @@ public sealed class UnreadableArtifactSetInfo
     public string Id { get; }
 
     /// <summary>Absolute file offset of the section.</summary>
-    public long Offset { get; }
+    internal long Offset { get; }
 
     /// <summary>Section length in bytes.</summary>
-    public long Length { get; }
+    internal long Length { get; }
 
     /// <summary>What the id tells about the set: provider, tier and kind when the id has the <c>provider.tier.kind.hash</c> form, else empty.</summary>
     public IReadOnlyDictionary<string, string> Descriptor { get; }

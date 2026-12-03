@@ -28,8 +28,8 @@ internal sealed class InfoCommand
         command.Options.Add(_nodes);
         command.SetAction(CommandRunner.Guard((parseResult, _) =>
         {
-            var info = Open(PackageArgument.Require(parseResult.GetValue(_package)!));
-            var report = new PackageReport(info, Console.Out);
+            var (info, sections) = Open(PackageArgument.Require(parseResult.GetValue(_package)!));
+            var report = new PackageReport(info, sections, Console.Out);
             report.Write(parseResult.GetValue(_weights), parseResult.GetValue(_entries));
             if (parseResult.GetValue(_nodes) is { } graph)
             {
@@ -41,11 +41,11 @@ internal sealed class InfoCommand
         return command;
     }
 
-    private static PackageInfo Open(string path)
+    private static (PackageInfo Info, IReadOnlyList<SectionEntry> Sections) Open(string path)
     {
         try
         {
-            return ModelPackage.Inspect(path);
+            return (ModelPackage.Inspect(path), SectionTable.Read(path));
         }
         catch (InvalidDataException error)
         {
