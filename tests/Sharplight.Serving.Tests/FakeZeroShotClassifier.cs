@@ -1,4 +1,4 @@
-using Sharplight.Llm.Classification;
+using Sharplight.Classification;
 using Sharplight.Models;
 using Sharplight.Tasks;
 
@@ -13,12 +13,12 @@ internal sealed class FakeZeroShotClassifier : IZeroShotTextClassifier
 
     public List<(IReadOnlyList<string> Labels, ZeroShotClassificationOptions Options)> Calls { get; } = [];
 
-    public Task<IReadOnlyList<TextClassification>> ClassifyAsync(IReadOnlyList<string> texts, IReadOnlyList<string> candidateLabels,
+    public Task<IReadOnlyList<TextClassificationResult>> ClassifyAsync(IReadOnlyList<string> texts, IReadOnlyList<string> candidateLabels,
         ZeroShotClassificationOptions? options = null, CancellationToken cancellationToken = default)
     {
         options ??= new ZeroShotClassificationOptions();
         Calls.Add((candidateLabels, options));
-        var results = new List<TextClassification>();
+        var results = new List<TextClassificationResult>();
         foreach (var text in texts)
         {
             float[] logits = [.. candidateLabels.Select(label => text.Contains(label, StringComparison.OrdinalIgnoreCase) ? 2f : 0f)];
@@ -27,10 +27,10 @@ internal sealed class FakeZeroShotClassifier : IZeroShotTextClassifier
                 .Select((label, i) => new TextLabelScore(i, label, options.MultiLabel ? 1 / (1 + MathF.Exp(-logits[i])) : MathF.Exp(logits[i]) / sum, logits[i]))
                 .OrderByDescending(p => p.Score)
                 .ToList();
-            results.Add(new TextClassification(predictions, text.Length * candidateLabels.Count));
+            results.Add(new TextClassificationResult(predictions, text.Length * candidateLabels.Count));
         }
 
-        return Task.FromResult<IReadOnlyList<TextClassification>>(results);
+        return Task.FromResult<IReadOnlyList<TextClassificationResult>>(results);
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;

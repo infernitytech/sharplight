@@ -1,7 +1,7 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Cpu;
-using Sharplight.Llm.Embeddings;
+using Sharplight.Embeddings;
 using Sharplight.Runtime;
 
 namespace Sharplight.Extensions.AI.Tests;
@@ -20,10 +20,12 @@ public class EmbeddingGeneratorTests
         Assert.Equal("fake", r[0].ModelId);
         Assert.Equal(6, r.Usage!.InputTokenCount);
         Assert.Equal(2, fake.Last!.Dimensions);
-        Assert.Equal("query", fake.Last.Prompt);
+        Assert.Equal(EmbeddingInputType.Query, fake.Last.InputType);
+        Assert.Null(fake.Last.Prompt);
 
         await gen.GenerateAsync(["x"], new EmbeddingGenerationOptions { AdditionalProperties = new() { ["input_type"] = "document" } });
-        Assert.Null(fake.Last!.Prompt);
+        Assert.Equal(EmbeddingInputType.Document, fake.Last!.InputType);
+        Assert.Null(fake.Last.Prompt);
         var md = gen.GetService<EmbeddingGeneratorMetadata>()!;
         Assert.Equal("sharplight", md.ProviderName);
         Assert.Equal(4, md.DefaultModelDimensions);

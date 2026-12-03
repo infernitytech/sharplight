@@ -1,4 +1,4 @@
-using Sharplight.Llm.Embeddings;
+using Sharplight.Embeddings;
 using Sharplight.Vision;
 
 namespace Sharplight.Studio.ViewModels.Search;
@@ -23,8 +23,8 @@ internal sealed class LateInteractionSearchEncoder(IMultiVectorEmbedder embedder
     /// <inheritdoc/>
     public async Task<IReadOnlyList<SearchVector>> EncodeDocumentsAsync(IReadOnlyList<string> passages, CancellationToken cancellationToken)
     {
-        var pieces = passages.Select(passage => LongTextSplitter.Split(passage, text => embedder.Tokenize(text, query: false).Length, embedder.DocumentLength)).ToList();
-        var result = await embedder.EmbedDocumentsAsync([.. pieces.SelectMany(piece => piece)], cancellationToken: cancellationToken).ConfigureAwait(false);
+        var pieces = passages.Select(passage => LongTextSplitter.Split(passage, text => DocumentTokens(text), embedder.DocumentLength)).ToList();
+        var result = await embedder.EmbedAsync([.. pieces.SelectMany(piece => piece)], cancellationToken: cancellationToken).ConfigureAwait(false);
         var vectors = new List<SearchVector>(passages.Count);
         int next = 0;
         foreach (var piece in pieces)
@@ -35,6 +35,9 @@ internal sealed class LateInteractionSearchEncoder(IMultiVectorEmbedder embedder
 
         return vectors;
     }
+
+    /// <summary>The tokens of a document: the text with the model's special tokens, plus the document marker.</summary>
+    private int DocumentTokens(string text) => embedder.Tokenizer.Encode(text).Length + 1;
 
     /// <inheritdoc/>
     public bool EncodesImages => embedder is IVisualDocumentEmbedder;
@@ -61,7 +64,7 @@ internal sealed class LateInteractionSearchEncoder(IMultiVectorEmbedder embedder
     /// <inheritdoc/>
     public async Task<SearchVector> EncodeQueryAsync(string query, CancellationToken cancellationToken)
     {
-        var result = await embedder.EmbedQueriesAsync([query], cancellationToken: cancellationToken).ConfigureAwait(false);
+        var result = await embedder.EmbedAsync([query], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query }, cancellationToken).ConfigureAwait(false);
         return new SearchVector([], Tokens: result.Embeddings[0]);
     }
 

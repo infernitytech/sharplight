@@ -1,6 +1,7 @@
-using Sharplight.Llm.Embeddings;
+using Sharplight.Embeddings;
 using Sharplight.Models;
 using Sharplight.Tasks;
+using Sharplight.Tokenizers;
 
 namespace Sharplight.Studio.Tests.Fakes;
 
@@ -28,14 +29,15 @@ internal sealed class FakeMultiVectorEmbedder : IMultiVectorEmbedder, ITextReran
     /// <summary>Queries reranked so far.</summary>
     public List<string> Reranked { get; } = [];
 
-    public int[] Tokenize(string text, bool query, MultiVectorEmbeddingOptions? options = null)
-        => [.. Enumerable.Repeat(0, Math.Min(Words(text).Count() + 2, query ? QueryLength : DocumentLength))];
+    public ITokenizer Tokenizer { get; } = new FakeWordTokenizer();
 
-    public Task<MultiVectorEmbeddingResult> EmbedQueriesAsync(IReadOnlyList<string> queries, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
-        => Task.FromResult(new MultiVectorEmbeddingResult([.. queries.Select(query => Embed(query, QueryLength - 2))], [.. queries.Select(_ => QueryLength)]));
-
-    public Task<MultiVectorEmbeddingResult> EmbedDocumentsAsync(IReadOnlyList<string> documents, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<MultiVectorEmbeddingResult> EmbedAsync(IReadOnlyList<string> documents, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
+        if (options?.InputType == EmbeddingInputType.Query)
+        {
+            return Task.FromResult(new MultiVectorEmbeddingResult([.. documents.Select(query => Embed(query, QueryLength - 2))], [.. documents.Select(_ => QueryLength)]));
+        }
+
         Documents.AddRange(documents);
         return Task.FromResult(new MultiVectorEmbeddingResult([.. documents.Select(document => Embed(document, DocumentLength - 2))], [.. documents.Select(document => Words(document).Count())]));
     }
@@ -43,7 +45,7 @@ internal sealed class FakeMultiVectorEmbedder : IMultiVectorEmbedder, ITextReran
     public async Task<TextRerankingResult> RerankAsync(string query, IReadOnlyList<string> documents, TextRerankingOptions? options = null, CancellationToken cancellationToken = default)
     {
         Reranked.Add(query);
-        var q = (await EmbedQueriesAsync([query], cancellationToken: cancellationToken)).Embeddings[0];
+        var q = (await EmbedAsync([query], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query }, cancellationToken)).Embeddings[0];
         var scores = documents.Select(document => LateInteraction.MaxSim(q, Embed(document, DocumentLength - 2))).ToArray();
         return new TextRerankingResult(scores, scores, [.. documents.Select(document => Words(document).Count())]);
     }

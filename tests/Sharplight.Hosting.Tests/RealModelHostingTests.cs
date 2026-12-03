@@ -1,7 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
+using Sharplight.Embeddings;
 using Sharplight.Hosting.Loaders;
 using Sharplight.Llm;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 
@@ -50,7 +50,7 @@ public sealed class RealModelHostingTests
         using (var lease = await manager.Host.AcquireAsync("embed", HostedModelKind.Embedding, TestContext.Current.CancellationToken))
         {
             var embedder = ((ITaskClientModel)lease.As<LoadedModel>()).FindClient<ITextEmbedder>()!;
-            Assert.Equal(384, (await embedder.EmbedAsync(["hello"], cancellationToken: TestContext.Current.CancellationToken)).Vectors[0].Length);
+            Assert.Equal(384, (await embedder.EmbedAsync(["hello"], cancellationToken: TestContext.Current.CancellationToken)).Embeddings[0].Length);
         }
 
         using (var lease = await manager.Host.AcquireAsync("rerank", HostedModelKind.Reranker, TestContext.Current.CancellationToken))

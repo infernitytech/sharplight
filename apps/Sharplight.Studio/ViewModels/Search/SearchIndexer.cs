@@ -1,6 +1,6 @@
-using System.Security.Cryptography;
 using System.Diagnostics;
-using Sharplight.Llm.Embeddings;
+using System.Security.Cryptography;
+using Sharplight.Embeddings;
 using Sharplight.Studio.Services.Documents;
 using Sharplight.Studio.Services.Imaging;
 using Sharplight.Studio.Services.Search;

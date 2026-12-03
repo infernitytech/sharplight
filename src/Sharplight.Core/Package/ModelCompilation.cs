@@ -1,7 +1,7 @@
 using System.Diagnostics;
+using Sharplight.Embeddings;
 using Sharplight.Graph;
 using Sharplight.Llm;
-using Sharplight.Llm.Embeddings;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -98,7 +98,7 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
             || definition.Graphs.ContainsKey(WellKnown.ExtractEntitiesGraph))
         {
             var load = new TaskLoadOptions { ModelPath = packagePath, Devices = devices, Log = options.Log, Artifacts = artifacts };
-            TextEmbeddingLoadDefaults.Apply(load);
+            EncoderLoadDefaults.Apply(load);
             using var model = TaskModel.Load(s_packageLoader, load);
             if (definition.Graphs.ContainsKey(WellKnown.EmbedGraph))
             {
@@ -122,12 +122,12 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
 
             if (definition.Graphs.ContainsKey(WellKnown.TokenClassifyGraph))
             {
-                Optional(WellKnown.TokenClassifyGraph, () => new Llm.Classification.TokenClassifierClient(model));
+                Optional(WellKnown.TokenClassifyGraph, () => new Classification.TokenClassifierClient(model));
             }
 
             if (definition.Graphs.ContainsKey(WellKnown.ExtractEntitiesGraph))
             {
-                Optional(WellKnown.ExtractEntitiesGraph, () => new Llm.Classification.EntityExtractorClient(model));
+                Optional(WellKnown.ExtractEntitiesGraph, () => new Classification.EntityExtractorClient(model));
             }
         }
     }
