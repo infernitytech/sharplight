@@ -33,38 +33,53 @@ public sealed class BenchTests
         DeviceReserveBytes = 0,
     });
 
-    /// <summary>Runs the model repeatedly with profiling on; returns average GPU ms per execution and the report.</summary>
+    /// <summary>
+    /// Runs the model repeatedly with profiling on; returns the GPU ms of one execution (per profile key the fastest run's time,
+    /// summed over the keys) and the report.
+    /// </summary>
     private static (double Ms, string Report) Profile(CompiledModel m, int n, int iters = 20)
     {
         var p = new RunParameters();
         p.Symbols["T"] = n;
         p.Scalars["n_past"] = 0;
         m.Run(p);   // warmup (pipelines)
-        if (m.Segments[0] is Cuda.CudaSegment cuda)
-        {
-            cuda.Profile = true;
-            cuda.ResetProfile();
-            for (int i = 0; i < iters; i++)
-            {
-                m.Run(p);
-            }
+        var seg = (IProfiledSegment)m.Segments[0];
+        // Minimum over runs, not the average: the GPU is shared, so averages pick up other processes' work.
+        double total = MinPerRun(seg, () => m.Run(p), iters).Values.Sum();
+        return (total, seg.ProfileReport(12));
+    }
 
-            cuda.Profile = false;
-            return (cuda.ProfileData.Values.Sum(v => v.MinMs * v.Count / iters), cuda.ProfileReport(12));
-        }
-
-        var seg = (VulkanSegment)m.Segments[0];
+    /// <summary>
+    /// Runs <paramref name="run"/> <paramref name="iters"/> times with profiling on and returns, per profile key, the smallest
+    /// per-run total (ms). A key can take several launches per run: launches of the same kind merge under one key, and on devices
+    /// with a submission budget (RADV) a long launch is split into unequal pieces under its key, so the per-launch minimum times
+    /// the launch count would report the smallest (remainder) piece times the number of pieces (#621).
+    /// </summary>
+    private static Dictionary<string, double> MinPerRun(IProfiledSegment seg, Action run, int iters)
+    {
         seg.Profile = true;
         seg.ResetProfile();
-        for (int i = 0; i < iters; i++)
+        var best = new Dictionary<string, double>();
+        var before = new Dictionary<string, double>();
+        try
         {
-            m.Run(p);
+            for (int i = 0; i < iters; i++)
+            {
+                run();
+                foreach (var (key, v) in seg.ProfileData)
+                {
+                    double ms = v.Ms - before.GetValueOrDefault(key);
+                    before[key] = v.Ms;
+                    best[key] = best.TryGetValue(key, out double b) ? Math.Min(b, ms) : ms;
+                }
+            }
+        }
+        finally
+        {
+            seg.Profile = false;
         }
 
-        seg.Profile = false;
-        // Sum of the per-dispatch minimum times: the GPU is shared, so averages pick up other processes' work.
-        double total = seg.ProfileData.Values.Sum(v => v.MinMs * v.Count / iters);
-        return (total, seg.ProfileReport(12));
+        return best;
     }
 
     private static void Feed(CompiledModel m, Value x, long n) => m.SetInput(x, MemoryMarshal.AsBytes(Rnd.F(n, 1).AsSpan()));
