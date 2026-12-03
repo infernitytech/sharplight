@@ -255,6 +255,13 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Hosting.HostStatus.get_ReserveBytes</Target>
+    <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
+    <Right>lib/net11.0/Sharplight.Hosting.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.Hosting.IModelHostManager.PlanFit(Sharplight.Runtime.ModelFootprint,System.String,System.Boolean,System.Boolean)</Target>
     <Left>lib/net11.0/Sharplight.Hosting.dll</Left>
     <Right>lib/net11.0/Sharplight.Hosting.dll</Right>

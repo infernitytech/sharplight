@@ -59,6 +59,16 @@ using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
 }));
 // Two slots: a single slot gets the session decoder, which returns the last row's logits only.
 using var dec = model.CreateBatchDecoder(2, seq, maxLogitsRows: chunk, kvCacheTokens: 0);
+// The decoder may take fewer rows per step than asked: when the decoder with --chunk rows (logits for every row: 248,320 floats per row of a
+// Qwen3.8 vocabulary) does not fit the device, the load halves its rows until it does (LlmModel.FitDecoder). Steps then use its limit (#1297).
+int stepRows = Math.Min(chunk, Math.Min(dec.MaxBatchTokens, dec.MaxLogitsRows));
+if (stepRows < chunk)
+{
+    Console.Error.WriteLine($"--chunk {chunk}: the decoder takes at most {dec.MaxBatchTokens} rows per step ({dec.MaxLogitsRows} logits rows) on this device; "
+        + $"steps of {stepRows} rows.");
+    chunk = stepRows;
+}
+
 int vocab = dec.VocabSize;
 string text = File.ReadAllText(Opt("--text")!);
 string bosMode = Opt("--bos", "0")!;

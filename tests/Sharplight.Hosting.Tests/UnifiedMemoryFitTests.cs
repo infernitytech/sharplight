@@ -61,6 +61,45 @@ public sealed class UnifiedMemoryFitTests
     }
 
     [Fact]
+    public void ADeviceThatReportsItsOwnReserve_KeepsThatFree_InFitPlansAndStatus()
+    {
+        // #1333: Metal on unified memory reports a 512 MiB placement reserve (#1297); with no configured reserve the host plans with it, so a
+        // model needing 10.25 GiB fits the 11 GiB working set (the flat 1 GiB left 10 GiB), unopened and opened, also through auto.
+        var gpu = Device("metal", 0, "Apple GPU", DeviceKind.IntegratedGpu, WorkingSet) with { PlacementReserveBytes = GiB / 2 };
+        var metal = new ListedProvider("metal", [gpu], info => new SharedMemoryDevice(info, () => Opened(14 * GiB)), _ => Unopened(14 * GiB));
+        var cpu = new ListedProvider("cpu", [Device("cpu", 0, "CPU", DeviceKind.Cpu, Ram)], memory: _ => new(Ram, Ram, 2 * GiB, 0, true));
+        var services = new ServiceCollection();
+        services.AddSingleton(new ExecutionProviderCatalog([metal, cpu]));
+        services.AddSharplightHosting(_ => { });
+        using var provider = services.BuildServiceProvider();
+        var manager = provider.GetRequiredService<IModelHostManager>();
+        var model = new ModelFootprint(9 * GiB, GiB, GiB / 4);
+
+        foreach (bool open in new[] { false, true })
+        {
+            if (open)
+            {
+                manager.Devices.Open(manager.Devices.Devices.First(device => device.Id == "metal:0"));
+            }
+
+            foreach (var placement in new FitPlacement[] { new() { Device = "metal:0" }, new() { Device = "auto" } })
+            {
+                var report = manager.PlanFit(model, placement);
+                var fit = Assert.Single(report.Devices);
+                Assert.Equal("metal:0", fit.Device.Id);
+                Assert.Equal(FitVerdict.Fits, report.Verdict);
+                Assert.Equal(GiB / 2, fit.ReserveBytes);
+                Assert.Equal(WorkingSet - GiB / 2, fit.AvailableBytes);
+            }
+
+            var status = manager.GetStatus();
+            Assert.Null(status.ReserveBytes);
+            Assert.Equal(GiB / 2, status.Devices.Single(device => device.Id == "metal:0").ReserveBytes);
+            Assert.Equal(GiB, status.Devices.Single(device => device.Id == "cpu:0").ReserveBytes);
+        }
+    }
+
+    [Fact]
     public void ModelLargerThanTheBudget_StillNeedsOffload()
     {
         // 9 GiB free right now, and a 12 GiB model: more than the working set, whatever is free.

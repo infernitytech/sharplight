@@ -25,6 +25,18 @@ internal sealed class MetalDeviceProperties
     /// <summary><see cref="DeviceInfo.PreferredPrefillRows"/> of a Metal device of <paramref name="kind"/>: <see cref="UnifiedMemoryPrefillRows"/> on unified memory, else no preference.</summary>
     internal static int PreferredPrefillRowsOf(DeviceKind kind) => kind == DeviceKind.IntegratedGpu ? UnifiedMemoryPrefillRows : 0;
 
+    /// <summary>
+    /// <see cref="DeviceInfo.PlacementReserveBytes"/> of the Apple GPUs on unified memory (#1297): 512 MiB instead of the 1 GiB default. The
+    /// budget is already the system's headroom figure (<c>recommendedMaxWorkingSetSize</c>, 12,124 MiB of the M6's 16 GB), and Metal has no
+    /// library workspaces: Qwen3.8-27B UD-IQ3_XXS at a 16K context holds 202 MiB beyond its weights and state with 512-row passes and 739 MiB
+    /// with 2048-row passes, whose arena beyond the reserve's 256 MiB the planner counts (docs/benchmarks.md §388). With 1 GiB that model did
+    /// not load at 16K, which llama.cpp runs.
+    /// </summary>
+    internal const long UnifiedMemoryReserveBytes = 512L << 20;
+
+    /// <summary><see cref="DeviceInfo.PlacementReserveBytes"/> of a Metal device of <paramref name="kind"/>: <see cref="UnifiedMemoryReserveBytes"/> on unified memory, else no estimate.</summary>
+    internal static long PlacementReserveBytesOf(DeviceKind kind) => kind == DeviceKind.IntegratedGpu ? UnifiedMemoryReserveBytes : 0;
+
     private MetalDeviceProperties()
     {
     }
@@ -224,6 +236,7 @@ internal sealed class MetalDeviceProperties
         Features = Features(),
         ConcurrentWorkgroups = UnifiedMemory ? SmallDeviceWorkgroups : 0,
         PreferredPrefillRows = PreferredPrefillRowsOf(UnifiedMemory ? DeviceKind.IntegratedGpu : DeviceKind.DiscreteGpu),
+        PlacementReserveBytes = PlacementReserveBytesOf(UnifiedMemory ? DeviceKind.IntegratedGpu : DeviceKind.DiscreteGpu),
         Capabilities = new Dictionary<string, string>
         {
             ["apple_family"] = AppleFamily.ToString(CultureInfo.InvariantCulture),

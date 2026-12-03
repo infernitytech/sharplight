@@ -144,7 +144,7 @@ public sealed class RuntimeOptionSet
     /// <summary><c>--segment-timing</c>.</summary>
     public Option<bool> SegmentTiming { get; } = new("--segment-timing")
     {
-        Description = "Time every segment's runs of the compiled graphs (--bench prints them per step). The SHARPLIGHT_SEGMENT_TIMING toggle overrides it.",
+        Description = "Time every segment's runs of the compiled graphs (--bench prints them per prompt pass and per decode step). The SHARPLIGHT_SEGMENT_TIMING toggle overrides it.",
     };
 
     /// <summary><c>--toggle</c>.</summary>

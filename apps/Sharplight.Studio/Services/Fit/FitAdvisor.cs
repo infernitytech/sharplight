@@ -33,8 +33,11 @@ internal sealed class FitAdvisor
     /// <param name="services">The services.</param>
     public static FitAdvisor For(StudioServices services) => new(services.Runtime, services.Settings, services.Memory);
 
-    /// <summary>Memory kept free on every device, in bytes.</summary>
-    public long ReserveBytes => Math.Max(0, _settings.Current.Residency.ReserveMiB) * (1L << 20);
+    /// <summary>
+    /// Memory kept free on devices whose memory figures carry no reserve of their own (<see cref="DeviceMemory.ReserveBytes"/>, which the runtime
+    /// sets per device): the configured reserve, else 1 GiB.
+    /// </summary>
+    public long ReserveBytes => _settings.Current.Residency.ReserveFor(0);
 
     /// <summary>The device a load with <paramref name="deviceId"/> goes to (the runtime's default when it names none it knows).</summary>
     /// <param name="deviceId">The device id of the load settings.</param>

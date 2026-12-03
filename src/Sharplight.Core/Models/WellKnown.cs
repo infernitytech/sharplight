@@ -127,6 +127,12 @@ public static class WellKnown
     public const string PrunedPastScalar = "pruned_past";
 
     /// <summary>
+    /// Symbol of the length of the <see cref="InputRole.PrunedAttentionLookahead"/> input (#1326): <see cref="PrunedSymbol"/> when some pruned
+    /// row looks ahead, 1 otherwise (bounded by the maximum token count).
+    /// </summary>
+    public const string PrunedLookaheadSymbol = "PA";
+
+    /// <summary>
     /// Symbol of a step's kernel form in programs compiled with <see cref="Runtime.CompileOptions.RowInvariantRows"/> (#794): 1 for a
     /// speculative verification step, whose rows take the row-invariant kernels, 0 for any other step (prompt chunks, plain decode
     /// rows), which takes the kernels a compile without row-invariant rows makes. Unbound, it counts as 1 (bound 1).

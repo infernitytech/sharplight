@@ -1,0 +1,32 @@
+# RTX 5090 (9031898e6dc8), main 50a593bb5. PplBench Qwen3-30B-A3B-NVFP4 --seq 2048 --chunk 2048 (wikitext-2 test)
+
+## bisect 88a807a2 (#1160 merge, good) .. 734ad7495 (bad), chunk 2048, 8192 tokens
+0e936ce99 PPL 9.3491 | 35dccccb9 9.3491 | c5d97d161 9.4182 | eca3934cc 9.3491 | be922cd45 9.4182 | 5a0bc7d74 9.4182
+first bad commit: 5a0bc7d74 issue #1283 (narrow f16 products at prompt sizes on the f16 GEMM's decode form)
+
+## switches, 8192 tokens, chunk 2048
+default (narrow)                                   mean NLL 2.24265, PPL 9.4182
+SHARPLIGHT_NATIVE_FP4_MOE_TILE=32                  mean NLL 2.24265, PPL 9.4182
+SHARPLIGHT_NATIVE_F16_NARROW=0                     mean NLL 2.23528, PPL 9.3491
+SHARPLIGHT_NATIVE_F16_NARROW=0 GEMM_SPLIT_FILL=1   mean NLL 2.23528, PPL 9.3491
+SHARPLIGHT_NATIVE_F16_NARROW=0 NATIVE_GEMM_F16=0   mean NLL 2.23528, PPL 9.3491
+SHARPLIGHT_NATIVE_F16_NARROW=1 --chunk 512         mean NLL 2.24265, PPL 9.4182
+
+## per sequence, 8192 tokens
+narrow 0: 1.88042 2.26196 2.48751 2.31125 -> 2.23528 (9.3491)
+narrow 1: 1.87981 2.26768 2.49831 2.32478 -> 2.24265 (9.4182)
+cpu:      1.85753 2.23916 2.48720 2.30228 -> 2.22154 (9.2215)
+
+## router logits scaled in the narrow form's store (temporary DBG_EPS edit), 8192 tokens
+x 1.0000003   mean NLL 2.24328, PPL 9.4242
+x 1.000001    mean NLL 2.24024, PPL 9.3956
+x 0.999999    mean NLL 2.23700, PPL 9.3652
+
+## 32768 tokens (16 sequences)
+narrow 0: mean NLL 2.13396, PPL 8.4482
+narrow 1: mean NLL 2.13425, PPL 8.4507
+
+## logits vs CPU, --seq 512 --chunk 512 --tokens 1024 --dump (narrow forced with =1 at 512 rows)
+cpu vs narrow 0: KL mean 3.820E-002, top-1 919/1024 (89.75 %)
+cpu vs narrow 1: KL mean 3.932E-002, top-1 939/1024 (91.70 %)
+narrow 0 vs 1:   KL mean 6.229E-002, top-1 903/1024 (88.18 %); row 0 (first token, no context) already KL 6.2e-3, max |logit diff| 0.70

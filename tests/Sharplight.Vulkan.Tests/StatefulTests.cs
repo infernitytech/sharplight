@@ -40,6 +40,7 @@ public sealed class StatefulTests
     [InlineData("f8e4m3_b32", 128, 128, 8, 2)]
     [InlineData("f8e4m3_b32", 64, 64, 8, 2)]
     [InlineData("f8e4m3_b32", 256, 256, 4, 1)]
+    [InlineData("f8e4m3_b32", 512, 512, 8, 2)]   // fe over f8e4m3_b32 rows with split head dimensions (#1325)
     [InlineData("f16", 12, 12, 4, 2)]
     public void CachedAttentionLongPrefill(string cacheType, int D, int Dv, int Hq, int Hkv)
         => CachedAttention(cacheType, D, Dv, Hq, Hkv, [70, 33, 1, 5], 120);

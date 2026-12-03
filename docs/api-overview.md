@@ -39,8 +39,7 @@ they need no extra `using`):
 | | `AddTaskClientFactory<TFactory>()`, `AddTaskClientFactory(factory)`, `AddTaskClientDelegate<TClient>(kind, create, canCreate)` | one task implementation (for architecture packages): a factory type, a factory instance, or delegates |
 | | `AddExecutionProvider<T>()` (also with a `Func<IServiceProvider, T>` factory) | one execution provider (for provider packages) |
 | | `AddTaskClient<TClient>(o => ...)`, `AddTextGenerator`, `AddSpeechRecognizer`, `AddSpeechSynthesizer`, `AddImageClassifier`, `AddImageEmbedder`, `AddObjectDetector`, `AddDepthEstimator`, `AddPromptableSegmenter`, `AddSemanticSegmenter`, `AddTextRecognizer`, `AddImageUpscaler`, `AddImageGenerator`, `AddVideoGenerator`, `AddVideoEnhancer`, `AddAudioCodec`, `AddVoiceActivityDetector`, `AddAudioEmbedder`, `AddAudioSeparator`, `AddAudioGenerator`, `AddMusicGenerator`, `AddTextEmbedder`, `AddTextReranker`, `AddMultiVectorEmbedder`, `AddSparseEmbedder`, `AddTextClassifier`, `AddZeroShotTextClassifier`, `AddTokenClassifier`, `AddEntityExtractor` (one form each: `(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)`) | a task client for one configured model; settings that need other services go through the options builder of `TaskLoadOptions.NameFor<TClient>(serviceKey)` (below) |
-| `Sharplight.Core` (`Sharplight.Architectures`) | `AddSharplightArchitectures()` | the built-in adapters (incl. image encoders, image-text, DETR/RT-DETR, depth, latent diffusion), Qwen-VL prompt assembly, OuteTTS (composite adapter + speech-synthesis factory, WavTokenizer as its vocoder), the drafter architectures |
-| `Sharplight.Architectures.VideoEnhancement` | `AddVideoEnhancementArchitectures()` | SeedVR2 (adapter and `IVideoEnhancer` factory) |
+| `Sharplight.Core` (`Sharplight.Architectures`) | `AddSharplightArchitectures()` | the built-in adapters (incl. image encoders, image-text, DETR/RT-DETR, depth, latent diffusion, SeedVR2 video enhancement with its `IVideoEnhancer` factory), Qwen-VL prompt assembly, OuteTTS (composite adapter + speech-synthesis factory, WavTokenizer as its vocoder), the drafter architectures |
 | `Sharplight.Import.Gguf` / `.HuggingFace` / `.Onnx` | `AddGgufImporter()`, `AddHuggingFaceImporter(o => ...)`, `AddOnnxImporter()` | the format (ONNX also its graph adapter and `OnnxImageDecoder` as the `IImageDecoder` that `AddCpuProvider()` hands to the CPU provider for the IR `ImageDecode` op) |
 | `Sharplight.Import.WhisperCpp` | `AddWhisperCppImporter()` | whisper.cpp `ggml` model files |
 | `Sharplight.Import.Kokoro` | `AddKokoroImporter()` | Kokoro-82M checkpoint folders (`config.json`, `.pth` with weight normalization, `voices/*.pt`, `lexicon/*.json`) |
@@ -60,7 +59,7 @@ they need no extra `using`):
 | `Sharplight.Core` | `AddSharplightStorage()`, `AddSharplightStorage(layout)` | the `StorageLayout` (portable, system or custom location of configuration, data, models, caches and logs; [storage.md](storage.md)) |
 | `Sharplight` | `AddSharplightImporters()` | the importers of every format the package ships (GGUF, Hugging Face with the PyTorch checkpoint importers, ONNX, whisper.cpp, diffusers, the TTS / audio formats, Silero VAD, Ultralytics, SeedVR2, `.slm`); importers only |
 | `Sharplight` | `AddSharplightProviders()` | Metal, Vulkan, CPU (in that order) |
-| `Sharplight` | `AddSharplight(o => ...)` | all of the above: `AddSharplightStorage()`, `AddSharplightImporters()`, `AddSharplightArchitectures()`, `AddVideoEnhancementArchitectures()`, the Metal / Vulkan / CPU providers, `AddSharplightTasks()`, `AddSharplightAudio()`, `AddSharplightVideo()`. `SharplightOptions` turns parts off (`Metal`, `Vulkan`, `Audio`, `Video`, `VideoEnhancement`; all on by default). CUDA: reference `Sharplight.Cuda` and call `AddCudaProvider()` |
+| `Sharplight` | `AddSharplight(o => ...)` | all of the above: `AddSharplightStorage()`, `AddSharplightImporters()`, `AddSharplightArchitectures()`, the Metal / Vulkan / CPU providers, `AddSharplightTasks()`, `AddSharplightAudio()`, `AddSharplightVideo()`. `SharplightOptions` turns parts off (`Metal`, `Vulkan`, `Audio`, `Video`; all on by default). CUDA: reference `Sharplight.Cuda` and call `AddCudaProvider()` |
 | `Sharplight.Extensions.AI` | `AddSharplightChatClient(o => ...)` (`LlmLoadOptions` named `TaskLoadOptions.NameFor<IChatClient>(key)`), `AddSharplightEmbeddingGenerator(o => ...)`, `AddSharplightSpeechToTextClient()`, ... | Microsoft.Extensions.AI adapters |
 | `Sharplight.Distributed` | `AddSharplightRemoteSegments(o => ...)` | the `RemoteDevicePool` (segment workers as devices, reconnected after a failure) and `RemoteSegmentOptions` (transport and TLS, heartbeats, timeouts, weight verification); the remote provider stays out of the execution provider catalog |
 | `Sharplight.Hosting` | `AddSharplightHosting(o => ...)`, `AddSharplightHosting("hosting.json")` | the `IModelHostManager` and its `ModelHost`, the `DeviceInventory`, the placement policy, the chat / embedding / reranker / task loader factories and the startup loader ([hosting.md](hosting.md)) |
@@ -179,7 +178,7 @@ leak when instances are created repeatedly), so only the options of the provider
 
 | before (0.5) | after (0.6) |
 |---|---|
-| `services.AddSharplightModelFormats()` (importers, architectures and video enhancement) | `services.AddSharplightImporters().AddSharplightArchitectures().AddVideoEnhancementArchitectures()` (`AddSharplight()` calls all three) |
+| `services.AddSharplightModelFormats()` (importers, architectures and video enhancement) | `services.AddSharplightImporters().AddSharplightArchitectures()` (`AddSharplight()` calls both; SeedVR2 is a built-in architecture since #1338) |
 | `services.AddBuiltinArchitectures()` | `services.AddSharplightArchitectures()` |
 | `services.AddWavAudio()` | `services.AddWavAudioCodecs()` (`AddSharplightTasks()` calls it) |
 | `services.AddVideoEncoders()` | `services.AddVideoCodecCatalogs()` (`AddSharplightTasks()` calls it) |
@@ -797,9 +796,9 @@ TimeSeriesForecast sales = joint.Targets[0];
 
 Video restoration and super-resolution models are of kind `video-enhancement` with the client `IVideoEnhancer`: the frames of a clip
 (or one image) in, restored and usually enlarged frames out, one per input frame. The kind and its types are model-agnostic and live in
-Core (`Sharplight.VideoEnhancement`); implementations come from architecture packages. SeedVR2 (3B and 7B, one-step restoration DiT with a
-causal video VAE) is the first: `Sharplight.Import.SeedVr` reads its checkpoints, `Sharplight.Architectures.VideoEnhancement` builds the graphs and
-registers the client (`services.AddSeedVrImporter().AddVideoEnhancementArchitectures()`; `AddSharplight()` includes both).
+Core (`Sharplight.VideoEnhancement`); implementations are architectures. SeedVR2 (3B and 7B, one-step restoration DiT with a
+causal video VAE) is the first: `Sharplight.Import.SeedVr` reads its checkpoints, Core's `Sharplight.Architectures` builds the graphs and
+registers the client (`services.AddSeedVrImporter().AddSharplightArchitectures()`; `AddSharplight()` includes both).
 
 ```csharp
 var services = new ServiceCollection()

@@ -206,7 +206,8 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             }),
         // Gemma 4 (gemma4v): RMS sandwich blocks with per-head q/k norms and weightless v norm, unscaled attention, two position tables (x, y; the
         // file's [2, rows, hidden]), a split-halves 2-D rope (base 100), 3×3 average pooling scaled by √hidden, standardization (v.std_bias /
-        // v.std_scale), then a weightless RMS norm and mm.input_projection. The processor feeds 2·pixel − 1 (mean and std 0.5 here), resizes to the
+        // v.std_scale; E2B / E4B have none), then a weightless RMS norm and mm.input_projection. E2B / E4B's linears carry clamp bounds
+        // (v.blk.N.<linear>.{input,output}_{min,max}, Gemma 3n's clippable linears), applied around each product. The processor feeds 2·pixel − 1 (mean and std 0.5 here), resizes to the
         // largest image within 280 tokens (280·3²·16² pixels) and frames the rows with <|image> / <image|>.
         ["gemma4v"] = new("decoder", TemporalPatchSize: 1, MinPixels: 0, MaxPixels: 280L * 9 * 256, RopeBase: 100f, NormType: "rms", AxialPositions: true,
             Names: new Dictionary<string, string>(StringComparer.Ordinal)
@@ -766,6 +767,13 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             md[a + "image_attention"] = "bidirectional_sliding";
         }
 
+        if (ReferenceEquals(p, s_projectors["gemma4v"]) && (g.Tensor("v.std_bias") is null || g.Tensor("v.std_scale") is null))
+        {
+            // E2B / E4B store no standardization (llama.cpp's gemma4v graph skips it without v.std_bias / v.std_scale; the HF model has
+            // standardize false there): the pooled rows go to the RMS norm as they are.
+            md[a + "standardize"] = false;
+        }
+
         AudioKeys(g, ResolveArchitecture(g) + ".audio.", md);
         return md;
     }
@@ -794,6 +802,11 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
         md[a + "chat.marker"] = "<|audio|>";
         md[a + "chat.causal"] = true;
     }
+
+    /// <summary>The clamp suffixes of Gemma 4's clippable linears (llama.cpp's <c>clamp_info_map</c>).</summary>
+    private static readonly string[] s_clampSuffixes = [".input_min", ".input_max", ".output_min", ".output_max"];
+
+    private static string? ClampSuffix(string name) => s_clampSuffixes.FirstOrDefault(s => name.EndsWith(s, StringComparison.Ordinal));
 
     private static float[] ToFloats(Array a) => a.Cast<object>().Select(Convert.ToSingle).ToArray();
 
@@ -858,11 +871,31 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
     };
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// The audio half of a vision mmproj whose audio projector is not read (<see cref="AudioKeys"/> reads only <c>gemma4ua</c>): the
+    /// <c>a.*</c> and <c>mm.a.*</c> tensors of e.g. Gemma 4 E2B / E4B's <c>gemma4a</c> conformer are left out, so the file serves images
+    /// (#1335; the conformer is #1337).
+    /// </remarks>
+    public bool IgnoresTensor(string ggufName, GgufMetadataView gguf)
+        => (ggufName.StartsWith("a.", StringComparison.Ordinal) || ggufName.StartsWith("mm.a.", StringComparison.Ordinal))
+            && gguf.Raw("audio.projector_type") is string audio && audio != "gemma4ua"
+            && (gguf.Raw("projector_type") ?? gguf.Raw("vision.projector_type")) is string;
+
+    /// <inheritdoc/>
     public string? MapWeightName(string name, GgufMetadataView g)
     {
         if (IsDeepseekOcr(g))
         {
             return MapDeepseekOcrName(name);
+        }
+
+        if (ClampSuffix(name) is { } clamp)
+        {
+            // Gemma 4's clippable linears (E2B / E4B vision tower): the input / output bounds of a linear sit next to its weight,
+            // e.g. v.blk.0.attn_q.input_min → vision.layers.0.attention.q.input_min (VisionTowerGraph clamps around the product).
+            return MapWeightName(name[..^clamp.Length] + ".weight", g) is { } weight && weight.EndsWith(".weight", StringComparison.Ordinal)
+                ? weight[..^".weight".Length] + clamp
+                : null;
         }
 
         if (Find(g).Names is { } names && names.TryGetValue(name, out var projectorName))

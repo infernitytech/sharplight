@@ -220,9 +220,28 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     [ObservableProperty]
     public partial double MtpDraftTokens { get; set; }
 
-    /// <summary>Device memory kept free, MiB.</summary>
+    /// <summary>Device memory kept free, MiB (used when <see cref="ReserveAutomatic"/> is off).</summary>
     [ObservableProperty]
     public partial double ReserveMiB { get; set; }
+
+    /// <summary>Each device keeps its own reserve (<see cref="ResidencySettings.ReserveFor"/>) instead of <see cref="ReserveMiB"/>.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ReserveText))]
+    public partial bool ReserveAutomatic { get; set; }
+
+    /// <summary>
+    /// What each device keeps free with the current choice, e.g. <c>Apple M6 GPU (Metal): 512 MiB · CPU: 1 GiB</c> (one entry per physical
+    /// device; the split choice is left out).
+    /// </summary>
+    public string ReserveText
+    {
+        get
+        {
+            var residency = new ResidencySettings { ReserveMiB = ReserveAutomatic ? null : Math.Max(0, (int)ReserveMiB) };
+            var devices = Devices.Where(device => !device.IsSplit).GroupBy(device => device.GpuKey ?? device.Id).Select(group => group.First());
+            return string.Join(" · ", devices.Select(device => $"{device.Name}: {ByteFormat.Format(residency.ReserveFor(device.PlacementReserveBytes))}"));
+        }
+    }
 
     /// <summary>Resident model limit (0 = none).</summary>
     [ObservableProperty]
@@ -387,7 +406,13 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
 
     partial void OnMtpDraftTokensChanged(double value) => Save();
 
-    partial void OnReserveMiBChanged(double value) => Save();
+    partial void OnReserveMiBChanged(double value)
+    {
+        OnPropertyChanged(nameof(ReserveText));
+        Save();
+    }
+
+    partial void OnReserveAutomaticChanged(bool value) => Save();
 
     partial void OnMaxLoadedModelsChanged(double value) => Save();
 
@@ -554,7 +579,9 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
         MatrixPrecision = MatrixPrecisionChoice.All.FirstOrDefault(choice => choice.Value == load.MatrixPrecision) ?? MatrixPrecisionChoice.All[0];
         MtpDraftTokens = load.MtpDraftTokens;
         var residency = settings.Residency;
-        ReserveMiB = residency.ReserveMiB;
+        ReserveAutomatic = residency.ReserveMiB is null;
+        // Automatic: the field starts at the old flat default for a user who turns it off.
+        ReserveMiB = residency.ReserveMiB ?? 1024;
         MaxLoadedModels = residency.MaxLoadedModels;
         IdleUnloadMinutes = residency.IdleUnloadMinutes;
         PinManualLoads = residency.PinManualLoads;
@@ -685,7 +712,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
             },
             Residency = current.Residency with
             {
-                ReserveMiB = Math.Max(0, (int)ReserveMiB),
+                ReserveMiB = ReserveAutomatic ? null : Math.Max(0, (int)ReserveMiB),
                 MaxLoadedModels = Math.Max(0, (int)MaxLoadedModels),
                 IdleUnloadMinutes = Math.Max(0, (int)IdleUnloadMinutes),
                 PinManualLoads = PinManualLoads,

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Sharplight.Studio.Models;
 using Sharplight.Studio.Services;
 
 namespace Sharplight.Studio.ViewModels.Models;
@@ -42,7 +43,7 @@ internal sealed partial class ResidentModelsViewModel : ObservableObject
         get
         {
             var residency = _services.Settings.Current.Residency;
-            var parts = new List<string> { $"{residency.ReserveMiB} MiB kept free per device" };
+            var parts = new List<string> { ReserveText(residency) };
             parts.Add(residency.IdleUnloadMinutes > 0 ? $"idle models unload after {residency.IdleUnloadMinutes} min" : "no idle unloading");
             if (residency.MaxLoadedModels > 0)
             {
@@ -52,6 +53,26 @@ internal sealed partial class ResidentModelsViewModel : ObservableObject
             parts.Add(residency.LoadOnDemand ? "library models load on demand" : "on-demand loading off");
             return string.Join(" · ", parts);
         }
+    }
+
+    /// <summary>
+    /// <c>1024 MiB kept free per device</c> for a configured reserve; automatic shows the opened devices' own figures
+    /// (<c>512 MiB kept free per device (automatic)</c>, or one per device when they differ).
+    /// </summary>
+    private string ReserveText(ResidencySettings residency)
+    {
+        if (residency.ReserveMiB is { } mib)
+        {
+            return $"{mib} MiB kept free per device";
+        }
+
+        var figures = Devices.Select(device => device.ReserveBytes).Distinct().ToList();
+        return figures.Count switch
+        {
+            0 => "each device keeps its own reserve free (automatic)",
+            1 => $"{ByteFormat.Format(figures[0])} kept free per device (automatic)",
+            _ => $"kept free (automatic): {string.Join(", ", Devices.Select(device => $"{device.Name} {ByteFormat.Format(device.ReserveBytes)}"))}",
+        };
     }
 
     /// <summary>Re-reads models and devices.</summary>
@@ -106,9 +127,9 @@ internal sealed partial class ResidentModelsViewModel : ObservableObject
             OnPropertyChanged(nameof(IsEmpty));
         }
 
-        long reserve = Math.Max(0, _services.Settings.Current.Residency.ReserveMiB) * (1L << 20);
+        var residency = _services.Settings.Current.Residency;
         Devices = [.. _services.Runtime.GetDeviceUsage().Select(usage =>
-            new DeviceBudgetViewModel(usage, [.. current.Where(model => model.Device.Id == usage.Id)], reserve))];
+            new DeviceBudgetViewModel(usage, [.. current.Where(model => model.Device.Id == usage.Id)], residency.ReserveFor(usage.PlacementReserveBytes)))];
         OnPropertyChanged(nameof(PolicyText));
     }
 

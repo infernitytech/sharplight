@@ -171,4 +171,58 @@ public sealed class ModelHostManagerTests
         Assert.True(report.UnloadIsAutomatic);
         Assert.Equal(Fit.FitVerdict.Fits, manager.PlanFit(new ModelFootprint(GiB, GiB, GiB)).Verdict);
     }
+
+    [Fact]
+    public async Task WithoutAConfiguredReserve_EachPoolKeepsItsDevicesOwnReserve()
+    {
+        // #1333: a unified-memory Metal device asks for 512 MiB; 9.5 GiB + 512 MiB fit its 10 GiB, which the old flat 1 GiB refused.
+        var pool = new FakePool("gpu:0", 10 * GiB, placementReserve: GiB / 2);
+        using var services = TestServices.Create(new FakeLoaderFactory(pool), options =>
+            options.Models.Add(new HostedModelOptions { Name = "big", Path = "fake://9728M", Lazy = true }));
+        var manager = services.GetRequiredService<IModelHostManager>();
+        using (await manager.Host.AcquireAsync("big", cancellationToken: Ct))
+        {
+            var status = manager.GetStatus();
+            Assert.Null(status.ReserveBytes);
+            var device = Assert.Single(status.Devices);
+            Assert.Equal(GiB / 2, device.ReserveBytes);
+            Assert.Equal(0, device.AvailableBytes);
+        }
+
+        var report = manager.PlanFit(new ModelFootprint(9 * GiB + GiB / 2, 0, 0), new() { Device = "gpu:0" });
+        Assert.Equal(Fit.FitVerdict.FitsAfterUnloading, report.Verdict);
+        Assert.Equal(GiB / 2, Assert.Single(report.Devices).ReserveBytes);
+    }
+
+    [Fact]
+    public async Task AConfiguredReserve_OverridesTheDevicesOwn()
+    {
+        var pool = new FakePool("gpu:0", 10 * GiB, placementReserve: GiB / 2);
+        using var services = TestServices.Create(new FakeLoaderFactory(pool), options =>
+        {
+            options.ReserveBytes = GiB;
+            options.Models.Add(new HostedModelOptions { Name = "big", Path = "fake://9728M", Lazy = true });
+        });
+        var manager = services.GetRequiredService<IModelHostManager>();
+        await Assert.ThrowsAsync<ModelDoesNotFitException>(() => manager.Host.AcquireAsync("big", cancellationToken: Ct));
+        Assert.Equal(GiB, manager.GetStatus().ReserveBytes);
+    }
+
+    [Fact]
+    public void ReserveFor_TakesTheConfiguredValue_ElseTheDevicesEstimate_ElseOneGiB()
+    {
+        var metal = new DeviceInfo { Provider = "metal", Index = 0, Name = "Apple GPU", Kind = DeviceKind.IntegratedGpu, TotalMemory = 16 * GiB, PlacementReserveBytes = GiB / 2 };
+        var cuda = new DeviceInfo { Provider = "cuda", Index = 0, Name = "GPU", Kind = DeviceKind.DiscreteGpu, TotalMemory = 32 * GiB };
+        var unset = new SharplightHostingOptions();
+        Assert.Equal(GiB / 2, unset.ReserveFor(metal));
+        Assert.Equal(GiB, unset.ReserveFor(cuda));
+        Assert.Equal(GiB, unset.ReserveFor(null));
+        var configured = new SharplightHostingOptions { ReserveBytes = 0 };
+        Assert.Equal(0, configured.ReserveFor(metal));
+        Assert.Equal(0, configured.ReserveFor(null));
+
+        Assert.Equal(GiB / 2, new ModelHostOptions().ReserveFor(new FakePool("metal:0", 16 * GiB, GiB / 2)));
+        Assert.Equal(GiB, new ModelHostOptions().ReserveFor(new FakePool("cuda:0", 32 * GiB)));
+        Assert.Equal(2 * GiB, new ModelHostOptions { ReserveBytes = 2 * GiB }.ReserveFor(new FakePool("metal:0", 16 * GiB, GiB / 2)));
+    }
 }

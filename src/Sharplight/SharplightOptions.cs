@@ -25,7 +25,4 @@ public sealed class SharplightOptions
     /// encoders of the task layer. Default true.
     /// </summary>
     public bool Video { get; set; } = true;
-
-    /// <summary>Registers the video-enhancement architectures (<c>services.AddVideoEnhancementArchitectures()</c>: SeedVR2). Default true.</summary>
-    public bool VideoEnhancement { get; set; } = true;
 }

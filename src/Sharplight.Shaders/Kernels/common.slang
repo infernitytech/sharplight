@@ -409,6 +409,7 @@ void load8_q5(uint8_t* base, uint64_t rowBytes, uint row, uint g, bool withMin, 
 // here as int8 bytes packed four per word. Never index a local array or a vector by the nibble: CUDA puts such an array in local
 // memory and rebuilds it per lookup, and the drivers' dynamic vector extracts were not much better (#1277: the IQ4_XS split-K matvec of
 // [5120 -> 17408] took 2.6 ms on CUDA and 0.87 ms on Vulkan, the IQ4_NL int-dot matvec 295 / 174 us, against Q4_0's 19 / 35 us).
+// Metal is the exception for the f32 values (iq4_values8_bytes, #1299): Apple's compiler serves the local array well.
 #define IQ4_KV0 0xBFAD9881u
 #define IQ4_KV1 0xF6EADDCFu
 #define IQ4_KV2 0x26190D01u
@@ -422,8 +423,18 @@ uint sl_byte_perm(uint a, uint b, uint s)
 }
 #endif
 
+#if SL_TARGET_METAL
+// Metal: one codebook entry from a local array, one lookup per call (#1299: Apple's compiler serves such an array well, while an
+// array indexed several times in one function or the two selects below make the matvecs compute-bound).
+int iq4_code(uint nib)
+{
+    const int kv[16] = { -127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113 };
+    return kv[nib];
+}
+#endif
+
 // Four nibbles (the low 4 bits of each byte of u) through the codebook, as four int8 bytes: two selects pick the entry's word, a shift
-// its byte.
+// its byte (Metal: iq4_code).
 uint iq4_bytes(uint u)
 {
     uint r = 0;
@@ -431,8 +442,12 @@ uint iq4_bytes(uint u)
     for (uint i = 0; i < 4; i++)
     {
         uint n = (u >> (8 * i)) & 0xF;
+#if SL_TARGET_METAL
+        r |= (uint(iq4_code(n)) & 0xFF) << (8 * i);
+#else
         uint w = (n & 8) != 0 ? ((n & 4) != 0 ? IQ4_KV3 : IQ4_KV2) : ((n & 4) != 0 ? IQ4_KV1 : IQ4_KV0);
         r |= ((w >> (8 * (n & 3))) & 0xFF) << (8 * i);
+#endif
     }
     return r;
 }
@@ -463,13 +478,38 @@ void iq4_codes(uint4 qs, out uint4 lo, out uint4 hi)
     hi = uint4(a.y, b.y, c.y, d.y);
 }
 
-// Eight IQ4 values: the low (shift 0) or high (shift 4) nibbles of the 8 code bytes q, scaled by d.
+#if SL_TARGET_METAL
+// Metal: eight IQ4 values from the 8 code bytes at p, read one byte at a time, each nibble (shift 0 or 4) through iq4_value, whose
+// local array is indexed once per call. Apple's compiler makes the f32 matvecs compute-bound with the packed form below (#1299,
+// benchmarks section 390, M6: IQ4_XS [5120 -> 17408]x2 fused gate/up 1188 us with iq4_pair, 789 us with only the used nibbles through
+// the selects, 1157-1195 us with one array indexed eight times in one function, 711 us with iq4_code after an 8-byte load; 643 us here).
+float iq4_value(uint nib)
+{
+    const int kv[16] = { -127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113 };
+    return float(kv[nib]);
+}
+
+void iq4_values8_bytes(uint8_t* p, uint shift, float d, out float v[8])
+{
+    [ForceUnroll]
+    for (int i = 0; i < 8; i++)
+        v[i] = d * iq4_value((uint(p[i]) >> shift) & 0xF);
+}
+#endif
+
+// Eight IQ4 values: the low (shift 0) or high (shift 4) nibbles of the 8 code bytes q, scaled by d. Outside CUDA only the nibbles
+// used go through the codebook (half the selects of iq4_pair).
 void iq4_values8(uint2 q, uint shift, float d, out float v[8])
 {
+#if SL_TARGET_CUDA
     uint2 a = iq4_pair(q.x);
     uint2 b = iq4_pair(q.y);
     uint lo = shift == 0 ? a.x : a.y;
     uint hi = shift == 0 ? b.x : b.y;
+#else
+    uint lo = iq4_bytes((q.x >> shift) & 0x0F0F0F0Fu);
+    uint hi = iq4_bytes((q.y >> shift) & 0x0F0F0F0Fu);
+#endif
     [ForceUnroll]
     for (int i = 0; i < 4; i++)
     {
@@ -484,9 +524,13 @@ void load8_iq4_nl(uint8_t* base, uint64_t rowBytes, uint row, uint g, out float 
     uint8_t* blk = base + rowBytes * row + uint64_t(g >> 2) * 18;
     float d = h2f(*(uint16_t*)blk);
     uint sub = g & 3;
+#if SL_TARGET_METAL
+    iq4_values8_bytes(blk + 2 + (sub & 1) * 8, (sub >> 1) * 4, d, v);
+#else
     // Blocks are 2-byte aligned.
     uint16_t* q = (uint16_t*)(blk + 2 + (sub & 1) * 8);
     iq4_values8(uint2(uint(q[0]) | (uint(q[1]) << 16), uint(q[2]) | (uint(q[3]) << 16)), (sub >> 1) * 4, d, v);
+#endif
 }
 
 // IQ4_XS: 256 values = { f16 d; u16 scales_h; u8 scales_l[4]; u8 qs[128] } (136 bytes); eight 32-value sub-blocks like IQ4_NL with a 6-bit scale (ls - 32).
@@ -500,8 +544,12 @@ void load8_iq4_xs(uint8_t* base, uint64_t rowBytes, uint row, uint g, out float 
     uint sub = g & 3;
     uint ls = ((uint(blk[4 + (ib >> 1)]) >> (4 * (ib & 1))) & 0xF) | (((sh >> (2 * ib)) & 3) << 4);
     float dl = d * float(int(ls) - 32);
+#if SL_TARGET_METAL
+    iq4_values8_bytes(blk + (8 + 16 * ib + (sub & 1) * 8), (sub >> 1) * 4, dl, v);
+#else
     // 136-byte blocks are 8-byte aligned.
     iq4_values8(*(uint2*)(blk + (8 + 16 * ib + (sub & 1) * 8)), (sub >> 1) * 4, dl, v);
+#endif
 }
 
 // Q1_0: 128 values = { f16 d; u8 bits[16] } (18 bytes); bit j (LSB first) set = +d, clear = -d.
