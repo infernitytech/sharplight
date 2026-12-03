@@ -349,7 +349,11 @@ Task clients are safe to call from a UI thread, and implementations (built-in or
   and the built-in clients pass the request's token. The request's token is detached once the compilation returns, so the compiled graph a client
   caches is not tied to it; a cancelled compile caches nothing and the next request compiles again.
   A cancel during a cold load's kernel compiles takes effect at the next kernel (CUDA, Qwen3-0.6B, no compilation cache: ~0.1 s after the
-  cancel; before #647 the load waited ~14 s for the queued compiles of its state-reset kernels).
+  cancel; before #647 the load waited ~14 s for the queued compiles of its state-reset kernels). Measured with
+  `LoadProgressRealTests.CancelDuringKernelCompile_EndsTheLoadPromptly` (#694; RTX 4090, Qwen3-0.6B Q8_0, `SHARPLIGHT_COMPILATION_CACHE=off`,
+  driver caches off, 3 runs each): cancelled at the first kernel compile, the load ends 48-103 ms later on NVIDIA Vulkan and 45-55 ms on CUDA;
+  cancelled half-way through the pipeline / module creation (52 of 104 Vulkan, 49 of 97 CUDA), 28-37 ms on Vulkan and 39-41 ms on CUDA.
+  Metal: `SHARPLIGHT_TEST_PROVIDER=metal` runs the same test on the Apple GPU (not yet measured, #1323).
 - `TaskModel.LoadAsync` loads on a background thread; the synchronous `TaskModel.Load` and `CreateTokenizer`/`CompileComponent` block
   and belong on a worker, never on a UI thread. Synchronous serving calls (`ModelService.Submit`, which builds and tokenizes the
   prompt) likewise.
