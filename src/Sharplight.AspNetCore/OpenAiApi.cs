@@ -31,27 +31,34 @@ internal static class OpenAiApi
         }
     }
 
-    internal static JsonNode ModelObject(ModelInfo m, bool decisions = false)
+    /// <summary>
+    /// The OpenAI model object of <paramref name="m"/>; with <paramref name="host"/>, a loaded image generator also carries its defaults and
+    /// capabilities (<c>sharplight.image_generation</c>, <see cref="ImageApi.Describe"/>). <paramref name="decisions"/> marks a decision model as
+    /// llama.cpp does (<c>architecture.output_modalities</c> <c>["decisions"]</c>: serve it with <c>/v1/systemone</c>, <see cref="DecisionApi"/>).
+    /// </summary>
+    internal static JsonNode ModelObject(ModelInfo m, ModelHost? host = null, bool decisions = false)
     {
-        var o = new JsonObject
+        // Extension: loaded or not, and what kind (models are loaded on first use).
+        var extension = new JsonObject { ["kind"] = HostedModelKindNames.Of(m.Kind), ["state"] = m.State.ToString().ToLowerInvariant(), ["resident_bytes"] = m.ResidentBytes };
+        if (ImageApi.DescribeHosted(host, m.Name) is { } image)
         {
-            ["id"] = m.Name, ["object"] = "model", ["created"] = Created, ["owned_by"] = "sharplight",
-        };
-        // llama.cpp's marker of native decision models: serve them with /v1/systemone (DecisionApi).
+            extension["image_generation"] = image;
+        }
+
+        var o = new JsonObject { ["id"] = m.Name, ["object"] = "model", ["created"] = Created, ["owned_by"] = "sharplight" };
         if (decisions)
         {
             o["architecture"] = new JsonObject { ["input_modalities"] = new JsonArray("text"), ["output_modalities"] = new JsonArray("decisions") };
         }
 
-        // Extension: loaded or not, and what kind (models are loaded on first use).
-        o["sharplight"] = new JsonObject { ["kind"] = HostedModelKindNames.Of(m.Kind), ["state"] = m.State.ToString().ToLowerInvariant(), ["resident_bytes"] = m.ResidentBytes };
+        o["sharplight"] = extension;
         return o;
     }
 
     internal static JsonNode ModelList(SharplightServerContext ctx, HttpContext http)
     {
         var decisions = DecisionModels(ctx, http);
-        return new JsonObject { ["object"] = "list", ["data"] = new JsonArray([.. ctx.ListModels(http).Select(m => ModelObject(m, decisions.Contains(m.Name)))]) };
+        return new JsonObject { ["object"] = "list", ["data"] = new JsonArray([.. ctx.ListModels(http).Select(m => ModelObject(m, ctx.Host, decisions.Contains(m.Name)))]) };
     }
 
     /// <summary>

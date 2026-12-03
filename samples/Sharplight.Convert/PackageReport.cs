@@ -5,7 +5,7 @@ using Sharplight.Samples;
 namespace Sharplight.Convert;
 
 /// <summary>Writes the human-readable report of <c>info</c>.</summary>
-internal sealed class PackageReport(PackageInfo info, TextWriter output)
+internal sealed class PackageReport(PackageInfo info, IReadOnlyList<SectionEntry> sections, TextWriter output)
 {
     private const int HistogramOps = 12;
     private const int MetadataItems = 6;
@@ -38,7 +38,7 @@ internal sealed class PackageReport(PackageInfo info, TextWriter output)
     {
         output.WriteLine();
         output.WriteLine("Sections:");
-        foreach (var s in info.Sections)
+        foreach (var s in sections)
         {
             output.WriteLine($"  {s.Kind}  offset {s.Offset,14:N0}  {ByteSize.Format(s.Length),10}  {s.Name}");
         }
@@ -142,12 +142,15 @@ internal sealed class PackageReport(PackageInfo info, TextWriter output)
         }
     }
 
+    private string Size(string artifactSetId)
+        => sections.FirstOrDefault(s => s.Kind == "ARTS" && s.Name == artifactSetId) is { } section ? $" ({ByteSize.Format(section.Length)})" : "";
+
     private void WriteArtifactSets(bool listEntries)
     {
         output.WriteLine();
         foreach (var set in info.UnreadableArtifactSets)
         {
-            output.WriteLine($"Artifact set {set.Id} cannot be read by this version and is skipped at load ({ByteSize.Format(set.Length)}): {set.Reason}");
+            output.WriteLine($"Artifact set {set.Id} cannot be read by this version and is skipped at load{Size(set.Id)}: {set.Reason}");
         }
 
         if (info.ArtifactSets.Count == 0)

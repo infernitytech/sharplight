@@ -30,7 +30,7 @@ internal sealed class SmallLlm : IAsyncDisposable
             .AddSharplightArchitectures()
             .AddGgufImporter()
             .AddSharplightTasks()
-            .AddTextGenerator((o, _) =>
+            .AddTextGenerator(o =>
             {
                 o.ModelPath = path;
                 o.Devices = [new DeviceSlot { Device = cpu.OpenDevice(info) }];

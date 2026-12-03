@@ -79,6 +79,7 @@ internal sealed class MetalProfileDevice : IComputeDevice
     {
         var cache = options.CacheFor?.Invoke(this) ?? _ownArtifacts.For(this);
         var program = _code.Lower(segment, this, options, cache, out var kernels);
+        ActivationArenaLimit.Check(program, segment.Index, options, LargestWeightBuffer, Info.Name);
         var stopwatch = Stopwatch.StartNew();
         KernelWait.All(kernels, options, Info.Name);
 

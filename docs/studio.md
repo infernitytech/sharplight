@@ -462,10 +462,10 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     dataflow drawing that pans, zooms and finds nodes, colored by op category; selecting a node shows its attributes, its inputs
     (type, shape, producer or weight), its outputs and its consumers. The **IR** view is the `--dump-graph` text with search,
     go-to-producer and consumers. The **nodes** view is a filterable table (`op:` filters by op). All three share the selection.
-  - *Weights*: name, type, shape, bits per element, size and offset, sortable and filterable, with totals per type.
+  - *Weights*: name, type, shape, bits per element and size, sortable and filterable, with totals per type.
   - *Artifacts*: the precompilation stages per provider (portable code per device profile, device code per device and driver),
     and every precompiled set with what it was built for (code target, features, limits, device name and identity, driver, kernel
-    ABI), its entries (key, content hash, size, offset) and where it sits in the file. *Check on this machine* (#686) opens each
+    ABI), its entries (key, content hash, size) and where its section sits in the file. *Check on this machine* (#686) opens each
     device of this machine that keeps precompiled code (the GPU providers) for a moment and compares the stored sets with it
     (`ArtifactCompatibility.Check`, nothing compiled): per device how many sets it uses and whether a load would compile kernels or
     device code (each target's outlook in the row's tooltip), per set *Used by …*, *Stale on …* (a warning badge; the selected set
@@ -476,7 +476,9 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     and checks it once more. Precompile again to replace what was pruned.
   - *Metadata*: the definition's properties and metadata, filterable, with the full value of the selected entry.
   - *Sections*: the whole file in offset order (header, every section, the section table and unused gaps). Sections of a kind
-    this version does not know are listed raw with their size and offset; the other sections still open.
+    this version does not know are listed raw with their size and offset; the other sections still open. Studio reads the header and
+    section table itself (`Services/Inspection/PackageLayout.cs`, format in docs/model-format.md); the engine's `PackageInfo` has no
+    file offsets (#1131).
 
   Lists and the graph drawing are virtualized, so a graph with 100,000 nodes stays responsive.
 

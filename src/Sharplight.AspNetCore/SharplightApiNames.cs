@@ -33,6 +33,9 @@ public static class SharplightApiNames
     /// <summary>OpenAI <c>POST /v1/images/generations</c>.</summary>
     public const string OpenAiImagesGenerations = "openai.images.generations";
 
+    /// <summary>OpenAI <c>POST /v1/images/edits</c>.</summary>
+    public const string OpenAiImagesEdits = "openai.images.edits";
+
     /// <summary>Sharplight <c>POST /v1/timeseries/forecast</c>.</summary>
     public const string TimeSeriesForecast = "timeseries.forecast";
 
@@ -82,6 +85,7 @@ public static class SharplightApiNames
         ("/v1/audio/speech", OpenAiAudioSpeech),
         ("/v1/audio/conversation", AudioConversation),
         ("/v1/images/generations", OpenAiImagesGenerations),
+        ("/v1/images/edits", OpenAiImagesEdits),
         ("/v1/timeseries/forecast", TimeSeriesForecast),
         ("/v1/classify/zero-shot", ClassifyZeroShot),
         ("/v1/classify/tokens", ClassifyTokens),

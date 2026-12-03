@@ -6,6 +6,9 @@
 # SAMPLE_LLM = SmolLM2-135M-Instruct-Q8_0.gguf; the app downloads what is missing), starts MainActivity with the extra `selftest` and
 # waits for its "selftest done" / "selftest failed" line in logcat (tag SharplightSample). Passes when the drawn 7 is classified as 7
 # and the reply to "What is the capital of France?" names Paris. The app's log lines go to OUT_DIR/sample-app.txt.
+# SAMPLE_EXPECT_KERNEL_COMPILER=1 (the Vulkan variant with Sharplight.Native.KernelCompiler.Android, #1114): its
+# "selftest kernel-compiler" line must say that the APK's libslang-compiler.so loaded and the Vulkan provider must not report the
+# compiler missing.
 set -uo pipefail
 apk="$1"
 out="$2"
@@ -50,3 +53,9 @@ llm=$(grep -m1 'selftest llm' "$log" | sed 's/.*selftest llm //')
 echo "::notice title=android-check sample app::$device | $onnx | ${llm:0:400}"
 [[ "$onnx" == digit=7\ * ]] || fail "mnist-12 did not read the drawn 7: $onnx"
 [[ "$llm" == *Paris* ]] || fail "SmolLM2's reply does not name Paris: ${llm:0:400}"
+if [[ "${SAMPLE_EXPECT_KERNEL_COMPILER:-0}" == 1 ]]; then
+    compiler=$(grep -m1 'selftest kernel-compiler' "$log" | sed 's/.*selftest kernel-compiler //')
+    echo "::notice title=android-check sample kernel compiler::${compiler:0:400}"
+    [[ "$compiler" == slang=loaded\ * ]] || fail "the APK's libslang-compiler.so did not load: ${compiler:0:400}"
+    [[ "$compiler" != *"no kernel compiler"* ]] || fail "the Vulkan provider reports no kernel compiler: ${compiler:0:400}"
+fi

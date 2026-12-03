@@ -658,9 +658,27 @@ using var model = TaskModel.Load(loader, new TaskLoadOptions
   `force_zeros_for_empty_prompt`); an explicit `NegativePrompt = ""` encodes the empty prompt.
 - `sharplight-generate-image` (samples/Sharplight.GenerateImage) is a command-line front end for all of this.
 - HTTP: `services.AddSharplightImageGenerator(name: "sd15")` serves the container's `IImageGenerator` on the OpenAI-compatible
-  `POST /v1/images/generations` (`prompt`, `n`, `size`, `response_format: "b64_json"` with PNG data, plus the extensions
-  `negative_prompt`, `steps`, `guidance_scale`, `seed` and `sampler`); `MapSharplightServer()` maps it when a generator is registered
-  (`SharplightEndpointOptions.Images`). Requests to one generator run one at a time.
+  `POST /v1/images/generations` and `POST /v1/images/edits` (`prompt`, `n`, `size`, `response_format: "b64_json"` with PNG data, plus the extensions
+  `negative_prompt`, `steps`, `guidance_scale`, `seed`, `sampler`, `image_guidance_scale`, `aesthetic_score`, `negative_aesthetic_score`,
+  `refiner_start` and `tiny_autoencoder`); `MapSharplightServer()` maps them when a generator is registered (`SharplightEndpointOptions.Images`;
+  host task models with `ServeHostModels`). Requests to one generator run one at a time. Image inputs (#1151): both routes take a JSON body
+  (images as base64 or data URLs; remote URLs are not fetched) or a multipart form (images as file parts, numbers as text, `controls` as a JSON
+  text field):
+  - `image` + `mask` + `strength` → `ImageGenerationRequest.Image` / `Mask` / `Strength` (image-to-image, inpainting). A mask with transparency
+    is read as OpenAI's (transparent pixels are regenerated), an opaque one as the engine's (bright pixels are regenerated). `/v1/images/edits`
+    is OpenAI's edit form: `image` (or `image[]`) is required; an image with transparency and no mask is its own mask; without a mask, the
+    images of an editing model (`MaxReferenceImages` > 0: FLUX.1 Kontext, FLUX.2) become its reference images.
+  - `reference_images` (array) → `ReferenceImages`, at most the model's `MaxReferenceImages`.
+  - `controls: [{"image", "scale", "mode", "start", "end"}]` → `Controls` (condition k runs ControlNet k), or the single-condition shorthand
+    `control_image` + `control_scale` / `control_mode` / `control_start` / `control_end`. With an inpainting ControlNet
+    (`SupportsInpaintingControl`) the ControlNet's input is `image` + `mask`: a control image is refused, and the control settings without an
+    image set the scale and step range of that condition.
+  PNG inputs need no codec; other formats use the host's `IImageDecoder` (`AddImageCodecs()`). Limits: `ImageApiOptions.MaxRequestBodyBytes`
+  (32 MB) and `MaxInputPixels` (4096 × 4096). Model info: a loaded image-generation host model carries `image_generation` (in the
+  `sharplight` extension of `GET /v1/models[/{id}]`, and in `/admin/models`) with its `ImageGenerationDefaults` and
+  `ImageGenerationCapabilities`: `width`, `height`, `steps`, `guidance_scale`, `sampler`, `classifier_free_guidance`,
+  `image_guidance_scale` / `aesthetic_score` (null when the model has none), `reference_images` (the maximum), `controlnet`, `controlnets`,
+  `control_modes`, `inpainting_controlnet`, `tiny_autoencoder`. Models load on first use, so an unloaded model has no entry yet.
 
 ### Video generation
 
