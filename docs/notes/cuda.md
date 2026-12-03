@@ -148,3 +148,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   before the overwriting parts (ancestors); its other slices' scaled readers read views (`ScaledConcatTarget.Overlap`). `PlanChannelsLastConcats` still skips scaled readers. A residual Add of two conv outputs becomes the
   store epilogue of the conv only the Add reads (`FoldConvEpilogues`, #573: mobilenetv2's Add(shortcut conv, project conv)), so its output writes `YS` too. The scaled form steps 64 K (`CL_SINGLE`) from 64-value reductions and splits K down to
   128 per part only for outputs of ≤ 3 · 2^16 values (#469, §249; `SHARPLIGHT_CONV_CL_SCALED_TBK=32|64` forces the step). `SHARPLIGHT_CONV_CL_MACROS` passes experiment macros to conv_cl.
+
+- Row norms whose readers take several norm rows as one row through a reshape (#1117, benchmarks §341: the per-head gated RmsNorm before
+  a gated DeltaNet's fp8 output projection, 128-value rows read as [T, heads · 128]) write the fp8 GEMM's E4M3 rows as parts of the reader
+  row (`RowNormKernelSource.Fp8Output.Group`, `_copyRowGroups`; row-count guards scale by the group) and skip their f32 rows;
+  `SHARPLIGHT_NORM_GROUPED_COPY=0` off, `GroupedNormCopyTests` checks it bit for bit against `quantize_fp8`. f16 copies are not grouped
+  yet (the gated product is unbounded, so it needs a row-ranged copy). Row norms of short rows take narrower workgroups at prefill sizes
+  (`RowNormThreadsFor`: halved from 256 down to 64 while each thread keeps two values; 128-value rows 48 → 37 µs on the RTX 4090).
+

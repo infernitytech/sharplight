@@ -167,6 +167,22 @@ internal sealed partial class GraphLowerer
     private static int RowNormThreads => DiagnosticSwitches.RowNormThreads ?? 256;
 
     /// <summary>
+    /// Threads per workgroup of the fused row norm of <paramref name="rowLength"/>-value rows at prefill sizes: <see cref="RowNormThreads"/>,
+    /// halved down to 64 while that leaves at least two values per thread (#1117: the per-head gated RmsNorm of a gated DeltaNet layer,
+    /// 128-value rows, RTX 4090 at 2,048 x 16 rows: 48 µs on 256 threads, 38 on 128, 36 on 64).
+    /// </summary>
+    private static int RowNormThreadsFor(long rowLength)
+    {
+        int threads = RowNormThreads;
+        while (DiagnosticSwitches.RowNormThreads is null && threads > 64 && rowLength < 2L * threads)
+        {
+            threads /= 2;
+        }
+
+        return threads;
+    }
+
+    /// <summary>
     /// Threads per workgroup of the fused row norm of <paramref name="rowLength"/>-value rows for steps whose rows fit in one wave
     /// (one workgroup per row, so a decode step leaves most of each SM idle and the row's latency is the launch's time), or 0 for the
     /// <see cref="RowNormThreads"/> workgroups at every step: 1024 threads (four or more values each) for rows of 4096 values and
@@ -191,7 +207,9 @@ internal sealed partial class GraphLowerer
         var guards = new Dictionary<int, string>();
         var prefill = new List<Value>();
         AddHalfCopyOutputs(pass2Values, pass2Outputs, guards, prefill);
-        int? fp8Output = AddFp8CopyOutput(pass2Values, pass2Outputs, valueOutputs, prefill);
+        var fp8Copy = AddFp8CopyOutput(pass2Values, pass2Outputs, valueOutputs, prefill);
+        int? fp8Output = fp8Copy?.Index;
+        long fp8Group = fp8Copy?.Group ?? 1;
         var q8Output = fp8Output is null ? AddQ8CopyOutput(pass2Values, pass2Outputs, valueOutputs) : null;
         long prefillRows = NormCopyPrefillMinRows;
         long rowLength = shape[^1];
@@ -207,7 +225,7 @@ internal sealed partial class GraphLowerer
             PostStatements = postStmts,
             Pass2Outputs = pass2Outputs,
             Pass2Guards = pass2Guards,
-            Fp8Output = fp8Output is { } index ? (index, prefillRows) : null,
+            Fp8Output = fp8Output is { } index ? (index, prefillRows * fp8Group, fp8Group) : null,
             Fp8DenseScaleCapacity = fp8Output is { } dense ? DenseScaleCapacityOf(pass2Outputs[dense].Ref) : 0,
             Q8Output = q8Output,
             HasWeight = w is not null,
@@ -233,7 +251,7 @@ internal sealed partial class GraphLowerer
                 : [.. VariantsOf(pass2Guards, b => when(b) && alt.Serves(b), alt.PreStatements), .. VariantsOf(pass2Guards, b => when(b) && !alt.Serves(b), preStmts)];
         List<KernelVariant> VariantsOf(IReadOnlyDictionary<int, string> pass2Guards, Func<Bindings, bool> when, List<string> statements)
         {
-            var normal = _compiler.Compile("elementwise.slang", Source(pass2Guards, RowNormThreads, statements).Build(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
+            var normal = _compiler.Compile("elementwise.slang", Source(pass2Guards, RowNormThreadsFor(rowLength), statements).Build(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
             if (wideThreads == 0)
             {
                 return [new KernelVariant(when, normal, grid)];
@@ -254,9 +272,11 @@ internal sealed partial class GraphLowerer
             {
                 if (prefill.Contains(pass2Values[i]))
                 {
+                    // p.rows counts norm rows: a reader row of grouped copies holds `group` of them (_copyRowGroups).
+                    long group = _copyRowGroups.GetValueOrDefault(pass2Values[i], 1);
                     skipGuards[i] = _prefillCopyMaxRows.TryGetValue(pass2Values[i], out long upTo)
-                        ? $"(p.rows < {prefillRows}u || p.rows > {upTo}u)"
-                        : $"p.rows < {prefillRows}u";
+                        ? $"(p.rows < {prefillRows * group}u || p.rows > {upTo * group}u)"
+                        : $"p.rows < {prefillRows * group}u";
                 }
             }
 

@@ -1326,7 +1326,7 @@ docs/compatible-models.md; the 3B under the Qwen Research licence, the 7B Apache
 **MiniCPM-V resampler safetensors (#172).** openbmb's remote-code releases (`model_type` `minicpmv`, class `MiniCPMV`: `vpm.*` tower, `resampler.*`,
 `llm.*` text model) import through `MiniCpmVResamplerHfMapping` into the same canonical `decoder` + `vision.resampler.*` model as the GGUF pair. The
 text model is chosen by config.json's `version`: 2.5 Llama 3, 2.6 Qwen2, 4.0 Llama with longrope (openbmb's MiniCPM-V-4 ships a plain
-`LlamaForCausalLM`, no `scale_emb`), 4.5 Qwen3; other versions (2.0) are refused. MiniCPM-o 2.6 (`model_type` `minicpmo`, class `MiniCPMO`, version 2.6, #773) goes through the same mapping: MiniCPM-V 2.6's tower + Qwen2 text model, plus (#780) its `apm.*` (Whisper audio encoder) and `audio_projection_layer.*` tensors as the pooled Whisper audio tower (section 7, "MiniCPM-o 2.6 audio tower"); `tts.*` is skipped, and the chat path does not use the audio tower yet (#777). The fused `attn.in_proj_weight` / `_bias`
+`LlamaForCausalLM`, no `scale_emb`), 4.5 Qwen3; other versions (2.0) are refused. MiniCPM-o 2.6 (`model_type` `minicpmo`, class `MiniCPMO`, version 2.6, #773) goes through the same mapping: MiniCPM-V 2.6's tower + Qwen2 text model, plus (#780) its `apm.*` (Whisper audio encoder) and `audio_projection_layer.*` tensors as the pooled Whisper audio tower (section 7, "MiniCPM-o 2.6 audio tower"); `tts.*` is skipped (the TTS loads from its own folder, section 12.7), and the chat path does not use the audio tower yet (#777). The fused `attn.in_proj_weight` / `_bias`
 split into q / k / v rows, `proj` (applied as x · proj) is transposed, `drop_vision_last_layer` drops the last tower layer, slicing settings come
 from preprocessor_config.json (`scale_resolution`, `max_slice_nums`, `slice_mode`, `norm_mean` / `norm_std`), then `slice_config`. The image rows
 enter unscaled (`embeddings.text_scaled` false): the remote code scales only token embeddings, and only when the text config has a `scale_emb`
@@ -2579,6 +2579,54 @@ References: artifact `refs/minicpmo45-tts-ref-issue-992.tar.gz` (`tts-ref/`; ext
 
 Not done yet: the chat speech output with MiniCPM-o's own voice (LLM → TTS → token2wav while the answer is generated), streaming generation
 (`streaming_generate`'s chunked text windows), GPU runs of the token parity.
+
+### 12.7 MiniCPM-o 2.6 TTS: ChatTTS decoder + Vocos (2026-12-03, #995)
+
+MiniCPM-o 2.6 speaks through a ChatTTS decoder (`ConditionalChatTTS`, the checkpoint's `tts.*` tensors) and Vocos (`assets/Vocos.pt`), not through 4.5's
+S3 tokens + token2wav. The chat checkpoint folder stays the chat model's (`MiniCpmVResamplerHfMapping` skips `tts.*`); the TTS loads from its own folder,
+built by `tests/Sharplight.TextToSpeech.Tests/tools/fetch_minicpmo26_tts.py <out>` (range requests on the Hub shard, about 0.55 GB): `config.json`,
+`model.safetensors` with the `tts.*` tensors (bf16) and no `llm.*` ones, `assets/Vocos.pt`, `assets/chattts_tokenizer/`. `MiniCpmoChatTtsImporter`
+(Import.HuggingFace) maps it to architecture `minicpmo_chattts` (`MiniCpmoChatTtsAdapter`, kind `speech-synthesis`, client `MiniCpmoChatTts`; no
+`ISpeechSynthesizer`, since the speaker row is the LLM's hidden state):
+- the Llama (`LlamaModel` with LlamaConfig defaults: 20 layers of 768, 12 heads, rope 10000, RMSNorm 1e-6) as its own step graph over a KV cache
+  (`MiniCpmoChatTtsGraphs.StepGraph`); the four `head_code.{k}` (weight norm folded) stacked into one `[4 · 626, 768]` head;
+- `emb_text` (21178 rows), `emb_code.{0..3}` (626 rows each: 625 codes and the end code) and the speaker `projector` (3584 → 768, ReLU, 768) read on the host;
+- the DVAE's decoding half: the grouped residual FSQ (2 groups × 2 quantizers, levels 5⁴, `project_out` 4 → 512) on the host, `DVAEDecoder` (convolutions,
+  12 ConvNeXt blocks of 256 with dilation 2) + `out_conv` + `coef` as a graph (`DvaeGraph`); not imported: the DVAE encoder (voices from recordings);
+- Vocos (`VocosGraph`, 8 ConvNeXt layers of 512) with the ISTFT head's 'same' padding (`initialize_vocos` uses the default, unlike
+  `charactr/vocos-mel-24khz`'s 'center'): the overlap-add trims (1024 − 256) / 2 samples.
+
+`MiniCpmoChatTts` follows `_generate_mel_spec`: `Prompt` is `prepare_tts_text` without the padding (`[Stts]`, `[spk_emb]`, the ChatTTS tokens of the text, at
+most 300, `[Etts]`); `Condition` replaces the speaker placeholder by `normalize(projector(hidden))`, where `hidden` is the LLM's final hidden state at
+`<|spk|>`; `Codes` runs the text rows causally, then one step per code row: the audio start row (`emb_text([Ptts])`) at position 302, then the sum of the
+four code embeddings. The reference keeps 300 reserved text slots and reveals the text ten tokens per 50 audio steps (`make_streaming_chunk_mask_generation`);
+the step graph expresses that mask as a key selection (`CachedAttention` with `selection`, one row of the position limit's width per query): the text
+slots visible at the step's position, and the audio rows after the start row (the start row's own key is masked for every query, as in the reference).
+Sampling (`MiniCpmoChatTtsSampling`): temperatures 0.1 / 0.3 / 0.1 / 0.3 per codebook, top-p 0.7 then top-k 20 (each keeps 3; not on the start step),
+the end code masked for the first 10 steps of every 25 (`generate`'s `min_new_token` per 25-step call), a step that picks the end code in any codebook ends
+the codes and is dropped. `Mel` gives `[2 · steps, 100]` (each step is two frames), `Vocode` 256 samples per frame at 24 kHz.
+
+The ChatTTS tokenizer's added tokens (`[Stts]` 21131 ... `[speed_9]` 21177) lie past its 21128 WordPiece entries; the HF tokenizer translator now extends
+the vocabulary with added tokens past it, as the tokenizers library encodes them (they were dropped before).
+
+Checked by `MiniCpmo26TtsTests` (TextToSpeech.Tests, CPU) against openbmb's remote code, float32 on the CPU
+(`tests/Sharplight.TextToSpeech.Tests/tools/make_minicpmo26_tts_reference.py`: `_generate_mel_spec` itself on a stand-in object, `torch.multinomial`
+replaced by the arg max; needs transformers 4.44.2, the release's pin: 4.51's `LlamaModel` rejects the tuple KV caches; on fedora-blackwell
+`~/venvs/minicpmo26-tts`). Input: "Hello! This is a short test of the speech decoder." (17 ChatTTS tokens) and a seeded N(0, 2²) speaker row:
+
+| Check | Result |
+|---|---|
+| prompt ids | equal to the processor's |
+| logits of 63 teacher-forced steps (start step + 62 code steps) | relative RMS 2.1e-6 (f32 KV cache), 1.8e-4 (default f16 KV cache) |
+| greedy codes (213 steps, then the end code) | all equal |
+| DVAE mel of the reference codes (426 frames) | relative RMS 7.5e-7 |
+| Vocos audio of the reference mel / codes → audio | 8.1e-6 / 1.4e-5 |
+| end to end on the engine (prompt → greedy codes → audio, 4.54 s) | whisper.cpp base.en hears "Hello! This is a short test of the speech decoder." |
+
+References: artifact `refs/minicpmo26-tts-ref-issue-995.tar.gz` (`reference/`; extract into `~/models/tts/MiniCPM-o-2_6-tts/` after the fetch tool);
+`SHARPLIGHT_MINICPMO26_TTS` points the tests at another folder. Not done yet: the chat speech output with 2.6's voice (the LLM's hidden state at `<|spk|>`
+and the spoken text into this decoder, #1162), streaming (`streaming_generate`'s chunked mel and overlapping waveforms), voices from a recording (the DVAE
+encoder), GPU runs of the parity tests.
 
 ## 13. Speech to text (task kind `speech-recognition`)
 
