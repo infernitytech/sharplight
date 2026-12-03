@@ -401,8 +401,9 @@ internal static class OpenAiApi
         bool includeUsage = b.Obj("stream_options")?.Bool("include_usage") ?? false;
         var audio = ChatAudioOutput.Parse(b, stream, req.N);
         using var lease = await ctx.AcquireAsync(http, b.Str("model"));   // held until the response is complete
-        using var speaker = audio is null ? null : await ChatAudioOutput.AcquireAsync(http, ctx, audio);
-        var run = SharplightServerContext.ChatOf(lease).Submit(req, http.RequestAborted);
+        var chat = SharplightServerContext.ChatOf(lease);
+        using var speaker = audio is null ? null : await ChatAudioOutput.AcquireAsync(http, ctx, audio, chat);
+        var run = chat.Submit(ChatAudioOutput.Attach(req, speaker), http.RequestAborted);
         string id = "chatcmpl-" + Guid.NewGuid().ToString("N")[..24];
         long created = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 

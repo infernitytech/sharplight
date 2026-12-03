@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+MiniCPM-o 4.5 speaks its own answers (#1058, docs/api-overview.md "Spoken chat answers"): with `tts/*.gguf` and `token2wav-gguf/` beside the text
+  GGUF, `/v1/chat/completions` with `modalities: ["text", "audio"]` and no `audio.model` speaks in the model's own voice, from the answer tokens' hidden
+  states (TTS → S3 tokens → streamed token2wav chunks). New API: `IChatSpeechOutput`, `ChatSpokenAnswer`, `ChatRequest.Speech`,
+  `ModelServiceOptions.SpeechOutput`, `IModelImporter.FindPairedModels`, `AuxiliaryRoles.SpeechGenerator` / `SpeechDecoder`.
+
 OpenAI Responses API (#1007, docs/api-overview.md "OpenAI Responses API"): `POST /v1/responses` over the chat engine, non-streaming and
   streaming (`response.*` events), `input` as text or items (messages, reasoning, `function_call`, `function_call_output`), function tools,
   `text.format`, `reasoning.effort`; stateless (`previous_response_id` refused). Studio's *Coding tools* now configures Codex CLI with

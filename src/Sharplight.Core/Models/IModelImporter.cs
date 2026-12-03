@@ -46,6 +46,14 @@ public interface IModelImporter
     public IReadOnlyDictionary<string, string> FindCompanions(string path) => new Dictionary<string, string>();
 
     /// <summary>
+    /// Separate models that belong to the model at <paramref name="path"/> and are loaded beside it as models of their own, by role (#1058: MiniCPM-o 4.5's
+    /// <see cref="Vision.AuxiliaryRoles.SpeechGenerator"/> and <see cref="Vision.AuxiliaryRoles.SpeechDecoder"/>, its own voice). Unlike
+    /// <see cref="FindCompanions"/> they do not join the model's definition; empty by default.
+    /// </summary>
+    /// <param name="path">The primary model file or directory.</param>
+    public IReadOnlyDictionary<string, string> FindPairedModels(string path) => new Dictionary<string, string>();
+
+    /// <summary>
     /// The companion files the model at <paramref name="path"/> needs, in presentation order (e.g. the CLIP and T5 text encoders and the
     /// VAE of a transformer-only diffusion checkpoint); empty when it needs none (the default).
     /// </summary>

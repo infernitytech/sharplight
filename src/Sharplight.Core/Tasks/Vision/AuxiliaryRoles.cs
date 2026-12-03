@@ -70,4 +70,16 @@ public static class AuxiliaryRoles
     /// #806): every cropped line it scores as upside down is turned by 180 degrees before it is read.
     /// </summary>
     public const string TextLineOrientation = "text-line-orientation";
+
+    /// <summary>
+    /// A chat model's speech token generator, loaded beside it as a model of its own (<see cref="Models.IModelImporter.FindPairedModels"/>, #1058): MiniCPM-o 4.5's
+    /// <c>tts/MiniCPM-o-4_5-tts-*.gguf</c>, which turns the language model's hidden states into S3 speech tokens.
+    /// </summary>
+    public const string SpeechGenerator = "speech-generator";
+
+    /// <summary>
+    /// The decoder of a chat model's speech tokens, loaded beside it as a model of its own (<see cref="Models.IModelImporter.FindPairedModels"/>, #1058): MiniCPM-o 4.5's
+    /// <c>token2wav-gguf/</c> set (S3 tokens → 24 kHz audio, its prompt caches are the voices).
+    /// </summary>
+    public const string SpeechDecoder = "speech-decoder";
 }
