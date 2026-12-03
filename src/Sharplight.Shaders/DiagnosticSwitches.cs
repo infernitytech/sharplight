@@ -1455,10 +1455,17 @@ internal static class DiagnosticSwitches
     public static int? NativeKQuantSplit { get; } = Read("SHARPLIGHT_NATIVE_KQ_SPLIT") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : null;
 
     /// <summary>
-    /// <c>SHARPLIGHT_FP8_DECODE_KERNEL=1</c> / <c>=0</c>: batches of at most 16 rows of the hand-written FP8 GEMM's decode form run on
-    /// the register-streaming <c>gemm_fp8_decode.cu</c> / on <c>gemm_fp8_native.cu</c>; null for the default.
+    /// <c>SHARPLIGHT_FP8_DECODE_KERNEL=1</c> / <c>=0</c>: small batches of the hand-written FP8 GEMM's decode form (single matmuls, dual
+    /// gate / up pairs and q / k / v multi-output groups) run on the register-streaming <c>gemm_fp8_decode.cu</c> / on
+    /// <c>gemm_fp8_native.cu</c>'s 32-row token tiles; null for the default (on).
     /// </summary>
     public static bool? Fp8DecodeKernel { get; } = Read("SHARPLIGHT_FP8_DECODE_KERNEL") is { } v ? v != "0" : null;
+
+    /// <summary>
+    /// <c>SHARPLIGHT_FP8_DECODE_MAX_ROWS=16|32</c>: most rows the register-streaming FP8 decode GEMM (<c>gemm_fp8_decode.cu</c>) serves;
+    /// null for the default (16).
+    /// </summary>
+    public static int? Fp8DecodeMaxRows { get; } = FeatureToggles.ReadInt("SHARPLIGHT_FP8_DECODE_MAX_ROWS");
 
     /// <summary>
     /// <c>SHARPLIGHT_FP8_BLOCK_SCALED=1|0</c>: where the device has <c>block_scaled_fp8</c>, run the 128-row tiles of the FP8 GEMM on the

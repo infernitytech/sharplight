@@ -337,13 +337,16 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   f16 tensor-core GEMM on decoded weights. Formats that declare activation quantization (W4A4, W8A8, `quant_method fp8`) and
   sources that say nothing (GGUF) keep the native paths. `WeightOnlyActivationTests` checks the selection on a Blackwell profile.
 
-- **`gemm_fp8_decode.cu`** (`native_gemm_fp8`): single block-scaled E4M3 matmuls at 9-16 rows in the grouped layout. No shared-memory
-  stages: every warp loads 16 bytes per lane of its 32 weight rows and of the 16 activation rows straight into registers (the same
-  permutation of K inside each 64-value chunk for both operands, so the words fill the m16n8k32 fragments with the weights as A), the K
-  range split over 1-8 warps of a block (a divisor of the K blocks giving ~512 warps) and summed through shared memory in a fixed order;
-  blocks walk their tiles, and the first K block's weights are loaded before `griddepcontrol.wait`. Qwen3-8B-FP8 down [12288 → 4096] at
-  16 rows 69.8 → 67.4 µs, 16-sequence step -1.0 % ([benchmarks.md §84](benchmarks.md)); the dual pair is slower on it (141.8 against
-  131.5 µs) and stays on `gemm_fp8_native.cu`. `SHARPLIGHT_FP8_DECODE_KERNEL=0` / `=1`: off / also for dual pairs.
+- **`gemm_fp8_decode.cu`** (`native_gemm_fp8`): block-scaled E4M3 matmuls at 9-16 rows in the grouped layout — single matmuls, the
+  dual gate / up pair (epilogue in the store) and q / k / v groups (`MULTI`: each warp's rows in one member's matrix). No shared-memory
+  stages: every warp loads 16 bytes per lane of its weight rows (two or four 16-row fragments) and of the 16 activation rows straight
+  into registers (the same permutation of K inside each 64-value chunk for both operands, so the words fill the m16n8k32 fragments with
+  the weights as A), the K range split over up to 8 warps of a block (the largest divisor of the K blocks) and summed through shared
+  memory in a fixed order; four weight fragments per warp while the launch keeps 512 warps. Blocks walk their tiles, and the first K
+  block's weights are loaded before `griddepcontrol.wait`. #1109 (RTX 5090, Qwen3-8B-FP8 at 16 rows, per layer): gate / up 82.4 → 66.8 µs
+  (was on `gemm_fp8_native.cu`), q / k / v 25.1 → 19.3, GEMMs 157 → 136 µs (~1.42 TB/s against a 1.6 TB/s read ceiling), 16-sequence step
+  7.17 → 6.42 ms ([benchmarks.md §342](benchmarks.md); §84 for the first form). `SHARPLIGHT_FP8_DECODE_KERNEL=0` keeps
+  `gemm_fp8_native.cu`; `SHARPLIGHT_FP8_DECODE_MAX_ROWS=32` extends it to 17-32 rows (four token fragments; slower at 24 rows, not the default).
 
 - **`gemm_mmq_native.cu`** (`native_gemm_int8`, set on compute capability 8.9, where GeForce cards run f16 MMAs with f32 accumulation
   at half rate and int8 at four times that, and on 12.x with narrower rules, below): prompt-sized products (from 65 rows, `SHARPLIGHT_NATIVE_MMQ_MIN_ROWS`) of Q4_K, Q5_K, Q6_K
@@ -960,7 +963,7 @@ f16 GEMM, default 256), `SHARPLIGHT_NATIVE_GEMM_MIN_ROWS` (rows from which the h
 `SHARPLIGHT_FP8_TMA=0` (128-row FP8 tiles on `gemm_fp8_native.cu` instead of `gemm_fp8_tma.cu`), `SHARPLIGHT_FP8_BLOCK_SCALED=1|0`
 (the block-scaled FP8 mode where `block_scaled_fp8` exists: off / on, overriding `DisabledFeatures` `block_scaled_fp8`; default on where it applies), `SHARPLIGHT_FP8_QSTORE_MIN_ROWS=n` (block-scaled mode: rows from
 which the dual gate / up GEMM stores E4M3 rows; 0: never, default 256), `SHARPLIGHT_FP8_UE8M0_WEIGHTS=1` (diagnostic: the block-scaled mode's weight
-requantization alone), `SHARPLIGHT_FP8_DECODE_KERNEL=0|1` (FP8 matmuls at 9-16 rows on `gemm_fp8_decode.cu`: off / dual pairs too), `SHARPLIGHT_FP8_L2_PREFETCH=n`
+requantization alone), `SHARPLIGHT_FP8_DECODE_KERNEL=0` (FP8 matmuls, dual pairs and q / k / v groups at 9-16 rows off `gemm_fp8_decode.cu`), `SHARPLIGHT_FP8_DECODE_MAX_ROWS=32` (`gemm_fp8_decode.cu` up to 32 rows), `SHARPLIGHT_FP8_L2_PREFETCH=n`
 (K blocks of its weight rows each FP8 decode block asks L2 for before the dependency wait; slower in every setting measured), `SHARPLIGHT_FP8_TALL_COST` (relative
 cost of a 128-row FP8 block in the tile choice), `SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH` (widest head group whose decode attention merges
 its split partials in the last workgroup),

@@ -223,13 +223,13 @@ internal sealed partial class GraphLowerer
         if (decodeForm && streamK is not true)
         {
             variants.Add(NativeFp8Variant(n, k, dualEpilogue, xcap, 64, decodeColumns, b => rows(b) >= minRows && Decode(rows(b)) && rows(b) > NativeFp8ShortTileMaxRows, rows));
-            bool streaming = UseFp8DecodeKernel(n, k, dual);
+            bool streaming = UseFp8DecodeKernel(n, k);
             bool Streams(long r) => streaming && r <= Fp8DecodeKernelMaxRows;
             variants.Add(NativeFp8Variant(n, k, dualEpilogue, xcap, 32, decodeColumns,
                 b => rows(b) >= minRows && Decode(rows(b)) && rows(b) <= NativeFp8ShortTileMaxRows && !Streams(rows(b)), rows));
             if (streaming)
             {
-                variants.Add(Fp8DecodeVariant(n, k, dualEpilogue, b => rows(b) >= minRows && Decode(rows(b)) && Streams(rows(b))));
+                variants.AddRange(Fp8DecodeVariants(n, k, dualEpilogue, b => rows(b) >= minRows && Decode(rows(b)) && Streams(rows(b)), rows));
             }
         }
 
@@ -304,40 +304,85 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private const int NativeFp8DecodeL2Blocks = 0;
 
-    /// <summary>Most rows the register-streaming FP8 decode GEMM (<c>gemm_fp8_decode.cu</c>) serves: two 8-token fragments.</summary>
-    private const long Fp8DecodeKernelMaxRows = 16;
+    /// <summary>
+    /// Most rows the register-streaming FP8 decode GEMM (<c>gemm_fp8_decode.cu</c>) serves: 16 rows on two 8-token fragments
+    /// (<c>SHARPLIGHT_FP8_DECODE_MAX_ROWS=32</c>: up to 32 on four). #1109, RTX 5090: four token fragments do not pay. Per launch
+    /// (BenchTests.MatMulPrefill at 32 rows against the 32-row token tiles of <c>gemm_fp8_native.cu</c>) gate / up [4096 → 2 x 12288]
+    /// 79 → 71 µs, [5120 → 2 x 17408] 122 → 121, but single and q / k / v products of K 4096-6144 slower ([4096 → 4096] 13 → 18,
+    /// [4096 → 6144] 20 → 25); with the dual pairs alone on it, Qwen3-8B-FP8 decode steps at 24 / 32 rows 7.43 / 7.89 → 7.53-7.66 /
+    /// 7.75-7.79 ms (the kernel's time hardly depends on the rows, the 32-row tiles' grows with them).
+    /// </summary>
+    private static long Fp8DecodeKernelMaxRows => DiagnosticSwitches.Fp8DecodeMaxRows is 32 ? 32 : 16;
 
-    /// <summary>Warps the register-streaming FP8 decode GEMM aims for: enough weight loads in flight on every SM.</summary>
+    /// <summary>
+    /// Warps the register-streaming FP8 decode GEMM aims for: enough weight loads in flight on every SM. Configurations that would
+    /// have fewer with four weight fragments per warp keep two (<see cref="Fp8DecodeConfig"/>).
+    /// </summary>
     private const long Fp8DecodeKernelWarps = 512;
 
     /// <summary>
     /// True when batches of at most <see cref="Fp8DecodeKernelMaxRows"/> rows of the hand-written FP8 GEMM's decode form run on
     /// <c>gemm_fp8_decode.cu</c>: weight rows streamed into registers by every warp, no shared-memory stages, K split across the warps
-    /// of a block. Single matmuls by default (Qwen3-8B-FP8 at 16 rows, µs per layer: down [12288 → 4096] 69.8 → 67.4, o 24.3 → 24.3);
-    /// the dual gate / up pair keeps <c>gemm_fp8_native.cu</c> (131.5 → 141.8 on this kernel). <c>SHARPLIGHT_FP8_DECODE_KERNEL=1</c> /
-    /// <c>=0</c> forces it on (dual too) / off (benchmarks.md §84).
+    /// of a block. Single matmuls and the dual gate / up pair (#1109: RTX 5090 at 16 rows, µs per launch with the split of
+    /// <see cref="Fp8DecodeConfig"/>, against the 32-row token tiles of <c>gemm_fp8_native.cu</c>: Qwen3-8B gate / up [4096 → 2 x 12288]
+    /// 85 → 66, Qwen3.8-27B [5120 → 2 x 17408] 135 → 114; benchmarks.md §342). <c>SHARPLIGHT_FP8_DECODE_KERNEL=0</c> keeps
+    /// <c>gemm_fp8_native.cu</c>.
     /// </summary>
-    private static bool UseFp8DecodeKernel(long n, long k, bool dual) => (DiagnosticSwitches.Fp8DecodeKernel ?? !dual) && n % 128 == 0 && k % 512 == 0;
+    private static bool UseFp8DecodeKernel(long n, long k) => (DiagnosticSwitches.Fp8DecodeKernel ?? true) && n % 128 == 0 && k % 512 == 0;
 
     /// <summary>
-    /// The launch variant of <c>gemm_fp8_decode.cu</c>: warps of 32 weight rows (dual: 16 outputs of both matrices), K split over the
-    /// fewest warps per row tile (a divisor of the K blocks, at most 8) that gives <see cref="Fp8DecodeKernelWarps"/> warps in all, or the most.
+    /// The configuration of <c>gemm_fp8_decode.cu</c> for [<paramref name="n"/>, <paramref name="k"/>] weights (<paramref name="dual"/>:
+    /// a gate / up pair, n outputs of both) on <paramref name="tokenFragments"/> 8-token fragments: K split over the most warps of a row
+    /// tile up to 8 (a divisor of the K blocks), four weight fragments per warp (64 rows; dual 32 outputs of both matrices) while the
+    /// launch keeps <see cref="Fp8DecodeKernelWarps"/> warps and the split's partial sums fit in shared memory, else two. With a split of
+    /// 1, up to 4 row tiles per block. #1109, RTX 5090 at 16 rows (µs back to back over weight copies, bench/s84_fp8dec, against the
+    /// split to ~512 warps of two fragments before): down [12288 → 4096] 40.8 → 34.3, [17408 → 5120] 68.0 → 58.0, [6144 → 5120]
+    /// 24.6 → 22.0, gate / up [5120 → 2 x 17408] 130.8 → 113.4, [4096 → 2 x 12288] 70.2 → 65.9, q / k / v [5120 → 16384] 63.5 → 53.9.
+    /// At 32 rows four fragments of weights with four of tokens overflow the split's 48 KB and run slower with a split of 4
+    /// ([12288 → 4096] 55.8 against 35.1 µs with two fragments and a split of 8).
     /// </summary>
-    private KernelVariant Fp8DecodeVariant(long n, long k, string? dualEpilogue, Func<Bindings, bool> serves)
+    private static (int Fragments, int Split, int RowTilesPerBlock) Fp8DecodeConfig(long n, long k, bool dual, int tokenFragments)
     {
-        bool dual = dualEpilogue is not null;
-        long rowTiles = n / (dual ? 16 : 32);
         long blocksK = k / 128;
-        int[] splits = [.. new[] { 1, 2, 3, 4, 6, 8 }.Where(s => blocksK % s == 0)];
-        int split = splits.FirstOrDefault(s => rowTiles * s >= Fp8DecodeKernelWarps, splits[^1]);
+        int split = new[] { 8, 6, 4, 3, 2, 1 }.First(s => blocksK % s == 0);
+        int fragments = tokenFragments <= 2 && n / (dual ? 32 : 64) * split >= Fp8DecodeKernelWarps ? 4 : 2;
+        long rowTiles = n / (dual ? 8 * fragments : 16 * fragments);
         int rowTilesPerBlock = split == 1 ? 4 : 1;
         while (rowTiles % rowTilesPerBlock != 0)
         {
             rowTilesPerBlock /= 2;
         }
 
-        var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("DUAL", dual ? 1 : 0), ("F8D_NT", 2), ("F8D_RF", 2), ("F8D_KS", split),
-            ("F8D_RT", rowTilesPerBlock));
+        return (fragments, split, rowTilesPerBlock);
+    }
+
+    /// <summary>
+    /// The launch variants of <c>gemm_fp8_decode.cu</c> for the batches <paramref name="serves"/> accepts: two token fragments up to 16
+    /// rows, four above (<see cref="Fp8DecodeKernelMaxRows"/>), each in the configuration of <see cref="Fp8DecodeConfig"/>, with the
+    /// <paramref name="extra"/> macros (the multi-output form's).
+    /// </summary>
+    private KernelVariant[] Fp8DecodeVariants(long n, long k, string? dualEpilogue, Func<Bindings, bool> serves, Func<Bindings, long> rows,
+        IReadOnlyDictionary<string, string>? extra = null)
+        => [Fp8DecodeVariant(n, k, dualEpilogue, 2, b => serves(b) && rows(b) <= 16, extra),
+            .. Fp8DecodeKernelMaxRows > 16 ? [Fp8DecodeVariant(n, k, dualEpilogue, 4, b => serves(b) && rows(b) > 16, extra)] : (KernelVariant[])[]];
+
+    /// <summary>
+    /// A launch variant of <c>gemm_fp8_decode.cu</c> on <paramref name="tokenFragments"/> 8-token fragments in the configuration of
+    /// <see cref="Fp8DecodeConfig"/>, with the <paramref name="extra"/> macros (the multi-output form's).
+    /// </summary>
+    private KernelVariant Fp8DecodeVariant(long n, long k, string? dualEpilogue, int tokenFragments, Func<Bindings, bool> serves,
+        IReadOnlyDictionary<string, string>? extra)
+    {
+        bool dual = dualEpilogue is not null;
+        var (fragments, split, rowTilesPerBlock) = Fp8DecodeConfig(n, k, dual, tokenFragments);
+        long rowTiles = n / (dual ? 8 * fragments : 16 * fragments);
+        var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("DUAL", dual ? 1 : 0), ("F8D_NT", tokenFragments), ("F8D_RF", fragments),
+            ("F8D_KS", split), ("F8D_RT", rowTilesPerBlock));
+        foreach (var (name, value) in extra ?? new Dictionary<string, string>())
+        {
+            macros[name] = value;
+        }
+
         if (DiagnosticSwitches.Fp8L2Prefetch is > 0 and var l2)
         {
             macros["F8D_L2"] = l2.ToString(CultureInfo.InvariantCulture);

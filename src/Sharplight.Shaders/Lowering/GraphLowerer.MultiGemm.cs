@@ -690,8 +690,9 @@ internal sealed partial class GraphLowerer
     /// token and weight tiles, 32-row token tiles up to <see cref="NativeFp8ShortTileMaxRows"/> rows, each block in one member's matrix,
     /// storing to that member's output) for the decode batches of at most <see cref="NativeFp8ShortTileMaxRows"/> and of
     /// <see cref="NativeFp8MultiMinRows"/> to 64 rows the multi-output GEMM serves (<paramref name="serves"/>), when every member is a
-    /// matrix the hand-written GEMM takes. Returns the batches it serves, or null. One launch instead of the K-split GEMM and its
-    /// reduction (k and v alone on the decode form ran 16 blocks each, ~300 GB/s). Each output sums its K blocks in the order of the
+    /// matrix the hand-written GEMM takes; batches of up to <see cref="Fp8DecodeKernelMaxRows"/> rows on the multi-output form of the
+    /// register-streaming <c>gemm_fp8_decode.cu</c> (#1109, RTX 5090 at 16 rows: Qwen3-8B-FP8 q / k / v [4096 → 6144] 25.1 → 19.3 µs).
+    /// Returns the batches it serves, or null. One launch instead of the K-split GEMM and its reduction (k and v alone on the decode form ran 16 blocks each, ~300 GB/s). Each output sums its K blocks in the order of the
     /// member's own decode-form launch.
     /// </summary>
     private Func<Bindings, bool>? EmitNativeFp8MultiGemm(MultiGemmGroup group, List<MultiGemmPart> parts, long[] widths, long k, Func<Bindings, bool> serves)
@@ -716,7 +717,12 @@ internal sealed partial class GraphLowerer
             ["MULTI_O1"] = widths[0].ToString(CultureInfo.InvariantCulture),
             ["MULTI_O2"] = (parts.Count > 2 ? widths[0] + widths[1] : n).ToString(CultureInfo.InvariantCulture),
         };
-        KernelVariant[] variants = [NativeFp8Variant(n, k, null, xcap, 64, columns, tall, rowsOf, multi), NativeFp8Variant(n, k, null, xcap, 32, columns, shortRows, rowsOf, multi)];
+        // Batches of at most Fp8DecodeKernelMaxRows rows on the register-streaming decode GEMM's multi-output form (#1109).
+        bool streaming = UseFp8DecodeKernel(n, k) && widths.SkipLast(1).All(w => w % 128 == 0);
+        Func<Bindings, bool> streams = b => streaming && shortRows(b) && rowsOf(b) <= Fp8DecodeKernelMaxRows;
+        KernelVariant[] variants = [NativeFp8Variant(n, k, null, xcap, 64, columns, tall, rowsOf, multi),
+            NativeFp8Variant(n, k, null, xcap, 32, columns, b => shortRows(b) && !streams(b), rowsOf, multi),
+            .. streaming ? Fp8DecodeVariants(n, k, null, streams, rowsOf, multi) : []];
         KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
         Emit($"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} native", group.Members, variants,
