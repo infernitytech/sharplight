@@ -10,6 +10,73 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Text prompts with a projector loaded (#1258): a loaded mmproj no longer slows text-only prefill on Metal. The multimodal decode graph (which
+  serving compiles whenever a projector is loaded) gives Gemma 3 / 4's attention a lookahead input for image rows; its passes without image
+  rows kept that input in their kernel plan, which ruled out Metal's `fm` flash kernel, so every text prompt ran the per-(head, query) kernel
+  in the sliding-window layers. They now take the kernels of the text graph. Gemma 4 12B QAT q4_0 on the M6, 1,422-row prompt step:
+  5.2 → 2.9 s with the mmproj (2.8 s without); serving, ~1,430-token prompts: 296 → ~420 tok/s (~440 without); decode unchanged.
+
+DiNAT / NAT neighborhood attention as one op (#1280, docs/benchmarks.md section 363): the new `NeighborhoodAttention2D` op (CPU, and one
+  generated kernel for Metal, Vulkan and CUDA, stored in `.slm` like every op) reads each query's kernel² window straight from k and v. DiNAT
+  no longer gathers 121 keys and values per query in 128 MiB chunks: OneFormer DiNAT-L's semantic graph went from 6,673 to 1,923 nodes, and
+  6.4 → 3.2 s per run on the CPU (Apple M6), with the same outputs.
+
+CUDA NVFP4 weights in a planar layout (#1188, docs/benchmarks.md section 361): on Blackwell (`block_scaled_fp4`), dense NVFP4 / NVFP4_GS
+  matrices are repacked at upload into 128-row groups of K-contiguous codes and a scale plane, the layout of the FP4 activations. Weight
+  tiles of the FP4 GEMM cost 72 instead of 96 bytes per row per 128 values and take `ldmatrix`; the decode matvec reads aligned codes. Same
+  memory, bit-identical results. Qwen3-8B-FP4 on the RTX PRO 6000: 2,048-row prompt step 53.2 → 50.3 ms, prefill +4-6 %, decode (1 / 16 /
+  64 rows) −5 / −6 / −6 % per step. `SHARPLIGHT_FP4_PLANAR=0` keeps the stored blocks.
+
+CUDA gated delta rule state pass per device (#1155, benchmarks §358): the row form (`delta_chunk_rows.cu`) sums its two-part cross products
+  in f16 only on GPUs with the new device feature `half_rate_f32_accumulation` (GeForce cards); professional / data-center GPUs sum them in f32,
+  faster there and more precise (RTX PRO 6000: 246 → 231 µs per Qwen3.8-27B layer at 8 x 256 rows, 413 → 350 at 1 x 2048). Eight warps per
+  block once four-warp blocks need a second wave (16 value heads, 8 x 256: 106 → 74 µs).
+
+Long recordings with frame recognizers (#1257): no word is lost or doubled at a window cut any more. A window keeps the words up to 1 s
+  past its cut (`FrameWindowing.OverlapSeconds`), the windows' word sequences are aligned by text and time at the threshold, and words the
+  next window skips at its start come from the earlier one (a German "damit" on the cut was lost on Parakeet).
+
+Prefix cache on models with recurrent state (#1266, docs/kv-cache.md 2.6): a long prompt also asks for *branch* snapshots at 1/2, 3/4
+  and 7/8 of the way to its prompt end, so the first later prompt that parts from it inside (the same system prompt without an appended
+  schema hint) restores the state before that point instead of recomputing the whole prompt. They come on top of the shared-prefix /
+  prompt-end snapshot a chunk takes (an in-step one plus one at the cut chunk's end), only where the cost model says the extra pass pays
+  (weighted by how often branch snapshots were restored), and are speculative: they never push out a wanted snapshot.
+
+Prefix cache on sliding-window models (#1259): a prompt that branches inside an earlier prompt (the same request without a schema hint,
+  an edited message) attaches the shared part after a reply longer than the window, instead of recomputing the whole prompt. The window
+  blocks of every block boundary of a prompt now stay cached below its prompt end and shared prefix (and above the reply's), and the windows
+  earlier requests kept firmly rank below those of the prompts admitted later, so a request's own branch points outlast older conversations'
+  prompt ends in a one-slot pool (Gemma 4 12B on Metal: 0 cached tokens after a 269-token reply).
+
+Pocket TTS per-variant settings (#1246): the importers take the settings of the package's variant configs (pocket-tts 4.0.1) by the full folder / GGUF variant
+  name, falling back to the language: english_2026-01 pads inputs under 5 words with 8 spaces (`pockettts.text.pad_short`), the 18m / 7m / 2m English models
+  (and their REFL versions) end speech at threshold -1 instead of -4 and also replace en / em dashes by commas.
+
+Fit plans on unified memory (#1263): `FitPlanner` counts the GPU's stable budget (Metal: the working set less this process's use,
+  `DeviceMemoryInfo.StableAvailable` → `DeviceMemory.StableFreeBytes` / `PlanningFreeBytes`) instead of the host's free pages of the moment,
+  so a model that fits the working set no longer flips between `Fits`, `NeedsOffload` and `DoesNotFit` (16 GB Macs). Needing reclaimed
+  memory is a warning, `FitReport.IsTight` / `DeviceFit.IsTight` (Studio: "(tight)"). `DeviceMemoryInfo.Capacity` counts the stable figure too.
+
+Daily nuget.org alphas are event-driven (#1261, docs/releasing.md "Prerelease feed"): the first green CI push run of `main` once nuget.org
+  has no alpha from the last 20 h publishes `0.6.0-alpha.<height>` next to its GitHub Packages build, instead of the 03:17 UTC schedule,
+  which GitHub starts many hours late or not at all on this repository (it stays as a fallback). A recheck right before the push keeps
+  it at about one alpha a day; *Run workflow* → *publish-nuget-org* still publishes at once.
+
+`Sharplight.Native`'s daily nuget.org alpha is event-driven too (#1265, docs/releasing.md "Prerelease feed"): the first green `c-api.yml`
+  push run of `main` once nuget.org has no `Sharplight.Native` alpha from the last 20 h repacks its archives as `0.6.0-alpha.<height>` and
+  publishes them (with the same recheck), instead of the 03:47 UTC schedule, which never fired (it stays as a fallback).
+
+Pocket TTS voice cloning (#739, docs/model-support.md 12.4): checkpoints with the Mimi encoder (the gated `kyutai/pocket-tts`, its CC-BY-4.0
+  re-uploads) import it with `speaker_proj_weight`, and the synthesizer is an `IVoiceCloner` (`get_state_for_audio_prompt`: 24 kHz, `end_on_pause`, the encoder up to the
+  continuous latent, `MimiGraph.BuildLatentEncoder`, and the speaker projection); saved voices hold the projected frames, `SpeechVoice.FromRecording` clones per request.
+  Also fixes the safetensors import of Pocket TTS, which since #1089 named the architecture `pocket-tts` (the format id) and found no adapter.
+
+Metal few-row matmuls, per-block form round 2 (#949, docs/benchmarks.md section 357): `matvec_mma` builds half A fragments from the raw quants
+  now also in its one-tile form (3-8 rows) for Q4_0 and Q4_K. Q4_K folds its 6-bit sub-block scales into the fragments, so one tile covers a
+  sub-block pair. Q4_0's 4-row steps run this kernel instead of the single-row bucket, which keeps 3 rows. Q8_0 weights that are not repacked
+  take the two-tile form (9-16 rows). Per step on an M6: Gemma 4 12B QAT 4 / 8 rows −10 % / −2 %, Llama-3.1-8B Q4_K_M 3-4 rows −3 %,
+  Qwen3-0.6B Q4_K_M 3-8 rows −2.5 %. Per-format A/B: `SHARPLIGHT_MV_MACROS=MM_BLK_ONE=n,MM_BLK_TWO=n`.
+
 Studio credits third-party software (#1243): *Settings > Data and about* lists the libraries Studio ships or is built on (use,
   license, website) and links the repository's notices; the About dialog has a *Credits* button.
 
@@ -23,12 +90,25 @@ GPU `Dft` FFT above 1024 points (#1172): the workgroup FFT takes every 2 / 3 / 5
   workgroup memory (up to 2048 on Metal and llvmpipe, 3072 on NVIDIA) instead of stopping at 1024, so WavTokenizer's 1280-point iSTFT,
   2048-point vocoders and 1500-point ONNX DFTs leave the direct O(L²) kernel.
 
+`GET /v1/models` lists `"input_modalities": ["text", "image"]` for a loaded decision model whose span scorer takes images (#1250; Clef with its
+  vision tower, `ISpanScorer.SupportsImages`); other decision models stay `["text"]`.
+
+Images in typed decisions for Clef (#1204): `POST /v1/systemone` takes `"images"` / `"files"` (up to 8 data URLs, llama.cpp's shape) for Clef
+  loaded with its vision tower (Clef-Flash's HF checkpoint, or a GGUF with its mmproj), instead of answering 501; `DecisionRequest.Images`,
+  `ISpanScorer.SupportsImages` / `ScoreWithImagesAsync`, `PromptSegmentRole.Media`. The Qwen3.5 adapter builds a `score_spans_multimodal` graph
+  for decision models with a tower (the scorer then runs it for text prompts too). Decision 2.0, audio and video stay 501.
+
 Metal cold loads start the prefault at compile start (#936, docs/benchmarks.md section 355): the read + touch of the mapped model file runs
   beside graph lowering and kernel loads instead of after them, and locks the weights as it reads them; the first wrap waits for it. Cold
   `.slm` loads with cached kernels on an M6: Llama-3.1-8B −0.15 to −0.25 s, Gemma 4 12B −0.1 to −0.6 s. `SHARPLIGHT_MTL_PREFAULT_EARLY=0` off.
 
 `VoiceLibrary.Empty` (#1236): a library without a folder that lists no voice and refuses saves; requests with saved voices off (#1225) give a chat
   model's own voice this one instead of a never-created folder under the temp directory.
+
+FP4 decode GEMM, 9-16 rows (#1176, docs/benchmarks.md section 360): the dense dual gate / up FP4 GEMM takes 32-row weight tiles of two
+  warps up to 16 rows, the FP4 GEMM no longer copies activation rows past T (an L2 hot spot), and its one-tile form drops the persistent
+  scaffolding. Qwen3-8B-NVFP4 on the RTX PRO 6000: gate / up 51.0 → 44.8 µs per layer at 16 rows, decode step 5.52 → 5.28 ms (16 rows) and
+  5.50 → 5.10 ms (12 rows), 16-stream serving +5 %; the 2,048-row prompt step is unchanged.
 
 Metal offline toolchain behind the Command Line Tools (#1235): when `xcode-select` points at the Command Line Tools and `DEVELOPER_DIR`
 is unset, `MetalToolchain` retries `xcrun` with an installed Xcode's developer directory (child processes only), so portable stages get
@@ -56,6 +136,13 @@ Added tokens' `single_word` and GGUF strip attributes (#1226): the Hugging Face 
   derives `tokenizer.lstrip_token_ids` / `rstrip_token_ids` with llama.cpp's name rules (`<mask>` lstrip for jina-v2-de/es/code, mmbert,
   nomic-bert-moe and jina-bert-v3, `[MASK]` lstrip for modern-bert, rstrip special tokens for Phi-3). GGUF models imported before keep the old behaviour.
 
+Grouped NVFP4 MoE GEMM fixes and tensor copies on CUDA (#1160, docs/benchmarks.md section 359): the 128-row routing tiles (from 32 items
+  per expert, e.g. Qwen3-30B-A3B prompts from 512 tokens per step) computed only their first 64 rows since #1107, so experts with more than 64
+  items in a step gave wrong outputs (Qwen3-30B-A3B-NVFP4 wikitext-2 PPL 26,438 → 9.35 at 2,048-row steps). Fixed; the 128-row tile now runs
+  1,024- / 2,048-row prompt steps 12 / 19 % faster than the 32-row one. The 16- / 32-row tiles run persistent blocks with a copy warp (tensor
+  copies of the expert weights, gathered activation rows): decode −1.7 / −2.3 % at 16 / 64 rows, 256-row prompt step 12.08 → 10.94 ms on an
+  RTX 5090. `fp4_rescale` runs a warp per row (19 → 7 µs per layer at 16k rows). The gate / up storing the down projection's FP4 rows
+  (`SHARPLIGHT_NATIVE_FP4_MOE_QSTORE`) measured slower and is off.
 Fused FP4 activation quantization on CUDA (#1126, docs/benchmarks.md section 352): the add + RmsNorm in front of NVFP4 q / k / v and gate / up
   writes the FP4 GEMM's activation rows itself, and the dual gate / up FP4 GEMM stores the down projection's FP4 rows (a 6 µs `fp4_rescale` sets
   the row scales), so three of the four `quantize_fp4` launches per layer go. Qwen3-8B-FP4 on an RTX 5090: 2,048-row prompt step GPU time

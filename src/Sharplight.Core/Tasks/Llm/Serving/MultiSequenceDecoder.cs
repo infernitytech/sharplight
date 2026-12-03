@@ -722,14 +722,17 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
     }
 
     /// <inheritdoc/>
-    public void KeepKvWindow(int slot, int from, int to)
+    public void KeepKvWindow(int slot, int from, int to, bool firm)
     {
         Check(slot);
         if (_pool is { CachesBlocks: true })
         {
-            _pool.KeepWindow(slot, from, Math.Min(to, _length[slot]));
+            _pool.KeepWindow(slot, from, Math.Min(to, _length[slot]), firm);
         }
     }
+
+    /// <inheritdoc/>
+    public void LoosenKeptKvWindows() => _pool?.LoosenWindows();
 
     /// <inheritdoc/>
     public bool SaveKvStateSnapshot(int slot, UInt128 hash, bool speculative = false)
@@ -780,7 +783,7 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
             int row = -1;
             if (SnapshotsInsideSteps && k > 0 && k <= input.Tokens.Length && !input.Speculative && (_length[input.Slot] + k) % KvBlockSize == 0)
             {
-                row = _pool!.ReserveSnapshot();
+                row = _pool!.ReserveSnapshot(input.SpeculativeSnapshot);
             }
 
             _snapBuf[u * RecurrentSnapshots.Columns] = row >= 0 ? k : 0;

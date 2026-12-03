@@ -250,8 +250,9 @@ public sealed class PrefixCacheTests
     [Fact]
     public async Task RecurrentModel_AttachesBlocksWithStateSnapshots()
     {
-        // A model with recurrent state: the first prompt leaves blocks but no snapshot at the shared prefix; the second prompt finds
-        // the shared prefix and snapshots its end; the third restores it and computes only its own suffix.
+        // A model with recurrent state: the first prompt leaves blocks and branch snapshots inside its prompt (#1266) but none at the
+        // shared prefix (64 tokens); the second prompt restores the branch snapshot closest before it (at 56: snapshotting the shared
+        // prefix 8 rows later does not pay for its pass), and so does the third, which computes only the rest.
         var d = new FakeBatchDecoder(1, canTruncate: false, kvBlockSize: 4, kvBlocks: 128, stateSnapshots: 4);
         d.Script("0123");
         using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { StepCost = CostlyRows() });
@@ -259,8 +260,10 @@ public sealed class PrefixCacheTests
         var second = await e.Submit(Req(System + "second one"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         var third = await e.Submit(Req(System + "third"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
         Assert.Equal("0123", third.Text);
+        Assert.Equal("0123", second.Text);
         Assert.Equal(0, first.Usage.CachedTokens);
-        Assert.Equal(64, third.Usage.CachedTokens);
+        Assert.Equal(56, second.Usage.CachedTokens);
+        Assert.Equal(56, third.Usage.CachedTokens);
         Assert.True(d.SnapshotRestores >= 1);
         Assert.True(e.GetMetrics().StateSnapshots >= 1);
     }
@@ -329,6 +332,43 @@ public sealed class PrefixCacheTests
         Assert.Equal("0123", r2.Text);
         Assert.True(r2.Usage.CachedTokens >= 40, $"cached {r2.Usage.CachedTokens}");
         Assert.Equal(3, d.Steps.Count(s => s.Any(x => x.Rows > 1)));
+    }
+
+    [Fact]
+    public async Task RecurrentModel_FirstPromptBranchingInsideAnEarlierOne_RestoresABranchSnapshot()
+    {
+        // A = 72 tokens of system prompt plus a 24-token hint; B = the same system prompt and a different user part, so it parts from A
+        // inside A's prompt (at 72 of 96 tokens). No other context shares that prefix, so only A's branch snapshots (1/2, 3/4, 7/8 of
+        // the way to its prompt end) can serve B, the first prompt to branch there; the step keeps one of them inside the prompt chunk
+        // and the prompt end at the cut chunk's end.
+        var d = new FakeBatchDecoder(1, canTruncate: false, kvBlockSize: 4, kvBlocks: 128, stateSnapshots: 4) { InsideSnapshots = true };
+        d.Script("0123");
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { StepCost = CostlyRows() });
+        string system = new('s', 72);
+        var a = await e.Submit(Req(system + new string('h', 24)), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(0, a.Usage.CachedTokens);
+        Assert.True(e.GetMetrics().StateSnapshots >= 2, $"snapshots {e.GetMetrics().StateSnapshots}");
+        var b = await e.Submit(Req(system + "user part"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("0123", b.Text);
+        Assert.True(b.Usage.CachedTokens >= 44 && b.Usage.CachedTokens <= 72, $"cached {b.Usage.CachedTokens}");
+        Assert.True(d.SnapshotRestores >= 1);
+    }
+
+    [Fact]
+    public async Task RecurrentModel_BranchSnapshots_NeverPushOutWantedOnes()
+    {
+        // Two snapshot rows: turn one leaves a branch snapshot (speculative) and its prompt-end snapshot (wanted); another prompt's
+        // prompt-end snapshot then replaces the branch snapshot, not turn one's prompt end, so turn two still continues from there.
+        var d = new FakeBatchDecoder(1, canTruncate: false, kvBlockSize: 4, kvBlocks: 128, stateSnapshots: 2) { InsideSnapshots = true };
+        d.Script("0123");
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { StepCost = CostlyRows() });
+        string turn1 = new('u', 95);
+        var r1 = await e.Submit(Req(turn1), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.True(e.GetMetrics().StateSnapshots >= 2, $"snapshots {e.GetMetrics().StateSnapshots}");
+        await e.Submit(Req(new string('z', 30)), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        var r2 = await e.Submit(Req(turn1 + "\u0001" + r1.Text + "next question"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("0123", r2.Text);
+        Assert.Equal(88, r2.Usage.CachedTokens);   // one block before turn one's last full block
     }
 
     [Fact]

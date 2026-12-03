@@ -166,6 +166,13 @@ internal sealed class CudaDeviceProperties
             features.Add(DeviceFeatures.LibraryGemm);
         }
 
+        // GeForce cards run f16 MMAs with f32 accumulation at half the rate of f16 accumulation (the professional and data-center parts of
+        // the same compute capability at full rate), which only the model name tells.
+        if (ComputeCapability >= 80 && Name.Contains("GeForce", StringComparison.OrdinalIgnoreCase))
+        {
+            features.Add(DeviceFeatures.HalfRateF32Accumulation);
+        }
+
         // The block-scaled E4M3 MMA (gemm_fp8_tma.cu, F8N_BLOCK_SCALED) is in the family-specific PTX of 12.x (compute_120f), which drivers JIT from CUDA 12.9.
         if (ComputeCapability / 10 == 12 && DriverVersion >= 12090)
         {

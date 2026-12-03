@@ -11,7 +11,7 @@ namespace Sharplight.Shaders.Lowering;
 /// </summary>
 internal sealed partial class GraphLowerer
 {
-    private static string[] ExtendedOpNames => ["LinearAttention", "DeformConv", "Unique", "TfIdf", "TreeEnsemble", "OneVsOne", "LabelEncode", "Dft", "Conv1d", "ConvTranspose1d", "Interpolate1d", "Lstm", "SequenceConv2d", "RelativeAttention", "RoundNvfp4"];
+    private static string[] ExtendedOpNames => ["LinearAttention", "DeformConv", "Unique", "TfIdf", "TreeEnsemble", "OneVsOne", "LabelEncode", "Dft", "Conv1d", "ConvTranspose1d", "Interpolate1d", "Lstm", "SequenceConv2d", "RelativeAttention", "RoundNvfp4", "NeighborhoodAttention2D"];
     private static readonly HashSet<string> s_extendedOps = [.. ExtendedOpNames];
 
     /// <summary>Largest flattened Unique input on the device: the kernels compare every pair of elements.</summary>
@@ -75,6 +75,10 @@ internal sealed partial class GraphLowerer
                     && (node.Inputs.Length < 6 || node.Inputs[5].Type == DataType.I32)
                     ? OpSupport.Yes
                     : OpSupport.No("RelativeAttention needs float inputs with fixed head axes");
+            case "NeighborhoodAttention2D":
+                return node.Inputs.All(v => IsFloatType(v.Type) && v.Shape.Dims.All(d => !d.IsSymbolic))
+                    ? OpSupport.Yes
+                    : OpSupport.No("NeighborhoodAttention2D needs float inputs with fixed shapes");
             case "RoundNvfp4":
                 return node.Inputs[0].Type == DataType.F32 && node.Inputs[0].Shape[-1] is { IsSymbolic: false } last && last.Fixed % 16 == 0
                     ? OpSupport.Yes
@@ -106,6 +110,7 @@ internal sealed partial class GraphLowerer
             case "SequenceConv2d": LowerSequenceConv2d(n); return true;
             case "RelativeAttention": LowerRelativeAttention(n); return true;
             case "RoundNvfp4": LowerRoundNvfp4(n); return true;
+            case "NeighborhoodAttention2D": LowerNeighborhoodAttention(n); return true;
         }
 
         return false;

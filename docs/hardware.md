@@ -37,6 +37,7 @@ other devices, and the CPU always remains.
 | `subgroup_sum_tree` | explicit transposed subgroup sums in split-K matvecs (NVIDIA Blackwell on Vulkan) | one subgroup add per value |
 | `aligned_vector_loads` | 16-byte alignment declared on vector loads of the matvecs and the FP8 skinny GEMM (NVIDIA Blackwell on Vulkan) | loads declare the element alignment |
 | `narrow_state_register_split` | register split (`REG_SPLIT`) of the chunked scan's 16-column state plans (NVIDIA Blackwell on Vulkan, #556) | 16-column plans stage the state in shared memory |
+| `half_rate_f32_accumulation` | f16 / bf16 tensor-core products with f32 accumulation at half the f16-accumulating rate (CUDA, GeForce cards); the delta rule's row-form state pass sums its two-part cross products in f16 (#1155) | cross products summed in f32 |
 | `subgroup_size_control` | pinned subgroup size | kernels sized for the device's default subgroup |
 | `memory_budget` | `VK_EXT_memory_budget`; CUDA `cuMemGetInfo` | memory figures from Sharplight's own tally (other processes are not seen) |
 | `kernel_binaries` | `VK_KHR_pipeline_binary`, cubins, Metal binary archives | the driver's whole pipeline cache blob |

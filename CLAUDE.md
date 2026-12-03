@@ -57,12 +57,15 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   --diagnostics xUnit1051 --severity info` applies the fix, check its overload choice), no `.Result` / `.Wait()` in tests (async test + `await`).
   The bench tools (`bench/BatchBench`, `bench/SpecBench`, ...) are not in the solution: build them on their own
   (`dotnet build bench/BatchBench -c Release`) or they run stale engine DLLs.
+  A bench tool that calls `SharplightDefaults.CreateServiceProvider` (returns `ServiceProvider`) references
+  `Microsoft.Extensions.DependencyInjection` itself (#1255).
 - Tests are xunit v3 executables: `dotnet run --project tests/<Suite> -c Release --no-build` (or `dotnet test`).
   Memory (#430): run big suites in a scope, `systemd-run --user --scope -p MemoryMax=24G -p MemorySwapMax=0 dotnet <Suite>.dll`; a log without
   a summary line was killed (`journalctl -k`), and a pipe to `tail` hides the exit code. `Sharplight.Vulkan.Tests` runs serially
   (CollectionPerAssembly) whatever `-maxThreads` says. `tests/Shared/xunit.runner.json` (4 tests at once) is linked by the Vulkan, Cuda, Metal,
   Families and Vision suites; Families at 4 threads instead of 32: 32.4 -> 20.6 GB peak RSS, same time. Test weights: `tests/Shared/MemSource.cs`
   (pinned object heap; never pin with a GCHandle nobody frees).
+- Model availability in tests: check for what the test loads (`ModelFiles.HasWeights` / `IsHfCheckpoint` in `tests/Shared/ModelFiles.cs`), not `Directory.Exists`: some `~/models/hf` folders hold only tokenizer files (tiny-random-GPTNeoXForCausalLM, Qwen3-0.6B, Qwen3.5-0.8B, gliner/gliner-bi-edge-v2.0, gliner/deberta-*), kept as tokenizer sources for `tests/Sharplight.Families.Tests/tools/mk_tiny_*.py` and tokenizer tests — don't delete them.
 - Scratch space (#1049): `SHARPLIGHT_SCRATCH` is the machine's scratch root (default `/tmp/sharplight`, `%TEMP%\sharplight` on Windows;
   point it at a disk-backed volume where `/tmp` is a small tmpfs, as on fedora-ws). Every test process compiles in `tests/Shared/TestScratch.cs`
   (Directory.Build.targets), which points its temp folder (`Path.GetTempPath()`, `Directory.CreateTempSubdirectory`, child processes) at

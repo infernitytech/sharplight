@@ -11,6 +11,9 @@ internal static class WeightRepacker
     /// <summary>Rows repacked together by <see cref="WeightRepack.Fp8B128Grouped"/>.</summary>
     public const int Fp8GroupRows = 128;
 
+    /// <summary>Rows repacked together by <see cref="WeightRepack.Nvfp4Planar"/> and <see cref="WeightRepack.Nvfp4GsPlanar"/>.</summary>
+    public const int Fp4GroupRows = 128;
+
     /// <summary>
     /// Bytes of one repacked unit (a row, or a row group for <see cref="WeightRepack.Mxfp4Split"/> and
     /// <see cref="WeightRepack.Fp8B128Grouped"/>) of rows with <paramref name="k"/> logical elements.
@@ -24,6 +27,8 @@ internal static class WeightRepacker
         WeightRepack.Fp8B128Split => k / 128 * 132,
         WeightRepack.Fp8B128Grouped or WeightRepack.Fp8B128GroupedUe8m0 => Fp8GroupRows * (k / 128 * 132),
         WeightRepack.Bf16ToF16 => 2 * k,
+        WeightRepack.Nvfp4Planar => Fp4GroupRows * (k / 64 * 36),
+        WeightRepack.Nvfp4GsPlanar => Fp4GroupRows * (k / 64 * 40),
         _ => throw new ArgumentOutOfRangeException(nameof(r)),
     };
 
@@ -62,6 +67,17 @@ internal static class WeightRepacker
                 {
                     Fp8PowerOfTwoScales.Requantize(unit, (int)(k / 128), Fp8GroupRows);
                 }
+            }
+
+            return;
+        }
+
+        if (r is WeightRepack.Nvfp4Planar or WeightRepack.Nvfp4GsPlanar)
+        {
+            for (int group = 0; group < src.Length / rowBytes; group++)
+            {
+                PlanarFp4Group(src.Slice((int)(group * rowBytes), (int)rowBytes), dst.Slice((int)(group * rowBytes), (int)rowBytes), (int)k,
+                    r == WeightRepack.Nvfp4GsPlanar);
             }
 
             return;
@@ -135,6 +151,34 @@ internal static class WeightRepacker
                 var blk = src.Slice((row * blocks + b) * 132, 132);
                 blk[..4].CopyTo(scales.Slice((b * Fp8GroupRows + row) * 4, 4));
                 blk[4..].CopyTo(codes.Slice((row * blocks + b) * 128, 128));
+            }
+        }
+    }
+
+    // One 128-row group of NVFP4 (36-byte blocks { u8 d[4]; u8 qs[32] }) or NVFP4_GS rows (40-byte blocks { f32 g; u8 d[4]; u8 qs[32] })
+    // → the code bytes of every row (K / 2), the scale plane (per 128 values one block of the 128 rows' 8 scale bytes), NVFP4_GS the
+    // rows' g (of their first block), zeros after.
+    private static void PlanarFp4Group(ReadOnlySpan<byte> src, Span<byte> dst, int k, bool gs)
+    {
+        int blockBytes = gs ? 40 : 36, head = gs ? 4 : 0, blocks = k / 64;
+        var codes = dst[..(Fp4GroupRows * k / 2)];
+        var scales = dst.Slice(Fp4GroupRows * k / 2, Fp4GroupRows * k / 16);
+        var rest = dst[(Fp4GroupRows * (k / 2 + k / 16))..];
+        rest.Clear();
+        for (int row = 0; row < Fp4GroupRows; row++)
+        {
+            var rowSrc = src.Slice(row * blocks * blockBytes, blocks * blockBytes);
+            if (gs)
+            {
+                rowSrc[..4].CopyTo(rest.Slice(row * 4, 4));
+            }
+
+            for (int b = 0; b < blocks; b++)
+            {
+                var blk = rowSrc.Slice(b * blockBytes + head, 36);
+                blk[4..].CopyTo(codes.Slice(row * k / 2 + b * 32, 32));
+                // Sub-blocks 4b .. 4b + 3: block (4b) / 8 of the plane, bytes (4b) % 8 .. + 3 of the row's 8.
+                blk[..4].CopyTo(scales.Slice((b / 2) * Fp4GroupRows * 8 + row * 8 + (b & 1) * 4, 4));
             }
         }
     }

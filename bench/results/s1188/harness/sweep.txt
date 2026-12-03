@@ -1,0 +1,48 @@
+gs=0 dual=0 T=13 tile=16x32 tma=0 wp=0: gemm rel L2 err vs dequant ref 3.501e-08, vs exact x 9.010e-02 
+gs=0 dual=0 T=13 tile=16x32 tma=0 wp=1: gemm rel L2 err vs dequant ref 3.501e-08, vs exact x 9.010e-02 
+gs=0 dual=0 T=30 tile=32x64 tma=0 wp=0: gemm rel L2 err vs dequant ref 3.453e-08, vs exact x 8.960e-02 
+gs=0 dual=0 T=30 tile=32x64 tma=0 wp=1: gemm rel L2 err vs dequant ref 3.453e-08, vs exact x 8.960e-02 
+gs=0 dual=0 T=50 tile=64x64 tma=0 wp=0: gemm rel L2 err vs dequant ref 3.527e-08, vs exact x 8.968e-02 
+gs=0 dual=0 T=50 tile=64x64 tma=0 wp=1: gemm rel L2 err vs dequant ref 3.527e-08, vs exact x 8.968e-02 
+gs=0 dual=0 T=150 tile=64x128 tma=1 wp=0: gemm rel L2 err vs dequant ref 3.521e-08, vs exact x 8.991e-02 
+gs=0 dual=0 T=150 tile=64x128 tma=1 wp=1: gemm rel L2 err vs dequant ref 3.521e-08, vs exact x 8.991e-02 
+gs=0 dual=0 T=300 tile=128x128 tma=1 wp=0: gemm rel L2 err vs dequant ref 3.556e-08, vs exact x 9.029e-02 
+gs=0 dual=0 T=300 tile=128x128 tma=1 wp=1: gemm rel L2 err vs dequant ref 3.556e-08, vs exact x 9.029e-02 
+gs=0 dual=0 T=300 tile=128x128 tma=0 wp=0: gemm rel L2 err vs dequant ref 3.556e-08, vs exact x 9.029e-02 
+gs=0 dual=0 T=300 tile=128x128 tma=0 wp=1: gemm rel L2 err vs dequant ref 3.556e-08, vs exact x 9.029e-02 
+gs=0 dual=1 T=16 tile=16x64 tma=0 wp=0: bad tile t0=0 n0=256 (t=10) bad tile t0=0 n0=768 (t=14) gemm rel L2 err vs dequant ref 5.693e-08, vs exact x -nan 
+gs=0 dual=1 T=16 tile=16x64 tma=0 wp=1: bad tile t0=0 n0=256 (t=10) bad tile t0=0 n0=768 (t=14) gemm rel L2 err vs dequant ref 5.693e-08, vs exact x -nan 
+gs=0 dual=1 T=30 tile=32x64 tma=0 wp=0: bad tile t0=0 n0=896 (t=1) bad tile t0=0 n0=128 (t=7) bad tile t0=0 n0=768 (t=7) bad tile t0=0 n0=0 (t=8) bad tile t0=0 n0=512 (t=16) bad tile t0=0 n0=256 (t=22) bad tile t0=0 n0=384 (t=28) gemm rel L2 err vs dequant ref 5.576e-08, vs exact x -nan 
+gs=0 dual=1 T=30 tile=32x64 tma=0 wp=1: bad tile t0=0 n0=896 (t=1) bad tile t0=0 n0=128 (t=7) bad tile t0=0 n0=768 (t=7) bad tile t0=0 n0=0 (t=8) bad tile t0=0 n0=512 (t=16) bad tile t0=0 n0=256 (t=22) bad tile t0=0 n0=384 (t=28) gemm rel L2 err vs dequant ref 5.576e-08, vs exact x -nan 
+gs=0 dual=1 T=50 tile=64x64 tma=0 wp=0: bad tile t0=0 n0=256 (t=12) bad tile t0=0 n0=384 (t=18) bad tile t0=0 n0=0 (t=28) bad tile t0=0 n0=128 (t=30) bad tile t0=0 n0=512 (t=35) gemm rel L2 err vs dequant ref 5.710e-08, vs exact x -nan 
+gs=0 dual=1 T=50 tile=64x64 tma=0 wp=1: bad tile t0=0 n0=256 (t=12) bad tile t0=0 n0=384 (t=18) bad tile t0=0 n0=0 (t=28) bad tile t0=0 n0=128 (t=30) bad tile t0=0 n0=512 (t=35) gemm rel L2 err vs dequant ref 5.710e-08, vs exact x -nan 
+gs=0 dual=1 T=150 tile=64x128 tma=1 wp=0: bad tile t0=0 n0=768 (t=6) bad tile t0=0 n0=128 (t=7) bad tile t0=0 n0=0 (t=10) bad tile t0=0 n0=256 (t=24) bad tile t0=0 n0=512 (t=26) bad tile t0=0 n0=640 (t=36) gemm rel L2 err vs dequant ref 5.621e-08, vs exact x -nan 
+gs=0 dual=1 T=150 tile=64x128 tma=1 wp=1: bad tile t0=0 n0=768 (t=6) bad tile t0=0 n0=128 (t=7) bad tile t0=0 n0=0 (t=10) bad tile t0=0 n0=256 (t=24) bad tile t0=0 n0=512 (t=26) bad tile t0=0 n0=640 (t=36) gemm rel L2 err vs dequant ref 5.621e-08, vs exact x -nan 
+gs=0 dual=1 T=300 tile=128x128 tma=1 wp=0: bad tile t0=0 n0=0 (t=13) bad tile t0=0 n0=128 (t=18) bad tile t0=0 n0=640 (t=21) bad tile t0=0 n0=256 (t=28) bad tile t0=0 n0=384 (t=32) bad tile t0=0 n0=896 (t=34) bad tile t0=0 n0=768 (t=62) gemm rel L2 err vs dequant ref 5.707e-08, vs exact x -nan 
+gs=0 dual=1 T=300 tile=128x128 tma=1 wp=1: bad tile t0=0 n0=0 (t=13) bad tile t0=0 n0=128 (t=18) bad tile t0=0 n0=640 (t=21) bad tile t0=0 n0=256 (t=28) bad tile t0=0 n0=384 (t=32) bad tile t0=0 n0=896 (t=34) bad tile t0=0 n0=768 (t=62) gemm rel L2 err vs dequant ref 5.707e-08, vs exact x -nan 
+gs=0 dual=1 T=300 tile=128x128 tma=0 wp=0: bad tile t0=0 n0=0 (t=13) bad tile t0=0 n0=128 (t=18) bad tile t0=0 n0=640 (t=21) bad tile t0=0 n0=256 (t=28) bad tile t0=0 n0=384 (t=32) bad tile t0=0 n0=896 (t=34) bad tile t0=0 n0=768 (t=62) gemm rel L2 err vs dequant ref 5.707e-08, vs exact x -nan 
+gs=0 dual=1 T=300 tile=128x128 tma=0 wp=1: bad tile t0=0 n0=0 (t=13) bad tile t0=0 n0=128 (t=18) bad tile t0=0 n0=640 (t=21) bad tile t0=0 n0=256 (t=28) bad tile t0=0 n0=384 (t=32) bad tile t0=0 n0=896 (t=34) bad tile t0=0 n0=768 (t=62) gemm rel L2 err vs dequant ref 5.707e-08, vs exact x -nan 
+gs=1 dual=0 T=13 tile=16x32 tma=0 wp=0: gemm rel L2 err vs dequant ref 5.082e-08, vs exact x 8.992e-02 
+gs=1 dual=0 T=13 tile=16x32 tma=0 wp=1: gemm rel L2 err vs dequant ref 5.082e-08, vs exact x 8.992e-02 
+gs=1 dual=0 T=30 tile=32x64 tma=0 wp=0: gemm rel L2 err vs dequant ref 4.879e-08, vs exact x 8.977e-02 
+gs=1 dual=0 T=30 tile=32x64 tma=0 wp=1: gemm rel L2 err vs dequant ref 4.879e-08, vs exact x 8.977e-02 
+gs=1 dual=0 T=50 tile=64x64 tma=0 wp=0: gemm rel L2 err vs dequant ref 4.998e-08, vs exact x 8.999e-02 
+gs=1 dual=0 T=50 tile=64x64 tma=0 wp=1: gemm rel L2 err vs dequant ref 4.998e-08, vs exact x 8.999e-02 
+gs=1 dual=0 T=150 tile=64x128 tma=1 wp=0: gemm rel L2 err vs dequant ref 4.964e-08, vs exact x 8.980e-02 
+gs=1 dual=0 T=150 tile=64x128 tma=1 wp=1: gemm rel L2 err vs dequant ref 4.964e-08, vs exact x 8.980e-02 
+gs=1 dual=0 T=300 tile=128x128 tma=1 wp=0: gemm rel L2 err vs dequant ref 5.027e-08, vs exact x 9.042e-02 
+gs=1 dual=0 T=300 tile=128x128 tma=1 wp=1: gemm rel L2 err vs dequant ref 5.027e-08, vs exact x 9.042e-02 
+gs=1 dual=0 T=300 tile=128x128 tma=0 wp=0: gemm rel L2 err vs dequant ref 5.027e-08, vs exact x 9.042e-02 
+gs=1 dual=0 T=300 tile=128x128 tma=0 wp=1: gemm rel L2 err vs dequant ref 5.027e-08, vs exact x 9.042e-02 
+gs=1 dual=1 T=16 tile=16x64 tma=0 wp=0: gemm rel L2 err vs dequant ref 8.271e-08, vs exact x -nan 
+gs=1 dual=1 T=16 tile=16x64 tma=0 wp=1: gemm rel L2 err vs dequant ref 8.271e-08, vs exact x -nan 
+gs=1 dual=1 T=30 tile=32x64 tma=0 wp=0: gemm rel L2 err vs dequant ref 8.248e-08, vs exact x -nan 
+gs=1 dual=1 T=30 tile=32x64 tma=0 wp=1: gemm rel L2 err vs dequant ref 8.248e-08, vs exact x -nan 
+gs=1 dual=1 T=50 tile=64x64 tma=0 wp=0: gemm rel L2 err vs dequant ref 8.194e-08, vs exact x -nan 
+gs=1 dual=1 T=50 tile=64x64 tma=0 wp=1: gemm rel L2 err vs dequant ref 8.194e-08, vs exact x -nan 
+gs=1 dual=1 T=150 tile=64x128 tma=1 wp=0: gemm rel L2 err vs dequant ref 8.422e-08, vs exact x -nan 
+gs=1 dual=1 T=150 tile=64x128 tma=1 wp=1: gemm rel L2 err vs dequant ref 8.422e-08, vs exact x -nan 
+gs=1 dual=1 T=300 tile=128x128 tma=1 wp=0: gemm rel L2 err vs dequant ref 8.208e-08, vs exact x -nan 
+gs=1 dual=1 T=300 tile=128x128 tma=1 wp=1: gemm rel L2 err vs dequant ref 8.208e-08, vs exact x -nan 
+gs=1 dual=1 T=300 tile=128x128 tma=0 wp=0: gemm rel L2 err vs dequant ref 8.208e-08, vs exact x -nan 
+gs=1 dual=1 T=300 tile=128x128 tma=0 wp=1: gemm rel L2 err vs dequant ref 8.208e-08, vs exact x -nan 
