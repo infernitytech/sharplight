@@ -71,6 +71,9 @@ public class PocketTtsTests
 
         Assert.Equal(27, synthesizer.Voices.Count);
         Assert.Equal("alba", synthesizer.DefaultVoice);
+
+        // The release without voice cloning ships the Mimi encoder zeroed: the importer leaves it out, so the model cannot clone voices.
+        Assert.Null(synthesizer.GetService(typeof(IVoiceCloner)));
     }
 
     [Fact]

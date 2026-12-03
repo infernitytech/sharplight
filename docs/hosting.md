@@ -294,6 +294,15 @@ memory is unknown (`DeviceMemory.IsFreeUnknown`, e.g. a Metal GPU that is not op
 `PlanFit` logs that once per device. Studio has the same switch under *Settings >
 Residency* ("Fit estimates count only free memory").
 
+Unified memory (#1263): a Metal GPU's free memory is bounded by the host's free, inactive and purgeable pages, which come and go with
+other applications and the file cache, while macOS reclaims file cache and inactive pages for a load that stays within the GPU's working
+set (`recommendedMaxWorkingSetSize`), and the host admits loads against that working set. The provider reports it as
+`DeviceMemoryInfo.StableAvailable` (the working set less this process's use), hosting carries it as `DeviceMemory.StableFreeBytes`, and
+the planner counts `DeviceMemory.PlanningFreeBytes` (the larger of the two; the free memory where no provider reports a stable figure), so
+the verdict does not flip between `Fits`, `NeedsOffload` and `DoesNotFit` with the moment's free memory. A part that fits the budget
+but not the memory free right now is `DeviceFit.IsTight` / `FitReport.IsTight`: a warning beside the verdict (Studio: "Fits on the GPU
+(tight)"), not a worse verdict.
+
 `PlanFit(HostedModelOptions)` reads the footprint itself, with the settings the model would be hosted with, without opening a device or
 registering anything. Of a GGUF model the start of the file is enough (metadata and tensor table, usually a few MB; the starts of every
 shard and of the projector where there are any), so a partial download, or the first bytes of a file saved under its name, can be planned:

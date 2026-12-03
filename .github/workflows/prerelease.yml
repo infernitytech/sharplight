@@ -3,13 +3,16 @@ name: Prerelease feed
 # Prerelease packages of main (docs/releasing.md, "Prerelease feed"), packed from a green CI push run of main with the native
 # libraries that run built and tested (its native-audio-* and native-ffmpeg-* artifacts), so no macOS runner is needed here.
 #
-#   workflow_run      every green CI push run of main → GitHub Packages, nbgv's version 0.6.<height>-alpha.g<commit>
-#   schedule (daily)  the newest green CI push run of main → nuget.org, 0.6.0-alpha.<height> (#1061); skipped when that
-#                     version is on nuget.org already (no main commit since)
-#   workflow_dispatch the same as the schedule, from main only, when `publish-nuget-org` is ticked; otherwise a dry run that packs
-#                     the nuget.org packages as an artifact and publishes nothing
+#   workflow_run      every green CI push run of main → GitHub Packages, nbgv's version 0.6.<height>-alpha.g<commit>; and the
+#                     daily nuget.org alpha 0.6.0-alpha.<height> (#1061, #1261): the first green run once nuget.org has no alpha
+#                     from the last 20 h (and not this height's yet) also publishes there
+#   schedule          fallback only: the newest green CI push run of main → nuget.org under the same daily rule. GitHub's cron on
+#                     this repository starts 8-23 h late or not at all (docs/releasing.md, #1261), so nothing relies on it
+#   workflow_dispatch from main only, when `publish-nuget-org` is ticked: the newest green CI push run → nuget.org whatever the time
+#                     of the last alpha (skipped only when that version is on nuget.org); otherwise a dry run that packs the
+#                     nuget.org packages as an artifact and publishes nothing
 #
-# nuget.org versions are permanent and listed, hence one publication a day at most and a version that sorts above 0.3.x and
+# nuget.org versions are permanent and listed, hence about one publication a day and a version that sorts above 0.3.x and
 # below 0.6.0 (tools/prerelease-target.sh). nuget.org trusted publishing needs a policy for this workflow file (prerelease.yml,
 # environment nuget) next to packages.yml's. Never from forks, pull requests, other branches or release/* (release branches publish
 # their releases from packages.yml).
@@ -19,6 +22,11 @@ name: Prerelease feed
 # picked the same commit: on 2026-12-02 (07:45-18:00 UTC, 100 main pushes) 4 CI runs were green and none of them was published.
 #
 # workflow_run and schedule use the workflow file on the default branch (main).
+#
+# Concurrency is per job: packing for GitHub Packages (one running + one pending per group, a newer green run replaces the pending
+# one) and the nuget.org publication (group prerelease-feed-nuget-org, shared by every trigger) are separate groups, so a green CI
+# run never cancels a pending nuget.org publication; only a newer publication can replace it, and job publish-nuget-org checks
+# again right before the push whether the day's alpha is still due (another run may have published meanwhile).
 
 on:
   workflow_run:
@@ -26,7 +34,7 @@ on:
     types: [completed]
     branches: [main]
   schedule:
-    - cron: '17 3 * * *' # daily, 03:17 UTC
+    - cron: '17 3 * * *' # fallback, daily 03:17 UTC (starts hours late or not at all on this repository, #1261)
   workflow_dispatch:
     inputs:
       publish-nuget-org:
@@ -37,14 +45,13 @@ on:
 permissions:
   contents: read
 
-# One publication per feed at a time; GitHub replaces the pending one, so a burst of green runs publishes the running and the newest
-# one. The nuget.org runs have a group of their own, so a green CI run never cancels a pending scheduled publication.
-concurrency:
-  group: prerelease-feed-${{ github.event_name == 'workflow_run' && 'github' || 'nuget-org' }}
-  cancel-in-progress: false
-
 jobs:
   pack:
+    # One pack per group at a time; GitHub replaces the pending one, so a burst of green runs packs the running and the newest one.
+    # Manual and scheduled runs have a group of their own. The nuget.org push is in job publish-nuget-org's own group.
+    concurrency:
+      group: prerelease-pack-${{ github.event_name == 'workflow_run' && 'github' || 'nuget-org' }}
+      cancel-in-progress: false
     if: >-
       !github.event.repository.fork && (
         github.event_name != 'workflow_run' || (
@@ -61,6 +68,9 @@ jobs:
       feed: ${{ steps.target.outputs.feed }}
       version: ${{ steps.target.outputs.version }}
       skip: ${{ steps.target.outputs.skip }}
+      nuget-org: ${{ steps.target.outputs.nuget_org }}
+      nuget-version: ${{ steps.target.outputs.nuget_version }}
+      sha: ${{ steps.run.outputs.sha }}
     steps:
       # The CI run to pack: the triggering one, or for the schedule / a manual run the newest green push run of main.
       - name: CI run
@@ -94,7 +104,8 @@ jobs:
         with:
           setAllVars: true
 
-      # Feed and package version; for nuget.org also whether that version is published already.
+      # Feed and package version, and whether this run publishes the nuget.org alpha (nuget_org / nuget_version): for workflow_run and
+      # the schedule when nuget.org has no alpha from the last 20 h and not this version, for a manual run when the version is new.
       - name: Target
         id: target
         env:
@@ -148,6 +159,20 @@ jobs:
           VERSION_ARG: ${{ steps.target.outputs.feed != 'github' && format('-p:SharplightPackageVersion={0}', steps.target.outputs.version) || '' }}
         run: dotnet pack Sharplight.slnx -c Release --no-build -o artifacts/packages $VERSION_ARG
 
+      # A workflow_run that publishes the daily alpha packs the same build a second time with the nuget.org version.
+      - name: Pack for nuget.org
+        if: steps.target.outputs.feed == 'github' && steps.target.outputs.nuget_org == 'true'
+        env:
+          NUGET_VERSION: ${{ steps.target.outputs.nuget_version }}
+        run: dotnet pack Sharplight.slnx -c Release --no-build -o artifacts/nuget-org "-p:SharplightPackageVersion=$NUGET_VERSION"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.target.outputs.feed == 'github' && steps.target.outputs.nuget_org == 'true'
+        with:
+          name: packages-${{ steps.target.outputs.nuget_version }}
+          path: artifacts/nuget-org
+          if-no-files-found: error
+
       - uses: actions/upload-artifact@v4
         if: steps.target.outputs.skip != 'true'
         with:
@@ -170,36 +195,84 @@ jobs:
           FEED: ${{ steps.target.outputs.feed }}
           VERSION: ${{ steps.target.outputs.version }}
           SKIP: ${{ steps.target.outputs.skip }}
+          NUGET_ORG: ${{ steps.target.outputs.nuget_org }}
+          NUGET_VERSION: ${{ steps.target.outputs.nuget_version }}
+          NOTE: ${{ steps.target.outputs.note }}
           SHA: ${{ steps.run.outputs.sha }}
           URL: ${{ steps.run.outputs.url }}
         run: |
           case "$FEED/$SKIP" in
             github/*) line="Published $VERSION to GitHub Packages" ;;
-            nuget.org/true) line="$VERSION is on nuget.org already; nothing to publish" ;;
+            nuget.org/true) line="Nothing to publish to nuget.org" ;;
             nuget.org/*) line="Packed $VERSION for nuget.org (job publish-nuget-org pushes it)" ;;
             *) line="Dry run: packed $VERSION (artifact packages-$VERSION), published nothing" ;;
           esac
-          echo "$line (commit $SHA, CI run $URL)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$FEED" = github ]; then
+            if [ "$NUGET_ORG" = true ]; then line="$line; packed $NUGET_VERSION for nuget.org (job publish-nuget-org pushes it)"; else line="$line; no nuget.org alpha"; fi
+          fi
+          { echo "$line (commit $SHA, CI run $URL)"; [ -z "$NOTE" ] || echo "nuget.org: $NOTE"; } >> "$GITHUB_STEP_SUMMARY"
 
   publish-nuget-org:
     needs: pack
-    if: needs.pack.outputs.feed == 'nuget.org' && needs.pack.outputs.skip != 'true'
+    if: needs.pack.outputs.nuget-org == 'true'
     runs-on: ubuntu-latest
     environment: nuget
+    # Shared by every trigger: one nuget.org publication at a time, and a pending one is replaced only by a newer publication.
+    concurrency:
+      group: prerelease-feed-nuget-org
+      cancel-in-progress: false
     permissions:
+      contents: read
+      actions: read # look for this workflow's recent nuget.org pushes
       id-token: write # nuget.org trusted publishing (OIDC); policy: this repository, workflow prerelease.yml, environment nuget
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: packages-${{ needs.pack.outputs.version }}
+          ref: ${{ needs.pack.outputs.sha }}
+          sparse-checkout: tools
+          sparse-checkout-cone-mode: true
+
+      # nuget.org lists a pushed version only minutes later, so the recheck also asks GitHub: a successful Push step of another
+      # run of this workflow in the last 20 h means the day's alpha is out (not for manual runs).
+      - name: Recent publications
+        id: recent
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          since=$(date -u -d '-20 hours' +%Y-%m-%dT%H:%M:%SZ)
+          recent=
+          for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow prerelease.yml --created ">=$since" --limit 300 \
+              --json databaseId,conclusion --jq '.[] | select(.conclusion == "success") | .databaseId'); do
+            [ "$id" = "$GITHUB_RUN_ID" ] && continue
+            url=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '.jobs[] | select(.name == "publish-nuget-org" and
+              any(.steps[]; .name == "Push" and .conclusion == "success")) | .html_url')
+            if [ -n "$url" ]; then recent=$url; break; fi
+          done
+          echo "recent=$recent" >> "$GITHUB_OUTPUT"
+
+      - name: Recheck
+        id: recheck
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          NUGET_VERSION: ${{ needs.pack.outputs.nuget-version }}
+          RECENT_PUBLICATION: ${{ steps.recent.outputs.recent }}
+        run: bash tools/prerelease-target.sh recheck
+
+      - uses: actions/download-artifact@v4
+        if: steps.recheck.outputs.publish == 'true'
+        with:
+          name: packages-${{ needs.pack.outputs.nuget-version }}
           path: packages
 
       - uses: actions/setup-dotnet@v4
+        if: steps.recheck.outputs.publish == 'true'
         with:
           dotnet-version: '11.0.x'
 
       - name: nuget.org login (trusted publishing)
         id: login
+        if: steps.recheck.outputs.publish == 'true'
         uses: NuGet/login@v1
         with:
           user: ${{ vars.NUGET_USER }}
@@ -207,6 +280,7 @@ jobs:
       # As in packages.yml: nuget.org rejects packages above 250 MB (Sharplight.Cuda.Blas carries cuBLASLt, ~375 MB); those are
       # skipped with a warning instead of failing the push of every package after them.
       - name: Push
+        if: steps.recheck.outputs.publish == 'true'
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
@@ -218,4 +292,11 @@ jobs:
             fi
             dotnet nuget push "$package" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
           done
-          echo "Published ${{ needs.pack.outputs.version }} to nuget.org" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published ${{ needs.pack.outputs.nuget-version }} to nuget.org" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Summary
+        if: steps.recheck.outputs.publish != 'true'
+        env:
+          NOTE: ${{ steps.recheck.outputs.note }}
+        run: |
+          echo "Not published to nuget.org: $NOTE" >> "$GITHUB_STEP_SUMMARY"

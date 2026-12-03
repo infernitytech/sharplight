@@ -37,8 +37,23 @@ public sealed class VoiceLibrary
         Root = directory;
     }
 
-    /// <summary>The folder that holds the voices.</summary>
+    private VoiceLibrary()
+    {
+        Root = string.Empty;
+        MaxVoices = 0;
+        MaxBytes = 0;
+    }
+
+    /// <summary>
+    /// A library without a folder that holds no voice and refuses every save (<see cref="VoiceLibraryFullException"/>): built-in voices only, e.g. for
+    /// a request with saved voices off (#1225, #1236). Its <see cref="Root"/> is empty and it touches no file.
+    /// </summary>
+    public static VoiceLibrary Empty { get; } = new();
+
+    /// <summary>The folder that holds the voices (empty for <see cref="Empty"/>).</summary>
     public string Root { get; }
+
+    private bool IsEmpty => Root.Length == 0;
 
     /// <summary>
     /// The most voices the library holds, or <see langword="null"/> for no bound: <see cref="Save"/> refuses a new voice (not the replacement of a saved one)
@@ -72,7 +87,7 @@ public sealed class VoiceLibrary
 
     /// <summary>The bytes a saved voice takes on disk, or 0 when none of that name is saved.</summary>
     /// <param name="name">The voice's name.</param>
-    public long SizeOf(string name) => FolderSize(FolderOf(name));
+    public long SizeOf(string name) => IsEmpty ? 0 : FolderSize(FolderOf(name));
 
     /// <summary>
     /// Checks that a voice of that name and size fits the bounds (<see cref="MaxVoices"/>, <see cref="MaxBytes"/>), e.g. before taking a voice from a recording,
@@ -129,7 +144,7 @@ public sealed class VoiceLibrary
 
     /// <summary>Whether a voice of that name is saved.</summary>
     /// <param name="name">The voice's name.</param>
-    public bool Contains(string name) => File.Exists(Path.Combine(FolderOf(name), ManifestFile));
+    public bool Contains(string name) => !IsEmpty && File.Exists(Path.Combine(FolderOf(name), ManifestFile));
 
     /// <summary>Saves a voice (replacing one of the same name).</summary>
     /// <param name="voice">The voice.</param>
@@ -139,6 +154,11 @@ public sealed class VoiceLibrary
     private void SaveBounded(VoiceProfile voice, string? replaces)
     {
         ArgumentNullException.ThrowIfNull(voice);
+        if (IsEmpty)
+        {
+            throw new VoiceLibraryFullException("This voice library holds no voices: saved voices are off.");
+        }
+
         if (MaxVoices is null && MaxBytes is null)
         {
             Write(voice);
@@ -199,6 +219,7 @@ public sealed class VoiceLibrary
     /// <exception cref="FileNotFoundException">No voice of that name is saved.</exception>
     public VoiceProfile Load(string name)
     {
+        ThrowIfEmpty(name);
         string folder = FolderOf(name);
         var manifest = TryReadManifest(folder) ?? throw new FileNotFoundException($"No saved voice named '{name}'.", folder);
         using var stream = File.OpenRead(Path.Combine(folder, TensorFile));
@@ -230,6 +251,7 @@ public sealed class VoiceLibrary
     /// <exception cref="FileNotFoundException">No voice of that name is saved.</exception>
     internal (string Name, string Architecture, DateTimeOffset Created, IReadOnlyDictionary<string, Models.IWeightSource> Tensors) Open(string name)
     {
+        ThrowIfEmpty(name);
         string folder = FolderOf(name);
         var manifest = TryReadManifest(folder) ?? throw new FileNotFoundException($"No saved voice named '{name}'.", folder);
         string path = Path.Combine(folder, TensorFile);
@@ -244,13 +266,18 @@ public sealed class VoiceLibrary
 
     /// <summary>The architecture family of a saved voice, or <see langword="null"/> when none of that name is saved.</summary>
     /// <param name="name">The voice's name.</param>
-    public string? ArchitectureOf(string name) => TryReadManifest(FolderOf(name))?.Architecture;
+    public string? ArchitectureOf(string name) => IsEmpty ? null : TryReadManifest(FolderOf(name))?.Architecture;
 
     /// <summary>Deletes a saved voice; nothing happens when there is none.</summary>
     /// <param name="name">The voice's name.</param>
     /// <returns>Whether a voice was deleted.</returns>
     public bool Delete(string name)
     {
+        if (IsEmpty)
+        {
+            return false;
+        }
+
         string folder = FolderOf(name);
         if (!Directory.Exists(folder))
         {
@@ -277,6 +304,14 @@ public sealed class VoiceLibrary
         if (!string.Equals(FolderOf(name), FolderOf(newName), StringComparison.Ordinal))
         {
             Delete(name);
+        }
+    }
+
+    private void ThrowIfEmpty(string name)
+    {
+        if (IsEmpty)
+        {
+            throw new FileNotFoundException($"No saved voice named '{name}'.");
         }
     }
 

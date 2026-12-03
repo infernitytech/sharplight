@@ -7,6 +7,12 @@ namespace Sharplight.Scoring;
 internal sealed record SpanPrompt(ReadOnlyMemory<int> Tokens, IReadOnlyList<SpanQuestion> Questions, IReadOnlyList<SpanOption> Options)
 {
     /// <summary>
+    /// The image rows of a prompt with images (<see cref="SpanScorerClient.Assemble"/>), or <see langword="null"/> for a text prompt (text
+    /// positions, no embedding rows). <see cref="Tokens"/> are then the rows (the image placeholder's id on image rows) and the spans index rows.
+    /// </summary>
+    public SpanPromptMedia? Media { get; init; }
+
+    /// <summary>
     /// Checks that the spans lie inside the tokens and have tokens, that every question has an option and that the options of a question are
     /// consecutive (options are listed question by question).
     /// </summary>

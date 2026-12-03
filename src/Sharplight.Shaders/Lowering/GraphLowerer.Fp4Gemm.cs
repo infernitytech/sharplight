@@ -389,7 +389,7 @@ internal sealed partial class GraphLowerer
     /// Routing tile rows of the grouped FP4 GEMM for <paramref name="items"/> routed items over <paramref name="experts"/> experts: 16-row
     /// tiles while experts see a few items on average (batched decode: each tile streams its expert's weights once), 32 below 32 items per
     /// expert, 128 (the dense prompt GEMM's 128-row tile, <see cref="NativeFp4MoeTile"/>) from there. Step GPU ms of Qwen3-30B-A3B-NVFP4 on the
-    /// RTX 5090 (docs/benchmarks.md section 355) by tile 32 / 128: 256-row prompt (16 items per expert) 10.89 / 11.62-11.64; 384 (24)
+    /// RTX 5090 (docs/benchmarks.md section 358) by tile 32 / 128: 256-row prompt (16 items per expert) 10.89 / 11.62-11.64; 384 (24)
     /// 12.59-12.77 / 12.95-12.98; 512 (32) 14.68-14.89 / 14.34-14.35; 1,024 (64) 23.75-24.26 / 20.78-20.85; 2,048 (128) 43.78-43.81 /
     /// 35.29-35.32. (Section 346's 128-row numbers were measured while that tile computed only 64 of its rows.)
     /// </summary>
@@ -511,7 +511,7 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Items per expert from which the grouped dual FP4 GEMM stores its readers' FP4 rows by default (<see cref="Fp4MoeStoreMinItems"/>); 0: only
-    /// with <c>SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=n</c>. The store loses on the RTX 5090 (docs/benchmarks.md section 355): Qwen3-30B-A3B-NVFP4
+    /// with <c>SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=n</c>. The store loses on the RTX 5090 (docs/benchmarks.md section 358): Qwen3-30B-A3B-NVFP4
     /// prompt step GPU ms without / with it, 512 rows (32 items per expert) 14.34-14.35 / 14.68-14.72, 1,024 (64) 20.78-20.85 / 21.34-21.36,
     /// 2,048 (128) 35.29-35.32 / 36.00-36.27 (its <c>F4_QOUT</c> epilogue and <c>fp4_rescale</c> cost more than the f32 rows and quantize_fp4
     /// they replace), and wikitext-2 PPL at 2,048-row steps goes 9.349 → 9.442.

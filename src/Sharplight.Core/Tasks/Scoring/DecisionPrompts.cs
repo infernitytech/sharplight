@@ -18,6 +18,12 @@ public static class DecisionPrompts
     /// <summary>Most levels of a score question (and at least 2).</summary>
     public const int MaxScoreLevels = 10;
 
+    /// <summary>Most images of one request (llama.cpp's <c>DECISION_MAX_IMAGES</c>).</summary>
+    public const int MaxImages = 8;
+
+    /// <summary>Clef's marker of one image (Clef's <c>IMAGE_PLACEHOLDER</c>, the Qwen3.5-VL processor's image placeholder).</summary>
+    public const string ClefImageMarker = "<|vision_start|><|image_pad|><|vision_end|>";
+
     private const string ClefSystemPrompt =
         "Read the complete state and schema. Decide every field jointly. Each answer must be exactly one of that field's allowed options.";
 
@@ -50,6 +56,7 @@ public static class DecisionPrompts
     /// <param name="format">The prompt format.</param>
     /// <param name="request">The request.</param>
     /// <exception cref="ArgumentException">The request is invalid; the message names the field (<c>questions.&lt;id&gt;: ...</c>).</exception>
+    /// <exception cref="NotSupportedException">The request has images and the format takes none (Decision 2.0).</exception>
     public static void Validate(DecisionPromptFormat format, DecisionRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -67,6 +74,24 @@ public static class DecisionPrompts
         if (request.Questions is not { Count: > 0 })
         {
             throw new ArgumentException("\"questions\" must be a non-empty object.");
+        }
+
+        if (request.Images is { Count: > 0 } images)
+        {
+            if (format != DecisionPromptFormat.Clef)
+            {
+                throw new NotSupportedException("Decision 2.0 prompts take no images.");
+            }
+
+            if (images.Count > MaxImages)
+            {
+                throw new ArgumentException($"\"images\": too many images, the maximum is {MaxImages}.");
+            }
+
+            foreach (var image in images)
+            {
+                ArgumentNullException.ThrowIfNull(image, nameof(request));
+            }
         }
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -311,15 +336,26 @@ public static class DecisionPrompts
         return Math.Clamp(1 - h / Math.Log(p.Length), 0, 1);
     }
 
-    /// <summary>Clef (cloudflare/clef-flash <c>encode_record</c>): ChatML with the state and every question as a schema field.</summary>
+    /// <summary>
+    /// Clef (cloudflare/clef-flash <c>encode_record</c>): ChatML with the images (<see cref="ClefImageMarker"/> each, then a newline), the state and
+    /// every question as a schema field.
+    /// </summary>
     private static DecisionPrompt RenderClef(DecisionRequest request)
     {
         var segments = new List<PromptSegment>
         {
             new($"<|im_start|>system\n{ClefSystemPrompt}<|im_end|>\n<|im_start|>user\nSTATE:\n"),
-            new(DecisionJson.Text(request.State)),
-            new("\n\nSCHEMA FIELDS:\n"),
         };
+
+        // Images (encode_record's _encode_media, llama.cpp's media markers): one marker per image and a newline, before the state text.
+        int images = request.Images?.Count ?? 0;
+        if (images > 0)
+        {
+            segments.Add(new(string.Concat(Enumerable.Repeat(ClefImageMarker, images)) + "\n", PromptSegmentRole.Media));
+        }
+
+        segments.Add(new(DecisionJson.Text(request.State)));
+        segments.Add(new("\n\nSCHEMA FIELDS:\n"));
         var options = new List<IReadOnlyList<DecisionOption>>();
         for (int qi = 0; qi < request.Questions.Count; qi++)
         {

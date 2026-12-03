@@ -11,11 +11,14 @@ internal static class FitText
     /// <summary>
     /// The verdict as a heading: <c>Fits on the GPU</c> (or <c>in system memory</c>, <c>on 2 GPUs</c>), <c>Fits after unloading other models</c>,
     /// <c>Fits with CPU offload</c> (<c>CPU expert offload</c> for a mixture-of-experts model whose offload moves experts only; <c>Needs</c>
-    /// while offload is off) or <c>Does not fit</c>.
+    /// while offload is off) or <c>Does not fit</c>; <c>(tight)</c> appended when the model fits the device's stable budget but not the
+    /// memory free at the moment (<see cref="FitReport.IsTight"/>, #1263).
     /// </summary>
     /// <param name="report">The plan.</param>
     /// <param name="expertOffload">The offload moves routed experts only (<see cref="FitAdvisor.IsExpertOffload"/>).</param>
-    public static string Title(FitReport report, bool expertOffload = false) => report.Verdict switch
+    public static string Title(FitReport report, bool expertOffload = false) => TitleOf(report, expertOffload) + (report.IsTight ? " (tight)" : "");
+
+    private static string TitleOf(FitReport report, bool expertOffload) => report.Verdict switch
     {
         FitVerdict.Fits => report.Devices.Count switch
         {
@@ -52,6 +55,25 @@ internal static class FitText
         string total = ByteFormat.Format(report.Footprint.Total);
         long available = report.Devices.Sum(device => device.AvailableBytes);
         string names = Names(report.Unload);
+        return Explain(report, target, total, available, names, expertOffload, diskTokensPerSecond) + Tight(report);
+    }
+
+    /// <summary>The warning of a tight fit (<see cref="FitReport.IsTight"/>), with a leading space; empty otherwise.</summary>
+    /// <param name="report">The plan.</param>
+    public static string Tight(FitReport report)
+    {
+        if (!report.IsTight)
+        {
+            return "";
+        }
+
+        long now = report.Devices.Where(device => device.IsTight).Sum(device => device.FreeNowBytes);
+        return $" Tight: only {ByteFormat.Format(now)} is free right now; the system frees cached and inactive memory for the model, "
+            + "and other applications may slow down while it runs.";
+    }
+
+    private static string Explain(FitReport report, string target, string total, long available, string names, bool expertOffload, double? diskTokensPerSecond)
+    {
         switch (report.Verdict)
         {
             case FitVerdict.Fits:

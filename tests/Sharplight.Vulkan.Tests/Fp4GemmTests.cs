@@ -1,3 +1,4 @@
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Vulkan.Tests;
@@ -115,8 +116,10 @@ public sealed class Fp4GemmTests
                 break;
         }
 
+        // The dual form multiplies the products: off the FP4 GEMM, the gate's f16 rounding (up to 0.11 at outputs of 40) times up's values
+        // (up to ~150) — 5.4 at an output of 100 on the RTX 4090 (#1230), so there the bound scales with the output's size.
         Diff.Check($"Fp4Gemm.persistent.{form}.{fmt}", tg.B.Build(), new Step(T, 0, (x, ExactFp4(T, K, 17))), atol: Atol(fmt) * scale, rtol: Rtol(fmt),
-            maxTokens: T, what: $"{form}, T={T}");
+            maxTokens: T, what: $"{form}, T={T}", rmsTol: form == "dual" ? OtherPathsRmsTol() : 0);
     }
 
     /// <summary>
@@ -155,7 +158,9 @@ public sealed class Fp4GemmTests
     /// The residual add and RmsNorm in front of a q / k / v group and a gate / up pair whose every reader is the FP4 GEMM: on CUDA with
     /// <c>block_scaled_fp4</c> the norm writes the FP4 activation rows itself from 17 rows (#1126; below, <c>quantize_fp4</c> fills the same
     /// rows) and skips its f32 rows. Exact activations stay exact under a norm (FP4 coding is invariant to a row's scale), so every output
-    /// matches the oracle to f32 rounding; a wrong code, scale or row layout is of order 1.
+    /// matches the oracle to f32 rounding; a wrong code, scale or row layout is of order 1. The other paths (no <c>block_scaled_fp4</c>:
+    /// Ada, Vulkan, Metal) multiply f16 activations, and the normed rows (divided by their RMS) are not f16 values: their rounding puts the
+    /// outputs up to about 1 % of their RMS from the oracle (#1230), so there the bound is <see cref="OtherPathsRmsTol"/> of each output's RMS.
     /// </summary>
     [Theory]
     [InlineData("nvfp4", 12)]
@@ -177,7 +182,7 @@ public sealed class Fp4GemmTests
         var up = tg.B.MatMul(h2, tg.RandW("wu", type, 0.2f, 256, K));
         tg.B.Output("y", tg.B.Mul(tg.B.Silu(gate), up));
         Diff.Check("Fp4Gemm.norm." + fmt, tg.B.Build(), new Step(t, 0, (x, ExactFp4(t, K, 19))), atol: Atol(fmt) * 6, rtol: Rtol(fmt), maxTokens: 300,
-            what: $"T={t}");
+            what: $"T={t}", rmsTol: OtherPathsRmsTol());
     }
 
     /// <summary>
@@ -235,6 +240,19 @@ public sealed class Fp4GemmTests
 
     /// <inheritdoc cref="Atol"/>
     private static double Rtol(string fmt) => fmt == "nvfp4_gs" ? 1e-2 : 4e-3;
+
+    /// <summary>
+    /// The extra bound (fraction of each output's RMS, <c>Diff.Check</c>'s
+    /// <c>rmsTol</c>) of checks whose f16 rounding off the FP4 GEMM is not covered by <see cref="Atol"/>: 0 where the device has
+    /// <c>block_scaled_fp4</c> (the FP4 GEMM codes the exact activations exactly), else 3 % — the RTX 4090 (CUDA and Vulkan) reaches
+    /// 1.1 % (q / k / v of normed rows: 0.07 at RMS 61; their SiLU · mul products: 23 at RMS 2,666; the NVFP4_GS dual store: 10.7 at RMS 991,
+    /// #1230), while a wrong code, scale or row layout is of the order of the RMS.
+    /// </summary>
+    private static double OtherPathsRmsTol()
+    {
+        Gpu.Require();
+        return Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4) ? 0 : 3e-2;
+    }
 
     /// <summary>
     /// A routed expert MLP of NVFP4 expert stacks (gate / up with SiLU · mul, then down per slot, summed over the slots) at batched decode

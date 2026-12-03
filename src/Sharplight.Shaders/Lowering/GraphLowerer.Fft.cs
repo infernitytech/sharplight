@@ -8,10 +8,14 @@ namespace Sharplight.Shaders.Lowering;
 internal sealed partial class GraphLowerer
 {
     /// <summary>
-    /// Longest Dft lowered to the workgroup FFT: the row (L complex double-f32 values, 16 KiB at 1024) lives in workgroup memory, within the
-    /// 16 KiB every Vulkan device offers.
+    /// Longest Dft lowered to the workgroup FFT on any device: the row (L complex double-f32 values, <see cref="FftBytesPerTerm"/> each)
+    /// lives in workgroup memory, and 48 KiB (3072 terms) is the most a kernel declares statically on CUDA and on NVIDIA's Vulkan; the
+    /// device's shared memory limits it further (<see cref="FftMaxLength"/>: 2048 on Metal and llvmpipe's 32 KiB, 1024 on 16 KiB devices).
     /// </summary>
-    private const long MaxFftDftLength = 1024;
+    private const long MaxFftDftLength = 3072;
+
+    /// <summary>Workgroup memory per transform term: a complex double-f32 value (float4).</summary>
+    private const long FftBytesPerTerm = 16;
 
     /// <summary>Most threads of an FFT workgroup.</summary>
     private const int MaxFftThreads = 256;
@@ -20,12 +24,18 @@ internal sealed partial class GraphLowerer
     private readonly Dictionary<long, TensorRef> _fftTwiddles = [];
 
     /// <summary>
-    /// The radices of the FFT passes for a transform length (4 first, then 2, 3, 5, 7), or null when the length has another prime factor or
-    /// is outside 2..<see cref="MaxFftDftLength"/> (those lengths keep the direct transform).
+    /// The longest workgroup FFT on a device with <paramref name="maxSharedMemory"/> bytes of workgroup memory (#1172): the row has to fit,
+    /// at most <see cref="MaxFftDftLength"/>.
     /// </summary>
-    internal static int[]? FftRadices(long length)
+    internal static long FftMaxLength(long maxSharedMemory) => Math.Min(MaxFftDftLength, maxSharedMemory / FftBytesPerTerm);
+
+    /// <summary>
+    /// The radices of the FFT passes for a transform length (4 first, then 2, 3, 5, 7), or null when the length has another prime factor or
+    /// is outside 2..<see cref="FftMaxLength"/> of <paramref name="maxSharedMemory"/> (those lengths keep the direct transform).
+    /// </summary>
+    internal static int[]? FftRadices(long length, long maxSharedMemory)
     {
-        if (length < 2 || length > MaxFftDftLength)
+        if (length < 2 || length > FftMaxLength(maxSharedMemory))
         {
             return null;
         }
