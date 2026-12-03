@@ -21,6 +21,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `TYPES=f8e4m3_b128` for FP8; `tab2.py` reads µs from the TFLOP/s column). Checked on 82 SMs (#898, §311): no f16 cell slower. The FP8 tensor-copy
   GEMM (`F8N_SK`) takes the same rule with a fixup of 2 + 2 × blocks per tile (`StreamKCost.FewerFixupPerBlock`; `SHARPLIGHT_STREAM_K_FEWER_FP8=0` off,
   fitted on 82 SMs only, 188 SMs: #903); there it moves narrow long-K products from 64-row tiles to 128-row stream-K tiles (`bench/results/s898/fp8model.py <sms>`).
+- Narrow f16 products at prompt sizes (#1283, benchmarks §371): at most 128 outputs (Qwen3.8's merged β / α [5120 → 96], routers) take the f16
+  GEMM's decode form (`H_CFG 2`, 64 x 32 tiles, no K split) past 64 rows where `NativeF16NarrowFaster` estimates it faster than gemm_cm2's
+  split-K + `splitk_reduce` (128-column tiles pad them; label `native narrow`; `SHARPLIGHT_NATIVE_F16_NARROW=0|1` off / always). The decode form
+  is matrix-rate-bound per SM (one block per SM: its time is flat from 6 to 96 blocks, deeper rings or 8 warps change nothing), so the estimate
+  counts whole waves of blocks × K / 64 against the split tiles' steps / SMs + 24; fitted on the 128-SM RTX 4090 only (Blackwell: #1304).
 - CUDA FP4 prompt GEMM (`gemm_fp4_native.cu`, #1106, benchmarks §338): above 64 rows `F4_TMA` (persistent blocks, one copy warp, full / empty
   mbarriers per stage, `SHARPLIGHT_NATIVE_FP4_TMA=0` for `cp.async`), bit-identical. Tensor maps take an optional sixth field `0` for unswizzled
   boxes, `64` for the 64-byte swizzle (`CudaTensorMapSpec.Swizzle`). #1125 (§348): four stages of 128 values of K over the planar FP4 activation
