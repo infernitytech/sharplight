@@ -97,16 +97,18 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
 - Fixes are generic: no model-name special cases where a structural rule works, and no new module dependencies (a new package
   reference or project reference across layers) without a reason in the issue.
 - Feature toggles (#491): read every `SHARPLIGHT_*` switch through `FeatureToggles.Read(name)` (`Sharplight.Runtime`), never
-  `Environment.GetEnvironmentVariable` — that makes it settable from `DeviceOptions` / `TaskLoadOptions` / `ModelHostingOptions.FeatureToggles`
+  `Environment.GetEnvironmentVariable` — that makes it settable from `DeviceOptions` / `ModelHostingOptions.FeatureToggles` / `FeatureToggles.Set`
   (CI: `tools/check-feature-toggles.py`; its allow-list is for paths, credentials and endpoints only). Document a new switch on its project's
   `DiagnosticSwitches`. A choice callers should make per model (not an A/B or diagnostic knob) belongs on the options object as a typed
-  property, with the toggle at most as a measurement override. Promoted so far (#493, list in docs/api-overview.md "Feature toggles"):
-  `DeviceOptions.Threads`, `TaskLoadOptions.MatrixPrecision` / `ExpertReadDepth` / `ExpertPredictionLayers` / `ReservePerSegment` /
-  `SegmentTiming` (resolved by `CompileMatrixPrecision()` / `PlacementReservePerSegment()`; `ExpertStore.ReadDepth` / `PredictionLayers`,
-  `ExpertPrediction.LayersFor(store)`). A new `CompileOptions` property must also be copied where `MultiSequenceDecoder.Create` rebuilds
+  property, with the toggle at most as a measurement override. Promoted so far (#493, #1081, list in docs/api-overview.md "Feature toggles"):
+  `DeviceOptions.Threads`, `TaskLoadOptions.MatrixPrecision` / `Experts.*` / `SegmentReserveBytes` / `SegmentTiming` / `LoadTiming` /
+  `WeightWarmup` / `FragmentationCheck`. Overrides of typed options are read only in `Runtime/ProcessOverrides.cs` (never in an option's
+  initializer); a load resolves them in `TaskLoadOptions` (`CompileMatrixPrecision()`, `PlacementSegmentReserveBytes()`, `CompileTimingLog()`,
+  ...) and `CompiledModel.Compile` applies them once more (`PlacementOptions.WithProcessOverrides()`). On / off toggles parse with
+  `FeatureToggles.ReadBool`. Per-model options carry no toggles and no `CancellationToken` (the load's token is the model's lifetime token). A new `CompileOptions` property must also be copied where `MultiSequenceDecoder.Create` rebuilds
   the options and, if remote segments need it, in `CompileOptionsCodec`.
-  Exposed where loads are configured (#497): hosting JSON `matrixPrecision` / `expertReadDepth` / `expertPredictionLayers` (defaults and
-  per model) and host `cpuThreads`, CLI `--matrix-precision` / `--expert-read-depth` / `--expert-predict` / `--threads` / `--segment-timing`
+  Exposed where loads are configured (#497): hosting JSON `matrixPrecision` / `experts: { readDepth, predictionLayers, reader, ... }`
+  (defaults and per model, `HostedExpertOptions`) and host `cpuThreads`, CLI `--matrix-precision` / `--expert-read-depth` / `--expert-predict` / `--threads` / `--segment-timing`
   (`RuntimeOptionSet`), Studio's load panel and *Settings > Engine > CPU threads*; a new typed load option belongs in all three.
   `AdapterOptions.PackageGraphs` too (#688): hosting `packageGraphs`, CLI `--package-graphs` / serve key `package-graphs`, Studio
   *Package graphs* (`.slm` only).

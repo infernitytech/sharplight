@@ -268,7 +268,7 @@ public sealed class SplitHalfGemmTests
             var ffn = tg.B.MatMul(tg.B.Mul(tg.B.Silu(tg.B.MatMul(h, Weight(0))), tg.B.MatMul(h, Weight(1))), Weight(2));
             var q = tg.B.Add(tg.B.MatMul(h, Weight(3)), tg.Const("bias", bias, k));
             tg.B.Output("y", tg.B.Concat(1, ffn, q));
-            return Execute(tg, xi, x, rows, 2 * k, new CompileOptions { MaxTokens = rows, AllowReducedPrecision = half && reduced });
+            return Execute(tg, xi, x, rows, 2 * k, new CompileOptions { MaxTokens = rows, MatrixPrecision = (half && reduced) ? MatrixPrecision.Reduced : MatrixPrecision.Strict });
         }
 
         var expected = Graph(half: false, marked: false);
@@ -355,7 +355,7 @@ public sealed class SplitHalfGemmTests
         {
             Devices = [new DeviceSlot { Device = Gpu.Device! }],
             Compile = options,
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         model.SetInput(xi, MemoryMarshal.AsBytes(x.AsSpan()));
         if (ids is { } extra)
@@ -380,8 +380,8 @@ public sealed class SplitHalfGemmTests
         using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
         {
             Devices = [new DeviceSlot { Device = Gpu.Device! }],
-            Compile = new CompileOptions { MaxTokens = rows, AllowReducedPrecision = reduced, SplitHalfMatMul = split, MatrixPrecision = precision },
-            ReservePerDevice = 0,
+            Compile = new CompileOptions { MaxTokens = rows, SplitHalfMatMul = split, MatrixPrecision = reduced ? MatrixPrecision.Reduced : precision },
+            DeviceReserveBytes = 0,
         });
         model.SetInput(xi, MemoryMarshal.AsBytes(x.AsSpan()));
         var p = new RunParameters();

@@ -54,7 +54,7 @@ public class EngineMicroBatchTests
             var load = new LlmLoadOptions
             {
                 Devices = [.. new[] { local }.Concat(remote).Select(d => new DeviceSlot { Device = d, Weight = 1, MemoryLimit = TestModels.MemoryLimit })],
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
                 ContextLength = 256,
                 MaxBatchTokens = 32,
             };
@@ -134,7 +134,7 @@ public class EngineMicroBatchTests
             var load = new LlmLoadOptions
             {
                 Devices = [.. new[] { local }.Concat(remote).Select(d => new DeviceSlot { Device = d, Weight = 1, MemoryLimit = TestModels.MemoryLimit })],
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
                 ContextLength = 256,
                 MaxBatchTokens = 32,
             };

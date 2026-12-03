@@ -60,7 +60,7 @@ public sealed partial class BatchedDecodeRowsTests
         {
             Devices = [new DeviceSlot { Device = device }],
             Compile = new CompileOptions { MaxTokens = 128, ContextLength = 128 },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
 
         var input = new float[rows * Hidden];
@@ -128,7 +128,7 @@ public sealed partial class BatchedDecodeRowsTests
                 {
                     Devices = [new DeviceSlot { Device = device }],
                     Compile = new CompileOptions { MaxTokens = 512, ContextLength = 512, CacheFor = artifacts.For },
-                    ReservePerDevice = 0,
+                    DeviceReserveBytes = 0,
                 });
             }
         }) { DeviceOptions = new DeviceOptions { UseCompilationCache = false } }, TestContext.Current.CancellationToken);

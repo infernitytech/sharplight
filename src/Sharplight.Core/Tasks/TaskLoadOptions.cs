@@ -1,10 +1,12 @@
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tensors;
 
 namespace Sharplight.Tasks;
 
 /// <summary>
-/// How a model is loaded (<see cref="TaskModel.Load(ModelLoader, TaskLoadOptions, CancellationToken)"/>) and how its graphs are compiled:
+/// How a model is loaded (<see cref="TaskModel.Load(ModelLoader, TaskLoadOptions, CancellationToken)"/>; the cancellation token of the load is also the model's
+/// lifetime token) and how its graphs are compiled:
 /// the settings every model kind shares. Kind-specific loaders extend it (<c>LlmLoadOptions</c>, <c>SpanScorerLoadOptions</c>, ...).
 /// Configured in code or through Microsoft.Extensions.Options: a client registered with <c>services.AddTaskClient&lt;TClient&gt;(...)</c>
 /// (or <c>services.AddTextGenerator(...)</c> and the other task-client adders) loads its model with the options named
@@ -36,57 +38,47 @@ public class TaskLoadOptions
     public DeviceSlot? Fallback { get; set; }
 
     /// <summary>
-    /// Opt-in: with a CPU <see cref="Fallback"/>, routed experts that fit neither the devices nor host memory stay in the model file and the
-    /// CPU reads the ones each pass selects into a cache (<see cref="Runtime.Experts.ExpertStore"/>), so mixture-of-experts models larger
-    /// than RAM and VRAM together run (decode at the disk's speed; a fast NVMe drive gives about 1 token/s on models of several hundred GB).
-    /// The results equal those of resident experts. Without it such a model pages its mapped experts in and out (slow) or does not load.
+    /// How the routed experts of mixture-of-experts models are placed and read: split from their layers when the model does not fit the devices
+    /// (default) and, opt-in, left on disk when they fit neither the devices nor host memory (<see cref="ExpertOptions.OnDisk"/>).
     /// </summary>
-    public bool ExpertsOnDisk { get; set; }
-
-    /// <summary>
-    /// With <see cref="ExpertsOnDisk"/>: bytes of host memory for the cache of experts read from disk, or null to size it from the free host
-    /// memory. A cache smaller than the experts on the CPU leaves them on disk even when they would fit.
-    /// </summary>
-    public long? ExpertCacheBytes { get; set; }
-
-    /// <summary>
-    /// With <see cref="ExpertsOnDisk"/>: whether a GPU that streams from the expert cache (CUDA) runs the large passes (prefill) of the layers
-    /// whose experts are on disk, copying each pass's experts from the cache into its memory (default true; the results equal the CPU's
-    /// placement-for-streaming results with resident experts). False keeps those passes on the CPU.
-    /// </summary>
-    public bool ExpertPrefillOnDevices { get; set; } = true;
-
-    /// <summary>
-    /// With <see cref="ExpertsOnDisk"/>: reads of experts in flight at most (the reader's queue depth), or null (default) for the reader's own
-    /// (32 with io_uring, 8 threads), which the store widens up to 64 where its probe finds a latency per read (a network volume;
-    /// <see cref="Runtime.Experts.ExpertReadTuning"/>). A depth set here is kept. The feature toggle <c>SHARPLIGHT_EXPERT_READ_DEPTH</c> overrides it.
-    /// </summary>
-    public int? ExpertReadDepth { get; set; }
-
-    /// <summary>
-    /// With <see cref="ExpertsOnDisk"/>: how many routed layers ahead each layer with experts on disk predicts the experts the next layers select
-    /// and reads them ahead (<see cref="Runtime.Experts.ExpertStore.PredictionLayers"/>): 0 none, 1 (default) the next layer, 2 also the layer
-    /// after it (for a slow drive: its reads get two layers of compute to finish, docs/benchmarks.md section 151). Predictions only decide what
-    /// is read ahead; results do not change. The feature toggles <c>SHARPLIGHT_EXPERT_PREDICT</c> and <c>SHARPLIGHT_EXPERT_PREDICT_AHEAD</c>
-    /// override it.
-    /// </summary>
-    public int ExpertPredictionLayers { get; set; } = 1;
+    public ExpertOptions Experts { get; set; } = new();
 
     /// <summary>Bytes kept free on each device for activations and scratch when placing a graph (null: 1 GiB).</summary>
-    public long? ReservePerDevice { get; set; }
+    public long? DeviceReserveBytes { get; set; }
 
     /// <summary>
     /// Bytes kept free on a device for every extra device segment that offloading to the <see cref="Fallback"/> creates
-    /// (<see cref="PlacementOptions.ReservePerSegment"/>), or null (default) for the devices' own estimate. The feature toggle
+    /// (<see cref="PlacementOptions.SegmentReserveBytes"/>), or null (default) for the devices' own estimate. The feature toggle
     /// <c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c> overrides it.
     /// </summary>
-    public long? ReservePerSegment { get; set; }
+    public long? SegmentReserveBytes { get; set; }
 
     /// <summary>
     /// Upper bound of the context symbol (cached positions) of graphs with persistent state, e.g. the KV cache of a decoder; 0 uses the
-    /// model's own limit (text generation: 8192 at most).
+    /// model's own limit (text generation: 8192 at most). The only home of the setting: loads pass it to the architecture adapter
+    /// (<see cref="AdapterOptions.ContextLength"/>), which must not be set on <see cref="Adapter"/>.
     /// </summary>
     public int ContextLength { get; set; }
+
+    /// <summary>
+    /// Element type of the attention KV caches: f16, f32, or the block-quantized q8_0 (about half the memory of f16) / q4_0 (about a
+    /// quarter); caches whose rows per head are not whole 32-value blocks stay f16. Null (default): the model's, f16 or f8e4m3_b32 for a checkpoint
+    /// that declares an FP8 KV cache (docs/kv-cache.md), and a package (<c>.slm</c>) keeps the type it was built with. A type set here is honoured for packages too, by rebuilding their graphs from the stored weights and metadata;
+    /// the load fails when the package cannot be rebuilt (see <see cref="PackageGraphs"/>; f16 keeps a package's smaller caches unless
+    /// <see cref="AdapterOptions.PackageGraphs"/> is <see cref="PackageGraphs.Rebuild"/>). The only home of the setting: loads pass it to the
+    /// architecture adapter (<see cref="AdapterOptions.KvCacheType"/>).
+    /// </summary>
+    public DataType? KvCacheType { get; set; }
+
+    /// <summary>
+    /// Element type of 16-bit-capable recurrent states (the state matrices of the gated delta rule, the selective scan and the RWKV
+    /// recurrences): f32, bf16 or f16. Null (default): bf16 when <see cref="MatrixPrecision"/> is <see cref="Runtime.MatrixPrecision.Reduced"/>,
+    /// otherwise f32. The environment variable <c>SHARPLIGHT_RECURRENT_STATE</c> (f32, bf16, f16) overrides it. A package keeps the type it was
+    /// built with unless its graphs are rebuilt (<see cref="AdapterOptions.PackageGraphs"/> = <see cref="PackageGraphs.Rebuild"/> uses the
+    /// recorded type; <c>sharplight-convert rebuild</c>). The only home of the setting: loads pass it to the architecture adapter
+    /// (<see cref="AdapterOptions.RecurrentStateType"/>).
+    /// </summary>
+    public DataType? RecurrentStateType { get; set; }
 
     /// <summary>
     /// Upper bound of the row symbol (tokens, frames, latent positions) per forward pass. Language models (<see cref="Llm.LlmLoadOptions"/>)
@@ -100,38 +92,31 @@ public class TaskLoadOptions
     /// </summary>
     public IDictionary<string, string> Auxiliary { get; set; } = new Dictionary<string, string>(StringComparer.Ordinal);
 
-    /// <summary>Architecture-adapter settings (KV cache type, graph optimization, ...).</summary>
+    /// <summary>
+    /// Architecture-adapter settings (package graphs, graph optimization, embedding pooling, ...). Its <see cref="AdapterOptions.ContextLength"/>,
+    /// <see cref="AdapterOptions.KvCacheType"/> and <see cref="AdapterOptions.RecurrentStateType"/> come from <see cref="ContextLength"/>,
+    /// <see cref="KvCacheType"/> and <see cref="RecurrentStateType"/>; a load fails when they are set here.
+    /// </summary>
     public AdapterOptions Adapter { get; set; } = new();
 
     /// <summary>Device features (<see cref="DeviceFeatures"/>) not to use when compiling.</summary>
     public ISet<string> DisabledFeatures { get; set; } = new HashSet<string>(StringComparer.Ordinal);
 
     /// <summary>
-    /// Feature toggles (switch name, with or without the <c>SHARPLIGHT_</c> prefix, and value, e.g. <c>CPU_INT_GEMM</c> = <c>0</c>) set for the
-    /// process before the model loads (<see cref="Runtime.FeatureToggles.Apply"/>); they take precedence over the environment variables of
-    /// the same names. Toggles are process-wide and mostly read once: a toggle already read with another value makes the load fail.
-    /// </summary>
-    public IDictionary<string, string> FeatureToggles { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// The block-scaled FP8 mode (default on): where the device multiplies E4M3 operands with a power-of-two scale per 32 values in the
-    /// tensor cores (<see cref="DeviceFeatures.BlockScaledFp8"/>, CUDA on compute capability 12.x), matrices of block-scaled E4M3 weights
-    /// (128-value scale groups) are requantized to power-of-two scales at load, activations get power-of-two scales, and prompt-sized
-    /// products run on the block-scaled MMA. It is the form vLLM uses by default (DeepGEMM's E8M0 scales): about 2 % more serving throughput
-    /// at 64 streams, perplexity +0.3 to +0.8 % against f32 scales (benchmarks.md §86.3, §89.4). False keeps the checkpoint's f32 scales
-    /// (as <see cref="DisabledFeatures"/> with <see cref="DeviceFeatures.BlockScaledFp8"/> does). Ignored for models without such weights
-    /// and on devices without the feature. The environment variable <c>SHARPLIGHT_FP8_BLOCK_SCALED=1|0</c> overrides it for the process.
-    /// </summary>
-    public bool BlockScaledFp8 { get; set; } = true;
-
-    /// <summary>Opt-in: let kernels trade precision for speed (see <see cref="CompileOptions.AllowReducedPrecision"/>).</summary>
-    public bool AllowReducedPrecision { get; set; }
-
-    /// <summary>
-    /// Precision of the products of f32-weight matmuls, convolutions and attention (<see cref="CompileOptions.MatrixPrecision"/>): the default
-    /// <see cref="Runtime.MatrixPrecision.Strict"/> (as accurate as f32), the opt-in <see cref="Runtime.MatrixPrecision.Fast"/> (TF32-class
-    /// accuracy for speed) or <see cref="Runtime.MatrixPrecision.Full"/> (f32-accurate activations for f16 / bf16 weights too). The feature
-    /// toggle <c>SHARPLIGHT_MATRIX_PRECISION=strict|fast|full</c> overrides it.
+    /// The one precision setting of the load (<see cref="CompileOptions.MatrixPrecision"/>): the default <see cref="Runtime.MatrixPrecision.Strict"/>
+    /// (as accurate as f32), the opt-ins <see cref="Runtime.MatrixPrecision.Fast"/> (TF32-class accuracy for speed) and
+    /// <see cref="Runtime.MatrixPrecision.Reduced"/> (plain f16 / bf16 products, quantized activations for every format, 16-bit caches and recurrent
+    /// states where models support them; what <c>AllowReducedPrecision</c> was), or <see cref="Runtime.MatrixPrecision.Full"/> (f32-accurate
+    /// activations for f16 / bf16 weights too). The feature toggle <c>SHARPLIGHT_MATRIX_PRECISION=strict|fast|full|reduced</c> overrides it.
+    /// <para>
+    /// Precedence of the other precision settings: <see cref="ExactSingleRowActivations"/> decides only the activations of single-row
+    /// products on integer-dot weight formats, independent of the precision (which decides f32-weight products and the activations of matmuls
+    /// marked f32-only or of weight-only formats); <see cref="KvCacheType"/> and <see cref="RecurrentStateType"/>, when set, win over the precision's defaults;
+    /// <see cref="WeightStorage"/> changes the stored weights, which the precision then multiplies. The block-scaled FP8 mode is the device
+    /// feature <see cref="DeviceFeatures.BlockScaledFp8"/> (on where supported; add it to <see cref="DisabledFeatures"/> to keep a
+    /// checkpoint's f32 FP8 scales). <see cref="CompileOptions.SplitHalfMatMul"/> is a kernel choice inside
+    /// <see cref="Runtime.MatrixPrecision.Strict"/>, not a load option.
+    /// </para>
     /// </summary>
     public MatrixPrecision MatrixPrecision { get; set; }
 
@@ -176,14 +161,47 @@ public class TaskLoadOptions
     }
 
     /// <summary>The matrix precision compilations of this load use: <see cref="MatrixPrecision"/> unless <c>SHARPLIGHT_MATRIX_PRECISION</c> overrides it.</summary>
-    /// <summary>The adapter options a load builds the model with: <see cref="Adapter"/> with <see cref="ContextLength"/> when it sets none.</summary>
-    internal virtual Models.AdapterOptions LoadAdapter()
-        => ContextLength > 0 && Adapter.ContextLength == 0 ? Adapter.WithContext(ContextLength) : Adapter;
+    internal MatrixPrecision CompileMatrixPrecision() => ProcessOverrides.MatrixPrecision ?? MatrixPrecision;
 
-    internal MatrixPrecision CompileMatrixPrecision() => CompileOptions.MatrixPrecisionOverride() ?? MatrixPrecision;
+    /// <summary>Whether this load computes at <see cref="Runtime.MatrixPrecision.Reduced"/> precision (after the process override).</summary>
+    internal bool ReducedPrecision => CompileMatrixPrecision() == Runtime.MatrixPrecision.Reduced;
 
-    /// <summary>The reserve per extra device segment of this load's placements: <see cref="ReservePerSegment"/> unless <c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c> overrides it.</summary>
-    internal long? PlacementReservePerSegment() => PlacementOptions.ReservePerSegmentOverride() ?? ReservePerSegment;
+    /// <summary>The reserve per extra device segment of this load's placements: <see cref="SegmentReserveBytes"/> unless <c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c> overrides it.</summary>
+    internal long? PlacementSegmentReserveBytes() => ProcessOverrides.SegmentReserveBytes ?? SegmentReserveBytes;
+
+    /// <summary>Whether this load's placements split routed experts from their layers: <see cref="ExpertOptions.SplitFromLayers"/> unless <c>SHARPLIGHT_SPLIT_EXPERTS</c> overrides it.</summary>
+    internal bool PlacementSplitExperts() => ProcessOverrides.SplitExperts ?? Experts.SplitFromLayers;
+
+    /// <summary>Where this load's compilations write their timing lines: <see cref="Log"/> (or standard error without one) when <see cref="LoadTiming"/> or <c>SHARPLIGHT_LOAD_TIMING</c> asks for them, otherwise null.</summary>
+    internal Action<string>? CompileTimingLog() => ProcessOverrides.LoadTiming ?? LoadTiming ? Log ?? Console.Error.WriteLine : null;
+
+    /// <summary>Whether this load reads memory-mapped weights ahead: <see cref="WeightWarmup"/> unless <c>SHARPLIGHT_WEIGHT_WARMUP</c> overrides it.</summary>
+    internal bool EffectiveWeightWarmup() => ProcessOverrides.WeightWarmup ?? WeightWarmup;
+
+    /// <summary>Whether this load checks its files for fragmentation: <see cref="FragmentationCheck"/> unless <c>SHARPLIGHT_FRAGMENTATION_CHECK</c> overrides it.</summary>
+    internal bool EffectiveFragmentationCheck() => ProcessOverrides.FragmentationCheck ?? FragmentationCheck;
+
+    /// <summary>The recurrent state type of this load: <see cref="RecurrentStateType"/>, or bf16 at reduced precision and f32 otherwise; <c>SHARPLIGHT_RECURRENT_STATE</c> overrides it.</summary>
+    internal DataType EffectiveRecurrentStateType()
+        => Llm.DiagnosticSwitches.RecurrentState ?? RecurrentStateType ?? (ReducedPrecision ? DataType.BF16 : DataType.F32);
+
+    /// <summary>
+    /// The adapter settings of this load: <see cref="Adapter"/> with the context length, KV cache type and recurrent state type of these options.
+    /// </summary>
+    /// <param name="contextLength">The context length to build for (by default <see cref="ContextLength"/>).</param>
+    /// <exception cref="ArgumentException"><see cref="Adapter"/> sets one of the settings that belong to these options.</exception>
+    internal virtual AdapterOptions LoadAdapter(int? contextLength = null)
+    {
+        var defaults = new AdapterOptions();
+        if (Adapter.ContextLength != defaults.ContextLength || Adapter.KvCacheType != defaults.KvCacheType || Adapter.RecurrentStateType != defaults.RecurrentStateType
+            || Adapter.RequireKvCacheType)
+        {
+            throw new ArgumentException("Set the context length, KV cache type and recurrent state type of a load on TaskLoadOptions "
+                + "(ContextLength, KvCacheType, RecurrentStateType), not on TaskLoadOptions.Adapter.", nameof(Adapter));
+        }
+
+        return Adapter.ForLoad(KvCacheType ?? DataType.F16, KvCacheType is not null, contextLength ?? ContextLength, EffectiveRecurrentStateType());
+    }
 
     /// <summary>
     /// Whether single-row products on Q8_0 weights (on Metal: on every integer-dot format) keep f32 activations (true) or take the integer-dot
@@ -193,22 +211,18 @@ public class TaskLoadOptions
     public bool? ExactSingleRowActivations { get; set; }
 
     /// <summary>
-    /// Store F32 matrices (rank ≥ 2 weights, e.g. of Hugging Face checkpoints saved in float32) as F16 at load: half the memory and f16
-    /// matrix units on GPUs, at a cosine similarity to the F32 result of ~0.99999 for text embedders. False (default) keeps the stored
-    /// types; null = on when the first device is a GPU (what the hosting loader and <c>AddTextEmbedder</c> / <c>AddTextReranker</c> use
-    /// for text embedding and reranking models). Norms, biases and quantized or 16-bit weights are never changed, nor are prebuilt
-    /// <c>.slm</c> definitions.
+    /// How F32 matrices are stored (<see cref="Tasks.WeightStorage"/>): as stored (default), as F16, or as F16 when the first device is a GPU.
     /// </summary>
-    public bool? HalfPrecisionMatrices { get; set; } = false;
+    public WeightStorage WeightStorage { get; set; }
 
     /// <summary>
     /// The device features compilations of this load must not use: <see cref="DisabledFeatures"/>, plus
-    /// <see cref="DeviceFeatures.BlockScaledFp8"/> when <see cref="BlockScaledFp8"/> (or <c>SHARPLIGHT_FP8_BLOCK_SCALED</c>) turns the mode off.
+    /// with <see cref="DeviceFeatures.BlockScaledFp8"/> added or removed as <c>SHARPLIGHT_FP8_BLOCK_SCALED=0|1</c> says.
     /// </summary>
     internal HashSet<string> CompileDisabledFeatures()
     {
         var features = new HashSet<string>(DisabledFeatures, StringComparer.Ordinal);
-        if (!(Llm.DiagnosticSwitches.Fp8BlockScaled ?? BlockScaledFp8))
+        if (Llm.DiagnosticSwitches.Fp8BlockScaled == false)
         {
             features.Add(DeviceFeatures.BlockScaledFp8);
         }
@@ -229,13 +243,27 @@ public class TaskLoadOptions
     /// <summary>Receives progress and compile-plan messages; null for silence.</summary>
     public Action<string>? Log { get; set; }
 
-    /// <summary>Receives load and compile progress; null for none.</summary>
-    public IProgress<LoadProgress>? Progress { get; set; }
+    /// <summary>
+    /// Write the load's timing and memory lines (placement retries, device memory after each compilation, weight warm-up and upload times) to
+    /// <see cref="Log"/>, or to standard error without one. Default false; the feature toggle <c>SHARPLIGHT_LOAD_TIMING=1|0</c> overrides it
+    /// (and turns on the device providers' own timing lines, which go to standard error).
+    /// </summary>
+    public bool LoadTiming { get; set; }
 
     /// <summary>
-    /// Abandons the model: checked between load stages and during compilation (between segments, kernels and weight uploads), which
-    /// then throws <see cref="OperationCanceledException"/> after releasing what it allocated. It applies to the load and to every
-    /// later compilation of the model (a task client's first request compiles its graphs), so cancel it only to abandon the model.
+    /// Read the memory-mapped weights a compilation will upload ahead of the upload, on background threads (default true), where the host has
+    /// the memory for it: loads from a cold page cache or a network volume go up to a few times faster. The feature toggle
+    /// <c>SHARPLIGHT_WEIGHT_WARMUP=0|1</c> overrides it.
     /// </summary>
-    public CancellationToken CancellationToken { get; set; }
+    public bool WeightWarmup { get; set; } = true;
+
+    /// <summary>
+    /// Check the model files for fragmentation on a background thread and warn through <see cref="Log"/> about files that lie in many small
+    /// pieces and so load slowly (default true; once per file and process). The feature toggle <c>SHARPLIGHT_FRAGMENTATION_CHECK=0|1</c>
+    /// overrides it.
+    /// </summary>
+    public bool FragmentationCheck { get; set; } = true;
+
+    /// <summary>Receives load and compile progress; null for none.</summary>
+    public IProgress<LoadProgress>? Progress { get; set; }
 }

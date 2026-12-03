@@ -25,7 +25,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     private static readonly HashSet<string> s_estimated = new(StringComparer.Ordinal)
     {
         nameof(SelectedDevice), nameof(ContextLength), nameof(BatchTokens), nameof(KvCache), nameof(Slots), nameof(CpuOffload),
-        nameof(ExpertsOnDisk), nameof(MtpDraftTokens), nameof(AllowReducedPrecision), nameof(MatrixPrecision),
+        nameof(ExpertsOnDisk), nameof(MtpDraftTokens), nameof(MatrixPrecision),
         nameof(PackageGraphs),
     };
 
@@ -114,10 +114,13 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         ExpertsOnDisk = defaults.ExpertsOnDisk;
         ExpertReadDepth = defaults.ExpertReadDepth ?? 0;
         ExpertPredictionLayers = defaults.ExpertPredictionLayers;
+        ExpertReader = ExpertReaderChoice.All.FirstOrDefault(choice => choice.Value == defaults.ExpertReader) ?? ExpertReaderChoice.All[0];
+        ExpertCachePolicy = ExpertCachePolicyChoice.All.FirstOrDefault(choice => choice.Value == defaults.ExpertCachePolicy) ?? ExpertCachePolicyChoice.All[0];
+        ExpertHostReserveGiB = defaults.ExpertHostReserveGiB ?? 0;
+        SplitExperts = defaults.SplitExperts;
         MatrixPrecision = MatrixPrecisionChoice.All.FirstOrDefault(choice => choice.Value == defaults.MatrixPrecision) ?? MatrixPrecisionChoice.All[0];
         PackageGraphs = PackageGraphsChoice.All.FirstOrDefault(choice => choice.Value == defaults.PackageGraphs) ?? PackageGraphsChoice.All[0];
         NgramDraftTokens = defaults.NgramDraftTokens;
-        AllowReducedPrecision = defaults.AllowReducedPrecision;
         MtpDraftTokens = defaults.MtpDraftTokens;
         BlockScaledFp8 = defaults.BlockScaledFp8;
         Fp4Activations = defaults.Fp4Activations;
@@ -235,7 +238,29 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     [ObservableProperty]
     public partial double ExpertPredictionLayers { get; set; }
 
-    /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention.</summary>
+    /// <summary>With experts on disk: how experts are read from the model file.</summary>
+    [ObservableProperty]
+    public partial ExpertReaderChoice ExpertReader { get; set; }
+
+    /// <summary>The expert reader choices.</summary>
+    public IReadOnlyList<ExpertReaderChoice> ExpertReaderChoices => ExpertReaderChoice.All;
+
+    /// <summary>With experts on disk: which experts the cache keeps.</summary>
+    [ObservableProperty]
+    public partial ExpertCachePolicyChoice ExpertCachePolicy { get; set; }
+
+    /// <summary>The expert cache policy choices.</summary>
+    public IReadOnlyList<ExpertCachePolicyChoice> ExpertCachePolicyChoices => ExpertCachePolicyChoice.All;
+
+    /// <summary>With experts on disk: GiB of host memory kept free beside the expert cache; 0 keeps the engine's default (4 GiB).</summary>
+    [ObservableProperty]
+    public partial double ExpertHostReserveGiB { get; set; }
+
+    /// <summary>When the model does not fit: place routed experts apart from their layers, on the CPU (off moves whole layers).</summary>
+    [ObservableProperty]
+    public partial bool SplitExperts { get; set; }
+
+    /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention; Reduced also speeds other kernels up at f16 precision.</summary>
     [ObservableProperty]
     public partial MatrixPrecisionChoice MatrixPrecision { get; set; }
 
@@ -263,10 +288,6 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     /// <summary>Overall load progress, 0 to 1.</summary>
     [ObservableProperty]
     public partial double Progress { get; set; }
-
-    /// <summary>Opt-in to faster, less precise kernels.</summary>
-    [ObservableProperty]
-    public partial bool AllowReducedPrecision { get; set; }
 
     /// <summary>Block-scaled FP8 tensor-core products for block-scaled FP8 weights (applies when <see cref="CanUseBlockScaledFp8"/>).</summary>
     [ObservableProperty]
@@ -428,10 +449,13 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
             ExpertsOnDisk = ExpertsOnDisk && CpuOffload && CanOffload,
             ExpertReadDepth = ExpertReadDepth >= 1 ? (int)ExpertReadDepth : null,
             ExpertPredictionLayers = Math.Clamp((int)ExpertPredictionLayers, 0, 2),
+            ExpertReader = ExpertReader.Value,
+            ExpertCachePolicy = ExpertCachePolicy.Value,
+            ExpertHostReserveGiB = ExpertHostReserveGiB > 0 ? ExpertHostReserveGiB : null,
+            SplitExperts = SplitExperts,
             MatrixPrecision = MatrixPrecision.Value,
             PackageGraphs = IsPackage ? PackageGraphs.Value : default,
             NgramDraftTokens = Math.Max(0, (int)NgramDraftTokens),
-            AllowReducedPrecision = AllowReducedPrecision,
             MtpDraftTokens = Math.Max(0, (int)MtpDraftTokens),
             BlockScaledFp8 = BlockScaledFp8 || !CanUseBlockScaledFp8,
             Fp4Activations = Fp4Activations || !CanUseFp4Activations,

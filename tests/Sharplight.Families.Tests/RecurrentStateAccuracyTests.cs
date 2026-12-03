@@ -8,7 +8,7 @@ using Sharplight.Vulkan;
 namespace Sharplight.Families.Tests;
 
 /// <summary>
-/// A recurrent state in 16 bits (<see cref="LlmLoadOptions.RecurrentStateType"/> bf16 and f16) against the f32 state on Vulkan: the
+/// A recurrent state in 16 bits (<see cref="Sharplight.Tasks.TaskLoadOptions.RecurrentStateType"/> bf16 and f16) against the f32 state on Vulkan: the
 /// gated delta rule's on a Qwen3.5-style hybrid, the selective scan's on a Mamba-2 hybrid and the Wkv7 state on RWKV-7: a fixed text is teacher-forced (one 64-token prefill chunk, then one token per step, the
 /// decode path whose state traffic the 16-bit state halves) and every step's logits are compared with the f32 run: top-1 token
 /// (or a token within <see cref="NearTie"/> of the f32 logit spread), mean KL divergence of the softmax and the largest logit

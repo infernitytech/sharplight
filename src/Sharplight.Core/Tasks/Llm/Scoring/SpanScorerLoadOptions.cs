@@ -12,6 +12,10 @@ public sealed class SpanScorerLoadOptions : PackedModelLoadOptions
     /// <summary>Most options per prompt (all questions together).</summary>
     public int MaxOptions { get; set; } = 512;
 
-    /// <summary>The adapter options of a decision model: only the KV cache type and context length of <see cref="Tasks.TaskLoadOptions.Adapter"/>.</summary>
-    internal override AdapterOptions LoadAdapter() => new() { KvCacheType = Adapter.KvCacheType, ContextLength = Adapter.ContextLength };
+    /// <summary>The adapter options of a decision model: only the context length, KV cache and recurrent state types of the load, none of <see cref="Tasks.TaskLoadOptions.Adapter"/>'s other settings.</summary>
+    internal override AdapterOptions LoadAdapter(int? contextLength = null)
+    {
+        var load = base.LoadAdapter(contextLength);
+        return new AdapterOptions().ForLoad(load.KvCacheType, load.RequireKvCacheType, load.ContextLength, load.RecurrentStateType);
+    }
 }

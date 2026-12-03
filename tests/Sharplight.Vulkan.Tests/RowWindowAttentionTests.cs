@@ -141,7 +141,7 @@ public sealed class RowWindowAttentionTests
                     MaxTokens = 96, ContextLength = Context(paged: true),
                     SymbolBounds = new Dictionary<string, long> { ["R"] = 96, [WellKnown.RunSymbol] = 96 },
                 },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             Assert.False(model.CanExecute);
         }

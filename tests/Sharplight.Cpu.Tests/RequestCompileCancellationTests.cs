@@ -42,12 +42,27 @@ public class RequestCompileCancellationTests
         var options = new TaskLoadOptions
         {
             Devices = [new DeviceSlot { Device = device }],
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
             MaxBatchTokens = 4,
             ContextLength = 4,
-            CancellationToken = modelToken,
+            ModelPath = "test.model",
+            FragmentationCheck = false,
         };
-        return new TaskModel(definition, source, options, new ArchitectureCatalog([]));
+        var loader = new ModelLoader(new ModelImporterCatalog([new FixedImporter(source)]), new ArchitectureCatalog([]));
+        return TaskModel.Load(loader, options, modelToken);
+    }
+
+    /// <summary>Opens every path as the one prebuilt <see cref="ModelSource"/>.</summary>
+    private sealed class FixedImporter(ModelSource source) : IModelImporter
+    {
+        /// <inheritdoc/>
+        public string Format => "test";
+
+        /// <inheritdoc/>
+        public bool CanOpen(string path) => true;
+
+        /// <inheritdoc/>
+        public ModelSource Open(string path) => source;
     }
 
     [Fact]
@@ -97,6 +112,15 @@ public class RequestCompileCancellationTests
         // Abandoning the model still cancels it.
         abandon.Cancel();
         Assert.True(kept.IsCancellationRequested);
+    }
+
+    [Fact]
+    public void Compile_OfAnAbandonedModel_ThrowsOperationCanceled()
+    {
+        using var abandon = new CancellationTokenSource();
+        using var model = Model(new TokenRecordingDevice(Kit.Device), abandon.Token);
+        abandon.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => model.CompileComponent("model"));
     }
 
     [Fact]

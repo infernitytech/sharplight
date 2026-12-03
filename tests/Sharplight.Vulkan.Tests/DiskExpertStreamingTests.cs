@@ -68,8 +68,8 @@ public sealed class DiskExpertStreamingTests
         Devices = [new DeviceSlot { Device = gpu, MemoryLimit = denseBytes + (1280 << 10) + (stream ? LayerExperts + (2 << 20) : 0) }],
         Fallback = new DeviceSlot { Device = Gpu.Cpu },
         Compile = new CompileOptions { MaxTokens = 64, ContextLength = 64, DiskExperts = store },
-        ReservePerDevice = 0,
-        ReservePerSegment = 0,
+        DeviceReserveBytes = 0,
+        SegmentReserveBytes = 0,
         StreamExpertsMinRows = MinRows,
     };
 

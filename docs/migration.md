@@ -51,6 +51,23 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   (`GraphLogMelSpectrogram`, same parity bounds as the host extractor, 1.3-9x faster; benchmarks §301.4); other devices keep the host
   extractor. Set `AudioFeatureExtraction.Host` (or `SHARPLIGHT_AUDIO_FEATURES=host`) for the old behavior.
 
+- **Load options read no environment in their initializers** (#1081): `new CompileOptions().MatrixPrecision` is `Strict` and
+  `new PlacementOptions { ... }.SegmentReserveBytes` null whatever `SHARPLIGHT_MATRIX_PRECISION` / `SHARPLIGHT_SEGMENT_RESERVE_MIB` say;
+  `CompiledModel.Compile` applies those toggles (and `SHARPLIGHT_SPLIT_EXPERTS`) over the options instead, so loads behave as before.
+  Code that compiles segments on a device directly no longer picks the toggles up.
+- **The load's cancellation token is the model's lifetime token** (#1081): with `TaskLoadOptions.CancellationToken` gone, the token passed
+  to `TaskModel.Load` / `LlmModel.Load` also cancels every later compilation of the model (`TaskModel.CancellationToken`), as the options'
+  token did. Pass a token you cancel only to abandon the model.
+- **Reduced precision gives recurrent states bf16 on task models too** (#1081): `MatrixPrecision.Reduced` (the old
+  `AllowReducedPrecision = true`) defaults `RecurrentStateType` to bf16 for every load, not only `LlmLoadOptions`; set
+  `RecurrentStateType = DataType.F32` for the old behaviour of task models.
+- **Toggles parse one way** (#1081): `SHARPLIGHT_LOAD_TIMING`, `SHARPLIGHT_WEIGHT_WARMUP`, `SHARPLIGHT_FRAGMENTATION_CHECK`,
+  `SHARPLIGHT_SPLIT_EXPERTS` and `SHARPLIGHT_NO_GRAPH_OPT` accept `1` / `true` / `on` / `yes` and `0` / `false` / `off` / `no`
+  (`FeatureToggles.ReadBool`); before, the providers took only `1` for load timing and some switches ignored `on` / `off`. Load timing
+  lines of a load with a `Log` go to that log instead of standard error (the providers' own lines stay on standard error).
+- **Segment protocol 5** (#1081): coordinators and segment workers must both run 0.6 (reduced precision travels as `MatrixPrecision`).
+
+
 ### API (old → new)
 
 **Sharplight.Core: arrays → read-only buffers** (#371, finishing #364's convention; arrays convert implicitly without a copy, so
@@ -75,6 +92,40 @@ constructors and object initializers compile unchanged; read through `.Span`, co
 |---|---|---|
 | `ImagePrompts.WithImages(GenerationRequest, IReadOnlyList<ImageInput>)` | `WithImages(GenerationRequest, IReadOnlyList<ImageInput>, IReadOnlyList<VideoInput>? videos = null, IReadOnlyList<int>? videoAudioRows = null)` (calls with two arguments compile unchanged) | binary |
 
+**Load options** (#1081, area 2 of the 0.6 API review: one precision knob, one home per setting, typed options for load-time toggles)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `TaskLoadOptions.AllowReducedPrecision = true` | `MatrixPrecision = MatrixPrecision.Reduced` (new enum value; `CompileOptions.AllowReducedPrecision` is internal and derived from it) | source / binary |
+| `CompileOptions.AllowReducedPrecision` (init) | `CompileOptions.MatrixPrecision = MatrixPrecision.Reduced` | source / binary |
+| `TaskLoadOptions.BlockScaledFp8 = false` | `DisabledFeatures.Add(DeviceFeatures.BlockScaledFp8)` (the mode stays on by default where supported) | source / binary |
+| `TaskLoadOptions.HalfPrecisionMatrices` (`bool?`: false / true / null) | `WeightStorage` (`WeightStorage.Stored` / `Half` / `HalfOnGpu`) | source / binary |
+| `LlmLoadOptions.KvCacheType`, `LlmLoadOptions.RecurrentStateType` | `TaskLoadOptions.KvCacheType` / `RecurrentStateType` (the base class: every model kind; `new LlmLoadOptions { KvCacheType = … }` compiles unchanged) | binary |
+| `TaskLoadOptions.Adapter.ContextLength` / `.KvCacheType` / `.RecurrentStateType` set on load options | `TaskLoadOptions.ContextLength` / `KvCacheType` / `RecurrentStateType`; a load throws `ArgumentException` when `Adapter` sets them. `AdapterOptions.KvCacheType`, `ContextLength`, `RecurrentStateType`, `RequireKvCacheType` are init-only (for `ModelLoader.Build` callers) | source / binary |
+| `AdapterOptions.With(DataType, int)`, `AdapterOptions.With(DataType, int, DataType)` | an object initializer, or `WithContext(int)` | source / binary |
+| `TaskLoadOptions.CancellationToken` | the `cancellationToken` parameter of the load (also the model's lifetime token, `TaskModel.CancellationToken`) | source / binary |
+| `TaskLoadOptions.FeatureToggles` | process-wide `FeatureToggles.Set(name, value)` or `ModelHostingOptions.FeatureToggles` (per-model toggles could not differ between models anyway) | source / binary |
+| `TaskLoadOptions.ExpertsOnDisk`, `ExpertCacheBytes`, `ExpertPrefillOnDevices`, `ExpertReadDepth`, `ExpertPredictionLayers` | `TaskLoadOptions.Experts` (`ExpertOptions`): `.OnDisk`, `.CacheBytes`, `.PrefillOnDevices`, `.ReadDepth`, `.PredictionLayers`; new `.HostReserveBytes`, `.Reader` (`ExpertReaderKind`), `.CachePolicy` (`ExpertCachePolicy`, now public), `.SplitFromLayers` (was only `PlacementOptions.SplitExperts`) | source / binary |
+| `SegmentWorkerOptions.ExpertsOnDisk`, `ExpertCacheBytes`, `ExpertReadDepth`, `ExpertPredictionLayers`, `ExpertPrefillOnDevices` | `SegmentWorkerOptions.Experts` (`ExpertOptions`) | source / binary |
+| `TaskLoadOptions.ReservePerDevice`, `ReservePerSegment`; `PlacementOptions.ReservePerDevice`, `ReservePerSegment`, `DefaultReservePerSegment`; `SegmentWorkerOptions.ReservePerDevice` | `DeviceReserveBytes`, `SegmentReserveBytes`, `DefaultSegmentReserveBytes` (sizes in bytes end in `Bytes`) | source / binary |
+| — (toggles only) | `TaskLoadOptions.LoadTiming` (`SHARPLIGHT_LOAD_TIMING`, lines to `Log`), `WeightWarmup` (`SHARPLIGHT_WEIGHT_WARMUP`), `FragmentationCheck` (`SHARPLIGHT_FRAGMENTATION_CHECK`); `CompileOptions.TimingLog`, `CompileOptions.WeightWarmup`; `FeatureToggles.ReadBool` | new |
+| `ExpertReaders.CreateDefault(Action<string>?, int?)` | `CreateDefault(Action<string>?, int?, ExpertReaderKind?)` (calls compile unchanged) | binary |
+| `GraphOptimizer.DisabledByEnvironment` | internal; set `AdapterOptions.OptimizeGraphs = false` (`SHARPLIGHT_NO_GRAPH_OPT` stays the process override) | source / binary |
+| Hosting: `HostedModelOptions.ExpertsOnDisk`, `ExpertCacheGiB`, `ExpertReadDepth`, `ExpertPredictionLayers` (JSON `expertsOnDisk`, `expertCacheGiB`, `expertReadDepth`, `expertPredictionLayers`) | `HostedModelOptions.Experts` (`HostedExpertOptions`; JSON `"experts": { "onDisk", "cacheGiB", "readDepth", "predictionLayers", "hostReserveGiB", "reader", "cachePolicy", "splitFromLayers", "prefillOnDevices" }`) | source / binary / JSON |
+| Hosting: `HostedModelDefaults.ExpertsOnDisk`, `ExpertReadDepth`, `ExpertPredictionLayers` | `HostedModelDefaults.Experts` (same JSON shape under `defaults`) | source / binary / JSON |
+| Hosting: `HostedModelDefaults.ReducedPrecision` (JSON `reducedPrecision`) | `HostedModelDefaults.MatrixPrecision = MatrixPrecision.Reduced` (JSON `"matrixPrecision": "reduced"`) | source / binary / JSON |
+| Hosting: `HostedModelOptions.BlockScaledFp8`, `HostedModelDefaults.BlockScaledFp8` (JSON `blockScaledFp8`) | `HostedModelOptions.DisabledFeatures` (JSON `"disabledFeatures": ["block_scaled_fp8"]`) per model, `ModelHostingOptions.DisabledFeatures` for all | source / binary / JSON |
+| Hosting: `HostedModelSettings.ExpertsOnDisk`, `ExpertCacheBytes`, `ExpertReadDepth`, `ExpertPredictionLayers`, `ReducedPrecision`, `BlockScaledFp8` | `HostedModelSettings.Experts` (`ExpertOptions`), `MatrixPrecision`, `DisabledFeatures` | source / binary |
+
+CLI and Studio (#1081): `sharplight --reduced-precision` → `--matrix-precision reduced` (the `serve --model` key `precision=` accepts
+`reduced`); new `--expert-reader auto|io_uring|threads`, `--expert-cache-policy frequency|slru`, `--expert-host-reserve <GiB>`,
+`--split-experts on|off`, `--load-timing`, `--weight-warmup on|off`, `--fragmentation-check on|off`. Studio's *Reduced precision*
+switch became the *Reduced* matrix precision (old settings files are migrated).
+
+Collections on options (#1081): options classes that bind from configuration expose settable `IList<T>` / `ISet<T>` / `IDictionary<K, V>`
+(`TaskLoadOptions.Devices`, `DisabledFeatures`, `Auxiliary`); immutable records (`CompileOptions`, `PlacementOptions`) expose
+`IReadOnly*`. `AdapterOptions.Dimensions` stays `IReadOnlyDictionary` because loads replace it as a whole (`WithDimensions`).
+
 **Legacy and implementation details removed** (#1062, the 0.6 API review — docs/api-review-0.6.md)
 
 | Old (0.5) | New (0.6) | Kind |
@@ -82,7 +133,7 @@ constructors and object initializers compile unchanged; read through `.Span`, co
 | `VideoGenerationDefaults` 13-parameter constructor (the 0.3 shape) and its 13-value `Deconstruct` | object initializer on the init properties | source / binary |
 | `SharedWeightLease<T>.WaitFilled()` | `WaitFilled(CancellationToken)` (the token is optional) | binary |
 | `ModelStore.ResolveRoot(string?)` / `ModelStore.Resolve(string? commandLine)` | `ModelStore.Resolve(commandLine, settings, layout)` (returns a `ModelStoreResolution`; `.Root` is the folder) | source / binary |
-| `CompileOptions.MatrixPrecisionFromEnvironment()`, `CompileOptions.MatrixPrecisionOverride()`, `PlacementOptions.ReservePerSegmentOverride()` | read `new CompileOptions().MatrixPrecision` / `PlacementOptions` (they apply the environment override); internal | source / binary |
+| `CompileOptions.MatrixPrecisionFromEnvironment()`, `CompileOptions.MatrixPrecisionOverride()`, `PlacementOptions.ReservePerSegmentOverride()` | internal; `CompiledModel.Compile` applies `SHARPLIGHT_MATRIX_PRECISION` / `SHARPLIGHT_SEGMENT_RESERVE_MIB` (#1081) | source / binary |
 | `TaskClientFactory<TClient>` | internal; register task clients with the `Add…` extensions | source / binary |
 | `DiffusionBatchDecoder`, `EngineMetrics`, `InferenceEngine.Metrics` | internal; use `InferenceEngine.GetMetrics()` (`EngineMetricsSnapshot`) | source / binary |
 | `LlmModel.MinDecoderStepRows`, `AutomaticMaxBatchTokens`, `AutomaticMinBatchTokens`, `DefaultKvCacheTokens`, `DefaultStateSnapshots`, `EstimateAudioFootprint`, `EstimateVisionFootprint`, `RecurrentStateBytesPerSlot` | internal sizing details; set `EngineOptions` / `ChatModelOptions` explicitly | source / binary |

@@ -379,10 +379,11 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   - prompt batch;
   - KV cache type;
   - n-gram and MTP speculative drafts;
-  - CPU offload, and with *Read experts from disk* the expert reads in flight (0 = automatic) and the layers read ahead (0-2)
-    (`TaskLoadOptions.ExpertReadDepth` / `ExpertPredictionLayers`, #497);
-  - the **Reduced precision** opt-in;
-  - **Matrix precision**: *Strict* (default), *Fast* (TF32-class) or *Full* (`TaskLoadOptions.MatrixPrecision`; the
+  - CPU offload, *Split experts from their layers* (`TaskLoadOptions.Experts.SplitFromLayers`), and with *Read experts from disk* the
+    expert reads in flight (0 = automatic), the layers read ahead (0-2), the *Expert reader*, the *Expert cache policy* and the system
+    memory kept free beside the cache (0 = 4 GiB) (`TaskLoadOptions.Experts.*`, #497, #1081);
+  - **Matrix precision**: *Strict* (default), *Fast* (TF32-class), *Full* or *Reduced* (plain f16 products; the former *Reduced precision*
+    switch, #1081) (`TaskLoadOptions.MatrixPrecision`; the
     `SHARPLIGHT_MATRIX_PRECISION` toggle still overrides it);
   - **Package graphs** (only for `.slm` packages, #688): *Automatic* (default), *Stored* or *Rebuild*
     (`TaskLoadOptions.Adapter.PackageGraphs`, docs/model-format.md "Rebuilding packages"); other files send the default.
@@ -555,8 +556,9 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
 - **Engine toggles (advanced)**: name / value rows of engine feature toggles (`FeatureToggles` in the settings file; the `SHARPLIGHT_*` switches,
   prefix optional), set when Studio starts, before any device opens; they win over environment variables. An entry that is not a valid name is
   not saved, or logged and skipped at startup.
-- **Reduced precision** (off by default) opts in to faster f16 kernel paths where the default keeps near-f32 accuracy. Outputs may
-  differ slightly.
+- **Default precision**: the matrix precision new loads start from (*Strict* default; *Reduced* opts in to faster f16 kernel paths where
+  the default keeps near-f32 accuracy, outputs may differ slightly). Settings files with the old `AllowReducedPrecision` are read as
+  *Reduced* (#1081).
 
 - **Coding tools** (#1003): points command-line coding agents at a model in Studio, for first steps with local models without
   editing their settings by hand. Pick the model from the dropdown (#1066): it offers only resident (loaded or

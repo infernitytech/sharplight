@@ -14,7 +14,7 @@ namespace Sharplight.Runtime.Experts;
 /// copied too; those copies run on the layer's device and only the predicted experts go to the CPU (<see cref="OnLayerDeviceAttribute"/>).
 /// </summary>
 /// <remarks>
-/// The store's <see cref="ExpertStore.PredictionLayers"/> (<see cref="Tasks.TaskLoadOptions.ExpertPredictionLayers"/>) decides how many layers
+/// The store's <see cref="ExpertStore.PredictionLayers"/> (<see cref="Tasks.ExpertOptions.PredictionLayers"/>) decides how many layers
 /// ahead are predicted (0: none). Measurement overrides: <c>SHARPLIGHT_EXPERT_PREDICT</c> <c>0</c> / <c>off</c> adds no nodes, <c>trace</c>
 /// adds them but only writes the predictions to the access trace (<c>SHARPLIGHT_EXPERT_TRACE</c>, lines <c>P</c>), any other value predicts
 /// at least the next layer; <c>SHARPLIGHT_EXPERT_PREDICT_AHEAD=1|2</c> sets the layers ahead.

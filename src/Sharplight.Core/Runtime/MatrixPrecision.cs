@@ -5,7 +5,8 @@ namespace Sharplight.Runtime;
 /// <summary>
 /// Precision of the products in f32 matrix multiplications, convolutions and attention (<see cref="CompileOptions.MatrixPrecision"/>).
 /// Sums are always accumulated in f32; the setting only decides how many significant bits of each input enter a product.
-/// In JSON (hosting files) the names, case-insensitive: <c>strict</c>, <c>fast</c>, <c>full</c>.
+/// In JSON (hosting files) the names, case-insensitive: <c>strict</c>, <c>fast</c>, <c>full</c>, <c>reduced</c>. From the most to the least
+/// accurate: <see cref="Full"/>, <see cref="Strict"/>, <see cref="Fast"/>, <see cref="Reduced"/>.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter<MatrixPrecision>))]
 public enum MatrixPrecision
@@ -33,4 +34,13 @@ public enum MatrixPrecision
     /// docs/benchmarks.md section 208 for the accuracy and the prefill cost.
     /// </summary>
     Full,
+
+    /// <summary>
+    /// Opt-in, below <see cref="Fast"/>: f32 activations enter products as plain f16 (or bf16, <see cref="CompileOptions.ActivationPrecision"/>)
+    /// without row scaling, f16 / bf16 weights read rounded activations, matmuls marked f32-only and weight-only formats (W4A16, W8A16) may
+    /// quantize their activations, and models that
+    /// support it keep 16-bit caches and recurrent states (bf16 unless <see cref="Tasks.TaskLoadOptions.RecurrentStateType"/> says otherwise).
+    /// The fastest setting and the least accurate; what <c>AllowReducedPrecision = true</c> did before 0.6.
+    /// </summary>
+    Reduced,
 }

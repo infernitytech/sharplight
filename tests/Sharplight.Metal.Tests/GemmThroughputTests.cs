@@ -43,7 +43,7 @@ public sealed class GemmThroughputTests(ITestOutputHelper output)
         {
             Devices = [new DeviceSlot { Device = device }],
             Compile = new CompileOptions { MaxTokens = rows, ContextLength = 256 },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         var data = new float[rows * k];
         for (int i = 0; i < data.Length; i++)

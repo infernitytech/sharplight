@@ -16,33 +16,33 @@ public sealed class TypedLoadOptionTests
     {
         var plain = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelDefaults(), false);
         Assert.Equal(MatrixPrecision.Strict, plain.MatrixPrecision);
-        Assert.Null(plain.ExpertReadDepth);
-        Assert.Equal(1, plain.ExpertPredictionLayers);
+        Assert.Null(plain.Experts.ReadDepth);
+        Assert.Equal(1, plain.Experts.PredictionLayers);
 
         var options = ModelHostingJson.Parse("""
             {
               "cpuThreads": 12,
-              "defaults": { "matrixPrecision": "fast", "expertReadDepth": 48, "expertPredictionLayers": 2 },
+              "defaults": { "matrixPrecision": "fast", "experts": { "readDepth": 48, "predictionLayers": 2 } },
               "models": [
                 { "name": "a", "path": "/a.slm" },
-                { "name": "b", "path": "/b.slm", "matrixPrecision": "Full", "expertReadDepth": 4, "expertPredictionLayers": 0 },
+                { "name": "b", "path": "/b.slm", "matrixPrecision": "Full", "experts": { "readDepth": 4, "predictionLayers": 0 } },
               ],
             }
             """);
         Assert.Equal(12, options.CpuThreads);
         var a = HostedModelSettings.Resolve(options.Models[0], options.Defaults, false);
         var b = HostedModelSettings.Resolve(options.Models[1], options.Defaults, false);
-        Assert.Equal((MatrixPrecision.Fast, 48, 2), (a.MatrixPrecision, a.ExpertReadDepth, a.ExpertPredictionLayers));
-        Assert.Equal((MatrixPrecision.Full, 4, 0), (b.MatrixPrecision, b.ExpertReadDepth, b.ExpertPredictionLayers));
+        Assert.Equal((MatrixPrecision.Fast, 48, 2), (a.MatrixPrecision, a.Experts.ReadDepth, a.Experts.PredictionLayers));
+        Assert.Equal((MatrixPrecision.Full, 4, 0), (b.MatrixPrecision, b.Experts.ReadDepth, b.Experts.PredictionLayers));
 
         var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
         Assert.Equal(12, again.CpuThreads);
         Assert.Equal(MatrixPrecision.Fast, again.Defaults.MatrixPrecision);
-        Assert.Equal(48, again.Defaults.ExpertReadDepth);
-        Assert.Equal(2, again.Defaults.ExpertPredictionLayers);
+        Assert.Equal(48, again.Defaults.Experts.ReadDepth);
+        Assert.Equal(2, again.Defaults.Experts.PredictionLayers);
         Assert.Equal(MatrixPrecision.Full, again.Models[1].MatrixPrecision);
         Assert.Null(again.Models[0].MatrixPrecision);
-        Assert.Null(again.Models[0].ExpertPredictionLayers);
+        Assert.Null(again.Models[0].Experts?.PredictionLayers);
 
         var target = new ModelHostingOptions();
         ModelHostingJson.CopyTo(options, target);
@@ -75,12 +75,12 @@ public sealed class TypedLoadOptionTests
     }
 
     [Theory]
-    [InlineData("expertReadDepth", 0)]
-    [InlineData("expertPredictionLayers", 3)]
-    [InlineData("expertPredictionLayers", -1)]
+    [InlineData("readDepth", 0)]
+    [InlineData("predictionLayers", 3)]
+    [InlineData("predictionLayers", -1)]
     public void HostingJson_RejectsOutOfRangeExpertSettings(string key, int value)
     {
-        var options = ModelHostingJson.Parse($$"""{ "models": [ { "name": "a", "path": "/a.slm", "{{key}}": {{value}} } ] }""");
+        var options = ModelHostingJson.Parse($$"""{ "models": [ { "name": "a", "path": "/a.slm", "experts": { "{{key}}": {{value}} } } ] }""");
         Assert.Throws<ArgumentException>(() => HostedModelSettings.Resolve(options.Models[0], options.Defaults, false));
     }
 

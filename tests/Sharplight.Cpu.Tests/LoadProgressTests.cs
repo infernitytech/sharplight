@@ -20,7 +20,7 @@ public class LoadProgressTests
         => CompiledModel.Compile(graph, new PlacementOptions
         {
             Devices = [new DeviceSlot { Device = Kit.Device }],
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
             Compile = new CompileOptions { MaxTokens = 4, ContextLength = 4, Progress = progress, CancellationToken = ct },
         });
 

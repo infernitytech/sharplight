@@ -70,8 +70,8 @@ public sealed class SegmentIoTests
             Devices = [new DeviceSlot { Device = Gpu.Device!, MemoryLimit = DenseBytes + 2 * Experts * Inner * Hidden * sizeof(float) + 24 * RowBytes }],
             Fallback = new DeviceSlot { Device = Gpu.Cpu },
             Compile = compile,
-            ReservePerDevice = 0,
-            ReservePerSegment = 0,
+            DeviceReserveBytes = 0,
+            SegmentReserveBytes = 0,
             StreamExpertsMinRows = streamMinRows,
         });
         int deviceSegments = model.Plan.Segments.Count(s => s.DeviceSlot == 0);

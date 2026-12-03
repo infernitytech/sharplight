@@ -63,7 +63,7 @@ internal static class DiagnosticSwitches
 
     public static string? DumpSourceDirectory { get; } = Read("SHARPLIGHT_MTL_DUMP_SOURCE");
 
-    public static bool LoadTiming { get; } = IsSet("SHARPLIGHT_LOAD_TIMING");
+    public static bool LoadTiming { get; } = FeatureToggles.ReadBool("SHARPLIGHT_LOAD_TIMING") == true;
 
     /// <summary><c>SHARPLIGHT_MTL_MV_NR</c>: formats of <c>matvec_nr</c> (comma-separated, <c>all</c>; <c>0</c> or empty: none), or null for the family default.</summary>
     public static string? MatvecRowsPerSimdgroup { get; } = Read("SHARPLIGHT_MTL_MV_NR");

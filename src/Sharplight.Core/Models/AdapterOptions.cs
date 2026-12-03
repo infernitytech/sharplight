@@ -1,20 +1,24 @@
 namespace Sharplight.Models;
 
-/// <summary>Options passed to adapters.</summary>
+/// <summary>
+/// Options passed to architecture adapters. Loads fill <see cref="ContextLength"/>, <see cref="KvCacheType"/>, <see cref="RecurrentStateType"/>
+/// and <see cref="RequireKvCacheType"/> from <see cref="Tasks.TaskLoadOptions"/> (their one home for loads); set them yourself only when you
+/// build a definition directly (<see cref="ModelLoader"/>).
+/// </summary>
 public sealed class AdapterOptions
 {
     /// <summary>
     /// Data type of attention KV caches: f16 (default), f32, or the block-quantized q8_0 / q4_0 (see <see cref="KvCacheTypeFor"/>
-    /// for rows that are not whole blocks).
+    /// for rows that are not whole blocks). Loads set it from <see cref="Tasks.TaskLoadOptions.KvCacheType"/>.
     /// </summary>
-    public Tensors.DataType KvCacheType { get; set; } = Tensors.DataType.F16;
+    public Tensors.DataType KvCacheType { get; init; } = Tensors.DataType.F16;
 
     /// <summary>
     /// Whether a prebuilt definition (package) must use <see cref="KvCacheType"/> (default false: a package keeps the KV cache type it was
-    /// built with). Set by <c>LlmModel</c> when <c>LlmLoadOptions.KvCacheType</c> is given; a package built with another type is then rebuilt
+    /// built with). Loads set it when <see cref="Tasks.TaskLoadOptions.KvCacheType"/> is given; a package built with another type is then rebuilt
     /// (see <see cref="PackageGraphs"/>).
     /// </summary>
-    public bool RequireKvCacheType { get; set; }
+    public bool RequireKvCacheType { get; init; }
 
     /// <summary>What loading a package does with its stored graphs (default <see cref="Models.PackageGraphs.Auto"/>).</summary>
     public PackageGraphs PackageGraphs { get; set; } = PackageGraphs.Auto;
@@ -24,9 +28,9 @@ public sealed class AdapterOptions
 
     /// <summary>
     /// Context length the model will run with (0 = unknown, use the model's maximum). Lets an adapter make context-dependent
-    /// choices, e.g. longrope's short vs. long frequency factors.
+    /// choices, e.g. longrope's short vs. long frequency factors. Loads set it from <see cref="Tasks.TaskLoadOptions.ContextLength"/>.
     /// </summary>
-    public int ContextLength { get; set; }
+    public int ContextLength { get; init; }
 
     /// <summary>Pooling of the <see cref="WellKnown.EmbedGraph"/> ("mean", "cls", "last", "none"); null = what the model declares.</summary>
     public string? EmbeddingPooling { get; set; }
@@ -37,7 +41,8 @@ public sealed class AdapterOptions
     /// <summary>
     /// Run the device-independent graph optimization phase (<see cref="Graph.Optimization.GraphOptimizer"/>) on the built definition
     /// when it was not optimized by the current pipeline yet (default true). Set false, or the environment variable
-    /// <c>SHARPLIGHT_NO_GRAPH_OPT=1</c>, to compile the graphs exactly as the adapter built them (debugging, bisecting).
+    /// <c>SHARPLIGHT_NO_GRAPH_OPT=1</c> (a process-wide override; <c>0</c> forces the phase on), to compile the graphs exactly as the adapter
+    /// built them (debugging, bisecting).
     /// </summary>
     public bool OptimizeGraphs { get; set; } = true;
 
@@ -45,9 +50,10 @@ public sealed class AdapterOptions
     /// Element type of the recurrent state matrices of the ops that can keep their state in 16 bits (the gated delta rule, the
     /// selective scan of Mamba-1 / Mamba-2 / PLaMo-2 layers and the RWKV-6 / RWKV-7 recurrences): f32 (default), or bf16 / f16,
     /// which halve the state memory and its traffic in decode at reduced precision (the ops still compute in f32 and round the
-    /// state after every token row). Convolution windows and other states stay f32.
+    /// state after every token row). Convolution windows and other states stay f32. Loads set it from
+    /// <see cref="Tasks.TaskLoadOptions.RecurrentStateType"/>.
     /// </summary>
-    public Tensors.DataType RecurrentStateType { get; set; } = Tensors.DataType.F32;
+    public Tensors.DataType RecurrentStateType { get; init; } = Tensors.DataType.F32;
 
     /// <summary>
     /// Fixed sizes for graphs whose spatial shapes depend on the input (e.g. <c>height</c> and <c>width</c> in pixels of an image
@@ -70,28 +76,21 @@ public sealed class AdapterOptions
         => requested.BlockSize > 1 && rowLength % requested.BlockSize != 0 ? Tensors.DataType.F16 : requested;
 
     /// <summary>Returns a copy of these options with another <see cref="ContextLength"/>.</summary>
-    public AdapterOptions WithContext(int contextLength) => With(KvCacheType, contextLength);
-
-    /// <summary>Returns a copy of these options with another <see cref="KvCacheType"/> and <see cref="ContextLength"/>.</summary>
-    public AdapterOptions With(Tensors.DataType kvCacheType, int contextLength) => With(kvCacheType, contextLength, RecurrentStateType);
-
-    /// <summary>
-    /// Returns a copy of these options with another <see cref="KvCacheType"/>, <see cref="ContextLength"/> and
-    /// <see cref="RecurrentStateType"/>.
-    /// </summary>
-    public AdapterOptions With(Tensors.DataType kvCacheType, int contextLength, Tensors.DataType recurrentStateType) => new()
-    {
-        KvCacheType = kvCacheType, IncludeAuxiliaryGraphs = IncludeAuxiliaryGraphs, ContextLength = contextLength,
-        EmbeddingPooling = EmbeddingPooling, EmbeddingNormalize = EmbeddingNormalize, OptimizeGraphs = OptimizeGraphs,
-        RecurrentStateType = recurrentStateType, Dimensions = Dimensions, RequireKvCacheType = RequireKvCacheType, PackageGraphs = PackageGraphs,
-    };
+    public AdapterOptions WithContext(int contextLength) => Copy(KvCacheType, RequireKvCacheType, contextLength, RecurrentStateType, Dimensions);
 
     /// <summary>Returns a copy of these options with other <see cref="Dimensions"/>.</summary>
     /// <param name="dimensions">The sizes by name.</param>
-    public AdapterOptions WithDimensions(IReadOnlyDictionary<string, long> dimensions) => new()
+    public AdapterOptions WithDimensions(IReadOnlyDictionary<string, long> dimensions) => Copy(KvCacheType, RequireKvCacheType, ContextLength, RecurrentStateType, dimensions);
+
+    /// <summary>The copy a load passes to the adapter: these options with the load's KV cache type, context length and recurrent state type.</summary>
+    internal AdapterOptions ForLoad(Tensors.DataType kvCacheType, bool requireKvCacheType, int contextLength, Tensors.DataType recurrentStateType)
+        => Copy(kvCacheType, requireKvCacheType, contextLength, recurrentStateType, Dimensions);
+
+    private AdapterOptions Copy(Tensors.DataType kvCacheType, bool requireKvCacheType, int contextLength, Tensors.DataType recurrentStateType,
+        IReadOnlyDictionary<string, long> dimensions) => new()
     {
-        KvCacheType = KvCacheType, IncludeAuxiliaryGraphs = IncludeAuxiliaryGraphs, ContextLength = ContextLength,
+        KvCacheType = kvCacheType, IncludeAuxiliaryGraphs = IncludeAuxiliaryGraphs, ContextLength = contextLength,
         EmbeddingPooling = EmbeddingPooling, EmbeddingNormalize = EmbeddingNormalize, OptimizeGraphs = OptimizeGraphs,
-        RecurrentStateType = RecurrentStateType, Dimensions = dimensions, RequireKvCacheType = RequireKvCacheType, PackageGraphs = PackageGraphs,
+        RecurrentStateType = recurrentStateType, Dimensions = dimensions, RequireKvCacheType = requireKvCacheType, PackageGraphs = PackageGraphs,
     };
 }
