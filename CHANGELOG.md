@@ -14,6 +14,11 @@ Pocket TTS per-variant settings (#1246): the importers take the settings of the 
   name, falling back to the language: english_2026-01 pads inputs under 5 words with 8 spaces (`pockettts.text.pad_short`), the 18m / 7m / 2m English models
   (and their REFL versions) end speech at threshold -1 instead of -4 and also replace en / em dashes by commas.
 
+Daily nuget.org alphas are event-driven (#1261, docs/releasing.md "Prerelease feed"): the first green CI push run of `main` once nuget.org
+  has no alpha from the last 20 h publishes `0.6.0-alpha.<height>` next to its GitHub Packages build, instead of the 03:17 UTC schedule,
+  which GitHub starts many hours late or not at all on this repository (it stays as a fallback). A recheck right before the push keeps
+  it at about one alpha a day; *Run workflow* → *publish-nuget-org* still publishes at once.
+
 Pocket TTS voice cloning (#739, docs/model-support.md 12.4): checkpoints with the Mimi encoder (the gated `kyutai/pocket-tts`, its CC-BY-4.0
   re-uploads) import it with `speaker_proj_weight`, and the synthesizer is an `IVoiceCloner` (`get_state_for_audio_prompt`: 24 kHz, `end_on_pause`, the encoder up to the
   continuous latent, `MimiGraph.BuildLatentEncoder`, and the speaker projection); saved voices hold the projected frames, `SpeechVoice.FromRecording` clones per request.
