@@ -39538,3 +39538,52 @@ OUT_DIR=bench/results/s1311/Mac-mini SHARPLIGHT_MTL_MV_FP4_SUB=0 bench/s1251_mat
 OUT_DIR=bench/results/s1311/Mac-mini bench/s1251_matrix.sh sharplight-metal e4b-nvfp4-gguf $M
 OUT_DIR=bench/results/s1311/Mac-mini LLAMA_DIR=~/src/llama.cpp-b12774/build/bin LLAMA_BUILD=b12774 bench/s1251_matrix.sh llama-metal e4b-nvfp4-gguf $M
 ```
+
+## 397. W4A16 / int4 group-32 prompt GEMMs on the int8 MMA GEMM (#1330, #1293 finding): Q4Z_G32 / Q4Z_G128 (GPTQ / AWQ / compressed-tensors int4) on `gemm_mmq_native` — Qwen3.8-27B AWQ-INT4 prefill 1.48-1.70x at 512-32K tokens (3,557 → 6,062 tok/s at 512, 3,534 → 5,248 at 32K; the Q4_K_M GGUF does 5,534 at 2,048), Gemma 4 E4B QAT W4A16 1.38 / 1.54x at 512 / 4K; decode and PPL unchanged (RTX 5090, CUDA) (2026-12-03)
+
+The #1292 matrix (§364 protocol, RTX PRO 6000) had `cyankiwi/Qwen3.8-27B-AWQ-INT4` (compressed-tensors pack-quantized int4, group 32;
+the importer stores it as `q4z_g32`: `{f16 d; f16 z; u8 qs[16]}`, value (q - z) d) at 0.80-0.86x of vLLM's Marlin prefill, while the
+Q4_K_M GGUF of the same model ran 1.20x of llama.cpp. The profile of a 2,048-row prompt step (RTX 5090, main b91517da) showed why: every
+int4 matmul ran `gemm_cm2`, the generated f16 tensor-core GEMM decoding the weights to f16 in its tiles (gate / up 3,230 µs, Q4_K's raw
+ring 1,960 µs), at about 90 % of the step.
+
+**Change.** `gemm_mmq_native.cu` takes `MQN_FMT` 61 / 62 (Q4Z_G32 / Q4Z_G128, their `common.slang` ids), with the Q4_K row rules (from 65
+rows, 96 above 128 SMs): codes 0..15 staged as int8, the zero point as the K-quant minimum term m_w = z d (f16 x f16, exact in f32), so per
+32-value block acc += d_x (d C) - s_x z d — three FFMAs per accumulator and block, as for Q4_K. Q4Z_G32 runs the raw ring (`MQN_RAW`): a
+step's four 20-byte blocks are 80 contiguous, 16-byte aligned bytes per row (rows of K / 32 x 20 bytes, K % 256 == 0), copied by
+cp.async as they are into Q4_K's weight stage (64 code bytes + 16-byte head = 80 bytes); unswizzled 80-byte rows put the B words of the
+8 rows g of a fragment in 32 different banks, and one word gives both B registers (low / high nibbles = values 4 t4.. / 16 + 4 t4..).
+Q4Z_G128 (68-byte blocks, 4-byte aligned) runs the staged form (raw ring: #1345). `mmq.slang` reads both formats too, for 33-95 rows
+on Blackwell and `SHARPLIGHT_MMQ` lists. `SHARPLIGHT_NATIVE_MMQ_FORMATS` without `q4z_g32` restores the old path (the "before" runs below).
+
+**Kernels** (`BenchTests.MatMulPrefill`, `SHARPLIGHT_BENCH=1 SHARPLIGHT_BENCH_TYPES=q4z_g32,q4z_g128,q4_k SHARPLIGHT_BENCH_ROWS=n
+SHARPLIGHT_BENCH_SHAPES="5120,17408;17408,5120;5120,6144" SHARPLIGHT_TEST_PROVIDER=cuda`, ms, before → after):
+
+| rows | shape | q4z_g32 | q4z_g128 | q4_k (reference) |
+|---:|---|---:|---:|---:|
+| 128 | 5120→17408 | 0.148 → 0.072 | 0.164 → 0.096 | 0.074 |
+| 128 | 17408→5120 | 0.123 → 0.078 | 0.131 → 0.095 | 0.079 |
+| 512 | 5120→17408 | 0.538 → 0.293 | 0.566 → 0.371 | 0.300 |
+| 512 | 17408→5120 | 0.481 → 0.261 | 0.496 → 0.332 | 0.266 |
+| 2048 | 5120→17408 | 1.723 → 0.959 | 1.673 → 1.232 | 0.996 |
+| 2048 | 17408→5120 | 1.832 → 1.039 | 1.828 → 1.344 | 1.070 |
+| 2048 | 5120→6144 | 0.741 → 0.383 | 0.697 → 0.492 | 0.393 |
+
+In the model (2,048-row step, `SHARPLIGHT_CUDA_PROFILE=1`, µs per launch): gate / up dual 3,230 → 2,461 (staged) → 1,928 (raw ring), down
+1,692 → 948, [6144 → 5120] 680 → 338; the step's GPU time 516.9 → 323.9 ms. The raw ring is bit-identical to the staged form (PplBench
+logit dumps: KL 0, max |diff| 0).
+
+**Models** (`sharplight --bench N --ctx N+256`, best prefill tok/s, before → after; decode tok/s at depth N):
+
+| model | pp512 | pp4K | pp16K | pp32K | tg512 | tg32K |
+|---|---:|---:|---:|---:|---:|---:|
+| Qwen3.8-27B-AWQ-INT4 | 3,557 → 6,062 (1.70x) | 3,945 → 6,144 (1.56x) | 3,757 → 5,718 (1.52x) | 3,534 → 5,248 (1.48x) | 80.7 → 80.2 | 72.4 → 72.8 |
+| gemma-4-E4B-it-qat-w4a16-ct | 28,893 → 39,962 (1.38x) | 36,582 → 56,315 (1.54x) | | | 272.9 → 273.0 | |
+
+The issue's ratios against vLLM were measured on the RTX PRO 6000; at these speed-ups the AWQ row should sit above vLLM's Marlin there
+(0.80-0.86x x 1.48-1.70x), which the #1292 matrix re-run will show.
+
+**Quality** (PplBench, wikitext-2, `--seq 2048 --chunk 2048 --tokens 16384`, no BOS): Qwen3.8-27B-AWQ-INT4 5.5028 → 5.5009 (top-1 agreement
+of the logits 99.4 %, mean KL 4.2e-4: 8-bit activations); E4B W4A16 102.03 → 102.34 (+0.3 %).
+
+All runs on the RTX 5090 (32 GB) at b91517da plus the change; "before" = the same build with `SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q6_k,q8_0,iq4_nl,iq4_xs`.
