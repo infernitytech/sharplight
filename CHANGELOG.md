@@ -15,6 +15,16 @@ Slang for Android, opt-in (#1114, docs/android.md "Shipping the Android Slang"):
   and the NuGet package `Sharplight.Native.KernelCompiler.Android`, so the Vulkan provider can compile kernels on the device. Sharplight.Shaders
   drops SlangShaderSharp's glibc `libslang-*.so` from `android-*` builds (the .NET 11 Android SDK already keeps them out of the APK).
 
+Image inputs and model info over HTTP (#1151, docs/api-overview.md "Image generation"): `POST /v1/images/edits` (OpenAI's multipart form
+  with `image` / `image[]` + `mask`; transparent mask pixels are regenerated) beside `/v1/images/generations`, and on both routes (JSON or
+  multipart) `image`, `mask`, `strength`, `reference_images`, `controls` / `control_image` with scale, mode and step range, and the inpainting
+  ControlNet's image + mask. Loaded image generators show their defaults and capabilities as `image_generation` in `/v1/models` and
+  `/admin/models`. `ImageApiOptions.MaxRequestBodyBytes` now defaults to 32 MB.
+
+Canary prompt as in NeMo (#1100, docs/model-support.md section 13): canary-1b-v2 (Hugging Face and single-SentencePiece GGUF files) starts
+  the decoder prompt with the piece `▁` that NeMo's `canary2` formatter writes and transformers' processor leaves out; near-tie words now
+  follow NeMo (LibriSpeech "atom paintings", not "Adam"). Aggregate-tokenizer GGUFs (canary-1b-flash, canary-180m-flash) are unchanged.
+
 Feature toggles parse alike everywhere (#1121, #1091 follow-up): the remaining on / off switches accept `1|true|on|yes` / `0|false|off|no`
   (`FeatureToggles.ReadBool`, each switch keeps its default), and numeric switches (e.g. `SHARPLIGHT_COMPILE_IDLE_MS`, `SHARPLIGHT_MMVQ_*_MAX_ROWS`,
   `SHARPLIGHT_SSD_PREP_HEADS`) parse in the invariant culture and ignore a malformed value instead of throwing on the first read

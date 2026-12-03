@@ -12,7 +12,8 @@ namespace Sharplight.Import.Gguf;
 /// <c>parakeet</c> files (<see cref="ParakeetGgufMapping"/>); the decoder's stored sinusoidal table (<c>dec.embed.pos_enc</c>, NeMo's
 /// buffer: sin and cos interleaved, scaled by 1 / √hidden, as transcribe.cpp uses it) is the learned-position table. transformers' [sin | cos]
 /// table is the same one in its checkpoint's channel order: its conversion permutes the decoder's hidden channels to [even | odd] (#974). Files whose encoder is narrower than the decoder (canary-180m-flash,
-/// <c>enc.proj</c>) get the encoder projection. The prompt is NeMo's <c>canary2</c> template (start of context, start of transcript, emotion,
+/// <c>enc.proj</c>) get the encoder projection. The prompt is NeMo's <c>canary2</c> template (for single-SentencePiece vocabularies the
+/// empty decoder context "▁", then start of context, start of transcript, emotion,
 /// source and target language, punctuation, no inverse text normalization, no timestamps, no diarization) or, for the older <c>canary</c>
 /// format (canary-1b), start of transcript, source language, task (transcribe / translate), target language and punctuation (transcribe.cpp's
 /// <c>build_prompt_canary</c>).
@@ -146,9 +147,19 @@ internal sealed partial class CanaryGgufMapping : IGgufArchitectureMapping
                 throw new InvalidDataException("canary GGUF: the vocabulary has no '<|emo:undefined|>'.");
             }
 
+            // NeMo's canary2 formatter renders the empty decoder context of a single-SentencePiece vocabulary (canary-1b-v2) as the piece "▁"
+            // before the start of context; aggregate tokenizers (canary-1b-flash, canary-180m-flash) encode it as nothing (#1100, transcribe.cpp's
+            // build_prompt_canary2).
+            int[] context = [];
+            if (Bool(g, Canary + "tokenizer.single_sp", false))
+            {
+                int space = Array.IndexOf(tokens, "\u2581");
+                context = space >= 0 ? [space] : throw new InvalidDataException("canary GGUF: the single-SentencePiece vocabulary has no '\u2581'.");
+            }
+
             metadata[SpeechKeys.PromptTemplateIds] = (int[])
             [
-                start, Int(g, Special + "startoftranscript_id"), emotion, -1, -2, Int(g, Special + "pnc_id"), Int(g, Special + "noitn_id"),
+                .. context, start, Int(g, Special + "startoftranscript_id"), emotion, -1, -2, Int(g, Special + "pnc_id"), Int(g, Special + "noitn_id"),
                 Int(g, Special + "notimestamp_id"), Int(g, Special + "nodiarize_id"),
             ];
         }

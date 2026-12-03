@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using Sharplight.Package;
 using Sharplight.Runtime;
 using Sharplight.Studio.Models;
+using Sharplight.Studio.Services.Inspection;
 using Sharplight.Studio.Services.Precompile;
 
 namespace Sharplight.Studio.ViewModels.Inspector;
@@ -15,9 +16,10 @@ namespace Sharplight.Studio.ViewModels.Inspector;
 internal sealed partial class ArtifactsViewModel : ObservableObject
 {
     /// <param name="sets">The stored sets in section-table order.</param>
-    public ArtifactsViewModel(IReadOnlyList<ArtifactSetInfo> sets)
+    /// <param name="layout">The package's file layout, for the section of each set; null leaves it out.</param>
+    public ArtifactsViewModel(IReadOnlyList<ArtifactSetInfo> sets, PackageLayout? layout = null)
     {
-        Sets = [.. sets.Select(s => new ArtifactSetViewModel(s))
+        Sets = [.. sets.Select(s => new ArtifactSetViewModel(s, layout?.ArtifactSet(s.Id)))
             .OrderBy(s => s.Provider, StringComparer.Ordinal).ThenBy(s => s.StageOrder).ThenBy(s => s.Id, StringComparer.Ordinal)];
         Stages = [.. Sets.Select(s => new ArtifactStageRow(s.Provider, s.Stage, s.BuiltFor, s.Label))];
         Summary = Sets.Count == 0
@@ -207,10 +209,10 @@ internal sealed partial class ArtifactsViewModel : ObservableObject
             string.Join(Environment.NewLine, report.Targets.Select(t => t.Description)), stale > 0);
     }
 
-    /// <summary>Selects the set stored in the section at <paramref name="offset"/>.</summary>
-    public void Select(long offset)
+    /// <summary>Selects the set with the id <paramref name="id"/> (the name of its ARTS section).</summary>
+    public void Select(string id)
     {
-        if (Sets.FirstOrDefault(s => s.SectionOffset == offset) is { } set)
+        if (Sets.FirstOrDefault(s => s.Id == id) is { } set)
         {
             SelectedSet = set;
         }

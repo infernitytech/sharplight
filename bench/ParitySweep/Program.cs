@@ -90,7 +90,7 @@ var sw = System.Diagnostics.Stopwatch.StartNew();
 if (convert is not null)
 {
     // Convert to a .slm package first and run every check on the package instead of the original files.
-    runtime.Converter.Convert(modelPath, convert);
+    runtime.Packages.Convert(modelPath, convert);
     result["convert_ms"] = sw.ElapsedMilliseconds;
     result["package_bytes"] = new FileInfo(convert).Length;
     modelPath = convert;

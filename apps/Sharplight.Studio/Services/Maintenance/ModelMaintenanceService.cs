@@ -3,6 +3,7 @@ using Sharplight.Package;
 using Sharplight.Runtime;
 using Sharplight.Storage;
 using Sharplight.Studio.Models;
+using Sharplight.Studio.Services.Inspection;
 using Sharplight.Studio.Services.Library;
 using Sharplight.Studio.Services.Precompile;
 using Sharplight.Studio.Services.Runtime;
@@ -121,10 +122,11 @@ internal sealed class ModelMaintenanceService : IModelMaintenance
             try
             {
                 var info = ModelPackage.Inspect(entry.Path);
+                var layout = PackageLayout.Read(entry.Path);
                 var artifacts = info.ArtifactSets
                     .GroupBy(set => (set.Provider, Device: DeviceOf(set)))
                     .Select(group => new ArtifactUsage(group.Key.Provider, group.Key.Device,
-                        string.Join(", ", group.Select(set => set.Kind).Where(kind => kind.Length > 0).Distinct()), group.Sum(set => set.Length), group.Sum(set => set.EntryCount)))
+                        string.Join(", ", group.Select(set => set.Kind).Where(kind => kind.Length > 0).Distinct()), group.Sum(set => SectionBytes(layout, set)), group.Sum(set => set.EntryCount)))
                     .OrderByDescending(item => item.Bytes)
                     .ToList();
                 return new ModelSizeBreakdown(info.FileSize, info.WeightBytes, info.Attachments.Sum(item => item.Length), artifacts, info.ReclaimableBytes, IsPackage: true);
@@ -702,13 +704,17 @@ internal sealed class ModelMaintenanceService : IModelMaintenance
         try
         {
             var info = ModelPackage.Inspect(path);
-            return (info.FileSize, info.ArtifactSets.Sum(set => set.Length));
+            var layout = PackageLayout.Read(path);
+            return (info.FileSize, info.ArtifactSets.Sum(set => SectionBytes(layout, set)));
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             return (File.Exists(path) ? new FileInfo(path).Length : 0, 0);
         }
     }
+
+    /// <summary>Bytes the set's section takes in the file (entries, directory and padding); its entry bytes when the section is not found.</summary>
+    private static long SectionBytes(PackageLayout layout, ArtifactSetInfo set) => layout.ArtifactSet(set.Id)?.Length ?? set.TotalBytes;
 
     private static string DeviceOf(ArtifactSetInfo set)
     {

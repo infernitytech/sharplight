@@ -31,15 +31,24 @@ internal static class OpenAiApi
         }
     }
 
-    internal static JsonNode ModelObject(ModelInfo m) => new JsonObject
+    /// <summary>
+    /// The OpenAI model object of <paramref name="m"/>; with <paramref name="host"/>, a loaded image generator also carries its defaults and
+    /// capabilities (<c>sharplight.image_generation</c>, <see cref="ImageApi.Describe"/>).
+    /// </summary>
+    internal static JsonNode ModelObject(ModelInfo m, ModelHost? host = null)
     {
-        ["id"] = m.Name, ["object"] = "model", ["created"] = Created, ["owned_by"] = "sharplight",
         // Extension: loaded or not, and what kind (models are loaded on first use).
-        ["sharplight"] = new JsonObject { ["kind"] = HostedModelKindNames.Of(m.Kind), ["state"] = m.State.ToString().ToLowerInvariant(), ["resident_bytes"] = m.ResidentBytes },
-    };
+        var extension = new JsonObject { ["kind"] = HostedModelKindNames.Of(m.Kind), ["state"] = m.State.ToString().ToLowerInvariant(), ["resident_bytes"] = m.ResidentBytes };
+        if (ImageApi.DescribeHosted(host, m.Name) is { } image)
+        {
+            extension["image_generation"] = image;
+        }
+
+        return new JsonObject { ["id"] = m.Name, ["object"] = "model", ["created"] = Created, ["owned_by"] = "sharplight", ["sharplight"] = extension };
+    }
 
     internal static JsonNode ModelList(SharplightServerContext ctx, HttpContext http)
-        => new JsonObject { ["object"] = "list", ["data"] = new JsonArray(ctx.ListModels(http).Select(m => ModelObject(m)).ToArray()) };
+        => new JsonObject { ["object"] = "list", ["data"] = new JsonArray(ctx.ListModels(http).Select(m => ModelObject(m, ctx.Host)).ToArray()) };
 
     // ---- request parsing --------------------------------------------------------------------------------------------
 

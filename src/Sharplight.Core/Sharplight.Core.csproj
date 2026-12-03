@@ -51,7 +51,6 @@
     <InternalsVisibleTo Include="VerifyStep" />
     <InternalsVisibleTo Include="ImageChatBench" />
     <InternalsVisibleTo Include="ParitySweep" />
-    <InternalsVisibleTo Include="Sharplight.Cli" />
     <InternalsVisibleTo Include="sharplight-convert" />
     <InternalsVisibleTo Include="Sharplight.Distributed" />
     <!-- The built-in WAV codec (WavFile, WavAudioFile*): the native encoder, the HTTP endpoints without a registered IAudioFile* and the MEAI clients fall back to it. -->
@@ -61,8 +60,10 @@
     <InternalsVisibleTo Include="Sharplight.Audio.Tests" />
     <InternalsVisibleTo Include="Sharplight.Architectures.VideoEnhancement" />
     <InternalsVisibleTo Include="Sharplight.Distributed.Tests" />
-    <!-- The vision-language plumbing (VisionParameters, VisionPreprocessor, IMultimodalArchitecture, MultimodalPrompt) is internal (#1085): the CLI's
-         greedy trace with images assembles prompts like the reference (mtmd_greedy.c). -->
+    <!-- The CLI still uses the single-sequence InferenceSession / Generator (plain `generate`, `bench`, the greedy trace; #1127 follow-up) and
+         the internal vision-language plumbing (VisionParameters, VisionPreprocessor, IMultimodalArchitecture, MultimodalPrompt, #1085): the
+         greedy trace with images assembles prompts like the reference (mtmd_greedy.c). Speculative generation and audio chat use the public
+         serving API (LlmModel.CreateEngine, ModelService; #1127). -->
     <InternalsVisibleTo Include="Sharplight.Cli" />
   </ItemGroup>
 </Project>
