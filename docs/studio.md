@@ -91,7 +91,11 @@ is chosen when it loads).
   microphone, the second stops, transcribes the recording with the chosen model (off the UI thread, through the model's task
   client) and appends the text to the message; you read it and send it yourself. Without a microphone the notice says why.
 - **Read aloud.** With a text-to-speech model resident, every answer has a speaker button, and *Read answers aloud* reads each
-  finished answer by itself. Markdown is not spoken (code blocks, link addresses, table and list markup are dropped). The audio is
+  answer by itself while it is generated: the streamed text is cut into sentences (`SpeakableSentences`, never inside a code block) and
+  each one is synthesized and queued to one playback as soon as it is complete, so speech starts after the first sentence (a failed
+  answer stops it). A chat model that speaks in its own voice (`ModelCapabilities.SpeechOutput`: it serves `ISpeechSynthesizer`, MiniCPM-o
+  with its TTS companions, #1058) reads its answers itself, even without a text-to-speech model; the chosen model reads when that voice is
+  not available. Markdown is not spoken (code blocks, link addresses, table and list markup are dropped). The audio is
   played while it is generated (the streaming synthesis call, so the first words start before the whole answer is synthesized);
   clicking the button again, or turning the setting off, stops it. A new answer replaces one still being read. When the model
   offers voices (Kokoro voices, the Qwen3-TTS speakers), the *Voice* choice below the model picker selects one (remembered in the
