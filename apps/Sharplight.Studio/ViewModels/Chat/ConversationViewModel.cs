@@ -608,6 +608,8 @@ internal sealed partial class ConversationViewModel : ObservableObject
         string? error = null;
         var buffer = new ChatStreamBuffer();
         var shown = new UpdateThrottle(() => _services.Dispatcher.Post(() => buffer.ApplyTo(view)));
+        // Read aloud: the answer is spoken sentence by sentence while it is still generated (#1059).
+        var spoken = Media is { ReadAloud: true } media ? media.BeginSpeaking(model, ShowNotice) : null;
         try
         {
             // The stream is read on a worker (a model may do its first work, such as building the prompt or compiling a vision tower, in
@@ -618,6 +620,10 @@ internal sealed partial class ConversationViewModel : ObservableObject
                 {
                     buffer.Add(update);
                     shown.Request();
+                    if (update.Kind == ChatStreamKind.Content)
+                    {
+                        spoken?.Append(update.Text);
+                    }
                 }
             }, CancellationToken.None);
             stats = buffer.Stats;
@@ -634,6 +640,14 @@ internal sealed partial class ConversationViewModel : ObservableObject
             _generation = null;
             view.IsStreaming = false;
             IsGenerating = false;
+            if (error is null)
+            {
+                spoken?.Complete();
+            }
+            else
+            {
+                spoken?.Cancel();
+            }
         }
 
         var record = assistant with
@@ -647,10 +661,6 @@ internal sealed partial class ConversationViewModel : ObservableObject
         view.Update(record);
         UpdateContextInfo();
         await SaveAsync();
-        if (error is null && Media is { ReadAloud: true, CanSpeak: true } media && view.Content.Length > 0)
-        {
-            _ = media.SpeakAsync(view.Content, ShowNotice);
-        }
     }
 
     /// <summary>True when <paramref name="text"/> is the image command (<c>/image</c>, optionally followed by the prompt).</summary>

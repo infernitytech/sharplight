@@ -400,6 +400,11 @@ internal static class OpenAiApi
         bool stream = b.Bool("stream") ?? false;
         bool includeUsage = b.Obj("stream_options")?.Bool("include_usage") ?? false;
         var audio = ChatAudioOutput.Parse(b, stream, req.N);
+        if (audio is not null)
+        {
+            ChatAudioOutput.CheckAllowed(http);
+        }
+
         using var lease = await ctx.AcquireAsync(http, b.Str("model"));   // held until the response is complete
         using var speaker = audio is null ? null : await ChatAudioOutput.AcquireAsync(http, ctx, audio);
         var run = SharplightServerContext.ChatOf(lease).Submit(req, http.RequestAborted);

@@ -15,6 +15,20 @@ Studio KV cache Auto (#1056, docs/studio.md): the load panel and *Settings* offe
   `f8e4m3_b32` as with `serve` and the CLI (#1023). Saved explicit choices stay. Estimates size Auto with the type the model gets, and a loaded
   model's line shows the type it built.
 
+NVFP4 MoE experts on CUDA (#1107, docs/benchmarks.md section 346): the down projection (with the router weights or expert bias rows in its
+  store) runs on the grouped FP4 GEMM instead of the dequantizing `gemm_cm2`, and prompt batches use 128-row routing tiles.
+  Qwen3-30B-A3B-NVFP4 on an RTX PRO 6000: 2,048-row prompt step 70.9 → 43.3 ms, prefill 1.07-1.11x of vLLM's CUTLASS backend (was 0.68-0.85x).
+
+Qwen2.5-Omni talker (#1028, docs/model-support.md section 45.4): a release folder's `talker.*` opens from the path `<folder>/talker`
+  (`Qwen25OmniTalkerImporter`, format `qwen25-omni-talker`) as `qwen25_omni_talker`; `Qwen25OmniTalker` turns the thinker's hidden states and input
+  embeddings into the codec codes token2wav (#870) decodes (teacher-forced and greedy codes equal to transformers). `TorchCheckpointFile` also returns
+  the integers stored beside the tensors (`Integers`), and `PackageTools.Convert` accepts a path an importer claims without a file of its own.
+  Not yet wired into chat speech output (#1029).
+
+Studio read aloud while generating (#1059): with *Read answers aloud* on, the chat speaks each answer sentence by sentence while it is still
+  generated (`SpeakableSentences` into one streamed playback; Stop or the next answer ends it) and prefers a chat model's own voice
+  (`ModelCapabilities.SpeechOutput`) to the chosen text-to-speech model.
+
 Speech usage (#1038, docs/serving-multitenant.md "Usage and metrics"): `SharplightUsage.InputAudioSeconds` / `OutputAudioSeconds` report the audio of
   speech requests (transcriptions and translations: the upload; `/v1/audio/speech` and spoken chat answers: the generated speech; conversations: the
   recording in and the reply out; the live transcription / conversation WebSockets when the socket ends), also as the `sharplight.server.audio` counter.

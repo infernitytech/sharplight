@@ -72,6 +72,20 @@ public sealed unsafe class ZipCheckpointTests : IDisposable
         Assert.Equal(["layer.weight"], file.Tensors.Keys);
     }
 
+    /// <summary>Integers beside the tensors (Qwen2.5-Omni's spk_dict.pt: <c>{name: {"bos_token": int, "cond": tensor}}</c>) come back by dotted key.</summary>
+    [Fact]
+    public void ReturnsTheIntegersBesideTheTensors()
+    {
+        var pickle = new PickleBuilder().Proto(2).Raw((byte)'}')
+            .Text("Chelsie").Raw((byte)'}').Text("bos_token").Int(151872).SetItem().Tensor("cond", "FloatStorage", "0", 2, 0, [2], [1]).SetItem()
+            .Text("Ethan").Raw((byte)'}').Text("bos_token").Int(7).SetItem().Text("flag").Raw(0x88).SetItem().SetItem()
+            .Stop().ToArray();
+        string path = CheckpointFiles.WriteZip(_dir, pickle, ("0", CheckpointFiles.Floats(1, 2)));
+        using var file = TorchCheckpointFile.Open(path);
+        Assert.Equal(["Chelsie.cond"], file.Tensors.Keys);
+        Assert.Equal(new Dictionary<string, long> { ["Chelsie.bos_token"] = 151872, ["Ethan.bos_token"] = 7 }, file.Integers);
+    }
+
     [Fact]
     public void RejectsAFileThatIsNotACheckpoint()
     {
