@@ -8,8 +8,8 @@ using Sharplight.Tensors;
 namespace Sharplight.Architectures;
 
 /// <summary>
-/// Mask2Former universal segmentation (canonical arch <c>mask2former</c>) as a semantic segmenter: a Swin (<see cref="SwinBackbone"/>) or ResNet backbone
-/// (<see cref="ResNetBackbone"/>, batch norms folded; <c>backbone.type</c> <c>resnet</c>, #790), the pixel decoder
+/// Mask2Former universal segmentation (canonical arch <c>mask2former</c>) as a semantic segmenter: a Swin (<see cref="SwinBackbone"/>), ResNet
+/// (<see cref="ResNetBackbone"/>, batch norms folded; <c>backbone.type</c> <c>resnet</c>, #790) or DiNAT backbone (<see cref="DinatBackbone"/>, <c>dinat</c>, #971), the pixel decoder
 /// (1x1 projections with group norm of the three coarsest stages, a multi-scale deformable-attention encoder with sine positions and level embeddings, one FPN
 /// level that adds the upsampled stride-8 map to the stride-4 stage, and the mask projection), and the masked-attention transformer decoder (learned queries;
 /// each layer cross-attends to one level in turn, restricted to the pixels where the previous layer's mask is above 0.5, then self-attends and runs its MLP;
@@ -20,9 +20,10 @@ namespace Sharplight.Architectures;
 /// class logits and mask logits, from which <c>Sharplight.Vision.IUniversalSegmenter</c> does transformers' instance and panoptic post-processing on the host.
 /// </summary>
 /// <remarks>
-/// Hyper-parameters (<c>mask2former.*</c>): <c>image_size</c>, <c>backbone.type</c> (<c>swin</c>, the default, or <c>resnet</c>), for Swin <c>backbone.embed_dim</c>,
+/// Hyper-parameters (<c>mask2former.*</c>): <c>image_size</c>, <c>backbone.type</c> (<c>swin</c>, the default, <c>resnet</c> or <c>dinat</c>), for Swin <c>backbone.embed_dim</c>,
 /// <c>backbone.depths</c>, <c>backbone.head_counts</c>, <c>backbone.window</c>, <c>backbone.norm_eps</c>, for ResNet <c>backbone.depths</c>, <c>backbone.bottleneck</c>,
-/// <c>backbone.stride_in_first_conv</c> (transformers' <c>downsample_in_bottleneck</c>), <c>hidden_size</c> (feature size of the pixel decoder and the decoder, equal), <c>mask_feature_size</c>, <c>head_count</c>,
+/// <c>backbone.stride_in_first_conv</c> (transformers' <c>downsample_in_bottleneck</c>), for DiNAT <c>backbone.embed_dim</c>, <c>backbone.depths</c>,
+/// <c>backbone.head_counts</c>, <c>backbone.kernel_size</c>, <c>backbone.dilations</c> (as <c>dinat.dilations</c>), <c>backbone.norm_eps</c>, <c>hidden_size</c> (feature size of the pixel decoder and the decoder, equal), <c>mask_feature_size</c>, <c>head_count</c>,
 /// <c>pixel.layer_count</c>, <c>pixel.ffn_hidden_size</c>, <c>pixel.point_count</c>, <c>decoder.layer_count</c> (the masked-attention layers, transformers'
 /// <c>decoder_layers</c> - 1), <c>decoder.ffn_hidden_size</c>, <c>query_count</c>; canonical keys <see cref="CanonicalKeys.ClassifierLabels"/> (without the null class)
 /// and <see cref="CanonicalKeys.ImageProcessor"/>. Weights: the backbone's under <c>backbone.</c>; <c>pixel.input_proj.{l}.{conv,norm}</c> (l = 0 is the coarsest
@@ -158,7 +159,14 @@ internal sealed class Mask2FormerAdapter : IModelAdapter
             var b = _b;
             var pixels = b.Input("pixels", InputRole.Media, DataType.F32, new Shape(1, 3, _size, _size));
             Value[] stages;
-            if (_src.Arch("backbone.type", "swin") == "resnet")
+            string backboneType = _src.Arch("backbone.type", "swin");
+            if (backboneType == "dinat")
+            {
+                var backbone = new DinatBackbone(b, _k, "backbone.", _src.Arch<int>("backbone.embed_dim"), Ints(_src, "backbone.depths"), Ints(_src, "backbone.head_counts"),
+                    _src.Arch("backbone.kernel_size", 7), DinatClassifierAdapter.ParseDilations(_src.Arch<string>("backbone.dilations")), _src.Arch("backbone.norm_eps", 1e-5f));
+                stages = backbone.FeatureMaps(pixels);
+            }
+            else if (backboneType == "resnet")
             {
                 stages = ResNetBackbone.Build(b, pixels, new ResNetOptions("backbone.", Ints(_src, "backbone.depths"), _src.Arch("backbone.bottleneck", true), DeepStem: false,
                     AvgDownsample: false, StrideOnFirst1x1: _src.Arch("backbone.stride_in_first_conv", false)));

@@ -117,6 +117,8 @@ public sealed class PhoneAllocationLimitTests
         TestContext.Current.TestOutputHelper?.WriteLine(report.ToString());
         Assert.True(smallOverLimit.Count == 0, string.Join("\n", smallOverLimit));
         Assert.True(autoArenaOverLimit.Count == 0, "the automatic rows per pass exceed the largest allocation:\n" + string.Join("\n", autoArenaOverLimit));
+        // The arena estimate tracks the lowered arena (#1153): the automatic choice is the automatic maximum, not the 512 floor.
+        Assert.All(automaticRows, l => Assert.Contains($"Rows per forward pass: {LlmModel.AutomaticMaxBatchTokens} ", l, StringComparison.Ordinal));
     }
 
     /// <summary>The buffers of every compiled segment of the decoder (main and context pass); the arena is shared by name, the largest counts.</summary>

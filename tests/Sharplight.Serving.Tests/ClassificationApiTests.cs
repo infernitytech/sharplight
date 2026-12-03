@@ -333,4 +333,8 @@ public sealed class ClassificationApiTests : IAsyncLifetime
         var (status, _) = await Post("/v1/classify/entities", """{"model":"nope","input":"a","labels":["a"]}""");
         Assert.Equal(HttpStatusCode.NotFound, status);
     }
+
+    [Fact]
+    public void EntityExtractionUsageIsNamedClassifyEntities()
+        => Assert.Equal(SharplightApiNames.ClassifyEntities, SharplightApiNames.Of("/tenant/{id}/v1/classify/entities"));
 }

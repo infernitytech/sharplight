@@ -15,6 +15,12 @@ OpenAI Responses API (#1007, docs/api-overview.md "OpenAI Responses API"): `POST
   `text.format`, `reasoning.effort`; stateless (`previous_response_id` refused). Studio's *Coding tools* now configures Codex CLI with
   `wire_api = "responses"`, and the Server page lists the endpoint.
 
+Activation estimate (#1153, docs/hardware.md "Activations and states are not split"): `ModelFootprint.ActivationBytes` (`EstimateFootprint`,
+  fits, automatic rows per pass) counts the liveness-packed arena the GPU lowerings allocate (1.1-1.25x it on Vulkan / Metal / CUDA profiles)
+  instead of four largest outputs, and the automatic rows per pass count one logits row per slot. Phones and other 1 GiB-allocation devices get
+  2048 automatic rows per pass instead of 512, and the rows-per-pass choice no longer counts GiBs of logits that no decoder allocates
+  (Gemma 3 1B at 2048 rows: 8.3 GiB of estimated activations against a 207 MiB arena).
+
 `ImageInput` → `RgbImage` (#1092, API review area 13): the RGB image type of the task layer is also the type of results, so it is named
   for what it is; `PlanarImage`'s converters are `RgbImage.FromPlanar` / `ToPlanar` (docs/migration.md "0.5 → 0.6").
 
