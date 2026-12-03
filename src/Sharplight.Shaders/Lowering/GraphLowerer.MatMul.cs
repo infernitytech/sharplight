@@ -457,7 +457,7 @@ internal sealed partial class GraphLowerer
         // a nonlinear epilogue).
         // NVFP4 pairs on the block-scaled FP4 MMA: one dual FP4 GEMM with the group in its store.
         var fp4Dual = dualFp8 ? _ => false : EmitDualFp4Gemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
-            a.Inputs[0], x, xStride, rowsPerLead, weightA, weightB, y, N, K, DualEpilogueCudaSource(a, bNode, group, output));
+            a.Inputs[0], x, xStride, rowsPerLead, weightA, weightB, y, N, K, DualEpilogueCudaSource(a, bNode, group, output), output);
         Func<long, bool> nativeDual = _ => false;
         if (!dualFp8 && library && NativeGemmF16 && DualEpilogueCudaSource(a, bNode, group, output) is { } f16Epilogue)
         {

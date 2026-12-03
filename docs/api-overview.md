@@ -1186,6 +1186,9 @@ routes, `/v1/audio/speech` and chat `audio.voice` then use only that library, so
 the bounds before the model pass and again at the save, and answers 409 `voice_library_full`. With a request library, chat models whose own voice keeps its
 voices in the model's library (MiniCPM-o 4.5, shared by every request of the model) take no voices (400). Usage is reported as `audio.voices`
 (`SharplightApiNames.AudioVoices`, all three routes); a creation carries the recording as input audio once the model has taken the voice.
+`SharplightRequestContext.SavedVoicesDisabled` (#1225) turns saved voices off for a request: the three routes are 404 and `/v1/audio/speech` / chat
+`audio.voice` resolve no saved names, also not from the application's library (`VoiceLibrary = null` alone falls back to it). A chat model's own voice
+(MiniCPM-o 4.5) still speaks the voices of its model library.
 
 ### Spoken conversation over HTTP
 

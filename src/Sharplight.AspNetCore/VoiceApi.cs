@@ -26,11 +26,14 @@ internal static class VoiceApi
 {
     /// <summary>
     /// The request's voice library (<see cref="SharplightRequestContext.VoiceLibrary"/>), else the host's, or <see langword="null"/> when there is neither (no storage
-    /// layout is registered).
+    /// layout is registered) or the request has saved voices off (<see cref="SharplightRequestContext.SavedVoicesDisabled"/>, #1225).
     /// </summary>
     public static VoiceLibrary? Library(HttpContext http)
-        => RequestLibrary(http) ?? http.RequestServices.GetService<VoiceLibrary>()
-            ?? (http.RequestServices.GetService<StorageLayout>() is { } storage ? new VoiceLibrary(storage) : null);
+        => SavedVoicesDisabled(http) ? null
+            : RequestLibrary(http) ?? http.RequestServices.GetService<VoiceLibrary>()
+                ?? (http.RequestServices.GetService<StorageLayout>() is { } storage ? new VoiceLibrary(storage) : null);
+
+    private static bool SavedVoicesDisabled(HttpContext http) => SharplightRequestFeature.Of(http)?.Context.SavedVoicesDisabled == true;
 
     private static VoiceLibrary? RequestLibrary(HttpContext http) => SharplightRequestFeature.Of(http)?.Context.VoiceLibrary;
 
@@ -168,7 +171,8 @@ internal static class VoiceApi
     }
 
     private static VoiceLibrary RequireLibrary(HttpContext http)
-        => Library(http) ?? throw new ApiException(501, "invalid_request_error", "This server keeps no saved voices (no storage layout is registered: services.AddSharplightStorage()).");
+        => SavedVoicesDisabled(http) ? throw new ApiException(404, "invalid_request_error", "This endpoint does not offer saved voices.", "not_found")
+            : Library(http) ?? throw new ApiException(501, "invalid_request_error", "This server keeps no saved voices (no storage layout is registered: services.AddSharplightStorage()).");
 
     private static async Task Guarded(HttpContext http, Func<Task> handle)
     {
