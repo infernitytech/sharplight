@@ -41,8 +41,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
 - KV cache type from the checkpoint (#1023, docs/kv-cache.md 2.4): `general.kv_cache_quantization` (`fp8` from ModelOpt `kv_cache_quant_algo` /
   compressed-tensors `kv_cache_scheme`) makes `ArchitectureCatalog.WithCheckpointKvCache` build `f8e4m3_b32` caches when the load sets no type
   (`AdapterOptions.RequireKvCacheType` false). Front ends must pass null, not "f16", for "the model's default" (CLI `--kv-type` has no default value now).
-  ITL tail (#1024, §339): in the closed loop vLLM's p99 is low because it prefills a whole wave (8,192-row steps) and its streams stay in
-  step; judge scheduling changes on both the closed loop and Poisson arrivals (`RATES`), `bench/results/s339/sweep.sh` + `pareto.py`.
+  ITL tail (#1024, §340): in the closed loop vLLM's p99 is low because it prefills a whole wave (8,192-row steps) and its streams stay in
+  step; judge scheduling changes on both the closed loop and Poisson arrivals (`RATES`), `bench/results/s340/sweep.sh` + `pareto.py`.
   `EngineOptions.MaxInterTokenLatency` (`InferenceEngine.LatencyBound`) caps steps on `_cost` / `_tiles` predictions; it must stay off by
   default (closed-loop throughput at 64 streams -11 to -20 %).
 

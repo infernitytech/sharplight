@@ -49,4 +49,13 @@ public sealed record ImageGenerationCapabilities
     /// ControlNets.
     /// </summary>
     public IReadOnlyList<int> ControlModes { get; init; } = [];
+
+    /// <summary>
+    /// Whether the loaded ControlNet is an inpainting ControlNet (alimama-creative/SD3-Controlnet-Inpainting: its condition carries a mask
+    /// channel): it takes the request's <see cref="ImageGenerationRequest.Image"/> and <see cref="ImageGenerationRequest.Mask"/> (white:
+    /// regenerate) as its condition and the run starts from noise. A control image is refused; one <see cref="ControlCondition"/> that repeats
+    /// the request's <see cref="ImageGenerationRequest.Image"/> (the same instance) sets the ControlNet's scale and step range. A front end
+    /// offers the image and mask inputs for it instead of a control image.
+    /// </summary>
+    public bool SupportsInpaintingControl { get; init; }
 }

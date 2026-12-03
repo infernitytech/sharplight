@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pareto tables of docs/benchmarks.md section 339 (#1024) from bench/results/s339/<pass>/<variant>/serve_<engine>_<model>_c<N>_r<R>.json.
+"""Pareto tables of docs/benchmarks.md section 340 (#1024) from bench/results/s340/<pass>/<variant>/serve_<engine>_<model>_c<N>_r<R>.json.
 Per model and concurrency: medians over the rounds of tok/s, TTFT p50 / p95 and ITL p50 / p95 / p99 for every variant, the variant's
 ITL p99 and TTFT p50 over vLLM's, and '*' on the variants no other variant beats on both TTFT p50 and ITL p99.
 usage: pareto.py <pass dir> [<pass dir> ...]   (several passes: rounds of the same variant are pooled)"""

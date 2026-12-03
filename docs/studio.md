@@ -776,7 +776,7 @@ without its second text encoder, fails on load naming what is missing; a `.slm` 
 
 ![Image](images/studio/studio-image.png)
 
-*ControlNet* (#722). SD 1.x / 2.x / XL and FLUX.1 models take a ControlNet, which steers the picture by a control image (an edge map,
+*ControlNet* (#722). SD 1.x / 2.x / XL, SD3 and FLUX.1 models take a ControlNet, which steers the picture by a control image (an edge map,
 depth map, pose skeleton, ... as the ControlNet was trained on). The library recognizes ControlNets as add-ons (kind `controlnet`, not
 runnable on their own, like LoRAs): diffusers `ControlNetModel` / `FluxControlNetModel` folders (`config.json` naming a ControlNet class),
 `.safetensors` files by their tensor names (diffusers `controlnet_cond_embedding.*` + `controlnet_mid_block.*`, the original
@@ -795,6 +795,10 @@ A steered image's gallery sidecar records the ControlNet (`GalleryEntry.ControlN
 (`ControlNet 0: "Model: canny, Weight: 0.7, Guidance Start: 0, Guidance End: 0.5"`). *Reuse settings* chooses that ControlNet again
 (*Apply* reloads when the model has another one) and puts the stored control image back; a missing ControlNet or control image is named
 in the notice, and an image made without a control image clears it.
+An inpainting ControlNet (`ImageGenerationCapabilities.SupportsInpaintingControl`: SD3's alimama-creative/SD3-Controlnet-Inpainting; #986) takes
+no control image: the page hides that input, says so in a caption and changes the *Mask* hint; choosing an *Input image* and a *Mask*
+runs the ControlNet on them (the run starts from noise, so *Strength* is hidden, and *Control scale* / *start* / *end* show). Its
+gallery sidecar records the ControlNet without a control image, and *Reuse settings* clears the control image without a notice.
 
 *Viewer.* The result is shown in a zoom and pan viewer (`ImageViewer`, shared control `ZoomPanView`): the mouse wheel and a pinch
 zoom around the pointer, dragging pans, a double click toggles fit and 100 %, the buttons give zoom out, zoom in, Fit and 100 %,
