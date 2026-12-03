@@ -208,7 +208,7 @@ public class TinyQwenVlImageTests
     }
 
     // Whether the F32 vpm.embeddings.patch_embedding.weight of a single-file safetensors checkpoint holds only values f16 represents exactly.
-    private static bool PatchKernelIsF16(string path)
+    internal static bool PatchKernelIsF16(string path)
     {
         using var file = File.OpenRead(path);
         using var reader = new BinaryReader(file);

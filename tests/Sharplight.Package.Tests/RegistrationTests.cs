@@ -125,6 +125,32 @@ public class RegistrationTests
         Assert.Contains("services.AddGgufImporter()", error.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>#1054: checkpoint folders are recognised by their layout (diffusers' model_index.json before a plain config.json).</summary>
+    [Theory]
+    [InlineData("config.json", "services.AddHuggingFaceImporter()")]
+    [InlineData("model_index.json", "services.AddDiffusersImporter()")]
+    public void MissingFolderImporter_IsNamed(string marker, string registration)
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(dir.File(marker), "{}");
+        using var provider = new ServiceCollection().AddGgufImporter().BuildServiceProvider();
+        var error = Assert.Throws<NotSupportedException>(() => provider.GetRequiredService<ModelImporterCatalog>().Open(dir.Path));
+        Assert.Contains(registration, error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A file of no well-known format keeps the plain message.</summary>
+    [Fact]
+    public void UnknownFormat_HasNoHint()
+    {
+        using var dir = new TempDir();
+        string path = dir.File("notes.txt");
+        File.WriteAllText(path, "hello");
+        using var provider = new ServiceCollection().AddGgufImporter().BuildServiceProvider();
+        var error = Assert.Throws<NotSupportedException>(() => provider.GetRequiredService<ModelImporterCatalog>().Open(path));
+        Assert.StartsWith($"No registered importer can open '{path}'. Registered formats: gguf", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("register its importer", error.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>When the format's importer is registered but rejects the file, the message does not suggest registering it.</summary>
     [Fact]
     public void RegisteredImporter_IsNotSuggested()

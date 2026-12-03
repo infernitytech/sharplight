@@ -68,8 +68,15 @@ public class MappingTests
         string dir = Path.Combine(home, "models/hf", name);
         string mmproj = Path.Combine(home, "models/gguf", $"mmproj-{name}-f32.gguf");
         Assert.SkipUnless(File.Exists(Path.Combine(dir, "model.safetensors")) && File.Exists(mmproj), $"{name} or its mmproj not available");
+        AssertNotStale141(name, dir);
         CompareMiniCpmVTowers(dir, mmproj, textScaledInGguf);
     }
+
+    // #141's tiny 4.5 / 2.5 HF checkpoints hold the patch kernel at f32 values the mmproj rounds to f16 (max diff ~1.2e-4); #172 re-uploaded them
+    // rounded. Name the stale extract instead of failing on the diff (#1037).
+    private static void AssertNotStale141(string name, string dir) =>
+        Assert.True(name is not ("tiny-random-minicpmv4_5" or "tiny-random-minicpmv2_5") || TinyQwenVlImageTests.PatchKernelIsF16(Path.Combine(dir, "model.safetensors")),
+            $"{name}: stale #141 checkpoint (patch kernel not at f16 values); re-extract artifact models/tiny-minicpmv-resampler-assets-issue-172.tar.gz into ~/models");
 
     private static void CompareMiniCpmVTowers(string dir, string mmproj, bool textScaledInGguf)
     {
@@ -128,6 +135,7 @@ public class MappingTests
         string source = Path.Combine(home, "models/hf/tiny-random-minicpmv4_5");
         string mmproj = Path.Combine(home, "models/gguf/mmproj-tiny-random-minicpmv4_5-f32.gguf");
         Assert.SkipUnless(File.Exists(Path.Combine(source, "model.safetensors")) && File.Exists(mmproj), "tiny-random-minicpmv4_5 or its mmproj not available");
+        AssertNotStale141("tiny-random-minicpmv4_5", source);
         string dir = Directory.CreateTempSubdirectory("minicpmo-").FullName;
         try
         {
