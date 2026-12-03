@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 namespace Sharplight.Hub.Catalog;
 
 /// <summary>A model of the verified catalog: what it is, how it was verified and the pinned files of each of its variants.</summary>
@@ -54,8 +56,8 @@ public sealed record CatalogEntry
     /// </summary>
     public string? LicenseNotice { get; init; }
 
-    /// <summary>Its rows in the generated tables of docs/compatible-models.md.</summary>
-    public IReadOnlyList<CatalogDocRow> Doc { get; init; } = [];
+    /// <summary>Its rows in the generated tables of docs/compatible-models.md, kept as written (only the catalog tool reads them).</summary>
+    public JsonArray? Doc { get; init; }
 
     /// <summary>Whether Studio offers it for download: verified or partial, with at least one variant.</summary>
     public bool IsInstallable => Variants.Count > 0 && Level is CatalogLevel.Verified or CatalogLevel.Partial;

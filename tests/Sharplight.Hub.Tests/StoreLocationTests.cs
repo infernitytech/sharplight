@@ -74,17 +74,17 @@ public sealed class StoreLocationTests : IDisposable
     }
 
     [Fact]
-    public void PreviousStores_IncludeTheFoldersOfEarlierVersions()
+    public void PreviousStores_AreTheSystemAndThePortableStore()
     {
         var layout = StorageLayout.Create(StorageMode.System, null, Environment);
-        var legacy = new ModelStore(Path.Combine(App, "data"));   // earlier versions kept models directly in data/ next to the executable
-        Add(legacy, "owner/model", "Q8_0");
+        var portable = new ModelStore(Path.Combine(App, "data", "models"));
+        Add(portable, "owner/model", "Q8_0");
 
         var candidates = ModelStore.PreviousStoreCandidates(layout, User);
         var previous = ModelStore.FindPreviousStore(ModelStore.Resolve(null, null, null, layout, User).Root, candidates);
 
-        Assert.Equal([User, Path.Combine(App, "data", "models"), Path.Combine(App, "data"), Path.Combine(App, "models")], candidates);
-        Assert.Equal(legacy.Root, previous?.Root);
+        Assert.Equal([User, Path.Combine(App, "data", "models")], candidates);
+        Assert.Equal(portable.Root, previous?.Root);
     }
 
     [Fact]
@@ -132,9 +132,11 @@ public sealed class StoreLocationTests : IDisposable
         Assert.Equal(2, source.List().Count);
         Assert.Equal("weights", File.ReadAllText(Path.Combine(destination.GetModelDirectory("owner/a", "Q8_0"), ModelStore.PackageFileName)));
 
-        var lines = new List<string>();
-        Assert.Equal(0, ModelStoreTransfer.Transfer(source, destination, move: true, lines.Add));
-        Assert.All(lines, line => Assert.Contains("skipped", line, StringComparison.Ordinal));
+        var logger = new ListLogger();
+        Assert.Equal(0, ModelStoreTransfer.Transfer(source, destination, move: true, logger));
+        Assert.Equal(2, logger.Lines.Count);
+        Assert.All(logger.Lines, line => Assert.Contains("skipped", line, StringComparison.Ordinal));
+        Assert.All(logger.Levels, level => Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Information, level));
 
         var moved = new ModelStore(_directory.Combine("moved"));
         Assert.Equal(2, ModelStoreTransfer.Transfer(source, moved, move: true));

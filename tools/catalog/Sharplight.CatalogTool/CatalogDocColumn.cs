@@ -1,7 +1,7 @@
-namespace Sharplight.Hub.Catalog;
+namespace Sharplight.CatalogTool;
 
 /// <summary>A column of a generated documentation table.</summary>
-public sealed record CatalogDocColumn
+internal sealed record CatalogDocColumn
 {
     /// <summary>
     /// The cell source: <c>model</c>, <c>repositories</c>, <c>formats</c>, <c>providers</c>, <c>verification</c>, <c>notes</c>,

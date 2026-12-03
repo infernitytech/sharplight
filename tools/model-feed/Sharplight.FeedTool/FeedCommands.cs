@@ -271,7 +271,7 @@ internal sealed class FeedCommands
     {
         using var http = new HttpClient();
         var client = Client(result, http);
-        var problems = await FeedVerifier.VerifyAsync(client, result.GetValue(_files), Console.WriteLine, cancellationToken).ConfigureAwait(false);
+        var problems = await FeedVerifier.VerifyAsync(client, result.GetValue(_files), LineLogger.Console, cancellationToken).ConfigureAwait(false);
         foreach (var problem in problems)
         {
             Console.Error.WriteLine($"problem: {problem}");
@@ -286,7 +286,7 @@ internal sealed class FeedCommands
         using var http = new HttpClient();
         var prefix = result.GetValue(_filter);
         Func<string, bool>? filter = prefix is null ? null : id => id.StartsWith(prefix, StringComparison.Ordinal);
-        var copied = await FeedMirror.CopyAsync(Client(result, http), result.GetValue(_out)!, filter, Console.WriteLine, cancellationToken).ConfigureAwait(false);
+        var copied = await FeedMirror.CopyAsync(Client(result, http), result.GetValue(_out)!, filter, LineLogger.Console, cancellationToken).ConfigureAwait(false);
         Console.WriteLine($"Mirrored {copied} package file(s) to {result.GetValue(_out)}");
         return 0;
     }

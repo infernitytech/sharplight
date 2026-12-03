@@ -52,20 +52,6 @@ public static partial class CatalogValidator
             problems.Add($"updated '{catalog.Updated}' is not a yyyy-MM-dd date");
         }
 
-        var sections = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var section in catalog.DocSections)
-        {
-            if (!sections.Add(section.Id))
-            {
-                problems.Add($"doc section {section.Id} is defined twice");
-            }
-
-            if (section.Columns.Count == 0 || section.Columns.Select(column => column.Key).Distinct().Count() != section.Columns.Count)
-            {
-                problems.Add($"doc section {section.Id} needs distinct columns");
-            }
-        }
-
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in catalog.Entries)
         {
@@ -74,13 +60,13 @@ public static partial class CatalogValidator
                 problems.Add($"entry id {entry.Id} is used twice");
             }
 
-            ValidateEntry(entry, sections, problems);
+            ValidateEntry(entry, problems);
         }
 
         return problems;
     }
 
-    private static void ValidateEntry(CatalogEntry entry, HashSet<string> sections, List<string> problems)
+    private static void ValidateEntry(CatalogEntry entry, List<string> problems)
     {
         void Problem(string text) => problems.Add($"{entry.Id}: {text}");
         if (!IdPattern().IsMatch(entry.Id))
@@ -127,11 +113,6 @@ public static partial class CatalogValidator
         if (roles.Any(list => list.Count != list.Distinct().Count()))
         {
             Problem("a variant fills a companion role twice");
-        }
-
-        foreach (var row in entry.Doc.Where(row => !sections.Contains(row.Section)))
-        {
-            Problem($"doc row names the unknown section {row.Section}");
         }
 
         var variantIds = new HashSet<string>(StringComparer.Ordinal);

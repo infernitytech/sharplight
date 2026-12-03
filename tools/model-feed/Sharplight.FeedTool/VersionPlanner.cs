@@ -60,7 +60,7 @@ internal static class VersionPlanner
             Ratings = reference.Ratings,
             Provenance = manifest.Provenance is null ? null : manifest.Provenance with { Built = reference.Provenance?.Built, Converter = reference.Provenance?.Converter },
             Requirements = manifest.Requirements is null ? null : manifest.Requirements with { Engine = reference.Requirements?.Engine },
-        }, FeedJsonContext.Default.PackageManifest));
+        }));
 
     /// <summary>The manifest of the highest version stored in the feed (any channel), or <see langword="null"/>.</summary>
     /// <param name="feedFolder">The feed folder.</param>

@@ -20,7 +20,7 @@ internal interface ISettingsService
 
     /// <summary>
     /// A store that still holds models while <see cref="StoreRoot"/> has none and was not given by <c>--models-dir</c> or
-    /// <c>SHARPLIGHT_MODELS</c> (the system store, or the folder next to the app of earlier versions); null otherwise.
+    /// <c>SHARPLIGHT_MODELS</c> (the system store or the portable store); null otherwise.
     /// </summary>
     public string? FindPreviousStore();
 

@@ -1257,8 +1257,7 @@ refused with the reason when it is chosen; if it becomes unwritable later, Studi
 card says so.
 
 When the model store in effect is empty while another store has models, Studio offers once to keep using that store or to move or
-copy the models into the new one. The other store can be the system store, or the `data` folder next to the app where earlier
-versions kept them.
+copy the models into the new one. The other store can be the system store or the portable store.
 
 ## Architecture
 

@@ -434,6 +434,17 @@ the draft-head-else-n-gram fallback). `Sampler` stays public (`Sharplight.Import
   registration; transport classes public next to `FeedTransports.Create`; `FeedClient.Transport` / `StateKey`.
 - Done by #1062: `ModelStore.Resolve(string)` / `ResolveRoot(string)`, `FeedDigest`, `FeedClient.VerifyManifest`.
 
+Done in #1095 (migration.md "Sharplight.Hub" and "Sharplight.ModelFeed: publishing in its own package"). Publishing and signing moved
+to a new package `Sharplight.ModelFeed.Publishing` (same namespaces; `FeedPublisher`, `FeedMirror`, `FeedVerifier`, `PackageFileHasher`,
+`FeedSigningKey`), which the server's tests and `tools/model-feed` reference; `DetachedSignature`, `FeedTrust`, `FeedKeyFile`, `JwsHeader`
+became internal. `FeedJsonContext` is internal behind `FeedJson.Read<T>` / `Write<T>` (the server reads and writes `PackageManifest` and
+`FeedPackageSummary` that way). `FeedClient.Transport` / `StateKey` are internal; callers keep the transport they create
+(`FeedTransports.Create`, whose `HttpClient` is optional for folders). `IFeedTransport` and `PackageDownloader` stay public (Studio's
+caching transports, mirrors). Deviations: the store settings stay in Sharplight.Hub (they configure `ModelStore`; Core does not use
+them); the portable store candidate (`<portable root>/models`) stays with the system one; `ModelManifest.Directory` is `init` (not
+internal: Studio builds manifests in initializers); Studio's `HubService` keeps building its Hub objects per call (token and store root
+change with the settings) instead of `AddSharplightHub`, which the Hub sample uses.
+
 ### 17. Core internals sweep (#1096, low user impact, large surface)
 
 Mechanical `internal` (with `InternalsVisibleTo` where needed), ~1,500 public members less:

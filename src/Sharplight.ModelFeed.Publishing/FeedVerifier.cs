@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Sharplight.ModelFeed.Client;
 
 namespace Sharplight.ModelFeed.Publishing;
@@ -8,10 +9,10 @@ public static class FeedVerifier
     /// <summary>Verifies the feed behind <paramref name="client"/>.</summary>
     /// <param name="client">The feed client (its trust decides what is accepted).</param>
     /// <param name="packageFiles">Whether to read and hash every package file (all chunks and the whole file).</param>
-    /// <param name="log">Receives progress lines, or <see langword="null"/>.</param>
+    /// <param name="logger">Receives the index summary and one line per verified version, or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The problems found; empty when the feed is valid.</returns>
-    public static async Task<IReadOnlyList<string>> VerifyAsync(FeedClient client, bool packageFiles, Action<string>? log = null, CancellationToken cancellationToken = default)
+    public static async Task<IReadOnlyList<string>> VerifyAsync(FeedClient client, bool packageFiles, ILogger? logger = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(client);
         var problems = new List<string>();
@@ -25,7 +26,8 @@ public static class FeedVerifier
             return [$"index: {exception.Message}"];
         }
 
-        log?.Invoke($"Index sequence {snapshot.Index.Sequence}, {snapshot.Packages.Count} package(s), {snapshot.Models.Models.Count} model(s), expires {snapshot.Index.Expires:u}, {(snapshot.Verified ? "signed" : "unsigned")}");
+        logger?.LogInformation("Index sequence {Sequence}, {Packages} package(s), {Models} model(s), expires {Expires:u}, {Signed}",
+            snapshot.Index.Sequence, snapshot.Packages.Count, snapshot.Models.Models.Count, snapshot.Index.Expires, snapshot.Verified ? "signed" : "unsigned");
         problems.AddRange(await VerifyModelsAsync(client, snapshot, cancellationToken).ConfigureAwait(false));
         foreach (var summary in snapshot.Packages)
         {
@@ -40,7 +42,7 @@ public static class FeedVerifier
                         await VerifyFileAsync(client.Transport, manifest.Manifest, cancellationToken).ConfigureAwait(false);
                     }
 
-                    log?.Invoke($"  {summary.Id} {entry.Version}: ok{(entry.State.Yanked is not null ? " (yanked)" : "")}");
+                    logger?.LogInformation("  {Package} {Version}: ok{Yanked}", summary.Id, entry.Version, entry.State.Yanked is not null ? " (yanked)" : "");
                 }
             }
             catch (Exception exception) when (exception is FeedVerificationException or FeedFormatException or IOException or KeyNotFoundException)
