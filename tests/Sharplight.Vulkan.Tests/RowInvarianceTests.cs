@@ -239,7 +239,7 @@ public sealed class RowInvarianceTests
         var single = outputs[..rows];
         // The transposed subgroup sums of the split-K matvecs equal the driver's own sums (#510), and the integer-dot matvec's aligned loads
         // change no value (#517).
-        foreach (string feature in new[] { Runtime.DeviceFeatures.SubgroupSumTree, Runtime.DeviceFeatures.AlignedVectorLoads })
+        foreach (string feature in new[] { Runtime.DeviceFeatures.SubgroupSumTree, Runtime.DeviceFeatures.AlignedVectorLoads, Runtime.DeviceFeatures.AlignedSkinnyLoads })
         {
             if (!againstPlain || !Gpu.Device!.Info.Features.Contains(feature))
             {

@@ -33,7 +33,10 @@ internal sealed class CodebookWeight
     {
         CheckLayout(name);
         var source = new CodebookWeightSource(this);
-        return new WeightInfo { Name = name, Type = Codebooks.Type, Shape = DenseShape, Source = source, Codebook = this };
+        var dense = new WeightInfo { Name = name, Type = Codebooks.Type, Shape = DenseShape, Source = source, Codebook = this };
+        // The load may run the products on this weight instead of the codes (integrated GPUs, #630).
+        Graph.Optimization.CodebookDensification.Remember(Codes, dense);
+        return dense;
     }
 
     /// <summary>The dense shape [N, K].</summary>

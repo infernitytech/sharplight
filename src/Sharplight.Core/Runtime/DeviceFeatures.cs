@@ -70,9 +70,14 @@ public static class DeviceFeatures
     public const string SubgroupSumTree = "subgroup_sum_tree";
     /// <summary>
     /// The driver's compiler splits 16-byte vector loads that declare only their element's alignment, and kernels that declare the 16 bytes
-    /// are measured to gain (NVIDIA Blackwell on Vulkan, #517); which kernels do is up to the lowering.
+    /// are measured to gain (NVIDIA Ada and Blackwell on Vulkan, #517 / #626); which kernels do is up to the lowering.
     /// </summary>
     public const string AlignedVectorLoads = "aligned_vector_loads";
+    /// <summary>
+    /// With <see cref="AlignedVectorLoads"/>: the E4M3 skinny GEMM declares the 16 bytes too, measured to gain on NVIDIA Blackwell on Vulkan
+    /// (#517, benchmarks §287) and to lose 0.4-1.8 % on the RTX 4090 (#626, benchmarks §380).
+    /// </summary>
+    public const string AlignedSkinnyLoads = "aligned_skinny_loads";
     /// <summary>
     /// The chunked scan's state pass splits its accumulators in registers (<c>REG_SPLIT</c>) on 16-column plans too, not only from 32 columns:
     /// measured faster there (NVIDIA Blackwell on Vulkan, #556, benchmarks §308: state pass -4 ... -15 %; slower on the RTX 4090, §229).
@@ -258,7 +263,7 @@ public static class DeviceFeatures
     public const string WindowKv = "window_kv";
 
     /// <summary>Every feature name defined here.</summary>
-    public static IReadOnlyList<string> All { get; } = [MemoryBudget, HostMemoryImport, KernelBinaries, ChannelsLast, PagedKv, WindowKv, MatrixF16, MatrixF16Small, MatrixTensorOps, MatrixBF16, MatrixInt8, MatrixFp8, MatrixWorkgroup, MatrixMmaLayout, Float16, BFloat16, Float8, IntDot, SubgroupOps, SubgroupSumTree, AlignedVectorLoads, SubgroupSizeControl, LibraryGemm, NativeGemmFp8, NativeGemmF16, NativeGemmMoe, NativeGemmKQuant, NativeGemmInt8, NativeGemmInt8Preferred, NativeAttention, TensorCopies, BlockScaledFp8, BlockScaledFp4, RegisterReallocation, LaunchGraphs, DependentLaunches];
+    public static IReadOnlyList<string> All { get; } = [MemoryBudget, HostMemoryImport, KernelBinaries, ChannelsLast, PagedKv, WindowKv, MatrixF16, MatrixF16Small, MatrixTensorOps, MatrixBF16, MatrixInt8, MatrixFp8, MatrixWorkgroup, MatrixMmaLayout, Float16, BFloat16, Float8, IntDot, SubgroupOps, SubgroupSumTree, AlignedVectorLoads, AlignedSkinnyLoads, SubgroupSizeControl, LibraryGemm, NativeGemmFp8, NativeGemmF16, NativeGemmMoe, NativeGemmKQuant, NativeGemmInt8, NativeGemmInt8Preferred, NativeAttention, TensorCopies, BlockScaledFp8, BlockScaledFp4, RegisterReallocation, LaunchGraphs, DependentLaunches];
 
     /// <summary>
     /// Features disabled process-wide through the environment variable <c>SHARPLIGHT_DISABLE_FEATURES</c>

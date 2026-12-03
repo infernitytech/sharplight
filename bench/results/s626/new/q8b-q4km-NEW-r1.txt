@@ -1,0 +1,14 @@
+device: vulkan:0 NVIDIA GeForce RTX 4090 (DiscreteGpu, 24564 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 4096 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 40 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 12.7 | 492 / 401 | 6.13 / 6.15, 6.05; mean 6.16 ± 0.04 |
+| 2 | 9.5 | 546 / 401 | 6.46 / 6.49, 6.38; mean 6.52 ± 0.08 |
+| 3 | 9.0 | 546 / 401 | 7.29 / 7.35, 7.24; mean 7.36 ± 0.05 |
+| 4 | 9.4 | 546 / 401 | 7.44 / 7.48, 7.38; mean 7.50 ± 0.06 |
+| 5 | 12.2 | 546 / 401 | 10.72 / 10.75, 10.65; mean 10.75 ± 0.02 |
+| 8 | 12.8 | 546 / 401 | 11.23 / 11.26, 11.17; mean 11.26 ± 0.02 |
+| 16 | 12.4 | 546 / 401 | 8.16 / 8.20, 8.07; mean 8.22 ± 0.09 |
+| 32 | 13.0 | 546 / 401 | 9.86 / 9.98, 9.76; mean 9.99 ± 0.09 |
+| 64 | 18.9 | 546 / 401 | 16.57 / 16.79, 16.46; mean 16.78 ± 0.12 |

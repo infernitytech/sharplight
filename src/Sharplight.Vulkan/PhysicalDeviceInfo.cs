@@ -368,12 +368,14 @@ internal sealed unsafe class PhysicalDeviceInfo
         if (ada || blackwell)
         {
             feats.Add(DeviceFeatures.SubgroupSumTree);
+            // 16-byte-aligned matvec loads: Blackwell (#517, benchmarks §287) and Ada (#626, benchmarks §380).
+            feats.Add(DeviceFeatures.AlignedVectorLoads);
         }
 
         if (blackwell)
         {
-            // Measured there only too (#517, benchmarks §287).
-            feats.Add(DeviceFeatures.AlignedVectorLoads);
+            // The FP8 skinny GEMM's aligned loads gain on Blackwell only (§287; 0.4-1.8 % slower on Ada, §380).
+            feats.Add(DeviceFeatures.AlignedSkinnyLoads);
             // And the register split of 16-column chunked scan state plans (#556, benchmarks §308).
             feats.Add(DeviceFeatures.NarrowStateRegisterSplit);
         }

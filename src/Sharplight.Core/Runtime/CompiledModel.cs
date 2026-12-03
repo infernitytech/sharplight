@@ -450,6 +450,9 @@ public sealed class CompiledModel : IDisposable
     {
         ArgumentNullException.ThrowIfNull(placement);
         placement = WithDynamicBounds(graph, placement.WithProcessOverrides());
+        // AQLM products on the dense fallback where the codebook kernels are slow (integrated GPUs) and it fits (#630); decided once per
+        // load, not per memory retry.
+        graph = Sharplight.Graph.Optimization.CodebookDensification.Apply(graph, placement);
         for (int attempt = 0; ; attempt++)
         {
             var shortfall = new StrongBox<MemoryLack>();
