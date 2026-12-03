@@ -47,6 +47,12 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
     /// <summary>The request's abort token.</summary>
     protected CancellationToken Aborted => aborted;
 
+    /// <summary>
+    /// The request's usage: the client's audio that reaches the model is counted as input audio (the subclass counts the model's output audio), reported when the
+    /// socket ends; <see langword="null"/> outside the server pipeline.
+    /// </summary>
+    internal SharplightRequestFeature? Usage { get; init; }
+
     /// <summary>The input event types the session takes, for the error on an unknown one.</summary>
     protected virtual string KnownEvents => "input_audio_buffer.append or input_audio_buffer.end";
 
@@ -233,6 +239,7 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
             try
             {
                 await _input.Writer.WriteAsync(new AudioBuffer(samples, inputRate), cancellationToken);
+                Usage?.AddInputAudio(TimeSpan.FromSeconds((double)samples.Length / inputRate));
             }
             catch (ChannelClosedException)
             {

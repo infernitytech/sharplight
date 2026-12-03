@@ -16,6 +16,29 @@ Qwen2.5-Omni talker (#1028, docs/model-support.md section 45.4): a release folde
   the integers stored beside the tensors (`Integers`), and `PackageTools.Convert` accepts a path an importer claims without a file of its own.
   Not yet wired into chat speech output (#1029).
 
+Studio read aloud while generating (#1059): with *Read answers aloud* on, the chat speaks each answer sentence by sentence while it is still
+  generated (`SpeakableSentences` into one streamed playback; Stop or the next answer ends it) and prefers a chat model's own voice
+  (`ModelCapabilities.SpeechOutput`) to the chosen text-to-speech model.
+
+Speech usage (#1038, docs/serving-multitenant.md "Usage and metrics"): `SharplightUsage.InputAudioSeconds` / `OutputAudioSeconds` report the audio of
+  speech requests (transcriptions and translations: the upload; `/v1/audio/speech` and spoken chat answers: the generated speech; conversations: the
+  recording in and the reply out; the live transcription / conversation WebSockets when the socket ends), also as the `sharplight.server.audio` counter.
+  An accepted WebSocket reports status 200 instead of the HTTP/1.1 upgrade's 101.
+
+OpenAI Responses API (#1007, docs/api-overview.md "OpenAI Responses API"): `POST /v1/responses` over the chat engine, non-streaming and
+  streaming (`response.*` events), `input` as text or items (messages, reasoning, `function_call`, `function_call_output`), function tools,
+  `text.format`, `reasoning.effort`; stateless (`previous_response_id` refused). Studio's *Coding tools* now configures Codex CLI with
+  `wire_api = "responses"`, and the Server page lists the endpoint.
+
+macOS: Sharplight Studio and the CLI's `serve`, `run` and `segment-worker` start with `MallocSpaceEfficient=1` (#902, docs/macos.md "Freed
+  memory and MallocSpaceEfficient"): `LSEnvironment` in the app bundle, otherwise the process relaunches itself with the variable. Memory freed
+  by Metal kernel compilation goes back to macOS: a served model that compiled its kernels sits 400-500 MiB lower, loaded and unloaded.
+  `MallocSpaceEfficient=0` keeps the old behavior.
+
+GLiNER batching (#1015, docs/model-support.md section 44): `IEntityExtractor.ExtractAsync` packs the word windows of all texts into shared
+  passes of `extract_entities` (the BiLSTM runs per packed sequence; the `Lstm` op takes optional sequence spans on CPU and GPUs); ~4x the texts/s
+  of one window per pass for short texts on a CPU. `WellKnown.EntitySpanSymbol` is replaced by `EntityGroupSymbol` / `EntityGroupRows`.
+
 MiniCPM-o 2.6 speech decoder (#995, docs/model-support.md section 12.7): the checkpoint's `tts.*` tensors (ChatTTS decoder: Llama, four codebooks,
   DVAE) with the release's Vocos import from their own folder (`tools/fetch_minicpmo26_tts.py`) as `minicpmo_chattts`; `MiniCpmoChatTts` turns the
   ChatTTS-tokenized text and the LLM's hidden state at `<|spk|>` into 24 kHz audio (greedy codes, mel and audio equal to openbmb's remote code). HF
@@ -29,6 +52,11 @@ Activation estimate (#1153, docs/hardware.md "Activations and states are not spl
 
 `ImageInput` → `RgbImage` (#1092, API review area 13): the RGB image type of the task layer is also the type of results, so it is named
   for what it is; `PlanarImage`'s converters are `RgbImage.FromPlanar` / `ToPlanar` (docs/migration.md "0.5 → 0.6").
+
+MiniCPM-o 4.5 token2wav voices from a recording (#994, docs/model-support.md section 12.5): with openbmb's `speech_tokenizer_v2_25hz.onnx` and
+  `campplus.onnx` beside the token2wav GGUF set (or in a sibling `token2wav/`), the model takes a voice from up to 30 s of audio the way
+  `Token2wav.set_stream_cache` does (S3 tokens, CAM++ x-vector, prompt mel, the flow's prompt pass filling the conformer and estimator caches), and
+  `EncodeAsync` returns a recording's S3 tokens. The cache matches minicpmo-utils 1.0.7 to float32 precision.
 
 MiniCPM-o 4.5 TTS token generator (#992, docs/model-support.md section 12.6): openbmb's `tts/MiniCPM-o-4_5-tts-F16.gguf` imports as
   `minicpmo_tts`; `MiniCpmoTts` turns the LLM's tokens and final hidden states into S3 speech tokens for MiniCPM-o's token2wav (greedy tokens equal

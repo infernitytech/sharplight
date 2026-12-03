@@ -30,10 +30,26 @@ public sealed record SharplightUsage
     /// <summary>Generated tokens (all choices).</summary>
     public long OutputTokens { get; init; }
 
+    /// <summary>
+    /// Seconds of audio the request brought in (speech requests, #1038): the uploaded recording of <c>/v1/audio/transcriptions</c>, <c>/translations</c> and
+    /// <c>POST /v1/audio/conversation</c>, the client's audio of a live transcription or conversation WebSocket (reported when the socket ends). Speech requests
+    /// report no tokens; audio is its own unit so usage records, quotas and billing can price it separately.
+    /// </summary>
+    public double InputAudioSeconds { get; init; }
+
+    /// <summary>
+    /// Seconds of audio the request generated: the speech of <c>/v1/audio/speech</c> (and the spoken answers of <c>/v1/chat/completions</c> with <c>audio</c>), the
+    /// model's reply of <c>/v1/audio/conversation</c> (a WebSocket's at its end).
+    /// </summary>
+    public double OutputAudioSeconds { get; init; }
+
     /// <summary>The response was streamed.</summary>
     public bool Streaming { get; init; }
 
-    /// <summary>The HTTP status of the response (a stream that failed after it started reports 200).</summary>
+    /// <summary>
+    /// The HTTP status of the response (a stream that failed after it started reports 200; an accepted WebSocket reports 200, over HTTP/1.1 as over HTTP/2, not the
+    /// upgrade's 101).
+    /// </summary>
     public int StatusCode { get; init; }
 
     /// <summary>Time from the request reaching the endpoint to the end of the response.</summary>

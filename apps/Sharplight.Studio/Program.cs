@@ -91,6 +91,12 @@ internal static class Program
             return Sharplight.Studio.Services.Documents.PdfCheckCommand.Run(Console.Out);
         }
 
+        if (!parsed.GetValue(smoke))
+        {
+            // macOS: the window process starts with MallocSpaceEfficient=1 when it was run without LaunchServices' LSEnvironment (#902).
+            Sharplight.Launch.SpaceEfficientMalloc.Relaunch();
+        }
+
         ModelsDirectory = parsed.GetValue(modelsDir);
         var layout = StorageLayout.Resolve(StorageEnvironment.Process);
         Logs = StudioLogging.Create(layout, Environment.GetEnvironmentVariable(StudioLogging.LevelVariable));

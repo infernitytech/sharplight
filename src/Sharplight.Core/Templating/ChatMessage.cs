@@ -57,7 +57,9 @@ public sealed record ChatMessage(
         }
         else
         {
-            d["content"] = ToolCalls is { Count: > 0 } ? null : "";
+            // "" rather than null also for a turn of only tool calls (OpenAI clients send content null or no content there), as
+            // vLLM and llama.cpp render it: templates such as Qwen3's test '</think>' in message.content, which fails on None.
+            d["content"] = "";
         }
 
         if (ReasoningContent != null)

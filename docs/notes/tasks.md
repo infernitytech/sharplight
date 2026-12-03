@@ -158,9 +158,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   and `~/scratch/tok/modernbert`); assets in artifact `models/classification-issue-274.tar.gz`. Checked on RTX PRO 6000 Vulkan + CUDA (#281). HTTP `/v1/classify{,/zero-shot,/tokens}`.
 
 - GLiNER (#771, docs/model-support.md section 44): `GlinerImporter` (gliner_config.json folders, DeBERTa backbone through `DebertaV2HfMapping`,
-  the backbone tokenizer from a sibling folder / the HF cache) → `encoder` + `GlinerSpanHead` (`extract_entities`, one text per pass, 64 type rows)
+  the backbone tokenizer from a sibling folder / the HF cache) → `encoder` + `GlinerSpanHead` (`extract_entities`, 64 type rows per sequence)
   → `IEntityExtractor` / `POST /v1/classify/entities`. References `Fixtures/make_gliner_reference.py` (68a2a82ba96a venv `~/venvs/gliner`:
   gliner 0.2.30, torch CPU; `--tiny` writes the tiny models); models in `~/models/hf/gliner`, artifact `models/gliner-issue-771.tar.gz`.
+  Batching (#1015): the windows of all texts share passes; span (token-level: word) rows go in groups of `WellKnown.EntityGroupRows` (32) of
+  one sequence, so per-sequence types meet them in one `BatchMatMul` without a [rows, 64, D] gather; the BiLSTM runs per sequence through the
+  `Lstm` op's optional `spans` input. Head buffers are bounded by one full window, not by the batch. A batched pass must give the one-by-one
+  results (`GlinerTests.Batched_texts_give_the_entities_of_one_by_one`). `.slm` files with packaged graphs from before #1015 lack the new inputs.
 
 - Span scoring (decision models, `ISpanScorer`, #1086): HTTP `POST /v1/score/spans` (#1115, `SpanScoringApi`) takes the prompt as segments in the
   model's own format (no server-side prompt builder; llama.cpp's typed `/v1/systemone` renders its own). Not `/v1/score`: vLLM uses that for

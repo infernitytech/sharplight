@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Sharplight.Embeddings;
-using Sharplight.ImageCodecs;
+using Sharplight.Runtime;
 using Sharplight.Vision;
 
 namespace Sharplight.AspNetCore;
@@ -13,6 +13,7 @@ internal sealed class MultiVectorInputs
 {
     private const string Shape = "'input' must be a string, an object with a \"text\" or an \"image\" string, or an array of these.";
     private readonly List<Item> _items = [];
+    private IImageDecoder? _decoder;
 
     private MultiVectorInputs()
     {
@@ -21,11 +22,18 @@ internal sealed class MultiVectorInputs
     private bool HasImages => _items.Any(item => item.Image is not null);
 
     /// <summary>Reads <c>input</c> for <paramref name="model"/>; the images stay encoded.</summary>
-    /// <exception cref="ApiException">The input is malformed, has too many items or has images the model or the request cannot take (HTTP 400).</exception>
-    public static MultiVectorInputs Parse(JsonElement body, IMultiVectorEmbedder model, RetrievalApiOptions models, bool query)
+    /// <param name="body">The request body.</param>
+    /// <param name="model">The model.</param>
+    /// <param name="models">The endpoint's limits.</param>
+    /// <param name="query">Whether the inputs are queries.</param>
+    /// <param name="decoder">The image decoder (<c>services.AddImageCodecs()</c>), or <see langword="null"/>: image inputs are refused.</param>
+    /// <exception cref="ApiException">
+    /// The input is malformed, has too many items or has images the model, the request or the host (no image decoder) cannot take (HTTP 400).
+    /// </exception>
+    public static MultiVectorInputs Parse(JsonElement body, IMultiVectorEmbedder model, RetrievalApiOptions models, bool query, IImageDecoder? decoder)
     {
         var input = body.Get("input") ?? throw ApiException.BadRequest("'input' is required.", "input");
-        var inputs = new MultiVectorInputs();
+        var inputs = new MultiVectorInputs { _decoder = decoder };
         if (input.ValueKind == JsonValueKind.Array)
         {
             int count = input.GetArrayLength();
@@ -61,6 +69,11 @@ internal sealed class MultiVectorInputs
             if (query)
             {
                 throw ApiException.BadRequest("Images are embedded as documents; leave 'input_type' out or send \"document\".", "input_type");
+            }
+
+            if (decoder is null)
+            {
+                throw ApiException.BadRequest(ImageDecoderExtensions.MissingDecoderMessage, "input");
             }
 
             int images = inputs._items.Count(item => item.Image is not null);
@@ -101,7 +114,7 @@ internal sealed class MultiVectorInputs
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
-                var image = Decode(encoded, models.MaxImagePixels, i);
+                var image = Decode(_decoder!, encoded, models.MaxImagePixels, i);
                 long size = (long)image.Width * image.Height;
                 if (images.Count > 0 && pixels + size > models.MaxImagePixels)
                 {
@@ -168,11 +181,11 @@ internal sealed class MultiVectorInputs
         return OpenAiApi.ParseImageUrl(image.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? image : "data:," + image)!.Bytes.ToArray();
     }
 
-    private static RgbImage Decode(byte[] encoded, long maxPixels, int index)
+    private static RgbImage Decode(IImageDecoder decoder, byte[] encoded, long maxPixels, int index)
     {
         try
         {
-            return ImageCodec.Decode(encoded, maxPixels);
+            return decoder.DecodeRgb(encoded, maxPixels);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

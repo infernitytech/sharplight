@@ -1,7 +1,8 @@
 // The recurrence of one LSTM direction (Lstm, see StandardOps.Lstm): one workgroup walks the time steps; every thread owns hidden units
 // j = tid, tid + 256, ... and computes their four gate pre-activations from the shared hidden state of the previous step.
 // gates: [T, 4H] f32 (input projection and bias, gate order input, forget, cell, output); w: [4H, H] f32; y: [T, H] f32.
-// Macros: H, REVERSE, PER (units per thread, ceil(H / 256)).
+// Macros: H, REVERSE, PER (units per thread, ceil(H / 256)), SPANS (spans: [S, 2] i32, first row and row count of each sequence of a packed
+// signal; workgroup s runs sequence s from a zero state; without it one workgroup runs all T rows).
 #include "common.slang"
 
 #ifdef KERNEL_LSTM
@@ -10,6 +11,9 @@ struct LstmParams
     float* gates;
     float* w;
     float* y;
+#if SPANS
+    int* spans;
+#endif
     uint T;
 };
 
@@ -23,18 +27,27 @@ float sigmoid_(float v)
 
 [shader("compute")]
 [numthreads(256, 1, 1)]
-void lstm(uint3 gtid : SV_GroupThreadID, uniform LstmParams p)
+void lstm(uint3 gtid : SV_GroupThreadID, uint3 gid : SV_GroupID, uniform LstmParams p)
 {
     uint tid = gtid.x;
+#if SPANS
+    uint first = uint(p.spans[gid.x * 2]);
+    uint steps = uint(p.spans[gid.x * 2 + 1]);
+    first = min(first, p.T);
+    steps = min(steps, p.T - first);
+#else
+    uint first = 0;
+    uint steps = p.T;
+#endif
     for (uint j = tid; j < H; j += 256)
     {
         hs[j] = 0.0;
         cs[j] = 0.0;
     }
     GroupMemoryBarrierWithGroupSync();
-    for (uint s = 0; s < p.T; s++)
+    for (uint s = 0; s < steps; s++)
     {
-        uint t = REVERSE ? p.T - 1 - s : s;
+        uint t = first + (REVERSE ? steps - 1 - s : s);
         float next[PER];
         for (uint q = 0; q < PER; q++)
         {

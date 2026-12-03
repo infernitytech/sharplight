@@ -30,6 +30,12 @@ Gauges: with --gauges the server's /metrics is polled every 0.5 s during the tim
 waiting and KV-usage gauges (sharplight_active_sequences / queue_depth / kv_utilization / kv_active_tokens, vllm:num_requests_running /
 num_requests_waiting / kv_cache_usage_perc) are stored as "gauges".
 
+Output diversity: "out_distinct_chunks_mean" is the mean number of distinct streamed text pieces (about tokens) per completion.
+Greedy continuations of random words often loop on a few tokens ("car car car ..."); then the batch's tokens route to few
+experts and a mixture-of-experts decode step gets much cheaper, so tok/s of MoE models on random-word prompts moves with the
+text, not only with the kernels (docs/benchmarks.md section 343: Qwen3-30B-A3B at 16 streams, ~2.9 vs ~14.6 distinct tokens per
+completion, 2,050 vs 1,760 tok/s on the same kernels for the decode step). Compare MoE runs only at similar diversity.
+
 Arrivals: by default all N workers start together (closed loop), so with equal prompt and output lengths the streams finish
 together and the next prompts arrive in waves. --ramp S starts worker i after i * S / N seconds (closed loop, staggered).
 --rate R makes the load open loop: --concurrency x --per-worker requests are sent at Poisson arrivals of R requests per second
@@ -125,7 +131,7 @@ async def one(client, args, prompt, max_tokens=None):
             "stream_options": {"include_usage": True}}
     if args.top_p < 1: body["top_p"] = args.top_p
     if args.ignore_eos: body["ignore_eos"] = True
-    t0 = time.perf_counter(); times = []; usage = None
+    t0 = time.perf_counter(); times = []; usage = None; pieces = set()
     async with client.stream("POST", args.url + "/v1/completions", json=body) as r:
         if r.status_code != 200:
             return {"error": f"HTTP {r.status_code}: {(await r.aread())[:200]!r}"}
@@ -136,11 +142,11 @@ async def one(client, args, prompt, max_tokens=None):
             j = json.loads(d)
             if j.get("usage"): usage = j["usage"]
             ch = j.get("choices") or []
-            if ch and ch[0].get("text"): times.append(time.perf_counter())
+            if ch and ch[0].get("text"): times.append(time.perf_counter()); pieces.add(ch[0]["text"])
     t1 = time.perf_counter()
     if not times: return {"error": "no tokens"}
     gaps = [b - a for a, b in zip(times, times[1:])]
-    return {"ttft": times[0] - t0, "latency": t1 - t0, "gaps": gaps, "chunks": len(times), "times": times,
+    return {"ttft": times[0] - t0, "latency": t1 - t0, "gaps": gaps, "chunks": len(times), "times": times, "distinct_chunks": len(pieces),
             "prompt_tokens": (usage or {}).get("prompt_tokens"), "completion_tokens": (usage or {}).get("completion_tokens", len(times))}
 
 FINISHED = []  # perf_counter time at which each closed-loop worker sent its last request's last token
@@ -275,7 +281,8 @@ async def main():
            "send_ttft_p95_ms": pct([r.get("send_ttft", r["ttft"]) for r in ok], 95) * 1e3,
            "latency_p50_s": pct([r["latency"] for r in ok], 50), "error_samples": errs[:3], "natural": args.natural,
            "length_mix": args.length_mix, "steady_s": steady_end - t0, "steady_tok_s": steady_chunks / (steady_end - t0) if steady_chunks else float("nan"), "total_prompt_tokens": sum(r["prompt_tokens"] or 0 for r in ok),
-           "itl_p90_ms": pct(gaps, 90) * 1e3, "ttft_p90_ms": pct(ttft, 90) * 1e3,
+           "itl_p90_ms": pct(gaps, 90) * 1e3,
+           "out_distinct_chunks_mean": statistics.mean([r["distinct_chunks"] for r in ok]) if ok else float("nan"), "ttft_p90_ms": pct(ttft, 90) * 1e3,
            "tpot_mean_ms": statistics.mean([(r["latency"] - r["ttft"]) / (r["completion_tokens"] - 1) * 1e3 for r in ok if r["completion_tokens"] > 1] or [float("nan")])}
     if gauge_samples:
         out["gauges"] = {k: {"mean": statistics.mean(v), "max": max(v), "samples": len(v)} for k, v in gauge_samples.items()}

@@ -1534,7 +1534,7 @@ Python venv (torch CPU, transformers 5.23, gguf, safetensors, sentencepiece, hug
 | tiny Llama 4 VL (`hf/tiny-random-llama4-vl`, `gguf/tiny-random-llama4-vl-f32.gguf` + `gguf/mmproj-tiny-random-llama4-vl-f32.gguf`, #130) and the Llama 4 Scout tower | `mk_tiny_llama4_vl.py <tokenizer dir> <out>` (tokenizer files of the Hub's `tiny-random/llama-4`), `siglip_vl_reference.py` and `siglip_vl_preprocess_reference.py` in a venv with torchvision (Llama4ImageProcessor has no PIL backend; torch 2.11 + torchvision 0.26 + transformers 5.24); HEAD's `convert_hf_to_gguf.py --outtype f32` and `convert_tiny_mmproj.py`. Real tower: `ggml-org/Llama-4-Scout-17B-16E-Instruct-GGUF`'s `mmproj-Llama-4-Scout-17B-16E-Instruct-f16.gguf` in `gguf/Llama-4-Scout-17B-16E-Instruct` with `moon-336x336.png` / `moon-644x476.png` (llama.cpp's `tools/mtmd/test-1.jpeg`, Pillow bicubic) and `reference-moon-*.json` from `llama4_reference.py <config dir> <png> <out> --mmproj <mmproj> --gguf-py <llama.cpp>/gguf-py` (config dir: the json files of `unsloth/Llama-4-Scout-17B-16E-Instruct`); all but the mmproj are in the artifact `models/tiny-llama4-vl-assets-issue-130.tar.gz` (extract into `~/models`) |
 | tiny PaliGemma / PaliGemma 2 vision-language (`hf/tiny-random-paligemma-vl`, `hf/tiny-random-paligemma2-vl`, #105) and paligemma-3b-mix-224 | `mk_tiny_paligemma.py <paligemma-vl\|paligemma2-vl> <out>` with `TOKENIZER_DIR` set to a local copy of the ungated `fal/paligemma-3b-mix-224` (the same tokenizer files as the gated google repos), `siglip_vl_reference.py` (`--mask-check` prints the causal eager logits' distance). Real model: `fal/paligemma-3b-mix-224` in `hf/paligemma-3b-mix-224` and its bf16 copy `hf/paligemma-3b-mix-224-bf16` (`PaliGemmaForConditionalGeneration.from_pretrained(...).to(torch.bfloat16).save_pretrained(...)` plus the tokenizer / preprocessor files), each with `moon-448x448.png` (the InternVL3 one) and `reference-moon-{caption,answer}.json` from `paligemma_reference.py <dir> <png> "caption en" \| "answer en what is written in the headline of this newspaper?" <out>` (Pillow in the venv). Artifact `models/tiny-paligemma-vl-assets-issue-105.tar.gz` holds the tiny checkpoints and the moon references of both real checkpoints (extract into `~/models`). #148: `hf/tiny-random-paligemma2-vl-window` (`mk_tiny_paligemma.py paligemma2-vl-window`, window 8 < its 16 image rows) and `hf/paligemma2-3b-mix-448` (`convert_mlx_paligemma.py` on the ungated `mlx-community/paligemma2-3b-mix-448-bf16`, then the moon references as above); artifact `models/tiny-paligemma-window-assets-issue-148.tar.gz` holds the tiny checkpoint and the 448 references |
 | tiny MiniCPM-V 4.6 (`hf/tiny-random-minicpmv4_6`, `hf/tiny-random-minicpmv4_6-4x` and their `gguf/` + `gguf/mmproj-*` files, #101) and MiniCPM-V-4.6 | `mk_tiny_minicpmv.py <tokenizer dir> <out> [--4x]` (the tokenizer.json / tokenizer_config.json / chat_template.jinja of `openbmb/MiniCPM-V-4.6`), `siglip_vl_reference.py`, `siglip_vl_preprocess_reference.py`; HEAD's `convert_hf_to_gguf.py --no-mtp --outtype f32` for the text GGUF (the tiny config has no MTP layers) and `convert_hf_to_gguf.py --mmproj --outtype f32` for the mmproj. Real model: `openbmb/MiniCPM-V-4.6-gguf` (F16 text, f16 mmproj) in `gguf/MiniCPM-V-4.6` with `moon-448x448.png` / `moon-896x448.png` / `moon-700x448.png` and `reference-moon-*.json` from `minicpmv_reference.py hf/MiniCPM-V-4.6 <png> <out> --mmproj ...` (the Hub checkpoint with the mmproj's tower weights; AutoProcessor needs torchvision in the venv for the model's video processor); all but the GGUFs and the Hub checkpoint are in the artifact `models/tiny-minicpmv-assets-issue-101.tar.gz` (extract into `~/models`). Safetensors import (#142): the Hub checkpoint `openbmb/MiniCPM-V-4.6` in `hf/MiniCPM-V-4.6` with the moon PNGs and `reference-moon-{,4x-}<size>.json` from `minicpmv_reference.py hf/MiniCPM-V-4.6 <png> <out> [--4x]` (no `--mmproj`), artifact `models/minicpmv4_6-hf-references-issue-142.tar.gz`; MiniCPM-V 4.7 (#258): `openbmb/MiniCPM-V-4.7-1B` in `hf/MiniCPM-V-4.7-1B` with the same PNGs and references (the reference script's video processor needs torchvision in the venv), plus `hf/tiny-random-minicpmv4_7-moe` (`mk_tiny_minicpmv.py <MiniCPM-V-4.7-1B> <out> --v47 --moe`, `siglip_vl_reference.py`), artifact `models/minicpmv47-hf-assets-issue-258.tar.gz` |
-| tiny MiniCPM-V resampler releases (`hf/tiny-random-minicpmv4_5`, `hf/tiny-random-minicpmv2_5`, `gguf/tiny-random-minicpmv{4_5,2_5}-f32.gguf` + `gguf/mmproj-tiny-random-minicpmv{4_5,2_5}-f32.gguf`, #141) and the real MiniCPM-V 4.5 / 2.6 / 4.0 / Llama3-V 2.5 towers | `mk_tiny_minicpmv_resampler.py <4_5\|2_5> <release dir> <out>` (the release's code, configs and tokenizer without weights: openbmb/MiniCPM-V-4_5 or MiniCPM-Llama3-V-2_5; run sandboxed, transformers 4.51 + torchvision; it also writes the surgery outputs `minicpmv.clip`, `minicpmv.projector`, `llm/`), `minicpmv_resampler_reference.py <dir>` (writes `reference_image.json`). Text GGUF: HEAD's `convert_hf_to_gguf.py <out>/llm --outtype f32` for 4.5, `TINY_PRE=llama-bpe convert_tiny_gguf.py <llama.cpp HEAD> <out>/llm <gguf>` for 2.5; mmproj: `PYTHONPATH=gguf-py python tools/mtmd/legacy-models/minicpmv-convert-image-encoder-to-gguf.py -m <out> --minicpmv-projector <out>/minicpmv.projector --output-dir <dir> --use-f32 --minicpmv_version 6\|2`. Real models: openbmb's `MiniCPM-V-4_5-gguf` (`MiniCPM-V-4_5-Q8_0.gguf`), `MiniCPM-V-2_6-gguf`, `MiniCPM-V-4-gguf`, `MiniCPM-Llama3-V-2_5-gguf` (`ggml-model-Q8_0.gguf`), each with `mmproj-model-f16.gguf`, in `gguf/minicpmv/<release>/`, the moon images in `gguf/minicpmv/`; `vision-moon-*.json` from `PYTHONPATH=<llama.cpp>/gguf-py minicpmv_resampler_vision_reference.py <release code dir> <mmproj> <png> <out>` (the code dir of MiniCPM-o-2_6 stands in for the gated MiniCPM-V-2_6; same processor and tower). End-to-end references: `mtmd_greedy.c` (build line in the file). The tiny models and the vision references are in the artifact `models/tiny-minicpmv-resampler-assets-issue-172.tar.gz` (#141's with the HF patch kernels at f16 values; extract into `~/models`; an older #141 extract fails `Tiny_qwen_vl_image_prompt_matches_transformers` for the tiny 4.5 / 2.5 HF checkpoints, which now names the stale checkpoint, #1133) |
+| tiny MiniCPM-V resampler releases (`hf/tiny-random-minicpmv4_5`, `hf/tiny-random-minicpmv2_5`, `gguf/tiny-random-minicpmv{4_5,2_5}-f32.gguf` + `gguf/mmproj-tiny-random-minicpmv{4_5,2_5}-f32.gguf`, #141) and the real MiniCPM-V 4.5 / 2.6 / 4.0 / Llama3-V 2.5 towers | `mk_tiny_minicpmv_resampler.py <4_5\|2_5> <release dir> <out>` (the release's code, configs and tokenizer without weights: openbmb/MiniCPM-V-4_5 or MiniCPM-Llama3-V-2_5; run sandboxed, transformers 4.51 + torchvision; it also writes the surgery outputs `minicpmv.clip`, `minicpmv.projector`, `llm/`), `minicpmv_resampler_reference.py <dir>` (writes `reference_image.json`). Text GGUF: HEAD's `convert_hf_to_gguf.py <out>/llm --outtype f32` for 4.5, `TINY_PRE=llama-bpe convert_tiny_gguf.py <llama.cpp HEAD> <out>/llm <gguf>` for 2.5; mmproj: `PYTHONPATH=gguf-py python tools/mtmd/legacy-models/minicpmv-convert-image-encoder-to-gguf.py -m <out> --minicpmv-projector <out>/minicpmv.projector --output-dir <dir> --use-f32 --minicpmv_version 6\|2`. Real models: openbmb's `MiniCPM-V-4_5-gguf` (`MiniCPM-V-4_5-Q8_0.gguf`), `MiniCPM-V-2_6-gguf`, `MiniCPM-V-4-gguf`, `MiniCPM-Llama3-V-2_5-gguf` (`ggml-model-Q8_0.gguf`), each with `mmproj-model-f16.gguf`, in `gguf/minicpmv/<release>/`, the moon images in `gguf/minicpmv/`; `vision-moon-*.json` from `PYTHONPATH=<llama.cpp>/gguf-py minicpmv_resampler_vision_reference.py <release code dir> <mmproj> <png> <out>` (the code dir of MiniCPM-o-2_6 stands in for the gated MiniCPM-V-2_6; same processor and tower). End-to-end references: `mtmd_greedy.c` (build line in the file). The tiny models and the vision references are in the artifact `models/tiny-minicpmv-resampler-assets-issue-172.tar.gz` (#141's with the HF patch kernels at f16 values; extract into `~/models`; an older #141 extract fails `Tiny_qwen_vl_image_prompt_matches_transformers` and the MiniCPM `MappingTests` (patch_embed 1.2e-4 off the mmproj) for the tiny 4.5 / 2.5 HF checkpoints, which now name the stale checkpoint, #1133 / #1037) |
 | `gguf/tiny-random-*-f32.gguf` of llama.cpp-only families | `mk_tiny_gguf.py <falcon GGUF> <out dir>`; the Falcon GGUF supplies the tokenizer and **must carry the `falcon` pre-tokenizer** (otherwise every prompt tokenizes differently and the llama.cpp ids change) |
 | tiny Inkling 2 Small vision-language (`hf/tiny-random-inkling2-small-vl`, `gguf/tiny-random-inkling2-small-vl-f32.gguf`, `gguf/mmproj-tiny-random-inkling2-small-vl-f32.gguf`, #129) | `mk_tiny_inkling2.py ~/models/hf 2 small-vl` (transformers 5.24; tokenizer of `hf/tiny-random-GPTNeoXForCausalLM`), `hf_image_reference.py hf/tiny-random-inkling2-small-vl 96 64 --new-tokens 16`, HEAD's `convert_tiny_gguf.py` for the text GGUF and `convert_hf_to_gguf.py --mmproj --outtype f32` for the mmproj (it keeps every tensor f32); with the rows below in the artifact `models/tiny-inkling2-vl-assets-issue-129.tar.gz` (extract into `~/models`) |
 | tiny Kimi vision-language (`hf/tiny-random-kimi-vl`, `hf/tiny-random-kimi-k25-vl`, `hf/tiny-random-kimi-k31-vl` (tower only), their `gguf/` + `gguf/mmproj-*` files, #131; `hf/tiny-random-kimi-k25-vl-native` and `hf/tiny-random-kimi-k31-vl-k25text`, #168) | `mk_tiny_kimi_vl.py ~/models/hf` (then `… --native` for the two #168 directories) (transformers 5.24 with the native `kimi_k25`; tokenizer of `hf/tiny-random-GPTNeoXForCausalLM` plus the media tokens), `kimi_vl_reference.py <dir>` sandboxed with `TINY_SOURCE_DIR` = `stage_remote.py`'s stage holding `moonshotai/Kimi-VL-A3B-Instruct`'s code as `kimivl/` (Kimi-VL runs its remote MoonViT code, transformers 5 needs no more than the `is_torch_fx_available` shim the script sets), `kimi_vision_reference.py hf/tiny-random-kimi-k25-vl` and `… 64` (PNGs and `hf-kimi-*.bin`), `mtmd_image_embeddings` with the K2.5 text GGUF for the `reference-kimi-*.bin` of both towers; HEAD's `convert_tiny_gguf.py` for the text GGUFs and `convert_tiny_mmproj.py` for the mmproj files (all f32); artifact `models/tiny-kimi-vl-assets-issue-131.tar.gz` (extract into `~/models`) |
@@ -2451,8 +2451,8 @@ newer English variants of the gated repository (same architecture; the importer 
 
 MiniCPM-o 4.5 speaks through Step-Audio2's token2wav: S3 speech tokens (25 Hz, 6561 codes) → flow matching → 80-bin mel at 50 Hz → CosyVoice 2's
 HiFT → 24 kHz audio. `MiniCpmoToken2WavImporter` (Import.Gguf, priority 10) opens openbmb's `MiniCPM-o-4_5-gguf/token2wav-gguf/` folder (or one of its
-files) as one model of architecture `minicpmo_token2wav` (kind `audio-codec`, decode only: `IAudioCodec.DecodeAsync`; `EncodeAsync` throws, because the
-S3 tokenizer is not in the set). The files: `encoder.gguf` → `flow.encoder.*`, `flow_extra.gguf` → `flow.*` (token embedding, `encoder_proj`,
+files) as one model of architecture `minicpmo_token2wav` (kind `audio-codec`: `IAudioCodec.DecodeAsync`; `EncodeAsync` throws unless the S3 tokenizer
+was imported too, see "Voices from a recording" below). The files: `encoder.gguf` → `flow.encoder.*`, `flow_extra.gguf` → `flow.*` (token embedding, `encoder_proj`,
 `spk_embed_affine_layer`), `flow_matching.gguf` → `flow.decoder.*` (DiT estimator), `hifigan2.gguf` → `hift.*` (weight norms folded), and
 `prompt_cache.gguf` → attachments `voices/default/*` (the built-in voice). The flow weights are bit-identical to `assets/token2wav/flow.pt`.
 
@@ -2524,14 +2524,53 @@ References: artifact `refs/minicpmo45-token2wav-ref-issue-993.tar.gz`, a superse
 #781's `tokens.bin`. Extract it into `~/models/gguf/MiniCPM-o-4_5/`. The GGUFs come from the Hub. `SHARPLIGHT_MINICPMO_T2W` / `_REF` point the tests
 elsewhere.
 
+Voices from a recording (#994), as `Token2wav.set_stream_cache` does it (`_prepare_prompt`, then `flow.setup_cache`):
+- Import: `MiniCpmoToken2WavCloningImporter` (Import.CosyVoice, priority 20, registered by `AddCosyVoiceImporter`) opens the GGUF set when
+  `speech_tokenizer_v2_25hz.onnx` and `campplus.onnx` from openbmb/MiniCPM-o-4_5's `assets/token2wav/` are beside it or in a sibling `token2wav/` folder.
+  The ONNX parameters become `speech_tokenizer.*` / `campplus.*` weights named by module path (`CosyVoiceOnnxMapping`, which now also reads fused
+  `LayerNormalization` nodes: the v2 export keeps them, v3 decomposes them). Without the ONNX files the plain set importer opens the folder as before.
+- The model then has `S3SpeechEncoders`' roles: the S3 tokenizer v2 (6 blocks of 1280, `S3TokenizerGraph`), CAM++ (`CamPlusGraph`), the 16 kHz
+  Whisper log-mel, the Kaldi filter bank and the 24 kHz Matcha mel of Step-Audio2's `mel_spectrogram` (n_fft 1920, hop 480, 80 Slaney bins up to
+  8 kHz, unlike CosyVoice 3's Nyquist). `MiniCpmoToken2Wav.SupportsCloning` says so; `EncodeAsync` then returns a recording's S3 tokens.
+- `MiniCpmoToken2Wav.CreateVoice(name, recording)` (`MiniCpmoToken2WavCloning`): the recording (≤ 30 s, mixed down) at 16 kHz gives the tokens and the
+  x-vector, at 24 kHz the mel, replicate-padded or cut to 2 frames per token. The prompt pass then fills the cache:
+  - `t2w_encode_prompt` (`MiniCpmoToken2WavPromptGraphs`): the encoder without caches over the P tokens plus their first three as the lookahead (the
+    reference's `torch.cat([prompt_tokens, prompt_tokens[:, :3]])`). Zero rows stand in front of the pre-lookahead's second convolution and the
+    up-layer's. Outputs mu, every layer's keys / values and the two / four tail rows.
+  - `t2w_estimate_prompt`, per Euler step and cond / uncond: the DiT without caches over the 2P prompt frames with cond = the prompt mel (zero for
+    uncond), starting from noise. Outputs each block's keys / values and conv tail rows.
+  - The voice (`MiniCpmoToken2WavVoice`, in memory, the layout the chunk graphs read) joins `Voices` for `Decode` / `OpenStream`.
+    `CreateVoice(name, tokens, xvector, mel, noise)` takes the parts directly and works without the ONNX encoders.
+- A 10.7-s prompt (267 tokens) holds about 2 × 5 × 16 × 534 frames × 1024 × 4 B ≈ 350 MB of estimator cache, like a built-in voice of that length.
+
+Checked by `MiniCpmoToken2WavVoiceTests` (TextToSpeech.Tests, CPU) against minicpmo-utils 1.0.7's `_prepare_prompt` + `flow.setup_cache`
+(`tests/Sharplight.TextToSpeech.Tests/tools/make_minicpmo_token2wav_voice_reference.py`, float32 CPU, seeded noise) on openbmb's `HT_ref_audio.wav`
+(6.0 s, 151 tokens):
+
+| Check | Result |
+|---|---|
+| S3 tokens (`_prepare_prompt`) | 151 / 151 equal |
+| CAM++ x-vector | relative RMS 7.9e-6 |
+| prompt mel (our resampler for torchaudio's sinc resampler) | 1.2e-2 |
+| prompt pass, for the reference's tokens, x-vector, mel and noise: mu / mel | 4.3e-7 / 4.2e-7 |
+| conformer cnn / kv cache | 9.4e-7 / 6.8e-7 |
+| estimator cnn / kv cache | 1.6e-6 / 1.4e-6 |
+| jfk's 275 tokens decoded after the new voice (mel, reference noise) | 4.7e-7 |
+
+End to end (`Speaks_in_a_voice_from_a_recording`): a voice from openbmb's `system_ref_audio_2.wav` (10.7 s), then jfk's tokens in it. whisper.cpp
+base.en hears the sentence, and `EncodeAsync` of the result gives back about as many tokens. On the Mac mini's CPU, with the test classes running in
+parallel and everything cold, the voice took 151 s and the 11-s decode 300 s.
+
+openbmb's built-in `prompt_cache.gguf` has the same 151 tokens and comes from this recording: its x-vector is 1.7e-3 from the reference's (CAM++ run
+elsewhere), and its conformer rows match exactly except the last 3 tokens' (and so the conv tail rows and the estimator caches). The GGUF was built with
+other lookahead tokens than `setup_cache`'s first three. Sharplight follows the Python reference.
+
+References: artifact `refs/minicpmo45-token2wav-voice-ref-issue-994.tar.gz` (`token2wav-voice-ref/`; extract it into `~/models/gguf/MiniCPM-o-4_5/`).
+The tests also need openbmb/MiniCPM-o-4_5's `assets/token2wav/` as `~/models/gguf/MiniCPM-o-4_5/token2wav/`. `SHARPLIGHT_MINICPMO_T2W_VOICE_REF`
+points them elsewhere.
+
 Not done yet (follow-ups):
-<<<<<<< HEAD
-- the TTS model that turns LLM hidden states into S3 tokens;
-=======
-- streaming chunks;
->>>>>>> origin/main
-- voices from a recording;
-- MiniCPM-o 2.6's ChatTTS + Vocos;
+- saving a voice taken from a recording (`.slm` / a prompt-cache file) and the hosting / Studio surface for it;
 - GPU runs;
 - the chat speech-output API.
 
@@ -2677,7 +2716,8 @@ How it is built (2026-11-15):
   the `GraphFeatures…` theories of the Whisper / Parakeet / GigaAM parity classes; on CUDA, Vulkan and Metal within the same bounds, #817 /
   #818). The default `Auto` (#817) takes the graph when the model's first device is a CUDA GPU (1.3-9x faster than the host on an RTX 4090)
   and the host otherwise: Vulkan's graph is 0.7-3.2x (long Whisper recordings lose in 2 of 5 rounds), Metal's is slower than the CPU graph, and on the CPU
-  the graph does not win every case (benchmarks §301-301.4).
+  the graph does not win every case (benchmarks §301-301.4; those GPU rows predate the FFT form of the GPU `Dft`, #1022 / §301.5, 9.6-10x faster
+  on a Radeon iGPU, not yet measured on discrete Vulkan / Metal GPUs).
   Recognition: `EncoderDecoderSpeechRecognizer`: language detection,
   transcribe / translate, greedy, sampled or beam-search decoding with the timestamp rules (`SpeechRecognitionOptions.BeamSize`;
   `SpeechBeamSearch` follows transformers' `num_beams` selection and length normalization, and evaluates the beams on the single KV
@@ -6775,15 +6815,22 @@ GLiNER models (the `gliner` package's span models: urchade/gliner_small-v2.1, -m
   the model folder, `model_name` as a local path, a sibling folder named like the repository (`deberta-v3-small` or `microsoft--deberta-v3-small`)
   and the Hugging Face hub cache. GLiNER's added tokens (`[FLERT]`, `<<ENT>>`, `<<SEP>>`) follow the vocabulary; their ids come from the
   tokenizer when it has them, else `class_token_index` (+1), else the last two embedding rows (`gliner.entity_token_id`, `gliner.separator_token_id`).
-- **Graph** (`extract_entities`, one sequence per pass): the encoder's final rows, the optional projection to the head width, the rows of every
-  word's first token and of every type (`word_rows` [W], `type_rows` [64], fixed capacity, `WellKnown.ExtractEntitiesGraph`), the optional
-  bidirectional LSTM over the words (two `Lstm` ops, `bias_hh` added to the gates), the markerV0 span representation
-  `out(relu(start(w[i]) ‖ end(w[j])))` of every candidate span (`spans` [N, 2], N = W x max_width less those past the end), the prompt MLP on
-  the types and the dot products → logits [N, 64].
+- **Graph** (`extract_entities`, packed sequences since #1015): the encoder's final rows, the optional projection to the head width, the rows of
+  every word's first token and of every sequence's types (`word_rows` [W], the words of all sequences one after the other; `type_rows` [64 · B],
+  fixed capacity per sequence, `WellKnown.ExtractEntitiesGraph`), the optional bidirectional LSTM over the words (two `Lstm` ops, `bias_hh` added
+  to the gates; the op's `spans` input `word_spans` [B, 2] runs one recurrence per sequence: zero state at each start, the reverse direction from
+  each sequence's last word), the markerV0 span representation `out(relu(start(w[i]) ‖ end(w[j])))` of every candidate span, the prompt MLP on
+  the types and the dot products of every span with its own sequence's types. Spans come in groups of 32 of one sequence (`spans` [32 · G, 2],
+  `group_sequences` [G], unused rows of a sequence's last group repeat its first span): the grouped spans [G, 32, D] times the group's prompt rows
+  [G, 64, D] (one `BatchMatMul`) → logits [32 · G, 64]. Bi-encoders take the shared type embeddings [64, D] (no `group_sequences`).
 - **Host** (`EntityExtractorClient`): GLiNER's prompt `[CLS] <<ENT>> type ... <<SEP>> words [SEP]`, every type and word tokenized on its own;
   words from the whitespace splitter `\w+(?:[-_]\w+)*|\S` with Python's `\w` (letters, numbers, `_`; offsets are UTF-16 indices, GLiNER's
   are code points); sigmoid scores; `greedy_search` (flat: no overlap; nested: overlap only by nesting; `MultiLabel`). Texts longer than
-  `max_len` words (384) or the token limit are read in consecutive word windows (GLiNER truncates).
+  `max_len` words (384) or the token limit are read in consecutive word windows (GLiNER truncates). The windows of all texts of a request are
+  packed into passes (#1015): up to 64 windows, the model's batch tokens (`TaskLoadOptions.MaxBatchTokens`, 8192 by default) and the span groups
+  of one full window (384 · max_width spans; token-level models: 384 words), so the head's buffers stay those of a single window. Batched results
+  equal one-by-one results (`Batched_texts_give_the_entities_of_one_by_one`, CPU to 1e-5). Throughput on the Mac mini CPU (M6, gliner_small-v2.1,
+  64 texts of ~20 words, 4 types, a loaded machine): 5.9-6.4 texts/s one window per pass → 22.5-23.8 texts/s.
 - **HTTP**: `POST /v1/classify/entities` (`model`, `input`, `labels`, `threshold`, `flat_ner`, `multi_label` → `entities`
   `[{"label", "score", "text", "start", "end"}]`); a hosted `task` model without a `task` is detected as `entity-extraction` by its graph (#833).
 - **Catalog and Studio** (#833): urchade/gliner_small-v2.1, -medium, -large and gliner_multi-v2.1 are verified catalog entries; the released
@@ -6794,7 +6841,8 @@ GLiNER models (the `gliner` package's span models: urchade/gliner_small-v2.1, -m
   the same prompt, words, projection and LSTM, no prompt MLP; the `Scorer` (`scorer.proj_token` / `proj_label` [2D, D], `out_mlp` [4D, 3D] →
   ReLU → [3, 4D]) gives start / end / inside logits per word and type. The importer stores `out_mlp.0`'s three column blocks (token, label,
   pair) as separate [4D, D] weights (`gliner.scorer.in.{token,label,pair}.weight`), so the graph runs the token and label blocks once per word /
-  type and only the pair block (`p1 ⊙ l1`) per (word, type): no [W · 64, 3D] concatenation. Graph output [W, 3 · 64] (no `spans` input).
+  type and only the pair block (`p1 ⊙ l1`) per (word, type): no [W · 64, 3D] concatenation. The words are scored in groups of 32 of one
+  sequence (`group_words` [32 · G] instead of `spans`, against the group's types): graph output [32 · G, 3 · 64].
   The host port of `TokenDecoder` (`EntityExtractorClient.DecodeTokens`) pairs every start above the threshold with every same-type end at or
   after it (both in (word, type) order), drops spans with an inside score below the threshold, scores a span by its minimum of start, end and
   inside scores, then `greedy_search` as for span models. `max_width` (100 there) bounds nothing: `MaxEntityWords` is the window (`MaxWords`).
@@ -6840,7 +6888,7 @@ models: the sigmoid of the recorded span logit) now applies to span models too; 
 ### 44.1 Bi-encoders (2026-12-02, issue #832)
 
 GLiNER bi-encoders (`labels_encoder` in gliner_config.json, a BERT-family label encoder; e.g. knowledgator/gliner-bi-small-v1.0 with
-sentence-transformers/all-MiniLM-L6-v2; gliner's `BiEncoderSpanModel`; only gliner-bi-small-v1.0 is verified) read the text alone,
+sentence-transformers/all-MiniLM-L6-v2; gliner's `BiEncoderSpanModel`; the verified releases are in the table below) read the text alone,
 `[CLS] word1 … [SEP]`, and every entity type through the separate label encoder: `[CLS] type [SEP]` with its own tokenizer, the mean of its rows,
 the label projection to the head width when the widths differ, then the prompt MLP. A type's representation does not depend on the text or the
 other types, so it can be computed once.
@@ -6869,6 +6917,27 @@ same entities as names, and a type's embedding is the same whatever it is packed
 |---|---|---|---|---|---|
 | tiny random (DeBERTa 32 → projection 24, random BERT label encoder 16 → 24; also as `.slm`) | 2.7e-6 | 4.4e-7 | 3.7e-6 | 5.6e-3 / 6.0e-4 | 5.6e-3 / 6.0e-4 |
 | knowledgator/gliner-bi-small-v1.0 (deberta-v3-small + all-MiniLM-L6-v2) | 2.4e-6 | 1.8e-7 | 8.8e-7 | 1.1e-3 / 8.2e-5 | 6.2e-4 / 5.9e-5 |
+| knowledgator/gliner-bi-base-v1.0 (deberta-v3-base + BAAI/bge-small-en-v1.5; #1018) | 1.8e-6 | 1.8e-7 | 1.4e-6 | | |
+| knowledgator/gliner-bi-large-v1.0 (deberta-v3-large + BAAI/bge-base-en-v1.5; #1018) | 1.7e-6 | 7.8e-7 | 2.3e-6 | | |
+| Ihor/gliner-biomed-bi-base-v1.0 (biomedical fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 1.3e-6 | 2.4e-7 | 1.9e-6 | | |
+| gretelai/gretel-gliner-bi-base-v1.0 (PII / PHI fine-tune, deberta-v3-base + bge-small-en-v1.5; #1018) | 4.9e-6 | 3.7e-7 | 4.7e-6 | | |
+
+Releases (#1018; `labels_encoder` and `span_mode` of each gliner_config.json, Hub listing of 2026-12-03). gliner 0.2.30 on transformers 5.22.2;
+CPU and Vulkan on llvmpipe (every logits, type embedding and entity check passes; the RTX columns are #1168); models in `~/models/hf/gliner`
+with the label encoder folders `bge-small-en-v1.5` / `bge-base-en-v1.5` (config.json, tokenizer.json, tokenizer_config.json, vocab.txt) beside
+them. The five verified bi-encoders also pass with nothing but the catalog's files (the variant's gliner_config.json, pytorch_model.bin,
+tokenizer.json, tokenizer_config.json and the companion folder; no Hugging Face cache).
+
+- Same architecture, not run: the other sizes of the fine-tunes (Ihor/gliner-biomed-bi-small / -large-v1.0, gretelai/gretel-gliner-bi-small /
+  -large-v1.0: deberta-v3-small / -large with all-MiniLM-L6-v2 / bge-base-en-v1.5). All are span (`markerV0`) models with a BERT label encoder.
+- Not supported (text encoder not DeBERTa): knowledgator/gliner-bi-{edge,small,base,large}-v2.0 (Ettin, i.e. ModernBERT, encoders
+  jhu-clsp/ettin-encoder-32m to -400m, with all-MiniLM-L6-v2 / -L12-v2, bge-small / bge-base), modern-gliner-bi-base / -large-v1.0
+  (answerdotai/ModernBERT-base / -large with bge-small / bge-base) and gliner-bi-llama-v1.0 (Sheared-LLaMA encoder). Their label encoders are
+  BERT models, so the ModernBERT ones only need a ModernBERT text encoder in `GlinerImporter` (#1167).
+- Catalog (#1018): gliner-bi-small / -base / -large-v1.0, gliner-biomed-bi-base-v1.0 and gretel-gliner-bi-base-v1.0 are verified entries. The
+  releases ship the text tokenizer (tokenizer.json) and the label encoder's weights and config, but not its tokenizer, so each entry installs
+  the label encoder's config.json, tokenizer.json, tokenizer_config.json and vocab.txt as a companion folder beside the model folder, named like
+  the `labels_encoder` repository (`besideVariantFolder`: `all-MiniLM-L6-v2`, `bge-small-en-v1.5`, `bge-base-en-v1.5`).
 
 ## 45. Speech to speech: Moshi (2026-12-02, issue #21)
 
