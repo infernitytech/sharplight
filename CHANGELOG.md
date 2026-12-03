@@ -10,6 +10,10 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Pocket TTS per-variant settings (#1246): the importers take the settings of the package's variant configs (pocket-tts 4.0.1) by the full folder / GGUF variant
+  name, falling back to the language: english_2026-01 pads inputs under 5 words with 8 spaces (`pockettts.text.pad_short`), the 18m / 7m / 2m English models
+  (and their REFL versions) end speech at threshold -1 instead of -4 and also replace en / em dashes by commas.
+
 Pocket TTS voice cloning (#739, docs/model-support.md 12.4): checkpoints with the Mimi encoder (the gated `kyutai/pocket-tts`, its CC-BY-4.0
   re-uploads) import it with `speaker_proj_weight`, and the synthesizer is an `IVoiceCloner` (`get_state_for_audio_prompt`: 24 kHz, `end_on_pause`, the encoder up to the
   continuous latent, `MimiGraph.BuildLatentEncoder`, and the speaker projection); saved voices hold the projected frames, `SpeechVoice.FromRecording` clones per request.

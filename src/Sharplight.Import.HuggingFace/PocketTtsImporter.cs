@@ -9,7 +9,7 @@ namespace Sharplight.Import.HuggingFace;
 /// Importer for Kyutai's Pocket TTS as released (<c>kyutai/pocket-tts</c>, <c>kyutai/pocket-tts-without-voice-cloning</c>): a language folder (<c>languages/english</c>, ...) with
 /// <c>model.safetensors</c> (the flow language model under <c>flow_lm.</c> and the Mimi codec under <c>mimi.</c>; no <c>config.json</c>), <c>tokenizer.json</c> and the predefined voices
 /// in <c>embeddings/*.safetensors</c> (key-value caches of the transformer) → canonical <c>pockettts</c> (documented on <c>PocketTtsAdapter</c>). Opens the language folder, its
-/// <c>model.safetensors</c>, or the repository folder (its <c>languages/english</c>). The hyper-parameters come from the tensor shapes and the reference package's per-language settings;
+/// <c>model.safetensors</c>, or the repository folder (its <c>languages/english</c>). The hyper-parameters come from the tensor shapes and the reference package's per-language and per-variant settings (by the folder name, <c>PocketTtsLanguages</c>);
 /// the Mimi encoder (<c>mimi.encoder.*</c>, <c>mimi.encoder_transformer.*</c>, <c>mimi.downsample.*</c>) and <c>flow_lm.speaker_proj_weight</c> are imported for voice cloning when the
 /// encoder holds weights (<c>kyutai/pocket-tts</c> and its re-uploads; <c>kyutai/pocket-tts-without-voice-cloning</c> ships it zeroed, so it is left out there).
 /// </summary>
@@ -173,8 +173,6 @@ public sealed partial class PocketTtsImporter : IModelImporter
             [a + "flow.time_conditions"] = timeConditions,
             [a + "text_rows"] = (int)Dim("flow_lm.conditioner.embed.weight", 0),
             [a + "insert_bos_before_voice"] = tensors.ContainsKey("flow_lm.bos_before_voice"),
-            [a + "sampling.temperature"] = 0.3f,
-            [a + "eos_threshold"] = -4f,
             [a + "decode_steps"] = 1,
             [a + "max_chunk_tokens"] = 50,
             [c + "sample_rate"] = SampleRate,
