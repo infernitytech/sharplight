@@ -1745,13 +1745,19 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Adds the macros of a kernel whose workgroups hand results to other workgroups of the launch (<see cref="LoweringOptions.CrossWorkgroupFences"/>):
-    /// on SPIR-V the Vulkan memory model, which its coherent accesses (common.slang, <c>XWG_LOAD</c> / <c>XWG_STORE</c>) need.
+    /// on SPIR-V the Vulkan memory model, which its coherent accesses (common.slang, <c>XWG_LOAD</c> / <c>XWG_STORE</c>) need; on Metal
+    /// (<see cref="DeviceFeatures.CoherentDeviceMemory"/>) <c>coherent(device)</c> accesses and device-scope fences (<c>XWG_FENCE</c>), which
+    /// only kernels written with <c>XWG_FENCE</c> use (split-K decode, #934).
     /// </summary>
     private void AddCrossWorkgroupMacros(Dictionary<string, string> macros)
     {
         if (_opt.Target == ShaderTarget.SpirV)
         {
             macros[SlangCompiler.VulkanMemoryModelMacro] = "1";
+        }
+        else if (_opt.Target == ShaderTarget.Metal)
+        {
+            macros["SL_METAL_COHERENT"] = "1";
         }
     }
 

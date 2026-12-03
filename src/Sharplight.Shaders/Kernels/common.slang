@@ -575,14 +575,38 @@ uint mxfp4r_scale(uint8_t* table, uint64_t rowBytes, uint row, uint block)
 #ifndef SL_VULKAN_MEMORY_MODEL
 #define SL_VULKAN_MEMORY_MODEL 0
 #endif
+// On Metal (SL_METAL_COHERENT, #934), plain device accesses and threadgroup_barrier(mem_device) only order memory within a threadgroup:
+// MSL 3.2's coherent(device) accesses and device-scope fences (atomic_thread_fence, thread_scope_device) hand data across threadgroups.
+// XWG_FENCE is the device-scope fence of a hand-off (publish before counting an arrival, acquire after the last one).
+#ifndef SL_METAL_COHERENT
+#define SL_METAL_COHERENT 0
+#endif
 #if SL_VULKAN_MEMORY_MODEL
 #define XWG_LOAD(ptr) loadCoherent<4, MemoryScope.Device>(ptr)
 #define XWG_STORE(ptr, value) storeCoherent<4, MemoryScope.Device>(ptr, value)
 #define XWG_STORE_MATRIX(m, ptr, stride) (m).StoreCoherent<CoopMatMatrixLayout.RowMajor>(ptr, 0u, stride, MemoryScope.Device)
+#define XWG_FENCE() DeviceMemoryBarrier()
+#elif SL_METAL_COHERENT
+T xwg_load_metal<T>(T* ptr)
+{
+    __target_switch { case metal: __intrinsic_asm "(*((coherent(device) device $TR*)($0)))"; }
+}
+void xwg_store_metal<T>(T* ptr, T value)
+{
+    __target_switch { case metal: __intrinsic_asm "(*((coherent(device) device $T1*)($0)) = ($1))"; }
+}
+void xwg_fence_metal()
+{
+    __target_switch { case metal: __intrinsic_asm "atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device)"; }
+}
+#define XWG_LOAD(ptr) xwg_load_metal(ptr)
+#define XWG_STORE(ptr, value) xwg_store_metal(ptr, value)
+#define XWG_FENCE() xwg_fence_metal()
 #else
 #define XWG_LOAD(ptr) (*(ptr))
 #define XWG_STORE(ptr, value) *(ptr) = (value)
 #define XWG_STORE_MATRIX(m, ptr, stride) (m).Store<CoopMatMatrixLayout.RowMajor>(ptr, 0u, stride)
+#define XWG_FENCE() DeviceMemoryBarrier()
 #endif
 
 // 16 bytes from an address that is a multiple of 16 (an address CUDA C++ may read as one uint4). A plain `*(uint4*)p` goes to

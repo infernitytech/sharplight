@@ -1014,7 +1014,9 @@ split-K `gemm_sg`, the 8x8 flash attention and `int_dot`. Prefill of 512 tokens 
 the LLM smoke test. Benchmarks against MoltenVK and llama.cpp: [benchmarks.md section 41](benchmarks.md). Two Metal-specific
 findings: the paravirtual GPU does not claim the Metal 3 family but has argument buffers tier 2 (the device check uses the tier);
 and Metal has no device-scope release / acquire within a dispatch, so the decode attention's fused "last workgroup merges the
-key splits" combine gave wrong results there and is off on Metal (`LoweringOptions.CrossWorkgroupFences`).
+key splits" combine gave wrong results there and is off on Metal (`LoweringOptions.CrossWorkgroupFences`). Since #934 the decode
+combine is fused again on macOS 15+, with MSL 3.2's coherent device memory and device-scope fences (`DeviceFeatures.CoherentDeviceMemory`,
+docs/notes/metal.md "Cross-threadgroup hand-offs").
 
 Round 3 (branch `macos/metal-r2`): the device stage (one `MTLBinaryArchive` per model and device, entry `metal/binary_archive`,
 binary tier matched on GPU name, OS build and kernel ABI; loads try it first with `FailOnBinaryArchiveMiss`, so hits are
@@ -1200,7 +1202,8 @@ First run with the annotations: main run [46220253738](https://github.com/infern
 - ~~A benchmark on a real Mac against llama.cpp's Metal backend with an identical procedure~~ done on the fleet's Mac mini (M6, #262,
   benchmarks §327, `bench/results/s262/`): prefill 0.85-0.93x of llama.cpp b12774's tensor-API run, decode 0.91-1.07x, Qwen2.5-0.5B
   (mostly Q5_0) 0.75x / 0.82x (#1005); residency sets neutral for decode, prefill +2-10 % in five of six pairs, so they stay the default.
-- Smaller: the decode attention's fused combine needs device-scope fences Metal lacks within a dispatch; the split-f16 GEMM
+- Smaller: ~~the decode attention's fused combine needs device-scope fences Metal lacks within a dispatch~~ fused on macOS 15+ through
+  MSL 3.2's `coherent(device)` and `thread_scope_device` fences (#934); the split-f16 GEMM
   (`gemm_cm2` with `GEMM_SPLIT`) has no 8x8 form yet, so strict f32 matmuls with constant weights keep the SIMT GEMM on Metal.
 
 ### Precompiled kernels (#648)
@@ -1224,7 +1227,9 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   where one is installed and skips with "No metallibs: ..." elsewhere.
 - **Where metallibs come from.** Only Apple's offline compiler (`xcrun metal` + `metallib`) writes AIR. It comes with Xcode, or
   with `xcodebuild -downloadComponent MetalToolchain` (Xcode 26 ships the toolchain separately), and is not installed on
-  end users' Macs. Metal itself cannot serialize an executable library (only `MTLDynamicLibrary`, which cannot hold kernels), so a
+  end users' Macs. `MetalToolchain` finds it with `xcrun -sdk macosx -f`; when `xcode-select` points at the Command Line
+  Tools (no Metal compiler) and `DEVELOPER_DIR` is unset, it retries with `DEVELOPER_DIR` set to an installed Xcode's developer directory
+  (`/Applications/Xcode.app`, `Xcode-beta.app`, then Spotlight's `com.apple.dt.Xcode` bundles) for its own child processes (#1235). Metal itself cannot serialize an executable library (only `MTLDynamicLibrary`, which cannot hold kernels), so a
   load without the toolchain cannot produce metallibs. So: precompile on a development Mac (`sharplight-convert precompile
   model.slm --all-devices` or `--profile`) and ship the `.slm`. `MetalToolchain` compiles with `-fno-fast-math` (as the loads do;
   `SHARPLIGHT_MTL_FAST_MATH=1` skips metallibs) and `-mmacosx-version-min=13.0`, so the AIR loads on every macOS the provider
@@ -1458,7 +1463,18 @@ large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE
     shard: 269 pieces of 807 KiB), and a copy is compressed the same way. On fedora-blackwell's btrfs (zstd) none of 165 model files of
     ≥ 1 GB was reported (77 measured, 88 mostly compressed), 0-4 ms each; a file written in 64 KiB blocks interleaved with another file
     (each block synced) counts 256 pieces, as `filefrag` does.
-- Not done yet: the prefault runs after lowering and the kernel loads (0.7 s for Gemma) instead of beside them.
+- **Early start (#936, docs/benchmarks.md section 355).** The prefault starts when the placement is known (`CompiledModel` compile start,
+  `MetalDevice.StartMappedWeightPrefetch`), beside graph lowering and kernel loads: one background `MappedFileEarlyPrefault` per mapping
+  that holds weights of the Metal segments, with the same read + touch per piece on the thread pool (at most 4 pieces at a time, so the
+  load threads stay free for lowering). It `mlock`s every Metal weight of the mapping as it reads it, since the wrapped runs are only known
+  after lowering; the first `TryWrapMapping` of the mapping waits for it, takes its locks over (the segment unlocks them after committing its
+  residency set, as before) and runs the prefault once more, which only touches the cached pieces (15-50 ms) and reads any that were evicted.
+  It is skipped (log line `[load] early prefault skipped`) when the mappings' pages not in memory plus a reserve (1/8 of memory, at most
+  4 GiB) do not fit the host's free memory; the wrap then reads and locks as before. Cancellation and disposal of the compilation stop it
+  and release its locks. `SHARPLIGHT_MTL_PREFAULT_EARLY=0` turns it off; the wrap's timing line ends with `early prefault N ms (...),
+  started N ms before the wrap, waited N ms`. Cold files with cached kernels: Llama-3.1-8B `.slm` CLI `-p hi -n 1` 2.28-2.38 → 2.13-2.23 s,
+  Gemma 4 12B 3.22-4.21 → 2.97-3.57 s. Only lowering (0.2-0.3 s) runs before the first wrap, so the gain is about that much. With cold
+  kernels the load time stays the same (2.8-2.9 s): the kernel compiles take longer than the prefault either way.
 - **CPU provider (#937).** `MappedWeightWarmup` (from the start of the compilation, on background threads) does the same on macOS: each
   8 MiB piece of the CPU segments' mapped weights is read through its file (`IWeightSource.TryGetFileRange`; ranges that continue each
   other are joined) and then touched, cached pieces only touched, four threads. The shared steps are `Runtime/MappedFileReads.cs` in

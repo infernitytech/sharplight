@@ -56,6 +56,9 @@ internal sealed class MetalDeviceProperties
 
     public bool Metal4 { get; private init; }
 
+    /// <summary>Compiles MSL 3.2 (macOS 15 on): coherent device memory and device-scope fences (<see cref="DeviceFeatures.CoherentDeviceMemory"/>).</summary>
+    public bool CoherentDeviceMemory { get; private init; }
+
     /// <summary>Offers Metal 4 tensor operations on matrix units (<see cref="DeviceFeatures.MatrixTensorOps"/>, <see cref="MetalTensorOps"/>).</summary>
     public bool TensorOps { get; private init; }
 
@@ -83,6 +86,7 @@ internal sealed class MetalDeviceProperties
         ArgumentBuffersTier = MetalConstants.ArgumentBuffersTier2,
         // Metal 4 (MTLGPUFamilyMetal4) needs macOS 26 and an Apple7 or later GPU.
         Metal4 = osVersion.Major >= 26,
+        CoherentDeviceMemory = osVersion.Major >= 15,
         // The probe kernel cannot run for a GPU that is not present; Metal 4 on a family with matrix units is what decides it on a live one.
         TensorOps = MetalTensorOps.Offered(family.Generation, osVersion.Major >= 26),
         KnownOsVersion = osVersion.ToString(),
@@ -134,6 +138,7 @@ internal sealed class MetalDeviceProperties
             Mac2 = Supports(device, MetalConstants.FamilyMac2),
             ArgumentBuffersTier = argumentBuffers,
             Metal4 = metal4,
+            CoherentDeviceMemory = OperatingSystem.IsMacOSVersionAtLeast(15),
             TensorOps = missing.Count == 0 && MetalTensorOps.Offered(apple, metal4) && MetalTensorOps.Probe(device),
             MissingFeatures = missing,
         };
@@ -176,6 +181,11 @@ internal sealed class MetalDeviceProperties
         // int_dot: Metal has no packed int8 dot instruction; the integer-dot matvecs compile to unpacked integer multiply-adds, which
         // still beat the f32 matvecs for Q8_0 decode (fewer bytes of activations per weight byte).
         var features = new HashSet<string> { DeviceFeatures.Float16, DeviceFeatures.SubgroupOps, DeviceFeatures.IntDot };
+        if (CoherentDeviceMemory)
+        {
+            features.Add(DeviceFeatures.CoherentDeviceMemory);
+        }
+
         if (AppleFamily >= 7 || Mac2)
         {
             // simdgroup_matrix (8x8 f16 / f32 fragments): Apple7 (A14, M1) and later, and the Mac2 family.
