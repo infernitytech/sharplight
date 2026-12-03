@@ -6863,9 +6863,12 @@ layout, so the mapping takes it too, untested here) as downloaded: `config.json`
   0.14 (kitchen2, 60 queries), 0.07 (fern3, 5) and 0.12 px (kitchen4, 3); medians 0.08 / 0.06 / 0.25 px; visibility within 0.042, confidence within 0.013.
   CPU alike (features ≤ 5.0e-6, confident tracks ≤ 0.15 px, medians 0.07 / 0.06 / 0.35 px). From the PNGs through the public API, confident tracks are within 0.2 px;
   compiled, kitchen2 from the PNGs with 60 tracks takes 480 ms on CUDA (each new view / query count compiles `track_update` again).
+  On Vulkan (RTX 4090, #811; the batched `Attention` with `sequence_rows` != `sequence_keys` in the update former): track features 3.1e-6 to
+  4.7e-6 relative rms; confident tracks within 0.14 (kitchen2), 0.045 (fern3) and 0.065 px (kitchen4); medians 0.08 / 0.03 / 0.29 px; visibility
+  within 0.026, confidence within 0.018; from the PNGs confident tracks within 0.21 px, kitchen2 with 60 tracks 278 ms compiled.
   References: `tools/vggt-reference.py … MODE --queries "x,y x,y …" IMAGE...` (`kitchen2-track`, `fern3-track`, `kitchen4-track`; artifact
   `models/vggt-track-reference-issue-448.tar.gz`, into `~/models/3d/VGGT-1B`).
-- **Open**: bundle adjustment / COLMAP export, the catalog entry (#230), tracking on Vulkan and in Studio's 3D page.
+- **Open**: bundle adjustment / COLMAP export, the catalog entry (#230), tracking in Studio's 3D page.
 
 ## 43. 3D: Hunyuan3D 2.0 / 2mini / 2mv / 2.1 shape generation (2026-11-30, issues #228, #457)
 
