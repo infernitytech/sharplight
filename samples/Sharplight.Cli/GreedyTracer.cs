@@ -16,7 +16,7 @@ namespace Sharplight.Cli;
 /// </summary>
 internal static class GreedyTracer
 {
-    public static void Run(LoadedModel loaded, GenerationSettings settings, IReadOnlyList<ImageInput> images, string outputPath, TextWriter output, TextWriter log, CancellationToken cancellationToken)
+    public static void Run(LoadedModel loaded, GenerationSettings settings, IReadOnlyList<RgbImage> images, string outputPath, TextWriter output, TextWriter log, CancellationToken cancellationToken)
     {
         var tokenizer = loaded.Model.Tokenizer;
         using var vision = images.Count > 0 ? loaded.Model.CreateVisionEncoder() : null;

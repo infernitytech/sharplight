@@ -52,7 +52,7 @@ public sealed class VideoDecoderCatalog
 
         VideoDecodeOptions settings = (options ?? new VideoDecodeOptions()) with { Format = VideoFrameFormat.Rgb24 };
         VideoInfo info = await decoder.ProbeAsync(path, cancellationToken).ConfigureAwait(false);
-        var frames = new List<ImageInput>();
+        var frames = new List<RgbImage>();
         await foreach (VideoFrame frame in decoder.ReadFramesAsync(path, settings, cancellationToken).ConfigureAwait(false))
         {
             frames.Add(frame.ToImage());

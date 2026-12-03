@@ -14,7 +14,7 @@ internal static class ChatEngineBuilder
 
     /// <summary>Whether image parts are served: image input is on and the model has a vision tower and a multimodal decode graph.</summary>
     internal static bool TakesImages(LlmModel model, ChatModelOptions chat)
-        => chat.ImageInput && model.SupportsImages && model.SupportsMediaInput && model.Architectures.TryFindMultimodal(model.Definition.Architecture, out _);
+        => chat.RgbImage && model.SupportsImages && model.SupportsMediaInput && model.Architectures.TryFindMultimodal(model.Definition.Architecture, out _);
 
     /// <summary>Whether audio parts are served: audio input is on and the model has chat audio input.</summary>
     internal static bool TakesAudio(LlmModel model, ChatModelOptions chat) => chat.AudioInput && model.SupportsAudio;

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Sharplight.Imaging;
 using Sharplight.Models;
+using Sharplight.Vision;
 
 namespace Sharplight.ImageGeneration.Tests;
 
@@ -102,7 +103,7 @@ public sealed class SdxlGgufTests
             TestContext.Current.CancellationToken);
         int size = variant == "turbo" ? 512 : 1024;
         Assert.Equal(size, result.Images[0].Width);   // the native size the importer chose
-        var expected = PlanarImage.FromPlanar(Tensor(reference, "euler_image"), size, size, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor(reference, "euler_image"), size, size, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {

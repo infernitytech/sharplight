@@ -167,7 +167,7 @@ internal sealed class VideoGenerationRunner(GenerateVideoSettings settings)
         Console.WriteLine($"wrote {video.Frames.Count} frames ({video.Duration.TotalSeconds:F2} s at {video.FramesPerSecond} fps, seed {result.Seed}) to {output}");
     }
 
-    private static ImageInput ReadImage(string path)
+    private static RgbImage ReadImage(string path)
         => File.Exists(path) ? ImageCodec.Read(path) : throw new SampleException($"Image '{path}' does not exist.", ExitCodes.InvalidInput);
 
     private static float[] ReadFloats(string path)

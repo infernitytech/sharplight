@@ -493,7 +493,7 @@ or audio row that row's embedding, through the head's `mtp_draft_multimodal` gra
 audio tower). N-gram speculation needs nothing. `BlockDraftSpeculator` does not apply layouts yet (its drafts are only less often accepted
 on M-RoPE prompts; verification keeps the output exact).
 
-Hosting: `ChatModelOptions.ImageInput` (default on) loads a model with a vision tower with the media decoder and its vision encoder
+Hosting: `ChatModelOptions.RgbImage` (default on) loads a model with a vision tower with the media decoder and its vision encoder
 (`LlmChatModelLoader`; `LlmModel.EstimateFootprint(..., mediaInput: true)` and `EstimateVisionFootprint` count both in the residency
 budget), and `ModelService` accepts image parts (decoded by `ModelServiceOptions.ImageDecoder`; the hosting loader and Studio decode
 PNG, JPEG and the other common formats), so the OpenAI `image_url` and Anthropic `image` inputs and Studio's image chats run batched.

@@ -264,7 +264,7 @@ public class TripoSrTests
     }
 
     // The matte as Studio's 3D page takes it (ThreeDPageViewModel.RemoveBackgroundAsync): SemanticSegmentationResult.Alpha rounded to bytes.
-    private static async Task<byte[]> Matte(string mattingDir, ImageInput photo)
+    private static async Task<byte[]> Matte(string mattingDir, RgbImage photo)
     {
         using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = mattingDir, Devices = [Env.Vulkan() ?? Env.Cpu()] });
         using var segmenter = new TaskClientProvider([.. Env.TaskFactories()]).Create<ISemanticSegmenter>(model);

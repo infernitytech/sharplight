@@ -8,7 +8,7 @@ internal static class TestClips
     /// <summary>A smooth color gradient (no sharp edges, which 4:2:0 chroma cannot represent) that shifts a little every frame.</summary>
     public static VideoClip MovingGradient(int width = 64, int height = 48, int frames = 10, double fps = 10)
     {
-        var list = new List<ImageInput>();
+        var list = new List<RgbImage>();
         for (int f = 0; f < frames; f++)
         {
             var rgb = new byte[width * height * 3];
@@ -23,7 +23,7 @@ internal static class TestClips
                 }
             }
 
-            list.Add(new ImageInput(width, height, rgb));
+            list.Add(new RgbImage(width, height, rgb));
         }
 
         return new VideoClip(list, fps);
@@ -32,7 +32,7 @@ internal static class TestClips
     /// <summary>A few flat colors with a moving square: exactly representable in a GIF palette, and most of each frame is unchanged.</summary>
     public static VideoClip MovingSquare(int width = 40, int height = 30, int frames = 8, double fps = 8)
     {
-        var list = new List<ImageInput>();
+        var list = new List<RgbImage>();
         for (int f = 0; f < frames; f++)
         {
             var rgb = new byte[width * height * 3];
@@ -48,7 +48,7 @@ internal static class TestClips
                 }
             }
 
-            list.Add(new ImageInput(width, height, rgb));
+            list.Add(new RgbImage(width, height, rgb));
         }
 
         return new VideoClip(list, fps);

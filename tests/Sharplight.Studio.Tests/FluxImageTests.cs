@@ -68,7 +68,7 @@ public sealed class FluxImageTests
     }
 
     /// <summary>Recognizes, loads (companions from the load panel) and generates one image through the page.</summary>
-    private static async Task<ImageInput> GenerateAsync(string file, string size, int steps, string id)
+    private static async Task<RgbImage> GenerateAsync(string file, string size, int steps, string id)
     {
         using var fakes = new TestServices();
         using var runtime = new EngineModelRuntime(EngineServices.From(TestHost.Services), () => new ResidencySettings());

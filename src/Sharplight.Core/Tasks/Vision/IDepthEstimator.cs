@@ -12,5 +12,5 @@ public interface IDepthEstimator : ITaskClient
     /// <param name="image">The image, any size.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
-    public Task<DepthMap> EstimateAsync(ImageInput image, DepthEstimationOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<DepthMap> EstimateAsync(RgbImage image, DepthEstimationOptions? options = null, CancellationToken cancellationToken = default);
 }

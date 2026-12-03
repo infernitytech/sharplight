@@ -71,7 +71,7 @@ public class SiglipVlPreprocessTests
                 }
             }
 
-            var ours = pre.Process(new ImageInput(width, height, rgb));
+            var ours = pre.Process(new RgbImage(width, height, rgb));
             var pixels = c.GetProperty("pixels").EnumerateArray().Select(e => e.GetSingle()).ToArray();
             int side = pre.Parameters.TileSize > 0 ? pre.Parameters.TileSize : pre.Parameters.ImageSize;
             int plane = side * side;

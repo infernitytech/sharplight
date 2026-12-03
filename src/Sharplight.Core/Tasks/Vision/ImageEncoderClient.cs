@@ -82,7 +82,7 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
 
-    public Task<ImageClassificationResult> ClassifyAsync(ImageInput image, ImageClassificationOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ImageClassificationResult> ClassifyAsync(RgbImage image, ImageClassificationOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         cancellationToken.ThrowIfCancellationRequested();
@@ -98,7 +98,7 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
         }, cancellationToken);
     }
 
-    public Task<ImageEmbeddingResult> EmbedImageAsync(ImageInput image, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<ImageEmbeddingResult> EmbedImageAsync(RgbImage image, ImageEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
         cancellationToken.ThrowIfCancellationRequested();
@@ -130,7 +130,7 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
         }, cancellationToken);
     }
 
-    public Task<ImageClassificationResult> ClassifyZeroShotAsync(ImageInput image, IReadOnlyList<string> candidates, ImageClassificationOptions? options = null,
+    public Task<ImageClassificationResult> ClassifyZeroShotAsync(RgbImage image, IReadOnlyList<string> candidates, ImageClassificationOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
@@ -231,7 +231,7 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
         return (int)shape[shape.Rank - 1].Fixed;
     }
 
-    private (float[] Pooled, float[] Logits) Run(ImageInput image)
+    private (float[] Pooled, float[] Logits) Run(RgbImage image)
     {
         var processed = _processor.Process(image);
         _compiled.SetInput<float>(_patches, processed.Patchify(_patchSize));

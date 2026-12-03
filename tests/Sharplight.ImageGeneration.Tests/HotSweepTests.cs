@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Sharplight.Imaging;
+using Sharplight.Vision;
 
 namespace Sharplight.ImageGeneration.Tests;
 
@@ -89,7 +90,7 @@ public sealed class HotSweepTests
         stopwatch.Restart();
         var result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
         double seconds = stopwatch.Elapsed.TotalSeconds;
-        var expected = PlanarImage.FromPlanar(Tensor("image"), size, options.Height ?? size, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor("image"), size, options.Height ?? size, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {

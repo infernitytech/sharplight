@@ -71,7 +71,7 @@ internal sealed class FakeImageGenerator : IImageGenerator
     {
     }
 
-    internal static ImageInput Gradient(int width, int height, int tint)
+    internal static RgbImage Gradient(int width, int height, int tint)
     {
         var rgb = new byte[3 * width * height];
         for (int y = 0; y < height; y++)
@@ -85,6 +85,6 @@ internal sealed class FakeImageGenerator : IImageGenerator
             }
         }
 
-        return new ImageInput(width, height, rgb);
+        return new RgbImage(width, height, rgb);
     }
 }

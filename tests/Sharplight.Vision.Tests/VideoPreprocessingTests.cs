@@ -12,11 +12,11 @@ public class VideoPreprocessingTests
         ["v.temporal_patch_size"] = 2, ["v.spatial_merge_size"] = 2, ["v.out_hidden_size"] = 64, ["v.video.token"] = "<|video_pad|>",
     }, "v.")!;
 
-    private static ImageInput Frame(int width, int height, byte value)
+    private static RgbImage Frame(int width, int height, byte value)
     {
         var rgb = new byte[width * height * 3];
         Array.Fill(rgb, value);
-        return new ImageInput(width, height, rgb);
+        return new RgbImage(width, height, rgb);
     }
 
     [Fact]

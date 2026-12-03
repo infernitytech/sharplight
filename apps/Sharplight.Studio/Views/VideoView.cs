@@ -15,12 +15,12 @@ namespace Sharplight.Studio.Views;
 internal sealed class VideoView : UserControl
 {
     /// <summary>The frame shown (8-bit RGB), or null.</summary>
-    public static readonly StyledProperty<ImageInput?> FrameProperty = AvaloniaProperty.Register<VideoView, ImageInput?>(nameof(Frame));
+    public static readonly StyledProperty<RgbImage?> FrameProperty = AvaloniaProperty.Register<VideoView, RgbImage?>(nameof(Frame));
 
     private readonly ImageViewer _viewer = new();
     private readonly WriteableBitmap?[] _buffers = new WriteableBitmap?[2];
     private readonly object _gate = new();
-    private ImageInput? _waiting;
+    private RgbImage? _waiting;
     private bool _converting;
     private int _next;
     private TaskCompletionSource _idle = Completed();
@@ -29,7 +29,7 @@ internal sealed class VideoView : UserControl
     public VideoView() => Content = _viewer;
 
     /// <summary>The frame shown.</summary>
-    public ImageInput? Frame
+    public RgbImage? Frame
     {
         get => GetValue(FrameProperty);
         set => SetValue(FrameProperty, value);
@@ -56,7 +56,7 @@ internal sealed class VideoView : UserControl
         base.OnPropertyChanged(change);
         if (change.Property == FrameProperty)
         {
-            Submit(change.GetNewValue<ImageInput?>());
+            Submit(change.GetNewValue<RgbImage?>());
         }
     }
 
@@ -67,7 +67,7 @@ internal sealed class VideoView : UserControl
         return source;
     }
 
-    private void Submit(ImageInput? frame)
+    private void Submit(RgbImage? frame)
     {
         if (frame is not { Width: > 0, Height: > 0 })
         {
@@ -99,7 +99,7 @@ internal sealed class VideoView : UserControl
     {
         while (true)
         {
-            ImageInput frame;
+            RgbImage frame;
             lock (_gate)
             {
                 if (_waiting is null)
@@ -127,7 +127,7 @@ internal sealed class VideoView : UserControl
         }
     }
 
-    private WriteableBitmap Convert(ImageInput frame)
+    private WriteableBitmap Convert(RgbImage frame)
     {
         int slot = _next;
         _next ^= 1;

@@ -66,8 +66,8 @@ public sealed class TinyFluxControlNetTests
         }, TestContext.Current.CancellationToken);
         Assert.Equal(width, result.Images[0].Width);
         Assert.Equal(height, result.Images[0].Height);
-        var expected = PlanarImage.FromPlanar(Tensor("image_" + run), width, height, 0f, 1f);
-        var uncontrolled = PlanarImage.FromPlanar(Tensor("image_base"), width, height, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor("image_" + run), width, height, 0f, 1f);
+        var uncontrolled = RgbImage.FromPlanar(Tensor("image_base"), width, height, 0f, 1f);
         double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         double fromBase = Env.Psnr(result.Images[0].Rgb.AsArray(), uncontrolled.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"FLUX ControlNet {run} on {device}: {psnr:F1} dB from diffusers, {fromBase:F1} dB from the image without control");
@@ -106,7 +106,7 @@ public sealed class TinyFluxControlNetTests
                 GuidanceScale = index.GetProperty("guidance").GetSingle(),
                 InitialNoise = Tensor("noise"),
             }, TestContext.Current.CancellationToken);
-            var expected = PlanarImage.FromPlanar(Tensor("image_full"), index.GetProperty("width").GetInt32(), index.GetProperty("height").GetInt32(), 0f, 1f);
+            var expected = RgbImage.FromPlanar(Tensor("image_full"), index.GetProperty("width").GetInt32(), index.GetProperty("height").GetInt32(), 0f, 1f);
             double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
             Assert.True(psnr > 40, $"FLUX ControlNet from the package: PSNR {psnr:F1} dB");
         }
@@ -146,7 +146,7 @@ public sealed class TinyFluxControlNetTests
             GuidanceScale = index.GetProperty("guidance").GetSingle(),
             InitialNoise = Tensor("noise"),
         }, TestContext.Current.CancellationToken);
-        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), PlanarImage.FromPlanar(Tensor("image_base"), width, height, 0f, 1f).Rgb.AsArray());
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), RgbImage.FromPlanar(Tensor("image_base"), width, height, 0f, 1f).Rgb.AsArray());
         Assert.True(psnr > 40, $"FLUX with an unused ControlNet: PSNR {psnr:F1} dB");
     }
 }

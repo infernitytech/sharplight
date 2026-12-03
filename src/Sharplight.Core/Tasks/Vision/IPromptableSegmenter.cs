@@ -13,7 +13,7 @@ public interface IPromptableSegmenter : ITaskClient
     /// <summary>Runs the image stage of the model.</summary>
     /// <param name="image">The image, any size.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
-    public Task<SegmentationImage> EncodeImageAsync(ImageInput image, CancellationToken cancellationToken = default);
+    public Task<SegmentationImage> EncodeImageAsync(RgbImage image, CancellationToken cancellationToken = default);
 
     /// <summary>Segments the object a prompt points at in an already encoded image.</summary>
     /// <param name="image">The encoded image (from this segmenter).</param>
@@ -27,6 +27,6 @@ public interface IPromptableSegmenter : ITaskClient
     /// <param name="prompt">Points and/or a box, in pixels of the image.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
-    public async Task<ImageSegmentationResult> SegmentAsync(ImageInput image, SegmentationPrompt prompt, ImageSegmentationOptions? options = null, CancellationToken cancellationToken = default)
+    public async Task<ImageSegmentationResult> SegmentAsync(RgbImage image, SegmentationPrompt prompt, ImageSegmentationOptions? options = null, CancellationToken cancellationToken = default)
         => await SegmentAsync(await EncodeImageAsync(image, cancellationToken).ConfigureAwait(false), prompt, options, cancellationToken).ConfigureAwait(false);
 }

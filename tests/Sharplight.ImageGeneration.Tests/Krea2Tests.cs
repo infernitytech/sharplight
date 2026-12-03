@@ -157,7 +157,7 @@ public sealed class Krea2Tests
         stopwatch.Restart();
         result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
         double second = stopwatch.Elapsed.TotalSeconds;
-        var expected = PlanarImage.FromPlanar(Tensor($"image_{size}"), size, size, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Tensor($"image_{size}"), size, size, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {
@@ -199,8 +199,8 @@ public sealed class Krea2Tests
         };
         var result = await generator.GenerateAsync(new ImageGenerationRequest { Prompt = index.GetProperty("prompt").GetString()! }, options,
             TestContext.Current.CancellationToken);
-        var expected = PlanarImage.FromPlanar(Env.ReadFloats(Path.Combine(reference, $"image_{size}.f32")), size, size, 0f, 1f);
-        var plain = PlanarImage.FromPlanar(Tensor($"image_{size}"), size, size, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Env.ReadFloats(Path.Combine(reference, $"image_{size}.f32")), size, size, 0f, 1f);
+        var plain = RgbImage.FromPlanar(Tensor($"image_{size}"), size, size, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {

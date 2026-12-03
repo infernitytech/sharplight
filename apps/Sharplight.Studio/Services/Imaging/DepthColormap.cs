@@ -40,7 +40,7 @@ internal static class DepthColormap
     /// <param name="depth">The depth map.</param>
     /// <param name="map">A name of <see cref="Names"/>; unknown names give grayscale.</param>
     /// <param name="invert">Whether the near and far ends are swapped.</param>
-    public static ImageInput Render(DepthMap depth, string map, bool invert = false)
+    public static RgbImage Render(DepthMap depth, string map, bool invert = false)
     {
         var gray = depth.ToGrayscale();
         var ramp = map switch
@@ -67,7 +67,7 @@ internal static class DepthColormap
             }
         }
 
-        return new ImageInput(depth.Width, depth.Height, rgb);
+        return new RgbImage(depth.Width, depth.Height, rgb);
     }
 
     private static (byte R, byte G, byte B) Sample((double Position, byte R, byte G, byte B)[] ramp, double t)

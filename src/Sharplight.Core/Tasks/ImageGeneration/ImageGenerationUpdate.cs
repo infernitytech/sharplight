@@ -8,4 +8,4 @@ namespace Sharplight.ImageGeneration;
 /// A low-resolution preview of the image being generated (at latent resolution), when <see cref="ImageGenerationOptions.PreviewInterval"/>
 /// asks for one at this step; otherwise <see langword="null"/>.
 /// </param>
-public sealed record ImageGenerationUpdate(int Step, int TotalSteps, ImageGenerationResult? Result = null, Vision.ImageInput? Preview = null);
+public sealed record ImageGenerationUpdate(int Step, int TotalSteps, ImageGenerationResult? Result = null, Vision.RgbImage? Preview = null);

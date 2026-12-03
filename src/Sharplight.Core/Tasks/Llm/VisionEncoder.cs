@@ -181,10 +181,10 @@ public sealed class VisionEncoder : IDisposable
     public int EmbeddingSize => Parameters.EmbeddingWidth;
 
     /// <summary>Resizes, normalizes and patchifies an image (see <see cref="VisionPreprocessor"/>).</summary>
-    internal PreprocessedImage Preprocess(ImageInput image) => Preprocessor.Process(image);
+    internal PreprocessedImage Preprocess(RgbImage image) => Preprocessor.Process(image);
 
     /// <summary>Preprocesses and encodes an image: [tokens, <see cref="EmbeddingSize"/>] row-major.</summary>
-    public float[] Encode(ImageInput image) => Encode(Preprocess(image));
+    public float[] Encode(RgbImage image) => Encode(Preprocess(image));
 
     /// <summary>Encodes a preprocessed image: [tokens, <see cref="EmbeddingSize"/>] row-major.</summary>
     /// <exception cref="InvalidOperationException">The image has more patches than the encoder was compiled for.</exception>

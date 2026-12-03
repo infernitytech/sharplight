@@ -17,7 +17,7 @@ public sealed class ImageAnnotator
 
     /// <summary>Starts from a copy of <paramref name="image"/>.</summary>
     /// <param name="image">The image to draw on.</param>
-    public ImageAnnotator(ImageInput image)
+    public ImageAnnotator(RgbImage image)
     {
         ArgumentNullException.ThrowIfNull(image);
         _width = image.Width;
@@ -91,7 +91,7 @@ public sealed class ImageAnnotator
 
     /// <summary>Writes the image as PNG.</summary>
     /// <param name="path">The file to write.</param>
-    public void Save(string path) => PngCodec.Write(path, new ImageInput(_width, _height, _rgb));
+    public void Save(string path) => PngCodec.Write(path, new RgbImage(_width, _height, _rgb));
 
     private static byte Mix(byte background, byte color, float opacity) => (byte)Math.Clamp(background * (1 - opacity) + color * opacity, 0, 255);
 

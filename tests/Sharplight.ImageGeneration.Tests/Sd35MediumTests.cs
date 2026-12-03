@@ -172,7 +172,7 @@ public sealed class Sd35MediumTests
         double second = stopwatch.Elapsed.TotalSeconds;
         // The GGUF transformer against diffusers running the same (dequantized) weights.
         string reference = source == "gguf" ? Path.Combine(Env.Sd3Root, "sd35-medium-gguf-reference", $"image_{size}.f32") : Path.Combine(Reference, $"image_{size}.f32");
-        var expected = PlanarImage.FromPlanar(Env.ReadFloats(reference), size, size, 0f, 1f);
+        var expected = RgbImage.FromPlanar(Env.ReadFloats(reference), size, size, 0f, 1f);
         string output = Environment.GetEnvironmentVariable("SHARPLIGHT_SD_TEST_OUTPUT") ?? "";
         if (output.Length > 0)
         {

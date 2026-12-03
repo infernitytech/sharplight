@@ -14,7 +14,7 @@ public class DocumentReaderTests
     [Fact]
     public async Task Regions_are_read_in_reading_order_with_the_task_of_their_label()
     {
-        var page = new ImageInput(100, 100, new byte[3 * 100 * 100]);
+        var page = new RgbImage(100, 100, new byte[3 * 100 * 100]);
         using var layout = new FakeLayout(
         [
             new DetectedObject(1, "table", 0.9f, new BoundingBox(10, 50, 60, 90), null, 1),
@@ -33,7 +33,7 @@ public class DocumentReaderTests
     [Fact]
     public async Task Without_a_reading_order_regions_follow_the_page_top_down()
     {
-        var page = new ImageInput(100, 100, new byte[3 * 100 * 100]);
+        var page = new RgbImage(100, 100, new byte[3 * 100 * 100]);
         using var layout = new FakeLayout([new DetectedObject(0, "text", 0.9f, new BoundingBox(10, 60, 50, 80)), new DetectedObject(0, "text", 0.9f, new BoundingBox(10, 5, 50, 20))]);
         using var recognizer = new FakeRecognizer();
         var result = await new DocumentReader(layout, recognizer).ReadAsync(page, null, TestContext.Current.CancellationToken);
@@ -69,7 +69,7 @@ public class DocumentReaderTests
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
-        public Task<ObjectDetectionResult> DetectAsync(ImageInput image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
+        public Task<ObjectDetectionResult> DetectAsync(RgbImage image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
             => Task.FromResult(new ObjectDetectionResult(objects));
 
         public void Dispose()
@@ -85,7 +85,7 @@ public class DocumentReaderTests
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
-        public Task<TextRecognitionResult> RecognizeAsync(ImageInput image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+        public Task<TextRecognitionResult> RecognizeAsync(RgbImage image, TextRecognitionOptions? options = null, CancellationToken cancellationToken = default)
             => Task.FromResult(new TextRecognitionResult($"{options!.Mode}:{image.Width}x{image.Height}", []));
 
         public void Dispose()

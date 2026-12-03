@@ -234,7 +234,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
                 return false;
             }
 
-            ImageInput? first = await Task.Run(() => ReadFirstFrameAsync(decoder, path)).ConfigureAwait(true);
+            RgbImage? first = await Task.Run(() => ReadFirstFrameAsync(decoder, path)).ConfigureAwait(true);
             long frames = info.FrameCount > 0 ? info.FrameCount : (long)Math.Round(info.Duration.TotalSeconds * info.FramesPerSecond);
             Accept(new EnhancementInput(path, null, info.Width, info.Height, Math.Max(1, frames), info.FramesPerSecond), first is null ? [] : [first], info.FramesPerSecond);
             return true;
@@ -246,7 +246,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
         }
     }
 
-    private void Accept(EnhancementInput input, IReadOnlyList<ImageInput> preview, double framesPerSecond)
+    private void Accept(EnhancementInput input, IReadOnlyList<RgbImage> preview, double framesPerSecond)
     {
         Notice = "";
         Input = input;
@@ -264,7 +264,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
         }
     }
 
-    private static async Task<ImageInput?> ReadFirstFrameAsync(IVideoDecoder decoder, string path)
+    private static async Task<RgbImage?> ReadFirstFrameAsync(IVideoDecoder decoder, string path)
     {
         await foreach (VideoFrame frame in decoder.ReadFramesAsync(path, new VideoDecodeOptions { MaxFrames = 1 }).ConfigureAwait(false))
         {
@@ -424,7 +424,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
         try
         {
             VideoEnhancementRequest request;
-            IReadOnlyList<ImageInput> originals;
+            IReadOnlyList<RgbImage> originals;
             if (plan.Input.Image is { } image)
             {
                 request = VideoEnhancementRequest.FromImage(image);

@@ -25,13 +25,13 @@ internal static class ImageFiles
     /// <summary>Reads an image file as 8-bit RGB (transparency is dropped).</summary>
     /// <param name="path">The file.</param>
     /// <exception cref="InvalidDataException">The file is not an image this machine can decode.</exception>
-    public static ImageInput Read(string path) => Read(path, out _);
+    public static RgbImage Read(string path) => Read(path, out _);
 
     /// <summary>Reads an image file as 8-bit RGB and its transparency as a separate plane.</summary>
     /// <param name="path">The file.</param>
     /// <param name="alpha">The opacity of every pixel (<c>Width · Height</c> bytes, 255 opaque), or null when the file has none or every pixel is opaque.</param>
     /// <exception cref="InvalidDataException">The file is not an image this machine can decode.</exception>
-    public static ImageInput Read(string path, out byte[]? alpha)
+    public static RgbImage Read(string path, out byte[]? alpha)
     {
         byte[] bytes;
         try
@@ -49,13 +49,13 @@ internal static class ImageFiles
     /// <summary>Decodes the bytes of an image file as 8-bit RGB.</summary>
     /// <param name="bytes">The file's contents.</param>
     /// <exception cref="InvalidDataException">The data is not an image this machine can decode.</exception>
-    public static ImageInput Decode(byte[] bytes) => Decode(bytes, out _);
+    public static RgbImage Decode(byte[] bytes) => Decode(bytes, out _);
 
     /// <summary>Decodes the bytes of an image file as 8-bit RGB and its transparency as a separate plane.</summary>
     /// <param name="bytes">The file's contents.</param>
     /// <param name="alpha">The opacity of every pixel (<c>Width · Height</c> bytes, 255 opaque), or null when the file has none or every pixel is opaque.</param>
     /// <exception cref="InvalidDataException">The data is not an image this machine can decode.</exception>
-    public static ImageInput Decode(byte[] bytes, out byte[]? alpha)
+    public static RgbImage Decode(byte[] bytes, out byte[]? alpha)
     {
         if (!bytes.AsSpan().StartsWith(s_pngSignature))
         {
@@ -75,16 +75,16 @@ internal static class ImageFiles
 
     /// <summary>Encodes an image as PNG.</summary>
     /// <param name="image">The image.</param>
-    public static byte[] ToPng(ImageInput image) => PngCodec.Encode(image, System.IO.Compression.CompressionLevel.Fastest);
+    public static byte[] ToPng(RgbImage image) => PngCodec.Encode(image, System.IO.Compression.CompressionLevel.Fastest);
 
     /// <summary>Encodes an image as PNG, with its alpha plane (RGBA) when there is one.</summary>
     /// <param name="image">The image.</param>
     /// <param name="alpha">The opacity of every pixel, or null.</param>
-    public static byte[] ToPng(ImageInput image, byte[]? alpha)
+    public static byte[] ToPng(RgbImage image, byte[]? alpha)
         => alpha is null ? ToPng(image) : PngCodec.EncodeRgba(image, alpha, System.IO.Compression.CompressionLevel.Fastest);
 
     [SuppressMessage("Design", "CA1031", Justification = "Platform decoders throw several exception types for damaged files.")]
-    private static ImageInput DecodeWithPlatform(byte[] bytes, Exception? first, out byte[]? alpha)
+    private static RgbImage DecodeWithPlatform(byte[] bytes, Exception? first, out byte[]? alpha)
     {
         try
         {
