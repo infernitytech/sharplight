@@ -11,7 +11,7 @@
 #         (Sharplight --batch, llama-bench -b/-ub, vLLM max_num_batched_tokens)
 #   tgN   64 decode steps after an N-token prompt (depth N), single sequence, greedy
 #   All layers on the GPU, flash attention on, f16 KV cache (vLLM: its "auto" cache type), one sequence, no speculation,
-#   no prefix cache. Sharplight: best of SHARPLIGHT_BENCH_PREFILL_REPEATS (4) prefills, mean of REPS decode runs, one process
+#   no prefix cache. Sharplight: mean ± sd of its 5 prefill runs ("per run" line), mean of REPS decode runs, one process
 #   per N. llama-bench: mean of REPS repetitions. vLLM: median of REPS.
 #   Before each point the GPU state (clocks, memory, other processes) and the host load average go into the log.
 #
