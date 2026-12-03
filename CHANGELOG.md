@@ -10,6 +10,12 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Vulkan prompt attention over FP8 KV caches at head size 512 (#1325, benchmarks §387): the register-softmax flash kernel `fe` takes
+  f8e4m3_b32 caches as it takes q8_0 (rows converted to its f16 tiles). Before, Gemma 4's global layers (head size 512) over an FP8 cache
+  (checkpoints that declare an FP8 `kv_cache_scheme`, e.g. unsloth/gemma-4-E4B-it-NVFP4) ran the per-(head, query) kernel, so prefill
+  fell with context: E4B NVFP4 on the RTX 4090 at 32K tokens 1,625 → 20,829 tok/s (f16 KV: 21,310). `SHARPLIGHT_ATTN_FE_Q8=0` restores the
+  old kernels.
+
 Gemma 4 KV-shared layers compute only the output rows (#1317, benchmarks §385): the last layers of Gemma 4 (E2B / E4B, and Gemma 3n) read the
   KV caches of earlier layers and write none, so the token decode graph runs them for the rows whose outputs are read (each run's rows from
   its first output row: one row per sequence in a prompt pass) instead of every row, as llama.cpp's `prune_shared` does. On every provider;
