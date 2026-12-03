@@ -56,6 +56,7 @@ internal sealed class HfDecisionPackage
             ? h.GetString() ?? "decision_head.safetensors" : "decision_head.safetensors";
         var package = new HfDecisionPackage
         {
+            Directory = Path.GetFullPath(dir),
             BackboneDirectory = Path.GetDirectoryName(Path.GetFullPath(Path.Combine(dir, backboneConfig)))!,
             HeadPath = Path.GetFullPath(Path.Combine(dir, head)),
         };
@@ -67,11 +68,45 @@ internal sealed class HfDecisionPackage
         return package;
     }
 
-    /// <summary>Adds the head's hyper-parameters (type "endpoint", LayerNorm epsilon 1e-5 as in torch) to <paramref name="md"/>.</summary>
-    public static void AddHyperParameters(IDictionary<string, object> md)
+    /// <summary>The package directory.</summary>
+    public required string Directory { get; init; }
+
+    /// <summary>
+    /// Adds the head's hyper-parameters (type "endpoint", LayerNorm epsilon 1e-5 as in torch) to <paramref name="md"/>, and the score biases of
+    /// the package's <c>score_bias.json</c> (<c>{"offsets": {"&lt;n&gt;": [n offsets]}}</c>, as llama.cpp's converter reads it) as
+    /// <see cref="CanonicalKeys.SpanHeadScoreBiasPrefix"/>&lt;n&gt;.
+    /// </summary>
+    /// <exception cref="InvalidDataException"><c>score_bias.json</c> is malformed.</exception>
+    public void AddHyperParameters(IDictionary<string, object> md)
     {
         md[CanonicalKeys.SpanHeadType] = "endpoint";
         md[CanonicalKeys.SpanHeadNormEps] = 1e-5f;
+        string biasPath = Path.Combine(Directory, "score_bias.json");
+        if (!File.Exists(biasPath))
+        {
+            return;
+        }
+
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(biasPath));
+        if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("offsets", out var offsets)
+            || offsets.ValueKind != JsonValueKind.Object)
+        {
+            throw new InvalidDataException($"{biasPath}: expected an object with \"offsets\".");
+        }
+
+        foreach (var entry in offsets.EnumerateObject())
+        {
+            // llama.cpp keys the offsets by their count (add_decision_score_bias), not by the JSON key.
+            if (entry.Value.ValueKind != JsonValueKind.Array
+                || entry.Value.EnumerateArray().Any(v => v.ValueKind != JsonValueKind.Number)
+                || entry.Value.GetArrayLength() is < 2 or > 255)
+            {
+                throw new InvalidDataException($"{biasPath}: offsets \"{entry.Name}\" must be an array of 2 to 255 numbers.");
+            }
+
+            float[] values = [.. entry.Value.EnumerateArray().Select(v => v.GetSingle())];
+            md[CanonicalKeys.SpanHeadScoreBiasPrefix + values.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)] = values;
+        }
     }
 
     /// <summary>Opens the head file (added to <paramref name="owned"/>) and returns its tensors under canonical names.</summary>

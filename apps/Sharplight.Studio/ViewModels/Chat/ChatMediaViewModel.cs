@@ -53,6 +53,7 @@ internal sealed partial class ChatMediaViewModel : ObservableObject
         Painters = Prefer(new ModelPickerViewModel(services, ModelKinds.ImageGeneration), settings.ImageModel,
             id => services.Settings.Update(current => current with { Voice = current.Voice with { ImageModel = id } }));
         ReadAloud = settings.ReadAloud;
+        InitializeOwnVoices();
         services.Runtime.ModelsChanged += (_, _) => services.Dispatcher.Post(() => OnPropertyChanged(nameof(CanReadAloud)));
         _ = RefreshVoicesAsync();
     }
@@ -337,8 +338,8 @@ internal sealed partial class ChatMediaViewModel : ObservableObject
         _speech = speech;
         IsSpeaking = true;
         _services.Player.Hub.Claim(this, StopSpeaking);
-        // The chosen voice belongs to the chosen synthesis model; the chat model speaks with its own default.
-        var answer = new SpokenAnswer(speech, own is null ? null : new ChatVoice());
+        // The chosen voice belongs to the chosen synthesis model; the chat model speaks with the voice chosen for it (its default unless one was chosen, #1205).
+        var answer = new SpokenAnswer(speech, own is null ? null : new ChatVoice(OwnVoiceRequest));
         answer.Playback = PlayAnswerAsync(answer, chosen, voice, speech, notice);
         return answer;
     }

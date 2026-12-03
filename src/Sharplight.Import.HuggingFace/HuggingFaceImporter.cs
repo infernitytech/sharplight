@@ -196,7 +196,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
 
             if (decision != null)
             {
-                HfDecisionPackage.AddHyperParameters(md);
+                decision.AddHyperParameters(md);
             }
 
             // Cloudflare Clef: a joint schema head beside the checkpoint.

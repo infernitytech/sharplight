@@ -112,6 +112,9 @@ public sealed record HostedModelSettings
     /// <summary>Smallest token budget of the load-adaptive engine step, or null (the engine's default).</summary>
     public int? MinStepTokens { get; init; }
 
+    /// <summary>The inter-token latency engine steps are bounded to while some sequence decodes, or null (off).</summary>
+    public TimeSpan? MaxInterTokenLatency { get; init; }
+
     /// <summary>How a paged KV cache admits requests when it runs short, or null (the engine's default: queue).</summary>
     public Llm.Serving.KvAdmissionPolicy? KvAdmission { get; init; }
 
@@ -182,6 +185,7 @@ public sealed record HostedModelSettings
             KvWindowSlots = model.KvWindowSlots ?? defaults.KvWindowSlots,
             StepTokens = model.StepTokens ?? defaults.StepTokens,
             MinStepTokens = model.MinStepTokens ?? defaults.MinStepTokens,
+            MaxInterTokenLatency = (model.MaxInterTokenLatency ?? defaults.MaxInterTokenLatency) is { } itl && itl > TimeSpan.Zero ? itl : null,
             KvAdmission = model.KvAdmission ?? defaults.KvAdmission,
             NgramDraftTokens = model.NgramDraftTokens ?? defaults.NgramDraftTokens ?? 0,
             MtpDraftTokens = model.MtpDraftTokens ?? defaults.MtpDraftTokens ?? 0,

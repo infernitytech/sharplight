@@ -1,0 +1,2 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 100 %, 21033 MiB, 300.03 W, 2017 MHz, 13365 MHz, 81, P1
+3397, <repo>/bench/../samples/Sharplight.Cli

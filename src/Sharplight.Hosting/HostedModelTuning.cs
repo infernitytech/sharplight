@@ -129,6 +129,15 @@ public class HostedModelTuning
     public int? MinStepTokens { get; set; }
 
     /// <summary>
+    /// Latency-bounded engine steps (<see cref="Llm.Serving.EngineOptions.MaxInterTokenLatency"/>): while some sequence decodes, a step carries no
+    /// more rows than the engine's measured step prices fit into this time, so arriving prompts stall the running streams less (lower ITL tail)
+    /// at the cost of their own time to first token; zero or unset = off (the built-in default). JSON: a span such as <c>"20ms"</c>
+    /// (a plain number is seconds).
+    /// </summary>
+    [JsonConverter(typeof(NullableSecondsTimeSpanJsonConverter))]
+    public TimeSpan? MaxInterTokenLatency { get; set; }
+
+    /// <summary>
     /// Paged KV cache: how requests are admitted when the pool runs short (<see cref="Llm.Serving.EngineOptions.KvAdmission"/>: <c>queue</c> waits for
     /// room, <c>preempt</c> admits and preempts the newest running sequences); unset = the engine's default (<c>queue</c>).
     /// </summary>
