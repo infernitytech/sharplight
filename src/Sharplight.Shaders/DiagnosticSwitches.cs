@@ -129,7 +129,7 @@ namespace Sharplight.Shaders;
 /// for the row-invariant 2-8-row buckets (SPIR-V default 8 for single matrices and 2 for dual pairs from 1024 rows, else the single-row count).</item>
 /// <item><c>SHARPLIGHT_MV_XSUM=0|1</c>: split-K matvecs sum each accumulator over the subgroup with its own WaveActiveSum (0) or all of a
 /// thread's accumulators in one transposed butterfly (1; bit-identical, #77). Default 1 on CUDA and on Vulkan devices with
-/// <c>subgroup_sum_tree</c> (NVIDIA Blackwell, #510), else 0.</item>
+/// <c>subgroup_sum_tree</c> (NVIDIA Ada and Blackwell, #510 / #616), else 0.</item>
 /// <item><c>SHARPLIGHT_FP8_DUAL_TALL=0</c>: the dual fp8 gate / up GEMM keeps 64-row tiles above 64 rows.</item>
 /// <item><c>SHARPLIGHT_NORM_HALF_COPY=0</c>: row norms and dual GEMMs feeding matmuls do not also write the f16 activation copy the
 /// tensor-core GEMMs read; a separate conversion launch makes it.</item>

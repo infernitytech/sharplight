@@ -65,7 +65,7 @@ public static class DeviceFeatures
     /// <summary>
     /// The driver's f32 subgroup sum over a full 32-lane subgroup is known to be the pairwise butterfly over lane offsets 1, 2, 4, 8, 16, and
     /// its compiler's contraction of the split-K matvecs' product sums is known, so kernels may replace such sums with explicit
-    /// shuffles without changing a bit (measured: NVIDIA Blackwell on Vulkan).
+    /// shuffles without changing a bit (measured: NVIDIA Ada and Blackwell on Vulkan).
     /// </summary>
     public const string SubgroupSumTree = "subgroup_sum_tree";
     /// <summary>

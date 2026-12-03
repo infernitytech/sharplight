@@ -50,7 +50,7 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Split-K matvecs sum all of a thread's accumulators in one transposed xor butterfly (<c>MV_XSUM</c>): CUDA C++ (bit-identical to a
     /// WaveActiveSum per value, #77) and SPIR-V where the driver's own subgroup sum is known to be the same tree
-    /// (<see cref="DeviceFeatures.SubgroupSumTree"/>, #510, benchmarks §283).
+    /// (<see cref="DeviceFeatures.SubgroupSumTree"/>, #510 / #616, benchmarks §283 / §351).
     /// </summary>
     private bool TransposedMatvecSums => _opt.Target switch
     {

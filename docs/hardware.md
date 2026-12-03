@@ -34,7 +34,7 @@ other devices, and the CPU always remains.
 | `matrix_tensor_ops` | Metal 4 `mpp::tensor_ops::matmul2d` on the matrix units of Apple GPU family 10 (M5 / M6, macOS 26+) | the prefill GEMM's simdgroup-matrix products (#717) |
 | `fp16`, `bf16`, `fp8` | native 16/8-bit float arithmetic | f32 arithmetic on unpacked values |
 | `int_dot` | packed int8 dot products | scalar int8 products |
-| `subgroup_sum_tree` | explicit transposed subgroup sums in split-K matvecs (NVIDIA Blackwell on Vulkan) | one subgroup add per value |
+| `subgroup_sum_tree` | explicit transposed subgroup sums in split-K matvecs (NVIDIA Ada and Blackwell on Vulkan) | one subgroup add per value |
 | `aligned_vector_loads` | 16-byte alignment declared on vector loads of the matvecs and the FP8 skinny GEMM (NVIDIA Blackwell on Vulkan) | loads declare the element alignment |
 | `narrow_state_register_split` | register split (`REG_SPLIT`) of the chunked scan's 16-column state plans (NVIDIA Blackwell on Vulkan, #556) | 16-column plans stage the state in shared memory |
 | `subgroup_size_control` | pinned subgroup size | kernels sized for the device's default subgroup |

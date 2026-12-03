@@ -36079,3 +36079,69 @@ PER_OVERRIDE=8 MODELS=llama-3.1-8b-bf16 RATES="16:7 64:17" MAX_LOAD=8 bench/resu
 python3 bench/results/s350/pareto.py bench/results/s350/a; python3 bench/results/s350/pareto.py bench/results/s350/c
 # step counts: SHARPLIGHT_SCHED_TRACE=1 on the server (stderr), ROUNDS=2 CONCS=16 bench/s16_serve.sh sharplight ... [setting]
 ```
+
+## 351. Transposed subgroup sums on NVIDIA Ada (#616, follow-up of §283): same driver tree and same contraction as Blackwell, logits byte-identical, row-invariant 2-4-row steps -3 to -13 %, single rows level — `subgroup_sum_tree` now also on Ada (RTX 4090, Vulkan) (2026-12-03)
+
+§283 enabled `MV_XSUM` on Vulkan for NVIDIA Blackwell only, since Ada's contraction of the dual gate / up pairs was unchecked. fedora-ws, RTX 4090
+(AD102, PCI id 2684), NVIDIA 610.57, Vulkan index 0 (`SHARPLIGHT_VK_DEVICES=0`), 450 W. Raw data and scripts: [`bench/results/s616/`](../bench/results/s616).
+
+### 351.1 The driver's order and the contraction
+
+`bench/results/s510/subgroup_tree.c` on the RTX 4090 (`subgroup_tree-rtx4090.txt`): all lanes equal, and the absorbed-before-cancel matrix is
+the butterfly over lane offsets 1, 2, 4, 8, 16, the tree §283.1 found on the RTX PRO 6000 and RADV.
+
+Greedy logits traces (`trace.sh`: 48 steps of a chat prompt, every step's f32 logits) with `SHARPLIGHT_MV_XSUM=0` against `=1` (forced, before
+the gate changed):
+
+| model | weights on the matvec | result |
+|---|---|---|
+| Qwen3-14B-FP8 (HF; the 8B FP8 is not on fedora-ws) | f8e4m3, block scales | byte-identical |
+| Qwen3-0.6B (HF) | bf16 | byte-identical |
+| Ministral-3-3B-Instruct-2512 (HF) | bf16 | byte-identical |
+| Qwen3-8B Q8_0, `--exact-q8 true` | Q8_0, f32 activations | byte-identical |
+| Qwen3-0.6B Q8_0, `--exact-q8 true` | Q8_0, f32 activations | byte-identical |
+
+So `dot8_dual`'s explicit sum is also the form Ada's compiler gives the pairs' plain sum; the last bits do not change (hashes: `traces.sha256`).
+
+### 351.2 Speed
+
+`bench/results/s510/run.sh` no longer measures the change: since #794 a program compiled with row-invariant rows runs the plain compile's
+kernels for steps without speculative inputs, so BatchBench's 2-4-sequence greedy steps took the skinny GEMM / integer-dot matvec in both arms
+(old and new level within 0.5 % over 4 rounds, `run-s510-script.txt`; a `SHARPLIGHT_VK_PROFILE=2` profile shows no `matvec_sk` launch).
+`bench/results/s616/run.sh` adds `SHARPLIGHT_ROW_INVARIANT_STEPS=0` (every step on the row-invariant buckets, as at §283) and replaces
+SpecBench's MTP drafts, which none of these models has, with prompt-lookup drafts (`--method ngram`). One build, old = `SHARPLIGHT_MV_XSUM=0`,
+new = the default with the gate, order swapped per round, median of 3 rounds.
+
+BatchBench greedy, `SHARPLIGHT_ROW_INVARIANT=4`, `SHARPLIGHT_ROW_INVARIANT_STEPS=0`, wall ms median:
+
+| model | 1 row | 2 rows | 3 rows | 4 rows |
+|---|---|---|---|---|
+| Qwen3-14B-FP8 | 17.28 → 17.12 | 18.56 → 17.68 (-4.7 %) | 20.26 → 18.18 (-10.3 %) | 21.00 → 18.67 (-11.1 %) |
+| Qwen3-8B Q8_0, `--exact-q8 1` | 9.71 → 9.50 | 10.34 → 9.79 (-5.3 %) | 11.35 → 9.96 (-12.2 %) | 11.71 → 10.17 (-13.2 %) |
+| Ministral-3-3B bf16 | 7.96 → 7.96 | 8.34 → 8.09 (-3.0 %) | 8.92 → 8.19 (-8.2 %) | 9.14 → 8.35 (-8.6 %) |
+
+The 14B's 4-row step in the profile: GPU time 429.2 → 381.4 ms over 20 steps (-11 %); its single-row plain step 344.3 → 343.4 ms.
+
+SpecBench `--method ngram --drafts 0,3 --depths 47`, tok/s, median of 3 rounds:
+
+| model | k = 0 | k = 3 |
+|---|---|---|
+| Qwen3-14B-FP8 | 58.8 → 57.1 | 65.9 → 64.6 |
+| Qwen3-8B Q8_0, `--exact-q8 1` | 105.0 → 102.3 | 105.9 → 109.3 (+3.2 %) |
+| Ministral-3-3B bf16 | 118.8 → 124.5 | 129.9 → 134.5 (+3.5 %) |
+
+k = 0 runs no matvec the change touches differently (single rows, GPU time level) and moves ±2-5 % between runs in both directions; the 14B's
+-3 % did not repeat in 4 more alternating runs at `--reps 10` (`spec14b-extra.txt`: old 58.9 / 56.8, new 58.2 / 59.2; k = 3 65.6-66.0 in all four).
+Prompt-lookup drafts verify fewer rows per step than MTP (acceptance 0.20-0.52), so the k = 3 gains are smaller than §283's.
+
+### 351.3 Correctness and the gate
+
+`PhysicalDeviceInfo` reports `subgroup_sum_tree` for NVIDIA PCI ids 2680-28FF (AD10x) besides Blackwell's 2B80-2FFF; `aligned_vector_loads`
+and `narrow_state_register_split` stay Blackwell-only (not measured here). Hopper and the ids between stay off (unchecked).
+
+| check (Vulkan, RTX 4090, feature on) | result |
+|---|---|
+| logits traces above | byte-identical |
+| `RowInvarianceTests` (each f32 / plain-compared case also against the feature disabled), `DualGemm*`, `PlainMatvecRows*` | 447 / 0 failed, 0 skipped |
+| `SharedInput*` with `SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=8` | 63 / 0 failed |
+| Families `VerificationRowInvarianceTests`, `SHARPLIGHT_TEST_LARGE=1` | 25 / 0 failed, 6 skipped (Qwen3.8-27B Q8_0 / FP8 not on fedora-ws) |
