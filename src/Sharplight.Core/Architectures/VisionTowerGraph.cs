@@ -542,7 +542,6 @@ internal static class VisionTowerGraph
         return Linear(b, Norm(b, p, o, w + "post_norm"), w + "proj.weight", null, "resampler_out");
     }
 
-    // A residual branch times its per-channel layer scale (InternViT's ls1 / ls2), when the tower has one.
     /// <summary>
     /// A linear map (<see cref="GraphBuilder.Linear"/>) with the optional clamps of Gemma 4's clippable linears (#1335): when the model has
     /// <c>{stem}.input_min</c> / <c>.input_max</c> (stem = the weight name without <c>.weight</c>) the input is clamped to them before the
@@ -575,6 +574,7 @@ internal static class VisionTowerGraph
         return x;
     }
 
+    // A residual branch times its per-channel layer scale (InternViT's ls1 / ls2), when the tower has one.
     private static Value LayerScale(GraphBuilder b, Value x, string name) => b.HasWeight(name) ? b.Mul(x, b.Weight(name)) : x;
 
     // m×m neighbouring patches (consecutive in merge-window order) → one row of m²·hidden; after a ViT merger (which merged 2×2 already) the
