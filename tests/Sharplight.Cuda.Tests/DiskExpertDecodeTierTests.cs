@@ -9,7 +9,7 @@ using Sharplight.Vulkan.Tests;
 namespace Sharplight.Cuda.Tests;
 
 /// <summary>
-/// The decode tier of routed experts on disk on CUDA (<see cref="DeviceExpertTier"/>, docs/benchmarks.md section 375): between prompt passes
+/// The decode tier of routed experts on disk on CUDA (<see cref="DeviceExpertTier"/>, docs/benchmarks.md section 376): between prompt passes
 /// the streamed bank keeps the experts decode selects most, and decode passes of the disk layers compute those on the GPU in place and the
 /// others on the CPU. Decode outputs must equal resident experts' (within the GPU's and the CPU's rounding), also after a prompt pass
 /// overwrote the bank and the next decode pass refilled it.

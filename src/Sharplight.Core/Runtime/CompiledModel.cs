@@ -795,7 +795,7 @@ public sealed class CompiledModel : IDisposable
             if (HasDiskExperts(segment, segmentOptions))
             {
                 // Experts on disk: no copies of selected experts (a split with the GPU copying them measured slower on every host, docs/benchmarks.md
-                // section 230); decode computes the experts the streamed bank keeps in place instead (the decode tier, RunTier, section 375).
+                // section 230); decode computes the experts the streamed bank keeps in place instead (the decode tier, RunTier, section 376).
                 continue;
             }
 

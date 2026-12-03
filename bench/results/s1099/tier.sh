@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# docs/benchmarks.md section 375 (#1099): the decode tier of routed experts on disk (the streamed bank keeps the experts decode selects most; decode passes
+# docs/benchmarks.md section 376 (#1099): the decode tier of routed experts on disk (the streamed bank keeps the experts decode selects most; decode passes
 # of the disk layers compute those on the GPU in place, the rest on the CPU). Qwen3.6-35B-A3B UD-Q4_K_M at --gpu-mem 6 on CUDA, as in
 # sections 230 / 331: decode with the tier (default) and without it (SHARPLIGHT_SPARSE_EXPERT_ROWS=0 turns every decode split off), on
 # the real drive and an emulated 1.5 GB/s one; and the bound of section 331.2 measured: the host cache grown by the bank (0.6G -> 1.06G,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# docs/benchmarks.md section 375 (#1099): share of decode expert accesses a tier of one bank (256 expert slots) covers on the section 331 4G trace, with any
+# docs/benchmarks.md section 376 (#1099): share of decode expert accesses a tier of one bank (256 expert slots) covers on the section 331 4G trace, with any
 # (layer, expert) in any slot ("unconstrained") and with each expert at its own place in its bank ("per position", what DeviceExpertTier does),
 # chosen from all decode counts (oracle) or the first 16 tokens. Usage: position_replay.py <trace.txt>
 import collections,sys

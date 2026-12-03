@@ -63,7 +63,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Spare VRAM tier (#474, §331): after #471 the planner fills the GPU with whole expert layers, so with experts on disk the VRAM idle in decode is the
   streamed bank (one per device, 0.49 GB for Qwen3.6-35B-A3B): replay -22 % reads at a 0.8 GiB host cache, -5 % at 4.2 GiB; building it means GPU
   compute for the bank's experts (split decode, #473) — #1099. GPUDirect Storage needs a host with nvidia-fs (none yet, #1101); DeepSeek-V3.1 waits for a download OK (#1102).
-  Decode tier (#1099, §375; CUDA, `IDiskExpertBankSegment`): between prompt passes the streamed bank keeps the experts decode selects most
+  Decode tier (#1099, §376; CUDA, `IDiskExpertBankSegment`): between prompt passes the streamed bank keeps the experts decode selects most
   (`DeviceExpertTier`): every (layer, expert) at its own place in its layer's banks, greedily by count as long as its bytes overlap no expert
   taken before, so no id remapping and no new compilation (UD quants with different expert sizes per layer just overlap differently).
   `CompiledModel.RunTier` splits a decode pass (≤ `SparseExpertRows` rows) of a disk layer: the held experts on its streamed compilation with

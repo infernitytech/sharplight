@@ -34663,7 +34663,7 @@ Measured runs on the loaded host (one each, 1705-token prompt, 64 tokens):
 - At a sub-GiB cache (host memory scarce) it could cut a fifth of the reads, but the experts in the bank would have to be **computed on the
   GPU** for the selected experts it holds, with the CPU computing the rest: the split decode that lost 5-12 % on every host (§230.2) and was
   removed in #473, now without the host→device copies. Whether that wins at small caches, and how to refill the bank after the prompt
-  passes that overwrite it (serving interleaves them), is #1099 (backlog; done in §375).
+  passes that overwrite it (serving interleaves them), is #1099 (backlog; done in §376).
 
 ### 331.3 Not possible here
 
@@ -37796,14 +37796,57 @@ SHARPLIGHT_MATRIX_PRECISION=reduced dotnet bench/PplBench/bin/Release/net11.0/Pp
   --seq 2048 --chunk 2048 --tokens 65536 --dump <out.f16> --toggle SHARPLIGHT_CONV_IN_BF16=0|1
 ```
 
-## 375. MoE experts on disk, round 19: the idle streamed bank as a decode tier (#1099, follow-up of §331) — the experts decode selects most stay in the bank between prompt passes and decode computes them there, the rest on the CPU; Qwen3.6-35B-A3B decode 12.0 → 12.6 tok/s at a 0.6G cache, 3.72 → 4.11 tok/s on a 1.5 GB/s drive, 17.9 → 18.4 tok/s at 4G (RTX 4090, Ryzen 9 7950X, CUDA) (2026-12-03)
+## 375. NVFP4 expert stacks in the planar 128-row groups (#1267, follow-up of §361): the grouped FP4 GEMM (`F4_MOE` + `F4_WP`), `moe_mmvq` and the decoding MoE kernels read each expert's planar matrix — Qwen3-30B-A3B-NVFP4 64-row decode step 9.86-9.88 → 9.40-9.43 ms, 2,048-row prompt step 35.21-35.28 → 33.42-33.56 ms, the same PPL to every digit (RTX 5090, CUDA) (2026-12-03)
+
+Issue #1267. 9031898e6dc8, RTX 5090 (driver 595.112.07), branch issue-1267 (based on main 734ad7495). The baseline arm is the same build
+with `SHARPLIGHT_FP4_PLANAR=0` (the stored blocks, as on main for expert stacks).
+
+**Change.** `NativeFp4PlanarWeight` now also takes rank-3 NVFP4 / NVFP4_GS expert stacks [E, N, K] (N % 128 == 0, K % 256 == 0) whose
+only readers are expert products (MatMulId, as their weight). The repacker's units are 128-row groups, so with N % 128 == 0 none spans
+two experts: each expert's matrix is planar at its own offset, EXPERT_BYTES apart as the blocks. Every expert reader addresses the
+expert's base with the expert's row: `moe_mmvq` (`load_chunk`), `moe_matvec` / `moe_gemm*` / grouped `gemm_cm2` / skinny GEMM (`load8`,
+`load16h`, which read `FMT_NVFP4P*` since #1188) and the grouped FP4 GEMM, which now compiles `F4_MOE` with `F4_WP`:
+- cp.async form (128-row routing tiles): the planar `loadW` already copies from `t.wb` / `t.wb2`, the routing tile's expert base.
+- tensor-copy form (16 / 32-row routing tiles, #1160): the weight map is the planar 3-D map over the stacks as E·N rows in 128-row groups;
+  the code box's row coordinate is expert·N + n0, the scale block's bulk copy addresses the expert's base. The full barrier's
+  transaction count is the weights' bytes only (the copy warp's lanes gather the activation rows by cp.async). The 64-byte swizzle of the
+  B code box follows bits 7-8 of the shared-memory address, and a 16- or 32-row activation part (1,152 / 2,304 bytes) leaves the box off
+  a 512-byte boundary, so with `F4_MOE` + `F4_WP` + tensor copies the activation part and the stage are rounded up to 512 bytes
+  (`F4_XBYTES`; `NativeFp4Shared(..., moe: true)`).
+- `F4_GS` now comes from `HasFp4RowScale` (it compared with `DataType.NVFP4_GS`, which a planar stack no longer is).
+
+**Correctness.** wikitext-2, `PplBench --seq 2048 --tokens 8192` (`bench/results/s1267/ppl.sh`, `ppl.log`), planar / blocks: steps of
+2,048 rows (128-row routing tiles) mean NLL 2.24265 / 2.24265, 512 rows (32-row tiles) 2.23528 / 2.23528, 64 rows (16-row tiles)
+2.23528 / 2.23528. (The 2,048-row value differs from §359's 9.3491 on both arms, i.e. on main too; follow-up issue filed.)
+`Fp4GemmTests` with `SHARPLIGHT_TEST_PROVIDER=cuda`: 75 / 0 failed (2 skipped: the FP4 row store tests), also with
+`SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=128 SHARPLIGHT_NATIVE_FP4_MOE_TMA=128` (0 skipped: planar `F4_QOUT` and the 128-row tensor-copy
+tile), `SHARPLIGHT_NATIVE_FP4_MOE_TMA=0` and `SHARPLIGHT_FP4_PLANAR=0`. The existing RoutedExperts cases have N % 128 == 0 stacks, so they
+now run planar; the new `RoutedExpertsBlocks` (N = 192) keeps the block form covered. Sabotage: the tensor copies' row coordinate
+without the expert's offset fails RoutedExperts / WeightedRoutedExperts at 12 and 70 tokens.
+
+**Speed** (`bench/results/s1267/perf.sh`, `perf.log`; BatchBench, two alternating rounds, GPU ms per step "best / p50" of the run and
+the profiled kernels' µs per layer from the min column):
+
+| | planar | blocks |
+| --- | --- | --- |
+| 64-row decode step (64 slots, depth 256), best ms | 9.40 / 9.43 | 9.86 / 9.88 |
+| gate / up dual (16-row tiles, tensor copies), min µs | 68.2-69.1 | 72.2-73.4 |
+| down + router weights, min µs | 37.7-38.0 | 39.6-40.3 |
+| 2,048-row prompt step (8 x 256), best ms | 33.42 / 33.56 | 35.21 / 35.28 |
+| gate / up dual (128-row tiles, cp.async), min µs | 178.6-179.6 | 196.3-200.4 |
+| down + router weights, min µs | 142.1-146.2 | 153.2-154.3 |
+
+−4.7 % per decode step, −4.9 % per prompt step: the expert GEMMs gain 5-10 %, as the dense ones did in §361 (ldmatrix B fragments, 72
+instead of 96 bytes per weight row per 128 values with tensor copies, 36 instead of 40 bytes per 64 values for NVFP4_GS).
+
+## 376. MoE experts on disk, round 19: the idle streamed bank as a decode tier (#1099, follow-up of §331) — the experts decode selects most stay in the bank between prompt passes and decode computes them there, the rest on the CPU; Qwen3.6-35B-A3B decode 12.0 → 12.6 tok/s at a 0.6G cache, 3.72 → 4.11 tok/s on a 1.5 GB/s drive, 17.9 → 18.4 tok/s at 4G (RTX 4090, Ryzen 9 7950X, CUDA) (2026-12-03)
 
 Issue #1099. Host: fedora-ws (RTX 4090 24 GB, 16 cores, 62 GB, NVMe, io_uring), load average 2-4 (quieter than §331). Model and
 placement as in §230 / §331: Qwen3.6-35B-A3B UD-Q4_K_M, `--provider cuda --cpu-offload --gpu-mem 6 --ctx 4096 --experts-on-disk`, the
 1705-token prompt of §144 with `--chat`, 128 generated tokens. Scripts and raw results: [`bench/results/s1099`](../bench/results/s1099)
 (`tier.sh`, `results.txt`, `results_4G.txt`, the greedy traces, `position_replay.py`).
 
-### 375.1 Design
+### 376.1 Design
 
 §331 found that the only VRAM a disk placement leaves idle during decode is the streamed bank (one layer's experts, 0.49 GB, 256 slots) that
 the 37 disk layers' prompt passes share. `Runtime/Experts/DeviceExpertTier` uses it between prompt passes:
@@ -37826,7 +37869,7 @@ the 37 disk layers' prompt passes share. `Runtime/Experts/DeviceExpertTier` uses
 - Off: `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` (every decode split off; no new switch). CUDA only (`IDiskExpertBankSegment` on `CudaSegment`);
   Vulkan is #1309.
 
-### 375.2 Results
+### 376.2 Results
 
 Two rounds each, `results.txt`; "bound" is §331.2's estimate measured: the host cache grown by the bank (0.6G → 1.06G asked, 0.8 → 1.3 GiB
 made) without the tier.
@@ -37843,7 +37886,7 @@ made) without the tier.
   the GPU also takes the held experts' compute off the CPU.
 - At 4G it still gains 3 %: the reads hardly change, the CPU computes fewer experts.
 
-### 375.3 Outputs
+### 376.3 Outputs
 
 - Prompt logits (`--logits`, 2048-row pass) with experts on disk are bit-identical to resident experts at `--batch 2048`: the tier does not
   touch prompt passes.
@@ -37854,7 +37897,7 @@ made) without the tier.
   emptied the tier, match resident experts within 1e-4 relative, with the tier used in every round. `DeviceExpertTierTests` (Core) cover
   the choice (overlaps, hysteresis, refresh period, invalidation, unusable memories) and the predictions skipping held experts.
 
-### 375.4 Reproduce
+### 376.4 Reproduce
 
 ```bash
 bench/results/s1099/tier.sh ~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf bench/results/s144/prompt.txt
