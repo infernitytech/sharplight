@@ -738,7 +738,8 @@ internal static class DiagnosticSwitches
     public static int GemmTileGroup { get; } = int.Parse(Read("SHARPLIGHT_GEMM_GROUP") ?? "16", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// Extra macros for the tensor-core GEMM kernels (<c>SHARPLIGHT_GEMM_MACROS=NAME=value,NAME=value</c>), for kernel experiments.
+    /// Extra macros for the tensor-core GEMM kernels and the grouped expert GEMM <c>moe_gemm_cm</c> (<c>SHARPLIGHT_GEMM_MACROS=NAME=value,NAME=value</c>,
+    /// e.g. <c>MOE_LAYOUT=0</c>), for kernel experiments.
     /// </summary>
     public static IReadOnlyDictionary<string, string> GemmExtraMacros { get; } = (Read("SHARPLIGHT_GEMM_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");

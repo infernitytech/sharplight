@@ -390,15 +390,48 @@ typealias Acc2 = CoopMat<float, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.M
 #endif
 // MOE_FRAG8 (DeviceFeatures.MatrixF16Small, Metal simdgroup_matrix): each 16x16 accumulator is 2 x 2 fragments of 8x8 over K steps
 // of 8, and the tiles are staged as half arrays (Slang's Metal target cannot load fragments from packed uint4 arrays).
+// #892 gave it gemm_sg's #788 staging: each 8x8 fragment staged contiguously (MOE_LAYOUT 2) and, besides 32 x 128 tiles, 64 x 64 ones
+// for experts that see many items (both 16 8x8 accumulators per SIMD-group); the double-buffered K loop with one barrier per step was
+// already there. OLMoE-1B-7B Q4_K_M prefill on the M6 (simdgroup path): 512 rows +7.7 %, 2048 rows +10 % (benchmarks §338). Every
+// output sums its K steps and 8x8 products in the same order for any layout and tile, so the results are bit-identical.
+// Experiments: SHARPLIGHT_GEMM_MACROS=MOE_LAYOUT=0 is the old padded row-major staging.
 #ifndef MOE_FRAG8
 #define MOE_FRAG8 0
+#endif
+#ifndef MOE_TM
+#define MOE_TM 0
 #endif
 #if MOE_FRAG8
 typealias Mat8A = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixA>;
 typealias Mat8B = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixB>;
 typealias Acc8 = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixAccumulator>;
-groupshared half gA[2 * GBM * GAS];
-groupshared half gB[2 * GBN * GAS];
+// Staging layout of the simdgroup form (#892, as gemm_sg's SG_LAYOUT): 2 = each 8x8 fragment contiguous (64 halves, rows of 8; a staged
+// group of 8 values is one fragment row), 0 = row-major tiles with rows of GAS halves. MOE_TM's tensors read the row-major tiles.
+#ifndef MOE_LAYOUT
+#define MOE_LAYOUT 2
+#endif
+#if MOE_TM
+#undef MOE_LAYOUT
+#define MOE_LAYOUT 0
+#endif
+#if MOE_LAYOUT == 2
+#define GA_SIZE (GBM * GBK)
+#define GB_SIZE (GBN * GBK)
+// Offset of the 8x8 fragment holding (r, c) of a tile, and of element (r, c).
+#define GFRAG(r, c) ((((r) >> 3) * GQ + ((c) >> 3)) * 64)
+#define GIDX(r, c) (GFRAG(r, c) + ((r) & 7) * 8 + ((c) & 7))
+#define GFSTRIDE 8
+#elif MOE_LAYOUT == 0
+#define GA_SIZE (GBM * GAS)
+#define GB_SIZE (GBN * GAS)
+#define GFRAG(r, c) ((r) * GAS + (c))
+#define GIDX(r, c) ((r) * GAS + (c))
+#define GFSTRIDE GAS
+#else
+#error "MOE_LAYOUT is 0 or 2"
+#endif
+groupshared half gA[2 * GA_SIZE];
+groupshared half gB[2 * GB_SIZE];
 // 8 packed halves into a half array at `index`.
 #define PUT8H(arr, index, v) \
     { uint4 pv = (v); uint pw[4] = { pv.x, pv.y, pv.z, pv.w }; \
@@ -584,12 +617,12 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
     [ForceUnroll] for (uint it = 0; it < GA_PER_T; it++)                                                \
     {                                                                                                   \
         uint idx = tid + it * GTHREADS, r = idx / GQ, q = idx % GQ;                                     \
-        PUT8H(gA, (buf) * GBM * GAS + r * GAS + q * 8, xs[it])                                          \
+        PUT8H(gA, (buf) * GA_SIZE + GIDX(r, q * 8), xs[it])                                             \
     }                                                                                                   \
     [ForceUnroll] for (uint it = 0; it < GB_PER_T; it++)                                                \
     {                                                                                                   \
         uint idx = tid + it * GTHREADS, r = idx / GQ, q = idx % GQ;                                     \
-        PUT8H(gB, (buf) * GBN * GAS + r * GAS + q * 8, ws[it])                                          \
+        PUT8H(gB, (buf) * GB_SIZE + GIDX(r, q * 8), ws[it])                                             \
     }
 #else
     #define STAGE(buf)                                                                                  \
@@ -614,7 +647,11 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
     {
         bool more = k0 + GBK < K;
         if (more) { FETCH(k0 + GBK) }
+#if MOE_FRAG8
+        uint ba = cur * GA_SIZE, bb = cur * GB_SIZE;
+#else
         uint ba = cur * GBM * GAS, bb = cur * GBN * GAS;
+#endif
 #if MOE_TM
         moe_tm_step(gA, ba, gB, bb, tacc);
 #elif MOE_FRAG8
@@ -622,11 +659,11 @@ void moe_gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
         for (uint kk = 0; kk < GBK; kk += 8)
         {
             Mat8B b[2 * FRAG_N];
-            [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++) b[j] = Mat8B.Load<CoopMatMatrixLayout.ColumnMajor>(gB, bb + (wn + j * 8) * GAS + kk, GAS);
+            [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++) b[j] = Mat8B.Load<CoopMatMatrixLayout.ColumnMajor>(gB, bb + GFRAG(wn + j * 8, kk), GFSTRIDE);
             [ForceUnroll]
             for (int i = 0; i < 2 * FRAG_M; i++)
             {
-                Mat8A a = Mat8A.Load<CoopMatMatrixLayout.RowMajor>(gA, ba + (wm + i * 8) * GAS + kk, GAS);
+                Mat8A a = Mat8A.Load<CoopMatMatrixLayout.RowMajor>(gA, ba + GFRAG(wm + i * 8, kk), GFSTRIDE);
                 [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++) acc[i][j] = coopMatMulAdd<float, false>(a, b[j], acc[i][j]);
             }
         }

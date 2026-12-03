@@ -34833,3 +34833,39 @@ Decode is unchanged (157-159 tok/s at 512 context; the expert matvecs). Greedy o
 - **Tests on the M6.** `Sharplight.Metal.Tests` `MetalCodeTests` 79 / 0 failed / 2 skipped (new: `TensorOpsExpertGemmMatchesTheSimdgroupMatrixForm`,
   32- and 64-item tiles, partial expert widths and item tiles); `SHARPLIGHT_TEST_PROVIDER=metal` Sharplight.Vulkan.Tests `MoeTests`, `F16RangeTests`,
   `QuantFormatTests`, `RowInvarianceTests`, `MatMulTests`, `SplitHalfGemmTests` and the affected-tests smoke classes 1441 / 0 / 108.
+
+## 338. Grouped MoE GEMM's 8x8 simdgroup form with `gemm_sg`'s staging (#892, follow-up of §307): contiguous 8x8 fragments and 64 x 64 item tiles — OLMoE-1B-7B Q4_K_M pp512 1347-1357 → 1451-1461 tok/s (+7.7 %, 0.83x llama.cpp's simdgroup path), pp2048 1495-1496 → 1648-1650 (+10.3 %, 0.99x) (Apple M6, Metal) (2026-12-03)
+
+Mac mini (Apple M6), `allenai/OLMoE-1B-7B-0924-Instruct-GGUF` q4_k_m (64 experts, top 8, Q4_K / Q6_K experts). The simdgroup path that M1-M4
+run: `SHARPLIGHT_GEMM_TM=0 SHARPLIGHT_MOE_TM=0 Sharplight.Cli <gguf> --provider metal --ctx 8192 --kv-type q8_0 --batch N --bench N` (prefill
+median of 5). The old form is `SHARPLIGHT_GEMM_MACROS=MOE_LAYOUT=0 SHARPLIGHT_MOE_TILE=32` (exactly main's kernel), interleaved with the new
+default, three rounds; llama.cpp b12774 `GGML_METAL_TENSOR_DISABLE=1 llama-bench -fa 1 -ctk q8_0 -ctv q8_0 -p 512,2048 -n 0 -r 3`.
+
+| prefill tok/s | old (row-major staging, 32 x 128) | new | llama.cpp (simdgroup) |
+|---|---:|---:|---:|
+| OLMoE-1B-7B Q4_K_M, 512 | 1347-1357 | 1451-1461 | 1753-1755 |
+| OLMoE-1B-7B Q4_K_M, 2048 | 1495-1496 | 1648-1650 | 1661-1670 |
+
+- **Kernel.** `moe_gemm_cm` `MOE_FRAG8` already had the double-buffered K loop with one barrier per step that `gemm_sg` got in #788 (`SG_DB`).
+  What it lacked was the contiguous fragment layout. Each 8x8 fragment is now 64 consecutive halves (`MOE_LAYOUT 2`, as `SG_LAYOUT 2`), and a
+  staged group of 8 values is one fragment row. The tensor-op form (`MOE_TM`) keeps the row-major tiles its `matmul2d` tensors read.
+- **Tiles** (16 8x8 accumulators per SIMD-group on 4 SIMD-groups; `SHARPLIGHT_MOE_TILE=n` forced, two rounds, tok/s):
+
+  | rows (items per expert) | 32 x 128 | 64 x 64 | 128 x 32 |
+  |---|---:|---:|---:|
+  | 512 (64) | 1460-1462 | 1356 | 999 |
+  | 768 (96) | 1539-1541 | 1487-1488 | |
+  | 1024 (128) | 1569 | 1558-1559 | |
+  | 1536 (192) | 1589-1594 | 1604-1624 | |
+  | 2048 (256) | 1599-1600 | 1646-1651 | 1495-1496 |
+
+  64 x 64 tiles dequantize half the weight rows per item but pad more item rows, so they take over from 160 items per expert on average
+  (`GraphLowerer.SmallFragmentMoeTile`). 128 x 32 (`gemm_sg`'s dense tile) never won and is not kept. 64 x 128 would need 32 accumulators,
+  which crashed Metal's backend compiler on the CI M1.
+- **Per kernel** (`SHARPLIGHT_MTL_PROFILE=1`, `bench/results/s295/profile_by_kernel.py`, sum of the expert GEMMs): 512 rows 165.5 → 144.5 ms
+  (-12.7 %), 2048 rows 522.9 → 451.6 ms (-13.6 %).
+- **Outputs** are bit-identical. Every output sums its K steps and 8x8 products in the same order for either layout and tile.
+  `MetalCodeTests.SimdgroupExpertGemmTilesAreRowInvariant` checks that the rows of a 100-row batch (32-item tiles) match the first rows of a
+  700-row batch (64-item tiles) bit for bit.
+- **What is left at 512 rows** (0.83x): the expert GEMMs are 144 of 352 ms (profiled). Gate and up still run as two grouped GEMMs plus
+  `fused[Silu,Mul]`, and the routing weight runs as its own `fused[Mul]` (§337).
