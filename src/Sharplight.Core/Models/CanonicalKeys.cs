@@ -65,6 +65,13 @@ public static class CanonicalKeys
     /// <summary>Whether SentencePiece-style tokenizers prepend a space to the text (bool).</summary>
     public const string TokenizerAddSpacePrefix = "tokenizer.add_space_prefix";
     /// <summary>
+    /// Byte-level BPE ("gpt2"): whether a space is prepended to every text fragment (the text, and each piece between special / added
+    /// tokens) that does not start with one (bool, absent = false): a tokenizer.json <c>ByteLevel</c> pre-tokenizer with
+    /// <c>add_prefix_space</c> (RoBERTa-style encoders that set it, the Ettin encoders). Separate from <see cref="TokenizerAddSpacePrefix"/>,
+    /// which llama.cpp ignores for byte-level BPE GGUFs.
+    /// </summary>
+    public const string TokenizerByteLevelPrefixSpace = "tokenizer.byte_level_prefix_space";
+    /// <summary>
     /// Where SentencePiece-style tokenizers put the space prefix (string): absent = before the text and after every special token, even
     /// when the fragment already starts with a space (llama.cpp, legacy SentencePiece); "first" = only before a fragment at the start of
     /// the text that does not start with a space; "always" = before every fragment that does not start with a space.
@@ -75,6 +82,13 @@ public static class CanonicalKeys
     /// fragment is one BPE unit), so that no token spans a word boundary (a Metaspace pre-tokenizer with <c>split</c>).
     /// </summary>
     public const string TokenizerSplitAtSpaceMarker = "tokenizer.split_at_space_marker";
+    /// <summary>
+    /// Ids (int[]) of added tokens that take the whitespace to their left into the token when they are matched in text (Hugging Face's
+    /// <c>added_tokens[*].lstrip</c>, llama.cpp's <c>LLAMA_TOKEN_ATTR_LSTRIP</c>): "world [MASK]" encodes as "world", "[MASK]". Absent = none.
+    /// </summary>
+    public const string TokenizerLstripIds = "tokenizer.lstrip_token_ids";
+    /// <summary>Ids (int[]) of added tokens that take the whitespace to their right into the token (<c>added_tokens[*].rstrip</c>). Absent = none.</summary>
+    public const string TokenizerRstripIds = "tokenizer.rstrip_token_ids";
     /// <summary>Beginning-of-sequence token id (int).</summary>
     public const string TokenizerBosId = "tokenizer.bos_token_id";
     /// <summary>End-of-sequence token id (int).</summary>

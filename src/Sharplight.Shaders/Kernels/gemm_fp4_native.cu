@@ -47,11 +47,20 @@
 // epilogue of gemm_moe_native.cu over the tables NM_EPI_FIELDS after y: expert bias rows, router weights per token t and slot s) it
 // stores that instead of the product (not with DUAL).
 //
+// F4_QOUT (DUAL, not F4_MOE, 128-column tiles: a warp holds 16 consecutive outputs of each of its rows, one 16-value scale group; #1126):
+// instead of f32 rows, y receives the FP4 activation rows of the products' readers (the layout of x, with N values per row) and ys the
+// groups' scales (f32, N / 16 per row): since the row's maximum spans tiles, each group is coded against its own exact scale, amax / 6
+// or amax / 4 (of the two the one with the smaller squared error, as quantize_fp4.cu chooses). fp4_rescale (fp4_rescale.cu) then sets
+// the row's global scale gx = max scale / 448 (quantize_fp4's amax(row) / 2688) and rounds each scale / gx to E4M3: the row's largest
+// group keeps its exact scale 448, as with quantize_fp4; the others' scales are off by the E4M3 rounding (at most 1/16) against the
+// scale their codes were chosen for (quantize_fp4 codes against the rounded scale). Power-of-two global scales with codes against the
+// rounded scales instead cost 0.6 % PPL on Qwen3-8B-FP4 (benchmarks.md section 352): the row maximum is no longer exact.
+//
 // MULTI (2 or 3): the q / k / v group sharing x as one launch over the concatenated rows of its matrices (N all rows, MULTI_O1 /
 // MULTI_O2 the members' first rows, multiples of F4_BN), each block's weight tile in one member, stored to that member's output.
 //
 // Specialization macros: K, N, Y_STRIDE, F4_BM, F4_BN, F4_WM, F4_WN, F4_STAGES, F4_GS, DUAL, F4N_EPI2 (DUAL), F4_MINB, F4_MOE (with
-// EXPERT_BYTES, S, MAXTILES, X_TOKEN, NM_EPI1, NM_EPI_FIELDS), MULTI, MULTI_O1, MULTI_O2, F4_PERSIST, F4_TMA. Grid: x = token tiles,
+// EXPERT_BYTES, S, MAXTILES, X_TOKEN, NM_EPI1, NM_EPI_FIELDS), MULTI, MULTI_O1, MULTI_O2, F4_PERSIST, F4_TMA, F4_QOUT. Grid: x = token tiles,
 // y = weight tiles; F4_MOE: x = weight tiles, y = routing tiles (blocks past the tile count return); F4_PERSIST: x = blocks (at most the
 // tiles); F4_TMA: (F4_WM x F4_WN + 1) warps.
 #define SL_FAMILY_ARCH 1
@@ -86,6 +95,9 @@ typedef unsigned long long f4n_u64;
 #endif
 #ifndef MULTI
 #define MULTI 0
+#endif
+#ifndef F4_QOUT
+#define F4_QOUT 0
 #endif
 #ifndef F4_TMA
 #define F4_TMA 0
@@ -141,6 +153,9 @@ typedef unsigned long long f4n_u64;
 #else
 #define F4_BOUT F4_BN
 #endif
+#if F4_QOUT && (!DUAL || F4_MOE || F4_TN != 32 || N % 256 != 0)
+#error "gemm_fp4_native: F4_QOUT needs DUAL without F4_MOE, 32 weight rows per warp and N % 256 == 0"
+#endif
 #if F4_FM < 1 || F4_FN < 1 || (DUAL && F4_TN % 16 != 0)
 #error "gemm_fp4_native: tile too small for the warps"
 #endif
@@ -163,6 +178,9 @@ struct F4nParams
     const f4n_u32* route;
 #endif
     float* y;
+#if F4_QOUT
+    float* ys;
+#endif
 #if F4_MOE && defined(NM_EPI_FIELDS)
     NM_EPI_FIELDS
 #endif
@@ -245,6 +263,26 @@ static __device__ __forceinline__ f4n_u32 f4n_lds(f4n_u32 addr)
     asm volatile("ld.shared.b32 %0, [%1];\n" : "=r"(v) : "r"(addr));
     return v;
 }
+
+#if F4_QOUT
+// Bytes between the groups of 128 FP4 rows of y (rows of N values).
+#define F4_QGB ((f4n_u64)F4_XG * (N / 2 + N / 16 + 4))
+
+// The byte of two E2M1 codes (round to nearest even, saturating): lo in the low nibble, hi in the high one.
+static __device__ __forceinline__ f4n_u32 f4n_e2m1x2(float lo, float hi)
+{
+    f4n_u16 r;
+    asm("{\n.reg .b8 t;\ncvt.rn.satfinite.e2m1x2.f32 t, %1, %2;\ncvt.u16.u8 %0, t;\n}" : "=h"(r) : "f"(hi), "f"(lo));
+    return r;
+}
+
+// The value of the E2M1 code in the low nibble of c.
+static __device__ __forceinline__ float f4n_e2m1_value(f4n_u32 c)
+{
+    float m = (float)((0xC8643210u >> ((c & 7u) * 4)) & 15u) * 0.5f;
+    return (c & 8u) ? -m : m;
+}
+#endif
 
 // c += A * B with the 16-value scales sa (this lane's row of A: lanes 4g + 0 / 4g + 1 give rows g / g + 8) and sb (lane 4n: column n).
 static __device__ __forceinline__ void f4n_mma(float* c, const f4n_u32* a, f4n_u32 b0, f4n_u32 b1, f4n_u32 sa, f4n_u32 sb)
@@ -765,12 +803,58 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
             {
                 f4n_u32 r = wm * F4_TM + i * 16 + g + h * 8;
                 f4n_u32 t = yrow(ct, r);
+#if !F4_QOUT
                 if (t == ~0u)
                 {
                     continue;
                 }
+#endif
 
                 const float gx = f4n_xscale(p.x, xrow(ct, r));
+#if F4_QOUT
+                // The warp's 16 outputs of row r are one scale group: this lane holds values 2 c4, 2 c4 + 1 (a0, a1) and 2 c4 + 8, 2 c4 + 9
+                // (b0, b1), i.e. code bytes 2 c4 and 2 c4 + 1. The group's lanes (one quad) agree on the scale; rows past T store nothing
+                // (but take part in the shuffles).
+                float a0 = F4N_EPI2(acc[i][0][h * 2] * (gx * ws[0][0]), acc[i][1][h * 2] * (gx * ws[1][0]));
+                float a1 = F4N_EPI2(acc[i][0][h * 2 + 1] * (gx * ws[0][1]), acc[i][1][h * 2 + 1] * (gx * ws[1][1]));
+                float b0 = F4N_EPI2(acc[i][2][h * 2] * (gx * ws[2][0]), acc[i][3][h * 2] * (gx * ws[3][0]));
+                float b1 = F4N_EPI2(acc[i][2][h * 2 + 1] * (gx * ws[2][1]), acc[i][3][h * 2 + 1] * (gx * ws[3][1]));
+                float amax = fmaxf(fmaxf(fabsf(a0), fabsf(a1)), fmaxf(fabsf(b0), fabsf(b1)));
+                amax = fmaxf(amax, __shfl_xor_sync(0xFFFFFFFFu, amax, 1));
+                amax = fmaxf(amax, __shfl_xor_sync(0xFFFFFFFFu, amax, 2));
+                f4n_u32 bytes = 0;
+                float stored = 0.0f;
+                float best = 3.4e38f;
+#pragma unroll
+                for (int c = 0; c < 2; c++)
+                {
+                    float scale = amax * (c == 0 ? (1.0f / 6.0f) : 0.25f);
+                    float inv = scale > 0.0f ? 1.0f / scale : 0.0f;
+                    f4n_u32 q0 = f4n_e2m1x2(a0 * inv, b0 * inv), q1 = f4n_e2m1x2(a1 * inv, b1 * inv);
+                    float d0 = a0 - f4n_e2m1_value(q0) * scale, d1 = b0 - f4n_e2m1_value(q0 >> 4) * scale;
+                    float d2 = a1 - f4n_e2m1_value(q1) * scale, d3 = b1 - f4n_e2m1_value(q1 >> 4) * scale;
+                    float err = d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3;
+                    err += __shfl_xor_sync(0xFFFFFFFFu, err, 1);
+                    err += __shfl_xor_sync(0xFFFFFFFFu, err, 2);
+                    if (err < best)
+                    {
+                        best = err;
+                        bytes = q0 | (q1 << 8);
+                        stored = scale;
+                    }
+                }
+                // The quad's code bytes 0-7 into lane 0 of the quad.
+                bytes |= __shfl_down_sync(0xFFFFFFFFu, bytes, 1) << 16;
+                f4n_u32 upper = __shfl_down_sync(0xFFFFFFFFu, bytes, 2);
+                if (t != ~0u && c4 == 0)
+                {
+                    const f4n_u32 group = (ct.n0 + wn * 16) / 16;
+                    f4n_u8* qr = (f4n_u8*)ct.yb + (f4n_u64)(t / F4_XG) * F4_QGB + (f4n_u64)(t % F4_XG) * (N / 2);
+                    *(uint2*)(qr + group * 8) = make_uint2(bytes, upper);
+                    p.ys[(f4n_u64)t * (N / 16) + group] = stored;
+                }
+                continue;
+#endif
                 float* yr = ct.yb + (f4n_u64)t * ct.ys;
 #if DUAL
 #pragma unroll

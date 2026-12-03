@@ -23,7 +23,7 @@ namespace Sharplight.Architectures;
 /// takes a voice from a recording (<see cref="MiniCpmoToken2WavCloning"/>) and <see cref="EncodeAsync"/> gives a recording's speech tokens; the GGUF set
 /// alone holds neither. One chunk runs at a time; streams are independent.
 /// </summary>
-internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner
+internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudioCodec
 {
     /// <summary>The name of the built-in voice.</summary>
     public const string DefaultVoice = "default";
@@ -345,9 +345,21 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner
         => Cloning().Prepare(recording, cancellationToken);
 
     /// <inheritdoc/>
-    public async Task<AudioBuffer> DecodeAsync(CodecCodes codes, CancellationToken cancellationToken = default)
+    string IVoicedAudioCodec.DefaultVoice => DefaultVoice;
+
+    /// <inheritdoc/>
+    public Task<AudioBuffer> DecodeAsync(CodecCodes codes, CancellationToken cancellationToken = default) => DecodeAsync(codes, DefaultVoice, cancellationToken);
+
+    /// <inheritdoc/>
+    public async Task<AudioBuffer> DecodeAsync(CodecCodes codes, string voice, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(codes);
+        ArgumentException.ThrowIfNullOrWhiteSpace(voice);
+        if (!Voices.Contains(voice, StringComparer.Ordinal))
+        {
+            throw new ArgumentException($"token2wav has no voice '{voice}'.", nameof(voice));
+        }
+
         if (codes.Codebooks != 1)
         {
             throw new ArgumentException($"token2wav decodes one codebook of S3 speech tokens, got {codes.Codebooks}.", nameof(codes));
@@ -357,7 +369,7 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return await Task.Run(() => Decode(tokens, DefaultVoice, cancellationToken), cancellationToken).ConfigureAwait(false);
+            return await Task.Run(() => Decode(tokens, voice, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         finally
         {
