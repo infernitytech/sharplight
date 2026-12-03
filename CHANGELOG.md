@@ -10,6 +10,11 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+Audio quotas end live speech sessions (#1177, docs/serving-multitenant.md "Usage and metrics"): an `IRequestAdmission` attaches an `ILiveAudioBudget`
+  (`HttpContext.SetSharplightAudioBudget`); live transcription / conversation WebSockets report their audio to it every
+  `AudioApiOptions.LiveAudioReportInterval` (1 s) and end with an `error` event (code `quota_exceeded`) and close 1008 when it is used up;
+  `SharplightUsage.MeteredAudioSeconds` is what was reported.
+
 Studio Classify shows GLiNER bi-encoders (#1169, docs/studio.md "Classify"): in entity mode a model whose extractor reports
   `PrecomputesEntityTypes` gets the hint that its entity types are encoded once and reused.
 

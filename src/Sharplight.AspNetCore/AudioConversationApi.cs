@@ -164,6 +164,7 @@ internal static class AudioConversationApi
             var session = new LiveConversation(socket, client, options, inputFormat, outputFormat, rate, binaryAudio, models.MaxConversationDuration, http.RequestAborted)
             {
                 Usage = SharplightRequestFeature.Of(http),
+                AudioReportInterval = models.LiveAudioReportInterval,
             };
             await session.RunAsync(new JsonObject
             {
