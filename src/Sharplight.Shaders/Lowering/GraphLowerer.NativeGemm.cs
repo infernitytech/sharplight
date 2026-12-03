@@ -881,17 +881,71 @@ internal sealed partial class GraphLowerer
            && macros.GetValueOrDefault("X_F16") == "1" && macros.GetValueOrDefault("X_STRIDE") == k.ToString(CultureInfo.InvariantCulture)
            && Grid.Div(n, NativeF16DecodeColumns(n)) * 2 >= Math.Max(1, _opt.ComputeUnits);
 
+    /// <summary>Weight rows per tile of the narrow form (<see cref="UseNativeF16Narrow"/>): the decode form's 32-row tiles.</summary>
+    private const int NativeF16NarrowColumns = 32;
+
+    /// <summary>Most outputs a product runs its prompt batches on the narrow form with (<see cref="UseNativeF16Narrow"/>).</summary>
+    private const long NativeF16NarrowMaxColumns = 128;
+
     /// <summary>
-    /// The launch variant of the decode form of <c>gemm_f16_native.cu</c> (64 token rows, <see cref="NativeF16DecodeColumns"/> weight
-    /// rows per tile, no K split) for [<paramref name="n"/>, <paramref name="k"/>] weights, with the bias store (<paramref name="bias"/>),
-    /// the row scales of a row-ranged copy of x at byte <paramref name="rangeScales"/>, and the <paramref name="extra"/> macros (the
-    /// multi-output form's).
+    /// Fixed cost of a gemm_cm2 split-K launch and its reduction in the narrow form's K steps (<see cref="NativeF16NarrowFaster"/>): the
+    /// split launches' time less their tiles' share of the SMs, RTX 4090 at 128-4,096 rows of [5120 → 96] / [5120 → 128] / [1024 → 32]
+    /// (one 64 x 32 tile K step ≈ 0.33 µs there).
+    /// </summary>
+    private const double NativeF16NarrowSplitOverheadSteps = 24;
+
+    /// <summary>
+    /// True when f16 weights [<paramref name="n"/>, <paramref name="k"/>] read by the f16 copy of x (<paramref name="macros"/>, as
+    /// <see cref="UseNativeF16Decode"/>) may run their split-K prompt batches on the narrow form (#1283): the decode form of
+    /// <c>gemm_f16_native.cu</c> on 64 x <see cref="NativeF16NarrowColumns"/> tiles past its 64 rows, a grid of token tiles x weight tiles
+    /// with no K split (no partial sums, no reduction), for at most <see cref="NativeF16NarrowMaxColumns"/> outputs. gemm_cm2's tiles are
+    /// 128 weight rows wide, so a narrow product pads them (96 outputs: a quarter of the products) and fills the GPU only by splitting K
+    /// into a few steps per workgroup. <see cref="NativeF16NarrowFaster"/> picks the batches; <c>SHARPLIGHT_NATIVE_F16_NARROW=0</c> off.
+    /// </summary>
+    private bool UseNativeF16Narrow(DataType type, long n, long k, IReadOnlyDictionary<string, string> macros)
+        => NativeGemmF16 && DiagnosticSwitches.NativeF16Narrow is not false && type == DataType.F16 && k % 64 == 0 && n <= NativeF16NarrowMaxColumns
+           && macros.GetValueOrDefault("X_F16") == "1" && macros.GetValueOrDefault("X_STRIDE") == k.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// True when the narrow form (<see cref="UseNativeF16Narrow"/>) is estimated faster than gemm_cm2's split-K launches for a batch of
+    /// <paramref name="rows"/> rows (past the decode form's 64) on <paramref name="tileRows"/>-token tiles of <paramref name="tileColumns"/>
+    /// weight rows, or always with <c>SHARPLIGHT_NATIVE_F16_NARROW=1</c>. In K steps of a 64 x 32 tile: the narrow form runs one block per SM
+    /// at a time at the SM's matrix rate, so whole waves of its blocks times K / 64; the split launches spread their (padded) tiles' steps
+    /// over the SMs and add <see cref="NativeF16NarrowSplitOverheadSteps"/>. Beyond two waves the narrow form's activations (read once per
+    /// weight tile) cost more than the estimate, so it serves at most two. RTX 4090, f16 at 2,048 rows, µs (GEMM + reduction → narrow):
+    /// [5120 → 96] 28.7 + 5.4 → 27.6, [5120 → 128] 30.7 + 7.1 → 32.0, [1024 → 32] 12.3 + 2.8 → 7.2, [2048 → 32] 13.3 + 3.1 → 12.3.
+    /// </summary>
+    private bool NativeF16NarrowFaster(long rows, long n, long k, int tileRows, long tileColumns)
+    {
+        if (rows <= NativeF16DecodeTileRows)
+        {
+            return false;
+        }
+
+        if (DiagnosticSwitches.NativeF16Narrow is true)
+        {
+            return true;
+        }
+
+        long sms = Math.Max(1, _opt.ComputeUnits);
+        long steps = k / 64;
+        long waves = Grid.Div(Grid.Div(rows, NativeF16DecodeTileRows) * Grid.Div(n, NativeF16NarrowColumns), sms);
+        double splitTileSteps = (double)Grid.Div(rows, tileRows) * tileRows / NativeF16DecodeTileRows
+                                * (Grid.Div(n, tileColumns) * tileColumns / NativeF16NarrowColumns) * steps;
+        return waves <= 2 && waves * steps < splitTileSteps / sms + NativeF16NarrowSplitOverheadSteps;
+    }
+
+    /// <summary>
+    /// The launch variant of the decode form of <c>gemm_f16_native.cu</c> (64 token rows per tile, <paramref name="columns"/> weight rows:
+    /// <see cref="NativeF16DecodeColumns"/> for decode batches, <see cref="NativeF16NarrowColumns"/> for the narrow form; no K split) for
+    /// [<paramref name="n"/>, <paramref name="k"/>] weights, with the bias store (<paramref name="bias"/>), the row scales of a row-ranged
+    /// copy of x at byte <paramref name="rangeScales"/>, and the <paramref name="extra"/> macros (the multi-output form's).
     /// </summary>
     private KernelVariant NativeF16DecodeVariant(long n, long k, Func<Bindings, bool> serves, Func<Bindings, long> rows, bool bias, long? rangeScales,
-        IReadOnlyDictionary<string, string>? extra = null)
+        IReadOnlyDictionary<string, string>? extra = null, int? columns = null)
     {
-        int columns = NativeF16DecodeColumns(n);
-        var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("H_CFG", 2), ("H_DBN", columns));
+        int tileColumns = columns ?? NativeF16DecodeColumns(n);
+        var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("H_CFG", 2), ("H_DBN", tileColumns));
         if (bias)
         {
             macros["H_BIAS"] = "1";
@@ -908,10 +962,10 @@ internal sealed partial class GraphLowerer
         }
 
         const int stages = 4;
-        int threads = 2 * (columns / 16) * 32;
-        var kernel = _compiler.CompileCuda("gemm_f16_native.cu", "", "gemm_f16_native", threads, stages * (NativeF16DecodeTileRows + columns) * 128,
+        int threads = 2 * (tileColumns / 16) * 32;
+        var kernel = _compiler.CompileCuda("gemm_f16_native.cu", "", "gemm_f16_native", threads, stages * (NativeF16DecodeTileRows + tileColumns) * 128,
             _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
-        return new KernelVariant(serves, kernel, b => new Grid(Grid.Div(rows(b), NativeF16DecodeTileRows), Grid.Div(n, columns)));
+        return new KernelVariant(serves, kernel, b => new Grid(Grid.Div(rows(b), NativeF16DecodeTileRows), Grid.Div(n, tileColumns)));
     }
 
     /// <summary>Token rows of the routing tiles of <c>gemm_moe_native.cu</c> (one warp row of 8 row fragments).</summary>

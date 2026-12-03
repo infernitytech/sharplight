@@ -1478,6 +1478,12 @@ internal static class DiagnosticSwitches
     public static long? NativeF16DecodeMinRows { get; } = ReadLong("SHARPLIGHT_NATIVE_F16_DECODE_MIN_ROWS");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_F16_NARROW=0|1</c>: prompt batches of narrow f16 products (at most 128 outputs) that gemm_cm2 would split over K
+    /// never (0) or always (1) run on the narrow tiles of the hand-written f16 GEMM's decode form, or null for the estimate per batch (#1283).
+    /// </summary>
+    public static bool? NativeF16Narrow { get; } = ReadBool("SHARPLIGHT_NATIVE_F16_NARROW");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_KQ_MIN_ROWS=n</c>: fewest rows the hand-written K-quant decode GEMM serves, or null for the default (the first batch past
     /// the matvec: 9, and on CUDA C++ 5 where the int-dot matvec stops at 4 rows, #599). Above 5 it keeps the skinny GEMM at 5-8 rows.
     /// </summary>
