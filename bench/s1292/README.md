@@ -72,7 +72,7 @@ python3 bench/s1292/simple_report.py --model e4b,qwen27b --md docs/benchmarks/<i
 ```
 
 The merged report of both hosts is the artifact `reports/s1292-benchmark-matrix` (docs/benchmarks.md §392.8, #1295).
-The bar-chart report (docs/benchmarks/1444.md) is the artifact `reports/s1444-benchmark-charts`: stand-alone `report.html` with the charts inline, `report.md`, `1444/*.svg` (the #1392 line charts: `reports/s1392-benchmark-charts`, #1398); upload a re-rendered report the same way (`mgent artifact put <dir> reports/s<issue>-benchmark-charts`).
+The bar-chart report (docs/benchmarks/1444.md) is the artifact `reports/s1444-benchmark-charts`: stand-alone `report.html` with the charts inline, `report.md`, `1444/*.svg` (the #1392 line charts: `reports/s1392-benchmark-charts`, #1398); upload a re-rendered report the same way (`mgent artifact put <dir> reports/s<issue>-benchmark-charts`). The line charts of 1392.md come from the #1392 version of `simple_report.py`; `bench/results/s1451/fedora-blackwell/render.sh` re-renders 1392.md and 1444.md in place after a matrix run (#1451).
 
 Useful variables:
 

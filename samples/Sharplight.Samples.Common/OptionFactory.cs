@@ -107,6 +107,29 @@ public static class OptionFactory
         return option;
     }
 
+    /// <summary>
+    /// <c>--warm-up on|off</c>: whether the load prepares the model's task clients (<c>TaskLoadOptions.WarmUp</c>: compile the graphs and run a
+    /// short silent request, so the first request runs at warm speed); read it with <see cref="ParseOnOff"/>.
+    /// </summary>
+    public static Option<string> WarmUp()
+    {
+        var option = new Option<string>("--warm-up")
+        {
+            Description = "Prepare task clients (speech recognizers, ...) as part of the load: compile their graphs and run a short silent request "
+                + "(on, default; the first request then runs at warm speed) or leave that to the first request (off; the load returns sooner). "
+                + "The SHARPLIGHT_TASK_WARMUP toggle overrides it.",
+            HelpName = "on|off",
+        };
+        option.AcceptOnlyFromAmong("on", "off");
+        return option;
+    }
+
+    /// <summary>The value of an <c>on|off</c> option, or null when it was not given.</summary>
+    public static bool? ParseOnOff(string? value)
+    {
+        return value is null ? null : value == "on";
+    }
+
     /// <summary>The value of an <see cref="AudioFeatures"/> option, or null when it was not given.</summary>
     public static Tasks.AudioFeatureExtraction? ParseAudioFeatures(string? value)
     {

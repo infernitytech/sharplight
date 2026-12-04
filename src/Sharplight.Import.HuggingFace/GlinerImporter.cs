@@ -70,16 +70,7 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null, Tor
         var g = gliner.RootElement;
         string name = new DirectoryInfo(dir).Name;
         Check(g, name);
-        string? modelName = Text(g, "model_name");
-        string? backbone = modelName is null ? null : FindBackbone(dir, modelName);
-        // encoder_config is the backbone's whole configuration as GLiNER loaded it; its head (architectures, id2label) is not part of the model.
-        string configText = g.TryGetProperty("encoder_config", out var ec) && ec.ValueKind == JsonValueKind.Object ? BackboneOnly(ec)
-            : backbone is not null && File.Exists(Path.Combine(backbone, "config.json")) ? File.ReadAllText(Path.Combine(backbone, "config.json"))
-            : throw new NotSupportedException($"{name}: the backbone configuration ({modelName}) is not found: put the backbone's config.json and tokenizer files "
-                + "into the model folder or a sibling folder named after the repository, or download it into the Hugging Face cache.");
-        string tokenizerDir = HasTokenizer(dir) ? dir
-            : backbone is not null && HasTokenizer(backbone) ? backbone
-            : throw new NotSupportedException($"{name}: the backbone tokenizer ({modelName}) is not found (tokenizer.json or spm.model in the model folder, a sibling folder or the Hugging Face cache).");
+        string configText = BackboneConfig(g, dir, name, out string tokenizerDir);
         using var config = HfConfig.Parse(configText, tokenizerDir);
         IHfArchitectureMapping mapping = config.ModelType switch
         {
@@ -413,19 +404,75 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null, Tor
         }
     }
 
+    /// <summary>
+    /// What <see cref="Open"/> would not find for the GLiNER model at <paramref name="path"/>: the backbone's or the label encoder's
+    /// configuration or tokenizer (not in the model folder, a sibling folder named after the repository or the Hugging Face cache).
+    /// </summary>
+    /// <param name="path">The model folder or a weights file inside it.</param>
+    /// <returns>The reason <see cref="Open"/> would throw, or <see langword="null"/> when they all resolve or the path is no GLiNER model.</returns>
+    /// <remarks>Tests use it to skip a model whose weights are present but whose backbone files are not (issue #1475).</remarks>
+    internal static string? MissingDependency(string path)
+    {
+        if (Folder(path) is not { } dir)
+        {
+            return null;
+        }
+
+        using var gliner = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, ConfigName)), new JsonDocumentOptions { AllowTrailingCommas = true });
+        var g = gliner.RootElement;
+        string name = new DirectoryInfo(dir).Name;
+        try
+        {
+            BackboneConfig(g, dir, name, out _);
+            if (Text(g, "labels_encoder") is { } labelsEncoder)
+            {
+                LabelsConfigText(g, dir, name, labelsEncoder, out _);
+            }
+
+            return null;
+        }
+        catch (NotSupportedException e)
+        {
+            return e.Message;
+        }
+    }
+
+    // The backbone's configuration (encoder_config, else the backbone folder's config.json) and its tokenizer folder (the model folder's, else the
+    // backbone folder's).
+    private static string BackboneConfig(JsonElement g, string dir, string name, out string tokenizerDir)
+    {
+        string? modelName = Text(g, "model_name");
+        string? backbone = modelName is null ? null : FindBackbone(dir, modelName);
+        // encoder_config is the backbone's whole configuration as GLiNER loaded it; its head (architectures, id2label) is not part of the model.
+        string configText = g.TryGetProperty("encoder_config", out var ec) && ec.ValueKind == JsonValueKind.Object ? BackboneOnly(ec)
+            : backbone is not null && File.Exists(Path.Combine(backbone, "config.json")) ? File.ReadAllText(Path.Combine(backbone, "config.json"))
+            : throw new NotSupportedException($"{name}: the backbone configuration ({modelName}) is not found: put the backbone's config.json and tokenizer files "
+                + "into the model folder or a sibling folder named after the repository, or download it into the Hugging Face cache.");
+        tokenizerDir = HasTokenizer(dir) ? dir
+            : backbone is not null && HasTokenizer(backbone) ? backbone
+            : throw new NotSupportedException($"{name}: the backbone tokenizer ({modelName}) is not found (tokenizer.json or spm.model in the model folder, a sibling folder or the Hugging Face cache).");
+        return configText;
+    }
+
     // The label encoder's configuration (labels_encoder_config, else its folder's config.json) with its tokenizer folder.
     private static HfConfig LabelsConfig(JsonElement g, string dir, string name, string labelsEncoder)
     {
+        string configText = LabelsConfigText(g, dir, name, labelsEncoder, out string tokenizerDir);
+        return HfConfig.Parse(configText, tokenizerDir);
+    }
+
+    private static string LabelsConfigText(JsonElement g, string dir, string name, string labelsEncoder, out string tokenizerDir)
+    {
         string? folder = FindBackbone(dir, labelsEncoder);
         string labelsTokenizer = Path.Combine(dir, "labels_tokenizer");
-        string tokenizerDir = HasTokenizer(labelsTokenizer) ? labelsTokenizer
+        tokenizerDir = HasTokenizer(labelsTokenizer) ? labelsTokenizer
             : folder is not null && HasTokenizer(folder) ? folder
             : throw new NotSupportedException($"{name}: the tokenizer of the label encoder ({labelsEncoder}) is not found (a labels_tokenizer subfolder, a sibling "
                 + "folder named after the repository or the Hugging Face cache).");
         string configText = g.TryGetProperty("labels_encoder_config", out var lc) && lc.ValueKind == JsonValueKind.Object ? BackboneOnly(lc)
             : folder is not null && File.Exists(Path.Combine(folder, "config.json")) ? File.ReadAllText(Path.Combine(folder, "config.json"))
             : throw new NotSupportedException($"{name}: the label encoder's configuration ({labelsEncoder}) is not found.");
-        return HfConfig.Parse(configText, tokenizerDir);
+        return configText;
     }
 
     // The label encoder of a bi-encoder: hyper-parameters and tokenizer below gliner.labels., its weights renamed to gliner.labels.*.

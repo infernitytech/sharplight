@@ -182,8 +182,21 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
 
     /// <summary>Declares the inputs and emits the encoder; returns its output rows [rows, H].</summary>
     /// <param name="b">The graph builder (the derived weights must be resolvable through it).</param>
-    public Value Build(GraphBuilder b)
+    public Value Build(GraphBuilder b) => Build(b, limited: false);
+
+    /// <summary>Declares the inputs and emits the encoder; returns its output rows [rows, H].</summary>
+    /// <param name="b">The graph builder (the derived weights must be resolvable through it).</param>
+    /// <param name="limited">
+    /// Whether the attention takes an <see cref="InputRole.RowSpans"/> input [rows, 2] (<see cref="RowSpansInput"/>) also when the model's own attention is
+    /// not chunked (<see cref="WellKnown.EncodeWindowGraph"/>: the buffered streaming of models trained with limited context).
+    /// </param>
+    public Value Build(GraphBuilder b, bool limited)
     {
+        if (limited && _rotary)
+        {
+            throw new NotSupportedException($"{_src.Architecture}: limited attention needs relative positions.");
+        }
+
         Value x;
         Value distances;
         Value? spans = null;
@@ -193,7 +206,7 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
             x = Subsampling(b, features);
             var rows = x.Shape[0];
             distances = b.Input("positions", InputRole.Positions, DataType.I32, _rotary ? new Shape(rows, 1) : new Shape(rows + rows - 1, 1));
-            if (_chunked)
+            if (_chunked || limited)
             {
                 spans = b.Input(RowSpansInput, InputRole.RowSpans, DataType.I32, new Shape(rows, 2));
             }

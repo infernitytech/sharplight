@@ -95,7 +95,7 @@ internal sealed class SpeechEncoderDecoder : IDisposable
 
     /// <summary>Encodes one window and starts a new decoder context on it.</summary>
     /// <param name="window">Channel-major features [<see cref="FeatureChannels"/>, frames].</param>
-    /// <param name="frames">The window's frames (see <see cref="SpeechEncoder.Encode"/>).</param>
+    /// <param name="frames">The window's frames (see <see cref="SpeechEncoder.Encode(ReadOnlySpan{float}, int)"/>).</param>
     public void Encode(ReadOnlySpan<float> window, int frames)
     {
         long started = System.Diagnostics.Stopwatch.GetTimestamp();

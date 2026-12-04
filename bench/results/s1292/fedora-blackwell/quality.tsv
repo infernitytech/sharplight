@@ -2,15 +2,15 @@ qwen27b-q4_k_m	sharplight	cuda	6.2750
 qwen27b-q4_k_m	llama.cpp	cuda	6.2775 +/- 0.23229
 qwen27b-q4_k_m	sharplight	vulkan	6.2779
 qwen27b-q4_k_m	llama.cpp	vulkan	6.2808 +/- 0.23250
-qwen27b-w4a16	sharplight	vulkan	6.3048
+qwen27b-w4a16	sharplight	vulkan	6.3058
 qwen27b-q8_0	sharplight	cuda	6.2281
 qwen27b-q8_0	llama.cpp	cuda	6.2190 +/- 0.22978
 qwen27b-q8_0	sharplight	vulkan	6.2260
 qwen27b-q8_0	llama.cpp	vulkan	6.2342 +/- 0.23057
 qwen27b-fp8	sharplight	cuda	6.2708
-qwen27b-fp8	sharplight	vulkan	6.2827
-qwen27b-nvfp4	sharplight	cuda	6.5153
-qwen27b-nvfp4	sharplight	vulkan	6.3952
+qwen27b-fp8	sharplight	vulkan	6.2850
+qwen27b-nvfp4	sharplight	cuda	6.4323
+qwen27b-nvfp4	sharplight	vulkan	6.3958
 qwen27b-nvfp4-gguf	sharplight	cuda	6.4045
 qwen27b-nvfp4-gguf	llama.cpp	cuda	6.3794 +/- 0.23681
 qwen27b-nvfp4-gguf	sharplight	vulkan	6.2710

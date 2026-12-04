@@ -40,6 +40,8 @@ namespace Sharplight.Llm;
 /// stderr: wall and device time of the features, the encoder, the decoder's first pass per window, its single-token steps and other passes,
 /// and with <c>SHARPLIGHT_MTL_PROFILE=1</c> / <c>SHARPLIGHT_VK_PROFILE=1</c> the encoder's and decoder's GPU time per launch kind
 /// (<see cref="Speech.SpeechStageTiming"/>, #1260). Reading device times waits for each run. Read when a recognizer compiles its graphs.</item>
+/// <item><c>SHARPLIGHT_TASK_WARMUP=0|1</c>: overrides <see cref="Tasks.TaskLoadOptions.WarmUp"/> (whether hosts prepare a load's task clients: compile
+/// their graphs and run a short silent request, #1463). Read when a host creates the clients of a load.</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches

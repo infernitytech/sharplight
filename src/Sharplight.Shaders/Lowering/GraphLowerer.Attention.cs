@@ -1811,13 +1811,13 @@ internal sealed partial class GraphLowerer
             return wide;
         }
 
-        DecodeAttentionPlan Form(long heads, long workgroups, long keys, long rows, Func<Bindings, bool> when, DecodeAttentionPlan? fewRows)
+        DecodeAttentionPlan Form(long heads, long workgroups, long keys, long rows, long target, Func<Bindings, bool> when, DecodeAttentionPlan? fewRows)
         {
             var macros = new Dictionary<string, string>(plan.Macros);
             (string Name, long Value)[] decodeMacros =
             [
                 ("HPW", heads), ("KLANES", keyLanes), ("DEC_WG", threads), ("DEC_R", rowsPerBatch), ("DEC_BC", batch),
-                ("DEC_MAX_SPLITS", cfg[2]), ("DEC_MIN_KEYS", keys), ("DEC_TARGET_WG", DecodeTargetWorkgroups(cfg)),
+                ("DEC_MAX_SPLITS", cfg[2]), ("DEC_MIN_KEYS", keys), ("DEC_TARGET_WG", target),
             ];
             foreach (var (name, value) in decodeMacros)
             {
@@ -1840,7 +1840,7 @@ internal sealed partial class GraphLowerer
                 Macros = macros,
                 Groups = workgroups,
                 MaxRows = rows,
-                TargetWorkgroups = DecodeTargetWorkgroups(cfg),
+                TargetWorkgroups = target,
                 MaxSplitCount = cfg[2],
                 InvariantRows = InvariantRows,
                 SingleRange = window > 0 && window <= keys,
@@ -1857,11 +1857,29 @@ internal sealed partial class GraphLowerer
             // Up to InvariantRows rows too: those launches split each row as a single-row launch does, so they take the single rows' form.
             long fewRows = Math.Min(maxRows, Math.Max(FewRowDecodeMaxRows, InvariantRows));
             long fewGroups = plan.HKV * (group / fewHeads);
-            few = Form(fewHeads, fewGroups, MinKeys(fewGroups, 1), fewRows, b => Rows(b, q) <= fewRows && when(b), null);
+            few = Form(fewHeads, fewGroups, MinKeys(fewGroups, 1), fewRows, FewRowDecodeTargetWorkgroups(cfg), b => Rows(b, q) <= fewRows && when(b), null);
         }
 
-        return Form(headsPerGroup, groups, minKeys, maxRows, when, few);
+        return Form(headsPerGroup, groups, minKeys, maxRows, DecodeTargetWorkgroups(cfg), when, few);
     }
+
+    /// <summary>
+    /// Workgroups the split count of the few-row decode form aims for (<c>DEC_TARGET_WG</c>): one wave of resident workgroups,
+    /// <see cref="FewRowDecodeWorkgroupsPerCore"/> per GPU core (<see cref="LoweringOptions.GpuCores"/>), so a row's key ranges all run at
+    /// once; the configured target where the core count is unknown or <c>SHARPLIGHT_ATTN_DECODE_CFG</c> is set. Qwen2.5-0.5B (14 heads, one
+    /// per workgroup) on the 12-core Apple M6 at depth 8,192: 64 ranges of 128 keys (896 workgroups) 76 µs of attention per layer, 4 ranges
+    /// 66, 6 ranges (84 workgroups, the 96 target) 39, 7 ranges (98: just over a wave) 4.43 against 4.0 ms per step, 8 ranges 56 µs, 12
+    /// ranges 52; single-row decode 4.83 → 4.0 GPU ms per step, at depth 2,048 19 → 13 µs per layer; 8 / 16 rows at depth 4,000 11.6 / 27.2
+    /// → 9.7 / 22.5 ms per step (benchmarks/1405.md).
+    /// </summary>
+    private long FewRowDecodeTargetWorkgroups(int[] cfg)
+        => _opt.GpuCores > 0 && !DiagnosticSwitches.AttentionDecodeConfigSet ? _opt.GpuCores * FewRowDecodeWorkgroupsPerCore : DecodeTargetWorkgroups(cfg);
+
+    /// <summary>
+    /// Workgroups of the decode attention (128 threads) one Apple GPU core keeps resident, see <see cref="FewRowDecodeTargetWorkgroups"/>:
+    /// on the M6 ranges that need up to 8 workgroups per core run at once, one more range goes over (benchmarks/1405.md).
+    /// </summary>
+    private const long FewRowDecodeWorkgroupsPerCore = 8;
 
     /// <summary>
     /// Query rows up to which a launch takes the few-row form of the decode attention (<see cref="FewRowDecodeHeads"/>): at 16 rows

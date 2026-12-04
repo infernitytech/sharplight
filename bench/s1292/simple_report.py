@@ -51,6 +51,8 @@ NOT_MEASURED = {("qwen27b", "metal"): "not measured: 27B doesn't fit a 16 GB Mac
 # Merged changes that target specific Sharplight rows (model None = any; rows None = any; phases = the metric it changes).
 # A row whose commit does not contain the change is marked as predating it (not re-measured).
 TARGETED_CHANGES = [
+    {"issue": 1340, "commit": "9dc9eb21b", "model": "qwen27b", "engine": "sharplight-cuda", "rows": ("nvfp4", "nvfp4-gguf"),
+     "phases": ("pp",), "what": "CUDA FP4 prompt GEMM (producer warpgroup, 256 x 128 tiles)"},
     {"issue": 1332, "commit": "a958857fd", "model": "qwen27b", "engine": "sharplight-vulkan", "rows": None, "phases": ("pp",),
      "what": "Vulkan long-context prefill on Qwen3.8-27B"},
     {"issue": 1345, "commit": "45cfd44d2", "model": None, "engine": "sharplight-cuda", "rows": ("w4a16",), "phases": ("pp",),

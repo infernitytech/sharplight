@@ -1,0 +1,6 @@
+qwen27b-q4_k_m	llama-vulkan	ok	4/4	
+qwen27b-q4_k_m	sharplight-vulkan	ok	4/4	
+qwen27b-q8_0	llama-vulkan	ok	4/4	
+qwen27b-q8_0	sharplight-vulkan	ok	4/4	
+qwen27b-nvfp4-gguf	llama-vulkan	ok	4/4	
+qwen27b-nvfp4-gguf	sharplight-vulkan	ok	4/4	

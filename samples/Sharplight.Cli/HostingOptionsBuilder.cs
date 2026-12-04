@@ -115,6 +115,7 @@ internal static class HostingOptionsBuilder
         defaults.MatrixPrecision = runtime.MatrixPrecision ?? defaults.MatrixPrecision;
         defaults.PackageGraphs = runtime.PackageGraphs ?? defaults.PackageGraphs;
         defaults.AudioFeatureExtraction = runtime.AudioFeatureExtraction ?? defaults.AudioFeatureExtraction;
+        defaults.WarmUp = runtime.WarmUp ?? defaults.WarmUp;
         ApplyExperts(defaults.Experts ??= new(), runtime);
         defaults.StepTokens = settings.StepTokens ?? defaults.StepTokens;
         defaults.MinStepTokens = settings.MinStepTokens ?? defaults.MinStepTokens;

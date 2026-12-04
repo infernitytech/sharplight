@@ -19,4 +19,7 @@ public sealed record TranscribeSettings(string ModelPath, string AudioPath, bool
 
     /// <summary>Where the model computes its log-mel features (<c>--audio-features</c>, <see cref="Tasks.TaskLoadOptions.AudioFeatureExtraction"/>).</summary>
     public Tasks.AudioFeatureExtraction AudioFeatureExtraction { get; init; } = Tasks.AudioFeatureExtraction.Auto;
+
+    /// <summary>Prepare the recognizer as part of the load (<c>--warm-up</c>, <see cref="Tasks.TaskLoadOptions.WarmUp"/>).</summary>
+    public bool WarmUp { get; init; } = true;
 }

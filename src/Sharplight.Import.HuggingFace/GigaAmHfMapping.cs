@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Sharplight.Audio;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Tokenizers.Spm;
 
 namespace Sharplight.Import.HuggingFace;
 
