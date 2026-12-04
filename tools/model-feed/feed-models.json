@@ -69,15 +69,18 @@
         {
           "id": "q4-k-m",
           "quantize": "Q4_K_M",
-          "recommended": true
+          "recommended": true,
+          "verified": "wikitext-2-raw-v1 test as the model's reply in a chat turn (quality-check.py --prefix, the template's generation prompt; raw text is out of distribution for this instruction model, BF16 PPL ~730), 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 20.95 vs 19.40 (BF16), mean KL 0.1710, top-1 84.5 %; llama.cpp b12948's Q4_K_M of the same checkpoint in Sharplight: identical logits (PPL 20.95, mean KL 0.1710). #1375."
         },
         {
           "id": "q6-k",
-          "quantize": "Q6_K"
+          "quantize": "Q6_K",
+          "verified": "wikitext-2-raw-v1 test as the model's reply in a chat turn (quality-check.py --prefix, the template's generation prompt; raw text is out of distribution for this instruction model, BF16 PPL ~730), 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 19.09 vs 19.40 (BF16), mean KL 0.0146, top-1 95.4 %; llama.cpp b12948's Q6_K of the same checkpoint in Sharplight: identical logits (PPL 19.09, mean KL 0.0146). #1375."
         },
         {
           "id": "q8-0",
-          "quantize": "Q8_0"
+          "quantize": "Q8_0",
+          "verified": "wikitext-2-raw-v1 test as the model's reply in a chat turn (quality-check.py --prefix, the template's generation prompt; raw text is out of distribution for this instruction model, BF16 PPL ~730), 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 19.38 vs 19.40 (BF16), mean KL 0.0014, top-1 98.8 %; llama.cpp b12948's Q8_0 of the same checkpoint in Sharplight: identical logits (PPL 19.38, mean KL 0.0014). #1375."
         },
         {
           "id": "bf16"
@@ -100,15 +103,18 @@
         {
           "id": "q4-k-m",
           "quantize": "Q4_K_M",
-          "recommended": true
+          "recommended": true,
+          "verified": "wikitext-2-raw-v1 test as the model's reply in a chat turn (quality-check.py --prefix, the template's generation prompt; raw text is out of distribution for this instruction model, BF16 PPL ~36,000), 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 27.62 vs 25.23 (BF16), mean KL 0.1521, top-1 87.2 %; llama.cpp b12948's Q4_K_M of the same checkpoint in Sharplight: PPL 27.50, mean KL 0.1519. #1375."
         },
         {
           "id": "q6-k",
-          "quantize": "Q6_K"
+          "quantize": "Q6_K",
+          "verified": "wikitext-2-raw-v1 test as the model's reply in a chat turn (quality-check.py --prefix, the template's generation prompt; raw text is out of distribution for this instruction model, BF16 PPL ~36,000), 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 24.64 vs 25.23 (BF16), mean KL 0.0209, top-1 96.0 %; llama.cpp b12948's Q6_K of the same checkpoint in Sharplight: PPL 24.72, mean KL 0.0210. #1375."
         },
         {
           "id": "q8-0",
-          "quantize": "Q8_0"
+          "quantize": "Q8_0",
+          "verified": "wikitext-2-raw-v1 test as the model's reply in a chat turn (quality-check.py --prefix, the template's generation prompt; raw text is out of distribution for this instruction model, BF16 PPL ~36,000), 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 25.35 vs 25.23 (BF16), mean KL 0.0098, top-1 97.7 %; llama.cpp b12948's Q8_0 of the same checkpoint in Sharplight: PPL 25.36, mean KL 0.0092. #1375."
         }
       ]
     },
@@ -120,15 +126,18 @@
         {
           "id": "q4-k-m",
           "quantize": "Q4_K_M",
-          "recommended": true
+          "recommended": true,
+          "verified": "wikitext-2-raw-v1 test as the model's reply in a chat turn (quality-check.py --prefix, the template's generation prompt; raw text is out of distribution for this instruction model, BF16 PPL ~16,000), 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 25.51 vs 24.88 (BF16), mean KL 0.0621, top-1 91.5 %; llama.cpp b12948's Q4_K_M of the same checkpoint in Sharplight: identical logits (PPL 25.51, mean KL 0.0621). #1375."
         },
         {
           "id": "q6-k",
-          "quantize": "Q6_K"
+          "quantize": "Q6_K",
+          "verified": "wikitext-2-raw-v1 test as the model's reply in a chat turn (quality-check.py --prefix, the template's generation prompt; raw text is out of distribution for this instruction model, BF16 PPL ~16,000), 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 24.71 vs 24.88 (BF16), mean KL 0.0058, top-1 97.4 %; llama.cpp b12948's Q6_K of the same checkpoint in Sharplight: identical logits (PPL 24.71, mean KL 0.0058). #1375."
         },
         {
           "id": "q8-0",
-          "quantize": "Q8_0"
+          "quantize": "Q8_0",
+          "verified": "wikitext-2-raw-v1 test as the model's reply in a chat turn (quality-check.py --prefix, the template's generation prompt; raw text is out of distribution for this instruction model, BF16 PPL ~16,000), 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 24.96 vs 24.88 (BF16), mean KL 0.0020, top-1 98.5 %; llama.cpp b12948's Q8_0 of the same checkpoint in Sharplight: identical logits (PPL 24.96, mean KL 0.0020). #1375."
         }
       ]
     },
@@ -140,15 +149,18 @@
         {
           "id": "q4-k-m",
           "quantize": "Q4_K_M",
-          "recommended": true
+          "recommended": true,
+          "verified": "wikitext-2-raw-v1 test, 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 7.086 vs 7.003 (BF16), mean KL 0.0190, top-1 93.9 %; llama.cpp b12948's Q4_K_M of the same checkpoint in Sharplight: PPL 7.081, mean KL 0.0185 (llama-perplexity, CUDA: PPL 7.085, KL 0.0187). #1375."
         },
         {
           "id": "q6-k",
-          "quantize": "Q6_K"
+          "quantize": "Q6_K",
+          "verified": "wikitext-2-raw-v1 test, 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 7.012 vs 7.003 (BF16), mean KL 0.0018, top-1 97.8 %; llama.cpp b12948's Q6_K of the same checkpoint in Sharplight: PPL 7.012, mean KL 0.0018 (llama-perplexity, CUDA: PPL 7.014, KL 0.0023). #1375."
         },
         {
           "id": "q8-0",
-          "quantize": "Q8_0"
+          "quantize": "Q8_0",
+          "verified": "wikitext-2-raw-v1 test, 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 7.009 vs 7.003 (BF16), mean KL 0.0006, top-1 98.8 %; llama.cpp b12948's Q8_0 of the same checkpoint in Sharplight: PPL 7.010, mean KL 0.0006 (llama-perplexity, CUDA: PPL 7.006, KL 0.0006). #1375."
         },
         {
           "id": "fp8",
@@ -166,15 +178,18 @@
         {
           "id": "q4-k-m",
           "quantize": "Q4_K_M",
-          "recommended": true
+          "recommended": true,
+          "verified": "wikitext-2-raw-v1 test, 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 6.757 vs 6.738 (BF16), mean KL 0.0368, top-1 91.8 %; llama.cpp b12948's Q4_K_M of the same checkpoint in Sharplight: PPL 6.777, mean KL 0.0380 (llama-perplexity, CUDA: PPL 6.776, KL 0.0384). #1375."
         },
         {
           "id": "q6-k",
-          "quantize": "Q6_K"
+          "quantize": "Q6_K",
+          "verified": "wikitext-2-raw-v1 test, 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 6.773 vs 6.738 (BF16), mean KL 0.0087, top-1 95.9 %; llama.cpp b12948's Q6_K of the same checkpoint in Sharplight: PPL 6.766, mean KL 0.0088 (llama-perplexity, CUDA: PPL 6.756, KL 0.0095). #1375."
         },
         {
           "id": "q8-0",
-          "quantize": "Q8_0"
+          "quantize": "Q8_0",
+          "verified": "wikitext-2-raw-v1 test, 16 x 512 tokens (second half of each scored, 4,080 predictions), CUDA: PPL 6.747 vs 6.738 (BF16), mean KL 0.0043, top-1 97.3 %; llama.cpp b12948's Q8_0 of the same checkpoint in Sharplight: PPL 6.750, mean KL 0.0042 (llama-perplexity, CUDA: PPL 6.764, KL 0.0056). #1375."
         }
       ]
     },

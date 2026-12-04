@@ -1093,8 +1093,8 @@
           "recommended": false,
           "memoryBytes": 83091996476,
           "companions": [],
-          "level": "partial",
-          "verification": "The publisher\u0027s own checkpoint, imported by the same Hugging Face importer as the verified variants of this model; this checkpoint\u0027s output was not compared with a reference itself (#1363, the model feed\u0027s source).",
+          "level": "verified",
+          "verification": "Token ids identical to transformers; BF16 logits vs transformers 5.20.2 (float32) on wikitext-2 test, 16 x 512 tokens (4,080 scored rows), CUDA: mean KL 4.7e-4, top-1 agreement 99.07 %, PPL 6.7404 vs 6.7443 at MatrixPrecision.Full; at the default Strict 1.4e-3 / 98.58 % (the BF16 MoE path at Strict is less precise, #1445) (#1375, docs/benchmarks/1375.md).",
           "quality": "reference",
           "qualityNote": "Qwen\u0027s original weights.",
           "repository": "Qwen/Qwen3.6-35B-A3B",
@@ -1291,6 +1291,7 @@
         "summary": "text identical to llama.cpp",
         "providers": [
           "CPU",
+          "CUDA",
           "Vulkan"
         ],
         "date": "2026-11-14",
@@ -3606,8 +3607,8 @@
           "recommended": false,
           "memoryBytes": 59756464587,
           "companions": [],
-          "level": "partial",
-          "verification": "The publisher\u0027s own checkpoint, imported by the same Hugging Face importer as the verified variants of this model; this checkpoint\u0027s output was not compared with a reference itself (#1363, the model feed\u0027s source).",
+          "level": "verified",
+          "verification": "Token ids identical to transformers; BF16 logits vs transformers 5.20.2 (float32) on wikitext-2 test, 16 x 512 tokens (4,080 scored rows), CUDA, the text as the model\u0027s reply in a chat turn (raw text is out of distribution for this instruction model): mean KL 6.6e-4, top-1 agreement 99.36 %, PPL 25.231 vs 25.244 at MatrixPrecision.Full; at the default Strict 1.0e-3 to 1.3e-3 / 98.9-99.1 % (the BF16 MoE path at Strict is less precise and not deterministic run to run, #1445 / #1438) (#1375, docs/benchmarks/1375.md).",
           "quality": "reference",
           "qualityNote": "Google\u0027s original weights.",
           "repository": "google/gemma-4-26B-A4B-it",
@@ -3669,6 +3670,7 @@
         "summary": "chat prompt identical to llama.cpp on both",
         "providers": [
           "CPU",
+          "CUDA",
           "Vulkan"
         ],
         "date": "2026-11-15",
@@ -9957,8 +9959,8 @@
           "recommended": false,
           "memoryBytes": 64300110976,
           "companions": [],
-          "level": "partial",
-          "verification": "The publisher\u0027s own checkpoint, imported by the same Hugging Face importer as the verified variants of this model; this checkpoint\u0027s output was not compared with a reference itself (#1363, the model feed\u0027s source).",
+          "level": "verified",
+          "verification": "Token ids identical to transformers; BF16 logits vs transformers 5.20.2 (float32) on wikitext-2 test, 16 x 512 tokens (4,080 scored rows), CUDA: mean KL 4.1e-6, top-1 agreement 99.98 %, PPL 7.0033 vs 7.0036; the llama.cpp b12948 BF16 GGUF of the same checkpoint in Sharplight: KL 4.9e-6 (#1375, docs/benchmarks/1375.md).",
           "quality": "reference",
           "qualityNote": "Qwen\u0027s original weights.",
           "repository": "Qwen/Qwen3.8-27B",
@@ -10110,6 +10112,7 @@
         "reference": "transformers, llama.cpp",
         "summary": "FP8: ids identical to transformers (bf16 checkpoint) on raw prompts, teacher-forced logit difference 0.16-0.19; Q8_0 identical to llama.cpp",
         "providers": [
+          "CUDA",
           "Vulkan"
         ],
         "date": "2026-11-16",
@@ -34303,8 +34306,8 @@
           "recommended": false,
           "memoryBytes": 72330942169,
           "companions": [],
-          "level": "partial",
-          "verification": "The publisher\u0027s own checkpoint, imported by the same Hugging Face importer as the verified variants of this model; this checkpoint\u0027s output was not compared with a reference itself (#1363, the model feed\u0027s source).",
+          "level": "verified",
+          "verification": "Token ids identical to transformers; BF16 logits vs transformers 5.20.2 (float32) on wikitext-2 test, 16 x 512 tokens (4,080 scored rows), CUDA, the text as the model\u0027s reply in a chat turn (raw text is out of distribution for this instruction model): mean KL 6.3e-6, top-1 agreement 99.95 %, PPL 24.880 vs 24.878; the llama.cpp b12948 BF16 GGUF of the same checkpoint gives identical logits in Sharplight (#1375, docs/benchmarks/1375.md).",
           "quality": "reference",
           "qualityNote": "Google\u0027s original weights.",
           "repository": "google/gemma-4-31B-it",
@@ -34389,6 +34392,7 @@
         "summary": "GGUF: tokenizer and 4 chat templates identical to transformers; greedy equals llama.cpp b11177 up to the end-of-turn token (llama.cpp\u0027s --ignore-eos masks it); images (mmproj gemma4v): tower vs transformers worst relative error 1.1e-4, end to end the same shapes, colors and text as llama-mtmd-cli, wording differs from the first line (near-tie)",
         "providers": [
           "CPU",
+          "CUDA",
           "Vulkan"
         ],
         "date": "2026-11-17",
