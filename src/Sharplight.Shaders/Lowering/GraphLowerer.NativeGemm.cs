@@ -912,6 +912,13 @@ internal sealed partial class GraphLowerer
     /// <summary>Weight rows per tile of the narrow form (<see cref="UseNativeF16Narrow"/>): the decode form's 32-row tiles.</summary>
     private const int NativeF16NarrowColumns = 32;
 
+    /// <summary>
+    /// K steps (64 values each) the narrow form sums in the tensor cores' accumulator before it adds them to the output's f32 sum (#1349):
+    /// the MMA's f32 accumulation does not round to nearest, so one accumulator over the whole K drifts (a [2048 → 128] router: 7x the
+    /// error of gemm_cm2's split-K against exact sums); chunks bring it to split-K's level.
+    /// </summary>
+    private static long NativeF16NarrowKChunk => DiagnosticSwitches.NativeF16NarrowKChunk ?? 4;
+
     /// <summary>Most outputs a product runs its prompt batches on the narrow form with (<see cref="UseNativeF16Narrow"/>).</summary>
     private const long NativeF16NarrowMaxColumns = 128;
 
@@ -970,10 +977,15 @@ internal sealed partial class GraphLowerer
     /// copy of x at byte <paramref name="rangeScales"/>, and the <paramref name="extra"/> macros (the multi-output form's).
     /// </summary>
     private KernelVariant NativeF16DecodeVariant(long n, long k, Func<Bindings, bool> serves, Func<Bindings, long> rows, bool bias, long? rangeScales,
-        IReadOnlyDictionary<string, string>? extra = null, int? columns = null)
+        IReadOnlyDictionary<string, string>? extra = null, int? columns = null, long kChunk = 0)
     {
         int tileColumns = columns ?? NativeF16DecodeColumns(n);
         var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("H_CFG", 2), ("H_DBN", tileColumns));
+        if (kChunk > 0 && kChunk < k / 64)
+        {
+            macros["H_KCHUNK"] = kChunk.ToString(CultureInfo.InvariantCulture);
+        }
+
         if (bias)
         {
             macros["H_BIAS"] = "1";
