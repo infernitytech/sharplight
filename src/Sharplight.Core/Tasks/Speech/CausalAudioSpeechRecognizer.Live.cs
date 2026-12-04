@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Sharplight.Architectures;
@@ -81,7 +82,7 @@ internal sealed partial class CausalAudioSpeechRecognizer
         {
             await Task.Run(() => PrepareStreaming(cancellationToken), cancellationToken).ConfigureAwait(false);
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var (reader, reading) = LiveTranscription.Read(audio, SampleRate, stop.Token);
+            var (reader, reading) = LiveTranscription.Read(audio, SampleRate, stop.Token, _model.BufferPool);
             try
             {
                 var stream = new LiveStream(this, options);
@@ -89,7 +90,7 @@ internal sealed partial class CausalAudioSpeechRecognizer
                 bool running = true;
                 while (running)
                 {
-                    running = await LiveTranscription.WaitForAsync(reader, stream.Append, () => stream.Received, stepped, chunk, cancellationToken).ConfigureAwait(false);
+                    running = await LiveTranscription.ReceiveAsync(reader, stream.Append, () => stream.Received, stepped, chunk, cancellationToken).ConfigureAwait(false);
                     stepped = stream.Received;
                     bool end = !running;
                     var updates = await Task.Run(() => stream.Advance(end, cancellationToken), cancellationToken).ConfigureAwait(false);
@@ -250,16 +251,30 @@ internal sealed partial class CausalAudioSpeechRecognizer
         {
             int context = Math.Min(StemContextFrames, from);
             int frames = to - from + context;
-            var features = CollectionsMarshal.AsSpan(_frames).Slice((from - context - _frameBase) * _mel, frames * _mel).ToArray();
             var stem = _owner._stem!;
             Value StemInput(string name) => stem.Graph.Inputs.First(v => v.Input!.Name == name);
-            stem.SetInput<float>(StemInput(ChunkedAudioTowerGraph.FeaturesInput), features);
+            stem.SetInput<float>(StemInput(ChunkedAudioTowerGraph.FeaturesInput),
+                (ReadOnlySpan<float>)CollectionsMarshal.AsSpan(_frames).Slice((from - context - _frameBase) * _mel, frames * _mel));
             var run = new RunParameters();
             run.Symbols[WellKnown.AudioFrameSymbol] = frames;
             stem.Run(run);
             int hidden = (int)stem.Graph.Outputs[CausalAudioTowerGraph.StemOutput].Shape[1].Fixed;
-            var stemRows = new float[(long)(frames / 2) * hidden];
-            stem.GetOutput<float>(CausalAudioTowerGraph.StemOutput, stemRows);
+            int stemLength = (frames / 2) * hidden;
+            float[] stemRows = ArrayPool<float>.Shared.Rent(stemLength);
+            try
+            {
+                stem.GetOutput<float>(CausalAudioTowerGraph.StemOutput, stemRows.AsSpan(0, stemLength));
+                return EncodeRows(stemRows, hidden, from, to, context);
+            }
+            finally
+            {
+                ArrayPool<float>.Shared.Return(stemRows);
+            }
+        }
+
+        // The stream graph over the stem rows of frames [from, to) (after the context's rows); returns one embedding row per step.
+        private List<float[]> EncodeRows(float[] stemRows, int hidden, int from, int to, int context)
+        {
 
             int skip = context / 2;
             int rows = (to - from) / 2;
@@ -281,7 +296,7 @@ internal sealed partial class CausalAudioSpeechRecognizer
             stream.SetInput<int>(Input(ChunkedAudioTowerGraph.PositionsInput), positions);
             stream.SetInput<int>(Input(ChunkedAudioTowerGraph.SpansInput), spans);
             int outRows = rows / _owner.Downsample;
-            run = new RunParameters();
+            var run = new RunParameters();
             run.Symbols[WellKnown.AudioFrameSymbol] = rows;
             run.Symbols[WellKnown.EncoderSymbol] = outRows;
             run.Scalars[WellKnown.PastScalar] = firstRow;
@@ -345,7 +360,7 @@ internal sealed partial class CausalAudioSpeechRecognizer
         /// <summary>Samples received so far.</summary>
         public long Received { get; private set; }
 
-        public void Append(float[] samples)
+        public void Append(ReadOnlySpan<float> samples)
         {
             _received.AddRange(samples);
             Received += samples.Length;

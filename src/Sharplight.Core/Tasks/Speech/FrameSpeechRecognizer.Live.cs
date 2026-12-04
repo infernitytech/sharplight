@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Sharplight.Audio;
@@ -19,7 +20,7 @@ internal sealed partial class FrameSpeechRecognizer
         public long Received { get; }
 
         /// <summary>Takes newly received samples.</summary>
-        public void Append(float[] samples);
+        public void Append(ReadOnlySpan<float> samples);
 
         /// <summary>Encodes and decodes what the received audio allows (everything when <paramref name="end"/>) and returns the updates.</summary>
         public List<SpeechRecognitionUpdate> Advance(bool end, CancellationToken cancellationToken);
@@ -106,14 +107,14 @@ internal sealed partial class FrameSpeechRecognizer
             }
 
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var (reader, reading) = LiveTranscription.Read(audio, SampleRate, stop.Token);
+            var (reader, reading) = LiveTranscription.Read(audio, SampleRate, stop.Token, _model.BufferPool);
             try
             {
                 long stepped = 0;
                 bool running = true;
                 while (running)
                 {
-                    running = await LiveTranscription.WaitForAsync(reader, live.Append, () => live.Received, stepped, interval, cancellationToken).ConfigureAwait(false);
+                    running = await LiveTranscription.ReceiveAsync(reader, live.Append, () => live.Received, stepped, interval, cancellationToken).ConfigureAwait(false);
                     stepped = live.Received;
                     bool end = !running;
                     var updates = await Task.Run(() => live.Advance(end, cancellationToken), cancellationToken).ConfigureAwait(false);
@@ -182,7 +183,7 @@ internal sealed partial class FrameSpeechRecognizer
         /// <summary>Samples received so far.</summary>
         public long Received { get; private set; }
 
-        public void Append(float[] samples)
+        public void Append(ReadOnlySpan<float> samples)
         {
             _samples.AddRange(samples);
             Received += samples.Length;
@@ -207,9 +208,17 @@ internal sealed partial class FrameSpeechRecognizer
                 long windowStart = _encoder.WindowStart(first);
                 long windowEnd = Math.Min(frames, _encoder.FramesFor(last));
                 int count = (int)(windowEnd - windowStart);
-                var window = Features(windowStart, count, end);
-                var rows = _encoder.Encode(window, count, last, _prompt);
-                tokens.AddRange(TransducerDecoding.Continue(_owner._transducer!, _owner._settings, rows, first, ref _skip, cancellationToken));
+                float[] window = Features(windowStart, count, end);
+                try
+                {
+                    var rows = _encoder.Encode(window.AsSpan(0, _owner._features.Channels * count), count, last, _prompt);
+                    tokens.AddRange(TransducerDecoding.Continue(_owner._transducer!, _owner._settings, rows, first, ref _skip, cancellationToken));
+                }
+                finally
+                {
+                    ArrayPool<float>.Shared.Return(window);
+                }
+
                 Trim(_encoder.WindowStart(last));
             }
 
@@ -217,7 +226,8 @@ internal sealed partial class FrameSpeechRecognizer
             return updates;
         }
 
-        // Channel-major features [channels, count] of frames [start, start + count): the front end runs over the samples from MarginFrames before them, so
+        // Channel-major features [channels, count] of frames [start, start + count) in an array rented from ArrayPool<float>.Shared (the caller returns it;
+        // it may be longer): the front end runs over the samples from MarginFrames before them, so
         // their pre-emphasis and padding at the stretch's start reach no frame used, and up to the samples the last frame needs (or the end of the stream).
         private float[] Features(long start, int count, bool end)
         {
@@ -237,8 +247,8 @@ internal sealed partial class FrameSpeechRecognizer
 
             var samples = CollectionsMarshal.AsSpan(_samples)[(int)(from - _sampleBase)..(int)(to - _sampleBase)];
             var features = _owner._features.Extract(samples);
-            var window = new float[features.Channels * count];
-            features.CopyWindow((int)(start - (from / hop)), count, window);
+            var window = ArrayPool<float>.Shared.Rent(features.Channels * count);
+            features.CopyWindow((int)(start - (from / hop)), count, window.AsSpan(0, features.Channels * count));
             return window;
         }
 

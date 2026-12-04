@@ -74,7 +74,18 @@ public sealed class ChatVideoDecoder
         if (includeAudio && info.AudioCodec is not null
             && await _decoder.ReadAudioAsync(path, cancellationToken: cancellationToken).ConfigureAwait(false) is { FrameCount: > 0 } track)
         {
-            audio = track.ConvertTo(track.SampleRate, 1);
+            // The clip owns the mono track: the decoded one when it already is mono, else the mix (the decoded track goes back to its pool).
+            if (track.Channels == 1)
+            {
+                audio = track;
+            }
+            else
+            {
+                using (track)
+                {
+                    audio = track.ConvertTo(track.SampleRate, 1);
+                }
+            }
         }
 
         return new VideoClip(frames, ChatVideoSampling.SampledFramesPerSecond(total, fps, count)) { Audio = audio };
