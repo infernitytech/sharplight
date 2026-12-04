@@ -122,6 +122,49 @@ public sealed class FrameWindowingTests
         }
     }
 
+    /// <summary>
+    /// The word merge when the next window emits its first words late (#1416: nemotron-3.5-asr-streaming-0.6b, a cache-aware streaming encoder,
+    /// wrote "Ask what what you can do" at a cut): the second window's estimates are 26-40 frames late at its start (more than the jitter and
+    /// than the gaps between short words), the lag fading over its first 4 s. Every word is still kept exactly once.
+    /// </summary>
+    [Fact]
+    public void WordMergeKeepsEveryWordOnceWhenTheNextWindowIsLate()
+    {
+        const int row = 8;
+        const int cut = 2700;
+        var random = new Random(1416);
+        for (int trial = 0; trial < 2000; trial++)
+        {
+            var truth = new List<(long Start, long End, string Key)>();
+            long at = 2000;
+            while (at < 3600)
+            {
+                // At least 20 frames, so that the estimates (off by up to a row) keep the words' order, yet a word starts less than the lag after the one before.
+                long length = random.Next(20, 61);
+                truth.Add((at, at + length, $"w{truth.Count}"));
+                at += length + random.Next(0, 21);
+            }
+
+            int keep = cut + random.Next(60, 160);
+            int lag = random.Next(26, 41);
+            var first = Estimates(truth.Where(w => w.End < 2980), random, row);
+            var second = Estimates(truth.Where(w => w.Start >= cut + 30), random, row)
+                .Select(w => w with { Start = w.Start + Late(w.Start), End = w.End + Late(w.Start) })
+                .OrderBy(w => w.Start)
+                .ToList();
+
+            var merge = new FrameWordMerge(25, row);
+            var (a, aCount, none) = merge.Keep(first, keep, 3000);
+            var (b, bCount, borrowed) = merge.Keep(second, int.MaxValue, 6000);
+            Assert.Empty(none);
+            string[] merged = [.. first.Skip(a).Take(aCount).Select(w => w.Key), .. borrowed.Select(w => w.Key), .. second.Skip(b).Take(bCount).Select(w => w.Key)];
+            string[] expected = [.. truth.Select(w => w.Key)];
+            Assert.True(expected.SequenceEqual(merged), $"trial {trial}, keep {keep}, lag {lag}: expected {string.Join(" ", expected)}, merged {string.Join(" ", merged)}");
+
+            long Late(long start) => (long)Math.Round(lag * Math.Max(0.0, 1.0 - ((start - cut) / 400.0)));
+        }
+    }
+
     // A window's words: start and end each off by up to a row, in order of start.
     private static List<FrameWord> Estimates(IEnumerable<(long Start, long End, string Key)> words, Random random, int row)
         => [.. words.Select((w, i) => new FrameWord(i, 1, Math.Max(0, w.Start + random.Next(-row, row + 1)), w.End + random.Next(-row, row + 1), w.Key))

@@ -53,7 +53,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 
 - Frame recognizers on recordings over 30 s (#941, model-support section 13 "Recordings longer than a window"): `FrameWindowing` (quiet cuts,
   3 s context after each cut, next window starts at the cut, per-window features), words merged by `FrameWordMerge` (#1257: words up to 1 s past the cut from the earlier window, threshold + alignment by text and time,
-  words the next window skips at its start borrowed from the earlier one). `SweptCutKeepsEveryWordOnce` (cut forced into speech) shows
+  words the next window skips at its start borrowed from the earlier one; #1416: a window that emits its first words late, as nemotron-3.5-asr-streaming-0.6b does by 0.2-0.3 s, is aligned by a run of up to three word texts within 1 s, test `WordMergeKeepsEveryWordOnceWhenTheNextWindowIsLate`). `SweptCutKeepsEveryWordOnce` (cut forced into speech) shows
   losses parakeet-ctc-0.6b never has: test merge changes on parakeet-tdt-0.6b-v3 (fedora-ws: `~/models/hf/parakeet-tdt-0.6b-v3`).
   Measure changes with `FrameWindowingTests.LongRecordingWer` (`SHARPLIGHT_LONG_SPEECH` = joined LibriSpeech chapters from
   `tests/Sharplight.Speech.Tests/tools/make_long_librispeech.py`; `_OUT` dumps the transcripts, `_FILES=n` takes the first n). parakeet-tdt-0.6b-v3
