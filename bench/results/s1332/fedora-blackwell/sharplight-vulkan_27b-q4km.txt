@@ -1,4 +1,4 @@
-# 93d69d1c4 /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider vulkan --batch 2048 
+# 93d69d1c4 <repo>/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider vulkan --batch 2048 
 [N=16384] # gpu util,memused,power,smclk,memclk,temp,pstate: 6 %, 2919 MiB, 52.71 W, 1260 MHz, 810 MHz, 61, P5
 [N=16384] # 2968, /usr/bin/kwin_wayland, 117 MiB
 [N=16384] # 615404, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/

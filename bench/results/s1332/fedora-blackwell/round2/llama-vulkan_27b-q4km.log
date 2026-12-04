@@ -6,27 +6,27 @@ loadavg: 1.73 2.02 3.03 2/2713 749099
 [N=16384] # 2968, /usr/bin/kwin_wayland, 121 MiB
 [N=16384] # 615404, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
 [N=16384] # loadavg: 1.73 2.02 3.03 4/2715 749110
-load_backend: loaded RPC backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
 ggml_vulkan: Found 1 Vulkan devices:
 ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
-load_backend: loaded Vulkan backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
-load_backend: loaded CPU backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
-load_backend: loaded RPC backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+load_backend: loaded Vulkan backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
 ggml_vulkan: Found 1 Vulkan devices:
 ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
-load_backend: loaded Vulkan backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
-load_backend: loaded CPU backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
+load_backend: loaded Vulkan backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
 [N=32768] # gpu util,memused,power,smclk,memclk,temp,pstate: 98 %, 3359 MiB, 235.00 W, 2340 MHz, 14001 MHz, 80, P0
 [N=32768] # 2968, /usr/bin/kwin_wayland, 116 MiB
 [N=32768] # 615404, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
 [N=32768] # loadavg: 1.90 2.02 2.99 4/2779 749480
-load_backend: loaded RPC backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
 ggml_vulkan: Found 1 Vulkan devices:
 ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
-load_backend: loaded Vulkan backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
-load_backend: loaded CPU backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
-load_backend: loaded RPC backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+load_backend: loaded Vulkan backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
 ggml_vulkan: Found 1 Vulkan devices:
 ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
-load_backend: loaded Vulkan backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
-load_backend: loaded CPU backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
+load_backend: loaded Vulkan backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
