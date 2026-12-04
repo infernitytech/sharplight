@@ -108,7 +108,7 @@ internal sealed class VoxtralRealtimeHfMapping : IHfArchitectureMapping
 
             string canonical = AudioName(name) ?? throw new NotSupportedException($"voxtral_realtime: tensor '{name}' has no canonical mapping.");
             var info = tensor.ToWeightInfo();
-            var w = info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical);
+            var w = info.Shape.Rank == 1 ? WeightTransforms.Plain(info, canonical) : info.As(canonical);
             weights[w.Name] = w;
         }
 
@@ -148,7 +148,7 @@ internal sealed class VoxtralRealtimeHfMapping : IHfArchitectureMapping
     // norm · (1 + linear2(gelu(linear1(t)))) with t the sinusoidal embedding of the delay: [cos(delay · f_i)..., sin(delay · f_i)...].
     private static byte[] FoldedNorm(WeightInfo norm, WeightInfo linear1, WeightInfo linear2, int delay)
     {
-        var scale = HfTransforms.DecodeF32(norm);
+        var scale = WeightValues.ReadFloats(norm);
         int hidden = scale.Length;
         int half = hidden / 2;
         var t = new float[hidden];
@@ -159,8 +159,8 @@ internal sealed class VoxtralRealtimeHfMapping : IHfArchitectureMapping
             t[half + i] = MathF.Sin(delay * frequency);
         }
 
-        var w1 = HfTransforms.DecodeF32(linear1);
-        var w2 = HfTransforms.DecodeF32(linear2);
+        var w1 = WeightValues.ReadFloats(linear1);
+        var w2 = WeightValues.ReadFloats(linear2);
         int bottleneck = w1.Length / hidden;
         var mid = new float[bottleneck];
         for (int j = 0; j < bottleneck; j++)
@@ -186,7 +186,7 @@ internal sealed class VoxtralRealtimeHfMapping : IHfArchitectureMapping
             folded[i] = (float)(scale[i] * (1.0 + sum));
         }
 
-        return HfTransforms.EncodeF32(folded);
+        return WeightValues.ToBytes(folded);
     }
 
     // erf to double precision (Abramowitz-Stegun 7.1.26 is too coarse here): series for small |x|, continued fraction otherwise.

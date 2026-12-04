@@ -221,7 +221,7 @@ internal static partial class InternVlVisionHfMapping
         switch (name)
         {
             case "embeddings.cls_token":
-                return [HfTransforms.ToF32(w, "vision.class_embedding", new Shape(w.Shape.Elements()))];
+                return [WeightValues.ToF32(w, "vision.class_embedding", new Shape(w.Shape.Elements()))];
             case "embeddings.patch_embeddings.projection.weight":
                 // The convolution kernel [hidden, C, p, p] is the canonical kernel [hidden, C·p·p] in (channel, row, column) order.
                 long hidden = w.Shape[0].Fixed;
@@ -234,19 +234,19 @@ internal static partial class InternVlVisionHfMapping
                 var table = w.As(w.Name, new Shape(rows, width));
                 return
                 [
-                    HfTransforms.ToF32(table.RowSlice("vision.class_position_embedding", 0, 1), "vision.class_position_embedding", new Shape(width)),
-                    HfTransforms.ToF32(table.RowSlice("vision.position_embedding.weight", 1, rows - 1), "vision.position_embedding.weight"),
+                    WeightValues.ToF32(table.RowSlice("vision.class_position_embedding", 0, 1), "vision.class_position_embedding", new Shape(width)),
+                    WeightValues.ToF32(table.RowSlice("vision.position_embedding.weight", 1, rows - 1), "vision.position_embedding.weight"),
                 ];
             }
         }
 
         if (s_global.TryGetValue(name, out var globalName))
         {
-            return [HfTransforms.Plain(w, globalName)];
+            return [WeightTransforms.Plain(w, globalName)];
         }
 
         var m = EncoderLayer().Match(name);
-        return m.Success && s_layer.TryGetValue(m.Groups[2].Value, out var layerName) ? [HfTransforms.Plain(w, $"vision.layers.{m.Groups[1].Value}.{layerName}")] : null;
+        return m.Success && s_layer.TryGetValue(m.Groups[2].Value, out var layerName) ? [WeightTransforms.Plain(w, $"vision.layers.{m.Groups[1].Value}.{layerName}")] : null;
     }
 
     // vision_config.image_size / patch_size are [height, width] lists in transformers 5 (square in every release), plain ints in older configs.

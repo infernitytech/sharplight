@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using Sharplight.Architectures;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -306,7 +305,7 @@ internal sealed class ZayaGgufMapping : IGgufArchitectureMapping, IGgufWeightTra
                     throw new InvalidDataException($"zaya: {w.Name} has {w.Shape.Elements()} elements, expected {elements}.");
                 }
 
-                return WeightConversions.ReadFloats(w);
+                return WeightValues.ReadFloats(w);
             }
 
             float[] shs = One(sHs, 1f), bhs = One(bHs, 0f), sres = One(sRes, 1f), bres = One(bRes, 0f);

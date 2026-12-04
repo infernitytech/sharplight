@@ -104,6 +104,13 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   architectures (adapters, graph builders, their task client factories) live in `Sharplight.Core/Architectures` (namespace
   `Sharplight.Architectures`, registered by `AddSharplightArchitectures()`; no separate architecture packages, #1338); every model kind is storable in `.slm`
   (docs/model-format.md); task clients follow the one DI pattern (`services.AddSharplight()`, `Add<Client>`).
+- Where shared import code lives (#1528, docs/import-sharing.md; "we do not want duplicate code"): before writing a helper in an importer,
+  reuse or move it. Format-neutral pieces are internal Core types every importer sees through InternalsVisibleTo: decode a weight to
+  floats / lazy f32 conversion `Sharplight.Models.WeightValues`, weight transforms `WeightTransforms`, weight_norm folds `WeightNormFolding`,
+  FP8 and block-type decoders `Sharplight.Tensors.Fp8Codec` / `BlockDecoder`, GPT-2 byte table `Sharplight.Tokenizers.Bpe.ByteEncoding`.
+  Format-bound code stays in the project owning the format (tokenizer.json / config.json: Import.HuggingFace; torch pickles: Import.PyTorch;
+  GGUF: Import.Gguf); an importer never references another importer only to borrow a helper — move the helper (a new importer gets its
+  Core InternalsVisibleTo entry). Open sharing work: #1532-#1536.
 - `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, Classification, Embeddings, ImageGeneration, Llm, Scoring,
   Speech, ThreeD, TimeSeries, VideoEnhancement, VideoGeneration, Vision; a new task area goes there too; `Llm` is text generation only); the root holds only shared parts (Graph, Runtime, Models,
   Tokenizers, Imaging, Video, ...). Namespaces are public API and have no `Tasks` segment (`Tasks/Llm` is `Sharplight.Llm`).

@@ -95,10 +95,10 @@ internal sealed partial class K2HorizonHfMapping : HfMoeFamilyMapping
         switch (suffix)
         {
             case "mlp.gate.bias":
-                collector.Add(HfTransforms.ToF32(w, layerPrefix + "mlp.router_bias"));
+                collector.Add(WeightValues.ToF32(w, layerPrefix + "mlp.router_bias"));
                 return true;
             case "self_attn.v_router.bias":
-                collector.Add(HfTransforms.ToF32(w, layerPrefix + ValueExperts + "router_bias"));
+                collector.Add(WeightValues.ToF32(w, layerPrefix + ValueExperts + "router_bias"));
                 return true;
             case "self_attn.q_norm.weight":
                 collector.Add(PerHeadNorm(w, layerPrefix + "attention.q_norm.weight", c.Int("num_attention_heads")));
@@ -134,5 +134,5 @@ internal sealed partial class K2HorizonHfMapping : HfMoeFamilyMapping
 
     // The q/k norm normalizes every head separately with that head's slice of the flat weight: canonical [heads, head size].
     private static WeightInfo PerHeadNorm(WeightInfo w, string name, int heads)
-        => HfTransforms.ToF32(w, name, new Shape(heads, w.Shape.Elements() / heads));
+        => WeightValues.ToF32(w, name, new Shape(heads, w.Shape.Elements() / heads));
 }

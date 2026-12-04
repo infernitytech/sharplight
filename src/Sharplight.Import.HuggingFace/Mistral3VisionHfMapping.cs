@@ -196,7 +196,7 @@ internal static partial class Mistral3VisionHfMapping
         long id = breakTokenId ?? c.GetInt("image_break_token_index") ?? TokenId(c.Directory, ImageBreakToken)
             ?? throw new InvalidDataException($"mistral3: tokenizer.json has no {ImageBreakToken} token.");
         long width = tokenEmbedding.Shape[1].Fixed;
-        return HfTransforms.ToF32(tokenEmbedding.RowSlice("vision.merger.row_separator", id, 1), "vision.merger.row_separator", new Shape(width));
+        return WeightValues.ToF32(tokenEmbedding.RowSlice("vision.merger.row_separator", id, 1), "vision.merger.row_separator", new Shape(width));
     }
 
     /// <summary>
@@ -375,5 +375,5 @@ internal static partial class Mistral3VisionHfMapping
     }
 
     /// <summary>Norm weights and biases (vectors) are held as f32; matrices stay in their stored type.</summary>
-    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? HfTransforms.ToF32(w, name) : HfTransforms.Plain(w, name);
+    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? WeightValues.ToF32(w, name) : WeightTransforms.Plain(w, name);
 }

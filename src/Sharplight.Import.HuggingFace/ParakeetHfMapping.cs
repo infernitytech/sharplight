@@ -121,19 +121,19 @@ internal sealed partial class ParakeetHfMapping : IHfArchitectureMapping
                     collector.Add(info.As("ctc.weight", new Tensors.Shape(info.Shape[0], info.Shape[1])));
                     continue;
                 case "ctc_head.bias":
-                    collector.Add(HfTransforms.Plain(info, "ctc.bias"));
+                    collector.Add(WeightTransforms.Plain(info, "ctc.bias"));
                     continue;
                 case "encoder_projector.weight" or "encoder_projector.bias":
-                    collector.Add(HfTransforms.Plain(info, "joint.encoder." + Suffix(name)));
+                    collector.Add(WeightTransforms.Plain(info, "joint.encoder." + Suffix(name)));
                     continue;
                 case "joint.head.weight" or "joint.head.bias":
-                    collector.Add(HfTransforms.Plain(info, "joint.output." + Suffix(name)));
+                    collector.Add(WeightTransforms.Plain(info, "joint.output." + Suffix(name)));
                     continue;
                 case "decoder.embedding.weight":
                     collector.Add(info.As("decoder.embedding.weight"));
                     continue;
                 case "decoder.decoder_projector.weight" or "decoder.decoder_projector.bias":
-                    collector.Add(HfTransforms.Plain(info, "decoder.projection." + Suffix(name)));
+                    collector.Add(WeightTransforms.Plain(info, "decoder.projection." + Suffix(name)));
                     continue;
             }
 
@@ -141,7 +141,7 @@ internal sealed partial class ParakeetHfMapping : IHfArchitectureMapping
             if (lstm.Success)
             {
                 string gate = lstm.Groups[2].Value == "ih" ? "input" : "hidden";
-                collector.Add(HfTransforms.Plain(info, $"decoder.lstm.{lstm.Groups[3].Value}.{gate}.{lstm.Groups[1].Value}"));
+                collector.Add(WeightTransforms.Plain(info, $"decoder.lstm.{lstm.Groups[3].Value}.{gate}.{lstm.Groups[1].Value}"));
                 continue;
             }
 
@@ -247,7 +247,7 @@ internal sealed partial class ParakeetHfMapping : IHfArchitectureMapping
         switch (name)
         {
             case "encoder.subsampling.linear.weight" or "encoder.subsampling.linear.bias":
-                collector.Add(HfTransforms.Plain(info, "encoder.subsampling.out." + Suffix(name)));
+                collector.Add(WeightTransforms.Plain(info, "encoder.subsampling.out." + Suffix(name)));
                 return true;
         }
 
@@ -260,7 +260,7 @@ internal sealed partial class ParakeetHfMapping : IHfArchitectureMapping
                 throw new NotSupportedException($"FastConformer: unexpected subsampling tensor '{name}'.");
             }
 
-            collector.Add(HfTransforms.Plain(info, $"encoder.subsampling.{index}.{subsampling.Groups[2].Value}"));
+            collector.Add(WeightTransforms.Plain(info, $"encoder.subsampling.{index}.{subsampling.Groups[2].Value}"));
             return true;
         }
 
@@ -280,7 +280,7 @@ internal sealed partial class ParakeetHfMapping : IHfArchitectureMapping
 
         if (module == "self_attn" && kind is "bias_u" or "bias_v")
         {
-            collector.Add(HfTransforms.Plain(info, prefix + "attention." + kind));
+            collector.Add(WeightTransforms.Plain(info, prefix + "attention." + kind));
             return true;
         }
 
@@ -298,7 +298,7 @@ internal sealed partial class ParakeetHfMapping : IHfArchitectureMapping
         // Pointwise convolutions are linear layers: [O, C, 1] → [O, C].
         var mapped = info.Shape.Rank == 3 && module.Contains("pointwise", StringComparison.Ordinal)
             ? info.As(prefix + canonical + "." + target, new Tensors.Shape(info.Shape[0], info.Shape[1]))
-            : HfTransforms.Plain(info, prefix + canonical + "." + target);
+            : WeightTransforms.Plain(info, prefix + canonical + "." + target);
         collector.Add(mapped);
         return true;
     }

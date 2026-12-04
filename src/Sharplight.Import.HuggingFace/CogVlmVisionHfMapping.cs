@@ -112,11 +112,11 @@ internal static partial class CogVlmVisionHfMapping
             {
                 // The patch convolution kernel [hidden, C, p, p] flattened to the canonical [hidden, C·p·p].
                 var flat = new Shape(w.Shape[0].Fixed, w.Shape.Elements() / w.Shape[0].Fixed);
-                return HfTransforms.Plain(w, "vision.patch_embed.weight").As("vision.patch_embed.weight", flat);
+                return WeightTransforms.Plain(w, "vision.patch_embed.weight").As("vision.patch_embed.weight", flat);
             }
             case "model.vision.patch_embedding.position_embedding.weight":
                 // Row 0 belongs to the class token (its own weight, see ClassPosition); the rest is the patch grid.
-                return HfTransforms.Plain(w, "vision.position_embedding.weight").RowSlice("vision.position_embedding.weight", 1, w.Shape[0].Fixed - 1);
+                return WeightTransforms.Plain(w, "vision.position_embedding.weight").RowSlice("vision.position_embedding.weight", 1, w.Shape[0].Fixed - 1);
             case "model.vision.patch_embedding.cls_embedding":
                 return Vector(w, "vision.class_embedding");
             case "model.vision.boi":
@@ -138,12 +138,12 @@ internal static partial class CogVlmVisionHfMapping
     public static WeightInfo ClassPosition(SafetensorsTensor positionEmbedding)
     {
         var w = positionEmbedding.ToWeightInfo();
-        return HfTransforms.ToF32(w.RowSlice("vision.class_position_embedding", 0, 1), "vision.class_position_embedding", new Shape(w.Shape[1].Fixed));
+        return WeightValues.ToF32(w.RowSlice("vision.class_position_embedding", 0, 1), "vision.class_position_embedding", new Shape(w.Shape[1].Fixed));
     }
 
     // A learned vector stored as [1, …, width] → f32 [width].
-    private static WeightInfo Vector(WeightInfo w, string name) => HfTransforms.ToF32(w, name, new Shape(w.Shape[w.Shape.Rank - 1].Fixed));
+    private static WeightInfo Vector(WeightInfo w, string name) => WeightValues.ToF32(w, name, new Shape(w.Shape[w.Shape.Rank - 1].Fixed));
 
     /// <summary>Norm weights, biases and vectors are held as f32; matrices stay in their stored type.</summary>
-    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? HfTransforms.ToF32(w, name) : HfTransforms.Plain(w, name);
+    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? WeightValues.ToF32(w, name) : WeightTransforms.Plain(w, name);
 }

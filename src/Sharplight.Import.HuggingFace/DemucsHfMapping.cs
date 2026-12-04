@@ -106,7 +106,7 @@ internal sealed partial class DemucsHfMapping : IHfArchitectureMapping
             var info = tensor.ToWeightInfo();
             if (info.Type != DataType.F32)
             {
-                info = HfTransforms.ToF32(info, name);
+                info = WeightValues.ToF32(info, name);
             }
 
             if (Projection().Match(name) is { Success: true } fused)
@@ -130,7 +130,7 @@ internal sealed partial class DemucsHfMapping : IHfArchitectureMapping
             }
             else
             {
-                collector.Add(HfTransforms.Plain(info, name));
+                collector.Add(WeightTransforms.Plain(info, name));
             }
         }
 
@@ -148,8 +148,8 @@ internal sealed partial class DemucsHfMapping : IHfArchitectureMapping
             var shape = weight ? new Shape(rows, info.Shape[1].Fixed) : new Shape(rows);
             yield return WeightInfo.Derived($"{prefix}.{parts[i]}.{(weight ? "weight" : "bias")}", DataType.F32, shape, () =>
             {
-                var all = HfTransforms.DecodeF32(info);
-                return HfTransforms.EncodeF32(all.AsSpan((int)(part * shape.Elements()), (int)shape.Elements()).ToArray());
+                var all = WeightValues.ReadFloats(info);
+                return WeightValues.ToBytes(all.AsSpan((int)(part * shape.Elements()), (int)shape.Elements()).ToArray());
             });
         }
     }

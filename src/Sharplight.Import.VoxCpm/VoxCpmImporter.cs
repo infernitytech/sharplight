@@ -109,7 +109,7 @@ internal sealed class VoxCpmImporter : IModelImporter
                 }
                 else if (own.Any(p => name.StartsWith(p, StringComparison.Ordinal)))
                 {
-                    weights[name] = HfTransforms.Plain(tensor.ToWeightInfo(), name);
+                    weights[name] = WeightTransforms.Plain(tensor.ToWeightInfo(), name);
                 }
                 else if (!name.StartsWith("base_lm.", StringComparison.Ordinal) && !name.StartsWith("residual_lm.", StringComparison.Ordinal))
                 {
@@ -257,14 +257,14 @@ internal sealed class VoxCpmImporter : IModelImporter
                 string module = name[..^Gain.Length];
                 string canonical = Prefix + module + ".weight";
                 var direction = Tensor(file, module + Direction).ToWeightInfo();
-                weights[canonical] = HfWeightNormFolding.Fold(tensor.ToWeightInfo(), direction, canonical);
+                weights[canonical] = WeightNormFolding.Fold(tensor.ToWeightInfo(), direction, canonical);
                 continue;
             }
 
             var w = tensor.ToWeightInfo();
             weights[Prefix + name] = name.EndsWith(".alpha", StringComparison.Ordinal)
-                ? HfTransforms.Plain(w, Prefix + name).As(Prefix + name, new Shape(w.Shape.Elements()))
-                : HfTransforms.Plain(w, Prefix + name);
+                ? WeightTransforms.Plain(w, Prefix + name).As(Prefix + name, new Shape(w.Shape.Elements()))
+                : WeightTransforms.Plain(w, Prefix + name);
         }
     }
 

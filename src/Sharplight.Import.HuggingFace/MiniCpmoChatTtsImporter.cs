@@ -124,7 +124,7 @@ internal sealed class MiniCpmoChatTtsImporter : IModelImporter
             {
                 var tensor = tensors.TryGetValue(from, out var t) ? t : throw new InvalidDataException($"MiniCPM-o TTS: tts.{from} is missing.");
                 var info = tensor.ToWeightInfo();
-                weights[Target + to] = f32 ? HfTransforms.ToF32(info, Target + to) : info.As(Target + to);
+                weights[Target + to] = f32 ? WeightValues.ToF32(info, Target + to) : info.As(Target + to);
             }
 
             for (int i = 0; i < layers; i++)
@@ -186,7 +186,7 @@ internal sealed class MiniCpmoChatTtsImporter : IModelImporter
             Set("dvae_blocks", blocks);
             Map("dvae.out_conv.weight", "dvae.out_conv.weight");
             var coef = tensors["dvae.coef"].ToWeightInfo();
-            weights[Target + "dvae.coef"] = HfTransforms.ToF32(coef, Target + "dvae.coef", new Shape(coef.Shape.Elements()));
+            weights[Target + "dvae.coef"] = WeightValues.ToF32(coef, Target + "dvae.coef", new Shape(coef.Shape.Elements()));
 
             var vocos = SafetensorsFile.OpenTorch(located.Vocos, _torch);
             owned.Add(vocos);
@@ -244,8 +244,8 @@ internal sealed class MiniCpmoChatTtsImporter : IModelImporter
             var all = new float[(long)vq * codes * hidden];
             for (int k = 0; k < vq; k++)
             {
-                var g = HfTransforms.DecodeF32(parts[k].Gain.ToWeightInfo());
-                var v = HfTransforms.DecodeF32(parts[k].Direction.ToWeightInfo());
+                var g = WeightValues.ReadFloats(parts[k].Gain.ToWeightInfo());
+                var v = WeightValues.ReadFloats(parts[k].Direction.ToWeightInfo());
                 for (int r = 0; r < codes; r++)
                 {
                     double norm = 0;
@@ -263,7 +263,7 @@ internal sealed class MiniCpmoChatTtsImporter : IModelImporter
                 }
             }
 
-            return HfTransforms.EncodeF32(all);
+            return WeightValues.ToBytes(all);
         });
     }
 

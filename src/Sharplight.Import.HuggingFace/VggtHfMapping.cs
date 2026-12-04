@@ -94,7 +94,7 @@ internal sealed class VggtHfMapping : IHfArchitectureMapping
             switch (name)
             {
                 case "aggregator.patch_embed.patch_embed.proj.weight":
-                    collector.Add(HfTransforms.ToF32(info, name, new Shape(info.Shape[0].Fixed, elements / info.Shape[0].Fixed)));
+                    collector.Add(WeightValues.ToF32(info, name, new Shape(info.Shape[0].Fixed, elements / info.Shape[0].Fixed)));
                     continue;
                 case "aggregator.patch_embed.pos_embed":
                 case "aggregator.patch_embed.cls_token":
@@ -102,16 +102,16 @@ internal sealed class VggtHfMapping : IHfArchitectureMapping
                 case "aggregator.camera_token":
                 case "aggregator.register_token":
                     // Tables the graph slices, adds or resamples by matrix products: f32 rows [n, hidden].
-                    collector.Add(HfTransforms.ToF32(info, name, new Shape(elements / hidden, hidden)));
+                    collector.Add(WeightValues.ToF32(info, name, new Shape(elements / hidden, hidden)));
                     continue;
                 case "camera_head.empty_pose_tokens":
-                    collector.Add(HfTransforms.ToF32(info, name, new Shape(1, elements)));
+                    collector.Add(WeightValues.ToF32(info, name, new Shape(1, elements)));
                     continue;
                 case "track_head.tracker.query_ref_token":
-                    collector.Add(HfTransforms.ToF32(info, name, new Shape(2, elements / 2)));
+                    collector.Add(WeightValues.ToF32(info, name, new Shape(2, elements / 2)));
                     continue;
                 case "track_head.tracker.updateformer.virual_tracks":
-                    collector.Add(HfTransforms.ToF32(info, name, new Shape(info.Shape[1].Fixed, info.Shape[3].Fixed)));
+                    collector.Add(WeightValues.ToF32(info, name, new Shape(info.Shape[1].Fixed, info.Shape[3].Fixed)));
                     continue;
             }
 
@@ -121,7 +121,7 @@ internal sealed class VggtHfMapping : IHfArchitectureMapping
                 bool bias = name.EndsWith("_bias", StringComparison.Ordinal);
                 string module = name[..name.LastIndexOf('.')];
                 long width = info.Shape[0].Fixed / 3;
-                var packed = bias ? HfTransforms.ToF32(info, name) : info;
+                var packed = bias ? WeightValues.ToF32(info, name) : info;
                 string[] parts = ["q_proj", "k_proj", "v_proj"];
                 for (int i = 0; i < 3; i++)
                 {
@@ -131,7 +131,7 @@ internal sealed class VggtHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, name) : info.As(name));
+            collector.Add(info.Shape.Rank == 1 ? WeightTransforms.Plain(info, name) : info.As(name));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);

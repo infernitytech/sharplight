@@ -175,8 +175,8 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
 
         collector.Add(canonical.Contains("q_up", StringComparison.Ordinal) || canonical.EndsWith("k.weight", StringComparison.Ordinal)
             || canonical.EndsWith("pool_gate.weight", StringComparison.Ordinal)
-            ? HfTransforms.Plain(w, prefix + canonical)
-            : HfTransforms.ToF32(w, prefix + canonical));
+            ? WeightTransforms.Plain(w, prefix + canonical)
+            : WeightValues.ToF32(w, prefix + canonical));
         return true;
     }
 
@@ -450,7 +450,7 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
             {
                 if (nextn is not null)
                 {
-                    collector.Add(HfTransforms.Plain(w, prefix + nextn));
+                    collector.Add(WeightTransforms.Plain(w, prefix + nextn));
                 }
             }
             else if (IsRaon1(c) && TryMapRaon1Layer(c, prefix, suffix, w, collector, raonMhc))
@@ -524,15 +524,15 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
         switch (name)
         {
             case "model.embed_tokens.weight" or "model.word_embeddings.weight" or "model.language_model.embed_tokens.weight":
-                collector.Add(HfTransforms.Plain(w, "token_embedding.weight"));
+                collector.Add(WeightTransforms.Plain(w, "token_embedding.weight"));
                 return true;
             case "model.norm.weight" or "model.language_model.norm.weight":
-                collector.Add(HfTransforms.Plain(w, "output_norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, "output_norm.weight"));
                 return true;
             case "lm_head.weight":
                 if (!(c.GetBool("tie_word_embeddings") ?? false))
                 {
-                    collector.Add(HfTransforms.Plain(w, "lm_head.weight"));
+                    collector.Add(WeightTransforms.Plain(w, "lm_head.weight"));
                 }
 
                 return true;
@@ -559,22 +559,22 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
 
         if (s_layer.TryGetValue(suffix, out var renamed))
         {
-            collector.Add(HfTransforms.Plain(w, prefix + renamed));
+            collector.Add(WeightTransforms.Plain(w, prefix + renamed));
             return true;
         }
 
         switch (suffix)
         {
             case "self_attn.g_proj.weight":
-                collector.Add(HfTransforms.Plain(w, prefix + "attention.gate.weight"));
+                collector.Add(WeightTransforms.Plain(w, prefix + "attention.gate.weight"));
                 return true;
             case "mlp.gate.e_score_correction_bias":
-                collector.Add(HfTransforms.ToF32(w, prefix + "mlp.router_bias"));
+                collector.Add(WeightValues.ToF32(w, prefix + "mlp.router_bias"));
                 return true;
             case "self_attn.kv_b_proj.weight":
                 var (keyUp, valueUp) = LatentAttentionWeights.SplitKeyValueUp(
                     w, c.Int("num_attention_heads"), NopeDims(c), c.Int("v_head_dim"),
-                    prefix + "attention.k_up.weight", prefix + "attention.v_up.weight", static t => HfTransforms.DecodeF32(t));
+                    prefix + "attention.k_up.weight", prefix + "attention.v_up.weight", static t => WeightValues.ReadFloats(t));
                 collector.Add(keyUp);
                 collector.Add(valueUp);
                 return true;

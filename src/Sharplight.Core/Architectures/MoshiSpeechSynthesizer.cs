@@ -584,13 +584,13 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
         }
     }
 
-    private float[] Weight(string name) => WeightConversions.ReadFloats(_model.Definition.Weights[name], 0, _model.Definition.Weights[name].Shape.Elements());
+    private float[] Weight(string name) => WeightValues.ReadFloats(_model.Definition.Weights[name], 0, _model.Definition.Weights[name].Shape.Elements());
 
     private float[] Row(string name, int row)
     {
         var w = _model.Definition.Weights[name];
         int width = (int)w.Shape[1].Fixed;
-        return WeightConversions.ReadFloats(w, (long)row * width, width);
+        return WeightValues.ReadFloats(w, (long)row * width, width);
     }
 
     // y = W x for a [out, in] weight.

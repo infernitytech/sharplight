@@ -38,7 +38,7 @@ internal static class HfAffineWeights
                     for (int k = 0; k < columns; k++)
                     {
                         int g = (int)(k / layout.GroupSize);
-                        BinaryPrimitives.WriteUInt16LittleEndian(destination[(k * 2)..], HfFp8Codec.ToBFloat16(
+                        BinaryPrimitives.WriteUInt16LittleEndian(destination[(k * 2)..], Fp8Codec.ToBFloat16(
                             (scales[g] * (codes[k] - layout.CodeOffset) + biases[g]) * (layout.ColumnScales?[k] ?? 1f)));
                     }
 

@@ -106,7 +106,7 @@ internal sealed partial class TimmResNetHfMapping : IHfArchitectureMapping
 
             if (rawName is "fc.weight" or "fc.bias")
             {
-                collector.Add(HfTransforms.ToF32(tensor.ToWeightInfo(), "classifier." + rawName[3..]));
+                collector.Add(WeightValues.ToF32(tensor.ToWeightInfo(), "classifier." + rawName[3..]));
                 continue;
             }
 

@@ -28,12 +28,12 @@ internal static partial class StableAudioWeights
             var info = tensor.ToWeightInfo();
             if (name == "conditioner.conditioners.prompt.padding_embedding")
             {
-                weights["text.padding"] = HfTransforms.ToF32(info, "text.padding");
+                weights["text.padding"] = WeightValues.ToF32(info, "text.padding");
             }
             else if (name.StartsWith("conditioner.conditioners.seconds_total.embedder.embedding.1.", StringComparison.Ordinal))
             {
                 string canonical = "seconds.projection." + name[(name.LastIndexOf('.') + 1)..];
-                weights[canonical] = HfTransforms.ToF32(info, canonical);
+                weights[canonical] = WeightValues.ToF32(info, canonical);
             }
             else if (name.StartsWith(Dit, StringComparison.Ordinal))
             {
@@ -41,7 +41,7 @@ internal static partial class StableAudioWeights
             }
             else if (name == "pretransform.model.bottleneck.running_std")
             {
-                weights["vae.latent_scale"] = HfTransforms.ToF32(info, "vae.latent_scale");
+                weights["vae.latent_scale"] = WeightValues.ToF32(info, "vae.latent_scale");
             }
             else if (name.StartsWith(Decoder, StringComparison.Ordinal))
             {
@@ -67,13 +67,13 @@ internal static partial class StableAudioWeights
             var info = tensor.ToWeightInfo();
             if (local == "embed_tokens.weight")
             {
-                weights["text.token_embd.weight"] = HfTransforms.Plain(info, "text.token_embd.weight");
+                weights["text.token_embd.weight"] = WeightTransforms.Plain(info, "text.token_embd.weight");
                 continue;
             }
 
             if (local == "norm.weight")
             {
-                weights["text.norm.weight"] = HfTransforms.NormPlusOne(info, "text.norm.weight");
+                weights["text.norm.weight"] = WeightTransforms.NormPlusOne(info, "text.norm.weight");
                 continue;
             }
 
@@ -95,7 +95,7 @@ internal static partial class StableAudioWeights
             };
             if (norm is not null)
             {
-                weights[prefix + norm] = HfTransforms.NormPlusOne(info, prefix + norm);
+                weights[prefix + norm] = WeightTransforms.NormPlusOne(info, prefix + norm);
                 continue;
             }
 
@@ -112,7 +112,7 @@ internal static partial class StableAudioWeights
             };
 
             // f32 (the checkpoint is bf16): GPUs multiply bf16 weights with f16 activations, which costs the conditioning ~40 dB of precision that guidance amplifies.
-            weights[canonical] = HfTransforms.ToF32(info, canonical);
+            weights[canonical] = WeightValues.ToF32(info, canonical);
         }
     }
 
@@ -135,7 +135,7 @@ internal static partial class StableAudioWeights
         {
             // 1×1 convolutions [C, C, 1] as matrices [C, C].
             string canonical = name == "preprocess_conv.weight" ? "dit.input_mix.weight" : "dit.output_mix.weight";
-            weights[canonical] = HfTransforms.ToF32(info, canonical, new Shape(info.Shape[0].Fixed, info.Shape[1].Fixed));
+            weights[canonical] = WeightValues.ToF32(info, canonical, new Shape(info.Shape[0].Fixed, info.Shape[1].Fixed));
             return;
         }
 
@@ -183,8 +183,8 @@ internal static partial class StableAudioWeights
         }
 
         weights[mapped] = info.Shape.Rank == 1 || mapped.EndsWith("memory_tokens", StringComparison.Ordinal)
-            ? HfTransforms.ToF32(info, mapped)
-            : HfTransforms.Plain(info, mapped);
+            ? WeightValues.ToF32(info, mapped)
+            : WeightTransforms.Plain(info, mapped);
     }
 
     private static void MapDecoder(string name, WeightInfo info, IReadOnlyDictionary<string, SafetensorsTensor> tensors, int stage, Dictionary<string, WeightInfo> weights)
@@ -196,7 +196,7 @@ internal static partial class StableAudioWeights
             string input = name == $"{stage - 2}.weight" ? "vae.decoder.in.weight"
                 : name == $"{stage - 2}.bias" ? "vae.decoder.in.bias"
                 : throw new NotSupportedException($"SAME decoder tensor '{Decoder}{name}' is not supported.");
-            weights[input] = HfTransforms.ToF32(info, input);
+            weights[input] = WeightValues.ToF32(info, input);
             return;
         }
 
@@ -204,15 +204,15 @@ internal static partial class StableAudioWeights
         switch (local)
         {
             case "new_tokens":
-                weights["vae.decoder.new_tokens"] = HfTransforms.ToF32(info, "vae.decoder.new_tokens", new Shape(info.Shape[1].Fixed, info.Shape[2].Fixed));
+                weights["vae.decoder.new_tokens"] = WeightValues.ToF32(info, "vae.decoder.new_tokens", new Shape(info.Shape[1].Fixed, info.Shape[2].Fixed));
                 return;
             case "mapping.weight_g":
-                weights["vae.decoder.out.weight"] = HfWeightNormFolding.Fold(info, tensors[Decoder + stagePrefix + "mapping.weight_v"].ToWeightInfo(), "vae.decoder.out.weight");
+                weights["vae.decoder.out.weight"] = WeightNormFolding.Fold(info, tensors[Decoder + stagePrefix + "mapping.weight_v"].ToWeightInfo(), "vae.decoder.out.weight");
                 return;
             case "mapping.weight_v":
                 return;
             case "mapping.bias":
-                weights["vae.decoder.out.bias"] = HfTransforms.ToF32(info, "vae.decoder.out.bias");
+                weights["vae.decoder.out.bias"] = WeightValues.ToF32(info, "vae.decoder.out.bias");
                 return;
         }
 
@@ -238,7 +238,7 @@ internal static partial class StableAudioWeights
             "ff.ff.2.bias" => "mlp.down.bias",
             _ => DynamicTanh(part) ?? throw new NotSupportedException($"SAME decoder tensor '{Decoder}{name}' is not supported."),
         };
-        weights[canonical] = info.Shape.Rank == 1 ? HfTransforms.ToF32(info, canonical) : HfTransforms.Plain(info, canonical);
+        weights[canonical] = info.Shape.Rank == 1 ? WeightValues.ToF32(info, canonical) : WeightTransforms.Plain(info, canonical);
     }
 
     // The DynamicTanh norms: alpha (a scalar), gamma (the scale) and beta (the shift).

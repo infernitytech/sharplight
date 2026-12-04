@@ -132,20 +132,20 @@ internal static partial class HunyuanVlVisionHfMapping
             {
                 // The patch convolution kernel [hidden, C, p, p] flattened to the canonical [hidden, C·p·p].
                 var flat = new Shape(w.Shape[0].Fixed, w.Shape.Elements() / w.Shape[0].Fixed);
-                return HfTransforms.Plain(w, "vision.patch_embed.weight").As("vision.patch_embed.weight", flat);
+                return WeightTransforms.Plain(w, "vision.patch_embed.weight").As("vision.patch_embed.weight", flat);
             }
             case "vit.embeddings.position_embedding.weight":
                 // Row 0 is the class token's, which the tower never uses.
-                return HfTransforms.Plain(w, "vision.position_embedding.weight").RowSlice("vision.position_embedding.weight", 1, w.Shape[0].Fixed - 1);
+                return WeightTransforms.Plain(w, "vision.position_embedding.weight").RowSlice("vision.position_embedding.weight", 1, w.Shape[0].Fixed - 1);
             case "vit.perceive.proj.0.weight":
                 // The m×m convolution kernel [out, C, m, m] as a linear map of the merged row (the window's patches in (row, column) order, C each).
-                return HfTransforms.Plain(w, "vision.merger.up.weight")
+                return WeightTransforms.Plain(w, "vision.merger.up.weight")
                     .TransposeRowBlocks("vision.merger.up.weight", w.Shape[1].Fixed, w.Shape[2].Fixed * w.Shape[3].Fixed);
             case "vit.perceive.proj.2.weight":
             {
                 // The 1×1 convolution kernel [out, in, 1, 1] is a linear map.
                 var linear = new Shape(w.Shape[0].Fixed, w.Shape[1].Fixed);
-                return HfTransforms.Plain(w, "vision.merger.down.weight").As("vision.merger.down.weight", linear);
+                return WeightTransforms.Plain(w, "vision.merger.down.weight").As("vision.merger.down.weight", linear);
             }
         }
 
@@ -179,5 +179,5 @@ internal static partial class HunyuanVlVisionHfMapping
         .Replace("mlp.fc2.", "mlp.dense_4h_to_h.", StringComparison.Ordinal);
 
     /// <summary>Norm weights, biases and the projector's rows (vectors) are held as f32; matrices stay in their stored type.</summary>
-    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? HfTransforms.ToF32(w, name) : HfTransforms.Plain(w, name);
+    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? WeightValues.ToF32(w, name) : WeightTransforms.Plain(w, name);
 }

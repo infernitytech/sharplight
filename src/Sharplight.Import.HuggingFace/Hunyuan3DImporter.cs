@@ -259,7 +259,7 @@ public sealed partial class Hunyuan3DImporter : IModelImporter
 
             var info = tensor.ToWeightInfo();
             bool matrix = tensor.Shape.Length >= 2 && name is not ("image.cls_token" or "image.position_embedding");
-            var mapped = matrix || info.Type == DataType.F32 ? info.As(name, shape) : HfTransforms.ToF32(info, name, shape);
+            var mapped = matrix || info.Type == DataType.F32 ? info.As(name, shape) : WeightValues.ToF32(info, name, shape);
             if (part is { } into)
             {
                 if (!parts.TryGetValue(into.Name, out var members))
@@ -306,9 +306,9 @@ public sealed partial class Hunyuan3DImporter : IModelImporter
             var table = weights["image.position_embedding"];
             weights[table.Name] = WeightInfo.Derived(table.Name, DataType.F32, new Shape(1 + ((long)grid * grid), imageHidden), () =>
             {
-                var values = HfTransforms.DecodeF32(table);
+                var values = WeightValues.ReadFloats(table);
                 var patches = PositionGridResampling.ResizeGrid(values.AsSpan(imageHidden), trained, grid, imageHidden, antialias: false, sourcePerTarget: (double)trained / grid);
-                return HfTransforms.EncodeF32([.. values.AsSpan(0, imageHidden), .. patches]);
+                return WeightValues.ToBytes([.. values.AsSpan(0, imageHidden), .. patches]);
             });
         }
 

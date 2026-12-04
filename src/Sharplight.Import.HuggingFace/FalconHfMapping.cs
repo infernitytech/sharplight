@@ -115,9 +115,9 @@ internal sealed partial class FalconHfMapping : HfDecoderFamilyMapping
             return true;
         }
 
-        collector.Add(HfTransforms.Plain(w.RowSlice("", 0, heads * headDim), $"{layerPrefix}attention.q.{kind}"));
-        collector.Add(HfTransforms.Plain(w.RowSlice("", heads * headDim, headDim), $"{layerPrefix}attention.k.{kind}"));
-        collector.Add(HfTransforms.Plain(w.RowSlice("", (heads + 1) * headDim, headDim), $"{layerPrefix}attention.v.{kind}"));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", 0, heads * headDim), $"{layerPrefix}attention.q.{kind}"));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", heads * headDim, headDim), $"{layerPrefix}attention.k.{kind}"));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", (heads + 1) * headDim, headDim), $"{layerPrefix}attention.v.{kind}"));
         return true;
     }
 }

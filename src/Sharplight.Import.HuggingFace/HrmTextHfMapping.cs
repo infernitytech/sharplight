@@ -63,14 +63,14 @@ internal sealed partial class HrmTextHfMapping : HfDecoderFamilyMapping
                 string[] parts = ["attention.gate.weight", "attention.q.weight", "attention.k.weight", "attention.v.weight"];
                 for (int i = 0; i < parts.Length; i++)
                 {
-                    collector.Add(HfTransforms.Plain(w.RowSlice("", i * width, width), layerPrefix + parts[i]));
+                    collector.Add(WeightTransforms.Plain(w.RowSlice("", i * width, width), layerPrefix + parts[i]));
                 }
 
                 return true;
             case "mlp.gate_up_proj.weight":
                 int ffn = FeedForwardSize(c);
-                collector.Add(HfTransforms.Plain(w.RowSlice("", 0, ffn), layerPrefix + "mlp.gate.weight"));
-                collector.Add(HfTransforms.Plain(w.RowSlice("", ffn, ffn), layerPrefix + "mlp.up.weight"));
+                collector.Add(WeightTransforms.Plain(w.RowSlice("", 0, ffn), layerPrefix + "mlp.gate.weight"));
+                collector.Add(WeightTransforms.Plain(w.RowSlice("", ffn, ffn), layerPrefix + "mlp.up.weight"));
                 return true;
             default:
                 return false;

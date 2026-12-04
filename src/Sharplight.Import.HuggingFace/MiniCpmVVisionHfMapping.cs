@@ -179,11 +179,11 @@ internal static partial class MiniCpmVVisionHfMapping
 
         if (s_global.TryGetValue(name, out var globalName))
         {
-            return HfTransforms.Plain(w, globalName);
+            return WeightTransforms.Plain(w, globalName);
         }
 
         var m = EncoderLayer().Match(name);
-        return m.Success && s_layer.TryGetValue(m.Groups[2].Value, out var layerName) ? HfTransforms.Plain(w, $"vision.layers.{m.Groups[1].Value}.{layerName}") : null;
+        return m.Success && s_layer.TryGetValue(m.Groups[2].Value, out var layerName) ? WeightTransforms.Plain(w, $"vision.layers.{m.Groups[1].Value}.{layerName}") : null;
     }
 
     /// <summary>Whether <paramref name="rawName"/> is a ViT-merger tensor a "4x" checkpoint never runs.</summary>

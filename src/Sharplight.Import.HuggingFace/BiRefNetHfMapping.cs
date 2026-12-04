@@ -142,7 +142,7 @@ internal sealed class BiRefNetHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(HfTransforms.ToF32(tensor.ToWeightInfo(), name));
+            collector.Add(WeightValues.ToF32(tensor.ToWeightInfo(), name));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);

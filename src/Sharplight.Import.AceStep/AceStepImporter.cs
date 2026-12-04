@@ -76,7 +76,7 @@ internal sealed class AceStepImporter : IModelImporter
             owned.Add(text);
             foreach (var (name, tensor) in text.Tensors)
             {
-                weights["text." + name] = HfTransforms.Plain(tensor.ToWeightInfo(), "text." + name);
+                weights["text." + name] = WeightTransforms.Plain(tensor.ToWeightInfo(), "text." + name);
             }
 
             var vae = SafetensorsFile.Open(Path.Combine(vaeDir, VaeFile));
@@ -149,19 +149,19 @@ internal sealed class AceStepImporter : IModelImporter
             var info = tensor.ToWeightInfo();
             if (canonical.EndsWith("scale_shift_table", StringComparison.Ordinal))
             {
-                weights[canonical] = HfTransforms.ToF32(info, canonical, new Shape(info.Shape[1].Fixed, info.Shape[2].Fixed));
+                weights[canonical] = WeightValues.ToF32(info, canonical, new Shape(info.Shape[1].Fixed, info.Shape[2].Fixed));
             }
             else if (canonical.StartsWith("dit.proj_in.", StringComparison.Ordinal) || canonical.StartsWith("dit.proj_out.", StringComparison.Ordinal))
             {
-                weights[canonical] = HfTransforms.ToF32(info, canonical);
+                weights[canonical] = WeightValues.ToF32(info, canonical);
             }
             else if (canonical.EndsWith("special_token", StringComparison.Ordinal) || canonical.EndsWith("null_condition_emb", StringComparison.Ordinal))
             {
-                weights[canonical] = HfTransforms.ToF32(info, canonical, new Shape(info.Shape[info.Shape.Rank - 1].Fixed));
+                weights[canonical] = WeightValues.ToF32(info, canonical, new Shape(info.Shape[info.Shape.Rank - 1].Fixed));
             }
             else
             {
-                weights[canonical] = HfTransforms.Plain(info, canonical);
+                weights[canonical] = WeightTransforms.Plain(info, canonical);
             }
         }
     }

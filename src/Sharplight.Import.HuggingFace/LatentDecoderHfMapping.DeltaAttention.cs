@@ -151,21 +151,21 @@ internal sealed partial class LatentDecoderHfMapping
                 return true;
             case "self_attn.conv1d.weight":
                 // transformers' fused q / k / v convolution [3·heads·D, 1, kernel].
-                collector.Add(HfTransforms.ToF32(w, prefix + "linear_attention.conv1d.weight", new Shape(w.Shape[0].Fixed, w.Shape[-1].Fixed)));
+                collector.Add(WeightValues.ToF32(w, prefix + "linear_attention.conv1d.weight", new Shape(w.Shape[0].Fixed, w.Shape[-1].Fixed)));
                 return true;
             case "self_attn.dt_bias":
-                collector.Add(HfTransforms.ToF32(w, prefix + "linear_attention.dt_bias", new Shape(w.Shape.Elements())));
+                collector.Add(WeightValues.ToF32(w, prefix + "linear_attention.dt_bias", new Shape(w.Shape.Elements())));
                 return true;
             case "self_attn.A_log":
                 // One rate per head, or (Kimi K3) one per key channel shared by the heads.
                 collector.Add(w.Shape.Elements() == LinearHeads(c)
-                    ? HfTransforms.ToF32(w, prefix + "linear_attention.a", new Shape(LinearHeads(c)), static v => -MathF.Exp(v))
+                    ? WeightValues.ToF32(w, prefix + "linear_attention.a", new Shape(LinearHeads(c)), static v => -MathF.Exp(v))
                     : ChannelDecayRates(c, w, prefix + "linear_attention.a"));
                 return true;
             default:
                 if (s_delta.TryGetValue(suffix, out var canonical))
                 {
-                    collector.Add(HfTransforms.Plain(w, prefix + canonical));
+                    collector.Add(WeightTransforms.Plain(w, prefix + canonical));
                     return true;
                 }
 
@@ -189,8 +189,8 @@ internal sealed partial class LatentDecoderHfMapping
             var sources = parts.Select(p => p!).ToArray();
             collector.Add(WeightInfo.Derived(prefix + "linear_attention.conv1d.weight", DataType.F32, new Shape(channels, kernel), () =>
             {
-                var joined = sources.SelectMany(p => HfTransforms.DecodeF32(p)).ToArray();
-                return HfTransforms.EncodeF32(joined);
+                var joined = sources.SelectMany(p => WeightValues.ReadFloats(p)).ToArray();
+                return WeightValues.ToBytes(joined);
             }));
         }
     }

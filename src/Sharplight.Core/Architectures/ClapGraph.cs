@@ -218,7 +218,7 @@ internal static class ClapGraph
         var v = Heads("v");
         var scores = b.Emit1("BatchMatMul", [q, k], Attributes.From(("trans_b", true), ("alpha", 1f / MathF.Sqrt(headSize))));
         // The bias of every query / key cell pair of a window and head, expanded from the learned table at build time (rows of the table are too short for the GPU gather).
-        var bias = Constant(b, n + "relative_bias_expanded", ExpandBias(WeightConversions.ReadFloats(weights(n + "relative_bias")!), (int)window, heads), heads, cells, cells);
+        var bias = Constant(b, n + "relative_bias_expanded", ExpandBias(WeightValues.ReadFloats(weights(n + "relative_bias")!), (int)window, heads), heads, cells, cells);
         scores = b.Add(scores, bias);
         if (shift > 0)
         {

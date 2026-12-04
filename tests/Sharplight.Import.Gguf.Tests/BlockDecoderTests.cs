@@ -8,7 +8,7 @@ namespace Sharplight.Import.Gguf.Tests;
 /// quantization) against ggml: the fixture of <c>Sharplight.Cpu.Tests</c> (<c>tools/gen-quant-reference.py</c>) holds blocks of every
 /// ggml format, quantized from gaussian data and random bytes, with the floats ggml's own decoder produced.
 /// </summary>
-public class GgmlBlockDecoderTests
+public class BlockDecoderTests
 {
     private static readonly Dictionary<int, DataType> s_types = new()
     {
@@ -36,7 +36,7 @@ public class GgmlBlockDecoderTests
                 expected[j] = reader.ReadSingle();
             }
 
-            var actual = GgmlBlockDecoder.Decode(type, blocks);
+            var actual = BlockDecoder.Decode(type, blocks);
             Assert.Equal(expected.Length, actual.Length);
             for (int j = 0; j < expected.Length; j++)
             {

@@ -1,10 +1,9 @@
 using System.Buffers.Binary;
-using Sharplight.Tensors;
 
-namespace Sharplight.Import.HuggingFace;
+namespace Sharplight.Tensors;
 
-/// <summary>Host-side decoding of the FP8 storage types (<see cref="DataType.F8E4M3"/>, <see cref="DataType.F8E5M2"/> and the block-scaled E4M3 formats).</summary>
-internal static class HfFp8Codec
+/// <summary>Host-side decoding of the FP8 storage types (<see cref="DataType.F8E4M3"/>, <see cref="DataType.F8E5M2"/> and the block-scaled E4M3 formats), shared by the importers (#1528).</summary>
+internal static class Fp8Codec
 {
     private static readonly float[] s_e4m3 = [.. Enumerable.Range(0, 256).Select(code => E4m3ToFloat((byte)code))];
 
