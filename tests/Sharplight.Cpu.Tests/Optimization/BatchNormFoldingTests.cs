@@ -218,4 +218,62 @@ public class BatchNormFoldingTests
         Assert.Equal(["DeformConv"], optimized.Nodes.Select(n => n.Op.Name));
         AssertClose(g, optimized, RandomInputs(g));
     }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void TransposedConvolutionAbsorbsScaleAndShiftAlongItsSecondWeightAxis(int groups)
+    {
+        const int Inputs = 4;
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", 1, Inputs, Hw, Hw);
+        var w = tg.WF("w", Kit.Rand(Inputs * (O / groups) * 4, 3, 0.3f), Inputs, O / groups, 2, 2);
+        var y = b.Emit1("ConvTranspose", [x, w, Vector(tg, "b", "weight", 4, 0, O)], Attributes.From(("strides", new long[] { 2, 2 }), ("groups", (long)groups)));
+        b.Output("y", b.Add(b.Mul(y, Vector(tg, "s", "weight", 5, 1, O, 1, 1)), Vector(tg, "t", "weight", 6, 0, O, 1, 1)));
+        var g = b.Build();
+
+        var optimized = Optimize(g);
+
+        Assert.Equal(["ConvTranspose"], optimized.Nodes.Select(n => n.Op.Name));
+        AssertClose(g, optimized, RandomInputs(g));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(O)]
+    public void TimeMajorConvolutionAbsorbsScaleAndShift(int groups)
+    {
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", 10, O);
+        var w = tg.WF("w", Kit.Rand(O * (O / groups) * 3, 3, 0.3f), O, O / groups, 3);
+        var y = b.Emit1("Conv1d", [x, w], Attributes.From(("pad_left", 1L), ("pad_right", 1L), ("groups", (long)groups)));
+        b.Output("y", b.Add(b.Mul(y, Vector(tg, "s", "weight", 5, 1, O)), Vector(tg, "t", "weight", 6, 0, O)));
+        var g = b.Build();
+
+        var optimized = Optimize(g);
+
+        Assert.Equal(["Conv1d"], optimized.Nodes.Select(n => n.Op.Name));
+        AssertClose(g, optimized, RandomInputs(g));
+    }
+
+    [Fact]
+    public void SequenceConvolutionAbsorbsScaleIntoItsPermutedWeight()
+    {
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", 7, C, 6);
+        var w = tg.WF("w", Kit.Rand(O * C * 6, 3, 0.3f), O, C, 3, 2);
+        var kernel = b.Permute(w, 0, 1, 3, 2);
+        var y = b.Emit1("SequenceConv2d", [x, kernel], Attributes.From(("strides", new long[] { 1, 2 }), ("pads", new long[] { 1, 1, 1, 1 })));
+        b.Output("y", b.Add(b.Mul(y, Vector(tg, "s", "weight", 5, 1, O, 1)), Vector(tg, "t", "weight", 6, 0, O, 1)));
+        var g = b.Build();
+
+        var optimized = Optimize(g);
+
+        Assert.Equal(["SequenceConv2d"], optimized.Nodes.Select(n => n.Op.Name));
+        Assert.Equal(ValueKind.Weight, optimized.Nodes[0].Inputs[1].Kind);
+        AssertClose(g, optimized, RandomInputs(g));
+    }
 }
