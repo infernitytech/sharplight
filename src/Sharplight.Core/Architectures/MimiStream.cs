@@ -9,11 +9,27 @@ namespace Sharplight.Architectures;
 /// <c>mimi.streaming()</c>: every causal convolution keeps its last input rows, every transposed convolution its overlap-add tail and every transformer layer its last keys and
 /// values in f32 graph states (zeros after <see cref="Runtime.CompiledModel.ResetState"/>, the package's left zero padding). A state is updated by a
 /// <c>CacheWrite</c> at row <see cref="StateRowScalar"/> (always 0) of rows that depend on the state's readers, so no lowering can move the write before a read.
+/// <para>
+/// A graph of several frames per run built with <c>partialRuns</c> (#1435) also runs fewer frames than it is built for: the host sets the valid frames in
+/// <see cref="FrameMaskInput"/> and the rows each state keeps in the <see cref="KeepRowsInput"/> inputs, the padded frames' inputs are zeroed before every transposed
+/// convolution (so they add nothing to its overlap-add tail), and the states keep the rows after the valid frames instead of after all of them. The valid frames' outputs
+/// equal those of a run built for exactly that many frames: every operation is causal, so the padded frames after them change nothing before them.
+/// </para>
 /// </summary>
 /// <param name="b">The graph builder.</param>
 /// <param name="prefix">The prefix of the state names (unique per graph within a model definition).</param>
-internal sealed class MimiStream(GraphBuilder b, string prefix)
+/// <param name="frames">The frames of one run.</param>
+/// <param name="partialRuns">Whether a run may have fewer valid frames than <paramref name="frames"/> (<see cref="FrameMaskInput"/>, <see cref="KeepRowsInput"/>).</param>
+internal sealed class MimiStream(GraphBuilder b, string prefix, int frames = 1, bool partialRuns = false)
 {
+    /// <summary>
+    /// The f32 input [frames, 1] of a graph built for partial runs: 1 for the run's valid frames (the first ones), 0 for the padding after them.
+    /// </summary>
+    public const string FrameMaskInput = "frame_mask";
+
+    /// <summary>The prefix of <see cref="KeepRowsInput"/>'s names.</summary>
+    public const string KeepRowsPrefix = "keep_rows_";
+
     /// <summary>The runtime scalar of the state writes' first row: always 0 (the states are replaced as a whole).</summary>
     public const string StateRowScalar = "state_row";
 
@@ -23,7 +39,58 @@ internal sealed class MimiStream(GraphBuilder b, string prefix)
     /// </summary>
     public const string FreshInput = "fresh";
 
+    private readonly Dictionary<(long Rate, long Rows), Value> _keepRows = [];
+    private Value? _frameMask;
     private Value? _fresh;
+
+    /// <summary>
+    /// The name of the i32 input [<paramref name="rows"/>] of a graph built for partial runs that picks the rows a state of <paramref name="rows"/> rows keeps from its window,
+    /// whose new rows come at <paramref name="rate"/> rows per frame: <c>valid · rate + j</c> for j below <paramref name="rows"/> (the window's last rows when every frame
+    /// is valid).
+    /// </summary>
+    /// <param name="rate">The window's new rows per frame.</param>
+    /// <param name="rows">The state's rows.</param>
+    public static string KeepRowsInput(long rate, long rows) => FormattableString.Invariant($"{KeepRowsPrefix}{rate}_{rows}");
+
+    /// <summary>
+    /// The rows per frame and state rows of a <see cref="KeepRowsInput"/> name, or <see langword="null"/> when <paramref name="name"/> is not one.
+    /// </summary>
+    /// <param name="name">An input name.</param>
+    public static (long Rate, long Rows)? ParseKeepRowsInput(string name)
+    {
+        if (!name.StartsWith(KeepRowsPrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        string[] parts = name[KeepRowsPrefix.Length..].Split('_');
+        return parts.Length == 2 && long.TryParse(parts[0], System.Globalization.CultureInfo.InvariantCulture, out long rate)
+            && long.TryParse(parts[1], System.Globalization.CultureInfo.InvariantCulture, out long rows) ? (rate, rows) : null;
+    }
+
+    /// <summary>
+    /// The new rows <paramref name="x"/> [frames · rate, ...] of a transposed convolution with the padded frames' rows zeroed (graphs built for partial runs; otherwise
+    /// <paramref name="x"/> itself).
+    /// </summary>
+    /// <param name="x">The transposed convolution's input.</param>
+    public Value MaskPadding(Value x)
+    {
+        if (!partialRuns)
+        {
+            return x;
+        }
+
+        _frameMask ??= b.Input(FrameMaskInput, InputRole.Other, DataType.F32, new Shape(frames, 1));
+        long rows = x.Shape[0].Fixed;
+        long rest = x.Shape.Elements() / rows;
+        var shape = new long[x.Shape.Rank];
+        for (int i = 0; i < shape.Length; i++)
+        {
+            shape[i] = x.Shape[i].Fixed;
+        }
+
+        return b.Reshape(b.Mul(b.Reshape(x, frames, rows / frames * rest), _frameMask), shape);
+    }
 
     /// <summary>The states declared so far (to add to the model definition).</summary>
     public List<StateDefinition> States { get; } = [];
@@ -107,6 +174,25 @@ internal sealed class MimiStream(GraphBuilder b, string prefix)
         return state;
     }
 
-    // Writes rows [start, start + rows) of the window (computed from the state's old value) as the state's new value.
-    private void Keep(Value state, Value window, long start, long rows) => b.CacheWrite(state, b.Slice(window, 0, start, rows), StateRowScalar);
+    // Writes rows [start, start + rows) of the window (computed from the state's old value) as the state's new value; start is the frames' new rows (frames · rate), so
+    // with partial runs the rows after the valid frames' new rows are picked instead (KeepRowsInput).
+    private void Keep(Value state, Value window, long start, long rows)
+    {
+        if (!partialRuns)
+        {
+            b.CacheWrite(state, b.Slice(window, 0, start, rows), StateRowScalar);
+            return;
+        }
+
+        long rate = start / frames;
+        if (!_keepRows.TryGetValue((rate, rows), out var picked))
+        {
+            picked = b.Input(KeepRowsInput(rate, rows), InputRole.Other, DataType.I32, new Shape(rows));
+            _keepRows[(rate, rows)] = picked;
+        }
+
+        long width = window.Shape.Elements() / window.Shape[0].Fixed;
+        var kept = b.Gather(b.Reshape(window, window.Shape[0].Fixed, width), picked);
+        b.CacheWrite(state, window.Shape.Rank == 2 ? kept : b.Reshape(kept, state.Shape.Dims.Select(d => d.Fixed).ToArray()), StateRowScalar);
+    }
 }

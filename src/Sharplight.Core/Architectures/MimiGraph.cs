@@ -164,7 +164,9 @@ internal static class MimiGraph
     /// <summary>
     /// Builds the streaming decoder (the moshi package's <c>mimi.streaming()</c> decode): the codes of <paramref name="frames"/> frames of a stream (each codebook masked in or out)
     /// to <c>audio</c> [<paramref name="frames"/> · samples per frame, 1], every causal operation continuing from its state (<see cref="MimiStream"/>; returned in
-    /// <paramref name="states"/>). Inputs as <see cref="BuildEncoderStep"/> for the decoder transformer (no <see cref="MimiStream.FreshInput"/>).
+    /// <paramref name="states"/>). Inputs as <see cref="BuildEncoderStep"/> for the decoder transformer (no <see cref="MimiStream.FreshInput"/>). With more than one frame a
+    /// run may also decode fewer (#1435): the valid frames come first, <see cref="MimiStream.FrameMaskInput"/> and the <see cref="MimiStream.KeepRowsInput"/> inputs say how many,
+    /// and the audio after them is padding.
     /// </summary>
     /// <param name="p">The hyper-parameters.</param>
     /// <param name="weights">Finds a weight by name.</param>
@@ -173,7 +175,7 @@ internal static class MimiGraph
     public static ComputeGraph BuildDecoderStep(MimiParameters p, Func<string, WeightInfo?> weights, int frames, out IReadOnlyList<StateDefinition> states)
     {
         var b = new GraphBuilder(DecodeStepGraph, weights);
-        var s = new MimiStream(b, "codec.decode_step.");
+        var s = new MimiStream(b, "codec.decode_step.", frames, partialRuns: frames > 1);
         b.Output(AudioCodecGraphs.AudioOutput, DecodeLatent(b, p, Dequantize(b, p, Dim.Of(frames)), s));
         states = s.States;
         return b.Build();
@@ -279,7 +281,7 @@ internal static class MimiGraph
             return b.Emit1("ConvTranspose1d", inputs, Attributes.From(("stride", stride), ("crop_left", 0L), ("crop_right", w.Shape[2].Fixed - stride), ("groups", groups)));
         }
 
-        var y = b.Emit1("ConvTranspose1d", [x, w], Attributes.From(("stride", stride), ("groups", groups)));
+        var y = b.Emit1("ConvTranspose1d", [s.MaskPadding(x), w], Attributes.From(("stride", stride), ("groups", groups)));
         y = s.OverlapAdd(y, weight, x.Shape[0].Fixed * stride);
         return bias is null ? y : b.Add(y, b.Weight(bias));
     }
