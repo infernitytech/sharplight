@@ -2,8 +2,11 @@
  * Sharplight C API. The full contract (threads, ownership, versioning) is in docs/c-api.md.
  *
  * - Every string is UTF-8 and NUL terminated, in both directions.
- * - Everything the API returns through an out parameter, except handles (engines, models, cancellations), is one allocation: release it with one
- *   sharplight_free(). Strings and arrays inside a returned struct belong to that allocation. Results of sharplight_version() and
+ * - Ownership of out parameters (each result type's comment repeats it; tools/c-api-check/check-ownership.py checks that every one says):
+ *   owned results (structs, lists, error messages) are one allocation: release it with one sharplight_free(). Strings and arrays inside a
+ *   returned struct belong to that allocation, except the large arrays placed with a sharplight_output_allocator, which belong to the host.
+ *   Handles (engines, models, cancellations, live transcriptions, speech conversations, encoded images) are released by their own
+ *   _destroy / _finish function. Borrowed: what a callback receives is valid during that call only. Results of sharplight_version() and
  *   sharplight_status_name() are static and must not be freed.
  * - Functions returning a sharplight_status take an optional `char **error` (may be NULL). It is set to NULL on success and to a
  *   message on failure; release the message with sharplight_free(). Other out parameters are set to NULL on failure.
@@ -35,7 +38,8 @@ extern "C" {
  * docs/migration.md, "C API (ABI 2)").
  *
  * Names: sharplight_<object>_<verb>; queries returning a result struct are sharplight_<object>_get_<what>. Structs: the first field is
- * struct_size; a `reserved` field (always 0) is padding and stands last, or right after struct_size where every other field is 8 bytes wide.
+ * struct_size; a `reserved` field (always 0) is padding and stands last, or right after struct_size where every other field is 8 bytes wide
+ * (fields added later, such as `output` (#1518), follow it: new fields are only ever appended).
  * Boolean options are bits of a `flags` field.
  */
 #define SHARPLIGHT_ABI_VERSION 2u
@@ -72,7 +76,7 @@ enum {
     SHARPLIGHT_DEVICE_VIRTUAL_GPU = 4
 };
 
-/* An engine. Opaque: never dereference it. */
+/* An engine. Opaque: never dereference it. Owned by the host: release it with sharplight_engine_destroy(). */
 typedef struct sharplight_engine sharplight_engine;
 
 /*
@@ -121,7 +125,10 @@ typedef struct sharplight_engine_options {
             SHARPLIGHT_LOG_INFO, 0                                                                                                  \
     }
 
-/* A device. Read only fields below struct_size (a newer library may append some). */
+/*
+ * A device. Read only fields below struct_size (a newer library may append some). sharplight_engine_select_device() returns one; one
+ * sharplight_free() releases it. In a sharplight_device_list the devices belong to the list.
+ */
 typedef struct sharplight_device {
     uint32_t struct_size;
     sharplight_device_kind kind;
@@ -138,6 +145,7 @@ typedef struct sharplight_device {
     const char *const *features; /* detected optional features, sorted */
 } sharplight_device;
 
+/* The result of sharplight_engine_get_devices(); one sharplight_free() releases it with its devices. */
 typedef struct sharplight_device_list {
     uint32_t struct_size;
     uint32_t device_size; /* stride of `devices`: use sharplight_device_at(), never plain indexing */
@@ -183,7 +191,7 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_engine_get_devices(s
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_engine_select_device(sharplight_engine *engine, const char *selection,
                                                                                  sharplight_device **device, char **error);
 
-/* The result of sharplight_engine_get_restart_required(). Read only fields below struct_size. */
+/* The result of sharplight_engine_get_restart_required(); one sharplight_free() releases it. Read only fields below struct_size. */
 typedef struct sharplight_restart_required {
     uint32_t struct_size;
     /* 1 = a device was lost in a way its driver does not recover from within this process: its models fail every request until the
@@ -206,11 +214,34 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_engine_get_restart_r
 
 /* ---- Models (docs/c-api.md, "Models") ---------------------------------------------------------------------------------------- */
 
-/* A model of an engine: its file and load settings, loaded or not. Opaque. */
+/* A model of an engine: its file and load settings, loaded or not. Opaque. Owned by the host: release it with sharplight_model_destroy()
+   (sharplight_engine_destroy() releases the ones left). */
 typedef struct sharplight_model sharplight_model;
 
-/* Cancels the loads, preparations and requests it is passed to. Opaque; any thread, also from callbacks. */
+/* Cancels the loads, preparations and requests it is passed to. Opaque; any thread, also from callbacks. Owned by the host: release it
+   with sharplight_cancellation_destroy(). */
 typedef struct sharplight_cancellation sharplight_cancellation;
+
+/*
+ * Output buffers (docs/c-api.md, "Output buffers"): the options of functions with large results (audio, images, video, depth and segmentation
+ * maps, embeddings) take an optional allocator. With one, the large arrays of the result (samples, pixels, embedding values, class maps) go
+ * into memory it returns instead of the result's own allocation: a host can generate straight into its own audio buffers, textures or
+ * tensors. Those arrays belong to the host (sharplight_free() of the result does not release them; free them the way the allocator
+ * allocated them). Everything else of the result (the struct, strings, small arrays) stays in the one allocation for sharplight_free().
+ *
+ * `allocate` is called during the call, on the calling thread or one of the engine's, once per array (none for an empty array), before
+ * the result is written; it must return `size` bytes aligned to `alignment` (1, 4 or 8), or NULL to fail the call with
+ * SHARPLIGHT_ERROR_OUT_OF_MEMORY. Like every callback it must not call the API. When the call fails after an allocation, nothing points to
+ * the memory the allocator handed out: the host releases it (an arena per call makes that trivial).
+ */
+typedef void *(SHARPLIGHT_CALL *sharplight_allocate_callback)(void *user_data, size_t size, size_t alignment);
+
+typedef struct sharplight_output_allocator {
+    uint32_t struct_size;                 /* sizeof(sharplight_output_allocator) */
+    uint32_t reserved;                    /* 0 */
+    sharplight_allocate_callback allocate; /* not NULL */
+    void *user_data;                      /* passed to allocate */
+} sharplight_output_allocator;
 
 /* Flags of sharplight_model_options. */
 enum {
@@ -253,7 +284,7 @@ enum {
     SHARPLIGHT_FIT_DOES_NOT_FIT = 3
 };
 
-/* The result of sharplight_engine_plan_fit(). Read only fields below struct_size. */
+/* The result of sharplight_engine_plan_fit(); one sharplight_free() releases it. Read only fields below struct_size. */
 typedef struct sharplight_fit {
     uint32_t struct_size;
     sharplight_fit_verdict verdict;
@@ -327,7 +358,8 @@ typedef struct sharplight_precompile_options {
 
 #define SHARPLIGHT_PRECOMPILE_OPTIONS_INIT { (uint32_t)sizeof(sharplight_precompile_options), 0, NULL, NULL, NULL }
 
-/* The result of sharplight_engine_precompile(), summed over the devices of the placement. Read only fields below struct_size. */
+/* The result of sharplight_engine_precompile(), summed over the devices of the placement; one sharplight_free() releases it. Read only
+   fields below struct_size. */
 typedef struct sharplight_precompile_result {
     uint32_t struct_size;
     uint32_t device_count;
@@ -351,7 +383,7 @@ enum {
     SHARPLIGHT_MODEL_FAILED = 4 /* the last load failed; `error` says why. A new load may be tried. */
 };
 
-/* The result of sharplight_model_get_info(). Read only fields below struct_size. */
+/* The result of sharplight_model_get_info(); one sharplight_free() releases it. Read only fields below struct_size. */
 typedef struct sharplight_model_info {
     uint32_t struct_size;
     sharplight_model_state state;
@@ -367,7 +399,7 @@ typedef struct sharplight_model_info {
 
 /*
  * The result of sharplight_model_get_load_statistics(): how the loaded model was loaded and compiled, summed over its devices. Later
- * compilations of the model (new sessions) add to it. Read only fields below struct_size.
+ * compilations of the model (new sessions) add to it. One sharplight_free() releases it. Read only fields below struct_size.
  */
 typedef struct sharplight_load_statistics {
     uint32_t struct_size;
@@ -715,7 +747,7 @@ enum {
     SHARPLIGHT_FINISH_TOOL_CALLS = 3 /* the model called tools (the result's tool_calls); only for requests with tools */
 };
 
-/* The result of sharplight_model_chat() and sharplight_model_warm_up(). Read only fields below struct_size. */
+/* The result of sharplight_model_chat() and sharplight_model_warm_up(); one sharplight_free() releases it. Read only fields below struct_size. */
 typedef struct sharplight_chat_result {
     uint32_t struct_size;
     sharplight_finish_reason finish_reason;
@@ -820,7 +852,8 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_transcribe(sha
 
 /* ---- Live transcription (docs/c-api.md, "Live transcription") ------------------------------------------------------------- */
 
-/* A live transcription: audio pushed as it arrives, text coming back while it runs. Opaque. */
+/* A live transcription: audio pushed as it arrives, text coming back while it runs. Opaque. Owned by the host: released by
+   sharplight_live_transcription_finish(). */
 typedef struct sharplight_live_transcription sharplight_live_transcription;
 
 typedef int32_t sharplight_transcript_kind;
@@ -906,7 +939,8 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_live_transcription_f
 
 /* ---- Speech conversations (docs/c-api.md, "Speech conversations") -------------------------------------------------------- */
 
-/* A spoken conversation (#1500): the user's audio pushed as it arrives, the model's spoken reply and its text coming back. Opaque. */
+/* A spoken conversation (#1500): the user's audio pushed as it arrives, the model's spoken reply and its text coming back. Opaque. Owned
+   by the host: released by sharplight_speech_conversation_finish(). */
 typedef struct sharplight_speech_conversation sharplight_speech_conversation;
 
 /*
@@ -1068,11 +1102,12 @@ typedef struct sharplight_image_generation_options {
     float negative_aesthetic_score;
     float refiner_start;           /* models with a refiner: the fraction of the steps where it takes over, 0..1; 0 = 0.8 */
     uint32_t reserved;             /* 0 */
+    const sharplight_output_allocator *output; /* NULL = the large arrays stay in the result (docs/c-api.md, "Output buffers") */
 } sharplight_image_generation_options;
 
 #define SHARPLIGHT_IMAGE_GENERATION_OPTIONS_INIT                                                                                         \
     { (uint32_t)sizeof(sharplight_image_generation_options), 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, 0, NULL, NULL, NULL, 0, 0, 0, 0, 0, \
-      0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0 }
+      0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, NULL }
 
 /* The result of sharplight_model_generate_image(); one sharplight_free() releases it. Read only fields below struct_size. */
 typedef struct sharplight_image_generation_result {
@@ -1161,10 +1196,11 @@ typedef struct sharplight_video_generation_options {
     float guidance_scale;          /* 0 = the default */
     float guidance_scale_2;        /* the low-noise expert's guidance (Wan 2.2 A14B); 0 = guidance_scale */
     uint32_t reserved;             /* 0 */
+    const sharplight_output_allocator *output; /* NULL = the large arrays stay in the result (docs/c-api.md, "Output buffers") */
 } sharplight_video_generation_options;
 
 #define SHARPLIGHT_VIDEO_GENERATION_OPTIONS_INIT \
-    { (uint32_t)sizeof(sharplight_video_generation_options), 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0.0, 0, 0, 0, 0, 0, 0.0f, 0.0f, 0 }
+    { (uint32_t)sizeof(sharplight_video_generation_options), 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0.0, 0, 0, 0, 0, 0, 0.0f, 0.0f, 0, NULL }
 
 /* A video: the result of sharplight_model_generate_video() and sharplight_model_enhance_video(); one sharplight_free() releases it. */
 typedef struct sharplight_video_result {
@@ -1249,10 +1285,11 @@ typedef struct sharplight_video_enhancement_options {
     int32_t frames_per_batch;      /* frames restored at once (memory vs. temporal consistency); 0 = the default */
     int32_t color_correction;      /* SHARPLIGHT_COLOR_CORRECTION_* */
     uint32_t reserved;             /* 0 */
+    const sharplight_output_allocator *output; /* NULL = the large arrays stay in the result (docs/c-api.md, "Output buffers") */
 } sharplight_video_enhancement_options;
 
 #define SHARPLIGHT_VIDEO_ENHANCEMENT_OPTIONS_INIT \
-    { (uint32_t)sizeof(sharplight_video_enhancement_options), 0, NULL, NULL, NULL, 0, 0.0, 0, 0, 0.0f, 0, 0, 0 }
+    { (uint32_t)sizeof(sharplight_video_enhancement_options), 0, NULL, NULL, NULL, 0, 0.0, 0, 0, 0.0f, 0, 0, 0, NULL }
 
 /* What a video enhancement model does by default and supports; one sharplight_free() releases it. Read only fields below struct_size. */
 typedef struct sharplight_video_enhancement_info {
@@ -1395,9 +1432,10 @@ typedef struct sharplight_embedding_options {
     sharplight_cancellation *cancellation; /* NULL = not cancellable */
     int32_t dimensions;   /* keep the first n dimensions (Matryoshka models), re-normalized; 0 = all */
     uint32_t reserved;    /* 0 */
+    const sharplight_output_allocator *output; /* NULL = the large arrays stay in the result (docs/c-api.md, "Output buffers") */
 } sharplight_embedding_options;
 
-#define SHARPLIGHT_EMBEDDING_OPTIONS_INIT { (uint32_t)sizeof(sharplight_embedding_options), 0, NULL, NULL, 0, 0 }
+#define SHARPLIGHT_EMBEDDING_OPTIONS_INIT { (uint32_t)sizeof(sharplight_embedding_options), 0, NULL, NULL, 0, 0, NULL }
 
 /* The result of sharplight_model_embed(); one sharplight_free() releases it. Read only fields below struct_size. */
 typedef struct sharplight_embedding_result {
@@ -1549,10 +1587,11 @@ typedef struct sharplight_speech_options {
     uint32_t voice_channels;
     float speed;            /* speaking rate, 0.25..4; 0 = 1 */
     uint32_t reserved;      /* 0 */
+    const sharplight_output_allocator *output; /* NULL = the large arrays stay in the result (docs/c-api.md, "Output buffers") */
 } sharplight_speech_options;
 
 #define SHARPLIGHT_SPEECH_OPTIONS_INIT \
-    { (uint32_t)sizeof(sharplight_speech_options), 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL, 0, 0, 0, 0.0f, 0 }
+    { (uint32_t)sizeof(sharplight_speech_options), 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL, 0, 0, 0, 0.0f, 0, NULL }
 
 /* The result of sharplight_model_synthesize_speech(); one sharplight_free() releases it. Read only fields below struct_size. */
 typedef struct sharplight_speech_result {
@@ -1584,9 +1623,10 @@ typedef struct sharplight_multi_vector_options {
     uint32_t struct_size; /* sizeof(sharplight_multi_vector_options) */
     uint32_t flags;       /* SHARPLIGHT_EMBED_QUERY / _DOCUMENT (ColBERT's query / document markers and lengths), _NO_TRUNCATE */
     sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    const sharplight_output_allocator *output; /* NULL = the large arrays stay in the result (docs/c-api.md, "Output buffers") */
 } sharplight_multi_vector_options;
 
-#define SHARPLIGHT_MULTI_VECTOR_OPTIONS_INIT { (uint32_t)sizeof(sharplight_multi_vector_options), 0, NULL }
+#define SHARPLIGHT_MULTI_VECTOR_OPTIONS_INIT { (uint32_t)sizeof(sharplight_multi_vector_options), 0, NULL, NULL }
 
 /* The result of sharplight_model_embed_multi_vector(); one sharplight_free() releases it. Read only fields below struct_size. */
 typedef struct sharplight_multi_vector_result {
@@ -2129,9 +2169,10 @@ typedef struct sharplight_audio_embedding_options {
     sharplight_cancellation *cancellation; /* NULL = not cancellable */
     int32_t long_audio;     /* SHARPLIGHT_LONG_AUDIO_* (audio only) */
     uint32_t reserved;      /* 0 */
+    const sharplight_output_allocator *output; /* NULL = the large arrays stay in the result (docs/c-api.md, "Output buffers") */
 } sharplight_audio_embedding_options;
 
-#define SHARPLIGHT_AUDIO_EMBEDDING_OPTIONS_INIT { (uint32_t)sizeof(sharplight_audio_embedding_options), 0, NULL, 0, 0 }
+#define SHARPLIGHT_AUDIO_EMBEDDING_OPTIONS_INIT { (uint32_t)sizeof(sharplight_audio_embedding_options), 0, NULL, 0, 0, NULL }
 
 /*
  * Embeds a recording on a loaded audio embedding model (created with task "audio-embedding"): a sharplight_embedding_result with count 1 and
@@ -2200,9 +2241,10 @@ typedef struct sharplight_separation_options {
     void *user_data;                                /* passed to on_progress */
     float overlap;          /* with SHARPLIGHT_SEPARATION_OVERLAP: the fraction of a segment shared with the next, 0..<1 (cross-faded) */
     uint32_t reserved;      /* 0 */
+    const sharplight_output_allocator *output; /* NULL = the large arrays stay in the result (docs/c-api.md, "Output buffers") */
 } sharplight_separation_options;
 
-#define SHARPLIGHT_SEPARATION_OPTIONS_INIT { (uint32_t)sizeof(sharplight_separation_options), 0, NULL, NULL, NULL, 0.0f, 0 }
+#define SHARPLIGHT_SEPARATION_OPTIONS_INIT { (uint32_t)sizeof(sharplight_separation_options), 0, NULL, NULL, NULL, 0.0f, 0, NULL }
 
 /* One separated stem. Read only fields below struct_size. */
 typedef struct sharplight_audio_stem {
@@ -2247,9 +2289,10 @@ typedef struct sharplight_audio_codec_options {
     sharplight_cancellation *cancellation; /* NULL = not cancellable */
     int32_t codebooks;      /* encode: how many codebooks to keep (the bit rate), clamped to the codec's; 0 = the codec's default. Decode: 0 */
     uint32_t reserved;      /* 0 */
+    const sharplight_output_allocator *output; /* NULL = the large arrays stay in the result (docs/c-api.md, "Output buffers") */
 } sharplight_audio_codec_options;
 
-#define SHARPLIGHT_AUDIO_CODEC_OPTIONS_INIT { (uint32_t)sizeof(sharplight_audio_codec_options), 0, NULL, 0, 0 }
+#define SHARPLIGHT_AUDIO_CODEC_OPTIONS_INIT { (uint32_t)sizeof(sharplight_audio_codec_options), 0, NULL, 0, 0, NULL }
 
 /*
  * Discrete codes of a codec: one code per codebook per frame. sharplight_model_encode_audio() returns them (one sharplight_free() releases
@@ -2318,10 +2361,11 @@ typedef struct sharplight_music_options {
     int32_t top_k;          /* 0 = the model's default; -1 = every code */
     float top_p;            /* 0 = the model's default; 1 = every code */
     uint32_t reserved;      /* 0 */
+    const sharplight_output_allocator *output; /* NULL = the large arrays stay in the result (docs/c-api.md, "Output buffers") */
 } sharplight_music_options;
 
 #define SHARPLIGHT_MUSIC_OPTIONS_INIT \
-    { (uint32_t)sizeof(sharplight_music_options), 0, NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0, 0, 0.0f, 0.0f, 0, 0.0f, 0 }
+    { (uint32_t)sizeof(sharplight_music_options), 0, NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0, 0, 0.0f, 0.0f, 0, 0.0f, 0, NULL }
 
 /*
  * Generates music for `prompt` (UTF-8: genre, instruments, mood) on a loaded music model (created with task "music-generation"); stereo
@@ -2354,10 +2398,11 @@ typedef struct sharplight_audio_generation_options {
     int32_t steps;          /* denoising steps; 0 = the model's default */
     float guidance_scale;   /* classifier-free guidance (1 = off); 0 = the model's default */
     float shift;            /* timestep schedule shift (models that take one); 0 = the model's default */
+    const sharplight_output_allocator *output; /* NULL = the large arrays stay in the result (docs/c-api.md, "Output buffers") */
 } sharplight_audio_generation_options;
 
 #define SHARPLIGHT_AUDIO_GENERATION_OPTIONS_INIT \
-    { (uint32_t)sizeof(sharplight_audio_generation_options), 0, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0.0f, 0.0f }
+    { (uint32_t)sizeof(sharplight_audio_generation_options), 0, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0.0f, 0.0f, NULL }
 
 /*
  * Generates music or sound for `prompt` (UTF-8) on a loaded audio generation model (created with task "audio-generation"). Blocks until the
@@ -2399,9 +2444,10 @@ typedef struct sharplight_vision_options {
     int32_t tile_size;       /* image upscaling: tile edge in input pixels (bounds memory); 0 = 192 */
     int32_t tile_padding;    /* image upscaling: overlap around each tile; 0 = 16, -1 = none */
     uint32_t reserved;       /* 0 */
+    const sharplight_output_allocator *output; /* NULL = the large arrays stay in the result (docs/c-api.md, "Output buffers") */
 } sharplight_vision_options;
 
-#define SHARPLIGHT_VISION_OPTIONS_INIT { (uint32_t)sizeof(sharplight_vision_options), 0, NULL, NULL, NULL, 0, 0, 0.0f, 0.0f, 0, 0, 0, 0 }
+#define SHARPLIGHT_VISION_OPTIONS_INIT { (uint32_t)sizeof(sharplight_vision_options), 0, NULL, NULL, NULL, 0, 0, 0.0f, 0.0f, 0, 0, 0, 0, NULL }
 
 /* The result of sharplight_model_classify_image(); one sharplight_free() releases it. Read only fields below struct_size. */
 typedef struct sharplight_image_classification_result {
@@ -2534,7 +2580,7 @@ typedef struct sharplight_segment_mask {
     sharplight_image mask; /* SHARPLIGHT_PIXEL_GRAY8 at the input image's size: 255 inside the object, 0 outside */
 } sharplight_segment_mask;
 
-/* The result of sharplight_model_segment_image(); one sharplight_free() releases it. Read only fields below struct_size. */
+/* The result of sharplight_model_segment_image() and sharplight_segmentation_image_segment(); one sharplight_free() releases it. Read only fields below struct_size. */
 typedef struct sharplight_segmentation_result {
     uint32_t struct_size;
     uint32_t mask_size;   /* stride of `masks`: use sharplight_segment_mask_at(), never plain indexing */
@@ -2551,12 +2597,45 @@ static inline const sharplight_segment_mask *sharplight_segment_mask_at(const sh
 
 /*
  * Segments the object a prompt points at on a loaded promptable segmentation model (created with task "image-segmentation": SAM 2). Each
- * call encodes the image again. Several candidate masks unless SHARPLIGHT_VISION_SINGLE_MASK.
+ * call encodes the image again: to prompt one image several times (clicks), encode it once with sharplight_model_encode_image() and
+ * segment with sharplight_segmentation_image_segment(). Several candidate masks unless SHARPLIGHT_VISION_SINGLE_MASK.
  */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_segment_image(sharplight_model *model, const sharplight_image *image,
                                                                                 const sharplight_segment_prompt *prompt,
                                                                                 const sharplight_vision_options *options,
                                                                                 sharplight_segmentation_result **result, char **error);
+
+/* An image encoded by a promptable segmentation model (sharplight_model_encode_image()), segmented by any number of prompts. Owned by
+   the host: release it with sharplight_segmentation_image_destroy(). */
+typedef struct sharplight_segmentation_image sharplight_segmentation_image;
+
+/*
+ * Runs the expensive image stage of a loaded promptable segmentation model (task "image-segmentation": SAM 2) once; prompts are then cheap
+ * (sharplight_segmentation_image_segment()). Of `options` only `cancellation` is used; may be NULL. The handle holds the encoding (host
+ * memory, a few MB for SAM 2), not the model: unloading or destroying the model invalidates it (later calls fail with
+ * SHARPLIGHT_ERROR_INVALID_STATE; encode again after a reload). Release it with sharplight_segmentation_image_destroy(), before the engine
+ * is destroyed (destroying the engine releases what is left).
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_encode_image(sharplight_model *model, const sharplight_image *image,
+                                                                               const sharplight_vision_options *options,
+                                                                               sharplight_segmentation_image **encoded, char **error);
+
+/*
+ * Segments the object a prompt points at on an encoded image, in pixels of that image; the result is that of sharplight_model_segment_image()
+ * for the same image. Several candidate masks unless SHARPLIGHT_VISION_SINGLE_MASK. Calls of several threads on one model wait for each
+ * other. SHARPLIGHT_ERROR_INVALID_STATE once the model was unloaded.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_segmentation_image_segment(sharplight_segmentation_image *encoded,
+                                                                                       const sharplight_segment_prompt *prompt,
+                                                                                       const sharplight_vision_options *options,
+                                                                                       sharplight_segmentation_result **result, char **error);
+
+/* The size of the encoded image in pixels (the prompt's coordinate space). SHARPLIGHT_ERROR_INVALID_STATE once the model was unloaded. */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_segmentation_image_size(sharplight_segmentation_image *encoded, int32_t *width,
+                                                                                    int32_t *height, char **error);
+
+/* Releases an encoded image (valid or invalidated by an unload); waits for calls using it. NULL is a no-op. */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_segmentation_image_destroy(sharplight_segmentation_image *encoded, char **error);
 
 /* The result of sharplight_model_segment_semantic(); one sharplight_free() releases it. Read only fields below struct_size. */
 typedef struct sharplight_semantic_result {

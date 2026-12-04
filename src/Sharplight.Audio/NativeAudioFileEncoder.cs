@@ -1,3 +1,4 @@
+using System.Buffers;
 using Sharplight.Audio.Native;
 
 namespace Sharplight.Audio;
@@ -6,25 +7,43 @@ namespace Sharplight.Audio;
 /// <see cref="IAudioFileEncoder"/> over the native library: WAV (16/24/32-bit integer, 32-bit float; 32-bit integer written by the built-in WAV writer) and Ogg Opus. Opus supports 1 or 2 channels;
 /// audio at another sample rate than 8, 12, 16, 24 or 48 kHz is resampled to 48 kHz first.
 /// </summary>
-internal sealed unsafe class NativeAudioFileEncoder : IAudioFileEncoder
+/// <param name="pool">The pool of <see cref="Encode(AudioBuffer, AudioEncodeOptions?)"/>'s results, or <see langword="null"/> for <see cref="BufferPool.Shared"/>.</param>
+internal sealed unsafe class NativeAudioFileEncoder(BufferPool? pool = null) : IAudioFileEncoder
 {
     private const int ChunkFrames = 65536;
+    private readonly BufferPool _pool = pool ?? BufferPool.Shared;
 
     /// <inheritdoc />
     public bool SupportsFormat(AudioEncodingFormat format) => Enum.IsDefined(format);
 
     /// <inheritdoc />
-    public byte[] Encode(AudioBuffer audio, AudioEncodeOptions? options = null)
+    public PooledBuffer<byte> Encode(AudioBuffer audio, AudioEncodeOptions? options = null)
     {
         if (options?.Format == AudioEncodingFormat.WavPcm32)
         {
-            return new WavAudioFileEncoder().Encode(audio, options);
+            return new WavAudioFileEncoder(_pool).Encode(audio, options);
         }
 
         using NativeEncoderHandle handle = Run(audio, options);
         using HandleLease lease = handle.Lease();
-        NativeException.ThrowIfFailed(NativeMethods.sla_encoder_data(lease.Value, out byte* data, out nuint size), "Reading the encoded audio");
-        return new ReadOnlySpan<byte>(data, checked((int)size)).ToArray();
+        return _pool.RentCopy(Data(lease.Value));
+    }
+
+    /// <inheritdoc />
+    public void Encode(AudioBuffer audio, IBufferWriter<byte> destination, AudioEncodeOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        if (options?.Format == AudioEncodingFormat.WavPcm32)
+        {
+            new WavAudioFileEncoder(_pool).Encode(audio, destination, options);
+            return;
+        }
+
+        using NativeEncoderHandle handle = Run(audio, options);
+        using HandleLease lease = handle.Lease();
+        var data = Data(lease.Value);
+        data.CopyTo(destination.GetSpan(data.Length));
+        destination.Advance(data.Length);
     }
 
     /// <inheritdoc />
@@ -40,6 +59,13 @@ internal sealed unsafe class NativeAudioFileEncoder : IAudioFileEncoder
         using NativeEncoderHandle handle = Run(audio, options);
         using HandleLease lease = handle.Lease();
         NativeException.ThrowIfFailed(NativeMethods.sla_encoder_save(lease.Value, Path.GetFullPath(path)), $"Writing '{path}'");
+    }
+
+    /// <summary>The encoded bytes held by the native encoder (valid while it is leased).</summary>
+    private static ReadOnlySpan<byte> Data(nint encoder)
+    {
+        NativeException.ThrowIfFailed(NativeMethods.sla_encoder_data(encoder, out byte* data, out nuint size), "Reading the encoded audio");
+        return new ReadOnlySpan<byte>(data, checked((int)size));
     }
 
     private static NativeEncoderHandle Run(AudioBuffer audio, AudioEncodeOptions? options)

@@ -88,6 +88,9 @@ public sealed class TaskModel : IDisposable
     /// <summary>The options the model was loaded with; also used for every compilation.</summary>
     public TaskLoadOptions Options { get; }
 
+    /// <summary>The pool the model's clients rent their <see cref="PooledBuffer{T}"/> results from: <see cref="TaskLoadOptions.BufferPool"/> or <see cref="Sharplight.BufferPool.Shared"/>.</summary>
+    public BufferPool BufferPool => Options.BufferPool ?? BufferPool.Shared;
+
     /// <summary>
     /// The precompiled-artifact routing every compilation of this model consults and records into. <see cref="CompilationArtifacts.Export"/>
     /// gives the artifact sets recorded so far, e.g. to store with <c>PackageTools.AddArtifacts</c> so later loads skip kernel compilation.

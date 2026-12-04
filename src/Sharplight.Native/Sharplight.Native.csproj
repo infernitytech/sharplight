@@ -23,6 +23,8 @@
     <DefineConstants Condition="'$(NativeCuda)' == 'true'">$(DefineConstants);NATIVE_CUDA</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The writers and exports are internal; tests/Sharplight.Native.Tests calls them in-process (#1518). -->
+    <InternalsVisibleTo Include="Sharplight.Native.Tests" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <ProjectReference Include="../Sharplight.Core/Sharplight.Core.csproj" />
     <ProjectReference Include="../Sharplight.Import.Gguf/Sharplight.Import.Gguf.csproj" />

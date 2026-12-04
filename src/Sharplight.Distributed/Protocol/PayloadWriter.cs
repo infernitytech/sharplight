@@ -1,17 +1,25 @@
-using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
 
 namespace Sharplight.Distributed.Protocol;
 
-/// <summary>Builds a frame payload: little-endian integers, length-prefixed UTF-8 strings and byte blocks.</summary>
-internal sealed class PayloadWriter
+/// <summary>
+/// Builds a frame payload: little-endian integers, length-prefixed UTF-8 strings and byte blocks. The bytes live in arrays rented from a
+/// <see cref="BufferPool"/> (#1516, docs/api/buffers.md): dispose the writer (<c>using var w = new PayloadWriter(…)</c>) to return them, or keep
+/// it and <see cref="Clear"/> it for the next message (the execution and reply writers of a segment).
+/// </summary>
+internal sealed class PayloadWriter : IDisposable
 {
-    private readonly ArrayBufferWriter<byte> _buffer;
+    private readonly PooledBufferWriter<byte> _buffer;
 
-    public PayloadWriter(int initialCapacity = 256) => _buffer = new ArrayBufferWriter<byte>(initialCapacity);
+    /// <param name="initialCapacity">Bytes to rent up front (0: at the first write).</param>
+    /// <param name="pool">The pool, or null for <see cref="BufferPool.Shared"/> (usually the connection's <c>ISegmentConnection.Pool</c>).</param>
+    public PayloadWriter(int initialCapacity = 0, BufferPool? pool = null) => _buffer = new PooledBufferWriter<byte>(pool, initialCapacity);
 
-    /// <summary>The bytes written so far.</summary>
+    /// <summary>Whether the writer is kept and reused for the next message (a lane's reply writer): code that sends it does not dispose it.</summary>
+    public bool Reused { get; init; }
+
+    /// <summary>The bytes written so far, valid until the next write, <see cref="Clear"/> or <see cref="Dispose"/>.</summary>
     public ReadOnlySpan<byte> WrittenSpan => _buffer.WrittenSpan;
 
     /// <summary>Bytes written so far.</summary>
@@ -22,7 +30,10 @@ internal sealed class PayloadWriter
         => BinaryPrimitives.WriteDoubleLittleEndian(System.Runtime.InteropServices.MemoryMarshal.AsMemory(_buffer.WrittenMemory).Span[position..], value);
 
     /// <summary>Forgets what was written, keeping the buffer.</summary>
-    public void Clear() => _buffer.ResetWrittenCount();
+    public void Clear() => _buffer.Clear();
+
+    /// <summary>Returns the buffer to its pool. Idempotent.</summary>
+    public void Dispose() => _buffer.Dispose();
 
     public PayloadWriter Byte(byte value)
     {
@@ -82,6 +93,19 @@ internal sealed class PayloadWriter
     {
         value.CopyTo(_buffer.GetSpan(value.Length));
         _buffer.Advance(value.Length);
+        return this;
+    }
+
+    /// <summary>A name-to-value map (symbols, scalars), enumerated without boxing an enumerator (the execution path).</summary>
+    public PayloadWriter Map(Dictionary<string, long> values)
+    {
+        Int32(values.Count);
+        foreach (var (key, value) in values)
+        {
+            String(key);
+            Int64(value);
+        }
+
         return this;
     }
 

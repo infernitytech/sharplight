@@ -24,5 +24,6 @@
     <Compile Include="../Shared/EncodedFileRangeSource.cs" Link="Shared/EncodedFileRangeSource.cs" />
     <Compile Include="../Shared/ReversedBlockEncoding.cs" Link="Shared/ReversedBlockEncoding.cs" />
     <Compile Include="../Shared/FileRangeSource.cs" Link="Shared/FileRangeSource.cs" />
+    <Compile Include="../Shared/CountingBufferPool.cs" Link="Shared/CountingBufferPool.cs" />
   </ItemGroup>
 </Project>

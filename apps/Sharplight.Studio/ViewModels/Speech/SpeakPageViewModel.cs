@@ -577,7 +577,7 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
         Dictionary<string, byte[]>? files = null;
         if (outcome == RunOutcome.Completed && audio is not null)
         {
-            files = new Dictionary<string, byte[]> { [AudioName] = Services.Encoder.Encode(audio) };
+            files = new Dictionary<string, byte[]> { [AudioName] = Services.Encoder.EncodeToArray(audio) };
             metadata["audio"] = AudioFormat.Length(audio.Duration);
             metadata["rate"] = $"{audio.SampleRate / 1000.0:0.#} kHz";
             metadata["speed"] = $"{seconds / Math.Max(0.001, audio.Duration.TotalSeconds):0.00}x real-time factor";

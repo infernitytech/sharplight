@@ -10,7 +10,7 @@ namespace Sharplight.Native;
 internal static unsafe class NativeTextTaskResults
 {
     /// <summary>A <c>sharplight_multi_vector_result</c>: every text's rows in one matrix, with row offsets.</summary>
-    public static NativeMultiVectorResult* MultiVector(MultiVectorEmbeddingResult embeddings, int modelDimensions, TimeSpan total)
+    public static NativeMultiVectorResult* MultiVector(MultiVectorEmbeddingResult embeddings, int modelDimensions, TimeSpan total, NativeOutput output)
     {
         int count = embeddings.Embeddings.Count;
         int dimensions = count > 0 ? embeddings.Embeddings[0].Dimensions : modelDimensions;
@@ -21,10 +21,10 @@ internal static unsafe class NativeTextTaskResults
 
         int rows = embeddings.Embeddings.Sum(text => text.Count);
         bool ids = embeddings.Embeddings.Any(text => text.TokenIds.Count > 0);
-        var block = new NativeBlock();
+        var block = new NativeBlock(output);
         int header = block.Reserve<NativeMultiVectorResult>(1);
         int offsets = block.Reserve<nuint>(count + 1);
-        int values = block.Reserve<float>(checked(rows * dimensions));
+        int values = block.ReserveOutput<float>(checked(rows * dimensions));
         int tokenIds = ids ? block.Reserve<int>(rows) : -1;
         int tokens = block.Reserve<int>(count);
         block.Allocate();

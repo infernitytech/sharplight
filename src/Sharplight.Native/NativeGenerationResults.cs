@@ -19,9 +19,9 @@ internal static unsafe class NativeGenerationResults
     };
 
     /// <summary>A <c>sharplight_image_generation_result</c>.</summary>
-    public static NativeImageGenerationResult* Images(ImageGenerationResult generated, TimeSpan total)
+    public static NativeImageGenerationResult* Images(ImageGenerationResult generated, TimeSpan total, NativeOutput output)
     {
-        var block = new NativeBlock();
+        var block = new NativeBlock(output);
         int header = block.Reserve<NativeImageGenerationResult>(1);
         int entries = block.Reserve<NativeImage>(generated.Images.Count);
         var pixels = generated.Images.Select(image => NativeImages.Reserve(block, image)).ToArray();
@@ -46,14 +46,14 @@ internal static unsafe class NativeGenerationResults
     }
 
     /// <summary>A <c>sharplight_video_result</c> (generated or enhanced).</summary>
-    public static NativeVideoResult* Video(VideoClip clip, long seed, TimeSpan total)
+    public static NativeVideoResult* Video(VideoClip clip, long seed, TimeSpan total, NativeOutput output)
     {
-        var block = new NativeBlock();
+        var block = new NativeBlock(output);
         int header = block.Reserve<NativeVideoResult>(1);
         int entries = block.Reserve<NativeImage>(clip.Frames.Count);
         var pixels = clip.Frames.Select(frame => NativeImages.Reserve(block, frame)).ToArray();
         var audio = clip.Audio;
-        int samples = block.Reserve<float>(audio?.Samples.Length ?? 0);
+        int samples = block.ReserveOutput<float>(audio?.Samples.Length ?? 0);
         block.Allocate();
         var frames = block.At<NativeImage>(entries);
         for (int i = 0; i < pixels.Length; i++)
@@ -88,12 +88,13 @@ internal static unsafe class NativeGenerationResults
     /// <summary>A <c>sharplight_mesh_result</c>, with the mesh as binary glTF when <paramref name="glb"/>.</summary>
     public static NativeMeshResult* Mesh(Mesh3D mesh, long seed, bool glb, TimeSpan total)
     {
-        byte[]? file = null;
-        if (glb)
+        // The GLB is copied out of the stream's own buffer (#1518: no ToArray copy).
+        using var stream = glb ? new MemoryStream() : null;
+        ArraySegment<byte> file = default;
+        if (stream is not null)
         {
-            using var stream = new MemoryStream();
             MeshFiles.WriteGlb(mesh, stream);
-            file = stream.ToArray();
+            stream.TryGetBuffer(out file);
         }
 
         var block = new NativeBlock();
@@ -102,13 +103,13 @@ internal static unsafe class NativeGenerationResults
         int normals = block.Reserve<float>(mesh.Normals.Length);
         int indices = block.Reserve<int>(mesh.Indices.Length);
         int colors = block.Reserve<byte>(mesh.Colors.Length);
-        int glbBytes = block.Reserve<byte>(file?.Length ?? 0);
+        int glbBytes = block.Reserve<byte>(file.Count);
         block.Allocate();
         Copy(mesh.Positions.Span, block.At<float>(positions));
         Copy(mesh.Normals.Span, block.At<float>(normals));
         Copy(mesh.Indices.Span, block.At<int>(indices));
         Copy(mesh.Colors.Span, block.At<byte>(colors));
-        Copy<byte>(file, block.At<byte>(glbBytes));
+        Copy<byte>(file.AsSpan(), block.At<byte>(glbBytes));
         var result = block.At<NativeMeshResult>(header);
         *result = new NativeMeshResult
         {
@@ -123,7 +124,7 @@ internal static unsafe class NativeGenerationResults
             Colors = block.At<byte>(colors),
             Indices = block.At<int>(indices),
             Glb = block.At<byte>(glbBytes),
-            GlbSize = (nuint)(file?.Length ?? 0),
+            GlbSize = (nuint)file.Count,
         };
         return result;
     }

@@ -6,6 +6,7 @@
     <InternalsVisibleTo Include="Sharplight.Vision.Tests" />
     <InternalsVisibleTo Include="Sharplight.Metal" />
     <InternalsVisibleTo Include="Sharplight.Native" />
+    <InternalsVisibleTo Include="Sharplight.Native.Tests" />
     <InternalsVisibleTo Include="Sharplight.Hosting.Tests" />
     <InternalsVisibleTo Include="Sharplight.Studio.Tests" />
     <InternalsVisibleTo Include="Sharplight.AudioModels.Tests" />

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Sharplight;
 using Sharplight.Audio;
 using Sharplight.Audio.Native;
 
@@ -33,7 +34,9 @@ public static class NativeAudioServiceCollectionExtensions
                 services.RemoveAll<IAudioFileDecoder>();
                 services.RemoveAll<IAudioFileEncoder>();
                 services.TryAddSingleton<IAudioFileDecoder>(provider => NativeAvailable(provider) ? new NativeAudioFileDecoder() : new WavAudioFileDecoder());
-                services.TryAddSingleton<IAudioFileEncoder>(provider => NativeAvailable(provider) ? new NativeAudioFileEncoder() : new WavAudioFileEncoder());
+                services.TryAddSingleton<IAudioFileEncoder>(provider => NativeAvailable(provider)
+                    ? new NativeAudioFileEncoder(provider.GetService<BufferPool>())
+                    : new WavAudioFileEncoder(provider.GetService<BufferPool>()));
             }
 
             services.TryAddSingleton<NativeAudioDeviceProvider>();

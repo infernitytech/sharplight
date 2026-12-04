@@ -62,6 +62,12 @@ public class TaskLoadOptions
     /// </summary>
     public ExpertOptions Experts { get; set; } = new();
 
+    /// <summary>
+    /// The pool the model's clients rent the buffers of their <see cref="PooledBuffer{T}"/> results from (docs/api/buffers.md), or null (default)
+    /// for <see cref="Sharplight.BufferPool.Shared"/>. An object, not a setting: it is configured in code only (no hosting JSON / CLI / Studio switch).
+    /// </summary>
+    public BufferPool? BufferPool { get; set; }
+
     /// <summary>Bytes kept free on each device for activations and scratch when placing a graph (null: 1 GiB).</summary>
     public long? DeviceReserveBytes { get; set; }
 
@@ -280,7 +286,7 @@ public class TaskLoadOptions
 
     /// <summary>
     /// Prepare the clients created over the model as part of the load (default true; #1463, #1468): compile the graphs a request runs and run one
-    /// short request through them (<see cref="ITaskClient.PrepareAsync"/>: a second of silence, a short text, one tiny input), so the first request after loading runs at warm speed
+    /// short request through them (<see cref="ITaskClient.PrepareAsync"/>: a second of silence, a short text, one tiny input; image and video generators only compile their graphs at the native size, #1474), so the first request after loading runs at warm speed
     /// instead of compiling (a speech recognizer's first request on Metal took seconds, a warm one tens of milliseconds). Hosts apply it
     /// where they create clients: the hosted task-model loader (hosting, Studio, the C API) and <see cref="TaskClientProvider.CreateAsync{TClient}"/>;
     /// <see cref="TaskClientProvider.Create{TClient}"/> never prepares. False leaves the work to the first request (the load returns
