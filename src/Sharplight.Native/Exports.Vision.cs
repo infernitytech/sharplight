@@ -8,7 +8,7 @@ namespace Sharplight.Native;
 
 /// <summary>
 /// The vision functions of <c>include/sharplight.h</c> (#1487): image classification (also zero-shot), image and text embeddings of image
-/// embedding models, object detection, depth, promptable and semantic segmentation, OCR, upscaling. They only translate between the C structs
+/// embedding models, object detection, depth, promptable (also on an image encoded once, #1499) and semantic segmentation, OCR, upscaling. They only translate between the C structs
 /// and the task clients (<see cref="NativeEngine.OnTask{TClient, T}"/>).
 /// </summary>
 internal static unsafe partial class Exports
@@ -192,6 +192,89 @@ internal static unsafe partial class Exports
             OnModel(model, (e, m) => *result = e.OnTask<IPromptableSegmenter, nint>(m, ModelKinds.ImageSegmentation, cancellation, (segmenter, token)
                 => (nint)NativeVisionResults.Segmentation(segmenter.SegmentAsync(input, segmentPrompt, segmentation, token).GetAwaiter().GetResult(),
                     Stopwatch.GetElapsedTime(started))));
+        });
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_model_encode_image", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ModelEncodeImage(nint model, void* image, void* options, nint* encoded, byte** error)
+    {
+        return Guard(error, encoded, "encoded", () =>
+        {
+            var input = NativeImages.Read(image, "image");
+            var read = ReadVisionOptions(options);
+            var cancellation = Cancellation(read.Cancellation);
+            OnModel(model, (e, m) =>
+            {
+                var created = new NativeSegmentationImage(m);
+                e.EncodeSegmentationImage(created, input, cancellation);
+                var handle = NativeHandles.SegmentationImages.Add(created);
+                e.TrackSegmentationImage(handle);
+                *encoded = handle;
+            });
+        });
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_segmentation_image_segment", CallConvs = [typeof(CallConvCdecl)])]
+    public static int SegmentationImageSegment(nint encoded, void* prompt, void* options, nint* result, byte** error)
+    {
+        return Guard(error, result, "result", () =>
+        {
+            var started = Stopwatch.GetTimestamp();
+            var segmentPrompt = ReadSegmentPrompt(prompt);
+            var read = ReadVisionOptions(options);
+            var segmentation = new ImageSegmentationOptions { MultipleMasks = (read.Flags & VisionSingleMask) == 0 };
+            var cancellation = Cancellation(read.Cancellation);
+            NativeHandles.SegmentationImages.Use(encoded, image =>
+            {
+                var (encoder, encoding) = image.Get();
+                NativeHandles.Engines.Use(image.Engine, e => *result = e.OnTask<IPromptableSegmenter, nint>(image.Model, ModelKinds.ImageSegmentation, cancellation,
+                    (segmenter, token) =>
+                    {
+                        if (!ReferenceEquals(segmenter, encoder))
+                        {
+                            throw new NativeApiException(NativeStatus.InvalidState,
+                                "The model was reloaded after the image was encoded; encode the image again (sharplight_model_encode_image).");
+                        }
+
+                        return (nint)NativeVisionResults.Segmentation(segmenter.SegmentAsync(encoding, segmentPrompt, segmentation, token).GetAwaiter().GetResult(),
+                            Stopwatch.GetElapsedTime(started));
+                    }));
+            });
+        });
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_segmentation_image_size", CallConvs = [typeof(CallConvCdecl)])]
+    public static int SegmentationImageSize(nint encoded, int* width, int* height, byte** error)
+    {
+        return Guard(error, () =>
+        {
+            if (width == null || height == null)
+            {
+                throw NativeApiException.InvalidArgument("width or height is NULL.");
+            }
+
+            NativeHandles.SegmentationImages.Use(encoded, image =>
+            {
+                var encoding = image.Get().Image;
+                *width = encoding.Width;
+                *height = encoding.Height;
+            });
+        });
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_segmentation_image_destroy", CallConvs = [typeof(CallConvCdecl)])]
+    public static int SegmentationImageDestroy(nint encoded, byte** error)
+    {
+        return Guard(error, () =>
+        {
+            if (encoded == 0)
+            {
+                return;
+            }
+
+            var removed = NativeHandles.SegmentationImages.Remove(encoded);
+            NativeHandles.Engines.TryGet(removed.Engine)?.ForgetSegmentationImage(encoded);
+            NativeEngine.DetachSegmentationImage(removed);
         });
     }
 

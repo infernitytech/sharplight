@@ -131,8 +131,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   anything and compile on their first request; the warm-up swallows only those `ArgumentException` / `InvalidOperationException` /
   `NotSupportedException` rejections), `IVoiceActivityDetector`'s default analyzes one second of silence, and the built-in embedder,
   reranker, classifier, entity-extractor and span-scorer clients run one tiny input; `VoiceActivityDetectingRecognizer` prepares its
-  detector too. Checks: `SynthesizerWarmUpTests`, `VoiceActivityWarmUpTests`, Embeddings `WarmUpTests`. Image / video generators, vision
-  clients and the visual-document embedder still compile on their first request.
+  detector too. Checks: `SynthesizerWarmUpTests`, `VoiceActivityWarmUpTests`, Embeddings `WarmUpTests`. #1474 (benchmarks/1474.md): image and video
+  generators prepare **compile-only** (a denoising run is too long for a load): `LatentDiffusionGenerator` compiles the text encoders,
+  denoiser and VAE decoder at the native size, `VideoDiffusionGenerator` the text encoders and first denoiser at the default size and
+  frame count (VAE decoders, image encoders, second experts and other sizes still compile on the request that needs them; models that
+  barely fit compile only the text encoders); `RefinedImageGenerator` prepares both stages. Check: ImageGeneration `WarmUpTests`.
+  Vision clients, upscalers and the visual-document embedder still compile on their first request.
 
 - Graph log-mel front end (#752, model-support section 13 "Host"): `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES`; the default `Auto` is Graph on CUDA, #817, and Metal, #1170; exposed as hosting `audioFeatureExtraction`, CLI `--audio-features`, Studio *Audio features*, #819)
   gives the speech recognizers `GraphLogMelSpectrogram` (`AudioFeatureExtractors.CreateRecognizerFrontEnd`; recognizers dispose it); other
