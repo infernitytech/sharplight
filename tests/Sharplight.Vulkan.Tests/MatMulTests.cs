@@ -195,6 +195,9 @@ public sealed class MatMulTests
     /// 256-value blocks; and the skinny GEMM (<c>gemm_sk</c>, on NVIDIA its direct form) for Q8_0 at 5-8 rows from 1,024 outputs, where the
     /// Q8_0 int-dot matvec stops at 4 rows (<c>Q8DirectSkinnyIntDotMaxRows</c>) on CUDA and Vulkan: it decodes each weight to f16 (code × f16 block
     /// scale, rounded) before its MMA. Metal's 3-8 rows run <c>matvec_mma</c>, which stays f32-tight.
+    /// #1036: Q6_K [2048 -> 2056] at 5 and 8 rows on CUDA (RTX 4090, RTX 5090) failed the f32-exact bound before this split (5 rows up to
+    /// |d| 0.34 of outputs of RMS ~1.1e3); its relative RMS error is 2.9e-4 at both row counts, the f16 rounding of the decoded weights
+    /// (2^-11 / sqrt(3) = 2.8e-4 for uniformly distributed rounding), not activation rounding.
     /// </summary>
     private static bool KQuantF16Weights(string fmt, int n, int k, int t)
         => t is >= 5 and <= 8 && n >= 1024
