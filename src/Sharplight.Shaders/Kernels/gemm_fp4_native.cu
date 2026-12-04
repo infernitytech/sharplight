@@ -44,6 +44,10 @@
 // mw_1, mw_2) over each weight matrix with unswizzled boxes of 96 bytes x F4_BOUT rows (DUAL: the B tile holds F4_BOUT rows of w, then
 // those of w2); rows past a matrix's end are filled with zeros and never stored. The products and the order of every sum are those of
 // the cp.async form: the same results bit for bit.
+// #1340 (docs/benchmarks/1340.md): F4_WG makes the copy warp the first of a producer warpgroup that hands its registers to the computing
+// warps (setmaxnreg), and the 256 x 128 tile (F4_BM = 256: one box of two activation groups, one scale copy per group) needs them for its
+// 128 accumulators per thread. At the power cap of the RTX PRO 6000 Max-Q the GEMM's largest energy cost is the tensor copies from L2,
+// and the 256-row tile copies 3/4 of the 128-row tile's bytes per output; the order of every sum stays the same.
 //
 // F4_WP (#1188, benchmarks.md section 361; with F4_MOE #1267): W in the planar 128-row groups of WeightRepack.Nvfp4Planar / Nvfp4GsPlanar
 // (groups 128 * F4_WRB bytes apart, the source blocks' bytes, each [128 rows of K / 2 code bytes][a 1 KB block of the rows' 8 UE4M3 scales
