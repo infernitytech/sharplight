@@ -193,7 +193,8 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     /// <summary>
     /// The caps of <see cref="DeviceOptions.MemoryLimits"/> and the environment that apply to this device: the device memory cap fails
     /// allocations beyond it, the pinned host memory cap bounds page-locked staging (0: pageable copies). CUDA has no BAR window to
-    /// cap and no per-allocation limit of its own; <see cref="DeviceMemoryLimits.MaxAllocation"/> only bounds staging buffers here.
+    /// cap and no per-allocation limit of its own; <see cref="DeviceMemoryLimits.MaxAllocation"/> bounds staging buffers and the weight
+    /// buffers (<see cref="LargestWeightBuffer"/>: larger weights are split into row ranges, as on devices with such a limit).
     /// </summary>
     internal DeviceMemoryLimits Limits { get; }
 
@@ -233,6 +234,13 @@ internal sealed unsafe class CudaDevice : IComputeDevice
 
     /// <inheritdoc />
     public bool StreamsSelectedExperts => true;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// CUDA has no per-allocation limit: <see cref="DeviceMemoryLimits.MaxAllocation"/> when one is set (it emulates such a device, e.g. to
+    /// test split weights, #1009), else no limit.
+    /// </remarks>
+    public long LargestWeightBuffer => Limits.MaxAllocation ?? long.MaxValue;
 
     /// <inheritdoc/>
     public bool StreamsFromExpertCache => true;
@@ -346,8 +354,11 @@ internal sealed unsafe class CudaDevice : IComputeDevice
             // Mapped weight files are only read, so they lock read-only. The cache's slots are written by the CPU (disk reads) after they are
             // locked, and the driver refuses a read-only lock of such memory (CUDA_ERROR_NOT_SUPPORTED for the anonymous pool on the
             // RTX 4090 and RTX PRO 6000 drivers), which left every sparse GPU twin of disk experts uncompiled.
+            // Devices without read-only registration (READ_ONLY_HOST_REGISTER_SUPPORTED 0: RTX 4090 on Linux driver 610) refuse every
+            // read-only lock (CUDA_ERROR_NOT_SUPPORTED), as do others for anonymous memory: writable memory (weights in native memory or on
+            // the pinned object heap) then locks read-write; a read-only file mapping refuses that too (#1009).
             uint flags = committed ? 0 : CudaApi.MemHostRegisterReadOnly;
-            if (CudaApi.cuMemHostRegister(start, (nuint)bytes, flags) != 0)
+            if (CudaApi.cuMemHostRegister(start, (nuint)bytes, flags) != 0 && (flags == 0 || CudaApi.cuMemHostRegister(start, (nuint)bytes, 0) != 0))
             {
                 return false;
             }
