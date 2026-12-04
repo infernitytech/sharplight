@@ -1,0 +1,18 @@
+== 30B 8192 default chunk512
+4 sequences of 2048 tokens (8192 tokens of text), steps of 512 rows: 8188 predictions, mean NLL 2.23556, PPL 9.3518
+== 30B 8192 default
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 8188 predictions, mean NLL 2.23556, PPL 9.3518
+== 30B 32768 SHARPLIGHT_NATIVE_F16_NARROW=0
+16 sequences of 2048 tokens (32768 tokens of text), steps of 2048 rows: 32752 predictions, mean NLL 2.13405, PPL 8.4490
+== 30B 32768 SHARPLIGHT_NATIVE_F16_NARROW_KCHUNK=0
+16 sequences of 2048 tokens (32768 tokens of text), steps of 2048 rows: 32752 predictions, mean NLL 2.13435, PPL 8.4515
+== 30B 32768 X=1
+16 sequences of 2048 tokens (32768 tokens of text), steps of 2048 rows: 32752 predictions, mean NLL 2.13405, PPL 8.4490
+== 27B 8192 SHARPLIGHT_NATIVE_F16_NARROW=0
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 8188 predictions, mean NLL 1.94714, PPL 7.0086
+== 27B 8192 SHARPLIGHT_NATIVE_F16_NARROW_KCHUNK=0
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 8188 predictions, mean NLL 1.94967, PPL 7.0264
+== 27B 8192 X=1
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 8188 predictions, mean NLL 1.94719, PPL 7.0089
+== 27B 8192 default chunk512
+4 sequences of 2048 tokens (8192 tokens of text), steps of 512 rows: 8188 predictions, mean NLL 1.94714, PPL 7.0086

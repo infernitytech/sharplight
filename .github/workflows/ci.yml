@@ -56,11 +56,15 @@ jobs:
           merge-multiple: true
           path: native/ffmpeg/out
 
+      # check-shared-docs.py: entries go into one file per issue (changelog.d/, docs/migration.d/, docs/benchmarks/,
+      # docs/model-support/), never appended to CHANGELOG.md & co. directly (#1359; parallel branches conflict there).
       - name: Style checks
         run: |
           python3 tools/check-one-type-per-file.py
           python3 tools/check-single-line-scopes.py
           python3 tools/check-feature-toggles.py
+          python3 tools/changelog/assemble.py check
+          python3 tools/changelog/check-shared-docs.py
 
       # Every API break listed in api/suppressions (which `dotnet pack` in packages.yml checks against the last published
       # version) is described in docs/migration.md (#658, docs/releasing.md "API compatibility").

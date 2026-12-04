@@ -1,7 +1,7 @@
 # CPU kernels
 
 Agent notes moved from CLAUDE.md (#1065). CPU instruction-set tiers (`SHARPLIGHT_CPU_ISA`) and quantized matmuls on the CPU. NativeAOT instruction-set rules: native-aot.md here and docs/native-aot.md.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - CPU tiers: `SHARPLIGHT_CPU_ISA=scalar|v128|avx2|avx512|...` caps the kernels' tier (`CpuIsa`; `avx512` is AVX-512 *without* VNNI, the Zen 4 / 5
   default is `avx512vnni`, and the tiers' int-dot products round differently: check the CPU device's `isa` / `isa_detected` capabilities, the CLI's

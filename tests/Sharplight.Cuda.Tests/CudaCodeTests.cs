@@ -875,6 +875,162 @@ public sealed class CudaCodeTests
         }
     }
 
+    /// <summary>
+    /// The narrow form's accuracy (#1349) at the MoE router's shape (Qwen3-30B-A3B's [2048 → 128] f16 router at 1,024-2,048-row prompt
+    /// steps), Qwen3.8's β / α [5120 → 96] and [1024 → 32]: x and W hold values that f16 (and bf16) represent exactly, so every product
+    /// is exact and the GPU forms differ from the exact sums only by their f32 accumulation. The narrow form (K chunks of its tensor-core
+    /// accumulator) and gemm_cm2's split-K (the generated GEMM) both stay within accumulation rounding of the double-precision sums, and
+    /// the narrow form's rms error is at most split-K's. With <paramref name="normed"/> x comes from an RmsNorm (a row-ranged f16 copy on
+    /// the producer side, rows past 2^15 scaled, as the router's input) and the two forms are compared against each other only.
+    /// </summary>
+    [Theory]
+    [InlineData(2048, 2048, 128, false)]
+    [InlineData(1024, 2048, 128, false)]
+    [InlineData(2000, 2048, 128, false)]
+    [InlineData(2048, 5120, 96, false)]
+    [InlineData(1024, 1024, 32, false)]
+    [InlineData(2048, 2048, 128, true)]
+    public void NativeF16NarrowRouterGemmMatchesExactSums(int rows, int K, int N, bool normed)
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmF16), "The GPU has no hand-written f16 GEMM (compute capability below 8.0).");
+        var rnd = new Random(1349);
+        // x: normal values rounded to f16; W: normal values rounded to bf16 (at least 2^-12 in magnitude, so f16 holds them exactly too).
+        double Normal() => Math.Sqrt(-2 * Math.Log(1 - rnd.NextDouble())) * Math.Cos(2 * Math.PI * rnd.NextDouble());
+        var x = new float[rows * K];
+        for (int i = 0; i < x.Length; i++)
+        {
+            x[i] = (float)(Half)(2 * Normal());
+        }
+
+        if (normed)
+        {
+            // A spike in a few rows that the norm's gain (1024 at column 7) carries past 2^15, so those rows of its f16 copy are scaled.
+            for (int t = 5; t < rows; t += 97)
+            {
+                x[t * K + 7] = 1000f;
+            }
+        }
+
+        var w = new float[N * K];
+        for (int i = 0; i < w.Length; i++)
+        {
+            float v = BitConverter.UInt32BitsToSingle(BitConverter.SingleToUInt32Bits((float)(0.02 * Normal())) & 0xFFFF0000u);
+            w[i] = MathF.Abs(v) < 1f / 4096 ? MathF.CopySign(1f / 4096, v) : v;
+        }
+
+        var launches = new List<string>();
+        var narrow = RunRouterProjection(provider.OpenDevice(info), x, w, rows, K, N, normed, launches);
+        var generated = new DeviceOptions();
+        generated.DisabledFeatures.Add(DeviceFeatures.NativeGemmF16);
+        var splitLaunches = new List<string>();
+        var split = RunRouterProjection(provider.OpenDevice(info, generated), x, w, rows, K, N, normed, splitLaunches);
+        Assert.Contains(launches, l => l.Contains("native narrow", StringComparison.Ordinal));
+        Assert.DoesNotContain(splitLaunches, l => l.Contains("native", StringComparison.Ordinal));
+        if (normed)
+        {
+            // Same f16 copy of x, same products: the forms differ by accumulation order only.
+            for (int i = 0; i < narrow.Length; i++)
+            {
+                double magnitude = Math.Max(Math.Abs(split[i]), 1.0);
+                Assert.True(Math.Abs(narrow[i] - split[i]) <= 1e-5 * magnitude * Math.Sqrt(K), $"y[{i}]: narrow {narrow[i]} vs split-K {split[i]}");
+            }
+
+            return;
+        }
+
+        double narrowWorst = 0, splitWorst = 0, narrowSquares = 0, splitSquares = 0;
+        for (int t = 0; t < rows; t++)
+        {
+            for (int n = 0; n < N; n++)
+            {
+                double exact = 0, l1 = 0;
+                for (int k = 0; k < K; k++)
+                {
+                    double product = (double)x[t * K + k] * w[n * K + k];
+                    exact += product;
+                    l1 += Math.Abs(product);
+                }
+
+                // Accumulation rounding: each f32 addition errs by at most half an ulp of the running sum (bounded by the L1 sum).
+                double narrowError = Math.Abs(narrow[t * N + n] - exact) / l1, splitError = Math.Abs(split[t * N + n] - exact) / l1;
+                narrowWorst = Math.Max(narrowWorst, narrowError);
+                splitWorst = Math.Max(splitWorst, splitError);
+                narrowSquares += narrowError * narrowError;
+                splitSquares += splitError * splitError;
+                Assert.True(narrowError <= 1e-5, $"y[{t}, {n}]: narrow {narrow[t * N + n]} vs exact {exact} (L1 {l1})");
+                Assert.True(splitError <= 1e-5, $"y[{t}, {n}]: split-K {split[t * N + n]} vs exact {exact} (L1 {l1})");
+            }
+        }
+
+        int differ = 0;
+        for (int i = 0; i < narrow.Length; i++)
+        {
+            differ += narrow[i] != split[i] ? 1 : 0;
+        }
+
+        double narrowRms = Math.Sqrt(narrowSquares / (rows * N)), splitRms = Math.Sqrt(splitSquares / (rows * N));
+        TestContext.Current.SendDiagnosticMessage(
+            $"[{K} -> {N}] x {rows} rows, {differ} differ from split-K, |y - exact| / L1: narrow max {narrowWorst:E2} rms {narrowRms:E2}, " +
+            $"split-K max {splitWorst:E2} rms {splitRms:E2}");
+        // One tensor-core accumulator over the whole K (before #1349) drifts to 5-15x split-K's rms error; the K chunks keep it at most there.
+        Assert.True(narrowRms <= 1.05 * splitRms, $"narrow rms error {narrowRms:E2} vs split-K {splitRms:E2}");
+    }
+
+    /// <summary>
+    /// y = x · Wᵀ (or RmsNorm(x) · Wᵀ with <paramref name="normed"/>, a gain of 8, 1024 at column 7) for bf16 weights [<paramref name="n"/>, <paramref name="k"/>]
+    /// holding <paramref name="w"/> on <paramref name="rows"/> rows of <paramref name="x"/>; the profiled launch labels go to <paramref name="launches"/>.
+    /// </summary>
+    private static float[] RunRouterProjection(IComputeDevice device, float[] x, float[] w, int rows, int k, int n, bool normed, List<string> launches)
+    {
+        using (device)
+        {
+            var tg = new TG("cuda-f16-router-gemm");
+            var input = tg.InF("x", TG.T, k);
+            var bf16 = new byte[w.Length * 2];
+            for (int i = 0; i < w.Length; i++)
+            {
+                ushort bits = (ushort)(BitConverter.SingleToUInt32Bits(w[i]) >> 16);
+                bf16[2 * i] = (byte)bits;
+                bf16[2 * i + 1] = (byte)(bits >> 8);
+            }
+
+            var gain = Enumerable.Repeat(8f, k).ToArray();
+            gain[7] = 1024f;
+            var source = normed ? tg.B.RmsNorm(input, tg.WF("gain", gain, k), 1e-6f) : input;
+            tg.B.Output("y", tg.B.MatMul(source, tg.W("w", DataType.BF16, new Shape(n, k), bf16)));
+            var graph = tg.B.Build();
+            using var model = CompiledModel.Compile(graph, new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 2048, ContextLength = 2048 },
+                DeviceReserveBytes = 0,
+            });
+            model.SetInput(graph.Inputs.Single(), System.Runtime.InteropServices.MemoryMarshal.AsBytes(x.AsSpan(0, rows * k)));
+            var parameters = new RunParameters();
+            parameters.Symbols["T"] = rows;
+            var cuda = model.Segments.OfType<CudaSegment>().ToArray();
+            foreach (var segment in cuda)
+            {
+                segment.Profile = true;
+                segment.ResetProfile();
+            }
+
+            model.Run(parameters);
+            foreach (var segment in cuda)
+            {
+                launches.AddRange(segment.ProfileData.Keys);
+                segment.Profile = false;
+            }
+
+            var y = new float[rows * n];
+            model.GetOutput<float>("y", y);
+            return y;
+        }
+    }
+
     [Theory]
     [InlineData("q4_k", 9, false)]
     [InlineData("q4_k", 32, false)]

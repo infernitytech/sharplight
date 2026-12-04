@@ -1,7 +1,7 @@
 # Test assets and GPU test setup
 
 Agent notes moved from CLAUDE.md (#1065). Tiny test-model artifacts, popularity sweeps (ModelSweep / ParitySweep), device selection in GPU tests, Vulkan.Tests memory. The test policy and the basics are in CLAUDE.md; asset layout in docs/handoff/README.md.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - Tiny sparse-indexer / Kimi K3 / CogVLM test models (#268): artifact `models/tiny-sparse-indexer-cases.tar.gz` (extract into `~/models`):
   `hf/` + `gguf/` of minimax-m3, glm5-next, deepseek-v32, glm-moe-dsa (dense and `-sparse`), hy-v4(-sparse), kimi-k3(-f32), kimi-k31(-shared)-f32,
