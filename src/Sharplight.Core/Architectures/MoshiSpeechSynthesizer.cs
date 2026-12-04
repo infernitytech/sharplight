@@ -75,6 +75,12 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <summary>The voice used when a request names none and the model has it (<c>run_tts.py</c>'s default).</summary>
     public const string PreferredVoice = "expresso/ex03-ex01_happy_001_channel1_334s.wav";
 
+    /// <summary>
+    /// The voice used when a request names none and the model lacks <see cref="PreferredVoice"/>: Kyutai's own Unmute voice (CC0), which the catalog installs instead of
+    /// the expresso set (CC-BY-NC, #1040).
+    /// </summary>
+    public const string FallbackVoice = "unmute-prod-website/default_voice.wav";
+
     private const string Prefix = MoshiAdapter.Architecture + ".";
     private readonly TaskModel _model;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -142,7 +148,7 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
         Machine = new MoshiTtsMachine(_textCard + 1, text.ConfigValue(MoshiAdapter.TtsSecondStreamKey, 0));
         Voices = [.. text.Attachments.Keys.Where(k => k.StartsWith(MoshiAdapter.VoicePrefix, StringComparison.Ordinal) && k.EndsWith(".f32", StringComparison.Ordinal))
             .Select(k => k[MoshiAdapter.VoicePrefix.Length..^".f32".Length]).Order(StringComparer.Ordinal)];
-        DefaultVoice = Voices.Contains(PreferredVoice) ? PreferredVoice : Voices.FirstOrDefault();
+        DefaultVoice = Voices.Contains(PreferredVoice) ? PreferredVoice : Voices.Contains(FallbackVoice) ? FallbackVoice : Voices.FirstOrDefault();
         _tables = new Lazy<MoshiStreams.Tables>(() => new MoshiStreams.Tables(model.Definition, _streams));
         _tokenizer = new Lazy<ITokenizer>(() => model.CreateTokenizer(ModelComponentRoles.Tokenizer));
         Metadata = TaskClientMetadata.For(model.Definition);
@@ -163,7 +169,7 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <summary>The steps the audio trails the text (<c>tts_config.audio_delay</c> · frame rate).</summary>
     public int DelaySteps { get; }
 
-    /// <summary>The voices shipped with the model (the release folder's <c>voices/</c> when imported).</summary>
+    /// <summary>The voices shipped with the model (the release folder's <c>voices/</c> and a <c>tts-voices</c> folder beside it when imported).</summary>
     public IReadOnlyList<string> Voices { get; }
 
     /// <summary>The voice used when a request names none, or <see langword="null"/> when the model has none.</summary>
