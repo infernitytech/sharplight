@@ -28,6 +28,20 @@ internal static partial class GgufFileName
     public static bool InAudioDirectory(string path)
         => RepoPath.Directory(path).Split('/').Any(segment => string.Equals(segment, "audio", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// Whether the file is in a speech-output directory of a chat model (openbmb's MiniCPM-o <c>tts/</c> TTS GGUF and <c>token2wav-gguf/</c> set, which the engine
+    /// pairs with the model beside them, <c>GgufImporter.FindPairedModels</c>) rather than a language model.
+    /// </summary>
+    public static bool InSpeechDirectory(string path)
+        => RepoPath.Directory(path).Split('/').Any(segment => string.Equals(segment, SpeechGeneratorDirectory, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(segment, SpeechDecoderDirectory, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>MiniCPM-o's TTS directory beside the model GGUF.</summary>
+    public const string SpeechGeneratorDirectory = "tts";
+
+    /// <summary>MiniCPM-o 4.5's token2wav GGUF set directory beside the model GGUF.</summary>
+    public const string SpeechDecoderDirectory = "token2wav-gguf";
+
     /// <summary>Whether the file name contains "audio".</summary>
     public static bool HasAudioName(string path) => RepoPath.Name(path).Contains("audio", StringComparison.OrdinalIgnoreCase);
 
