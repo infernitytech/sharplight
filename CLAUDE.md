@@ -94,6 +94,10 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
 - docs/code-style.md is binding: one type per file, braces always, no single-line scopes, C# 14 extension blocks,
   file-scoped namespaces, XML docs on public members. The mechanical rules are build errors; before committing run
   `python3 tools/check-one-type-per-file.py && python3 tools/check-single-line-scopes.py` (CI runs them too).
+- Buffer ownership (#1505, docs/api/buffers.md): a public method that allocates its result returns an owner (`PooledBuffer<T>` rented from
+  `TaskModel.BufferPool` / a registered `BufferPool`, or an `IDisposable` result), hot paths add `Span<T>` / `IBufferWriter<T>` overloads, and
+  `ReadOnlyMemory` / `Span` returns are documented borrowed views. Every public member exposing an array / `Memory` / `Span` needs a classified
+  row in docs/api/buffers/<area>.md: `python3 tools/check-buffer-ownership.py` (CI; `--update` adds new members as `?`).
 - NativeAOT (#628): every `src/` library is `IsAotCompatible`; IL2xxx / IL3xxx are build errors. Rules for AOT, the C API and
   ICU-free text (`string.Normalize` is a no-op; use `Sharplight.Text.UnicodeNormalizer`): docs/notes/native-aot.md.
 - Layering: the core stays format-agnostic (format names only in `Sharplight.Import.*`); importers stay outside `Sharplight.Core`;

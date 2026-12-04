@@ -63,6 +63,7 @@ jobs:
           python3 tools/check-one-type-per-file.py
           python3 tools/check-single-line-scopes.py
           python3 tools/check-feature-toggles.py
+          python3 tools/check-buffer-ownership.py
           python3 tools/changelog/assemble.py check
           python3 tools/changelog/check-shared-docs.py
 

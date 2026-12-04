@@ -107,12 +107,12 @@ internal static class AudioConversationApi
 
         usage?.AddOutputAudio(result.Audio.Duration);
 
-        byte[] wav = ServerAudioFiles.Wav(http, result.Audio);
+        using var wav = ServerAudioFiles.Wav(http, result.Audio);
         if (format == "wav")
         {
             http.Response.ContentType = "audio/wav";
             http.Response.ContentLength = wav.Length;
-            await http.Response.Body.WriteAsync(wav, http.RequestAborted);
+            await http.Response.Body.WriteAsync(wav.Memory, http.RequestAborted);
             return;
         }
 
@@ -128,7 +128,7 @@ internal static class AudioConversationApi
             ["words"] = words,
             ["duration"] = result.Audio.Duration.TotalSeconds,
             ["sample_rate"] = result.Audio.SampleRate,
-            ["audio"] = Convert.ToBase64String(wav),
+            ["audio"] = Convert.ToBase64String(wav.Span),
         });
     }
 

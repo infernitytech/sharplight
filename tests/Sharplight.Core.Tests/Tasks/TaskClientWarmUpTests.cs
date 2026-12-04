@@ -253,10 +253,10 @@ public class TaskClientWarmUpTests
 
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
-        public Task<ReadOnlyMemory<float>> GetProbabilitiesAsync(AudioBuffer audio, CancellationToken cancellationToken = default)
+        public Task<PooledBuffer<float>> GetProbabilitiesAsync(AudioBuffer audio, CancellationToken cancellationToken = default)
         {
             Requests.Add(audio);
-            return Task.FromResult<ReadOnlyMemory<float>>(new float[audio.FrameCount / FrameSamples]);
+            return Task.FromResult(PooledBuffer<float>.FromArray(new float[audio.FrameCount / FrameSamples]));
         }
 
         public Task<IReadOnlyList<SpeechSegment>> DetectAsync(AudioBuffer audio, VoiceActivityDetectionOptions? options = null, CancellationToken cancellationToken = default)

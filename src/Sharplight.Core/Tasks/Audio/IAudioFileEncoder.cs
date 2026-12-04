@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace Sharplight.Audio;
 
 /// <summary>
@@ -11,11 +13,19 @@ public interface IAudioFileEncoder
     /// <param name="format">The format to test.</param>
     public bool SupportsFormat(AudioEncodingFormat format);
 
-    /// <summary>Encodes audio to a byte array.</summary>
+    /// <summary>Encodes audio into a buffer the caller owns (docs/api/buffers.md), rented from the encoder's <see cref="BufferPool"/>.</summary>
     /// <param name="audio">The audio.</param>
     /// <param name="options">Format and bit rate; <see langword="null"/> selects 16-bit WAV.</param>
+    /// <returns>The encoded file; dispose it to return the buffer to the pool.</returns>
     /// <exception cref="NotSupportedException">The format or the audio's sample rate / channel count is not supported by the format.</exception>
-    public byte[] Encode(AudioBuffer audio, AudioEncodeOptions? options = null);
+    public PooledBuffer<byte> Encode(AudioBuffer audio, AudioEncodeOptions? options = null);
+
+    /// <summary>Encodes audio and appends the file to <paramref name="destination"/> (a caller-supplied buffer, a pipe writer, ...).</summary>
+    /// <param name="audio">The audio.</param>
+    /// <param name="destination">Receives the encoded file.</param>
+    /// <param name="options">Format and bit rate; <see langword="null"/> selects 16-bit WAV.</param>
+    /// <exception cref="NotSupportedException">The format or the audio's sample rate / channel count is not supported by the format.</exception>
+    public void Encode(AudioBuffer audio, IBufferWriter<byte> destination, AudioEncodeOptions? options = null);
 
     /// <summary>Encodes audio to a file, replacing it.</summary>
     /// <param name="audio">The audio.</param>

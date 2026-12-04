@@ -6,6 +6,7 @@ using Sharplight.Audio;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services;
+using Sharplight.Studio.Services.Audio;
 using Sharplight.Studio.Services.Pages;
 using Sharplight.Studio.Services.Platform;
 using Sharplight.Studio.Services.Runtime;
@@ -542,7 +543,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                     music = await GenerateAsync(lease.Client.GenerateStreamingAsync(request, settings.MusicOptions, context.CancellationToken), context).ConfigureAwait(false);
                 }
 
-                byte[] stored = Services.Encoder.Encode(music);
+                byte[] stored = Services.Encoder.EncodeToArray(music);
                 files = new Dictionary<string, byte[]> { [MusicName] = stored };
                 musicFile = MusicName;
                 metadata["length"] = $"{music.Duration.TotalSeconds:0.0} s at {music.SampleRate / 1000.0:0.#} kHz";
@@ -568,7 +569,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                 stems = [];
                 foreach (var stem in separated)
                 {
-                    byte[] stored = Services.Encoder.Encode(stem.Audio);
+                    byte[] stored = Services.Encoder.EncodeToArray(stem.Audio);
                     string file = $"stem-{stem.Name}.wav";
                     files[file] = stored;
                     stems.Add((stem.Name, file));
@@ -583,7 +584,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                 var codes = await lease.Client.EncodeAsync(audio!, settings.Codec, context.CancellationToken).ConfigureAwait(false);
                 context.Report(null, "Decoding");
                 var decoded = await DecodeInVoiceAsync(lease.Client, codes, codecVoice, context.CancellationToken).ConfigureAwait(false);
-                byte[] stored = Services.Encoder.Encode(decoded);
+                byte[] stored = Services.Encoder.EncodeToArray(decoded);
                 files = new Dictionary<string, byte[]> { [AudioName] = stored };
                 var input = audio!.ConvertTo(lease.Client.SampleRate, 1).Samples.Span;
                 var output = decoded.ToMono().Samples.Span;

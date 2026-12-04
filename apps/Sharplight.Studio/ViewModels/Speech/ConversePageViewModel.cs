@@ -760,7 +760,7 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
 
     private static string Summary(IReadOnlyDictionary<string, string> metadata) => string.Join(" · ", metadata.Where(pair => pair.Key != "mode").Select(pair => $"{pair.Key}: {pair.Value}"));
 
-    private byte[] Wav(AudioBuffer audio) => Services.Encoder.Encode(audio);
+    private byte[] Wav(AudioBuffer audio) => Services.Encoder.EncodeToArray(audio);
 
     /// <summary>The model's text as one string (the pieces carry their own spaces).</summary>
     private static string Text(IReadOnlyList<SpeechConversationText> words) => string.Concat(words.Select(word => word.Text)).Trim();

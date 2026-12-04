@@ -172,7 +172,8 @@ internal static class ChatAudioOutput
         string data;
         if (speaker.Format == "wav")
         {
-            data = Convert.ToBase64String(speaker.Encoder.Encode(mono));
+            using var wav = speaker.Encoder.Encode(mono);
+            data = Convert.ToBase64String(wav.Span);
         }
         else
         {
