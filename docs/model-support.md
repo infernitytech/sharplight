@@ -7050,6 +7050,14 @@ largest logit; `predict_entities` at thresholds 0.5 / 0.3, flat and nested: the 
 | urchade/gliner_large-v2.1 (DeBERTa-v3-large; #833) | 1.7e-6 | | |
 | tiny random token-level (LSTM, projection 32 → 24; also as `.slm`; #831) | 6.5e-7 | 4.4e-4 | 4.4e-4 |
 | knowledgator/gliner-multitask-large-v0.5 (token-level, DeBERTa-v3-large, tokenizer in the model folder; #831) | 1.8e-6 | 4.0e-4 | 3.8e-4 |
+| knowledgator/gliner-multitask-v1.0 (token-level, DeBERTa-v2-xlarge with its ConvLayer, tokenizer in the model folder; #1017) | 4.0e-6 | | |
+
+Metal (#1017, Apple M6, `SHARPLIGHT_TEST_PROVIDER=metal`, the `vulkan` rows of GlinerTests): every logits, entities and batch row of the
+models on the Mac mini passes. Logits: tiny random 1.2e-3, `embed_ent_token` false 7.1e-3, gliner_small-v2.1 4.7e-4, gliner_medium-v2.1
+7.1e-4, gliner_large-v2.1 4.1e-4, tiny random token-level 3.9e-4, gliner-multitask-large-v0.5 3.5e-4, gliner-multitask-v1.0 2.8e-4, tiny
+random bi-encoder 5.6e-3 (type embeddings 6.0e-4). Both multitask models are verified catalog entries (#1017) that install
+`gliner_config.json`, `pytorch_model.bin`, `tokenizer.json` and `tokenizer_config.json` (no backbone companion; the test passes with only
+those four files in the folder).
 
 GPU rows (#831 review, RTX 4090 Vulkan): the token logits of both token-level models match, and so do multitask-large-v0.5's entities. The tiny
 token model's types score within ~1e-4 of each other for every word (Funchal: person 0.53404, location 0.53395), so a GPU may label such a span
