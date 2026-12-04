@@ -1714,15 +1714,17 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Blocks per SM of the hand-written CUDA decode kernel at head size 64 (4 warps, 112-116 registers: 4 resident per SM) from which
-    /// launches run one key range per row and skip the combine launch (#713, benchmarks.md §307). With two or more blocks per SM the
-    /// kernel already reads the cache at the device's bandwidth and more key ranges add nothing (RTX PRO 4500, Llama-3.2-1B's shape, 12-32
-    /// rows at 4096 / 16384 keys: 762-810 GB/s with 1-8 ranges), while the combine launch costs ~12 µs per layer at 64 rows: Llama-3.2-1B
-    /// at 32 / 64 sequences x 4096 keys (4 / 2 ranges before) 8.62 / 15.07 → 8.48 / 14.83 ms per step. On the RTX PRO 6000 (188 SMs: from
-    /// 47 rows of Llama-3.2-1B) 64 sequences is where <c>decode</c> with the fused combine beat the native kernel by 2-10 % (§294). Not at
-    /// head size 128 (Qwen3-0.6B, 32 sequences: one range 20.83 → 21.2 ms; its 256 blocks are just over one wave of resident blocks there,
-    /// and at 64 sequences the PTX split target already gives one range).
+    /// launches run one key range per row and skip the combine launch (#713, benchmarks.md §307; one instead of two since #896, §307.1).
+    /// From one block per SM the kernel already reads the cache at the device's bandwidth and more key ranges add nothing or lose (RTX
+    /// 4090, Llama-3.2-1B's shape, 12-64 rows at 4096 / 16384 keys: one range 892-932 GB/s, the fastest or within 2 %; RTX PRO 4500,
+    /// 12-32 rows: 762-810 GB/s with 1-8 ranges), while the combine launch costs ~6-12 µs per layer: Llama-3.2-1B at 16 / 24 / 32 / 64
+    /// sequences x 4096 keys on the RTX 4090, split → one range: 4.57 / 6.60 / 7.72 / 12.58 → 4.46 / 6.48 / 7.59 / 12.38 ms per step, ahead of
+    /// <c>decode</c> with the fused combine (7.73 / 12.54 at 32 / 64). On the RTX PRO 6000 (188 SMs: from 24 rows of Llama-3.2-1B) 64
+    /// sequences is where the fused combine beat the native kernel by 2-10 % (§294), not re-measured yet (#1401). Not at head size 128
+    /// (Qwen3-0.6B, 32 sequences: one range 20.83 → 21.2 ms; its 256 blocks are just over one wave of resident blocks there, and at 64
+    /// sequences the PTX split target already gives one range).
     /// </summary>
-    private const int NativeDecodeOneRangeBlocksPerSm = 2;
+    private const int NativeDecodeOneRangeBlocksPerSm = 1;
 
     /// <summary>
     /// The kernel of <paramref name="decode"/>'s decode rows for the macros <paramref name="macros"/>: its tensor-core <c>fa_mqa</c> form, the
