@@ -33201,6 +33201,56 @@ head size 64, f16 and f8e4m3_b32 caches: one range per row from the rule, the du
 between them split), Sharplight.Cuda.Tests 193 passed / 5 skipped (`CudaDeviceLossGpuTests.StickyError_InAChildProcess` needs `DOTNET_ROOT`
 for its child process on 68a2a82ba96a; passes with it).
 
+### 307.1 The one-key-range rule on the RTX 4090: one block per SM instead of two (#896) (RTX 4090, CUDA) (2026-12-04)
+
+#896 was meant to confirm the rule on the RTX PRO 6000 (188 SMs), where §294's loss to the fused combine happened. It ran on fedora-ws
+instead: one RTX 4090 (128 SMs, Ada, ~1 TB/s, 72 MB L2), driver 610.57.04, the other GPU busy with another agent's run. The RTX PRO 6000
+is still not measured (follow-up issue #1401). Llama-3.2-1B-Instruct Q8_0 was converted from the HF checkpoint with llama.cpp's
+`convert_hf_to_gguf.py --outtype q8_0` (`~/models/gguf/Llama-3.2-1B/`). Raw data: [`bench/results/s896`](../bench/results/s896)
+(`run.sh`; `rounds.txt` the issue's three arms, `thresholds.txt` / `small-rows.txt` `SHARPLIGHT_ATTN_DECODE_ONE_RANGE` = 1 / 3,
+`harness-d64-rtx4090.txt` the kernel alone).
+
+**The issue's A/B** (BatchBench `--slots 64 --ctx 4608 --depth 4096 --modes greedy --reps 60`, wall ms min / median, three alternating
+rounds; the rows are the range over the rounds). On 128 SMs the rule's two blocks per SM (256 workgroups) apply from 32 rows:
+
+| sequences | default (one range) | `ONE_RANGE=0` | `FUSED_NATIVE=1` |
+|---|---|---|---|
+| 32 | 7.59 / 7.62-7.63 | 7.71-7.72 / 7.74-7.75 | 7.73-7.74 / 7.76-7.77 |
+| 64 | 12.38 / 12.45-12.46 | 12.58-12.59 / 12.65 | 12.54-12.55 / 12.60-12.61 |
+
+With the combine (`ONE_RANGE=0`), 64 sequences here also lose to the fused combine (+0.3 %), the same direction as §294 on the RTX PRO
+6000, though much smaller. One range removes the 16 combine launches (390 → 374 launches per step) and beats both arms: -1.6 % against
+the split and -1.3 % against fused at 64 sequences, -1.7 % / -1.9 % at 32.
+
+**Threshold.** The kernel alone (`bench/results/s713/harness.sh` with `ARCH=sm_89`, paged f16 cache, Llama-3.2-1B's shape) reads the
+cache at 892-932 GB/s with **one** range from 12 rows (96 blocks, 0.75 per SM) to 64 rows at 4096 and 16384 keys. That is the fastest
+range count at every one of those points except 64 x 16384 and 8 x 16384, where 2 ranges are faster by 0.2 % / 2 %. More ranges read
+slower: at 4096 keys, 8 ranges are 4-11 % slower. Only 8 rows x 4096 keys gains from splitting (46 → 23 µs with 4 ranges, mostly from L2).
+The RTX PRO 4500's harness data of §307 at 12-20 rows show one range within 3.5 µs of the best (12 x 4096) or tied, which is less than a
+combine launch. So the rule now starts at **one** block per SM (`NativeDecodeOneRangeBlocksPerSm` 2 → 1): from 16 rows of Llama-3.2-1B
+on the RTX 4090, 11 on the RTX PRO 4500 and 24 on the RTX PRO 6000. End to end on the RTX 4090 (three rounds of `small-rows.txt`, two of
+`thresholds.txt`; wall ms min):
+
+| sequences | blocks / SM | `ONE_RANGE=2` (before) | `=1` (now) | `=3` |
+|---|---|---|---|---|
+| 8 | 0.5 | 3.14-3.16 | 3.15-3.16 | |
+| 12 | 0.75 | 3.90-3.91 | 3.90-3.91 | |
+| 16 | 1 | 4.52-4.57 | 4.42-4.46 (-2.4 %) | 4.53 |
+| 20 | 1.25 | 5.90-5.91 | 5.80-5.81 (-1.7 %) | |
+| 24 | 1.5 | 6.59-6.60 | 6.48-6.49 (-1.8 %) | |
+| 32 | 2 | 7.61-7.62 | 7.61-7.62 | 7.76 |
+| 48 | 3 | 9.85-9.86 | 9.85 | 9.85 |
+| 64 | 4 | 12.52-12.53 | 12.52-12.53 | 12.52-12.53 |
+
+(The 64-row cells of `thresholds.txt` ran at 12.52 against 12.38 in `rounds.txt` a minute earlier, in every arm, probably from clocks.)
+Below one block per SM the rule does not apply, and 8 / 12 rows are unchanged. Three blocks per SM only lose 32 sequences. Lower thresholds
+than one block per SM were not tried end to end: the harness's 12-row point gains nothing from one range (0.1128 vs 0.1137 ms), and below
+that splitting wins.
+
+After the change (`bench/results/s896/after.txt`, default arm): wall ms min of two alternating rounds against `ONE_RANGE=2`: 16 sequences 4.52-4.53 → 4.42 (-2.3 %), 24 6.49-6.50 → 6.39-6.40 (-1.5 %), 32 7.67 → 7.67 and 64 12.47 → 12.46-12.47 (unchanged: one range under both thresholds).
+
+Tests (CUDA, `SHARPLIGHT_TEST_PROVIDER=cuda`, RTX 4090): `Sharplight.Vulkan.Tests -class RowInvarianceTests -class PagedAttentionTests` 500 / 500 passed (including `ManySequencesLongContextsDecode`: its 64-row steps run one range, its 8-row steps (64 workgroups) still split).
+
 ## 308. Chunked scan plans of §229 checked on 188 SMs, CUDA and Vulkan (#556): state plans and segments are the best measured everywhere; 16-column state plans take the register split on Blackwell Vulkan (`delta_chunk_state` granite-4.0-h-350m T = 2048 / 8192 163.8 → 143.4 / 702.5 → 600.1 µs, Qwen3.5-0.8B 198.6 → 188.4 / 824.3 → 789.5 µs), SSD prep threshold 3/4 → 3/5 of the compute units (CUDA T = 2048 32.1 → 27.2 µs) (RTX PRO 6000 Blackwell Max-Q, CUDA and Vulkan) (2026-12-02)
 
 Follow-up of §256 (82 SMs, CUDA only) for #422's compute-unit rules in `GraphLowerer.DeltaChunk.cs`. Host: fedora-blackwell, one RTX PRO 6000

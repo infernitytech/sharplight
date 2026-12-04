@@ -119,7 +119,7 @@ public sealed class PagedAttentionTests
 
     /// <summary>
     /// Decode rows of 64 sequences of 520-620 keys at head size 64 with 8 workgroups per row (Llama-3.2-1B's 32 / 8 heads): on CUDA the
-    /// hand-written decode kernel runs one key range per row there (at least two blocks per SM, <c>DEC_ONE_RANGE_WG</c>, #713) where its
+    /// hand-written decode kernel runs one key range per row there (at least one block per SM, <c>DEC_ONE_RANGE_WG</c>, #713 / #896) where its
     /// split rule alone gives two ranges and the combine; also the rows of 8 sequences (several ranges).
     /// </summary>
     [Theory]
