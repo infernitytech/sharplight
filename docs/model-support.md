@@ -2748,13 +2748,28 @@ Parity (`Streaming_tokens_match_the_reference`, CPU; reference from `make_minicp
 - Greedy tokens equal 252 of 252; teacher-forced choices 255 of 255.
 - Each chunk's first logits are within 2.4e-4 relative RMS.
 
-Time to first audio (`Chat_answer_is_spoken_in_the_models_own_voice`, Mac mini M6 CPU, shared with other jobs; a 23-token answer after a warm-up answer):
-- Streaming: 5.9-6.0 s, with the text done after 2.5-3.0 s.
-- After the whole text: 6.1 s, with the text done after 1.8 s.
-- On the CPU, TTS plus token2wav's first chunk (25 tokens) costs about 3.5-4 s in both modes. That dominates for short answers; the saving grows with the
-  answer's length (every text token after the first chunk). Running the TTS on the CPU at the same time as the LLM slows the text.
+Time to first audio (#1207, docs/benchmarks/1207.md; `Chat_answer_is_spoken_in_the_models_own_voice(streaming, gpu)`). Mac mini M6, all models on the
+device under test, a 70-token answer after a warm-up answer, times from the submit:
 
-Not done yet: GPU runs of the token parity and the time-to-first-audio measurement on a GPU.
+| Device | Streaming | After the whole text |
+|---|---|---|
+| Metal | 2.07-2.14 s (text done at 2.9 s) | 3.01-3.07 s (text done at 2.55 s) |
+| CPU | 6.53-6.75 s (text done at 11-15 s) | 8.21-8.24 s (text done at 4.9 s) |
+
+Where the first chunk's time goes (`First_audio_chunk_breakdown(gpu)`, each part on its own):
+- **TTS:** 25 tokens from the first 10-token text chunk take 0.1 s on Metal (12 ms prefill, 3.5-4 ms per step) and 0.2-0.3 s on the CPU.
+- **token2wav's first chunk** (25 + 3 tokens; flow = encoder + 5 steps of two estimator passes, then HiFT): 0.14-0.18 + 0.04 s on Metal,
+  1.2-1.4 + 1.0-1.1 s on the CPU. So on the CPU token2wav dominates (90 %). It decodes 1 s of audio in about 2.7 s there, so the CPU voice falls behind.
+- **Inside a streaming answer on Metal**, the TTS and token2wav share the GPU with the LLM's decode steps. 25 TTS tokens take 0.9 s instead of 0.1 s,
+  and the first chunk takes 0.6-0.7 s instead of 0.2 s. That contention, not the models, sets the 2.1 s.
+- **`MiniCpmoChatSpeech` lets the TTS run at most one chunk (25 tokens) ahead of token2wav** (`lead`, `DefaultLead`; 0 = unbounded, the earlier behavior).
+  Before, it generated the whole answer while token2wav decoded its first chunk on the same device. CPU after the text: 9.3 → 8.2 s; no change when streaming.
+- **Smaller first chunks:** 15 + 3 tokens would cut the CPU's first chunk from 2.4-2.8 s to 1.6-1.7 s (0.6 s of audio), and 10 + 3 to 1.1-1.2 s
+  (0.4 s). On Metal the gain is only 0.03-0.1 s, and the CPU cannot keep up after the first chunk anyway, so the chunk size stays MiniCPM-o's 25.
+- **Memory:** on the 16 GB Mac the test runs the engine text only with a 2,048-token KV cache, and whisper on the CPU. With the default (whole-context)
+  KV cache the machine swapped, token2wav's flow took 0.8-2.2 s per chunk, and the first audio after the text came at 3.5-4.0 s.
+
+Not done yet: the greedy and streaming token parity on a GPU (those tests open the CPU).
 
 ### 12.7 MiniCPM-o 2.6 TTS: ChatTTS decoder + Vocos (2026-12-03, #995)
 

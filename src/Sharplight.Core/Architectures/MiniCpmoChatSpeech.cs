@@ -24,6 +24,7 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
     private readonly CancellationToken _lifetime;
     private readonly VoiceLibrary? _library;
     private readonly bool _streaming;
+    private readonly int _lead;
     private readonly Lock _gate = new();
     private Task<Loaded>? _loadTask;
     private bool _disposed;
@@ -36,15 +37,28 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
     /// <see langword="null"/> to keep them in memory.
     /// </param>
     /// <param name="streaming">Whether answers are spoken while their text is generated (the streaming mode); false speaks each answer after its whole text.</param>
+    /// <param name="lead">
+    /// How many speech tokens the TTS model may run ahead of token2wav (<see cref="DefaultLead"/>; 0 = unbounded). The TTS model generates tokens far faster
+    /// than token2wav decodes them, and both share the device: unbounded, it keeps stepping through token2wav's first chunk and delays the first audio (#1207).
+    /// </param>
     public MiniCpmoChatSpeech(
-        Func<CancellationToken, (TaskModel Generator, TaskModel Decoder)> load, CancellationToken lifetime, VoiceLibrary? library = null, bool streaming = true)
+        Func<CancellationToken, (TaskModel Generator, TaskModel Decoder)> load, CancellationToken lifetime, VoiceLibrary? library = null, bool streaming = true,
+        int lead = DefaultLead)
     {
         ArgumentNullException.ThrowIfNull(load);
+        ArgumentOutOfRangeException.ThrowIfNegative(lead);
         _load = load;
         _lifetime = lifetime;
         _library = library;
         _streaming = streaming;
+        _lead = lead;
     }
+
+    /// <summary>
+    /// The speech tokens the TTS model may produce ahead of token2wav by default: one chunk (<see cref="MiniCpmoToken2Wav.ChunkTokens"/>), so the next chunk is
+    /// ready when token2wav finishes one, and the TTS model waits instead of competing with token2wav for the device.
+    /// </summary>
+    public const int DefaultLead = MiniCpmoToken2Wav.ChunkTokens;
 
     /// <inheritdoc/>
     public string DefaultVoice => MiniCpmoToken2Wav.DefaultVoice;
@@ -118,8 +132,8 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
         }
 
         return _streaming
-            ? new ChatSpokenAnswer(voice, loaded.Decoder.SampleRate, s_templateContext, ["<|tts_eos|>"], (stream, ct) => SpeakStreamingAsync(loaded, cache, stream, ct))
-            : new ChatSpokenAnswer(voice, loaded.Decoder.SampleRate, s_templateContext, ["<|tts_eos|>"], (rows, ct) => SpeakAsync(loaded, cache, rows.Tokens, rows.Hidden, ct));
+            ? new ChatSpokenAnswer(voice, loaded.Decoder.SampleRate, s_templateContext, ["<|tts_eos|>"], (stream, ct) => SpeakStreamingAsync(loaded, cache, _lead, stream, ct))
+            : new ChatSpokenAnswer(voice, loaded.Decoder.SampleRate, s_templateContext, ["<|tts_eos|>"], (rows, ct) => SpeakAsync(loaded, cache, _lead, rows.Tokens, rows.Hidden, ct));
     }
 
     /// <inheritdoc/>
@@ -151,17 +165,19 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
     /// The audio of an answer: the TTS model's tokens (seeded by nothing: the release's sampling) stream into token2wav through a channel, with the silence prefix
     /// MiniCPM-o puts before each turn's tokens.
     /// </summary>
-    private static IAsyncEnumerable<AudioBuffer> SpeakAsync(Loaded loaded, MiniCpmoToken2WavVoice voice, int[] tokens, float[] hidden, CancellationToken cancellationToken)
-        => DecodeAsync(loaded, voice, produced => loaded.Generator.SpeechTokens(loaded.Generator.Condition(tokens, hidden), loaded.Generator.DefaultSampling,
-            cancellationToken: cancellationToken, produced: produced), cancellationToken);
+    private static IAsyncEnumerable<AudioBuffer> SpeakAsync(
+        Loaded loaded, MiniCpmoToken2WavVoice voice, int lead, int[] tokens, float[] hidden, CancellationToken cancellationToken)
+        => DecodeAsync(loaded, voice, lead, (produced, ct) => loaded.Generator.SpeechTokens(loaded.Generator.Condition(tokens, hidden), loaded.Generator.DefaultSampling,
+            cancellationToken: ct, produced: produced), cancellationToken);
 
     /// <summary>
     /// The audio of an answer in the streaming mode: the answer's final rows go to the TTS model in text chunks as the language model produces them (the thread
     /// waits for each), and its tokens stream into token2wav.
     /// </summary>
-    private static IAsyncEnumerable<AudioBuffer> SpeakStreamingAsync(Loaded loaded, MiniCpmoToken2WavVoice voice, ChatAnswerStream stream, CancellationToken cancellationToken)
-        => DecodeAsync(loaded, voice, produced => loaded.Generator.StreamSpeechTokens(TextChunks(stream, cancellationToken), loaded.Generator.DefaultSampling,
-            cancellationToken: cancellationToken, produced: produced), cancellationToken);
+    private static IAsyncEnumerable<AudioBuffer> SpeakStreamingAsync(
+        Loaded loaded, MiniCpmoToken2WavVoice voice, int lead, ChatAnswerStream stream, CancellationToken cancellationToken)
+        => DecodeAsync(loaded, voice, lead, (produced, ct) => loaded.Generator.StreamSpeechTokens(TextChunks(stream, ct), loaded.Generator.DefaultSampling,
+            cancellationToken: ct, produced: produced), cancellationToken);
 
     private static IEnumerable<(int[] Tokens, float[] Hidden, bool Last)> TextChunks(ChatAnswerStream stream, CancellationToken cancellationToken)
     {
@@ -175,22 +191,39 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
         }
     }
 
-    /// <summary>Runs <paramref name="generate"/> (which reports each speech token) on a worker thread and decodes its tokens, after the silence prefix, as they come.</summary>
-    private static async IAsyncEnumerable<AudioBuffer> DecodeAsync(Loaded loaded, MiniCpmoToken2WavVoice voice, Action<Action<int>> generate, [EnumeratorCancellation] CancellationToken cancellationToken)
+    /// <summary>
+    /// Runs <paramref name="generate"/> (which reports each speech token) on a worker thread and decodes its tokens, after the silence prefix, as they come. With a
+    /// <paramref name="lead"/> the worker waits while that many tokens wait for token2wav (which takes them between its chunks).
+    /// </summary>
+    private static async IAsyncEnumerable<AudioBuffer> DecodeAsync(Loaded loaded, MiniCpmoToken2WavVoice voice, int lead, Action<Action<int>, CancellationToken> generate,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var codes = Channel.CreateUnbounded<int>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
         var tts = loaded.Generator;
-        // A thread of its own: in the streaming mode it waits for the language model's text between chunks.
+        var prefix = tts.WithSilence([]);
+        var codes = lead == 0 ? Channel.CreateUnbounded<int>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true })
+            : Channel.CreateBounded<int>(new BoundedChannelOptions(Math.Max(lead, prefix.Length)) { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });
+        // Stops a worker waiting on a full channel when the decoding ends early (a failure, or the reader stops).
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var token = stop.Token;
+        // A thread of its own: in the streaming mode it waits for the language model's text between chunks, and for token2wav with a lead.
         var producer = Task.Factory.StartNew(() =>
         {
+            void Write(int code)
+            {
+                if (!codes.Writer.TryWrite(code))
+                {
+                    codes.Writer.WriteAsync(code, token).AsTask().GetAwaiter().GetResult();
+                }
+            }
+
             try
             {
-                foreach (int silence in tts.WithSilence([]))
+                foreach (int silence in prefix)
                 {
-                    codes.Writer.TryWrite(silence);
+                    Write(silence);
                 }
 
-                generate(t => codes.Writer.TryWrite(t));
+                generate(Write, token);
                 codes.Writer.TryComplete();
             }
             catch (Exception e)
@@ -207,6 +240,7 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
         }
         finally
         {
+            await stop.CancelAsync().ConfigureAwait(false);
             await producer.ConfigureAwait(false);
         }
     }
