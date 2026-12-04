@@ -2272,6 +2272,271 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_generate_audio
                                                                                  const sharplight_audio_generation_options *options,
                                                                                  sharplight_audio_result **result, char **error);
 
+/* ---- Vision (docs/c-api.md, "Vision") ------------------------------------------------------------------------------------- */
+
+/* Flags of sharplight_vision_options. */
+enum {
+    SHARPLIGHT_VISION_SCORE_THRESHOLD = 1u,     /* object detection: `score_threshold` is set (else 0.5) */
+    SHARPLIGHT_VISION_NO_NORMALIZE = 2u,        /* image / text embeddings: the raw vectors instead of unit length */
+    SHARPLIGHT_VISION_NO_MASKS = 4u,            /* object detection: no instance masks (models that predict them) */
+    SHARPLIGHT_VISION_CLASS_AGNOSTIC_NMS = 8u,  /* object detection: non-maximum suppression across classes */
+    SHARPLIGHT_VISION_MODEL_SIZE = 16u,         /* depth, semantic segmentation: the map at the model's output size, not the image's */
+    SHARPLIGHT_VISION_LOGITS = 32u,             /* semantic segmentation: also the class scores (logits) */
+    SHARPLIGHT_VISION_SINGLE_MASK = 64u         /* promptable segmentation: one mask instead of several candidates */
+};
+
+/*
+ * Options of the vision functions; each reads the fields of its task and ignores the others. Initialize with
+ * SHARPLIGHT_VISION_OPTIONS_INIT; 0 / NULL = the default.
+ */
+typedef struct sharplight_vision_options {
+    uint32_t struct_size;    /* sizeof(sharplight_vision_options) */
+    uint32_t flags;          /* SHARPLIGHT_VISION_* */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    const char *mode;        /* OCR: one of the model's modes (e.g. "ocr", "table"); NULL = its default */
+    const char *input;       /* OCR: the mode's text input (a question, a region), for modes that take one; NULL = none */
+    int32_t top_k;           /* image classification: the best k labels; 0 = 5, -1 = every label */
+    int32_t max_detections;  /* object detection: at most this many objects, best first; 0 = 100, -1 = no limit */
+    float score_threshold;   /* object detection, with SHARPLIGHT_VISION_SCORE_THRESHOLD: the lowest score kept (0..1) */
+    float nms_iou;           /* object detection: non-maximum suppression IoU threshold (0..1); 0 = the model's default */
+    int32_t max_tokens;      /* OCR: most tokens of generated text per image or region; 0 = 128 */
+    int32_t tile_size;       /* image upscaling: tile edge in input pixels (bounds memory); 0 = 192 */
+    int32_t tile_padding;    /* image upscaling: overlap around each tile; 0 = 16, -1 = none */
+    uint32_t reserved;       /* 0 */
+} sharplight_vision_options;
+
+#define SHARPLIGHT_VISION_OPTIONS_INIT { (uint32_t)sizeof(sharplight_vision_options), 0, NULL, NULL, NULL, 0, 0, 0.0f, 0.0f, 0, 0, 0, 0 }
+
+/* The result of sharplight_model_classify_image(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_image_classification_result {
+    uint32_t struct_size;
+    uint32_t label_size;  /* stride of `labels`: use sharplight_image_label_at(), never plain indexing */
+    size_t label_count;
+    double total_ms;      /* the whole call */
+    const sharplight_label_score *labels; /* best first; NULL when there are none */
+} sharplight_image_classification_result;
+
+static inline const sharplight_label_score *sharplight_image_label_at(const sharplight_image_classification_result *result, size_t index) {
+    return (const sharplight_label_score *)((const char *)result->labels + index * result->label_size);
+}
+
+/*
+ * Classifies an image. Without candidates (`candidates` NULL, `candidate_count` 0) on a loaded image classification model (created with task
+ * "image-classification": ViT, ResNet, ConvNeXt, ...), scored over the model's labels. With `candidate_count` candidate labels (UTF-8, e.g.
+ * "a photo of a cat") on a loaded image embedding model with a text side (task "image-embedding": CLIP, SigLIP): zero-shot classification
+ * over the candidates, `index` = the candidate's index. SHARPLIGHT_ERROR_INVALID_STATE when the model is not loaded,
+ * SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model. Any number of threads may call the vision functions at once (a model runs
+ * one request at a time). `options` may be NULL. Cancelling ends it soon (SHARPLIGHT_ERROR_CANCELLED).
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_classify_image(sharplight_model *model, const sharplight_image *image,
+                                                                                 const char *const *candidates, size_t candidate_count,
+                                                                                 const sharplight_vision_options *options,
+                                                                                 sharplight_image_classification_result **result, char **error);
+
+/*
+ * Embeds `count` images on a loaded image embedding model (created with task "image-embedding": CLIP, SigLIP, DINOv2, ...), into a
+ * sharplight_embedding_result (embedding i belongs to images[i]; total_tokens and token_counts are 0). Unit length unless
+ * SHARPLIGHT_VISION_NO_NORMALIZE. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_embed_images(sharplight_model *model, const sharplight_image *const *images,
+                                                                               size_t count, const sharplight_vision_options *options,
+                                                                               sharplight_embedding_result **result, char **error);
+
+/*
+ * Embeds `count` texts (UTF-8) with the text side of a loaded image embedding model (CLIP, SigLIP; SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for
+ * image-only models like DINOv2), in the space of its image embeddings: compare them by dot product for text-to-image search.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_embed_image_texts(sharplight_model *model, const char *const *texts, size_t count,
+                                                                                    const sharplight_vision_options *options,
+                                                                                    sharplight_embedding_result **result, char **error);
+
+/* One object found by sharplight_model_detect_objects(). Read only fields below struct_size. */
+typedef struct sharplight_detected_object {
+    uint32_t struct_size;
+    int32_t class_index;   /* the class's index in the model's label list */
+    float score;           /* confidence, 0..1 */
+    float x;               /* the box in pixels of the input image: left edge */
+    float y;               /* top edge */
+    float width;
+    float height;
+    int32_t reading_order; /* document layout models: the region's place in reading order; -1 = none */
+    const char *label;
+    sharplight_image mask; /* the instance mask (SHARPLIGHT_PIXEL_GRAY8, 255 inside, input image size), models that predict one; else pixels NULL */
+} sharplight_detected_object;
+
+/* The result of sharplight_model_detect_objects(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_detection_result {
+    uint32_t struct_size;
+    uint32_t object_size; /* stride of `objects`: use sharplight_detected_object_at(), never plain indexing */
+    size_t object_count;
+    double total_ms;      /* the whole call */
+    const sharplight_detected_object *objects; /* best first; NULL when there are none */
+} sharplight_detection_result;
+
+static inline const sharplight_detected_object *sharplight_detected_object_at(const sharplight_detection_result *result, size_t index) {
+    return (const sharplight_detected_object *)((const char *)result->objects + index * result->object_size);
+}
+
+/*
+ * Finds the objects in an image on a loaded object detection model (created with task "object-detection": DETR, RT-DETR, YOLOS, layout
+ * detectors). `options` may be NULL: scores of 0.5 and up, at most 100 objects, masks when the model predicts them.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_detect_objects(sharplight_model *model, const sharplight_image *image,
+                                                                                 const sharplight_vision_options *options,
+                                                                                 sharplight_detection_result **result, char **error);
+
+/* The result of sharplight_model_estimate_depth(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_depth_result {
+    uint32_t struct_size;
+    int32_t width;         /* of the map: the input image's, or the model's output with SHARPLIGHT_VISION_MODEL_SIZE */
+    int32_t height;
+    float min;             /* the smallest value of the map */
+    float max;             /* the largest value */
+    uint32_t reserved;
+    double total_ms;       /* the whole call */
+    const float *values;   /* width * height values, row-major: relative depth / disparity (larger = nearer) or metric depth in
+                              meters, as the model predicts */
+} sharplight_depth_result;
+
+/* Estimates the depth of every pixel of an image on a loaded depth estimation model (task "depth-estimation": Depth Anything, DPT). */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_estimate_depth(sharplight_model *model, const sharplight_image *image,
+                                                                                 const sharplight_vision_options *options,
+                                                                                 sharplight_depth_result **result, char **error);
+
+/* One point of a sharplight_segment_prompt, in pixels of the image. A fixed layout (an array element): it never grows. */
+typedef struct sharplight_segment_point {
+    float x;
+    float y;
+    int32_t positive;   /* 1 = on the object, 0 = background (not on it) */
+    uint32_t reserved;  /* 0 */
+} sharplight_segment_point;
+
+/* Flags of sharplight_segment_prompt. */
+enum {
+    SHARPLIGHT_SEGMENT_BOX = 1u /* box_x1 .. box_y2 hold a box around the object */
+};
+
+/* What to segment: points and / or a box (at least one). Initialize with SHARPLIGHT_SEGMENT_PROMPT_INIT. */
+typedef struct sharplight_segment_prompt {
+    uint32_t struct_size;  /* sizeof(sharplight_segment_prompt) */
+    uint32_t flags;        /* SHARPLIGHT_SEGMENT_* */
+    const sharplight_segment_point *points; /* point_count points (copied); NULL when there are none */
+    size_t point_count;
+    float box_x1;          /* with SHARPLIGHT_SEGMENT_BOX: left, top, right, bottom in pixels of the image */
+    float box_y1;
+    float box_x2;
+    float box_y2;
+} sharplight_segment_prompt;
+
+#define SHARPLIGHT_SEGMENT_PROMPT_INIT { (uint32_t)sizeof(sharplight_segment_prompt), 0, NULL, 0, 0.0f, 0.0f, 0.0f, 0.0f }
+
+/* One candidate mask of a promptable segmentation. Read only fields below struct_size. */
+typedef struct sharplight_segment_mask {
+    uint32_t struct_size;
+    float score;           /* the model's predicted IoU of the mask, 0..1 */
+    uint64_t area;         /* pixels inside the object */
+    sharplight_image mask; /* SHARPLIGHT_PIXEL_GRAY8 at the input image's size: 255 inside the object, 0 outside */
+} sharplight_segment_mask;
+
+/* The result of sharplight_model_segment_image(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_segmentation_result {
+    uint32_t struct_size;
+    uint32_t mask_size;   /* stride of `masks`: use sharplight_segment_mask_at(), never plain indexing */
+    size_t mask_count;
+    double total_ms;      /* the whole call */
+    float object_score;   /* the model's logit that the prompt hits an object at all (above 0: likely) */
+    uint32_t reserved;
+    const sharplight_segment_mask *masks; /* best (highest score) first */
+} sharplight_segmentation_result;
+
+static inline const sharplight_segment_mask *sharplight_segment_mask_at(const sharplight_segmentation_result *result, size_t index) {
+    return (const sharplight_segment_mask *)((const char *)result->masks + index * result->mask_size);
+}
+
+/*
+ * Segments the object a prompt points at on a loaded promptable segmentation model (created with task "image-segmentation": SAM 2). Each
+ * call encodes the image again. Several candidate masks unless SHARPLIGHT_VISION_SINGLE_MASK.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_segment_image(sharplight_model *model, const sharplight_image *image,
+                                                                                const sharplight_segment_prompt *prompt,
+                                                                                const sharplight_vision_options *options,
+                                                                                sharplight_segmentation_result **result, char **error);
+
+/* The result of sharplight_model_segment_semantic(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_semantic_result {
+    uint32_t struct_size;
+    int32_t width;               /* of the class map: the input image's, or the model's output with SHARPLIGHT_VISION_MODEL_SIZE */
+    int32_t height;
+    int32_t class_count;         /* classes the model scores */
+    double total_ms;             /* the whole call */
+    const int32_t *classes;      /* width * height class indices, row-major */
+    const char *const *class_names; /* class_count names by index (NULL entries for classes without one); NULL when the model has none */
+    const float *logits;         /* with SHARPLIGHT_VISION_LOGITS: class_count * logits_height * logits_width class scores at the model's
+                                    output size, class-major; else NULL */
+    int32_t logits_width;
+    int32_t logits_height;
+    const float *alpha;          /* matting models (BiRefNet, RMBG): the foreground probability of every pixel, width * height; else NULL */
+} sharplight_semantic_result;
+
+/*
+ * Labels every pixel of an image with a class on a loaded semantic segmentation model (created with task "image-segmentation-semantic":
+ * SegFormer, Mask2Former / OneFormer semantic, matting models).
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_segment_semantic(sharplight_model *model, const sharplight_image *image,
+                                                                                   const sharplight_vision_options *options,
+                                                                                   sharplight_semantic_result **result, char **error);
+
+/* Flags of sharplight_text_region. */
+enum {
+    SHARPLIGHT_TEXT_REGION_BOX = 1u,       /* x .. height hold the region's box */
+    SHARPLIGHT_TEXT_REGION_CONFIDENCE = 2u /* `confidence` is set */
+};
+
+/* One piece of recognized text. Read only fields below struct_size. */
+typedef struct sharplight_text_region {
+    uint32_t struct_size;
+    uint32_t flags;      /* SHARPLIGHT_TEXT_REGION_* */
+    float x;             /* the box in pixels of the input image (with SHARPLIGHT_TEXT_REGION_BOX) */
+    float y;
+    float width;
+    float height;
+    float confidence;    /* 0..1 (with SHARPLIGHT_TEXT_REGION_CONFIDENCE) */
+    uint32_t reserved;
+    const char *text;
+} sharplight_text_region;
+
+/* The result of sharplight_model_recognize_text(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_text_recognition_result {
+    uint32_t struct_size;
+    uint32_t region_size; /* stride of `regions`: use sharplight_text_region_at(), never plain indexing */
+    size_t region_count;
+    double total_ms;      /* the whole call */
+    const char *text;     /* all text, in reading order */
+    const sharplight_text_region *regions; /* the pieces (lines, words) in reading order; NULL when there are none */
+} sharplight_text_recognition_result;
+
+static inline const sharplight_text_region *sharplight_text_region_at(const sharplight_text_recognition_result *result, size_t index) {
+    return (const sharplight_text_region *)((const char *)result->regions + index * result->region_size);
+}
+
+/* Reads the text in an image on a loaded OCR model (created with task "ocr": PaddleOCR, TrOCR, Florence-2, GOT-OCR, ...). */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_recognize_text(sharplight_model *model, const sharplight_image *image,
+                                                                                 const sharplight_vision_options *options,
+                                                                                 sharplight_text_recognition_result **result, char **error);
+
+/* The result of sharplight_model_upscale_image(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_upscale_result {
+    uint32_t struct_size;
+    int32_t scale;          /* the model's factor: the image is `scale` times the input's width and height */
+    double total_ms;        /* the whole call */
+    sharplight_image image; /* SHARPLIGHT_PIXEL_RGB8, tightly packed */
+} sharplight_upscale_result;
+
+/* Upscales an image on a loaded image upscaling model (created with task "image-upscaling": Real-ESRGAN, SwinIR, Swin2SR). */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_upscale_image(sharplight_model *model, const sharplight_image *image,
+                                                                                const sharplight_vision_options *options,
+                                                                                sharplight_upscale_result **result, char **error);
+
 #ifdef __cplusplus
 }
 #endif
