@@ -40,6 +40,8 @@ namespace Sharplight.Shaders;
 /// group instead of the dual launch (#1310).</item>
 /// <item><c>SHARPLIGHT_MOE_TM=0</c>: devices with Metal 4 tensor operations run the grouped expert GEMM's (<c>moe_gemm_cm</c>) products on
 /// simdgroup matrices instead of <c>matmul2d</c> (#855).</item>
+/// <item><c>SHARPLIGHT_CONV_TM=0</c>: devices with Metal 4 tensor operations run the implicit-GEMM convolution's (<c>conv_cm</c>) products on
+/// simdgroup matrices instead of <c>matmul2d</c> (#1139).</item>
 /// <item><c>SHARPLIGHT_GEMM_SG=0</c>: devices with only 8x8 subgroup matrices (Metal) run prefill matmuls on the SIMT GEMM instead of
 /// <c>gemm_sg</c>.</item>
 /// <item><c>SHARPLIGHT_NO_BIAS_FOLD=1</c>: do not add matmul biases in the single-row matvec's store.</item>
@@ -125,6 +127,8 @@ namespace Sharplight.Shaders;
 /// instead of <c>fe</c>.</item>
 /// <item><c>SHARPLIGHT_ATTN_FM=0</c>: causal prompt rows on Metal (8x8 fragments) without <c>fm</c> (#656): <c>fa</c> where its tiles fit,
 /// else the per-(head, query) kernel. <c>SHARPLIGHT_ATTN_FM_CFG=bk,qreg</c>: its keys per tile and query fragments in registers.</item>
+/// <item><c>SHARPLIGHT_ATTN_FA_TM=0</c>: devices with Metal 4 tensor operations run <c>fa</c>'s products (bidirectional / encoder attention and
+/// the prompt attention <c>fm</c> does not take) on 8x8 simdgroup matrices (FA_FRAG8) instead of <c>matmul2d</c> (FA_TM, #1140).</item>
 /// <item><c>SHARPLIGHT_ATTN_FM_TM=0</c>: devices with Metal 4 tensor operations run <c>fm</c>'s products on simdgroup matrices instead of
 /// <c>matmul2d</c> (#854). <c>SHARPLIGHT_ATTN_FM_TM_CFG=queries,keys[,qdev]</c>: the tensor form's tile (qdev 0 staged queries,
 /// 1 f32 queries from device memory, 2 their f16 copy; a tile that does not fit falls back to the lowering's choice);
@@ -210,6 +214,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>False (<c>SHARPLIGHT_MOE_TM=0</c>) when <c>moe_gemm_cm</c> keeps its simdgroup-matrix products on devices with tensor operations.</summary>
     public static bool TensorOpsMoe { get; } = ReadBool("SHARPLIGHT_MOE_TM") is not false;
+
+    /// <summary>False (<c>SHARPLIGHT_CONV_TM=0</c>) when <c>conv_cm</c> keeps its simdgroup-matrix products on devices with tensor operations.</summary>
+    public static bool TensorOpsConv { get; } = ReadBool("SHARPLIGHT_CONV_TM") is not false;
 
     public static string? DumpKernelsDirectory { get; } = Read("SHARPLIGHT_DUMP_KERNELS");
 
@@ -967,6 +974,13 @@ internal static class DiagnosticSwitches
     public static bool AttentionDisentangledFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_DIS_FLASH");
 
     /// <summary>
+    /// True (default) when RelativeAttention (conformer encoders' Transformer-XL relative positions) runs on the tiled flash kernel
+    /// (64 query rows per workgroup, shared q / k / position tiles; #1123); <c>SHARPLIGHT_RELATTN_TILED=0</c> keeps one workgroup per
+    /// (query row, head).
+    /// </summary>
+    public static bool RelativeAttentionTiled { get; } = IsNotZero("SHARPLIGHT_RELATTN_TILED");
+
+    /// <summary>
     /// True (default) when flash attention over f32 K/V may run in the split-f16 form under strict precision (two f16 parts per
     /// value, three tensor-core products); <c>SHARPLIGHT_ATTN_SPLIT_F16=0</c> leaves those to the f32 scalar kernel.
     /// </summary>
@@ -1011,6 +1025,9 @@ internal static class DiagnosticSwitches
     /// lowering's choice (see <c>GraphLowerer.Frag8FlashKeys</c>).
     /// </summary>
     public static int[]? AttentionFrag8FlashConfig { get; } = Read("SHARPLIGHT_ATTN_FM_CFG")?.Split(',').Select(x => int.Parse(x, CultureInfo.InvariantCulture)).ToArray();
+
+    /// <summary>False (<c>SHARPLIGHT_ATTN_FA_TM=0</c>) when <c>fa</c>'s 8x8 form keeps its simdgroup-matrix products on devices with tensor operations (#1140).</summary>
+    public static bool AttentionFlashTensorOps { get; } = ReadBool("SHARPLIGHT_ATTN_FA_TM") is not false;
 
     /// <summary>False (<c>SHARPLIGHT_ATTN_FM_TM=0</c>) when <c>fm</c> keeps its simdgroup-matrix products on devices with tensor operations (#854).</summary>
     public static bool AttentionFrag8FlashTensorOps { get; } = ReadBool("SHARPLIGHT_ATTN_FM_TM") is not false;
@@ -1388,14 +1405,15 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// True when a grouped expert product whose only reader adds the routed experts' bias rows adds them in the grouped GEMM's
-    /// store (<c>SHARPLIGHT_MOE_BIAS_EPILOGUE=0</c>: a separate launch).
+    /// store, and the down projection of an expert sum applies its group (bias rows, router weights) there too (gemm_cm2, and
+    /// <c>moe_gemm_cm</c> since #1141; <c>SHARPLIGHT_MOE_BIAS_EPILOGUE=0</c>: separate launches).
     /// </summary>
     public static bool MoeBiasEpilogue { get; } = IsNotZero("SHARPLIGHT_MOE_BIAS_EPILOGUE");
 
     /// <summary>
     /// Grouped expert GEMMs whose gate / up pairs (products feeding one elementwise group) run as one dual launch that stores the
-    /// group: bit 0 the grouped gemm_cm2, bit 1 the expert-grouped skinny GEMM (<c>SHARPLIGHT_MOE_DUAL=n</c>, default 3; 0: two
-    /// grouped GEMMs and the group's launch).
+    /// group: bit 0 the grouped gemm_cm2 (and Metal's <c>moe_gemm_cm</c> on tensor operations, #1141), bit 1 the expert-grouped skinny GEMM
+    /// (<c>SHARPLIGHT_MOE_DUAL=n</c>, default 3; 0: two grouped GEMMs and the group's launch).
     /// </summary>
     public static int MoeDual { get; } = ReadInt("SHARPLIGHT_MOE_DUAL") ?? 3;
 

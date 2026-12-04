@@ -649,6 +649,21 @@ internal sealed partial class GraphLowerer
     private static string BiasEpilogueCudaSource(long n)
         => $"#define NM_EPI_FIELDS float* moe_bias;\n#define NM_EPI1(m0, e, n, t, s) ((m0) + p.moe_bias[(unsigned long long)(e) * {n} + (n)])\n";
 
+    /// <summary>
+    /// A generated expert epilogue source (written for matmul.slang's grouped GEMMs, see <see cref="MoeEpilogueWriter.Footer"/>) for
+    /// <c>moe_gemm_cm</c>: the same epilogue before moe.slang (#1141).
+    /// </summary>
+    private static string MoeLibrarySource(string source)
+    {
+        const string Matmul = "#include \"matmul.slang\"";
+        if (!source.Contains(Matmul, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("expert epilogue source without the matmul.slang footer");
+        }
+
+        return source.Replace(Matmul, "#include \"moe.slang\"", StringComparison.Ordinal);
+    }
+
     /// <summary>The elementwise operations the CUDA C++ epilogues of the hand-written GEMMs express (see <see cref="DualEpilogueCudaSource"/>).</summary>
     private static bool CudaEpilogueOps(IEnumerable<Node> group) => group.All(node => s_cudaEpilogueOps.Contains(node.Op.Name));
 
@@ -1160,6 +1175,22 @@ internal sealed partial class GraphLowerer
         }
         else if (coop)
         {
+            // The dual gate / up launch (tensor-op form over the expert-sorted f16 rows, #1141): the B tile holds rows of w, then the same
+            // rows of w2, and the store writes the group of both products (MOE_EPI), so neither product is stored nor read back.
+            var cd = dual is { Source: { Length: > 0 }, Y.IsDense: true } dv && TensorOpsMoe && DiagnosticSwitches.MoeSortedHalfActivations
+                     && (dv.Halves ? N % 2 == 0 : (DiagnosticSwitches.MoeDual & 1) != 0)
+                ? dv
+                : default;
+            bool cmDual = cd.Source is not null;
+            // A single product with a generated epilogue (the down projection's router weights, bias rows) stores the group (MOE_EPI1).
+            var cs = !cmDual && single is { Source: not null, Y.IsDense: true } sv && DiagnosticSwitches.MoeBiasEpilogue ? sv : default;
+            bool cmSingle = cs.Source is not null;
+            if (skipGrouped)
+            {
+                // The partner of a dual pair: its dual launch served the grouped batches.
+                return null;
+            }
+
             // The expert-sorted f16 rows (shared by the products reading the same x on the same routing), row-ranged under the f16
             // range guard: converting f32 rows while loading gives infinities beyond 65504 (Metal's 8x8 form, #312).
             var cmMacros = new Dictionary<string, string>(gm);
@@ -1183,21 +1214,57 @@ internal sealed partial class GraphLowerer
                 cmMacros[name] = value;
             }
 
-            Emit(label + " gemm-cm", [n],
+            // Halves: the pair is the two halves of n's own rows (N / 2 outputs, w2 at the upper half's first row; EXPERT_BYTES stays).
+            long cmN = cmDual && cd.Halves ? N / 2 : N;
+            string cmLabel = label + " gemm-cm";
+            Node[] cmNodes = [n];
+            KernelArg[] cmArgs = gargs;
+            TensorRef[] cmReads = [cmX, w, scratch];
+            TensorRef cmOut = y;
+            string? cmSource = null;
+            if (cmDual)
+            {
+                cmMacros["DUAL"] = "1";
+                cmMacros["N"] = cmN.ToString(CultureInfo.InvariantCulture);
+                cmLabel = label + "x2 fused gemm-cm";
+                cmNodes = cd.Nodes;
+                cmArgs = [Pointer(cmX), Pointer(w), Pointer(cd.W2), scratchArg, Pointer(cd.Y), .. cd.Tables.Select(Pointer), TokenArg(ids)];
+                cmReads = [cmX, w, cd.W2, scratch, .. cd.Tables];
+                cmOut = cd.Y;
+                cmSource = MoeLibrarySource(cd.Source!);
+            }
+            else if (cmSingle)
+            {
+                cmLabel += " +epilogue";
+                cmNodes = cs.Nodes;
+                cmArgs = [Pointer(cmX), Pointer(w), scratchArg, Pointer(cs.Y), .. cs.Tables.Select(Pointer), TokenArg(ids)];
+                cmReads = [cmX, w, scratch, .. cs.Tables];
+                cmOut = cs.Y;
+                cmSource = MoeLibrarySource(cs.Source!);
+            }
+
+            Emit(cmLabel, cmNodes,
                 [.. coopTiles.Select(t =>
                 {
                     var (warpsM, warpsN, fragM, fragN) = CoopMoeLayout(t);
-                    return new KernelVariant(b => items(b) > mv && tile(b) == t,
-                        Lib("moe.slang", "moe_gemm_cm", new Dictionary<string, string>(cmMacros)
-                        {
-                            ["WARPS_M"] = warpsM.ToString(CultureInfo.InvariantCulture), ["WARPS_N"] = warpsN.ToString(CultureInfo.InvariantCulture),
-                            ["FRAG_M"] = fragM.ToString(CultureInfo.InvariantCulture), ["FRAG_N"] = fragN.ToString(CultureInfo.InvariantCulture),
-                            ["MOE_FRAG8"] = SmallFragments ? "1" : "0",
-                            ["MOE_TM"] = TensorOpsMoe ? "1" : "0",
-                        }),
-                        b => new Grid(Grid.Div(N, (uint)(warpsN * fragN * 16)), tiles(b)));
+                    var macros = new Dictionary<string, string>(cmMacros)
+                    {
+                        ["WARPS_M"] = warpsM.ToString(CultureInfo.InvariantCulture), ["WARPS_N"] = warpsN.ToString(CultureInfo.InvariantCulture),
+                        ["FRAG_M"] = fragM.ToString(CultureInfo.InvariantCulture), ["FRAG_N"] = fragN.ToString(CultureInfo.InvariantCulture),
+                        ["MOE_FRAG8"] = SmallFragments ? "1" : "0",
+                        ["MOE_TM"] = TensorOpsMoe ? "1" : "0",
+                    };
+                    var kernel = cmSource is null ? Lib("moe.slang", "moe_gemm_cm", macros)
+                        : _compiler.Compile(cmDual ? "moe_dual.slang" : "moe_epi.slang", cmSource, "moe_gemm_cm", _opt.Target,
+                            new Dictionary<string, string>(macros) { ["KERNEL_MOE_GEMM_CM"] = "1" }, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
+                    int columns = warpsN * fragN * 16 / (cmDual ? 2 : 1);
+                    return new KernelVariant(b => items(b) > mv && tile(b) == t, kernel, b => new Grid(Grid.Div(cmN, (uint)columns), tiles(b)));
                 })],
-                gargs, [cmX, w, scratch], [y]);
+                cmArgs, cmReads, [cmOut]);
+            if (cmDual || cmSingle)
+            {
+                return b => items(b) > mv;
+            }
         }
         else
         {

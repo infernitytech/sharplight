@@ -5,6 +5,7 @@ using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
 using Sharplight.Templating;
+using Sharplight.Tests;
 
 namespace Sharplight.Vision.Tests;
 
@@ -17,7 +18,8 @@ namespace Sharplight.Vision.Tests;
 /// <c>tools/truncate-gguf-remote.py</c>; docs/model-support.md section 7), and the full model's greedy descriptions are pinned (they read
 /// correctly; llama-mtmd-cli's own description of the 336×336 image is quoted next to them). The text decoder alone is checked against llama.cpp
 /// HEAD token for token. The text model is larger than the available memory next to other jobs, so it runs on the CPU from the memory-mapped files
-/// (a slot budgeted with the physical RAM, like the InternVL3-78B row of <see cref="InternVlReleaseTests"/>). Every case skips without its files.
+/// (a slot budgeted with the physical RAM, like the InternVL3-78B row of <see cref="InternVlReleaseTests"/>). Every case skips without its files, and
+/// the full model's cases skip when the host's memory (bounded by a cgroup limit, like the nightly's MemoryMax=24G) is below its 61 GiB (#1414).
 /// </summary>
 public class Llama4ScoutTests
 {
@@ -32,10 +34,10 @@ public class Llama4ScoutTests
         return new DeviceSlot { Device = cpu.Device, MemoryLimit = cpu.Device.Info.TotalMemory };
     }
 
-    private static LlmModel Load(string gguf, bool mapped) => new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
+    private static LlmModel Load(string gguf, DeviceSlot slot) => new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
     {
         ModelPath = gguf,
-        Devices = [mapped ? MappedSlot() : Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = Mmproj },
+        Devices = [slot], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = Mmproj },
     }));
 
     // The template writes bos_token itself (the GGUF does not add BOS), so it gets the tokenizer's BOS string as in serving; the image token goes
@@ -60,14 +62,15 @@ public class Llama4ScoutTests
     {
         string png = Path.Combine(Dir, $"moon-{size}.png");
         Assert.SkipUnless(File.Exists(Gguf) && File.Exists(Mmproj) && File.Exists(png), $"Llama 4 Scout Q4_K_M, its mmproj or moon-{size}.png not available");
-        using var model = Load(Gguf, mapped: true);
+        var slot = MappedSlot();
+        using var model = Load(Gguf, slot);
         using var vision = model.CreateVisionEncoder();
         var image = PngCodec.Read(png);
         var pre = vision.Preprocess(image);
         bool tiled = image.Width > image.Height;
         // 144 rows per 336-pixel view: one tile, or a 2x2 canvas plus the global view.
         Assert.Equal(tiled ? 5 * 144 : 144, pre.TokenCount);
-        using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
+        using var session = HostMemoryFit.OrSkip(() => model.CreateSession(WellKnown.DecodeMultimodalGraph), slot.Device, $"Llama 4 Scout {size}");
         var gen = new Generator(session, model.Tokenizer, vision);
         var sb = new StringBuilder();
         foreach (var t in gen.Generate(ImagePrompt(model, vision, "Describe this image."), [image], new TextGenerationOptions { MaxTokens = 64, Sampling = SamplingOptions.Greedy }))
@@ -92,7 +95,7 @@ public class Llama4ScoutTests
         string png = Path.Combine(Dir, $"moon-{size}.png");
         string refPath = Path.Combine(Dir, $"reference-cut-moon-{size}.json");
         Assert.SkipUnless(File.Exists(Cut) && File.Exists(Mmproj) && File.Exists(png) && File.Exists(refPath), $"Llama 4 Scout cut, its mmproj, moon-{size}.png or its reference not available");
-        using var model = Load(Cut, mapped: false);
+        using var model = Load(Cut, Env.Cpu());
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(refPath));
         var root = doc.RootElement;
         using var vision = model.CreateVisionEncoder();
@@ -148,9 +151,10 @@ public class Llama4ScoutTests
     public void Scout_answers_a_text_prompt_like_llama_cpp()
     {
         Assert.SkipUnless(File.Exists(Gguf), "Llama 4 Scout Q4_K_M not available");
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Gguf, Devices = [MappedSlot()], ContextLength = 2048 }, cancellationToken: TestContext.Current.CancellationToken));
+        var slot = MappedSlot();
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Gguf, Devices = [slot], ContextLength = 2048 }, cancellationToken: TestContext.Current.CancellationToken));
         string prompt = Render(model, "Explain in two sentences why the sky is blue.");
-        using var session = model.CreateSession(WellKnown.DecodeGraph);
+        using var session = HostMemoryFit.OrSkip(() => model.CreateSession(WellKnown.DecodeGraph), slot.Device, "Llama 4 Scout text");
         var gen = new Generator(session, model.Tokenizer);
         var toks = gen.Generate(prompt, new TextGenerationOptions { MaxTokens = TextIds.Length, Sampling = SamplingOptions.Greedy }).ToList();
         Console.Error.WriteLine($"Llama 4 Scout text: {string.Concat(toks.Select(t => t.Text)).ReplaceLineEndings(" ")}");

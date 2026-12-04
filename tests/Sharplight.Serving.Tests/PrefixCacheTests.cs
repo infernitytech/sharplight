@@ -375,6 +375,21 @@ public sealed class PrefixCacheTests
     }
 
     [Fact]
+    public async Task RecurrentModel_BranchSnapshots_DoNotCutChunksWhenNoRowWouldTakeThem()
+    {
+        // #1284: one snapshot row, held by the first prompt's prompt-end snapshot (wanted). A second prompt sharing nothing would only get
+        // a branch snapshot by replacing a speculative one, and there is none: its chunk is not cut at the prompt end for a branch
+        // snapshot that gets no row (one more pass, the serving TTFT doubled), and the step keeps its own prompt end inside it.
+        var d = new FakeBatchDecoder(1, canTruncate: false, kvBlockSize: 4, kvBlocks: 128, stateSnapshots: 1) { InsideSnapshots = true };
+        d.Script("0123");
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { StepCost = CostlyRows() });
+        await e.Submit(Req(new string('u', 59)), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        int before = d.Steps.Count(s => s.Any(x => x.Rows > 1));
+        await e.Submit(Req(new string('v', 59)), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(1, d.Steps.Count(s => s.Any(x => x.Rows > 1)) - before);
+    }
+
+    [Fact]
     public async Task RecurrentModel_WithoutSnapshots_SharesNothing()
     {
         var d = new FakeBatchDecoder(1, canTruncate: false, kvBlockSize: 4, kvBlocks: 128);

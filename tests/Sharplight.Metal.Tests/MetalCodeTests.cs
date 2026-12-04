@@ -322,6 +322,117 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
+    /// A routed-expert block on the grouped expert GEMM's tensor-op form (#1141): gate and up (separate matrices, or the two halves of one
+    /// fused matrix) run as one dual <c>moe_gemm_cm</c> launch that stores SiLU(gate)·up, and the down projection stores its product times
+    /// the router weight; against the simdgroup-matrix form, which runs gate and up as two GEMMs and the activation on its own. 300 tokens
+    /// (600 items over 8 experts) take the 64-item tiles, 60 tokens the 32-item ones; the 160-wide gate / up experts end in a partial 64-column tile of the dual form.
+    /// </summary>
+    [Theory]
+    [InlineData(300, false)]
+    [InlineData(60, false)]
+    [InlineData(300, true)]
+    [InlineData(60, true)]
+    public void TensorOpsExpertBlockFusesGateUpAndRouterWeights(int rows, bool halves)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.MatrixTensorOps), "The device has no Metal 4 tensor operations on matrix units.");
+
+        var simdgroup = new DeviceOptions();
+        simdgroup.DisabledFeatures.Add(DeviceFeatures.MatrixTensorOps);
+        var expected = RunExpertBlock(provider.OpenDevice(info, simdgroup), rows, halves, out var expectedSources);
+        var actual = RunExpertBlock(provider.OpenDevice(info), rows, halves, out var actualSources);
+
+        // Calls of the prelude's dual step and coordinate helper (the prelude defines both in every tensor-op kernel).
+        static bool Calls(string source, string helper) => System.Text.RegularExpressions.Regex.IsMatch(source, helper + @"<\d");
+        Assert.DoesNotContain(expectedSources, source => Calls(source, "sl_moe_tm_step2"));
+        Assert.Contains(actualSources, source => source.Contains("moe_gemm_cm", StringComparison.Ordinal) && Calls(source, "sl_moe_tm_step2"));
+        // The down projection's epilogue store (by tile coordinates) without the dual step.
+        Assert.Contains(actualSources, source => source.Contains("moe_gemm_cm", StringComparison.Ordinal) && Calls(source, "sl_moe_tm_coord")
+                                                 && !Calls(source, "sl_moe_tm_step2"));
+        Assert.Equal(expected.Length, actual.Length);
+        double scale = Math.Sqrt(expected.Average(v => (double)v * v));
+        Assert.True(scale > 0.01, $"rms {scale}");
+        for (int i = 0; i < expected.Length; i++)
+        {
+            // The same f16 rows and f32 sums in another order; the activation's f16 copy for the down projection may round differently.
+            Assert.True(Math.Abs(expected[i] - actual[i]) <= 1e-2 * scale, $"y[{i}] (token {i / 256}): {actual[i]} vs {expected[i]} (rms {scale})");
+        }
+    }
+
+    /// <summary>
+    /// Runs a routed-expert block (8 experts, hidden 256, expert width 160, 2 slots): q4_K gate / up (two matrices, or the halves of one),
+    /// SiLU·Mul, q8_0 down, router weights and the slot sum.
+    /// </summary>
+    private static float[] RunExpertBlock(IComputeDevice device, int rows, bool halves, out List<string> sources)
+    {
+        using (device)
+        {
+            const int Hidden = 256, Experts = 8, Width = 160, Slots = 2;
+            var tg = new TG("metal-expert-block");
+            var x = tg.InF("x", TG.T, Hidden);
+            var ids = tg.In("ids", DataType.I32, TG.T, Slots);
+            var weights = tg.InF("weights", TG.T, Slots, 1);
+            Value act;
+            if (halves)
+            {
+                var gateUp = tg.B.Emit1("MatMulId", [x, tg.RandW("gate_up", DataType.Q4_K, 0.1f, Experts, 2 * Width, Hidden), ids]);
+                act = tg.B.Mul(tg.B.Silu(tg.B.Slice(gateUp, 2, 0, Width)), tg.B.Slice(gateUp, 2, Width, Width));
+            }
+            else
+            {
+                var gate = tg.B.Emit1("MatMulId", [x, tg.RandW("gate", DataType.Q4_K, 0.1f, Experts, Width, Hidden), ids]);
+                var up = tg.B.Emit1("MatMulId", [x, tg.RandW("up", DataType.Q4_K, 0.1f, Experts, Width, Hidden), ids]);
+                act = tg.B.Mul(tg.B.Silu(gate), up);
+            }
+
+            var down = tg.B.Emit1("MatMulId", [act, tg.RandW("down", DataType.Q8_0, 0.1f, Experts, Hidden, Width), ids]);
+            tg.B.Output("y", tg.B.Emit1("ReduceSum", [tg.B.Permute(tg.B.Mul(down, weights), 0, 2, 1)]));
+            var graph = tg.B.Build();
+            var compiled = new System.Collections.Concurrent.ConcurrentBag<string>();
+            ((MetalDevice)device).InvalidSourceFor = kernel =>
+            {
+                compiled.Add(System.Text.Encoding.UTF8.GetString(kernel.Code));
+                return false;
+            };
+            using var model = CompiledModel.Compile(graph, new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 320, ContextLength = 512 },
+                DeviceReserveBytes = 0,
+            });
+            var data = new float[rows * Hidden];
+            for (int i = 0; i < data.Length; i++)
+            {
+                data[i] = MathF.Sin(i * 0.37f);
+            }
+
+            var route = new int[rows * Slots];
+            var routeWeights = new float[rows * Slots];
+            for (int t = 0; t < rows; t++)
+            {
+                route[Slots * t] = t % 5 == 4 ? (t * 3) % Experts : 0;
+                route[Slots * t + 1] = 1 + (t * 7) % (Experts - 1);
+                routeWeights[Slots * t] = 0.25f + 0.5f * (t % 3);
+                routeWeights[Slots * t + 1] = 0.75f - 0.125f * (t % 4);
+            }
+
+            model.SetInput(graph.Inputs[0], System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()));
+            model.SetInput(graph.Inputs[1], System.Runtime.InteropServices.MemoryMarshal.AsBytes(route.AsSpan()));
+            model.SetInput(graph.Inputs[2], System.Runtime.InteropServices.MemoryMarshal.AsBytes(routeWeights.AsSpan()));
+            var parameters = new RunParameters();
+            parameters.Symbols["T"] = rows;
+            model.Run(parameters);
+            var values = new float[rows * Hidden];
+            model.GetOutput<float>("y", values);
+            sources = [.. compiled];
+            return values;
+        }
+    }
+
+    /// <summary>
     /// The grouped expert GEMM's 8x8 simdgroup form (<c>moe_gemm_cm</c> <c>MOE_FRAG8</c>, #892) stages contiguous fragments and runs 64 x 64
     /// item tiles once experts average more than 160 items, 32 x 128 below: every output sums its K steps and 8x8 products in the same
     /// order in both, so the rows of a small batch (32-item tiles) come out bit-identical as the first rows of a large one (64-item tiles).

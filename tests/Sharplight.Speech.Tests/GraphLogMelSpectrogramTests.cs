@@ -67,12 +67,13 @@ public sealed class GraphLogMelSpectrogramTests
     }
 
     /// <summary>
-    /// The default <see cref="AudioFeatureExtraction.Auto"/> takes the graph when the first device is a CUDA GPU and the host otherwise (#817).
+    /// The default <see cref="AudioFeatureExtraction.Auto"/> takes the graph when the first device is a CUDA (#817) or Metal (#1170) GPU and
+    /// the host otherwise.
     /// </summary>
     [Theory]
     [InlineData("cpu")]
     [InlineData("vulkan")]
-    public void AutoTakesTheGraphOnCuda(string device)
+    public void AutoTakesTheGraphOnCudaAndMetal(string device)
     {
         var target = SpeechEnvironment.Device(device);
         if (target is null)
@@ -87,7 +88,7 @@ public sealed class GraphLogMelSpectrogramTests
 
         var options = new TaskLoadOptions { Devices = [new DeviceSlot { Device = target }] };
         Assert.Equal(AudioFeatureExtraction.Auto, options.AudioFeatureExtraction);
-        var expected = target.Info.Provider == "cuda" ? AudioFeatureExtraction.Graph : AudioFeatureExtraction.Host;
+        var expected = target.Info.Provider is "cuda" or "metal" ? AudioFeatureExtraction.Graph : AudioFeatureExtraction.Host;
         Assert.Equal(expected, options.EffectiveAudioFeatureExtraction());
         options.AudioFeatureExtraction = AudioFeatureExtraction.Host;
         Assert.Equal(AudioFeatureExtraction.Host, options.EffectiveAudioFeatureExtraction());

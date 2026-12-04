@@ -236,11 +236,15 @@ public sealed class MoeTests
 
     /// <summary>
     /// The Gemma 4 MoE block shape of <see cref="SharedIdsWithIntDotAndGroupedProducts"/>: a fused gate/up projection (int-dot) whose
-    /// halves feed the activation, a Q5_1 down projection (grouped GEMM), the routing weights and the sum over the slots.
+    /// halves feed the activation, a Q5_1 down projection (grouped GEMM), the routing weights and the sum over the slots. 40 and 200
+    /// tokens (20 / 100 items per expert) take the grouped GEMMs' 32- and 64-item tiles: on Metal 4 the dual halves launch with the
+    /// SiLU·Mul store and the down projection with the router weight in its store (#1141).
     /// </summary>
     [Theory]
     [InlineData(6)]
     [InlineData(20)]
+    [InlineData(40)]
+    [InlineData(200)]
     public void FusedGateUpWithGroupedDown(int t)
     {
         Gpu.Require();
@@ -258,7 +262,7 @@ public sealed class MoeTests
         var summed = tg.B.Emit1("ReduceSum", [tg.B.Permute(tg.B.Mul(down, slotWeights), 0, 2, 1)]);              // [T, K, 1]
         tg.B.Output("y", summed);
         Diff.Check("MatMulId.gemma4", tg.B.Build(), new Step(t, 0, (x, Rnd.F(t * K, 3)), (ids, Ids("random", t, S, E)), (slotWeights, Rnd.F(t * S, 1))),
-            atol: 1.0, rtol: 5e-2, maxTokens: 128, what: $"T={t}");
+            atol: 1.0, rtol: 5e-2, maxTokens: 256, what: $"T={t}");
     }
 
     /// <summary>

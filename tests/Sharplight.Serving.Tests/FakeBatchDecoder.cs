@@ -283,6 +283,7 @@ internal sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
     public bool SaveKvStateSnapshot(int slot, UInt128 hash, bool speculative = false)
         => _kv is not null && _ctx[slot].Count % KvBlockSize == 0 && _kv.SaveSnapshot(slot, hash, speculative);
 
+    public bool SpeculativeSnapshotRoom => _kv is { SpeculativeSnapshotRoom: true };
     /// <summary>Whether steps keep the state at a row inside an input (<see cref="SequenceInput.StateSnapshotRows"/>), like a graph in snapshot form.</summary>
     public bool InsideSnapshots { get; set; }
     public bool SnapshotsInsideSteps => InsideSnapshots && KvStateSnapshots > 0;
