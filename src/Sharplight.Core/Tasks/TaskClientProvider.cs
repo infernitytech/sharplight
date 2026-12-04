@@ -36,6 +36,45 @@ public sealed class TaskClientProvider
         where TClient : class, ITaskClient
         => (TClient)Create(typeof(TClient), model);
 
+    /// <summary>
+    /// Creates a <typeparamref name="TClient"/> for <paramref name="model"/> as <see cref="Create{TClient}"/> does, then prepares it
+    /// (<see cref="ITaskClient.PrepareAsync"/>: compiles its graphs and runs a short warm-up) unless the model's
+    /// <see cref="TaskLoadOptions.WarmUp"/> is off, so its first request runs at warm speed. The client does not own the model.
+    /// </summary>
+    /// <typeparam name="TClient">The client interface, e.g. <c>ISpeechRecognizer</c>.</typeparam>
+    /// <param name="model">The loaded model.</param>
+    /// <param name="cancellationToken">Stops the preparation; the client is disposed and the call throws.</param>
+    /// <exception cref="NotSupportedException">No registered factory serves the model's kind and architecture with this client interface.</exception>
+    public async Task<TClient> CreateAsync<TClient>(TaskModel model, CancellationToken cancellationToken = default)
+        where TClient : class, ITaskClient
+    {
+        var client = Create<TClient>(model);
+        try
+        {
+            await PrepareAsync(client, model, cancellationToken).ConfigureAwait(false);
+            return client;
+        }
+        catch
+        {
+            client.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Prepares <paramref name="client"/> (<see cref="ITaskClient.PrepareAsync"/>) unless <paramref name="model"/>'s
+    /// <see cref="TaskLoadOptions.WarmUp"/> (or <c>SHARPLIGHT_TASK_WARMUP</c>) is off. For hosts that create clients with <see cref="Create(Type, TaskModel)"/>.
+    /// </summary>
+    /// <param name="client">A client created over <paramref name="model"/>.</param>
+    /// <param name="model">The model the client runs.</param>
+    /// <param name="cancellationToken">Stops the preparation.</param>
+    public static Task PrepareAsync(ITaskClient client, TaskModel model, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(model);
+        return model.Options.EffectiveWarmUp() ? client.PrepareAsync(cancellationToken) : Task.CompletedTask;
+    }
+
     /// <summary>Creates a client implementing <paramref name="clientType"/> for <paramref name="model"/>; the client does not own the model.</summary>
     /// <param name="clientType">The client interface, e.g. <c>typeof(ISpeechRecognizer)</c>; it derives from <see cref="ITaskClient"/>.</param>
     /// <param name="model">The loaded model.</param>

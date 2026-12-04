@@ -57,6 +57,9 @@ public sealed class TranscribeOptionSet
     /// <summary><c>--audio-features</c>.</summary>
     public Option<string> AudioFeatures { get; } = OptionFactory.AudioFeatures();
 
+    /// <summary><c>--warm-up</c>.</summary>
+    public Option<string> WarmUp { get; } = OptionFactory.WarmUp();
+
     /// <summary><c>--verbose</c>.</summary>
     public Option<bool> Verbose { get; } = new("--verbose", "-v") { Description = "Print load and compile messages to standard error." };
 
@@ -70,7 +73,7 @@ public sealed class TranscribeOptionSet
         var command = new RootCommand("Transcribes a WAV file with a speech-recognition model (Whisper and compatible).");
         command.Arguments.Add(Model);
         command.Arguments.Add(Audio);
-        foreach (Option option in new Option[] { Cpu, Provider, Device, Language, Translate, NoTimestamps, Prompt, ConditionOnPreviousText, BeamSize, AudioFeatures, Format, Verbose, Repeat })
+        foreach (Option option in new Option[] { Cpu, Provider, Device, Language, Translate, NoTimestamps, Prompt, ConditionOnPreviousText, BeamSize, AudioFeatures, WarmUp, Format, Verbose, Repeat })
         {
             command.Options.Add(option);
         }
@@ -95,6 +98,7 @@ public sealed class TranscribeOptionSet
         {
             ProviderName = parseResult.GetValue(Provider),
             AudioFeatureExtraction = OptionFactory.ParseAudioFeatures(parseResult.GetValue(AudioFeatures)) ?? Tasks.AudioFeatureExtraction.Auto,
+            WarmUp = OptionFactory.ParseOnOff(parseResult.GetValue(WarmUp)) ?? true,
         };
     }
 }
