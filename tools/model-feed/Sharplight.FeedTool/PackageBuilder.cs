@@ -1,6 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Hub;
-using Sharplight.Hub.Catalog;
 using Sharplight.ModelFeed;
 using Sharplight.ModelFeed.Publishing;
 using Sharplight.Package;
@@ -8,49 +7,79 @@ using Sharplight.Package;
 namespace Sharplight.FeedTool;
 
 /// <summary>
-/// Builds one feed package from a verified-catalog variant: downloads exactly the pinned files (checksums verified), converts them
-/// with companions merged into one <c>.slm</c> as <see cref="ModelPuller"/> does, opens the result, hashes and chunks
-/// it, chooses the version and writes a staging folder with the package file and <c>manifest.json</c> (signed when published).
+/// Builds one feed package from a feed variant (<see cref="FeedBuildPlan"/>): downloads exactly the pinned files of its catalog source
+/// (checksums verified), converts them with companions merged into one <c>.slm</c> as <see cref="ModelPuller"/> does, re-quantizes the
+/// result when the variant names a mix, opens the package, hashes and chunks it, chooses the version and writes a staging folder with the
+/// package file and <c>manifest.json</c> (signed when published).
 /// Unless the store is kept, the converted file is moved (not copied) into the staging folder and the model's store folder is removed,
-/// so a build needs disk for the sources plus one package, and nothing of an entry stays behind for the next one.
+/// so a build needs disk for the sources plus one package. With <c>keepSource</c> the converted source stays in the store for the next
+/// variant built from it (another process too: the builder marks the store copies it created).
 /// </summary>
 internal sealed class PackageBuilder(string storeRoot, Action<string> log, bool keepStore = false)
 {
+    /// <summary>Marks a store folder the feed builder created (and may delete) rather than found.</summary>
+    public const string OwnedMarker = ".feedtool-owned";
+
     /// <summary>Builds <paramref name="plan"/> into <paramref name="outputFolder"/>.</summary>
-    /// <param name="plan">The catalog variant.</param>
+    /// <param name="plan">The feed variant.</param>
     /// <param name="outputFolder">Staging root; the package goes to <c>&lt;id&gt;-&lt;version&gt;/</c>.</param>
     /// <param name="feedFolder">The feed (for versioning), or <see langword="null"/>.</param>
     /// <param name="overlay">Feed-only data.</param>
     /// <param name="feedUrl">The public feed URL for the manifest, or <see langword="null"/>.</param>
+    /// <param name="keepSource">Keep the converted source in the store (another variant of the same source follows).</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The staging folder; it holds only the stored manifest when the feed already has an identical package.</returns>
-    public async Task<string> BuildAsync(CatalogInstallPlan plan, string outputFolder, string? feedFolder, FeedOverlay overlay, string? feedUrl, CancellationToken cancellationToken)
+    public async Task<string> BuildAsync(FeedBuildPlan plan, string outputFolder, string? feedFolder, FeedOverlay overlay, string? feedUrl, bool keepSource, CancellationToken cancellationToken)
     {
-        var id = ManifestFactory.PackageId(plan.Entry, plan.Variant);
-        log($"{id}: building from {plan.Variant.Repository}@{plan.Variant.Revision[..12]}");
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(overlay);
+        var id = plan.PackageId;
+        var source = plan.Source;
+        log($"{id}: building from {source.Variant.Repository}@{source.Variant.Revision[..12]} ({source.Key}){(plan.Quantize is { } q ? $", quantized to {q.Name}" : "")}");
+        Directory.CreateDirectory(outputFolder);
         string packagePath;
         string storeDirectory;
         bool ownsStoreCopy;
+        string? quantized = null;
         using (var services = SharplightDefaults.CreateServiceProvider())
         {
             using var http = HubClientOptions.CreateHttpClient();
             var options = HubClientOptions.FromEnvironment();
-            var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), new ModelStore(storeRoot), services.GetRequiredService<PackageTools>());
-            var result = await puller.PullAsync(plan, new PullOptions { Logger = new LineLogger(log) }, cancellationToken).ConfigureAwait(false);
+            var tools = services.GetRequiredService<PackageTools>();
+            var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), new ModelStore(storeRoot), tools);
+            var result = await puller.PullAsync(source, new PullOptions { Logger = new LineLogger(log) }, cancellationToken).ConfigureAwait(false);
             packagePath = result.Manifest.PackagePath;
             storeDirectory = result.Manifest.Directory;
+            var marker = Path.Combine(storeDirectory, OwnedMarker);
+            if (!keepStore && !result.UpToDate)
+            {
+                File.WriteAllText(marker, id);
+            }
 
-            // A model that was in the store before this build belongs to someone else: copy it and leave it.
-            ownsStoreCopy = !keepStore && !result.UpToDate;
+            // A model that was in the store before (and not put there by a feed build) belongs to someone else: copy it and leave it.
+            ownsStoreCopy = !keepStore && File.Exists(marker);
+            if (plan.Quantize is not null)
+            {
+                quantized = Path.Combine(outputFolder, $"{id}.quantizing.slm");
+                var quantizeResult = tools.Quantize(packagePath, quantized, plan.QuantizeOptions(), new LogProgress(message => log($"{id}: {message}")), cancellationToken);
+                log($"{id}: quantized {quantizeResult.Converted.Count()} weight(s) to {plan.Quantize.Name}");
+            }
         }
 
         try
         {
-            return await StageAsync(plan, id, packagePath, ownsStoreCopy, outputFolder, feedFolder, overlay, feedUrl, cancellationToken).ConfigureAwait(false);
+            return quantized is not null
+                ? await StageAsync(plan, quantized, move: true, outputFolder, feedFolder, overlay, feedUrl, cancellationToken).ConfigureAwait(false)
+                : await StageAsync(plan, packagePath, move: ownsStoreCopy && !keepSource, outputFolder, feedFolder, overlay, feedUrl, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            if (ownsStoreCopy && Directory.Exists(storeDirectory))
+            if (quantized is not null && File.Exists(quantized))
+            {
+                File.Delete(quantized);
+            }
+
+            if (ownsStoreCopy && !keepSource && Directory.Exists(storeDirectory))
             {
                 Directory.Delete(storeDirectory, recursive: true);
                 log($"{id}: removed the store copy {storeDirectory}");
@@ -58,13 +87,13 @@ internal sealed class PackageBuilder(string storeRoot, Action<string> log, bool 
         }
     }
 
-    private async Task<string> StageAsync(CatalogInstallPlan plan, string id, string packagePath, bool move, string outputFolder, string? feedFolder, FeedOverlay overlay, string? feedUrl, CancellationToken cancellationToken)
+    private async Task<string> StageAsync(FeedBuildPlan plan, string packagePath, bool move, string outputFolder, string? feedFolder, FeedOverlay overlay, string? feedUrl, CancellationToken cancellationToken)
     {
-
+        var id = plan.PackageId;
         var inspection = PackageInspector.Inspect(packagePath);
         var described = await PackageFileHasher.DescribeAsync(packagePath, "pending.slm", cancellationToken: cancellationToken).ConfigureAwait(false);
         var engineVersion = EngineVersion();
-        var draft = ManifestFactory.Create(plan, inspection, described, "1.0.0", overlay.For(plan.Entry.Id, id), engineVersion, feedUrl, DateTimeOffset.UtcNow);
+        var draft = ManifestFactory.Create(plan, inspection, described, "1.0.0", overlay.For(plan.ModelId, id), engineVersion, feedUrl, DateTimeOffset.UtcNow);
         var versionPlan = VersionPlanner.Plan(feedFolder, draft);
         if (versionPlan is null)
         {
