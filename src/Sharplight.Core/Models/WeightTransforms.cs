@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using Sharplight.Tensors;
 
 namespace Sharplight.Models;
@@ -30,13 +29,118 @@ internal static class WeightTransforms
         {
             var values = WeightValues.ReadFloats(w);
             var bytes = new byte[values.LongLength * 2];
-            for (long i = 0; i < values.LongLength; i++)
-            {
-                BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(checked((int)(i * 2))), Fp8Codec.ToBFloat16(values[i]));
-            }
-
+            BFloat16.Encode(values, bytes);
             return bytes;
         });
+    }
+
+    /// <summary>
+    /// The transpose of a 2-D weight <c>[rows, columns]</c> as <c>[columns, rows]</c>, produced on first read (the one lazy transpose of
+    /// importers and adapters, #1536). Element types (block size 1, FP8 included) keep their type and move as bytes; a block-quantized
+    /// matrix, whose blocks run along the rows, is decoded and transposed as <paramref name="decodedAs"/> (F32 or BF16). Callers that want
+    /// FP8 widened first pass <see cref="Elementwise"/>'s result.
+    /// </summary>
+    /// <param name="w">A rank-2 weight.</param>
+    /// <param name="name">The name of the result.</param>
+    /// <param name="decodedAs">The type block-quantized weights are decoded to: <see cref="DataType.F32"/> (default) or <see cref="DataType.BF16"/>.</param>
+    /// <exception cref="ArgumentException"><paramref name="w"/> is not rank 2 or <paramref name="decodedAs"/> is neither F32 nor BF16.</exception>
+    public static WeightInfo Transpose2D(WeightInfo w, string name, DataType? decodedAs = null)
+    {
+        ArgumentNullException.ThrowIfNull(w);
+        if (w.Shape.Rank != 2)
+        {
+            throw new ArgumentException($"{w.Name}: {w.Shape} is not a matrix.", nameof(w));
+        }
+
+        long rows = w.Shape[0].Fixed;
+        long columns = w.Shape[1].Fixed;
+        var shape = new Shape(columns, rows);
+        if (w.Type.BlockSize == 1)
+        {
+            int element = w.Type.BlockBytes;
+            return WeightInfo.Derived(name, w.Type, shape, () =>
+            {
+                var source = w.ReadAll();
+                var result = new byte[source.LongLength];
+                for (long r = 0; r < rows; r++)
+                {
+                    for (long c = 0; c < columns; c++)
+                    {
+                        Array.Copy(source, (r * columns + c) * element, result, (c * rows + r) * element, element);
+                    }
+                }
+
+                return result;
+            });
+        }
+
+        var target = decodedAs ?? DataType.F32;
+        if (target != DataType.F32 && target != DataType.BF16)
+        {
+            throw new ArgumentException($"{w.Name}: block weights are transposed as f32 or bf16, not {target}.", nameof(decodedAs));
+        }
+
+        return WeightInfo.Derived(name, target, shape, () =>
+        {
+            var transposed = Transpose(WeightValues.ReadFloats(w), rows, columns, 0, columns);
+            if (target == DataType.F32)
+            {
+                return WeightValues.ToBytes(transposed);
+            }
+
+            var bytes = new byte[transposed.LongLength * 2];
+            BFloat16.Encode(transposed, bytes);
+            return bytes;
+        });
+    }
+
+    /// <summary>
+    /// Columns <c>[firstColumn, firstColumn + columns)</c> of a weight viewed as <c>[rows, totalColumns]</c>, transposed to
+    /// <c>[columns, rows]</c> as f32 on first read (any type <see cref="WeightValues"/> decodes).
+    /// </summary>
+    /// <param name="w">The weight (any shape with <c>rows * totalColumns</c> elements).</param>
+    /// <param name="name">The name of the result.</param>
+    /// <param name="rows">The rows of the matrix view.</param>
+    /// <param name="totalColumns">The columns of the matrix view.</param>
+    /// <param name="firstColumn">The first column taken.</param>
+    /// <param name="columns">The number of columns taken.</param>
+    public static WeightInfo TransposeColumnsF32(WeightInfo w, string name, long rows, long totalColumns, long firstColumn, long columns)
+    {
+        ArgumentNullException.ThrowIfNull(w);
+        return WeightInfo.Derived(name, DataType.F32, new Shape(columns, rows),
+            () => WeightValues.ToBytes(Transpose(WeightValues.ReadFloats(w), rows, totalColumns, firstColumn, columns)));
+    }
+
+    /// <summary>The transpose <c>[columns, rows]</c> of a row-major <c>[rows, columns]</c> matrix.</summary>
+    /// <param name="values">The matrix.</param>
+    /// <param name="rows">Its rows.</param>
+    /// <param name="columns">Its columns.</param>
+    public static float[] Transpose(ReadOnlySpan<float> values, long rows, long columns) => Transpose(values, rows, columns, 0, columns);
+
+    /// <summary>Columns <c>[firstColumn, firstColumn + columns)</c> of a row-major <c>[rows, totalColumns]</c> matrix, transposed to <c>[columns, rows]</c>.</summary>
+    /// <param name="values">The matrix.</param>
+    /// <param name="rows">Its rows.</param>
+    /// <param name="totalColumns">Its columns.</param>
+    /// <param name="firstColumn">The first column taken.</param>
+    /// <param name="columns">The number of columns taken.</param>
+    /// <exception cref="ArgumentException">The matrix is smaller than <c>rows * totalColumns</c> or the columns run past its end.</exception>
+    public static float[] Transpose(ReadOnlySpan<float> values, long rows, long totalColumns, long firstColumn, long columns)
+    {
+        if (values.Length < rows * totalColumns || firstColumn < 0 || columns < 0 || firstColumn + columns > totalColumns)
+        {
+            throw new ArgumentException($"Columns {firstColumn}+{columns} of a [{rows}, {totalColumns}] matrix do not fit {values.Length} values.", nameof(values));
+        }
+
+        var result = new float[columns * rows];
+        for (long r = 0; r < rows; r++)
+        {
+            for (long k = 0; k < columns; k++)
+            {
+                result[(k * rows) + r] = values[checked((int)((r * totalColumns) + firstColumn + k))];
+            }
+        }
+
+        return result;
     }
 
     /// <summary>
