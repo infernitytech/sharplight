@@ -101,7 +101,7 @@ internal sealed class StarterRecommender
 
     /// <summary>
     /// A feed package as a candidate: its memory figure for one slot on the GPU (else its first figure, else its size), recommended only when it
-    /// is neither yanked nor deprecated and its requirements are met here.
+    /// is listed and neither yanked nor deprecated and its requirements are met here.
     /// </summary>
     /// <param name="package">The package.</param>
     /// <param name="environment">What package requirements are checked against.</param>
@@ -119,7 +119,7 @@ internal sealed class StarterRecommender
             MemoryBytes = requirement is not null ? requirement.TotalFor(1) : package.Size,
             MemoryIncludesContext = requirement?.PerSlotContext is not null,
             Dependencies = [.. package.Dependencies.Where(dependency => dependency.IsRequired).Select(dependency => dependency.Id)],
-            CanRecommend = package.State?.Yanked is null && package.State?.Deprecated is null && PackageCompatibility.Check(package.Requirements, environment).Count == 0,
+            CanRecommend = package.State?.Yanked is null && package.State?.Deprecated is null && package.State?.Listed != false && PackageCompatibility.Check(package.Requirements, environment).Count == 0,
         };
     }
 }

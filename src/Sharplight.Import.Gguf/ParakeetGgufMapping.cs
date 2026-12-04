@@ -11,14 +11,23 @@ namespace Sharplight.Import.Gguf;
 /// the SentencePiece vocabulary with the blank as its last token, <c>enc.*</c>, <c>pred.*</c> and <c>joint.*</c> tensors; the repositories
 /// <c>handy-computer/parakeet-*-gguf</c>) → canonical <c>conformer_asr</c>, the model a Hugging Face Parakeet checkpoint imports to. The
 /// file stores no filter bank, so the Slaney bank of the front end's parameters becomes the <c>mel-filters</c> attachment. Transducer
-/// heads only (TDT, RNN-T); the LSTM's single bias per layer maps to the input bias.
+/// heads only (TDT, RNN-T); the LSTM's single bias per layer maps to the input bias. Cache-aware streaming files (Nemotron 3.5 ASR streaming,
+/// <c>handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf</c>: <c>chunked_limited</c> attention, causal convolutions with a layer norm, no feature
+/// normalization) get the streaming encoder keys a Hugging Face <c>nemotron3_5_asr</c> checkpoint imports to, and their language prompt
+/// (<c>stt.parakeet.prompt.*</c>, <c>prompt.mlp.*</c>) the prompt projector, its first layer split into the columns over the encoder rows and over the one-hot.
 /// </summary>
-internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping
+internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping, IGgufSplitMapping
 {
     private const string Parakeet = "stt.parakeet.";
     private const string Frontend = "stt.frontend.";
     private const string MelFilters = "feature-extractor/mel-filters";
     private const int WindowSeconds = 30;
+
+    /// <summary>
+    /// The attention lookahead (rows) of streaming files: transformers' <c>default_num_lookahead_tokens</c> and NVIDIA's own GGUF's <c>train_right_ctx</c>
+    /// (0.32 s chunks); transcribe.cpp's <c>att_context_right</c> records the offline setting [56, 13] instead, its streaming lookahead is a run-time choice.
+    /// </summary>
+    internal const int StreamingLookahead = 3;
 
     /// <inheritdoc/>
     public IReadOnlyList<string> GgufArchitectures { get; } = ["parakeet"];
@@ -35,9 +44,14 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping
             yield return $"The parakeet head '{head}' is not supported (transducer heads tdt and rnnt only).";
         }
 
-        foreach (string reason in ValidateEncoder(g, Parakeet))
+        foreach (string reason in ValidateEncoder(g, Parakeet, streaming: true))
         {
             yield return reason;
+        }
+
+        if (g.All.ContainsKey(Parakeet + "prompt.num_prompts") && Text(g, Parakeet + "prompt.activation", "relu") != "relu")
+        {
+            yield return $"The prompt activation '{Text(g, Parakeet + "prompt.activation", "")}' is not supported (relu only).";
         }
     }
 
@@ -57,7 +71,78 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping
             result[a + "decoder.durations"] = array.Cast<object>().Select(d => Convert.ToInt64(d, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
         }
 
+        if (Int(g, Parakeet + "prompt.num_prompts", 0) is > 0 and int prompts)
+        {
+            var locales = g.All.GetValueOrDefault(Parakeet + "prompt.dictionary.locales") as Array ?? Array.Empty<object>();
+            var indices = g.All.GetValueOrDefault(Parakeet + "prompt.dictionary.indices") as Array ?? Array.Empty<object>();
+            if (locales.Length != indices.Length)
+            {
+                throw new InvalidDataException($"transcribe.cpp GGUF: {locales.Length} prompt locales but {indices.Length} indices.");
+            }
+
+            var pairs = new List<(string, int)>();
+            for (int i = 0; i < locales.Length; i++)
+            {
+                pairs.Add((Convert.ToString(locales.GetValue(i), System.Globalization.CultureInfo.InvariantCulture)!,
+                    Convert.ToInt32(indices.GetValue(i), System.Globalization.CultureInfo.InvariantCulture)));
+            }
+
+            AddPrompt(result, a, prompts, Int(g, Parakeet + "prompt.auto_id", 0), pairs);
+        }
+
         return result;
+    }
+
+    /// <inheritdoc/>
+    public IReadOnlyList<WeightInfo>? Split(string ggufName, WeightInfo tensor, GgufMetadataView g)
+        => ggufName == "prompt.mlp.0.weight" ? SplitPromptInput(tensor, Int(g, Parakeet + "encoder.d_model")) : null;
+
+    /// <summary>The language prompt keys of <see cref="Sharplight.Architectures.ConformerAsrAdapter"/>: one-hot size, default slot and the "name=index" dictionary.</summary>
+    /// <param name="result">The hyper-parameters to add to.</param>
+    /// <param name="a">The canonical prefix.</param>
+    /// <param name="count">The one-hot size.</param>
+    /// <param name="defaultId">The slot of an unset language (the "auto" slot).</param>
+    /// <param name="dictionary">The language tags and their slots.</param>
+    internal static void AddPrompt(Dictionary<string, object> result, string a, int count, int defaultId, IEnumerable<(string Name, int Index)> dictionary)
+    {
+        result[a + "prompt.count"] = count;
+        result[a + "prompt.default_id"] = defaultId;
+        result[a + "prompt.dictionary"] = string.Join(',', dictionary.Select(p => $"{p.Name}={p.Index.ToString(System.Globalization.CultureInfo.InvariantCulture)}"));
+    }
+
+    /// <summary>
+    /// The first prompt projector layer [P, hidden + count] (it sees the encoder row concatenated with the one-hot) as the columns over the encoder
+    /// rows (<c>prompt.linear_1.hidden.weight</c> [P, hidden]) and over the one-hot (<c>prompt.linear_1.prompt.weight</c> [P, count]), in f32.
+    /// </summary>
+    /// <param name="tensor">The stored layer, any ggml type.</param>
+    /// <param name="hidden">The encoder width.</param>
+    internal static IReadOnlyList<WeightInfo> SplitPromptInput(WeightInfo tensor, int hidden)
+    {
+        long rows = tensor.Shape[0].Fixed;
+        long width = tensor.Shape[1].Fixed;
+        long prompts = width - hidden;
+        if (prompts <= 0)
+        {
+            throw new InvalidDataException($"transcribe.cpp GGUF: the prompt projector input has {width} columns, not more than the encoder width {hidden}.");
+        }
+
+        var values = new Lazy<float[]>(() => GgmlBlockDecoder.Decode(tensor.Type, tensor.ReadAll()));
+        byte[] Columns(long from, long count)
+        {
+            var part = new float[rows * count];
+            for (long r = 0; r < rows; r++)
+            {
+                Array.Copy(values.Value, (r * width) + from, part, r * count, count);
+            }
+
+            return MemoryMarshal.AsBytes(part.AsSpan()).ToArray();
+        }
+
+        return
+        [
+            WeightInfo.Derived("prompt.linear_1.hidden.weight", DataType.F32, new Shape(rows, hidden), () => Columns(0, hidden)),
+            WeightInfo.Derived("prompt.linear_1.prompt.weight", DataType.F32, new Shape(rows, prompts), () => Columns(hidden, prompts)),
+        ];
     }
 
     /// <summary>The voice-activity head of the "ultra" files (<c>vad.*</c>): recordings are segmented by the pipeline's own detector.</summary>
@@ -101,37 +186,84 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping
     /// <param name="family">The family's key prefix, e.g. <c>stt.parakeet.</c>.</param>
     internal static Dictionary<string, object> EncoderHyperParameters(GgufMetadataView g, string a, string family)
     {
-        int hidden = Int(g, family + "encoder.d_model");
-        long channels = Int(g, family + "encoder.subsampling_channels", 256);
-        int sampleRate = Int(g, Frontend + "sample_rate", 16000);
-        int hop = Int(g, Frontend + "hop_length", 160);
+        var result = EncoderHyperParameters(a, new FastConformerShape(
+            Int(g, family + "encoder.d_model"), Int(g, family + "encoder.n_layers"), Int(g, family + "encoder.n_heads"),
+            Int(g, family + "encoder.subsampling_channels", 256), Int(g, family + "encoder.xscaling", 0) != 0,
+            Int(g, Frontend + "sample_rate", 16000), Int(g, Frontend + "n_fft", 512), Int(g, Frontend + "win_length", 400), Int(g, Frontend + "hop_length", 160),
+            Int(g, Frontend + "num_mels", 128),
+            Double.Parse(Convert.ToString(g.All.GetValueOrDefault(Frontend + "pre_emphasis", 0.97), System.Globalization.CultureInfo.InvariantCulture)!, System.Globalization.CultureInfo.InvariantCulture),
+            Text(g, Frontend + "normalize", "per_feature") != "none"));
+        if (Text(g, family + "encoder.att_context_style", "regular") == "chunked_limited")
+        {
+            // transcribe.cpp lists the [left, right] pairs it supports; the streaming lookahead is the release's default when the file supports it.
+            var choices = (g.All.GetValueOrDefault(family + "encoder.att_context_size_choices") as Array ?? Array.Empty<object>())
+                .Cast<object>().Select(v => Convert.ToInt32(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            bool supported = Enumerable.Range(0, choices.Length / 2).Any(i => choices[(2 * i) + 1] == StreamingLookahead);
+            AddStreaming(result, a, causal: Int(g, family + "encoder.conv_context_right", 4) == 0,
+                layerNorm: Text(g, family + "encoder.conv_norm_type", "batch_norm") == "layer_norm",
+                leftContext: Int(g, family + "encoder.att_context_left", 0),
+                lookahead: supported ? StreamingLookahead : Int(g, family + "encoder.att_context_right", 0));
+        }
+
+        return result;
+    }
+
+    /// <summary>The cache-aware streaming keys of <see cref="Sharplight.Architectures.ConformerEncoder"/> / <see cref="Sharplight.Architectures.ConformerAsrAdapter"/>.</summary>
+    /// <param name="result">The hyper-parameters to add to.</param>
+    /// <param name="a">The canonical prefix.</param>
+    /// <param name="causal">Causal subsampling and depthwise convolutions.</param>
+    /// <param name="layerNorm">The convolution module normalizes with a layer norm instead of a batch norm.</param>
+    /// <param name="leftContext">Rows of left attention context.</param>
+    /// <param name="lookahead">Rows of attention lookahead (chunks of <c>lookahead + 1</c> rows).</param>
+    internal static void AddStreaming(Dictionary<string, object> result, string a, bool causal, bool layerNorm, int leftContext, int lookahead)
+    {
+        result[a + "encoder.causal"] = causal;
+        if (layerNorm)
+        {
+            result[a + "encoder.conv.norm"] = "layer";
+        }
+
+        result[a + "encoder.attention.chunked"] = true;
+        result[a + "encoder.attention.left_context"] = leftContext;
+        result[a + "encoder.attention.lookahead"] = lookahead;
+    }
+
+    /// <summary>The canonical FastConformer encoder and NeMo log-mel front-end hyper-parameters of the given shape under the prefix <paramref name="a"/>.</summary>
+    /// <param name="a">The canonical prefix, e.g. <c>conformer_asr.</c>.</param>
+    /// <param name="s">The encoder and front-end settings.</param>
+    internal static Dictionary<string, object> EncoderHyperParameters(string a, FastConformerShape s)
+    {
+        int hidden = s.Hidden;
+        long channels = s.Channels;
+        int sampleRate = s.SampleRate;
+        int hop = s.Hop;
         return new Dictionary<string, object>(StringComparer.Ordinal)
         {
             [a + "hidden_size"] = hidden,
-            [a + "encoder.layer_count"] = Int(g, family + "encoder.n_layers"),
-            [a + "encoder.attention.head_count"] = Int(g, family + "encoder.n_heads"),
+            [a + "encoder.layer_count"] = s.Layers,
+            [a + "encoder.attention.head_count"] = s.Heads,
             [a + "encoder.subsampling.strides"] = new long[] { 2, 2, 1, 2, 1 },
             [a + "encoder.subsampling.groups"] = new long[] { 1, channels, 1, channels, 1 },
             [a + "encoder.subsampling.activate"] = new[] { true, false, true, false, true },
-            [a + "encoder.input_scale"] = Int(g, family + "encoder.xscaling", 0) != 0 ? MathF.Sqrt(hidden) : 1f,
+            [a + "encoder.input_scale"] = s.InputScaling ? MathF.Sqrt(hidden) : 1f,
             [a + "encoder.mlp.activation"] = "silu",
             [a + "encoder.norm_eps"] = 1e-5f,
             [a + "encoder.conv.norm_eps"] = 1e-5f,
             [a + "audio.features"] = "log-mel",
             [a + "audio.sample_rate"] = sampleRate,
-            [a + "audio.fft_size"] = Int(g, Frontend + "n_fft", 512),
-            [a + "audio.window_size"] = Int(g, Frontend + "win_length", 400),
+            [a + "audio.fft_size"] = s.FftSize,
+            [a + "audio.window_size"] = s.WindowSize,
             [a + "audio.periodic_window"] = false,
             [a + "audio.hop_length"] = hop,
-            [a + "audio.mel_bins"] = Int(g, Frontend + "num_mels", 128),
-            [a + "audio.preemphasis"] = Double.Parse(Convert.ToString(g.All.GetValueOrDefault(Frontend + "pre_emphasis", 0.97), System.Globalization.CultureInfo.InvariantCulture)!, System.Globalization.CultureInfo.InvariantCulture),
+            [a + "audio.mel_bins"] = s.MelBins,
+            [a + "audio.preemphasis"] = s.Preemphasis,
             [a + "audio.pad_mode"] = "constant",
             [a + "audio.log_base"] = "e",
             [a + "audio.log_guard"] = Math.Pow(2, -24),
             [a + "audio.dynamic_range"] = 0.0,
             [a + "audio.log_offset"] = 0.0,
             [a + "audio.log_scale"] = 1.0,
-            [a + "audio.mel_normalize"] = "per-channel",
+            [a + "audio.mel_normalize"] = s.NormalizePerChannel ? "per-channel" : "none",
             [a + "audio.variable_length"] = true,
             [a + "audio.max_frames"] = (long)WindowSeconds * sampleRate / hop,
             [a + "audio.chunk_samples"] = WindowSeconds * sampleRate,
@@ -141,36 +273,60 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping
     /// <summary>The reasons the FastConformer encoder and front end of a transcribe.cpp file are not supported.</summary>
     /// <param name="g">The file's metadata.</param>
     /// <param name="family">The family's key prefix, e.g. <c>stt.parakeet.</c>.</param>
-    internal static IEnumerable<string> ValidateEncoder(GgufMetadataView g, string family)
+    /// <param name="streaming">Whether the family's adapter runs the cache-aware streaming encoder (chunk-limited attention, causal convolutions, layer norm).</param>
+    internal static IEnumerable<string> ValidateEncoder(GgufMetadataView g, string family, bool streaming)
     {
         if (Int(g, family + "encoder.subsampling_factor", 8) != 8)
         {
             yield return "Only the 8x subsampling of the FastConformer is supported.";
         }
 
-        if (Text(g, family + "encoder.conv_norm_type", "batch_norm") != "batch_norm")
+        string style = Text(g, family + "encoder.att_context_style", "regular");
+        string norm = Text(g, family + "encoder.conv_norm_type", "batch_norm");
+        int right = Int(g, family + "encoder.conv_context_right", 4);
+        if (streaming && style == "chunked_limited")
         {
-            yield return $"The convolution norm '{Text(g, family + "encoder.conv_norm_type", "")}' is not supported (batch norm only).";
+            // Nemotron 3.5 ASR streaming: causal depthwise convolutions (no right context) normalized by a layer norm.
+            if (right != 0 || norm is not ("layer_norm" or "batch_norm"))
+            {
+                yield return $"The streaming encoder with '{norm}' convolution norm and {right} rows of right convolution context is not supported (causal convolutions only).";
+            }
         }
-
-        if (Text(g, family + "encoder.att_context_style", "regular") is not ("regular" or "chunked_limited_with_rc") || Int(g, family + "encoder.conv_context_right", 4) != 4)
+        else
         {
-            yield return $"The cache-aware streaming encoder ('{Text(g, family + "encoder.att_context_style", "")}' attention, causal convolutions) is not supported.";
+            if (norm != "batch_norm")
+            {
+                yield return $"The convolution norm '{norm}' is not supported (batch norm only).";
+            }
+
+            if (style is not ("regular" or "chunked_limited_with_rc") || right != 4)
+            {
+                yield return $"The cache-aware streaming encoder ('{style}' attention, causal convolutions) is not supported.";
+            }
         }
 
         if (Text(g, Frontend + "type", "mel") != "mel")
         {
             yield return $"The audio front end '{Text(g, Frontend + "type", "")}' is not supported.";
         }
+
+        if (Text(g, Frontend + "normalize", "per_feature") is not ("per_feature" or "none"))
+        {
+            yield return $"The feature normalization '{Text(g, Frontend + "normalize", "")}' is not supported (per_feature or none).";
+        }
     }
 
     /// <summary>The Slaney filter bank of the front end's parameters as the <c>mel-filters</c> attachment (the files store none).</summary>
     /// <param name="g">The file's metadata.</param>
     internal static IReadOnlyDictionary<string, IWeightSource> FilterBank(GgufMetadataView g)
+        => FilterBank(Int(g, Frontend + "num_mels", 128), Int(g, Frontend + "n_fft", 512), Int(g, Frontend + "sample_rate", 16000));
+
+    /// <summary>The Slaney filter bank of the given front end as the <c>mel-filters</c> attachment.</summary>
+    /// <param name="bins">The mel bins.</param>
+    /// <param name="fft">The FFT size.</param>
+    /// <param name="rate">The sample rate.</param>
+    internal static IReadOnlyDictionary<string, IWeightSource> FilterBank(int bins, int fft, int rate)
     {
-        int bins = Int(g, Frontend + "num_mels", 128);
-        int fft = Int(g, Frontend + "n_fft", 512);
-        int rate = Int(g, Frontend + "sample_rate", 16000);
         return new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
         {
             [MelFilters] = new MemoryWeightSource(() => MemoryMarshal.AsBytes(SlaneyMelFilterBank.Create(bins, fft, rate).AsSpan()).ToArray()),
@@ -233,6 +389,11 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping
 
     /// <summary>The blank is the last token; the vocabulary tokens are SentencePiece pieces.</summary>
     public void RefineHyperParameters(Dictionary<string, object> metadata, GgufMetadataView g, IReadOnlyDictionary<string, WeightInfo> weights)
+        => SentencePieceTokenizer(metadata);
+
+    /// <summary>The tokenizer keys of a NeMo SentencePiece BPE vocabulary (pieces with scores, ▁ spaces, no BOS).</summary>
+    /// <param name="metadata">The canonical metadata holding the vocabulary.</param>
+    internal static void SentencePieceTokenizer(Dictionary<string, object> metadata)
     {
         metadata[CanonicalKeys.TokenizerModel] = "bpe";
         metadata[CanonicalKeys.TokenizerPre] = "default";
@@ -294,5 +455,8 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping
         ["joint.pred.bias"] = "decoder.projection.bias",
         ["joint.out.weight"] = "joint.output.weight",
         ["joint.out.bias"] = "joint.output.bias",
+        ["prompt.mlp.0.bias"] = "prompt.linear_1.hidden.bias",
+        ["prompt.mlp.2.weight"] = "prompt.linear_2.weight",
+        ["prompt.mlp.2.bias"] = "prompt.linear_2.bias",
     };
 }

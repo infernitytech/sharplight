@@ -32,7 +32,7 @@ internal sealed partial class CanaryGgufMapping : IGgufArchitectureMapping
     /// <inheritdoc/>
     public IEnumerable<string> Validate(GgufMetadataView g)
     {
-        foreach (string reason in ParakeetGgufMapping.ValidateEncoder(g, Canary))
+        foreach (string reason in ParakeetGgufMapping.ValidateEncoder(g, Canary, streaming: false))
         {
             yield return reason;
         }
