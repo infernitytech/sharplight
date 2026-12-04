@@ -290,6 +290,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   +20-35 %; smoke tests pass. So it stays off. To re-measure (new Slang / driver): `bench/results/s1137/spirv-opt.patch` + `run.sh`.
   Turning it on would need the optimization level in the kernel cache key (`SlangCompiler` key / `CompilerId`), the versioned file name in
   every package, and the package exclusion removed.
+- Batch invariance across sequences (#1453, `CompileOptions.BatchInvariant` / `LlmLoadOptions.BatchInvariant`, toggle `SHARPLIGHT_BATCH_INVARIANT`):
+  a serving step's per-step form choices make one sequence's logits depend on the others in the step. Covered: causal multi-sequence
+  attention takes its form per run (`PerRunAttention`: the mixed pair at every step, runs < `MixedFlashMinRunRows` on split-K decoding with
+  `DEC_INVARIANT_ROWS` = the step's rows, so key ranges follow a row's own keys, merged by `decode_combine` with `MIX_RUN`; longer runs on
+  `attn_prefill_native.cu`), CUDA native flash only (the generated flash kernels' causal key ranges would share the scratch); the split
+  partials of all rows take `PerRunDecodeScratchBytes` (the split cap follows the step rows). Always on: the 256-thread row norm of rows that
+  also take 1024-thread workgroups sums in the wide order (`RowNormKernelSource.ReductionLanes`; `SHARPLIGHT_NORM_INVARIANT=0` off). Not covered:
+  matmul forms chosen by the row count (Q8_0 / 16-bit output heads #1471, FP8 block-scaled #1472; NVFP4 dense is row-invariant since #1110).
+  Check with `ServingBatchInvarianceTests` (Families, CUDA) and `Fp4BatchInvarianceTests` (K = 4096 past the SM count).
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).
   Speculative (MTP) output equals plain decoding only while row-invariant compiles reproduce the plain single-row
   arithmetic bit for bit. Driver contraction differs per kernel variant and per compiler (NVIDIA Vulkan, RADV and NVRTC

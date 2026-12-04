@@ -18,6 +18,8 @@ internal static class CompileOptionsCodec
             WriteFormats(w, kernels.Int8GemmLargeOnlyFormats);
             w.Int32(Tristate(kernels.PreferWorkgroupMatrixGemm));
         }
+
+        w.Bool(options.BatchInvariant);
     }
 
     /// <summary>The options as sent; the worker adds its own weight sharing, expert store and cancellation.</summary>
@@ -41,6 +43,7 @@ internal static class CompileOptionsCodec
                 PreferWorkgroupMatrixGemm = Tristate(r.Int32()),
             }
             : null;
+        bool batchInvariant = r.Bool();
         return new CompileOptions
         {
             MaxTokens = maxTokens,
@@ -53,6 +56,7 @@ internal static class CompileOptionsCodec
             ActivationPrecision = activationPrecision,
             ExactSingleRowActivations = exactSingleRow,
             MatMulKernels = kernels,
+            BatchInvariant = batchInvariant,
             SharedWeights = sharedWeights,
             DiskExperts = diskExperts,
             CancellationToken = cancellationToken,

@@ -14,6 +14,28 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private long InvariantRows => _plainRows ? 0 : Math.Clamp(DiagnosticSwitches.RowInvariantRows ?? _opt.Compile.RowInvariantRows, 0, MatvecMaxRows);
 
+    /// <summary>
+    /// True when <paramref name="plan"/>'s causal multi-sequence attention takes its form per run (batch-invariant serving,
+    /// <see cref="Runtime.CompileOptions.BatchInvariant"/>, #1453): split-K decoding for runs shorter than <see cref="MixedFlashMinRunRows"/>
+    /// rows with key ranges that follow each row's keys alone, flash attention for the longer runs, at every step (see
+    /// <see cref="DecodeAttentionPlan.PerRun"/>). Without it a step's form follows its rows and runs (<see cref="FlashWhen"/>,
+    /// <see cref="MixedAttention"/>) and the decode splits follow its rows, so a sequence's logits change with what else the step holds.
+    /// Only where the hand-written flash kernel serves the long runs (<see cref="NativeFlashAttention"/>, CUDA) without causal key ranges:
+    /// the decode rows' split partials then have the attention scratch to themselves (the generated flash kernels' key ranges would share it).
+    /// </summary>
+    private bool PerRunAttention(AttentionPlan plan)
+        => _opt.Compile.BatchInvariant && plan.Runs is not null && !plan.Full && !plan.Cross && DiagnosticSwitches.AttentionMixed
+           && NativeFlashAttention(plan) && CausalKeyRanges(plan) <= 1;
+
+    /// <summary>
+    /// Scratch the split partials of batch-invariant decode attention may take (<see cref="PerRunAttention"/>): every row of a step may split
+    /// as a single row does, so the split count (the same for every step, as the split rule must be) is capped where the partials of all rows
+    /// would need more. The decoder's memory fit does not count this scratch; it comes out of the device reserve (1 GiB by default, of which
+    /// unplanned allocations take 60-570 MiB): 256 MiB ran a 64-slot, 4,096-token BatchBench decoder out of memory on the RTX 5090. Qwen3-8B at
+    /// 2,048 rows per step: 3 key ranges per row at most, at 512 rows 15.
+    /// </summary>
+    private const long PerRunDecodeScratchBytes = 128L << 20;
+
     /// <summary>While set, <see cref="InvariantRows"/> is 0: rules evaluated as a compile without row-invariant rows makes them (<see cref="Plain{T}"/>).</summary>
     private bool _plainRows;
 
