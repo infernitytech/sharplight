@@ -98,7 +98,11 @@ public sealed class MatMulTests
         var x = tg.InF("x", TG.T, K);
         var w = tg.RandW("w", DataType.Get(fmt), 1f, N, K);
         tg.B.Output("y", tg.B.MatMul(x, w));
-        Diff.Check("MatMul.exact8." + fmt, tg.B.Build(), new Step(t, 0, (x, Rnd.ExactInt8((long)t * K, 5))), atol: 2e-3, rtol: 1e-3, what: $"T={t}");
+        // NVFP4 rows take the FP4 GEMM at every row count where the device has block_scaled_fp4 (#1110), whose FP4 activations these
+        // integers are not; here the integer-dot matvec of the other devices.
+        IReadOnlySet<string>? disabled = fmt.StartsWith("nvfp4", StringComparison.Ordinal) ? new HashSet<string> { DeviceFeatures.BlockScaledFp4 } : null;
+        Diff.Check("MatMul.exact8." + fmt, tg.B.Build(), new Step(t, 0, (x, Rnd.ExactInt8((long)t * K, 5))), atol: 2e-3, rtol: 1e-3, what: $"T={t}",
+            disabledFeatures: disabled);
     }
 
     public static IEnumerable<object[]> FewRowCases()
