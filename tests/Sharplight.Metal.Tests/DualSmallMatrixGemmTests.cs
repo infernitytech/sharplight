@@ -19,6 +19,8 @@ public sealed class DualSmallMatrixGemmTests
     [InlineData("q6_k", 200, 1024, 2560, "GeluTanh")]
     [InlineData("q8_0", 160, 2048, 1024, "Silu")]
     [InlineData("q8_0", 77, 640, 1056, "GeluTanh")]
+    [InlineData("nvfp4", 512, 2048, 1024, "GeluTanh")]   // NVFP4 tiles staged 16 values at a time (SG_W16, #1369)
+    [InlineData("nvfp4_gs", 512, 1000, 1024, "Silu")]
     public void DualMatchesSeparateBitwise(string fmt, int t, int n, int k, string activation)
     {
         var dual = Run(fmt, t, n, k, activation, exposeGate: false, down: false);
@@ -30,6 +32,7 @@ public sealed class DualSmallMatrixGemmTests
     [InlineData("q4_k", 600, 2048, 1024)]
     [InlineData("q6_k", 300, 2048, 1024)]
     [InlineData("q8_0", 200, 1024, 2048)]
+    [InlineData("nvfp4", 600, 2048, 1024)]
     public void DownProjectionOfDualMatchesSeparateBitwise(string fmt, int t, int n, int k)
     {
         var dual = Run(fmt, t, n, k, "GeluTanh", exposeGate: false, down: true);

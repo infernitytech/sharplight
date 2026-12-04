@@ -1,3 +1,4 @@
-# name	engine	chosen pass	geomean pass 1	geomean pass 2
-e4b-nvfp4	sharplight-metal	pass2	261.99	260.75
-e4b-nvfp4-gguf	sharplight-metal	pass3	291.98	294.39
+# name	engine	chosen pass	geomean pass 1
+# #1369 re-ran both rows once at 4c7054504 (load < 3.3); #1342 had kept pass2 (261.99 / 260.75) and pass3 (291.98 / 294.39) of three
+e4b-nvfp4	sharplight-metal	#1369 (one pass)	274.56
+e4b-nvfp4-gguf	sharplight-metal	#1369 (one pass)	313.17
