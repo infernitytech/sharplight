@@ -174,7 +174,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   plain `xcrun -f metal` fails there; `MetalToolchain` then retries with an installed Xcode's `DEVELOPER_DIR` for its child processes (#1235), so no
   export is needed (metallib loads are still unmeasured).
   Language versions per kernel: `MetalToolchain.CompilerArguments` (macOS 13 / Metal 3.0 by default; 3.2 / macOS 15 for #934's coherent accesses,
-  4.0 / macOS 26 for tensor operations; #1233). Parallel device stage and
+  4.0 / macOS 26 for tensor operations; #1233). A compiler that does not know a language version (Xcode 16's `metal` and `-std=metal4.0`, the
+  GitHub macos-15 runner) is noted on the first rejection and its kernels get no metallib from then on (they load from MSL, #1385). Parallel device stage and
   cold-load timings are in docs/macos.md "Measured on the Mac mini (#669)".
   Hosts that store a load's recording (`sharplight --save`) call `CompilationArtifacts.CompletePortableCodeAsync` first (#670,
   `IExecutionProvider.CompletePortableCodeAsync`): anything a portable stage adds beyond the recorded kernels belongs in that hook, not the host.
