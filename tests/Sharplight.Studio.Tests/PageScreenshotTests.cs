@@ -381,6 +381,132 @@ public sealed class PageScreenshotTests
         Assert.True(sink.Messages.Count == 0, string.Join("\n", sink.Messages.Distinct()));
     });
 
+    public static TheoryData<string, string, string, int> LibraryLoaderCases
+    {
+        get
+        {
+            var data = new TheoryData<string, string, string, int>();
+            foreach (string page in new[] { "chat", "transcribe" })
+            {
+                foreach (string state in new[] { "loading", "error" })
+                {
+                    foreach (string theme in new[] { "light", "dark" })
+                    {
+                        foreach (var (width, _) in s_sizes)
+                        {
+                            data.Add(page, state, theme, (int)width);
+                        }
+                    }
+                }
+            }
+
+            return data;
+        }
+    }
+
+    /// <summary>
+    /// *Load from library* (#1364) while a load runs (progress, a long status, Cancel) and after one failed (the error, Dismiss), on the chat page
+    /// and a task page (InferenceFrame): next to the drop-down, Load and Options… the status line must not clip anything, also at 900 px (#1370).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(LibraryLoaderCases))]
+    public Task LibraryLoader_LoadingOrFailed_RendersWithoutBindingErrorsOrClippedControls(string page, string state, string theme, int width) => HeadlessApp.RunAsync(async () =>
+    {
+        double height = s_sizes.Single(size => (int)size.Width == width).Height;
+        var sink = new BindingErrorSink();
+        Logger.Sink = sink;
+        using var rig = new FeedCatalogTests.Rig();
+        await DemoData.FillAsync(rig.Services);
+        string kind = page == "chat" ? ModelKinds.TextGeneration : ModelKinds.SpeechRecognition;
+        const string name = "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:UD-Q4_K_XL-with-a-long-variant-name";
+        rig.Services.Library.Entries.Add(new Services.Library.LibraryEntry
+        {
+            Id = name,
+            DisplayName = name,
+            Path = "/models/library-loader-1370/model.slm",
+            Format = "SLM",
+            Kind = kind,
+            SizeBytes = 17_700_000_000,
+        });
+        using var release = new SemaphoreSlim(0);
+        var cancellation = TestContext.Current.CancellationToken;
+        rig.Services.Runtime.Customize = state == "loading"
+            ? _ => release.Wait(cancellation)
+            : _ => throw new InvalidOperationException(
+                "The device ran out of memory while uploading blk.47.ffn_down_exps.weight (2.1 GB): 23.4 GB of 24.0 GB are in use by other models; unload one or choose a smaller quantization.");
+        new ThemeService(Application.Current!).Apply(theme == "dark" ? AppTheme.Dark : AppTheme.Light, "Violet");
+        var viewModel = new MainWindowViewModel(rig.All with { Dispatcher = new AvaloniaDispatcher() });
+        var window = new MainWindow { DataContext = viewModel, Width = width, Height = height };
+        window.Show();
+        Task? load = null;
+        try
+        {
+            Sharplight.Studio.ViewModels.Inference.LibraryLoaderViewModel loader;
+            if (page == "chat")
+            {
+                await viewModel.NavigateAsync(viewModel.Chat);
+                loader = viewModel.Chat.Loader;
+            }
+            else
+            {
+                await viewModel.NavigateAsync(viewModel.Transcribe);
+                loader = viewModel.Transcribe.Loader;
+            }
+
+            await HeadlessApp.WaitForAsync(window, () => loader.Entries.Any(entry => entry.Entry.DisplayName == name));
+            loader.SelectedEntry = loader.Entries.Single(entry => entry.Entry.DisplayName == name);
+            load = loader.LoadCommand.ExecuteAsync(null);
+            if (state == "loading")
+            {
+                // The fake reports its progress, then holds the load; a status as long as a real one (tensor names) replaces the short one.
+                await HeadlessApp.WaitForAsync(window, () => loader.IsLoading && loader.Progress > 0);
+                loader.Status = $"Loading {name}… uploading blk.47.ffn_down_exps.weight (2.1 GB) to NVIDIA GeForce RTX 4090";
+            }
+            else
+            {
+                await load;
+                Assert.True(loader.HasError);
+            }
+
+            await HeadlessApp.RenderAsync(window);
+            await HeadlessApp.RenderAsync(window);
+
+            var problems = LayoutChecker.Find(window, IsChecked).Distinct().Take(8).ToList();
+            Save(window, $"{page}-library-{state}-{theme}-{width}");
+            Assert.True(problems.Count == 0, $"{page} library {state} ({theme}, {width} px):\n" + string.Join("\n", problems));
+
+            // Every part of the loader is shown, with room, inside the page's header.
+            var view = window.GetVisualDescendants().OfType<Sharplight.Studio.Views.Inference.LibraryLoaderView>().Single(candidate => candidate.IsEffectivelyVisible);
+            var header = view.GetVisualAncestors().OfType<Avalonia.Controls.Border>().First(border => border.Padding.Left > 0);
+            string[] parts = ["LibraryModels", "LoadFromLibrary", "LoadOptions", "LibraryLoadStatusText", state == "loading" ? "CancelLibraryLoad" : "DismissLoadError"];
+            foreach (string part in parts)
+            {
+                var control = view.GetVisualDescendants().OfType<Avalonia.Controls.Control>().Single(candidate => candidate.Name == part);
+                Assert.True(control.IsEffectivelyVisible, $"{part} is hidden");
+                var bounds = LayoutChecker.BoundsIn(control, header);
+                // Buttons whole; the drop-down and the status may trim, but keep some room.
+                double wanted = control.DesiredSize.Width - control.Margin.Left - control.Margin.Right;
+                double least = control is Avalonia.Controls.Button ? wanted : Math.Min(wanted, 100);
+                Assert.True(bounds.Width >= least - 0.5 && bounds.X >= 0 && bounds.Right <= header.Bounds.Width - header.Padding.Right + 0.5,
+                    $"{part} at {bounds} in a header {header.Bounds.Width} px wide ({page} library {state}, {width} px)");
+            }
+        }
+        finally
+        {
+            release.Release();
+            if (load is not null)
+            {
+                await load;
+            }
+
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            Logger.Sink = null;
+        }
+
+        Assert.True(sink.Messages.Count == 0, string.Join("\n", sink.Messages.Distinct()));
+    });
+
     private static readonly string[] s_audioModelStates = ["audio-music-ace-step", "speak-vibevoice-script", "speak-csm-script", "speak-omnivoice-design", "transcribe-speakers", "speak-license-notice", "converse-live",
         "converse-reply"];
 

@@ -1,0 +1,16 @@
+gu64 T=128 main hash=16cf40c14ebab597 energy 20.8 mJ/launch avg 290 W clk 1642 MHz (smi 300 W) sustained 71.6 us T=128 best 77.3 us  1446 GB/s  590.5 TFLOPS
+gu64 T=128 wg hash=16cf40c14ebab597 energy 21.8 mJ/launch avg 307 W clk 1650 MHz (smi 300 W) sustained 71.0 us T=128 best 77.8 us  1436 GB/s  586.4 TFLOPS
+dn64 T=128 main hash=4102599a21323b8e energy 15.2 mJ/launch avg 308 W clk 2160 MHz (smi 299 W) sustained 49.4 us T=128 best 53.2 us  1070 GB/s  428.5 TFLOPS
+dn64 T=128 wg hash=4102599a21323b8e energy 13.6 mJ/launch avg 290 W clk 2107 MHz (smi 304 W) sustained 46.8 us T=128 best 51.2 us  1112 GB/s  445.6 TFLOPS
+gu64 T=128 main hash=16cf40c14ebab597 energy 21.3 mJ/launch avg 295 W clk 1650 MHz (smi 300 W) sustained 72.2 us T=128 best 77.8 us  1436 GB/s  586.4 TFLOPS
+gu64 T=128 wg hash=16cf40c14ebab597 energy 21.4 mJ/launch avg 299 W clk 1642 MHz (smi 300 W) sustained 71.4 us T=128 best 77.1 us  1449 GB/s  591.7 TFLOPS
+dn64 T=128 main hash=4102599a21323b8e energy 14.9 mJ/launch avg 300 W clk 2152 MHz (smi 307 W) sustained 49.7 us T=128 best 53.2 us  1070 GB/s  428.5 TFLOPS
+dn64 T=128 wg hash=4102599a21323b8e energy 14.2 mJ/launch avg 302 W clk 2100 MHz (smi 305 W) sustained 47.1 us T=128 best 51.2 us  1112 GB/s  445.6 TFLOPS
+gu64 T=192 main hash=5ced3152b1da807f energy 34.0 mJ/launch avg 306 W clk 1657 MHz (smi 300 W) sustained 111.2 us T=192 best 104.5 us  1072 GB/s  655.2 TFLOPS
+gu64 T=192 wg hash=5ced3152b1da807f energy 32.6 mJ/launch avg 296 W clk 1657 MHz (smi 300 W) sustained 109.9 us T=192 best 102.4 us  1093 GB/s  668.3 TFLOPS
+dn64 T=192 main hash=27eb500435c0f9af energy 17.1 mJ/launch avg 288 W clk 1800 MHz (smi 244 W) sustained 59.2 us T=192 best 55.3 us  1041 GB/s  619.0 TFLOPS
+dn64 T=192 wg hash=27eb500435c0f9af energy 16.5 mJ/launch avg 294 W clk 1747 MHz (smi 252 W) sustained 56.2 us T=192 best 51.2 us  1125 GB/s  668.9 TFLOPS
+gu64 T=192 main hash=5ced3152b1da807f energy 32.7 mJ/launch avg 293 W clk 1657 MHz (smi 300 W) sustained 111.4 us T=192 best 102.4 us  1093 GB/s  668.3 TFLOPS
+gu64 T=192 wg hash=5ced3152b1da807f energy 33.7 mJ/launch avg 306 W clk 1657 MHz (smi 300 W) sustained 110.2 us T=192 best 102.5 us  1093 GB/s  668.0 TFLOPS
+dn64 T=192 main hash=27eb500435c0f9af energy 18.4 mJ/launch avg 309 W clk 1800 MHz (smi 249 W) sustained 59.4 us T=192 best 53.2 us  1081 GB/s  642.8 TFLOPS
+dn64 T=192 wg hash=27eb500435c0f9af energy 16.6 mJ/launch avg 295 W clk 1747 MHz (smi 254 W) sustained 56.3 us T=192 best 51.2 us  1125 GB/s  668.5 TFLOPS

@@ -1,0 +1,8 @@
+full: energy 130.2 mJ/launch avg 296 W clk 1702 MHz (smi 262 W) sustained 439.6 us T=2048 best 411.1 us  184 GB/s  888.0 TFLOPS
+full: energy 137.1 mJ/launch avg 311 W clk 1702 MHz (smi 240 W) sustained 440.7 us T=2048 best 409.6 us  185 GB/s  891.3 TFLOPS
+compute: energy 64.0 mJ/launch avg 241 W clk 2340 MHz (smi 134 W) sustained 265.7 us T=2048 best 272.4 us  278 GB/s  1340.3 TFLOPS
+compute: energy 64.3 mJ/launch avg 242 W clk 2340 MHz (smi 127 W) sustained 265.9 us T=2048 best 272.4 us  278 GB/s  1340.3 TFLOPS
+copies+loads: energy 96.3 mJ/launch avg 300 W clk 1785 MHz (smi 159 W) sustained 321.4 us T=2048 best 309.2 us  245 GB/s  1180.5 TFLOPS
+copies+loads: energy 91.6 mJ/launch avg 284 W clk 1777 MHz (smi 154 W) sustained 322.0 us T=2048 best 307.2 us  247 GB/s  1188.4 TFLOPS
+loads: energy 46.9 mJ/launch avg 262 W clk 2340 MHz (smi 118 W) sustained 179.0 us T=2048 best 184.3 us  411 GB/s  1980.6 TFLOPS
+loads: energy 40.8 mJ/launch avg 228 W clk 2325 MHz (smi 124 W) sustained 178.8 us T=2048 best 186.4 us  407 GB/s  1958.9 TFLOPS
