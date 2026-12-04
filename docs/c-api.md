@@ -565,7 +565,9 @@ KV of prompt prefixes it computed before (`cached_tokens`).
   returns once the audio is complete. `voice` picks one of the model's voices (MiniCPM-o: `default` or a saved voice; Qwen2.5-Omni:
   `Chelsie`, `Ethan`; an unknown one is `INVALID_ARGUMENT`), NULL its default. A model has a voice when its speech models lie beside
   it: through the C API that is a MiniCPM-o 4.5 GGUF with the Hub repo's `tts/` and `token2wav-gguf/` folders (or MiniCPM-o 2.6's
-  `tts/` folder); `.slm` packages carry no voice yet (#1503). Other models fail with `MODEL_UNSUPPORTED`. A cancellation also stops
+  `tts/` folder), or a `.slm` package with its paired packages `<name>.speech-generator.slm` / `<name>.speech-decoder.slm` beside it
+  (#1503: `sharplight-convert convert` writes them for Qwen2.5-Omni; docs/model-format.md "Paired models"). Other models fail with
+  `MODEL_UNSUPPORTED`. A cancellation also stops
   the speech of a complete text (`CANCELLED`); a failed speech after a complete text is `INTERNAL`.
 - **Tool calling** (#1492): `tools` (`sharplight_tool`: `name`, `description`, `parameters` as a JSON schema object,
   `SHARPLIGHT_TOOL_STRICT`) are offered through the chat template; `tool_choice` is `AUTO` (default), `NONE`, `REQUIRED` or `FUNCTION`
@@ -744,6 +746,10 @@ sharplight_speech_conversation_finish(conversation, &error); /* the reply is del
 
 Measured by the smoke test on fedora-blackwell (Ryzen 9 9950X, CPU): tiny-moshi (random weights, converted to `.slm`) answering jfk.wav
 (11 s) pushed in 80 ms pieces: 38 audio chunks, 12 s of reply (the input plus 1 s of listening), 150 text pieces in 4.4 s.
+The turn-based form (#1503, same machine, CPU, `SHARPLIGHT_SMOKE_SPEAKING_MODEL`): tiny-random-qwen2_5-omni-speech converted to
+`omni.slm` + `omni.speech-generator.slm` (talker) + `omni.speech-decoder.slm` (token2wav), random weights: a spoken answer of 16 tokens
+gave 85 audio chunks (81.9 s: the random talker runs to its 4,096-code limit) in 24.3 s; the conversation on jfk.wav 85 audio chunks
+(92.9 s of reply) and 1,024 text pieces in 24.7 s. The durations say nothing about a real model; the run checks the paths end to end.
 
 ## Tasks
 
@@ -755,7 +761,7 @@ GGUF and `.slm` only: models of other formats run once converted to `.slm` (`sha
 
 | Task (`task`) | .NET client | C API | State |
 | --- | --- | --- | --- |
-| `chat` (default) | `ModelService` | `sharplight_model_chat`, `sharplight_model_warm_up` | done (#1492: images / audio parts, tools, stop strings, penalties, logit bias; #1500: video parts, spoken answers via `on_audio`); voices from `.slm`: #1503 |
+| `chat` (default) | `ModelService` | `sharplight_model_chat`, `sharplight_model_warm_up` | done (#1492: images / audio parts, tools, stop strings, penalties, logit bias; #1500: video parts, spoken answers via `on_audio`; #1503: voices of `.slm` packages) |
 | `speech-recognition` | `ISpeechRecognizer` | `sharplight_model_transcribe`, `sharplight_live_transcription_*` | done |
 | `text-embedding` | `ITextEmbedder` | `sharplight_model_embed` | done |
 | `text-reranking` | `ITextReranker` | `sharplight_model_rerank` | done |

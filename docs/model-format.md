@@ -154,6 +154,20 @@ same `CompilationArtifacts` routing as `LlmModel` (a view of the `TaskModel`), a
 `DefinitionInfo.HasDescription` tells whether the package stores one. `sharplight-convert info` prints the kind and components; the
 Studio package inspector shows them on the overview tab and lists DESC and ATCH in the section view.
 
+## Paired models: packages beside a package
+
+Some models speak through separate models that are loaded beside them on demand (`ModelImporterCatalog.FindPairedModels`, by role):
+Qwen2.5-Omni's thinker through its talker (`speech-generator`) and token2wav (`speech-decoder`), MiniCPM-o's text model through its TTS
+and token2wav. Each is a model of its own kind, so it is stored as a package of its own rather than as sections of the chat model's
+package (#1503): `<folder>/<name>.<role>.slm` beside `<folder>/<name>.slm` (`ModelPackageImporter.PairedPackagePath`), e.g.
+`omni.slm`, `omni.speech-generator.slm`, `omni.speech-decoder.slm`. The package importer pairs the packages of the known roles
+(`speech-generator`, `speech-decoder`) that exist beside a package, so a converted speaking chat model keeps its voice wherever only
+`.slm` is read (the C API). `PackageTools.Convert` writes them with `ConversionOptions.PairedModels` (off by default; callers that move
+the destination afterwards must move the paired packages with it), `sharplight-convert convert` by default (`--no-paired`: the model
+alone). The paired packages take the destination's graph options, not its KV cache type and context length. A failed paired conversion
+deletes the packages written by the call. Move, copy or delete the files together; a package named like another's paired package
+(`x.speech-generator.slm`) is paired with `x.slm`.
+
 ## Rebuilding packages: build record (BILD)
 
 A package stores the graphs an architecture adapter built, so a load needs no adapter. The same graphs then live as long as the file:
