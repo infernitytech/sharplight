@@ -88,6 +88,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `SHARPLIGHT_SMOKE_EMBED_MODEL` / `_RERANK_MODEL` (Qwen3-0.6B GGUF works for both) / `_CLASSIFY_MODEL` / `_TTS_MODEL` + `_TTS_PROJECTOR`
   (~/models/tts/qwen3-tts-gguf customvoice + its mmproj) on `SHARPLIGHT_SMOKE_TASK_DEVICE`. canary-* GGUFs need a language since #1462 and fail
   the speech smoke step (it passes none); use whisper-tiny there (as CI does).
+  Text / retrieval tasks (#1490): `Exports.TextTasks.cs` + `NativeTextTaskResults` (entity offsets are converted from UTF-16 to UTF-8 byte
+  offsets of the input). These kinds load from `.slm` only: convert with `samples/Sharplight.Convert` (`sharplight-convert convert <hf dir>
+  <out.slm>`; ~2-7 s each on CPU) — answerai-colbert-small-v1, splade-ettin-encoder-17m-gooaq, DeBERTa-v3-base-mnli-fever-anli,
+  wikineural-multilingual-ner, gliner/gliner_small-v2.1, timeseries/chronos-bolt-tiny; span scoring has a GGUF
+  (~/models/gguf/tiny-random-vllm-decision2-f32.gguf). Smoke: `SHARPLIGHT_SMOKE_{COLBERT,SPLADE,ZERO_SHOT,NER,GLINER,DECISION,FORECAST}_MODEL`.
   No ICU (#646, docs/native-aot.md "Globalization (ICU)"): `string.Normalize` is a silent no-op under `InvariantGlobalization`; normalize
   model input with `Sharplight.Text.UnicodeNormalizer` (UAX #15, Unicode 15.1 tables from `tools/unicode/gen-normalization-data.py`) and
   use ordinal / invariant string APIs. CI step "Tokenizers without ICU" reruns the tokenizer tests with `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`.

@@ -15,6 +15,17 @@
 #   SHARPLIGHT_SMOKE_RERANK_MODEL=<model>            reranking, text classification and speech synthesis (SHARPLIGHT_SMOKE_TTS_PROJECTOR: its
 #   SHARPLIGHT_SMOKE_CLASSIFY_MODEL=<model>          projector, e.g. Qwen3-TTS's gen mmproj; SHARPLIGHT_SMOKE_TTS_VOICE: a voice name)
 #   SHARPLIGHT_SMOKE_TTS_MODEL=<model>
+#   SHARPLIGHT_SMOKE_COLBERT_MODEL=<model>           text and retrieval task models (#1490), same device: multi-vector ("multi-vector-embedding"),
+#   SHARPLIGHT_SMOKE_SPLADE_MODEL=<model>            sparse ("sparse-embedding"), zero-shot (an NLI model), token classification (NER),
+#   SHARPLIGHT_SMOKE_ZERO_SHOT_MODEL=<model>         entity extraction (GLiNER; SHARPLIGHT_SMOKE_GLINER_TINY=1 for random weights), span
+#   SHARPLIGHT_SMOKE_NER_MODEL=<model>               scoring (a decision model) and time series forecasting
+#   SHARPLIGHT_SMOKE_GLINER_MODEL=<model>
+#   SHARPLIGHT_SMOKE_DECISION_MODEL=<model>
+#   SHARPLIGHT_SMOKE_FORECAST_MODEL=<model>
+#   SHARPLIGHT_SMOKE_IMAGE_MODEL=<model>             generation models (#1488) on SHARPLIGHT_SMOKE_GENERATION_DEVICE (default auto): image
+#   SHARPLIGHT_SMOKE_VIDEO_MODEL=<model>             generation (tiny FLUX / SD as .slm), video generation, video enhancement,
+#   SHARPLIGHT_SMOKE_ENHANCE_MODEL=<model>           3D generation (from a synthetic photo); each checks progress, previews and
+#   SHARPLIGHT_SMOKE_MESH_MODEL=<model>              cancellation
 #   SHARPLIGHT_SMOKE_VAD_MODEL=<model>               audio task models (#1489), same device: voice activity, audio embedding / zero-shot
 #   SHARPLIGHT_SMOKE_AUDIO_EMBED_MODEL=<model>       classification, source separation and codec encode / decode on
 #   SHARPLIGHT_SMOKE_SEPARATION_MODEL=<model>        SHARPLIGHT_SMOKE_AUDIO_WAV (else SHARPLIGHT_SMOKE_SPEECH_WAV, else a tone); music and
@@ -117,10 +128,15 @@ model_args=()
 if [[ -n "${SHARPLIGHT_SMOKE_MODEL:-}" ]]; then model_args=("$(native_path "$(realpath "$SHARPLIGHT_SMOKE_MODEL")")"); fi
 # The host runs in another folder: absolute paths.
 for speech in SHARPLIGHT_SMOKE_SPEECH_MODEL SHARPLIGHT_SMOKE_SPEECH_WAV SHARPLIGHT_SMOKE_EMBED_MODEL SHARPLIGHT_SMOKE_RERANK_MODEL \
-    SHARPLIGHT_SMOKE_CLASSIFY_MODEL SHARPLIGHT_SMOKE_TTS_MODEL SHARPLIGHT_SMOKE_TTS_PROJECTOR SHARPLIGHT_SMOKE_VAD_MODEL \
+    SHARPLIGHT_SMOKE_CLASSIFY_MODEL SHARPLIGHT_SMOKE_TTS_MODEL SHARPLIGHT_SMOKE_TTS_PROJECTOR SHARPLIGHT_SMOKE_COLBERT_MODEL \
+    SHARPLIGHT_SMOKE_SPLADE_MODEL SHARPLIGHT_SMOKE_ZERO_SHOT_MODEL SHARPLIGHT_SMOKE_NER_MODEL SHARPLIGHT_SMOKE_GLINER_MODEL \
+    SHARPLIGHT_SMOKE_DECISION_MODEL SHARPLIGHT_SMOKE_FORECAST_MODEL SHARPLIGHT_SMOKE_VAD_MODEL \
     SHARPLIGHT_SMOKE_AUDIO_EMBED_MODEL SHARPLIGHT_SMOKE_SEPARATION_MODEL SHARPLIGHT_SMOKE_CODEC_MODEL SHARPLIGHT_SMOKE_MUSIC_MODEL \
     SHARPLIGHT_SMOKE_AUDIO_GENERATION_MODEL SHARPLIGHT_SMOKE_AUDIO_WAV; do
     if [[ -n "${!speech:-}" ]]; then export "$speech=$(native_path "$(realpath "${!speech}")")"; fi
+done
+for generation in SHARPLIGHT_SMOKE_IMAGE_MODEL SHARPLIGHT_SMOKE_VIDEO_MODEL SHARPLIGHT_SMOKE_ENHANCE_MODEL SHARPLIGHT_SMOKE_MESH_MODEL; do
+    if [[ -n "${!generation:-}" ]]; then export "$generation=$(native_path "$(realpath "${!generation}")")"; fi
 done
 read -r -a devices <<< "${SHARPLIGHT_SMOKE_DEVICES:-${SHARPLIGHT_SMOKE_DEVICE:-}}"
 if [[ ${#devices[@]} -eq 0 ]]; then devices=(""); fi

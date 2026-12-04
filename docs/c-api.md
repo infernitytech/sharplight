@@ -686,15 +686,129 @@ GGUF and `.slm` only: models of other formats run once converted to `.slm` (`sha
 | `text-classification` | `ITextClassifier` | `sharplight_model_classify_text` | done |
 | `speech-synthesis` | `ISpeechSynthesizer` | `sharplight_model_synthesize_speech` | done; voice list query: #1494 |
 | `image-classification`, `image-embedding`, `object-detection`, `depth-estimation`, `image-segmentation`, `image-segmentation-semantic`, `ocr`, `image-upscaling` | `IImageClassifier`, `IImageEmbedder`, `IObjectDetector`, `IDepthEstimator`, `IPromptableSegmenter`, `ISemanticSegmenter`, `ITextRecognizer`, `IImageUpscaler` | loads | #1487 |
-| `image-generation`, `video-generation`, `video-enhancement`, `3d-generation` | `IImageGenerator`, `IVideoGenerator`, `IVideoEnhancer`, `IMeshGenerator` | loads | #1488 |
+| `image-generation`, `video-generation`, `video-enhancement`, `3d-generation` | `IImageGenerator`, `IVideoGenerator`, `IVideoEnhancer`, `IMeshGenerator` | `sharplight_model_generate_image`, `sharplight_model_generate_video`, `sharplight_model_enhance_video`, `sharplight_model_generate_mesh` (+ `_get_*_info`) | done (#1488) |
 | `voice-activity`, `audio-embedding`, `audio-separation`, `audio-codec`, `music-generation`, `audio-generation` | `IVoiceActivityDetector`, `IAudioEmbedder`, `IAudioSeparator`, `IAudioCodec`, `IMusicGenerator`, `IAudioGenerator` | `sharplight_model_detect_voice`, `_embed_audio`, `_embed_audio_text`, `_classify_audio`, `_separate_audio`, `_encode_audio`, `_decode_audio`, `_generate_music`, `_generate_audio` ("Audio tasks") | done; one request at a time per model |
-| `multi-vector-embedding`, `sparse-embedding`, `zero-shot-classification`, `token-classification`, `entity-extraction`, `span-scoring`, `time-series` | `IMultiVectorEmbedder`, `ISparseEmbedder`, `IZeroShotTextClassifier`, `ITokenClassifier`, `IEntityExtractor`, `ISpanScorer`, `ITimeSeriesForecaster` | loads | #1490 |
+| `multi-vector-embedding` | `IMultiVectorEmbedder` | `sharplight_model_embed_multi_vector` | done |
+| `sparse-embedding` | `ISparseEmbedder` | `sharplight_model_embed_sparse` | done |
+| `zero-shot-classification` | `IZeroShotTextClassifier` | `sharplight_model_classify_zero_shot` | done |
+| `token-classification` | `ITokenClassifier` | `sharplight_model_classify_tokens` | done |
+| `entity-extraction` | `IEntityExtractor` | `sharplight_model_extract_entities` | done |
+| `span-scoring` | `ISpanScorer` | `sharplight_model_score_spans` | done; prompts with images, typed decisions: #1497 |
+| `time-series` | `ITimeSeriesForecaster` | `sharplight_model_forecast` | done |
 | `speech-to-speech` | `ISpeechConversation` | loads | #1492 |
 
 All task functions block until their result is complete, hold the model for the call (an unload waits `drain_ms` for it, then cuts
 it off with `INVALID_STATE`), may be called from any number of threads at once (as the HTTP server calls the clients), take a
 `cancellation` in their options (`CANCELLED`, no result) and return one allocation released with one `sharplight_free`. Arrays of
 structs lie `*_size` bytes apart: read them through the header's `_at()` helpers.
+
+## Generation progress
+
+The generation functions below (#1488) take an optional `on_progress` callback (`sharplight_generation_callback`) in their options.
+It is called on the thread that called the function, one call at a time, never after the function returned, and may cancel the call
+(`sharplight_cancellation_cancel`). Each `sharplight_generation_progress` has a `phase` (`SHARPLIGHT_GENERATION_DENOISING`,
+`_CONDITIONING`, `_DECODING`, `_ENCODING`, `_RESTORING`, or `_WORKING` for 3D generation, which reports only a `fraction`), `step` of
+`total_steps` and `fraction` (0..1, of the phase). With `preview_interval` > 0 (image and video generation) some reports carry RGB8
+previews: `preview_count` images (a video preview has several frames) read through `sharplight_generation_preview_at()`, valid during
+the callback only. Without `on_progress` the functions run the non-streaming client calls (`GenerateAsync` / `EnhanceAsync`).
+
+All of them hold the model for the call like the other task functions, may be called from several threads, but run one generation
+per model at a time (the others wait, as the HTTP server gates its image endpoints). Input images are `sharplight_image` (see
+"Images"), copied during the call; output images are RGB8 `sharplight_image` entries of the result (tightly packed, `stride` =
+`width * 3`), read through the result's `_at()` helper. Inputs the loaded model cannot use (reference images, controls, the tiny
+autoencoder, a first frame for a text-only video model, ...) are `INVALID_ARGUMENT` rather than ignored; the `_get_*_info` queries
+tell what the model supports.
+
+## Image generation
+
+`task = "image-generation"` (Stable Diffusion 1.x / 2.x, SDXL (+ refiner), SD3, FLUX.1 / FLUX.2, Z-Image, Qwen-Image, ... as `.slm`
+or a diffusion GGUF) generates images from a prompt (`IImageGenerator`, `POST /v1/images/generations` and `/v1/images/edits`):
+
+```c
+sharplight_image_generation_options options = SHARPLIGHT_IMAGE_GENERATION_OPTIONS_INIT; /* or NULL: the model's defaults */
+options.width = 768;
+options.height = 512;
+options.steps = 20;
+options.count = 2;
+options.flags = SHARPLIGHT_GENERATE_SEED;
+options.seed = 42;
+options.on_progress = show_step;   /* optional: (user_data, const sharplight_generation_progress *) per step */
+options.preview_interval = 5;      /* optional: a preview every 5 steps */
+sharplight_image_generation_result *result;
+sharplight_model_generate_image(model, "a lighthouse at dusk, oil painting", &options, &result, &error);
+const sharplight_image *second = sharplight_generated_image_at(result, 1); /* RGB8; image i used seed + i */
+sharplight_free(result);
+```
+
+- **Options** (0 / NULL = the model's default): `negative_prompt`, `width` / `height`, `steps`, `count` (1..64), `guidance_scale`,
+  `sampler` (e.g. `"euler"`, `"dpm++"`), `seed` with `SHARPLIGHT_GENERATE_SEED` (the result's `seed` reproduces a run),
+  `SHARPLIGHT_GENERATE_TINY_AUTOENCODER` (TAESD decode).
+- **Image inputs**: `image` + `strength` (image-to-image, 0..1, 0 = 0.75), `image` + `mask` (inpainting: white = regenerate; GRAY8 or
+  the first channel of a colour image, the size of `image`), `image` + `image_guidance_scale` (instruction editing models),
+  `reference_images` (editing models; at most `max_reference_images`), `controls` (`sharplight_image_control`: ControlNet condition
+  image, `scale`, `start` / `end`, union ControlNets' `mode` + 1; an inpainting ControlNet takes the request's `image` when its `image`
+  is NULL). SDXL refiners: `aesthetic_score`, `negative_aesthetic_score`, `refiner_start`.
+- **Info**: `sharplight_model_get_image_generation_info` gives the defaults (size, steps, guidance, sampler, image guidance, aesthetic
+  score) and capabilities (`SHARPLIGHT_IMAGE_GENERATION_*` flags, `max_reference_images`, `control_nets`, `control_modes`), the same as
+  the server's `image_generation` model info.
+- Not exposed: explicit initial noise (`ImageGenerationOptions.InitialNoise`, for reproducing other implementations).
+
+## Video generation
+
+`task = "video-generation"` (CogVideoX, Wan 2.1 / 2.2, LTX-Video, Mochi, HunyuanVideo, ...) generates a clip
+(`IVideoGenerator`): `sharplight_model_generate_video(model, prompt, options, &result, &error)`. Options: `negative_prompt` (NULL =
+the model's default), `width` / `height` (multiples of the info's `size_multiple`), `frames` (1 + a multiple of `frame_step`),
+`frames_per_second`, `steps`, `guidance_scale`, `guidance_scale_2` (Wan 2.2 A14B's low-noise expert), `sampler`, `seed`,
+`SHARPLIGHT_VIDEO_DYNAMIC_GUIDANCE` / `_NO_DYNAMIC_GUIDANCE` and `SHARPLIGHT_VIDEO_TILED_DECODE` / `_NO_TILED_DECODE` (neither = the
+model's choice), `image` (first frame: image-to-video) and `last_image` where the info's flags allow them. Progress comes in the
+conditioning, denoising and decoding phases; previews are decoded clips (several frames).
+
+The result (`sharplight_video_result`, shared with video enhancement) holds `frame_count` RGB8 frames (`sharplight_video_frame_at()`),
+`frames_per_second`, `seed` and, for models that make sound (LTX-2), the audio track (`audio_samples`, `audio_frames`,
+`audio_sample_rate`, `audio_channels`; NULL otherwise). Encoding the frames into a file is the host's job (the native library has no
+video encoder). `sharplight_model_get_video_generation_info` gives the defaults (size, frames, rate, steps, guidance, sampler,
+negative prompt) and `SHARPLIGHT_VIDEO_GENERATION_*` flags.
+
+## Video enhancement
+
+`task = "video-enhancement"` (SeedVR2, ...) restores and upscales frames (`IVideoEnhancer`):
+`sharplight_model_enhance_video(model, frames, frame_count, options, &result, &error)` takes an array of `sharplight_image` (any
+`SHARPLIGHT_PIXEL_*` format, all of one size; one frame enhances a still image) and returns a `sharplight_video_result`. Options:
+`width` / `height` (one of them keeps the aspect ratio; neither = the input size times `scale`), `scale`, `frames_per_batch`,
+`color_correction` (`SHARPLIGHT_COLOR_CORRECTION_*`), `frames_per_second` (passed through; 0 = 24), `seed`. Progress phases: encoding,
+restoring, decoding. `sharplight_model_get_video_enhancement_info` gives the default scale, batch and colour correction and the size /
+frame multiples.
+
+## 3D generation
+
+`task = "3d-generation"` (TripoSR, Hunyuan3D, TRELLIS, multi-view reconstruction models, ...) turns photos (or a prompt, for
+text-to-3D models) into a mesh (`IMeshGenerator`):
+
+```c
+sharplight_mesh_view view = SHARPLIGHT_MESH_VIEW_INIT;
+view.image = &photo;                 /* RGBA8 / BGRA8: its alpha is the object's mask, else the model removes the background */
+sharplight_mesh_generation_options options = SHARPLIGHT_MESH_GENERATION_OPTIONS_INIT;
+options.flags = SHARPLIGHT_MESH_GLB; /* also return the mesh as a .glb file */
+sharplight_mesh_result *mesh;
+sharplight_model_generate_mesh(model, &view, 1, &options, &mesh, &error);
+/* mesh->positions: vertex_count * 3 floats; mesh->indices: triangle_count * 3; mesh->colors: r, g, b per vertex or NULL */
+fwrite(mesh->glb, 1, mesh->glb_size, file);
+sharplight_free(mesh);
+```
+
+- **Views**: `image`, an optional `foreground` mask (GRAY8, or the alpha of RGBA8 / BGRA8; the size of `image`), `side`
+  (`SHARPLIGHT_SIDE_*`, multi-view models); at most the info's `max_images`.
+- **Options**: `prompt`, `resolution` (marching-cubes grid), `SHARPLIGHT_MESH_REMOVE_BACKGROUND` / `_KEEP_BACKGROUND`,
+  `foreground_ratio`, and for diffusion models (`SHARPLIGHT_MESH_GENERATION_DIFFUSION`) `steps`, `guidance_scale`, `seed`.
+- **Result**: positions, normals (when the model gives them), colours, indices (NULL for a point cloud:
+  `SHARPLIGHT_MESH_GENERATION_POINT_CLOUD`), and with `SHARPLIGHT_MESH_GLB` the binary glTF (`MeshFiles.WriteGlb`). Progress reports
+  are `SHARPLIGHT_GENERATION_WORKING` with a `fraction`; the client reports on any thread, the API passes them on on the calling
+  thread.
+- Not exposed: tracking queries and scene reconstruction options (`ISceneReconstructor`, a task of its own).
+
+Measured by the smoke test on fedora-blackwell (Ryzen 9 9950X, CPU, 2026-12-04): tiny-random FLUX.1-schnell (`.slm`, 46 MiB) makes two
+64 x 64 images in 2 steps with previews in 78 ms; tiny-random Wan 2.1 T2V makes 5 frames of 64 x 64 in 108 ms; TripoSR (`.slm`, 1.6
+GiB) makes a 3,418-vertex, 6,832-triangle coloured mesh plus glb from a 256 x 256 RGBA photo at resolution 64 in 2.5 s.
 
 ## Embeddings
 
@@ -762,6 +876,119 @@ sharplight_free(result);
 Measured by the smoke test on the Mac mini (M6, CPU, 2026-12-04): Qwen3-0.6B Q8_0 as `text-embedding` embeds three sentences (22
 tokens, 1024 dimensions) in 25 ms (cosine of the two cat sentences 0.94, cat vs stocks 0.70); as `text-reranking` it scores two
 documents in 129 ms (0.999 vs 0.794); Qwen3-TTS 0.6B CustomVoice f32 speaks a 3 s sentence in 6.2 s (voice aiden), streamed in 2 pieces.
+
+## Multi-vector and sparse embeddings
+
+`task = "multi-vector-embedding"` (ColBERT: answerai-colbert-small, colbertv2.0, GTE-ModernColBERT as `.slm`) embeds each text as one
+vector per token (`IMultiVectorEmbedder`); `task = "sparse-embedding"` (SPLADE) as (vocabulary id, weight) pairs (`ISparseEmbedder`).
+Both take `SHARPLIGHT_EMBED_QUERY` / `SHARPLIGHT_EMBED_DOCUMENT` (ColBERT: query / document markers and lengths) and
+`SHARPLIGHT_EMBED_NO_TRUNCATE` in their own options struct; the sparse one also `max_entries` (the n largest weights per text). Both
+results put every text's rows into one array, with `count + 1` offsets:
+
+```c
+sharplight_multi_vector_result *mv;
+sharplight_model_embed_multi_vector(colbert, texts, 2, NULL, &mv, &error);
+for (size_t row = mv->offsets[1]; row < mv->offsets[2]; row++) {     /* the rows of text 1 */
+    const float *vector = mv->vectors + row * mv->dimensions;         /* token id: mv->token_ids[row] (-1 when unknown) */
+}
+sharplight_sparse_embedding_result *sp;
+sharplight_model_embed_sparse(splade, texts, 2, NULL, &sp, &error);
+for (size_t k = sp->offsets[0]; k < sp->offsets[1]; k++) {           /* text 0; indices ascending */
+    printf("%d %.3f\n", sp->indices[k], sp->weights[k]);
+}
+```
+
+Score a query against a document with MaxSim (ColBERT: per query row the best dot product with any document row, summed) or the dot
+product over shared indices (SPLADE).
+
+## Zero-shot classification
+
+`task = "zero-shot-classification"` (an NLI model: DeBERTa-v3 MNLI, BART-MNLI) classifies texts into labels of the caller's choosing
+(`IZeroShotTextClassifier`): `sharplight_model_classify_zero_shot(model, texts, count, labels, label_count, options, &result, &error)`.
+The result is a `sharplight_classification_result` as from `sharplight_model_classify_text`: per text every candidate label, best
+first, `index` its position in `labels`. Options: `hypothesis_template` (`"{}"` stands for the label; default `"This example is {}."`),
+`SHARPLIGHT_ZERO_SHOT_MULTI_LABEL` (each label on its own: entailment vs contradiction, instead of a softmax over the labels),
+`SHARPLIGHT_ZERO_SHOT_NO_TRUNCATE`.
+
+## Entities
+
+Token classification and entity extraction share one result: per text a list of `sharplight_entity` (label, score, covered `text`, and
+`start` / `end` as **UTF-8 byte offsets** into the input, so `memcmp(input + e->start, e->text, e->end - e->start) == 0`):
+
+```c
+for (size_t i = 0; i < result->text_count; i++) {
+    const sharplight_text_entities *text = sharplight_entities_at(result, i);
+    for (size_t j = 0; j < text->entity_count; j++) {
+        const sharplight_entity *e = sharplight_entity_at(text, j);
+        printf("%.*s %s %.2f\n", (int)(e->end - e->start), texts[i] + e->start, e->label, e->score);
+    }
+}
+```
+
+- **Token classification**: `task = "token-classification"` (NER / POS BERT-likes; `ITokenClassifier`):
+  `sharplight_model_classify_tokens(model, texts, count, options, &result, &error)`. `aggregation` merges tokens into entities as
+  transformers' pipeline does (`SHARPLIGHT_AGGREGATION_SIMPLE` by default; `_NONE` gives one entry per token with its tag and
+  `token_index`; `_FIRST` / `_AVERAGE` / `_MAX` decide per word). `ignore_labels` leaves labels out (NULL = `"O"`; non-NULL with
+  `ignore_label_count` 0 keeps everything).
+- **Entity extraction**: `task = "entity-extraction"` (GLiNER, uni- and bi-encoder; `IEntityExtractor`) finds entities of types the
+  caller names: `sharplight_model_extract_entities(model, texts, count, labels, label_count, options, &result, &error)`. `threshold`
+  (default 0.5), `SHARPLIGHT_ENTITIES_NESTED` (spans inside kept spans allowed), `SHARPLIGHT_ENTITIES_MULTI_LABEL`. `token_index` is -1
+  (spans are words). More types than the model takes at once is `INVALID_ARGUMENT`.
+
+## Span scoring
+
+`task = "span-scoring"` (decision models: Clef, vLLM Decision 2.0; `ISpanScorer`) scores the options of a prompt that holds questions
+and their options in one forward pass, like `POST /v1/score_spans`. The prompt is a list of `sharplight_prompt_segment`s in the model's
+prompt format, each tokenized on its own; `role` marks question and option spans (an option belongs to the last question before it, or
+to the first one after it when it comes first, as in Decision 2.0's format) and `kind` the question's kind (choice, binary, score):
+
+```c
+sharplight_prompt_segment prompt[] = {
+    {"Context:\nThe app crashes on start.\n\nQuestion:\nWhich team?\nOptions:", SHARPLIGHT_SEGMENT_TEXT, 0},
+    {"\n<option>\n", SHARPLIGHT_SEGMENT_TEXT, 0}, {"mobile\n</option>", SHARPLIGHT_SEGMENT_OPTION, 0},
+    {"\n<option>\n", SHARPLIGHT_SEGMENT_TEXT, 0}, {"billing\n</option>", SHARPLIGHT_SEGMENT_OPTION, 0},
+    {"\n\nDecision:", SHARPLIGHT_SEGMENT_QUESTION, SHARPLIGHT_QUESTION_CHOICE}};
+sharplight_span_scoring_result *result;
+sharplight_model_score_spans(model, prompt, 6, NULL, &result, &error);
+int best = result->best_options[0];          /* index into scores / probabilities / option_questions */
+```
+
+The result holds per option its raw `scores`, `probabilities` (softmax over the options of its question) and `option_questions`, per
+question `best_options`, and the prompt's `token_count`. `SHARPLIGHT_SPANS_NO_SPECIAL_TOKENS` keeps special-token text plain. Prompts
+with images (Clef-Flash with its vision tower) and the typed decision API (`DecisionApi`, `/v1/decide`) are not in the C API yet (#1497).
+
+## Time series
+
+`task = "time-series"` (Chronos, Chronos-Bolt, Chronos-2, TimesFM, Moirai as `.slm`; `ITimeSeriesForecaster`) forecasts series:
+`sharplight_model_forecast(model, series, count, options, &result, &error)`. A `sharplight_series` is `length` floats at a regular
+interval, oldest first (`NAN` = missing). The series are independent by default (they need not be aligned; batched per model pass where
+the model can, as `ForecastSeriesBatchAsync`); `SHARPLIGHT_FORECAST_JOINT` or `covariates` make them the targets of one multivariate
+forecast (aligned, models with joint forecasting such as Chronos-2 and Moirai, else `MODEL_UNSUPPORTED`).
+
+```c
+float history[96] = {...};
+sharplight_series series = {history, 96};
+sharplight_forecast_options options = SHARPLIGHT_FORECAST_OPTIONS_INIT;
+options.horizon = 24;                         /* 0 = the model's default */
+float levels[] = {0.1f, 0.5f, 0.9f};          /* NULL = the model's own */
+options.quantile_levels = levels;
+options.quantile_level_count = 3;
+sharplight_forecast_result *result;
+sharplight_model_forecast(model, &series, 1, &options, &result, &error);
+const sharplight_forecast *f = sharplight_forecast_at(result, 0);
+/* f->mean[t]; quantile q at step t: f->quantiles[q * f->horizon + t], its level f->quantile_levels[q] */
+```
+
+Other options: `samples` / `temperature` / `top_k` / `seed` with `SHARPLIGHT_FORECAST_SEED` (sampling models: Chronos T5),
+`patch_size` or `SHARPLIGHT_FORECAST_AUTO_PATCH` (Moirai 1.x), `covariates` (`sharplight_covariate`: a name, the history aligned with
+the targets and, for known-future covariates, one value per forecast step). The series carry no timestamps or frequency: the models
+read the values only.
+
+Measured by the smoke test on fedora-ws (Ryzen 9 7950X, CPU, 2026-12-04; `.slm` converted with `sharplight-convert`):
+answerai-colbert-small-v1 embeds three sentences (29 rows of 96) in 217 ms, MaxSim(query, answer) 8.74 vs 7.81 for an unrelated text;
+splade-ettin-encoder-17m 48 ms (dot 220 vs 149); DeBERTa-v3-base-mnli-fever-anli picks "sports" (0.997) and "economy" (0.891);
+wikineural-multilingual-ner and gliner_small-v2.1 find Angela Merkel, Emmanuel Macron and Paris at the right byte offsets after a
+multi-byte "Café" (69 / 33 ms); chronos-bolt-tiny forecasts two series (12 steps, 3 quantiles) in 41 ms.
 
 ## Audio tasks
 
@@ -852,8 +1079,8 @@ and decode 0.28 s; MusicGen small 2 s of music in 17 s.
    right after `struct_size` when every other field is 8 bytes wide (`sharplight_transcription_segment`); never between other fields.
 2. Add the managed struct (same order) and the export in `Exports`, with its body in `Guard`.
 3. Put shared logic into Core, Serving or Hosting; the native layer only translates.
-4. Extend `tools/c-api-check/smoke.c`. `run.sh` also compares the library's exports with the header (inline `_at()` helpers are
-   excluded there by name).
+4. Extend `tools/c-api-check/smoke.c`. `run.sh` also compares the library's exports with the header (its one-line `static inline`
+   helpers, the `_at()` functions, are left out of the comparison automatically).
 5. A task request function: `NativeEngine.OnTask<TClient, T>` leases the model and finds its client; results go into one allocation
    through `NativeBlock` (`Exports.Tasks.cs`, `NativeTaskResults`). Update the "Tasks" table.
 6. A change that breaks existing hosts raises `SHARPLIGHT_ABI_VERSION` and `NativeVersion.Abi` together.
