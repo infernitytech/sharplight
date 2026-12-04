@@ -102,6 +102,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Its streaming text mask (text revealed ten tokens per 50 audio steps) is a `CachedAttention` key `selection` input fed by the host, a pattern for other
   decoders whose mask is not causal / windowed. Its reference needs transformers 4.44.2 (`~/venvs/minicpmo26-tts` on fedora-blackwell).
 
+- Prepared at load (#1463, benchmarks/1463.md): recognizers compile their graphs lazily (constructors stay cheap), so hosts call
+  `ITaskClient.PrepareAsync` after creating them when `TaskLoadOptions.WarmUp` is on: `TaskModelLoader` (hosting, Studio, C API) and
+  `TaskClientProvider.CreateAsync`. `ISpeechRecognizer`'s default (`SpeechRecognizerWarmUp`) transcribes one second of silence through the
+  request path; a recognizer that compiles more per request shape (another window size, beam search) must make the warm-up reach it, and
+  wrappers forward `PrepareAsync` (`VoiceActivityDetectingRecognizer`). Check with `RecognizerWarmUpTests` (load statistics unchanged by the
+  first transcription; fails with `SHARPLIGHT_TASK_WARMUP=0`). Other task clients (TTS, image generation, embeddings) still compile on
+  their first request.
+
 - Graph log-mel front end (#752, model-support section 13 "Host"): `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES`; the default `Auto` is Graph on CUDA, #817, and Metal, #1170; exposed as hosting `audioFeatureExtraction`, CLI `--audio-features`, Studio *Audio features*, #819)
   gives the speech recognizers `GraphLogMelSpectrogram` (`AudioFeatureExtractors.CreateRecognizerFrontEnd`; recognizers dispose it); other
   `AudioFeatureExtractors.Create` callers stay on the host. Whole-recording steps (Whisper clamp, per-channel norm) run on the host in

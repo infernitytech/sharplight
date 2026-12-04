@@ -99,6 +99,9 @@ public sealed class RuntimeOptionSet
     /// <summary><c>--audio-features</c>.</summary>
     public Option<string> AudioFeatures { get; } = OptionFactory.AudioFeatures();
 
+    /// <summary><c>--warm-up</c>.</summary>
+    public Option<string> WarmUp { get; } = OptionFactory.WarmUp();
+
     /// <summary><c>--expert-read-depth</c>.</summary>
     public Option<int?> ExpertReadDepth { get; } = OptionFactory.OptionalInteger("--expert-read-depth",
         "With --experts-on-disk: reads of experts in flight at most (default: the reader's own, 32 with io_uring or 8 threads, widened up to 64 "
@@ -186,6 +189,7 @@ public sealed class RuntimeOptionSet
         command.Options.Add(WeightWarmup);
         command.Options.Add(FragmentationCheck);
         command.Options.Add(AudioFeatures);
+        command.Options.Add(WarmUp);
         command.Options.Add(SegmentTiming);
         command.Options.Add(Toggles);
     }
@@ -249,7 +253,8 @@ public sealed class RuntimeOptionSet
             OnOff(parseResult.GetValue(WeightWarmup)),
             OnOff(parseResult.GetValue(FragmentationCheck)),
             OptionFactory.ParseAudioFeatures(parseResult.GetValue(AudioFeatures)),
-            OnOff(parseResult.GetValue(ReproducibleDecode)));
+            OnOff(parseResult.GetValue(ReproducibleDecode)),
+            OnOff(parseResult.GetValue(WarmUp)));
     }
 
     private static bool? OnOff(string? value)

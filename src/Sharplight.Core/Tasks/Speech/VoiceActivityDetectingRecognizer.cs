@@ -63,5 +63,8 @@ internal sealed class VoiceActivityDetectingRecognizer(ISpeechRecognizer inner, 
         => inner.TranscribeLiveAsync(audio, options, cancellationToken);
 
     /// <inheritdoc />
+    public Task PrepareAsync(CancellationToken cancellationToken = default) => inner.PrepareAsync(cancellationToken);
+
+    /// <inheritdoc />
     public void Dispose() => inner.Dispose();
 }
