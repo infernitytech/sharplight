@@ -176,7 +176,9 @@ public class WeightSplittingTests
             Assert.Equal(piece.Type, resolved.Type);
             Assert.Equal(piece.Shape, resolved.Shape);
             Assert.NotSame(piece.Source, resolved.Source);
-            Assert.Equal(piece.ReadAll(), resolved.ReadAll());
+            using var expected = piece.ReadPooled();
+            using var actual = resolved.ReadPooled();
+            Assert.Equal(expected.ToArray(), actual.ToArray());
         });
 
         using var stream = new MemoryStream();

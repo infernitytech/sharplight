@@ -48,6 +48,52 @@ internal static unsafe class NativeTaskResults
         return result;
     }
 
+    /// <summary>
+    /// A <c>sharplight_embedding_result</c> the engine writes itself (#1531): the matrix of <paramref name="count"/> x <paramref name="dimensions"/>
+    /// values is reserved (in the result or the host's output buffer) before the model runs, and <paramref name="embed"/> fills it in place
+    /// (<c>ITextEmbedder.EmbedIntoAsync</c>), so the values are never copied. <paramref name="embed"/> returns the token count per text.
+    /// </summary>
+    public static NativeEmbeddingResult* EmbeddingInto(int count, int dimensions, Func<Memory<float>, IReadOnlyList<int>> embed, long started, NativeOutput output)
+    {
+        int length = checked(count * dimensions);
+        var block = new NativeBlock(output);
+        int header = block.Reserve<NativeEmbeddingResult>(1);
+        int values = block.ReserveOutput<float>(length);
+        int tokens = block.Reserve<int>(count);
+        block.Allocate();
+        try
+        {
+            var floats = block.At<float>(values);
+            using var memory = new NativeMemoryManager<float>(floats, length);
+            var tokenCounts = embed(memory.Memory);
+            var counts = block.At<int>(tokens);
+            long total = 0;
+            for (int i = 0; i < count; i++)
+            {
+                counts[i] = i < tokenCounts.Count ? tokenCounts[i] : 0;
+                total += counts[i];
+            }
+
+            var result = block.At<NativeEmbeddingResult>(header);
+            *result = new NativeEmbeddingResult
+            {
+                StructSize = (uint)sizeof(NativeEmbeddingResult),
+                Dimensions = (uint)dimensions,
+                Count = (nuint)count,
+                TotalTokens = (ulong)total,
+                TotalMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                Embeddings = floats,
+                TokenCounts = counts,
+            };
+            return result;
+        }
+        catch
+        {
+            block.Free();
+            throw;
+        }
+    }
+
     /// <summary>A <c>sharplight_rerank_result</c>, in document order.</summary>
     public static NativeRerankResult* Rerank(TextRerankingResult ranking, TimeSpan total)
     {

@@ -327,7 +327,7 @@ internal sealed partial class GraphLowerer
                 : NativeFp4Tile(low, dual, tma);
             long from = low, to = high;
             // Above 256 rows the 256-row tile where it covers the batch in fewer SM-rounds of work (NativeFp4WideRows), else the 128-row one.
-            if (tma && to > 256 && NativeFp4WideTile(type) is { } wide)
+            if (tma && to > 256 && NativeFp4WideTile(type, extra?.ContainsKey("F4_QOUT") == true) is { } wide)
             {
                 int wideOutputs = dual ? wide.Bn / 2 : wide.Bn;
                 variants.Add(Variant(wide, true, b => rows(b) >= from && rows(b) <= to && NativeFp4WideRows(rows(b), n, wideOutputs)));
@@ -373,16 +373,20 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The 256-row tensor-copy tile of the dense FP4 GEMM (#1340, docs/benchmarks/1340.md): 256 token rows (two activation groups, one
-    /// tensor copy) over 128 weight rows of 2 x 4 warps (128 x 32 outputs per warp), three stages of 128 values of K, with a producer
+    /// tensor copy) over 128 weight rows of 4 x 2 warps (64 x 64 outputs per warp: 12 instead of 14 fragment loads per 32 products; the
+    /// FP4 row store (<paramref name="quantizedStore"/>, <c>F4_QOUT</c>: 32 outputs per warp) keeps 2 x 4 warps of 128 x 32; RTX 5090,
+    /// Qwen3-8B shapes, sustained µs at 8,192 / 2,048 rows: dual [4096 → 12288] x 2 1,341 → 1,307 / 357 → 347, [12288 → 4096] 681 → 668 /
+    /// 169 → 165, [4096 → 4096] 239 → 224 / 62.2 → 60.7, [4096 → 6144] 344 → 335 / 94.5 → 93.7; #1553, docs/benchmarks/1553.md), three
+    /// stages of 128 values of K, with a producer
     /// warpgroup (<c>F4_WG</c>: its 128 accumulators per thread need the copy warps' registers); null where <c>SHARPLIGHT_NATIVE_FP4_WIDE=0</c>,
     /// without the producer warpgroup, or where its stages do not fit in shared memory. Per output it copies 3/4 of the 128-row tile's
     /// bytes from L2, and those copies are the GEMM's largest energy cost: RTX PRO 6000 Max-Q (300 W cap), [17408 → 5120] at 2,048 rows,
     /// 130 mJ per launch of which ~55 mJ go to the tensor copies and ~22 mJ to the MMAs (ablations). Sustained there: down 397 → 372 µs,
     /// dual gate / up [5120 → 17408] x 2 with its FP4 rows 855 → 828 µs. The same products in the same order: the same results bit for bit.
     /// </summary>
-    private (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks)? NativeFp4WideTile(DataType type)
+    private (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks)? NativeFp4WideTile(DataType type, bool quantizedStore)
     {
-        (int, int, int, int, int, int) tile = (256, 128, 2, 4, 3, 1);
+        (int, int, int, int, int, int) tile = quantizedStore ? (256, 128, 2, 4, 3, 1) : (256, 128, 4, 2, 3, 1);
         return DiagnosticSwitches.NativeFp4Wide && DiagnosticSwitches.NativeFp4Warpgroup
                && NativeFp4Shared(tile, true, IsPlanarFp4(type)) <= _opt.MaxSharedMemory
             ? tile

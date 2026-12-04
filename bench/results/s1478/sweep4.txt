@@ -1,0 +1,4 @@
+q38 r=1 d=4096 t=48 attn_us=98.9/21 gpu_ms=79.72 dec_med=5.02 load=1.56
+q38 r=1 d=4096 t=72 attn_us=101.1/21 gpu_ms=79.73 dec_med=5.04 load=2.06
+q38 r=1 d=4096 t=144 attn_us=103.4/21 gpu_ms=79.71 dec_med=5.01 load=1.64
+q38 r=1 d=4096 t=96 attn_us=100.5/21 gpu_ms=79.71 dec_med=5.02 load=1.87

@@ -3,6 +3,7 @@ using Sharplight.Runtime;
 namespace Sharplight.Cpu.Tests;
 
 /// <summary>Per-model / per-deployment switches promoted from feature toggles to typed options (#493).</summary>
+[Collection(CpuThreadsCollection.Name)]
 public sealed class TypedRuntimeOptionsTests
 {
     [Fact]

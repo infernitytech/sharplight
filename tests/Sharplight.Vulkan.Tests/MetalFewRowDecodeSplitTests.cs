@@ -9,8 +9,8 @@ namespace Sharplight.Vulkan.Tests;
 /// <summary>
 /// The key ranges of Metal's few-row decode attention form (#1405): with the GPU's core count known, a row's ranges fill one wave of
 /// resident workgroups (8 per core: Qwen2.5-0.5B's 14 heads, one per workgroup, on 12 cores split a single row into 6 ranges, two rows
-/// into 3, four into 1), without it the configured 1024-workgroup target (64 ranges at most). Lowers for Metal without a device: the
-/// decode launch's grid z is the split count.
+/// into 3, four into 1), without it the configured 1024-workgroup target (64 ranges at most). The single form of models without a few-row
+/// form (#1478) fills a wave of 4 workgroups per core while its rows fit in it. Lowers for Metal without a device: the decode launch's grid z is the split count.
 /// </summary>
 public sealed class MetalFewRowDecodeSplitTests
 {
@@ -22,20 +22,38 @@ public sealed class MetalFewRowDecodeSplitTests
     [InlineData(0, 4, 18)]
     [InlineData(0, 2, 36)]
     public void FewRowRangesFillOneWave(int gpuCores, int rows, int splits)
+        => AssertSplits(gpuCores, rows, splits, 14, 2, 64);
+
+    /// <summary>
+    /// The single decode form (GQA groups of 2, both heads in one workgroup: one workgroup per KV head and key range; Qwen3-0.6B has 8 KV
+    /// heads): 4 workgroups per core while the rows fit in that wave, so 12 cores split one row of 8 KV heads into 6 ranges, two rows into 3,
+    /// four into 1, while four rows of 16 KV heads (64 workgroups per range) take the configured 1024 target (16 ranges); without the core
+    /// count 1024 workgroups (64 ranges at most).
+    /// </summary>
+    [Theory]
+    [InlineData(12, 1, 8, 6)]
+    [InlineData(12, 2, 8, 3)]
+    [InlineData(12, 4, 8, 1)]
+    [InlineData(12, 4, 16, 16)]
+    [InlineData(0, 1, 8, 64)]
+    [InlineData(0, 4, 8, 32)]
+    public void SingleFormRangesFillOneWave(int gpuCores, int rows, int kvHeads, int splits)
+        => AssertSplits(gpuCores, rows, splits, 2 * kvHeads, kvHeads, 128);
+
+    private static void AssertSplits(int gpuCores, int rows, int splits, int hq, int hkv, int d)
     {
         Assert.SkipWhen(Sharplight.Shaders.DiagnosticSwitches.AttentionDecodeConfigSet || Sharplight.Shaders.DiagnosticSwitches.AttentionDecodeHeadsPerGroup is not null
             || !Sharplight.Shaders.DiagnosticSwitches.AttentionDecodeFewRows || Sharplight.Shaders.DiagnosticSwitches.RowInvariantRows is not null,
             "the toggles change the decode form");
-        const int D = 64, Hq = 14, Hkv = 2;
         var tg = new TG("metal-few-row-decode");
-        var qi = tg.InF("q", TG.T, Hq, D);
-        var ki = tg.InF("k", TG.T, Hkv, D);
-        var vi = tg.InF("v", TG.T, Hkv, D);
-        var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
-        var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+        var qi = tg.InF("q", TG.T, hq, d);
+        var ki = tg.InF("k", TG.T, hkv, d);
+        var vi = tg.InF("v", TG.T, hkv, d);
+        var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), hkv, d);
+        var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), hkv, d);
         tg.B.CacheWrite(kc, ki);
         tg.B.CacheWrite(vc, vi);
-        var o = tg.B.CachedAttention(qi, kc, vc, 1f / MathF.Sqrt(D));
+        var o = tg.B.CachedAttention(qi, kc, vc, 1f / MathF.Sqrt(d));
         tg.B.Output("o", o);
         var graph = tg.B.Build();
         var segment = new GraphSegment { Graph = graph, Index = 0, Nodes = graph.Nodes, Inputs = [qi, ki, vi], Outputs = [o], DeviceSlot = 0 };

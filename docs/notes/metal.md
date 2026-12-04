@@ -17,6 +17,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   open issues, so delete models only via the guard's LRU / keep list), kernel caches `~/Library/Caches/sharplight` (~2 GB, live), `~/.nuget/packages` (~5 GB),
   venvs (`~/venvs`, `~/.venvs`, ~6 GB) and reference sources `~/src` (llama.cpp b12774, transcribe.cpp, slang). The uv / pip download caches are safe to delete
   (uv venvs here are clones, Pythons live in `~/.local/share/uv`).
+  Second sweep (#1560, 2026-12-05, 5.5 → 10 GB free): idle slots' `bin/` / `obj/` (`du` 18.5 GB, `df` +1 GB), NuGet's `~/.local/share/NuGet/http-cache`
+  (1.5 GB; the guard now clears download caches below 40 GB free), a done issue's tool dir `~/tools/i1006` and `/tmp` website-screenshot scratch. `~/models` is 128 GB and
+  every entry there was read within 3 days (tests / nightly), so the LRU step frees nothing: the disk is simply too small for the fixtures plus builds. About 40 GB
+  of `df`'s 192 GB used lie outside `/Users/m1` (other accounts `/Users/gmh-jacket`, `/Users/ops`, unreadable without sudo); kernel caches stay
+  (`~/Library/Caches/sharplight` 2.3 GB, Metal's `$(getconf DARWIN_USER_CACHE_DIR)/com.apple.metal` 2.5 GB).
 - macOS / Arm64 (docs/macos.md): the fleet's Mac mini (Apple M6, `requires: macos, gpu`) runs Metal work directly; CI (`.github/workflows/macos.yml`) runs on GitHub's `macos-15` and
   `ubuntu-24.04-arm` runners for main pushes touching `src/Sharplight.{Metal,Vulkan.MoltenVK,Cpu}` and weekly (#31). MoltenVK is opt-in (#661):
   `Sharplight.Vulkan` does not reference it; an executable gets `libMoltenVK.dylib` only with `SharplightBundleMoltenVK=true`
@@ -276,6 +281,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   The few-row form's split target is one wave of resident workgroups, GPU cores x 8 (#1405, benchmarks/1405.md; `MetalDeviceProperties.GpuCores`
   from the IORegistry's `gpu-core-count`, capability / profile property `gpu_cores`; 0 = unknown keeps 1024): one range more than fits the
   wave costs ~10 % of a decode step at depth 8,192. Profiles of known families have no core count, so their lowering keeps 1024.
+  The single form of models without a few-row form (GQA groups up to 4) aims at GPU cores x 4 while a launch's rows x workgroups per range
+  fit in that wave (`DEC_WAVE_WG`, `DecodeAttentionPlan.WaveWorkgroups`), the configured 1024 above (#1478, benchmarks/1478.md): one
+  4,000-key range per row for Llama-3.1-8B's 8 rows cost 3.5 %, while Gemma 4's sliding layers would gain from it (#1478 follow-up).
+  Measure split targets with `SHARPLIGHT_ATTN_DECODE_CFG=<target>,128,64` (append `,2` for head sizes >= 256, the default's two rows
+  per batch), which disables both wave rules; per-layer split + combine from the profile: `bench/results/s1478/parse.py`.
   `SHARPLIGHT_PROFILE_TOP=n` lists more than 30 profile lines (attention of short contexts falls below the top 30).
 
 ## Command queues (#1424)

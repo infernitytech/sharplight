@@ -172,118 +172,158 @@ public static class MeshFiles
     {
         ArgumentNullException.ThrowIfNull(mesh);
         ArgumentNullException.ThrowIfNull(stream);
-        int n = mesh.VertexCount;
-        using var bin = new MemoryStream();
-        var views = new List<string>();
-        var accessors = new List<string>();
-        var attributes = new List<string>();
-        var culture = CultureInfo.InvariantCulture;
-
-        int AddView(byte[] data, int? target)
+        var glb = GlbLayout.Of(mesh);
+        byte[] file = System.Buffers.ArrayPool<byte>.Shared.Rent(glb.Size);
+        try
         {
-            long offset = bin.Position;
-            bin.Write(data);
-            while (bin.Position % 4 != 0)
-            {
-                bin.WriteByte(0);
-            }
-
-            views.Add(string.Create(culture, $"{{\"buffer\":0,\"byteOffset\":{offset},\"byteLength\":{data.Length}") + (target is { } t ? string.Create(culture, $",\"target\":{t}") : "") + "}");
-            return views.Count - 1;
+            glb.Write(file.AsSpan(0, glb.Size));
+            stream.Write(file, 0, glb.Size);
         }
-
-        static byte[] Floats(ReadOnlySpan<float> values)
+        finally
         {
-            var bytes = new byte[values.Length * 4];
-            for (int i = 0; i < values.Length; i++)
-            {
-                BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(4 * i), values[i]);
-            }
-
-            return bytes;
+            System.Buffers.ArrayPool<byte>.Shared.Return(file);
         }
-
-        var (min, max) = mesh.GetBounds();
-        int positions = AddView(Floats(mesh.Positions.Span), 34962);
-        accessors.Add(string.Create(culture,
-            $"{{\"bufferView\":{positions},\"componentType\":5126,\"count\":{n},\"type\":\"VEC3\",\"min\":[{min.X:R},{min.Y:R},{min.Z:R}],\"max\":[{max.X:R},{max.Y:R},{max.Z:R}]}}"));
-        attributes.Add(string.Create(culture, $"\"POSITION\":{accessors.Count - 1}"));
-        if (!mesh.Normals.IsEmpty)
-        {
-            int view = AddView(Floats(mesh.Normals.Span), 34962);
-            accessors.Add(string.Create(culture, $"{{\"bufferView\":{view},\"componentType\":5126,\"count\":{n},\"type\":\"VEC3\"}}"));
-            attributes.Add(string.Create(culture, $"\"NORMAL\":{accessors.Count - 1}"));
-        }
-
-        if (!mesh.Colors.IsEmpty)
-        {
-            ReadOnlySpan<byte> colors = mesh.Colors.Span;
-            // RGBA so every element is 4-byte aligned, as glTF requires of vertex attributes.
-            var rgba = new byte[n * 4];
-            for (int i = 0; i < n; i++)
-            {
-                rgba[4 * i] = colors[3 * i];
-                rgba[(4 * i) + 1] = colors[(3 * i) + 1];
-                rgba[(4 * i) + 2] = colors[(3 * i) + 2];
-                rgba[(4 * i) + 3] = 255;
-            }
-
-            int view = AddView(rgba, 34962);
-            accessors.Add(string.Create(culture, $"{{\"bufferView\":{view},\"componentType\":5121,\"normalized\":true,\"count\":{n},\"type\":\"VEC4\"}}"));
-            attributes.Add(string.Create(culture, $"\"COLOR_0\":{accessors.Count - 1}"));
-        }
-
-        string primitive = $"{{\"attributes\":{{{string.Join(',', attributes)}}}";
-        if (mesh.TriangleCount > 0)
-        {
-            ReadOnlySpan<int> source = mesh.Indices.Span;
-            var indices = new byte[source.Length * 4];
-            for (int i = 0; i < source.Length; i++)
-            {
-                BinaryPrimitives.WriteUInt32LittleEndian(indices.AsSpan(4 * i), (uint)source[i]);
-            }
-
-            int view = AddView(indices, 34963);
-            accessors.Add(string.Create(culture, $"{{\"bufferView\":{view},\"componentType\":5125,\"count\":{mesh.Indices.Length},\"type\":\"SCALAR\"}}"));
-            primitive += string.Create(culture, $",\"indices\":{accessors.Count - 1},\"mode\":4");
-        }
-        else
-        {
-            primitive += ",\"mode\":0";
-        }
-
-        primitive += "}";
-        byte[] binary = bin.ToArray();
-        string json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"Sharplight\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],"
-            + $"\"meshes\":[{{\"primitives\":[{primitive}]}}],"
-            + $"\"buffers\":[{{\"byteLength\":{binary.Length.ToString(culture)}}}],"
-            + $"\"bufferViews\":[{string.Join(',', views)}],"
-            + $"\"accessors\":[{string.Join(',', accessors)}]}}";
-        byte[] jsonBytes = Encoding.UTF8.GetBytes(json);
-        int jsonLength = (jsonBytes.Length + 3) & ~3;
-        int total = 12 + 8 + jsonLength + 8 + binary.Length;
-
-        var head = new byte[12];
-        BinaryPrimitives.WriteUInt32LittleEndian(head, GlbMagic);
-        BinaryPrimitives.WriteUInt32LittleEndian(head.AsSpan(4), 2);
-        BinaryPrimitives.WriteUInt32LittleEndian(head.AsSpan(8), (uint)total);
-        stream.Write(head);
-        WriteChunkHeader(stream, jsonLength, JsonChunk);
-        stream.Write(jsonBytes);
-        for (int i = jsonBytes.Length; i < jsonLength; i++)
-        {
-            stream.WriteByte(0x20);
-        }
-
-        WriteChunkHeader(stream, binary.Length, BinChunk);
-        stream.Write(binary);
     }
 
-    private static void WriteChunkHeader(Stream stream, int length, uint type)
+    /// <summary>
+    /// The layout of a mesh's GLB file (#1531): its <see cref="Size"/> is known before anything is written, so <see cref="Write"/> can fill memory
+    /// a caller placed (the C API's output allocator) without a stream or intermediate arrays.
+    /// </summary>
+    internal sealed class GlbLayout
     {
-        var header = new byte[8];
-        BinaryPrimitives.WriteUInt32LittleEndian(header, (uint)length);
-        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(4), type);
-        stream.Write(header);
+        private readonly Mesh3D _mesh;
+        private readonly byte[] _json;
+        private readonly int _jsonLength;
+        private readonly int _binaryLength;
+
+        private GlbLayout(Mesh3D mesh, byte[] json, int binaryLength)
+        {
+            _mesh = mesh;
+            _json = json;
+            _jsonLength = (json.Length + 3) & ~3;
+            _binaryLength = binaryLength;
+            Size = checked(12 + 8 + _jsonLength + 8 + binaryLength);
+        }
+
+        /// <summary>Bytes of the whole file.</summary>
+        public int Size { get; }
+
+        /// <summary>Lays out <paramref name="mesh"/>: the JSON chunk (views, accessors, bounds) and the binary chunk's length.</summary>
+        public static GlbLayout Of(Mesh3D mesh)
+        {
+            ArgumentNullException.ThrowIfNull(mesh);
+            int n = mesh.VertexCount;
+            var views = new List<string>();
+            var accessors = new List<string>();
+            var attributes = new List<string>();
+            var culture = CultureInfo.InvariantCulture;
+            int binary = 0;
+
+            // Every view is a multiple of 4 bytes (floats, RGBA, 32-bit indices), so they need no padding.
+            int AddView(int length, int target)
+            {
+                views.Add(string.Create(culture, $"{{\"buffer\":0,\"byteOffset\":{binary},\"byteLength\":{length},\"target\":{target}}}"));
+                binary = checked(binary + length);
+                return views.Count - 1;
+            }
+
+            var (min, max) = mesh.GetBounds();
+            int positions = AddView(checked(mesh.Positions.Length * 4), 34962);
+            accessors.Add(string.Create(culture,
+                $"{{\"bufferView\":{positions},\"componentType\":5126,\"count\":{n},\"type\":\"VEC3\",\"min\":[{min.X:R},{min.Y:R},{min.Z:R}],\"max\":[{max.X:R},{max.Y:R},{max.Z:R}]}}"));
+            attributes.Add(string.Create(culture, $"\"POSITION\":{accessors.Count - 1}"));
+            if (!mesh.Normals.IsEmpty)
+            {
+                int view = AddView(checked(mesh.Normals.Length * 4), 34962);
+                accessors.Add(string.Create(culture, $"{{\"bufferView\":{view},\"componentType\":5126,\"count\":{n},\"type\":\"VEC3\"}}"));
+                attributes.Add(string.Create(culture, $"\"NORMAL\":{accessors.Count - 1}"));
+            }
+
+            if (!mesh.Colors.IsEmpty)
+            {
+                // RGBA so every element is 4-byte aligned, as glTF requires of vertex attributes.
+                int view = AddView(checked(n * 4), 34962);
+                accessors.Add(string.Create(culture, $"{{\"bufferView\":{view},\"componentType\":5121,\"normalized\":true,\"count\":{n},\"type\":\"VEC4\"}}"));
+                attributes.Add(string.Create(culture, $"\"COLOR_0\":{accessors.Count - 1}"));
+            }
+
+            string primitive = $"{{\"attributes\":{{{string.Join(',', attributes)}}}";
+            if (mesh.TriangleCount > 0)
+            {
+                int view = AddView(checked(mesh.Indices.Length * 4), 34963);
+                accessors.Add(string.Create(culture, $"{{\"bufferView\":{view},\"componentType\":5125,\"count\":{mesh.Indices.Length},\"type\":\"SCALAR\"}}"));
+                primitive += string.Create(culture, $",\"indices\":{accessors.Count - 1},\"mode\":4");
+            }
+            else
+            {
+                primitive += ",\"mode\":0";
+            }
+
+            primitive += "}";
+            string json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"Sharplight\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],"
+                + $"\"meshes\":[{{\"primitives\":[{primitive}]}}],"
+                + $"\"buffers\":[{{\"byteLength\":{binary.ToString(culture)}}}],"
+                + $"\"bufferViews\":[{string.Join(',', views)}],"
+                + $"\"accessors\":[{string.Join(',', accessors)}]}}";
+            return new GlbLayout(mesh, Encoding.UTF8.GetBytes(json), binary);
+        }
+
+        /// <summary>Writes the file into exactly <see cref="Size"/> bytes.</summary>
+        public void Write(Span<byte> destination)
+        {
+            if (destination.Length != Size)
+            {
+                throw new ArgumentException($"The destination holds {destination.Length} bytes; the GLB file takes {Size}.", nameof(destination));
+            }
+
+            BinaryPrimitives.WriteUInt32LittleEndian(destination, GlbMagic);
+            BinaryPrimitives.WriteUInt32LittleEndian(destination[4..], 2);
+            BinaryPrimitives.WriteUInt32LittleEndian(destination[8..], (uint)Size);
+            var at = destination[12..];
+            BinaryPrimitives.WriteUInt32LittleEndian(at, (uint)_jsonLength);
+            BinaryPrimitives.WriteUInt32LittleEndian(at[4..], JsonChunk);
+            _json.CopyTo(at[8..]);
+            at.Slice(8 + _json.Length, _jsonLength - _json.Length).Fill(0x20);
+            at = at[(8 + _jsonLength)..];
+            BinaryPrimitives.WriteUInt32LittleEndian(at, (uint)_binaryLength);
+            BinaryPrimitives.WriteUInt32LittleEndian(at[4..], BinChunk);
+            at = at[8..];
+
+            at = WriteFloats(_mesh.Positions.Span, at);
+            at = WriteFloats(_mesh.Normals.Span, at);
+            if (!_mesh.Colors.IsEmpty)
+            {
+                ReadOnlySpan<byte> colors = _mesh.Colors.Span;
+                int n = _mesh.VertexCount;
+                for (int i = 0; i < n; i++)
+                {
+                    at[4 * i] = colors[3 * i];
+                    at[(4 * i) + 1] = colors[(3 * i) + 1];
+                    at[(4 * i) + 2] = colors[(3 * i) + 2];
+                    at[(4 * i) + 3] = 255;
+                }
+
+                at = at[(4 * n)..];
+            }
+
+            if (_mesh.TriangleCount > 0)
+            {
+                ReadOnlySpan<int> indices = _mesh.Indices.Span;
+                for (int i = 0; i < indices.Length; i++)
+                {
+                    BinaryPrimitives.WriteUInt32LittleEndian(at[(4 * i)..], (uint)indices[i]);
+                }
+            }
+        }
+
+        private static Span<byte> WriteFloats(ReadOnlySpan<float> values, Span<byte> at)
+        {
+            for (int i = 0; i < values.Length; i++)
+            {
+                BinaryPrimitives.WriteSingleLittleEndian(at[(4 * i)..], values[i]);
+            }
+
+            return at[(4 * values.Length)..];
+        }
     }
 }
