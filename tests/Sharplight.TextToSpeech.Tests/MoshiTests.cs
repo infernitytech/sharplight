@@ -6,6 +6,7 @@ using Sharplight.Audio;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Package;
+using Sharplight.Runtime;
 using Sharplight.Speech;
 
 namespace Sharplight.TextToSpeech.Tests;
@@ -66,35 +67,82 @@ public class MoshiTests
         return (best, logits[best] - second);
     }
 
+    /// <summary>
+    /// Mimi's codes of the clip and the decode of the codes: the whole-window graphs against the package's whole encode / decode, the windowed frame-by-frame encode (up to
+    /// <see cref="MoshiConversation.EncodeContextFrames"/> frames of context, packages from before #955), and the streaming graphs (#955, one frame per run, the package's
+    /// <c>mimi.streaming()</c>) against its streaming encode (<c>stream_codes.i32</c>) and decode (<c>stream_decoded.f32</c>). The tiny model has the real Mimi.
+    /// </summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Mimi_codes_and_decode_match_the_reference(bool gpu)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Mimi_codes_and_decode_match_the_reference(bool gpu, bool tiny)
     {
-        RequireFiles();
-        using var model = TtsModels.Load(TtsModels.Open(gpu), TtsModels.Moshi);
+        string reference = tiny ? TtsModels.TinyMoshiReference : TtsModels.MoshiReference;
+        TtsModels.Require(Path.Combine(tiny ? TtsModels.TinyMoshi : TtsModels.Moshi, "model.safetensors"), Path.Combine(reference, "stream_decoded.f32"));
+        using var model = TtsModels.Load(TtsModels.Open(gpu), tiny ? TtsModels.TinyMoshi : TtsModels.Moshi);
         using var conversation = (MoshiConversation)TtsModels.Conversation(model);
-        int frames = Meta().GetProperty("frames").GetInt32();
-        var input = Floats("input.f32");
+        int frames = Meta(reference).GetProperty("frames").GetInt32();
+        var input = Floats("input.f32", reference);
         var codes = conversation.Encode(input, 0, frames, TestContext.Current.CancellationToken);
-        var expected = UserFrames(frames);
+        var expected = UserFrames(frames, reference);
         int differing = Enumerable.Range(0, frames).Count(f => !codes[f].SequenceEqual(expected[f]));
 
-        // The streamed form: one frame at a time with up to EncodeContextFrames frames of context.
-        int streamDiffering = 0;
+        // The windowed form: one frame at a time with up to EncodeContextFrames frames of context.
+        int windowDiffering = 0;
         for (int f = 0; f < frames; f++)
         {
             int context = Math.Min(MoshiConversation.EncodeContextFrames, f);
             var window = input.AsSpan((f - context) * conversation.FrameSamples, (context + 1) * conversation.FrameSamples).ToArray();
-            streamDiffering += conversation.Encode(window, context, 1, TestContext.Current.CancellationToken)[0].SequenceEqual(expected[f]) ? 0 : 1;
+            windowDiffering += conversation.Encode(window, context, 1, TestContext.Current.CancellationToken)[0].SequenceEqual(expected[f]) ? 0 : 1;
         }
 
+        // The streaming graphs against the package's streaming encode (equal to its whole encode).
+        var streamExpected = Ints("stream_codes.i32", reference);
+        var streamed = conversation.EncodeStream(input, frames, TestContext.Current.CancellationToken);
+        int streamDiffering = Enumerable.Range(0, frames).Count(f => Enumerable.Range(0, 8).Any(q => streamed[f][q] != streamExpected[(q * frames) + f]));
+
         var audio = conversation.Decode(expected, 0, frames);
-        double rms = RelativeRms(audio, Floats("decoded.f32"));
-        ParityReport.Write($"Moshi Mimi {(gpu ? "gpu" : "cpu")}: {differing} of {frames} frames with other codes (whole clip), {streamDiffering} streamed frame by frame, decode relative RMS {rms:E2}");
+        double rms = RelativeRms(audio, Floats("decoded.f32", reference));
+        var streamAudio = conversation.DecodeStream(expected);
+        double streamRms = RelativeRms(streamAudio, Floats("stream_decoded.f32", reference));
+        ParityReport.Write($"Moshi{(tiny ? " (tiny)" : "")} Mimi {(gpu ? "gpu" : "cpu")}: {differing} of {frames} frames with other codes (whole clip), {windowDiffering} windowed "
+            + $"frame by frame, {streamDiffering} streamed; decode relative RMS {rms:E2}, streamed decode vs the package's streaming decode {streamRms:E2}");
         Assert.Equal(0, differing);
+        Assert.Equal(0, windowDiffering);
         Assert.Equal(0, streamDiffering);
         Assert.True(rms < 2e-3, $"decode relative RMS {rms:E2}");
+        Assert.True(streamRms < 2e-3, $"streamed decode relative RMS {streamRms:E2}");
+    }
+
+    /// <summary>
+    /// The streaming Mimi graphs past the transformers' 250-row window and across a reset: the clip encoded three times in a row as one stream gives the whole-window graph's codes
+    /// of the same three clips, and a second stream after <see cref="MoshiConversation.EncodeStream"/>'s reset starts again from the reference codes.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Mimi_stream_runs_past_the_window(bool gpu)
+    {
+        string reference = TtsModels.TinyMoshiReference;
+        TtsModels.Require(Path.Combine(TtsModels.TinyMoshi, "model.safetensors"), Path.Combine(reference, "stream_codes.i32"));
+        using var model = TtsModels.Load(TtsModels.Open(gpu), TtsModels.TinyMoshi);
+        using var conversation = (MoshiConversation)TtsModels.Conversation(model);
+        int frames = Meta(reference).GetProperty("frames").GetInt32();
+        var clip = Floats("input.f32", reference);
+        var input = (float[])[.. clip, .. clip, .. clip, .. clip];
+        int total = 4 * frames;
+        var whole = conversation.Encode(input, 0, total, TestContext.Current.CancellationToken);
+        var streamed = conversation.EncodeStream(input, total, TestContext.Current.CancellationToken);
+        int differing = Enumerable.Range(0, total).Count(f => !streamed[f].SequenceEqual(whole[f]));
+        var again = conversation.EncodeStream(clip, frames, TestContext.Current.CancellationToken);
+        var expected = UserFrames(frames, reference);
+        int restart = Enumerable.Range(0, frames).Count(f => !again[f].SequenceEqual(expected[f]));
+        ParityReport.Write($"Moshi Mimi {(gpu ? "gpu" : "cpu")} stream of {total} frames ({2 * total} transformer rows): {differing} frames with other codes than the whole-window graph, "
+            + $"{restart} after a reset");
+        Assert.Equal(0, differing);
+        Assert.Equal(0, restart);
     }
 
     /// <summary>Along the reference's tokens, the inputs are the reference's, and the text and depformer choices agree with its unless its own margin is small.</summary>
@@ -251,6 +299,25 @@ public class MoshiTests
         double perFrame = watch.Elapsed.TotalMilliseconds / frames;
         Assert.Equal(frames * client.FrameSamples, result.Audio.Samples.Length);
 
+        // Streamed one frame per chunk (#955: the streaming codec encodes and decodes one frame per chunk; the windowed one up to 129 and 33).
+        async IAsyncEnumerable<AudioBuffer> Microphone()
+        {
+            for (int start = 0; start < input.Samples.Length; start += client.FrameSamples)
+            {
+                await Task.Yield();
+                yield return new AudioBuffer(input.Samples.Slice(start, Math.Min(client.FrameSamples, input.Samples.Length - start)), 24000);
+            }
+        }
+
+        watch.Restart();
+        var streamedText = new System.Text.StringBuilder();
+        await foreach (var update in client.RespondStreamingAsync(Microphone(), greedy with { ChunkFrames = 1 }, TestContext.Current.CancellationToken))
+        {
+            streamedText.AppendJoin("", update.Words.Select(w => w.Text));
+        }
+
+        double streamedPerFrame = watch.Elapsed.TotalMilliseconds / frames;
+
         var outputs = Ints("lm_outputs.i32");
         var conversation = client.Start(greedy);
         var user = UserFrames(frames);
@@ -265,8 +332,9 @@ public class MoshiTests
         }
 
         ParityReport.Write($"Moshi greedy: {same} of {frames - 1} frames equal to the reference's, text '{result.Text}' (reference '{meta.GetProperty("text").GetString()}'), "
-            + $"{perFrame:F1} ms per 80 ms frame (encode, step, decode)");
+            + $"{perFrame:F1} ms per 80 ms frame (encode, step, decode), {streamedPerFrame:F1} ms streamed one frame per chunk{(DiagnosticSwitches.MoshiWindowedCodec ? " (windowed codec)" : "")}");
         Assert.True(same >= 10, $"only {same} frames follow the reference");
+        Assert.Equal(result.Text, streamedText.ToString().Trim());
     }
 
     /// <summary>A conversation streamed in small input buffers gives the whole-recording result: the same text and nearly the same audio.</summary>
@@ -310,6 +378,90 @@ public class MoshiTests
         double rms = RelativeRms(audio.ToArray().AsSpan(0, length), whole.Audio.Samples.Span[..length]);
         ParityReport.Write($"Moshi streamed vs whole: text '{whole.Text}', audio relative RMS {rms:E2}");
         Assert.True(rms < 0.05, $"streamed audio relative RMS {rms:E2}");
+    }
+
+    /// <summary>
+    /// The cost of the codec per streamed frame (#955), on the tiny model (the real Mimi, a tiny LM): a conversation streamed one frame per chunk (<c>ChunkFrames</c> 1) with the
+    /// windowed codec runs (<c>SHARPLIGHT_MOSHI_WINDOWED_CODEC=1</c>: up to 129 frames encoded and 33 decoded per frame) and with the streaming graphs (one frame each). Greedy, both
+    /// give the same text (the codes of both encoders are the whole clip's); the streamed audio is the whole-window decode of the conversation's frames. The windowed decode is
+    /// not: 32 frames of context are too few for the tiny LM's random codes (the package's own windowed decode of random codes is 8.9e-2 off its whole decode).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Streamed_conversation_codec_cost_per_frame(bool gpu)
+    {
+        string reference = TtsModels.TinyMoshiReference;
+        TtsModels.Require(Path.Combine(TtsModels.TinyMoshi, "model.safetensors"), Path.Combine(reference, "input.f32"));
+        using var model = TtsModels.Load(TtsModels.Open(gpu), TtsModels.TinyMoshi);
+        using var client = TtsModels.Conversation(model);
+        var options = new SpeechConversationOptions
+        {
+            AudioSampling = SamplingOptions.Greedy, TextSampling = SamplingOptions.Greedy, ListenAfter = TimeSpan.FromSeconds(1.6), ChunkFrames = 1,
+        };
+        var input = new AudioBuffer(Floats("input.f32", reference), 24000);
+
+        async Task<(double PerFrame, float[] Audio, string Text)> Run(bool windowed)
+        {
+            FeatureToggles.Set("SHARPLIGHT_MOSHI_WINDOWED_CODEC", windowed ? "1" : null);
+            try
+            {
+                async IAsyncEnumerable<AudioBuffer> Microphone()
+                {
+                    for (int start = 0; start < input.Samples.Length; start += client.FrameSamples)
+                    {
+                        await Task.Yield();
+                        yield return new AudioBuffer(input.Samples.Slice(start, Math.Min(client.FrameSamples, input.Samples.Length - start)), 24000);
+                    }
+                }
+
+                await foreach (var _ in client.RespondStreamingAsync(Microphone(), options, TestContext.Current.CancellationToken))
+                {
+                    // Compiles the graphs.
+                }
+
+                var audio = new List<float>();
+                var text = new System.Text.StringBuilder();
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                await foreach (var update in client.RespondStreamingAsync(Microphone(), options, TestContext.Current.CancellationToken))
+                {
+                    audio.AddRange(update.Audio.Samples.Span);
+                    text.AppendJoin("", update.Words.Select(w => w.Text));
+                }
+
+                // The clip's frames and the 1.6 s (20 frames) of listening after it.
+                int frames = ((input.Samples.Length + client.FrameSamples - 1) / client.FrameSamples) + 20;
+                return (watch.Elapsed.TotalMilliseconds / frames, [.. audio], text.ToString());
+            }
+            finally
+            {
+                FeatureToggles.Set("SHARPLIGHT_MOSHI_WINDOWED_CODEC", null);
+            }
+        }
+
+        var windowed = await Run(windowed: true);
+        var streamed = await Run(windowed: false);
+
+        // The same conversation stepped by hand, its frames decoded as a whole.
+        var moshi = (MoshiConversation)client;
+        var samples = input.Samples.ToArray();
+        int frames = (samples.Length / client.FrameSamples) + 20;
+        Array.Resize(ref samples, frames * client.FrameSamples);
+        var codes = moshi.EncodeStream(samples, frames, TestContext.Current.CancellationToken);
+        var conversation = moshi.Start(options);
+        foreach (var frame in codes)
+        {
+            conversation.Step(frame);
+        }
+
+        var whole = moshi.Decode(conversation.Frames, 0, conversation.Frames.Count);
+        Assert.Equal(whole.Length, streamed.Audio.Length);
+        double rms = RelativeRms(streamed.Audio, whole);
+        double windowedRms = RelativeRms(windowed.Audio, whole);
+        ParityReport.Write($"Moshi (tiny) {(gpu ? "gpu" : "cpu")} streamed one frame per chunk: windowed codec {windowed.PerFrame:F1} ms per frame, streaming codec {streamed.PerFrame:F1} ms "
+            + $"(LM included); audio vs the whole decode of the frames, relative RMS: streaming {rms:E2}, windowed {windowedRms:E2}");
+        Assert.Equal(windowed.Text, streamed.Text);
+        Assert.True(rms < 2e-3, $"streamed audio relative RMS {rms:E2} against the whole decode");
     }
 
     /// <summary>The tiny model converted to a <c>.slm</c> package and loaded again gives the same conversation (codes, text and audio).</summary>

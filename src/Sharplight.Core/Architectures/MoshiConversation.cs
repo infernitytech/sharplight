@@ -14,8 +14,9 @@ namespace Sharplight.Architectures;
 /// the delayed token streams; the temporal transformer reads the sum of the embeddings of the 17 streams' current tokens (text, Moshi's 8 codebooks, the user's 8 codebooks; a stream
 /// reads its initial token until its delay has passed) and predicts Moshi's text token; the depformer predicts Moshi's 8 codes from the transformer's output, each step from the
 /// previous token (the text token first). The streams are read back undelayed, one frame behind: Moshi's frame <c>f</c> (text, semantic code, acoustic codes) is complete after step
-/// <c>f + 1</c>. The user's audio is encoded with up to <see cref="EncodeContextFrames"/> frames of context before the new frames, Moshi's frames are decoded with up to
-/// <see cref="DecodeContextFrames"/> (the codec graphs see whole windows, not streaming state).
+/// <c>f + 1</c>. The user's audio is encoded and Moshi's frames are decoded frame by frame by the streaming Mimi graphs (<see cref="MimiGraph.EncodeStepGraph"/>,
+/// <see cref="MimiGraph.DecodeStepGraph"/>, the package's <c>mimi.streaming()</c>; #955); packages from before them encode with up to <see cref="EncodeContextFrames"/> frames of
+/// context before the new frames and decode with up to <see cref="DecodeContextFrames"/>.
 /// </summary>
 internal sealed class MoshiConversation : ISpeechConversation
 {
@@ -43,6 +44,10 @@ internal sealed class MoshiConversation : ISpeechConversation
     private CompiledModel[]? _depth;
     private CompiledModel? _encoder;
     private CompiledModel? _decoder;
+    private MimiStepper? _encodeStep;
+    private MimiStepper? _decodeStep;
+    private bool _streamsCompiled;
+    private bool _windowed;
     private bool _disposed;
 
     /// <summary>Creates the client; nothing is compiled until the first request.</summary>
@@ -119,19 +124,34 @@ internal sealed class MoshiConversation : ISpeechConversation
             int frames = ((samples.Length + FrameSamples - 1) / FrameSamples) + ListenFrames(options);
             Array.Resize(ref samples, frames * FrameSamples);
             var conversation = Start(options);
-            var codes = Encode(samples, 0, frames, cancellationToken);
-            for (int f = 0; f < frames; f++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                conversation.Step(codes[f]);
-            }
-
             var audio = new float[frames * FrameSamples];
-            for (int start = 0; start < conversation.Frames.Count; start += MoshiAdapter.CodecMaxFrames - DecodeContextFrames)
+            if (Streams(cancellationToken) is var (encoder, decoder))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                int end = Math.Min(conversation.Frames.Count, start + MoshiAdapter.CodecMaxFrames - DecodeContextFrames);
-                Decode(conversation.Frames, start, end).CopyTo(audio, start * FrameSamples);
+                for (int f = 0; f < frames; f++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    conversation.Step(encoder.Encode(samples.AsSpan(f * FrameSamples, FrameSamples), _steps));
+                    for (; conversation.Decoded < conversation.Frames.Count; conversation.Decoded++)
+                    {
+                        decoder.Decode(conversation.Frames[conversation.Decoded], _card).CopyTo(audio, conversation.Decoded * FrameSamples);
+                    }
+                }
+            }
+            else
+            {
+                var codes = Encode(samples, 0, frames, cancellationToken);
+                for (int f = 0; f < frames; f++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    conversation.Step(codes[f]);
+                }
+
+                for (int start = 0; start < conversation.Frames.Count; start += MoshiAdapter.CodecMaxFrames - DecodeContextFrames)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    int end = Math.Min(conversation.Frames.Count, start + MoshiAdapter.CodecMaxFrames - DecodeContextFrames);
+                    Decode(conversation.Frames, start, end).CopyTo(audio, start * FrameSamples);
+                }
             }
 
             var words = conversation.TakeWords();
@@ -196,13 +216,26 @@ internal sealed class MoshiConversation : ISpeechConversation
     // Encodes and steps frames [first, first + count) and decodes the frames Moshi completed since the last update.
     private SpeechConversationUpdate? Advance(Conversation conversation, List<float> samples, int first, int count, CancellationToken cancellationToken)
     {
-        int context = Math.Min(EncodeContextFrames, first);
-        var window = samples.GetRange((first - context) * FrameSamples, (context + count) * FrameSamples).ToArray();
-        var codes = Encode(window, context, count, cancellationToken);
-        foreach (var frame in codes)
+        var streams = Streams(cancellationToken);
+        if (streams is var (encoder, _))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            conversation.Step(frame);
+            var frame = new float[FrameSamples];
+            for (int f = first; f < first + count; f++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                samples.CopyTo(f * FrameSamples, frame, 0, FrameSamples);
+                conversation.Step(encoder.Encode(frame, _steps));
+            }
+        }
+        else
+        {
+            int context = Math.Min(EncodeContextFrames, first);
+            var window = samples.GetRange((first - context) * FrameSamples, (context + count) * FrameSamples).ToArray();
+            foreach (var frame in Encode(window, context, count, cancellationToken))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                conversation.Step(frame);
+            }
         }
 
         int decoded = conversation.Decoded;
@@ -212,7 +245,20 @@ internal sealed class MoshiConversation : ISpeechConversation
             return null;
         }
 
-        var audio = Decode(conversation.Frames, decoded, end);
+        float[] audio;
+        if (streams is var (_, decoder))
+        {
+            audio = new float[(end - decoded) * FrameSamples];
+            for (int f = decoded; f < end; f++)
+            {
+                decoder.Decode(conversation.Frames[f], _card).CopyTo(audio, (f - decoded) * FrameSamples);
+            }
+        }
+        else
+        {
+            audio = Decode(conversation.Frames, decoded, end);
+        }
+
         var time = FrameTime(decoded);
         conversation.Decoded = end;
         return new SpeechConversationUpdate(new AudioBuffer(audio, SampleRate), conversation.TakeWords(), time);
@@ -235,7 +281,70 @@ internal sealed class MoshiConversation : ISpeechConversation
         _temporal ??= CreateSession();
         _temporal.Reset();
         _depth ??= [.. Enumerable.Range(0, _steps).Select(k => _model.CompileComponent(MoshiAdapter.DepthRole, MoshiDepformerGraph.GraphName(k)))];
+        _windowed = DiagnosticSwitches.MoshiWindowedCodec;
+        if (Streams(CancellationToken.None) is var (encoder, decoder))
+        {
+            encoder.Reset();
+            decoder.Reset();
+        }
+
         return new Conversation(this, new Sampler(text), new Sampler(audio), observe);
+    }
+
+    /// <summary>
+    /// The streaming Mimi encoder and decoder (compiled on first use), or <see langword="null"/> for packages from before them (or when
+    /// <c>SHARPLIGHT_MOSHI_WINDOWED_CODEC</c> asked for the windowed codec runs when the conversation started).
+    /// </summary>
+    /// <param name="cancellationToken">Stops the first compilation.</param>
+    internal (MimiStepper Encoder, MimiStepper Decoder)? Streams(CancellationToken cancellationToken)
+    {
+        if (_windowed)
+        {
+            return null;
+        }
+
+        if (!_streamsCompiled)
+        {
+            _encodeStep ??= MimiStepper.TryCreate(_model, MoshiAdapter.CodecEncoderRole, encoder: true, cancellationToken);
+            _decodeStep ??= MimiStepper.TryCreate(_model, MoshiAdapter.CodecDecoderRole, encoder: false, cancellationToken);
+            _streamsCompiled = true;
+        }
+
+        return _encodeStep is { } encoder && _decodeStep is { } decoder ? (encoder, decoder) : null;
+    }
+
+    /// <summary>The Mimi codes of <paramref name="frames"/> frames of <paramref name="samples"/> encoded as a new stream, frame by frame (<see cref="MimiGraph.EncodeStepGraph"/>).</summary>
+    /// <param name="samples">24 kHz samples, at least <paramref name="frames"/> whole frames.</param>
+    /// <param name="frames">The frames to encode.</param>
+    /// <param name="cancellationToken">Stops between frames.</param>
+    public int[][] EncodeStream(float[] samples, int frames, CancellationToken cancellationToken = default)
+    {
+        var (encoder, _) = Streams(cancellationToken) ?? throw new NotSupportedException("Moshi: the model has no streaming Mimi graphs.");
+        encoder.Reset();
+        var codes = new int[frames][];
+        for (int f = 0; f < frames; f++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            codes[f] = encoder.Encode(samples.AsSpan(f * FrameSamples, FrameSamples), _steps);
+        }
+
+        return codes;
+    }
+
+    /// <summary>The audio of <paramref name="frames"/> decoded as a new stream, frame by frame (<see cref="MimiGraph.DecodeStepGraph"/>).</summary>
+    /// <param name="frames">Codes per frame (of the model's codebooks).</param>
+    public float[] DecodeStream(IReadOnlyList<int[]> frames)
+    {
+        ArgumentNullException.ThrowIfNull(frames);
+        var (_, decoder) = Streams(CancellationToken.None) ?? throw new NotSupportedException("Moshi: the model has no streaming Mimi graphs.");
+        decoder.Reset();
+        var audio = new float[frames.Count * FrameSamples];
+        for (int f = 0; f < frames.Count; f++)
+        {
+            decoder.Decode(frames[f], _card).CopyTo(audio, f * FrameSamples);
+        }
+
+        return audio;
     }
 
     private static SamplingOptions Resolve(SamplingOptions? requested, SamplingOptions defaults, long? seed)
@@ -323,6 +432,9 @@ internal sealed class MoshiConversation : ISpeechConversation
 
         _encoder?.Dispose();
         _decoder?.Dispose();
+        _encodeStep?.Dispose();
+        _decodeStep?.Dispose();
+
         _gate.Dispose();
     }
 
