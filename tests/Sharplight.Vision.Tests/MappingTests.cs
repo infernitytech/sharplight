@@ -231,6 +231,9 @@ public class MappingTests
             Assert.Equal((1, 2, 1, 80, 2, 50, 3000, 2, "relu"), (p.Layers, p.Hidden, p.Heads, p.MelBins, p.PoolStep, p.AttentionChunkRows, p.WindowFrames, p.ConvCount, p.Activation));
             Assert.Equal(80 * 201 * 4, omni.Attachments[SpeechRecognitionDescription.MelFiltersAttachment].ByteLength);
             Assert.Equal(400, omni.Arch("audio.fft_size", 0));
+            // 4.5 keeps MiniCPM-o's default chat layout (one group per recording, the tokenizer's template); 2.6 writes audio.chat.chunked / template (#847).
+            Assert.Equal("", omni.Arch("audio.chat.template", ""));
+            Assert.False(omni.Arch("audio.chat.chunked", false));
 
             config["init_audio"] = false;
             File.WriteAllText(Path.Combine(dir, "config.json"), config.ToJsonString());

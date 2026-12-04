@@ -1,14 +1,19 @@
-"""Greedy audio chat with openbmb's own MiniCPM-o remote code (MiniCPMO.chat, float32 on the CPU): the reference of MiniCpmoAudioChatTests (#777).
+"""Greedy audio chat with openbmb's own MiniCPM-o remote code (MiniCPMO.chat, float32 on the CPU): the reference of MiniCpmoAudioChatTests (#777, 2.6: #847).
 
-usage: python minicpmo_audio_chat_reference.py <MiniCPM-o-4_5 dir> <out-dir> <name>=<a.wav>[+<b.wav>...] ...
+usage: python minicpmo_audio_chat_reference.py <MiniCPM-o-4_5 or MiniCPM-o-2_6 dir> <out-dir> <name>=<a.wav>[+<b.wav>...] ...
 
 Each case concatenates its 16 kHz mono recordings (one recording; over 30 s it is encoded as batched 30-s windows) and asks
 chat() the README's ASR question with the recording after the text, plain greedy (num_beams 1, no repetition penalty), thinking off (chat()'s defaults: use_tts_template, so the
 prompt ends in <|tts_bos|>). Writes <out-dir>/<name>.wav (the recording) and <name>.json: the prompt ids, the generated ids, the answer
 and the audio embeddings' shape and first values. Run it sandboxed: env -i HOME=$HOME HF_HUB_OFFLINE=1 <venv>/bin/python ... (needs
-torch, transformers 4.51, librosa, soundfile; ~40 GB RAM).
+torch, transformers 4.51 for 4.5 / 4.44.2 for 2.6, librosa, soundfile; ~40 GB RAM).
+
+MiniCPM-o 2.6's chat() differs (#847): greedy is sampling=False (+ num_beams 1, repetition_penalty 1.0; there is no do_sample / enable_thinking),
+its defaults are chunk_input=True (one <|audio_start|> <unk> x rows <|audio_end|> group per second of audio) and, with audio, its built-in tts
+template (no system prompt, generation prompt <|im_start|>assistant\n<|spk_bos|><|spk|><|spk_eos|><|tts_bos|>); it stops at <|im_end|> and drops
+<|tts_eos|> from the answer.
 """
-import json, os, sys
+import inspect, json, os, sys
 import numpy as np, soundfile as sf, torch
 from transformers import AutoModel, AutoTokenizer, AutoProcessor
 
@@ -55,8 +60,12 @@ for case in sys.argv[3:]:
     sf.write(os.path.join(out_dir, name + ".wav"), audio, 16000, subtype="FLOAT")
     msgs = [{"role": "user", "content": [QUESTION, audio]}]
     # do_sample=False alone is 3-beam search with repetition_penalty 1.2 (prepare_generation_config): ask for plain greedy.
-    answer = model.chat(msgs=msgs, tokenizer=tokenizer, processor=processor, do_sample=False, num_beams=1, repetition_penalty=1.0,
-                        max_new_tokens=MAX_NEW, enable_thinking=False, generate_audio=False)
+    if "enable_thinking" in inspect.signature(model.chat).parameters or "sampling" not in inspect.signature(model.chat).parameters:
+        answer = model.chat(msgs=msgs, tokenizer=tokenizer, processor=processor, do_sample=False, num_beams=1, repetition_penalty=1.0,
+                            max_new_tokens=MAX_NEW, enable_thinking=False, generate_audio=False)
+    else:  # MiniCPM-o 2.6: sampling=False is 3-beam search with repetition_penalty 1.2 unless overridden.
+        answer = model.chat(msgs=msgs, tokenizer=tokenizer, processor=processor, sampling=False, num_beams=1, repetition_penalty=1.0,
+                            max_new_tokens=MAX_NEW, generate_audio=False)
     rows = embeds["rows"]
     result = {
         "question": QUESTION,
