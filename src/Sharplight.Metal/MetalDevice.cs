@@ -291,8 +291,11 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
         catch (KernelCompilationException e) when (s_fallbackFeatures.Any(f => options.FeaturesFor(this).Contains(f)))
         {
             // Always reported: a fallback means a slower kernel and a kernel Metal rejects (CI logs show which).
+            // A failure the InvalidSourceFor test hook caused is printed as an "injected fallback", which tools/xunit-run.py does not
+            // report as an mtl-fallback warning (#1389: metal-unit-tests' deliberate gemm_sg failure looked like a real one on CI).
             int fallbacks = Interlocked.Increment(ref PipelineFallbacks);
-            Console.Error.WriteLine($"[mtl] fallback {fallbacks}, segment {segment.Index}: {e.Message.Split('\n')[0]}; compiling it again without {string.Join(", ", s_fallbackFeatures)}");
+            string kind = e.Message.StartsWith(InjectedFailurePrefix, StringComparison.Ordinal) ? "injected fallback" : "fallback";
+            Console.Error.WriteLine($"[mtl] {kind} {fallbacks}, segment {segment.Index}: {e.Message.Split('\n')[0]}; compiling it again without {string.Join(", ", s_fallbackFeatures)}");
 
             return CompileProgram(segment, options.WithDisabledFeatures(s_fallbackFeatures));
         }
@@ -306,6 +309,9 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
     /// <see cref="Compile"/> on a real Metal compiler error.
     /// </summary>
     internal Func<CompiledKernel, bool>? InvalidSourceFor { get; set; }
+
+    /// <summary>Start of the message of a pipeline failure caused by <see cref="InvalidSourceFor"/>.</summary>
+    internal const string InjectedFailurePrefix = "Invalid MSL injected by a test (InvalidSourceFor): ";
 
     /// <summary>
     /// Test hook: when it returns a value, each completed command buffer of the device is checked as if Metal had reported that
@@ -415,7 +421,8 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
         }
 
         ReadOnlyMemory<byte>? metallib = null;
-        if (InvalidSourceFor?.Invoke(kernel) == true)
+        bool injected = InvalidSourceFor?.Invoke(kernel) == true;
+        if (injected)
         {
             source = source.WithSource("kernel void broken( {");
         }
@@ -445,7 +452,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice, IMappedWeightPrefetch
             }
         }
 
-        throw failure!;
+        throw injected ? new KernelCompilationException(InjectedFailurePrefix + failure!.Message) : failure!;
     }
 
     /// <summary>Attempts at creating one pipeline, and the pause before the second.</summary>

@@ -14,6 +14,7 @@ sizes (512 / 4K / 16K / 32K tokens by default). The protocol is #1251's (`bench/
 | `run.sh` | runs this host's backends over the manifest and writes `bench/results/s1292/<host>/` with `status.tsv` |
 | `table.py` | merges host folders into Markdown, HTML (`--html`) and long-form CSV (`--csv`) tables; `--summary` adds Sharplight / best reference per model, family and backend on top, `--note` caveat lines under it (#1295) |
 | `quality.sh` | the quality gate: PplBench vs llama-perplexity (wikitext-2) per backend and a greedy chat answer per Sharplight row (#1293) |
+| `simple_report.py` | the user-friendly report (#1388): one model's tok/s per engine x backend at each context size, decode and prompt tables per family, each backend x context coloured from fastest (green) to slowest (red); HTML, Markdown (+ squares) and SVG tables (`--svg-dir`); test `test_simple_report.py`; current report: docs/benchmarks/1388.md |
 | `best_pass.py` | merges two or more passes of one host: per engine and checkpoint the pass with the higher geometric mean (#1293) |
 | `convert_e4b_nvfp4.sh` | makes the Gemma 4 E4B NVFP4 GGUF for llama.cpp b12948 from unsloth's checkpoint (+ `llama-b12948-convert-ct-channel-int.patch`) |
 
@@ -66,6 +67,8 @@ SHARPLIGHT_VK_DEVICES=<gpu> LLAMA_DIR=<dir> LLAMA_BUILD=<build> VLLM_VENV=~/.ven
 MODELS=e4b LLAMA_DIR=~/src/llama.cpp-b12774/build/bin VLLM_METAL_VENV=<venv> DELETE_AFTER=1 bench/s1292/run.sh metal
 # tables over every host folder
 python3 bench/s1292/table.py bench/results/s1292 --summary --md matrix.md --html matrix.html --csv matrix.csv
+# user-friendly report (green = fastest, red = slowest per backend and context size)
+python3 bench/s1292/simple_report.py --md docs/benchmarks/<issue>.md --svg-dir docs/benchmarks/<issue> --html report.html
 ```
 
 The merged report of both hosts is the artifact `reports/s1292-benchmark-matrix` (docs/benchmarks.md §392.8, #1295).
