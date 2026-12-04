@@ -1,8 +1,9 @@
 namespace Sharplight.Graph.Optimization;
 
 /// <summary>
-/// A device-independent rewrite of a <see cref="ComputeGraph"/> that preserves its results exactly: the same inputs, outputs,
-/// state effects and data-dependent symbols, computing bit-identical values on the reference (CPU) backend.
+/// A device-independent rewrite of a <see cref="ComputeGraph"/> that preserves its results: the same inputs, outputs, state effects and
+/// data-dependent symbols. Cleanup passes compute bit-identical values on the reference (CPU) backend; fusion passes replace a decomposed
+/// computation by the fused op that computes the same function, so their results agree within f32 rounding.
 /// </summary>
 /// <remarks>Implementations must be stateless or thread-safe: one pass instance may run on several graphs concurrently.</remarks>
 internal interface IGraphPass
@@ -15,6 +16,12 @@ internal interface IGraphPass
     /// because its result can enable further rewrites (by itself or by the other passes).
     /// </summary>
     public bool RepeatUntilStable { get; }
+
+    /// <summary>
+    /// Whether the pass only runs on definitions without states (<see cref="Models.ModelDefinition.States"/>): decoders driven by the
+    /// engine's caches keep the forms their backends' lowering is tuned for.
+    /// </summary>
+    public bool RequiresStatelessModel => false;
 
     /// <summary>Rewrites a graph.</summary>
     /// <param name="graph">The graph to optimize; it is not modified.</param>

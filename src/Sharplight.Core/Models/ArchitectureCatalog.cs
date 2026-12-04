@@ -98,7 +98,8 @@ public sealed class ArchitectureCatalog
     /// <see cref="AdapterOptions.PackageGraphs"/> and the requested options call for a rebuild from its stored weights and metadata (see
     /// <see cref="Models.PackageGraphs"/>), otherwise the matching adapter builds it (a composite adapter that accepts the whole set first,
     /// see <see cref="ICompositeModelAdapter"/>) and the definition gets a <see cref="ModelDefinition.BuildRecord"/>. Then the graph optimization
-    /// phase runs unless the definition already carries the current pipeline id or <see cref="AdapterOptions.OptimizeGraphs"/> is false (see
+    /// phase runs (without <see cref="AdapterOptions.DisabledGraphPasses"/>) unless the definition already carries the pipeline's id or
+    /// <see cref="AdapterOptions.OptimizeGraphs"/> is false (see
     /// <see cref="GraphOptimizer.PrepareForLoad"/>).
     /// </summary>
     /// <param name="sources">The sources to build from.</param>
@@ -125,12 +126,12 @@ public sealed class ArchitectureCatalog
 
             var stored = StoredOrRebuilt(prebuilt, options, log);
             cancellationToken.ThrowIfCancellationRequested();
-            return GraphOptimizer.PrepareForLoad(stored, options.OptimizeGraphs, log);
+            return GraphOptimizer.PrepareForLoad(stored, options.OptimizeGraphs, log, options.DisabledGraphPasses);
         }
 
         var definition = BuildRecorded(sources, WithCheckpointKvCache(sources.Primary, options, log));
         cancellationToken.ThrowIfCancellationRequested();
-        return GraphOptimizer.PrepareForLoad(definition, options.OptimizeGraphs, log);
+        return GraphOptimizer.PrepareForLoad(definition, options.OptimizeGraphs, log, options.DisabledGraphPasses);
     }
 
     /// <summary>
@@ -334,6 +335,7 @@ public sealed class ArchitectureCatalog
             EmbeddingNormalize = options.EmbeddingNormalize ?? recorded.EmbeddingNormalize,
             Dimensions = options.Dimensions.Count > 0 ? options.Dimensions : recorded.Dimensions,
             OptimizeGraphs = options.OptimizeGraphs,
+            DisabledGraphPasses = options.DisabledGraphPasses,
         };
     }
 

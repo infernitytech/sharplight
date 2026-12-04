@@ -1,0 +1,1376 @@
+{
+ "root": "~/models",
+ "models": [
+  {
+   "name": "realesrgan-x4v3",
+   "path": "onnx/realesrgan-x4v3/model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false
+  },
+  {
+   "name": "yolov8n",
+   "path": "onnx/yolov8n/yolov8n.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false
+  },
+  {
+   "name": "yolo11n",
+   "path": "onnx/yolo11n/yolo11n.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false
+  },
+  {
+   "name": "yolov8n-pose",
+   "path": "onnx/yolov8n-pose/yolov8n-pose.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false
+  },
+  {
+   "name": "detr-resnet50",
+   "path": "onnx/detr-resnet50/model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     384,
+     384
+    ],
+    "pixel_mask": [
+     -1,
+     64,
+     64
+    ]
+   }
+  },
+  {
+   "name": "rtdetr-r18",
+   "path": "onnx/rtdetr-r18/model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     640,
+     640
+    ]
+   }
+  },
+  {
+   "name": "mobilesam-encoder",
+   "path": "onnx/mobilesam/mobilesam.encoder.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false,
+   "shapes": {
+    "input_image": [
+     512,
+     640,
+     3
+    ]
+   }
+  },
+  {
+   "name": "mobilesam-decoder",
+   "path": "onnx/mobilesam/mobilesam.decoder.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false,
+   "shapes": {
+    "point_coords": [
+     1,
+     3,
+     2
+    ],
+    "point_labels": [
+     1,
+     3
+    ]
+   },
+   "constants": {
+    "orig_im_size": [
+     512,
+     640
+    ]
+   }
+  },
+  {
+   "name": "tiny-sd-unet",
+   "path": "onnx/tiny-sd/unet.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "sample": [
+     -1,
+     4,
+     16,
+     16
+    ],
+    "timestep": [],
+    "encoder_hidden_states": [
+     -1,
+     8,
+     32
+    ]
+   }
+  },
+  {
+   "name": "tiny-sd-vae",
+   "path": "onnx/tiny-sd/vae_decoder.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false,
+   "shapes": {
+    "latent_sample": [
+     -1,
+     4,
+     16,
+     16
+    ]
+   }
+  },
+  {
+   "name": "tiny-sd-text",
+   "path": "onnx/tiny-sd/text_encoder.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "input_ids": [
+     -1,
+     8
+    ]
+   }
+  },
+  {
+   "name": "sdxl-vae",
+   "path": "onnx/sdxl-vae/model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false,
+   "shapes": {
+    "latent_sample": [
+     -1,
+     4,
+     32,
+     32
+    ]
+   }
+  },
+  {
+   "name": "whisper-decoder",
+   "path": "onnx/whisper-tiny/decoder_model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false,
+   "shapes": {
+    "input_ids": [
+     -1,
+     8
+    ],
+    "encoder_hidden_states": [
+     -1,
+     1500,
+     384
+    ]
+   }
+  },
+  {
+   "name": "clip-vision",
+   "path": "onnx/clip-b32/vision_model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     224,
+     224
+    ]
+   }
+  },
+  {
+   "name": "clip-text",
+   "path": "onnx/clip-b32/text_model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "input_ids": [
+     -1,
+     16
+    ]
+   }
+  },
+  {
+   "name": "siglip-vision",
+   "path": "onnx/siglip-b16/vision_model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     224,
+     224
+    ]
+   }
+  },
+  {
+   "name": "siglip-text",
+   "path": "onnx/siglip-b16/text_model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "input_ids": [
+     -1,
+     16
+    ]
+   }
+  },
+  {
+   "name": "convnext-tiny",
+   "path": "onnx/convnext-tiny/model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     224,
+     224
+    ]
+   }
+  },
+  {
+   "name": "swin-tiny",
+   "path": "onnx/swin-tiny/model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     224,
+     224
+    ]
+   }
+  },
+  {
+   "name": "swin2sr",
+   "path": "onnx/swin2sr/model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     64,
+     64
+    ]
+   }
+  },
+  {
+   "name": "wav2vec2-base",
+   "path": "onnx/wav2vec2-base/model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "input_values": [
+     -1,
+     16000
+    ]
+   }
+  },
+  {
+   "name": "gpt2",
+   "path": "onnx/gpt2/decoder_model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "input_ids": [
+     -1,
+     12
+    ],
+    "attention_mask": [
+     -1,
+     12
+    ]
+   }
+  },
+  {
+   "name": "animegan-v2",
+   "path": "onnx/animegan-v2/face_paint_512_v2_0.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false
+  },
+  {
+   "name": "animegan-hayao",
+   "path": "onnx/animegan-hayao/generator_hayao.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false
+  },
+  {
+   "name": "mosaic-9",
+   "path": "onnx/mosaic-9/mosaic-9.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false
+  },
+  {
+   "name": "raft-large",
+   "path": "onnx/raft-large/raft_large.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false
+  },
+  {
+   "name": "tiny-mamba",
+   "path": "onnx/tiny-mamba/model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "input_ids": [
+     1,
+     10
+    ],
+    "in_conv_states": [
+     2,
+     1,
+     32,
+     4
+    ],
+    "in_ssm_states": [
+     2,
+     1,
+     32,
+     16
+    ]
+   }
+  },
+  {
+   "name": "silero-vad",
+   "path": "onnx/silero-vad/model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "input": [
+     1,
+     576
+    ],
+    "state": [
+     2,
+     1,
+     128
+    ]
+   },
+   "constants": {
+    "sr": [
+     16000
+    ]
+   }
+  },
+  {
+   "name": "ppocr-det",
+   "path": "onnx/ppocr-v4/ch_PP-OCRv4_det_infer.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false,
+   "shapes": {
+    "x": [
+     -1,
+     3,
+     320,
+     320
+    ]
+   }
+  },
+  {
+   "name": "ppocr-rec",
+   "path": "onnx/ppocr-v4/ch_PP-OCRv4_rec_infer.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "x": [
+     -1,
+     3,
+     48,
+     320
+    ]
+   }
+  },
+  {
+   "name": "ppocr-rec-en-v3",
+   "path": "onnx/ppocr-v4/en_PP-OCRv3_rec_infer.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "x": [
+     -1,
+     3,
+     48,
+     320
+    ]
+   }
+  },
+  {
+   "name": "ppocr-rec-v2",
+   "path": "onnx/ppocr-v4/ch_ppocr_mobile_v2.0_rec_infer.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "x": [
+     -1,
+     3,
+     32,
+     320
+    ]
+   }
+  },
+  {
+   "name": "moonshine-encoder",
+   "path": "onnx/moonshine-tiny/encoder_model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false,
+   "shapes": {
+    "input_values": [
+     -1,
+     16000
+    ]
+   }
+  },
+  {
+   "name": "yolos-tiny",
+   "path": "onnx/yolos-tiny/model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     320,
+     320
+    ]
+   }
+  },
+  {
+   "name": "yolov10n-int8",
+   "path": "onnx/yolov10n-int8/model_int8.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true
+  },
+  {
+   "name": "resnet50-int8",
+   "path": "onnx/resnet50-int8/resnet50-v1-12-int8.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false
+  },
+  {
+   "name": "mobilenetv2-int8",
+   "path": "onnx/mobilenetv2-int8/mobilenetv2-12-int8.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": false
+  },
+  {
+   "name": "clip-vision-int8",
+   "path": "onnx/clip-b32/vision_model_int8.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     224,
+     224
+    ]
+   }
+  },
+  {
+   "name": "convnext-tiny-q",
+   "path": "onnx/convnext-tiny/model_quantized.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     224,
+     224
+    ]
+   }
+  },
+  {
+   "name": "mobilevit-small",
+   "path": "onnx/mobilevit-small/model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     256,
+     256
+    ]
+   }
+  },
+  {
+   "name": "dinov2-small",
+   "path": "onnx/dinov2-small/model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     224,
+     224
+    ]
+   }
+  },
+  {
+   "name": "depth-anything-v2-small",
+   "path": "onnx/depth-anything-v2-small/model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     252,
+     252
+    ]
+   }
+  },
+  {
+   "name": "nomic-moe",
+   "path": "onnx/nomic-moe/model_int8.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "input_ids": [
+     -1,
+     16
+    ],
+    "attention_mask": [
+     -1,
+     16
+    ]
+   }
+  },
+  {
+   "name": "sam2-encoder",
+   "path": "onnx/sam2-tiny/vision_encoder.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true
+  },
+  {
+   "name": "gpt2-past",
+   "path": "onnx/gpt2/decoder_with_past_model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "past_key_values.0.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.0.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.1.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.1.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.2.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.2.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.3.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.3.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.4.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.4.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.5.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.5.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.6.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.6.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.7.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.7.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.8.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.8.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.9.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.9.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.10.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.10.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.11.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.11.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "input_ids": [
+     1,
+     1
+    ],
+    "attention_mask": [
+     1,
+     13
+    ]
+   }
+  },
+  {
+   "name": "whisper-decoder-past",
+   "path": "onnx/whisper-tiny/decoder_with_past_model.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "past_key_values.0.decoder.key": [
+     1,
+     6,
+     8,
+     64
+    ],
+    "past_key_values.0.decoder.value": [
+     1,
+     6,
+     8,
+     64
+    ],
+    "past_key_values.0.encoder.key": [
+     1,
+     6,
+     1500,
+     64
+    ],
+    "past_key_values.0.encoder.value": [
+     1,
+     6,
+     1500,
+     64
+    ],
+    "past_key_values.1.decoder.key": [
+     1,
+     6,
+     8,
+     64
+    ],
+    "past_key_values.1.decoder.value": [
+     1,
+     6,
+     8,
+     64
+    ],
+    "past_key_values.1.encoder.key": [
+     1,
+     6,
+     1500,
+     64
+    ],
+    "past_key_values.1.encoder.value": [
+     1,
+     6,
+     1500,
+     64
+    ],
+    "past_key_values.2.decoder.key": [
+     1,
+     6,
+     8,
+     64
+    ],
+    "past_key_values.2.decoder.value": [
+     1,
+     6,
+     8,
+     64
+    ],
+    "past_key_values.2.encoder.key": [
+     1,
+     6,
+     1500,
+     64
+    ],
+    "past_key_values.2.encoder.value": [
+     1,
+     6,
+     1500,
+     64
+    ],
+    "past_key_values.3.decoder.key": [
+     1,
+     6,
+     8,
+     64
+    ],
+    "past_key_values.3.decoder.value": [
+     1,
+     6,
+     8,
+     64
+    ],
+    "past_key_values.3.encoder.key": [
+     1,
+     6,
+     1500,
+     64
+    ],
+    "past_key_values.3.encoder.value": [
+     1,
+     6,
+     1500,
+     64
+    ],
+    "input_ids": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "name": "gpt2-merged",
+   "path": "onnx/gpt2/decoder_model_merged.onnx",
+   "importer": "onnx",
+   "group": "zoo",
+   "fixBatch": true,
+   "shapes": {
+    "past_key_values.0.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.0.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.1.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.1.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.2.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.2.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.3.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.3.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.4.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.4.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.5.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.5.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.6.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.6.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.7.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.7.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.8.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.8.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.9.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.9.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.10.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.10.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.11.key": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "past_key_values.11.value": [
+     1,
+     12,
+     12,
+     64
+    ],
+    "input_ids": [
+     1,
+     1
+    ],
+    "attention_mask": [
+     1,
+     13
+    ],
+    "use_cache_branch": [
+     1
+    ]
+   },
+   "constants": {
+    "use_cache_branch": [
+     1
+    ]
+   }
+  },
+  {
+   "name": "mobilenetv2-12",
+   "path": "onnx/mobilenetv2-12.onnx",
+   "importer": "onnx",
+   "group": "ref",
+   "fixBatch": false,
+   "shapes": {
+    "input": [
+     -1,
+     3,
+     224,
+     224
+    ]
+   }
+  },
+  {
+   "name": "resnet50-v1-12",
+   "path": "onnx/resnet50-v1-12.onnx",
+   "importer": "onnx",
+   "group": "ref",
+   "fixBatch": false,
+   "shapes": {
+    "data": [
+     -1,
+     3,
+     224,
+     224
+    ]
+   }
+  },
+  {
+   "name": "vit-base-patch16-224",
+   "path": "onnx/vit-base-patch16-224.onnx",
+   "importer": "onnx",
+   "group": "ref",
+   "fixBatch": false,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     224,
+     224
+    ]
+   }
+  },
+  {
+   "name": "yolov10n",
+   "path": "onnx/yolov10n.onnx",
+   "importer": "onnx",
+   "group": "ref",
+   "fixBatch": false,
+   "shapes": {
+    "images": [
+     1,
+     3,
+     640,
+     640
+    ]
+   }
+  },
+  {
+   "name": "resnet18-v1-7",
+   "path": "onnx/resnet18-v1-7/resnet18-v1-7.onnx",
+   "importer": "onnx",
+   "group": "plain",
+   "fixBatch": false
+  },
+  {
+   "name": "mnist-1",
+   "path": "onnx/mnist-1/mnist-1.onnx",
+   "importer": "onnx",
+   "group": "plain",
+   "fixBatch": false
+  },
+  {
+   "name": "densenet-9",
+   "path": "onnx/densenet-9/densenet-9.onnx",
+   "importer": "onnx",
+   "group": "plain",
+   "fixBatch": false
+  },
+  {
+   "name": "shufflenet-v2-12",
+   "path": "onnx/shufflenet-v2-12/shufflenet-v2-12.onnx",
+   "importer": "onnx",
+   "group": "plain",
+   "fixBatch": false
+  },
+  {
+   "name": "tinyyolov2-8",
+   "path": "onnx/tinyyolov2-8/tinyyolov2-8.onnx",
+   "importer": "onnx",
+   "group": "plain",
+   "fixBatch": false
+  },
+  {
+   "name": "super-resolution-10",
+   "path": "onnx/super-resolution-10/super-resolution-10.onnx",
+   "importer": "onnx",
+   "group": "plain",
+   "fixBatch": false
+  },
+  {
+   "name": "olmo-pytorch-bin-single",
+   "path": "hf/pytorch-bin/tiny-random-Olmo-single",
+   "importer": "auto",
+   "group": "torch"
+  },
+  {
+   "name": "olmo-pytorch-bin-sharded",
+   "path": "hf/pytorch-bin/tiny-random-Olmo-sharded",
+   "importer": "auto",
+   "group": "torch"
+  },
+  {
+   "name": "tiny-sd-diffusers",
+   "path": "sd/tiny-random-sd/diffusers",
+   "importer": "auto",
+   "group": "diffusers"
+  },
+  {
+   "name": "tiny-sd-single-file",
+   "path": "sd/tiny-random-sd/tiny-sd.safetensors",
+   "importer": "auto",
+   "group": "diffusers"
+  },
+  {
+   "name": "tiny-sdxl-diffusers",
+   "path": "sd/tiny-random-sdxl/diffusers",
+   "importer": "auto",
+   "group": "diffusers"
+  },
+  {
+   "name": "tiny-flux-dev",
+   "path": "flux/tiny-random-flux/dev/diffusers",
+   "importer": "auto",
+   "group": "diffusers"
+  },
+  {
+   "name": "tiny-sd2-diffusers",
+   "path": "sd/tiny-random-sd2/diffusers",
+   "importer": "auto",
+   "group": "diffusers"
+  },
+  {
+   "name": "sd15-diffusers",
+   "path": "sd/sd15-diffusers",
+   "importer": "auto",
+   "group": "diffusers"
+  },
+  {
+   "name": "bert-base-uncased",
+   "path": "onnx/bert-base-uncased/model.onnx",
+   "importer": "onnx",
+   "group": "local",
+   "fixBatch": true,
+   "shapes": {
+    "input_ids": [
+     -1,
+     128
+    ],
+    "attention_mask": [
+     -1,
+     128
+    ],
+    "token_type_ids": [
+     -1,
+     128
+    ]
+   }
+  },
+  {
+   "name": "roberta-base",
+   "path": "onnx/roberta-base/model.onnx",
+   "importer": "onnx",
+   "group": "local",
+   "fixBatch": true,
+   "shapes": {
+    "input_ids": [
+     -1,
+     128
+    ],
+    "attention_mask": [
+     -1,
+     128
+    ]
+   }
+  },
+  {
+   "name": "deberta-v3-small",
+   "path": "onnx/deberta-v3-small/model.onnx",
+   "importer": "onnx",
+   "group": "local",
+   "fixBatch": true,
+   "shapes": {
+    "input_ids": [
+     -1,
+     128
+    ],
+    "attention_mask": [
+     -1,
+     128
+    ],
+    "token_type_ids": [
+     -1,
+     128
+    ]
+   }
+  },
+  {
+   "name": "modernbert-base",
+   "path": "onnx/modernbert-base/model.onnx",
+   "importer": "onnx",
+   "group": "local",
+   "fixBatch": true,
+   "shapes": {
+    "input_ids": [
+     -1,
+     128
+    ],
+    "attention_mask": [
+     -1,
+     128
+    ]
+   }
+  },
+  {
+   "name": "distilbart-cnn-encoder",
+   "path": "onnx/distilbart-cnn/encoder_model.onnx",
+   "importer": "onnx",
+   "group": "local",
+   "fixBatch": true,
+   "shapes": {
+    "input_ids": [
+     -1,
+     128
+    ],
+    "attention_mask": [
+     -1,
+     128
+    ]
+   }
+  },
+  {
+   "name": "t5-small-encoder",
+   "path": "onnx/t5-small/encoder_model.onnx",
+   "importer": "onnx",
+   "group": "local",
+   "fixBatch": true,
+   "shapes": {
+    "input_ids": [
+     -1,
+     128
+    ],
+    "attention_mask": [
+     -1,
+     128
+    ]
+   }
+  },
+  {
+   "name": "trocr-small-encoder",
+   "path": "onnx/trocr-small-printed/encoder_model.onnx",
+   "importer": "onnx",
+   "group": "local",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     384,
+     384
+    ]
+   }
+  },
+  {
+   "name": "vit-gpt2-encoder",
+   "path": "onnx/vit-gpt2-caption/encoder_model.onnx",
+   "importer": "onnx",
+   "group": "local",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     224,
+     224
+    ]
+   }
+  },
+  {
+   "name": "depth-anything-v2-base",
+   "path": "onnx/depth-anything-v2-base/model.onnx",
+   "importer": "onnx",
+   "group": "local",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     518,
+     518
+    ]
+   }
+  },
+  {
+   "name": "dpt-hybrid-midas",
+   "path": "onnx/dpt-hybrid-midas/model.onnx",
+   "importer": "onnx",
+   "group": "local",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     384,
+     384
+    ]
+   }
+  },
+  {
+   "name": "bertsquad-12",
+   "path": "onnx/bertsquad-12/bertsquad-12.onnx",
+   "importer": "onnx",
+   "group": "local",
+   "fixBatch": true
+  },
+  {
+   "name": "roberta-seqcls-9",
+   "path": "onnx/roberta-seqcls-9/roberta-sequence-classification-9.onnx",
+   "importer": "onnx",
+   "group": "local",
+   "fixBatch": true
+  }
+ ]
+}

@@ -237,7 +237,9 @@ internal static class DefinitionCodec
 
     private static ComputeGraph ReadGraph(BinaryReader r, IReadOnlyDictionary<string, WeightInfo> weights, Dictionary<string, StateDefinition> states, int layout)
     {
-        var b = new GraphBuilder(MetadataCodec.ReadString(r), n => weights.GetValueOrDefault(n));
+        // A merged weight ('a+b+c', #1214 / #1526) is stored as its members only.
+        var b = new GraphBuilder(MetadataCodec.ReadString(r),
+            n => weights.GetValueOrDefault(n) ?? (n.Contains('+') ? Graph.Optimization.NarrowProductMerging.Resolve(n, weights.GetValueOrDefault) : null));
         var values = new List<Value>();
         for (var rec = (Rec)r.ReadByte(); rec != Rec.End; rec = (Rec)r.ReadByte())
         {
