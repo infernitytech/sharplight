@@ -6,7 +6,8 @@ namespace Sharplight.Tasks;
 /// <summary>
 /// How the routed experts of mixture-of-experts models are placed and read (<see cref="TaskLoadOptions.Experts"/>): whether they are split from
 /// their layers when the model does not fit the devices, and whether experts that fit neither the devices nor host memory stay on disk
-/// (<see cref="OnDisk"/>, docs/memory.md). Every property except <see cref="SplitFromLayers"/> applies only with <see cref="OnDisk"/>. The
+/// (<see cref="OnDisk"/>, docs/memory.md). Every property except <see cref="SplitFromLayers"/> and
+/// <see cref="ReproducibleDecode"/> applies only with <see cref="OnDisk"/>. The
 /// <c>SHARPLIGHT_EXPERT_*</c> / <c>SHARPLIGHT_SPLIT_EXPERTS</c> feature toggles named on each property override it for the whole process
 /// (measurements).
 /// </summary>
@@ -19,6 +20,15 @@ public sealed class ExpertOptions
     /// devices. Default true; false moves whole layers. The feature toggle <c>SHARPLIGHT_SPLIT_EXPERTS=0|1</c> overrides it.
     /// </summary>
     public bool SplitFromLayers { get; set; } = true;
+
+    /// <summary>
+    /// With routed experts on a CPU fallback and a CUDA GPU (<see cref="PlacementOptions.ReproducibleSplitDecode"/>): whether decode passes
+    /// (up to 4 rows), which compute the experts a row selects partly on the GPU and partly on the CPU, give the GPU a fixed half of each row's
+    /// slots, so the same prompt gives the same logits and greedy text from run to run. Default false: the GPU's share follows the measured pass
+    /// times (the fastest share on the machine, re-probed every few passes), and since the two devices round their products differently the
+    /// logits then move by up to a few tenths of a nat with the timing, enough to flip a near tie (#1411). Prompt passes are reproducible either way.
+    /// </summary>
+    public bool ReproducibleDecode { get; set; }
 
     /// <summary>
     /// Opt-in: with a CPU <see cref="TaskLoadOptions.Fallback"/>, routed experts that fit neither the devices nor host memory stay in the model

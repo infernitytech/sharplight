@@ -306,6 +306,7 @@ internal sealed class WorkerSession : IDisposable
             Fallback = worker.Fallback,
             DeviceReserveBytes = worker.DeviceReserveBytes ?? new PlacementOptions { Devices = [], Compile = options }.DeviceReserveBytes,
             SplitExperts = worker.Experts.SplitFromLayers,
+            ReproducibleSplitDecode = worker.Experts.ReproducibleDecode,
             Compile = options,
         };
         var model = CompiledModel.Compile(graph, placement);

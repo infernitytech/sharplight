@@ -118,6 +118,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         ExpertCachePolicy = ExpertCachePolicyChoice.All.FirstOrDefault(choice => choice.Value == defaults.ExpertCachePolicy) ?? ExpertCachePolicyChoice.All[0];
         ExpertHostReserveGiB = defaults.ExpertHostReserveGiB ?? 0;
         SplitExperts = defaults.SplitExperts;
+        ReproducibleDecode = defaults.ReproducibleDecode;
         MatrixPrecision = MatrixPrecisionChoice.All.FirstOrDefault(choice => choice.Value == defaults.MatrixPrecision) ?? MatrixPrecisionChoice.All[0];
         PackageGraphs = PackageGraphsChoice.All.FirstOrDefault(choice => choice.Value == defaults.PackageGraphs) ?? PackageGraphsChoice.All[0];
         AudioFeatures = AudioFeaturesChoice.All.FirstOrDefault(choice => choice.Value == defaults.AudioFeatureExtraction) ?? AudioFeaturesChoice.All[0];
@@ -259,6 +260,10 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     /// <summary>When the model does not fit: place routed experts apart from their layers, on the CPU (off moves whole layers).</summary>
     [ObservableProperty]
     public partial bool SplitExperts { get; set; }
+
+    /// <summary>With experts on the CPU: decode steps split them between the CPU and the GPU at a fixed share, so greedy output repeats exactly.</summary>
+    [ObservableProperty]
+    public partial bool ReproducibleDecode { get; set; }
 
     /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention; Reduced also speeds other kernels up at f16 precision.</summary>
     [ObservableProperty]
@@ -454,6 +459,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
             ExpertCachePolicy = ExpertCachePolicy.Value,
             ExpertHostReserveGiB = ExpertHostReserveGiB > 0 ? ExpertHostReserveGiB : null,
             SplitExperts = SplitExperts,
+            ReproducibleDecode = ReproducibleDecode,
             MatrixPrecision = MatrixPrecision.Value,
             PackageGraphs = IsPackage ? PackageGraphs.Value : default,
             AudioFeatureExtraction = IsSpeechRecognizer ? AudioFeatures.Value : Sharplight.Tasks.AudioFeatureExtraction.Auto,

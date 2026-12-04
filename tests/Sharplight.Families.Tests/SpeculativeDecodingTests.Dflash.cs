@@ -290,6 +290,9 @@ public partial class SpeculativeDecodingTests
             ModelPath = target,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 1024, MaxBatchTokens = 128, DeviceSampling = true,
             Fallback = new DeviceSlot { Device = fallback },
+            // The plain run's decode steps split the CPU layers' experts with the GPU: at a share that follows the timing its logits move by up
+            // to ~0.25 nats from run to run (#1411), so the comparison pins the share.
+            Experts = { ReproducibleDecode = true },
             Auxiliary = { [AuxiliaryRoles.Draft] = drafter },
         }, cancellationToken: TestContext.Current.CancellationToken));
         string text = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_DFLASH_PROMPT")
@@ -315,14 +318,14 @@ public partial class SpeculativeDecodingTests
                 $"dflash: diverged at step {diverged}: plain {top.Id} ({top.Logprob:G4}), runner-up {second.Id} ({second.Logprob:G4}), speculative {actual[0][diverged]}");
             // The same prefix scored by a fresh prompt pass (several rows, no rejected drafts in the caches): which run it sides with.
             var (rescored, _, rescoredAlternatives) = await GenerateWithMetrics(model, model.CreateBatchDecoder(1, null, null, null, null, 0, null, false,
-                singleSlotSession: false), null, [[.. prompt, .. expected[0][..diverged]]], SamplingOptions.Greedy, ct, topLogprobs: 2, maxTokens: 1);
+                singleSlotSession: false), null, [[.. prompt, .. expected[0][..diverged]]], SamplingOptions.Greedy, ct, topLogprobs: 5, maxTokens: 1);
             TestContext.Current.SendDiagnosticMessage(
-                $"dflash: a prompt pass over the shared prefix picks {rescored[0][0]} (top-2 {string.Join(", ", rescoredAlternatives[0][0].Select(a => $"{a.Id} {a.Logprob:G4}"))})");
-            // The verification passes are prompt passes too: the speculative token must be the prompt pass's choice or its near-tied runner-up, or the
-            // plain run's own near-tied runner-up. (#923, #1411: Mistral Small 4's single-row decode with CPU experts jitters by ~0.2 nats between runs, so
-            // the plain run alone is no reference there.)
+                $"dflash: a prompt pass over the shared prefix picks {rescored[0][0]} (top-5 {string.Join(", ", rescoredAlternatives[0][0].Select(a => $"{a.Id} {a.Logprob:G4}"))})");
+            // The verification passes are prompt passes too: the speculative token must be the prompt pass's choice or near-tied with it, or the plain
+            // run's own near-tied runner-up. (#923, #1411: the plain run alone is no reference, its single rows round differently.)
+            var rescoredTop = rescoredAlternatives[0][0];
             bool promptPassAgrees = rescored[0][0] == actual[0][diverged]
-                || (rescoredAlternatives[0][0] is [var best, var next] && best.Logprob - next.Logprob < RealCheckpointNearTie && next.Id == actual[0][diverged]);
+                || rescoredTop.Any(a => a.Id == actual[0][diverged] && rescoredTop[0].Logprob - a.Logprob < RealCheckpointNearTie);
             if (promptPassAgrees || (top.Logprob - second.Logprob < GpuNearTie && actual[0][diverged] == second.Id))
             {
                 // A near tie the speculative run resolved the other way: equal up to it, the rest continues another text.
@@ -335,8 +338,14 @@ public partial class SpeculativeDecodingTests
         Assert.True(metrics.AcceptedDraftTokens > 0, "no draft was accepted");
     }
 
-    /// <summary>Top-2 log-probability margin of a prompt pass over a real quantized checkpoint below which a verification pass may pick the runner-up.</summary>
-    private const float RealCheckpointNearTie = 0.05f;
+    /// <summary>
+    /// Log-probability margin to the best token of a prompt pass over a real quantized checkpoint below which a verification pass may pick another
+    /// token. The CPU's int-dot products quantize activations to 8 bits and the GPU's quantized GEMMs likewise, each with a sum order of its own per
+    /// row count, so passes of 1, a few and many rows move a margin by up to ~0.25 nats on Mistral Small 4 119B Q4_K_M (#1411, HTTPS prompt step
+    /// 24: f32 activations give a top-2 margin of 0.250 in every pass shape; int-dot on the CPU 0.17 at one row, 0.12 in a verification pass and
+    /// 0.37 in a prompt pass; with CUDA 0.20, 0.15 / 0.00 in verification passes of a few / 8 rows and 0.16 in a prompt pass).
+    /// </summary>
+    private const float RealCheckpointNearTie = 0.25f;
 
     /// <summary>
     /// The mistral4 drafter in Mistral's native form (#814, <c>tools/mk_tiny_dspark_mistral_format.py</c>: params.json + consolidated.safetensors
