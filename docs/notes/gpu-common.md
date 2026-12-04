@@ -97,8 +97,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `TmaY16Min`), so in the merged [qkv | z] launch z stores bf16 and, under Reduced with a conv reader, qkv too. Both kernels
   store 8-byte words of 4 columns per lane (quad shuffles, in every lane before the per-row test), a 4-byte store per lane made the GEMM slower. Kernels that store
   bf16 go into `_bf16StoreKernels`; `GuardBf16Writers` (in `Emit`) makes every other launch of the matmul writing the plane throw if it
-  would run from the plane's rows on — so a new writer path (TMA tiles, stream-K, multi-output forms, split-K, f16 native) must either
+  would run from the plane's rows on — so a new writer path (TMA tiles, stream-K, multi-output forms, split-K) must either
   store bf16 and register its kernel, or the plan must not be made for it. `SHARPLIGHT_GEMM_OUT_BF16=0` off; `GemmOutputBf16Tests`.
+  bf16 models (#1301, docs/benchmarks/1301.md): when the norm group feeds f16 GEMMs (an f16 copy, 10 mantissa bits; `NormGroupTakesBf16`) the
+  z plane is made only under `MatrixPrecision.Reduced` (`SHARPLIGHT_NORM_GATE_BF16=1` every precision, `=0` never), and only by
+  `EmitLibraryGemm` on the hand-written f16 GEMM (`GemmOutputBf16MinRows(normGroupOnly: true)`, from `LibraryGemmMinRows`): gemm_f16_native.cu's
+  prompt tiles store it in one place for every form (tile by tile, stream-K, `H_TMA`, `MULTI` with per-member `Y16_MIN` / `_1` / `_2`, same quad
+  shuffle and 8-byte words as the FP8 kernels). cuBLASLt (no native f16 GEMM) never gets the plan; the conv-input and attention-input
+  branches are FP8-only so far.
   The conv's v (#1248, benchmarks §372; `MatrixPrecision.Reduced` only, v feeds the recurrent state): a `GatedDeltaRule` (every form)
   whose v is a view chain of a `CausalConv1d` output read only by the rule's q / k / v first views (`PlanConvValueBf16`) gets v stored
   as bf16 by every conv kernel (`conv_store`: walk and `conv1d_tokens`) from `NormCopyPrefillMinRows` step rows on, and loaded so by

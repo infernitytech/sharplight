@@ -822,11 +822,24 @@ internal sealed partial class GraphLowerer
     /// <paramref name="residual"/>: the store adds the residual rows passed after y (<c>H_RES</c>, #1149).
     /// <paramref name="streamK"/>: null for a launch without stream-K variants; false for the tile-by-tile variants of a launch whose
     /// stream-K variants (true: a launch of their own, see <see cref="EmitNativeF16"/>) serve the batches <see cref="UseStreamK"/> selects.
+    /// <paramref name="y16Min"/> (#1301; one per member of the multi-output form, else one): the step rows from which each output is stored
+    /// as bf16 (<c>Y16_MIN</c>, <c>Y16_MIN_1</c>, <c>Y16_MIN_2</c>; 0: never; see <see cref="GemmOutputBf16MinRows"/>); a threshold no larger
+    /// than <paramref name="minRows"/> becomes 1 (every step, no runtime test). Such kernels go into <see cref="_bf16StoreKernels"/>.
     private KernelVariant[] NativeF16Variants(long n, long k, long maxRows, string? dualEpilogue, Func<Bindings, long> rows, long minRows,
         bool bias = false, long? rangeScales = null, Func<int, bool>? allowed = null, IReadOnlyDictionary<string, string>? extra = null,
-        bool? streamK = null, long[]? weightRows = null, bool residual = false)
+        bool? streamK = null, long[]? weightRows = null, bool residual = false, long[]? y16Min = null)
     {
         bool dual = dualEpilogue is not null;
+        if (y16Min is not null && y16Min.All(m => m == 0))
+        {
+            y16Min = null;
+        }
+
+        if (y16Min is not null && (dual || residual || y16Min.Length != (weightRows?.Length ?? 1) || (weightRows ?? [n]).Any(w => w % 4 != 0)))
+        {
+            throw new InvalidOperationException("gemm_f16_native.cu stores bf16 outputs only in its single and multi-output forms, one threshold per member, widths of multiples of 4.");
+        }
+
         long streamKSteps = streamK is null ? 0 : k / 64;
         // The configurations some batch selects (with the walk this launch takes): token tiles change every 64 rows.
         var used = new SortedSet<int>();
@@ -884,6 +897,12 @@ internal sealed partial class GraphLowerer
                 macros["H_XRS"] = scales.ToString(CultureInfo.InvariantCulture) + "ull";
             }
 
+            for (int m = 0; m < (y16Min?.Length ?? 0); m++)
+            {
+                long threshold = y16Min![m] > 0 && y16Min[m] <= minRows ? 1 : y16Min[m];
+                macros[m == 0 ? "Y16_MIN" : $"Y16_MIN_{m}"] = threshold.ToString(CultureInfo.InvariantCulture);
+            }
+
             long columns = dual ? s_nativeF16TileColumns[c] / 2 : s_nativeF16TileColumns[c];
             string? maps = null;
             if (NativeF16TensorCopies)
@@ -894,6 +913,11 @@ internal sealed partial class GraphLowerer
 
             var kernel = _compiler.CompileCuda("gemm_f16_native.cu", dualEpilogue?.Replace("F8N_EPI2", "H_EPI2", StringComparison.Ordinal) ?? "",
                 "gemm_f16_native", s_nativeF16Threads[c], s_nativeF16Shared[c] + (maps is null ? 0 : NativeF16BarrierBytes), _opt.Target, macros, _opt.Cache, maps, _opt.Compile.CancellationToken);
+            if (y16Min is not null)
+            {
+                _bf16StoreKernels.Add(kernel);
+            }
+
             bool Serves(Bindings b)
             {
                 if (rows(b) < minRows)
