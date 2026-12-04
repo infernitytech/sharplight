@@ -1,0 +1,24 @@
+=== round 1 Q8 llama tensor depth load averages: 1.13 1.07 1.15
+| qwen3 0.6B Q8_0                | 604.15 MiB |   596.05 M | MTL,BLAS   |       2 |   1 |    tg128 @ d512 |        172.24 ± 0.42 |
+| qwen3 0.6B Q8_0                | 604.15 MiB |   596.05 M | MTL,BLAS   |       2 |   1 |   tg128 @ d2048 |        138.35 ± 2.69 |
+=== round 1 Q4 llama tensor depth load averages: 1.41 1.13 1.17
+| qwen3 0.6B Q4_K - Medium       | 372.65 MiB |   596.05 M | MTL,BLAS   |       2 |   1 |    tg128 @ d512 |        229.81 ± 0.42 |
+| qwen3 0.6B Q4_K - Medium       | 372.65 MiB |   596.05 M | MTL,BLAS   |       2 |   1 |   tg128 @ d2048 |        182.63 ± 0.68 |
+=== round 1 L8 llama tensor depth load averages: 1.38 1.13 1.17
+| llama 8B Q4_K - Medium         |   4.58 GiB |     8.03 B | MTL,BLAS   |       2 |   1 |    tg128 @ d512 |         29.02 ± 0.02 |
+| llama 8B Q4_K - Medium         |   4.58 GiB |     8.03 B | MTL,BLAS   |       2 |   1 |   tg128 @ d2048 |         27.94 ± 0.00 |
+=== round 1 G12 llama tensor depth load averages: 0.95 1.05 1.14
+| gemma4 ?B Q4_0                 |   6.48 GiB |    11.91 B | MTL,BLAS   |       2 |   q8_0 |   q8_0 |   1 |    tg128 @ d512 |         18.23 ± 0.02 |
+| gemma4 ?B Q4_0                 |   6.48 GiB |    11.91 B | MTL,BLAS   |       2 |   q8_0 |   q8_0 |   1 |   tg128 @ d2048 |         17.56 ± 0.03 |
+=== round 2 Q8 llama tensor depth load averages: 1.02 1.04 1.13
+| qwen3 0.6B Q8_0                | 604.15 MiB |   596.05 M | MTL,BLAS   |       2 |   1 |    tg128 @ d512 |        172.94 ± 0.43 |
+| qwen3 0.6B Q8_0                | 604.15 MiB |   596.05 M | MTL,BLAS   |       2 |   1 |   tg128 @ d2048 |        143.22 ± 0.51 |
+=== round 2 Q4 llama tensor depth load averages: 1.01 1.04 1.13
+| qwen3 0.6B Q4_K - Medium       | 372.65 MiB |   596.05 M | MTL,BLAS   |       2 |   1 |    tg128 @ d512 |        230.42 ± 0.88 |
+| qwen3 0.6B Q4_K - Medium       | 372.65 MiB |   596.05 M | MTL,BLAS   |       2 |   1 |   tg128 @ d2048 |        184.78 ± 0.70 |
+=== round 2 L8 llama tensor depth load averages: 0.93 1.02 1.12
+| llama 8B Q4_K - Medium         |   4.58 GiB |     8.03 B | MTL,BLAS   |       2 |   1 |    tg128 @ d512 |         28.99 ± 0.05 |
+| llama 8B Q4_K - Medium         |   4.58 GiB |     8.03 B | MTL,BLAS   |       2 |   1 |   tg128 @ d2048 |         27.78 ± 0.07 |
+=== round 2 G12 llama tensor depth load averages: 0.77 0.97 1.10
+| gemma4 ?B Q4_0                 |   6.48 GiB |    11.91 B | MTL,BLAS   |       2 |   q8_0 |   q8_0 |   1 |    tg128 @ d512 |         18.20 ± 0.01 |
+| gemma4 ?B Q4_0                 |   6.48 GiB |    11.91 B | MTL,BLAS   |       2 |   q8_0 |   q8_0 |   1 |   tg128 @ d2048 |         17.45 ± 0.04 |

@@ -1,0 +1,92 @@
+== round 1 jfk.wav sharplight load averages: 0.75 0.89 1.05
+Transcribed 11.0 s of audio in 5.806 s (Whisper Large v3 Turbo, language en, run 1 of 5).
+Transcribed 11.0 s of audio in 0.385 s (Whisper Large v3 Turbo, language en, run 2 of 5).
+Transcribed 11.0 s of audio in 0.379 s (Whisper Large v3 Turbo, language en, run 3 of 5).
+Transcribed 11.0 s of audio in 0.380 s (Whisper Large v3 Turbo, language en, run 4 of 5).
+Transcribed 11.0 s of audio in 0.379 s (Whisper Large v3 Turbo, language en, run 5 of 5).
+And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+== round 1 jfk.wav transcribe.cpp load averages: 1.37 1.03 1.09
+audio: ~/models/audio/jfk.wav
+  samples:    176000
+  duration:   11.000 s
+  sample rate 16000 Hz mono float32
+model: ~/models/whisper-gguf/handy-computer/whisper-large-v3-turbo-Q8_0.gguf -> ok
+  backend:    MTL0
+  name:       Whisper Large v3 Turbo
+  license:    mit
+  max audio:  unbounded (long audio chunked internally)
+run: ok
+text: And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+segments: 1
+  [   0.00 ->   10.40] And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+  realtime:   24x (452.9 ms for 11.0 s)
+== round 1 jfk30.wav sharplight load averages: 1.37 1.03 1.09
+Transcribed 30.0 s of audio in 1.257 s (Whisper Large v3 Turbo, language en, run 1 of 5).
+Transcribed 30.0 s of audio in 0.799 s (Whisper Large v3 Turbo, language en, run 2 of 5).
+Transcribed 30.0 s of audio in 0.802 s (Whisper Large v3 Turbo, language en, run 3 of 5).
+Transcribed 30.0 s of audio in 0.796 s (Whisper Large v3 Turbo, language en, run 4 of 5).
+Transcribed 30.0 s of audio in 0.798 s (Whisper Large v3 Turbo, language en, run 5 of 5).
+And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country. And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country. And so, my fellow Americans, ask not what your country can do for you.
+== round 1 jfk30.wav transcribe.cpp load averages: 1.26 1.01 1.09
+audio: /tmp/s976/jfk30.wav
+  samples:    480000
+  duration:   30.000 s
+  sample rate 16000 Hz mono float32
+model: ~/models/whisper-gguf/handy-computer/whisper-large-v3-turbo-Q8_0.gguf -> ok
+  backend:    MTL0
+  name:       Whisper Large v3 Turbo
+  license:    mit
+  max audio:  unbounded (long audio chunked internally)
+run: ok
+text: And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country. And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country. And so, my fellow Americans, ask not what your country can do for you.
+segments: 3
+  [   0.00 ->   10.38] And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+  [  10.86 ->   21.38] And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+  [  21.38 ->   29.50] And so, my fellow Americans, ask not what your country can do for you.
+  realtime:   32x (938.1 ms for 30.0 s)
+== round 2 jfk.wav sharplight load averages: 1.40 1.04 1.10
+Transcribed 11.0 s of audio in 0.841 s (Whisper Large v3 Turbo, language en, run 1 of 5).
+Transcribed 11.0 s of audio in 0.381 s (Whisper Large v3 Turbo, language en, run 2 of 5).
+Transcribed 11.0 s of audio in 0.379 s (Whisper Large v3 Turbo, language en, run 3 of 5).
+Transcribed 11.0 s of audio in 0.380 s (Whisper Large v3 Turbo, language en, run 4 of 5).
+Transcribed 11.0 s of audio in 0.380 s (Whisper Large v3 Turbo, language en, run 5 of 5).
+And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+== round 2 jfk.wav transcribe.cpp load averages: 1.29 1.02 1.09
+audio: ~/models/audio/jfk.wav
+  samples:    176000
+  duration:   11.000 s
+  sample rate 16000 Hz mono float32
+model: ~/models/whisper-gguf/handy-computer/whisper-large-v3-turbo-Q8_0.gguf -> ok
+  backend:    MTL0
+  name:       Whisper Large v3 Turbo
+  license:    mit
+  max audio:  unbounded (long audio chunked internally)
+run: ok
+text: And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+segments: 1
+  [   0.00 ->   10.40] And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+  realtime:   24x (452.9 ms for 11.0 s)
+== round 2 jfk30.wav sharplight load averages: 1.29 1.02 1.09
+Transcribed 30.0 s of audio in 1.249 s (Whisper Large v3 Turbo, language en, run 1 of 5).
+Transcribed 30.0 s of audio in 0.801 s (Whisper Large v3 Turbo, language en, run 2 of 5).
+Transcribed 30.0 s of audio in 0.795 s (Whisper Large v3 Turbo, language en, run 3 of 5).
+Transcribed 30.0 s of audio in 0.794 s (Whisper Large v3 Turbo, language en, run 4 of 5).
+Transcribed 30.0 s of audio in 0.796 s (Whisper Large v3 Turbo, language en, run 5 of 5).
+And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country. And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country. And so, my fellow Americans, ask not what your country can do for you.
+== round 2 jfk30.wav transcribe.cpp load averages: 1.35 1.04 1.10
+audio: /tmp/s976/jfk30.wav
+  samples:    480000
+  duration:   30.000 s
+  sample rate 16000 Hz mono float32
+model: ~/models/whisper-gguf/handy-computer/whisper-large-v3-turbo-Q8_0.gguf -> ok
+  backend:    MTL0
+  name:       Whisper Large v3 Turbo
+  license:    mit
+  max audio:  unbounded (long audio chunked internally)
+run: ok
+text: And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country. And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country. And so, my fellow Americans, ask not what your country can do for you.
+segments: 3
+  [   0.00 ->   10.38] And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+  [  10.86 ->   21.38] And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.
+  [  21.38 ->   29.50] And so, my fellow Americans, ask not what your country can do for you.
+  realtime:   32x (939.5 ms for 30.0 s)
