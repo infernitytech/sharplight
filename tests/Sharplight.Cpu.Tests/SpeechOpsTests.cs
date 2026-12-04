@@ -11,6 +11,9 @@ public class SpeechOpsTests
     [InlineData(5, 8, 8, 3, 2, 1, 1, 8, true)]
     [InlineData(9, 4, 6, 20, 10, 5, 0, 1, false)]
     [InlineData(6, 4, 4, 12, 6, 3, 0, 1, true)]
+    [InlineData(1500, 260, 64, 16, 8, 0, 0, 1, true)]
+    [InlineData(2, 300, 37, 8, 4, 0, 0, 1, false)]
+    [InlineData(3, 64, 32, 10, 5, 5, 0, 1, true)]
     public void ConvTranspose1d_MatchesDirectScatter(int time, int channels, int outputs, int taps, int stride, int cropLeft, int outputPadding, int groups, bool bias)
     {
         var tg = new TestGraph();
@@ -25,7 +28,7 @@ public class SpeechOpsTests
 
         var attributes = Attributes.From(("stride", (long)stride), ("crop_left", (long)cropLeft), ("crop_right", (long)cropLeft), ("output_padding", (long)outputPadding), ("groups", (long)groups));
         tg.B.Output("y", tg.B.Emit1("ConvTranspose1d", inputs, attributes));
-        using var m = Kit.Compile(tg.B.Build());
+        using var m = Kit.Compile(tg.B.Build(), maxTokens: 4096);
         var input = Kit.Rand(time * channels, 5);
         Kit.Set(m, x, input);
         var p = Kit.P(time);
