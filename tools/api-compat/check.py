@@ -4,8 +4,8 @@
 `dotnet pack` (SDK package validation, api/ApiCompat.props) fails on a break against the last published version that
 api/suppressions/<PackageId>.xml does not list. This script makes sure such a listing is not silent:
 
-- every suppressed type or member must be named in docs/migration.md (the member's name, or the type's name for
-  types, constructors, operators and record members);
+- every suppressed type or member must be named in docs/migration.md or a pending docs/migration.d/<issue>.md fragment
+  (the member's name, or the type's name for types, constructors, operators and record members);
 - every package of the baseline version must still be built from src/ or be named in docs/migration.md (renamed or
   removed packages have no forwarding packages);
 - suppression files only exist for packages of the baseline version.
@@ -13,6 +13,7 @@ api/suppressions/<PackageId>.xml does not list. This script makes sure such a li
 Usage: python3 tools/api-compat/check.py   (from anywhere; exit code 1 lists what is missing)
 """
 
+import importlib.util
 import pathlib
 import re
 import sys
@@ -22,6 +23,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 PROPS = ROOT / "api" / "ApiCompat.props"
 SUPPRESSIONS = ROOT / "api" / "suppressions"
 MIGRATION = ROOT / "docs" / "migration.md"
+# Breaks of the version in development may still be in per-issue fragments (docs/migration.d/<issue>.md, #1359).
+_spec = importlib.util.spec_from_file_location("assemble", ROOT / "tools" / "changelog" / "assemble.py")
+assemble = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(assemble)
 
 # Members that stand for their type: constructors, operators and the compiler-generated members of records.
 TYPE_MEMBERS = re.compile(r"^(#ctor|#cctor|op_\w+|[<{]Clone[>}]\$|Deconstruct|Equals|GetHashCode|PrintMembers|EqualityContract)$")
@@ -60,7 +65,7 @@ def main():
     if not MIGRATION.exists():
         print(f"error: {MIGRATION.relative_to(ROOT)} is missing")
         return 1
-    doc = MIGRATION.read_text(encoding="utf-8")
+    doc = assemble.migration_text()
     version, packages = baseline()
     problems = []
 

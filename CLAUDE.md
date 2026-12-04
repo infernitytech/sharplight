@@ -22,13 +22,9 @@ Branches: `main` is the unstable integration branch (`0.X-alpha`; its pushes pub
 prerelease NuGet feed (GitHub Packages; daily `0.X.0-alpha.<height>` on nuget.org, #1061), the verified catalog and the model feed); `release/vX.Y` carries each stable line. The old
 `develop` branch was merged into `main` and retired (#47) — never target it.
 
-Append-only docs (`CHANGELOG.md`, `docs/benchmarks.md`, `docs/model-support.md`, `docs/migration.md`, `docs/notes/*.md`) use
-git's `union` merge driver (`.gitattributes`, #1355): merges never conflict on them and keep both sides' new lines, in no
-defined order (fine for these files: entries are independent paragraphs/sections). Union also keeps both versions when two
-branches edit the same existing line, silently. So after merging `origin/main` into your branch, look over your own entries
-in these files: renumber your model-support section if `main` took the same number meanwhile (benchmarks sections are keyed by
-issue number since #1356, see "Test policy"), and remove duplicated table rows (e.g. the benchmarks gap table). The server's merge (`git merge-tree` in its bare repositories) only
-honours `.gitattributes` with `attr.tree` set there (see #1355).
+One file per issue, never append to shared docs (#1359; the server's `git merge-tree` conflicts on parallel appends): changelog →
+`changelog.d/<issue>.md`, migration breaks → `docs/migration.d/<issue>.md`, benchmarks → `docs/benchmarks/<issue>.md`, new model-support
+sections → `docs/model-support/<issue>.md` (formats: `tools/changelog/assemble.py`; CI runs `tools/changelog/check-shared-docs.py`).
 
 ## Test policy (#1064, #1356)
 
@@ -48,10 +44,8 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   benchmark the issue itself asks for, or a model the nightly machine doesn't have.
 - Skipped tests are no evidence: a GPU case without a GPU, or a model case without its assets, skips. Say so instead of
   reporting it green.
-- docs/benchmarks.md (#1356): new sections are keyed by issue number, never by the next § number — append
-  `<a id="issue-1330"></a>` + `## #1330: <title> (<hardware>) (<date>)` at the end of the file (subsections `### #1330.1 ...`, a second
-  section of the same issue `issue-1330-2`) and link it as `benchmarks.md#issue-1330`. Existing §1-§405 keep their numbers. The file
-  merges with git's union driver (`.gitattributes`): after a merge, check that a table row you edited in the middle isn't doubled.
+- Benchmarks (#1356, #1359): a new measurement is its own file `docs/benchmarks/<issue>.md` (first line `# #1330: <title> (<hardware>)
+  (<date>)`, subsections `## #1330.1 ...`, a second one `1330-2.md`), linked as `benchmarks/1330.md`; §1-§405 stay in docs/benchmarks.md.
 
 ## Build and test
 
@@ -113,7 +107,7 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
 
 - API breaks are allowed until 1.0 and wanted when they lead to the final API (human decision, 2026-12-02): remove or rename
   instead of keeping legacy overloads, `[Obsolete]` forwarders or compatibility shims. Every break still goes through
-  `tools/api-compat/suppress.sh` plus an old → new entry in docs/migration.md (below). 0.5 is skipped; the API baseline stays 0.3.3.
+  `tools/api-compat/suppress.sh` plus an old → new entry in docs/migration.d/<issue>.md (below). 0.5 is skipped; the API baseline stays 0.3.3.
 - Fixes are generic: no model-name special cases where a structural rule works, and no new module dependencies (a new package
   reference or project reference across layers) without a reason in the issue.
 - Feature toggles (#491): read every `SHARPLIGHT_*` switch through the internal `FeatureToggles.Read` / `ReadBool` / `ReadInt` / `ReadDouble`
@@ -154,7 +148,7 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
 - Public API breaks (#658, docs/releasing.md "API compatibility"): `dotnet pack` compares every package with the last nuget.org version
   (`api/ApiCompat.props`) and fails on an unlisted break, including renamed parameters and added parameters with defaults (binary
   breaks). For an intended break run `tools/api-compat/suppress.sh` (rewrites `api/suppressions/*.xml`) and add old → new to the newest
-  section of docs/migration.md (`tools/api-compat/check.py` must pass); changed defaults / behavior go there by hand.
+  section of docs/migration.md as `docs/migration.d/<issue>.md` (`tools/api-compat/check.py` must pass); changed defaults / behavior go there by hand.
   Until 1.0, prefer the right API over compatibility (#1062, docs/releasing.md "Breaking changes until 1.0"): remove legacy overloads,
   compatibility shims, `[Obsolete]` forwarders, duplicate entry points and old option / JSON names instead of keeping them, but never
   silently (suppression + migration.md entry). Open API work for 0.6: docs/api-review-0.6.md.
@@ -206,4 +200,4 @@ Read the note of every area your change touches before you start:
 | [packages.md](docs/notes/packages.md) | `.slm` packages, compilation artifacts, precompilation, rebuilds |
 
 User-facing docs stay in `docs/` (cuda.md, macos.md, kv-cache.md, model-format.md, native-aot.md, c-api.md, hosting.md, ...);
-measurements go into docs/benchmarks.md (sections keyed by issue number, see "Test policy"), model coverage into docs/model-support.md.
+measurements go into docs/benchmarks/<issue>.md (see "Test policy"), model coverage into docs/model-support.md (new sections: docs/model-support/<issue>.md).
