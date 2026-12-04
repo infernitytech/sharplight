@@ -19,6 +19,17 @@
 #                                                    messages (#1492, on SHARPLIGHT_SMOKE_TASK_DEVICE; tiny-random-gemma3-vl is enough)
 #   SHARPLIGHT_SMOKE_OMNI_MODEL=<GGUF/.slm> [SHARPLIGHT_SMOKE_OMNI_PROJECTOR=<audio mmproj>] SHARPLIGHT_SMOKE_OMNI_WAV=<WAV>   audio parts
 #                                                    (WAV bytes and decoded samples; tiny-random-qwen2_5-omni converted to .slm is enough)
+#   SHARPLIGHT_SMOKE_COLBERT_MODEL=<model>           text and retrieval task models (#1490), same device: multi-vector ("multi-vector-embedding"),
+#   SHARPLIGHT_SMOKE_SPLADE_MODEL=<model>            sparse ("sparse-embedding"), zero-shot (an NLI model), token classification (NER),
+#   SHARPLIGHT_SMOKE_ZERO_SHOT_MODEL=<model>         entity extraction (GLiNER; SHARPLIGHT_SMOKE_GLINER_TINY=1 for random weights), span
+#   SHARPLIGHT_SMOKE_NER_MODEL=<model>               scoring (a decision model) and time series forecasting
+#   SHARPLIGHT_SMOKE_GLINER_MODEL=<model>
+#   SHARPLIGHT_SMOKE_DECISION_MODEL=<model>
+#   SHARPLIGHT_SMOKE_FORECAST_MODEL=<model>
+#   SHARPLIGHT_SMOKE_IMAGE_MODEL=<model>             generation models (#1488) on SHARPLIGHT_SMOKE_GENERATION_DEVICE (default auto): image
+#   SHARPLIGHT_SMOKE_VIDEO_MODEL=<model>             generation (tiny FLUX / SD as .slm), video generation, video enhancement,
+#   SHARPLIGHT_SMOKE_ENHANCE_MODEL=<model>           3D generation (from a synthetic photo); each checks progress, previews and
+#   SHARPLIGHT_SMOKE_MESH_MODEL=<model>              cancellation
 #   SHARPLIGHT_SMOKE_SMAPS=<prefix>                  Linux: /proc/self/smaps at each step, <prefix>-{before,prepared,...}.txt (#681);
 #                                                    macOS: footprint parts, malloc zones and dirty pages per VM region tag (#809)
 #   SHARPLIGHT_SMOKE_SETTLE_MS=<ms>                  measure the unloaded process again after that long (Metal frees GPU memory later)
@@ -115,8 +126,13 @@ model_args=()
 if [[ -n "${SHARPLIGHT_SMOKE_MODEL:-}" ]]; then model_args=("$(native_path "$(realpath "$SHARPLIGHT_SMOKE_MODEL")")"); fi
 # The host runs in another folder: absolute paths.
 for speech in SHARPLIGHT_SMOKE_SPEECH_MODEL SHARPLIGHT_SMOKE_SPEECH_WAV SHARPLIGHT_SMOKE_EMBED_MODEL SHARPLIGHT_SMOKE_RERANK_MODEL \
-    SHARPLIGHT_SMOKE_CLASSIFY_MODEL SHARPLIGHT_SMOKE_TTS_MODEL SHARPLIGHT_SMOKE_TTS_PROJECTOR; do
+    SHARPLIGHT_SMOKE_CLASSIFY_MODEL SHARPLIGHT_SMOKE_TTS_MODEL SHARPLIGHT_SMOKE_TTS_PROJECTOR SHARPLIGHT_SMOKE_COLBERT_MODEL \
+    SHARPLIGHT_SMOKE_SPLADE_MODEL SHARPLIGHT_SMOKE_ZERO_SHOT_MODEL SHARPLIGHT_SMOKE_NER_MODEL SHARPLIGHT_SMOKE_GLINER_MODEL \
+    SHARPLIGHT_SMOKE_DECISION_MODEL SHARPLIGHT_SMOKE_FORECAST_MODEL; do
     if [[ -n "${!speech:-}" ]]; then export "$speech=$(native_path "$(realpath "${!speech}")")"; fi
+done
+for generation in SHARPLIGHT_SMOKE_IMAGE_MODEL SHARPLIGHT_SMOKE_VIDEO_MODEL SHARPLIGHT_SMOKE_ENHANCE_MODEL SHARPLIGHT_SMOKE_MESH_MODEL; do
+    if [[ -n "${!generation:-}" ]]; then export "$generation=$(native_path "$(realpath "${!generation}")")"; fi
 done
 read -r -a devices <<< "${SHARPLIGHT_SMOKE_DEVICES:-${SHARPLIGHT_SMOKE_DEVICE:-}}"
 if [[ ${#devices[@]} -eq 0 ]]; then devices=(""); fi
@@ -178,6 +194,8 @@ case "$rid" in
             exports="$(objdump -p "$lib/$library" | grep -oE '\bsharplight_[a-z_]+$')"
         fi ;;
 esac
-diff <(grep -oE '\bsharplight_[a-z_]+\(' "$include/sharplight.h" | tr -d '(' | sort -u | grep -vE '^sharplight_(device_at|transcription_segment_at|classification_at|label_at|chat_tool_call_at)$') \
+# Without the header's static inline helpers (sharplight_device_at, ...), which are not exported.
+inline_helpers="$(sed -nE 's/^static inline .*\b(sharplight_[a-z_]+)\(.*/\1/p' "$include/sharplight.h")"
+diff <(grep -oE '\bsharplight_[a-z_]+\(' "$include/sharplight.h" | tr -d '(' | sort -u | grep -vxF -e "$inline_helpers") \
     <(echo "$exports" | grep '^sharplight_' | sort -u)
 echo "c-api-check: passed ($rid, $run run(s))"
