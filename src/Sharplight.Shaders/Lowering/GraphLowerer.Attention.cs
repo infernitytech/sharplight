@@ -32,7 +32,7 @@ internal sealed partial class GraphLowerer
     /// Mixed multi-sequence steps (decode rows next to prompt chunks): runs of at least this many rows go to flash attention,
     /// shorter ones (decode rows, speculative verification rows) to split-K decoding.
     /// </summary>
-    private const long MixedFlashMinRunRows = 16;
+    private const long MixedFlashMinRunRows = Runtime.CompileOptions.BatchInvariantFlashRunRows;
 
     /// <summary>
     /// Causal rows of one run from which flash attention takes the launch under the general rule (<see cref="FlashWhen"/>), in single-sequence
@@ -381,7 +381,7 @@ internal sealed partial class GraphLowerer
         bool fusable = decode is not null && decode.Kernel == "decode" && (keySplits == 1 || CausalKeyRanges(plan) > 1) && !plan.Cross;
         bool Fused(DecodeAttentionPlan? form) => fusable && form is not null && FusedDecodeCombine(plan, long.Parse(form.Macros["HPW"], CultureInfo.InvariantCulture));
         var few = decode?.FewRows;
-        bool decodeFused = Fused(decode), fewFused = Fused(few);
+        bool decodeFused = decode is { PerRun: false } && Fused(decode), fewFused = Fused(few);
         long counters = Math.Max(decodeFused ? Math.Min(maxRows, decode!.MaxRows) * decode.Groups : 0, fewFused ? Math.Min(maxRows, few!.MaxRows) * few.Groups : 0);
         var arrivals = decodeFused || fewFused ? DecodeArrivals(Math.Max(counters, tailTiles > 0 ? NativeTailCounters(plan, tailTiles) : 0)) : null;
         var tailArrivals = tailTiles > 0 ? arrivals ?? DecodeArrivals(NativeTailCounters(plan, tailTiles)) : null;
@@ -414,7 +414,7 @@ internal sealed partial class GraphLowerer
                 variants.Add(DecodeVariant(plan, few, fewFused));
             }
 
-            if (slice == 0 && decode is not null)
+            if (slice == 0 && decode is { PerRun: false })
             {
                 variants.Add(DecodeVariant(plan, decode, decodeFused));
             }
@@ -1770,6 +1770,17 @@ internal sealed partial class GraphLowerer
             cfg = [_opt.ComputeUnits * NativeWideDecodeWaves, cfg[1], cfg[2]];
         }
 
+        // Batch-invariant serving: every row splits as a single row does, its partials for all rows of a step in the scratch.
+        // (One launch over all rows: the mixed form needs a single slice.)
+        long stepRows = plan.Q.Symbol is null ? plan.Q.Shape[0] : Bound(Dim.Sym(plan.Q.Symbol));
+        bool perRun = flash && PerRunAttention(plan) && sliceRows >= stepRows;
+        long perRunRows = Math.Max(1, stepRows);
+        if (perRun)
+        {
+            long splitCap = PerRunDecodeScratchBytes / Math.Max(1, perRunRows * plan.HQ * (plan.DV + 4) * 4);
+            cfg = [cfg[0], cfg[1], (int)Math.Clamp(splitCap, 1, cfg[2]), .. cfg[3..]];
+        }
+
         long rowsPerBatch = cfg.Length > 3 ? cfg[3] : DecodeRowsPerBatch;
         long batch = rowsPerBatch * threads / keyLanes;
         long subgroups = threads / sg;
@@ -1818,6 +1829,13 @@ internal sealed partial class GraphLowerer
             return wide;
         }
 
+        if (perRun)
+        {
+            // Every step's short runs, whatever its rows (see PerRunAttention).
+            maxRows = perRunRows;
+        }
+
+        long invariantRows = perRun ? maxRows : InvariantRows;
         DecodeAttentionPlan Form(long heads, long workgroups, long keys, long rows, long target, Func<Bindings, bool> when, DecodeAttentionPlan? fewRows)
         {
             var macros = new Dictionary<string, string>(plan.Macros);
@@ -1831,12 +1849,17 @@ internal sealed partial class GraphLowerer
                 macros[name] = value.ToString(CultureInfo.InvariantCulture);
             }
 
-            if (InvariantRows > 1)
+            if (invariantRows > 1)
             {
-                macros["DEC_INVARIANT_ROWS"] = InvariantRows.ToString(CultureInfo.InvariantCulture);
+                macros["DEC_INVARIANT_ROWS"] = invariantRows.ToString(CultureInfo.InvariantCulture);
             }
 
-            long oneRange = NativeDecodeOneRangeWorkgroups(plan, heads);
+            if (perRun)
+            {
+                macros["MIX_RUN"] = MixedFlashMinRunRows.ToString(CultureInfo.InvariantCulture);
+            }
+
+            long oneRange = perRun ? 0 : NativeDecodeOneRangeWorkgroups(plan, heads);
             if (oneRange > 0)
             {
                 macros["DEC_ONE_RANGE_WG"] = oneRange.ToString(CultureInfo.InvariantCulture);
@@ -1849,17 +1872,18 @@ internal sealed partial class GraphLowerer
                 MaxRows = rows,
                 TargetWorkgroups = target,
                 MaxSplitCount = cfg[2],
-                InvariantRows = InvariantRows,
+                InvariantRows = invariantRows,
                 SingleRange = window > 0 && window <= keys,
                 OneRangeWorkgroups = oneRange,
                 When = when,
                 FewRows = fewRows,
+                PerRun = perRun,
             };
         }
 
-        Func<Bindings, bool> when = b => Rows(b, q) <= maxRows && (flashWhen is null || !flashWhen(b));
+        Func<Bindings, bool> when = perRun ? _ => true : b => Rows(b, q) <= maxRows && (flashWhen is null || !flashWhen(b));
         DecodeAttentionPlan? few = null;
-        if (fewHeads > 0)
+        if (fewHeads > 0 && !perRun)
         {
             // Up to InvariantRows rows too: those launches split each row as a single-row launch does, so they take the single rows' form.
             long fewRows = Math.Min(maxRows, Math.Max(FewRowDecodeMaxRows, InvariantRows));
@@ -2115,12 +2139,17 @@ internal sealed partial class GraphLowerer
         }
 
         long meanRun = DiagnosticSwitches.AttentionMixedRunRows ?? MixedMaxMeanRunRows;
-        Func<Bindings, bool> when = b => Rows(b, q) > decode.MaxRows && Rows(b, runs) > 1 && Rows(b, q) < meanRun * Rows(b, runs);
+        // Batch-invariant serving: the mixed form at every step, its decode rows split as single rows (and merged by the decode combine).
+        Func<Bindings, bool> when = decode.PerRun ? _ => true : b => Rows(b, q) > decode.MaxRows && Rows(b, runs) > 1 && Rows(b, q) < meanRun * Rows(b, runs);
         var decodeMacros = new Dictionary<string, string>(decode.Macros)
         {
             ["MIX_RUN"] = MixedFlashMinRunRows.ToString(CultureInfo.InvariantCulture),
-            ["DEC_SPLIT_ROWS"] = decode.MaxRows.ToString(CultureInfo.InvariantCulture),
         };
+        if (!decode.PerRun)
+        {
+            decodeMacros["DEC_SPLIT_ROWS"] = decode.MaxRows.ToString(CultureInfo.InvariantCulture);
+        }
+
         var flashMacros = new Dictionary<string, string>(plan.Macros) { ["MIX_RUN"] = MixedFlashMinRunRows.ToString(CultureInfo.InvariantCulture) };
         AddSmallFragmentFlashMacros(flashMacros);
 
@@ -2151,7 +2180,14 @@ internal sealed partial class GraphLowerer
         }
 
         var decodeKernel = DecodeKernel(plan, decode, decodeMacros, false);
-        var decodeVariant = new KernelVariant(when, decodeKernel, b => new Grid((uint)decode.Groups, (uint)Rows(b, q), 1));
+        if (decode.PerRun)
+        {
+            _stepSymbols.Add(WellKnown.ShortRunsStepSymbol);
+        }
+
+        // Batch-invariant steps without short runs (prompt chunks only) leave the decode kernel no rows: no blocks.
+        var decodeVariant = new KernelVariant(when, decodeKernel, b => decode.PerRun && b[WellKnown.ShortRunsStepSymbol] == 0 ? new Grid(0, 0, 0)
+            : new Grid((uint)decode.Groups, (uint)Rows(b, q), decode.PerRun ? (uint)decode.MaxSplits(Rows(b, q)) : 1));
         if (NativeFlashAttention(plan))
         {
             // The kernel of the flash variant (see LowerAttention), so a prompt's rows sum alike in mixed and prompt-only steps.
@@ -2247,7 +2283,8 @@ internal sealed partial class GraphLowerer
         var seq = plan.Seq;
         var rowRuns = plan.Macros.ContainsKey("ROW_WINDOW") ? plan.Runs : null;   // decode_combine reads the runs table only for per-row windows
         Emit($"attention {plan.Node.Output.Name} combine", [plan.Node],
-            [new KernelVariant(b => when(b) && decode.Combines(Rows(b, q)), Lib("attention.slang", "decode_combine", decode.Macros),
+            [new KernelVariant(b => when(b) && decode.Combines(Rows(b, q)) && !(decode.PerRun && b[WellKnown.ShortRunsStepSymbol] == 0),
+                Lib("attention.slang", "decode_combine", decode.Macros),
                 b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
             [Pointer(part), Pointer(o), Pointer(sinks ?? o), new PointerArg(_runtime, 0), .. SeqArgs(seq, rowRuns), TokenArg(q)],
             [part, .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, rowRuns)], [o]);

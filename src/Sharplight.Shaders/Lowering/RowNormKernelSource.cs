@@ -16,6 +16,18 @@ internal sealed class RowNormKernelSource
     /// <summary>Threads per workgroup (one workgroup per row): 256, or up to 1024 for long rows.</summary>
     public int Threads { get; init; } = 256;
 
+    /// <summary>
+    /// Lanes of the reduction order (0: <see cref="Threads"/>): the sums of squares are formed as by a workgroup of this many threads (one
+    /// partial per lane over the values lane + j * lanes, in order of j; subgroup sums of 32 lanes; the subgroup sums added in order), whatever
+    /// the threads. A multiple of <see cref="Threads"/>; each thread keeps lanes / threads partials. The 256-thread norm of rows that also
+    /// take 1024-thread workgroups (decode steps) sums in the wide form's order, so a row's norm does not depend on the step's rows (#1453:
+    /// the two forms differed in the last bit). Needs subgroup operations and one workgroup per row.
+    /// </summary>
+    public int ReductionLanes { get; init; }
+
+    /// <summary>Partial sums per thread (<see cref="ReductionLanes"/> / <see cref="Threads"/>, at least 1).</summary>
+    private int Parts => ReductionLanes > Threads ? ReductionLanes / Threads : 1;
+
     /// <summary>Unrolling (all loads issued first) is used up to this many elements per thread.</summary>
     private const long MaxUnrolledIterations = 32;
 
@@ -206,6 +218,11 @@ internal sealed class RowNormKernelSource
             throw new InvalidOperationException($"Row norm: no split rows for {_rowLength}-value rows next to other quantized rows or without subgroup operations.");
         }
 
+        if (Parts > 1 && (ReductionLanes % Threads != 0 || SubgroupRows > 0 || !UseSubgroupOps))
+        {
+            throw new InvalidOperationException($"Row norm: no {ReductionLanes}-lane reduction order on {Threads} threads.");
+        }
+
         if (Mode == NoNorm && HeadNormExpression is not null)
         {
             throw new InvalidOperationException("Row norm: a head norm needs a norm after it.");
@@ -214,7 +231,8 @@ internal sealed class RowNormKernelSource
         AppendParams();
         if (SubgroupRows == 0)
         {
-            _sb.AppendLine($"groupshared float red[{(UseSubgroupOps && CompactReduction ? Math.Max(1, Threads / 4) : Threads)}];");
+            // One entry per subgroup of the reduction order's lanes at least (32 of 1024 with 256 threads).
+            _sb.AppendLine($"groupshared float red[{Math.Max(UseSubgroupOps && CompactReduction ? Math.Max(1, Threads / 4) : Threads, ReductionLanes / 4)}];");
         }
 
         if (SubgroupRows == 0 && (Fp8Output is not null || Q8Output is not null || Fp4Output is not null || SplitOutput is not null))
@@ -237,7 +255,7 @@ internal sealed class RowNormKernelSource
 
         if (HeadNormExpression is not null)
         {
-            _sb.AppendLine("  float ssh = 0;");
+            _sb.AppendLine(PartialDeclaration("ssh"));
             AppendHeadPass();
             AppendReduction("ssh", "toth");
             _sb.AppendLine(HeadMode == 0
@@ -251,7 +269,7 @@ internal sealed class RowNormKernelSource
 
         if (Mode != NoNorm)
         {
-            _sb.AppendLine("  float ss = 0;");
+            _sb.AppendLine(PartialDeclaration("ss"));
             AppendPass(second: false);
             AppendReduction("ss", "tot");
             _sb.AppendLine(Mode == 0
@@ -554,6 +572,21 @@ internal sealed class RowNormKernelSource
             return;
         }
 
+        if (Parts > 1)
+        {
+            // In the order of ReductionLanes threads: thread t's partial k is lane t + k * Threads's, in its subgroup (t + k * Threads) / 32.
+            _sb.AppendLine($"  uint lanes_{partial} = WaveGetLaneCount();");
+            for (int k = 0; k < Parts; k++)
+            {
+                _sb.AppendLine($"  float ws_{partial}{k} = WaveActiveSum({partial}[{k}]);");
+                _sb.AppendLine($"  if (WaveIsFirstLane()) red[(lt.x + {k * Threads}u) / lanes_{partial}] = ws_{partial}{k};");
+            }
+
+            _sb.AppendLine("  GroupMemoryBarrierWithGroupSync();");
+            _sb.AppendLine($"  float {total} = 0; for (uint k = 0; k < {ReductionLanes}u / lanes_{partial}; k++) {total} += red[k];");
+            return;
+        }
+
         if (UseSubgroupOps)
         {
             // Subgroup sums, then one barrier and a short serial sum over the subgroups.
@@ -581,16 +614,16 @@ internal sealed class RowNormKernelSource
             body.AppendLine(_unroll ? $"    float a{i} = ar{i}[j];" : $"    float a{i} = {LoadInput(i)};");
         }
 
-        body.AppendLine($"    ssh += ({HeadNormExpression}) * ({HeadNormExpression});");
+        body.AppendLine($"    ssh{PartIndex} += ({HeadNormExpression}) * ({HeadNormExpression});");
         if (_unroll)
         {
             AppendUnrolledLoop(body.ToString());
             return;
         }
 
-        _sb.AppendLine($"  for (uint i = lt.x; i < {_rowLength}u; i += {Threads}u) {{");
+        AppendLoopHead(accumulates: true);
         _sb.Append(body);
-        _sb.AppendLine("  }");
+        AppendLoopTail(accumulates: true);
     }
 
     private void AppendPass(bool second)
@@ -601,7 +634,7 @@ internal sealed class RowNormKernelSource
             return;
         }
 
-        _sb.AppendLine($"  for (uint i = lt.x; i < {_rowLength}u; i += {Threads}u) {{");
+        AppendLoopHead(accumulates: !second);
         AppendIndices("    ");
         for (int i = 0; i < Inputs.Count; i++)
         {
@@ -609,8 +642,37 @@ internal sealed class RowNormKernelSource
         }
 
         AppendPassBody(second, weightExpression: "p.w[i]", headWeightExpression: "p.wh[i]");
-        _sb.AppendLine("  }");
+        AppendLoopTail(accumulates: !second);
     }
+
+    /// <summary>The declaration of the partial sum <paramref name="name"/>: one per thread, or <see cref="Parts"/> of them.</summary>
+    private string PartialDeclaration(string name)
+        => Parts > 1 ? $"  float {name}[{Parts}]; [ForceUnroll] for (uint k = 0; k < {Parts}u; k++) {name}[k] = 0;" : $"  float {name} = 0;";
+
+    /// <summary>
+    /// The index of the partial sum a value accumulates into (empty for one partial per thread): unrolled, iteration j's value lt.x + j *
+    /// Threads is lane lt.x + (j % Parts) * Threads's; in the loop of <see cref="AppendLoopHead"/> the inner index k.
+    /// </summary>
+    private string PartIndex => Parts == 1 ? "" : _unroll ? $"[j % {Parts}u]" : "[k]";
+
+    /// <summary>
+    /// Opens the loop over a thread's values of the row (<c>i</c>); a pass that accumulates with several partials per thread takes them in
+    /// groups of <see cref="Parts"/> (inner index k, value i0 + k * Threads), so each partial adds its values in order.
+    /// </summary>
+    private void AppendLoopHead(bool accumulates)
+    {
+        if (accumulates && Parts > 1)
+        {
+            _sb.AppendLine($"  for (uint i0 = lt.x; i0 < {_rowLength}u; i0 += {(long)Threads * Parts}u) {{");
+            _sb.AppendLine($"  [ForceUnroll] for (uint k = 0; k < {Parts}u; k++) {{ uint i = i0 + k * {Threads}u; if (i < {_rowLength}u) {{");
+            return;
+        }
+
+        _sb.AppendLine($"  for (uint i = lt.x; i < {_rowLength}u; i += {Threads}u) {{");
+    }
+
+    /// <summary>Closes the loop of <see cref="AppendLoopHead"/>.</summary>
+    private void AppendLoopTail(bool accumulates) => _sb.AppendLine(accumulates && Parts > 1 ? "  } } }" : "  }");
 
     /// <summary>The row (and weights) loaded into registers before the first pass; the passes reuse them.</summary>
     private void AppendUnrolledLoads()
@@ -711,7 +773,7 @@ internal sealed class RowNormKernelSource
                 sb.AppendLine($"    p.out{i}[{ElementwiseCodegen.Offset(Pass1Outputs[i].Ref, Shape)}] = {Pass1Outputs[i].Expr};");
             }
 
-            sb.AppendLine($"    ss += {NormExpression} * {NormExpression};");
+            sb.AppendLine($"    ss{PartIndex} += {NormExpression} * {NormExpression};");
             return;
         }
 

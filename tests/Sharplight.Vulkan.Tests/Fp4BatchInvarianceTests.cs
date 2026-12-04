@@ -12,8 +12,8 @@ namespace Sharplight.Vulkan.Tests;
 /// itself (<c>F4_QOUT</c>), coded differently from <c>quantize_fp4</c>: Qwen3-8B-FP4 served 0 of 16 batched greedy texts as the
 /// single-request ones. Row counts cover the FP4 GEMM's decode tiles (16, 32, 64 rows), its prompt tiles (128 and, past 256 rows, the
 /// wide 256-row tile) and the norm-written FP4 rows (above the SM count). K = 4096 puts the norms of steps up to the SM count on their
-/// 1024-thread form, whose sums differ from the 256-thread form of larger steps in the last bit (every weight format; the row's FP4 global
-/// scale then moves by an ulp): that case stops at the SM count (#1453 tracks the norm and attention forms that still depend on the step).
+/// 1024-thread form and larger steps on the 256-thread one, whose sums differed in the last bit until #1453 (every weight format; the row's
+/// FP4 global scale then moved by an ulp); the 256-thread form now sums in the wide form's order.
 /// </summary>
 public sealed class Fp4BatchInvarianceTests
 {
@@ -41,8 +41,7 @@ public sealed class Fp4BatchInvarianceTests
         tg.B.Output("y", tg.B.MatMul(tg.B.Mul(tg.B.Silu(gate), up), tg.RandW("wd", type, 0.2f, k, Inner)));
         var graph = tg.B.Build();
         var data = Rnd.F((long)Rows * k, 11);
-        int maxRows = k >= 4096 ? Math.Min(Rows, Gpu.ComputeUnits > 0 ? Gpu.ComputeUnits : 64) : Rows;
-        int[] counts = [.. new[] { 2, 8, 9, 16, 17, 33, 64, 65, 129, 200, Rows }.Where(t => t <= maxRows)];
+        int[] counts = [2, 8, 9, 16, 17, 33, 64, 65, 129, 200, Rows];
         var steps = new List<Step>();
         for (int r = 0; r < Rows; r++)
         {

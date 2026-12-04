@@ -54,6 +54,7 @@ internal static class CliModelLoader
             Fallback = fallback,
             Experts = Experts(runtime),
             MatrixPrecision = runtime.MatrixPrecision ?? default,
+            BatchInvariant = runtime.BatchInvariant ?? false,
             Adapter = { PackageGraphs = runtime.PackageGraphs ?? default },
             SegmentTiming = runtime.SegmentTiming,
             ContextLength = runtime.ContextLength,

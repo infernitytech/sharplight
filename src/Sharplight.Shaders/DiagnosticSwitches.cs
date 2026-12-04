@@ -47,6 +47,7 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_NO_BIAS_FOLD=1</c>: do not add matmul biases in the single-row matvec's store.</item>
 /// <item><c>SHARPLIGHT_NORM_WIDE=0</c>: fused row norms of 4096 values and more keep 256-thread workgroups at decode-size steps on
 /// CUDA instead of 1024; <c>SHARPLIGHT_NORM_THREADS=n</c>: threads per workgroup of every fused row norm (experiments).</item>
+/// <item><c>SHARPLIGHT_NORM_INVARIANT=0</c>: the 256-thread form of those norms sums in its own order instead of the 1024-thread form's (#1453).</item>
 /// <item><c>SHARPLIGHT_NO_CONV_EPILOGUE=1</c>: run the elementwise group consuming a convolution (activation, residual add) as its
 /// own launch instead of in the convolution's store.</item>
 /// <item><c>SHARPLIGHT_NO_MATMUL_EPILOGUE=1</c>: run the elementwise group consuming a weight matmul (bias, activation, residual
@@ -1862,6 +1863,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>False (<c>SHARPLIGHT_NORM_WIDE=0</c>): fused row norms of decode-size steps keep 256-thread workgroups instead of 1024.</summary>
     public static bool RowNormWide { get; } = IsNotZero("SHARPLIGHT_NORM_WIDE");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_NORM_INVARIANT=0</c>): the 256-thread form of row norms that also take 1024-thread workgroups sums in its own
+    /// order instead of the wide form's (#1453: the two forms then differ in the last bit, so a row's norm changes with the step's rows).
+    /// </summary>
+    public static bool RowNormInvariant { get; } = IsNotZero("SHARPLIGHT_NORM_INVARIANT");
 
     /// <summary><c>SHARPLIGHT_MULTI_SPLIT=n</c>: the K split of every multi-output GEMM (experiments), or null for the chosen one.</summary>
     public static int? MultiGemmSplit { get; } = ReadInt("SHARPLIGHT_MULTI_SPLIT");

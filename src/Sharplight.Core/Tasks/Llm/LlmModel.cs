@@ -993,6 +993,7 @@ public sealed class LlmModel : IDisposable
             TimingLog = _options.CompileTimingLog(),
             WeightWarmup = _options.EffectiveWeightWarmup(),
             ExactSingleRowActivations = _options.ExactSingleRowActivations,
+            BatchInvariant = ProcessOverrides.BatchInvariant ?? _options.BatchInvariant,
             CacheFor = CacheFor,
             Progress = _statistics,
             CancellationToken = _cancellation.Token,

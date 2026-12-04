@@ -104,6 +104,35 @@ public sealed class TypedLoadOptionTests
         Assert.Null(unset.Read(unsetResult).ReproducibleDecode);
     }
 
+    /// <summary><see cref="Llm.LlmLoadOptions.BatchInvariant"/> (#1453): hosting JSON <c>batchInvariant</c> and <c>--batch-invariant on|off</c>.</summary>
+    [Fact]
+    public void BatchInvariant_ReadFromHostingJsonAndTheCommandLine()
+    {
+        Assert.False(HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning()).BatchInvariant);
+        var options = ModelHostingJson.Parse("""
+            {
+              "defaults": { "batchInvariant": true },
+              "models": [
+                { "name": "a", "path": "/a.slm" },
+                { "name": "b", "path": "/b.slm", "batchInvariant": false },
+              ],
+            }
+            """);
+        Assert.True(HostedModelSettings.Resolve(options.Models[0], options.Defaults).BatchInvariant);
+        Assert.False(HostedModelSettings.Resolve(options.Models[1], options.Defaults).BatchInvariant);
+        var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
+        Assert.True(again.Defaults.BatchInvariant);
+        Assert.False(again.Models[1].BatchInvariant);
+
+        var (on, onResult) = Parse("--batch-invariant", "on");
+        Assert.Empty(onResult.Errors);
+        Assert.True(on.Read(onResult).BatchInvariant);
+        var (off, offResult) = Parse("--batch-invariant", "off");
+        Assert.False(off.Read(offResult).BatchInvariant);
+        var (unset, unsetResult) = Parse();
+        Assert.Null(unset.Read(unsetResult).BatchInvariant);
+    }
+
     [Theory]
     [InlineData("readDepth", 0)]
     [InlineData("predictionLayers", 3)]

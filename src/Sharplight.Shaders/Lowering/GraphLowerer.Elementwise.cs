@@ -350,9 +350,13 @@ internal sealed partial class GraphLowerer
         var splitOutput = fp8Output is null && fp4Output is null && q8Output is null ? AddRowNormSplitOutput(pass2Values, pass2Outputs, valueOutputs, prefill) : null;
         int subgroupRows = RowNormSubgroupRows(rowLength, fp8Output is not null, q8Output is not null || fp4Output is not null || splitOutput is not null);
         int normalThreads = subgroupRows > 0 ? 32 * subgroupRows : RowNormThreadsFor(rowLength);
+        // Both forms of rows that take the wide workgroups sum in the wide form's order (#1453), so a row's norm does not change with the step's rows.
+        int reductionLanes = wideThreads > 0 && subgroupRows == 0 && _opt.Has(DeviceFeatures.SubgroupOps) && wideThreads % normalThreads == 0 && DiagnosticSwitches.RowNormInvariant
+            ? wideThreads : 0;
         RowNormKernelSource Source(IReadOnlyDictionary<int, string> pass2Guards, int threads, List<string> statements) => new()
         {
             Threads = threads,
+            ReductionLanes = reductionLanes,
             SubgroupRows = threads == normalThreads ? subgroupRows : 0,
             Shape = shape,
             Inputs = inputs,

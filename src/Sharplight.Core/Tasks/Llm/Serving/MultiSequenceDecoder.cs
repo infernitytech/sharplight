@@ -519,6 +519,7 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
             TimingLog = c.TimingLog,
             WeightWarmup = c.WeightWarmup,
             RowInvariantRows = Math.Max(c.RowInvariantRows, invariantRows),
+            BatchInvariant = c.BatchInvariant,
             ExactSingleRowActivations = c.ExactSingleRowActivations,
             MatMulKernels = c.MatMulKernels,
             CacheFor = c.CacheFor,
@@ -850,6 +851,7 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
             run.Symbols[WellKnown.PrunedLookaheadSymbol] = 1;
             run.Symbols[WellKnown.RowInvariantStepSymbol] = 0;
             run.Symbols[WellKnown.EmptyRunsStepSymbol] = 0;
+            run.Symbols[WellKnown.ShortRunsStepSymbol] = 1;
             _compiled.Prepare(run);
         }
 
@@ -1030,6 +1032,8 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
         // A bucketed step's runs table is filled with empty runs up to the slot count (#1057: kernel choices that assume every run has
         // rows must not apply to it).
         _run.Symbols[WellKnown.EmptyRunsStepSymbol] = bucketed ? 1 : 0;
+        // Batch-invariant compiles skip the split-K decoding of short runs in steps of long runs only (#1453; pad rows never lengthen a short run).
+        _run.Symbols[WellKnown.ShortRunsStepSymbol] = AnyShortRun(inputs) ? 1 : 0;
         // Speculative steps take the row-invariant kernels of a target decoder's compile, all others (prompt chunks, plain decode rows) the
         // plain ones, so a prompt chunk of 2 .. k + 1 rows computes what a session's does (#794).
         _run.Symbols[WellKnown.RowInvariantStepSymbol] = AnySpeculative(inputs) ? 1 : 0;
@@ -1531,6 +1535,12 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
             return 0;
         }
 
+        if (_compiled.Options.BatchInvariant && last.Tokens.Length < CompileOptions.BatchInvariantFlashRunRows)
+        {
+            // Batch-invariant steps take a run's attention form from its rows: pad rows would move a short run onto flash attention.
+            return 0;
+        }
+
         if (ShapePrice is { } price && !price.Pays(pad))
         {
             // The pad rows would cost more than the recording of a new shape they may save (a device whose rows are expensive).
@@ -1546,6 +1556,20 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
         }
 
         return need <= pool.Free && windowNeed <= pool.WindowFree ? pad : 0;
+    }
+
+    /// <summary>Whether some input of a step has fewer rows than a batch-invariant step's flash attention takes (<see cref="WellKnown.ShortRunsStepSymbol"/>).</summary>
+    private static bool AnyShortRun(IReadOnlyList<SequenceInput> inputs)
+    {
+        for (int i = 0; i < inputs.Count; i++)
+        {
+            if (inputs[i].Tokens.Length < CompileOptions.BatchInvariantFlashRunRows)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Whether some input of a step is a prompt chunk: several rows that are not a token and its drafts.</summary>
