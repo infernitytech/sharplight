@@ -26,7 +26,7 @@ public sealed class TcpSegmentTransport : ISegmentTransport
     internal async Task<ISegmentConnection> ConnectAsync(SegmentEndpoint endpoint, CancellationToken cancellationToken)
     {
         var (stream, _) = await ConnectStreamAsync(endpoint, cancellationToken).ConfigureAwait(false);
-        return new StreamSegmentConnection(stream, owner: null, endpoint.ToString(), _options.MaxFrameBytes);
+        return new StreamSegmentConnection(stream, owner: null, endpoint.ToString(), _options.MaxFrameBytes, _options.BufferPool);
     }
 
     /// <summary>Connects and runs the client side of the TLS handshake: the byte stream (owning the socket) and its socket.</summary>
@@ -96,7 +96,7 @@ public sealed class TcpSegmentTransport : ISegmentTransport
     {
         string name = socket.RemoteEndPoint?.ToString() ?? "peer";
         var stream = await AcceptedStreamAsync(socket, cancellationToken).ConfigureAwait(false);
-        return new StreamSegmentConnection(stream, owner: null, name, _options.MaxFrameBytes);
+        return new StreamSegmentConnection(stream, owner: null, name, _options.MaxFrameBytes, _options.BufferPool);
     }
 
     /// <summary>Sets up an accepted socket and runs the server side of the TLS handshake: the byte stream (owning the socket).</summary>

@@ -70,7 +70,7 @@ internal static unsafe partial class Exports
                     throw NativeApiException.InvalidArgument($"options.dimensions {embedding.Dimensions} is more than the model's {embedder.Dimensions}.");
                 }
 
-                var embeddings = embedder.EmbedAsync(inputs, embedding, token).GetAwaiter().GetResult();
+                using var embeddings = embedder.EmbedAsync(inputs, embedding, token).GetAwaiter().GetResult();
                 return (nint)NativeTaskResults.Embedding(embeddings, Stopwatch.GetElapsedTime(started), output);
             }));
         });

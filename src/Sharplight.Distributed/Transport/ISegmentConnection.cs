@@ -13,7 +13,10 @@ internal interface ISegmentConnection : IDisposable
     /// <exception cref="IOException">The connection is closed or broken.</exception>
     public void Send(FrameKind kind, uint requestId, ReadOnlySpan<byte> payload);
 
-    /// <summary>Waits for the next frame.</summary>
+    /// <summary>The pool the received payloads are rented from; senders build their payloads on it too (#1516).</summary>
+    public BufferPool Pool { get; }
+
+    /// <summary>Waits for the next frame. The caller owns it and disposes it once the message is consumed (<see cref="Frame"/>).</summary>
     /// <exception cref="IOException">The connection was closed or broke, or the frame is malformed.</exception>
     public Frame Receive();
 }

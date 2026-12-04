@@ -14,6 +14,7 @@ internal sealed class FakeDeviceSamplingDecoder(FakeBatchDecoder inner) : IBatch
     public int SlotCount => inner.SlotCount;
     public int ContextLength => inner.ContextLength;
     public int MaxBatchTokens => inner.MaxBatchTokens;
+    public int MinPromptRunRows => inner.MinPromptRunRows;
     public int VocabSize => inner.VocabSize;
     public bool BatchesSequences => inner.BatchesSequences;
     public bool CanTruncate => inner.CanTruncate;

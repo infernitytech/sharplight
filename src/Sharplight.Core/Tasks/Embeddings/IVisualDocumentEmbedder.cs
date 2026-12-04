@@ -13,8 +13,9 @@ namespace Sharplight.Embeddings;
 /// <code>
 /// services.AddMultiVectorEmbedder(o => { o.ModelPath = "colqwen2-v1.0-hf"; o.Devices = [slot]; });
 /// var colqwen = (IVisualDocumentEmbedder)provider.GetRequiredService&lt;IMultiVectorEmbedder&gt;();
-/// var pages = await colqwen.EmbedImagesAsync([page1, page2]);
-/// var query = (await colqwen.EmbedAsync(["revenue in 2024"], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query })).Embeddings[0];
+/// using var pages = await colqwen.EmbedImagesAsync([page1, page2]);
+/// using var queries = await colqwen.EmbedAsync(["revenue in 2024"], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query });
+/// var query = queries.Embeddings[0];
 /// float best = pages.Embeddings.Max(p => LateInteraction.MaxSim(query, p));
 /// </code>
 /// </example>
@@ -23,7 +24,7 @@ public interface IVisualDocumentEmbedder : IMultiVectorEmbedder
     /// <summary>Encodes page images; results are in input order.</summary>
     /// <param name="images">The images (any size; resized as the model's processor does).</param>
     /// <param name="cancellationToken">Cancels the request before it runs and between batches.</param>
-    /// <returns>One multi-vector embedding per image (image rows carry the image placeholder's token id) and the row counts.</returns>
+    /// <returns>One multi-vector embedding per image, owning pooled buffers (dispose the result; image rows carry the image placeholder's token id) and the row counts.</returns>
     /// <exception cref="ArgumentException">An image takes more rows than one batch holds (<see cref="Tasks.TaskLoadOptions.MaxBatchTokens"/>).</exception>
     public Task<MultiVectorEmbeddingResult> EmbedImagesAsync(IReadOnlyList<RgbImage> images, CancellationToken cancellationToken = default);
 }

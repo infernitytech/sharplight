@@ -83,6 +83,43 @@ internal static class NarrowProductMerging
         return rewriter.Build();
     }
 
+    /// <summary>
+    /// Resolves the name of a merged weight (its members' names joined by '+') against another copy of the model, as a segment worker does
+    /// for the coordinator's merged products (#1524): the members looked up by <paramref name="weights"/> and concatenated the way
+    /// <see cref="Merge"/> does (and shared with the worker's own merges). Null when the name is no merge or a member is missing or does not
+    /// fit the others.
+    /// </summary>
+    /// <param name="name">The merged weight's name.</param>
+    /// <param name="weights">Resolves a member's name, or null.</param>
+    public static WeightInfo? Resolve(string name, Func<string, WeightInfo?> weights)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(weights);
+        var names = name.Split('+');
+        if (names.Length < 2)
+        {
+            return null;
+        }
+
+        var members = new List<WeightInfo>(names.Length);
+        foreach (string member in names)
+        {
+            if (member.Length == 0 || weights(member) is not { } w || w.Shape.Rank != 2 || w.Shape[0].IsSymbolic || w.Shape[1].IsSymbolic)
+            {
+                return null;
+            }
+
+            members.Add(w);
+        }
+
+        if (members.Any(w => w.Type != members[0].Type || !w.Shape[1].Equals(members[0].Shape[1]) || !SameInputOrder(w, members[0])))
+        {
+            return null;
+        }
+
+        return MergedWeight(members);
+    }
+
     /// <summary>The group key of a narrow product (its x, weight type, K and attributes), or null when <paramref name="n"/> is none.</summary>
     private static (Value, DataType, long, string)? Candidate(Node n)
     {
