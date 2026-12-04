@@ -310,7 +310,25 @@ internal sealed partial class GraphLowerer
             var tile = !tma && low > 16 && low <= 64
                 ? NativeFp4DecodeTile(Math.Min(high, maxRows), n, dual, IsPlanarFp4(type))
                 : NativeFp4Tile(low, dual, tma);
+            long from = low, to = high;
+            // Above 256 rows the 256-row tile where it covers the batch in fewer SM-rounds of work (NativeFp4WideRows), else the 128-row one.
+            if (tma && to > 256 && NativeFp4WideTile(type) is { } wide)
+            {
+                int wideOutputs = dual ? wide.Bn / 2 : wide.Bn;
+                variants.Add(Variant(wide, true, b => rows(b) >= from && rows(b) <= to && NativeFp4WideRows(rows(b), n, wideOutputs)));
+            }
+
+            variants.Add(Variant(tile, tma, b => rows(b) >= from && rows(b) <= to));
+            low = high + 1;
+        }
+
+        return [.. variants];
+
+        KernelVariant Variant((int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks) tile, bool tma, Func<Bindings, bool> when)
+        {
             int outputs = dual ? tile.Bn / 2 : tile.Bn;
+            // A producer warpgroup instead of one copy warp (F4_WG) on every dense tensor-copy tile (#1340).
+            bool warpgroup = tma && DiagnosticSwitches.NativeFp4Warpgroup;
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", yStride), ("F4_BM", tile.Bm), ("F4_BN", tile.Bn), ("F4_WM", tile.Wm), ("F4_WN", tile.Wn),
                 ("F4_STAGES", tile.Stages), ("F4_MINB", tile.MinBlocks), ("F4_GS", HasFp4RowScale(type) ? 1 : 0), ("DUAL", dual ? 1 : 0),
                 ("F4_WP", IsPlanarFp4(type) ? 1 : 0));
@@ -323,21 +341,54 @@ internal sealed partial class GraphLowerer
             if (tma)
             {
                 macros["F4_TMA"] = "1";
+                macros["F4_WG"] = warpgroup ? "1" : "0";
                 maps = NativeFp4TensorMaps(type, k, maxRows, tile.Bm, outputs, dual, weightRows);
             }
 
+            int threads = (tile.Wm * tile.Wn + (warpgroup ? 4 : tma ? 1 : 0)) * 32;
             var kernel = _compiler.CompileCuda("gemm_fp4_native.cu", dualEpilogue?.Replace("F8N_EPI2", "F4N_EPI2", StringComparison.Ordinal) ?? "",
-                "gemm_fp4_native", (tile.Wm * tile.Wn + (tma ? 1 : 0)) * 32, NativeFp4Shared(tile, tma, IsPlanarFp4(type)), _opt.Target, macros, _opt.Cache, maps,
+                "gemm_fp4_native", threads, NativeFp4Shared(tile, tma, IsPlanarFp4(type)), _opt.Target, macros, _opt.Cache, maps,
                 _opt.Compile.CancellationToken);
-            long from = low, to = high;
             // Tensor copies: persistent blocks (a 1-D grid, at most one per SM) walk the tiles.
-            variants.Add(new KernelVariant(b => rows(b) >= from && rows(b) <= to, kernel,
+            return new KernelVariant(when, kernel,
                 b => tma ? new Grid((uint)Math.Min(Math.Max(1L, _opt.ComputeUnits) * tile.MinBlocks, (long)Grid.Div(rows(b), tile.Bm) * Grid.Div(n, outputs)))
-                    : new Grid(Grid.Div(rows(b), tile.Bm), Grid.Div(n, outputs))));
-            low = high + 1;
+                    : new Grid(Grid.Div(rows(b), tile.Bm), Grid.Div(n, outputs)));
         }
+    }
 
-        return [.. variants];
+    /// <summary>
+    /// The 256-row tensor-copy tile of the dense FP4 GEMM (#1340, docs/benchmarks/1340.md): 256 token rows (two activation groups, one
+    /// tensor copy) over 128 weight rows of 2 x 4 warps (128 x 32 outputs per warp), three stages of 128 values of K, with a producer
+    /// warpgroup (<c>F4_WG</c>: its 128 accumulators per thread need the copy warps' registers); null where <c>SHARPLIGHT_NATIVE_FP4_WIDE=0</c>,
+    /// without the producer warpgroup, or where its stages do not fit in shared memory. Per output it copies 3/4 of the 128-row tile's
+    /// bytes from L2, and those copies are the GEMM's largest energy cost: RTX PRO 6000 Max-Q (300 W cap), [17408 → 5120] at 2,048 rows,
+    /// 130 mJ per launch of which ~55 mJ go to the tensor copies and ~22 mJ to the MMAs (ablations). Sustained there: down 397 → 372 µs,
+    /// dual gate / up [5120 → 17408] x 2 with its FP4 rows 855 → 828 µs. The same products in the same order: the same results bit for bit.
+    /// </summary>
+    private (int Bm, int Bn, int Wm, int Wn, int Stages, int MinBlocks)? NativeFp4WideTile(DataType type)
+    {
+        (int, int, int, int, int, int) tile = (256, 128, 2, 4, 3, 1);
+        return DiagnosticSwitches.NativeFp4Wide && DiagnosticSwitches.NativeFp4Warpgroup
+               && NativeFp4Shared(tile, true, IsPlanarFp4(type)) <= _opt.MaxSharedMemory
+            ? tile
+            : null;
+    }
+
+    /// <summary>
+    /// True when a batch of <paramref name="rows"/> rows over <paramref name="n"/> weight rows (<paramref name="outputs"/> per tile) runs
+    /// faster on <see cref="NativeFp4WideTile"/> than on the 128-row tile: the persistent blocks (one per SM) take whole rounds of tiles,
+    /// and a 256-row tile costs about 1.8 128-row tiles (RTX PRO 6000 Max-Q: 0.93-0.97 of two). [17408 → 5120] (40 weight tiles, 188 SMs):
+    /// 1,024 rows 1 round against 2 (200 → 186 µs), 1,536 rows 2 against 3 (128-row tile 299, wide 328 µs), 2,048 rows 2 against 4
+    /// (397 → 372 µs), 4,096 rows 4 against 7 (780 / 774 µs, the 128-row tile kept); the dual [5120 → 17408] x 2 (272 weight tiles) from 512
+    /// rows on (3-4 % faster).
+    /// </summary>
+    private bool NativeFp4WideRows(long rows, long n, int outputs)
+    {
+        long sms = Math.Max(1L, _opt.ComputeUnits);
+        long weightTiles = Grid.Div(n, outputs);
+        long narrowRounds = Grid.Div(Grid.Div(rows, 128) * weightTiles, sms);
+        long wideRounds = Grid.Div(Grid.Div(rows, 256) * weightTiles, sms);
+        return wideRounds * 18 < narrowRounds * 10;
     }
 
     /// <summary>
@@ -429,7 +480,7 @@ internal sealed partial class GraphLowerer
     {
         long groups = Fp4ActivationRows(maxRows) / Fp4ActivationGroupRows;
         return string.Create(CultureInfo.InvariantCulture,
-            $"0 3 {k / 2},{Fp4ActivationGroupRows},{groups} {k / 2},{Fp4ActivationGroupRows * Fp4ActivationRowBytes(k)} 64,{tileRows},1 64");
+            $"0 3 {k / 2},{Fp4ActivationGroupRows},{groups} {k / 2},{Fp4ActivationGroupRows * Fp4ActivationRowBytes(k)} 64,{Math.Min(tileRows, Fp4ActivationGroupRows)},{Math.Max(1, tileRows / Fp4ActivationGroupRows)} 64");
     }
 
     /// <summary>

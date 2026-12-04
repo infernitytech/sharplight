@@ -1614,6 +1614,19 @@ internal static class DiagnosticSwitches
     public static bool NativeFp4Tma { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_TMA");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_WG=0</c> keeps one copy warp in the dense tensor-copy tiles of the FP4 GEMM (default: a producer warpgroup,
+    /// <c>F4_WG</c> of gemm_fp4_native.cu, which gives its registers to the computing warps; #1340, the same results bit for bit). Off also
+    /// turns off the 256-row tile (<c>SHARPLIGHT_NATIVE_FP4_WIDE</c>), which needs those registers.
+    /// </summary>
+    public static bool NativeFp4Warpgroup { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_WG");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_WIDE=0</c> keeps the FP4 GEMM's prompt batches above 256 rows on 128-row tiles (default: 256-row tiles where
+    /// they take fewer rounds of the persistent blocks' work, #1340; the same results bit for bit).
+    /// </summary>
+    public static bool NativeFp4Wide { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_WIDE");
+
+    /// <summary>
     /// <c>SHARPLIGHT_FP4_PLANAR=0</c> keeps NVFP4 / NVFP4_GS matrices in their stored blocks where the FP4 GEMM serves them (default: the
     /// planar 128-row groups of <c>WeightRepack.Nvfp4Planar</c>, #1188: K-contiguous codes and a scale plane, read like the FP4 activation
     /// rows; the same results bit for bit; expert stacks with N % 128 == 0 per expert since #1267).
