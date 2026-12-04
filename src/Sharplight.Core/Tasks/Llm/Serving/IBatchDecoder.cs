@@ -195,6 +195,11 @@ internal interface IBatchDecoder : IDisposable
     /// </summary>
     public bool SaveKvStateSnapshot(int slot, UInt128 hash, bool speculative = false) => false;
     /// <summary>
+    /// Whether a speculative snapshot would get a row now (a free one, or one holding another speculative snapshot): false while every
+    /// snapshot row holds a wanted snapshot or is reserved by a step, so a prompt chunk is not planned around one (#1284).
+    /// </summary>
+    public bool SpeculativeSnapshotRoom => KvStateSnapshots > 0;
+    /// <summary>
     /// Whether a step can keep the recurrent state at a block boundary inside an input (<see cref="SequenceInput.StateSnapshotRows"/>,
     /// then <see cref="SaveKvStateSnapshotAt"/>), so that a snapshot there does not cost the prompt a pass of its own.
     /// </summary>
