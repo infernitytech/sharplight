@@ -14,6 +14,10 @@
  * Task models (#1485) on SHARPLIGHT_SMOKE_TASK_DEVICE (default auto): SHARPLIGHT_SMOKE_EMBED_MODEL (task "text-embedding"),
  * SHARPLIGHT_SMOKE_RERANK_MODEL ("text-reranking"), SHARPLIGHT_SMOKE_CLASSIFY_MODEL ("text-classification"), SHARPLIGHT_SMOKE_TTS_MODEL
  * ("speech-synthesis", with SHARPLIGHT_SMOKE_TTS_PROJECTOR as its projector and SHARPLIGHT_SMOKE_TTS_VOICE as its voice when set).
+ * Audio task models (#1489), same device: SHARPLIGHT_SMOKE_VAD_MODEL ("voice-activity"), SHARPLIGHT_SMOKE_AUDIO_EMBED_MODEL
+ * ("audio-embedding"), SHARPLIGHT_SMOKE_SEPARATION_MODEL ("audio-separation"), SHARPLIGHT_SMOKE_CODEC_MODEL ("audio-codec") on
+ * SHARPLIGHT_SMOKE_AUDIO_WAV (else SHARPLIGHT_SMOKE_SPEECH_WAV, else a tone); SHARPLIGHT_SMOKE_MUSIC_MODEL ("music-generation"),
+ * SHARPLIGHT_SMOKE_AUDIO_GENERATION_MODEL ("audio-generation").
  */
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
@@ -1501,6 +1505,375 @@ static void check_tasks(sharplight_engine *engine) {
     }
 }
 
+/* ---- Audio tasks (#1489) ---------------------------------------------------------------------------------------------------- */
+
+/* Every audio task function refuses bad arguments, models that are not loaded and models of another task, without a model file. */
+static void check_audio_task_arguments(sharplight_engine *engine, const char *header) {
+    char *error;
+    float audio[1600] = {0};
+    const char *labels[] = {"a dog barking", "music"};
+    const char *with_null[] = {"a dog barking", NULL};
+    sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    options.path = header;
+    const char *const tasks[] = {"voice-activity", "audio-embedding", "audio-separation", "audio-codec", "music-generation", "audio-generation"};
+    for (size_t i = 0; i < sizeof(tasks) / sizeof(tasks[0]); i++) {
+        sharplight_model *created;
+        options.task = tasks[i];
+        EXPECT(sharplight_model_create(engine, &options, &created, &error), SHARPLIGHT_OK);
+        EXPECT(sharplight_model_destroy(created, &error), SHARPLIGHT_OK);
+    }
+
+    options.task = "voice-activity";
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
+
+    sharplight_vad_result *vad = (sharplight_vad_result *)1;
+    sharplight_vad_options vad_options = SHARPLIGHT_VAD_OPTIONS_INIT;
+    EXPECT(sharplight_model_detect_voice(model, audio, 1600, 16000, 1, NULL, &vad, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded */
+    CHECK(vad == NULL);
+    EXPECT(sharplight_model_detect_voice(model, audio, 1600, 16000, 1, NULL, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_detect_voice(model, audio, 0, 16000, 1, NULL, &vad, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_detect_voice(model, NULL, 1600, 16000, 1, NULL, &vad, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_detect_voice(model, audio, 1600, 10, 1, NULL, &vad, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_detect_voice(model, audio, 1600, 16000, 0, NULL, &vad, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    vad_options.threshold = 1.5f;
+    EXPECT(sharplight_model_detect_voice(model, audio, 1600, 16000, 1, &vad_options, &vad, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    vad_options.threshold = 0.0f;
+    vad_options.flags = 0x80;
+    EXPECT(sharplight_model_detect_voice(model, audio, 1600, 16000, 1, &vad_options, &vad, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_detect_voice(NULL, audio, 1600, 16000, 1, NULL, &vad, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_embedding_result *embedded = (sharplight_embedding_result *)1;
+    sharplight_audio_embedding_options embed_options = SHARPLIGHT_AUDIO_EMBEDDING_OPTIONS_INIT;
+    EXPECT(sharplight_model_embed_audio(model, audio, 1600, 16000, 1, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(embedded == NULL);
+    embed_options.long_audio = 7;
+    EXPECT(sharplight_model_embed_audio(model, audio, 1600, 16000, 1, &embed_options, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    embed_options.long_audio = SHARPLIGHT_LONG_AUDIO_FIRST;
+    embed_options.flags = 0x80;
+    EXPECT(sharplight_model_embed_audio(model, audio, 1600, 16000, 1, &embed_options, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_embed_audio_text(model, labels, 2, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    EXPECT(sharplight_model_embed_audio_text(model, with_null, 2, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_embed_audio_text(model, labels, 0, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_audio_classification_result *classified = (sharplight_audio_classification_result *)1;
+    sharplight_audio_classification_options classify_options = SHARPLIGHT_AUDIO_CLASSIFICATION_OPTIONS_INIT;
+    EXPECT(sharplight_model_classify_audio(model, audio, 1600, 16000, 1, labels, 2, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(classified == NULL);
+    EXPECT(sharplight_model_classify_audio(model, audio, 1600, 16000, 1, labels, 0, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_classify_audio(model, audio, 1600, 16000, 1, with_null, 2, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    classify_options.top_k = -1;
+    EXPECT(sharplight_model_classify_audio(model, audio, 1600, 16000, 1, labels, 2, &classify_options, &classified, &error),
+           SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_separation_result *separated = (sharplight_separation_result *)1;
+    sharplight_separation_options separation_options = SHARPLIGHT_SEPARATION_OPTIONS_INIT;
+    EXPECT(sharplight_model_separate_audio(model, audio, 1600, 16000, 1, NULL, &separated, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(separated == NULL);
+    separation_options.flags = SHARPLIGHT_SEPARATION_OVERLAP;
+    separation_options.overlap = 1.0f;
+    EXPECT(sharplight_model_separate_audio(model, audio, 1600, 16000, 1, &separation_options, &separated, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_audio_codes *encoded = (sharplight_audio_codes *)1;
+    sharplight_audio_codec_options codec_options = SHARPLIGHT_AUDIO_CODEC_OPTIONS_INIT;
+    EXPECT(sharplight_model_encode_audio(model, audio, 1600, 16000, 1, NULL, &encoded, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(encoded == NULL);
+    codec_options.codebooks = -1;
+    EXPECT(sharplight_model_encode_audio(model, audio, 1600, 16000, 1, &codec_options, &encoded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    sharplight_audio_result *decoded = (sharplight_audio_result *)1;
+    int32_t codes[8] = {0};
+    sharplight_audio_codes input;
+    memset(&input, 0, sizeof(input));
+    input.struct_size = sizeof(input);
+    input.codebooks = 2;
+    input.frames = 4;
+    input.codes = codes;
+    EXPECT(sharplight_model_decode_audio(model, &input, NULL, &decoded, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(decoded == NULL);
+    EXPECT(sharplight_model_decode_audio(model, NULL, NULL, &decoded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    input.codes = NULL;
+    EXPECT(sharplight_model_decode_audio(model, &input, NULL, &decoded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    input.codes = codes;
+    input.frames = 0;
+    EXPECT(sharplight_model_decode_audio(model, &input, NULL, &decoded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    input.frames = 4;
+    input.scale_count = 1;
+    EXPECT(sharplight_model_decode_audio(model, &input, NULL, &decoded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT); /* scales NULL */
+    input.scale_count = 0;
+    codec_options.codebooks = 2;
+    EXPECT(sharplight_model_decode_audio(model, &input, &codec_options, &decoded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_audio_result *generated = (sharplight_audio_result *)1;
+    sharplight_music_options music_options = SHARPLIGHT_MUSIC_OPTIONS_INIT;
+    EXPECT(sharplight_model_generate_music(model, "lo-fi beat", NULL, &generated, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(generated == NULL);
+    EXPECT(sharplight_model_generate_music(model, NULL, NULL, &generated, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_generate_music(model, " ", NULL, &generated, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    music_options.top_p = 2.0f;
+    EXPECT(sharplight_model_generate_music(model, "lo-fi beat", &music_options, &generated, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    music_options.top_p = 0.0f;
+    music_options.top_k = -2;
+    EXPECT(sharplight_model_generate_music(model, "lo-fi beat", &music_options, &generated, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    music_options.top_k = 0;
+    music_options.melody_frames = 100; /* melody_samples NULL */
+    music_options.melody_sample_rate = 16000;
+    music_options.melody_channels = 1;
+    EXPECT(sharplight_model_generate_music(model, "lo-fi beat", &music_options, &generated, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_audio_generation_options generation_options = SHARPLIGHT_AUDIO_GENERATION_OPTIONS_INIT;
+    EXPECT(sharplight_model_generate_audio(model, "rain on a tin roof", NULL, &generated, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    generation_options.steps = -1;
+    EXPECT(sharplight_model_generate_audio(model, "rain on a tin roof", &generation_options, &generated, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    generation_options.steps = 0;
+    generation_options.flags = 0x80;
+    EXPECT(sharplight_model_generate_audio(model, "rain on a tin roof", &generation_options, &generated, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+/* The test recording: SHARPLIGHT_SMOKE_AUDIO_WAV, else SHARPLIGHT_SMOKE_SPEECH_WAV, else 3 s of a 440 Hz tone at 44.1 kHz stereo. */
+static wav test_audio(void) {
+    const char *path = getenv("SHARPLIGHT_SMOKE_AUDIO_WAV");
+    path = path != NULL ? path : getenv("SHARPLIGHT_SMOKE_SPEECH_WAV");
+    if (path != NULL) {
+        return read_wav(path);
+    }
+    wav tone;
+    tone.sample_rate = 44100;
+    tone.channels = 2;
+    tone.frames = 3 * 44100;
+    tone.samples = (float *)malloc(tone.frames * 2 * sizeof(float));
+    CHECK(tone.samples != NULL);
+    for (size_t i = 0; i < tone.frames; i++) {
+        float value = 0.3f * (float)sin(2.0 * 3.14159265358979 * 440.0 * (double)i / 44100.0);
+        tone.samples[2 * i] = value;
+        tone.samples[2 * i + 1] = value;
+    }
+    return tone;
+}
+
+typedef struct step_log {
+    int calls;
+    double last_fraction;
+    uint64_t last_step;
+} step_log;
+
+static void SHARPLIGHT_CALL on_audio_progress(void *user_data, const sharplight_audio_progress *progress) {
+    step_log *log = (step_log *)user_data;
+    CHECK(progress->struct_size == sizeof(sharplight_audio_progress));
+    CHECK(progress->fraction >= 0 && progress->fraction <= 1 && progress->fraction >= log->last_fraction - 1e-9);
+    CHECK(progress->total_steps == 0 || progress->step <= progress->total_steps);
+    log->last_fraction = progress->fraction;
+    log->last_step = progress->step;
+    log->calls++;
+}
+
+static void check_audio_result(const sharplight_audio_result *result, const char *what) {
+    CHECK(result->struct_size == sizeof(sharplight_audio_result));
+    CHECK(result->frames > 0 && result->sample_rate > 0 && result->channels > 0 && result->samples != NULL);
+    double level = peak(result->samples, result->frames * result->channels);
+    printf("%s: %.0f ms of audio at %u Hz x %u (peak %.3f, seed %llu) in %.0f ms\n", what, result->duration_ms, result->sample_rate,
+           result->channels, level, (unsigned long long)result->seed, result->total_ms);
+    CHECK(level > 0 && level < 4);
+}
+
+static void check_voice_activity(sharplight_engine *engine, const char *path, const wav *audio) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "voice-activity", NULL);
+    sharplight_vad_result *result;
+    EXPECT(sharplight_model_detect_voice(model, audio->samples, audio->frames, audio->sample_rate, audio->channels, NULL, &result, &error),
+           SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_vad_result));
+    CHECK(result->probability_count > 0 && result->frame_ms > 0);
+    printf("voice activity: %zu segments in %.0f ms of audio, %zu frames of %.1f ms, %.0f ms\n", (size_t)result->segment_count,
+           result->duration_ms, (size_t)result->probability_count, result->frame_ms, result->total_ms);
+    for (size_t i = 0; i < result->segment_count; i++) {
+        const sharplight_voice_segment *segment = sharplight_voice_segment_at(result, i);
+        printf("  %.0f - %.0f ms (p %.2f)\n", segment->start_ms, segment->end_ms, segment->probability);
+        CHECK(segment->end_ms > segment->start_ms && segment->end_frame > segment->start_frame && segment->end_frame <= audio->frames);
+        CHECK(segment->probability >= 0 && segment->probability <= 1);
+    }
+    if (getenv("SHARPLIGHT_SMOKE_AUDIO_WAV") != NULL || getenv("SHARPLIGHT_SMOKE_SPEECH_WAV") != NULL) {
+        CHECK(result->segment_count > 0); /* a speech recording */
+    }
+    sharplight_free(result);
+
+    /* Not another task's function. */
+    sharplight_audio_codes *codes;
+    EXPECT(sharplight_model_encode_audio(model, audio->samples, audio->frames, audio->sample_rate, audio->channels, NULL, &codes, &error),
+           SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_audio_embedding(sharplight_engine *engine, const char *path, const wav *audio) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "audio-embedding", NULL);
+    sharplight_embedding_result *sound;
+    EXPECT(sharplight_model_embed_audio(model, audio->samples, audio->frames, audio->sample_rate, audio->channels, NULL, &sound, &error),
+           SHARPLIGHT_OK);
+    CHECK(sound->struct_size == sizeof(sharplight_embedding_result) && sound->count == 1 && sound->dimensions > 0);
+    const char *texts[] = {"a person speaking", "a pure sine tone"};
+    sharplight_embedding_result *captions;
+    EXPECT(sharplight_model_embed_audio_text(model, texts, 2, NULL, &captions, &error), SHARPLIGHT_OK);
+    CHECK(captions->count == 2 && captions->dimensions == sound->dimensions);
+    printf("audio embedding: %u dimensions, cos(audio, \"%s\") %.3f, cos(audio, \"%s\") %.3f, %.0f ms\n", sound->dimensions, texts[0],
+           cosine(sound->embeddings, captions->embeddings, sound->dimensions), texts[1],
+           cosine(sound->embeddings, captions->embeddings + sound->dimensions, sound->dimensions), sound->total_ms);
+    sharplight_free(captions);
+    sharplight_free(sound);
+
+    sharplight_audio_classification_result *classified;
+    EXPECT(sharplight_model_classify_audio(model, audio->samples, audio->frames, audio->sample_rate, audio->channels, texts, 2, NULL,
+                                           &classified, &error),
+           SHARPLIGHT_OK);
+    CHECK(classified->struct_size == sizeof(sharplight_audio_classification_result) && classified->label_count == 2);
+    const sharplight_label_score *top = sharplight_audio_label_at(classified, 0);
+    const sharplight_label_score *second = sharplight_audio_label_at(classified, 1);
+    CHECK(top->label != NULL && top->score >= second->score && fabs(top->score + second->score - 1.0) < 1e-3);
+    printf("audio classification: %s (%.3f), %s (%.3f)\n", top->label, top->score, second->label, second->score);
+    sharplight_free(classified);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_separation(sharplight_engine *engine, const char *path, const wav *audio) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "audio-separation", NULL);
+    step_log log;
+    memset(&log, 0, sizeof(log));
+    sharplight_separation_options options = SHARPLIGHT_SEPARATION_OPTIONS_INIT;
+    options.on_progress = on_audio_progress;
+    options.user_data = &log;
+    sharplight_separation_result *result;
+    EXPECT(sharplight_model_separate_audio(model, audio->samples, audio->frames, audio->sample_rate, audio->channels, &options, &result, &error),
+           SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_separation_result) && result->stem_count > 0);
+    printf("separation: %zu stems, %d progress reports, %.0f ms:", (size_t)result->stem_count, log.calls, result->total_ms);
+    for (size_t i = 0; i < result->stem_count; i++) {
+        const sharplight_audio_stem *stem = sharplight_audio_stem_at(result, i);
+        CHECK(stem->name != NULL && stem->samples != NULL && stem->frames > 0 && stem->sample_rate > 0 && stem->channels > 0);
+        printf(" %s (%zu frames, peak %.3f)", stem->name, (size_t)stem->frames, peak(stem->samples, stem->frames * stem->channels));
+    }
+    printf("\n");
+    CHECK(log.calls > 0);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_codec(sharplight_engine *engine, const char *path, const wav *audio) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "audio-codec", NULL);
+    sharplight_audio_codes *codes;
+    EXPECT(sharplight_model_encode_audio(model, audio->samples, audio->frames, audio->sample_rate, audio->channels, NULL, &codes, &error),
+           SHARPLIGHT_OK);
+    CHECK(codes->struct_size == sizeof(sharplight_audio_codes));
+    CHECK(codes->codebooks > 0 && codes->frames > 0 && codes->codes != NULL && codes->codebook_size > 0 && codes->frame_rate > 0);
+    for (size_t i = 0; i < codes->codebooks * codes->frames; i++) {
+        CHECK(codes->codes[i] >= 0 && (uint32_t)codes->codes[i] < codes->codebook_size);
+    }
+    printf("codec: %u of %u codebooks x %zu frames (%.1f frames/s, %u Hz x %u), %.0f ms\n", codes->codebooks, codes->codebook_count,
+           (size_t)codes->frames, codes->frame_rate, codes->sample_rate, codes->channels, codes->total_ms);
+
+    /* The encode result decodes as it is. */
+    sharplight_audio_result *decoded;
+    EXPECT(sharplight_model_decode_audio(model, codes, NULL, &decoded, &error), SHARPLIGHT_OK);
+    check_audio_result(decoded, "codec decode");
+    CHECK(decoded->sample_rate == codes->sample_rate && decoded->channels == codes->channels);
+    sharplight_free(decoded);
+
+    /* Codes outside the codebook are refused. */
+    sharplight_audio_codes bad = *codes;
+    int32_t *values = (int32_t *)malloc(codes->codebooks * codes->frames * sizeof(int32_t));
+    CHECK(values != NULL);
+    memcpy(values, codes->codes, codes->codebooks * codes->frames * sizeof(int32_t));
+    values[0] = (int32_t)codes->codebook_size;
+    bad.codes = values;
+    EXPECT(sharplight_model_decode_audio(model, &bad, NULL, &decoded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    free(values);
+    sharplight_free(codes);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_music(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "music-generation", NULL);
+    step_log log;
+    memset(&log, 0, sizeof(log));
+    audio_log pieces;
+    memset(&pieces, 0, sizeof(pieces));
+    sharplight_music_options options = SHARPLIGHT_MUSIC_OPTIONS_INIT;
+    options.flags = SHARPLIGHT_MUSIC_SEED;
+    options.seed = 11;
+    options.duration_ms = 2000;
+    options.on_progress = on_audio_progress;
+    options.user_data = &log;
+    sharplight_audio_result *result;
+    EXPECT(sharplight_model_generate_music(model, "calm lo-fi piano", &options, &result, &error), SHARPLIGHT_OK);
+    check_audio_result(result, "music");
+    CHECK(result->seed == 11 && log.calls > 0 && log.last_fraction > 0.99);
+    printf("music: %d progress reports, last step %llu\n", log.calls, (unsigned long long)log.last_step);
+    sharplight_free(result);
+
+    /* Preview audio while it is generated. */
+    options.on_progress = NULL;
+    options.on_audio = on_audio;
+    options.user_data = &pieces;
+    EXPECT(sharplight_model_generate_music(model, "calm lo-fi piano", &options, &result, &error), SHARPLIGHT_OK);
+    printf("music streamed: %d pieces, %zu frames (result %zu)\n", pieces.chunks, pieces.frames, (size_t)result->frames);
+    CHECK(pieces.chunks > 0);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_audio_generation(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "audio-generation", NULL);
+    step_log log;
+    memset(&log, 0, sizeof(log));
+    sharplight_audio_generation_options options = SHARPLIGHT_AUDIO_GENERATION_OPTIONS_INIT;
+    options.flags = SHARPLIGHT_AUDIO_GENERATION_SEED;
+    options.seed = 5;
+    options.duration_ms = 3600000; /* longer than any model generates */
+    sharplight_audio_result *result;
+    EXPECT(sharplight_model_generate_audio(model, "rain on a tin roof", &options, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.duration_ms = 0; /* 10 s, or the model's longest */
+    options.steps = 4;
+    options.on_progress = on_audio_progress;
+    options.user_data = &log;
+    EXPECT(sharplight_model_generate_audio(model, "rain on a tin roof", &options, &result, &error), SHARPLIGHT_OK);
+    check_audio_result(result, "audio generation");
+    CHECK(result->seed == 5 && log.calls >= 4 && log.last_step == 4);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_audio_tasks(sharplight_engine *engine) {
+    const char *vad = getenv("SHARPLIGHT_SMOKE_VAD_MODEL");
+    const char *embed = getenv("SHARPLIGHT_SMOKE_AUDIO_EMBED_MODEL");
+    const char *separation = getenv("SHARPLIGHT_SMOKE_SEPARATION_MODEL");
+    const char *codec = getenv("SHARPLIGHT_SMOKE_CODEC_MODEL");
+    if (vad != NULL || embed != NULL || separation != NULL || codec != NULL) {
+        wav audio = test_audio();
+        if (vad != NULL) {
+            check_voice_activity(engine, vad, &audio);
+        }
+        if (embed != NULL) {
+            check_audio_embedding(engine, embed, &audio);
+        }
+        if (separation != NULL) {
+            check_separation(engine, separation, &audio);
+        }
+        if (codec != NULL) {
+            check_codec(engine, codec, &audio);
+        }
+        free(audio.samples);
+    }
+    if (getenv("SHARPLIGHT_SMOKE_MUSIC_MODEL") != NULL) {
+        check_music(engine, getenv("SHARPLIGHT_SMOKE_MUSIC_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_AUDIO_GENERATION_MODEL") != NULL) {
+        check_audio_generation(engine, getenv("SHARPLIGHT_SMOKE_AUDIO_GENERATION_MODEL"));
+    }
+}
+
 #if defined(_WIN32)
 /* The arguments as UTF-8 (main's are in the ANSI code page): the C API takes UTF-8 paths on every system. */
 static char **utf8_arguments(int *argc) {
@@ -1670,6 +2043,7 @@ int main(int argc, char **argv) {
     check_plan_fit(engine, argv[2], argv[0]);
     check_live_arguments(engine, argv[2]);
     check_task_arguments(engine, argv[2]);
+    check_audio_task_arguments(engine, argv[2]);
     if (argc >= 4) {
         check_model(engine, argv[3], argc == 5 ? argv[4] : NULL);
     }
@@ -1678,6 +2052,7 @@ int main(int argc, char **argv) {
                                  getenv("SHARPLIGHT_SMOKE_SPEECH_DEVICE"));
     }
     check_tasks(engine);
+    check_audio_tasks(engine);
 
     CHECK(atomic_load(&messages) > 0);
     EXPECT(sharplight_engine_destroy(engine, &error), SHARPLIGHT_OK);

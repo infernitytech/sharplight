@@ -15,6 +15,12 @@
 #   SHARPLIGHT_SMOKE_RERANK_MODEL=<model>            reranking, text classification and speech synthesis (SHARPLIGHT_SMOKE_TTS_PROJECTOR: its
 #   SHARPLIGHT_SMOKE_CLASSIFY_MODEL=<model>          projector, e.g. Qwen3-TTS's gen mmproj; SHARPLIGHT_SMOKE_TTS_VOICE: a voice name)
 #   SHARPLIGHT_SMOKE_TTS_MODEL=<model>
+#   SHARPLIGHT_SMOKE_VAD_MODEL=<model>               audio task models (#1489), same device: voice activity, audio embedding / zero-shot
+#   SHARPLIGHT_SMOKE_AUDIO_EMBED_MODEL=<model>       classification, source separation and codec encode / decode on
+#   SHARPLIGHT_SMOKE_SEPARATION_MODEL=<model>        SHARPLIGHT_SMOKE_AUDIO_WAV (else SHARPLIGHT_SMOKE_SPEECH_WAV, else a tone); music and
+#   SHARPLIGHT_SMOKE_CODEC_MODEL=<model>             audio generation with progress (and preview audio for music)
+#   SHARPLIGHT_SMOKE_MUSIC_MODEL=<model>
+#   SHARPLIGHT_SMOKE_AUDIO_GENERATION_MODEL=<model>
 #   SHARPLIGHT_SMOKE_SMAPS=<prefix>                  Linux: /proc/self/smaps at each step, <prefix>-{before,prepared,...}.txt (#681);
 #                                                    macOS: footprint parts, malloc zones and dirty pages per VM region tag (#809)
 #   SHARPLIGHT_SMOKE_SETTLE_MS=<ms>                  measure the unloaded process again after that long (Metal frees GPU memory later)
@@ -111,7 +117,9 @@ model_args=()
 if [[ -n "${SHARPLIGHT_SMOKE_MODEL:-}" ]]; then model_args=("$(native_path "$(realpath "$SHARPLIGHT_SMOKE_MODEL")")"); fi
 # The host runs in another folder: absolute paths.
 for speech in SHARPLIGHT_SMOKE_SPEECH_MODEL SHARPLIGHT_SMOKE_SPEECH_WAV SHARPLIGHT_SMOKE_EMBED_MODEL SHARPLIGHT_SMOKE_RERANK_MODEL \
-    SHARPLIGHT_SMOKE_CLASSIFY_MODEL SHARPLIGHT_SMOKE_TTS_MODEL SHARPLIGHT_SMOKE_TTS_PROJECTOR; do
+    SHARPLIGHT_SMOKE_CLASSIFY_MODEL SHARPLIGHT_SMOKE_TTS_MODEL SHARPLIGHT_SMOKE_TTS_PROJECTOR SHARPLIGHT_SMOKE_VAD_MODEL \
+    SHARPLIGHT_SMOKE_AUDIO_EMBED_MODEL SHARPLIGHT_SMOKE_SEPARATION_MODEL SHARPLIGHT_SMOKE_CODEC_MODEL SHARPLIGHT_SMOKE_MUSIC_MODEL \
+    SHARPLIGHT_SMOKE_AUDIO_GENERATION_MODEL SHARPLIGHT_SMOKE_AUDIO_WAV; do
     if [[ -n "${!speech:-}" ]]; then export "$speech=$(native_path "$(realpath "${!speech}")")"; fi
 done
 read -r -a devices <<< "${SHARPLIGHT_SMOKE_DEVICES:-${SHARPLIGHT_SMOKE_DEVICE:-}}"
@@ -174,6 +182,6 @@ case "$rid" in
             exports="$(objdump -p "$lib/$library" | grep -oE '\bsharplight_[a-z_]+$')"
         fi ;;
 esac
-diff <(grep -oE '\bsharplight_[a-z_]+\(' "$include/sharplight.h" | tr -d '(' | sort -u | grep -vE '^sharplight_(device_at|transcription_segment_at|classification_at|label_at)$') \
+diff <(grep -oE '\bsharplight_[a-z_]+\(' "$include/sharplight.h" | tr -d '(' | sort -u | grep -vE '^sharplight_(device_at|transcription_segment_at|classification_at|label_at|voice_segment_at|audio_label_at|audio_stem_at)$') \
     <(echo "$exports" | grep '^sharplight_' | sort -u)
 echo "c-api-check: passed ($rid, $run run(s))"
