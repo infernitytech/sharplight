@@ -169,7 +169,7 @@ public class AnthropicApiTests
     [InlineData("""{"model":"m","messages":[{"role":"user","content":"hi"}]}""", "max_tokens")]
     [InlineData("""{"model":"m","max_tokens":0,"messages":[{"role":"user","content":"hi"}]}""", "max_tokens")]
     [InlineData("""{"model":"m","max_tokens":5}""", "messages")]
-    [InlineData("""{"model":"m","max_tokens":5,"messages":[{"role":"system","content":"x"}]}""", "role")]
+    [InlineData("""{"model":"m","max_tokens":5,"messages":[{"role":"tool","content":"x"}]}""", "role")]
     public async Task Errors_HaveAnthropicShape(string body, string mentions)
     {
         await using var h = await ApiHost.Create();
@@ -215,5 +215,54 @@ public class AnthropicApiTests
         Assert.True(st == HttpStatusCode.OK, b.ToString());
         var ctx = System.Text.Encoding.UTF8.GetString([.. h.Decoder.Context(0).Concat(h.Decoder.Context(1)).Where(t => t < 128).Select(t => (byte)t)]);
         Assert.Contains("<|im_start|>assistant\n[call f]<|im_end|>", ctx);
+    }
+    // Claude Code's first request with the mid-conversation-tool-changes beta (#1408): a system message after the first user message.
+    private const string MidConversationSystem = """
+        {"model":"m","max_tokens":20,"system":[{"type":"text","text":"You are Claude Code."}],
+         "messages":[{"role":"user","content":[{"type":"text","text":"first"}]},
+                     {"role":"system","content":[{"type":"text","text":"# Environment","cache_control":{"type":"ephemeral"}},{"type":"text","text":"\ncwd: /work"}]},
+                     {"role":"user","content":"second"}],
+         "thinking":{"type":"adaptive","display":"updates"},"context_management":{"edits":[{"type":"clear_thinking_20251015"}]},"output_config":{"effort":"high"}}
+        """;
+
+    private static readonly (string, string)[] ClaudeCodeHdr = [("anthropic-version", "2023-06-01"), ("anthropic-beta", "claude-code-20250219,mid-conversation-tool-changes-2026-07-01")];
+
+    [Fact]
+    public async Task Message_MidConversationSystem_RendersInPlace_WhenTheTemplateTakesIt()
+    {
+        await using var h = await ApiHost.Create(slots: 1);
+        h.Decoder.Script("ok");
+        var (st, b) = await h.PostJson("/v1/messages?beta=true", MidConversationSystem, ClaudeCodeHdr);
+        Assert.True(st == HttpStatusCode.OK, b.ToString());
+        var prompt = System.Text.Encoding.UTF8.GetString([.. h.Decoder.Context(0).Where(t => t < 256).Select(t => (byte)t)]);
+        Assert.Contains("<|im_start|>system\nYou are Claude Code.<|im_end|>\n<|im_start|>user\nfirst<|im_end|>\n"
+            + "<|im_start|>system\n# Environment\ncwd: /work<|im_end|>\n<|im_start|>user\nsecond<|im_end|>", prompt);
+    }
+
+    [Fact]
+    public async Task Message_MidConversationSystem_FoldsIntoTheSystemPrompt_WhenTheTemplateRejectsIt()
+    {
+        // Leading system message only, role alternation checked afterwards (as Gemma's and Mistral's templates do).
+        const string strict = "{% if messages[0].role == 'system' %}SYS:{{ messages[0].content }}\n{% set rest = messages[1:] %}{% else %}{% set rest = messages %}{% endif %}"
+            + "{% for m in rest %}{% if (m.role == 'user') != (loop.index0 % 2 == 0) %}{{ raise_exception('Conversation roles must alternate user/assistant/user/assistant/...') }}{% endif %}"
+            + "<{{ m.role }}>{{ m.content }}\n{% endfor %}{% if add_generation_prompt %}<assistant>\u0001{% endif %}";
+        await using var h = await ApiHost.Create(slots: 1, template: strict);
+        h.Decoder.Script("ok");
+        var body = MidConversationSystem.Replace("{\"role\":\"user\",\"content\":\"second\"}", "{\"role\":\"assistant\",\"content\":\"hm\"},{\"role\":\"user\",\"content\":\"second\"}");
+        var (st, b) = await h.PostJson("/v1/messages?beta=true", body, ClaudeCodeHdr);
+        Assert.True(st == HttpStatusCode.OK, b.ToString());
+        var prompt = System.Text.Encoding.UTF8.GetString([.. h.Decoder.Context(0).Where(t => t < 256).Select(t => (byte)t)]);
+        Assert.StartsWith("SYS:You are Claude Code.\n\n# Environment\ncwd: /work\n<user>first\n<assistant>hm\n<user>second\n<assistant>", prompt);
+    }
+
+    [Fact]
+    public async Task Message_SystemMessage_WithANonTextBlock_Is400()
+    {
+        await using var h = await ApiHost.Create();
+        var (st, b) = await h.PostJson("/v1/messages", """
+            {"model":"m","max_tokens":5,"messages":[{"role":"user","content":"hi"},{"role":"system","content":[{"type":"image","source":{"type":"url","url":"http://x/y.png"}}]}]}
+            """, Hdr);
+        Assert.Equal(HttpStatusCode.BadRequest, st);
+        Assert.Contains("messages.1.content", b.GetProperty("error").GetProperty("message").GetString());
     }
 }

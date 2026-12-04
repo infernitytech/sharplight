@@ -1839,6 +1839,12 @@ internal static class DiagnosticSwitches
     public static int[]? ConvChannelsLastTile { get; } = Read("SHARPLIGHT_CONV_CL_TILE")?.Split(',').Select(v => int.Parse(v, CultureInfo.InvariantCulture)).ToArray();
 
     /// <summary>
+    /// Small tiles for plain conv_cl grids that would not fill the device (#906): <c>SHARPLIGHT_CONV_CL_SMALL_TILES=0</c> keeps the
+    /// 64-pixel tiles and the target's K step there (as before).
+    /// </summary>
+    public static bool ConvChannelsLastSmallTiles { get; } = IsNotZero("SHARPLIGHT_CONV_CL_SMALL_TILES");
+
+    /// <summary>
     /// K per step of conv_cl's scaled form: <c>SHARPLIGHT_CONV_CL_SCALED_TBK=32|64</c> (32 double-buffered or 64 single-buffered); unset,
     /// the lowering chooses (64 from 64-value reductions).
     /// </summary>

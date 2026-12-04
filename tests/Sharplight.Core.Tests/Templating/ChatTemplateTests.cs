@@ -116,6 +116,39 @@ public sealed class ChatTemplateTests
         Assert.Equal(expected, new ChatTemplate(TestData.ReadTemplate(name), "<BOS>", "<EOS>", TestData.ChatEnv()).TakesImageParts);
     }
 
+    [Theory]
+    [InlineData("Qwen-Qwen2.5-7B-Instruct", true)]
+    [InlineData("Qwen-Qwen3-0.6B", true)]
+    [InlineData("meta-llama-Llama-3.1-8B-Instruct", true)]
+    [InlineData("Qwen3.8-27B", false)]
+    [InlineData("google-gemma-4-31B-it", true)]
+    [InlineData("google-gemma-2-2b-it", false)]
+    [InlineData("mistralai-Mistral-Nemo-Instruct-2407", false)]
+    public void Real_templates_report_whether_they_take_a_mid_conversation_system_message(string name, bool expected)
+    {
+        Assert.Equal(expected, new ChatTemplate(TestData.ReadTemplate(name), "<BOS>", "<EOS>", TestData.ChatEnv()).TakesMidConversationSystem);
+    }
+
+    [Fact]
+    public void Mid_conversation_system_probe_sees_raised_and_dropped_messages()
+    {
+        Assert.True(new ChatTemplate("{% for m in messages %}{{ m.role }}:{{ m.content }}\n{% endfor %}", null, null).TakesMidConversationSystem);
+        Assert.False(new ChatTemplate("{% for m in messages %}{% if m.role == 'system' and not loop.first %}{{ raise_exception('no') }}{% endif %}{{ m.content }}{% endfor %}", null, null).TakesMidConversationSystem);
+        Assert.False(new ChatTemplate("{% for m in messages %}{% if m.role != 'system' %}{{ m.content }}{% endif %}{% endfor %}", null, null).TakesMidConversationSystem);
+    }
+
+    [Fact]
+    public void FoldSystemMessages_joins_every_system_message_into_the_leading_one()
+    {
+        var plain = new List<ChatMessage> { new("system", "s"), new("user", "u") };
+        Assert.Same(plain, ChatMessage.FoldSystemMessages(plain));
+        var folded = ChatMessage.FoldSystemMessages([new("user", "u1"), new("system", "a"), new("assistant", "x"), new("system", Parts: [ChatContentPart.FromText("b")]), new("user", "u2")]);
+        Assert.Equal(["system", "user", "assistant", "user"], folded.Select(m => m.Role));
+        Assert.Equal("a\n\nb", folded[0].Content);
+        Assert.Null(folded[0].Parts);
+        Assert.Equal("s\n\nt", ChatMessage.FoldSystemMessages([new("system", "s"), new("user", "u"), new("system", "t")])[0].Content);
+    }
+
     [Fact]
     public void Template_exceptions_surface_as_TemplateRaisedException()
     {
