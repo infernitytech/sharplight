@@ -190,10 +190,18 @@ internal sealed partial class GraphLowerer
     /// <paramref name="dualEpilogue"/>) reading activation rows whose dense scale copy has <paramref name="xcap"/> rows, for batches of
     /// <paramref name="minRows"/> to <paramref name="maxRows"/> rows: one per token tile height (<see cref="NativeFp8TileRows"/>).
     /// </summary>
+    /// <paramref name="residual"/> (#1149): the prompt tiles add the residual rows (the argument after y) in their store (<c>F8N_RES</c>); only
+    /// for launches above the decode forms' rows.
     private KernelVariant[] NativeFp8Variants(long n, long k, string? dualEpilogue, long xcap, long minRows, long maxRows, Func<Bindings, long> rows,
-        bool uniformScales = false, bool? streamK = null, long y16Min = 0)
+        bool uniformScales = false, bool? streamK = null, long y16Min = 0, bool residual = false)
     {
         bool dual = dualEpilogue is not null;
+        if (residual && (dual || y16Min > 0 || minRows <= NativeFp8DecodeFormMaxRows))
+        {
+            throw new InvalidOperationException("The FP8 GEMMs add residual rows only in the single-matrix f32 form of their prompt tiles.");
+        }
+
+        Dictionary<string, string>? tileRes = residual ? new() { ["F8N_RES"] = "1" } : null;
         int decodeColumns = NativeFp8DecodeColumns;
         bool decodeForm = decodeColumns != NativeFp8Tile && minRows <= NativeFp8DecodeFormMaxRows;
         bool Decode(long r) => decodeForm && r <= NativeFp8DecodeFormMaxRows;
@@ -213,7 +221,7 @@ internal sealed partial class GraphLowerer
             {
                 return streamK is true && !NativeFp8StreamKUsed(n, k, minRows, maxRows)
                     ? [] : NativeFp8TmaVariants(n, k, dualEpilogue, xcap, Serves, rows, uniformScales: uniformScales, streamK: streamK,
-                        y16Min: y16Min > 0 ? [TmaY16Min(y16Min, tileMin)] : null);
+                        y16Min: y16Min > 0 ? [TmaY16Min(y16Min, tileMin)] : null, residual: residual);
             }
 
             if (streamK is true)
@@ -221,7 +229,7 @@ internal sealed partial class GraphLowerer
                 return [];
             }
 
-            return [NativeFp8Variant(n, k, dualEpilogue, xcap, tileRows, NativeFp8Tile, Serves, rows, y16Min: y16Min, y16All: y16Min > 0 && y16Min <= tileMin)];
+            return [NativeFp8Variant(n, k, dualEpilogue, xcap, tileRows, NativeFp8Tile, Serves, rows, tileRes, y16Min: y16Min, y16All: y16Min > 0 && y16Min <= tileMin)];
         }).ToList();
         if (decodeForm && streamK is not true)
         {
@@ -517,7 +525,7 @@ internal sealed partial class GraphLowerer
     /// which it stores its output as bf16 (<c>Y16_MIN</c>, <c>Y16_MIN_1</c>, <c>Y16_MIN_2</c>, #1300; 0: never, 1: at every step, see
     /// <see cref="TmaY16Min"/>); such kernels go into <see cref="_bf16StoreKernels"/>.
     private KernelVariant[] NativeFp8TmaVariants(long n, long k, string? dualEpilogue, long xcap, Func<Bindings, bool> serves, Func<Bindings, long> rows, long qcap = 0,
-        bool uniformScales = false, long[]? multiWidths = null, bool? streamK = null, long[]? y16Min = null)
+        bool uniformScales = false, long[]? multiWidths = null, bool? streamK = null, long[]? y16Min = null, bool residual = false)
     {
         if (y16Min is not null && (dualEpilogue is not null || qcap > 0 || y16Min.Length != (multiWidths?.Length ?? 1)))
         {
@@ -542,22 +550,24 @@ internal sealed partial class GraphLowerer
         {
             var all = serves;
             wide = NativeFp8TmaVariant(n, k, dualEpilogue, xcap, b => all(b) && NativeFp8WideRows(rows(b), n), rows, qcap, uniformScales, multiWidths,
-                partial: false, streamK: false, y16Min, wide: true);
+                partial: false, streamK: false, y16Min, wide: true, residual: residual);
             serves = b => all(b) && !NativeFp8WideRows(rows(b), n);
         }
 
         KernelVariant[] Plus(params KernelVariant[] narrow) => wide is null ? narrow : [wide, .. narrow];
         if (DiagnosticSwitches.NativeFp8Partial is false)
         {
-            return Plus(NativeFp8TmaVariant(n, k, dualEpilogue, xcap, serves, rows, qcap, uniformScales, multiWidths, partial: false, streamK is true, y16Min));
+            return Plus(NativeFp8TmaVariant(n, k, dualEpilogue, xcap, serves, rows, qcap, uniformScales, multiWidths, partial: false, streamK is true, y16Min,
+                residual: residual));
         }
 
         // A batch whose last token tile holds at most 96 rows runs the form whose consumer warps multiply only their fragments with rows
         // (F8N_PARTIAL); every other batch keeps the form without it, whose main loop fits the registers without spilling.
         bool Tail(Bindings b) => rows(b) % NativeFp8Tile is > 0 and <= NativeFp8PartialMaxTailRows;
         return Plus(
-            NativeFp8TmaVariant(n, k, dualEpilogue, xcap, b => serves(b) && Tail(b), rows, qcap, uniformScales, multiWidths, partial: true, streamK is true, y16Min),
-            NativeFp8TmaVariant(n, k, dualEpilogue, xcap, serves, rows, qcap, uniformScales, multiWidths, partial: false, streamK is true, y16Min));
+            NativeFp8TmaVariant(n, k, dualEpilogue, xcap, b => serves(b) && Tail(b), rows, qcap, uniformScales, multiWidths, partial: true, streamK is true, y16Min,
+                residual: residual),
+            NativeFp8TmaVariant(n, k, dualEpilogue, xcap, serves, rows, qcap, uniformScales, multiWidths, partial: false, streamK is true, y16Min, residual: residual));
     }
 
     /// <summary>
@@ -621,7 +631,7 @@ internal sealed partial class GraphLowerer
 
     /// <summary>One form of <see cref="NativeFp8TmaVariants"/>: with <paramref name="partial"/>, the consumer loop's forms for warps with fewer rows (<c>F8N_PARTIAL</c>).</summary>
     private KernelVariant NativeFp8TmaVariant(long n, long k, string? dualEpilogue, long xcap, Func<Bindings, bool> serves, Func<Bindings, long> rows, long qcap,
-        bool uniformScales, long[]? multiWidths, bool partial, bool streamK, long[]? y16Min = null, bool wide = false)
+        bool uniformScales, long[]? multiWidths, bool partial, bool streamK, long[]? y16Min = null, bool wide = false, bool residual = false)
     {
         bool dual = dualEpilogue is not null;
         long rowBytes = k + k / 32;
@@ -634,6 +644,12 @@ internal sealed partial class GraphLowerer
         }
 
         var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", multiWidths?[0] ?? n), ("XCAP", xcap), ("DUAL", dual ? 1 : 0));
+        if (residual)
+        {
+            // The residual rows are the argument after y (pointer 3); the maps cover pointers 0 and 1 only (no MULTI).
+            macros["F8N_RES"] = "1";
+        }
+
         if (multiWidths is not null)
         {
             // Arguments x, w, y, w_1 (, w_2), y_1 (, y_2): the members' maps over pointers 3 and 4.
@@ -803,11 +819,12 @@ internal sealed partial class GraphLowerer
     /// <paramref name="allowed"/> limits the configurations (the multi-output form's member boundaries on whole column tiles), and
     /// <paramref name="extra"/> adds macros (the multi-output form's).
     /// </summary>
+    /// <paramref name="residual"/>: the store adds the residual rows passed after y (<c>H_RES</c>, #1149).
     /// <paramref name="streamK"/>: null for a launch without stream-K variants; false for the tile-by-tile variants of a launch whose
     /// stream-K variants (true: a launch of their own, see <see cref="EmitNativeF16"/>) serve the batches <see cref="UseStreamK"/> selects.
     private KernelVariant[] NativeF16Variants(long n, long k, long maxRows, string? dualEpilogue, Func<Bindings, long> rows, long minRows,
         bool bias = false, long? rangeScales = null, Func<int, bool>? allowed = null, IReadOnlyDictionary<string, string>? extra = null,
-        bool? streamK = null, long[]? weightRows = null)
+        bool? streamK = null, long[]? weightRows = null, bool residual = false)
     {
         bool dual = dualEpilogue is not null;
         long streamKSteps = streamK is null ? 0 : k / 64;
@@ -854,6 +871,12 @@ internal sealed partial class GraphLowerer
             if (bias)
             {
                 macros["H_BIAS"] = "1";
+            }
+
+            if (residual)
+            {
+                // #1149: the residual rows (the argument after y) added in the store.
+                macros["H_RES"] = "1";
             }
 
             if (rangeScales is { } scales)

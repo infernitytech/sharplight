@@ -19,7 +19,9 @@
 // MULTI_O2) w_1's into y_1, the rest w_2's into y_2. A block's weight tile lies in one matrix (MULTI_O1, MULTI_O2 multiples of the
 // tile's weight rows), and each output sums its K steps in the order of the matrix's own launch.
 //
-// H_BIAS (single matrix): the store adds bias[n] (a projection's bias row). H_XRS: x is a row-ranged f16 copy whose scale words
+// H_BIAS (single matrix): the store adds bias[n] (a projection's bias row). H_RES (single matrix, #1149): the store adds res[t, n]
+// (rows of Y_STRIDE, the residual stream a following row norm reads): y = res + product, one round-to-nearest f32 add (no
+// contraction), the Add the row norm's group computed before; y may be res (in place). H_XRS: x is a row-ranged f16 copy whose scale words
 // start at byte H_XRS of x (common.slang, f16_range_scale); the store multiplies each row's products by the inverse of its scale
 // (before the bias; exact: a power of two), as the unscale launch (and the Add) would.
 //
@@ -60,7 +62,7 @@
 // past a matrix's end are filled with zeros, and their outputs are never stored.
 //
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, H_CFG, H_DBN (H_CFG 2), DUAL, H_EPI2 (DUAL), MULTI, MULTI_O1,
-// MULTI_O2, H_BIAS, H_XRS, H_SK, H_TMA, H_KCHUNK, H_KADD. Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
+// MULTI_O2, H_BIAS, H_RES, H_XRS, H_SK, H_TMA, H_KCHUNK, H_KADD. Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
 // x = token tiles, y = weight tiles.
 #ifndef DUAL
 #define DUAL 0
@@ -70,6 +72,9 @@
 #endif
 #ifndef H_BIAS
 #define H_BIAS 0
+#endif
+#ifndef H_RES
+#define H_RES 0
 #endif
 #ifndef H_PARTIAL
 #define H_PARTIAL 1
@@ -106,6 +111,9 @@
 #endif
 #if MULTI && DUAL
 #error "gemm_f16_native: MULTI with DUAL"
+#endif
+#if H_RES && (DUAL || MULTI || H_BIAS)
+#error "gemm_f16_native: H_RES is for single matrices without a bias"
 #endif
 #if H_CFG == 0
 #define H_BM 128
@@ -173,6 +181,9 @@ struct HParams
     float* y;
 #if H_BIAS
     const float* bias;
+#endif
+#if H_RES
+    const float* res;
 #endif
 #if MULTI
     const unsigned char* w_1;
@@ -879,6 +890,22 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 #pragma unroll
         for (int i = 0; i < H_FM; i++)
         {
+#if H_RES
+            // The fragment's residual pairs, loaded before any of its stores: y may be res, so a load after a store would wait to be
+            // issued until the store is, one load latency per pair.
+            float2 rv[2][H_FN];
+#pragma unroll
+            for (int h = 0; h < 2; h++)
+            {
+                const float* rr = p.res + (h_u64)min(t0 + wm * H_TM + i * 16 + g + h * 8, p.T - 1) * Y_STRIDE;
+#pragma unroll
+                for (int j = 0; j < H_FN; j++)
+                {
+                    const h_u32 n = n0 + wn * H_TN + j * 8 + c4 * 2;
+                    rv[h][j] = n + 1 < m.rows ? *(const float2*)(rr + n) : make_float2(rr[min(n, m.rows - 1)], 0.0f);
+                }
+            }
+#endif
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
@@ -917,6 +944,10 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 #if H_BIAS
                     v0 += m.bias[min(n, m.rows - 1)];
                     v1 += m.bias[min(n + 1, m.rows - 1)];
+#endif
+#if H_RES
+                    v0 = __fadd_rn(rv[h][j].x, v0);
+                    v1 = __fadd_rn(rv[h][j].y, v1);
 #endif
 #endif
                     if (n + 1 < m.rows)

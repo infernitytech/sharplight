@@ -40,13 +40,20 @@ internal sealed class ConvertCommand
     private readonly Option<string[]> _shapes = new("--shape")
     {
         HelpName = "NAME=DIMxDIM...",
-        Description = "ONNX sources: full shape of an input with dynamic dimensions, e.g. pixel_values=-1x3x224x224 (a negative dimension is the batch axis, 0 an empty axis). Repeatable.",
+        Description = "ONNX sources: full shape of an input with dynamic dimensions, e.g. pixel_values=-1x3x224x224 (a negative dimension is the batch axis, 0 an empty axis); opens the file with the generic ONNX importer (without it, a model family's own ONNX importer such as Silero VAD is picked when it matches). Repeatable.",
         DefaultValueFactory = _ => [],
     };
 
     private readonly Option<bool> _dropArtifacts = new("--drop-artifacts")
     {
         Description = ".slm sources: do not copy the source's precompiled artifact sets (by default they are kept; code entries are content addressed and stay valid).",
+    };
+
+    private readonly Option<bool> _noPaired = new("--no-paired")
+    {
+        Description = "Write only the model itself: without this, the separate models that belong to it (the talker and token2wav of a Qwen2.5-Omni folder, "
+            + "the TTS and token2wav set beside a MiniCPM-o GGUF) are written beside the package as <dst name>.speech-generator.slm / .speech-decoder.slm, "
+            + "so the package keeps its own voice.",
     };
 
     public ConvertCommand(SampleRuntime runtime)
@@ -67,6 +74,7 @@ internal sealed class ConvertCommand
         command.Options.Add(_mmproj);
         command.Options.Add(_shapes);
         command.Options.Add(_dropArtifacts);
+        command.Options.Add(_noPaired);
         command.SetAction(CommandRunner.Guard((parseResult, _) =>
         {
             new ConvertRunner(_runtime, Console.Out).Run(Read(parseResult));
@@ -103,6 +111,7 @@ internal sealed class ConvertCommand
             parseResult.GetValue(_context),
             parseResult.GetValue(_mmproj),
             shapes,
-            !parseResult.GetValue(_dropArtifacts));
+            !parseResult.GetValue(_dropArtifacts),
+            !parseResult.GetValue(_noPaired));
     }
 }

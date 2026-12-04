@@ -17,6 +17,12 @@ internal sealed class ChatAnswerStream
     private int _read;
     private bool _complete;
     private bool _failed;
+    /// <summary>When the reader took its first chunk (a <see cref="System.Diagnostics.Stopwatch"/> timestamp; 0 before).</summary>
+    private long _firstTaken;
+    /// <summary>Whether the reader waits in <see cref="TryNext"/> for rows that are not final yet.</summary>
+    private bool _waiting;
+    /// <summary>Whether the reader called <see cref="HoldGeneration"/>.</summary>
+    private bool _held;
     private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>
@@ -46,6 +52,32 @@ internal sealed class ChatAnswerStream
             {
                 return _tokens[.._count];
             }
+        }
+    }
+
+    /// <summary>
+    /// The reader has what its first audio needs (MiniCPM-o: the speech tokens of token2wav's first chunk) and asks the language model to yield the device
+    /// until that audio is out (#1424, <see cref="IHiddenStateSink.HoldsGeneration"/>), also while it waits for the next text chunk.
+    /// </summary>
+    public void HoldGeneration()
+    {
+        lock (_gate)
+        {
+            _held = true;
+        }
+    }
+
+    /// <summary>
+    /// Whether the reader asks the language model to yield the device now (#1424): it took its first chunk and is working on what it took (not waiting for
+    /// more rows), or it called <see cref="HoldGeneration"/>; and the request is still running.
+    /// </summary>
+    /// <param name="since">When the reader took its first chunk (a <see cref="System.Diagnostics.Stopwatch"/> timestamp), the start of the hold.</param>
+    public bool Holds(out long since)
+    {
+        lock (_gate)
+        {
+            since = _firstTaken;
+            return _firstTaken != 0 && !_complete && (_held || !_waiting);
         }
     }
 
@@ -150,6 +182,7 @@ internal sealed class ChatAnswerStream
             Task changed;
             lock (_gate)
             {
+                _waiting = false;
                 if (_failed || _read < 0)
                 {
                     break;
@@ -162,13 +195,31 @@ internal sealed class ChatAnswerStream
                     tokens = _tokens[_read..(_read + take)];
                     hidden = _hidden[(_read * _width)..((_read + take) * _width)];
                     _read = last ? -1 : _read + take;
+                    if (_firstTaken == 0)
+                    {
+                        _firstTaken = System.Diagnostics.Stopwatch.GetTimestamp();
+                    }
+
                     return true;
                 }
 
+                _waiting = true;
                 changed = _changed.Task;
             }
 
-            changed.Wait(cancellationToken);
+            try
+            {
+                changed.Wait(cancellationToken);
+            }
+            catch
+            {
+                lock (_gate)
+                {
+                    _waiting = false;
+                }
+
+                throw;
+            }
         }
 
         tokens = [];

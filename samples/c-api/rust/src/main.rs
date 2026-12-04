@@ -104,7 +104,19 @@ fn chat_request(messages: &[sharplight_chat_message]) -> sharplight_chat_request
         min_p: 0.0,
         repetition_penalty: 1.0,
         timeout_ms: 0,
-        reserved: 0,
+        message_size: std::mem::size_of::<sharplight_chat_message>() as u32,
+        tools: ptr::null(),
+        tool_count: 0,
+        tool_choice: 0,
+        stop_count: 0,
+        tool_choice_function: ptr::null(),
+        stop: ptr::null(),
+        presence_penalty: 0.0,
+        frequency_penalty: 0.0,
+        logit_bias: ptr::null(),
+        logit_bias_count: 0,
+        on_audio: None,
+        voice: std::ptr::null(),
         seed: 0,
         cancellation: ptr::null_mut(),
         on_text: None,
@@ -178,8 +190,8 @@ fn run(model_path: &str, device: Option<&str>, speech: Option<(&str, &str)>) -> 
         let (system, user) = (c"You are a geography assistant.", c"What is the capital of France?");
         let (system_role, user_role) = (c"system", c"user");
         let messages = [
-            sharplight_chat_message { role: system_role.as_ptr(), content: system.as_ptr() },
-            sharplight_chat_message { role: user_role.as_ptr(), content: user.as_ptr() },
+            sharplight_chat_message::text(system_role.as_ptr(), system.as_ptr()),
+            sharplight_chat_message::text(user_role.as_ptr(), user.as_ptr()),
         ];
         let schema = c"{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"},\"country\":{\"type\":\"string\"}},\"required\":[\"city\",\"country\"]}";
         let mut request = chat_request(&messages);
@@ -203,7 +215,7 @@ fn run(model_path: &str, device: Option<&str>, speech: Option<(&str, &str)>) -> 
 
         // 2. A streamed answer, cancelled from the text callback.
         let story = c"Tell me a long story about a lighthouse.";
-        let messages = [sharplight_chat_message { role: user_role.as_ptr(), content: story.as_ptr() }];
+        let messages = [sharplight_chat_message::text(user_role.as_ptr(), story.as_ptr())];
         let mut stream = Stream { pieces: 0, cancellation: ptr::null_mut() };
         check("cancellation", sharplight_cancellation_create(&mut stream.cancellation, &mut error), error)?;
         let mut request = chat_request(&messages);

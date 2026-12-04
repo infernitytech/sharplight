@@ -99,10 +99,83 @@ pub struct sharplight_load_options {
 }
 
 #[repr(C)]
+pub struct sharplight_chat_part {
+    pub type_: u32,
+    pub channels: u32,
+    pub text: *const c_char,
+    pub data: *const c_void,
+    pub data_size: usize,
+    pub format: *const c_char,
+    pub samples: *const f32,
+    pub frames: usize,
+    pub sample_rate: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+pub struct sharplight_tool_call {
+    pub id: *const c_char,
+    pub name: *const c_char,
+    pub arguments: *const c_char,
+}
+
+#[repr(C)]
 pub struct sharplight_chat_message {
     pub role: *const c_char,
     pub content: *const c_char,
+    pub parts: *const sharplight_chat_part,
+    pub part_count: usize,
+    pub tool_calls: *const sharplight_tool_call,
+    pub tool_call_count: usize,
+    pub tool_call_id: *const c_char,
+    pub name: *const c_char,
+    pub reasoning: *const c_char,
 }
+
+impl sharplight_chat_message {
+    /// A text message (the other fields NULL / 0).
+    pub fn text(role: *const c_char, content: *const c_char) -> Self {
+        sharplight_chat_message {
+            role,
+            content,
+            parts: std::ptr::null(),
+            part_count: 0,
+            tool_calls: std::ptr::null(),
+            tool_call_count: 0,
+            tool_call_id: std::ptr::null(),
+            name: std::ptr::null(),
+            reasoning: std::ptr::null(),
+        }
+    }
+}
+
+#[repr(C)]
+pub struct sharplight_tool {
+    pub name: *const c_char,
+    pub description: *const c_char,
+    pub parameters: *const c_char,
+    pub flags: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+pub struct sharplight_logit_bias {
+    pub token: i32,
+    pub bias: f32,
+}
+
+#[repr(C)]
+pub struct sharplight_audio_chunk {
+    pub struct_size: u32,
+    pub channels: u32,
+    pub frames: usize,
+    pub start_ms: f64,
+    pub samples: *const f32,
+    pub sample_rate: u32,
+    pub reserved: u32,
+}
+
+pub type sharplight_audio_callback = Option<unsafe extern "C" fn(user_data: *mut c_void, chunk: *const sharplight_audio_chunk)>;
 
 pub type sharplight_text_callback = Option<unsafe extern "C" fn(user_data: *mut c_void, text: *const c_char)>;
 
@@ -124,7 +197,20 @@ pub struct sharplight_chat_request {
     pub min_p: f32,
     pub repetition_penalty: f32,
     pub timeout_ms: u32,
-    pub reserved: u32,
+    pub message_size: u32,
+    pub tools: *const sharplight_tool,
+    pub tool_count: usize,
+    pub tool_choice: u32,
+    pub stop_count: u32,
+    pub tool_choice_function: *const c_char,
+    pub stop: *const *const c_char,
+    pub presence_penalty: f32,
+    pub frequency_penalty: f32,
+    pub logit_bias: *const sharplight_logit_bias,
+    pub logit_bias_count: usize,
+    /// A spoken answer in the model's own voice (#1500); None = text only.
+    pub on_audio: sharplight_audio_callback,
+    pub voice: *const c_char,
 }
 
 #[repr(C)]
@@ -140,7 +226,9 @@ pub struct sharplight_chat_result {
     pub prompt_tokens: u32,
     pub cached_tokens: u32,
     pub generated_tokens: u32,
-    pub reserved: u32,
+    pub tool_call_size: u32,
+    pub tool_calls: *const sharplight_tool_call,
+    pub tool_call_count: usize,
 }
 
 #[repr(C)]
