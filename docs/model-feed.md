@@ -87,6 +87,9 @@ channels; installed copies keep working) with Gemma 4 E2B / E4B / 12B / 26B-A4B 
 3B / 8B / 14B, Whisper tiny / base / small (and their English-only models), large-v3, large-v3-turbo, Distil-Whisper large-v3.5, and
 Silero VAD (Whisper's dependency). Mistral Small 4, DeepSeek-V4.1-Flash and DeepSeek-V4.1 are not in it: their packages (240-510 GB)
 exceed the feed runner's disk, and DeepSeek-V4.1 is not public on the Hub.
+Qwen3 0.6B and 1.7B (Q8_0, Q4_K_M; #1459) were added afterwards as the feed's smallest chat models: with Ministral 3 3B Q4_K_M
+(~4.3 GB with a 4,096-token context) the smallest, Studio's starter flow (3 GiB CPU cap) offered no chat model on machines without a
+usable GPU. Their packages need 1.6-3.1 GB with one 4,096-token slot ([benchmarks/1459.md](benchmarks/1459.md)).
 
 ## Quality checks
 
