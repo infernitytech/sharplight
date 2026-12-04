@@ -128,7 +128,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   compile falls back to a SIMT form that gave NaN outputs during #1310's development (not investigated).
   `moe_gemm_cm` on tensor operations (#855, `MOE_TM`, benchmarks §337): 32-item tiles on 4 SIMD-groups, 64-item tiles on 8 (the routing's
   usual tile choice). The simdgroup form (#892, benchmarks §339) stages contiguous 8x8 fragments (`MOE_LAYOUT 2`) and runs 32 x 128 or, from
-  160 items per expert, 64 x 64 tiles on 4 SIMD-groups (16 accumulators each; `CoopMoeLayout`, `SmallFragmentMoeTile`). The store scatters the destination cooperative tensor by element coordinates
+  160 items per expert, 64 x 64 tiles on 4 SIMD-groups (16 accumulators each; `CoopMoeLayout`, `SmallFragmentMoeTile`). Epilogues (#1141): the dual
+  gate / up form (`DUAL`, tensor-op form only) puts 64 rows of each matrix in the 128-row B tile and runs two `matmul2d` with one descriptor,
+  so a thread's element i is the same (row, column) in both; the epilogue stores call the generated matmul.slang sources (`MOE_EPI` /
+  `MOE_EPI1`, footer swapped to moe.slang by `MoeLibrarySource`) at the coordinates of `sl_moe_tm_coord`. The prelude defines every helper
+  in every tensor-op kernel, so tests look for calls (`sl_moe_tm_step2<`), not names. The store scatters the destination cooperative tensor by element coordinates
   (`is_valid_element` / `get_multidimensional_index`; there is no `get_mask` despite the MPP header comment). MSL compile errors of a rejected
   kernel are cut to their first line in the fallback notice: compile the `SHARPLIGHT_DUMP_KERNELS` `.metal` file with a few lines of Swift
   (`MTLDevice.makeLibrary(source:options:)`, language 4.0) to see them all; the CommandLineTools have no `metal` compiler.

@@ -918,6 +918,10 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   for 64-item tiles on 8 SIMD-groups (64 x 128, as `gemm_sg`); routings with few items per expert keep 32-item tiles on 4 SIMD-groups.
   OLMoE-1B-7B Q4_K_M on the M6 (benchmarks.md §337): pp512 1.50k → 3.03k tok/s (llama.cpp with its tensor kernels 3.2-3.4k), pp2048
   1.66k → 3.19k (2.8-3.2k); the expert GEMMs themselves ~2.5x. `SHARPLIGHT_MOE_TM=0` keeps the simdgroup matrices.
+  Since #1141 (benchmarks/1141.md) gate and up run as one dual launch (B tile: 64 rows of each matrix, two `matmul2d` per K step) that stores
+  the generated SiLU·Mul epilogue, and the down projection stores its product times the router weight (`MOE_EPI1`, also in the simdgroup
+  form): pp512 3.26k → 3.65k tok/s (llama.cpp 3.50k), pp2048 3.62k → 4.04k (3.32k). `SHARPLIGHT_MOE_DUAL=0` / `SHARPLIGHT_MOE_BIAS_EPILOGUE=0`
+  keep the separate launches.
 - **Convolutions on tensor operations (`conv_cm` `CONV_TM`, #1139).** With `matrix_tensor_ops` the implicit-GEMM convolution's 8x8 forms
   (f16 products under reduced precision, and the split-f16 form of f32 weights under strict / fast precision) multiply each K step's staged
   weight x im2col tiles with one `matmul2d` (prelude `CTM_PRELUDE` in conv_cm.slang; tiles and staging as `CONV_FRAG8`). The split form runs

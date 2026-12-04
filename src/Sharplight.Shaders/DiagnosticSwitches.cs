@@ -1405,14 +1405,15 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// True when a grouped expert product whose only reader adds the routed experts' bias rows adds them in the grouped GEMM's
-    /// store (<c>SHARPLIGHT_MOE_BIAS_EPILOGUE=0</c>: a separate launch).
+    /// store, and the down projection of an expert sum applies its group (bias rows, router weights) there too (gemm_cm2, and
+    /// <c>moe_gemm_cm</c> since #1141; <c>SHARPLIGHT_MOE_BIAS_EPILOGUE=0</c>: separate launches).
     /// </summary>
     public static bool MoeBiasEpilogue { get; } = IsNotZero("SHARPLIGHT_MOE_BIAS_EPILOGUE");
 
     /// <summary>
     /// Grouped expert GEMMs whose gate / up pairs (products feeding one elementwise group) run as one dual launch that stores the
-    /// group: bit 0 the grouped gemm_cm2, bit 1 the expert-grouped skinny GEMM (<c>SHARPLIGHT_MOE_DUAL=n</c>, default 3; 0: two
-    /// grouped GEMMs and the group's launch).
+    /// group: bit 0 the grouped gemm_cm2 (and Metal's <c>moe_gemm_cm</c> on tensor operations, #1141), bit 1 the expert-grouped skinny GEMM
+    /// (<c>SHARPLIGHT_MOE_DUAL=n</c>, default 3; 0: two grouped GEMMs and the group's launch).
     /// </summary>
     public static int MoeDual { get; } = ReadInt("SHARPLIGHT_MOE_DUAL") ?? 3;
 
