@@ -96,6 +96,11 @@ internal sealed class TextEmbedderClient : ITextEmbedder
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
 
+    /// <inheritdoc/>
+    /// <remarks>Embeds one short text (#1468): the first run of the embed graph (CPU weight pages, host code paths, GPU pipelines) happens at load.</remarks>
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+        => EmbedAsync(["warm-up"], null, cancellationToken);
+
     public ITokenizer Tokenizer => _tokenizer;
 
     /// <summary>

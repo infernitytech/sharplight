@@ -76,6 +76,11 @@ internal sealed class TextClassifierClient : ITextClassifier, IZeroShotTextClass
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
 
+    /// <inheritdoc/>
+    /// <remarks>Classifies one short text (#1468): the first run of the graph happens at load.</remarks>
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+        => ClassifyAsync(["warm-up"], null, cancellationToken);
+
     /// <summary>The model input of one text.</summary>
     internal PackedSequence Encode(string text, bool truncate)
     {

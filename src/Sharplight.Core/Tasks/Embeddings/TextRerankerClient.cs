@@ -71,6 +71,11 @@ internal sealed class TextRerankerClient : ITextReranker
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
 
+    /// <inheritdoc/>
+    /// <remarks>Scores one short pair (#1468): the first run of the graph happens at load.</remarks>
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+        => RerankAsync("warm-up", ["warm-up"], null, cancellationToken);
+
     /// <summary>The model input of one (query, document) pair.</summary>
     internal PackedSequence Encode(string query, string document, TextRerankingOptions? options = null)
     {

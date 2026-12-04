@@ -88,6 +88,11 @@ internal sealed class MultiVectorEmbedderClient : IMultiVectorEmbedder, ITextRer
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
 
+    /// <inheritdoc/>
+    /// <remarks>Embeds one short text (#1468): the first run of the graph happens at load.</remarks>
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+        => EmbedAsync(["warm-up"], null, cancellationToken);
+
     public ITokenizer Tokenizer => _tokenizer;
 
     /// <summary>Token ids of one query or document as the model sees it (marker, special tokens, truncation, query expansion).</summary>
