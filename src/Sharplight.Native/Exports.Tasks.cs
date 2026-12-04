@@ -62,6 +62,7 @@ internal static unsafe partial class Exports
                 Truncate = (read.Flags & EmbedNoTruncate) == 0,
             };
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = (nint)e.OnTask<ITextEmbedder, nint>(m, ModelKinds.TextEmbedding, cancellation, (embedder, token) =>
             {
                 if (embedding.Dimensions > embedder.Dimensions)
@@ -69,8 +70,8 @@ internal static unsafe partial class Exports
                     throw NativeApiException.InvalidArgument($"options.dimensions {embedding.Dimensions} is more than the model's {embedder.Dimensions}.");
                 }
 
-                var embeddings = embedder.EmbedAsync(inputs, embedding, token).GetAwaiter().GetResult();
-                return (nint)NativeTaskResults.Embedding(embeddings, Stopwatch.GetElapsedTime(started));
+                using var embeddings = embedder.EmbedAsync(inputs, embedding, token).GetAwaiter().GetResult();
+                return (nint)NativeTaskResults.Embedding(embeddings, Stopwatch.GetElapsedTime(started), output);
             }));
         });
     }
@@ -155,8 +156,9 @@ internal static unsafe partial class Exports
             var read = options == null ? default : ReadSized<NativeSpeechOptions>(options, *(uint*)options, "sharplight_speech_options");
             var speech = SpeechOptions(read);
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = e.OnTask<ISpeechSynthesizer, nint>(m, ModelKinds.SpeechSynthesis, cancellation, (synthesizer, token)
-                => (nint)NativeSpeechSynthesis.Run(synthesizer, words, speech, read.OnAudio, read.UserData, started, token)));
+                => (nint)NativeSpeechSynthesis.Run(synthesizer, words, speech, read.OnAudio, read.UserData, started, output, token)));
         });
     }
 

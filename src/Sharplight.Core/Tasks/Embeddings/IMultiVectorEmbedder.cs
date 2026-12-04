@@ -16,8 +16,9 @@ namespace Sharplight.Embeddings;
 /// <code>
 /// services.AddMultiVectorEmbedder(o => { o.ModelPath = "colbertv2.0"; o.Devices = [slot]; });
 /// var colbert = provider.GetRequiredService&lt;IMultiVectorEmbedder&gt;();
-/// var docs = await colbert.EmbedAsync(["Paris is the capital of France.", "Berlin is the capital of Germany."]);
-/// var query = (await colbert.EmbedAsync(["capital of France"], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query })).Embeddings[0];
+/// using var docs = await colbert.EmbedAsync(["Paris is the capital of France.", "Berlin is the capital of Germany."]);
+/// using var queries = await colbert.EmbedAsync(["capital of France"], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query });
+/// var query = queries.Embeddings[0];
 /// float best = docs.Embeddings.Max(d => LateInteraction.MaxSim(query, d));
 /// </code>
 /// </example>
@@ -39,6 +40,6 @@ public interface IMultiVectorEmbedder : ITaskClient
     /// <param name="texts">The queries or documents.</param>
     /// <param name="options">Query or document and truncation, or <see langword="null"/> for documents with the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
-    /// <returns>One multi-vector embedding per text and the token counts.</returns>
+    /// <returns>One multi-vector embedding per text and the token counts; the caller disposes the result (its embeddings own pooled buffers).</returns>
     public Task<MultiVectorEmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
 }

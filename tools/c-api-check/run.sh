@@ -68,6 +68,8 @@
 # Plan-fit and a failing load run on a GGUF header fixture of the repository.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+# Every out parameter of the header states its ownership (#1518).
+python3 tools/c-api-check/check-ownership.py
 source tools/aot-check/publish.sh
 rid="${RID:-linux-x64}"
 # nvrtc: the CUDA runtime compiler next to the library (linux-x64 / win-x64 only, #1120).

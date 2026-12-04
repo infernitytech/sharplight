@@ -131,7 +131,7 @@ public sealed class RdmaSegmentTransport : ISegmentTransport
                     throw new IOException($"Cannot connect to segment worker {name} over RDMA: {why} (AllowTcpFallback is off).");
                 }
 
-                return new StreamSegmentConnection(stream, owner: null, name, _options.Bootstrap.MaxFrameBytes);
+                return new StreamSegmentConnection(stream, owner: null, name, _options.Bootstrap.MaxFrameBytes, _options.Bootstrap.BufferPool);
             }
 
             if (remote.SlotBytes < FrameHeader.Size + 1 || remote.ReceiveSlots < 1)

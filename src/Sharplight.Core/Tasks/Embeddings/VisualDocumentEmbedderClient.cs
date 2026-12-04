@@ -124,7 +124,7 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
         cancellationToken.ThrowIfCancellationRequested();
         bool query = options?.InputType == EmbeddingInputType.Query;
         var seqs = texts.Select(t => new PackedSequence(Tokenize(t, query, options))).ToList();
-        return BackgroundCompute.RunAsync(_gate, () => Result(seqs, _runner.Run(seqs)), cancellationToken);
+        return BackgroundCompute.RunAsync(_gate, () => Result(seqs), cancellationToken);
     }
 
     public Task<MultiVectorEmbeddingResult> EmbedImagesAsync(IReadOnlyList<RgbImage> images, CancellationToken cancellationToken = default)
@@ -147,39 +147,52 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
         var counts = new List<int>(images.Count);
         var batch = new List<PackedSequence>();
         int rows = 0;
-        foreach (var image in images)
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var preprocessed = _vision.Preprocess(image);
-            var context = new MultimodalContext(_model.Definition, LookupToken) { EncodeText = text => _tokenizer.Encode(text, addSpecial: false, parseSpecial: false) };
-            var prompt = _multimodal.Assemble(context, _imagePrompt, [preprocessed], 0);
-            if (prompt.Length > _runner.MaxBatchTokens)
+            foreach (var image in images)
             {
-                throw new ArgumentException($"The image takes {prompt.Length} rows; at most {_runner.MaxBatchTokens} fit one batch (MaxBatchTokens).", nameof(images));
+                cancellationToken.ThrowIfCancellationRequested();
+                var preprocessed = _vision.Preprocess(image);
+                var context = new MultimodalContext(_model.Definition, LookupToken) { EncodeText = text => _tokenizer.Encode(text, addSpecial: false, parseSpecial: false) };
+                var prompt = _multimodal.Assemble(context, _imagePrompt, [preprocessed], 0);
+                if (prompt.Length > _runner.MaxBatchTokens)
+                {
+                    throw new ArgumentException($"The image takes {prompt.Length} rows; at most {_runner.MaxBatchTokens} fit one batch (MaxBatchTokens).", nameof(images));
+                }
+
+                // One pass per batch of whole images, so only one batch's image rows are held at a time.
+                if (rows + prompt.Length > _runner.MaxBatchTokens)
+                {
+                    Flush();
+                }
+
+                var tokens = new int[prompt.Length];
+                for (int r = 0; r < tokens.Length; r++)
+                {
+                    tokens[r] = prompt.ImageIndex[r] >= 0 ? _imageToken : prompt.Tokens[r];
+                }
+
+                batch.Add(new PackedSequence(tokens, Positions: prompt.Positions, Media: new PackedMedia(_vision.EncodeToArray(preprocessed), prompt.ImageRow)));
+                rows += tokens.Length;
             }
 
-            // One pass per batch of whole images, so only one batch's image rows are held at a time.
-            if (rows + prompt.Length > _runner.MaxBatchTokens)
+            Flush();
+        }
+        catch
+        {
+            foreach (var embedding in embeddings)
             {
-                Flush();
+                embedding.Dispose();
             }
 
-            var tokens = new int[prompt.Length];
-            for (int r = 0; r < tokens.Length; r++)
-            {
-                tokens[r] = prompt.ImageIndex[r] >= 0 ? _imageToken : prompt.Tokens[r];
-            }
-
-            batch.Add(new PackedSequence(tokens, Positions: prompt.Positions, Media: new PackedMedia(_vision.EncodeToArray(preprocessed), prompt.ImageRow)));
-            rows += tokens.Length;
+            throw;
         }
 
-        Flush();
         return new MultiVectorEmbeddingResult(embeddings, counts);
 
         void Flush()
         {
-            var result = Result(batch, _runner.Run(batch));
+            var result = Result(batch);
             embeddings.AddRange(result.Embeddings);
             counts.AddRange(result.TokenCounts);
             batch.Clear();
@@ -191,8 +204,34 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
     private int? LookupToken(string text)
         => _tokenizer.TokenId(text) ?? (_tokenizer.Encode(text, addSpecial: false) is [var id] ? id : null);
 
-    private MultiVectorEmbeddingResult Result(IReadOnlyList<PackedSequence> seqs, float[][] rows)
-        => new([.. rows.Select((r, i) => new MultiVectorEmbedding(r, Dimensions, seqs[i].Tokens))], [.. seqs.Select(s => s.Tokens.Length)]);
+    // Runs seqs into one pooled block (each pass reads its rows straight into it) and hands out one pooled owner per embedding.
+    private MultiVectorEmbeddingResult Result(IReadOnlyList<PackedSequence> seqs)
+    {
+        var pool = _model.BufferPool;
+        var embeddings = new List<MultiVectorEmbedding>(seqs.Count);
+        try
+        {
+            using var block = _runner.Run(seqs, pool);
+            int offset = 0;
+            foreach (var seq in seqs)
+            {
+                int n = _runner.OutputLength(seq);
+                embeddings.Add(new MultiVectorEmbedding(pool.RentCopy<float>(block.Span.Slice(offset, n)), Dimensions, seq.Tokens));
+                offset += n;
+            }
+        }
+        catch
+        {
+            foreach (var embedding in embeddings)
+            {
+                embedding.Dispose();
+            }
+
+            throw;
+        }
+
+        return new MultiVectorEmbeddingResult(embeddings, [.. seqs.Select(s => s.Tokens.Length)]);
+    }
 
     /// <summary>
     /// MaxSim reranking of text documents: <see cref="TextRerankingResult.Logits"/> are the MaxSim scores, <see cref="TextRerankingResult.Scores"/> the same
@@ -207,7 +246,7 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
         List<PackedSequence> seqs = [new(Tokenize(query, query: true, o)), .. documents.Select(d => new PackedSequence(Tokenize(d, query: false, o)))];
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var all = Result(seqs, _runner.Run(seqs));
+            using var all = Result(seqs);
             var q = all.Embeddings[0];
             var logits = all.Embeddings.Skip(1).Select(d => LateInteraction.MaxSim(q, d)).ToArray();
             return new TextRerankingResult([.. logits.Select(l => l / Math.Max(1, q.Count))], logits, [.. all.TokenCounts.Skip(1).Select(c => c + all.TokenCounts[0])]);

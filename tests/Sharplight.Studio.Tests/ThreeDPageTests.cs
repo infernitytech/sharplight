@@ -267,7 +267,7 @@ public sealed class ThreeDPageTests
         cut.AsSpan(0, 64 * 24).Fill(255);
         cut[64 * 24] = 77;   // a soft edge pixel
         string path = services.Directory + "/cutout-chair.png";
-        File.WriteAllBytes(path, PngCodec.EncodeRgba(image, cut));
+        File.WriteAllBytes(path, PngCodec.EncodeRgba(image, cut).ToArray());
         Assert.True(await page.Source.SetFileAsync(path));
         Assert.True(page.Source.HasAlpha);
         Assert.True(page.UsesFileAlpha);
@@ -294,7 +294,7 @@ public sealed class ThreeDPageTests
 
         // An all-opaque RGBA file has no alpha to use: the background model runs as for any photo.
         string opaque = services.Directory + "/opaque.png";
-        File.WriteAllBytes(opaque, PngCodec.EncodeRgba(image, Enumerable.Repeat((byte)255, 64 * 48).ToArray()));
+        File.WriteAllBytes(opaque, PngCodec.EncodeRgba(image, Enumerable.Repeat((byte)255, 64 * 48).ToArray()).ToArray());
         Assert.True(await page.Source.SetFileAsync(opaque));
         Assert.False(page.Source.HasAlpha);
         Assert.True(page.CanUseBackgroundModel);

@@ -93,6 +93,8 @@ internal sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
     public int EmbeddingRows { get; set; } = int.MaxValue;
     public bool BatchesSequences { get; }
     public bool CanTruncate { get; }
+    /// <summary>A batch-invariant decoder's fewest prompt-run rows (<see cref="IBatchDecoder.MinPromptRunRows"/>; default 0: any).</summary>
+    public int MinPromptRunRows { get; set; }
     public Func<IReadOnlyList<int>, int> Next { get; set; }
     /// <summary>Logits of the tokens other than the scripted one (default: all -10); decides what a token mask falls back to.</summary>
     public float[]? Bias { get; set; }

@@ -17,7 +17,7 @@ public sealed class ImagingServicesTests
     public void PngMetadata_RoundTrips_AndTheEngineStillDecodesTheFile()
     {
         var image = FakeImageGenerator.Gradient(16, 12, 1);
-        byte[] png = PngCodec.Encode(image);
+        byte[] png = PngCodec.Encode(image).ToArray();
         byte[] tagged = PngMetadata.Embed(png, [new("Prompt", "a lighthouse"), new("Note", "Größe: 3 – ünïcode ✓")]);
         Assert.True(tagged.Length > png.Length);
         var text = PngMetadata.Read(tagged);

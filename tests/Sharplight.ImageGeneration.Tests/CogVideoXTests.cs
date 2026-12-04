@@ -215,8 +215,8 @@ public sealed class CogVideoXTests
             if (output.Length > 0)
             {
                 Directory.CreateDirectory(output);
-                File.WriteAllBytes(Path.Combine(output, $"cogvideox-{variant}-preview-{k:D2}.png"), PngCodec.Encode(preview[k]));
-                File.WriteAllBytes(Path.Combine(output, $"cogvideox-{variant}-decoded-{k:D2}.png"), PngCodec.Encode(small));
+                File.WriteAllBytes(Path.Combine(output, $"cogvideox-{variant}-preview-{k:D2}.png"), PngCodec.Encode(preview[k]).ToArray());
+                File.WriteAllBytes(Path.Combine(output, $"cogvideox-{variant}-decoded-{k:D2}.png"), PngCodec.Encode(small).ToArray());
             }
         }
 

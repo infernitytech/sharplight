@@ -3,7 +3,12 @@ using System.Text;
 
 namespace Sharplight.Distributed.Protocol;
 
-/// <summary>Reads a frame payload written by <see cref="PayloadWriter"/>; a read past the end throws <see cref="InvalidDataException"/>.</summary>
+/// <summary>
+/// Reads a frame payload written by <see cref="PayloadWriter"/>; a read past the end throws <see cref="InvalidDataException"/>.
+/// <see cref="Bytes"/> and <see cref="Rest"/> are borrowed views of the payload (docs/api/buffers.md, #1516): valid until the message buffer is
+/// released, i.e. until the received <see cref="Transport.Frame"/> is disposed. A caller that keeps the data beyond that copies it, or takes the
+/// frame's owner over (the peer mailbox does).
+/// </summary>
 internal sealed class PayloadReader(ReadOnlyMemory<byte> payload)
 {
     private int _position;
@@ -25,10 +30,10 @@ internal sealed class PayloadReader(ReadOnlyMemory<byte> payload)
 
     public string String() => Encoding.UTF8.GetString(Take(Count()).Span);
 
-    /// <summary>A length-prefixed byte block (a view into the payload).</summary>
+    /// <summary>A length-prefixed byte block: a borrowed view into the payload, valid until the message buffer is released (the frame is disposed).</summary>
     public ReadOnlyMemory<byte> Bytes() => Take(Count());
 
-    /// <summary>The rest of the payload.</summary>
+    /// <summary>The rest of the payload: a borrowed view, valid until the message buffer is released (the frame is disposed).</summary>
     public ReadOnlyMemory<byte> Rest() => Take(payload.Length - _position);
 
     public void Map(IDictionary<string, long> destination)

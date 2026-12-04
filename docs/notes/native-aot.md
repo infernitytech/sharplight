@@ -88,6 +88,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `SHARPLIGHT_SMOKE_EMBED_MODEL` / `_RERANK_MODEL` (Qwen3-0.6B GGUF works for both) / `_CLASSIFY_MODEL` / `_TTS_MODEL` + `_TTS_PROJECTOR`
   (~/models/tts/qwen3-tts-gguf customvoice + its mmproj) on `SHARPLIGHT_SMOKE_TASK_DEVICE`. canary-* GGUFs need a language since #1462 and fail
   the speech smoke step (it passes none); use whisper-tiny there (as CI does).
+  Buffers (#1518, c-api.md "Output buffers"): large result arrays are reserved with `NativeBlock.ReserveOutput` (the host's
+  `sharplight_output_allocator` when the options carry one, else the block); per-call recording copies come from `NativeBuffers.Pool`
+  (`NativeRecording`, disposed by the export). In-process tests of writers and exports: `tests/Sharplight.Native.Tests` (exports are callable
+  through `&Exports.X` function pointers; a stale model handle fails after the arguments are read).
   Text / retrieval tasks (#1490): `Exports.TextTasks.cs` + `NativeTextTaskResults` (entity offsets are converted from UTF-16 to UTF-8 byte
   offsets of the input). These kinds load from `.slm` only: convert with `samples/Sharplight.Convert` (`sharplight-convert convert <hf dir>
   <out.slm>`; ~2-7 s each on CPU) — answerai-colbert-small-v1, splade-ettin-encoder-17m-gooaq, DeBERTa-v3-base-mnli-fever-anli,

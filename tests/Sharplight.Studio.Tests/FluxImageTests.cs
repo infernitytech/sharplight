@@ -63,7 +63,7 @@ public sealed class FluxImageTests
         if (output.Length > 0)
         {
             Directory.CreateDirectory(output);
-            File.WriteAllBytes(Path.Combine(output, "flux-schnell-studio-512.png"), PngCodec.Encode(image));
+            File.WriteAllBytes(Path.Combine(output, "flux-schnell-studio-512.png"), PngCodec.Encode(image).ToArray());
         }
     }
 

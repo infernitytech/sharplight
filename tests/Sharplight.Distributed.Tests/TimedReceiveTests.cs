@@ -43,6 +43,8 @@ public sealed class TimedReceiveTests
 
         public string RemoteName => "silent";
 
+        public BufferPool Pool => BufferPool.Shared;
+
         public void Send(FrameKind kind, uint requestId, ReadOnlySpan<byte> payload)
         {
         }

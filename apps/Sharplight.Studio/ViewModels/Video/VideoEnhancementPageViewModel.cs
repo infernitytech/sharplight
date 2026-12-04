@@ -268,7 +268,7 @@ internal sealed partial class VideoEnhancementPageViewModel : InferencePageViewM
     {
         await foreach (VideoFrame frame in decoder.ReadFramesAsync(path, new VideoDecodeOptions { MaxFrames = 1 }).ConfigureAwait(false))
         {
-            return frame.ToImage();
+            return frame.DetachImage();
         }
 
         return null;

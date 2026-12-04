@@ -55,6 +55,9 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
     /// </summary>
     internal SharplightRequestFeature? Usage { get; init; }
 
+    /// <summary>The pool of the session's receive / message / PCM buffers (the request's <see cref="ServerBuffers.Pool"/>).</summary>
+    internal BufferPool BufferPool { get; init; } = BufferPool.Shared;
+
     /// <summary>How often the session reports its audio to the request's <see cref="ILiveAudioBudget"/> (<see cref="AudioApiOptions.LiveAudioReportInterval"/>).</summary>
     internal TimeSpan AudioReportInterval { get; init; } = TimeSpan.FromSeconds(1);
 
@@ -185,17 +188,17 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
 
     private async Task ReceiveAsync(CancellationTokenSource stop)
     {
-        var buffer = new byte[64 * 1024];
-        using var message = new MemoryStream();
+        // The message is received straight into a pooled writer that the session reuses (#1517).
+        using var message = new PooledBufferWriter<byte>(BufferPool);
         try
         {
             while (true)
             {
-                message.SetLength(0);
-                WebSocketReceiveResult received;
+                message.Clear();
+                ValueWebSocketReceiveResult received;
                 do
                 {
-                    received = await socket.ReceiveAsync(buffer, stop.Token);
+                    received = await socket.ReceiveAsync(message.GetMemory(64 * 1024), stop.Token);
                     if (received.MessageType == WebSocketMessageType.Close)
                     {
                         // A close before the input ended abandons the session; after it, it is the reply to the server's close (or an early goodbye).
@@ -208,8 +211,8 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
                         return;
                     }
 
-                    message.Write(buffer, 0, received.Count);
-                    if (message.Length > MaxMessageBytes)
+                    message.Advance(received.Count);
+                    if (message.WrittenCount > MaxMessageBytes)
                     {
                         await TrySendErrorAsync("invalid_request_error", $"A message is larger than {MaxMessageBytes} bytes.", "message_too_large");
                         await CloseAsync(WebSocketCloseStatus.MessageTooBig, "message too large");
@@ -221,11 +224,11 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
 
                 if (received.MessageType == WebSocketMessageType.Binary)
                 {
-                    await AppendAsync(message.GetBuffer().AsSpan(0, (int)message.Length).ToArray(), stop.Token);
+                    await AppendAsync(message.WrittenMemory, stop.Token);
                 }
                 else
                 {
-                    await HandleJsonAsync(message.GetBuffer().AsMemory(0, (int)message.Length), stop.Token);
+                    await HandleJsonAsync(message.WrittenMemory, stop.Token);
                 }
             }
         }
@@ -279,7 +282,7 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
         }
     }
 
-    private async Task AppendAsync(byte[] bytes, CancellationToken cancellationToken)
+    private async Task AppendAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken)
     {
         if (Volatile.Read(ref _quotaExceeded) != 0)
         {
@@ -293,7 +296,7 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
             return;
         }
 
-        var samples = _decoder.Decode(bytes);
+        var samples = _decoder.Decode(bytes.Span);
         if (samples.Length > 0)
         {
             OnAudio();
@@ -314,9 +317,9 @@ internal abstract class RealtimeAudioSession(WebSocket socket, AudioConversation
         => await SendRawAsync(Encoding.UTF8.GetBytes(HttpJson.ToJson(message)), WebSocketMessageType.Text, cancellationToken);
 
     /// <summary>Sends a binary message.</summary>
-    protected async Task SendBinaryAsync(byte[] bytes, CancellationToken cancellationToken) => await SendRawAsync(bytes, WebSocketMessageType.Binary, cancellationToken);
+    protected async Task SendBinaryAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken) => await SendRawAsync(bytes, WebSocketMessageType.Binary, cancellationToken);
 
-    private async Task SendRawAsync(byte[] bytes, WebSocketMessageType type, CancellationToken cancellationToken)
+    private async Task SendRawAsync(ReadOnlyMemory<byte> bytes, WebSocketMessageType type, CancellationToken cancellationToken)
     {
         await _send.WaitAsync(cancellationToken);
         try

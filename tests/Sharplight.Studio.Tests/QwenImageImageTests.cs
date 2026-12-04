@@ -69,7 +69,7 @@ public sealed class QwenImageImageTests
         if (output.Length > 0)
         {
             Directory.CreateDirectory(output);
-            File.WriteAllBytes(Path.Combine(output, "qwen-image-studio-512.png"), PngCodec.Encode(image));
+            File.WriteAllBytes(Path.Combine(output, "qwen-image-studio-512.png"), PngCodec.Encode(image).ToArray());
         }
     }
 

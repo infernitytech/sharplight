@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using Sharplight.Graph;
 using Sharplight.Models;
@@ -89,134 +90,238 @@ internal sealed class PackedBatchRunner : IDisposable
         _seqBuf = new int[maxSequences * 2];
     }
 
+    /// <summary>Floats of <paramref name="sequence"/>'s output: <see cref="OutputWidth"/>, or tokens × width for per-token graphs.</summary>
+    public int OutputLength(PackedSequence sequence) => (_perToken ? sequence.Tokens.Length : 1) * OutputWidth;
+
+    /// <summary>Floats of all outputs of <paramref name="sequences"/>, back to back (the length <see cref="Run(IReadOnlyList{PackedSequence}, Span{float})"/> writes).</summary>
+    /// <exception cref="ArgumentException">The outputs do not fit one array.</exception>
+    public int OutputLength(IReadOnlyList<PackedSequence> sequences)
+    {
+        long n = 0;
+        foreach (var s in sequences)
+        {
+            n += OutputLength(s);
+        }
+
+        return n <= Array.MaxLength ? (int)n : throw new ArgumentException($"The batch's outputs ({n} floats) do not fit one buffer; embed fewer inputs per call.", nameof(sequences));
+    }
+
     /// <summary>
     /// Runs all sequences and returns one output per sequence (<see cref="OutputWidth"/> floats, or tokens × width for per-token
-    /// graphs). Every sequence must be non-empty and fit <see cref="MaxBatchTokens"/>.
+    /// graphs). Every sequence must be non-empty and fit <see cref="MaxBatchTokens"/>. Allocates one array per sequence; the hot paths
+    /// write into a pooled block instead (<see cref="Run(IReadOnlyList{PackedSequence}, Span{float})"/>).
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">A token id is negative or not below <see cref="EmbeddingRows"/> (checked before any pass runs).</exception>
     public float[][] Run(IReadOnlyList<PackedSequence> sequences)
     {
-        foreach (var sequence in sequences)
-        {
-            TokenEmbeddingRows.Check(sequence.Tokens, EmbeddingRows, nameof(sequences));
-        }
-
+        Check(sequences);
         var results = new float[sequences.Count][];
         int i = 0;
         while (i < sequences.Count)
         {
             int start = i;
-            int rows = 0;
-            while (i < sequences.Count && i - start < MaxBatchSequences)
+            int rows = NextBatch(sequences, ref i);
+            int count = i - start;
+            int n = (_perToken ? rows : count) * OutputWidth;
+            var scratch = ArrayPool<float>.Shared.Rent(n);
+            try
             {
-                int len = sequences[i].Tokens.Length;
-                if (len == 0)
+                RunBatch(sequences, start, count, rows, scratch.AsSpan(0, n));
+                int offset = 0;
+                for (int s = start; s < i; s++)
                 {
-                    throw new ArgumentException($"Sequence {i} is empty.");
+                    int len = OutputLength(sequences[s]);
+                    results[s] = scratch.AsSpan(offset, len).ToArray();
+                    offset += len;
                 }
-
-                if (len > MaxBatchTokens)
-                {
-                    throw new ArgumentException($"Sequence {i} has {len} tokens; at most {MaxBatchTokens} fit one batch.");
-                }
-
-                if (rows + len > MaxBatchTokens)
-                {
-                    break;
-                }
-
-                rows += len;
-                i++;
             }
-            RunBatch(sequences, start, i - start, rows, results);
+            finally
+            {
+                ArrayPool<float>.Shared.Return(scratch);
+            }
         }
+
         return results;
     }
 
-    private void RunBatch(IReadOnlyList<PackedSequence> seqs, int first, int count, int rows, float[][] results)
+    /// <summary>
+    /// Runs all sequences and writes their outputs back to back into <paramref name="destination"/> (sequence i's
+    /// <see cref="OutputLength(PackedSequence)"/> floats follow those of sequence i - 1): each forward pass reads its output rows straight into
+    /// the destination, so nothing is allocated per sequence. Every sequence must be non-empty and fit <see cref="MaxBatchTokens"/>.
+    /// </summary>
+    /// <param name="sequences">The inputs.</param>
+    /// <param name="destination">Exactly <see cref="OutputLength(IReadOnlyList{PackedSequence})"/> floats.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A token id is negative or not below <see cref="EmbeddingRows"/> (checked before any pass runs).</exception>
+    /// <exception cref="ArgumentException"><paramref name="destination"/> has the wrong length.</exception>
+    public void Run(IReadOnlyList<PackedSequence> sequences, Span<float> destination)
+    {
+        Check(sequences);
+        int total = OutputLength(sequences);
+        if (destination.Length != total)
+        {
+            throw new ArgumentException($"The destination holds {destination.Length} floats; the outputs take {total}.", nameof(destination));
+        }
+
+        int i = 0;
+        int offset = 0;
+        while (i < sequences.Count)
+        {
+            int start = i;
+            int rows = NextBatch(sequences, ref i);
+            int count = i - start;
+            int n = (_perToken ? rows : count) * OutputWidth;
+            RunBatch(sequences, start, count, rows, destination.Slice(offset, n));
+            offset += n;
+        }
+    }
+
+    /// <summary>Runs all sequences into a block rented from <paramref name="pool"/> (<see cref="Run(IReadOnlyList{PackedSequence}, Span{float})"/>); the caller owns it.</summary>
+    public PooledBuffer<float> Run(IReadOnlyList<PackedSequence> sequences, BufferPool pool)
+    {
+        var block = pool.Rent<float>(OutputLength(sequences));
+        try
+        {
+            Run(sequences, block.Span);
+            return block;
+        }
+        catch
+        {
+            block.Dispose();
+            throw;
+        }
+    }
+
+    private void Check(IReadOnlyList<PackedSequence> sequences)
+    {
+        foreach (var sequence in sequences)
+        {
+            TokenEmbeddingRows.Check(sequence.Tokens, EmbeddingRows, nameof(sequences));
+        }
+    }
+
+    // Advances i past the sequences of the next batch and returns its rows.
+    private int NextBatch(IReadOnlyList<PackedSequence> sequences, ref int i)
+    {
+        int start = i;
+        int rows = 0;
+        while (i < sequences.Count && i - start < MaxBatchSequences)
+        {
+            int len = sequences[i].Tokens.Length;
+            if (len == 0)
+            {
+                throw new ArgumentException($"Sequence {i} is empty.");
+            }
+
+            if (len > MaxBatchTokens)
+            {
+                throw new ArgumentException($"Sequence {i} has {len} tokens; at most {MaxBatchTokens} fit one batch.");
+            }
+
+            if (rows + len > MaxBatchTokens)
+            {
+                break;
+            }
+
+            rows += len;
+            i++;
+        }
+
+        return rows;
+    }
+
+    // Runs one batch and reads its output rows (sequence order, back to back) into output.
+    private void RunBatch(IReadOnlyList<PackedSequence> seqs, int first, int count, int rows, Span<float> output)
     {
         int r = 0;
         float[]? media = null;
         float[]? mask = null;
         int width = 0;
-        if (_media is not null)
+        int mediaLength = 0;
+        try
         {
-            // Text rows keep mask 0 and zero media rows.
-            width = (int)_media.Shape[-1].Fixed;
-            media = new float[(long)rows * width];
-            mask = new float[rows];
-        }
-
-        for (int s = 0; s < count; s++)
-        {
-            var seq = seqs[first + s];
-            int len = seq.Tokens.Length;
-            _seqBuf[s * 2] = r;
-            _seqBuf[s * 2 + 1] = len;
-            int attend = seq.AttendRows > 0 ? Math.Min(seq.AttendRows, len) : len;
-            for (int t = 0; t < len; t++)
+            if (_media is not null)
             {
-                _tokBuf[r + t] = seq.Tokens[t];
-                if (seq.Positions is { } positions)
-                {
-                    positions.AsSpan(t * _axes, _axes).CopyTo(_posBuf.AsSpan((r + t) * _axes, _axes));
-                }
-                else
-                {
-                    // Text: the same position on every M-RoPE text axis, zero on the fourth.
-                    _posBuf.AsSpan((r + t) * _axes, _axes).Clear();
-                    _posBuf.AsSpan((r + t) * _axes, Math.Min(_axes, 3)).Fill(t);
-                }
-
-                _typeBuf[r + t] = seq.TokenTypes is { } tt ? tt[t] : 0;
-                _rowBuf[(r + t) * 2] = r;
-                _rowBuf[(r + t) * 2 + 1] = attend;
+                // Text rows keep mask 0 and zero media rows.
+                width = (int)_media.Shape[-1].Fixed;
+                mediaLength = checked(rows * width);
+                media = ArrayPool<float>.Shared.Rent(mediaLength);
+                mask = ArrayPool<float>.Shared.Rent(rows);
+                media.AsSpan(0, mediaLength).Clear();
+                mask.AsSpan(0, rows).Clear();
             }
 
-            if (seq.Media is { } image)
+            for (int s = 0; s < count; s++)
             {
-                if (media is null)
-                {
-                    throw new NotSupportedException("The graph takes no media rows.");
-                }
-
+                var seq = seqs[first + s];
+                int len = seq.Tokens.Length;
+                _seqBuf[s * 2] = r;
+                _seqBuf[s * 2 + 1] = len;
+                int attend = seq.AttendRows > 0 ? Math.Min(seq.AttendRows, len) : len;
                 for (int t = 0; t < len; t++)
                 {
-                    if (image.Rows[t] is >= 0 and var row)
+                    _tokBuf[r + t] = seq.Tokens[t];
+                    if (seq.Positions is { } positions)
                     {
-                        mask![r + t] = 1;
-                        image.Embeddings.AsSpan(row * width, width).CopyTo(media.AsSpan((r + t) * width, width));
+                        positions.AsSpan(t * _axes, _axes).CopyTo(_posBuf.AsSpan((r + t) * _axes, _axes));
+                    }
+                    else
+                    {
+                        // Text: the same position on every M-RoPE text axis, zero on the fourth.
+                        _posBuf.AsSpan((r + t) * _axes, _axes).Clear();
+                        _posBuf.AsSpan((r + t) * _axes, Math.Min(_axes, 3)).Fill(t);
+                    }
+
+                    _typeBuf[r + t] = seq.TokenTypes is { } tt ? tt[t] : 0;
+                    _rowBuf[(r + t) * 2] = r;
+                    _rowBuf[(r + t) * 2 + 1] = attend;
+                }
+
+                if (seq.Media is { } image)
+                {
+                    if (media is null)
+                    {
+                        throw new NotSupportedException("The graph takes no media rows.");
+                    }
+
+                    for (int t = 0; t < len; t++)
+                    {
+                        if (image.Rows[t] is >= 0 and var row)
+                        {
+                            mask![r + t] = 1;
+                            image.Embeddings.AsSpan(row * width, width).CopyTo(media.AsSpan((r + t) * width, width));
+                        }
                     }
                 }
+
+                r += len;
+            }
+            _compiled.SetInput<int>(_tokens, _tokBuf.AsSpan(0, rows));
+            _compiled.SetInput<int>(_positions, _posBuf.AsSpan(0, rows * _axes));
+            if (_types is not null)
+            {
+                _compiled.SetInput<int>(_types, _typeBuf.AsSpan(0, rows));
             }
 
-            r += len;
-        }
-        _compiled.SetInput<int>(_tokens, _tokBuf.AsSpan(0, rows));
-        _compiled.SetInput<int>(_positions, _posBuf.AsSpan(0, rows * _axes));
-        if (_types is not null)
-        {
-            _compiled.SetInput<int>(_types, _typeBuf.AsSpan(0, rows));
-        }
+            if (_media is not null)
+            {
+                _compiled.SetInput<float>(_media, media.AsSpan(0, mediaLength));
+                _compiled.SetInput<float>(_mediaMask!, mask.AsSpan(0, rows));
+            }
 
-        if (_media is not null)
-        {
-            _compiled.SetInput<float>(_media, media);
-            _compiled.SetInput<float>(_mediaMask!, mask);
+            _compiled.SetInput<int>(_rowSpans, _rowBuf.AsSpan(0, rows * 2));
+            _compiled.SetInput<int>(_seqSpans, _seqBuf.AsSpan(0, count * 2));
+            _run.Symbols[WellKnown.TokenSymbol] = rows;
+            _run.Symbols[WellKnown.SequenceSymbol] = count;
+            _compiled.Run(_run);
+            _compiled.GetOutput<float>(_output, output);
         }
-
-        _compiled.SetInput<int>(_rowSpans, _rowBuf.AsSpan(0, rows * 2));
-        _compiled.SetInput<int>(_seqSpans, _seqBuf.AsSpan(0, count * 2));
-        _run.Symbols[WellKnown.TokenSymbol] = rows;
-        _run.Symbols[WellKnown.SequenceSymbol] = count;
-        _compiled.Run(_run);
-        var outRows = new float[(long)(_perToken ? rows : count) * OutputWidth];
-        _compiled.GetOutput<float>(_output, outRows);
-        for (int s = 0; s < count; s++)
+        finally
         {
-            int row0 = _perToken ? _seqBuf[s * 2] : s;
-            int n = _perToken ? _seqBuf[s * 2 + 1] : 1;
-            results[first + s] = outRows.AsSpan(row0 * OutputWidth, n * OutputWidth).ToArray();
+            if (media is not null)
+            {
+                ArrayPool<float>.Shared.Return(media);
+                ArrayPool<float>.Shared.Return(mask!);
+            }
         }
     }
 

@@ -16,10 +16,14 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
     private SwsContext* _scale;
     private (int Width, int Height, AVPixelFormat Format, AVColorSpace Space, AVColorRange Range) _scaleSource;
 
+    private readonly BufferPool _pool;
+
     /// <param name="path">The file.</param>
+    /// <param name="pool">The pool of the decoded frames' pixels (<see langword="null"/>: <see cref="BufferPool.Shared"/>).</param>
     /// <exception cref="InvalidDataException">The file cannot be opened or has no streams.</exception>
-    public FfmpegVideoReader(string path)
+    public FfmpegVideoReader(string path, BufferPool? pool = null)
     {
+        _pool = pool ?? BufferPool.Shared;
         if (!File.Exists(path))
         {
             throw new FileNotFoundException("The video file does not exist.", path);
@@ -88,7 +92,7 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
 
         int[]? picks = Picks(options);
         int limit = Math.Min(options.MaxFrames ?? int.MaxValue, picks?.Length ?? int.MaxValue);
-        var sequencer = new FrameSequencer(options.FramesPerSecond, start, limit, emit);
+        var sequencer = new FrameSequencer(options.FramesPerSecond, start, limit, emit, _pool);
         int source = 0;
         int nextPick = 0;
         double lastTime = start;
@@ -350,23 +354,24 @@ internal sealed unsafe class FfmpegVideoReader : IDisposable
 
         int chromaWidth = (width + 1) / 2;
         int chromaHeight = (height + 1) / 2;
-        byte[] data = rgb ? new byte[width * height * 3] : new byte[width * height + 2 * chromaWidth * chromaHeight];
-        fixed (byte* pixels = data)
+        // The pixels come from the pool: a consumer that disposes its frames hands the buffer back for a later frame (#1514).
+        var data = _pool.Rent<byte>(rgb ? width * height * 3 : width * height + 2 * chromaWidth * chromaHeight);
+        try
         {
-            byte*[] planes = rgb ? FfmpegPlanes.Packed(pixels) : [pixels, pixels + width * height, pixels + width * height + chromaWidth * chromaHeight, null];
-            int[] strides = rgb ? FfmpegPlanes.Packed(width * 3) : [width, chromaWidth, chromaWidth, 0];
-            FfmpegError.Check(FfmpegPlanes.Scale(_scale, FfmpegPlanes.Data(frame), FfmpegPlanes.Strides(frame), 0, frame->height, planes, strides), "convert the frame");
+            fixed (byte* pixels = data.Span)
+            {
+                byte*[] planes = rgb ? FfmpegPlanes.Packed(pixels) : [pixels, pixels + width * height, pixels + width * height + chromaWidth * chromaHeight, null];
+                int[] strides = rgb ? FfmpegPlanes.Packed(width * 3) : [width, chromaWidth, chromaWidth, 0];
+                FfmpegError.Check(FfmpegPlanes.Scale(_scale, FfmpegPlanes.Data(frame), FfmpegPlanes.Strides(frame), 0, frame->height, planes, strides), "convert the frame");
+            }
+        }
+        catch
+        {
+            data.Dispose();
+            throw;
         }
 
-        return new VideoFrame
-        {
-            Index = 0,
-            Timestamp = TimeSpan.Zero,
-            Width = width,
-            Height = height,
-            Format = options.Format,
-            Data = data,
-        };
+        return VideoFrame.Create(0, TimeSpan.Zero, width, height, options.Format, data);
     }
 
     private static void AppendConverted(SwrContext* resampler, byte** input, int count, int channels, List<float> samples)

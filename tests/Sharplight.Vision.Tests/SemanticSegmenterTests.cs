@@ -24,7 +24,7 @@ public class SemanticSegmenterTests
         var result = new SemanticSegmentationResult(2, 2, new int[] { 0, 1, 1, 1 }, ["wall", "sky"]);
         Assert.Equal("sky", result.NameOf(1));
         Assert.Equal("class 7", result.NameOf(7));
-        Assert.Equal([0, 255, 255, 255], result.Mask(1));
+        Assert.Equal([0, 255, 255, 255], result.Mask(1).ToArray());
         Assert.Equal(("sky", 3), (result.Classes[0].Name, result.Classes[0].Pixels));
     }
 

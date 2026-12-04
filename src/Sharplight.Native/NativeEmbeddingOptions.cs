@@ -12,4 +12,7 @@ internal unsafe struct NativeEmbeddingOptions
     public nint Cancellation;
     public int Dimensions;
     public uint Reserved;
+
+    /// <summary><c>const sharplight_output_allocator *output</c> (#1518): NULL = the large arrays stay in the result's allocation.</summary>
+    public NativeOutputAllocator* Output;
 }
