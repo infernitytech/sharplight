@@ -25,8 +25,11 @@ internal sealed class EngineSequence
 
     /// <summary>Image or audio rows, M-RoPE positions or media weights of the request (null for a plain token prompt).</summary>
     public PromptLayout? Layout { get; }
-    /// <summary>The prefix-cache keys of the prompt's non-text content (<see cref="GenerationRequest.PromptContent"/> plus the media's).</summary>
-    public IReadOnlyList<PromptContentKey> Content { get; }
+    /// <summary>
+    /// The prefix-cache keys of the prompt's non-text content (<see cref="GenerationRequest.PromptContent"/> plus the media's), and on a
+    /// batch-invariant decoder the key of the rows computed on split-K decoding (<c>InferenceEngine.WithAttentionForm</c>).
+    /// </summary>
+    public IReadOnlyList<PromptContentKey> Content { get; set; }
 
     public long Id { get; }
     public GenerationRequest Request { get; }

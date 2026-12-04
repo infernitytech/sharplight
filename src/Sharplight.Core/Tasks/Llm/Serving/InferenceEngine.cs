@@ -571,6 +571,7 @@ public sealed class InferenceEngine : IDisposable
         EngineSequence? seq = null;
         var handle = new GenerationHandle(Interlocked.Increment(ref _root._nextId), ch, () => RequestCancel(seq!));
         seq = new EngineSequence(handle.Id, request, ch.Writer, maxTokens, now, layout) { SteeringScale = steering };
+        seq.Content = WithAttentionForm(seq.Content, seq.Prompt.Length);
         if ((request.Timeout ?? _opt.DefaultTimeout) is { } to)
         {
             seq.DeadlineTicks = now + (long)(to.TotalSeconds * Stopwatch.Frequency);
@@ -2990,6 +2991,27 @@ public sealed class InferenceEngine : IDisposable
         }
 
         return whole;
+    }
+
+    /// <summary>Hash of the <see cref="WithAttentionForm"/> key: the rows it covers were computed on split-K decoding.</summary>
+    private static readonly UInt128 SplitKRowsKey = new(0x5348_4C49_5452_4F57, 0x5350_4C49_544B_0473);
+
+    /// <summary>
+    /// Batch-invariant decoders (<see cref="WholeRunChunk"/>): a context row's KV depends on the attention form that computed it (flash
+    /// attention for the rows of a prompt of at least <see cref="_minPromptRun"/> tokens, split-K decoding for a shorter prompt's rows and
+    /// every decode row), so a cached or reused row may only serve a prompt that computes it in the same form alone. A prefix-cache key
+    /// over the split-K rows (from the prompt's end on, or from row 0 for a short prompt) keeps them apart: in the block hashes
+    /// (<see cref="KvBlockHash"/>) and in a slot's reusable context (<see cref="SameContentUntil"/>). Without the rule the content is unchanged.
+    /// </summary>
+    private IReadOnlyList<PromptContentKey> WithAttentionForm(IReadOnlyList<PromptContentKey> content, int promptLength)
+    {
+        if (_minPromptRun == 0)
+        {
+            return content;
+        }
+
+        int start = promptLength >= _minPromptRun ? promptLength : 0;
+        return [.. content, new PromptContentKey(start, (1 << 30) - start, SplitKRowsKey)];
     }
 
     /// <summary>

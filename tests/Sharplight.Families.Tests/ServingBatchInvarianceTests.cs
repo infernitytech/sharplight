@@ -129,10 +129,81 @@ public class ServingBatchInvarianceTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// Checkpoints of the engine case (<see cref="Generation_DoesNotDependOnChunkingOrCacheHits"/>): bf16 ones where the FP4 one is absent
-    /// (fedora-ws).
+    /// A prompt shorter than <see cref="IBatchDecoder.MinPromptRunRows"/> runs on split-K decoding however it is cut (a slot-context or
+    /// prefix-cache hit leaves its last row or rows to compute): its last row's logits must not depend on the runs (#1473).
     /// </summary>
-    public static TheoryData<string> EngineCases() => new() { "Qwen3-8B-FP4", "Qwen2.5-0.5B-Instruct", "Llama-3.1-8B-Instruct" };
+    [Theory]
+    [MemberData(nameof(EngineCases))]
+    public void ShortPrompt_DoesNotDependOnItsRuns(string checkpoint)
+    {
+        string? path = new[] { "hfsnap", "hf" }.Select(d => Path.Combine(Home, "models", d, checkpoint)).FirstOrDefault(ModelFiles.HasWeights);
+        if (path is null)
+        {
+            Assert.Skip($"{checkpoint} not present");
+        }
+
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, $"{provider.Name} is not available");
+        var devices = provider.GetDevices();
+        using var device = provider.OpenDevice(devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0]);
+        var ct = TestContext.Current.CancellationToken;
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
+        {
+            ModelPath = path,
+            Devices = [new DeviceSlot { Device = device }],
+            ContextLength = 256,
+            MaxBatchTokens = 64,
+            DeviceSampling = false,
+            BatchInvariant = true,
+        }, cancellationToken: ct));
+        using var decoder = model.CreateBatchDecoder(2, 256, null, null, 2 * 256L, 0, null, false, singleSlotSession: false);
+        var rng = new Random(11);
+        int[] prompt = [.. Enumerable.Range(0, 15).Select(_ => rng.Next(100, 20000))];
+        int[] other = [.. Enumerable.Range(0, 15).Select(_ => rng.Next(100, 20000))];
+
+        float[] Run(params int[] cuts)
+        {
+            decoder.Reset(0);
+            decoder.Reset(1);
+            int pos = 0;
+            float[] last = [];
+            foreach (int end in cuts.Append(prompt.Length))
+            {
+                bool final = end == prompt.Length;
+                // The other slot's prompt rides along in the first step (a step of two runs).
+                var inputs = new List<SequenceInput> { new(0, prompt.AsMemory(pos, end - pos), final) };
+                if (pos == 0)
+                {
+                    inputs.Add(new SequenceInput(1, other, true));
+                }
+
+                var logits = decoder.Step(inputs);
+                if (final)
+                {
+                    last = logits[0].ToArray();
+                }
+
+                pos = end;
+            }
+
+            return last;
+        }
+
+        float[] whole = Run();
+        foreach (int[] cuts in new[] { new[] { 14 }, new[] { 8 }, new[] { 4, 9, 13 } })
+        {
+            float[] cut = Run(cuts);
+            double d = whole.Zip(cut, (a, b) => (double)Math.Abs(a - b)).Max();
+            output.WriteLine($"{checkpoint} runs cut at {string.Join(",", cuts)}: max |d logit| {d:G3}");
+            Assert.Equal(0, d);
+        }
+    }
+
+    /// <summary>
+    /// Checkpoints of the engine case (<see cref="Generation_DoesNotDependOnChunkingOrCacheHits"/>): FP4, FP8 (#1472) and bf16
+    /// ones (the FP4 one is absent on fedora-ws).
+    /// </summary>
+    public static TheoryData<string> EngineCases() => new() { "Qwen3-8B-FP4", "Qwen3-8B-FP8", "Qwen2.5-0.5B-Instruct", "Llama-3.1-8B-Instruct" };
 
     /// <summary>
     /// The engine side (#1473): a 40-token prompt that runs alone in one run (flash attention) must generate the same tokens with the same

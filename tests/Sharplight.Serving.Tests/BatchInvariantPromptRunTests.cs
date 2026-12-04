@@ -121,4 +121,43 @@ public sealed class BatchInvariantPromptRunTests
         Assert.Equal("0123", again.Text);
         Assert.Equal(2, d.Steps[steps].Single().Rows);
     }
+
+    [Theory]
+    [InlineData(MinRun)]
+    [InlineData(0)]
+    public async Task ShortPrompts_DoNotReuseALongPromptsFlashRows(int minRun)
+    {
+        // A short prompt computes every row on split-K decoding alone; the long prompt's rows (flash attention) do not serve it.
+        var d = new FakeBatchDecoder(1, maxBatchTokens: 128) { MinPromptRunRows = minRun };
+        d.Script("0123");
+        using var e = new InferenceEngine(d, new FakeTokenizer());
+        await e.Submit(Req(System + "A"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        int steps = d.Steps.Count;
+        var again = await e.Submit(Req("ssssssssB"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("0123", again.Text);
+        Assert.Equal(minRun > 0 ? 10 : 2, d.Steps[steps].Single().Rows);
+    }
+
+    [Theory]
+    [InlineData(MinRun, false)]
+    [InlineData(0, false)]
+    [InlineData(MinRun, true)]
+    [InlineData(0, true)]
+    public async Task LongPrompts_DoNotReuseDecodeRows(int minRun, bool paged)
+    {
+        // The next turn of a conversation: the earlier answer's rows were decoded (split-K) but run on flash attention in the new prompt
+        // alone, so only the earlier prompt's rows are reused (66 of the 69 rows in the slot: the last answer token was never fed).
+        var d = paged ? new FakeBatchDecoder(1, maxBatchTokens: 128, kvBlockSize: 4, kvBlocks: 128) { MinPromptRunRows = minRun }
+            : new FakeBatchDecoder(1, maxBatchTokens: 128) { MinPromptRunRows = minRun };
+        d.Script("0123");
+        using var e = new InferenceEngine(d, new FakeTokenizer());
+        await e.Submit(Req(System + "A"), TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        int steps = d.Steps.Count;
+        int[] next = [.. T.Prompt(System + "A"), .. "0123"u8.ToArray().Select(b => (int)b), .. T.Prompt(new string('q', 20))];
+        var again = await e.Submit(new GenerationRequest { PromptTokens = next, MaxTokens = 4, Sampling = SamplingOptions.Greedy },
+            TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("0123", again.Text);
+        Assert.Equal(91, next.Length);
+        Assert.Equal(minRun > 0 ? 91 - 66 : 91 - 69, d.Steps[steps].Single().Rows);
+    }
 }
