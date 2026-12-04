@@ -254,7 +254,8 @@ internal sealed partial class GraphLowerer
             // Only the norm's own value is bounded (at most √K times its largest weight); outputs of elementwise work after it are not.
             bool unbounded = DiagnosticSwitches.F16RangeGuard && pass2Outputs[i].Expr.Trim() != "nrm";
             bool small = minRows <= maxRows && group == 1 && !unbounded;
-            if (!small && !large)
+            // The ranged copies share one flags buffer (RangeFlags), which each fixup clears: at most one per norm launch.
+            if ((!small && !large) || (unbounded && ranged.Count > 0))
             {
                 continue;
             }
