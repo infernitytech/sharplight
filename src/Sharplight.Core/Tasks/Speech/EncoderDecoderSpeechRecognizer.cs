@@ -66,6 +66,10 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     public bool CanDetectLanguage => _protocol.IsMultilingual && _protocol.DefaultLanguage is null;
 
     /// <inheritdoc/>
+    /// <remarks>See <see cref="SpeechTokenProtocol.CanTranslate"/>.</remarks>
+    public bool CanTranslate => _protocol.CanTranslate;
+
+    /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
     {
         ArgumentNullException.ThrowIfNull(serviceType);

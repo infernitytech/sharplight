@@ -47,6 +47,9 @@ internal unsafe struct NativeTaskInfo
     /// <summary>Flag <c>SHARPLIGHT_TASK_INFO_REQUIRES_LANGUAGE</c>.</summary>
     public const uint RequiresLanguage = 2;
 
+    /// <summary>Flag <c>SHARPLIGHT_TASK_INFO_TRANSLATES</c>.</summary>
+    public const uint Translates = 4;
+
     /// <summary>Flag <c>SHARPLIGHT_TASK_INFO_SCORES_IMAGES</c> (#1497).</summary>
     public const uint ScoresImages = 8;
 
@@ -111,7 +114,8 @@ internal unsafe struct NativeTaskInfo
                 languages = recognizer.SupportedLanguages;
                 sampleRate = recognizer.SampleRate;
                 channels = 1;
-                flags = (recognizer.CanDetectLanguage ? DetectsLanguage : 0) | (recognizer.RequiresLanguage ? RequiresLanguage : 0);
+                flags = (recognizer.CanDetectLanguage ? DetectsLanguage : 0) | (recognizer.RequiresLanguage ? RequiresLanguage : 0)
+                    | (recognizer.CanTranslate ? Translates : 0);
                 break;
             case ISpanScorer scorer:
                 maxSequenceLength = scorer.MaxPromptTokens;
