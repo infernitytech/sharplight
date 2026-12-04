@@ -72,6 +72,7 @@ python3 bench/s1292/simple_report.py --model e4b,qwen27b --md docs/benchmarks/<i
 ```
 
 The merged report of both hosts is the artifact `reports/s1292-benchmark-matrix` (docs/benchmarks.md §392.8, #1295).
+The chart report (docs/benchmarks/1392.md) is the artifact `reports/s1392-benchmark-charts` (#1398): stand-alone `report.html` with the charts inline, `report.md`, `1392/*.svg`; upload a re-rendered report the same way (`mgent artifact put <dir> reports/s<issue>-benchmark-charts`).
 
 Useful variables:
 
