@@ -469,6 +469,19 @@ class RunMainTests(unittest.TestCase):
         self.assertNotIn("systemd-run", commands[2])
         self.assertEqual(commands[2][commands[2].index("10") + 1], "dotnet")
 
+    def test_serial_suites_run_one_class_at_a_time(self):
+        commands = []
+        saved = run.sh
+        try:
+            run.sh = lambda command, cwd, env=None, log=None, timeout=None: commands.append(command) or 0
+            run.run_suite(Path("/w"), "Sharplight.AudioModels.Tests", {}, Path("/w/x.xml"), None, 90, ["-method", "T.M"], cap=run.MEMORY_CAP)
+            run.run_suite(Path("/w"), "Sharplight.Vision.Tests", {}, Path("/w/x.xml"), None, 90, cap=run.MEMORY_CAP)
+        finally:
+            run.sh = saved
+        self.assertIn("systemd-run", commands[0])
+        self.assertEqual(commands[0][-4:], ["-method", "T.M", "-maxThreads", "1"])
+        self.assertNotIn("-maxThreads", commands[1])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -31,7 +31,7 @@ pushes):
 Every class runs from a timer on its machine (#1360): tools/nightly/when-idle.py waits for the start window and an idle GPU, then runs
 this script with --upload --state-store. SHARPLIGHT_NIGHTLY_STORE_DIR=<folder> replaces the artifact store with a local folder.
 The big suites (BIG_SUITES) run in a systemd-run --user scope capped at 24 GB (#430) when a probe scope starts; without a user session
-bus (containers) they run uncapped and the report says so (#1380).
+bus (containers) they run uncapped and the report says so (#1380). SERIAL_SUITES run one test class at a time (-maxThreads 1, #1130).
 """
 
 import argparse
@@ -62,7 +62,12 @@ MIXED_GPU_SUITES = [
 # create_issue fields of a filed draft per class: the GPU classes' issues go to a machine of the same kind (docs/nightly-tests.md).
 CLASS_REQUIRES = {"cpu": [], "cuda": ["gpu", "cuda"], "vulkan": ["gpu", "nvidia"], "metal": ["gpu", "macos"]}
 CPU_ONLY_ENV = {"VK_DRIVER_FILES": "/nonexistent.json", "CUDA_VISIBLE_DEVICES": ""}
-BIG_SUITES = {"Sharplight.Families.Tests", "Sharplight.Vision.Tests", "Sharplight.Speech.Tests", "Sharplight.ImageGeneration.Tests"}
+BIG_SUITES = {"Sharplight.Families.Tests", "Sharplight.Vision.Tests", "Sharplight.Speech.Tests", "Sharplight.ImageGeneration.Tests",
+              "Sharplight.AudioModels.Tests", "Sharplight.TextToSpeech.Tests"}
+# Suites whose test classes each load multi-GB models and keep them for the class: one class at a time, or the parallel classes
+# together pass the 24 GB cap (#1130, fedora-ws peak RSS per class: MusicGenTests 20.8 GB with musicgen-small / stereo-small / melody;
+# MoshiTests 22.5, Qwen3TtsGgufTests 18.0, MiniCpmoTtsTests 12.2, ChatterboxCloningTests 10.4).
+SERIAL_SUITES = {"Sharplight.AudioModels.Tests", "Sharplight.TextToSpeech.Tests"}
 MEMORY_CAP = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=24G", "-p", "MemorySwapMax=0"]
 
 
@@ -209,6 +214,8 @@ def run_suite(worktree, suite, env, result_xml, log, timeout_minutes, filters=()
     """Runs one suite; cap = memory_cap()'s prefix, used for the BIG_SUITES."""
     command = ["dotnet", "run", "--project", f"tests/{suite}", "-c", "Release", "--no-build", "--",
                "-result-xml", str(result_xml), *filters]
+    if suite in SERIAL_SUITES:
+        command += ["-maxThreads", "1"]
     if suite in BIG_SUITES and cap:
         command = [*cap, *command]
     wrapped = ["python3", str(worktree / "tools/xunit-run.py"), "--timeout", str(timeout_minutes), suite, "nice", "-n", "10", *command]
