@@ -352,7 +352,7 @@ internal sealed class JpegDecoder
             return new DecodedImage(image.Width, image.Height, 1, planes[0]);
         }
 
-        byte[] pixels = IsRgb(image) ? Interleave(planes) : JpegColorConverter.YCbCrToRgb(planes[0], planes[1], planes[2]);
+        var pixels = IsRgb(image) ? Interleave(planes) : JpegColorConverter.YCbCrToRgb(planes[0], planes[1], planes[2]);
         return new DecodedImage(image.Width, image.Height, 3, pixels);
     }
 
@@ -398,10 +398,11 @@ internal sealed class JpegDecoder
         return c[0].Id == 'R' && c[1].Id == 'G' && c[2].Id == 'B';
     }
 
-    private static byte[] Interleave(byte[][] planes)
+    private static PooledBuffer<byte> Interleave(byte[][] planes)
     {
         int pixels = planes[0].Length;
-        var output = new byte[pixels * planes.Length];
+        var buffer = BufferPool.Shared.Rent<byte>(pixels * planes.Length);
+        var output = buffer.Span;
         for (int i = 0; i < pixels; i++)
         {
             for (int c = 0; c < planes.Length; c++)
@@ -410,7 +411,7 @@ internal sealed class JpegDecoder
             }
         }
 
-        return output;
+        return buffer;
     }
 
     private static int DivideRoundUp(int value, int divisor)

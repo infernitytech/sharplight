@@ -47,17 +47,34 @@ internal sealed class DepthEstimatorClient : IDepthEstimator
         cancellationToken.ThrowIfCancellationRequested();
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var processed = _processor.Process(image);
-            _compiled.SetInput<float>(_patches, processed.Patchify(_patchSize));
-            _compiled.Run(new RunParameters());
-            var depth = new float[_width * _height];
-            _compiled.GetOutput<float>(WellKnown.DepthOutput, depth);
-            if (options?.ResizeToInput ?? true)
+            var pool = _model.BufferPool;
+            using (var processed = _processor.Process(image, pool))
             {
-                return new DepthMap(image.Width, image.Height, PlaneResampling.Bilinear(depth, _width, _height, image.Width, image.Height));
+                using var patches = processed.Patchify(_patchSize, pool);
+                _compiled.SetInput<float>(_patches, patches.Span);
             }
 
-            return new DepthMap(_width, _height, depth);
+            _compiled.Run(new RunParameters());
+            bool resize = options?.ResizeToInput ?? true;
+            var depth = pool.Rent<float>(_width * _height);
+            try
+            {
+                _compiled.GetOutput<float>(WellKnown.DepthOutput, depth.Span);
+                if (!resize)
+                {
+                    return new DepthMap(_width, _height, depth);
+                }
+
+                var resized = pool.Rent<float>(image.Width * image.Height);
+                PlaneResampling.Bilinear(depth.Span, _width, _height, image.Width, image.Height, resized.Span);
+                depth.Dispose();
+                return new DepthMap(image.Width, image.Height, resized);
+            }
+            catch
+            {
+                depth.Dispose();
+                throw;
+            }
         }, cancellationToken);
     }
 

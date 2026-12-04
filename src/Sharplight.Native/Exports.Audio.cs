@@ -39,7 +39,8 @@ internal static unsafe partial class Exports
         return Guard(error, result, "result", () =>
         {
             var started = Stopwatch.GetTimestamp();
-            var audio = ReadRecording(samples, frames, sampleRate, channels, "to analyze");
+            using var recording = ReadRecording(samples, frames, sampleRate, channels, "to analyze");
+            var audio = recording.Audio;
             var read = options == null ? default : ReadSized<NativeVadOptions>(options, *(uint*)options, "sharplight_vad_options");
             var detection = VadOptions(read);
             var cancellation = Cancellation(read.Cancellation);
@@ -92,12 +93,13 @@ internal static unsafe partial class Exports
         return Guard(error, result, "result", () =>
         {
             var started = Stopwatch.GetTimestamp();
-            var audio = ReadRecording(samples, frames, sampleRate, channels, "to embed");
-            var (embedding, cancellation) = AudioEmbeddingOptions(options);
+            using var recording = ReadRecording(samples, frames, sampleRate, channels, "to embed");
+            var audio = recording.Audio;
+            var (embedding, cancellation, output) = AudioEmbeddingOptions(options);
             OnModel(model, (e, m) => *result = e.OnTask<IAudioEmbedder, nint>(m, ModelKinds.AudioEmbedding, cancellation, (embedder, token) =>
             {
                 var embedded = embedder.EmbedAudioAsync(audio, embedding, token).GetAwaiter().GetResult();
-                return (nint)NativeTaskResults.Embedding(new TextEmbeddingResult([embedded.Embedding], [0]), Stopwatch.GetElapsedTime(started));
+                return (nint)NativeTaskResults.Embedding(new TextEmbeddingResult([embedded.Embedding], [0]), Stopwatch.GetElapsedTime(started), output);
             }));
         });
     }
@@ -109,7 +111,7 @@ internal static unsafe partial class Exports
         {
             var started = Stopwatch.GetTimestamp();
             var inputs = ReadTexts(texts, count, "texts");
-            var (embedding, cancellation) = AudioEmbeddingOptions(options);
+            var (embedding, cancellation, output) = AudioEmbeddingOptions(options);
             OnModel(model, (e, m) => *result = e.OnTask<IAudioEmbedder, nint>(m, ModelKinds.AudioEmbedding, cancellation, (embedder, token) =>
             {
                 var embeddings = new ReadOnlyMemory<float>[inputs.Length];
@@ -118,13 +120,13 @@ internal static unsafe partial class Exports
                     embeddings[i] = embedder.EmbedTextAsync(inputs[i], embedding, token).GetAwaiter().GetResult().Embedding;
                 }
 
-                return (nint)NativeTaskResults.Embedding(new TextEmbeddingResult(embeddings, new int[inputs.Length]), Stopwatch.GetElapsedTime(started));
+                return (nint)NativeTaskResults.Embedding(new TextEmbeddingResult(embeddings, new int[inputs.Length]), Stopwatch.GetElapsedTime(started), output);
             }));
         });
     }
 
     /// <summary>Reads <c>sharplight_audio_embedding_options</c> (may be null); every value is checked here.</summary>
-    private static (AudioEmbeddingOptions Options, CancellationToken Cancellation) AudioEmbeddingOptions(void* options)
+    private static (AudioEmbeddingOptions Options, CancellationToken Cancellation, NativeOutput Output) AudioEmbeddingOptions(void* options)
     {
         var read = options == null ? default : ReadSized<NativeAudioEmbeddingOptions>(options, *(uint*)options, "sharplight_audio_embedding_options");
         if (read.Reserved != 0)
@@ -138,7 +140,7 @@ internal static unsafe partial class Exports
         }
 
         var embedding = new AudioEmbeddingOptions { Normalize = (read.Flags & AudioEmbedNoNormalize) == 0, LongAudio = LongAudio(read.LongAudio) };
-        return (embedding, Cancellation(read.Cancellation));
+        return (embedding, Cancellation(read.Cancellation), NativeOutput.Read(read.Output, "options.output"));
     }
 
     /// <summary>Reads <c>SHARPLIGHT_LONG_AUDIO_*</c>.</summary>
@@ -157,7 +159,8 @@ internal static unsafe partial class Exports
         return Guard(error, result, "result", () =>
         {
             var started = Stopwatch.GetTimestamp();
-            var audio = ReadRecording(samples, frames, sampleRate, channels, "to classify");
+            using var recording = ReadRecording(samples, frames, sampleRate, channels, "to classify");
+            var audio = recording.Audio;
             var candidates = ReadTexts(labels, labelCount, "labels");
             var read = options == null ? default : ReadSized<NativeAudioClassificationOptions>(options, *(uint*)options, "sharplight_audio_classification_options");
             if (read.Flags != 0)
@@ -186,7 +189,8 @@ internal static unsafe partial class Exports
         return Guard(error, result, "result", () =>
         {
             var started = Stopwatch.GetTimestamp();
-            var audio = ReadRecording(samples, frames, sampleRate, channels, "to separate");
+            using var recording = ReadRecording(samples, frames, sampleRate, channels, "to separate");
+            var audio = recording.Audio;
             var read = options == null ? default : ReadSized<NativeSeparationOptions>(options, *(uint*)options, "sharplight_separation_options");
             if (read.Reserved != 0)
             {
@@ -210,10 +214,11 @@ internal static unsafe partial class Exports
             }
 
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = e.OnTask<IAudioSeparator, nint>(m, ModelKinds.AudioSeparation, cancellation, (separator, token) =>
             {
                 var stems = NativeAudioTasks.Separate(separator, audio, separation, read.OnProgress, read.UserData, started, token);
-                return (nint)NativeAudioResults.Separation(stems, Stopwatch.GetElapsedTime(started));
+                return (nint)NativeAudioResults.Separation(stems, Stopwatch.GetElapsedTime(started), output);
             }));
         });
     }
@@ -224,7 +229,8 @@ internal static unsafe partial class Exports
         return Guard(error, result, "result", () =>
         {
             var started = Stopwatch.GetTimestamp();
-            var audio = ReadRecording(samples, frames, sampleRate, channels, "to encode");
+            using var recording = ReadRecording(samples, frames, sampleRate, channels, "to encode");
+            var audio = recording.Audio;
             var read = CodecOptions(options);
             if (read.Codebooks < 0)
             {
@@ -255,6 +261,7 @@ internal static unsafe partial class Exports
             }
 
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = e.OnTask<IAudioCodec, nint>(m, ModelKinds.AudioCodec, cancellation, (codec, token) =>
             {
                 if (input.Codebooks > codec.CodebookCount)
@@ -271,7 +278,7 @@ internal static unsafe partial class Exports
                 }
 
                 var audio = codec.DecodeAsync(input, token).GetAwaiter().GetResult();
-                return (nint)NativeAudioResults.Audio(audio, 0, Stopwatch.GetElapsedTime(started));
+                return (nint)NativeAudioResults.Audio(audio, 0, Stopwatch.GetElapsedTime(started), output);
             }));
         });
     }
@@ -342,11 +349,12 @@ internal static unsafe partial class Exports
             var read = options == null ? default : ReadSized<NativeMusicOptions>(options, *(uint*)options, "sharplight_music_options");
             var (request, music) = MusicOptions(read, text);
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = e.OnTask<IMusicGenerator, nint>(m, ModelKinds.MusicGeneration, cancellation, (generator, token) =>
             {
                 var sized = request with { Duration = Duration(read.DurationMs, generator.MaxDuration) };
                 var generated = NativeAudioTasks.GenerateMusic(generator, sized, music, read.OnProgress, read.OnAudio, read.UserData, started, token);
-                return (nint)NativeAudioResults.Audio(generated.Audio, generated.Seed, Stopwatch.GetElapsedTime(started));
+                return (nint)NativeAudioResults.Audio(generated.Audio, generated.Seed, Stopwatch.GetElapsedTime(started), output);
             }));
         });
     }
@@ -419,11 +427,12 @@ internal static unsafe partial class Exports
             var read = options == null ? default : ReadSized<NativeAudioGenerationOptions>(options, *(uint*)options, "sharplight_audio_generation_options");
             var (request, generation) = AudioGenerationOptions(read, text);
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = e.OnTask<IAudioGenerator, nint>(m, ModelKinds.AudioGeneration, cancellation, (generator, token) =>
             {
                 var sized = request with { Duration = Duration(read.DurationMs, generator.MaxDuration) };
                 var generated = NativeAudioTasks.GenerateAudio(generator, sized, generation, read.OnProgress, read.UserData, started, token);
-                return (nint)NativeAudioResults.Audio(generated.Audio, generated.Seed, Stopwatch.GetElapsedTime(started));
+                return (nint)NativeAudioResults.Audio(generated.Audio, generated.Seed, Stopwatch.GetElapsedTime(started), output);
             }));
         });
     }
@@ -492,12 +501,16 @@ internal static unsafe partial class Exports
         return string.IsNullOrWhiteSpace(text) ? throw NativeApiException.InvalidArgument("prompt is empty: there is nothing to generate.") : text;
     }
 
-    /// <summary>Checks and copies a whole recording (not empty).</summary>
-    private static AudioBuffer ReadRecording(float* samples, nuint frames, uint sampleRate, uint channels, string purpose)
+    /// <summary>Checks and copies a whole recording (not empty) into a pooled buffer; the call disposes it after writing its result.</summary>
+    private static NativeRecording ReadRecording(float* samples, nuint frames, uint sampleRate, uint channels, string purpose)
     {
-        var audio = ReadAudio(samples, frames, sampleRate, channels);
-        return audio.Length == 0
-            ? throw NativeApiException.InvalidArgument($"frames is 0: there is no recording {purpose}.")
-            : new AudioBuffer(audio, (int)sampleRate, (int)channels);
+        var copy = ReadAudioPooled(samples, frames, sampleRate, channels);
+        if (copy.Length == 0)
+        {
+            copy.Dispose();
+            throw NativeApiException.InvalidArgument($"frames is 0: there is no recording {purpose}.");
+        }
+
+        return new NativeRecording(copy, new AudioBuffer(copy.Memory, (int)sampleRate, (int)channels));
     }
 }

@@ -177,7 +177,7 @@ public sealed class SearchRetrievalModelTests
         Assert.Equal("3 documents, 3 passages, fake-colbert (token vectors)", other.IndexSummary);
 
         static void Page(string path, byte topic, int width = 8)
-            => File.WriteAllBytes(path, PngCodec.Encode(new RgbImage(width, 2, Enumerable.Repeat(topic, width * 2 * 3).ToArray())));
+            => File.WriteAllBytes(path, PngCodec.Encode(new RgbImage(width, 2, Enumerable.Repeat(topic, width * 2 * 3).ToArray())).ToArray());
     }
 
     [Fact]
@@ -187,7 +187,7 @@ public sealed class SearchRetrievalModelTests
         services.Runtime.Add(new FakeModel("fake-colpali") { Kind = ModelKinds.MultiVectorEmbedding, Clients = { [typeof(IMultiVectorEmbedder)] = new FakeVisualDocumentEmbedder() } });
         string folder = Documents(services);
         string scan = Path.Combine(folder, "scan.png");
-        byte[] png = PngCodec.Encode(new RgbImage(8, 2, Enumerable.Repeat((byte)5, 8 * 2 * 3).ToArray()));
+        byte[] png = PngCodec.Encode(new RgbImage(8, 2, Enumerable.Repeat((byte)5, 8 * 2 * 3).ToArray())).ToArray();
         File.WriteAllBytes(scan, png);
         var page = new SearchPageViewModel(services.Services, new FakeNavigator());
         await page.ActivateAsync();

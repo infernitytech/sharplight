@@ -39,7 +39,7 @@ internal sealed class VideoGenerationRunner(GenerateVideoSettings settings)
         }, cancellationToken);
         using var generator = runtime.Services.GetRequiredService<TaskClientProvider>().Create<IVideoGenerator>(model);
         Console.WriteLine($"Loaded {generator.Metadata.ModelName} ({generator.Metadata.Architecture}) on {device.Info.Name} in {stopwatch.Elapsed.TotalSeconds:F1} s");
-        var result = await GenerateAsync(generator, cancellationToken);
+        using var result = await GenerateAsync(generator, cancellationToken);
         await WriteAsync(encoders, output, result, cancellationToken);
         return ExitCodes.Success;
     }

@@ -24,7 +24,7 @@ public sealed class ChatImageDecoderTests
         var decode = ServiceOf(new ServiceCollection().AddImageCodecs()).ImageDecoder;
         Assert.NotNull(decode);
         var image = new RgbImage(2, 1, new byte[] { 1, 2, 3, 250, 251, 252 });
-        var decoded = decode(new ImageData(PngCodec.Encode(image), "image/png", null));
+        var decoded = decode(new ImageData(PngCodec.Encode(image).ToArray(), "image/png", null));
         Assert.Equal((2, 1), (decoded.Width, decoded.Height));
         Assert.Equal(image.Rgb.ToArray(), decoded.Rgb.ToArray());
     }

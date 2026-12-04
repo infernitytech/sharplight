@@ -49,37 +49,76 @@ internal sealed class SemanticSegmenterClient : ISemanticSegmenter
         cancellationToken.ThrowIfCancellationRequested();
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var processed = _processor.Process(image);
+            using var processed = _processor.Process(image, _model.BufferPool);
             _compiled.SetInput<float>(_pixels, processed.Planes.Span);
             _compiled.Run(new RunParameters());
-            var logits = new float[_classes * _width * _height];
-            _compiled.GetOutput<float>(WellKnown.SemanticLogitsOutput, logits);
+            var pool = _model.BufferPool;
             bool resize = options?.ResizeToInput ?? true;
+            bool keepLogits = options?.IncludeLogits == true;
             int width = resize ? image.Width : _width;
             int height = resize ? image.Height : _height;
-            var labels = new int[width * height];
-            float[]? alpha = null;
-            if (_classes == 1)
+            PooledBuffer<float>? logits = null;
+            PooledBuffer<int>? labels = null;
+            PooledBuffer<float>? alpha = null;
+            try
             {
-                alpha = Sigmoid(resize ? PlaneResampling.Bilinear(logits, _width, _height, width, height) : logits);
-                for (int i = 0; i < labels.Length; i++)
+                logits = pool.Rent<float>(_classes * _width * _height);
+                _compiled.GetOutput<float>(WellKnown.SemanticLogitsOutput, logits.Span);
+                labels = pool.Rent<int>(width * height);
+                var labelSpan = labels.Span;
+                if (_classes == 1)
                 {
-                    labels[i] = alpha[i] > 0.5f ? 1 : 0;
-                }
-            }
-            else
-            {
-                ArgMax(logits, width, height, labels);
-            }
+                    alpha = pool.Rent<float>(width * height);
+                    var a = alpha.Span;
+                    if (resize)
+                    {
+                        PlaneResampling.Bilinear(logits.Span, _width, _height, width, height, a);
+                    }
+                    else
+                    {
+                        logits.Span.CopyTo(a);
+                    }
 
-            return new SemanticSegmentationResult(width, height, labels, ClassNames)
+                    for (int i = 0; i < a.Length; i++)
+                    {
+                        a[i] = 1f / (1f + MathF.Exp(-a[i]));
+                        labelSpan[i] = a[i] > 0.5f ? 1 : 0;
+                    }
+                }
+                else
+                {
+                    ArgMax(MemoryArrays.Indexable(logits.Memory), width, height, MemoryArrays.Indexable(labels.Memory));
+                }
+
+                var result = new SemanticSegmentationResult(width, height, labels, ClassNames)
+                {
+                    Logits = keepLogits ? logits.Memory : default,
+                    LogitsWidth = _width,
+                    LogitsHeight = _height,
+                    ClassCount = _classes,
+                    Alpha = alpha?.Memory ?? default,
+                };
+                labels = null;
+                if (keepLogits)
+                {
+                    result.Adopt(logits);
+                    logits = null;
+                }
+
+                if (alpha is not null)
+                {
+                    result.Adopt(alpha);
+                    alpha = null;
+                }
+
+                return result;
+            }
+            finally
             {
-                Logits = options?.IncludeLogits == true ? logits : null,
-                LogitsWidth = _width,
-                LogitsHeight = _height,
-                ClassCount = _classes,
-                Alpha = alpha,
-            };
+                logits?.Dispose();
+                labels?.Dispose();
+                alpha?.Dispose();
+            }
         }, cancellationToken);
     }
 
@@ -87,17 +126,6 @@ internal sealed class SemanticSegmenterClient : ISemanticSegmenter
     {
         _compiled.Dispose();
         _gate.Dispose();
-    }
-
-    private static float[] Sigmoid(float[] values)
-    {
-        var result = new float[values.Length];
-        for (int i = 0; i < result.Length; i++)
-        {
-            result[i] = 1f / (1f + MathF.Exp(-values[i]));
-        }
-
-        return result;
     }
 
     // Bilinear resampling (half-pixel centers) of every class plane to the target size fused with the arg-max over classes, row-parallel.

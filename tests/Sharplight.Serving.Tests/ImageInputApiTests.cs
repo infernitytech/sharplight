@@ -38,7 +38,7 @@ public sealed class ImageInputApiTests
         return new RgbImage(width, height, rgb);
     }
 
-    private static string Base64Png(RgbImage image) => Convert.ToBase64String(PngCodec.Encode(image));
+    private static string Base64Png(RgbImage image) => Convert.ToBase64String(PngCodec.Encode(image).ToArray());
 
     private static async Task<(HttpStatusCode Status, JsonElement Body)> Send(HttpClient client, string path, HttpContent content)
     {
@@ -57,10 +57,10 @@ public sealed class ImageInputApiTests
         await using var _ = app;
 
         // A 2x1 mask: the left pixel transparent (edit), the right one opaque (keep).
-        byte[] mask = PngCodec.EncodeRgba(Solid(2, 1, 0), [0, 255]);
+        byte[] mask = PngCodec.EncodeRgba(Solid(2, 1, 0), [0, 255]).ToArray();
         using var form = new MultipartFormDataContent
         {
-            { new ByteArrayContent(PngCodec.Encode(Solid(2, 1, 100))), "image", "image.png" },
+            { new ByteArrayContent(PngCodec.Encode(Solid(2, 1, 100)).ToArray()), "image", "image.png" },
             { new ByteArrayContent(mask), "mask", "mask.png" },
             { new StringContent("a red door"), "prompt" },
             { new StringContent("0.6"), "strength" },
@@ -90,7 +90,7 @@ public sealed class ImageInputApiTests
 
         using var form = new MultipartFormDataContent
         {
-            { new ByteArrayContent(PngCodec.EncodeRgba(Solid(2, 1, 50), [255, 0])), "image", "image.png" },
+            { new ByteArrayContent(PngCodec.EncodeRgba(Solid(2, 1, 50), [255, 0]).ToArray()), "image", "image.png" },
             { new StringContent("sky"), "prompt" },
         };
         var (status, _) = await Send(client, "/v1/images/edits", form);
@@ -123,8 +123,8 @@ public sealed class ImageInputApiTests
 
         using var form = new MultipartFormDataContent
         {
-            { new ByteArrayContent(PngCodec.Encode(Solid(4, 4, 1))), "image[]", "a.png" },
-            { new ByteArrayContent(PngCodec.Encode(Solid(4, 4, 2))), "image[]", "b.png" },
+            { new ByteArrayContent(PngCodec.Encode(Solid(4, 4, 1)).ToArray()), "image[]", "a.png" },
+            { new ByteArrayContent(PngCodec.Encode(Solid(4, 4, 2)).ToArray()), "image[]", "b.png" },
             { new StringContent("put the cat on the sofa"), "prompt" },
         };
         var (status, _) = await Send(client, "/v1/images/edits", form);
@@ -135,9 +135,9 @@ public sealed class ImageInputApiTests
 
         using var three = new MultipartFormDataContent
         {
-            { new ByteArrayContent(PngCodec.Encode(Solid(4, 4, 1))), "image[]", "a.png" },
-            { new ByteArrayContent(PngCodec.Encode(Solid(4, 4, 2))), "image[]", "b.png" },
-            { new ByteArrayContent(PngCodec.Encode(Solid(4, 4, 3))), "image[]", "c.png" },
+            { new ByteArrayContent(PngCodec.Encode(Solid(4, 4, 1)).ToArray()), "image[]", "a.png" },
+            { new ByteArrayContent(PngCodec.Encode(Solid(4, 4, 2)).ToArray()), "image[]", "b.png" },
+            { new ByteArrayContent(PngCodec.Encode(Solid(4, 4, 3)).ToArray()), "image[]", "c.png" },
             { new StringContent("x"), "prompt" },
         };
         var (refused, body) = await Send(client, "/v1/images/edits", three);
@@ -168,7 +168,7 @@ public sealed class ImageInputApiTests
 
         using var form = new MultipartFormDataContent
         {
-            { new ByteArrayContent(PngCodec.Encode(Solid(2, 2, 9))), "control_image", "edges.png" },
+            { new ByteArrayContent(PngCodec.Encode(Solid(2, 2, 9)).ToArray()), "control_image", "edges.png" },
             { new StringContent("0.8"), "control_scale" },
             { new StringContent("x"), "prompt" },
         };
@@ -190,8 +190,8 @@ public sealed class ImageInputApiTests
 
         using var form = new MultipartFormDataContent
         {
-            { new ByteArrayContent(PngCodec.Encode(Solid(2, 2, 5))), "image", "image.png" },
-            { new ByteArrayContent(PngCodec.Encode(Solid(2, 2, 255))), "mask", "mask.png" },
+            { new ByteArrayContent(PngCodec.Encode(Solid(2, 2, 5)).ToArray()), "image", "image.png" },
+            { new ByteArrayContent(PngCodec.Encode(Solid(2, 2, 255)).ToArray()), "mask", "mask.png" },
             { new StringContent("a vase"), "prompt" },
             { new StringContent("0.9"), "control_scale" },
             { new StringContent("0.5"), "control_end" },
@@ -206,8 +206,8 @@ public sealed class ImageInputApiTests
         // Without control settings the ControlNet's condition is just the image and mask.
         using var plain = new MultipartFormDataContent
         {
-            { new ByteArrayContent(PngCodec.Encode(Solid(2, 2, 5))), "image", "image.png" },
-            { new ByteArrayContent(PngCodec.Encode(Solid(2, 2, 255))), "mask", "mask.png" },
+            { new ByteArrayContent(PngCodec.Encode(Solid(2, 2, 5)).ToArray()), "image", "image.png" },
+            { new ByteArrayContent(PngCodec.Encode(Solid(2, 2, 255)).ToArray()), "mask", "mask.png" },
             { new StringContent("a vase"), "prompt" },
         };
         Assert.Equal(HttpStatusCode.OK, (await Send(client, "/v1/images/edits", plain)).Status);
