@@ -70,7 +70,7 @@ public class WeightCodebookTests(ITestOutputHelper output)
         Assert.Equal(new Shape(OutGroups * outGroup, InGroups * InGroup), dense.Shape);
         Assert.Equal(DataType.F16, dense.Type);
         Assert.Same(form, dense.Codebook);
-        var codes = form.Codes.ReadAll();
+        var codes = form.Codes.ReadArray();
         var books = Halves(form.Codebooks);
         var scales = Halves(form.Scales);
         var expected = new List<Half>();
@@ -92,12 +92,12 @@ public class WeightCodebookTests(ITestOutputHelper output)
         Assert.Equal(expected, Halves(dense));
 
         // Reads at any offset, across rows.
-        var all = dense.ReadAll();
+        var all = dense.ReadArray();
         var part = new byte[211];
         dense.Source.Read(37, part);
         Assert.Equal(all[37..248], part);
 
-        static Half[] Halves(WeightInfo w) => System.Runtime.InteropServices.MemoryMarshal.Cast<byte, Half>(w.ReadAll()).ToArray();
+        static Half[] Halves(WeightInfo w) => System.Runtime.InteropServices.MemoryMarshal.Cast<byte, Half>(w.ReadArray()).ToArray();
     }
 
     [Fact]
@@ -118,7 +118,7 @@ public class WeightCodebookTests(ITestOutputHelper output)
         var original = Definition(dense);
         var p = tmp.File("codebook.slm");
         ModelPackage.Save(p, original, [], cancellationToken: TestContext.Current.CancellationToken);
-        var bytes = dense.ReadAll();
+        var bytes = dense.ReadArray();
 
         var info = ModelPackage.Inspect(p);
         Assert.Equal(["w.codebooks", "w.codes", "w.scales"], info.Weights.Select(w => w.Name));
@@ -136,7 +136,7 @@ public class WeightCodebookTests(ITestOutputHelper output)
             Assert.Equal(dense.Type, w.Type);
             Assert.Equal(dense.Shape, w.Shape);
             Assert.Equal(ActivationScheme.Unquantized, w.Activations);
-            Assert.Equal(bytes, w.ReadAll());
+            Assert.Equal(bytes, w.ReadArray());
             Assert.Same(f.Weights["w.codes"], w.Codebook!.Codes);
             Assert.Equal(dense.Codebook.ByteSize, f.Definition.WeightBytes);
             Assert.Equal(original.WeightBytes, f.Definition.WeightBytes);
@@ -162,7 +162,7 @@ public class WeightCodebookTests(ITestOutputHelper output)
         ModelPackage.Save(p, def, [], cancellationToken: TestContext.Current.CancellationToken);
         using var f = new PackageFile(p);
         Assert.Equal(5, f.Weights.Count);
-        Assert.Equal(dense.ReadAll(), f.Weights["renamed"].ReadAll());
+        Assert.Equal(dense.ReadArray(), f.Weights["renamed"].ReadArray());
         Assert.Equal(3, ModelPackage.Inspect(p).Weights.Count);
         Assert.Equal(dense.Codebook!.ByteSize, f.Definition.WeightBytes);
     }
@@ -182,10 +182,10 @@ public class WeightCodebookTests(ITestOutputHelper output)
         var p = tmp.File("codebook.slm");
         ModelPackage.Save(p, def, [], cancellationToken: TestContext.Current.CancellationToken);
         using var f = new PackageFile(p);
-        Assert.Equal(bytes, f.Weights["w"].ReadAll());
+        Assert.Equal(bytes, f.Weights["w"].ReadArray());
         Assert.NotNull(f.Weights["w"].Codebook);
         Assert.Null(f.Weights["slice"].Codebook);
-        Assert.Equal(slice.ReadAll(), f.Weights["slice"].ReadAll());
+        Assert.Equal(slice.ReadArray(), f.Weights["slice"].ReadArray());
         Assert.Empty(ModelPackage.Inspect(p).CodebookWeights);
         Assert.Equal(form.ByteSize + own.ByteSize + slice.ByteSize, f.Definition.WeightBytes);
     }
@@ -215,7 +215,7 @@ public class WeightCodebookTests(ITestOutputHelper output)
         Assert.Null(f.Weights["w"].Codebook);
         var expected = new byte[DataType.Q8_0.ByteSize(dense.Shape.Elements())];
         new RequantizedWeightSource(dense, DataType.Q8_0, CpuWeightRequantizer.Instance).Read(0, expected);
-        Assert.Equal(expected, f.Weights["w"].ReadAll());
+        Assert.Equal(expected, f.Weights["w"].ReadArray());
     }
 
     /// <summary>
@@ -325,7 +325,7 @@ public class WeightCodebookTests(ITestOutputHelper output)
             Assert.DoesNotContain(modules, w => stored.Contains(w.Name));
             foreach (var w in original.Weights.Values)
             {
-                Assert.Equal(w.ReadAll(), packed.Weights[w.Name].ReadAll());
+                Assert.Equal(w.ReadArray(), packed.Weights[w.Name].ReadArray());
                 Assert.Equal(w.Codebook is null, packed.Weights[w.Name].Codebook is null);
             }
 

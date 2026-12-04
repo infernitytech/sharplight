@@ -1130,21 +1130,36 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
         weights["vision.patch_embed.weight"] = WeightInfo.Derived("vision.patch_embed.weight", type, shape, () =>
         {
             int eb = type.ElementSize;
-            var src = parts.Select(p => p.ReadAll()).ToArray();
-            var dst = new byte[hidden * channels * frames * plane * eb];
-            long o = 0;
-            for (long h = 0; h < hidden; h++)
+            var src = new List<PooledBuffer<byte>>(parts.Length);
+            try
             {
-                for (int c = 0; c < channels; c++)
+                foreach (var p in parts)
                 {
-                    for (int t = 0; t < frames; t++, o += plane * eb)
+                    src.Add(p.ReadPooled());
+                }
+
+                var dst = new byte[hidden * channels * frames * plane * eb];
+                long o = 0;
+                for (long h = 0; h < hidden; h++)
+                {
+                    for (int c = 0; c < channels; c++)
                     {
-                        Buffer.BlockCopy(src[t], (int)((h * channels + c) * plane * eb), dst, (int)o, (int)(plane * eb));
+                        for (int t = 0; t < frames; t++, o += plane * eb)
+                        {
+                            src[t].Span.Slice((int)((h * channels + c) * plane * eb), (int)(plane * eb)).CopyTo(dst.AsSpan((int)o, (int)(plane * eb)));
+                        }
                     }
                 }
-            }
 
-            return dst;
+                return dst;
+            }
+            finally
+            {
+                foreach (var buffer in src)
+                {
+                    buffer.Dispose();
+                }
+            }
         });
     }
 

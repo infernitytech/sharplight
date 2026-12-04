@@ -112,7 +112,7 @@ internal sealed partial class GraniteSwitchHfMapping : HfDecoderFamilyMapping
         return WeightInfo.Derived(name, w.Type, new Shape(adapters + 1, rows, cols), () =>
         {
             var stacked = new byte[checked((int)((adapters + 1) * slotBytes))];
-            w.ReadAll().CopyTo(stacked, slotBytes);
+            w.Read(stacked.AsSpan(checked((int)slotBytes), checked((int)w.ByteSize)));
             return stacked;
         });
     }

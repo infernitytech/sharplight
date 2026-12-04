@@ -293,11 +293,12 @@ internal static class CogVideoXFolder
     internal static WeightInfo F64ToF32(string name, WeightInfo stored)
         => WeightInfo.Derived(name, DataType.F32, stored.Shape, () =>
         {
-            byte[] source = stored.ReadAll();
+            using var pooled = stored.ReadPooled();
+            ReadOnlySpan<byte> source = pooled.Span;
             var bytes = new byte[source.Length / 2];
             for (int i = 0; i < bytes.Length / sizeof(float); i++)
             {
-                BitConverter.TryWriteBytes(bytes.AsSpan(i * sizeof(float)), (float)BitConverter.ToDouble(source, i * sizeof(double)));
+                BitConverter.TryWriteBytes(bytes.AsSpan(i * sizeof(float)), (float)BitConverter.ToDouble(source.Slice(i * sizeof(double))));
             }
 
             return bytes;

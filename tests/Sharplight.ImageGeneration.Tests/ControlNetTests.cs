@@ -157,7 +157,7 @@ public sealed class ControlNetTests
             foreach (var (key, weight) in fromFolder.Weights)
             {
                 Assert.Equal(weight.Shape, fromOriginal.Weights[key].Shape);
-                Assert.Equal(weight.ReadAll(), fromOriginal.Weights[key].ReadAll());
+                Assert.Equal(weight.ReadArray(), fromOriginal.Weights[key].ReadArray());
             }
 
             foreach (var (key, value) in fromFolder.Metadata.Where(pair => pair.Key.StartsWith("controlnet.", StringComparison.Ordinal)

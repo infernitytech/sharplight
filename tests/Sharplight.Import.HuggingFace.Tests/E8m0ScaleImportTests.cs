@@ -55,7 +55,7 @@ public sealed class E8m0ScaleImportTests : IDisposable
         var expert = resolved["layers.0.ffn.experts.0.w1.weight"].ToWeightInfo();
         Assert.Equal(DataType.MXFP4, expert.Type);
         Assert.Equal(new Shape(ExpertRows, ExpertColumns), expert.Shape);
-        float[] expertValues = DecodeMxfp4(expert.ReadAll(), ExpertRows * ExpertColumns);
+        float[] expertValues = DecodeMxfp4(expert.ReadArray(), ExpertRows * ExpertColumns);
         for (int i = 0; i < ExpertRows * ExpertColumns; i++)
         {
             int code = (fp4[i / 2] >> (i % 2 * 4)) & 0xF;

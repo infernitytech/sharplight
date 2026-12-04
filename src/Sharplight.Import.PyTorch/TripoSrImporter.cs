@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Sharplight.Models;
 using Sharplight.Tensors;
@@ -281,9 +282,9 @@ public sealed partial class TripoSrImporter : IModelImporter
 
     private static float[] Floats(WeightInfo info)
     {
-        var bytes = info.ReadAll();
-        var values = new float[bytes.Length / 4];
-        Buffer.BlockCopy(bytes, 0, values, 0, bytes.Length);
+        using var pooled = info.ReadPooled();
+        var values = new float[pooled.Length / 4];
+        pooled.Span.CopyTo(MemoryMarshal.AsBytes(values.AsSpan()));
         return values;
     }
 

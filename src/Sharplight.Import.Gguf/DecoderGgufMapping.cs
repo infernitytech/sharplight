@@ -356,15 +356,16 @@ internal sealed partial class DecoderGgufMapping : IGgufArchitectureMapping, IGg
         int half = headRows / 2;
         return WeightInfo.Derived(w.Name, w.Type, w.Shape, () =>
         {
-            var src = w.ReadAll();
-            int rowBytes = checked((int)(src.LongLength / rows));
+            using var pooled = w.ReadPooled();
+            ReadOnlySpan<byte> src = pooled.Span;
+            int rowBytes = checked((int)(src.Length / rows));
             var dst = new byte[src.Length];
             for (int h = 0; h < headCount; h++)
             {
                 for (int r = 0; r < headRows; r++)
                 {
                     int from = h * headRows + (r < half ? 2 * r : 2 * (r - half) + 1);
-                    Buffer.BlockCopy(src, from * rowBytes, dst, (h * headRows + r) * rowBytes, rowBytes);
+                    src.Slice(from * rowBytes, rowBytes).CopyTo(dst.AsSpan((h * headRows + r) * rowBytes, rowBytes));
                 }
             }
 

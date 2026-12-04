@@ -101,7 +101,7 @@ public sealed class TinyAutoencoderTests
                 Assert.Equal(weight.Shape, original.Weights[key].Shape);
                 if (sameWeights)
                 {
-                    Assert.Equal(weight.ReadAll(), original.Weights[key].ReadAll());
+                    Assert.Equal(weight.ReadArray(), original.Weights[key].ReadArray());
                 }
             }
         }

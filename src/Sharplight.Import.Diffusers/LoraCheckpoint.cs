@@ -201,7 +201,8 @@ internal static class LoraCheckpoint
 
     private static float Scalar(WeightInfo weight)
     {
-        byte[] bytes = weight.ReadAll();
+        using var pooled = weight.ReadPooled();
+        ReadOnlySpan<byte> bytes = pooled.Span;
         if (weight.Type == DataType.F32)
         {
             return MemoryMarshal.Read<float>(bytes);

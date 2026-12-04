@@ -82,7 +82,7 @@ public class ClefImageTests
         using var ___ = scorer;
         var table = model.Definition.Weights["token_embedding.weight"];
         Assert.SkipUnless(table.Type == DataType.F32, "token embedding is not f32");
-        var rows = MemoryMarshal.Cast<byte, float>(table.ReadAll()).ToArray();
+        var rows = MemoryMarshal.Cast<byte, float>(table.ReadArray()).ToArray();
         using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(Clef, "reference_scores.json")));
         var prompt = scorer.Encode(Segments(json.RootElement.GetProperty("prompts")[0]));
         int n = prompt.Tokens.Length;
