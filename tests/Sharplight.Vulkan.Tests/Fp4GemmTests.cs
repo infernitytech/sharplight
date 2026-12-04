@@ -52,10 +52,10 @@ public sealed class Fp4GemmTests
 
     /// <summary>
     /// <see cref="ExactActivations"/> with a row count divisible by 128: on CUDA with <c>block_scaled_fp4</c> the weights are stored in the
-    /// planar 128-row groups (<c>WeightRepack.Nvfp4Planar</c>, #1188), read by the integer-dot matvec (up to 8 rows), every tile of the FP4
-    /// GEMM (<c>F4_WP</c>) and, gate / up, its dual store. Up to 8 rows the matvec quantizes the activations to 8 bits per 32 values, which
-    /// these activations do not survive exactly: up to about 4 % of an output's RMS (the same results as on the stored blocks), so there the
-    /// bound adds 8 % of the RMS; a wrong layout or scale is off by the order of the outputs.
+    /// planar 128-row groups (<c>WeightRepack.Nvfp4Planar</c>, #1188), read by every tile of the FP4 GEMM (<c>F4_WP</c>, from one row since
+    /// #1110) and, gate / up, its dual store. Devices without the FP4 GEMM run up to 8 rows on the integer-dot matvec, which quantizes the
+    /// activations to 8 bits per 32 values, which these activations do not survive exactly: up to about 4 % of an output's RMS, so there
+    /// the bound adds 8 % of the RMS; a wrong layout or scale is off by the order of the outputs.
     /// </summary>
     [Theory]
     [MemberData(nameof(PlanarCases))]
@@ -71,7 +71,7 @@ public sealed class Fp4GemmTests
         var up = tg.B.MatMul(x, tg.RandW("wu", type, 0.2f, 256, K));
         tg.B.Output("z", tg.B.Mul(tg.B.Silu(gate), up));
         Diff.Check("Fp4Gemm.planar." + fmt, tg.B.Build(), new Step(t, 0, (x, ExactFp4(t, K, 19))), atol: Atol(fmt) * 6, rtol: Rtol(fmt), maxTokens: 300,
-            what: $"T={t}", rmsTol: t <= 8 ? 8e-2 : OtherPathsRmsTol());
+            what: $"T={t}", rmsTol: t <= 8 && OtherPathsRmsTol() > 0 ? 8e-2 : OtherPathsRmsTol());
     }
 
     /// <summary>
