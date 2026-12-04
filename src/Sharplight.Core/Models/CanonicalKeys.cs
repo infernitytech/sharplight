@@ -112,6 +112,19 @@ public static class CanonicalKeys
     public const string TokenizerAddEos = "tokenizer.add_eos_token";
     /// <summary>Jinja chat template (string).</summary>
     public const string ChatTemplate = "tokenizer.chat_template";
+    /// <summary>
+    /// The release's recommended sampling temperature (float): llama.cpp's GGUF key, which its converter writes from <c>generation_config.json</c>;
+    /// the Hugging Face importer writes it from there too. Read by <see cref="Llm.SamplingDefaults.FromMetadata"/> (#1407).
+    /// </summary>
+    public const string SamplingTemperature = "general.sampling.temp";
+    /// <summary>The release's recommended top-k (int), see <see cref="SamplingTemperature"/>.</summary>
+    public const string SamplingTopK = "general.sampling.top_k";
+    /// <summary>The release's recommended top-p (float), see <see cref="SamplingTemperature"/>.</summary>
+    public const string SamplingTopP = "general.sampling.top_p";
+    /// <summary>The release's recommended min-p (float), see <see cref="SamplingTemperature"/>.</summary>
+    public const string SamplingMinP = "general.sampling.min_p";
+    /// <summary>The release's recommended multiplicative repetition penalty (float), see <see cref="SamplingTemperature"/>.</summary>
+    public const string SamplingRepetitionPenalty = "general.sampling.penalty_repeat";
     /// <summary>Separator token id (BERT [SEP], RoBERTa &lt;/s&gt;) used between the two texts of a pair.</summary>
     public const string TokenizerSeparatorId = "tokenizer.separator_token_id";
     /// <summary>Classifier token id (BERT [CLS], RoBERTa &lt;s&gt;).</summary>

@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
 using Sharplight.Samples;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Samples.Hub;
 
@@ -15,7 +16,6 @@ internal sealed class ServeOptionSet
     internal const int DefaultMaxQueue = 64;
     internal const int DefaultPrefillChunk = 0;
     internal const int DefaultSpeculationMaxBatch = 16;
-    private const float DefaultTemperature = 0.7f;
     private const string ApiOpenAi = "openai";
     private const string ApiAnthropic = "anthropic";
     private const string ApiBoth = "both";
@@ -143,7 +143,22 @@ internal sealed class ServeOptionSet
         Description = "Use this Jinja chat template instead of the models' own.",
     };
 
-    private readonly Option<float> _temperature = OptionFactory.Single("--temp", "Default temperature for requests that give none.", DefaultTemperature, helpName: "t");
+    private readonly Option<float?> _temperature = new("--temp")
+    {
+        Description = "Temperature for requests that give none (default: the model's recommended one from generation_config.json / GGUF general.sampling.*, else 0.8).",
+        HelpName = "t",
+    };
+    private readonly Option<int?> _topK = OptionFactory.OptionalInteger("--top-k", "Top-k for requests that give none (default: the model's recommended one, else 40; 0 disables).", minimum: 0, helpName: "k");
+    private readonly Option<float?> _topP = new("--top-p")
+    {
+        Description = "Top-p for requests that give none (default: the model's recommended one, else 0.95; 1 disables).",
+        HelpName = "p",
+    };
+    private readonly Option<float?> _minP = new("--min-p")
+    {
+        Description = "Min-p for requests that give none (default: the model's recommended one, else 0.05; 0 disables).",
+        HelpName = "p",
+    };
 
     private readonly Option<long?> _vramReserve = OptionFactory.Size("--vram-reserve", "Device memory kept free for other applications (K/M/G suffixes; default: the device's own figure, 512M on unified-memory Metal, else 1G).");
 
@@ -220,6 +235,9 @@ internal sealed class ServeOptionSet
         command.Options.Add(_audioTower);
         command.Options.Add(_chatTemplate);
         command.Options.Add(_temperature);
+        command.Options.Add(_topK);
+        command.Options.Add(_topP);
+        command.Options.Add(_minP);
         command.Options.Add(_vramReserve);
         command.Options.Add(_vramBudget);
         command.Options.Add(_maxLoaded);
@@ -280,7 +298,10 @@ internal sealed class ServeOptionSet
             parseResult.GetValue(_specMaxBatch),
             parseResult.GetValue(_mmproj),
             parseResult.GetValue(_chatTemplate),
-            parseResult.GetValue(_temperature),
+            new SamplingDefaults
+            {
+                Temperature = parseResult.GetValue(_temperature), TopK = parseResult.GetValue(_topK), TopP = parseResult.GetValue(_topP), MinP = parseResult.GetValue(_minP),
+            },
             parseResult.GetValue(_vramReserve),
             parseResult.GetValue(_vramBudget),
             parseResult.GetValue(_maxLoaded),

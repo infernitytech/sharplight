@@ -141,8 +141,12 @@ public sealed class InferenceEngine : IDisposable
     // with the class of the prompt that left them.
     private readonly Dictionary<UInt128, int> _promptEndKeys = [];
     private readonly long[] _promptEndSaved = new long[2], _promptEndRestored = new long[2];
-    // Branch snapshots (inner boundaries of long prompts, #1266) taken and later restored, and the keys not restored yet.
+    // Branch snapshots (inner boundaries of long prompts, #1266) paid for and later restored, and the keys not restored yet. Paid for
+    // counts every one a prompt chunk was planned around (#1284: cut there, or the state kept inside the step), stored or not: with
+    // the snapshot rows full of wanted snapshots a speculative one gets no row, and counting only the stored ones left the learnt rate
+    // at its prior, so every prompt of a serving run without shared prefixes took one more pass for nothing (TTFT p50 2x).
     private readonly HashSet<UInt128> _branchKeys = [];
+    private readonly HashSet<UInt128> _branchPlanned = [];   // boundaries counted in _branchSaved when planned, not stored yet
     private long _branchSaved, _branchRestored;
     // What steps and state copies cost, learnt from the steps run (prices the prefix cache's waits, recomputations and snapshots).
     private readonly StepCostModel _cost;
@@ -191,6 +195,8 @@ public sealed class InferenceEngine : IDisposable
     public ITokenizer Tokenizer => _tokenizer;
     /// <summary>The model's Jinja chat template (<see cref="LlmModel.ChatTemplate"/>) for a <see cref="Chat.ModelService"/> over this engine, or null.</summary>
     internal string? ChatTemplate { get; init; }
+    /// <summary>The model's recommended sampling (<see cref="LlmModel.RecommendedSampling"/>) for a <see cref="Chat.ModelService"/> over this engine, or null.</summary>
+    internal SamplingDefaults? RecommendedSampling { get; init; }
     /// <summary>Image prompts of an engine whose decoders take media rows (owned: disposed with the engine), or null.</summary>
     internal ImagePrompts? Images { get; init; }
     /// <summary>Audio prompts of an engine whose decoders take media rows (owned: disposed with the engine), or null.</summary>
@@ -1673,6 +1679,7 @@ public sealed class InferenceEngine : IDisposable
             _wantSnapshot.Clear();   // boundaries of requests that ended before reaching them
             _wantPromptEnd.Clear();
             _wantBranch.Clear();
+            _branchPlanned.Clear();
             _takeSnapshot.Clear();
         }
 
@@ -1838,7 +1845,11 @@ public sealed class InferenceEngine : IDisposable
         _wantSnapshot.Remove(hash);
         if (_wantBranch.Remove(hash))
         {
-            _branchSaved++;
+            if (!_branchPlanned.Remove(hash))
+            {
+                _branchSaved++;
+            }
+
             if (_branchKeys.Count > 4 * _slots.Length + 256)
             {
                 _branchKeys.Clear();
@@ -2039,8 +2050,8 @@ public sealed class InferenceEngine : IDisposable
     /// again), and the prompt's end (the next turn of a conversation, weighted by how often such snapshots were used). It costs this prompt
     /// one more pass, unless the chunk is cut short by the budget anyway and stopping at b adds no pass to the rest of the prompt, or the
     /// step keeps the state at b itself (<paramref name="inside"/>: <see cref="IBatchDecoder.SnapshotsInsideSteps"/>; the chunk is not cut).
-    /// The best of these is <c>First</c>. A branch snapshot (<see cref="WantBranches"/>, weighted by how often branch snapshots were used)
-    /// comes on top of it, never instead: a step keeps at most one state inside a chunk, so with <paramref name="inside"/> the branch
+    /// The best of these is <c>First</c>. A branch snapshot (<see cref="WantBranches"/>, weighted by how often the branch snapshots chunks
+    /// were planned around were used; only while a speculative snapshot would get a row, #1284) comes on top of it, never instead: a step keeps at most one state inside a chunk, so with <paramref name="inside"/> the branch
     /// boundary before the chosen one becomes <c>First</c> (kept inside the step) and the chosen one <c>Second</c> (the chunk is cut there,
     /// a pass unless free); otherwise the chunk is cut at the branch boundary first when the chosen one still pays from there in the next
     /// chunk.
@@ -2079,8 +2090,9 @@ public sealed class InferenceEngine : IDisposable
             }
         }
 
-        if (_wantBranch.Count == 0)
+        if (_wantBranch.Count == 0 || !_decoder.SpeculativeSnapshotRoom)
         {
+            // No branch snapshot wanted, or none would get a row (#1284: every row holds a wanted snapshot).
             return (best, 0);
         }
 
@@ -2129,6 +2141,12 @@ public sealed class InferenceEngine : IDisposable
         if (branch == 0)
         {
             return (best, 0);
+        }
+
+        // The prompt pays for it now, whether or not the decoder then finds a row for it (#1284).
+        if (_branchPlanned.Add(hashes[branch / bs - 1]))
+        {
+            _branchSaved++;
         }
 
         return inside && best > 0 ? (branch, best) : (branch, 0);

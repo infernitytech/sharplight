@@ -5,13 +5,17 @@ using Sharplight.Tensors;
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
-/// Qwen3.8-Flash-Next (HF <c>qwen4_exp</c>): hyper-connections instead of the layer norms, the hashed n-gram embedding (PLE) on
-/// one layer, the QSA block indexer on the attention layers and a sigmoid linear-attention output gate.
+/// Qwen3.8-Flash-Next (HF <c>qwen4_exp</c>) and the official Qwen4 MoE checkpoints (HF <c>qwen4_moe</c>, Qwen4-35B-A3B): hyper-connections
+/// instead of the layer norms, the hashed n-gram embedding (PLE) on one layer, the QSA block indexer on the attention layers and a sigmoid
+/// linear-attention output gate. transformers' <c>Qwen4Moe*</c> classes are plain subclasses of the <c>Qwen4Exp*</c> ones (same tensors and
+/// forward pass; the config only gives the indexer defaults, which the published config sets anyway), so both map the same way.
 /// </summary>
 internal sealed partial class Qwen35HfMapping
 {
     private const string Qwen4ExpModelType = "qwen4_exp";
     private const string Qwen4ExpTextModelType = "qwen4_exp_text";
+    private const string Qwen4MoeModelType = "qwen4_moe";
+    private const string Qwen4MoeTextModelType = "qwen4_moe_text";
 
     // splitmix64 constants and the layer seed stride of the reference n-gram hash.
     private const ulong SplitMixGamma = 0x9E3779B97F4A7C15;
@@ -42,7 +46,7 @@ internal sealed partial class Qwen35HfMapping
         ["self_attn.indexer.k_layernorm.weight"] = ("attention.indexer.k_norm.weight", true),
     };
 
-    private static bool IsQwen4Exp(HfConfig c) => c.ModelType is Qwen4ExpModelType or Qwen4ExpTextModelType;
+    private static bool IsQwen4Exp(HfConfig c) => c.ModelType is Qwen4ExpModelType or Qwen4ExpTextModelType or Qwen4MoeModelType or Qwen4MoeTextModelType;
 
     /// <summary>Hyper-connection, n-gram embedding, indexer and output-gate hyper-parameters.</summary>
     /// <exception cref="NotSupportedException">More than one n-gram embedding layer.</exception>

@@ -82,9 +82,13 @@ GPU machine starts its classes from a timer of its own, through `tools/nightly/w
    marker in `$SHARPLIGHT_SCRATCH/nightly`). A run that started goes on past 07:00.
 2. **Idle rule**, polled every 30 s, the GPU idle for 5 minutes in a row (`--idle-minutes`):
    - NVIDIA: `nvidia-smi --query-compute-apps` lists no process on the GPU(s) in `CUDA_VISIBLE_DEVICES` (all GPUs when unset). A
-     failing nvidia-smi counts as busy.
-   - Mac: no test process runs (`pgrep -fl 'Tests|testhost'`: the xunit apphosts `Sharplight.<X>.Tests`, their `dotnet run` /
-     `dotnet test` parents) and the AGXAccelerator's `"Device Utilization %"` in `ioreg -r -c AGXAccelerator` is at most 5.
+     failing nvidia-smi counts as busy. On a workstation the desktop's compositor and a browser's GPU process are compute apps all
+     the time: `SHARPLIGHT_NIGHTLY_IGNORE_APPS` (a regex, `re.search` on nvidia-smi's `process_name`) lists processes that never
+     count as busy (#1365; fedora-blackwell: `^/usr/bin/(kwin_wayland|Xwayland|plasmashell)$|chrome.*--type=gpu-process`).
+   - Mac: no test process runs (`pgrep -fl 'Tests|testhost'`, then only processes whose executable is an xunit apphost
+     `Sharplight.<X>.Tests` or testhost, or `dotnet` running one: `dotnet run --project tests/Sharplight.<X>.Tests`, `dotnet <X>.Tests.dll`,
+     `dotnet test`; agent sessions (`claude -p <prompt>`) and shells carry test names in their command lines, #1366) and the
+     AGXAccelerator's `"Device Utilization %"` in `ioreg -r -c AGXAccelerator` is at most 5.
    - cpu class: no wait.
    Polling for the whole window is what "between sessions" means: any 5-minute gap between two GPU sessions starts the run.
 3. **No idle GPU before 07:00:** the night is skipped and logged (`when-idle.log`, `nightly/skipped/...` in the store).
@@ -139,7 +143,24 @@ its output in `$SHARPLIGHT_SCRATCH/nightly/`. It does nothing when the loop alre
 macOS (launchd): the same clone and `~/.config/sharplight/nightly.env` (PATH with dotnet and `~/.mgent/bin`, `MGENT_SERVER`,
 `MGENT_PROJECT`, `SHARPLIGHT_NIGHTLY_MEMORY_MAX_GB=12`), then
 `cp tools/nightly/com.sharplight.nightly.metal.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.sharplight.nightly.metal.plist`
-(starts at 01:00; output in `/tmp/sharplight-nightly-metal.log`).
+(starts at 01:00; output in `/tmp/sharplight-nightly-metal.log`). Installed on the Mac mini by #1366; Mac specifics:
+
+- The plist sources nightly.env with bash (`set -a; . nightly.env`), so quote values with spaces: dotnetup's .NET 11 is in
+  `~/Library/Application Support/dotnetup/dotnet` (`PATH="<that>:...:/usr/bin:/bin:/usr/sbin:/sbin"`, `DOTNET_ROOT="<that>"`). The PATH
+  needs `/usr/sbin` (ioreg) because nightly.env replaces launchd's default PATH. The Mac was enrolled before the rename: credentials in
+  `~/.multiclaude/credentials.json`, `mgent` in `~/.multiclaude/bin`. `python3` is the system's 3.9 (`/usr/bin/python3`); the nightly
+  scripts and their tests run on it.
+- Check the setup without waiting for the night: `env -i HOME=$HOME /bin/bash -c 'set -a; . ~/.config/sharplight/nightly.env; set +a;
+  python3 "$SHARPLIGHT_REPO/tools/nightly/when-idle.py" --class metal --dry-run --now --idle-minutes 0.1 --poll 2'` (the launchd
+  environment: no session variables). `launchctl print gui/$(id -u)/com.sharplight.nightly.metal` shows the agent; it lives in the
+  GUI domain, so it needs the logged-in user session the agent runner uses too (`gui/$(id -u)`); the Mac mini never sleeps (`pmset` sleep 0), so 01:00 is not missed.
+- The probe on the M6 (macOS 27.2): `ioreg -r -d 1 -w 0 -c AGXAccelerator` has `"PerformanceStatistics" = {... "Device Utilization %"=N ...}`
+  as #1360 assumed. A busy compute loop that waits for each command buffer reads 30-40 %, an idle GPU 0; the value falls to 0 within
+  2 s after the work stops, and a single poll can catch a short spike of another process (the 5 minutes in a row filter those).
+- Disk: the work folder is `~/scratch/nightly/metal` (`SHARPLIGHT_SCRATCH=~/scratch`; `nightly` doesn't match disk-guard's issue scratch
+  pattern, so the guard never deletes the worktree). Its builds stay between runs; disk-guard (`tools/infra/disk-guard.sh`, #1048) counts
+  `~/scratch/nightly` as a workspace root, so below 40 GB free it deletes the worktree's `bin/` / `obj/` older than a day when no process
+  holds the folder.
 
 ## Filing from the artifact store: tools/nightly/file-pending.py (#1360)
 
@@ -176,8 +197,11 @@ Where it runs:
   - The big suites (Families, Vision, Speech, ImageGeneration) run in a `MemoryMax=24G` scope, which the CPU device reports as its total memory: models larger than that don't place on the CPU, and the Pixtral-12B CPU case (23.1 GiB of BF16 weights) skips with the memory figures (#1129).
   - The FIEMAP test only runs where the scratch dir is a real filesystem: agent sessions use the tmpfs `/tmp`.
 
-- **Mac-mini (M6, 16 GB), `metal`** (a board issue for the first run; launchd agent since #1360, see below). Work folder `/tmp/sharplight/nightly/metal`, baseline
-  `nightly/state/metal-Mac-mini.json`, each run uploads `nightly/metal-<date>.tar.gz`.
+- **Mac-mini (M6, 16 GB), `metal`** (a board issue for the first run, #1241; the `com.sharplight.nightly.metal` launchd agent since
+  #1366, installed 2026-12-04, first timer night 2026-12-05). Clone `~/sharplight-nightly/repo`, work folder `~/scratch/nightly/metal`
+  (the first run used `/tmp/sharplight/nightly/metal`), baseline `nightly/state/metal-Mac-mini.json`, each run uploads
+  `nightly/metal-<date>-Mac-mini.tar.gz` and new failures as `nightly/new-failures/<date>-metal-Mac-mini.json`. Logs:
+  `/tmp/sharplight-nightly-metal.log`, `~/scratch/nightly/when-idle.log`.
 
   First run (the baseline, #1241), main 9cc51c765 on 2026-12-03: 60 min wall clock, about 1.5 min of it building 13 test projects,
   beside two other agent sessions on the same Mac. 10,193 cases: 4,453 skipped, 20 failed (first run, so not filed by the script).
@@ -228,6 +252,43 @@ Where it runs:
   - Notable skips: 353 CUDA-only rows by design, 109 benchmarks (`SHARPLIGHT_BENCH`), 27 Metal-only matvec_mma rows, and ~1,300 rows whose
     assets aren't in `~/models` (#1130: AudioModels 140 of 145, tiny image-generation / LoRA / ControlNet references, speech clips and
     checkpoints, TTS checkpoints).
+
+- **fedora-blackwell (RTX PRO 6000 Max-Q, 96 GB, Blackwell), `vulkan`**, `sharplight-nightly-gpu@vulkan.timer` since #1365 (installed
+  2026-12-04, first timer night 2026-12-05). Clone `~/sharplight-nightly/repo`, work folder `~/scratch/nightly/vulkan` (disk),
+  `CUDA_VISIBLE_DEVICES=0` (run.py pins Vulkan 0 by UUID), baseline `nightly/state/vulkan-fedora-blackwell.json`, each run uploads
+  `nightly/vulkan-<date>-fedora-blackwell.tar.gz`. A KDE desktop runs on the same GPU, so nightly.env sets
+  `SHARPLIGHT_NIGHTLY_IGNORE_APPS` (kwin_wayland, Xwayland, plasmashell, Chrome's GPU process: compute apps all day). Logs:
+  `journalctl --user -u sharplight-nightly-gpu@vulkan`, `~/scratch/nightly/when-idle.log`.
+
+  First run (the baseline, #1365, a `systemd-run --user` unit with `--now`), main e2a7634e1 on 2026-12-04: 157 min wall clock after
+  the 5 idle minutes, about 1.5 min of it building 12 test projects, inside the session that held the GPU (no other GPU work).
+  9,914 cases: 2,896 skipped, 15 failed, plus ImageGeneration.Tests OOM-killed (first run, so only the broken suite was drafted).
+
+  | suite | min | suite | min | suite | min |
+  |---|---|---|---|---|---|
+  | Vision | 44.0 | TimeSeries | 10.6 | AudioModels | 4.7 |
+  | Vulkan | 43.2 | Embeddings | 6.3 | Families | 4.6 |
+  | Speech | 17.7 | Import.Onnx | 3.9 | ImageGeneration (killed) | 3.2 |
+  | TextToSpeech | 16.3 | Serving | 1.1 | Import.HuggingFace | 0.2 |
+
+  - Its failures are on the board, grouped by cause: #1413 (ImageGeneration.Tests OOM-killed after 3 min in its 24G scope, so the
+    suite has no baseline yet), #1414 (7 Vision CPU cases of 45-62 GiB models, Llama 4 Scout ×3 and InternVL3-38B-BF16 / 78B ×2 each:
+    the CPU device reports the 24G scope as its memory, as in #1129, so they should skip), #1415 (InternVL3-38B Q4_K_M CPU text drifted
+    from its llama-mtmd-cli reference, ×2), #1416 (nemotron-3.5-asr-streaming FrameWindowing repeats a word, CPU and GPU; its live
+    test noted on #1044), #1417 (Serving ChatSpeechConversation word start 0.500625 vs 0.5), and the existing #1287
+    (PagedAttention f8e4m3_b32, same numbers as on the 4090) and #983 (parakeet-ultra encoder 1.72e-4). The draft's log excerpt quoted
+    Vision's output instead of ImageGeneration's: #1418.
+  - #1413: the ImageGeneration kill was `CogVideoXTests.TextToVideoMatchesDiffusers(2b, vulkan)` (fedora-ws has no CogVideoX-2b/5b
+    references). With 77 GiB free on the RTX PRO 6000 the 720x480 VAE decode runs full frames (no spatial tiles), and
+    `CausalDecoderStream` copied its ~5.4 GB of causal-conv caches into new host arrays three times per chunk: 29.5 GB peak anon.
+    Reusing the cache arrays brought it to 13.4 GB (2b and 5b still pass), and the suite then ran in its 24G scope on the
+    fix's commit: 766 cases, 0 failed, 507 skipped, 12.6 min, peak RSS 26.3 GB (mapped weights included).
+  - Memory: TextToSpeech.Tests (not in a scope) peaked at 79 GB RSS (mapped weights included), Speech 30.5 GB, Vision 27.9 GB; the
+    baseline unit had `MemoryMax=48G` like the timer's service, and nothing outside the 24G scopes was killed.
+  - Notable skips: 353 CUDA-only rows by design, 116 benchmarks (`SHARPLIGHT_BENCH`), 36 Metal-only matvec_mma rows, 18
+    `SHARPLIGHT_TEST_LARGE` rows, and rows whose assets aren't in fedora-blackwell's `~/models`: most TTS checkpoints (MiniCPM-o
+    token2wav prompt cache, Qwen3-TTS 0.6B, Dia, omnivoice, VoxCPM2, VibeVoice, CosyVoice3, pocket-tts, chatterbox), VibeVoice-ASR,
+    gliner-bi-edge, tiny-random qwen3.5-mtp / cohere2-moe / arwkv7 / kimi-k3 / paligemma-vl, stable-audio-3.
 
 GPU classes ran as daily board issues until #1360 (#1111's plan needed a server scheduler that does not exist; the first baselines
 above came from such sessions: #1239, #1240, #1241). Since #1360 they run from timers through when-idle.py (above):

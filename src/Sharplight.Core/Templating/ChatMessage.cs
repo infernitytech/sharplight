@@ -33,6 +33,52 @@ public sealed record ChatMessage(
         return this with { Content = sb.ToString(), Parts = null };
     }
 
+    /// <summary>
+    /// <paramref name="messages"/> with every <c>system</c> message joined into one leading system message (texts in order, separated by a
+    /// blank line), for templates that take no system message after the conversation started (<see cref="ChatTemplate.TakesMidConversationSystem"/>).
+    /// A list with at most one system message, already in front, is returned as is.
+    /// </summary>
+    /// <param name="messages">The conversation.</param>
+    public static IReadOnlyList<ChatMessage> FoldSystemMessages(IReadOnlyList<ChatMessage> messages)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        int systems = 0;
+        int firstSystem = -1;
+        for (int i = 0; i < messages.Count; i++)
+        {
+            if (messages[i].Role == "system")
+            {
+                systems++;
+                if (firstSystem < 0)
+                {
+                    firstSystem = i;
+                }
+            }
+        }
+
+        if (systems == 0 || (systems == 1 && firstSystem == 0))
+        {
+            return messages;
+        }
+
+        var texts = new List<string>(systems);
+        var rest = new List<ChatMessage>(messages.Count - systems + 1);
+        foreach (var m in messages)
+        {
+            if (m.Role != "system")
+            {
+                rest.Add(m);
+            }
+            else if ((m.Parts is null ? m.Content : m.FlattenParts("").Content) is { Length: > 0 } text)
+            {
+                texts.Add(text);
+            }
+        }
+
+        rest.Insert(0, messages[firstSystem] with { Content = string.Join("\n\n", texts), Parts = null });
+        return rest;
+    }
+
     internal JinjaDict ToValue()
     {
         var d = new JinjaDict { ["role"] = Role };

@@ -389,6 +389,16 @@ the next step then is an A/B of `SHARPLIGHT_VK_PIPELINE_CACHE=store` against `me
     for slow runners (2.5-4x, run 46233111362). No cold-cache time of the split parts exists yet.
   - **Headroom:** the row-invariance part is the one near the limit (4800). Before it grows past about 5500 pipelines ("vulkan-pipelines"
     notice), split it by test method.
+- **Past the limit (#1385), run [47224133760](https://github.com/infernitytech/sharplight/actions/runs/47224133760)** (e93426c2): every
+  complete macos.yml run on 2026-12-03 was red. `vulkan-core-rowinv-tests` (now 7 methods, `DualMatMul` alone 15-18 min) ran into its
+  45-minute box, and in one run the GPU hung in `SharedInputMatMul(f32, 5120, "4096,1024,1024")` with 5301 pipelines on the device,
+  in the 4800-6000 band read above. `vulkan-other-tests` ran past its 70-minute box (`AndroidProfileTests.KernelsLowerWithinTheClassLimits`
+  10-17 min) or lost the device after ~40 min (`CompressedKvTests`, `KQuantDecodeGemmTests`).
+- **Changes (#1385):** `RowInvarianceTests` moved out of the core job into a job of their own, `macos-vulkan-rowinv` (three processes by
+  method: `DualMatMul`; `MatMul` + `IntDotMatMul`; the rest; own kernel cache `macos-kernels-rowinv-`, seeded from core's). The remaining
+  classes of `macos-vulkan` run in three processes, every third class of the sorted `-list classes` output each (`vulkan-other-tests-1..3`,
+  40 min each), so a new class lands in one of them. The MMQ / quantized boxes shrank to 25 / 30 min (8 / 10 min used) to keep the job
+  under 240. If a part still hangs, its "xunit-trace" loss line gives the pipeline count; split that part further.
 
 ## Disk space on the fleet Mac (#1048)
 
@@ -899,7 +909,8 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   `=1` offers it on any Metal 4 GPU (llama.cpp measured no gain on Apple7-9; unmeasured here), `SHARPLIGHT_GEMM_TM=0` keeps the simdgroup
   products. Prefill on the M6 (benchmarks.md §305): Gemma 4 12B QAT q4_0 pp512 188 → 568 tok/s (llama.cpp with its tensor kernels 587),
   Llama-3.1-8B Q4_K_M 287 → 775 (840), Qwen3-0.6B Q8_0 3.9k → 9.1k (9.5k). The grouped MoE GEMM moved in #855 (below), attention in #854
-  (next item); `conv_cm`, `fa`'s `FA_FRAG8` form and the 8x8 forms in matmul.slang still run on simdgroup matrices.
+  (next item), the implicit-GEMM convolution in #1139, `fa` (bidirectional / encoder attention) in #1140; the 8x8 forms in matmul.slang
+  still run on simdgroup matrices.
 - **Grouped MoE GEMM on tensor operations (`moe_gemm_cm` `MOE_TM`, #855).** With `matrix_tensor_ops` the expert GEMM's 8x8 form multiplies
   each K step's staged item x weight-row tiles with one `matmul2d` (same double-buffered f16 staging, expert-sorted row-ranged f16 rows and
   routing as `MOE_FRAG8`; prelude `MTM_PRELUDE` in moe.slang). The store needs no shared staging: each element of the destination cooperative
@@ -907,6 +918,29 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   for 64-item tiles on 8 SIMD-groups (64 x 128, as `gemm_sg`); routings with few items per expert keep 32-item tiles on 4 SIMD-groups.
   OLMoE-1B-7B Q4_K_M on the M6 (benchmarks.md §337): pp512 1.50k → 3.03k tok/s (llama.cpp with its tensor kernels 3.2-3.4k), pp2048
   1.66k → 3.19k (2.8-3.2k); the expert GEMMs themselves ~2.5x. `SHARPLIGHT_MOE_TM=0` keeps the simdgroup matrices.
+  Since #1141 (benchmarks/1141.md) gate and up run as one dual launch (B tile: 64 rows of each matrix, two `matmul2d` per K step) that stores
+  the generated SiLU·Mul epilogue, and the down projection stores its product times the router weight (`MOE_EPI1`, also in the simdgroup
+  form): pp512 3.26k → 3.65k tok/s (llama.cpp 3.50k), pp2048 3.62k → 4.04k (3.32k). `SHARPLIGHT_MOE_DUAL=0` / `SHARPLIGHT_MOE_BIAS_EPILOGUE=0`
+  keep the separate launches.
+- **Convolutions on tensor operations (`conv_cm` `CONV_TM`, #1139).** With `matrix_tensor_ops` the implicit-GEMM convolution's 8x8 forms
+  (f16 products under reduced precision, and the split-f16 form of f32 weights under strict / fast precision) multiply each K step's staged
+  weight x im2col tiles with one `matmul2d` (prelude `CTM_PRELUDE` in conv_cm.slang; tiles and staging as `CONV_FRAG8`). The split form runs
+  lo·hi, hi·lo, hi·hi as three `matmul2d` on the carried accumulators; its 16-pixel blocks keep their power-of-two scale across K steps while
+  the values fit it, and a block whose scale moved multiplies its accumulators by the factor first (as the fast form does), so no per-step
+  SIMT accumulation is left. The store applies bias / epilogue per element by its tile coordinates, without shared staging; convolutions that
+  also write the scaled channels-last input of a following `conv_cl` keep the simdgroup form. On the M6 (benchmarks/1139.md) large convs run
+  2x faster with f16 products (~7 TFLOPS) and 2.8x in the split form (~3.3 TFLOPS); the Flux / Z-Image VAE decode at 512 x 512 takes
+  881 → 507 ms, at 1024 x 1024 4.69 → 3.16 s. `SHARPLIGHT_CONV_TM=0` keeps the simdgroup matrices.
+- **Encoder flash attention on tensor operations (`fa` `FA_TM`, #1140).** With `matrix_tensor_ops` `fa`'s 8x8 form (bidirectional
+  attention of vision towers, speech / embedding encoders and diffusion transformers, cross attention, packed spans, masks, biases, and the
+  prompt attention `fm` does not take) runs S = Q·Kᵀ and O += P·V as `matmul2d` of its 4 SIMD-groups over the same 32 x 32 tiles (prelude
+  `FAT_PRELUDE` in attention.slang): the scores go to threadgroup memory as f32, the softmax is unchanged, and the output accumulators stay in
+  a thread array between key tiles, rescaled per row before each product, so the P·V staging (8 KiB) is gone. The split-f16 form of f32
+  attention under strict precision runs its three products per tile the same way (the V tile's scale folded into the rescale); without the
+  staging it fits 32 KiB at head size 64, so strict encoders with 64-wide heads move from the f32 SIMT kernel `fes` to it. On the M6
+  (benchmarks/1140.md) the attention launches run 1.65-1.86x faster with f16 products (vision towers, Whisper, SD3 / Flux DiT shapes; ~5.8
+  TFLOPS) and 3.5-4x under strict precision at head size 64; whisper-small transcribes an 11 s clip in 375 → 290 ms (warm).
+  `SHARPLIGHT_ATTN_FA_TM=0` keeps the simdgroup matrices (and `fes` for strict 64-wide heads).
 - **Causal flash attention on tensor operations (`fm` `FM_TM`, #854).** With `matrix_tensor_ops` `fm` runs S = Q·Kᵀ and O += P·V as
   `matmul2d` over threadgroup tiles executed by 8 SIMD-groups (the shape of llama.cpp's `fa_tensor`): per tile of 16 keys K is staged as f16
   (any KV format, paged caches, windows, multi-sequence runs, sinks and lookahead as before), the scores go to threadgroup memory as f32, the
@@ -1085,8 +1119,14 @@ kernel, `SplitHalfGemmTests` shapes and [2048 x 2048] → 2048):
 
 Three f16 simdgroup products cannot beat Apple's f32 FMA rate (gemm_sg's single product peaks at ~4.4 TFLOPS), so by default only fast
 matrix precision takes the form; strict and full precision keep the f32 SIMT GEMM, which is f32-accurate already.
-`SHARPLIGHT_GEMM_SPLIT_FRAG8=1` takes every form (1.1-2.1e-7 relative RMS against the SIMT GEMM's 2-10e-7), `=0` none. A split form
-on Metal 4 tensor operations (`matmul2d`, 12.8 TFLOPS f16 on the M6) could make strict products faster than SIMT on M5 / M6: #999 (split bmm: #1000).
+`SHARPLIGHT_GEMM_SPLIT_FRAG8=1` takes every form (1.1-2.1e-7 relative RMS against the SIMT GEMM's 2-10e-7), `=0` none. On Metal 4
+tensor operations (M5 / M6) both leave the SIMT GEMM: `gemm_sg`'s split form (`GEMM_TM 2` with `GEMM_SPLIT`) runs strict f32 weights
+as three `matmul2d` per K step (#1318, ~2x the SIMT GEMM) and f16 / bf16 weights under full precision as two on the whole weights
+(`SPLIT_W16`, #999: 8.5-9.1 against 3.0 TFLOPS, [benchmarks/999.md](benchmarks/999.md)); `SHARPLIGHT_GEMM_SPLIT_TM=0` keeps the SIMT
+GEMM. Large products of two activations (single-batch bmm, #1000) take the same 8x8-fragment form: under fast precision both operands
+are scaled to f16 per call (`split_strided`) and gemm_cm2's single product runs 1.04-1.53x the f32 SIMT bmm on the M6 when
+M·N / (M + N) ≥ 192 (narrower outputs would spend more on the operand split than the product saves); strict precision keeps the SIMT
+bmm (three products: 0.46-0.73x), `SHARPLIGHT_GEMM_SPLIT_FRAG8=1` takes every form and shape ([benchmarks/1000.md](benchmarks/1000.md)).
 Checked by `FastMatMulTakesTheSplitHalfFormOnSimdgroupMatrices` / `SplitHalfGemmFormsCompileOnSimdgroupMatrices` (MSL, every form within
 32 KiB) and on the M6 by `SplitHalfGemmTests`, `MatMulTests`, `FusionTests`, `NormTests` with and without the switch.
 

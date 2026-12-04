@@ -1,0 +1,16 @@
+== round 1 sharplight load averages: 0.50 0.86 1.05
+device: metal:0 Apple M6 (IntegratedGpu, 12124 MiB)
+decoder: MultiSequenceDecoder, slots 8, vocab 128256, device sampling: True, KV paged 512 x 16
+engine: 8 chats x (256 prompt + 128 generated), concurrent: 7.4 s, 138.8 completion tok/s, 417 tok/s with prompts, 0 errors, preemptions 0, steps 132, cached prompt tokens 0
+== round 1 llama-server load averages: 0.93 0.95 1.08
+prompt tokens: [252, 252, 252, 252, 252, 252, 252, 252]
+round 1: 8 chats, 1024 generated in 8.37 s = 122.3 completion tok/s, per slot 20.4-21.5 tok/s
+round 2: 8 chats, 1024 generated in 8.33 s = 122.9 completion tok/s, per slot 21.5-21.5 tok/s
+== round 2 sharplight load averages: 0.67 0.89 1.05
+device: metal:0 Apple M6 (IntegratedGpu, 12124 MiB)
+decoder: MultiSequenceDecoder, slots 8, vocab 128256, device sampling: True, KV paged 512 x 16
+engine: 8 chats x (256 prompt + 128 generated), concurrent: 7.4 s, 139.0 completion tok/s, 417 tok/s with prompts, 0 errors, preemptions 0, steps 132, cached prompt tokens 0
+== round 2 llama-server load averages: 0.77 0.90 1.06
+prompt tokens: [252, 252, 252, 252, 252, 252, 252, 252]
+round 1: 8 chats, 1024 generated in 8.36 s = 122.4 completion tok/s, per slot 15.8-21.5 tok/s
+round 2: 8 chats, 1024 generated in 8.34 s = 122.8 completion tok/s, per slot 21.5-21.5 tok/s

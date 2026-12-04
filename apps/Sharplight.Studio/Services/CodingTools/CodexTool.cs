@@ -40,11 +40,18 @@ internal sealed class CodexTool : CodingTool
             provider.Add($"http_headers = {{ \"Authorization\" = {TomlConfigDocument.String("Bearer " + endpoint.ApiKey)} }}");
         }
 
-        return
+        List<KeyValuePair<string, string?>> values =
         [
             new("model", TomlConfigDocument.String(endpoint.Model)),
             new("model_provider", TomlConfigDocument.String(ProviderId)),
-            new($"[model_providers.{ProviderId}]", string.Join("\n", provider)),
         ];
+        if (endpoint.ContextLength > 0)
+        {
+            // Codex has no metadata for a local model ("Defaulting to fallback metadata"): its window decides when it compacts.
+            values.Add(new("model_context_window", Invariant(endpoint.ContextLength)));
+        }
+
+        values.Add(new($"[model_providers.{ProviderId}]", string.Join("\n", provider)));
+        return values;
     }
 }

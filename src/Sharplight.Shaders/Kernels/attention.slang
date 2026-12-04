@@ -1136,7 +1136,12 @@ groupshared half faQ[FA_BR * FA_QS];
 groupshared half faKV[FA_BC * FA_KS];
 groupshared float faS[FA_BR * FA_SS];
 groupshared half faP[FA_BR * FA_PS];
+#ifndef FA_TM
+#define FA_TM 0
+#endif
+#if !FA_TM
 groupshared float faO[FA_BR * FA_DC];
+#endif
 #if FA_SPLIT
 groupshared half faQl[FA_BR * FA_QS];   // lo parts (FA_SPLIT)
 groupshared half faKVl[FA_BC * FA_KS];
@@ -1151,6 +1156,147 @@ groupshared uint faScales[FA_BR + 2 * FA_BC + 2];
 #define FA_KINV (FA_BR + FA_BC)
 #define FA_VMAX (FA_BR + 2 * FA_BC)
 #define FA_VINV (FA_BR + 2 * FA_BC + 1)
+#endif
+
+#if FA_TM
+// FA_TM (#1140; DeviceFeatures.MatrixTensorOps: Metal 4 mpp::tensor_ops::matmul2d on the M5 / M6 matrix units, in place of FA_FRAG8): both
+// products of a key tile as tensor operations of the workgroup's 4 SIMD-groups over the same threadgroup tiles: S = Q·Kᵀ stored to faS as
+// f32 (FA_SPLIT: lo·hi, hi·lo and hi·hi accumulated on a cooperative tensor first), the softmax unchanged except that each row's
+// correction goes to faR, and O += P·V on a 32 x FA_KVD cooperative tensor whose elements (FAT_CAP per thread) are carried in a thread array
+// between tiles and rescaled per row before each product (as fm FM_TM; FA_SPLIT: the V tile's scale folded into that rescale and undone after
+// the product, so the carried values stay in output units). No faO staging: the store writes the cooperative tensor clipped to the block's
+// rows and DV columns (the output, or the FA_KSPLIT partial). V is staged FA_KVD wide (zero past DV) since the product spans all of KS - 8.
+// The prelude takes KS / QS / PS from the 1-D array types (FA_BR = FA_BC = 32 rows; Slang cannot splice macros into __intrinsic_asm text).
+// Elements per thread: BQ * roundup(N, 64) / 128 for 4 SIMD-groups on the M6 (measured as bench/results/s315/capacity.swift with 4).
+#define FAT_CAP (FA_BR * ((FA_KVD + 63) / 64 * 64) / FA_T)
+groupshared float faR[FA_BR];   // per-row factor of the carried accumulators
+
+#define FAT_PRELUDE R"(
+#include <metal_tensor>
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
+namespace sl_fat
+{
+typedef metal::tensor<threadgroup half, metal::dextents<int32_t, 2>, metal::tensor_inline> TH;
+typedef metal::tensor<threadgroup float, metal::dextents<int32_t, 2>, metal::tensor_inline> TF;
+using qk_op = mpp::tensor_ops::matmul2d<mpp::tensor_ops::matmul2d_descriptor(32, 32, static_cast<int>(metal::dynamic_extent), false, true, false,
+    mpp::tensor_ops::matmul2d_descriptor::mode::multiply), metal::execution_simdgroups<4>>;
+using qk_acc_op = mpp::tensor_ops::matmul2d<mpp::tensor_ops::matmul2d_descriptor(32, 32, static_cast<int>(metal::dynamic_extent), false, true, false,
+    mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate), metal::execution_simdgroups<4>>;
+template <int N>
+using pv_op = mpp::tensor_ops::matmul2d<mpp::tensor_ops::matmul2d_descriptor(32, N, 32, false, false, false,
+    mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate), metal::execution_simdgroups<4>>;
+}
+// Elements past CAP get NaN instead of stale registers should a chip report a larger capacity (as sl_fmt_cap_guard, #913).
+template <size_t CAP, typename C>
+static inline void sl_fat_cap_guard(thread C& c)
+{
+    for (int i = int(CAP); i < int(c.get_capacity()); i++) c[i] = NAN;
+}
+// s = q[:, :dp] · k[:, :dp]^T (32 x 32, f32)
+template <size_t QT, size_t KT>
+static inline void sl_fat_qk(threadgroup metal::array<half, QT>& q, threadgroup metal::array<half, KT>& k, threadgroup metal::array<float, 32 * 32>& s, int dp)
+{
+    sl_fat::qk_op mm;
+    auto tq = sl_fat::TH(&q[0], metal::dextents<int32_t, 2>(dp, 32), metal::array<int, 2>({1, int(QT / 32)}));
+    auto tk = sl_fat::TH(&k[0], metal::dextents<int32_t, 2>(dp, 32), metal::array<int, 2>({1, int(KT / 32)}));
+    auto ts = sl_fat::TF(&s[0], metal::dextents<int32_t, 2>(32, 32), metal::array<int, 2>({1, 32}));
+    mm.run(tq, tk, ts);
+}
+// s = ql · k^T + q · kl^T + q · k^T (FA_SPLIT)
+template <size_t QT, size_t KT>
+static inline void sl_fat_qk3(threadgroup metal::array<half, QT>& q, threadgroup metal::array<half, QT>& ql, threadgroup metal::array<half, KT>& k,
+    threadgroup metal::array<half, KT>& kl, threadgroup metal::array<float, 32 * 32>& s, int dp)
+{
+    sl_fat::qk_acc_op mm;
+    auto ext = metal::dextents<int32_t, 2>(dp, 32);
+    auto tq = sl_fat::TH(&q[0], ext, metal::array<int, 2>({1, int(QT / 32)}));
+    auto tql = sl_fat::TH(&ql[0], ext, metal::array<int, 2>({1, int(QT / 32)}));
+    auto tk = sl_fat::TH(&k[0], ext, metal::array<int, 2>({1, int(KT / 32)}));
+    auto tkl = sl_fat::TH(&kl[0], ext, metal::array<int, 2>({1, int(KT / 32)}));
+    auto ts = sl_fat::TF(&s[0], metal::dextents<int32_t, 2>(32, 32), metal::array<int, 2>({1, 32}));
+    auto c = mm.template get_destination_cooperative_tensor<decltype(tq), decltype(tk), float>();
+    for (int i = 0; i < int(c.get_capacity()); i++) c[i] = 0.0f;
+    mm.run(tql, tk, c);
+    mm.run(tq, tkl, c);
+    mm.run(tq, tk, c);
+    c.store(ts);
+}
+// acc = (diag(r) acc · pre + p · v) · post over the KS - 8 staged columns of v
+template <size_t PT, size_t KT, size_t CAP>
+static inline void sl_fat_pv(threadgroup metal::array<half, PT>& p, threadgroup metal::array<half, KT>& v, threadgroup metal::array<float, 32>& r,
+    thread metal::array<float, CAP>& acc, float pre, float post)
+{
+    sl_fat::pv_op<int(KT / 32) - 8> mm;
+    auto tp = sl_fat::TH(&p[0], metal::dextents<int32_t, 2>(32, 32), metal::array<int, 2>({1, int(PT / 32)}));
+    auto tv = sl_fat::TH(&v[0], metal::dextents<int32_t, 2>(int(KT / 32) - 8, 32), metal::array<int, 2>({1, int(KT / 32)}));
+    auto c = mm.template get_destination_cooperative_tensor<decltype(tp), decltype(tv), float>();
+    int n = metal::min(int(CAP), int(c.get_capacity()));
+    for (int i = 0; i < n; i++) c[i] = c.is_valid_element(i) ? acc[i] * r[c.get_multidimensional_index(i)[1]] * pre : 0.0f;
+    sl_fat_cap_guard<CAP>(c);
+    mm.run(tp, tv, c);
+    for (int i = 0; i < n; i++) acc[i] = c[i] * post;
+}
+// The same with pl · v + p · vl + p · v (FA_SPLIT)
+template <size_t PT, size_t KT, size_t CAP>
+static inline void sl_fat_pv3(threadgroup metal::array<half, PT>& p, threadgroup metal::array<half, PT>& pl, threadgroup metal::array<half, KT>& v,
+    threadgroup metal::array<half, KT>& vl, threadgroup metal::array<float, 32>& r, thread metal::array<float, CAP>& acc, float pre, float post)
+{
+    sl_fat::pv_op<int(KT / 32) - 8> mm;
+    auto pe = metal::dextents<int32_t, 2>(32, 32);
+    auto ve = metal::dextents<int32_t, 2>(int(KT / 32) - 8, 32);
+    auto tp = sl_fat::TH(&p[0], pe, metal::array<int, 2>({1, int(PT / 32)}));
+    auto tpl = sl_fat::TH(&pl[0], pe, metal::array<int, 2>({1, int(PT / 32)}));
+    auto tv = sl_fat::TH(&v[0], ve, metal::array<int, 2>({1, int(KT / 32)}));
+    auto tvl = sl_fat::TH(&vl[0], ve, metal::array<int, 2>({1, int(KT / 32)}));
+    auto c = mm.template get_destination_cooperative_tensor<decltype(tp), decltype(tv), float>();
+    int n = metal::min(int(CAP), int(c.get_capacity()));
+    for (int i = 0; i < n; i++) c[i] = c.is_valid_element(i) ? acc[i] * r[c.get_multidimensional_index(i)[1]] * pre : 0.0f;
+    sl_fat_cap_guard<CAP>(c);
+    mm.run(tpl, tv, c);
+    mm.run(tp, tvl, c);
+    mm.run(tp, tv, c);
+    for (int i = 0; i < n; i++) acc[i] = c[i] * post;
+}
+// o[row * stride + col] = acc * r[row] for row < rows, col < cols
+template <size_t KT, size_t CAP>
+static inline void sl_fat_store(threadgroup metal::array<half, KT>& v, threadgroup metal::array<float, 32>& r, thread metal::array<float, CAP>& acc,
+    device float* o, int rows, int cols, int stride)
+{
+    sl_fat::pv_op<int(KT / 32) - 8> mm;
+    auto c = mm.template get_destination_cooperative_tensor<sl_fat::TH, sl_fat::TH, float>();
+    int n = metal::min(int(CAP), int(c.get_capacity()));
+    for (int i = 0; i < n; i++) c[i] = c.is_valid_element(i) ? acc[i] * r[c.get_multidimensional_index(i)[1]] : 0.0f;
+    sl_fat_cap_guard<CAP>(c);
+    auto to = metal::tensor(o, metal::dextents<int32_t, 2>(cols, rows), metal::array<int, 2>({1, stride}));
+    c.store(to);
+}
+)"
+
+void fat_qk(__constref groupshared half[FA_BR * FA_QS] q, __constref groupshared half[FA_BC * FA_KS] k, __constref groupshared float[FA_BR * FA_SS] s, int dp)
+{
+    __target_switch { case metal: __requirePrelude(FAT_PRELUDE); __intrinsic_asm "sl_fat_qk(*($0), *($1), *($2), $3)"; }
+}
+void fat_pv(__constref groupshared half[FA_BR * FA_PS] pr, __constref groupshared half[FA_BC * FA_KS] v, __constref groupshared float[FA_BR] r,
+            inout float acc[FAT_CAP], float pre, float post)
+{
+    __target_switch { case metal: __requirePrelude(FAT_PRELUDE); __intrinsic_asm "sl_fat_pv(*($0), *($1), *($2), *($3), $4, $5)"; }
+}
+#if FA_SPLIT
+void fat_qk3(__constref groupshared half[FA_BR * FA_QS] q, __constref groupshared half[FA_BR * FA_QS] ql, __constref groupshared half[FA_BC * FA_KS] k,
+             __constref groupshared half[FA_BC * FA_KS] kl, __constref groupshared float[FA_BR * FA_SS] s, int dp)
+{
+    __target_switch { case metal: __requirePrelude(FAT_PRELUDE); __intrinsic_asm "sl_fat_qk3(*($0), *($1), *($2), *($3), *($4), $5)"; }
+}
+void fat_pv3(__constref groupshared half[FA_BR * FA_PS] pr, __constref groupshared half[FA_BR * FA_PS] pl, __constref groupshared half[FA_BC * FA_KS] v,
+             __constref groupshared half[FA_BC * FA_KS] vl, __constref groupshared float[FA_BR] r, inout float acc[FAT_CAP], float pre, float post)
+{
+    __target_switch { case metal: __requirePrelude(FAT_PRELUDE); __intrinsic_asm "sl_fat_pv3(*($0), *($1), *($2), *($3), *($4), *($5), $6, $7)"; }
+}
+#endif
+void fat_store(__constref groupshared half[FA_BC * FA_KS] v, __constref groupshared float[FA_BR] r, inout float acc[FAT_CAP], float* o, int rows, int cols, int stride)
+{
+    __target_switch { case metal: __requirePrelude(FAT_PRELUDE); __intrinsic_asm "sl_fat_store(*($0), *($1), *($2), $3, $4, $5, $6)"; }
+}
 #endif
 
 // Rows j0.. of K or V (dim columns of rows rowStride wide, zero-padded to dimP) into faKV as f16 (FA_SPLIT: hi parts in faKV,
@@ -1291,8 +1437,13 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     uint faQueryPos = nPast + tq;   // FULL_ATTN: nPast = 0, the row itself
 #endif
     float m = -1e30, l = 0;
+#if FA_TM
+    float acc[FAT_CAP];   // the output cooperative tensor's elements of this thread
+    [ForceUnroll] for (uint i = 0; i < FAT_CAP; i++) acc[i] = 0;
+#else
     float o[FA_NC * 16];   // output dims c * FA_DC + sub * 16 + e
     [ForceUnroll] for (uint i = 0; i < FA_NC * 16; i++) o[i] = 0;
+#endif
 #if FULL_ATTN && SPANS
     // Packed sequences: the block's key range is the union of its rows' spans; each row masks to its own span.
     uint rowBeg = 0, rowEnd = 0, jMin = 0xFFFFFFFFu, jMax = 0;
@@ -1371,8 +1522,12 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         fa_load_kv(p.kc, kvRow, j0, L, hk, D, D, FA_DP, tid, false);
         GroupMemoryBarrierWithGroupSync();
 
-        // S: subgroup sg computes rows (sg / 2) * 16, keys (sg % 2) * 16.
-#if FA_FRAG8
+        // S: subgroup sg computes rows (sg / 2) * 16, keys (sg % 2) * 16 (FA_TM: the 4 SIMD-groups together).
+#if FA_TM && FA_SPLIT
+        fat_qk3(faQ, faQl, faKV, faKVl, faS, int(FA_DP));
+#elif FA_TM
+        fat_qk(faQ, faKV, faS, int(FA_DP));
+#elif FA_FRAG8
         {
             Fa8C s8[2][2];
             [ForceUnroll] for (uint i = 0; i < 2; i++) [ForceUnroll] for (uint jj = 0; jj < 2; jj++) s8[i][jj] = Fa8C(0.0);
@@ -1422,7 +1577,11 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
         GroupMemoryBarrierWithGroupSync();   // S visible; K no longer needed
 
+#if FA_TM
+        fa_load_kv(p.vc, kvRow, j0, L, hk, DV, VRS, FA_KVD, tid, true);
+#else
         fa_load_kv(p.vc, kvRow, j0, L, hk, DV, VRS, FA_DVP, tid, true);
+#endif
 
         // Online softmax of row `row`, columns sub * 8 .. + 8 (the row's 4 threads are adjacent lanes).
         float sv[8];
@@ -1471,6 +1630,19 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         ps += QuadReadAcrossY(ps);
         l = l * corr + ps;
         m = mNew;
+#if FA_TM
+        if (sub == 0) faR[row] = corr;
+        GroupMemoryBarrierWithGroupSync();   // P, V and the row factors visible
+#if FA_SPLIT
+        {
+            float post = asfloat(faScales[FA_VINV]) * (1.0 / FA_P_SCALE);   // this V tile's scale
+            fat_pv3(faP, faPl, faKV, faKVl, faR, acc, 1.0 / post, post);
+        }
+#else
+        fat_pv(faP, faKV, faR, acc, 1.0, 1.0);
+#endif
+        GroupMemoryBarrierWithGroupSync();   // P, V and the row factors no longer needed
+#else
         [ForceUnroll] for (uint i = 0; i < FA_NC * 16; i++) o[i] *= corr;
         GroupMemoryBarrierWithGroupSync();   // P and V visible
 
@@ -1533,8 +1705,44 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
             GroupMemoryBarrierWithGroupSync();
         }
+#endif // FA_TM
     }
 
+#if FA_TM
+    // The carried accumulators times their row factor (1: the FA_KSPLIT partial; else the sinks' correction over the sum), clipped to the
+    // block's rows and DV columns.
+#if FA_KSPLIT > 1
+    if (rowValid && sub == 0)
+    {
+        float* pm = p.part + ((uint64_t(ksplit) * p.T + qRow0 + tq) * HQ + h) * (DV + 2);
+        pm[DV] = m;
+        pm[DV + 1] = l;
+    }
+    if (sub == 0) faR[row] = 1.0;
+    GroupMemoryBarrierWithGroupSync();
+    if (t0 < qT)
+    {
+        fat_store(faKV, faR, acc, p.part + ((uint64_t(ksplit) * p.T + qRow0 + t0) * HQ + h) * (DV + 2), int(min(uint(FA_BR), qT - t0)), int(DV),
+                  int(HQ * (DV + 2)));
+    }
+    return;
+#else
+    {
+        float f = 1.0;
+#if HAS_SINKS
+        float sk = p.sinks[h], mf = max(m, sk);
+        f = exp(m - mf);
+        l = l * f + exp(sk - mf);
+#endif
+        if (sub == 0) faR[row] = l > 0 ? f / l : 0.0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (t0 < qT)
+    {
+        fat_store(faKV, faR, acc, p.o + (uint64_t(qRow0 + t0) * HQ + h) * DV, int(min(uint(FA_BR), qT - t0)), int(DV), int(HQ * DV));
+    }
+#endif
+#else // FA_TM
 #if FA_KSPLIT > 1
     if (rowValid)
     {
@@ -1562,6 +1770,7 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         for (uint c = 0; c < FA_NC; c++)
             [ForceUnroll] for (uint e = 0; e < 16; e++) if (c * FA_DC + sub * 16 + e < DV) orow[c * FA_DC + sub * 16 + e] = o[c * 16 + e] * inv;
     }
+#endif // FA_TM
 }
 #endif
 

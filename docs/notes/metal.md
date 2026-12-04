@@ -10,7 +10,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   process holds, and issue scratch dirs older than 24 h; below 40 GB free also bin/obj of idle slots and least-recently-used models; below 15 GB it writes
   `~/Library/Logs/sharplight-disk-guard/warning`. Models an open issue needs go into the keep list `~/.config/sharplight/disk-guard-keep.txt`. Agents must delete
   their own scratch, .slm / GGUF copies and temp files before finishing, check `df -h` before large downloads / conversions (skip them below 20 GB free), and
-  name scratch dirs after the issue so the guard can tell them apart. Deletions are logged in `~/Library/Logs/sharplight-disk-guard/deleted.log`.
+  name scratch dirs after the issue so the guard can tell them apart. Deletions are logged in `~/Library/Logs/sharplight-disk-guard/deleted.log`. The nightly metal run (#1366, docs/nightly-tests.md) keeps its own clone in `~/sharplight-nightly/repo` and its worktree plus builds in
+  `~/scratch/nightly/metal`; the guard treats `~/scratch/nightly` like a workspace root (old `bin/` / `obj/` go below 40 GB free).
+  Manual sweep (#1397, 2026-12-04, 18.2 → 21.8 GB free): `du` overstates what deleting build outputs frees, because .NET copies into `bin/` as APFS clones
+  of `obj/` (two idle slots' `bin/` / `obj/`: `du` 37 GB, `df` +1.8 GB). Space goes to `~/models` (~116 GB; every folder there is referenced by tests, bench scripts or
+  open issues, so delete models only via the guard's LRU / keep list), kernel caches `~/Library/Caches/sharplight` (~2 GB, live), `~/.nuget/packages` (~5 GB),
+  venvs (`~/venvs`, `~/.venvs`, ~6 GB) and reference sources `~/src` (llama.cpp b12774, transcribe.cpp, slang). The uv / pip download caches are safe to delete
+  (uv venvs here are clones, Pythons live in `~/.local/share/uv`).
 - macOS / Arm64 (docs/macos.md): the fleet's Mac mini (Apple M6, `requires: macos, gpu`) runs Metal work directly; CI (`.github/workflows/macos.yml`) runs on GitHub's `macos-15` and
   `ubuntu-24.04-arm` runners for main pushes touching `src/Sharplight.{Metal,Vulkan.MoltenVK,Cpu}` and weekly (#31). MoltenVK is opt-in (#661):
   `Sharplight.Vulkan` does not reference it; an executable gets `libMoltenVK.dylib` only with `SharplightBundleMoltenVK=true`
@@ -113,15 +119,30 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `matmul2d` per K step (lo·hi, hi·lo, hi·hi) on the f32 accumulators; error against f64 at or below the SIMT GEMM's
   (`SplitHalfTensorOpsGemmTests`), ~2x its speed from 128 rows. Call the three products as separate prelude calls: one helper running all
   three into a destination started from zero (summed into the accumulators after the step) was 3x slower. Rows 9-16 stay on the f32
-  `matvec_mma`. The 8x8-fragment split form (`GEMM_FRAG8`) stays for fast precision and devices without tensor operations.
+  `matvec_mma`, so the split GEMM notes itself as a reader of norm-written split rows only from `WideFewRowMmaRows(p) + 1` on and a
+  LayerNorm skips its f32 rows only from the first row count every reader takes the split rows (`ReadersUseCopyFrom`, #1384).
+  f16 / bf16 weights that keep f32-accurate activations (`F32AccurateHalfWeights`: full precision or `F32Activations` nodes) take the same
+  form with `SPLIT_W16` (#999, benchmarks/999.md): W staged whole by `sg_load_w` (bf16 → f16 as in gemm_cm2), two `matmul2d` (lo·w, hi·w),
+  no W row scales; 8.5-9.1 vs 3.0 TFLOPS. `SplitReaderCode` still announces norm-written split rows for f32 weights only. The 8x8-fragment split form (`GEMM_FRAG8`) stays for fast precision and devices without tensor operations.
   Norm-written f16 copies (`NormCopyDevice`) also cover `TensorOpsGemm` devices (Metal has no `MatrixF16`). A gemm_sg kernel that fails to
   compile falls back to a SIMT form that gave NaN outputs during #1310's development (not investigated).
   `moe_gemm_cm` on tensor operations (#855, `MOE_TM`, benchmarks §337): 32-item tiles on 4 SIMD-groups, 64-item tiles on 8 (the routing's
   usual tile choice). The simdgroup form (#892, benchmarks §339) stages contiguous 8x8 fragments (`MOE_LAYOUT 2`) and runs 32 x 128 or, from
-  160 items per expert, 64 x 64 tiles on 4 SIMD-groups (16 accumulators each; `CoopMoeLayout`, `SmallFragmentMoeTile`). The store scatters the destination cooperative tensor by element coordinates
+  160 items per expert, 64 x 64 tiles on 4 SIMD-groups (16 accumulators each; `CoopMoeLayout`, `SmallFragmentMoeTile`). Epilogues (#1141): the dual
+  gate / up form (`DUAL`, tensor-op form only) puts 64 rows of each matrix in the 128-row B tile and runs two `matmul2d` with one descriptor,
+  so a thread's element i is the same (row, column) in both; the epilogue stores call the generated matmul.slang sources (`MOE_EPI` /
+  `MOE_EPI1`, footer swapped to moe.slang by `MoeLibrarySource`) at the coordinates of `sl_moe_tm_coord`. The prelude defines every helper
+  in every tensor-op kernel, so tests look for calls (`sl_moe_tm_step2<`), not names. The store scatters the destination cooperative tensor by element coordinates
   (`is_valid_element` / `get_multidimensional_index`; there is no `get_mask` despite the MPP header comment). MSL compile errors of a rejected
   kernel are cut to their first line in the fallback notice: compile the `SHARPLIGHT_DUMP_KERNELS` `.metal` file with a few lines of Swift
   (`MTLDevice.makeLibrary(source:options:)`, language 4.0) to see them all; the CommandLineTools have no `metal` compiler.
+  `conv_cm` on tensor operations (#1139, `CONV_TM`, benchmarks/1139.md, `SHARPLIGHT_CONV_TM=0`): `CONV_FRAG8`'s tiles (64 x 64 / 64 x 128 on 4
+  SIMD-groups, 128-row tiles on 8), coordinates of each accumulator element from `conv_tm_at` (row * TBN + column). The split form's
+  128-pixel tiles fit once the store needs no staging but ran 2-3x slower (registers). Scaled channels-last stores (`YS`) keep the simdgroup form.
+  `fa` on tensor operations (#1140, `FA_TM`, benchmarks/1140.md, `SHARPLIGHT_ATTN_FA_TM=0`): the 32 x 32 tiles of `FA_FRAG8` on 4 SIMD-groups,
+  output accumulators carried (capacity BQ * roundup(N, 64) / 128 for 4 SIMD-groups, measured as capacity.swift); its V tile is staged
+  FA_KVD wide because the product spans KS - 8 columns. Prelude sizes from 1-D array types (`array<T, 32 * KS>`). Without the `faO` staging
+  `CanUseFlashAttention` counts 128 bytes of row factors, which lets the split-f16 form (strict f32) fit at head size 64 only.
   `fm` on tensor operations (#854, docs/macos.md "Causal flash attention on tensor operations", benchmarks §315): `FM_TM` (8 SIMD-groups,
   16-key tiles, scores / softmax in threadgroup memory, above head size 256 f32 queries from device memory, `FM_TQD`); `SHARPLIGHT_ATTN_FM_TM=0`,
   `_CFG=bq,bk[,qdev]`. Prelude templates deduce sizes from Slang's emitted array types (`array<array<T, B>, A>`; Slang spells a `T[A][B]`
@@ -148,11 +169,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   first (`sg_fetch` + `sg_stage`, the double-buffered form's order) cost the M6's `GEMM_TM` launches ~20 % (#909, benchmarks §322).
   Split-f16 GEMM on 8x8 fragments (#263, docs/macos.md "Round 6"): gemm_cm2 `GEMM_FRAG8` (half tiles, step sums from zero, per-lane f32
   accumulators via `thread_elements()`, ≤ 64-token tiles for 32 KiB). By default only `MatrixPrecision.Fast` takes it (1.2-1.4x the SIMT
-  GEMM on the M6); strict (3 products, 0.5x) and full (0.75x) keep the f32 SIMT GEMM; `SHARPLIGHT_GEMM_SPLIT_FRAG8=1|0` all / none. Compare
+  GEMM on the M6); strict (3 products, 0.5x) and full (0.75x) keep the f32 SIMT GEMM; `SHARPLIGHT_GEMM_SPLIT_FRAG8=1|0` all / none. The split bmm
+  (`TryLowerSplitHalfBmm`, #1000) follows the same rule plus `BmmFrag8MinSides` (M·N / (M + N) ≥ 192: the memory-bound operand split of
+  narrow outputs costs as much as the SIMT bmm). BatchMatMulTests checks launch names through `IProfiledSegment` (Metal too). Compare
   Metal GEMMs by per-kernel GPU time (`MetalSegment.Profile` / `ProfileData` min), not wall clock: small launches vary 3x in wall time.
   Bisect Metal prefill with one worktree per commit (`bench/results/s322/ab.sh`); worktrees under `/tmp` fail to build the CLI (`Sharplight.Hub` not found), use `~`.
-  On CI (#893) `read_ci_results.py --tests` shows such lines as `mtl-fallback <suite>` warnings (metal-unit-tests always has one, its
-  deliberate gemm_sg failure) and the metal job's prefill as `metal-bench` / `metal-async` notices (the `metal-bench` job runs on `macos/metal-*` only).
+  On CI (#893) `read_ci_results.py --tests` shows such lines as `mtl-fallback <suite>` warnings (failures a test injects with
+  `MetalDevice.InvalidSourceFor`, as FailingPipelineFallsBackToThePortableKernels' gemm_sg, print `[mtl] injected fallback` and are left out, #1389) and the metal job's prefill as `metal-bench` / `metal-async` notices (the `metal-bench` job runs on `macos/metal-*` only).
   The first CI run with #788 (#900) was green but had 20-25 % less Qwen2.5-0.5B prefill on the M1 VM than the runs before (decode unchanged).
   #914's in-run A/B (run 46888945328) showed that double buffering (`SG_DB`) is the M1's loss, so #915 sets `SG_DB=0` on devices without
   `matrix_tensor_ops` (`SmallMatrixDoubleBuffer`; pp512 ~1387 → ~1815 tok/s, beats the old form's ~1700) and removed the A/B steps.
@@ -172,7 +195,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   plain `xcrun -f metal` fails there; `MetalToolchain` then retries with an installed Xcode's `DEVELOPER_DIR` for its child processes (#1235), so no
   export is needed (metallib loads are still unmeasured).
   Language versions per kernel: `MetalToolchain.CompilerArguments` (macOS 13 / Metal 3.0 by default; 3.2 / macOS 15 for #934's coherent accesses,
-  4.0 / macOS 26 for tensor operations; #1233). Parallel device stage and
+  4.0 / macOS 26 for tensor operations; #1233). A compiler that does not know a language version (Xcode 16's `metal` and `-std=metal4.0`, the
+  GitHub macos-15 runner) is noted on the first rejection and its kernels get no metallib from then on (they load from MSL, #1385). Parallel device stage and
   cold-load timings are in docs/macos.md "Measured on the Mac mini (#669)".
   Hosts that store a load's recording (`sharplight --save`) call `CompilationArtifacts.CompletePortableCodeAsync` first (#670,
   `IExecutionProvider.CompletePortableCodeAsync`): anything a portable stage adds beyond the recorded kernels belongs in that hook, not the host.
@@ -222,3 +246,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Per-kernel sums leave out the sustained-load slowdown (#1296, benchmarks §387): the profile mode idles the GPU between launches, while
   15+ s of back-to-back prompt passes on the M6 slow identical passes down by up to 7 %. So a profile sum below a long prompt's wall time
   is not host overhead. `--bench --segment-timing` prints the host vs device time per prompt pass.
+- Decode attention (#1005, benchmarks/1005.md): GQA groups of more than 4 heads get a few-row form (`DecodeAttentionPlan.FewRows`, at most
+  4 heads per workgroup, up to 16 rows); larger launches keep the whole group with 512-key ranges. Both forms share the scratch and the
+  fused-combine counters; a form whose width is over the fused limit gets its own combine launch, restricted to its rows. An attention
+  launch far above its cache bytes / 145 GB/s in the profile usually means too many short key ranges (each pays the lane / SIMD-group merge).

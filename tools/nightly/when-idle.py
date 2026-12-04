@@ -7,7 +7,8 @@ The board hands GPUs to agent sessions around the clock, so a timer can't just s
   1. for the start window (default 01:00-07:00 local time); once a night: a marker in the work folder stops a second start,
   2. for an idle GPU, polled every --poll seconds:
        nvidia  `nvidia-smi --query-compute-apps` lists no process on this machine's nightly GPU(s) for --idle-minutes (5) in a row;
-       metal   no test process runs (pgrep: Sharplight.*.Tests, testhost) and the AGXAccelerator's "Device Utilization %" (ioreg) is at most 5,
+       metal   no test process runs (pgrep: Sharplight.*.Tests, testhost, dotnet running them) and the AGXAccelerator's
+               "Device Utilization %" (ioreg) is at most 5,
                for --idle-minutes in a row;
        none    (cpu class) no wait,
   3. pulls the clone it runs from (git pull --ff-only), then runs `nice -n 10 python3 tools/nightly/run.py --class <c> --upload
@@ -107,21 +108,56 @@ def nvidia_gpus(visible, query=run_text):
     return wanted
 
 
-def nvidia_probe(visible=None, query=run_text):
+def app_name(line):
+    """process_name of a `gpu_uuid, pid, process_name, used_memory` row (the name, e.g. a browser's command line, may hold commas)."""
+    fields = line.split(",")
+    return ",".join(fields[2:-1]).strip() if len(fields) >= 4 else ""
+
+
+def nvidia_probe(visible=None, query=run_text, ignore=None):
+    """ignore: a regex (re.search on the process name) of compute apps that never count as busy, e.g. a desktop's compositor and
+    browser GPU processes on a workstation (SHARPLIGHT_NIGHTLY_IGNORE_APPS, #1365)."""
     try:
         gpus = nvidia_gpus(visible, query)
         apps = query(["nvidia-smi", "--query-compute-apps=gpu_uuid,pid,process_name,used_memory", "--format=csv,noheader"])
     except (OSError, subprocess.SubprocessError) as error:
         return True, f"nvidia-smi failed ({error})"
+    pattern = re.compile(ignore) if ignore else None
     busy = [line.strip() for line in apps.splitlines()
-            if line.strip() and line.split(",")[0].strip().lower() in gpus]
+            if line.strip() and line.split(",")[0].strip().lower() in gpus
+            and not (pattern and pattern.search(app_name(line)))]
     return (True, "compute apps: " + "; ".join(busy)) if busy else (False, "no compute apps")
 
 
 def pgrep_tests():
-    """pid + command line of test processes: the xunit v3 test executables (apphosts named Sharplight.<X>.Tests, not dotnet), their
-    `dotnet run` / `dotnet test` parents and testhost. macOS pgrep -fl prints the full command line. Exit 1 = no match: no check."""
+    """pid + command line of candidate test processes (macOS pgrep -fl prints the full command line; arguments that hold newlines
+    continue on lines of their own). Exit 1 = no match: no check. is_test_process picks the real ones."""
     return subprocess.run(["pgrep", "-fl", "Tests|testhost"], capture_output=True, text=True, timeout=30).stdout
+
+
+TEST_EXECUTABLE = re.compile(r"(^|/)(Sharplight\.[\w.]+\.Tests|testhost)(\.dll|\.exe)?$")
+DOTNET_TEST_ARGUMENT = re.compile(r"(^|/)(Sharplight\.[\w.]+\.Tests|testhost)(\.dll|\.csproj)?/?$")
+
+
+def is_test_process(command):
+    """True for a test process: the xunit v3 apphost (Sharplight.<X>.Tests) or testhost itself, or dotnet running one (`dotnet run
+    --project tests/Sharplight.Metal.Tests`, `dotnet Sharplight.Metal.Tests.dll`, `dotnet exec .../testhost.dll`, `dotnet test`).
+    Only the executable and dotnet's arguments count, not any text in the command line: an agent session (`claude -p <prompt>`)
+    carries test names in its prompt (#1366)."""
+    words = command.split()
+    # The executable: words[0], or a few words joined when an absolute path holds spaces ("/Users/x/Library/Application Support/
+    # dotnetup/dotnet/dotnet run ..."); never past the first option.
+    longest = min(len(words), 4) if words and words[0].startswith("/") else min(len(words), 1)
+    for end in range(1, longest + 1):
+        if end > 1 and words[end - 1].startswith("-"):
+            break
+        executable = " ".join(words[:end])
+        if TEST_EXECUTABLE.search(executable):
+            return True
+        if re.search(r"(^|/)dotnet$", executable):
+            arguments = words[end:]
+            return (arguments[:1] in (["test"], ["vstest"])) or any(DOTNET_TEST_ARGUMENT.search(w) for w in arguments)
+    return False
 
 
 def metal_probe(query=run_text, own_pid=None, pgrep=pgrep_tests):
@@ -133,7 +169,7 @@ def metal_probe(query=run_text, own_pid=None, pgrep=pgrep_tests):
     tests = []
     for line in listing.splitlines():
         pid, _, command = line.strip().partition(" ")
-        if pid.isdigit() and int(pid) != own_pid and re.search(r"Tests|testhost", command):
+        if pid.isdigit() and int(pid) != own_pid and is_test_process(command):
             tests.append(line.strip()[:160])
     if tests:
         return True, "test processes: " + "; ".join(tests)
@@ -152,7 +188,7 @@ def metal_probe(query=run_text, own_pid=None, pgrep=pgrep_tests):
 
 def probe_for(kind):
     if kind == "nvidia":
-        return lambda: nvidia_probe(os.environ.get("CUDA_VISIBLE_DEVICES"))
+        return lambda: nvidia_probe(os.environ.get("CUDA_VISIBLE_DEVICES"), ignore=os.environ.get("SHARPLIGHT_NIGHTLY_IGNORE_APPS"))
     if kind == "metal":
         return metal_probe
     return lambda: (False, "no GPU to wait for")

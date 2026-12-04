@@ -133,6 +133,23 @@ class IdleTests(unittest.TestCase):
         self.assertTrue(when_idle.nvidia_probe(None, query)[0])  # unset: every GPU
         self.assertFalse(when_idle.nvidia_probe(None, lambda c, timeout=60: gpus if "--query-gpu=index,uuid" in c else "")[0])
 
+    def test_nvidia_probe_ignores_matching_desktop_apps(self):
+        gpus = "0, GPU-aaaa-1\n"
+        apps = ("GPU-aaaa-1, 2968, /usr/bin/kwin_wayland, 116 MiB\n"
+                "GPU-aaaa-1, 615404, /opt/google/chrome/chrome --type=gpu-process --a=b,c, 762 MiB\n")
+
+        def query(command, timeout=60):
+            return gpus if "--query-gpu=index,uuid" in command else apps
+
+        ignore = r"^/usr/bin/kwin_wayland$|chrome.*--type=gpu-process"
+        self.assertTrue(when_idle.nvidia_probe("0", query)[0])
+        self.assertFalse(when_idle.nvidia_probe("0", query, ignore=ignore)[0])
+        apps += "GPU-aaaa-1, 4242, dotnet, 900 MiB\n"
+        busy, reason = when_idle.nvidia_probe("0", query, ignore=ignore)
+        self.assertTrue(busy)
+        self.assertIn("dotnet", reason)
+        self.assertNotIn("kwin", reason)
+
     def test_nvidia_probe_failure_counts_as_busy(self):
         def query(command, timeout=60):
             raise OSError("no nvidia-smi")
@@ -150,6 +167,35 @@ class IdleTests(unittest.TestCase):
         self.assertTrue(probe(40)[0])
         self.assertTrue(probe(0, "777 /x/bin/Release/net11.0/Sharplight.Metal.Tests -result-xml a.xml\n")[0])
         self.assertFalse(probe(0, "1 python3 when-idle.py Tests\n")[0])  # its own pid
+
+    def test_metal_probe_reads_the_m6_ioreg_line(self):
+        # ioreg -r -d 1 -w 0 -c AGXAccelerator on the Mac mini's M6 (macOS 27.2), idle and under a compute loop (#1366)
+        line = ('"PerformanceStatistics" = {"In use system memory (driver)"=0,"Alloc system memory"=272777216,"Tiler Utilization %"=0,'
+                '"recoveryCount"=0,"lastRecoveryTime"=0,"Renderer Utilization %"=0,"TiledSceneBytes"=0,"Device Utilization %"=%d,'
+                '"SplitSceneCount"=0,"Allocated PB Size"=20447232,"In use system memory"=52674560}')
+        for utilization, busy in ((0, False), (5, False), (38, True)):
+            self.assertEqual(when_idle.metal_probe(lambda c, timeout=60: line.replace("%d", str(utilization)), own_pid=1,
+                                                   pgrep=lambda: "")[0], busy)
+
+    def test_test_processes(self):
+        dotnet = "/Users/x/Library/Application Support/dotnetup/dotnet/dotnet"
+        for command in ("/w/tests/Sharplight.Metal.Tests/bin/Release/net11.0/Sharplight.Metal.Tests -result-xml a.xml",
+                        "Sharplight.Hub.Tests",
+                        "dotnet run --project tests/Sharplight.Metal.Tests -c Release --no-build -- -result-xml a.xml",
+                        f"{dotnet} run --project tests/Sharplight.Metal.Tests -c Release",
+                        "dotnet exec /w/bin/Sharplight.Metal.Tests.dll -method X",
+                        "dotnet test tests/Sharplight.Core.Tests",
+                        "/usr/local/share/dotnet/dotnet exec /s/testhost.dll --port 1"):
+            self.assertTrue(when_idle.is_test_process(command), command)
+        # An agent session: pgrep -fl matches its prompt (test names on any line), which is no test process (#1366).
+        for command in ("/Users/x/.local/bin/claude -p --append-system-prompt fix tests/Sharplight.Metal.Tests NormSplitCopyTests",
+                        "codex exec run tests/Sharplight.Metal.Tests",
+                        "python3 tools/nightly/when-idle.py --class metal Tests",
+                        f"{dotnet} build-server shutdown",
+                        ""):
+            self.assertFalse(when_idle.is_test_process(command), command)
+        prompt = "36428 /Users/x/.local/bin/claude -p --append-system-prompt You are an agent\n- PrefixCacheTests.Concurrent fails\n"
+        self.assertFalse(when_idle.metal_probe(lambda c, timeout=60: '"Device Utilization %"=0', own_pid=1, pgrep=lambda: prompt)[0])
 
 
 class NightTests(unittest.TestCase):
@@ -252,6 +298,44 @@ class FilePendingTests(unittest.TestCase):
     def test_mark_needs_issues_or_note(self):
         with self.assertRaises(SystemExit):
             self.call("--mark", self.name)
+
+
+class LogTailTests(unittest.TestCase):
+    def test_a_suite_without_results_quotes_only_its_own_section(self):
+        # #1418: ImageGeneration was OOM-killed; the following Vision run's output must not be quoted as its output.
+        log_text = "\n".join([
+            "$ dotnet build Sharplight.sln -c Release",
+            "build output",
+            "$ python3 /w/tools/xunit-run.py --timeout 90 Sharplight.ImageGeneration.Tests nice -n 10 dotnet run",
+            "  Starting: Sharplight.ImageGeneration.Tests",
+            "    Sharplight.ImageGeneration.Tests.FluxTests.Big [SKIP]",
+            "      Needs 40 GiB of VRAM",
+            "      (second reason line)",
+            "    [SKIP] Sharplight.ImageGeneration.Tests.SdxlTests.Big",
+            "      Needs the SDXL checkpoint",
+            "Killed",
+            "::error title=xunit-exit Sharplight.ImageGeneration.Tests::exit 137",
+            "$ python3 /w/tools/xunit-run.py --timeout 90 Sharplight.Vision.Tests nice -n 10 dotnet run",
+            "    Sharplight.Vision.Tests.InternVL3Tests.Cpu [FAIL]",
+            "::notice title=xunit-trace Sharplight.Vision.Tests::trace",
+        ]) + "\n"
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "run.log"
+            log.write_text(log_text)
+            tail = run.log_tail(log, "Sharplight.ImageGeneration.Tests")
+            self.assertEqual(tail, "\n".join([
+                "  Starting: Sharplight.ImageGeneration.Tests",
+                "Killed",
+                "::error title=xunit-exit Sharplight.ImageGeneration.Tests::exit 137",
+            ]))
+            self.assertNotIn("Vision", tail)
+            self.assertEqual(run.log_tail(log, "Sharplight.Vision.Tests"), "\n".join([
+                "    Sharplight.Vision.Tests.InternVL3Tests.Cpu [FAIL]",
+                "::notice title=xunit-trace Sharplight.Vision.Tests::trace",
+            ]))
+            self.assertEqual(run.log_tail(log, "Sharplight.ImageGeneration.Tests", lines=1),
+                             "::error title=xunit-exit Sharplight.ImageGeneration.Tests::exit 137")
+            self.assertEqual(run.log_tail(log, "Sharplight.Audio.Tests"), "")
 
 
 class RunUploadTests(unittest.TestCase):

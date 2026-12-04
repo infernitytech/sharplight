@@ -322,6 +322,117 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
+    /// A routed-expert block on the grouped expert GEMM's tensor-op form (#1141): gate and up (separate matrices, or the two halves of one
+    /// fused matrix) run as one dual <c>moe_gemm_cm</c> launch that stores SiLU(gate)·up, and the down projection stores its product times
+    /// the router weight; against the simdgroup-matrix form, which runs gate and up as two GEMMs and the activation on its own. 300 tokens
+    /// (600 items over 8 experts) take the 64-item tiles, 60 tokens the 32-item ones; the 160-wide gate / up experts end in a partial 64-column tile of the dual form.
+    /// </summary>
+    [Theory]
+    [InlineData(300, false)]
+    [InlineData(60, false)]
+    [InlineData(300, true)]
+    [InlineData(60, true)]
+    public void TensorOpsExpertBlockFusesGateUpAndRouterWeights(int rows, bool halves)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.MatrixTensorOps), "The device has no Metal 4 tensor operations on matrix units.");
+
+        var simdgroup = new DeviceOptions();
+        simdgroup.DisabledFeatures.Add(DeviceFeatures.MatrixTensorOps);
+        var expected = RunExpertBlock(provider.OpenDevice(info, simdgroup), rows, halves, out var expectedSources);
+        var actual = RunExpertBlock(provider.OpenDevice(info), rows, halves, out var actualSources);
+
+        // Calls of the prelude's dual step and coordinate helper (the prelude defines both in every tensor-op kernel).
+        static bool Calls(string source, string helper) => System.Text.RegularExpressions.Regex.IsMatch(source, helper + @"<\d");
+        Assert.DoesNotContain(expectedSources, source => Calls(source, "sl_moe_tm_step2"));
+        Assert.Contains(actualSources, source => source.Contains("moe_gemm_cm", StringComparison.Ordinal) && Calls(source, "sl_moe_tm_step2"));
+        // The down projection's epilogue store (by tile coordinates) without the dual step.
+        Assert.Contains(actualSources, source => source.Contains("moe_gemm_cm", StringComparison.Ordinal) && Calls(source, "sl_moe_tm_coord")
+                                                 && !Calls(source, "sl_moe_tm_step2"));
+        Assert.Equal(expected.Length, actual.Length);
+        double scale = Math.Sqrt(expected.Average(v => (double)v * v));
+        Assert.True(scale > 0.01, $"rms {scale}");
+        for (int i = 0; i < expected.Length; i++)
+        {
+            // The same f16 rows and f32 sums in another order; the activation's f16 copy for the down projection may round differently.
+            Assert.True(Math.Abs(expected[i] - actual[i]) <= 1e-2 * scale, $"y[{i}] (token {i / 256}): {actual[i]} vs {expected[i]} (rms {scale})");
+        }
+    }
+
+    /// <summary>
+    /// Runs a routed-expert block (8 experts, hidden 256, expert width 160, 2 slots): q4_K gate / up (two matrices, or the halves of one),
+    /// SiLU·Mul, q8_0 down, router weights and the slot sum.
+    /// </summary>
+    private static float[] RunExpertBlock(IComputeDevice device, int rows, bool halves, out List<string> sources)
+    {
+        using (device)
+        {
+            const int Hidden = 256, Experts = 8, Width = 160, Slots = 2;
+            var tg = new TG("metal-expert-block");
+            var x = tg.InF("x", TG.T, Hidden);
+            var ids = tg.In("ids", DataType.I32, TG.T, Slots);
+            var weights = tg.InF("weights", TG.T, Slots, 1);
+            Value act;
+            if (halves)
+            {
+                var gateUp = tg.B.Emit1("MatMulId", [x, tg.RandW("gate_up", DataType.Q4_K, 0.1f, Experts, 2 * Width, Hidden), ids]);
+                act = tg.B.Mul(tg.B.Silu(tg.B.Slice(gateUp, 2, 0, Width)), tg.B.Slice(gateUp, 2, Width, Width));
+            }
+            else
+            {
+                var gate = tg.B.Emit1("MatMulId", [x, tg.RandW("gate", DataType.Q4_K, 0.1f, Experts, Width, Hidden), ids]);
+                var up = tg.B.Emit1("MatMulId", [x, tg.RandW("up", DataType.Q4_K, 0.1f, Experts, Width, Hidden), ids]);
+                act = tg.B.Mul(tg.B.Silu(gate), up);
+            }
+
+            var down = tg.B.Emit1("MatMulId", [act, tg.RandW("down", DataType.Q8_0, 0.1f, Experts, Hidden, Width), ids]);
+            tg.B.Output("y", tg.B.Emit1("ReduceSum", [tg.B.Permute(tg.B.Mul(down, weights), 0, 2, 1)]));
+            var graph = tg.B.Build();
+            var compiled = new System.Collections.Concurrent.ConcurrentBag<string>();
+            ((MetalDevice)device).InvalidSourceFor = kernel =>
+            {
+                compiled.Add(System.Text.Encoding.UTF8.GetString(kernel.Code));
+                return false;
+            };
+            using var model = CompiledModel.Compile(graph, new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 320, ContextLength = 512 },
+                DeviceReserveBytes = 0,
+            });
+            var data = new float[rows * Hidden];
+            for (int i = 0; i < data.Length; i++)
+            {
+                data[i] = MathF.Sin(i * 0.37f);
+            }
+
+            var route = new int[rows * Slots];
+            var routeWeights = new float[rows * Slots];
+            for (int t = 0; t < rows; t++)
+            {
+                route[Slots * t] = t % 5 == 4 ? (t * 3) % Experts : 0;
+                route[Slots * t + 1] = 1 + (t * 7) % (Experts - 1);
+                routeWeights[Slots * t] = 0.25f + 0.5f * (t % 3);
+                routeWeights[Slots * t + 1] = 0.75f - 0.125f * (t % 4);
+            }
+
+            model.SetInput(graph.Inputs[0], System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()));
+            model.SetInput(graph.Inputs[1], System.Runtime.InteropServices.MemoryMarshal.AsBytes(route.AsSpan()));
+            model.SetInput(graph.Inputs[2], System.Runtime.InteropServices.MemoryMarshal.AsBytes(routeWeights.AsSpan()));
+            var parameters = new RunParameters();
+            parameters.Symbols["T"] = rows;
+            model.Run(parameters);
+            var values = new float[rows * Hidden];
+            model.GetOutput<float>("y", values);
+            sources = [.. compiled];
+            return values;
+        }
+    }
+
+    /// <summary>
     /// The grouped expert GEMM's 8x8 simdgroup form (<c>moe_gemm_cm</c> <c>MOE_FRAG8</c>, #892) stages contiguous fragments and runs 64 x 64
     /// item tiles once experts average more than 160 items, 32 x 128 below: every output sums its K steps and 8x8 products in the same
     /// order in both, so the rows of a small batch (32-item tiles) come out bit-identical as the first rows of a large one (64-item tiles).
@@ -414,6 +525,94 @@ public sealed class MetalCodeTests
         // The f32 SIMT GEMM serves the products the split form does not (only the matvec rows and the split-K reduction run outside gemm_cm2).
         bool simt = sources.Any(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bvoid (gemm|gemm_wide|gemm_sg)\b"));
         Assert.Equal(!splitForm, simt);
+    }
+
+    /// <summary>
+    /// Large products of two activations (bmm, #1000) under fast matrix precision take the split-f16 GEMM on 8x8 fragments: both operands
+    /// scaled to f16 per call (<c>split_strided</c>), then gemm_cm2's single-product <c>GEMM_FRAG8</c> form (64-token tiles, within 32 KiB)
+    /// instead of the f32 SIMT bmm, unless the output is narrow or short (M·N / (M + N) under 192: the split passes would cost more than the
+    /// product saves). Strict precision keeps the SIMT bmm (three f16 products lose to Apple's f32 rate, #263), with or without Metal 4
+    /// tensor operations.
+    /// </summary>
+    [Theory]
+    [InlineData(MatrixPrecision.Fast, false, 1024, 256, 1024, true)]
+    [InlineData(MatrixPrecision.Fast, true, 1024, 256, 1024, true)]
+    [InlineData(MatrixPrecision.Fast, false, 4096, 512, 256, true)]
+    [InlineData(MatrixPrecision.Fast, false, 8192, 512, 128, false)]
+    [InlineData(MatrixPrecision.Fast, false, 64, 512, 8192, false)]
+    [InlineData(MatrixPrecision.Strict, false, 1024, 256, 1024, false)]
+    [InlineData(MatrixPrecision.Strict, true, 1024, 256, 1024, false)]
+    public async Task FastBmmTakesTheSplitHalfFormOnSimdgroupMatrices(MatrixPrecision precision, bool tensorOps, int rows, int k, int columns, bool splitForm)
+    {
+        Assert.SkipWhen(Environment.GetEnvironmentVariable("SHARPLIGHT_GEMM_SPLIT_FRAG8") is not null, "SHARPLIGHT_GEMM_SPLIT_FRAG8 changes the default forms.");
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true, tensorOps: tensorOps), (device, artifacts, _) =>
+        {
+            var tg = new TG("metal-split-bmm");
+            // A transposed as in RAFT's correlation volume.
+            var a = tg.InF("a", 1, k, rows);
+            var b = tg.InF("b", 1, k, columns);
+            tg.B.Output("y", tg.B.Emit1("BatchMatMul", [a, b], Attributes.From(("trans_a", true), ("alpha", 0.0625f))));
+            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 1, CacheFor = artifacts.For, MatrixPrecision = precision },
+                DeviceReserveBytes = 0,
+            });
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
+        var gemms = sources.Where(source => source.Contains("gemm_cm2", StringComparison.Ordinal)).ToList();
+        Assert.Equal(splitForm, gemms.Count > 0);
+        Assert.All(gemms, AssertFragmentSplitGemm);
+        Assert.Equal(splitForm, sources.Any(source => source.Contains("split_strided", StringComparison.Ordinal)));
+        Assert.Equal(!splitForm, sources.Any(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bvoid bmm\b")));
+    }
+
+    /// <summary>
+    /// f32-accurate matmuls on Apple GPUs with Metal 4 tensor operations take <c>gemm_sg</c>'s split-f16 form (<c>GEMM_TM</c> 2 with
+    /// <c>GEMM_SPLIT</c>) instead of the f32 SIMT GEMM: f32 weights under strict precision with three <c>matmul2d</c> products per K step
+    /// (#1318), f16 / bf16 weights under full precision with two on the whole weights (<c>SPLIT_W16</c>, #999), no W row scales there,
+    /// within Metal's 32 KiB of threadgroup memory, for the unsplit GEMM and its split-K partials.
+    /// </summary>
+    [Theory]
+    [InlineData(MatrixPrecision.Strict, "f32", 3)]
+    [InlineData(MatrixPrecision.Full, "f32", 3)]
+    [InlineData(MatrixPrecision.Full, "f16", 2)]
+    [InlineData(MatrixPrecision.Full, "bf16", 2)]
+    public async Task SplitHalfMatMulTakesTheTensorOpsForm(MatrixPrecision precision, string weightType, int products)
+    {
+        Assert.SkipWhen(Environment.GetEnvironmentVariable("SHARPLIGHT_GEMM_SPLIT_TM") == "0", "SHARPLIGHT_GEMM_SPLIT_TM=0 disables the form.");
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true, tensorOps: true), (device, artifacts, _) =>
+        {
+            var tg = new TG("metal-split-tm");
+            var x = tg.InF("x", TG.T, 1024);
+            // [1024→2048] fills the device at 512 rows; [2048→256] splits K at every row count.
+            var y = tg.B.MatMul(x, tg.RandW("w", DataType.Get(weightType), 0.03f, 2048, 1024));
+            tg.B.Output("y", y);
+            tg.B.Output("z", tg.B.MatMul(y, tg.RandW("u", DataType.Get(weightType), 0.03f, 256, 2048)));
+            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 512, ContextLength = 512, CacheFor = artifacts.For, MatrixPrecision = precision },
+                DeviceReserveBytes = 0,
+            });
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
+        var gemms = sources.Where(source => source.Contains("gemm_sg", StringComparison.Ordinal)).ToList();
+        // The unsplit GEMM and the split-K partials.
+        Assert.True(gemms.Count > 1, $"{gemms.Count} gemm_sg kernels");
+        Assert.All(gemms, source =>
+        {
+            Assert.True(MetalTensorOps.Uses(source));
+            Assert.Equal(products, System.Text.RegularExpressions.Regex.Matches(source, @"\bsl_tm2_step<").Count);
+            Assert.Equal(products == 3, source.Contains("sg_load_w_split", StringComparison.Ordinal));
+            Assert.InRange(ThreadgroupBytes(source), 4096, 32768);
+        });
+        // Neither the f32 SIMT GEMM nor gemm_cm2 serves these products (the matvecs and the split-K reduction run outside gemm_sg).
+        Assert.DoesNotContain(sources, source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bvoid (gemm|gemm_wide|gemm_cm2)\b"));
     }
 
     /// <summary>
@@ -966,6 +1165,19 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
+    /// An older Xcode's compiler (the GitHub macos-15 runner's, #1385) does not know <c>-std=metal4.0</c>: that error is told apart from a
+    /// kernel's own, so the toolchain stops trying the tensor-operations kernels after the first.
+    /// </summary>
+    [Fact]
+    public void AnUnknownLanguageVersionIsToldApartFromKernelErrors()
+    {
+        const string Unknown = "error: invalid value 'metal4.0' in '-std=metal4.0'\nnote: use 'ios-metal1.0' for 'Metal 1.0 (iOS)' standard";
+        Assert.True(MetalToolchain.RejectsLanguageVersion(Unknown, "-std=metal4.0"));
+        Assert.False(MetalToolchain.RejectsLanguageVersion(Unknown, "-std=metal3.2"));
+        Assert.False(MetalToolchain.RejectsLanguageVersion("program_source:3:5: error: use of undeclared identifier 'x'", "-std=metal4.0"));
+    }
+
+    /// <summary>
     /// MSL 3.2's cross-threadgroup accesses (#934's <c>SL_METAL_COHERENT</c>: <c>coherent(device)</c> pointers, device-scope fences) are
     /// rejected at the macOS 13 deployment target's default language version, so such kernels compile with <c>-std=metal3.2</c> at macOS 15
     /// (#1233), tensor-operations kernels at 4.0 / macOS 26, every other kernel at <see cref="MetalToolchain.DeploymentTarget"/>.
@@ -1207,6 +1419,7 @@ public sealed class MetalCodeTests
         Assert.NotNull(folder);
         var info = provider.GetDevices()[0];
         string directory = Path.Combine(Path.GetTempPath(), $"sharplight-archive-{Guid.NewGuid():N}");
+        var present = WorkDirectoryNames(folder);
         try
         {
             MetalDevice device;
@@ -1224,6 +1437,12 @@ public sealed class MetalCodeTests
             TestContext.Current.SendDiagnosticMessage(
                 $"{archives} archives written, {log.Deleted.Count} work directories deleted, {log.Unattributed} not attributed, {log.Undeleted} not deleted ({folder})");
             Assert.Equal(0, log.Undeleted);
+            // Metal of macOS 27 creates one work directory per written archive; the GitHub macos-15 runner's (paravirtual device) created
+            // none in 9 runs (#1385). Nothing found and nothing new left in the folder means this Metal makes none: nothing to delete.
+            // A directory Metal made that the tracker missed stays in the folder, so that case still fails below.
+            Assert.SkipWhen(
+                log.Deleted.Count + log.Unattributed == 0 && WorkDirectoryNames(folder).IsSubsetOf(present),
+                $"This Metal created no gpuarchiver work directory for the {archives} archives written ({Environment.OSVersion}).");
             // Another process creating one in the same moment leaves an archive's directory unattributed (rare); most are found.
             Assert.Equal(archives, log.Deleted.Count + log.Unattributed);
             Assert.True(log.Deleted.Count > 0, "no work directory was found");
@@ -1239,6 +1458,11 @@ public sealed class MetalCodeTests
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    private static HashSet<string> WorkDirectoryNames(string folder) =>
+        Directory.Exists(folder)
+            ? [.. Directory.EnumerateDirectories(folder, "gpuarchiver-*").Select(Path.GetFileName).OfType<string>()]
+            : [];
 
     [Fact]
     public void ADamagedStoredArchiveIsRejectedAndReplaced()

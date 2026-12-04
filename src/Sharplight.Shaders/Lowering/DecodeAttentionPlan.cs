@@ -46,6 +46,13 @@ internal sealed class DecodeAttentionPlan
     public long OneRangeWorkgroups { get; init; }
 
     /// <summary>
+    /// The form for launches of few rows, or null: the same kernel with fewer query heads per workgroup (<c>HPW</c>), where a GQA group's
+    /// heads share one workgroup only in the larger launches (see <c>GraphLowerer.FewRowDecodeHeads</c>). Its <see cref="When"/> includes
+    /// this plan's, and its variant goes before this plan's in the launch.
+    /// </summary>
+    public DecodeAttentionPlan? FewRows { get; init; }
+
+    /// <summary>
     /// Key ranges per row for a launch of <paramref name="rows"/> query rows; mirrors <c>decode_max_splits</c> (one range
     /// beyond <see cref="MaxRows"/>, <c>DEC_SPLIT_ROWS</c>; the single-row count up to <see cref="InvariantRows"/>), and one for a
     /// <see cref="SingleRange"/> plan and from <see cref="OneRangeWorkgroups"/>.

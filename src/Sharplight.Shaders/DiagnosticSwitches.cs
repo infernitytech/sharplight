@@ -40,6 +40,8 @@ namespace Sharplight.Shaders;
 /// group instead of the dual launch (#1310).</item>
 /// <item><c>SHARPLIGHT_MOE_TM=0</c>: devices with Metal 4 tensor operations run the grouped expert GEMM's (<c>moe_gemm_cm</c>) products on
 /// simdgroup matrices instead of <c>matmul2d</c> (#855).</item>
+/// <item><c>SHARPLIGHT_CONV_TM=0</c>: devices with Metal 4 tensor operations run the implicit-GEMM convolution's (<c>conv_cm</c>) products on
+/// simdgroup matrices instead of <c>matmul2d</c> (#1139).</item>
 /// <item><c>SHARPLIGHT_GEMM_SG=0</c>: devices with only 8x8 subgroup matrices (Metal) run prefill matmuls on the SIMT GEMM instead of
 /// <c>gemm_sg</c>.</item>
 /// <item><c>SHARPLIGHT_NO_BIAS_FOLD=1</c>: do not add matmul biases in the single-row matvec's store.</item>
@@ -125,6 +127,8 @@ namespace Sharplight.Shaders;
 /// instead of <c>fe</c>.</item>
 /// <item><c>SHARPLIGHT_ATTN_FM=0</c>: causal prompt rows on Metal (8x8 fragments) without <c>fm</c> (#656): <c>fa</c> where its tiles fit,
 /// else the per-(head, query) kernel. <c>SHARPLIGHT_ATTN_FM_CFG=bk,qreg</c>: its keys per tile and query fragments in registers.</item>
+/// <item><c>SHARPLIGHT_ATTN_FA_TM=0</c>: devices with Metal 4 tensor operations run <c>fa</c>'s products (bidirectional / encoder attention and
+/// the prompt attention <c>fm</c> does not take) on 8x8 simdgroup matrices (FA_FRAG8) instead of <c>matmul2d</c> (FA_TM, #1140).</item>
 /// <item><c>SHARPLIGHT_ATTN_FM_TM=0</c>: devices with Metal 4 tensor operations run <c>fm</c>'s products on simdgroup matrices instead of
 /// <c>matmul2d</c> (#854). <c>SHARPLIGHT_ATTN_FM_TM_CFG=queries,keys[,qdev]</c>: the tensor form's tile (qdev 0 staged queries,
 /// 1 f32 queries from device memory, 2 their f16 copy; a tile that does not fit falls back to the lowering's choice);
@@ -210,6 +214,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>False (<c>SHARPLIGHT_MOE_TM=0</c>) when <c>moe_gemm_cm</c> keeps its simdgroup-matrix products on devices with tensor operations.</summary>
     public static bool TensorOpsMoe { get; } = ReadBool("SHARPLIGHT_MOE_TM") is not false;
+
+    /// <summary>False (<c>SHARPLIGHT_CONV_TM=0</c>) when <c>conv_cm</c> keeps its simdgroup-matrix products on devices with tensor operations.</summary>
+    public static bool TensorOpsConv { get; } = ReadBool("SHARPLIGHT_CONV_TM") is not false;
 
     public static string? DumpKernelsDirectory { get; } = Read("SHARPLIGHT_DUMP_KERNELS");
 
@@ -632,6 +639,12 @@ internal static class DiagnosticSwitches
     /// <summary>False keeps gemm_cm2 at 128-token tiles for every batch.</summary>
     public static bool Gemm2Skinny { get; } = IsNotZero("SHARPLIGHT_GEMM2_SKINNY");
 
+    /// <summary>
+    /// False runs a batch's part-filled last 128-row token tile on the plain gemm_cm2 kernel instead of the one that skips its fragments
+    /// and activation rows past the batch (<c>GEMM_SKIP</c>, #791; <c>SHARPLIGHT_GEMM_SKIP=0</c>). Outputs are the same either way.
+    /// </summary>
+    public static bool Gemm2SkipPartTiles { get; } = IsNotZero("SHARPLIGHT_GEMM_SKIP");
+
     /// <summary>Forced layout of the 32-token gemm_cm2 tile, or null.</summary>
     public static int[]? Gemm2Layout32 { get; } = Read("SHARPLIGHT_GEMM2_CFG32")?.Split(',').Select(int.Parse).ToArray();
 
@@ -961,6 +974,13 @@ internal static class DiagnosticSwitches
     public static bool AttentionDisentangledFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_DIS_FLASH");
 
     /// <summary>
+    /// True (default) when RelativeAttention (conformer encoders' Transformer-XL relative positions) runs on the tiled flash kernel
+    /// (64 query rows per workgroup, shared q / k / position tiles; #1123); <c>SHARPLIGHT_RELATTN_TILED=0</c> keeps one workgroup per
+    /// (query row, head).
+    /// </summary>
+    public static bool RelativeAttentionTiled { get; } = IsNotZero("SHARPLIGHT_RELATTN_TILED");
+
+    /// <summary>
     /// True (default) when flash attention over f32 K/V may run in the split-f16 form under strict precision (two f16 parts per
     /// value, three tensor-core products); <c>SHARPLIGHT_ATTN_SPLIT_F16=0</c> leaves those to the f32 scalar kernel.
     /// </summary>
@@ -1006,6 +1026,9 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int[]? AttentionFrag8FlashConfig { get; } = Read("SHARPLIGHT_ATTN_FM_CFG")?.Split(',').Select(x => int.Parse(x, CultureInfo.InvariantCulture)).ToArray();
 
+    /// <summary>False (<c>SHARPLIGHT_ATTN_FA_TM=0</c>) when <c>fa</c>'s 8x8 form keeps its simdgroup-matrix products on devices with tensor operations (#1140).</summary>
+    public static bool AttentionFlashTensorOps { get; } = ReadBool("SHARPLIGHT_ATTN_FA_TM") is not false;
+
     /// <summary>False (<c>SHARPLIGHT_ATTN_FM_TM=0</c>) when <c>fm</c> keeps its simdgroup-matrix products on devices with tensor operations (#854).</summary>
     public static bool AttentionFrag8FlashTensorOps { get; } = ReadBool("SHARPLIGHT_ATTN_FM_TM") is not false;
 
@@ -1044,11 +1067,19 @@ internal static class DiagnosticSwitches
     public static bool GemmSplitHalf { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_F16");
 
     /// <summary>
+    /// True (default) when f32-weight matmuls under reduced precision with f16 activations take the split-f16 GEMM's single scaled
+    /// product (fast matrix precision's form: host-scaled f16 weights, row-scaled f16 activations, fused epilogues; #905) on devices
+    /// with f16 matrix products; <c>SHARPLIGHT_GEMM_REDUCED_SCALED=0</c> keeps them on gemm_cm2 over f32 weights converted on load
+    /// (the f32 SIMT GEMM on grids under 96 workgroups).
+    /// </summary>
+    public static bool GemmReducedScaled { get; } = IsNotZero("SHARPLIGHT_GEMM_REDUCED_SCALED");
+
+    /// <summary>
     /// Which f32 matmuls take the split-f16 GEMM on 8x8 fragments (gemm_cm2 <c>GEMM_FRAG8</c>, devices with only small subgroup matrices:
     /// Apple GPUs; #263). Unset: fast matrix precision only (its one product per multiply-add beats the f32 SIMT GEMM, 1.2-1.4x on the
     /// M6); strict precision's three products and full precision's two run at 0.5-0.75x the SIMT GEMM there, so they stay on it (on GPUs
-    /// with Metal 4 tensor operations, f32 weights under strict precision take <c>gemm_sg</c>'s split form instead, see
-    /// <see cref="GemmSplitTensorOps"/>).
+    /// with Metal 4 tensor operations, f32 weights under strict precision and f16 / bf16 weights under full precision take
+    /// <c>gemm_sg</c>'s split form instead, see <see cref="GemmSplitTensorOps"/>).
     /// <c>SHARPLIGHT_GEMM_SPLIT_FRAG8=1</c> takes every form (accuracy before speed: 1.8e-7 against the SIMT GEMM's 5e-7 relative RMS);
     /// <c>=0</c> none.
     /// </summary>
@@ -1056,7 +1087,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// False (<c>SHARPLIGHT_GEMM_SPLIT_TM=0</c>) when f32 matmuls under strict precision stay on the f32 SIMT GEMM on Apple GPUs with Metal 4
-    /// tensor operations instead of the split-f16 <c>gemm_sg</c> form (three <c>matmul2d</c> products per K step, #1318).
+    /// tensor operations instead of the split-f16 <c>gemm_sg</c> form (three <c>matmul2d</c> products per K step, #1318), and f16 / bf16
+    /// weights under full precision instead of its two-product form on the whole weights (<c>SPLIT_W16</c>, #999).
     /// </summary>
     public static bool GemmSplitTensorOps { get; } = ReadBool("SHARPLIGHT_GEMM_SPLIT_TM") is not false;
 
@@ -1098,12 +1130,24 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_ATTN_DECODE_ONE_RANGE=n</c>: workgroups per SM (per key range: rows x workgroups per row) from which the hand-written CUDA
-    /// decode kernel (head size 64) runs one key range per row without the combine launch (#713; default 2, 0 turns the rule off).
+    /// decode kernel (head size 64) runs one key range per row without the combine launch (#713; default 1 since #896, 0 turns the rule off).
     /// </summary>
     public static int? AttentionDecodeOneRange { get; } = ReadInt("SHARPLIGHT_ATTN_DECODE_ONE_RANGE");
 
     /// <summary><c>SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH</c>: largest merged width (heads per workgroup x DV) of the fused decode combine, or null for the default.</summary>
     public static long? AttentionDecodeFusedWidth { get; } = ReadLong("SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_DECODE_HPW=n</c>: most query heads of a GQA group that one workgroup of the split-K decode attention takes
+    /// (<c>HPW</c>; the largest divisor of the group size up to n), or null for the default (8).
+    /// </summary>
+    public static int? AttentionDecodeHeadsPerGroup { get; } = ReadInt("SHARPLIGHT_ATTN_DECODE_HPW");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_DECODE_FEW=0</c>: no few-row form of the split-K decode attention on Metal (fewer query heads per workgroup for
+    /// launches of up to 16 rows where a GQA group has more than 4 heads; #1005).
+    /// </summary>
+    public static bool AttentionDecodeFewRows { get; } = IsNotZero("SHARPLIGHT_ATTN_DECODE_FEW");
 
     /// <summary>Split-K decode tuning: target workgroups, minimum keys per split, maximum splits, [rows per lane group and batch].</summary>
     public static int[] AttentionDecodeConfig { get; } = (Read("SHARPLIGHT_ATTN_DECODE_CFG") ?? "1024,128,64").Split(',').Select(int.Parse).ToArray();
@@ -1361,14 +1405,15 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// True when a grouped expert product whose only reader adds the routed experts' bias rows adds them in the grouped GEMM's
-    /// store (<c>SHARPLIGHT_MOE_BIAS_EPILOGUE=0</c>: a separate launch).
+    /// store, and the down projection of an expert sum applies its group (bias rows, router weights) there too (gemm_cm2, and
+    /// <c>moe_gemm_cm</c> since #1141; <c>SHARPLIGHT_MOE_BIAS_EPILOGUE=0</c>: separate launches).
     /// </summary>
     public static bool MoeBiasEpilogue { get; } = IsNotZero("SHARPLIGHT_MOE_BIAS_EPILOGUE");
 
     /// <summary>
     /// Grouped expert GEMMs whose gate / up pairs (products feeding one elementwise group) run as one dual launch that stores the
-    /// group: bit 0 the grouped gemm_cm2, bit 1 the expert-grouped skinny GEMM (<c>SHARPLIGHT_MOE_DUAL=n</c>, default 3; 0: two
-    /// grouped GEMMs and the group's launch).
+    /// group: bit 0 the grouped gemm_cm2 (and Metal's <c>moe_gemm_cm</c> on tensor operations, #1141), bit 1 the expert-grouped skinny GEMM
+    /// (<c>SHARPLIGHT_MOE_DUAL=n</c>, default 3; 0: two grouped GEMMs and the group's launch).
     /// </summary>
     public static int MoeDual { get; } = ReadInt("SHARPLIGHT_MOE_DUAL") ?? 3;
 
@@ -1810,6 +1855,12 @@ internal static class DiagnosticSwitches
     /// 16-pixel fragments per subgroup, K per step: 32 double-buffered or 64 single-buffered); unset, the lowering chooses.
     /// </summary>
     public static int[]? ConvChannelsLastTile { get; } = Read("SHARPLIGHT_CONV_CL_TILE")?.Split(',').Select(v => int.Parse(v, CultureInfo.InvariantCulture)).ToArray();
+
+    /// <summary>
+    /// Small tiles for plain conv_cl grids that would not fill the device (#906): <c>SHARPLIGHT_CONV_CL_SMALL_TILES=0</c> keeps the
+    /// 64-pixel tiles and the target's K step there (as before).
+    /// </summary>
+    public static bool ConvChannelsLastSmallTiles { get; } = IsNotZero("SHARPLIGHT_CONV_CL_SMALL_TILES");
 
     /// <summary>
     /// K per step of conv_cl's scaled form: <c>SHARPLIGHT_CONV_CL_SCALED_TBK=32|64</c> (32 double-buffered or 64 single-buffered); unset,

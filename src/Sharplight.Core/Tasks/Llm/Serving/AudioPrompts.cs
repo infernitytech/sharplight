@@ -66,6 +66,8 @@ internal sealed class AudioPrompts : IMediaEncoder, IDisposable
         FlattensTurns = layout.Marker is null;
         CausalRows = layout.Causal;
         TemplateContext = layout.TemplateContext;
+        ChatTemplate = layout.Template;
+        ChunkedPlaceholders = layout.Chunked;
         StopTokenIds = layout.StopToken is { } stop && tokenizer.TokenId(stop) is int stopId ? [stopId] : [];
         _encoder = encoder;
         _ownsEncoder = ownsEncoder;
@@ -80,7 +82,10 @@ internal sealed class AudioPrompts : IMediaEncoder, IDisposable
     /// <summary>Device memory of the audio tower (its weights and activations).</summary>
     public long DeviceMemoryBytes => _encoder.DeviceMemoryBytes;
 
-    /// <summary>One placeholder group per second of audio (the processor's <c>chunk_input</c> layout) instead of one per recording.</summary>
+    /// <summary>
+    /// One placeholder group per second of audio (the processor's <c>chunk_input</c> layout) instead of one per recording; the layout's default
+    /// (MiniCPM-o 2.6's <c>chat</c> writes it, 4.5's does not).
+    /// </summary>
     public bool ChunkedPlaceholders { get; init; }
 
     /// <summary>
@@ -112,6 +117,13 @@ internal sealed class AudioPrompts : IMediaEncoder, IDisposable
     /// generation prompt with <c>&lt;|tts_bos|&gt;</c>; the answer then ends with <c>&lt;|tts_eos|&gt;</c> (<see cref="StopTokenIds"/>). Empty for Gemma 4.
     /// </summary>
     public IReadOnlyDictionary<string, object?> TemplateContext { get; }
+
+    /// <summary>
+    /// The Jinja chat template a prompt with audio renders with instead of the model's: MiniCPM-o 2.6's <c>chat</c> switches to its remote code's
+    /// <c>default_tts_chat_template</c> (no default system prompt, generation prompt <c>&lt;|spk_bos|&gt;&lt;|spk|&gt;&lt;|spk_eos|&gt;&lt;|tts_bos|&gt;</c>)
+    /// whenever the messages hold audio, #847. Null: the model's template (with <see cref="TemplateContext"/>).
+    /// </summary>
+    public string? ChatTemplate { get; }
 
     /// <summary>The tokens that end an answer to a prompt with audio: MiniCPM-o's <c>&lt;|tts_eos|&gt;</c> (<c>chat</c> cuts the answer there), when the vocabulary has it.</summary>
     public IReadOnlyList<int> StopTokenIds { get; }

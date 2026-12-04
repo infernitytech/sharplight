@@ -750,6 +750,9 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
     }
 
     /// <inheritdoc/>
+    public bool SpeculativeSnapshotRoom => _pool is { SpeculativeSnapshotRoom: true };
+
+    /// <inheritdoc/>
     public bool SaveKvStateSnapshotAt(int slot, int length, UInt128 hash)
     {
         Check(slot);

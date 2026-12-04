@@ -151,7 +151,7 @@ public static partial class StandardOps
     /// T − 1 down to −(T − 1)). Query i attends every key j with the score
     /// <c>scale · (qc_i · k_j + qp_i · p_(T − 1 − i + j))</c>, the position term being that of the distance i − j. Attribute <c>scale</c>.
     /// Output <c>[T, H, Dv]</c>. An optional sixth input, i32 <c>[T, 2]</c>, limits query i to the keys <c>first … first + count − 1</c> of its row
-    /// (chunk-limited attention of streaming conformers); the position term is unchanged.
+    /// (chunk-limited attention of streaming conformers); the position term is unchanged. A row without keys yields zeros.
     /// </summary>
     public static readonly OpSchema RelativeAttention = new("RelativeAttention", OpCategory.Composite, 5, 6, (i, a) =>
     {

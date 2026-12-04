@@ -315,4 +315,26 @@ public class GrammarTests
         using var doc = JsonDocument.Parse(output.ToArray());
         Assert.Equal(JsonValueKind.Number, doc.RootElement.GetProperty("a").ValueKind);
     }
+
+    /// <summary>
+    /// A JSON chat answer starts with its value or its fence, without leading blanks (#987: Gemma 4 12B, choosing between a blank and
+    /// <c>{</c> at a near-tie, wrote all 80 blanks the former answer grammar allowed); the plain document form keeps them.
+    /// </summary>
+    [Theory]
+    [InlineData("{\"answer\": 51}", true)]
+    [InlineData("{\"answer\": 51}\n", true)]
+    [InlineData("```json\n{\"answer\": 51}\n```", true)]
+    [InlineData("```\n{\"answer\": 51}```", true)]
+    [InlineData(" {\"answer\": 51}", false)]
+    [InlineData("\n{\"answer\": 51}", false)]
+    [InlineData(" ```json\n{\"answer\": 51}```", false)]
+    public void JsonChatAnswer_HasNoLeadingWhitespace(string text, bool matches)
+    {
+        var format = OutputFormat.JsonSchema("""{"type":"object","properties":{"answer":{"type":"integer"}},"required":["answer"]}""");
+        var b = new GrammarBuilder();
+        JsonSchemaCompiler.DefineCommonRules(b);
+        b.Add("root", format.AddChatAnswerTo(b));
+        Assert.Equal(matches, Matches(b.Build("root"), text));
+        Assert.True(Matches(format.ToGrammar(), " {\"answer\": 51}"));
+    }
 }

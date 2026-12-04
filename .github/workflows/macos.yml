@@ -44,6 +44,8 @@ env:
   SHARPLIGHT_COMPILATION_CACHE: ${{ github.workspace }}/.kernel-cache
   VULKAN_QUANT: -class Sharplight.Vulkan.Tests.QuantFormatTests -class Sharplight.Vulkan.Tests.BonsaiQuantTests -class Sharplight.Vulkan.Tests.Iq4QuantTests -class Sharplight.Vulkan.Tests.Fp8GemmTests -class Sharplight.Vulkan.Tests.MoeTests -class Sharplight.Vulkan.Tests.TopKTests -class Sharplight.Vulkan.Tests.PadTests -class Sharplight.Vulkan.Tests.ResizeTests
   VULKAN_MMQ: -class Sharplight.Vulkan.Tests.MmqTests
+  # Run by its own MoltenVK job (macos-vulkan-rowinv, #1385); part of VULKAN_CORE everywhere else.
+  VULKAN_ROWINV: -class Sharplight.Vulkan.Tests.RowInvarianceTests
   METAL_ATTENTION: -class Sharplight.Vulkan.Tests.FullAttentionTests -class Sharplight.Vulkan.Tests.PagedAttentionTests -class Sharplight.Vulkan.Tests.SparseAttentionTests -class Sharplight.Vulkan.Tests.CompressedKvTests -class Sharplight.Vulkan.Tests.StateHandoffTests -class Sharplight.Vulkan.Tests.PackedSequenceTests
   VULKAN_CORE: -class Sharplight.Vulkan.Tests.ElementwiseTests -class Sharplight.Vulkan.Tests.NormTests -class Sharplight.Vulkan.Tests.RopeTests -class Sharplight.Vulkan.Tests.RowOpTests -class Sharplight.Vulkan.Tests.ReduceTests -class Sharplight.Vulkan.Tests.GatherTests -class Sharplight.Vulkan.Tests.ViewTests -class Sharplight.Vulkan.Tests.DataOpTests -class Sharplight.Vulkan.Tests.CastAndIntegerTests -class Sharplight.Vulkan.Tests.MatMulTests -class Sharplight.Vulkan.Tests.FusionTests -class Sharplight.Vulkan.Tests.SimtGemmTests -class Sharplight.Vulkan.Tests.SkinnyGemmTests -class Sharplight.Vulkan.Tests.SplitHalfGemmTests -class Sharplight.Vulkan.Tests.RowInvarianceTests -class Sharplight.Vulkan.Tests.StatefulTests
 
@@ -522,19 +524,19 @@ jobs:
       # test ran there (SharedInputBiasMatMul in 46580809122, DataOpTests.GatherElements once that was skipped in 46590760831), while
       # each hanging case passed in a fresh process. A device loss prints the pipelines the process held then ("xunit-trace").
       # Each part has its own --timeout; together they stay below the step's box.
+      # RowInvarianceTests run in their own job (macos-vulkan-rowinv, #1385): at 5301 pipelines in one process the paravirtual GPU hung
+      # again (run 47224133760), and the part no longer finished in its 45 minutes.
       - name: Vulkan suite, core (MoltenVK)
         if: success() || failure()
-        timeout-minutes: 120
+        timeout-minutes: 75
         env:
-          CORE_ROWINV: -class Sharplight.Vulkan.Tests.RowInvarianceTests
           CORE_GEMM: -class Sharplight.Vulkan.Tests.MatMulTests -class Sharplight.Vulkan.Tests.FusionTests -class Sharplight.Vulkan.Tests.SimtGemmTests -class Sharplight.Vulkan.Tests.SkinnyGemmTests -class Sharplight.Vulkan.Tests.SplitHalfGemmTests
         run: |
           suite="dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300"
           rc=0
-          python3 tools/xunit-run.py --timeout 45 vulkan-core-rowinv-tests $suite -result-xml "$RUNNER_TEMP/vulkan-core-rowinv-tests.xml" $CORE_ROWINV || rc=1
           python3 tools/xunit-run.py --timeout 40 vulkan-core-gemm-tests $suite -result-xml "$RUNNER_TEMP/vulkan-core-gemm-tests.xml" $CORE_GEMM || rc=1
-          # The other core classes: VULKAN_CORE without the two parts above.
-          python3 tools/xunit-run.py --timeout 30 vulkan-core-ops-tests $suite -result-xml "$RUNNER_TEMP/vulkan-core-ops-tests.xml" ${{ env.VULKAN_CORE }} $(echo "$CORE_ROWINV $CORE_GEMM" | sed 's/-class /-class- /g') || rc=1
+          # The other core classes: VULKAN_CORE without the GEMM part and the row-invariance job's class.
+          python3 tools/xunit-run.py --timeout 30 vulkan-core-ops-tests $suite -result-xml "$RUNNER_TEMP/vulkan-core-ops-tests.xml" ${{ env.VULKAN_CORE }} $(echo "$CORE_GEMM ${{ env.VULKAN_ROWINV }}" | sed 's/-class /-class- /g') || rc=1
           exit $rc
 
       # Size of the kernel cache and of its largest entries: #549 (the largest was the driver pipeline cache blob until #581/#582).
@@ -580,7 +582,7 @@ jobs:
       - name: Failed tests
         if: success() || failure()
         run: >
-          python3 tools/xunit-annotations.py "$RUNNER_TEMP"/cpu-tests.xml "$RUNNER_TEMP"/vulkan-core-rowinv-tests.xml "$RUNNER_TEMP"/vulkan-core-gemm-tests.xml "$RUNNER_TEMP"/vulkan-core-ops-tests.xml
+          python3 tools/xunit-annotations.py "$RUNNER_TEMP"/cpu-tests.xml "$RUNNER_TEMP"/vulkan-core-gemm-tests.xml "$RUNNER_TEMP"/vulkan-core-ops-tests.xml
 
       - uses: actions/upload-artifact@v4
         if: success() || failure()
@@ -626,18 +628,33 @@ jobs:
 
       - name: Vulkan suite, MMQ GEMMs (MoltenVK)
         if: success() || failure()
-        timeout-minutes: 60
-        run: python3 tools/xunit-run.py --timeout 55 vulkan-mmq-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-mmq-tests.xml" ${{ env.VULKAN_MMQ }}
+        timeout-minutes: 30
+        run: python3 tools/xunit-run.py --timeout 25 vulkan-mmq-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-mmq-tests.xml" ${{ env.VULKAN_MMQ }}
 
       - name: Vulkan suite, quantized formats and data kernels (MoltenVK)
         if: success() || failure()
-        timeout-minutes: 60
-        run: python3 tools/xunit-run.py --timeout 55 vulkan-quant-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-quant-tests.xml" ${{ env.VULKAN_QUANT }}
+        timeout-minutes: 35
+        run: python3 tools/xunit-run.py --timeout 30 vulkan-quant-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-quant-tests.xml" ${{ env.VULKAN_QUANT }}
 
+      # The remaining classes in three processes (#1385), every third class of the sorted list each (-list classes, so new classes are
+      # included): in one process the part ran past its 70-minute box (8 of 9 runs on 2026-12-03, AndroidProfileTests alone 10-17 min) or
+      # lost the device after ~40 minutes (CompressedKvTests, KQuantDecodeGemmTests; the per-process pipeline count of #594).
       - name: Vulkan suite, remaining classes (MoltenVK)
         if: success() || failure()
-        timeout-minutes: 75
-        run: python3 tools/xunit-run.py --timeout 70 vulkan-other-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }}" | sed 's/-class /-class- /g')
+        timeout-minutes: 130
+        run: |
+          dll=tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll
+          rest="$(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }}" | sed 's/-class /-class- /g')"
+          classes="$(dotnet $dll -list classes $rest | grep -E '^Sharplight\.' | sort)"
+          [ -n "$classes" ] || { echo "::error title=vulkan-other-tests::-list classes printed no class"; exit 1; }
+          echo "$(echo "$classes" | wc -l | tr -d ' ') remaining classes"
+          rc=0
+          for part in 1 2 3; do
+            filter="$(echo "$classes" | awk -v p=$part 'NR % 3 == p % 3 { printf "-class %s ", $0 }')"
+            [ -n "$filter" ] || continue
+            python3 tools/xunit-run.py --timeout 40 vulkan-other-tests-$part dotnet $dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-other-tests-$part.xml" $filter || rc=1
+          done
+          exit $rc
 
       # Size of the kernel cache and of its largest entries: #549 (the largest was the driver pipeline cache blob until #581/#582).
       - name: Kernel cache size
@@ -682,12 +699,102 @@ jobs:
       - name: Failed tests
         if: success() || failure()
         run: >
-          python3 tools/xunit-annotations.py "$RUNNER_TEMP"/vulkan-mmq-tests.xml "$RUNNER_TEMP"/vulkan-quant-tests.xml "$RUNNER_TEMP"/vulkan-other-tests.xml
+          python3 tools/xunit-annotations.py "$RUNNER_TEMP"/vulkan-mmq-tests.xml "$RUNNER_TEMP"/vulkan-quant-tests.xml "$RUNNER_TEMP"/vulkan-other-tests-1.xml "$RUNNER_TEMP"/vulkan-other-tests-2.xml "$RUNNER_TEMP"/vulkan-other-tests-3.xml
 
       - uses: actions/upload-artifact@v4
         if: success() || failure()
         with:
           name: macos-arm64-vulkan-test-results
+          path: ${{ runner.temp }}/*.xml
+          if-no-files-found: ignore
+
+  # RowInvarianceTests on MoltenVK in their own job (#1385): in the core job's single process the class reached 5301 pipelines and the
+  # paravirtual GPU hung (run 47224133760, the per-process limit of #594 / docs/macos.md), and it no longer fit its 45 minutes. Three
+  # processes by test method; DualMatMul alone ran 15-18 minutes.
+  macos-vulkan-rowinv:
+    name: macOS arm64 (Vulkan via MoltenVK, row invariance)
+    runs-on: macos-15
+    if: ${{ !startsWith(github.ref_name, 'macos/metal-') }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Build
+        timeout-minutes: 20
+        run: dotnet build tests/Sharplight.Vulkan.Tests -c Release
+
+      # Starts from the core job's cache (the class ran there until #1385) until this job saved its own.
+      - name: Restore the kernel cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.kernel-cache
+          key: macos-kernels-rowinv-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}
+          restore-keys: |
+            macos-kernels-rowinv-
+            macos-kernels-core-
+            macos-kernels-
+
+      - name: Drop the stale driver pipeline cache blob
+        if: success() || failure()
+        run: find .kernel-cache -name 8d51d8fafb2a6a5261e7fd1db1e091122e64ea3b.slc -print -delete 2>/dev/null || true
+
+      - name: Vulkan suite, row invariance (MoltenVK)
+        if: success() || failure()
+        timeout-minutes: 135
+        env:
+          ROWINV_DUAL: -method Sharplight.Vulkan.Tests.RowInvarianceTests.DualMatMul
+          ROWINV_SINGLE: -method Sharplight.Vulkan.Tests.RowInvarianceTests.MatMul -method Sharplight.Vulkan.Tests.RowInvarianceTests.IntDotMatMul
+        run: |
+          suite="dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300"
+          rc=0
+          python3 tools/xunit-run.py --timeout 45 vulkan-rowinv-dual-tests $suite -result-xml "$RUNNER_TEMP/vulkan-rowinv-dual-tests.xml" $ROWINV_DUAL || rc=1
+          python3 tools/xunit-run.py --timeout 40 vulkan-rowinv-single-tests $suite -result-xml "$RUNNER_TEMP/vulkan-rowinv-single-tests.xml" $ROWINV_SINGLE || rc=1
+          # The other methods (shared-input, expert, attention): the class without the two parts above.
+          python3 tools/xunit-run.py --timeout 45 vulkan-rowinv-other-tests $suite -result-xml "$RUNNER_TEMP/vulkan-rowinv-other-tests.xml" ${{ env.VULKAN_ROWINV }} $(echo "$ROWINV_DUAL $ROWINV_SINGLE" | sed 's/-method /-method- /g') || rc=1
+          exit $rc
+
+      - name: Save the kernel cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.kernel-cache
+          key: macos-kernels-rowinv-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}
+
+      - name: Look the saved kernel cache up
+        id: saved
+        if: always()
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.kernel-cache
+          key: macos-kernels-rowinv-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}
+          lookup-only: true
+
+      - name: Save the kernel cache again
+        if: always() && steps.saved.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.kernel-cache
+          key: macos-kernels-rowinv-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}-retry
+
+      - name: Failed tests
+        if: success() || failure()
+        run: >
+          python3 tools/xunit-annotations.py "$RUNNER_TEMP"/vulkan-rowinv-dual-tests.xml "$RUNNER_TEMP"/vulkan-rowinv-single-tests.xml "$RUNNER_TEMP"/vulkan-rowinv-other-tests.xml
+
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: macos-arm64-vulkan-rowinv-test-results
           path: ${{ runner.temp }}/*.xml
           if-no-files-found: ignore
 

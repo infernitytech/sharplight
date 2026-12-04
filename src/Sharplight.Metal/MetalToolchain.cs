@@ -26,6 +26,7 @@ internal sealed class MetalToolchain
     private readonly string _metal;
     private readonly string _metallib;
     private readonly string? _developerDirectory;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _unknownLanguageVersions = new(StringComparer.Ordinal);
 
     private MetalToolchain(string metal, string metallib, string? developerDirectory)
     {
@@ -156,6 +157,15 @@ internal sealed class MetalToolchain
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled (the compiler process is killed).</exception>
     public byte[]? Compile(string source, out string? error, CancellationToken cancellationToken)
     {
+        string[] arguments = CompilerArguments(source);
+        string? standard = Array.Find(arguments, a => a.StartsWith("-std=", StringComparison.Ordinal));
+        if (standard is not null && _unknownLanguageVersions.ContainsKey(standard))
+        {
+            // An older Xcode (the GitHub macos-15 runner's, #1385) rejects the language version: such kernels keep loading from MSL.
+            error = $"the Metal compiler ({_metal}) does not know {standard}: no metallibs for the kernels that need it";
+            return null;
+        }
+
         string directory = Directory.CreateTempSubdirectory("sharplight-metallib-").FullName;
         try
         {
@@ -163,7 +173,12 @@ internal sealed class MetalToolchain
             string air = Path.Combine(directory, "kernel.air");
             string library = Path.Combine(directory, "kernel.metallib");
             File.WriteAllText(metal, source);
-            var (exit, _, errors) = Run(_metal, [.. CompilerArguments(source), "-o", air, metal], directory, _developerDirectory, cancellationToken);
+            var (exit, _, errors) = Run(_metal, [.. arguments, "-o", air, metal], directory, _developerDirectory, cancellationToken);
+            if (exit != 0 && standard is not null && RejectsLanguageVersion(errors, standard))
+            {
+                _unknownLanguageVersions[standard] = true;
+            }
+
             if (exit == 0)
             {
                 (exit, _, errors) = Run(_metallib, ["-o", library, air], directory, _developerDirectory, cancellationToken);
@@ -204,6 +219,13 @@ internal sealed class MetalToolchain
     /// </summary>
     internal static bool UsesCoherentDevice(string source) =>
         source.Contains("coherent(device)", StringComparison.Ordinal) || source.Contains("thread_scope_device", StringComparison.Ordinal);
+
+    /// <summary>
+    /// True when the compiler's <paramref name="errors"/> say it does not know the language version <paramref name="standard"/>
+    /// (<c>-std=metal4.0</c> before Xcode 26: "error: invalid value 'metal4.0' in '-std=metal4.0'"), not a kernel's own error.
+    /// </summary>
+    internal static bool RejectsLanguageVersion(string errors, string standard) =>
+        errors.Contains($"invalid value '{standard["-std=".Length..]}' in '{standard}'", StringComparison.Ordinal);
 
     private static string FirstLines(string text, int exit)
     {
