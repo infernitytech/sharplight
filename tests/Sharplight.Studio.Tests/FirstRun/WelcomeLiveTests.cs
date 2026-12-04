@@ -13,19 +13,17 @@ namespace Sharplight.Studio.Tests.FirstRun;
 
 /// <summary>
 /// The welcome flow against the published feed (https://download.sharplight.dev/models): detects the machine, recommends from the real catalog,
-/// installs the smallest listed chat model with the embedded root key, loads it through the engine and opens a chat. Skipped without network access.
+/// installs a small listed chat model (Qwen3 0.6B Q8_0) with the embedded root key, loads it through the engine and opens a chat. Skipped without network access.
 /// </summary>
 [Collection(LargeModelCollection.Name)]
 public sealed class WelcomeLiveTests
 {
     private const string Preferences = """
         {
-          // Keep the smoke test small whatever the catalog grows to: a chat model under 3 GiB, no speech and no embeddings. The feed of #1363 has no
-          // chat model below Ministral 3 3B Q4_K_M (2.8 GB download, ~4.3 GB with a 4,096-token context), which needs more than the built-in 3 GiB
-          // CPU cap: CI runners have no GPU, so the CPU budget is raised here (#1456).
-          "cpuMaxMiB": 8192,
-          "cpuMemoryFraction": 0.6,
-          "roles": [ { "role": "Chat", "kind": "text-generation", "task": "chat", "preselected": true, "maxDownloadMiB": 3072, "prefer": [] } ]
+          // Keep the smoke test small whatever the catalog grows to: a chat model under 1 GiB, no speech and no embeddings. Qwen3 0.6B Q8_0
+          // (~0.6 GB download, ~1.9 GB with a 4,096-token context, #1459) is the largest listed one under the cap and fits the built-in 3 GiB
+          // CPU budget of GPU-less CI runners.
+          "roles": [ { "role": "Chat", "kind": "text-generation", "task": "chat", "preselected": true, "maxDownloadMiB": 1024, "prefer": ["qwen3"] } ]
         }
         """;
 
@@ -44,7 +42,7 @@ public sealed class WelcomeLiveTests
     }
 
     [Fact]
-    public async Task OfficialFeed_SmallestChatModel_InstallsLoadsAndOpensAChat()
+    public async Task OfficialFeed_SmallChatModel_InstallsLoadsAndOpensAChat()
     {
         Assert.SkipUnless(await ReachableAsync(), "download.sharplight.dev is not reachable");
         var ct = TestContext.Current.CancellationToken;
@@ -70,9 +68,7 @@ public sealed class WelcomeLiveTests
 
         Assert.Null(models.Discover.Feed.Failure);
         var chat = Assert.Single(welcome.Items);
-        var smallest = models.Discover.Feed.AllPackages.Where(package => package.Kind == ModelKinds.TextGeneration && package.IsInstallable)
-            .MinBy(package => package.Summary.Size);
-        Assert.Equal(smallest?.Id, chat.Package.Id);
+        Assert.Equal("qwen3-0.6b.q8-0", chat.Package.Id);
         await welcome.GetStartedAsync().WaitAsync(TimeSpan.FromMinutes(10), ct);
 
         Assert.Null(welcome.Error);
@@ -109,6 +105,36 @@ public sealed class WelcomeLiveTests
 
         Assert.Equal(StarterOutcome.Recommended, recommendation.Outcome);
         var chat = recommendation.Items.Single(item => item.Role == StarterRole.Chat);
+        Assert.NotEqual(false, chat.Package.State?.Listed);
+        Assert.All(recommendation.Items, item => Assert.NotEqual(false, item.Package.State?.Listed));
+    }
+
+    [Theory]
+    [InlineData(16, 12.0, "qwen3-1.7b.q8-0")]
+    [InlineData(8, 5.0, "qwen3-0.6b.q8-0")]
+    public async Task OfficialFeed_BuiltInStarterModels_OfferAListedQwen3_WithoutAGpu(long ramGib, double freeGib, string expected)
+    {
+        Assert.SkipUnless(await ReachableAsync(), "download.sharplight.dev is not reachable");
+        var ct = TestContext.Current.CancellationToken;
+        using var fakes = new TestServices();
+        using var feed = new FeedService(fakes.Settings, new FeedOptions
+        {
+            TrustedRoots = [FeedOptions.OfficialRootKey()],
+            StateFile = Path.Combine(fakes.Directory, "feed-state.json"),
+            CacheDirectory = Path.Combine(fakes.Directory, "feed-cache"),
+        });
+        var listing = await feed.GetListingAsync(ct);
+        Assert.Null(listing.Failure);
+        const long gib = 1L << 30;
+        var machine = new MachineProfile(null, 0, null, 0, ramGib * gib, 500 * gib, SystemFreeBytes: (long)(freeGib * gib));
+
+        // #1459: a fresh Studio without a usable GPU gets the largest listed Qwen3 under min(3 GiB, 40 % of the free memory)
+        // (docs/benchmarks/1459.md; StarterRecommenderTests.WithoutAGpu_TheBuiltInPreferences_OfferAFeedQwen3 with the manifests' figures).
+        var recommendation = new StarterRecommender(StarterPreferencesLoader.Load(null)).Recommend(listing.Packages, machine, feed.Environment);
+
+        Assert.Equal(StarterOutcome.Recommended, recommendation.Outcome);
+        var chat = recommendation.Items.Single(item => item.Role == StarterRole.Chat);
+        Assert.Equal(expected, chat.Package.Id);
         Assert.NotEqual(false, chat.Package.State?.Listed);
         Assert.All(recommendation.Items, item => Assert.NotEqual(false, item.Package.State?.Listed));
     }
