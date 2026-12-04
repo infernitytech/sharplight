@@ -155,6 +155,15 @@ internal sealed partial class GraphLowerer
             return;
         }
 
+        // #1148: a group whose output quantized GEMMs read at prefill sizes writes their activations itself, in the row form.
+        if (loads.Count == 0 && intLocals.Count == 0 && ElementwiseRowCopies(outputs, outs, shape))
+        {
+            var rowLoads = ElementwiseBf16Loads(group, inputs, inputIndex, shape, shape[^1]).ToDictionary(l => l.Key, l => l.Value!);
+            EmitRowNormKernel($"fused[{label}]", group, shape, shapeValue.Symbol, inputs, preStmts: [], normExpr: "0", pass1Outputs: [],
+                postStmts: statements, pass2Outputs: outs, w: null, RowNormKernelSource.NoNorm, 0f, [.. outputs], customLoads: rowLoads);
+            return;
+        }
+
         // Inputs a matmul stores as bf16 planes at prefill sizes (#1373): their own loads, in a launch of its own (p.n tells the step).
         var bf16Loads = ElementwiseBf16Loads(group, inputs, inputIndex, shape);
         foreach (var (i, load) in bf16Loads)
@@ -163,6 +172,61 @@ internal sealed partial class GraphLowerer
         }
 
         EmitElementwiseKernel($"fused[{label}]", group, shape, shapeValue.Symbol, inputs, outs, statements, loads, batchable: bf16Loads.Count == 0);
+    }
+
+    /// <summary>
+    /// Whether a fused elementwise group without a row norm (<paramref name="outputs"/>, stored to <paramref name="refs"/>, over
+    /// <paramref name="shape"/>) takes the row form of <see cref="EmitRowNormKernel"/> without a norm (<see cref="RowNormKernelSource.NoNorm"/>),
+    /// so that it writes the activations of the GEMMs reading an output at prefill sizes as a row norm does (#1148): the E4M3 rows of fp8
+    /// GEMMs (<see cref="AddFp8CopyOutput"/>, a 128-value block maximum per scale, hence one workgroup or subgroup per row) or the
+    /// row-ranged f16 copy of f16 tensor-core GEMMs (<see cref="AddHalfCopyOutputs"/>; the group's value is unbounded), also through
+    /// reshapes that join several rows into one of the GEMM's (a gated attention layer's [T, heads, D] attn · sigmoid(gate) before its output
+    /// projection). The row form then leaves out the f32 rows where every reader takes the copy. Other groups keep the one-value-per-thread form.
+    /// <c>SHARPLIGHT_ELEMENTWISE_COPY=0</c> disables it.
+    /// </summary>
+    private bool ElementwiseRowCopies(List<Value> outputs, List<(TensorRef Ref, string Expr)> refs, long[] shape)
+    {
+        // Only a launch of its own at every step: a matmul's separate epilogue (_launchCondition) runs only for the steps its GEMM
+        // does not serve, so the copy would be missing at the others.
+        if (!DiagnosticSwitches.ElementwiseCopy || !DiagnosticSwitches.NormPrefillCopy || _launchCondition is not null || shape.Length < 2 || shape[^1] == 0)
+        {
+            return false;
+        }
+
+        long k = shape[^1];
+        bool fp8Device = _opt.Has(DeviceFeatures.SubgroupOps) && _opt.SubgroupSize == 32 && k % 128 == 0 && k * 4 + 1024 <= _opt.MaxSharedMemory;
+        bool f16Device = DiagnosticSwitches.NormHalfCopy && DiagnosticSwitches.F16RangeGuard && k % 8 == 0;
+        for (int i = 0; i < outputs.Count; i++)
+        {
+            var value = outputs[i];
+            var y = refs[i].Ref;
+            if (value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || RootOf(value) != value)
+            {
+                continue;
+            }
+
+            if (PrefillCopyCode(value, k) is { } direct)
+            {
+                if ((direct.Code == ActivationCode.Fp8 || MixedPrefillReaders(value, k)) ? fp8Device : direct.Code == ActivationCode.F16 && f16Device && HalfMatMulRoots().Contains(value))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (DiagnosticSwitches.NormGroupedCopy && PrefillCopyCode(value, k, throughReshapes: true) is { } grouped && grouped.ReaderK != k)
+            {
+                long perLead = y.Shape.Skip(1).Aggregate(1L, (a, d) => a * d);
+                if ((grouped.Code == ActivationCode.Fp8 && fp8Device && grouped.ReaderK % 128 == 0)
+                    || (grouped.Code == ActivationCode.F16 && f16Device && HalfMatMulRoots().Contains(value) && perLead % grouped.ReaderK == 0))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -256,7 +320,8 @@ internal sealed partial class GraphLowerer
     private void EmitRowNormKernel(string name, IEnumerable<Node> nodes, long[] shape, string? symbol, List<TensorRef> inputs,
         List<string> preStmts, string normExpr, List<(TensorRef Ref, string Expr)> pass1Outputs, List<string> postStmts,
         List<(TensorRef Ref, string Expr)> pass2Outputs, TensorRef? w, int mode, float eps, IReadOnlyList<Value>? pass2Values = null, RowNormHead? head = null,
-        List<(List<string> PreStatements, Func<Bindings, bool> Serves)>? alternatives = null, IReadOnlyDictionary<int, long>? bf16Inputs = null)
+        List<(List<string> PreStatements, Func<Bindings, bool> Serves)>? alternatives = null, IReadOnlyDictionary<int, long>? bf16Inputs = null,
+        IReadOnlyDictionary<int, string>? customLoads = null)
     {
         pass2Outputs = [.. pass2Outputs];
         int valueOutputs = pass2Outputs.Count;
@@ -302,6 +367,7 @@ internal sealed partial class GraphLowerer
             Fp8DenseScaleCapacity = fp8Output is { } dense ? DenseScaleCapacityOf(pass2Outputs[dense].Ref) : 0,
             Q8Output = q8Output,
             Bf16Inputs = bf16Inputs ?? new Dictionary<int, long>(),
+            CustomLoads = customLoads ?? new Dictionary<int, string>(),
             Fp4Output = fp4Output is { } fp4Index ? (fp4Index, fp4MinRows) : null,
             Fp4QuadCoding = fp4WideCoding && threads == wideThreads,
             SplitOutput = splitOutput is { } so ? (so.Index, RowNormSplitMinRows, so.Halves) : null,
