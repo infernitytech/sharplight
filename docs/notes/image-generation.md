@@ -62,3 +62,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   always 4 entries (FFmpeg reads 4 planes), and a frame's planes are read through its address, not FFmpeg.AutoGen's by-value `byte_ptrArray8` →
   `byte*[]` conversion; indexing in place (`frame->data[0] = ...`) is fine. To check a runtime-specific failure, run the built test dll on another
   runtime: unpack the runtime tarball and `DOTNET_ROOT=<dir> <dir>/dotnet exec --fx-version <version> Sharplight.Video.Tests.dll`.
+
+- Prepared at load (#1474, docs/benchmarks/1474.md): `IImageGenerator` / `IVideoGenerator` `PrepareAsync` is compile-only — it compiles the graphs
+  of a plain text-to-image (text-to-video) request at the native / default size through the same `Compiled` cache the request uses (so the key
+  must match: native size = `null` dimensions) and runs nothing. A new graph a plain request needs at the native size belongs in `Prepare`
+  too, or `WarmUpTests.FirstImageCompilesNothing` fails. Requests at other sizes, with input / control / reference images or the tiny
+  autoencoder compile their graphs on first use. Models that alternate stages (`_releaseTextEncoders`, `_holdOneStage`) compile only the
+  text encoders, since the first request releases everything else before encoding.
