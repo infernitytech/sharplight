@@ -85,6 +85,8 @@ public sealed class ConvChannelsLastTests
     [InlineData(256, 7, 128, 3, 1, 1, 1, 1, "f32")]    // 7x7 map: 49 pixels, less than one tile
     [InlineData(64, 64, 64, 3, 1, 1, 1, 1, "f32")]     // 128-pixel tiles
     [InlineData(384, 40, 128, 3, 1, 0, 1, 1, "f32")]   // no padding, long K
+    [InlineData(384, 7, 64, 1, 1, 0, 1, 1, "f32")]     // 1x1 on a 7x7 map: one-row 32-pixel tiles, 32-value K steps split 3 ways (#906)
+    [InlineData(24, 14, 144, 1, 1, 0, 1, 1, "f32")]    // 1x1, K of one 32-value step, 144 outputs in 64-row tiles (#906)
     public void MatchesF32(int c, int hw, int o, int k, int stride, int pad, int groups, int dilation, string weightType)
     {
         var tg = new TG();
