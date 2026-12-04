@@ -80,6 +80,15 @@ internal sealed class MatMulPlan
     /// <summary>True when the launches only serve rows beyond the matvecs': no matvec kernels are built (a decoded codebook panel, #519).</summary>
     public bool GemmOnly { get; init; }
 
+    /// <summary>
+    /// True when gemm_cm2 serves every row count from one row without a K split (batch-invariant serving, #1471,
+    /// <c>GraphLowerer.BatchInvariantMatMul</c>); implies <see cref="GemmOnly"/>.
+    /// </summary>
+    public bool BatchInvariant { get; init; }
+
+    /// <summary>Fewest rows the GEMM launches serve: 1 with <see cref="BatchInvariant"/>, else above the matvecs' 8.</summary>
+    public long GemmMinRows => BatchInvariant ? 1 : 9;
+
     /// <summary>Split-K factor for a given number of activation rows.</summary>
     public required Func<long, int> SplitRows { get; init; }
 

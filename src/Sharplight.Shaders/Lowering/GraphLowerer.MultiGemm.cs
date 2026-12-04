@@ -47,7 +47,7 @@ internal sealed partial class GraphLowerer
         foreach (var unit in units)
         {
             if (unit.Node is not { Op.Name: "MatMul" } matmul || unit.Fused is not null || unit.Absorbed is not null || unit.Halves is not null
-                || unit.Gathers is not null || splitProducts.Contains(matmul))
+                || unit.Gathers is not null || splitProducts.Contains(matmul) || BatchInvariantMatMul(matmul))
             {
                 continue;
             }
