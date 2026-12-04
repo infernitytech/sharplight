@@ -312,7 +312,7 @@ internal sealed partial class FeedCatalogViewModel : ObservableObject
             }
             Kinds.Clear();
             Kinds.Add(s_allKinds);
-            foreach (var group in _all.GroupBy(package => package.Kind).OrderBy(group => KindOrder(group.Key)))
+            foreach (var group in _all.Where(package => package.IsListed).GroupBy(package => package.Kind).OrderBy(group => KindOrder(group.Key)))
             {
                 Kinds.Add(new FilterOption<string?>($"{ModelKindCatalog.For(group.Key).Title} ({group.Count()})", group.Key));
             }
@@ -322,7 +322,7 @@ internal sealed partial class FeedCatalogViewModel : ObservableObject
             IsOffline = listing.FromCache;
             IsListingVerified = listing.Verified;
             ListingText = listing.Failure is null
-                ? $"Sharplight feed · {_services.Feed.Channel} · {ByteFormat.Count(_all.Count, "package", "packages")}"
+                ? $"Sharplight feed · {_services.Feed.Channel} · {ByteFormat.Count(_all.Count(package => package.IsListed), "package", "packages")}"
                 : $"Sharplight feed · {_services.Feed.Channel}";
             OfflineText = listing.FromCache
                 ? $"The feed could not be reached. Showing the last verified listing{(listing.Updated is { } at ? $" from {at.LocalDateTime:yyyy-MM-dd HH:mm}" : "")}; installing needs the network."
@@ -405,7 +405,8 @@ internal sealed partial class FeedCatalogViewModel : ObservableObject
         var ordered = SortByQuality ? _all.OrderByDescending(package => package.Ratings.QualityScore ?? -1) : (IEnumerable<FeedPackageViewModel>)_all;
         foreach (var package in ordered)
         {
-            bool matches = (kind is null || package.Kind == kind)
+            bool matches = package.IsListed
+                && (kind is null || package.Kind == kind)
                 && words.All(word => package.SearchText.Contains(word, StringComparison.OrdinalIgnoreCase))
                 && (!OnlyFitting || package.Fit is CatalogFit.Gpu or CatalogFit.Cpu);
             if (matches)

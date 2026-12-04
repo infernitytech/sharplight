@@ -164,6 +164,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   the modules in training mode (dropout), and set `OMP_NUM_THREADS` on a loaded machine (unset: 11 min per clip at load 50). NeMo calls the decoder embedding's
   `forward()` directly, so capture its input by replacing `forward`, not with a module hook. The prompt starts with `▁` for single-SentencePiece
   vocabularies only (#1100); `canary-1b-v2.json` holds NeMo's prompt and ids (`make_canary_fixtures.py`, NeMo + transformers in one venv).
+- Nemotron 3.5 ASR streaming GGUFs (#1464, `NemotronAsrGgufParityTests`): transcribe.cpp's file (`parakeet` architecture, `chunked_limited` attention,
+  `stt.parakeet.prompt.*`) goes through `ParakeetGgufMapping` (streaming keys via `AddStreaming`, prompt via `AddPrompt` / `SplitPromptInput`), NVIDIA's own
+  q8_0 (`asr` architecture: NeMo tensor names, `asr.*` keys, SentencePiece model base64 in `asr.tokenizer.spm_model`) through `NemoAsrGgufMapping`; both import
+  to the safetensors release's canonical keys and weight names (`ImportMatchesSafetensors`). transcribe.cpp's `att_context_right` (13) is the offline setting:
+  the streaming lookahead is 3 (`ParakeetGgufMapping.StreamingLookahead`, transformers' default, NVIDIA's `train_right_ctx`). NVIDIA's SentencePiece model has
+  the language tags (`<en-US>`, ...) as normal pieces; the mapping makes bracketed tags control tokens, as transformers and transcribe.cpp do. The model writes
+  `.` `▁` `<en-US>` `▁Next` at every sentence end, so frame recognizers collapse runs of spaces (`FrameSpeechRecognizer.SingleSpaced`; transformers' text keeps
+  the double space). The Mac mini has `~/models/hf/nemotron-3.5-asr-streaming-0.6b` and `~/models/speech-gguf/nemotron-3.5-asr-streaming-0.6b{-Q8_0,.q8_0}.gguf`.
 
 - Pocket TTS (#16, docs/model-support.md 12.4): `kyutai/pocket-tts-without-voice-cloning` (public; the gated `kyutai/pocket-tts` 403s for our token) in
   `~/models/tts/pocket-tts` on 68a2a82ba96a, references `tools/make_pocket_tts_reference.py` (TextToSpeech.Tests; venv `~/venvs/pockettts`: pocket-tts 4.0.1 + torch CPU,

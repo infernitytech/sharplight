@@ -97,6 +97,26 @@ public sealed class FeedCatalogTests
     }
 
     [Fact]
+    public async Task AnUnlistedPackage_IsHidden_NotCounted_AndNotInstallable()
+    {
+        // The feed of #1363 kept its earlier packages in the catalog as listed: false (#1456).
+        using var rig = new Rig();
+        await PublishAlphaAsync(rig);
+        await rig.Feed.Publisher.SetStateAsync(rig.Feed.Folder, "alpha.q8", "1.0.0", state => state with { Listed = false }, rig.Feed.FeedKey, s_stable,
+            TestContext.Current.CancellationToken);
+
+        await rig.Catalog.LoadAsync();
+
+        Assert.Null(rig.Catalog.Failure);
+        Assert.Equal(["beta.f16"], rig.Catalog.Entries.Select(package => package.Id));
+        Assert.Contains("1 package", rig.Catalog.ListingText, StringComparison.Ordinal);
+        var unlisted = rig.Catalog.AllPackages.Single(package => package.Id == "alpha.q8");
+        Assert.False(unlisted.IsListed);
+        Assert.False(unlisted.IsInstallable);
+        Assert.Contains("unlisted", unlisted.BlockedText, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Install_VerifiesAndStoresThePackageAndItsDependencies()
     {
         using var rig = new Rig();
