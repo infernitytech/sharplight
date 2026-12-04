@@ -14,7 +14,7 @@ namespace Sharplight.Vulkan;
 /// decode). Per-step values (n_past) live in a small host-visible runtime buffer, so the decode
 /// command buffer is recorded once and re-submitted for every token.
 /// </summary>
-internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegment, IDeviceForwardingSegment, IProfiledSegment
+internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegment, IDeviceForwardingSegment, IDeviceInputCopySegment, IProfiledSegment
 {
     private readonly VulkanDevice _dev;
     private readonly KernelProgram _program;
@@ -975,6 +975,56 @@ internal sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSeg
         _recorded.Clear();
         _lastUse.Clear();
         FreeDownloads();
+        return true;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// One <c>vkCmdCopyBuffer</c> from the producer's device output buffer into this segment's upload staging of the input, submitted after
+    /// both segments' pending work and waited for. The input takes the bytes where <see cref="SetInput"/> would have written them: the
+    /// recorded command buffers upload the staging memory at the start of each execution, so they stay as recorded (#1425). That still
+    /// saves the host round trip (the producer's download, two CPU copies of the bytes).
+    /// </remarks>
+    public bool TryCopyInputFrom(Value input, long inputByteOffset, ICompiledSegment producer, Value output, long outputByteOffset, long bytes)
+    {
+        if (producer is not VulkanSegment source || source._dev != _dev || (_sparse is { } sparse && input == sparse.Ids)
+            || !_program.InputRefs.TryGetValue(input, out var r) || !source._program.OutputRefs.TryGetValue(output, out var o)
+            || _forwarded.ContainsKey(r.Buffer) || !source._alloc.TryGetValue(o.Buffer, out var from)
+            || inputByteOffset < 0 || outputByteOffset < 0 || bytes < 0
+            || (ulong)(r.ByteOffset + inputByteOffset + bytes) > Staging(r.Buffer).Size
+            || (ulong)(o.ByteOffset + outputByteOffset + bytes) > from.Size)
+        {
+            return false;
+        }
+
+        if (bytes == 0)
+        {
+            return true;
+        }
+
+        _dev.ThrowIfDisposed();
+        source.WaitForCompletion();
+        WaitForCompletion();
+        if (_segmentIo.ContainsKey(r.Buffer) && _dev.PendingShared is { } pending && pending != this)
+        {
+            // Its range of the shared staging memory may hold an input the other segment is still uploading (as in SetInput).
+            pending.WaitForCompletion();
+        }
+
+        var to = Staging(r.Buffer);
+        _dev.Immediate(cb =>
+        {
+            Barrier(cb, VkPipelineStageFlags.AllCommands, VkAccessFlags.MemoryWrite, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferRead | VkAccessFlags.TransferWrite);
+            var region = new VkBufferCopy
+            {
+                srcOffset = from.Offset + (ulong)(o.ByteOffset + outputByteOffset),
+                dstOffset = to.Offset + (ulong)(r.ByteOffset + inputByteOffset),
+                size = (ulong)bytes,
+            };
+            _dev.Api.vkCmdCopyBuffer(cb, from.Buffer, to.Buffer, 1, &region);
+            Barrier(cb, VkPipelineStageFlags.Transfer, VkAccessFlags.TransferWrite, VkPipelineStageFlags.AllCommands | VkPipelineStageFlags.Host,
+                VkAccessFlags.MemoryRead | VkAccessFlags.HostRead | VkAccessFlags.HostWrite);
+        });
         return true;
     }
 

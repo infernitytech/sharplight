@@ -275,3 +275,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   from the IORegistry's `gpu-core-count`, capability / profile property `gpu_cores`; 0 = unknown keeps 1024): one range more than fits the
   wave costs ~10 % of a decode step at depth 8,192. Profiles of known families have no core count, so their lowering keeps 1024.
   `SHARPLIGHT_PROFILE_TOP=n` lists more than 30 profile lines (attention of short contexts falls below the top 30).
+
+## Command queues (#1424)
+
+One `MTLCommandQueue` per device (`MetalDevice.Queue`) serves every model: the GPU starts a command buffer only after the ones committed before it,
+so a speech model's step committed behind a language model's decode step waits for the whole step. `SHARPLIGHT_MTL_QUEUE_PER_MODEL=1` gives each
+model its own queue (`AcquireQueue`, keyed by `CompileOptions.SharedWeights`, one per `TaskModel`; the residency set is attached to each). It is off
+by default: it slows the language model while speech runs beside it, and CPU loads right after hit memory shortfalls (docs/benchmarks/1424.md).
+Spoken answers get their first audio early through the scheduler's hold (docs/notes/speech.md) instead.
+

@@ -15,6 +15,9 @@ namespace Sharplight.Metal;
 /// returns once its command buffers are committed (the host's work until the next access of the graph's buffers overlaps the GPU's), and a
 /// step's first 64 launches are committed before the rest is encoded (as llama.cpp's Metal backend does). On the Mac mini (M6) both modes
 /// decode at the same speed (the host gap is 0.2-0.4 ms per step there); asynchronous submission hides that gap where the CPU is slower.</item>
+/// <item><c>SHARPLIGHT_MTL_QUEUE_PER_MODEL=1</c> (#1424): give each model its own command queue (<see cref="MetalDevice.AcquireQueue"/>) instead of
+/// the device's one queue, so the command buffers of models sharing the GPU (a language model and its speech models) run at the same time
+/// instead of in commit order. Off by default (measurements in docs/benchmarks/1424.md).</item>
 /// <item><c>SHARPLIGHT_MTL_SINGLE_COMMAND_BUFFER=1</c>: with asynchronous submission, encode a step into one command buffer (up to 8192
 /// launches) instead of committing its first 64 launches early.</item>
 /// <item><c>SHARPLIGHT_MTL_NO_COPY=0</c>: copy the weights into Metal buffers instead of wrapping each mapped model file once with
@@ -63,6 +66,8 @@ internal static class DiagnosticSwitches
     public static bool Profile { get; } = IsSet("SHARPLIGHT_MTL_PROFILE");
 
     public static bool Asynchronous { get; } = ReadBool("SHARPLIGHT_MTL_ASYNC") is not false;
+
+    public static bool QueuePerModel { get; } = ReadBool("SHARPLIGHT_MTL_QUEUE_PER_MODEL") is true;
 
     public static bool SingleCommandBuffer { get; } = IsSet("SHARPLIGHT_MTL_SINGLE_COMMAND_BUFFER");
 

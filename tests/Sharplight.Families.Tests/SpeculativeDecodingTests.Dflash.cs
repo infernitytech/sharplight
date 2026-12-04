@@ -255,8 +255,8 @@ public partial class SpeculativeDecodingTests
             return Enumerable.Range(0, 100).Select(i => tokens[i % tokens.Length]).ToArray();
         })];
         var ct = TestContext.Current.CancellationToken;
-        // #950: the context pass takes the target's features on the device where both models share it (CUDA); deviceFeatures false reads
-        // them back and uploads them.
+        // #950: the context pass takes the target's features on the device where both models share it (CUDA, #1425: Vulkan, Metal);
+        // deviceFeatures false reads them back and uploads them.
         async Task<(int[][] Outputs, List<(int[] Context, int[] Drafts)> Proposals, Llm.Serving.TokenAlternative[][][] Alternatives)> Run(bool usesContextPass, bool deviceFeatures)
         {
             var decoder = model.CreateBatchDecoder(Slots, maxLogitsRows: Slots * (Drafts + 1), draftTokens: Drafts);
@@ -266,9 +266,9 @@ public partial class SpeculativeDecodingTests
             speculator.DeviceFeatures = deviceFeatures;
             var recorder = new RecordingSpeculator(speculator);
             var (outputs, _, alternatives) = await GenerateWithMetrics(model, decoder, recorder, prompts, SamplingOptions.Greedy, ct, topLogprobs: 2);
-            if (deviceFeatures && vulkan && Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == Cuda.CudaProvider.ProviderName)
+            if (deviceFeatures && vulkan)
             {
-                Assert.True(speculator.DeviceFeatures, "the CUDA context pass fell back to the host path");
+                Assert.True(speculator.DeviceFeatures, $"the {device.Info.Provider} context pass fell back to the host path");
                 Assert.True(speculator.DeviceFeatureRows > 0, $"{speculator.DeviceFeatureRows} rows copied on the device");
             }
 
