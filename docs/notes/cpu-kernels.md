@@ -11,7 +11,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Paired-row kernels must sum each row exactly as their single-row form (`Simd.Dot4x2` = two `Dot4`s, `SimdDotTests`): callers pair rows and run an odd
   one alone, so a mismatch makes a row's product depend on its place in the pass (#916: split MoE banks were 1 ulp off on AVX-512 / NEON only).
   Helpers called per element / vector from an `AggressiveOptimization` kernel need `AggressiveInlining` (no PGO there, so the inliner skips
-  mid-sized ones), else they are calls, into tier-0 code for a process's first few dozen runs (#884, §301.2). `System.Numerics.Complex` is
+  mid-sized ones), else they are calls, into tier-0 code for a process's first few dozen runs (#884, §301.2). One `AggressiveOptimization` method with a loop per vector width (512 / 256 / 128) can also run out of the
+  inline budget on the later loops: on Arm64 the 128-bit `EluOp.Apply` stayed a call into tier-0 code, Elu ~2.4x slower (#1441, benchmarks/1441.md);
+  give each width its own method (`LaneUnaryLoops.Run128`) and check the loop with `DOTNET_JitDisasm='<method>'` (no `blr` in it). `System.Numerics.Complex` is
   `Complex<double>` in .NET 11 and its `*` is never inlined: write the product out (`FftPlan.Mul`). `DOTNET_JitDisasmSummary=1
   DOTNET_JitStdOutFile=f` lists what runs at tier 0; `DOTNET_TieredCompilation=0` shows whether a short benchmark is warm-up bound.
   `IFloatLanes.Max` is the IEEE form (`Vector256.Max`: NaN / signed-zero handling, several instructions); hot max loops use
