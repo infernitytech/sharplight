@@ -106,7 +106,9 @@ public sealed class GgufImporter : IModelImporter
     /// A text model with openbmb's MiniCPM-o 4.5 speech models beside it (the Hub repo's layout) speaks itself (#1058): the first <c>tts/*.gguf</c> that is MiniCPM-o's TTS
     /// (<c>llama</c> with the code embedding and head, not a <c>*projector*</c> file: the TTS GGUF holds the projector) becomes the
     /// <see cref="Vision.AuxiliaryRoles.SpeechGenerator"/>, the <c>token2wav-gguf/</c> folder (all five files) the <see cref="Vision.AuxiliaryRoles.SpeechDecoder"/>.
-    /// Both or neither.
+    /// Both or neither. MiniCPM-o 2.6 (#1162): a <c>tts/</c> folder that is its TTS (the release's <c>config.json</c> with a <c>conditional_chattts</c>
+    /// <c>tts_config</c>, <c>Vocos.pt</c> and the ChatTTS tokenizer, as <c>fetch_minicpmo26_tts.py</c> builds it) becomes the
+    /// <see cref="Vision.AuxiliaryRoles.SpeechGenerator"/> alone: it decodes to audio itself.
     /// </remarks>
     public IReadOnlyDictionary<string, string> FindPairedModels(string path)
     {
@@ -120,8 +122,18 @@ public sealed class GgufImporter : IModelImporter
 
             string ttsFolder = Path.Combine(folder, "tts");
             string token2wav = Path.Combine(folder, "token2wav-gguf");
-            if (!Directory.Exists(ttsFolder) || MiniCpmoToken2WavImporter.Folder(token2wav) is null
-                || ReadMetadataPrefix(path).GetValueOrDefault("general.architecture") is not string architecture || architecture is "clip" or "whisper")
+            if (!Directory.Exists(ttsFolder) || ReadMetadataPrefix(path).GetValueOrDefault("general.architecture") is not string architecture || architecture is "clip" or "whisper")
+            {
+                return paired;
+            }
+
+            if (IsMiniCpmo26TtsFolder(ttsFolder))
+            {
+                paired[Vision.AuxiliaryRoles.SpeechGenerator] = ttsFolder;
+                return paired;
+            }
+
+            if (MiniCpmoToken2WavImporter.Folder(token2wav) is null)
             {
                 return paired;
             }
@@ -147,6 +159,32 @@ public sealed class GgufImporter : IModelImporter
         }
 
         return paired;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="folder"/> is MiniCPM-o 2.6's TTS folder (#995, the Hugging Face importer's <c>minicpmo_chattts</c>): the release's <c>config.json</c>
+    /// with a <c>conditional_chattts</c> <c>tts_config</c>, <c>assets/Vocos.pt</c> (or <c>Vocos.pt</c>) and the ChatTTS tokenizer. The importer that opens it checks the
+    /// tensors when the speech output loads.
+    /// </summary>
+    private static bool IsMiniCpmo26TtsFolder(string folder)
+    {
+        string config = Path.Combine(folder, "config.json");
+        if (!File.Exists(config) || !File.Exists(Path.Combine(folder, "assets", "chattts_tokenizer", "tokenizer.json"))
+            || !File.Exists(Path.Combine(folder, "assets", "Vocos.pt")) && !File.Exists(Path.Combine(folder, "Vocos.pt")))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(config));
+            return json.RootElement.TryGetProperty("tts_config", out var tts) && tts.ValueKind == System.Text.Json.JsonValueKind.Object
+                && tts.TryGetProperty("model_type", out var type) && type.ValueKind == System.Text.Json.JsonValueKind.String && type.GetString() == "conditional_chattts";
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Whether a GGUF file is MiniCPM-o 4.5's TTS (<see cref="MiniCpmoTtsGgufMapping.Matches"/>), from its header.</summary>

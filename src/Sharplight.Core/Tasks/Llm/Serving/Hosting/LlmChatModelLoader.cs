@@ -261,12 +261,24 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
 
     /// <summary>
     /// The model's own voice when its speech models lie beside it (<see cref="ModelImporterCatalog.FindPairedModels"/>): MiniCPM-o 4.5's TTS GGUF and token2wav
-    /// set (#1058), or Qwen2.5-Omni's talker and token2wav (#1029, a thinker marked by <see cref="Architectures.Qwen25OmniChatSpeech.Speaks"/>). They load on the
-    /// first spoken answer, on the device <see cref="ChatSpeechModels.PickDevice"/> picks then; their memory is part of the primary device's requirement (#1187).
+    /// set (#1058), or Qwen2.5-Omni's talker and token2wav (#1029, a thinker marked by <see cref="Architectures.Qwen25OmniChatSpeech.Speaks"/>), or MiniCPM-o 2.6's
+    /// TTS folder alone (#1162, a generator without a decoder, for a vocabulary with <c>&lt;|spk|&gt;</c>; else null). They load on the first spoken answer, on
+    /// the device <see cref="ChatSpeechModels.PickDevice"/> picks then; their memory is part of the primary device's requirement (#1187).
     /// </summary>
-    private IChatSpeechOutput CreateSpeechOutput(ChatSpeechModels speech, LlmModel model, CancellationToken lifetime)
+    private IChatSpeechOutput? CreateSpeechOutput(ChatSpeechModels speech, LlmModel model, CancellationToken lifetime)
     {
-        string generator = speech.Generator, decoder = speech.Decoder;
+        string generator = speech.Generator;
+        if (speech.Decoder is not { } decoder)
+        {
+            if (!Architectures.MiniCpmo26ChatSpeech.Speaks(model.Tokenizer))
+            {
+                return null;
+            }
+
+            load.Log?.Invoke($"Speech output: {generator}, {speech.Footprint} (loaded on the first spoken answer).");
+            return new Architectures.MiniCpmo26ChatSpeech(model.Tokenizer, token => Tasks.TaskModel.Load(loader, generator, PairedLoadOptions(speech), token), lifetime);
+        }
+
         load.Log?.Invoke($"Speech output: {generator} and {decoder}, {speech.Footprint} (loaded on the first spoken answer).");
         (Tasks.TaskModel, Tasks.TaskModel) Load(CancellationToken token)
         {

@@ -781,6 +781,11 @@ internal sealed partial class GraphLowerer
                 macros["H_PARTIAL"] = "0";
             }
 
+            if (DiagnosticSwitches.NativeF16MmaAdd)
+            {
+                macros["H_KADD"] = "1";
+            }
+
             foreach (var (key, value) in extra ?? new Dictionary<string, string>())
             {
                 macros[key] = value;

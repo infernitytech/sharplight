@@ -197,6 +197,23 @@ internal sealed partial class MiniCpmVResamplerHfMapping : IHfArchitectureMappin
     public IReadOnlyDictionary<string, IWeightSource> MapAttachments(HfConfig config, string directory)
         => HasAudio(config) ? AudioAttachments(config) : new Dictionary<string, IWeightSource>();
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// MiniCPM-o 2.6's own voice (#1162): a <c>tts/</c> folder inside the checkpoint folder that <see cref="MiniCpmoChatTtsImporter"/> opens (the TTS cut out of
+    /// the checkpoint, <c>fetch_minicpmo26_tts.py</c>) is the <see cref="Vision.AuxiliaryRoles.SpeechGenerator"/>; it decodes to audio itself (no decoder).
+    /// </remarks>
+    public IReadOnlyDictionary<string, string> FindPairedModels(string directory)
+    {
+        var paired = new Dictionary<string, string>(StringComparer.Ordinal);
+        string tts = Path.Combine(directory, "tts");
+        if (Directory.Exists(tts) && new MiniCpmoChatTtsImporter().CanOpen(tts))
+        {
+            paired[Vision.AuxiliaryRoles.SpeechGenerator] = tts;
+        }
+
+        return paired;
+    }
+
     /// <summary>A release: the text model's model type and whether it is MiniCPM-Llama3-V 2.5 (no image ids, all slices in one block, row buckets).</summary>
     private sealed record ReleaseInfo(string TextModelType, bool V25);
 
