@@ -115,8 +115,8 @@ internal sealed partial class GraphLowerer
         => NativeGemmF16 && UseLibraryGemm(p, epilogue: false) && ResidualRowsDense(p, epilogue);
 
     /// <summary>
-    /// True when matmul <paramref name="p"/> (on the fp8 GEMM, <see cref="UseFp8Gemm"/>) runs on the hand-written FP8 GEMM, all of whose forms
-    /// add the residual Add <paramref name="epilogue"/> in their store (<c>F8N_RES</c>, <c>F8D_RES</c>).
+    /// True when matmul <paramref name="p"/> (on the fp8 GEMM, <see cref="UseFp8Gemm"/>) runs on the hand-written FP8 GEMM, whose prompt forms
+    /// add the residual Add <paramref name="epilogue"/> in their store (<c>F8N_RES</c>; the decode forms keep the norm's add).
     /// </summary>
     private bool UseResidualFp8Gemm(MatMulPlan p, MatMulEpilogue epilogue)
         => UseNativeFp8Gemm(p.W.Type, p.N, p.K) && !_multiGemmOf.ContainsKey(p.Node) && ResidualRowsDense(p, epilogue);

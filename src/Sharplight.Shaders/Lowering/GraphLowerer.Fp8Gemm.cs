@@ -41,7 +41,7 @@ internal sealed partial class GraphLowerer
                     return false;
                 }
 
-                    // The decode forms (at most 64 rows) store the product as before: there the residual read costs the GEMM more than the norm
+                // The decode forms (at most 64 rows) store the product as before: there the residual read costs the GEMM more than the norm
                 // saves (RTX 4090, Qwen3-14B-FP8 at 16 rows: o / down +2-3 µs each, the norm unchanged; #1149).
                 long residualMin = Math.Max(min, NativeFp8DecodeFormMaxRows + 1);
                 if (min < residualMin)
