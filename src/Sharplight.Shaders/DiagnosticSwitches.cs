@@ -451,7 +451,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// False (<c>SHARPLIGHT_BATCH_INVARIANT_GEMM=0</c>) when batch-invariant compiles keep the row-count forms of 16-bit / Q8_0 / K-quant dense
-    /// matmuls (matvecs, skinny GEMM, int8 GEMM, ...) instead of gemm_cm2 from one row (#1471, <c>BatchInvariantMatMul</c>).
+    /// matmuls (matvecs, skinny GEMM, int8 GEMM, ...) instead of gemm_cm2 from one row (#1471, <c>BatchInvariantMatMul</c>), and of block-scaled
+    /// FP8 matmuls instead of the hand-written FP8 GEMM's row-invariant forms (#1472, <c>BatchInvariantFp8</c>).
     /// </summary>
     public static bool BatchInvariantGemm { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_GEMM");
 

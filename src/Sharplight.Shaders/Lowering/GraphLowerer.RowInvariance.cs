@@ -72,15 +72,16 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when the block-scaled E4M3 matmul of [<paramref name="n"/>, <paramref name="k"/>] <paramref name="type"/> weights computes every
-    /// activation row with one arithmetic at every row count (batch-invariant serving, #1472): <c>gemm_fp8_native.cu</c> on the E4M3 rows of
+    /// activation row with one arithmetic at every row count (batch-invariant serving, #1472): the hand-written FP8 GEMM on the E4M3 rows of
     /// quantize_fp8 from one row on (<see cref="Fp8GemmMinRows"/> 1), single products, gate / up pairs on its dual form
     /// (<see cref="EmitDualFp8Gemm"/>), instead of the f32 matvec / skinny GEMM on f32 / f16 activations below 9 rows, the register-streaming
-    /// <c>gemm_fp8_decode.cu</c> (K split across warps, <see cref="UseFp8DecodeKernel"/>), the generated gemm_fp8 with split-K, the 128-row
-    /// tiles of <c>gemm_fp8_tma.cu</c> (block-scaled MMA, stream-K, q / k / v multi-output and E4M3 output stores;
-    /// <see cref="NativeFp8TensorCopies"/>) and bf16 output stores from a row count on (<see cref="GemmOutputBf16MinRows"/>), whose
-    /// arithmetic or rounding changes with the step's rows. Every tile form of <c>gemm_fp8_native.cu</c> (32 / 64 / 128 token rows, 64 / 128
-    /// weight rows, dual, multi-output) sums an output's K blocks alike: the four m16n8k32 MMAs of a 128-value block in K order into a
-    /// fresh accumulator, then one fused multiply-add by the block's two scales; so a row comes out bit-identical alone and in a batch.
+    /// <c>gemm_fp8_decode.cu</c> (K split across warps, <see cref="UseFp8DecodeKernel"/>), the generated gemm_fp8 with split-K, stream-K
+    /// (<see cref="NativeFp8StreamK"/>), the block-scaled MMA (<see cref="Fp8BlockScaled"/>), the dual pair's E4M3 output store
+    /// (<see cref="Fp8StoreMinRows"/>) and bf16 output stores from a row count on (<see cref="GemmOutputBf16MinRows"/>), whose arithmetic or
+    /// rounding changes with the step's rows. Every tile form of <c>gemm_fp8_native.cu</c> (32 / 64 / 128 token rows, 64 / 128 weight rows,
+    /// dual, multi-output) and the plain 128-row tiles of <c>gemm_fp8_tma.cu</c> sum an output's K blocks alike: the four m16n8k32 MMAs of a
+    /// 128-value block in K order into a fresh accumulator, then one fused multiply-add by the block's two scales; so a row comes out
+    /// bit-identical alone and in a batch.
     /// Without it Qwen3-8B-FP8 logits moved by 0.3-0.5 (prompt rows) and up to 1.3 (decode rows) with the step's composition. Weights
     /// the hand-written GEMM does not take (not 128-row grouped, K % 512 != 0) decode on gemm_cm2 instead (<see cref="BatchInvariantMatMul"/>).
     /// </summary>
