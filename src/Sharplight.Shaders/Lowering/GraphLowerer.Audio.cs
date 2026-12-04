@@ -196,7 +196,8 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// RelativeAttention (see <c>StandardOps.RelativeAttention</c>): one workgroup per (query row, head). The scores are computed twice
+    /// RelativeAttention (see <c>StandardOps.RelativeAttention</c>): the tiled kernel where it applies (<see cref="RelativeAttentionTiled"/>),
+    /// otherwise one workgroup per (query row, head). The scores are computed twice
     /// (once for the softmax maximum and sum, once per tile of keys whose weights the threads then apply to their output dimensions), so
     /// nothing scales with the row count but the loop trip counts.
     /// </summary>
@@ -210,6 +211,12 @@ internal sealed partial class GraphLowerer
         var pos = AsDenseF32(Ref(n.Inputs[4]), "relattn-p");
         var spans = n.Inputs.Length > 5 ? DenseInput(n.Inputs[5], "relattn-spans") : null;
         var y = Produce(n.Output);
+        if (RelativeAttentionTiled(v.Shape[2]))
+        {
+            LowerTiledRelativeAttention(n, qc, qp, k, v, pos, spans, y);
+            return;
+        }
+
         long heads = qc.Shape[1];
         long dim = qc.Shape[2];
         long valueDim = v.Shape[2];
@@ -288,7 +295,7 @@ internal sealed partial class GraphLowerer
               uint ob = (i * {{heads}}u + h) * {{valueDim}}u;
               for (uint r = 0u; r < {{slots}}u; r++) {
                 uint d = t + r * {{Threads}}u;
-                if (d < {{valueDim}}u) { p.out0[ob + d] = acc[r] / L; }
+                if (d < {{valueDim}}u) { p.out0[ob + d] = L > 0.0 ? acc[r] / L : 0.0; }
               }
             }
             """);

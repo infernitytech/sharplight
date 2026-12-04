@@ -82,6 +82,55 @@ public sealed class SpeechOpsTests
         Diff.Check("Lstm", tg.B.Build(), steps, 5e-4, 1e-4, maxTokens: 64, what: $"spans h{hidden} reverse={reverse}");
     }
 
+    /// <summary>
+    /// RelativeAttention (#1123): the tiled kernel (64-row blocks, 32-key steps, 16-dimension chunks) against the CPU over row counts below,
+    /// at and across block edges, head sizes that do not fill a chunk and value heads that do not fill the 16 columns; with
+    /// <paramref name="spans"/> each row sees a key range of its own (chunk-limited streaming attention), some empty.
+    /// </summary>
+    [Theory]
+    [InlineData(2, 64, 64, false)]
+    [InlineData(3, 20, 24, false)]
+    [InlineData(1, 128, 128, false)]
+    [InlineData(2, 40, 72, true)]
+    public void RelativeAttention_MatchesTheCpu(int heads, int dim, int valueDim, bool spans)
+    {
+        Gpu.Require();
+        var tg = new TG();
+        var qc = tg.InF("qc", TG.T, heads, dim);
+        var qp = tg.InF("qp", TG.T, heads, dim);
+        var k = tg.InF("k", TG.T, heads, dim);
+        var v = tg.InF("v", TG.T, heads, valueDim);
+        var pos = tg.InF("p", (TG.T * 2) - 1, heads, dim);
+        var inputs = new List<Value> { qc, qp, k, v, pos };
+        var spanInput = spans ? tg.B.Input("spans", Models.InputRole.Other, DataType.I32, new Shape(TG.T, 2)) : null;
+        if (spanInput is not null)
+        {
+            inputs.Add(spanInput);
+        }
+
+        float scale = 1f / MathF.Sqrt(dim);
+        tg.B.Output("y", tg.B.Emit1("RelativeAttention", inputs, Attributes.From(("scale", scale))));
+        var steps = new[] { 1, 37, 64, 65, 150 }.Select((t, i) =>
+        {
+            var step = new Step(t, 0, (qc, Rnd.F((long)t * heads * dim, 30 + i)), (qp, Rnd.F((long)t * heads * dim, 40 + i)),
+                (k, Rnd.F((long)t * heads * dim, 50 + i)), (v, Rnd.F((long)t * heads * valueDim, 60 + i)), (pos, Rnd.F(((2L * t) - 1) * heads * dim, 70 + i)));
+            if (spanInput is null)
+            {
+                return step;
+            }
+
+            // Chunks of 24 rows that see their own chunk and the one before; every seventh row sees nothing.
+            var ranges = Enumerable.Range(0, t).SelectMany(r =>
+            {
+                int first = Math.Max(0, ((r / 24) - 1) * 24);
+                int count = r % 7 == 6 ? 0 : Math.Min(t, ((r / 24) + 1) * 24) - first;
+                return new[] { first, count };
+            }).ToArray();
+            return step.With((spanInput, ranges));
+        }).ToList();
+        Diff.Check("RelativeAttention", tg.B.Build(), steps, 2e-4, 2e-4, maxTokens: 160, what: $"h{heads} d{dim} dv{valueDim} spans={spans}");
+    }
+
     [Fact]
     public void Conv1d_ReflectPadding_MatchesTheCpu()
     {
