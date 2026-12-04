@@ -4,6 +4,7 @@ using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Tasks;
 using Sharplight.Templating;
+using Sharplight.Tests;
 
 namespace Sharplight.Vision.Tests;
 
@@ -100,10 +101,11 @@ public class InternVlReleaseTests
         string mmproj = Path.Combine(Root, r.Dir, r.Mmproj);
         string png = Path.Combine(Root, $"moon-{size}.png");
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png), $"{release} GGUF, mmproj or moon-{size}.png not available");
+        var cpu = Env.Cpu();
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
             ModelPath = gguf,
-            Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
+            Devices = [cpu], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
         }, cancellationToken: TestContext.Current.CancellationToken));
         using var vision = model.CreateVisionEncoder();
         var image = PngCodec.Read(png);
@@ -112,7 +114,8 @@ public class InternVlReleaseTests
         // 256 tokens per 448-pixel view: one view, or two tiles and the thumbnail.
         Assert.Equal(tiled ? 3 * 256 : 256, pre.TokenCount);
 
-        using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
+        // The CPU counts the mapped weights against the host's memory: the 38B BF16 and 78B releases (45-62 GiB) skip under the nightly's MemoryMax=24G (#1414).
+        using var session = HostMemoryFit.OrSkip(() => model.CreateSession(WellKnown.DecodeMultimodalGraph), cpu.Device, $"{release} {size}");
         var gen = new Generator(session, model.Tokenizer, vision);
         // The templates take text content only (#136): the image token goes right before the text, where llama-mtmd-cli puts its marker.
         var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
@@ -158,10 +161,11 @@ public class InternVlReleaseTests
         string png = Path.Combine(Root, $"moon-{size}.png");
         string refPath = Path.Combine(Root, r.Dir, $"reference-moon-{size}.json");
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png) && File.Exists(refPath), $"{release} GGUF, mmproj, moon-{size}.png or its reference not available");
+        var cpu = Env.Cpu();
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
             ModelPath = gguf,
-            Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
+            Devices = [cpu], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
         }, cancellationToken: TestContext.Current.CancellationToken));
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(refPath));
         var root = doc.RootElement;
@@ -184,7 +188,7 @@ public class InternVlReleaseTests
         var mm = model.Architectures.TryFindMultimodal(model.Definition.Architecture, out var multimodal) ? multimodal : throw new InvalidOperationException("no multimodal assembly");
         var prompt = mm.Assemble(new MultimodalContext(model.Definition, t => model.Tokenizer.Encode(t, addSpecial: false, parseSpecial: true) is [int one] ? (int?)one : null),
             ids, [image], 0);
-        using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
+        using var session = HostMemoryFit.OrSkip(() => model.CreateSession(WellKnown.DecodeMultimodalGraph), cpu.Device, $"{release} {size}");
         var logits = session.Process(prompt, [embeddings]);
         var topIds = root.GetProperty("top_ids").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var topLogits = root.GetProperty("top_logits").EnumerateArray().Select(e => e.GetSingle()).ToArray();
