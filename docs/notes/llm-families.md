@@ -343,3 +343,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Sizing from a file's start (#641): `GgufImporter.OpenHeader` (truncated file or bytes) / `ModelLoader.OpenHeader` + `TaskModel.Load(loader, sources, options)` / `IModelHostManager.PlanFit(HostedModelOptions)`
   build the graphs without tensor data; a GGUF mapping or adapter that reads tensor data while importing / building (not lazily) breaks it
   (`GgufHeaderOnlyDataException`). The footprint must equal the complete file's (`HeaderPlanFitTests`).
+
+- Qwen4 GGUFs (#1396): ggml-org's / unsloth's Qwen4-35B-A3B files are `qwen4exp` (the Flash-Next mapping) with `tokenizer.ggml.pre = qwen4`
+  (Qwen3.5 split + ignore_merges). llama.cpp b12948 rejects them, so use b12973 or later as the reference (`~/.local/share/llama.cpp/runtime.llama-b12973-cpu` on
+  9031898e6dc8: the release's `llama-b12973-bin-ubuntu-x64.tar.gz`). On this model llama.cpp disagrees with itself between micro-batch sizes (KL 0.025, top-1 93 %), and
+  llama-completion and llama-server pick different sides of near-ties. Judge parity with `tools/parity/llama_kld_compare.py` against llama.cpp's own
+  `-ub` noise, not with long greedy strings.

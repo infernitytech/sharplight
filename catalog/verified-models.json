@@ -2688,6 +2688,85 @@
       ]
     },
     {
+      "id": "qwen4-35b-a3b",
+      "name": "Qwen4 35B-A3B",
+      "kind": "text-generation",
+      "family": "Qwen4",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Alibaba Cloud (Qwen)",
+        "countryOfOrigin": "CN",
+        "url": "https://qwenlm.github.io"
+      },
+      "tags": [
+        "moe",
+        "reasoning",
+        "tools"
+      ],
+      "variants": [
+        {
+          "id": "q4-k-m-gguf",
+          "label": "Q4_K_M GGUF",
+          "format": "gguf",
+          "quantization": "Q4_K_M",
+          "recommended": true,
+          "memoryBytes": 41811755590,
+          "companions": [],
+          "quality": "good",
+          "qualityNote": "llama.cpp\u0027s own Q4_K_M with an importance matrix (ggml-org); 36 GB instead of the 114 GB BF16 release.",
+          "repository": "ggml-org/Qwen4-35B-A3B-GGUF",
+          "revision": "139730111990ae9f6dee8c4660d15a3b7a127c95",
+          "include": [
+            "Qwen4-35B-A3B-Q4_K_M.gguf"
+          ],
+          "primary": "Qwen4-35B-A3B-Q4_K_M.gguf",
+          "files": [
+            {
+              "path": "Qwen4-35B-A3B-Q4_K_M.gguf",
+              "size": 36007915136,
+              "sha256": "064e8f1ca0dd253ca8e6ee0120824aec43c005163654e69f7f770bf640197dea"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "referencePrecision": "BF16",
+      "verification": {
+        "reference": "llama.cpp",
+        "summary": "tokenizer and chat templates identical to llama.cpp b12973; wikitext-2 PPL 7.896 vs 7.943, KL to llama.cpp 0.027 (llama.cpp against itself at another batch size: 0.025)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-04",
+        "tests": []
+      },
+      "notes": "36 GB file",
+      "doc": [
+        {
+          "section": "1.1",
+          "cells": {
+            "model": "Qwen4 35B-A3B (MoE)",
+            "repositories": "ggml-org/Qwen4-35B-A3B-GGUF",
+            "formats": "GGUF Q4_K_M"
+          }
+        },
+        {
+          "section": "1.1.1",
+          "cells": {
+            "model": "Qwen4 35B-A3B (MoE)",
+            "repositories": "ggml-org/Qwen4-35B-A3B-GGUF",
+            "formats": "GGUF Q4_K_M (36 GB)",
+            "providers": "CPU",
+            "verification": "tokenizer and templates identical to llama.cpp b12973; PPL and KL within llama.cpp\u0027s own batch-size noise",
+            "notes": "needs llama.cpp b12973 or later as a reference (\u0022qwen4\u0022 pre-tokenizer)",
+            "date": "2026-12-04"
+          }
+        }
+      ]
+    },
+    {
       "id": "qwen3-4b-instruct-2507",
       "name": "Qwen3 4B Instruct 2507",
       "kind": "text-generation",
