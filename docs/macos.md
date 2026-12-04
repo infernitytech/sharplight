@@ -1095,8 +1095,11 @@ kernel, `SplitHalfGemmTests` shapes and [2048 x 2048] → 2048):
 
 Three f16 simdgroup products cannot beat Apple's f32 FMA rate (gemm_sg's single product peaks at ~4.4 TFLOPS), so by default only fast
 matrix precision takes the form; strict and full precision keep the f32 SIMT GEMM, which is f32-accurate already.
-`SHARPLIGHT_GEMM_SPLIT_FRAG8=1` takes every form (1.1-2.1e-7 relative RMS against the SIMT GEMM's 2-10e-7), `=0` none. A split form
-on Metal 4 tensor operations (`matmul2d`, 12.8 TFLOPS f16 on the M6) could make strict products faster than SIMT on M5 / M6: #999 (split bmm: #1000).
+`SHARPLIGHT_GEMM_SPLIT_FRAG8=1` takes every form (1.1-2.1e-7 relative RMS against the SIMT GEMM's 2-10e-7), `=0` none. On Metal 4
+tensor operations (M5 / M6) both leave the SIMT GEMM: `gemm_sg`'s split form (`GEMM_TM 2` with `GEMM_SPLIT`) runs strict f32 weights
+as three `matmul2d` per K step (#1318, ~2x the SIMT GEMM) and f16 / bf16 weights under full precision as two on the whole weights
+(`SPLIT_W16`, #999: 8.5-9.1 against 3.0 TFLOPS, [benchmarks/999.md](benchmarks/999.md)); `SHARPLIGHT_GEMM_SPLIT_TM=0` keeps the SIMT
+GEMM (split bmm: #1000).
 Checked by `FastMatMulTakesTheSplitHalfFormOnSimdgroupMatrices` / `SplitHalfGemmFormsCompileOnSimdgroupMatrices` (MSL, every form within
 32 KiB) and on the M6 by `SplitHalfGemmTests`, `MatMulTests`, `FusionTests`, `NormTests` with and without the switch.
 

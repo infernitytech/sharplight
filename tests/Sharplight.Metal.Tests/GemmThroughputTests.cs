@@ -46,6 +46,14 @@ public sealed class GemmThroughputTests(ITestOutputHelper output)
         { "f32", 256, 2560, 128 },
         { "f32", 2560, 256, 128 },
         { "f32", 4096, 4096, 512 },
+        { "f16_full", 4096, 4096, 512 },  // f16 / bf16 weights under full precision: two-product split form on tensor operations (#999)
+        { "f16_full", 10240, 2560, 2048 },
+        { "f16_full", 2560, 10240, 2048 },
+        { "f16_full", 2560, 256, 512 },
+        { "f16_full", 2560, 256, 64 },
+        { "f16_full", 256, 2560, 128 },
+        { "bf16_full", 4096, 4096, 512 },
+        { "bf16_full", 2560, 10240, 2048 },
     };
 
     [Theory(Explicit = true)]
@@ -55,7 +63,7 @@ public sealed class GemmThroughputTests(ITestOutputHelper output)
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
         var provider = new MetalProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
-        var type = format switch { "q4_k" => DataType.Q4_K, "q6_k" => DataType.Q6_K, "q8_0" => DataType.Q8_0, "q4_0" => DataType.Q4_0, "nvfp4" => DataType.NVFP4, "nvfp4_gs" => DataType.NVFP4_GS, "f32" => DataType.F32, _ => DataType.F16 };
+        var type = format switch { "q4_k" => DataType.Q4_K, "q6_k" => DataType.Q6_K, "q8_0" => DataType.Q8_0, "q4_0" => DataType.Q4_0, "nvfp4" => DataType.NVFP4, "nvfp4_gs" => DataType.NVFP4_GS, "f32" => DataType.F32, "bf16_full" => DataType.BF16, _ => DataType.F16 };
         using var device = provider.OpenDevice(provider.GetDevices()[0]);
         var tg = new TG("gemm-bench");
         var x = tg.InF("x", TG.T, k);
@@ -64,7 +72,7 @@ public sealed class GemmThroughputTests(ITestOutputHelper output)
         using var model = CompiledModel.Compile(graph, new PlacementOptions
         {
             Devices = [new DeviceSlot { Device = device }],
-            Compile = new CompileOptions { MaxTokens = rows, ContextLength = 256 },
+            Compile = new CompileOptions { MaxTokens = rows, ContextLength = 256, MatrixPrecision = format.EndsWith("_full", StringComparison.Ordinal) ? MatrixPrecision.Full : MatrixPrecision.Strict },
             DeviceReserveBytes = 0,
         });
         var data = new float[rows * k];
