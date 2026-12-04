@@ -76,6 +76,31 @@ public sealed class FeedToolTests
         Assert.Contains(One("gemma4-e2b", new FeedVariantDefinition { Id = "x", Source = "nope" }).Validate(catalog), problem => problem.Contains("no variant 'nope'", StringComparison.Ordinal));
         Assert.Contains(One("gemma4-e2b", new FeedVariantDefinition { Id = "iq2", Quantize = "IQ2_XXS" }).Validate(catalog), problem => problem.Contains("importance matrix", StringComparison.Ordinal));
         Assert.Contains(One("gemma4-e2b", new FeedVariantDefinition { Id = "q9", Quantize = "Q9_X" }).Validate(catalog), problem => problem.Contains("not a quantization mix", StringComparison.Ordinal));
+        // A comparison note is for weights Sharplight quantized (a source's own verification is the catalog's), and it must say something.
+        Assert.Empty(One("gemma4-e2b", new FeedVariantDefinition { Id = "q4-k-m", Quantize = "Q4_K_M", Verified = "KL 0.02." }).Validate(catalog));
+        Assert.Contains(One("gemma4-e2b", new FeedVariantDefinition { Id = "bf16", Verified = "KL 0." }).Validate(catalog), problem => problem.Contains("only for variants Sharplight quantizes", StringComparison.Ordinal));
+        Assert.Contains(One("gemma4-e2b", new FeedVariantDefinition { Id = "q4-k-m", Quantize = "Q4_K_M", Verified = " " }).Validate(catalog), problem => problem.Contains("needs a note", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Manifest_OfAComparedQuantizedVariant_KeepsTheSourceLevel_AndCarriesTheNote()
+    {
+        const string Note = "PPL 12.6 vs 12.4 (BF16), mean KL 0.021 on 8,192 tokens; llama.cpp's Q4_K_M: PPL 12.6, KL 0.021.";
+        var catalog = Catalog();
+        FeedBuildPlan PlanOf(FeedVariantDefinition variant) => new FeedDefinition
+        {
+            Models = [new FeedModelDefinition { Id = "gemma4-e2b", Entry = "gemma-4-e2b-it", Source = "bf16-safetensors", Variants = [variant with { Recommended = true }] }],
+        }.Plans(catalog).Single();
+
+        var compared = ManifestFactory.Verification(PlanOf(new FeedVariantDefinition { Id = "q4-k-m", Quantize = "Q4_K_M", Verified = Note }));
+        Assert.Equal("verified", compared.Level);
+        Assert.StartsWith("Quantized by Sharplight to Q4_K_M", compared.Summary, StringComparison.Ordinal);
+        Assert.Contains($"compared with the source: {Note} Source: ", compared.Summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("not compared", compared.Summary, StringComparison.Ordinal);
+
+        var uncompared = ManifestFactory.Verification(PlanOf(new FeedVariantDefinition { Id = "q4-k-m", Quantize = "Q4_K_M" }));
+        Assert.Equal("partial", uncompared.Level);
+        Assert.Contains("not compared with the reference", uncompared.Summary, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -135,6 +135,13 @@ internal sealed partial record FeedDefinition
                     }
                 }
 
+                if (variant.Verified is { } verified && (variant.Quantize is null || string.IsNullOrWhiteSpace(verified)))
+                {
+                    problems.Add(variant.Quantize is null
+                        ? $"{where}: 'verified' is only for variants Sharplight quantizes (the verification of a source's own weights is the catalog's)"
+                        : $"{where}: 'verified' needs a note on the comparison");
+                }
+
                 if (variant.Quality is { } quality && !Sharplight.ModelFeed.PackageQualityTiers.All.Contains(quality, StringComparer.Ordinal))
                 {
                     problems.Add($"{where}: '{quality}' is not a quality tier");
@@ -180,6 +187,7 @@ internal sealed partial record FeedDefinition
             ModelName = model.Name ?? modelEntry.Name,
             Source = CatalogInstallPlan.For(entry, source),
             Quantize = mix,
+            Verified = mix is null ? null : definition.Verified,
             Label = definition.Label ?? quantization ?? source.Label,
             Quantization = quantization,
             Quality = definition.Quality ?? (mix is null ? source.Quality : FeedBuildPlan.QualityOf(mix)),
