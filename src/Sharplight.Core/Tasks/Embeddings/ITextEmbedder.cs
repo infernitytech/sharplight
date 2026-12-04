@@ -15,11 +15,15 @@ namespace Sharplight.Embeddings;
 /// services.AddTextEmbedder(o => { o.ModelPath = "bge-small-en-v1.5.slm"; o.Devices = [slot]; });
 /// var embedder = provider.GetRequiredService&lt;ITextEmbedder&gt;();
 ///
-/// // A batch: one vector per text, in input order, plus token counts.
-/// TextEmbeddingResult result = await embedder.EmbedAsync(["first text", "second text"]);
+/// // A batch: one vector per text, in input order, plus token counts. The result owns a pooled block: dispose it.
+/// using TextEmbeddingResult result = await embedder.EmbedAsync(["first text", "second text"]);
+///
+/// // Vector-DB ingestion: write the vectors straight into your own buffer (texts x Dimensions floats).
+/// var block = new float[texts.Count * embedder.Dimensions];
+/// IReadOnlyList&lt;int&gt; tokenCounts = await embedder.EmbedIntoAsync(texts, block);
 ///
 /// // Asymmetric models encode queries with their "query" prompt.
-/// var query = await embedder.EmbedAsync(["what is a vector?"], new TextEmbeddingOptions { InputType = EmbeddingInputType.Query });
+/// using var query = await embedder.EmbedAsync(["what is a vector?"], new TextEmbeddingOptions { InputType = EmbeddingInputType.Query });
 /// </code>
 /// </example>
 public interface ITextEmbedder : ITaskClient
@@ -43,13 +47,51 @@ public interface ITextEmbedder : ITaskClient
     /// <param name="texts">The inputs.</param>
     /// <param name="options">Prompt, truncation and dimensions, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
-    /// <returns>One vector per input and the token counts.</returns>
+    /// <returns>One vector per input and the token counts; the caller disposes the result (its vectors are views of a pooled block).</returns>
     public Task<TextEmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>Embeds pre-tokenized inputs as given (no prompt and no special tokens are added; truncated to <see cref="MaxSequenceLength"/>).</summary>
     /// <param name="tokens">The token ids of each input.</param>
     /// <param name="options">Truncation and dimensions (prompts do not apply), or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
-    /// <returns>One vector per input and the token counts.</returns>
+    /// <returns>One vector per input and the token counts; the caller disposes the result.</returns>
     public Task<TextEmbeddingResult> EmbedTokensAsync(IReadOnlyList<IReadOnlyList<int>> tokens, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Embeds texts (batched) into <paramref name="destination"/>: vector i fills floats <c>i * d</c> to <c>(i + 1) * d - 1</c>, where <c>d</c> is
+    /// <see cref="TextEmbeddingOptions.Dimensions"/> or else <see cref="Dimensions"/>. For vector-DB ingestion and other callers that hold the
+    /// memory themselves; the built-in embedder reads the model's output rows straight into it. Needs a pooled model (one vector per text).
+    /// The default implementation copies from <see cref="EmbedAsync"/>.
+    /// </summary>
+    /// <param name="texts">The inputs.</param>
+    /// <param name="destination">Exactly <c>texts.Count * d</c> floats; the caller owns it and must not touch it until the task completes.</param>
+    /// <param name="options">Prompt, truncation and dimensions, or <see langword="null"/> for the defaults.</param>
+    /// <param name="cancellationToken">Cancels the request before it runs.</param>
+    /// <returns>The tokens the model processed per input text.</returns>
+    /// <exception cref="ArgumentException"><paramref name="destination"/> has the wrong length.</exception>
+    /// <exception cref="NotSupportedException">The model emits one vector per token (pooling "none").</exception>
+    public async Task<IReadOnlyList<int>> EmbedIntoAsync(IReadOnlyList<string> texts, Memory<float> destination, TextEmbeddingOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(texts);
+        int d = options?.Dimensions ?? Dimensions;
+        if (destination.Length != (long)texts.Count * d)
+        {
+            throw new ArgumentException($"The destination holds {destination.Length} floats; {texts.Count} vectors of {d} take {(long)texts.Count * d}.", nameof(destination));
+        }
+
+        using var result = await EmbedAsync(texts, options, cancellationToken).ConfigureAwait(false);
+        for (int i = 0; i < result.Embeddings.Count; i++)
+        {
+            var row = result.Embeddings[i];
+            if (row.Length != d)
+            {
+                throw new NotSupportedException($"Embedding {i} has {row.Length} floats, not one {d}-float vector (pooling \"none\"?).");
+            }
+
+            row.CopyTo(destination.Slice(i * d, d));
+        }
+
+        return result.TokenCounts;
+    }
 }

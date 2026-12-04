@@ -89,6 +89,7 @@ internal static unsafe partial class Exports
             var read = ReadVisionOptions(options);
             var embedding = new ImageEmbeddingOptions { Normalize = (read.Flags & VisionNoNormalize) == 0 };
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = e.OnTask<IImageEmbedder, nint>(m, ModelKinds.ImageEmbedding, cancellation, (embedder, token) =>
             {
                 // The results own pooled vectors: copied into the native block, then returned to the pool (#1514).
@@ -102,7 +103,7 @@ internal static unsafe partial class Exports
                         rows[i] = results[i].Embedding;
                     }
 
-                    return (nint)NativeVisionResults.Embeddings(rows, Stopwatch.GetElapsedTime(started));
+                    return (nint)NativeVisionResults.Embeddings(rows, Stopwatch.GetElapsedTime(started), output);
                 }
                 finally
                 {
@@ -125,6 +126,7 @@ internal static unsafe partial class Exports
             var read = ReadVisionOptions(options);
             var embedding = new ImageEmbeddingOptions { Normalize = (read.Flags & VisionNoNormalize) == 0 };
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = e.OnTask<IImageEmbedder, nint>(m, ModelKinds.ImageEmbedding, cancellation, (embedder, token) =>
             {
                 RequireText(embedder, "text embeddings");
@@ -139,7 +141,7 @@ internal static unsafe partial class Exports
                         rows[i] = results[i].Embedding;
                     }
 
-                    return (nint)NativeVisionResults.Embeddings(rows, Stopwatch.GetElapsedTime(started));
+                    return (nint)NativeVisionResults.Embeddings(rows, Stopwatch.GetElapsedTime(started), output);
                 }
                 finally
                 {
@@ -184,10 +186,11 @@ internal static unsafe partial class Exports
                 IncludeMasks = (read.Flags & VisionNoMasks) == 0,
             };
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = e.OnTask<IObjectDetector, nint>(m, ModelKinds.ObjectDetection, cancellation, (detector, token) =>
             {
                 using var detected = detector.DetectAsync(input, detection, token).GetAwaiter().GetResult();
-                return (nint)NativeVisionResults.Detection(detected, Stopwatch.GetElapsedTime(started));
+                return (nint)NativeVisionResults.Detection(detected, Stopwatch.GetElapsedTime(started), output);
             }));
         });
     }
@@ -202,10 +205,11 @@ internal static unsafe partial class Exports
             var read = ReadVisionOptions(options);
             var depth = new DepthEstimationOptions { ResizeToInput = (read.Flags & VisionModelSize) == 0 };
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = e.OnTask<IDepthEstimator, nint>(m, ModelKinds.DepthEstimation, cancellation, (estimator, token) =>
             {
                 using var estimated = estimator.EstimateAsync(input, depth, token).GetAwaiter().GetResult();
-                return (nint)NativeVisionResults.Depth(estimated, Stopwatch.GetElapsedTime(started));
+                return (nint)NativeVisionResults.Depth(estimated, Stopwatch.GetElapsedTime(started), output);
             }));
         });
     }
@@ -221,10 +225,11 @@ internal static unsafe partial class Exports
             var read = ReadVisionOptions(options);
             var segmentation = new ImageSegmentationOptions { MultipleMasks = (read.Flags & VisionSingleMask) == 0 };
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = e.OnTask<IPromptableSegmenter, nint>(m, ModelKinds.ImageSegmentation, cancellation, (segmenter, token) =>
             {
                 using var segmented = segmenter.SegmentAsync(input, segmentPrompt, segmentation, token).GetAwaiter().GetResult();
-                return (nint)NativeVisionResults.Segmentation(segmented, Stopwatch.GetElapsedTime(started));
+                return (nint)NativeVisionResults.Segmentation(segmented, Stopwatch.GetElapsedTime(started), output);
             }));
         });
     }
@@ -258,6 +263,7 @@ internal static unsafe partial class Exports
             var read = ReadVisionOptions(options);
             var segmentation = new ImageSegmentationOptions { MultipleMasks = (read.Flags & VisionSingleMask) == 0 };
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             NativeHandles.SegmentationImages.Use(encoded, image =>
             {
                 var (encoder, encoding) = image.Get();
@@ -271,7 +277,7 @@ internal static unsafe partial class Exports
                         }
 
                         return (nint)NativeVisionResults.Segmentation(segmenter.SegmentAsync(encoding, segmentPrompt, segmentation, token).GetAwaiter().GetResult(),
-                            Stopwatch.GetElapsedTime(started));
+                            Stopwatch.GetElapsedTime(started), output);
                     }));
             });
         });
@@ -326,10 +332,11 @@ internal static unsafe partial class Exports
                 IncludeLogits = (read.Flags & VisionLogits) != 0,
             };
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = e.OnTask<ISemanticSegmenter, nint>(m, ModelKinds.SemanticSegmentation, cancellation, (segmenter, token) =>
             {
                 using var segmented = segmenter.SegmentAsync(input, segmentation, token).GetAwaiter().GetResult();
-                return (nint)NativeVisionResults.Semantic(segmented, Stopwatch.GetElapsedTime(started));
+                return (nint)NativeVisionResults.Semantic(segmented, Stopwatch.GetElapsedTime(started), output);
             }));
         });
     }
@@ -392,10 +399,11 @@ internal static unsafe partial class Exports
                 TilePadding = read.TilePadding switch { 0 => null, -1 => 0, _ => read.TilePadding },
             };
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = e.OnTask<IImageUpscaler, nint>(m, ModelKinds.ImageUpscaling, cancellation, (upscaler, token) =>
             {
                 using var upscaled = upscaler.UpscaleAsync(input, upscaling, null, token).GetAwaiter().GetResult();
-                return (nint)NativeVisionResults.Upscale(upscaled, upscaler.Scale, Stopwatch.GetElapsedTime(started));
+                return (nint)NativeVisionResults.Upscale(upscaled, upscaler.Scale, Stopwatch.GetElapsedTime(started), output);
             }));
         });
     }

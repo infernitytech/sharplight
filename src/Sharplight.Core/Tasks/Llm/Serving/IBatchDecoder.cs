@@ -47,6 +47,14 @@ internal interface IBatchDecoder : IDisposable
     /// </summary>
     public bool ReusesPrefixes => true;
     /// <summary>
+    /// Fewest rows a prompt run must have to take the same attention arithmetic as the whole prompt computed in one run (0 or 1: any run).
+    /// A batch-invariant decoder (<see cref="Runtime.CompileOptions.BatchInvariant"/>) chooses a run's attention form from its rows (flash
+    /// attention from <see cref="Runtime.CompileOptions.BatchInvariantFlashRunRows"/> rows, split-K decoding below), so the engine never cuts a
+    /// prompt into a shorter chunk, and never reuses or attaches cached context so far that fewer rows are left to compute, unless the whole
+    /// prompt is shorter (#1473).
+    /// </summary>
+    public int MinPromptRunRows => 0;
+    /// <summary>
     /// Most rows of one <see cref="SequenceInput.Speculative"/> input (pending token plus drafts) that <see cref="Truncate"/> can
     /// roll back until the slot's next step: unbounded when <see cref="CanTruncate"/>; for models with recurrent state the rollback
     /// rows the decoder was compiled with (0: speculative decoding is not possible).

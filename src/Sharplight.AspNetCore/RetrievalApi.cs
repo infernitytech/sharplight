@@ -229,7 +229,8 @@ internal static class RetrievalApi
         var options = new TextEmbeddingOptions { InputType = inputType, Prompt = prompt, Dimensions = dims, Truncate = b.Bool("truncate") ?? models.TruncateByDefault };
 
         var (texts, tokens) = ParseInput(b, models.MaxInputs);
-        var result = texts is not null
+        // The JSON is written from the result's pooled block; disposing returns the block once the response body exists.
+        using var result = texts is not null
             ? await model.EmbedAsync(texts, options, http.RequestAborted)
             : await model.EmbedTokensAsync(tokens!, options, http.RequestAborted);
         SharplightRequestFeature.Of(http)?.AddInput(result.TotalTokens);
@@ -328,7 +329,7 @@ internal static class RetrievalApi
         var inputs = MultiVectorInputs.Parse(b, model, models, inputType == EmbeddingInputType.Query,
             http.RequestServices.GetService<IImageDecoder>());
         var options = new MultiVectorEmbeddingOptions { InputType = inputType, Truncate = b.Bool("truncate") ?? true };
-        var result = await inputs.EmbedAsync(model, models, options, http.RequestAborted);
+        using var result = await inputs.EmbedAsync(model, models, options, http.RequestAborted);
         SharplightRequestFeature.Of(http)?.AddInput(result.TotalTokens);
         var data = new JsonArray();
         for (int i = 0; i < result.Embeddings.Count; i++)
@@ -338,9 +339,7 @@ internal static class RetrievalApi
             for (int row = 0; row < embedding.Count; row++)
             {
                 var vector = embedding.Vector(row);
-                vectors.Add(format == "base64"
-                    ? JsonValue.Create(Convert.ToBase64String(MemoryMarshal.AsBytes(vector)))
-                    : new JsonArray([.. vector.ToArray().Select(x => (JsonNode)JsonValue.Create(x))]));
+                vectors.Add(format == "base64" ? JsonValue.Create(Convert.ToBase64String(MemoryMarshal.AsBytes(vector))) : FloatArray(vector));
             }
 
             data.Add((JsonNode)new JsonObject { ["object"] = jina ? "embeddings" : "embedding", ["index"] = i, [jina ? "embeddings" : "embedding"] = vectors });
@@ -392,11 +391,23 @@ internal static class RetrievalApi
             var vector = vectors[i];
             JsonNode embedding = base64
                 ? JsonValue.Create(Convert.ToBase64String(MemoryMarshal.AsBytes(vector.Span)))
-                : new JsonArray([.. vector.ToArray().Select(x => (JsonNode)JsonValue.Create(x))]);
+                : FloatArray(vector.Span);
             data.Add((JsonNode)new JsonObject { ["object"] = "embedding", ["index"] = i, ["embedding"] = embedding });
         }
 
         return data;
+    }
+
+    // A JSON array of the floats, read straight from the (pooled) vector without an intermediate array.
+    private static JsonArray FloatArray(ReadOnlySpan<float> vector)
+    {
+        var array = new JsonArray();
+        foreach (float x in vector)
+        {
+            array.Add((JsonNode)JsonValue.Create(x));
+        }
+
+        return array;
     }
 
     /// <summary>OpenAI's <c>input</c>: a string, an array of strings, an array of token ids or an array of token-id arrays.</summary>

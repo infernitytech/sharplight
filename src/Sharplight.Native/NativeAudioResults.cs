@@ -7,11 +7,11 @@ namespace Sharplight.Native;
 internal static unsafe class NativeAudioResults
 {
     /// <summary>A <c>sharplight_audio_result</c> of <paramref name="audio"/>.</summary>
-    public static NativeAudioResult* Audio(AudioBuffer audio, long seed, TimeSpan total)
+    public static NativeAudioResult* Audio(AudioBuffer audio, long seed, TimeSpan total, NativeOutput output)
     {
-        var block = new NativeBlock();
+        var block = new NativeBlock(output);
         int header = block.Reserve<NativeAudioResult>(1);
-        int samples = block.Reserve<float>(audio.Samples.Length);
+        int samples = block.ReserveOutput<float>(audio.Samples.Length);
         block.Allocate();
         var values = block.At<float>(samples);
         audio.Samples.Span.CopyTo(new Span<float>(values, audio.Samples.Length));
@@ -129,12 +129,12 @@ internal static unsafe class NativeAudioResults
     }
 
     /// <summary>A <c>sharplight_separation_result</c>: the stems in the model's order.</summary>
-    public static NativeSeparationResult* Separation(IReadOnlyList<SeparatedStem> stems, TimeSpan total)
+    public static NativeSeparationResult* Separation(IReadOnlyList<SeparatedStem> stems, TimeSpan total, NativeOutput output)
     {
-        var block = new NativeBlock();
+        var block = new NativeBlock(output);
         int header = block.Reserve<NativeSeparationResult>(1);
         int entries = block.Reserve<NativeAudioStem>(stems.Count);
-        var samples = stems.Select(stem => block.Reserve<float>(stem.Audio.Samples.Length)).ToArray();
+        var samples = stems.Select(stem => block.ReserveOutput<float>(stem.Audio.Samples.Length)).ToArray();
         var names = stems.Select(stem => block.Reserve(stem.Name)).ToArray();
         block.Allocate();
         var first = block.At<NativeAudioStem>(entries);

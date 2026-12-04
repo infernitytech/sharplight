@@ -153,8 +153,12 @@ public sealed class SegmentWorker : IDisposable
         return common ?? [];
     }
 
-    /// <summary>The worker's weight of that name (the model's, or one its graphs derive), or null.</summary>
-    internal WeightInfo? Weight(string name) => _weights.GetValueOrDefault(name);
+    /// <summary>
+    /// The worker's weight of that name (the model's, or one its graphs derive), the merge of its own weights when the coordinator's graph
+    /// merged narrow sibling products (names joined by '+', #1524), or null.
+    /// </summary>
+    internal WeightInfo? Weight(string name)
+        => _weights.GetValueOrDefault(name) ?? Sharplight.Graph.Optimization.NarrowProductMerging.Resolve(name, _weights.GetValueOrDefault);
 
     internal void Log(string message) => _options.Log?.Invoke(message);
 

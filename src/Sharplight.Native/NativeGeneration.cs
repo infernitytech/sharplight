@@ -19,7 +19,7 @@ internal static unsafe class NativeGeneration
 
     /// <summary>Generates images.</summary>
     public static nint Image(IImageGenerator generator, ImageGenerationRequest request, ImageGenerationOptions options,
-        GenerationProgressSink progress, long started, CancellationToken cancellationToken) => Exclusive(generator, cancellationToken, () =>
+        GenerationProgressSink progress, long started, NativeOutput output, CancellationToken cancellationToken) => Exclusive(generator, cancellationToken, () =>
     {
         ImageGenerationResult? result;
         if (!progress.Active)
@@ -41,12 +41,12 @@ internal static unsafe class NativeGeneration
 
         // The images own pooled pixels: copied into the native block, then returned to the pool (#1514).
         using var owned = result ?? throw new InvalidOperationException("The image generation ended without a result.");
-        return (nint)NativeGenerationResults.Images(owned, Stopwatch.GetElapsedTime(started));
+        return (nint)NativeGenerationResults.Images(owned, Stopwatch.GetElapsedTime(started), output);
     });
 
     /// <summary>Generates a video.</summary>
     public static nint Video(IVideoGenerator generator, VideoGenerationRequest request, VideoGenerationOptions options,
-        GenerationProgressSink progress, long started, CancellationToken cancellationToken) => Exclusive(generator, cancellationToken, () =>
+        GenerationProgressSink progress, long started, NativeOutput output, CancellationToken cancellationToken) => Exclusive(generator, cancellationToken, () =>
     {
         VideoGenerationResult? result;
         if (!progress.Active)
@@ -78,12 +78,12 @@ internal static unsafe class NativeGeneration
         }
 
         using var owned = result;
-        return (nint)NativeGenerationResults.Video(owned.Video, owned.Seed, Stopwatch.GetElapsedTime(started));
+        return (nint)NativeGenerationResults.Video(owned.Video, owned.Seed, Stopwatch.GetElapsedTime(started), output);
     });
 
     /// <summary>Restores and upscales frames.</summary>
     public static nint Enhance(IVideoEnhancer enhancer, VideoEnhancementRequest request, VideoEnhancementOptions options,
-        GenerationProgressSink progress, long started, CancellationToken cancellationToken) => Exclusive(enhancer, cancellationToken, () =>
+        GenerationProgressSink progress, long started, NativeOutput output, CancellationToken cancellationToken) => Exclusive(enhancer, cancellationToken, () =>
     {
         VideoEnhancementResult? result;
         if (!progress.Active)
@@ -115,7 +115,7 @@ internal static unsafe class NativeGeneration
         }
 
         using var owned = result;
-        return (nint)NativeGenerationResults.Video(owned.Video, owned.Seed, Stopwatch.GetElapsedTime(started));
+        return (nint)NativeGenerationResults.Video(owned.Video, owned.Seed, Stopwatch.GetElapsedTime(started), output);
     });
 
     /// <summary>Generates a 3D object; the client's progress (any thread) reaches the host on the calling thread.</summary>
