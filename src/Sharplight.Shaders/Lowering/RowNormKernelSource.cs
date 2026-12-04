@@ -73,6 +73,16 @@ internal sealed class RowNormKernelSource
     public IReadOnlyDictionary<int, string> Pass2Guards { get; init; } = new Dictionary<int, string>();
 
     /// <summary>
+    /// Pass-2 f16 outputs (by index) that are row-ranged copies (common.slang, <c>f16_range_scale</c>) of an unbounded value (#1147: a gated
+    /// norm's product norm · silu(z)): the norm stores the value unscaled (as a plain f16 output, under its guard), raises the reader row's
+    /// flag (output <c>Flags</c>, u32 per reader row of <c>Group</c> norm rows: atomic max of the bits of the magnitudes from 2^15 on) and
+    /// stores the f32 value into output <c>Source</c> wherever its f16 value reaches 2^15 (even where that output's own guard leaves the f32
+    /// rows out), so that <c>f16_range_fixup</c> (<c>FIXUP_FROM_HALF</c>) completes the flagged rows after the launch. The flags output gets no
+    /// store of its own.
+    /// </summary>
+    public IReadOnlyDictionary<int, (int Source, int Flags, long Group)> RangedHalfOutputs { get; init; } = new Dictionary<int, (int, int, long)>();
+
+    /// <summary>
     /// A pass-2 output (by index) that receives the value as E4M3 activation rows of the fp8 GEMM (per row: the codes, then one
     /// f32 scale per 128 values, as <c>quantize_fp8</c> writes them) for steps of <c>MinRows</c> rows or more. The row's values
     /// pass through shared memory, so that each subgroup quantizes 128 consecutive ones; the arithmetic is quantize_fp8's.
@@ -711,7 +721,25 @@ internal sealed class RowNormKernelSource
                 continue;
             }
 
+            if (RangedHalfOutputs.Values.Any(r => r.Flags == i))
+            {
+                continue;   // written by the ranged copy's stores below
+            }
+
             string guard = Pass2Guards.TryGetValue(i, out var condition) ? $"if ({condition}) " : "";
+            if (RangedHalfOutputs.TryGetValue(i, out var ranged))
+            {
+                int first = Pass1Outputs.Count;
+                string offset = ElementwiseCodegen.Offset(output, Shape);
+                sb.AppendLine($"    {guard}{{");
+                sb.AppendLine($"      float rv = {expression}; uint16_t rh = f2h(rv);");
+                sb.AppendLine($"      p.out{first + i}[{offset}] = rh;");
+                sb.AppendLine($"      if (abs(f16tof32(uint(rh))) >= 32768.0) p.out{first + ranged.Source}[{ElementwiseCodegen.Offset(Pass2Outputs[ranged.Source].Ref, Shape)}] = rv;");
+                sb.AppendLine($"      if (abs(rv) >= 32768.0) InterlockedMax(p.out{first + ranged.Flags}[row / {ranged.Group}u], asuint(abs(rv)));");
+                sb.AppendLine("    }");
+                continue;
+            }
+
             sb.AppendLine($"    {guard}p.out{Pass1Outputs.Count + i}[{ElementwiseCodegen.Offset(output, Shape)}] = {ElementwiseCodegen.Store(output.Type, expression)};");
         }
     }
