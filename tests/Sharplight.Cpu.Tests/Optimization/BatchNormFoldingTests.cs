@@ -198,4 +198,24 @@ public class BatchNormFoldingTests
         Assert.Same(first.Weight, second.Weight);
         Assert.DoesNotContain('+', first.Weight!.Name);
     }
+
+    [Fact]
+    public void DeformableConvolutionAbsorbsScaleAndShift()
+    {
+        var tg = new TestGraph();
+        var b = tg.B;
+        var x = tg.InF("x", 1, C, Hw, Hw);
+        var offset = tg.InF("offset", 1, 18, Hw, Hw);
+        var w = tg.WF("w", Kit.Rand(O * C * 9, 3, 0.3f), O, C, 3, 3);
+        var attributes = Attributes.From(("strides", new long[] { 1, 1 }), ("pads", new long[] { 1, 1, 1, 1 }), ("dilations", new long[] { 1, 1 }),
+            ("groups", 1L), ("offset_groups", 1L));
+        var y = b.Emit1("DeformConv", [x, w, offset, Vector(tg, "b", "constant", 4, 0, O)], attributes);
+        b.Output("y", b.Add(b.Mul(y, Vector(tg, "s", "weight", 5, 1, O, 1, 1)), Vector(tg, "t", "weight", 6, 0, O, 1, 1)));
+        var g = b.Build();
+
+        var optimized = Optimize(g);
+
+        Assert.Equal(["DeformConv"], optimized.Nodes.Select(n => n.Op.Name));
+        AssertClose(g, optimized, RandomInputs(g));
+    }
 }

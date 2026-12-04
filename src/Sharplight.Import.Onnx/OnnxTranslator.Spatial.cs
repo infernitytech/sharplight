@@ -1,4 +1,5 @@
 using Sharplight.Graph;
+using Sharplight.Models;
 
 namespace Sharplight.Import.Onnx;
 
@@ -40,21 +41,8 @@ internal sealed partial class OnnxTranslator
     }
 
     private (float[] S, float[] T) BatchNormParams(OnnxNode bn)
-    {
-        var scale = Get(bn.Inputs[1]).C!.F32();
-        var bias = Get(bn.Inputs[2]).C!.F32();
-        var mean = Get(bn.Inputs[3]).C!.F32();
-        var var_ = Get(bn.Inputs[4]).C!.F32();
-        float eps = bn.Float("epsilon", 1e-5f);
-        var s = new float[scale.Length];
-        var t = new float[scale.Length];
-        for (int i = 0; i < s.Length; i++)
-        {
-            s[i] = (float)(scale[i] / Math.Sqrt((double)var_[i] + eps));
-            t[i] = (float)(bias[i] - (double)mean[i] * s[i]);
-        }
-        return (s, t);
-    }
+        => BatchNormValues.ScaleShift(Get(bn.Inputs[1]).C!.F32(), Get(bn.Inputs[2]).C!.F32(), Get(bn.Inputs[3]).C!.F32(), Get(bn.Inputs[4]).C!.F32(),
+            bn.Float("epsilon", 1e-5f));
 
     private void BatchNorm(OnnxNode n, TranslatedTensor?[] ins)
     {

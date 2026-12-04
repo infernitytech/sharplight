@@ -393,14 +393,7 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
 
     // A batch norm as scale γ / √(σ² + ε) and shift β − μ · scale.
     private (float[] Scale, float[] Shift) Norm(string norm)
-    {
-        var gamma = Decode(norm + ".weight");
-        var beta = Decode(norm + ".bias");
-        var mean = Decode(norm + ".running_mean");
-        var variance = Decode(norm + ".running_var");
-        var scale = gamma.Select((g, i) => g / MathF.Sqrt(variance[i] + eps)).ToArray();
-        return (scale, [.. beta.Select((b, i) => b - (mean[i] * scale[i]))]);
-    }
+        => BatchNormValues.ScaleShift(Decode(norm + ".weight"), Decode(norm + ".bias"), Decode(norm + ".running_mean"), Decode(norm + ".running_var"), eps);
 
     private float[] Decode(string name) => WeightValues.ReadFloats(tensors[name].ToWeightInfo());
 

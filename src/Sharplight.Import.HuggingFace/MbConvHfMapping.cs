@@ -11,7 +11,7 @@ namespace Sharplight.Import.HuggingFace;
 /// <summary>
 /// timm MobileNetV3 and EfficientNet / EfficientNetV2 checkpoints (<c>timm/mobilenetv3_small_100.lamb_in1k</c>, <c>timm/efficientnet_b0.ra_in1k</c>, <c>timm/tf_efficientnetv2_s.in21k_ft_in1k</c>: reported by
 /// <see cref="HfConfig.ModelType"/> as <c>timm_mbconv</c>) → canonical <c>mbconvnet</c> (documented on <c>MbConvClassifierAdapter</c>). The block kinds follow from the weights of each block; the strides,
-/// activations and padding style are per architecture family (the stride sits on the first block of a stage). Batch norms are folded into the convolutions. The processor follows
+/// activations and padding style are per architecture family (the stride sits on the first block of a stage). Batch norms are stored as the convolutions' <c>.norm.scale</c> / <c>.norm.shift</c> (folded at load). The processor follows
 /// <c>pretrained_cfg</c> with timm's rounded crop offsets. Only the architectures listed in <c>s_families</c> are mapped.
 /// </summary>
 internal sealed partial class MbConvHfMapping : IHfArchitectureMapping
@@ -172,11 +172,7 @@ internal sealed partial class MbConvHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            SafetensorsTensor T(string suffix) => tensors[bn + suffix];
-            var (w, b) = HfBatchNormFolding.Fold(tensor.ToWeightInfo(), T(".weight").ToWeightInfo(), T(".bias").ToWeightInfo(),
-                T(".running_mean").ToWeightInfo(), T(".running_var").ToWeightInfo(), family.Eps, canonical);
-            collector.Add(w);
-            collector.Add(b);
+            HfConvBatchNorm.Add(collector, canonical, tensor.ToWeightInfo(), null, p => tensors[bn + "." + p].ToWeightInfo(), family.Eps);
         }
 
         collector.ThrowIfUnmapped(c.ModelType);

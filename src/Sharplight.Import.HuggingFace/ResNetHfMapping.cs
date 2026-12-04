@@ -9,7 +9,7 @@ namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
 /// Hugging Face <c>resnet</c> checkpoints (<c>microsoft/resnet-50</c>, <c>resnet-18</c> and their fine-tunes: <c>ResNetForImageClassification</c> with an embedder, stages of basic or bottleneck
-/// layers with convolution + batch norm pairs) → canonical <c>resnet</c> (documented on <c>ResNetClassifierAdapter</c>). Batch norms are folded into the convolutions; the
+/// layers with convolution + batch norm pairs) → canonical <c>resnet</c> (documented on <c>ResNetClassifierAdapter</c>). Batch norms are stored as the convolutions' <c>.norm.scale</c> / <c>.norm.shift</c> (folded at load); the
 /// processor follows <c>preprocessor_config.json</c> (ConvNeXt style: shortest edge <c>size / crop_pct</c> and a center crop below 384 px, a warped square from 384 px up). Checkpoints with a
 /// different activation, a stride in the first 1x1 convolution (<c>downsample_in_bottleneck</c>) or a stride in the first stage are rejected.
 /// </summary>
@@ -106,11 +106,7 @@ internal sealed partial class ResNetHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            SafetensorsTensor T(string suffix) => tensors[convBase + ".normalization" + suffix];
-            var (w, b) = HfBatchNormFolding.Fold(tensor.ToWeightInfo(), T(".weight").ToWeightInfo(), T(".bias").ToWeightInfo(),
-                T(".running_mean").ToWeightInfo(), T(".running_var").ToWeightInfo(), 1e-5f, canonical);
-            collector.Add(w);
-            collector.Add(b);
+            HfConvBatchNorm.Add(collector, canonical, tensor.ToWeightInfo(), null, p => tensors[convBase + ".normalization." + p].ToWeightInfo(), 1e-5f);
         }
 
         collector.ThrowIfUnmapped(c.ModelType);

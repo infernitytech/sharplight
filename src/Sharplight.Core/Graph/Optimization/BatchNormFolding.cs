@@ -6,7 +6,7 @@ namespace Sharplight.Graph.Optimization;
 /// <summary>
 /// Folds inference-time batch normalization (and any other per-channel affine map) into the convolution or linear product before it:
 /// <list type="bullet">
-/// <item><c>Conv(x, W, b) · s</c> becomes <c>Conv(x, W·s, b·s)</c> and <c>Conv(x, W, b) + t</c> becomes <c>Conv(x, W, b + t)</c>, with s and t
+/// <item><c>Conv(x, W, b) · s</c> becomes <c>Conv(x, W·s, b·s)</c> (also <c>DeformConv</c>) and <c>Conv(x, W, b) + t</c> becomes <c>Conv(x, W, b + t)</c>, with s and t
 /// constant or weight vectors along the output channels ([O, 1, 1], [1, O, 1, 1] or one element); also through a reshape that keeps the batch
 /// and channel axes (1-D convolutions run as 2-D ones);</item>
 /// <item><c>MatMul(x, W) · s</c> becomes <c>MatMul(x, W·s)</c> with s along the output features (the last axis);</item>
@@ -75,7 +75,7 @@ internal sealed class BatchNormFolding : IGraphPass
         {
             var inner = rewriter.InputsOf(producer)[0];
             if (inner.Rank != 4 || y.Rank < 2 || inner.Shape[0] != y.Shape[0] || inner.Shape[1] != y.Shape[1]
-                || !uses.OnlyReadBy(inner, producer) || rewriter.ProducerOf(inner) is not { } innerProducer || rewriter.OpOf(innerProducer).Op.Name != "Conv"
+                || !uses.OnlyReadBy(inner, producer) || rewriter.ProducerOf(inner) is not { } innerProducer || rewriter.OpOf(innerProducer).Op.Name is not ("Conv" or "DeformConv")
                 || absorbed.Contains(innerProducer))
             {
                 return false;
@@ -89,7 +89,7 @@ internal sealed class BatchNormFolding : IGraphPass
         var inputs = rewriter.InputsOf(linear);
         switch (op.Name)
         {
-            case "Conv":
+            case "Conv" or "DeformConv":
                 return FoldIntoProduct(n, y, operand, multiply, linear, op, attributes, inputs, channelAxis: 1, reshape, rewriter, absorbed);
             case "MatMul" when multiply && reshape is null:
                 return FoldIntoProduct(n, y, operand, multiply, linear, op, attributes, inputs, channelAxis: y.Rank - 1, null, rewriter, absorbed);
@@ -110,13 +110,15 @@ internal sealed class BatchNormFolding : IGraphPass
             return false;
         }
 
+        // Conv: x, w[, b]; DeformConv: x, w, offset, b[, mask].
+        int biasIndex = op.Name == "DeformConv" ? 3 : 2;
         ChannelVector? bias = null;
-        if (inputs.Length > 2 && (bias = ChannelVector.Of(inputs[2], 0, 1, channels)) is null)
+        if (inputs.Length > biasIndex && (bias = ChannelVector.Of(inputs[biasIndex], 0, 1, channels)) is null)
         {
             return false;
         }
 
-        if (!multiply && op.Name != "Conv")
+        if (!multiply && op.Name == "MatMul")
         {
             return false;
         }
@@ -141,12 +143,13 @@ internal sealed class BatchNormFolding : IGraphPass
             });
         }
 
-        List<Value> operands = [inputs[0], newWeight];
+        List<Value> operands = [.. inputs];
+        operands[1] = newWeight;
         if (bias is not null || !multiply)
         {
             string name = bias is null ? $"bias&{ChannelVector.Key(operand)}" : $"{ChannelVector.Key(bias.Value)}{(multiply ? "*" : "&")}{ChannelVector.Key(operand)}";
             var owner = bias?.Value.Weight ?? (vector.IsWeight ? operand.Weight : null);
-            operands.Add(ChannelVector.Create(rewriter, name, new Shape(channels), owner, () =>
+            var newBias = ChannelVector.Create(rewriter, name, new Shape(channels), owner, () =>
             {
                 var values = vector.Read();
                 var own = bias?.Read();
@@ -156,7 +159,15 @@ internal sealed class BatchNormFolding : IGraphPass
                 }
 
                 return values;
-            }));
+            });
+            if (operands.Count > biasIndex)
+            {
+                operands[biasIndex] = newBias;
+            }
+            else
+            {
+                operands.Add(newBias);
+            }
         }
 
         if (reshape is null)

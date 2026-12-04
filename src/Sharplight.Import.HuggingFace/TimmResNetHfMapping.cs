@@ -8,8 +8,8 @@ namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
 /// timm ResNet checkpoints (<c>timm/resnet50.a1_in1k</c> and the like: a <c>config.json</c> with <c>architecture</c> and <c>pretrained_cfg</c> and no <c>model_type</c>,
-/// reported by <see cref="HfConfig.ModelType"/> as <c>timm_resnet</c>) → canonical <c>resnet</c> (documented on <c>ResNetClassifierAdapter</c>). Batch norms are folded into the
-/// convolutions. The processor follows <c>pretrained_cfg</c>: the shortest edge resized to <c>size / crop_pct</c>, a center crop of <c>size</c>, mean and std. Plain ResNets
+/// reported by <see cref="HfConfig.ModelType"/> as <c>timm_resnet</c>) → canonical <c>resnet</c> (documented on <c>ResNetClassifierAdapter</c>). Batch norms are stored as
+/// the convolutions' <c>.norm.scale</c> / <c>.norm.shift</c> (folded at load). The processor follows <c>pretrained_cfg</c>: the shortest edge resized to <c>size / crop_pct</c>, a center crop of <c>size</c>, mean and std. Plain ResNets
 /// (basic or bottleneck blocks, stride in the 3x3 convolution, 7x7 stem) and wide ResNets are mapped; the deep-stem, ResNeXt, squeeze-excitation and pre-activation
 /// variants are rejected with a reason.
 /// </summary>
@@ -130,11 +130,7 @@ internal sealed partial class TimmResNetHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            SafetensorsTensor T(string suffix) => tensors[bnName + suffix];
-            var (w, b) = HfBatchNormFolding.Fold(tensor.ToWeightInfo(), T(".weight").ToWeightInfo(), T(".bias").ToWeightInfo(),
-                T(".running_mean").ToWeightInfo(), T(".running_var").ToWeightInfo(), 1e-5f, canonical);
-            collector.Add(w);
-            collector.Add(b);
+            HfConvBatchNorm.Add(collector, canonical, tensor.ToWeightInfo(), null, p => tensors[bnName + "." + p].ToWeightInfo(), 1e-5f);
         }
 
         collector.ThrowIfUnmapped(c.ModelType);
