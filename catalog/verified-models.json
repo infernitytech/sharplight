@@ -17494,12 +17494,184 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "No built-in voices: the voice is an audio prefix, a recording (\u0060SpeechVoice.FromRecording\u0060; its transcript is not used) Mimi-encoded as the start of the audio stream that the model continues (at most 20 s), or a saved voice (IVoiceCloner, VoiceLibrary); without one the model speaks in a voice of its own. Real classifier-free guidance (GuidanceScale, default 2, 1 = off). English only. The distilled kyutai/tts-1.6b-en_fr (voice embeddings, English and French) is not yet verified.",
+      "notes": "No built-in voices: the voice is an audio prefix, a recording (\u0060SpeechVoice.FromRecording\u0060; its transcript is not used) Mimi-encoded as the start of the audio stream that the model continues (at most 20 s), or a saved voice (IVoiceCloner, VoiceLibrary); without one the model speaks in a voice of its own. Real classifier-free guidance (GuidanceScale, default 2, 1 = off). English only. The distilled kyutai/tts-1.6b-en_fr (voice embeddings, English and French) is the entry kyutai-tts-1.6b-en-fr.",
       "doc": [
         {
           "section": "3",
           "cells": {
             "repositories": "kyutai/tts-0.75b-en-public",
+            "formats": "safetensors folder (moshi package layout), \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kyutai-tts-1.6b-en-fr",
+      "name": "Kyutai TTS 1.6B (English, French)",
+      "kind": "speech-synthesis",
+      "family": "Kyutai TTS",
+      "architecture": "moshi",
+      "level": "verified",
+      "license": "cc-by-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "Kyutai",
+        "countryOfOrigin": "FR",
+        "url": "https://kyutai.org"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 5091876518,
+          "companions": [
+            "tts-voices"
+          ],
+          "repository": "kyutai/tts-1.6b-en_fr",
+          "revision": "f65439609986c392cb12df63938abcc550c3fb15",
+          "include": [
+            "config.json",
+            "dsm_tts_1e68beda@240.safetensors",
+            "tokenizer-e351c8d8-checkpoint125.safetensors",
+            "tokenizer_spm_8k_en_fr_audio.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 2423,
+              "gitOid": "e7afbbeb50bab1dbe7c95b58e6913fe7a72f9aa9"
+            },
+            {
+              "path": "dsm_tts_1e68beda@240.safetensors",
+              "size": 3683719712,
+              "sha256": "726ddadd90a080c89cbc6b217745296ef32d8e25666d30f81a09e8ae5c9e0f0c"
+            },
+            {
+              "path": "tokenizer-e351c8d8-checkpoint125.safetensors",
+              "size": 384644900,
+              "sha256": "09b782f0629851a271227fb9d36db65c041790365f11bbe5d3d59369cf863f50"
+            },
+            {
+              "path": "tokenizer_spm_8k_en_fr_audio.model",
+              "size": 120378,
+              "sha256": "cd87dd5d17169151782ac700280ec057e5d658a9afbe238a048ea5ff318cce69"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "tts-voices",
+          "role": "audio",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "Voices (kyutai/tts-voices, CC-BY / CC0 only: alba-mackenna, Kyutai\u0027s Unmute voices, VCTK p329, four CML-TTS French voices)",
+          "repository": "kyutai/tts-voices",
+          "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+          "include": [
+            "alba-mackenna/*.1e68beda@240.safetensors",
+            "unmute-prod-website/default_voice.wav.1e68beda@240.safetensors",
+            "unmute-prod-website/developer-1.mp3.1e68beda@240.safetensors",
+            "unmute-prod-website/developpeuse-3.wav.1e68beda@240.safetensors",
+            "unmute-prod-website/fabieng-enhanced-v2.wav.1e68beda@240.safetensors",
+            "unmute-prod-website/p329_022.wav.1e68beda@240.safetensors",
+            "cml-tts/fr/10087_11650_000028-0002_enhanced.wav.1e68beda@240.safetensors",
+            "cml-tts/fr/1406_1028_000009-0003_enhanced.wav.1e68beda@240.safetensors",
+            "cml-tts/fr/2154_2576_000020-0003_enhanced.wav.1e68beda@240.safetensors",
+            "cml-tts/fr/4193_3103_000004-0001_enhanced.wav.1e68beda@240.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "alba-mackenna/a-moment-by.wav.1e68beda@240.safetensors",
+              "size": 256136,
+              "sha256": "5eb47ea7ac2648cb4300925a7017cabbf67e99079e8881548e69d7c19ceaf6e5"
+            },
+            {
+              "path": "alba-mackenna/announcer.wav.1e68beda@240.safetensors",
+              "size": 256136,
+              "sha256": "9fd187f7670eff5be3ebe755db560e92be1caf9167777bde4b19e501e6a342b3"
+            },
+            {
+              "path": "alba-mackenna/casual.wav.1e68beda@240.safetensors",
+              "size": 256136,
+              "sha256": "52c7c275bce54b75685d2d37a220c0fdbacf90e638806acd82d8e578a1d83aae"
+            },
+            {
+              "path": "alba-mackenna/merchant.wav.1e68beda@240.safetensors",
+              "size": 256136,
+              "sha256": "cb263259764ccc897bcd2f7c8521339ef4f0f3992443684ffc3d8b79df9592e9"
+            },
+            {
+              "path": "unmute-prod-website/default_voice.wav.1e68beda@240.safetensors",
+              "size": 256136,
+              "sha256": "2339c795c99b69ed46aeab3410e43b6cc5c2ee51116ffcfce3dc26928b3fef5e"
+            },
+            {
+              "path": "unmute-prod-website/developer-1.mp3.1e68beda@240.safetensors",
+              "size": 256136,
+              "sha256": "2512a726de4b2f1fe65ba04c0c271ad66c881ed08ffefdb5d92ffd11464ae21b"
+            },
+            {
+              "path": "unmute-prod-website/developpeuse-3.wav.1e68beda@240.safetensors",
+              "size": 256136,
+              "sha256": "e90e3d44770e77199b061786056c3748ec77ae400f33327420ce42ea7084171a"
+            },
+            {
+              "path": "unmute-prod-website/fabieng-enhanced-v2.wav.1e68beda@240.safetensors",
+              "size": 256136,
+              "sha256": "fa424f60553238f08e2c69abb660820606d2daef9aeb2d1f20eacc040f78b884"
+            },
+            {
+              "path": "unmute-prod-website/p329_022.wav.1e68beda@240.safetensors",
+              "size": 256136,
+              "sha256": "86b7394aaea68c20c85d3ef3242b1f94d402a123bd5b1a74c3d62214b92e0f99"
+            },
+            {
+              "path": "cml-tts/fr/10087_11650_000028-0002_enhanced.wav.1e68beda@240.safetensors",
+              "size": 256136,
+              "sha256": "61f297ea0581d42d930147e0c569f3481499cfdea2a5070c7d06432e95a71d5a"
+            },
+            {
+              "path": "cml-tts/fr/1406_1028_000009-0003_enhanced.wav.1e68beda@240.safetensors",
+              "size": 256136,
+              "sha256": "f17983a63064a6278b8de7f7789117e04b3b1c58530d1aba1116444327d66513"
+            },
+            {
+              "path": "cml-tts/fr/2154_2576_000020-0003_enhanced.wav.1e68beda@240.safetensors",
+              "size": 256136,
+              "sha256": "c354a577a6f885024f7e83c98f2906c5dc0cab381a96298a93dd8a6292a5ebe1"
+            },
+            {
+              "path": "cml-tts/fr/4193_3103_000004-0001_enhanced.wav.1e68beda@240.safetensors",
+              "size": 256136,
+              "sha256": "63ec8eb0e6da0fa11f838adb232ed89326868e41adfc75596d81d34325fcbcd5"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "moshi package 0.2.13 (CPU, f32, seed 0, cfg 2)",
+        "summary": "\u0027Hello world, this is a test of the speech: one two three.\u0027 with the voice expresso/ex03-ex01_happy_001_channel1_334s.wav, teacher forced over 56 steps (issue #1040): script entries, input tokens, depformer inputs, frames, end step and transcript identical; summed conditions exact, voice cross-attention rows 7.9e-7; text logits relative RMS 3.5e-5 (CPU) / 6.8e-5 (CUDA), temporal output 4.5e-5 / 1.2e-4, depformer logits 4.3e-4 / 3.6e-4; Mimi decode of the frames vs the package\u0027s audio 8.9e-7 / 7.8e-7; streamed = whole synthesis, .slm round trip identical; SynthesizeAsync (cfg 2) heard back by whisper.cpp base.en word for word (26 of 26) with the expresso and the Unmute default voice; 17.2-18.2 ms (CUDA) / 183-211 ms (CPU) per 80 ms frame on an RTX 5090 / EPYC 7543; tiny random model in the release\u0027s layout within 4.1e-4 on CPU and CUDA",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-12-04",
+        "tests": []
+      },
+      "notes": "Text to speech in English and French with voice embeddings (Voice: a voice name, or a kyutai/tts-voices .safetensors file by path); CFG is distilled into the model (GuidanceScale 1 to 4 in steps of 0.5, default 2). The catalog installs only kyutai/tts-voices\u0027 CC-BY / CC0 voices (alba-mackenna, Kyutai\u0027s Unmute voices with the default unmute-prod-website/default_voice.wav, VCTK p329, four CML-TTS French voices); its expresso and EARS voices (run_tts.py\u0027s default among them) are CC-BY-NC 4.0, non-commercial: place them in a tts-voices folder beside the model or pass the file by path. No voice cloning (the voice encoder is not released). Not verified on Vulkan or Metal.",
+      "doc": [
+        {
+          "section": "3",
+          "cells": {
+            "repositories": "kyutai/tts-1.6b-en_fr, kyutai/tts-voices",
             "formats": "safetensors folder (moshi package layout), \u0060.slm\u0060"
           }
         }

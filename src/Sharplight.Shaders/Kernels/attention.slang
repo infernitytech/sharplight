@@ -1856,6 +1856,25 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #define FM_KOFF 0
 #define FM_VOFF 0
 #endif
+#ifndef FM_SLOT_ROWS
+#define FM_SLOT_ROWS 0
+#endif
+// FMT_KVCONV, MULTI_SEQ (#1218): run u's rows sit in region fmt_conv_slot(u) of the f16 copy (FM_SLOT_ROWS key rows each): the number of
+// runs before it that are converted too, i.e. have at least FMT_CONV_MIN rows (the mixed form's MIX_RUN, else any). The lowering converts
+// only steps whose converted runs fit the copy's regions (GraphLowerer.Frag8KvRuns).
+#if MIX_RUN > 0
+#define FMT_CONV_MIN MIX_RUN
+#else
+#define FMT_CONV_MIN 1
+#endif
+#if MULTI_SEQ
+uint fmt_conv_slot(int* runs, uint u)
+{
+    uint slot = 0;
+    for (uint v = 0; v < u; v++) slot += uint(runs[v * 4 + 2]) >= FMT_CONV_MIN ? 1u : 0u;
+    return slot;
+}
+#endif
 #if !FM_TQD
 groupshared half fmQ[FM_BQ][FM_QS];
 #endif
@@ -1868,7 +1887,8 @@ groupshared half fmQ[FM_BQ][FM_QS];
 #if FMT_KVDEV
 #define FMT_KVR 1                              // only carries KS to the helpers: K and V are read from the cache
 #if FMT_KVCONV
-// A quantized cache: the sequence's rows converted to f16 by fm_kv16 into the scratch at FM_KOFF / FM_VOFF halves, [key position, HKV, D / VRS].
+// A quantized cache (or a paged f16 cache whose blocks don't hold a whole tile, #1218): the sequence's rows converted to f16 by fm_kv16 into
+// the scratch at FM_KOFF / FM_VOFF halves, [run region, key position, HKV, D / VRS].
 #define FMT_KPTR(row) ((half*)p.part + FM_KOFF + (row) * D)
 #define FMT_VPTR(row) ((half*)p.part + FM_VOFF + (row) * VRS)
 #else
@@ -2200,9 +2220,10 @@ void fmt_stage(Kv8 regs[FMT_KVN], uint dimP, uint tid)
 
 #if FMT_KVCONV
 // FMT_KVCONV (#910): the rows a prompt pass of `fm` reads ([first window row, n_past + T)) of a quantized cache as f16 into the scratch
-// (p.part + FM_KOFF / FM_VOFF halves, [key position, HKV, D / VRS]), so `fm` multiplies them from device memory like an f16 cache's (as
-// llama.cpp's fa_tensor converts q8_0 caches in a pass of its own). MULTI_SEQ: the step's only run (the variant's condition), contiguous or
-// paged. FMT_CONV_GROUPS workgroups stride over the rows.
+// (p.part + FM_KOFF / FM_VOFF halves, [run region, key position, HKV, D / VRS]), so `fm` multiplies them from device memory like an f16
+// cache's (as llama.cpp's fa_tensor converts q8_0 caches in a pass of its own). MULTI_SEQ (contiguous or paged): run gid.y into its region
+// (fmt_conv_slot; runs of fewer than FMT_CONV_MIN rows convert nothing). Paged f16 caches whose blocks don't hold a whole tile are copied
+// the same way (#1218). FMT_CONV_GROUPS workgroups per run stride over its rows.
 #ifndef FMT_CONV_GROUPS
 #define FMT_CONV_GROUPS 512
 #endif
@@ -2214,13 +2235,22 @@ void fm_kv16(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     g_pages = p.pages;
 #endif
 #if MULTI_SEQ
-    uint nPast = uint(p.runs[3]);
-    uint L = nPast + uint(p.runs[2]);
-    uint64_t base = kv_base(uint(p.runs[0]));
+    uint u = gid.y;
+    int4 run = int4(p.runs[u * 4], p.runs[u * 4 + 1], p.runs[u * 4 + 2], p.runs[u * 4 + 3]);
+    if (uint(run.z) < FMT_CONV_MIN) return;
+    uint slot = fmt_conv_slot(p.runs, u);
+#ifdef FMT_CONV_RUNS
+    if (slot >= FMT_CONV_RUNS) return;   // the lowering's bound rules this out; never write past the copy
+#endif
+    uint nPast = uint(run.w);
+    uint L = nPast + uint(run.z);
+    uint64_t base = kv_base(uint(run.x));
+    uint64_t region = uint64_t(slot) * FM_SLOT_ROWS;
 #else
     uint nPast = p.rt[RT_N_PAST];
     uint L = nPast + p.T;
     uint64_t base = 0;
+    uint64_t region = 0;
 #endif
 #if WINDOW
     uint first = nPast + 1 > WINDOW ? (nPast + 1 - WINDOW) / FM_BK * FM_BK : 0;
@@ -2244,7 +2274,7 @@ void fm_kv16(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         uint hk = gg / (w / 8), c = gg % (w / 8) * 8;
         float v[8];
         unpack_kv8(load_kv8(isV ? p.vc : p.kc, (kv_row(base, j) + hk) * w + c), v);
-        half* dst = (isV ? vs : ks) + (uint64_t(j) * HKV + hk) * w + c;
+        half* dst = (isV ? vs : ks) + ((region + j) * HKV + hk) * w + c;
         [ForceUnroll] for (uint e = 0; e < 8; e++) dst[e] = half(v[e]);
     }
 }
@@ -2311,8 +2341,14 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     t0 = blk * FM_BQ; qT = uint(run.z); qRow0 = uint(run.y);
     uint nPast = uint(run.w);
     kvRow = kv_base(uint(run.x));
+#if FMT_KVCONV
+    uint64_t region = uint64_t(fmt_conv_slot(p.runs, u)) * FM_SLOT_ROWS;   // the run's region of the f16 copy (#1218)
+#endif
 #else
     uint nPast = p.rt[RT_N_PAST];
+#if FMT_KVCONV
+    uint64_t region = 0;
+#endif
 #endif
 
 #if FM_TQD == 2
@@ -2392,7 +2428,7 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     for (uint j0 = jFirst; j0 < L; j0 += FM_BK)
     {
 #if FMT_KVCONV
-        uint64_t row = uint64_t(j0) * HKV + hk;
+        uint64_t row = (region + j0) * HKV + hk;
 #else
         uint64_t row = kv_row(kvRow, j0) + hk;
 #endif

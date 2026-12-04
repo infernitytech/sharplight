@@ -23,7 +23,8 @@ namespace Sharplight.Import.HuggingFace;
 /// adds conditioners (look-up tables summed into the input: <c>moshi.conditions.{name}.{embed.weight,proj.weight,padding}</c>; the voice as cross-attention source),
 /// cross-attention layers (<c>layers.{i}.cross_norm</c>, <c>layers.{i}.cross_attention.{q,k,v,o}</c>), the demuxed second text stream (<c>moshi.text_embedding.out1</c> /
 /// <c>out2</c>, <c>depth.text_embedding.out1</c> / <c>out2</c>), the depformer's weight schedule (layers and input projections per weight set) and low-rank codebook
-/// embeddings (<c>depth.{k}.embedding.up.weight</c>); kyutai/tts-voices' embeddings in the folder's <c>voices/</c> become attachments <c>voices/{name}.f32</c>.
+/// embeddings (<c>depth.{k}.embedding.up.weight</c>); kyutai/tts-voices' embeddings in the folder's <c>voices/</c> (or a <c>tts-voices</c> folder beside it, #1040)
+/// become attachments <c>voices/{name}.f32</c>.
 /// <c>kyutai/tts-0.75b-en-public</c> (#1042) has no conditioners and no cross-attention (its voices are audio prefixes) and a text head of only the state machine's
 /// tokens (<c>text_card_out</c> 5: <c>moshi.text_card_out</c>).
 /// </remarks>
@@ -440,18 +441,26 @@ public sealed partial class MoshiImporter : IModelImporter
         }
     }
 
-    // A TTS release's voice embeddings (kyutai/tts-voices' *.safetensors: speaker_wavs [1, width, frames]) in the folder's voices/ (sub)folders, as attachments
-    // voices/{name}.f32 (f32 [width, frames]). Names are the paths below voices/ without the model's voice suffix (.{sig}@{epoch}.safetensors) or .safetensors;
-    // files with another model's suffix are skipped.
+    // A TTS release's voice embeddings (kyutai/tts-voices' *.safetensors: speaker_wavs [1, width, frames]) in the folder's voices/ (sub)folders, and in a folder
+    // tts-voices beside the release folder (kyutai/tts-voices downloaded next to it, as the catalog's companion installs it; #1040), as attachments
+    // voices/{name}.f32 (f32 [width, frames]). Names are the paths below voices/ (tts-voices/) without the model's voice suffix (.{sig}@{epoch}.safetensors) or
+    // .safetensors; files with another model's suffix are skipped, and a name in voices/ wins over the same name in tts-voices/.
     private static Dictionary<string, IWeightSource> Voices(string folder, string? suffix, int width, List<IDisposable> owned)
     {
         var result = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
-        string root = Path.Combine(folder, "voices");
-        if (!Directory.Exists(root))
+        string full = Path.GetFullPath(folder);
+        string? parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(full));
+        string[] roots = parent is null ? [Path.Combine(full, "voices")] : [Path.Combine(full, "voices"), Path.Combine(parent, "tts-voices")];
+        foreach (string root in roots.Where(Directory.Exists))
         {
-            return result;
+            AddVoices(result, root, suffix, width, owned);
         }
 
+        return result;
+    }
+
+    private static void AddVoices(Dictionary<string, IWeightSource> result, string root, string? suffix, int width, List<IDisposable> owned)
+    {
         foreach (string path in Directory.EnumerateFiles(root, "*.safetensors", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
         {
             string relative = Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
@@ -469,6 +478,11 @@ public sealed partial class MoshiImporter : IModelImporter
                 name = relative[..^".safetensors".Length];
             }
 
+            if (result.ContainsKey($"voices/{name}.f32"))
+            {
+                continue;
+            }
+
             var file = SafetensorsFile.Open(path);
             owned.Add(file);
             if (!file.Tensors.TryGetValue("speaker_wavs", out var tensor) || tensor.Shape.Length != 3 || tensor.Shape[0] != 1 || tensor.Shape[1] != width)
@@ -479,8 +493,6 @@ public sealed partial class MoshiImporter : IModelImporter
             var info = tensor.ToWeightInfo();
             result[$"voices/{name}.f32"] = (info.Type == DataType.F32 ? info : HfTransforms.ToF32(info, info.Name)).Source;
         }
-
-        return result;
     }
 
     private static void MapLm(HfWeightCollector collector, IReadOnlyDictionary<string, SafetensorsTensor> tensors, int weightSets, int headDim, bool tts)
