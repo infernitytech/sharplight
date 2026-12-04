@@ -39191,27 +39191,8 @@ b12948. Metal uses FreedomAISVR's old-layout file, which b12774 still reads.
 | | NVFP4 | Vulkan | 1.42× llama.cpp | 1.42× llama.cpp | 1.35× llama.cpp | 1.37× llama.cpp | 1.28× llama.cpp | 1.28× llama.cpp | 1.21× llama.cpp | 1.21× llama.cpp |
 | | NVFP4 | Metal | 1.03× vLLM | 0.89× vLLM | 0.95× vLLM | 0.97× vLLM | 1.00× llama.cpp | 1.03× llama.cpp | 1.02× llama.cpp | 1.05× llama.cpp |
 
-**Metal re-run (#1342).** #1294 measured the Sharplight Metal rows at b5883fa25-28a57fd67, before #1310 (§381), #1311 (§396),
-#1314 (§401), #1317 (§385), #1318 (§404) and #1344 (misaligned mapped safetensors weights). #1342 re-ran all six Sharplight E4B Metal rows
-at a4ae857e1 (2026-12-04, Mac mini M6, `MODELS=e4b ENGINES=sharplight-metal DELETE_AFTER=1 bench/s1292/run.sh metal` with
-`bench/s1292/wired-guard.sh &`). The llama.cpp b12774 and vllm-metal rows are #1294's. The `nvfp4-gguf` row uses the same FreedomAISVR file
-as llama.cpp. Another slot's CPU test suite (load 8-12) disturbed the first pass of the two NVFP4 rows, so they ran twice more and
-`best_pass.py` kept the pass with the higher geometric mean (`passes.tsv`). The NVFP4 safetensors row stays noisy from 16K up (± 75-108
-tok/s prefill, ± 0.8 tok/s decode). Q4_K_M was re-run once with the machine quiet and gave the same numbers. Wired memory peaked at 13.1 GB,
-below the guard's 14 GB limit (`wired-guard.log`).
-
-| Sharplight Metal, tok/s | pp512 #1294 → #1342 | pp32K | tg512 | tg32K |
-|---|---:|---:|---:|---:|
-| Q4_K_M | 1,240 → 2,786 | 824 → 1,750 | 42.0 → 41.0 | 31.4 → 31.6 |
-| W4A16 (QAT, compressed-tensors) | 1,414 → 2,996 | 882 → 1,806 | 35.0 → 44.2 | 28.3 → 33.7 |
-| Q8_0 | 1,362 → 2,767 | 849 → 1,727 | 27.0 → 27.0 | 22.7 → 22.8 |
-| FP8-dynamic | 1,377 → 2,824 | — → 1,736 | 25.0 → 28.2 | — → 23.6 |
-| NVFP4 (safetensors) | 1,228 → 2,771 | 814 → 1,632 | 26.0 → 34.0 | 23.1 → 28.4 |
-| NVFP4 GGUF | 1,149 → 2,658 | 794 → 1,521 | 32.3 → 44.1 | 25.9 → 34.4 |
-
-Prefill is 1.9-2.3x #1294's on every row (#1310 + #1317). Decode is up on the safetensors rows (#1314's Q4_0 / Q8_0 forms and Q8_0
-head, #1344's aligned weights) and on the NVFP4 GGUF (#1311). The GGUF Q4_K_M / Q8_0 decode is unchanged, except Q4_K_M at depth 512:
-41.0 against 42.0 tok/s (0.98x llama.cpp), reproduced on the quiet re-run.
+**Metal re-run (#1342, [benchmarks/1342.md](benchmarks/1342.md)).** The Sharplight Metal rows are #1342's re-run at a4ae857e1 (2026-12-04),
+after #1310, #1311, #1314, #1317, #1318 and #1344; #1294's were measured before all of them. The llama.cpp b12774 and vllm-metal rows are #1294's.
 
 **Conclusions.**
 
