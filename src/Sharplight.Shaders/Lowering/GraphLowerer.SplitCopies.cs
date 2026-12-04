@@ -58,8 +58,23 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private (TensorRef Copy, ActivationCode Code)? ProducerSplitCopy(Value value, TensorRef y, Func<long, bool> written)
     {
+        if (!DiagnosticSwitches.NormSplitCopy || ProducerSplitCode(value, y) is not { } code)
+        {
+            return null;
+        }
+
+        return (AddSplitCopy(value, y, code, written), code);
+    }
+
+    /// <summary>
+    /// The split activation form a producer of <paramref name="value"/> (dense f32 rows <paramref name="y"/> in the arena, rows of a multiple
+    /// of 32 values) would write for the split-f16 GEMMs reading it as x (<see cref="SplitReaderCode"/>); null when none does or the value
+    /// already has split rows.
+    /// </summary>
+    private ActivationCode? ProducerSplitCode(Value value, TensorRef y)
+    {
         long k = y.Shape.Length == 0 ? 0 : y.Shape[^1];
-        if (!DiagnosticSwitches.NormSplitCopy || value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena
+        if (value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena
             || k % 32 != 0 || k == 0 || RootOf(value) != value || _splitCopies.ContainsKey(value) || _opt.SubgroupSize != 32)
         {
             return null;
@@ -67,12 +82,52 @@ internal sealed partial class GraphLowerer
 
         long rows = y.Shape.Aggregate(1L, (a, d) => a * d) / k;
         long rowsBound = y.Symbol is null ? rows : _opt.Compile.Bound(y.Symbol) * (rows / y.Shape[0]);
-        if (SplitReaderCode(value, k, rowsBound) is not { } code)
+        return SplitReaderCode(value, k, rowsBound);
+    }
+
+    /// <summary>Smallest step for which a fused row norm writes the split rows of <see cref="AddRowNormSplitOutput"/>: the steps the split-f16 GEMM runs.</summary>
+    private long RowNormSplitMinRows => MatvecMaxRows + 1;
+
+    /// <summary>
+    /// Adds an output of split activation rows (<see cref="RowNormKernelSource.SplitOutput"/>, <c>split_rows</c>' layout) for the first of the
+    /// <paramref name="count"/> pass-2 values of a fused row norm that a split-f16 GEMM reads as x (<see cref="SplitReaderCode"/>), written
+    /// next to its f32 rows for steps of <see cref="RowNormSplitMinRows"/> rows or more (#1352: before, each such reader launched
+    /// <c>split_rows</c> over the norm's f32 rows; smaller steps still split into the same rows). <paramref name="prefill"/> gets the value, so
+    /// the norm skips its f32 rows where every reader takes the split rows. Returns the output's index, the halves per value (2, or 1 for
+    /// <see cref="ActivationCode.ScaledF16"/>), the value and whether it was in <paramref name="prefill"/> already (another copy of it), or null. <c>SHARPLIGHT_ROW_NORM_SPLIT_COPY=0</c> disables it.
+    /// </summary>
+    private (int Index, int Halves, Value Value, bool OtherCopy)? AddRowNormSplitOutput(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs, int count, List<Value> prefill)
+    {
+        if (values is null || !DiagnosticSwitches.NormSplitCopy || !DiagnosticSwitches.RowNormSplitCopy || !_opt.Has(DeviceFeatures.SubgroupOps))
         {
             return null;
         }
 
-        return (AddSplitCopy(value, y, code, written), code);
+        for (int i = 0; i < count && i < values.Count; i++)
+        {
+            var value = values[i];
+            var y = pass2Outputs[i].Ref;
+            long k = y.Shape.Length == 0 ? 0 : y.Shape[^1];
+            // The row passes through shared memory (4 bytes per value and a padding word per 32, next to the norm's own 1 KB).
+            if ((k + k / 32) * 4 + 1024 > _opt.MaxSharedMemory || ProducerSplitCode(value, y) is not { } code)
+            {
+                continue;
+            }
+
+            long minRows = RowNormSplitMinRows;
+            var copy = AddSplitCopy(value, y, code, rows => rows >= minRows);
+            long[] words = [copy.Shape[0], copy.Shape[1] / 4];
+            pass2Outputs.Add((new TensorRef(_arena, copy.ByteOffset, DataType.U32, words, TensorRef.DenseStrides(words), y.Symbol), pass2Outputs[i].Expr));
+            bool otherCopy = prefill.Contains(value);
+            if (!otherCopy)
+            {
+                prefill.Add(value);
+            }
+
+            return (pass2Outputs.Count - 1, code == ActivationCode.ScaledF16 ? 1 : 2, value, otherCopy);
+        }
+
+        return null;
     }
 
     /// <summary>Bytes per row of the split activation form <paramref name="code"/> for rows of <paramref name="k"/> values.</summary>

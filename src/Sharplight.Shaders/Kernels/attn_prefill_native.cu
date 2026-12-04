@@ -37,6 +37,15 @@
 // and a second barrier publishes it before the products. The next iteration's first barrier keeps the conversion from overwriting a
 // tile a warp still reads.
 //
+// FN_F8REG (#1076; FN_KVF8, FN_STAGES >= 3): no second barrier. Each warp builds its key fragments of S = Q · Kᵀ in registers from the
+// raw stage (four E4M3 codes per 32-bit load as two f16x2, the exact code values; the query fragments take the codes' order within each
+// 16-value K step) and applies the block scales to the scores: per 32-value
+// block of the key dimensions the two MMAs accumulate into a zeroed fragment, which is added times each key's scale (s += d · t, f32).
+// The value rows still become f16 (d * e4m3 rounded once, as FN_RAW), but one tile ahead, into a double-buffered value tile: while the
+// warps multiply tile j0, the block converts the values of tile j0 + FN_BC (whose raw rows completed before the iteration's barrier), and
+// the next iteration's barrier publishes them. A stage's raw key rows are FN_KRS bytes apart (16 bytes of padding at head sizes 256 and
+// 512, where rows of 288 / 576 bytes would put the 8 keys of a fragment on 2 / 4 banks).
+//
 // Macros: HQ, HKV, D, DV (multiples of 64 up to 256), VRS (value row stride), QS0, QS1, SCALE, WINDOW, CHUNK, HAS_SOFTCAP, SOFTCAP,
 // HAS_SINKS, MULTI_SEQ, SLOT_CTX, PAGED, PAGE_BS, PAGE_MB, RT_N_PAST, MIX_RUN, FN_WARPS (4 or 8), FN_MR (16-row fragments per
 // warp, default 1; the lowering takes 2 at head size 64, where deep contexts gain 7-12 %, and 1 at 128, where 2 spills), FN_STAGES
@@ -116,21 +125,31 @@
 #define FN_KVQ8 0
 #endif
 #define FN_RAW (FN_KVF8 || FN_KVQ8)   // the stages hold raw block-quantized rows, converted into one f16 tile per key tile
+#ifndef FN_F8REG
+#define FN_F8REG 0
+#endif
 #if FN_RAW
 #define FN_QBB (FN_KVQ8 ? 34 : 36)  // bytes of a 32-value block: f16 scale + 32 int8 (q8_0), or f32 scale + 32 E4M3 (f8e4m3_b32)
 #define FN_RB (D / 32 * FN_QBB)     // bytes of a raw key row
 #define FN_VB (DV / 32 * FN_QBB)    // bytes of a raw value row (the first DV values of a cache row of VRS)
 #define FN_VRB (VRS / 32 * FN_QBB)  // bytes between value rows in the cache
 #define FN_CP ((FN_RB % 16 == 0 && FN_VB % 16 == 0 && FN_VRB % 16 == 0) ? 16 : 8)   // bytes per cp.async
-#define FN_RSTAGE (FN_BC * (FN_RB + FN_VB))   // bytes of one raw stage
-#define FN_TILE0 ((FN_STAGES * FN_RSTAGE + 127) / 128 * 128)   // byte offset of the converted tile
+#if FN_F8REG
+#define FN_KRS (FN_RB + (D >= 256 ? 16 : 0))   // bytes between raw key rows of a stage (FN_F8REG)
+#else
+#define FN_KRS FN_RB
+#endif
+#define FN_RSTAGE (FN_BC * (FN_KRS + FN_VB))  // bytes of one raw stage
+#define FN_TILE0 ((FN_STAGES * FN_RSTAGE + 127) / 128 * 128)   // byte offset of the converted tile (FN_F8REG: the two value tiles)
 #else
 #define FN_RSTAGE (FN_STAGE * 2)
 #endif
 #define FN_ND (D / FN_DS / 16)      // K steps of a warp's S = Q · Kᵀ
 #define FN_NO (DV / FN_DS / 8)      // output fragments of a warp's rows
 #define FN_XCH (FN_WARPS * FN_MR * FN_NB * 4 * 32)   // floats of the score exchange (FN_DS = 2)
-#if FN_RAW
+#if FN_F8REG
+#define FN_XCH0 (FN_TILE0 + 2 * FN_VT * 2)  // byte offset of the score exchange: behind the two value tiles
+#elif FN_RAW
 #define FN_XCH0 (FN_TILE0 + FN_STAGE * 2)   // byte offset of the score exchange: behind the converted tile
 #else
 #define FN_XCH0 (FN_STAGES * FN_STAGE * 2)  // behind the stages
@@ -142,7 +161,7 @@
 
 #if (D % (64 * FN_DS)) != 0 || (DV % (64 * FN_DS)) != 0 || D > 512 || DV > 512 || (HQ % HKV) != 0 || (FN_BC != 16 && FN_BC != 32 && FN_BC != 64) \
     || (FN_WARPS % FN_DS) != 0 || (FN_HG && (FN_DS != 1 || ((HQ / HKV) % FN_WARPS) != 0)) || (FN_KVF8 && FN_KVQ8) \
-    || (FN_TAIL && (MULTI_SEQ || FN_HG || FN_DS != 1 || FN_RAW))
+    || (FN_TAIL && (MULTI_SEQ || FN_HG || FN_DS != 1 || FN_RAW)) || (FN_F8REG && (!FN_KVF8 || FN_STAGES < 3))
 #error "attn_prefill_native: unsupported head sizes"
 #endif
 
@@ -268,11 +287,11 @@ __device__ __forceinline__ void fn_load(const FnParams& p, fn_u32 sbase, fn_u64 
         const unsigned char* src = kc + (row + hk) * FN_RB + c * FN_CP;
         if (FN_CP == 16)
         {
-            fn_copy(sbase + r * FN_RB + c * 16, src, in ? 16 : 0);
+            fn_copy(sbase + r * FN_KRS + c * 16, src, in ? 16 : 0);
         }
         else
         {
-            fn_copy8(sbase + r * FN_RB + c * 8, src, in ? 8 : 0);
+            fn_copy8(sbase + r * FN_KRS + c * 8, src, in ? 8 : 0);
         }
     }
 #pragma unroll
@@ -284,11 +303,11 @@ __device__ __forceinline__ void fn_load(const FnParams& p, fn_u32 sbase, fn_u64 
         const unsigned char* src = vc + (row + hk) * FN_VRB + c * FN_CP;
         if (FN_CP == 16)
         {
-            fn_copy(sbase + FN_BC * FN_RB + r * FN_VB + c * 16, src, in ? 16 : 0);
+            fn_copy(sbase + FN_BC * FN_KRS + r * FN_VB + c * 16, src, in ? 16 : 0);
         }
         else
         {
-            fn_copy8(sbase + FN_BC * FN_RB + r * FN_VB + c * 8, src, in ? 8 : 0);
+            fn_copy8(sbase + FN_BC * FN_KRS + r * FN_VB + c * 8, src, in ? 8 : 0);
         }
     }
 }
@@ -302,6 +321,37 @@ __device__ __forceinline__ fn_u32 fn_f8x2(fn_u32 x, float d256)
     asm("cvt.f32.f16 %0, %1;\n" : "=f"(hi) : "h"((unsigned short)(h >> 16)));
     return fn_pack(lo * d256, hi * d256);
 }
+
+#if FN_F8REG
+// Codes 2i and 2i + 1 of the four E4M3 codes in x as f16x2 (code 2i in the lower half): the code values times FN_F8K, exactly. FN_F8CVT:
+// cvt.rn.f16x2.e4m3x2 (compute capability 8.9 and later); else the codes' bits placed as half bits on the integer pipe (the values * 2^-8).
+#ifndef FN_F8CVT
+#if __CUDA_ARCH__ >= 890
+#define FN_F8CVT 1
+#else
+#define FN_F8CVT 0
+#endif
+#endif
+#if FN_F8CVT
+#define FN_F8K 1.0f
+template <int I>
+__device__ __forceinline__ fn_u32 fn_e4m3x2(fn_u32 x)
+{
+    fn_u32 r;
+    asm("cvt.rn.f16x2.e4m3x2 %0, %1;\n" : "=r"(r) : "h"((unsigned short)(I == 0 ? x : x >> 16)));
+    return r;
+}
+#else
+#define FN_F8K 256.0f
+template <int I>
+__device__ __forceinline__ fn_u32 fn_e4m3x2(fn_u32 x)
+{
+    // Code 2i into bits 8..15, code 2i + 1 into bits 24..31; the sign stays, the 7 magnitude bits move one down.
+    const fn_u32 y = __byte_perm(x, 0u, I == 0 ? 0x1404u : 0x3424u);
+    return (y & 0x80008000u) | ((y >> 1) & 0x3F803F80u);
+}
+#endif
+#endif
 
 // Converts the raw rows of a stage (rows of `width` values, `rowBytes` apart) into the f16 tile at `tile` (16-byte chunks with the
 // stages' swizzle): one 8-value chunk per thread and pass. q8_0 blocks (34 bytes) are only 2-byte aligned, so their quants are read as
@@ -720,6 +770,13 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 
     const fn_u32 sbase = fn_smem(smem);
     fn_prologue(p, sbase, kvBase, hk, jFirst, jStop, jEnd, tid);
+#if FN_F8REG
+    // The first tile's values into value tile 0 (the loop's first barrier publishes them).
+    asm volatile("cp.async.wait_group %0;\n" :: "n"(FN_STAGES - 2));
+    __syncthreads();
+    fn_convert(smem + FN_BC * FN_KRS, (unsigned short*)(smem + FN_TILE0), DV, FN_VB, tid);
+    fn_u32 vbuf = 0;
+#endif
 
     // This warp's rows: tw0 + 16 mr + g (a) and + 8 (b); Q · SCALE as A fragments.
     const fn_u32 tw0 = t0 + (FN_HG ? 0 : rowGroup * FN_WR);
@@ -733,9 +790,17 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
 #pragma unroll
         for (fn_u32 kc = 0; kc < FN_ND; kc++)
         {
+#if FN_F8REG
+            // FN_F8REG reads four key codes per lane (values 4 c4 .. 4 c4 + 3 of the K step): the step's k index 2 c4 + e is value
+            // 4 c4 + e, k index 2 c4 + 8 + e value 4 c4 + 2 + e, for queries and keys alike (the block scale is common to all 32).
+            fn_u32 d = part * (D / FN_DS) + kc * 16 + 4 * c4;
+            const fn_u32 hi = 2;
+#else
             fn_u32 d = part * (D / FN_DS) + kc * 16 + 2 * c4;
+            const fn_u32 hi = 8;
+#endif
             float2 a0 = *(const float2*)(qra + d), a1 = *(const float2*)(qrb + d);
-            float2 a2 = *(const float2*)(qra + d + 8), a3 = *(const float2*)(qrb + d + 8);
+            float2 a2 = *(const float2*)(qra + d + hi), a3 = *(const float2*)(qrb + d + hi);
             qa[mr][kc][0] = fn_pack(a0.x * FN_SCALE, a0.y * FN_SCALE);
             qa[mr][kc][1] = fn_pack(a1.x * FN_SCALE, a1.y * FN_SCALE);
             qa[mr][kc][2] = fn_pack(a2.x * FN_SCALE, a2.y * FN_SCALE);
@@ -801,9 +866,13 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
     fn_u32 stage = 0;
     for (fn_u32 j0 = jFirst; j0 < jStop; j0 += FN_BC)
     {
-        // Tile j0 complete (the FN_STAGES - 2 later tiles may still be in flight); the slot of the previous tile, which every warp
-        // has finished reading, takes the tile FN_STAGES - 1 ahead.
+        // Tile j0 complete (the FN_STAGES - 2 later tiles may still be in flight; FN_F8REG: tile j0 + FN_BC too, whose values this
+        // iteration converts); the slot of the previous tile, which every warp has finished reading, takes the tile FN_STAGES - 1 ahead.
+#if FN_F8REG
+        asm volatile("cp.async.wait_group %0;\n" :: "n"(FN_STAGES - 3));
+#else
         asm volatile("cp.async.wait_group %0;\n" :: "n"(FN_STAGES - 2));
+#endif
         __syncthreads();
         const fn_u32 ahead = j0 + (FN_STAGES - 1) * FN_BC;
         if (ahead < jStop)
@@ -811,7 +880,14 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
             fn_load(p, sbase + ((stage + FN_STAGES - 1) % FN_STAGES) * FN_RSTAGE, kvBase, hk, ahead, jEnd, tid);
         }
         asm volatile("cp.async.commit_group;\n" ::);
-#if FN_RAW
+#if FN_F8REG
+        // The next tile's values into the other value tile (every warp takes part, also those that skip the tile).
+        if (j0 + FN_BC < jStop)
+        {
+            fn_convert(smem + ((stage + 1) % FN_STAGES) * FN_RSTAGE + FN_BC * FN_KRS, (unsigned short*)(smem + FN_TILE0) + (vbuf ^ 1) * FN_VT, DV,
+                       FN_VB, tid);
+        }
+#elif FN_RAW
         // Tile j0's raw rows into the f16 tile (every warp takes part, also those that skip the tile).
         {
             const unsigned char* raw = smem + stage * FN_RSTAGE;
@@ -826,15 +902,22 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
         if (!warpLive || j0 >= warpEndMax || j0 + FN_BC <= warpBegMin)
         {
             stage = (stage + 1) % FN_STAGES;
+#if FN_F8REG
+            vbuf ^= 1;
+#endif
             continue;
         }
 
+#if FN_F8REG
+        const fn_u32 vbase = sbase + FN_TILE0 + vbuf * FN_VT * 2;
+#else
 #if FN_RAW
         const fn_u32 kbase = sbase + FN_TILE0;
 #else
         const fn_u32 kbase = sbase + stage * FN_STAGE * 2;
 #endif
         const fn_u32 vbase = kbase + FN_KT * 2;
+#endif
         float s[FN_MR][FN_NB][4];
 #pragma unroll
         for (fn_u32 mr = 0; mr < FN_MR; mr++)
@@ -845,6 +928,51 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
                 s[mr][i][0] = s[mr][i][1] = s[mr][i][2] = s[mr][i][3] = 0.0f;
             }
         }
+#if FN_F8REG
+        // S = Q · Kᵀ from the raw key rows: fragment nb's B operand is key nb * 8 + g, values 4 c4, 4 c4 + 1 (b0) and 4 c4 + 2, + 3 (b1)
+        // of each 16-value K step (one 32-bit load; the query fragments take the same order); its accumulators are keys nb * 8 + 2 c4
+        // (e = 0, 2) and + 1 (e = 1, 3), which take their block scales.
+        {
+            const unsigned char* kraw = smem + stage * FN_RSTAGE;
+#pragma unroll
+            for (fn_u32 nb = 0; nb < FN_NB; nb++)
+            {
+                const unsigned char* krow = kraw + (nb * 8 + g) * FN_KRS + 4 + 4 * c4;
+                const unsigned char* srow = kraw + (nb * 8 + 2 * c4) * FN_KRS;
+#pragma unroll
+                for (fn_u32 kb = 0; kb < FN_ND / 2; kb++)
+                {
+                    const fn_u32 blk = part * (D / FN_DS / 32) + kb;
+                    float t[FN_MR][4];
+#pragma unroll
+                    for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                    {
+                        t[mr][0] = t[mr][1] = t[mr][2] = t[mr][3] = 0.0f;
+                    }
+#pragma unroll
+                    for (fn_u32 half = 0; half < 2; half++)
+                    {
+                        const fn_u32 x = *(const fn_u32*)(krow + blk * 36 + half * 16);
+                        const fn_u32 b0 = fn_e4m3x2<0>(x), b1 = fn_e4m3x2<1>(x);
+#pragma unroll
+                        for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                        {
+                            fn_mma(t[mr], qa[mr][kb * 2 + half], b0, b1);
+                        }
+                    }
+                    const float d0 = *(const float*)(srow + blk * 36) * FN_F8K, d1 = *(const float*)(srow + FN_KRS + blk * 36) * FN_F8K;
+#pragma unroll
+                    for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                    {
+                        s[mr][nb][0] = fmaf(d0, t[mr][0], s[mr][nb][0]);
+                        s[mr][nb][1] = fmaf(d1, t[mr][1], s[mr][nb][1]);
+                        s[mr][nb][2] = fmaf(d0, t[mr][2], s[mr][nb][2]);
+                        s[mr][nb][3] = fmaf(d1, t[mr][3], s[mr][nb][3]);
+                    }
+                }
+            }
+        }
+#else
         // S = Q · Kᵀ: matrices of ldmatrix.x4 m = lane / 8: keys nb * 16 + (m / 2) * 8 + lane % 8, chunk kc * 2 + m % 2.
 #pragma unroll
         for (fn_u32 nb = 0; nb < FN_KK; nb++)
@@ -864,6 +992,7 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
                 }
             }
         }
+#endif
 
 #if FN_DS == 2
         // The pair's partial scores: this warp's into its slot of the tile's buffer, then the partner's added (a + b alike in both).
@@ -1025,6 +1154,9 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
             }
         }
         stage = (stage + 1) % FN_STAGES;
+#if FN_F8REG
+        vbuf ^= 1;
+#endif
     }
     asm volatile("cp.async.wait_group 0;\n" ::);
 

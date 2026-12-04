@@ -117,6 +117,9 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private const int RopeQkvWarpRowsDefault = 1;
 
+    /// <summary>True when <c>rope_qkv</c> runs its warp form (<c>QKV_WARP</c>: 32-lane subgroups, <c>SHARPLIGHT_ROPE_QKV_WARP</c> not 0).</summary>
+    private bool RopeQkvWarp => (DiagnosticSwitches.RopeQkvWarpRows ?? RopeQkvWarpRowsDefault) > 0 && _opt.SubgroupSize == 32;
+
     /// <summary>Rows per <c>rope_qkv</c> workgroup from <see cref="RopeQkvLongRows"/> rows on (see <see cref="RopeQkvShortRowsPerGroup"/>).</summary>
     private const int RopeQkvLongRowsPerGroup = 8;
 
@@ -126,9 +129,9 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The query rope <paramref name="queryRope"/>, the key cache write <paramref name="keyWrite"/> with its rope and the value cache write
     /// <paramref name="valueWrite"/> of one attention layer as one <c>rope_qkv</c> launch (each with its absorbed RmsNorm), where the rows
-    /// are [T, heads, D] with contiguous heads, both caches are f16 or f32 of one shape and row rule, and the two ropes differ only in
-    /// their heads. Returns false, having emitted nothing, otherwise. Every value is computed as by the separate kernels (rope_row, rope,
-    /// cache_write).
+    /// are [T, heads, D] with contiguous heads, both caches are f16 or f32 (or f8e4m3_b32 in the warp form, #1076) of one shape and row
+    /// rule, and the two ropes differ only in their heads. Returns false, having emitted nothing, otherwise. Every value is computed as
+    /// by the separate kernels (rope_row, rope, cache_write / cache_write_q).
     /// </summary>
     private bool LowerRopeQkv(Node queryRope, Node keyWrite, Node valueWrite)
     {
@@ -145,8 +148,9 @@ internal sealed partial class GraphLowerer
         var wq = NormWeight(queryNorm);
         var wk = NormWeight(keyNorm);
         bool Rows3(TensorRef r) => r.Rank == 3 && r.Strides[2] == 1;
+        bool f8 = kc.Type == DataType.F8E4M3_B32 && RopeQkvWarp;
         if (!Rows3(xq) || !Rows3(xk) || !Rows3(xv) || kc.Rank != 3 || vc.Rank != 3 || kc.Type != vc.Type
-            || (kc.Type != DataType.F16 && kc.Type != DataType.F32) || !pos.IsDense
+            || (kc.Type != DataType.F16 && kc.Type != DataType.F32 && !f8) || !pos.IsDense
             || (queryNorm is not null && wq is null) || (keyNorm is not null && wk is null)
             || xq.Symbol != xk.Symbol || xq.Symbol != xv.Symbol || xq.Shape[0] != xk.Shape[0] || xq.Shape[0] != xv.Shape[0])
         {
@@ -157,7 +161,7 @@ internal sealed partial class GraphLowerer
         long hk = xk.Shape[1];
         long d = xq.Shape[2];
         if (xk.Shape[2] != d || xv.Shape[2] != d || xv.Shape[1] != hk || kc.Shape[1] != hk || kc.Shape[2] != d
-            || vc.Shape[1] != hk || vc.Shape[2] != d || kc.Shape[0] != vc.Shape[0])
+            || vc.Shape[1] != hk || vc.Shape[2] != d || kc.Shape[0] != vc.Shape[0] || (f8 && d % 32 != 0))
         {
             return RopeQkvSkipped(queryRope, "head shapes");
         }
@@ -194,6 +198,7 @@ internal sealed partial class GraphLowerer
             ("NORM_Q", queryNorm is not null), ("EPS_Q", queryNorm?.Attributes.Get<float>("eps") ?? 0f),
             ("NORM_K", keyNorm is not null), ("EPS_K", keyNorm?.Attributes.Get<float>("eps") ?? 0f),
             ("CACHE_F16", kc.Type == DataType.F16),
+            ("CACHE_F8", f8),
             ("RT_N_PAST", seq is not null ? 0 : Slot(keyWrite)),
             ("MULTI_SEQ", seq is not null),
             ("SLOT_CTX", seq is null ? 0 : SlotContext(keyWrite, kc)),
@@ -206,7 +211,7 @@ internal sealed partial class GraphLowerer
         // The warp form (one 32-lane warp per row, four per workgroup) has no barriers, so normed rows also share a workgroup.
         bool normed = queryNorm is not null || keyNorm is not null;
         int warpRows = DiagnosticSwitches.RopeQkvWarpRows ?? RopeQkvWarpRowsDefault;
-        bool warp = warpRows > 0 && _opt.SubgroupSize == 32;
+        bool warp = RopeQkvWarp;
         int shortRows = warp ? warpRows : normed ? 1 : RopeQkvShortRowsPerGroup;
         int longRows = warp ? warpRows : normed ? 1 : RopeQkvLongRowsPerGroup;
         int groupRows = warp ? 4 : 1;

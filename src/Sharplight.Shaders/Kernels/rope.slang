@@ -200,7 +200,8 @@ void rope_row(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Row
 // The q, k and v rows of one attention layer in one launch (one workgroup per QKV_RPW (t, head of q, k or v) rows): workgroups h < HQ rotate
 // query head h of xq (strides QS0, QS1; NORM_Q: RmsNorm with wq, EPS_Q, first) into yq [T, HQ, D]; HQ <= h < HQ + HK rotate key
 // head h - HQ of xk (KS0, KS1; NORM_K with wk, EPS_K) into the key cache kc; the last HK copy value head h - HQ - HK of xv (VS0, VS1)
-// into the value cache vc. Both caches are [ctx, HK, D] rows of the same positions (rope_row's CACHE_OUT row; CACHE_F16: f16).
+// into the value cache vc. Both caches are [ctx, HK, D] rows of the same positions (rope_row's CACHE_OUT row; CACHE_F16: f16; CACHE_F8:
+// f8e4m3_b32 blocks as cache_write_q writes them, warp form only).
 // The rope macros (D, ROT, NEOX, ...) are those of rope_row, shared by q and k.
 struct QkvParams
 {
@@ -339,6 +340,9 @@ void qkv_rope_head(QkvParams p, float* xb, uint64_t row, float* w, bool norm, fl
 #ifndef QKV_WARP
 #define QKV_WARP 0
 #endif
+#ifndef CACHE_F8
+#define CACHE_F8 0
+#endif
 #if QKV_WARP
 // QKV_WARP (CUDA, 32-lane warps): one warp per (t, head) row, four rows per 128-thread workgroup at a time, no shared memory and no
 // barrier. The q / k norm's reduction is the 64-thread form's tree, bit for bit: lane l holds the partials of threads l and l + 32
@@ -404,6 +408,86 @@ void qkv_rope_head_warp(QkvParams p, float* xb, uint64_t row, float* w, bool nor
     }
 }
 
+#if CACHE_F8
+// CACHE_F8 (#1076): f8e4m3_b32 caches (D a multiple of 32). Lane l of a row's warp computes element 32 k + l of the rotated key row or
+// of the value row, so each 32-value block of the cache is one warp step: its scale amax / 448 from a warp max, then the E4M3 codes
+// rounded to nearest even as cache_write_q writes them (the same arithmetic per value: the separate rope_row / cache_write_q launches
+// store the same bytes).
+void qkv_store_f8(uint8_t* cache, uint64_t blockStart, float y, uint lane)
+{
+    float amax = WaveActiveMax(abs(y));
+    float d = amax / 448.0;
+    float id = d > 0 ? 1.0 / d : 0.0;
+    uint code = e4m3_code(y * id);
+    uint word = code | (WaveReadLaneAt(code, (lane + 1) & 31) << 8) | (WaveReadLaneAt(code, (lane + 2) & 31) << 16)
+              | (WaveReadLaneAt(code, (lane + 3) & 31) << 24);
+    uint8_t* blk = byteAt(cache, blockStart / 32 * 36);
+    if (lane == 0)
+    {
+        *(float*)blk = d;
+    }
+    if ((lane & 3) == 0)
+    {
+        *(uint*)(blk + 4 + lane) = word;
+    }
+}
+
+// Key head hh of row t into the f8e4m3_b32 key cache: element e = 32 k + lane per step (its pair partner read alongside).
+void qkv_rope_key_warp_f8(QkvParams p, float* xb, uint64_t row, float* w, bool norm, float eps, uint t, uint hh, uint lane)
+{
+    float* xr = xb + row;
+    bool b16 = qkv_b16(p, K16_MIN);
+    float scale = 1.0;
+    if (norm)
+    {
+        scale = qkv_rms_scale_warp(xr, row, xb, b16, lane, eps);
+    }
+
+    for (uint e = lane; e < D; e += 32)
+    {
+        uint i, i0, i1;
+        bool first;
+#if NEOX
+        if (e < ROT)
+        {
+            first = e < ROT / 2;
+            i = first ? e : e - ROT / 2;
+            i0 = i;
+            i1 = i + ROT / 2;
+        }
+        else
+        {
+            i = ROT / 2 + (e - ROT) / 2;
+            i0 = ROT + 2 * (i - ROT / 2);
+            i1 = i0 + 1;
+            first = e == i0;
+        }
+#else
+        i = e / 2;
+        i0 = 2 * i;
+        i1 = i0 + 1;
+        first = e == i0;
+#endif
+        float x0 = qkv_x(xr, row, xb, i0, b16) * scale, x1 = qkv_x(xr, row, xb, i1, b16) * scale;
+        if (norm)
+        {
+            x0 *= w[i0];
+            x1 *= w[i1];
+        }
+
+        float y = first ? x0 : x1;
+        if (i < ROT / 2)
+        {
+            float c, s, c2, s2;
+            pair_angles(p.pos, p.ff, t, i, i0, i1, c, s, c2, s2);
+            y = first ? x0 * c - x1 * s : x0 * s2 + x1 * c2;
+        }
+
+        qkv_store_f8(p.kc, qkv_cache_index(p, t, hh, e - lane), y, lane);
+    }
+}
+#endif
+
 void rope_qkv_row_warp(QkvParams p, uint row, uint lane)
 {
     const uint HEADS = HQ + 2 * HK;
@@ -414,7 +498,11 @@ void rope_qkv_row_warp(QkvParams p, uint row, uint lane)
     }
     else if (h < HQ + HK)
     {
+#if CACHE_F8
+        qkv_rope_key_warp_f8(p, p.xk, uint64_t(t) * KS0 + uint64_t(h - HQ) * KS1, p.wk, NORM_K != 0, EPS_K, t, h - HQ, lane);
+#else
         qkv_rope_head_warp(p, p.xk, uint64_t(t) * KS0 + uint64_t(h - HQ) * KS1, p.wk, NORM_K != 0, EPS_K, false, t, h - HQ, lane);
+#endif
     }
     else
     {
@@ -424,10 +512,16 @@ void rope_qkv_row_warp(QkvParams p, uint row, uint lane)
         bool b16 = qkv_b16(p, V16_MIN);
         for (uint i = lane; i < D; i += 32)
         {
+#if CACHE_F8
+            qkv_store_f8(p.vc, qkv_cache_index(p, t, hv, i - lane), qkv_x(vr, vrow, p.xv, i, b16), lane);
+#else
             qkv_cache_store(p.vc, qkv_cache_index(p, t, hv, i), qkv_x(vr, vrow, p.xv, i, b16));
+#endif
         }
     }
 }
+#elif CACHE_F8
+#error "rope_qkv: CACHE_F8 needs the warp form (QKV_WARP)"
 #endif
 
 // QKV_RPW (rows per workgroup, default 1): each workgroup runs that many consecutive (t, head) rows one after another; a launch of

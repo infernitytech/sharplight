@@ -110,7 +110,9 @@ record says so), and keeps them under `PackageGraphs.Auto` unless another type i
 Kernels:
 
 - `CacheWrite`: Vulkan `cache_write_q` (`data.slang`), one thread per 32-value block, 16-bit stores (blocks are 2-byte
-  aligned); CPU `Quant.Quantize`. The rope → cache-write fusion is skipped for quantised caches (one more dispatch per layer).
+  aligned); CPU `Quant.Quantize`. The rope → cache-write fusion is skipped for q8_0 / q4_0 caches (one more dispatch per layer); on CUDA
+  `f8e4m3_b32` caches keep it (#1076): `rope_qkv`'s warp form (`CACHE_F8`) quantizes each 32-value block in one warp step (warp max,
+  the same bytes as `cache_write_q`).
 - `CachedAttention` on Vulkan (`attention.slang`, macro `KV_FMT`): every path reads the cache through one set of helpers
   (`Kv8`, `load_kv8`, `unpack_kv8`, `kv8_to_half`): the scalar `main` kernel, split-K `decode`, the tensor-core `fa` (K/V tiles
   converted to f16 in shared memory) and the shared-row MLA kernel `fa_mqa`, which loads whole blocks with 32-bit loads.
@@ -119,9 +121,12 @@ Kernels:
   bits placed as half bits are the value times 2^-8, exact), so every generated kernel above reads it on Vulkan and CUDA; `cache_write_q`
   quantizes with one f32 scale per 32 values. On CUDA the hand-written kernels read it natively: `attn_decode_native.cu` (`ND_KVF8`, head
   sizes 64 / 128) loads a lane's 8 codes and their block scale and converts them to f16 right before the MMAs; `attn_prefill_native.cu`
-  (`FN_KVF8`, head sizes up to 256) copies raw rows into its stages and converts each tile once into an f16 tile (one more barrier per
-  tile). Both round d · e4m3(q) once to f16, as the generated kernels do. `SHARPLIGHT_NATIVE_DECODE_F8=0` / `SHARPLIGHT_NATIVE_ATTN_F8=0`
-  keep the generated kernels. CPU: `Quant.FloatToE4m3` / the FP8 dequantiser.
+  (`FN_KVF8`, head sizes up to 512) copies raw rows into its stages; since #1076 (`FN_F8REG`) each warp reads its key fragments from
+  the raw stage in registers (exact code values as f16, the block scales applied to the scores per 32-value block) and the values are
+  converted one tile ahead into a double-buffered f16 tile, so a tile costs one barrier as with f16 caches (`SHARPLIGHT_NATIVE_ATTN_F8_REG=0`:
+  the earlier form, both tiles converted into one f16 tile behind a second barrier). Values (and the decode kernel's keys) round
+  d · e4m3(q) once to f16, as the generated kernels do. `SHARPLIGHT_NATIVE_DECODE_F8=0` / `SHARPLIGHT_NATIVE_ATTN_F8=0` keep the generated
+  kernels. CPU: `Quant.FloatToE4m3` / the FP8 dequantiser.
 - Not done: int8 dot products for K (the f16 tile path is used), separate K and V types, the fallback when a backend
   lacks the quantised kernels (both backends have them; an unsupported shape falls back to F16 at definition time).
 

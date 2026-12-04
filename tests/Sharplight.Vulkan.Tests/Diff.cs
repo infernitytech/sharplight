@@ -106,13 +106,13 @@ internal static class Diff
     /// <summary>
     /// Runs all steps on the Vulkan device only (state persists across steps); per step, every f32 output concatenated.
     /// <paramref name="rowInvariantRows"/> sets <see cref="CompileOptions.RowInvariantRows"/>, <paramref name="allowReducedPrecision"/>
-    /// <see cref="CompileOptions.MatrixPrecision"/> <see cref="MatrixPrecision.Reduced"/>.
+    /// <see cref="CompileOptions.MatrixPrecision"/> <see cref="MatrixPrecision.Reduced"/> (else <paramref name="precision"/>).
     /// </summary>
     public static List<float[]> RunVulkan(ComputeGraph g, IReadOnlyList<Step> steps, long maxTokens = 64, long ctx = 64, IReadOnlySet<string>? disabledFeatures = null,
-        long rowInvariantRows = 0, bool allowReducedPrecision = false)
+        long rowInvariantRows = 0, bool allowReducedPrecision = false, MatrixPrecision precision = MatrixPrecision.Strict)
     {
         Gpu.Require();
-        using var vk = Compile(Gpu.Device!, g, maxTokens, ctx, disabledFeatures, allowReducedPrecision, rowInvariantRows: rowInvariantRows);
+        using var vk = Compile(Gpu.Device!, g, maxTokens, ctx, disabledFeatures, allowReducedPrecision, rowInvariantRows: rowInvariantRows, precision: precision);
         var results = new List<float[]>();
         foreach (var s in steps)
         {
