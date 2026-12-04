@@ -909,7 +909,7 @@ internal sealed partial class GraphLowerer
         if (workgroups)
         {
             variants.AddRange(LayerNormSplitVariants(n.Output, split, macros, m => Lib("rows.slang", "layernorm_wg", m),
-                b => Rows(b, tx) * r1 <= ushort.MaxValue, b => new Grid((uint)Math.Max(1, Rows(b, tx) * r1)), splitRows,
+                b => Rows(b, tx) * r1 <= ushort.MaxValue, b => new Grid((uint)Math.Max(1, Rows(b, tx) * r1)), splitRows, b => Rows(b, tx) * r1,
                 MatvecMaxRows + 1, ushort.MaxValue));
         }
 
@@ -955,7 +955,7 @@ internal sealed partial class GraphLowerer
         // The split-f16 GEMMs' activation rows (#69), written for the steps their GEMM runs (ConvNeXt's pointwise convs).
         var split = ProducerSplitCopy(n.Output, y, rows => rows > MatvecMaxRows);
         var variants = LayerNormSplitVariants(n.Output, split, macros, m => Lib("rows.slang", "layernorm_cs", m), _ => true,
-            b => new Grid(Grid.Div(Rows(b, tx) * r1, 32)), b => Rows(b, tx) * r1 > MatvecMaxRows, MatvecMaxRows + 1, long.MaxValue);
+            b => new Grid(Grid.Div(Rows(b, tx) * r1, 32)), b => Rows(b, tx) * r1 > MatvecMaxRows, b => Rows(b, tx) * r1, MatvecMaxRows + 1, long.MaxValue);
         KernelArg[] splitArg = split is { } sc ? [Pointer(sc.Copy)] : [];
         Emit($"layernorm {n.Output.Name} channel-strided", [n], variants,
             [Pointer(x), Pointer(w ?? x), Pointer(bi ?? x), Pointer(y), .. splitArg, TokenArg(x)],

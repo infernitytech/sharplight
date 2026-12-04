@@ -1132,7 +1132,9 @@ internal sealed partial class GraphLowerer
             p.Macros["X_BLOCKS"] = "1";
         }
 
-        var split = QuantizedActivations(MatMulLabel(p), [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, p.K, MatvecMaxRows + 1,
+        // The GEMM's rows start above the matvecs and, on the tensor-operation form (#1318), above the two-tile matvec_mma, which reads
+        // the f32 rows (#1384): a norm skipping its f32 rows must see this reader take the split rows only from there.
+        var split = QuantizedActivations(MatMulLabel(p), [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, p.K, WideFewRowMmaRows(p) + 1,
             p.X.Shape[0] * p.RowsPerLead, code);
         var y = epilogue?.Output ?? p.Y;
         blockStore = ProducerBlockSplitCopy(p, epilogue?.OutputValue ?? p.Node.Output, y);
