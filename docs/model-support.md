@@ -3094,8 +3094,15 @@ the next partial) and `Final` (confirmed text, appended; texts carry their leadi
   last confirmed word), moved to where the hypothesis repeats the last confirmed words (up to three, a single word also as another form like "asked" for
   "ask"; nearest first, within two words or 3 s, since times estimated from text length drift), and words just after the boundary that repeat the confirmed
   tail are skipped (as whisper_streaming). Agreement, the partial text and cuts only use the unconfirmed rest; once a cut removes all confirmed words, the
-  cut is the boundary. Once the pending audio is longer than half of `MaxPendingAudio`, it is cut at the end of the last fully confirmed segment (or between
-  confirmed words when the model gives word times); beyond `MaxPendingAudio` everything but its last segment is confirmed as it stands. A pass that takes
+  cut is the boundary. Once the pending audio is longer than half of `MaxPendingAudio`, it is cut before the confirmed end, keeping confirmed audio as context
+  (#1460): at the quietest 0.1 s of the stretch 2-5 s before the end of the last confirmed word (a pause if there is one), so the next pass never starts after
+  the confirmed end nor mid-speech — Parakeet drops the first words of a window that starts inside speech or returns nothing for it (transformers too) — and
+  alignment drops the repeated words. Beyond `MaxPendingAudio` everything but its last segment is confirmed as it stands. Audio after the last word is dropped
+  as silence (keeping the newest 2 s) only when two passes in a row heard nothing new over more than 5 s and no 0.1 s of it reaches a quarter of the level
+  of the speech heard so far: one empty pass is no proof of silence. An empty last pass keeps the hypothesis before it. Confirmed pieces are joined with a
+  space where neither side has one (none between characters of unspaced scripts: Chinese, Japanese, Thai, ...), and the first word of a pass (decoded
+  without left context) loses a capital the decoder gave it as a sentence start unless the confirmed text ended a sentence ("so that measure", not
+  "so thatMeasure"; words in capitals and one-letter words like "I" stay). A pass that takes
   longer than the interval makes the next one take all audio received meanwhile. With `ConditionOnPreviousText` each pass is prompted with the last 200
   characters of confirmed text; a detected language is kept for later passes. Segment-only recognizers spread a segment's time over its words by length.
   Over HTTP (#958): the `/v1/audio/transcriptions` WebSocket (`transcript.partial` / `transcript.final` / `transcript.done` events) and `stream=true` on
@@ -3105,6 +3112,9 @@ the next partial) and `Final` (confirmed text, appended; texts carry their leadi
 | Check | Result |
 |---|---|
 | `LiveTranscriptionTests` (Core.Tests, a scripted recognizer: segmented speech with and without word times, 60 s without pauses, one agreement pass, conversion, source failure; confirmed words heard later split in two or merged with a neighbour, at the start and right behind the confirmed text, with and without word times) | transcript = the script's words, each once; passes stay ≤ 24.5 s; most text confirmed while the audio runs |
+| `LiveTranscriptionTests` (#1460: 32 ms buffers; a recognizer that drops the first two words of a pass starting inside speech, with cuts in pauses and inside words; every third pass empty; pass-initial words capitalised without leading space after long pauses; ideographs without spaces) | transcript = the script's words, each once, joined with spaces (none for ideographs), continuations in lower case |
+| Parakeet TDT 0.6b v3 / CTC 0.6b, LibriSpeech + jfk + LibriSpeech (70 s) in 32 ms buffers, joined with pauses or speech into speech, CPU (`LiveReDecodeTests`) | no offline word lost or added (≤ 1 + 1 per 100), ≤ 1 in 12 spelled differently (mr / mister, names), no glued words, no capitalised continuation |
+| 4 LibriSpeech test-clean chapters (2 min each, `LiveReDecodeTests.LongRecordingLiveWer`), 32 ms buffers, CPU | WER vs the reference: TDT offline 1.78 %, live 2.19 % (before #1460 one chapter alone: 15.6 % live vs 0.3 % offline); CTC 1.17 % / 1.65 %; benchmarks/1460.md |
 | whisper.cpp tiny.en / base.en, jfk.wav in 250 ms buffers at 4x real time, CPU (`LiveTranscriptionRealTests`) | the whole recording's words; latency (confirmed − spoken) 1-2 s typical, up to 4 s |
 | base.en, three jfk copies with 1 s of silence between them (35 s, beyond one Whisper window) | the three copies' words, most final updates before the audio ended; at most one word per copy may differ (under machine load passes fall elsewhere, and two of them sometimes agree on "asked" for "ask") |
 | Kyutai stt-1b-en_fr, jfk.wav (24 kHz) in 250 ms buffers, 240 ms steps, CPU (`MoshiSttTests.Live_transcription_gives_the_recordings_words`) | the whole recording's words with identical times (1e-6 s); the first words final at 3 s of audio |

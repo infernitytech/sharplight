@@ -80,6 +80,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   and the conversation WebSocket share `RealtimeAudioSession` (receive loop, PCM input, events, close) and the per-model gate `ClientSlots<TClient>`;
   WebSocket routes are mapped for `GET` and `CONNECT` (HTTP/2 extended CONNECT; a `MapGet` route answers HTTP/2 WebSockets with 405, #929, `AudioWebSocketHttp2Tests`);
   `stream=true` SSE in `AudioApi.StreamAsync`. Tests: Serving.Tests `LiveTranscriptionApiTests`, `AudioApiTests.StreamTrue_*`.
+  Re-decoding cuts (#1460): the next pass keeps 2-5 s of confirmed audio as context, cut at its quietest 0.1 s (`ContextBoundary`); never cut at or after
+  the confirmed end — parakeet-tdt-0.6b-v3 returns nothing (or "I'm not sure if you're not going to be able to do that.") for clean 6-10 s windows that
+  start inside speech, identically in transformers (checked on `ls-121-127105` 29.96 s + 5.88 s), and the old cut-at-the-end plus one-empty-pass-is-silence
+  rule lost whole sentences (15.6 % live WER vs 0.3 % offline). Silence cuts need two quiet passes and audio below a quarter of the speech level. Scripted
+  quirks for such behaviour: `LiveTranscriptionTests.Quirks` (the scripted recognizer reads words as runs of one level, so cuts may fall anywhere).
+  Real-model check: Speech.Tests `LiveReDecodeTests` (Parakeet TDT / CTC on CPU, live = offline words); `LongRecordingLiveWer` on `SHARPLIGHT_LONG_SPEECH`
+  (9031898e6dc8: `~/scratch/1044/long`, 4 chapters). Debug a seam by tracing each pass's start / duration / words in `LiveTranscriptionState.Accept`.
   Nemotron ASR streaming streams natively (#961): graph `encode_stream` (`ConformerEncoder.BuildStream`: per-layer attention-input / depthwise caches as
   inputs and row outputs, kept by `ConformerStreamEncoder`), loop in `FrameSpeechRecognizer.Live.cs`; tests `NemotronAsrLiveTests` (tiny model: artifact
   `models/tiny-random-nemotron-3.5-asr-issue-961.tar.gz` into `~/models/hf`, `tools/make_tiny_nemotron_asr.py`). An offline row count includes a last row
@@ -119,8 +126,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `TaskClientProvider.CreateAsync`. `ISpeechRecognizer`'s default (`SpeechRecognizerWarmUp`) transcribes one second of silence through the
   request path; a recognizer that compiles more per request shape (another window size, beam search) must make the warm-up reach it, and
   wrappers forward `PrepareAsync` (`VoiceActivityDetectingRecognizer`). Check with `RecognizerWarmUpTests` (load statistics unchanged by the
-  first transcription; fails with `SHARPLIGHT_TASK_WARMUP=0`). Other task clients (TTS, image generation, embeddings) still compile on
-  their first request.
+  first transcription; fails with `SHARPLIGHT_TASK_WARMUP=0`). #1468 (benchmarks/1468.md) extended it: `ISpeechSynthesizer`'s default
+  (`SpeechSynthesizerWarmUp`) speaks "Hello." with the default voice (models that need a voice from the request reject it before running
+  anything and compile on their first request; the warm-up swallows only those `ArgumentException` / `InvalidOperationException` /
+  `NotSupportedException` rejections), `IVoiceActivityDetector`'s default analyzes one second of silence, and the built-in embedder,
+  reranker, classifier, entity-extractor and span-scorer clients run one tiny input; `VoiceActivityDetectingRecognizer` prepares its
+  detector too. Checks: `SynthesizerWarmUpTests`, `VoiceActivityWarmUpTests`, Embeddings `WarmUpTests`. Image / video generators, vision
+  clients and the visual-document embedder still compile on their first request.
 
 - Graph log-mel front end (#752, model-support section 13 "Host"): `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES`; the default `Auto` is Graph on CUDA, #817, and Metal, #1170; exposed as hosting `audioFeatureExtraction`, CLI `--audio-features`, Studio *Audio features*, #819)
   gives the speech recognizers `GraphLogMelSpectrogram` (`AudioFeatureExtractors.CreateRecognizerFrontEnd`; recognizers dispose it); other
@@ -157,7 +169,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Conformer RelativeAttention on GPU (#1123, docs/benchmarks/1123.md): `GraphLowerer.RelativeAttention.cs` is a tiled flash kernel (64 query rows,
   32-key steps, value heads up to 128); `SHARPLIGHT_RELATTN_TILED=0` falls back to the old per-(row, head) kernel. To profile a transcription on Metal,
   `SHARPLIGHT_MTL_PROFILE=1` collects per-launch times, but `sharplight-transcribe` does not print them: read `IProfiledSegment.ProfileReport()` of the
-  task model's compiled segments (a temporary print at process exit works). Next speech GPU gaps: #1419 (f32 cross K/V), #1420 (1x1 subsampling convs), #1421.
+  task model's compiled segments (a temporary print at process exit works; encoder-decoders print it with `SHARPLIGHT_SPEECH_TIMING=1`). Next speech GPU gaps: #1420 (1x1 subsampling convs), #1421.
+- Cached cross-attention states (#1419, docs/benchmarks/1419.md): `decoder.layers.N.cross_k` / `cross_v` of `cross_attention.cached` encoder-decoders take the KV cache's
+  precision (f16 by default, f32 with f32 KV caches, f16 for block-quantized ones); the GPU lowering reads dense f16 K / V of `Attention` in place (`FullAttentionKv`),
+  anything else is copied to dense f32. Dia / Moshi TTS cross states are still f32.
 - Long-form without timestamp tokens (#1461): `EncoderDecoderSpeechRecognizer` cuts recordings longer than the encoder window with
   `WaveformChunking` (metadata `speech.chunk_seconds` / `chunk_search_seconds` / `chunk_overlap_seconds`; Canary mappings set 30 / 5 / 1, models
   with neither timestamps nor chunk keys get `WaveformChunking.ForWindow`). With an overlap, each chunk's text is held back until the next one is

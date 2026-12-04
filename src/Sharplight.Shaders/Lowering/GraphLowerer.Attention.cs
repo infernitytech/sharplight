@@ -516,8 +516,7 @@ internal sealed partial class GraphLowerer
         bool stridedKv = full && DiagnosticSwitches.AttentionStridedKv && StridedKvReadable(k) && StridedKvReadable(v);
         if (full && !stridedKv)
         {
-            k = AsDenseF32(k, "attn-k");
-            v = AsDenseF32(v, "attn-v");
+            (k, v) = FullAttentionKv(k, v);
         }
 
         var output = Produce(n.Output);
@@ -658,8 +657,7 @@ internal sealed partial class GraphLowerer
         if (stridedKv && (!CanUseFlashAttention(plan) || !EncoderFlash(plan) || MqaAttention(plan) is not null))
         {
             // Another kernel serves this attention: dense K / V rows (the plan's other operands are unchanged).
-            k = AsDenseF32(k, "attn-k");
-            v = AsDenseF32(v, "attn-v");
+            (k, v) = FullAttentionKv(k, v);
             foreach (var key in (string[])["KV_KS0", "KV_KS1", "KV_VS0", "KV_VS1"])
             {
                 macros.Remove(key);
@@ -670,6 +668,15 @@ internal sealed partial class GraphLowerer
 
         return plan;
     }
+
+    /// <summary>
+    /// Dense K / V rows for bidirectional / cross attention: f16 K and V stay f16 (made dense where strided), as the kernels read any KV_FMT
+    /// (an encoder-decoder's cached cross-attention states, #1419); anything else becomes dense f32.
+    /// </summary>
+    private (TensorRef K, TensorRef V) FullAttentionKv(TensorRef k, TensorRef v)
+        => k.Type == DataType.F16 && v.Type == DataType.F16
+            ? (EnsureDense(k, "attn-k"), EnsureDense(v, "attn-v"))
+            : (AsDenseF32(k, "attn-k"), AsDenseF32(v, "attn-v"));
 
     /// <summary>
     /// True when the strided-K/V kernels can read <paramref name="t"/> in place: f32 [T, H, D] with unit element stride, row
