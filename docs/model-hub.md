@@ -79,14 +79,17 @@ suffix). An ambiguous name lists the candidates. `run` and `serve` also accept f
    own. An interrupted single-stream download resumes with an HTTP `Range` request; transient failures (connection drops, timeouts, stalls, 408/429/5xx) are
    retried with exponential backoff and honour `Retry-After`. The finished file is checked against the LFS SHA-256 (or the
    git blob sha1 for small files); a mismatch deletes the partial file and fails.
-4. Convert to `model.slm.pending` with graph optimization on, reopen it with `ModelPackage` to verify it, and
+4. Convert to `model.slm.pending` with graph optimization on and the source's paired models (`ConversionOptions.PairedModels`:
+   Qwen2.5-Omni's talker and token2wav as `model.slm.speech-generator.slm` / `.speech-decoder.slm`, #1511), reopen each with
+   `ModelPackage` to verify it, and
    precompile kernels (code and binary tiers) for the local GPU with `PackageTools.PrecompileAsync`, the code path of
    `sharplight-convert precompile` (`--no-precompile` skips; `--cpu`, `--device`, `--ctx`, `--batch` pick the target).
    The decode, multimodal and vision graphs and the serving batch decoder for the server's default 4 slots are compiled,
    using the per-user artifact store (the stored sets still hold only this model's kernels). A precompile failure is reported
    but does not fail the pull. To precompile for other GPUs without them, use
    `sharplight-convert precompile model.slm --profile NAME` on the stored package.
-5. Register: rename to `model.slm` and write `manifest.json`. A model without a manifest is invisible, so an interrupted
+5. Register: rename to `model.slm` (and the paired packages to `model.speech-generator.slm` / `model.speech-decoder.slm`, so the
+   package importer pairs them with `model.slm` and the stored model keeps its voice) and write `manifest.json`. A model without a manifest is invisible, so an interrupted
    pull never leaves a half-registered model; running the same pull again resumes it.
 6. Delete the downloaded files (`--keep-source` keeps them under `source/`).
 
@@ -141,7 +144,8 @@ their choice as `ModelStoreSettings`. `list` prints the store it reads. Each mod
 | File | Content |
 |---|---|
 | `model.slm` | The package |
-| `manifest.json` | Repository, tag, alias, revision and commit sha, format, model name and architecture (the family the Hub reports, e.g. `qwen3`), package size, source files with sizes and SHA-256, whether they were kept, precompiled artifact sets, pull time |
+| `model.speech-generator.slm`, `model.speech-decoder.slm` | A speaking chat model's own voice (its paired models, docs/model-format.md "Paired models"; listed in the manifest's `pairedPackages`), when the source has them |
+| `manifest.json` | Repository, tag, alias, revision and commit sha, format, model name and architecture (the family the Hub reports, e.g. `qwen3`), package size (with the paired packages), paired packages by role, source files with sizes and SHA-256, whether they were kept, precompiled artifact sets, pull time |
 | `source/` | Downloaded files while pulling, or kept with `--keep-source` |
 
 ## Authentication and network

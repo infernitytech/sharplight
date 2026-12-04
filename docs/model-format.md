@@ -164,7 +164,7 @@ package (#1503): `<folder>/<name>.<role>.slm` beside `<folder>/<name>.slm` (`Mod
 (`speech-generator`, `speech-decoder`) that exist beside a package, so a converted speaking chat model keeps its voice wherever only
 `.slm` is read (the C API). `PackageTools.Convert` writes them with `ConversionOptions.PairedModels` (off by default; callers that move
 the destination afterwards must move the paired packages with it), `sharplight-convert convert` by default (`--no-paired`: the model
-alone). The paired packages take the destination's graph options, not its KV cache type and context length. A failed paired conversion
+alone), and Hub pulls into the model store (`model.speech-generator.slm` / `model.speech-decoder.slm` beside `model.slm`, #1511). The paired packages take the destination's graph options, not its KV cache type and context length. A failed paired conversion
 deletes the packages written by the call. Move, copy or delete the files together; a package named like another's paired package
 (`x.speech-generator.slm`) is paired with `x.slm`.
 
