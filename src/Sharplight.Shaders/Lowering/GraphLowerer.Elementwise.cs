@@ -28,7 +28,15 @@ internal sealed partial class GraphLowerer
     /// Lowers a fused elementwise group (optionally with a row norm of one of its outputs after it, or of one of its
     /// inputs before it) into one generated kernel.
     /// </summary>
-    private void LowerElementwise(List<Node> group, List<Value> outputs, Node? normTail = null, Node? normHead = null)
+    /// <param name="group">The group's nodes.</param>
+    /// <param name="outputs">The group's values stored by the kernel.</param>
+    /// <param name="normTail">The row norm after the group.</param>
+    /// <param name="normHead">The row norm before the group.</param>
+    /// <param name="storedBy">
+    /// For a group of one Add with <paramref name="normTail"/> (#1149, <see cref="LowerResidualMatMul"/>): the batches whose Add output the
+    /// producing GEMM already stored; those run the norm's stored form (<see cref="RowNormStoredForm"/>) over that output.
+    /// </param>
+    private void LowerElementwise(List<Node> group, List<Value> outputs, Node? normTail = null, Node? normHead = null, Func<Bindings, bool>? storedBy = null)
     {
         var shapeValue = group[0].Output.Shape;
         var inputs = new List<TensorRef>();
@@ -138,10 +146,27 @@ internal sealed partial class GraphLowerer
                 : new RowNormHead(headInput!, normHead.Inputs.Length > 1 ? Ref(normHead.Inputs[1]) : null, normHead.Op.Name == "RmsNorm" ? 0 : 1,
                     normHead.Attributes.Get<float>("eps"));
             string prefix = normHead is null ? "" : normHead.Op.Name + "+";
+            RowNormStoredForm? stored = null;
+            if (storedBy is not null)
+            {
+                if (group is not [{ Op.Name: "Add" } add] || normHead is not null || slotSum is not null || loads.Count > 0)
+                {
+                    throw new InvalidOperationException("The stored form of a fused row norm is for a group of one Add.");
+                }
+
+                // The Add's output as one more input: read in the stored batches (its operands are not), not read in the others.
+                int storedInput = inputs.Count;
+                inputs.Add(Ref(add.Output));
+                var operandLoads = Enumerable.Range(0, storedInput).ToDictionary(i => i, _ => "0.0");
+                stored = new RowNormStoredForm([$"float {names[add.Output]} = a{storedInput};"], operandLoads,
+                    new Dictionary<int, string> { [storedInput] = "0.0" }, storedBy);
+            }
+
             EmitRowNormKernel($"{prefix}fused[{label}]+{normTail.Op.Name}", [.. normHead is null ? [] : new[] { normHead }, .. group, normTail], shape,
                 shapeValue.Symbol, inputs, preStmts: statements, normExpr: names[normTail.Inputs[0]], pass1Outputs: outs, postStmts: [],
                 pass2Outputs: [(Produce(normTail.Output), "nrm")], weight, normTail.Op.Name == "RmsNorm" ? 0 : 1, normTail.Attributes.Get<float>("eps"), [normTail.Output],
-                head, SlotSumAlternatives(slotSum, statements, plainStatement, slotSumStatement, bf16SlotSumStatement), Bf16NormInputs(inputIndex, inputs, shape));
+                head, SlotSumAlternatives(slotSum, statements, plainStatement, slotSumStatement, bf16SlotSumStatement), Bf16NormInputs(inputIndex, inputs, shape),
+                stored: stored);
             return;
         }
 
@@ -321,7 +346,7 @@ internal sealed partial class GraphLowerer
         List<string> preStmts, string normExpr, List<(TensorRef Ref, string Expr)> pass1Outputs, List<string> postStmts,
         List<(TensorRef Ref, string Expr)> pass2Outputs, TensorRef? w, int mode, float eps, IReadOnlyList<Value>? pass2Values = null, RowNormHead? head = null,
         List<(List<string> PreStatements, Func<Bindings, bool> Serves)>? alternatives = null, IReadOnlyDictionary<int, long>? bf16Inputs = null,
-        IReadOnlyDictionary<int, string>? customLoads = null)
+        IReadOnlyDictionary<int, string>? customLoads = null, RowNormStoredForm? stored = null)
     {
         pass2Outputs = [.. pass2Outputs];
         int valueOutputs = pass2Outputs.Count;
@@ -350,7 +375,8 @@ internal sealed partial class GraphLowerer
         var splitOutput = fp8Output is null && fp4Output is null && q8Output is null ? AddRowNormSplitOutput(pass2Values, pass2Outputs, valueOutputs, prefill) : null;
         int subgroupRows = RowNormSubgroupRows(rowLength, fp8Output is not null, q8Output is not null || fp4Output is not null || splitOutput is not null);
         int normalThreads = subgroupRows > 0 ? 32 * subgroupRows : RowNormThreadsFor(rowLength);
-        RowNormKernelSource Source(IReadOnlyDictionary<int, string> pass2Guards, int threads, List<string> statements) => new()
+        RowNormKernelSource Source(IReadOnlyDictionary<int, string> pass2Guards, int threads, List<string> statements, IReadOnlyDictionary<int, string>? formLoads,
+            bool skipPass1) => new()
         {
             Threads = threads,
             SubgroupRows = threads == normalThreads ? subgroupRows : 0,
@@ -367,7 +393,9 @@ internal sealed partial class GraphLowerer
             Fp8DenseScaleCapacity = fp8Output is { } dense ? DenseScaleCapacityOf(pass2Outputs[dense].Ref) : 0,
             Q8Output = q8Output,
             Bf16Inputs = bf16Inputs ?? new Dictionary<int, long>(),
-            CustomLoads = customLoads ?? new Dictionary<int, string>(),
+            CustomLoads = formLoads is null ? customLoads ?? new Dictionary<int, string>()
+                : new Dictionary<int, string>((customLoads ?? new Dictionary<int, string>()).Concat(formLoads.Where(l => customLoads?.ContainsKey(l.Key) != true))),
+            SkipPass1Stores = skipPass1,
             Fp4Output = fp4Output is { } fp4Index ? (fp4Index, fp4MinRows) : null,
             Fp4QuadCoding = fp4WideCoding && threads == wideThreads,
             SplitOutput = splitOutput is { } so ? (so.Index, RowNormSplitMinRows, so.Halves) : null,
@@ -390,30 +418,37 @@ internal sealed partial class GraphLowerer
         Func<Bindings, bool> wide = b => wideThreads > 0 && rowCount(b) <= wideMaxRows;
         List<KernelVariant> Variants(IReadOnlyDictionary<int, string> pass2Guards, Func<Bindings, bool> when)
         {
-            // Each alternative serves its batches that no earlier one takes; the rest run the plain statements.
+            // The stored form (#1149) first, then each alternative serves its batches that no earlier one takes; the rest run the plain statements.
             var all = new List<KernelVariant>();
             Func<Bindings, bool> taken = _ => false;
+            if (stored is not null)
+            {
+                all.AddRange(VariantsOf(pass2Guards, b => when(b) && stored.Serves(b), stored.PreStatements, stored.Loads, skipPass1: true));
+                taken = stored.Serves;
+            }
+
             foreach (var (statements, serves) in alternatives ?? [])
             {
                 var before = taken;
-                all.AddRange(VariantsOf(pass2Guards, b => when(b) && !before(b) && serves(b), statements));
+                all.AddRange(VariantsOf(pass2Guards, b => when(b) && !before(b) && serves(b), statements, stored?.PlainLoads));
                 taken = b => before(b) || serves(b);
             }
 
             var anyTaken = taken;
-            all.AddRange(VariantsOf(pass2Guards, b => when(b) && !anyTaken(b), preStmts));
+            all.AddRange(VariantsOf(pass2Guards, b => when(b) && !anyTaken(b), preStmts, stored?.PlainLoads));
             return all;
         }
 
-        List<KernelVariant> VariantsOf(IReadOnlyDictionary<int, string> pass2Guards, Func<Bindings, bool> when, List<string> statements)
+        List<KernelVariant> VariantsOf(IReadOnlyDictionary<int, string> pass2Guards, Func<Bindings, bool> when, List<string> statements,
+            IReadOnlyDictionary<int, string>? formLoads = null, bool skipPass1 = false)
         {
-            var normal = _compiler.Compile("elementwise.slang", Source(pass2Guards, normalThreads, statements).Build(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
+            var normal = _compiler.Compile("elementwise.slang", Source(pass2Guards, normalThreads, statements, formLoads, skipPass1).Build(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
             if (wideThreads == 0)
             {
                 return [new KernelVariant(when, normal, grid)];
             }
 
-            var wideKernel = _compiler.Compile("elementwise.slang", Source(pass2Guards, wideThreads, statements).Build(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
+            var wideKernel = _compiler.Compile("elementwise.slang", Source(pass2Guards, wideThreads, statements, formLoads, skipPass1).Build(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
             return [new KernelVariant(b => when(b) && wide(b), wideKernel, grid), new KernelVariant(b => when(b) && !wide(b), normal, grid)];
         }
 

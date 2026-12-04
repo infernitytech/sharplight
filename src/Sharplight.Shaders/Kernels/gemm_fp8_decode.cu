@@ -30,17 +30,26 @@
 // F8D_DEPTH K blocks of weights (and asks L2 for the next F8D_L2 K blocks of its rows) before griddepcontrol.wait, so the weight
 // stream starts while the launch that writes x still runs.
 //
-// Specialization macros: K, N (all rows with MULTI), Y_STRIDE, DUAL, F8D_EPI2 (DUAL), MULTI, MULTI_O1, MULTI_O2, F8D_NT (token fragments: 1, 2 or 4), F8D_RF, F8D_KS, F8D_RT,
+// F8D_RES (#1149; single matrix): the store adds res[t, n] (rows of Y_STRIDE, the residual stream a following row norm reads):
+// y = res + product, one round-to-nearest f32 add, the Add the row norm's group computed before; y may be res.
+//
+// Specialization macros: K, N (all rows with MULTI), Y_STRIDE, DUAL, F8D_EPI2 (DUAL), MULTI, MULTI_O1, MULTI_O2, F8D_RES, F8D_NT (token fragments: 1, 2 or 4), F8D_RF, F8D_KS, F8D_RT,
 // F8D_DEPTH (K blocks in flight per warp), F8D_L2 (K blocks prefetched to L2 before the wait, 0 for none). Requires
 // K % (128 * F8D_KS) == 0, N % 128 == 0, N % F8D_TILE_ROWS == 0. Grid: x = at most the block tiles.
 #ifndef DUAL
 #define DUAL 0
+#endif
+#ifndef F8D_RES
+#define F8D_RES 0
 #endif
 #ifndef MULTI
 #define MULTI 0
 #endif
 #if MULTI && DUAL
 #error "gemm_fp8_decode: MULTI with DUAL"
+#endif
+#if F8D_RES && (MULTI || DUAL)
+#error "gemm_fp8_decode: F8D_RES with MULTI or DUAL"
 #endif
 #ifndef F8D_NT
 #define F8D_NT 2
@@ -89,6 +98,9 @@ struct F8dParams
     const f8d_u8* w2;
 #endif
     float* y;
+#if F8D_RES
+    const float* res;
+#endif
 #if MULTI
     const f8d_u8* w_1;
 #if MULTI > 2
@@ -418,6 +430,8 @@ extern "C" __global__ void __launch_bounds__(F8D_THREADS) gemm_fp8_decode(F8dPar
                         {
 #if DUAL
                             yb[(f8d_u64)t * ys + n] = F8D_EPI2(acc[f][j][e], acc[f + F8D_OUT_FRAGS][j][e]);
+#elif F8D_RES
+                            yb[(f8d_u64)t * ys + n] = __fadd_rn(p.res[(f8d_u64)t * ys + n], acc[f][j][e]);
 #else
                             yb[(f8d_u64)t * ys + n] = acc[f][j][e];
 #endif

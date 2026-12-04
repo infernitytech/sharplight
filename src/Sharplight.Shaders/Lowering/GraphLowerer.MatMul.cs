@@ -897,8 +897,12 @@ internal sealed partial class GraphLowerer
     /// Lowers weight matmul <paramref name="n"/>. With <paramref name="epilogue"/> (an elementwise group consuming the product), the
     /// split-f16 GEMM and the int-dot matvec apply the group in their store; the other launches write the product and the group runs
     /// as its own launch for the row counts they serve.
+    /// With <paramref name="residualNorm"/> (#1149, <see cref="LowerResidualMatMul"/>; the epilogue is the residual Add of a fused row norm)
+    /// the matmul takes the epilogue only where a hand-written prompt GEMM adds the residual in its store, and no separate epilogue runs:
+    /// it returns the batches whose launches did not apply it (the caller's fused Add + norm reads the product there), or null when no
+    /// launch applies it (the matmul then ran without the epilogue).
     /// </summary>
-    private void LowerMatMul(Node n, MatMulEpilogue? epilogue = null)
+    private Func<Bindings, bool>? LowerMatMul(Node n, MatMulEpilogue? epilogue = null, bool residualNorm = false)
     {
         var x = Ref(n.Inputs[0]);
         var w = Ref(n.Inputs[1]);
@@ -906,17 +910,28 @@ internal sealed partial class GraphLowerer
         {
             // Weight kernels walk K in groups of 8; odd K goes through the general strided matmul (x · Wᵀ).
             LowerBmm(n, Ref(n.Inputs[0]), w, ta: false, tb: true, alpha: 1f);
-            if (epilogue is not null)
+            if (epilogue is not null && !residualNorm)
             {
                 LowerElementwise(epilogue.Group, [epilogue.Output]);
             }
 
-            return;
+            return null;
         }
 
         var plan = PlanMatMul(n, x, w);
         EmitWeightPrefetch(n, plan);
         var outer = _launchCondition;
+        bool mmq = QuantizedActivationsAllowed(n) && UseMmq(plan.W.Type, plan.N, plan.K);
+        bool fp8Gemm = !mmq && UseFp8Gemm(plan.W.Buffer.Weight, plan.W.Type, plan.K);
+        bool fp4Gemm = !mmq && !fp8Gemm && UseNativeFp4Gemm(plan);
+        // #1149: the hand-written f16 or FP8 GEMM that adds the residual rows in its store; without one the matmul runs as before.
+        bool residualF16 = residualNorm && epilogue is not null && !mmq && !fp8Gemm && !fp4Gemm && UseResidualF16Gemm(plan, epilogue);
+        bool residualFp8 = residualNorm && epilogue is not null && fp8Gemm && UseResidualFp8Gemm(plan, epilogue);
+        if (residualNorm && !residualF16 && !residualFp8)
+        {
+            epilogue = null;
+        }
+
         // The split-f16 GEMM applies the epilogue in its store; the f16 tensor-core path in its split-K reduction (the bias / residual of
         // projections at 9-256 rows, whose grids split K), the group's own launch covering the other row counts.
         // Epilogues over int-dot weights (folded for the int-dot matvec's store) run as their own launch on the other paths; f16 / bf16
@@ -927,11 +942,9 @@ internal sealed partial class GraphLowerer
                               && DiagnosticSwitches.GemmHalfActivations && DiagnosticSwitches.SplitKReduceEpilogue;
         var epilogueCode = epilogue is not null && gemmEpilogue && (plan.SplitHalf || reduceEpilogue) ? MatMulEpilogueSource(n, epilogue) : null;
         Func<Bindings, bool> intDotEpilogue = _ => false;
-        bool mmq = QuantizedActivationsAllowed(n) && UseMmq(plan.W.Type, plan.N, plan.K);
-        bool fp8Gemm = !mmq && UseFp8Gemm(plan.W.Buffer.Weight, plan.W.Type, plan.K);
-        bool fp4Gemm = !mmq && !fp8Gemm && UseNativeFp4Gemm(plan);
+        Func<Bindings, bool> residualServed = _ => false;
         bool nativeBias = !mmq && !fp8Gemm && !fp4Gemm && UseNativeBiasGemm(plan, epilogue);
-        bool library = !mmq && !fp8Gemm && !fp4Gemm && (UseLibraryGemm(plan, epilogue is not null) || nativeBias);
+        bool library = !mmq && !fp8Gemm && !fp4Gemm && (UseLibraryGemm(plan, epilogue is not null && !residualF16) || nativeBias);
         // Metal: rows 9-16 on the two-tile few-row MMA kernel (#907), the launches below (no skinny GEMM) from 17.
         long wideMmaRows = WideFewRowMmaRows(plan);
         bool skinny = UseSkinnyGemm(plan) && wideMmaRows == MatvecMaxRows;
@@ -984,7 +997,11 @@ internal sealed partial class GraphLowerer
         {
             var beforeFp8 = _launchCondition;
             _launchCondition = outer;
-            EmitFp8Gemm(plan);
+            if (EmitFp8Gemm(plan, residualFp8 ? epilogue : null) is { } fp8Residual)
+            {
+                residualServed = fp8Residual;
+            }
+
             _launchCondition = b => (beforeFp8?.Invoke(b) ?? true) && plan.RowCount(b) < Fp8GemmMinRows(plan.W.Type, plan.N, plan.K);
         }
         else if (fp4Gemm)
@@ -999,8 +1016,13 @@ internal sealed partial class GraphLowerer
         {
             var beforeLibrary = _launchCondition;
             _launchCondition = outer;
-            EmitLibraryGemm(plan, half, nativeBias ? epilogue : null);
+            EmitLibraryGemm(plan, half, nativeBias ? epilogue : null, residualF16 ? epilogue : null);
             long libraryMin = nativeBias ? NativeBiasGemmMinRows : LibraryGemmMinRows;
+            if (residualF16)
+            {
+                residualServed = b => plan.RowCount(b) >= libraryMin;
+            }
+
             _launchCondition = b => (beforeLibrary?.Invoke(b) ?? true) && plan.RowCount(b) < libraryMin;
         }
 
@@ -1065,23 +1087,36 @@ internal sealed partial class GraphLowerer
             EmitCopy(dense, columns, $"matmul {n.Output.Name} →columns", [n]);
         }
 
+        Func<Bindings, bool>? unapplied = null;
         if (epilogue is not null && epilogueCode is null)
         {
-            LowerSeparateEpilogue(n, epilogue, b => (outer?.Invoke(b) ?? true) && !(nativeBias && plan.RowCount(b) >= NativeBiasGemmMinRows) && !intDotEpilogue(b)
-                && !skinnyEpilogue(b));
+            unapplied = b => (outer?.Invoke(b) ?? true) && !(nativeBias && plan.RowCount(b) >= NativeBiasGemmMinRows) && !intDotEpilogue(b)
+                && !skinnyEpilogue(b) && !residualServed(b);
         }
         else if (epilogue is not null && plan.SplitHalf && wideMmaRows > MatvecMaxRows)
         {
             // The two-tile few-row rows of the split-f16 form on tensor operations: the group's own launch (the GEMM applies it above them).
-            LowerSeparateEpilogue(n, epilogue, b => (outer?.Invoke(b) ?? true) && plan.RowCount(b) > MatvecMaxRows && plan.RowCount(b) <= wideMmaRows);
+            unapplied = b => (outer?.Invoke(b) ?? true) && plan.RowCount(b) > MatvecMaxRows && plan.RowCount(b) <= wideMmaRows;
         }
         else if (epilogue is not null && !plan.SplitHalf)
         {
             // Row counts whose split-K reduction did not apply the group (no K split, or another launch served them: e.g. the fp8
             // GEMM, whose multi-output form writes the products without the bias), nor the hand-written GEMM's bias store.
-            LowerSeparateEpilogue(n, epilogue, b => (outer?.Invoke(b) ?? true) && !(reduced?.Invoke(b) ?? false)
-                && !(nativeBias && plan.RowCount(b) >= NativeBiasGemmMinRows) && !intDotEpilogue(b) && !skinnyEpilogue(b));
+            unapplied = b => (outer?.Invoke(b) ?? true) && !(reduced?.Invoke(b) ?? false)
+                && !(nativeBias && plan.RowCount(b) >= NativeBiasGemmMinRows) && !intDotEpilogue(b) && !skinnyEpilogue(b) && !residualServed(b);
         }
+
+        if (residualNorm)
+        {
+            return epilogue is null ? null : unapplied ?? (_ => false);
+        }
+
+        if (unapplied is not null)
+        {
+            LowerSeparateEpilogue(n, epilogue!, unapplied);
+        }
+
+        return null;
     }
 
     /// <summary>

@@ -21,18 +21,61 @@ internal sealed partial class GraphLowerer
                || type == ShaderTypes.F8E4M3_B128G)
            && k % 128 == 0;
 
-    /// <summary>Emits the E4M3 activation quantization and the fp8 GEMM launches of a planned matmul (see <see cref="UseFp8Gemm"/>).</summary>
-    private void EmitFp8Gemm(MatMulPlan p) => EmitQuantizedGemm(p, "fp8", ActivationCode.Fp8, 128,
-        (tileRows, split) => Lib("gemm_fp8.slang", "gemm_fp8", Fp8GemmMacros(p.W.Type, p.N, p.K, tileRows, split)), tokenTilesFirst: true,
-        native: UseNativeFp8Gemm(p.W.Type, p.N, p.K) ? (quantized, min, max) => DenseScaleCapacityOf(quantized) is > 0 and var xcap
-            ? NativeFp8MemberVariants(p, quantized, xcap, min, max) : null : null,
-        nativeMinRows: NativeFp8MinRows(!_multiGemmOf.ContainsKey(p.Node)),
-        fusedKernel: !Fp8FusedSplitK ? null : (tileRows, split) =>
+    /// <summary>
+    /// Emits the E4M3 activation quantization and the fp8 GEMM launches of a planned matmul (see <see cref="UseFp8Gemm"/>). With
+    /// <paramref name="residual"/> (#1149; the hand-written GEMM must serve, <see cref="UseNativeFp8Gemm"/>) its launches add the
+    /// residual rows of the Add in their store and write the Add's output; returns the batches they serve (null: none).
+    /// </summary>
+    private Func<Bindings, bool>? EmitFp8Gemm(MatMulPlan p, MatMulEpilogue? residual = null)
+    {
+        Func<Bindings, bool>? served = null;
+        EmitQuantizedGemm(p, "fp8", ActivationCode.Fp8, 128,
+            (tileRows, split) => Lib("gemm_fp8.slang", "gemm_fp8", Fp8GemmMacros(p.W.Type, p.N, p.K, tileRows, split)), tokenTilesFirst: true,
+            native: residual is null && UseNativeFp8Gemm(p.W.Type, p.N, p.K) ? (quantized, min, max) => DenseScaleCapacityOf(quantized) is > 0 and var xcap
+                ? NativeFp8MemberVariants(p, quantized, xcap, min, max) : null : null,
+            nativeEmit: residual is null ? null : (quantized, min, max) =>
+            {
+                if (DenseScaleCapacityOf(quantized) is not (> 0 and var xcap))
+                {
+                    return false;
+                }
+
+                EmitNativeFp8Residual(p, residual, quantized, xcap, min, max);
+                served = b => p.RowCount(b) >= min;
+                return true;
+            },
+            nativeMinRows: NativeFp8MinRows(!_multiGemmOf.ContainsKey(p.Node)),
+            fusedKernel: !Fp8FusedSplitK ? null : (tileRows, split) =>
+            {
+                var macros = new Dictionary<string, string>(Fp8GemmMacros(p.W.Type, p.N, p.K, tileRows, split)) { ["SPLITK_FUSED"] = "1" };
+                AddCrossWorkgroupMacros(macros);
+                return Lib("gemm_fp8.slang", "gemm_fp8", macros);
+            });
+        return served;
+    }
+
+    /// <summary>
+    /// The hand-written FP8 GEMM's launches of <paramref name="p"/> for batches of <paramref name="min"/> to <paramref name="max"/> rows with
+    /// the residual Add <paramref name="residual"/> in their store (#1149): every form (decode tiles, streaming decode kernel, prompt tiles,
+    /// tensor-copy tiles and their stream-K walk) reads the residual rows after y and writes the Add's output.
+    /// </summary>
+    private void EmitNativeFp8Residual(MatMulPlan p, MatMulEpilogue residual, TensorRef quantized, long xcap, long min, long max)
+    {
+        var add = residual.Group[0];
+        var res = Ref(ResidualInput(add, p.Node));
+        var y = Produce(residual.Output);
+        bool uniform = UniformFp8ScaleGroups(p.Node.Inputs[1], p.W);
+        bool? streamK = NativeFp8TensorCopies ? false : null;
+        string label = $"{MatMulLabel(p)} fp8 native +residual";
+        KernelArg[] args = [Pointer(quantized), Pointer(p.W), Pointer(y), Pointer(res), TokenArg(p.X, p.RowsPerLead)];
+        Emit(label, [p.Node, add], NativeFp8Variants(p.N, p.K, null, xcap, min, max, p.RowCount, uniform, streamK, residual: true), args,
+            [quantized, p.W, res], [y]);
+        if (streamK is not null)
         {
-            var macros = new Dictionary<string, string>(Fp8GemmMacros(p.W.Type, p.N, p.K, tileRows, split)) { ["SPLITK_FUSED"] = "1" };
-            AddCrossWorkgroupMacros(macros);
-            return Lib("gemm_fp8.slang", "gemm_fp8", macros);
-        });
+            EmitStreamK(label, [p.Node, add], NativeFp8Variants(p.N, p.K, null, xcap, min, max, p.RowCount, uniform, streamK: true, residual: true), args,
+                [quantized, p.W, res], [y], NativeFp8StreamKSlotBytes);
+        }
+    }
 
     /// <summary>
     /// The hand-written FP8 GEMM's launch variants of <paramref name="p"/> on its E4M3 rows <paramref name="quantized"/>; a member of a
