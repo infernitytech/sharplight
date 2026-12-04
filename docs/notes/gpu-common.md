@@ -301,9 +301,21 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   copy from one row (`GemmMinRows` 1; no matvec / int-dot / skinny / int8 GEMM / library / native f16 or K-quant decode GEMM / multi-output
   group; gate / up pairs as two products + their group) with one K split for every row count (`BatchInvariantSplitRows`: the split of 32
   rows; partials reduced in split order). gemm_cm2's per-output sum does not depend on its token tile (one 64-value K block, MMAs chained in
-  K order, ranged f16 rows scaled per row). Not covered: FP8 block-scaled (#1472); NVFP4 dense is row-invariant since #1110.
-  Check with `ServingBatchInvarianceTests` (Families, CUDA; exact, Qwen3-8B-FP4 with bf16 and Q8_0 heads, Qwen3.5-0.8B bf16) and
-  `Fp4BatchInvarianceTests` (K = 4096 past the SM count).
+  K order, ranged f16 rows scaled per row). NVFP4 dense is row-invariant since #1110.
+  Block-scaled FP8 (#1472, `BatchInvariantFp8`, `BatchInvariantGemmForms`): the hand-written FP8 GEMM on quantize_fp8's E4M3 rows from one
+  row (`Fp8GemmMinRows` / native min 1, gate / up on its dual form from one row, no fused matvec / skinny GEMM): every tile form of
+  `gemm_fp8_native.cu` and the plain (not block-scaled) 128-row tiles of `gemm_fp8_tma.cu` sum a K block's MMAs into a fresh accumulator,
+  then one fma by the two scales, so tile height / width, tensor copies, dual and multi-output agree bit for bit. Off under the option:
+  `gemm_fp8_decode.cu` (K split across warps), the generated gemm_fp8 + split-K, stream-K (`NativeFp8StreamK`), the block-scaled UE8M0
+  mode (`Fp8BlockScaled`: weights keep f32 scales, as on devices without it; the 256-row tile needs it), the E4M3 output store of the dual
+  pair (`Fp8StoreMinRows`), the residual add in the prompt tiles' store (#1149 `UseResidualFp8Gemm`), norm-written E4M3 copies (`AddFp8CopyOutput`), bf16 output / delta / conv-v stores that start at a row count
+  (`GemmOutputBf16MinRows` with storeMin > 1, `DeltaOutputBf16MinRows`, `PlanConvValueBf16`). FP8 weights the native GEMM does not take
+  decode on gemm_cm2 (`BatchInvariantMatMul`).
+  The row norm's `ReductionLanes` forms add squares with an explicit `fma` (`RowNormKernelSource.SquareSum`): NVRTC contracted
+  `s += v * v` differently in the 1024- and 256-thread kernels (`fma(v0, v0, v1 * v1)` vs `fma(v1, v1, v0 * v0)`), last-bit apart — any
+  sum that must agree across kernel variants needs explicit fma, not source-level equality.
+  Check with `ServingBatchInvarianceTests` (Families, CUDA; exact, Qwen3-8B-FP4 with bf16 and Q8_0 heads, Qwen3.5-0.8B bf16, Qwen3-8B-FP8
+  up to 40 sequences = 2,040-row prompt steps) and `Fp4BatchInvarianceTests` (K = 4096 past the SM count).
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).
   Speculative (MTP) output equals plain decoding only while row-invariant compiles reproduce the plain single-row
   arithmetic bit for bit. Driver contraction differs per kernel variant and per compiler (NVIDIA Vulkan, RADV and NVRTC

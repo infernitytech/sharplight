@@ -21,7 +21,8 @@
  * Text and retrieval task models (#1490), same device: SHARPLIGHT_SMOKE_COLBERT_MODEL ("multi-vector-embedding"), SHARPLIGHT_SMOKE_SPLADE_MODEL
  * ("sparse-embedding"), SHARPLIGHT_SMOKE_ZERO_SHOT_MODEL ("zero-shot-classification", an NLI model), SHARPLIGHT_SMOKE_NER_MODEL
  * ("token-classification"), SHARPLIGHT_SMOKE_GLINER_MODEL ("entity-extraction"; SHARPLIGHT_SMOKE_GLINER_TINY=1 for random weights),
- * SHARPLIGHT_SMOKE_DECISION_MODEL ("span-scoring"), SHARPLIGHT_SMOKE_FORECAST_MODEL ("time-series").
+ * SHARPLIGHT_SMOKE_DECISION_MODEL ("span-scoring"; also typed decisions, #1497), SHARPLIGHT_SMOKE_DECISION_IMAGE_MODEL ("span-scoring"
+ * with a vision tower, Clef-Flash: span scoring and decisions with images, #1497), SHARPLIGHT_SMOKE_FORECAST_MODEL ("time-series").
  * Generation models (#1488) on SHARPLIGHT_SMOKE_GENERATION_DEVICE (default auto): SHARPLIGHT_SMOKE_IMAGE_MODEL ("image-generation"),
  * SHARPLIGHT_SMOKE_VIDEO_MODEL ("video-generation"), SHARPLIGHT_SMOKE_ENHANCE_MODEL ("video-enhancement"), SHARPLIGHT_SMOKE_MESH_MODEL
  * ("3d-generation").
@@ -3153,6 +3154,55 @@ static void check_text_task_arguments(sharplight_engine *engine, const char *hea
     EXPECT(sharplight_model_score_spans(model, segments, 3, NULL, &spans, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     segments[1].text = NULL;
     EXPECT(sharplight_model_score_spans(model, segments, 3, NULL, &spans, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    segments[1].text = "mobile";
+    /* Images of span scoring (#1497): a media segment may be empty; images must be given when counted, at most 8. */
+    sharplight_prompt_segment media[] = {{"", SHARPLIGHT_SEGMENT_MEDIA, 0}, {"mobile", SHARPLIGHT_SEGMENT_OPTION, 0},
+                                         {"Which team?", SHARPLIGHT_SEGMENT_QUESTION, SHARPLIGHT_QUESTION_CHOICE}};
+    EXPECT(sharplight_model_score_spans(model, media, 3, NULL, &spans, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    sharplight_span_scoring_options span_options = SHARPLIGHT_SPAN_SCORING_OPTIONS_INIT;
+    span_options.image_count = 1;
+    EXPECT(sharplight_model_score_spans(model, segments, 3, &span_options, &spans, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    uint8_t pixel[3] = {1, 2, 3};
+    sharplight_image tiny = make_image(1, 1, SHARPLIGHT_PIXEL_RGB8, pixel);
+    span_options.images = &tiny;
+    span_options.image_count = 9;
+    EXPECT(sharplight_model_score_spans(model, segments, 3, &span_options, &spans, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    span_options.image_count = 1;
+    EXPECT(sharplight_model_score_spans(model, segments, 3, &span_options, &spans, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+
+    /* Typed decisions (#1497). */
+    sharplight_decision_result *decided = (sharplight_decision_result *)1;
+    sharplight_decision_option teams[] = {{"mobile", "The mobile apps"}, {"billing", NULL}};
+    sharplight_decision_question questions[] = {{"team", SHARPLIGHT_QUESTION_CHOICE, 0, "Which team owns the ticket?", teams, 2}};
+    sharplight_decision_options decision_options = SHARPLIGHT_DECISION_OPTIONS_INIT;
+    EXPECT(sharplight_model_decide(model, "The app crashes.", questions, 1, NULL, &decided, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(decided == NULL);
+    EXPECT(sharplight_model_decide(model, NULL, questions, 1, NULL, &decided, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_decide(model, "The app crashes.", questions, 0, NULL, &decided, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_decide(model, "The app crashes.", NULL, 1, NULL, &decided, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    questions[0].kind = 9;
+    EXPECT(sharplight_model_decide(model, "The app crashes.", questions, 1, NULL, &decided, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    questions[0].kind = SHARPLIGHT_QUESTION_CHOICE;
+    questions[0].instructions = NULL;
+    EXPECT(sharplight_model_decide(model, "The app crashes.", questions, 1, NULL, &decided, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    questions[0].instructions = "Which team owns the ticket?";
+    teams[1].key = NULL;
+    EXPECT(sharplight_model_decide(model, "The app crashes.", questions, 1, NULL, &decided, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    teams[1].key = "billing";
+    questions[0].options = NULL;
+    EXPECT(sharplight_model_decide(model, "The app crashes.", questions, 1, NULL, &decided, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    questions[0].options = teams;
+    decision_options.format = 7;
+    EXPECT(sharplight_model_decide(model, "The app crashes.", questions, 1, &decision_options, &decided, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    decision_options.format = SHARPLIGHT_DECISION_FORMAT_MODEL;
+    decision_options.flags = 0x80;
+    EXPECT(sharplight_model_decide(model, "The app crashes.", questions, 1, &decision_options, &decided, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    decision_options.flags = SHARPLIGHT_DECISION_JSON; /* the state is not JSON */
+    EXPECT(sharplight_model_decide(model, "The app crashes.", questions, 1, &decision_options, &decided, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    decision_options.flags = 0;
+    decision_options.image_count = 9;
+    decision_options.images = &tiny;
+    EXPECT(sharplight_model_decide(model, "The app crashes.", questions, 1, &decision_options, &decided, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
 
     float history[8] = {1, 2, 3, 4, 5, 6, 7, 8};
     float short_history[4] = {1, 2, 3, 4};
@@ -3378,6 +3428,8 @@ static void check_entities(sharplight_engine *engine, const char *path) {
     EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
 }
 
+static void check_decisions(sharplight_model *model, int images);
+
 static void check_spans(sharplight_engine *engine, const char *path) {
     char *error;
     sharplight_model *model = load_task_model(engine, path, "span-scoring", NULL);
@@ -3402,6 +3454,128 @@ static void check_spans(sharplight_engine *engine, const char *path) {
 
     /* A question without options is an error. */
     EXPECT(sharplight_model_score_spans(model, segments + 5, 1, NULL, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    check_decisions(model, 0);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+/* Typed decisions (#1497): a choice, a score and a yes/no question; the library writes the model's prompts. */
+static void check_decisions(sharplight_model *model, int images) {
+    char *error;
+    sharplight_task_info *info;
+    EXPECT(sharplight_model_get_task_info(model, &info, &error), SHARPLIGHT_OK);
+    CHECK(((info->flags & SHARPLIGHT_TASK_INFO_SCORES_IMAGES) != 0) == (images > 0));
+    CHECK(info->max_sequence_length > 0);
+    sharplight_free(info);
+
+    sharplight_decision_option teams[] = {{"mobile", "The iOS and Android apps"}, {"billing", "Invoices and payments"}, {"web", NULL}};
+    sharplight_decision_option levels[] = {{NULL, "not urgent"}, {NULL, "soon"}, {NULL, "now"}};
+    sharplight_decision_option yes_no[] = {{"true", "it is a crash"}, {"false", "it is not a crash"}};
+    sharplight_decision_question questions[] = {
+        {"team", SHARPLIGHT_QUESTION_CHOICE, 0, "Which team owns the ticket?", teams, 3},
+        {"urgency", SHARPLIGHT_QUESTION_SCORE, 0, "How urgent is it?", levels, 3},
+        {"crash", SHARPLIGHT_QUESTION_BINARY, 0, "Is it a crash?", yes_no, 2}};
+    uint8_t *pixels = disc_pixels(64, 48, 3);
+    sharplight_image pictures[2] = {make_image(64, 48, SHARPLIGHT_PIXEL_RGB8, pixels), make_image(64, 48, SHARPLIGHT_PIXEL_RGB8, pixels)};
+    sharplight_decision_options options = SHARPLIGHT_DECISION_OPTIONS_INIT;
+    options.images = images > 0 ? pictures : NULL;
+    options.image_count = (size_t)images;
+    sharplight_decision_result *result;
+    EXPECT(sharplight_model_decide(model, "Ticket: the app crashes on start since the last update.", questions, 3, &options, &result, &error),
+           SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_decision_result) && result->answer_size >= sizeof(sharplight_decision_answer));
+    CHECK(result->answer_count == 3 && result->input_tokens > 0);
+    for (size_t i = 0; i < result->answer_count; i++) {
+        const sharplight_decision_answer *answer = sharplight_decision_answer_at(result, i);
+        CHECK(strcmp(answer->id, questions[i].id) == 0 && answer->kind == questions[i].kind);
+        CHECK(answer->option_count == questions[i].option_count && answer->option_keys != NULL && answer->probabilities != NULL);
+        double sum = 0;
+        for (size_t k = 0; k < answer->option_count; k++) {
+            CHECK(answer->option_keys[k] != NULL && answer->probabilities[k] >= 0 && answer->probabilities[k] <= 1);
+            sum += answer->probabilities[k];
+        }
+        CHECK(fabs(sum - 1.0) < 1e-6);
+    }
+    const sharplight_decision_answer *team = sharplight_decision_answer_at(result, 0);
+    const sharplight_decision_answer *urgency = sharplight_decision_answer_at(result, 1);
+    const sharplight_decision_answer *crash = sharplight_decision_answer_at(result, 2);
+    CHECK(team->choice != NULL && !isnan(team->confidence) && isnan(team->score) && isnan(team->probability_true));
+    CHECK(urgency->choice == NULL && urgency->score >= 0 && urgency->score <= 2 && !isnan(urgency->confidence));
+    CHECK(strcmp(urgency->option_keys[0], "0") == 0 && strcmp(urgency->option_keys[2], "2") == 0);
+    CHECK(crash->choice == NULL && crash->probability_true >= 0 && crash->probability_true <= 1 && isnan(crash->score));
+    printf("decisions%s: team %s (confidence %.3f), urgency %.3f, crash p %.3f, %d tokens, %.0f ms\n", images > 0 ? " with images" : "",
+           team->choice, team->confidence, urgency->score, crash->probability_true, result->input_tokens, result->total_ms);
+    sharplight_free(result);
+
+    /* JSON values, as in a /v1/systemone request. */
+    sharplight_decision_option json_teams[] = {{"mobile", "{\"area\":\"apps\"}"}, {"billing", "\"Invoices\""}};
+    sharplight_decision_question json_question = {"team", SHARPLIGHT_QUESTION_CHOICE, 0, "\"Which team owns the ticket?\"", json_teams, 2};
+    options.flags = SHARPLIGHT_DECISION_JSON;
+    EXPECT(sharplight_model_decide(model, "{\"ticket\":\"the app crashes\",\"platform\":\"ios\"}", &json_question, 1, &options, &result, &error),
+           SHARPLIGHT_OK);
+    CHECK(result->answer_count == 1 && sharplight_decision_answer_at(result, 0)->choice != NULL);
+    sharplight_free(result);
+    options.flags = 0;
+
+    /* An invalid request names the question; a duplicate id is one. */
+    questions[1].id = "team";
+    EXPECT(sharplight_model_decide(model, "Ticket.", questions, 2, &options, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    if (images == 0) {
+        /* A model without a vision tower takes no images. */
+        questions[1].id = "urgency";
+        options.images = pictures;
+        options.image_count = 1;
+        EXPECT(sharplight_model_decide(model, "Ticket.", questions, 1, &options, &result, &error), SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+        sharplight_prompt_segment segments[] = {{"<|vision_start|><|image_pad|><|vision_end|>", SHARPLIGHT_SEGMENT_MEDIA, 0},
+                                                {"mobile", SHARPLIGHT_SEGMENT_OPTION, 0},
+                                                {"Which team?", SHARPLIGHT_SEGMENT_QUESTION, SHARPLIGHT_QUESTION_CHOICE}};
+        sharplight_span_scoring_options span_options = SHARPLIGHT_SPAN_SCORING_OPTIONS_INIT;
+        span_options.images = pictures;
+        span_options.image_count = 1;
+        sharplight_span_scoring_result *spans;
+        EXPECT(sharplight_model_score_spans(model, segments, 3, &span_options, &spans, &error), SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+    }
+    free(pixels);
+}
+
+/* Span scoring with images (#1497) on a Clef-Flash model with its vision tower: media segments take the images in order. */
+static void check_image_spans(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "span-scoring", NULL);
+    uint8_t *pixels = disc_pixels(64, 48, 3);
+    uint8_t *gray = (uint8_t *)calloc(64 * 48, 1);
+    CHECK(gray != NULL);
+    sharplight_image pictures[2] = {make_image(64, 48, SHARPLIGHT_PIXEL_RGB8, pixels), make_image(64, 48, SHARPLIGHT_PIXEL_GRAY8, gray)};
+    sharplight_prompt_segment segments[] = {
+        {"State: ", SHARPLIGHT_SEGMENT_TEXT, 0},
+        {"<|vision_start|><|image_pad|><|vision_end|>", SHARPLIGHT_SEGMENT_MEDIA, 0},
+        {"\nWhat is in the picture?", SHARPLIGHT_SEGMENT_QUESTION, SHARPLIGHT_QUESTION_CHOICE},
+        {" a disc", SHARPLIGHT_SEGMENT_OPTION, 0},
+        {" nothing", SHARPLIGHT_SEGMENT_OPTION, 0}};
+    sharplight_span_scoring_options options = SHARPLIGHT_SPAN_SCORING_OPTIONS_INIT;
+    options.images = pictures;
+    options.image_count = 1;
+    sharplight_span_scoring_result *first, *second, *text;
+    EXPECT(sharplight_model_score_spans(model, segments, 5, &options, &first, &error), SHARPLIGHT_OK);
+    CHECK(first->option_count == 2 && first->question_count == 1);
+    options.images = pictures + 1;
+    EXPECT(sharplight_model_score_spans(model, segments, 5, &options, &second, &error), SHARPLIGHT_OK);
+    /* Without the media segment and image: fewer tokens (the image rows count). */
+    sharplight_prompt_segment plain[] = {segments[0], segments[2], segments[3], segments[4]};
+    EXPECT(sharplight_model_score_spans(model, plain, 4, NULL, &text, &error), SHARPLIGHT_OK);
+    CHECK(first->token_count > text->token_count && first->token_count == second->token_count);
+    CHECK(first->scores[0] != second->scores[0] || first->scores[1] != second->scores[1]); /* the image is read */
+    printf("span scoring with an image: scores %.4f %.4f (other image %.4f %.4f), %d tokens (%d without), %.0f ms\n", first->scores[0],
+           first->scores[1], second->scores[0], second->scores[1], first->token_count, text->token_count, first->total_ms);
+    sharplight_free(first);
+    sharplight_free(second);
+    sharplight_free(text);
+    /* A placeholder without its image is an error. */
+    options.image_count = 2;
+    options.images = pictures;
+    EXPECT(sharplight_model_score_spans(model, segments, 5, &options, &first, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    check_decisions(model, 2);
+    free(gray);
+    free(pixels);
     EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
 }
 
@@ -3467,6 +3641,9 @@ static void check_text_tasks(sharplight_engine *engine) {
     }
     if (getenv("SHARPLIGHT_SMOKE_DECISION_MODEL") != NULL) {
         check_spans(engine, getenv("SHARPLIGHT_SMOKE_DECISION_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_DECISION_IMAGE_MODEL") != NULL) {
+        check_image_spans(engine, getenv("SHARPLIGHT_SMOKE_DECISION_IMAGE_MODEL"));
     }
     if (getenv("SHARPLIGHT_SMOKE_FORECAST_MODEL") != NULL) {
         check_forecast(engine, getenv("SHARPLIGHT_SMOKE_FORECAST_MODEL"));

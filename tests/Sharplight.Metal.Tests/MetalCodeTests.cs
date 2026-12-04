@@ -289,6 +289,67 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
+    /// The fused split-K <c>gemm_sg</c> (#1436, splitk.slang <c>SPLITK_FINISH</c>: coherent partial stores, the last workgroup of each
+    /// tile reduces) against the partial launch + <c>splitk_reduce</c> it replaces (taken without <see cref="DeviceFeatures.CoherentDeviceMemory"/>):
+    /// bit-identical over repeated runs (same slice order), on the tensor-operation and the simdgroup-matrix forms, partial token and
+    /// column tiles included. The tensor-operation form fuses only with <c>SHARPLIGHT_GEMM_SG_SPLITK_FUSED=1</c> (slower there, so off by
+    /// default; the switch is read once per process), so its cases skip without it.
+    /// </summary>
+    [Theory]
+    [InlineData(70, true)]
+    [InlineData(70, false)]
+    [InlineData(100, true)]
+    [InlineData(100, false)]
+    public void FusedSplitKSmallMatrixGemmIsBitIdenticalToTheReductionLaunch(int rows, bool tensorOps)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.CoherentDeviceMemory), "The device has no coherent device memory (macOS 15+).");
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.MatrixF16Small), "The device has no simdgroup matrices.");
+        Assert.SkipWhen(tensorOps && !info.Features.Contains(DeviceFeatures.MatrixTensorOps), "The device has no Metal 4 tensor operations on matrix units.");
+        Assert.SkipWhen(tensorOps && Sharplight.Shaders.DiagnosticSwitches.SmallMatrixSplitKFused is not true,
+            "The tensor-operation gemm_sg fuses its split-K reduction only with SHARPLIGHT_GEMM_SG_SPLITK_FUSED=1.");
+        Assert.SkipWhen(Sharplight.Shaders.DiagnosticSwitches.SmallMatrixSplitKFused is false, "SHARPLIGHT_GEMM_SG_SPLITK_FUSED=0 keeps the reduction launch.");
+
+        DeviceOptions Options(bool coherent)
+        {
+            var options = new DeviceOptions();
+            if (!tensorOps)
+            {
+                options.DisabledFeatures.Add(DeviceFeatures.MatrixTensorOps);
+            }
+
+            if (!coherent)
+            {
+                options.DisabledFeatures.Add(DeviceFeatures.CoherentDeviceMemory);
+            }
+
+            return options;
+        }
+
+        var expected = RunMatMuls(provider.OpenDevice(info, Options(false)), rows, 4096, out var expectedSources);
+        Assert.Contains(expectedSources, source => source.Contains("splitk_reduce", StringComparison.Ordinal));
+        for (int run = 0; run < 3; run++)
+        {
+            var actual = RunMatMuls(provider.OpenDevice(info, Options(true)), rows, 4096, out var actualSources);
+            Assert.DoesNotContain(actualSources, source => source.Contains("splitk_reduce", StringComparison.Ordinal));
+            Assert.Contains(actualSources, source => source.Contains("gemm_sg", StringComparison.Ordinal) && source.Contains("coherent(device)", StringComparison.Ordinal));
+            foreach (var name in expected.Keys)
+            {
+                float[] e = expected[name], a = actual[name];
+                Assert.Equal(e.Length, a.Length);
+                for (int i = 0; i < e.Length; i++)
+                {
+                    Assert.True(BitConverter.SingleToInt32Bits(e[i]) == BitConverter.SingleToInt32Bits(a[i]),
+                        $"run {run}, {name}[{i}] (row {i / (e.Length / rows)}): {a[i]} vs {e[i]}");
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// The grouped expert GEMM's tensor-op form (<c>moe_gemm_cm</c> <c>MOE_TM</c>, #855): matmul2d products and a store that scatters
     /// each element to its item row by its tile coordinates, against the 8x8 simdgroup-matrix form, on both item tiles (32 and 64), for
     /// expert widths that are and are not multiples of the 128-row tile and partial item tiles.
