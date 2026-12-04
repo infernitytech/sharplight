@@ -81,7 +81,7 @@ internal sealed class MatMulPlan
     public bool GemmOnly { get; init; }
 
     /// <summary>
-    /// True when gemm_cm2 serves every row count from one row without a K split (batch-invariant serving, #1471,
+    /// True when gemm_cm2 serves every row count from one row with one K split for all row counts (batch-invariant serving, #1471,
     /// <c>GraphLowerer.BatchInvariantMatMul</c>); implies <see cref="GemmOnly"/>.
     /// </summary>
     public bool BatchInvariant { get; init; }
