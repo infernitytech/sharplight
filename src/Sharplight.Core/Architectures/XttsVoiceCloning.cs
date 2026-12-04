@@ -49,7 +49,8 @@ internal sealed class XttsVoiceCloning : IDisposable
     public XttsVoice Clone(AudioBuffer recording, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(recording);
-        var mono = recording.ToMono().Samples;
+        using var monoAudio = recording.ToMono();
+        var mono = monoAudio.Samples;
         var audio22 = AudioResampler.Resample(mono.Span, 1, recording.SampleRate, Rate22);
         audio22 = audio22.AsSpan(0, Math.Min(audio22.Length, _maxSeconds * Rate22)).ToArray();
         for (int i = 0; i < audio22.Length; i++)

@@ -7,7 +7,7 @@ internal sealed class BufferAudioReader : IAudioReader
     private long _position;
 
     /// <summary>Creates a reader over the buffer.</summary>
-    /// <param name="buffer">The decoded audio.</param>
+    /// <param name="buffer">The decoded audio; the reader owns it and disposes it with itself.</param>
     /// <param name="codec">Codec name reported in <see cref="Info"/>.</param>
     public BufferAudioReader(AudioBuffer buffer, string codec)
     {
@@ -41,7 +41,5 @@ internal sealed class BufferAudioReader : IAudioReader
     }
 
     /// <inheritdoc />
-    public void Dispose()
-    {
-    }
+    public void Dispose() => _buffer.Dispose();
 }

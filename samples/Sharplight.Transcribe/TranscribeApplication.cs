@@ -28,7 +28,7 @@ public static class TranscribeApplication
 
         // The CUDA provider is registered after Vulkan, as in the CLI: Vulkan stays the default GPU provider, CUDA runs with --provider cuda.
         using var runtime = new SampleRuntime(services => services.AddCudaProvider());
-        var audio = runtime.Services.GetRequiredService<IAudioFileDecoder>().Decode(settings.AudioPath);
+        using var audio = runtime.Services.GetRequiredService<IAudioFileDecoder>().Decode(settings.AudioPath);
         var provider = settings.UseCpu || settings.ProviderName is null
             ? runtime.SelectProvider(settings.UseCpu)
             : runtime.Providers.TryFind(settings.ProviderName, out var named)

@@ -21,14 +21,14 @@ public interface IAudioEmbedder : ITaskClient
     /// <param name="audio">The audio.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
-    /// <returns>The embedding (<see cref="Dimensions"/> values).</returns>
+    /// <returns>The embedding (<see cref="Dimensions"/> values); it owns pooled memory, the caller disposes it.</returns>
     public Task<AudioEmbeddingResult> EmbedAudioAsync(AudioBuffer audio, AudioEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>Embeds a text into the audio embedding space.</summary>
     /// <param name="text">The text (a caption or a class prompt such as "the sound of a dog barking").</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
-    /// <returns>The embedding (<see cref="Dimensions"/> values).</returns>
+    /// <returns>The embedding (<see cref="Dimensions"/> values); it owns pooled memory, the caller disposes it.</returns>
     public Task<AudioEmbeddingResult> EmbedTextAsync(string text, AudioEmbeddingOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>Scores audio against candidate texts (zero-shot audio tagging).</summary>

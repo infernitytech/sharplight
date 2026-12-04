@@ -26,6 +26,7 @@ public interface IVoicedAudioCodec
     /// <param name="codes">The codes.</param>
     /// <param name="voice">One of <see cref="Voices"/>.</param>
     /// <param name="cancellationToken">Stops decoding.</param>
+    /// <returns>The audio; it owns pooled memory, the caller disposes it.</returns>
     /// <exception cref="ArgumentException">The decoder has no voice <paramref name="voice"/>.</exception>
     public Task<AudioBuffer> DecodeAsync(CodecCodes codes, string voice, CancellationToken cancellationToken = default);
 

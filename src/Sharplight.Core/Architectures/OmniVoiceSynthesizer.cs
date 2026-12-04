@@ -132,7 +132,7 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
         var chunks = GenerateChunks(text, reference, language, instruct, speed, settings, cancellationToken);
         var decoded = chunks.Select(codes => Decode(codes, cancellationToken)).ToList();
         var audio = decoded.Count == 1 ? decoded[0] : OmniVoiceAudio.CrossFade(decoded, SampleRate);
-        return new AudioBuffer(PostProcess(audio, reference?.Rms), SampleRate);
+        return AudioBuffer.CopyOf(PostProcess(audio, reference?.Rms), SampleRate, 1, _model.BufferPool);
     }
 
     /// <inheritdoc/>
@@ -221,7 +221,8 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
     {
         ArgumentNullException.ThrowIfNull(recording);
         ArgumentNullException.ThrowIfNull(transcript);
-        var samples = recording.ConvertTo(SampleRate, 1).Samples.ToArray();
+        using var converted = recording.ConvertTo(SampleRate, 1);
+        var samples = converted.Samples.ToArray();
         double sum = 0;
         foreach (float s in samples)
         {
