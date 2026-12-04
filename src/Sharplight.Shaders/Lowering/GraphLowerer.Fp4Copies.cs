@@ -85,26 +85,30 @@ internal sealed partial class GraphLowerer
            && x.ByteOffset == Ref(root).ByteOffset
             ? (copy.Copy, copy.MinRows) : null;
 
-    /// <summary>Rows from which the dual FP4 GEMM stores FP4 rows (<see cref="Fp4StoreMinRows"/>): its 128-column tiles, above 64 rows.</summary>
-    private const long DefaultFp4StoreMinRows = 65;
+    /// <summary>Smallest step from which the dual FP4 GEMM can store FP4 rows (<see cref="Fp4StoreMinRows"/>): its 128-column tiles, above 64 rows.</summary>
+    private const long Fp4StoreFirstRows = 65;
 
     /// <summary>
     /// The smallest step from which the dual FP4 GEMM of a gate / up pair writing <paramref name="output"/> (f32 rows <paramref name="y"/> of
     /// <paramref name="n"/> values) stores the FP4 activation rows of the FP4 GEMMs reading it (<c>F4_QOUT</c> of gemm_fp4_native.cu, then
     /// <c>fp4_rescale</c>) instead of f32 rows that <c>quantize_fp4</c> converts (#1126). long.MaxValue when that does not apply: a reader is
-    /// not the FP4 GEMM, the value is a segment output, n is no multiple of 256, or <c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0</c>. Only the
-    /// 128-column tiles (above 64 rows) store FP4 rows: there one warp holds a whole 16-value scale group of each of its rows.
+    /// not the FP4 GEMM, the value is a segment output, n is no multiple of 256, or the store is off. Only the 128-column tiles (above 64
+    /// rows) store FP4 rows: there one warp holds a whole 16-value scale group of each of its rows.
+    /// Off by default since #1110 (<c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=65</c> turns it on): the store codes each group against its exact
+    /// scale before the row's global scale is known, <c>quantize_fp4</c> against the rounded E4M3 scale, so the down projection's FP4 rows
+    /// (and every later value of the row) differed between steps above and below 65 rows — a request's prompt alone and batched with
+    /// others' gave different products. The store saved ~1 % of a 2,048-row prompt step (benchmarks §352).
     /// </summary>
     private long Fp4StoreMinRows(Value? output, TensorRef y, long n)
     {
-        long min = DiagnosticSwitches.Fp4StoreMinRows ?? DefaultFp4StoreMinRows;
+        long min = DiagnosticSwitches.Fp4StoreMinRows ?? 0;
         if (min <= 0 || output is null || n % 256 != 0 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || RootOf(output) != output
             || _fp4Copies.ContainsKey(output) || _seg.Outputs.Any(o => RootOf(o) == output) || PrefillCopyCode(output, n)?.Code != ActivationCode.Fp4)
         {
             return long.MaxValue;
         }
 
-        return Math.Max(min, DefaultFp4StoreMinRows);
+        return Math.Max(min, Fp4StoreFirstRows);
     }
 
     /// <summary>Rows per block of <c>fp4_rescale</c> (<see cref="Fp4RescaleKernel"/>).</summary>

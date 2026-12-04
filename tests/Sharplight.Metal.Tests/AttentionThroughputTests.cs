@@ -21,6 +21,7 @@ public sealed class AttentionThroughputTests(ITestOutputHelper output)
         { "depth-anything-v2 518", 1369, 6, 64, true },
         { "whisper-small encoder", 1500, 12, 64, false },
         { "whisper-small encoder", 1500, 12, 64, true },
+        { "whisper-large-v3 encoder", 1500, 20, 64, false },
         { "sam vit-b global 1024", 4096, 12, 64, false },
         { "sam vit-b global 1024", 4096, 12, 64, true },
         { "siglip-so400m 384", 729, 16, 72, false },

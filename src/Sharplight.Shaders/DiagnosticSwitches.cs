@@ -1741,7 +1741,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=n</c>: the dual gate / up FP4 GEMM stores its readers' FP4 activation rows (<c>F4_QOUT</c> of
-    /// gemm_fp4_native.cu and <c>fp4_rescale.cu</c>) from n rows on (0: never; default and minimum 65, the 128-column tiles; #1126).
+    /// gemm_fp4_native.cu and <c>fp4_rescale.cu</c>) from n rows on (0: never; minimum 65, the 128-column tiles; #1126). Off by default since #1110:
+    /// its codes differ from <c>quantize_fp4</c>'s, so steps above and below 65 rows computed a row differently.
     /// </summary>
     public static long? Fp4StoreMinRows { get; } = ReadLong("SHARPLIGHT_FP4_QSTORE_MIN_ROWS");
 
@@ -1781,7 +1782,10 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int? NativeFp4MoeStorePerExpert { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_QSTORE");
 
-    /// <summary><c>SHARPLIGHT_NATIVE_FP4_MIN_ROWS=n</c>: activation rows from which the FP4 GEMM serves NVFP4 matmuls, or null for the default.</summary>
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MIN_ROWS=n</c>: activation rows from which the FP4 GEMM serves dense NVFP4 matmuls, or null for the default
+    /// (1, every row count: batch invariance, #1110; 9 = the integer-dot matvec with 8-bit activations up to 8 rows, as before #1110).
+    /// </summary>
     public static long? NativeFp4MinRows { get; } = ReadLong("SHARPLIGHT_NATIVE_FP4_MIN_ROWS");
 
     /// <summary><c>SHARPLIGHT_NATIVE_FP8_DECODE_BN=n</c>: weight rows per tile of the hand-written FP8 GEMM at decode batches (at most 64 rows), or null for the default (128: no decode form).</summary>

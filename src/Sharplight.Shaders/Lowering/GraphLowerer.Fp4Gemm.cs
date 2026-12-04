@@ -9,10 +9,23 @@ namespace Sharplight.Shaders.Lowering;
 internal sealed partial class GraphLowerer
 {
     /// <summary>
-    /// Activation rows from which the FP4 GEMM (<c>gemm_fp4_native.cu</c>) serves matmuls of NVFP4 weights: right above the integer-dot
-    /// matvec's 8 rows. <c>SHARPLIGHT_NATIVE_FP4_MIN_ROWS</c> overrides it.
+    /// Activation rows from which the FP4 GEMM (<c>gemm_fp4_native.cu</c>) serves matmuls of NVFP4 weights: every row count (#1110). The
+    /// GEMM computes each row bit for bit alike at every row count and tile (its activation rows are quantized per row, K is summed in the
+    /// same order by every tile), so a request's rows come out the same alone and in a batch, as W4A4 servers (vLLM's CUTLASS FP4 GEMM)
+    /// compute them. Until #1110 the integer-dot matvec took 1-8 rows with 8-bit activations (W4A8) and the GEMM 9 rows on with FP4 ones:
+    /// greedy texts of batched requests parted from single-request ones on every prompt (Qwen3-8B-FP4 0-6 of 16 identical).
+    /// <c>SHARPLIGHT_NATIVE_FP4_MIN_ROWS=9</c> restores the matvec below 9 rows (<see cref="NativeFp4TakesAllRows"/>).
     /// </summary>
-    private static long NativeFp4MinRows => DiagnosticSwitches.NativeFp4MinRows ?? 9;
+    private static long NativeFp4MinRows => Math.Max(1, DiagnosticSwitches.NativeFp4MinRows ?? 1);
+
+    /// <summary>
+    /// True when the FP4 GEMM serves every row count of the dense matmul <paramref name="n"/> of <paramref name="type"/> weights with
+    /// reduction length <paramref name="k"/> (<see cref="NativeFp4MinRows"/> 1): the integer-dot matvec and the other few-row paths then
+    /// leave its rows alone (<see cref="UseIntDotMatvec"/>). Expert-indexed products (MatMulId) keep their own few-row paths.
+    /// </summary>
+    private bool NativeFp4TakesAllRows(Node n, DataType type, long k)
+        => NativeFp4MinRows <= 1 && n.Op.Name == "MatMul" && n.Inputs.Length > 1 && UsesNativeFp4(n.Inputs[1].Weight, type)
+           && _opt.MaxSharedMemory >= NativeFp4SharedBytes && k % 256 == 0 && k <= 65536 && QuantizedActivationsAllowed(n);
 
     /// <summary>Dynamic shared memory the FP4 GEMM's largest tile needs (64 x 128 rows of 160 bytes, three stages; with tensor copies 64 bytes of barriers more).</summary>
     private const int NativeFp4SharedBytes = 3 * (64 + 128) * 160;

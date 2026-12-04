@@ -43,6 +43,10 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
     private readonly int _embeddingWidth;
     private float[] _embBuf = [], _maskBuf = [], _mediaBuf = [];
     private int _embRowsDirty;   // rows of _embBuf / _maskBuf / _mediaBuf at the start that may be non-zero
+    // The graphs read embedding rows only where the mask is 1 (MaskedEmbeddingRows, #1336): a step uploads the embedding rows up to its last
+    // media row (_embRowsUsed) instead of all of them, and _embBuf needs no clearing.
+    private readonly bool _gatedEmbeddings;
+    private int _embRowsUsed;
     private readonly KvBlockCache? _pool;          // paged: block tables, pool, content index, recurrent-state snapshots
     private readonly string[] _recurrentStates = [];   // states with a slot row (copied for snapshots)
     private readonly string[] _kvStates = [];          // paged KV caches with one row per token (copied for copy-on-write)
@@ -380,6 +384,9 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
         }
 
         _embeddingWidth = _embeddings is null ? 0 : (int)_embeddings.Shape[-1].Fixed;
+        _gatedEmbeddings = _embeddings is not null && MaskedEmbeddingRows.AreGated(g, _embeddings, _embeddingMask!)
+            && (context is null || !_contextInputs.TryGetValue(_embeddings, out var contextEmbeddings)
+                || (_contextInputs.TryGetValue(_embeddingMask!, out var contextMask) && MaskedEmbeddingRows.AreGated(context.Graph, contextEmbeddings, contextMask)));
         _posAxes = _positions is null ? 0 : _positions.Rank == 1 ? 1 : (int)_positions.Shape[-1].Fixed;
         _textPositionAxes = textPositionAxes;
         SlotCount = slots;
@@ -1193,12 +1200,18 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
         _anyLookahead = false;
         if (_embRowsDirty > 0)
         {
-            // Rows a previous step filled: token rows of this step read zeros there.
-            _embBuf.AsSpan(0, _embRowsDirty * _embeddingWidth).Clear();
+            // Rows a previous step filled: token rows of this step read zeros there (gated graphs never read their embedding rows).
+            if (!_gatedEmbeddings)
+            {
+                _embBuf.AsSpan(0, _embRowsDirty * _embeddingWidth).Clear();
+            }
+
             _maskBuf.AsSpan(0, _embRowsDirty).Clear();
             _mediaBuf.AsSpan(0, Math.Min(_mediaBuf.Length, _embRowsDirty)).Clear();
             _embRowsDirty = 0;
         }
+
+        _embRowsUsed = 0;
 
         Span<bool> seen = stackalloc bool[SlotCount];
         for (int u = 0; u < count; u++)
@@ -1369,6 +1382,7 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
 
             run.Values.Span.CopyTo(_embBuf.AsSpan((first + run.Row) * _embeddingWidth));
             _maskBuf.AsSpan(first + run.Row, rows).Fill(1);
+            _embRowsUsed = Math.Max(_embRowsUsed, first + run.Row + rows);
             _mediaBuf.AsSpan(first + run.Row, rows).Fill(run.MediaWeights ? 1 : 0);
         }
 
@@ -1399,11 +1413,15 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
         }
     }
 
-    /// <summary>Uploads the embedding rows, row mask and media weight mask of a step of <paramref name="rows"/> rows (zero for token rows).</summary>
+    /// <summary>
+    /// Uploads the embedding rows, row mask and media weight mask of a step of <paramref name="rows"/> rows (zero for token rows). A gated graph
+    /// takes the embedding rows up to the step's last media row only: none in a text-only step, where the whole upload was rows × width f32
+    /// zeros (21 MB at 2,048 rows of Gemma 4 E4B, #1336).
+    /// </summary>
     private void UploadEmbeddings(int rows)
     {
         EnsureEmbeddingBuffers();
-        SetStepInput<float>(_embeddings!, _embBuf.AsSpan(0, rows * _embeddingWidth));
+        SetStepInput<float>(_embeddings!, _embBuf.AsSpan(0, (_gatedEmbeddings ? Math.Min(_embRowsUsed, rows) : rows) * _embeddingWidth));
         SetStepInput<float>(_embeddingMask!, _maskBuf.AsSpan(0, rows));
         if (_mediaWeightMask is not null)
         {

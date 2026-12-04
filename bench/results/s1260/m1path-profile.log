@@ -1,0 +1,68 @@
+[speech-timing] request 1173.6 ms
+  Features       5.2 ms     1 runs      5.22 ms/run  device     0.00 ms/run  host    5.22 ms/run
+  Encoder      706.5 ms     1 runs    706.48 ms/run  device   586.01 ms/run  host  120.47 ms/run
+  Prompt        29.3 ms     1 runs     29.34 ms/run  device    12.20 ms/run  host   17.14 ms/run
+  Step         410.3 ms    28 runs     14.65 ms/run  device     2.03 ms/run  host   12.63 ms/run
+  Rows          16.0 ms     1 runs     16.04 ms/run  device     2.03 ms/run  host   14.01 ms/run
+  other          6.2 ms (sampling, timestamp rules, tokenizer, scheduling)
+[speech-timing] encoder segment 0 per launch kind: GPU 586.01 ms
+      142.05 ms  24.2%     32x  matmul encoder.layers.*.ffn_out [5120→1280] q8_0r 
+      134.44 ms  22.9%     32x  matmul matmul_* [1280→5120] q8_0r 
+      110.42 ms  18.8%     32x  attention encoder.layers.*.attn 
+      103.14 ms  17.6%     96x  matmul matmul_* [1280→1280] q8_0r 
+       34.41 ms   5.9%     32x  matmul encoder.layers.*.attn_out [1280→1280] q8_0r 
+       14.99 ms   2.6%     32x  fused[Add,Gelu] 
+       10.71 ms   1.8%     32x  matmul encoder.layers.*.ffn_out [5120→1280] q8_0r x→ranged f16 
+       10.60 ms   1.8%     64x  fused[Add,Add] 
+        6.88 ms   1.2%     64x  fused[Add] 
+        5.00 ms   0.9%      1x  matmul conv1 [3840→1280] f32 
+        4.41 ms   0.8%     64x  layernorm layernorm_* 
+        3.59 ms   0.6%     96x  matmul matmul_* [1280→1280] q8_0r x→ranged f16 
+        1.56 ms   0.3%     32x  matmul encoder.layers.*.attn_out [1280→1280] q8_0r x→ranged f16 
+        1.16 ms   0.2%     32x  matmul matmul_* [1280→5120] q8_0r x→ranged f16 
+        0.96 ms   0.2%      1x  matmul conv0 [384→1280] f32 
+        0.36 ms   0.1%     96x  matmul matmul_* [1280→1280] q8_0r f16 range 
+        0.25 ms   0.0%      1x  conv1d-im2col conv1 
+        0.25 ms   0.0%      1x  fused[Gelu] 
+        0.15 ms   0.0%      1x  fused[Gelu,Add] 
+        0.13 ms   0.0%      1x  conv1d-bias conv0 
+        0.13 ms   0.0%     32x  matmul matmul_* [1280→5120] q8_0r f16 range 
+        0.13 ms   0.0%     32x  matmul encoder.layers.*.ffn_out [5120→1280] q8_0r f16 range 
+        0.12 ms   0.0%     32x  matmul encoder.layers.*.attn_out [1280→1280] q8_0r f16 range 
+        0.07 ms   0.0%      1x  layernorm encoder_output 
+        0.07 ms   0.0%      1x  conv1d-bias conv1 
+        0.02 ms   0.0%      1x  conv1d-im2col conv0 
+        0.01 ms   0.0%      1x  dense_f32:conv1d 
+[speech-timing] decoder segment 0 per launch kind: GPU 71.03 ms
+       14.67 ms  20.7%    112x  attention decoder.layers.*.cross_attn T=1,E=0,R=1
+       13.70 ms  19.3%     28x  matmul logits [1280→51866] q8_0r T=1,E=0,R=1
+        9.71 ms  13.7%    672x  matmul matmul_* [1280→1280] q8_0r T=1,E=0,R=1
+        8.82 ms  12.4%     24x  matmul matmul_* [1280→1280] q8_0r T=1,E=1500,R=1
+        5.85 ms   8.2%    112x  matmul decoder.layers.*.ffn_out [5120→1280] q8_0r T=1,E=0,R=1
+        5.61 ms   7.9%    112x  matmul matmul_* [1280→5120] q8_0r T=1,E=0,R=1
+        1.59 ms   2.2%    112x  matmul decoder.layers.*.cross_attn_out [1280→1280] q8_0r T=1,E=0,R=1
+        1.54 ms   2.2%    112x  matmul decoder.layers.*.attn_out [1280→1280] q8_0r T=1,E=0,R=1
+        1.07 ms   1.5%    336x  layernorm layernorm_* T=1,E=0,R=1
+        0.64 ms   0.9%    112x  attention decoder.layers.*.attn T=1,E=0,R=1
+        0.60 ms   0.8%    476x  fused[Add] T=1,E=0,R=1
+        0.54 ms   0.8%      4x  attention decoder.layers.*.cross_attn T=2,E=0,R=1
+        0.52 ms   0.7%      4x  attention decoder.layers.*.cross_attn T=1,E=1500,R=1
+        0.49 ms   0.7%      1x  matmul logits [1280→51866] q8_0r T=1,E=1500,R=1
+        0.49 ms   0.7%      1x  matmul logits [1280→51866] q8_0r T=2,E=0,R=1
+        0.47 ms   0.7%    336x  fused[Add,Add] T=1,E=0,R=1
+        0.45 ms   0.6%      4x  cache_write decoder.layers.*.cross_k T=1,E=1500,R=1
+        0.42 ms   0.6%      4x  cache_write decoder.layers.*.cross_v T=1,E=1500,R=1
+        0.42 ms   0.6%     17x  fused[Add] T=1,E=1500,R=1
+        0.39 ms   0.5%      8x  matmul matmul_* [1280→1280] q8_0r x→ranged f16 T=1,E=1500,R=1
+        0.36 ms   0.5%    112x  attention decoder.layers.*.cross_attn combine T=1,E=0,R=1
+        0.21 ms   0.3%      4x  matmul matmul_* [1280→5120] q8_0r T=1,E=1500,R=1
+        0.21 ms   0.3%      4x  matmul decoder.layers.*.ffn_out [5120→1280] q8_0r T=1,E=1500,R=1
+        0.20 ms   0.3%      4x  matmul matmul_* [1280→5120] q8_0r fused[Add,Gelu] int-dot T=2,E=0,R=1
+        0.19 ms   0.3%      4x  matmul decoder.layers.*.ffn_out [5120→1280] q8_0r fused[Add,Add] int-dot T=2,E=0,R=1
+        0.17 ms   0.2%    112x  fused[Add,Gelu] T=1,E=0,R=1
+        0.17 ms   0.2%     12x  matmul matmul_* [1280→1280] q8_0r fused[Add] int-dot T=2,E=0,R=1
+        0.16 ms   0.2%    112x  cache_write decoder.layers.*.k_cache T=1,E=0,R=1
+        0.15 ms   0.2%    112x  cache_write decoder.layers.*.v_cache T=1,E=0,R=1
+        0.14 ms   0.2%    112x  cache_write decoder.layers.*.cross_k T=1,E=0,R=1
+Transcribed 11.0 s of audio in 1.174 s (Whisper Large v3 Turbo, language en, run 2 of 2).
+And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.

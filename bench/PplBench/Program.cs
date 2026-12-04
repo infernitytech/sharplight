@@ -1,5 +1,5 @@
 // PplBench <model> --text file.txt [--provider cuda|vulkan|cpu] [--seq 2048] [--chunk 2048] [--tokens 8192] [--dump out.f16 [--dump-seqs 1]]
-//          [--ids out.ids] [--kv-type f16|q8_0|f8e4m3_b32|...] [--exact-q8 0|1] [--score-from N] [--bos 0|1|auto]
+//          [--ids out.ids] [--kv-type f16|q8_0|f8e4m3_b32|...] [--exact-q8 0|1] [--score-from N] [--bos 0|1|auto] [--prefix "<chat turn>"]
 // PplBench --compare a.f16 b.f16 [--vocab V] [--seq S --score-from N]
 // Perplexity of a model on a fixed text through the prompt path: the text's tokens (no special tokens) are cut into sequences of --seq
 // tokens (up to --tokens in all), each a fresh context, fed in steps of --chunk rows with logits for every row (SequenceInput.LogitsRows),
@@ -18,6 +18,10 @@
 // (it scores the second half of each context), so the two PPLs compare (#1251).
 // --bos 1 puts the BOS token before the text and makes it the first token of every sequence, as llama-perplexity does for vocabularies
 // that add a BOS (Gemma: without it the PPL is ~4x llama-perplexity's); auto does so when the tokenizer adds a BOS; 0 (default) never (#1293).
+// --prefix "<text>" (#1375) starts every sequence with these tokens (special tokens parsed, after the BOS), then seq - prefix tokens of the
+// text, so an instruction-tuned model reads the text as its own reply: Gemma 4 26B-A4B scores raw wikitext at PPL ~35,000 (out of
+// distribution, where rounding noise decides) and inside a model turn at ~17. Keep --score-from past the prefix; --ids writes the
+// sequences as fed (prefix included), which hf_logits.py --prefix reads.
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight;
@@ -78,7 +82,25 @@ string text = File.ReadAllText(Opt("--text")!);
 string bosMode = Opt("--bos", "0")!;
 int? bos = bosMode == "1" || (bosMode == "auto" && model.Tokenizer.AddBos) ? model.Tokenizer.BosId : null;
 var textIds = model.Tokenizer.Encode(text, addSpecial: false, parseSpecial: false);
-var all = (bos is { } b0 ? textIds.Prepend(b0) : textIds).Take(maxTokens).ToArray();
+int[] all;
+if (Opt("--prefix") is { } prefixText)
+{
+    // Every sequence: [BOS] prefix, then the next seq - prefix tokens of the text.
+    var prefix = (bos is { } pb ? new[] { pb } : []).Concat(model.Tokenizer.Encode(prefixText, addSpecial: false, parseSpecial: true)).ToArray();
+    int window = seq - prefix.Length;
+    if (window <= 0 || scoreFrom < prefix.Length)
+    {
+        throw new ArgumentException($"--prefix is {prefix.Length} tokens: --seq {seq} must be longer and --score-from {scoreFrom} at least that.");
+    }
+
+    all = [.. Enumerable.Range(0, Math.Min(maxTokens / seq, textIds.Length / window)).SelectMany(s => prefix.Concat(textIds.Skip(s * window).Take(window)))];
+    bos = null;
+}
+else
+{
+    all = (bos is { } b0 ? textIds.Prepend(b0) : textIds).Take(maxTokens).ToArray();
+}
+
 if (Opt("--ids") is { } idsPath)
 {
     File.WriteAllText(idsPath, string.Join(",", all));

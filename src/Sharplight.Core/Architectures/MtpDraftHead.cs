@@ -215,11 +215,11 @@ internal static class MtpDraftHead
             var embedded = b.Gather(table, tokens, "mtp_embd");
             if (mediaWidth > 0)
             {
-                // Media rows: x = tok·(1 − mask) + emb·mask.
+                // Media rows: x = mask ? emb : tok.
                 var emb = b.Input("embeddings", InputRole.Embeddings, DataType.F32, new Shape(T, mediaWidth));
                 var mask = b.Input("embedding_mask", InputRole.EmbeddingMask, DataType.F32, new Shape(T, 1));
                 var media = mediaWidth == hiddenSize ? emb : b.Slice(emb, 1, 0, hiddenSize);
-                embedded = b.Add(b.Mul(embedded, b.Scale(mask, -1f, 1f)), b.Mul(media, mask), "mtp_embd_mixed");
+                embedded = MediaRows.Replace(b, embedded, media, mask, "mtp_embd_mixed");
             }
 
             var e = GatedRmsNorm.Apply(b, embedded, "mtp.embedding_norm.weight", eps, normGateScale, "mtp_embd_norm");

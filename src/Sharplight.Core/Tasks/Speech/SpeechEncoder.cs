@@ -179,6 +179,9 @@ internal sealed class SpeechEncoder : IDisposable
     /// <summary>The output rows of the last window as an array segment (valid until the next <see cref="Encode"/>).</summary>
     public ArraySegment<float> OutputSegment => new(_encoded, 0, Rows * Width);
 
+    /// <summary>The compiled encoder graph (diagnostics: <see cref="SpeechStageTiming"/>).</summary>
+    internal CompiledModel Compiled => _encoder;
+
     /// <summary>Encodes one window.</summary>
     /// <param name="window">Channel-major features [<see cref="Channels"/>, frames].</param>
     /// <param name="frames">The window's frames: <see cref="MaxFrames"/> for fixed-window encoders, <see cref="MinFrames"/> to <see cref="MaxFrames"/> otherwise.</param>

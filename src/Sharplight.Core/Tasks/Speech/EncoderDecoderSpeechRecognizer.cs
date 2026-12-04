@@ -115,6 +115,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
                 throw new InvalidDataException($"The encoder takes {network.FeatureChannels} feature channels, the feature extractor makes {_features.Channels}.");
             }
 
+            long requestStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             var samples = audio.ConvertTo(SampleRate, 1).Samples;
             if (_chunking is not null)
             {
@@ -123,10 +124,11 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
                     yield return segment;
                 }
 
+                await WriteTimingAsync(network, requestStarted).ConfigureAwait(false);
                 yield break;
             }
 
-            var features = await Task.Run(() => _features.Extract(samples.Span), cancellationToken).ConfigureAwait(false);
+            var features = await Task.Run(() => ExtractFeatures(network, samples.Span), cancellationToken).ConfigureAwait(false);
             var state = new RecognitionState(options, samples.Length / _features.HopLength, PromptHistory(options));
             while (state.Seek < state.ContentFrames)
             {
@@ -136,6 +138,8 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
                     yield return segment;
                 }
             }
+
+            await WriteTimingAsync(network, requestStarted).ConfigureAwait(false);
         }
         finally
         {
@@ -169,7 +173,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
         bool first = true;
         foreach (var (start, end) in chunking.Split(samples))
         {
-            var features = await Task.Run(() => _features.Extract(samples.AsSpan(start, end - start)), cancellationToken).ConfigureAwait(false);
+            var features = await Task.Run(() => ExtractFeatures(network, samples.AsSpan(start, end - start)), cancellationToken).ConfigureAwait(false);
             var state = new RecognitionState(options, (end - start) / _features.HopLength, history) { Language = language };
             var offset = TimeSpan.FromSeconds((double)start / SampleRate);
             while (state.Seek < state.ContentFrames)
@@ -191,6 +195,24 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
 
             language = state.Language;
         }
+    }
+
+    /// <summary>Writes the request's stage report to stderr when <c>SHARPLIGHT_SPEECH_TIMING=1</c> (<see cref="SpeechStageTiming"/>).</summary>
+    private static async Task WriteTimingAsync(SpeechEncoderDecoder network, long requestStarted)
+    {
+        if (network.Timing is { } timing)
+        {
+            await Console.Error.WriteAsync(timing.TakeReport(System.Diagnostics.Stopwatch.GetTimestamp() - requestStarted,
+                ("encoder", network.EncoderModel), ("decoder", network.DecoderModel))).ConfigureAwait(false);
+        }
+    }
+
+    private AudioFeatures ExtractFeatures(SpeechEncoderDecoder network, ReadOnlySpan<float> samples)
+    {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var features = _features.Extract(samples);
+        network.Timing?.Add(SpeechStageTiming.Stage.Features, started, null);
+        return features;
     }
 
     private List<int> PromptHistory(SpeechRecognitionOptions options)

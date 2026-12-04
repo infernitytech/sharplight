@@ -139,7 +139,8 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// True when the integer-dot matvec (<c>mmvq.slang</c>, <see cref="DeviceFeatures.IntDot"/>) handles weights of
     /// <paramref name="type"/> with reduction length <paramref name="k"/>: q8-quantized activations, int8 dot products. IQ4_XS (#1277)
-    /// runs by 32-value sub-blocks like IQ4_NL, in whole 256-value super-blocks.
+    /// runs by 32-value sub-blocks like IQ4_NL, in whole 256-value super-blocks. Not the dense NVFP4 matmuls whose every row count the FP4
+    /// GEMM serves (<see cref="NativeFp4TakesAllRows"/>, #1110).
     /// </summary>
     /// <remarks>
     /// The matvec reads the quantized activation rows (k + k / 4 bytes) with 16-byte loads; where the target needs aligned vector loads
@@ -149,7 +150,8 @@ internal sealed partial class GraphLowerer
         => QuantizedActivationsAllowed(n) && _opt.Has(DeviceFeatures.IntDot) && _opt.Has(DeviceFeatures.SubgroupOps)
            && (!_opt.AlignedVectorAccess || k % 64 == 0)
            && (k % 256 == 0 && (type == ShaderTypes.Q8_0R || type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || type == DataType.IQ4_XS)
-               || k % 32 == 0 && DiagnosticSwitches.IntDotBlockFormats && s_intDotBlockFormats.Contains(type));
+               || k % 32 == 0 && DiagnosticSwitches.IntDotBlockFormats && s_intDotBlockFormats.Contains(type))
+           && !NativeFp4TakesAllRows(n, type, k);
 
     /// <summary>
     /// True when the integer-dot expert matvec (<c>moe_mmvq</c>) handles the expert products of weights of <paramref name="type"/>: the

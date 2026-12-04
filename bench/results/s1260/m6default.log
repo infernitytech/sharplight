@@ -1,0 +1,135 @@
+13:32  up 20:42, 1 user, load averages: 0.71 2.48 4.60
+r1 base jfk.wav warm_median_s=0.321 encoder_ms=243.80 windows=1 step_ms=2.10 step_device_ms=1.91 step_host_ms=0.18 steps=28
+r1 transcribe.cpp jfk.wav realtime:   24x (455.3 ms for 11.0 s) timings: load=75.83 ms  mel=4.60 ms  encode=384.81 ms  decode=65.86 ms
+r1 base jfk30.wav warm_median_s=0.686 encoder_ms=244.52 windows=2 step_ms=2.11 step_device_ms=1.93 step_host_ms=0.18 steps=76
+r1 transcribe.cpp jfk30.wav realtime:   32x (940.3 ms for 30.0 s) timings: load=72.24 ms  mel=4.63 ms  encode=384.08 ms  decode=551.59 ms
+r2 base jfk.wav warm_median_s=0.322 encoder_ms=245.08 windows=1 step_ms=2.12 step_device_ms=1.93 step_host_ms=0.18 steps=28
+r2 transcribe.cpp jfk.wav realtime:   24x (454.0 ms for 11.0 s) timings: load=73.04 ms  mel=4.58 ms  encode=383.91 ms  decode=65.49 ms
+r2 base jfk30.wav warm_median_s=0.686 encoder_ms=244.57 windows=2 step_ms=2.10 step_device_ms=1.92 step_host_ms=0.18 steps=76
+r2 transcribe.cpp jfk30.wav realtime:   32x (939.7 ms for 30.0 s) timings: load=72.64 ms  mel=4.63 ms  encode=383.45 ms  decode=551.67 ms
+--- best round per cell (warm median s)
+base jfk.wav 0.321
+base jfk30.wav 0.686
+--- profile base jfk.wav: GPU ms per launch kind (profiled, inflated)
+[speech-timing] request 778.7 ms
+  Features       4.8 ms     1 runs      4.79 ms/run  device     0.00 ms/run  host    4.79 ms/run
+  Encoder      366.9 ms     1 runs    366.94 ms/run  device   246.90 ms/run  host  120.04 ms/run
+  Prompt        21.5 ms     1 runs     21.49 ms/run  device     6.14 ms/run  host   15.35 ms/run
+  Step         362.1 ms    28 runs     12.93 ms/run  device     1.97 ms/run  host   10.96 ms/run
+  Rows          17.2 ms     1 runs     17.22 ms/run  device     2.05 ms/run  host   15.17 ms/run
+  other          6.2 ms (sampling, timestamp rules, tokenizer, scheduling)
+[speech-timing] encoder segment 0 per launch kind: GPU 246.90 ms
+       64.27 ms  26.0%     32x  attention encoder.layers.*.attn 
+       42.46 ms  17.2%     32x  matmul encoder.layers.*.ffn_out [5120→1280] q8_0r 
+       36.34 ms  14.7%     32x  matmul matmul_* [1280→5120] q8_0r 
+       32.82 ms  13.3%     96x  matmul matmul_* [1280→1280] q8_0r 
+       14.80 ms   6.0%     32x  fused[Add,Gelu] 
+       10.74 ms   4.3%     32x  matmul encoder.layers.*.ffn_out [5120→1280] q8_0r x→ranged f16 
+       10.24 ms   4.1%     64x  fused[Add,Add] 
+       10.23 ms   4.1%     32x  matmul encoder.layers.*.attn_out [1280→1280] q8_0r 
+        6.80 ms   2.8%     64x  fused[Add] 
+        5.01 ms   2.0%      1x  matmul conv1 [3840→1280] f32 
+        4.47 ms   1.8%     64x  layernorm layernorm_* 
+        3.45 ms   1.4%     96x  matmul matmul_* [1280→1280] q8_0r x→ranged f16 
+        1.51 ms   0.6%     32x  matmul encoder.layers.*.attn_out [1280→1280] q8_0r x→ranged f16 
+        1.15 ms   0.5%     32x  matmul matmul_* [1280→5120] q8_0r x→ranged f16 
+        0.96 ms   0.4%      1x  matmul conv0 [384→1280] f32 
+        0.35 ms   0.1%     96x  matmul matmul_* [1280→1280] q8_0r f16 range 
+        0.25 ms   0.1%      1x  conv1d-im2col conv1 
+        0.24 ms   0.1%      1x  fused[Gelu] 
+        0.15 ms   0.1%      1x  fused[Gelu,Add] 
+        0.13 ms   0.1%      1x  conv1d-bias conv0 
+        0.13 ms   0.1%     32x  matmul matmul_* [1280→5120] q8_0r f16 range 
+        0.13 ms   0.1%     32x  matmul encoder.layers.*.ffn_out [5120→1280] q8_0r f16 range 
+        0.12 ms   0.0%     32x  matmul encoder.layers.*.attn_out [1280→1280] q8_0r f16 range 
+        0.07 ms   0.0%      1x  layernorm encoder_output 
+        0.07 ms   0.0%      1x  conv1d-bias conv1 
+        0.02 ms   0.0%      1x  conv1d-im2col conv0 
+        0.01 ms   0.0%      1x  dense_f32:conv1d 
+[speech-timing] decoder segment 0 per launch kind: GPU 63.28 ms
+       14.99 ms  23.7%    112x  attention decoder.layers.*.cross_attn T=1,E=0,R=1
+       13.23 ms  20.9%     28x  matmul logits [1280→51866] q8_0r T=1,E=0,R=1
+        5.44 ms   8.6%    112x  matmul decoder.layers.*.ffn_out [5120→1280] q8_0r T=1,E=0,R=1
+        5.42 ms   8.6%    112x  matmul matmul_* [1280→5120] q8_0r T=1,E=0,R=1
+        5.02 ms   7.9%    336x  matmul matmul_* [1280→1280] q8_0r T=1,E=0,R=1
+        2.82 ms   4.5%    112x  matmul multi [1280→1280+1280] q8_0r +bias matvec_sk T=1,E=0,R=1
+        2.73 ms   4.3%     12x  matmul matmul_* [1280→1280] q8_0r T=1,E=1500,R=1
+        1.50 ms   2.4%    112x  matmul matmul_* [1280→1280] q8_0r +bias T=1,E=0,R=1
+        1.48 ms   2.3%    112x  matmul decoder.layers.*.cross_attn_out [1280→1280] q8_0r T=1,E=0,R=1
+        1.48 ms   2.3%    112x  matmul decoder.layers.*.attn_out [1280→1280] q8_0r T=1,E=0,R=1
+        1.08 ms   1.7%    336x  layernorm layernorm_* T=1,E=0,R=1
+        0.66 ms   1.0%    112x  attention decoder.layers.*.attn T=1,E=0,R=1
+        0.55 ms   0.9%      4x  attention decoder.layers.*.cross_attn T=2,E=0,R=1
+        0.51 ms   0.8%      4x  attention decoder.layers.*.cross_attn T=1,E=1500,R=1
+        0.47 ms   0.7%      1x  matmul logits [1280→51866] q8_0r T=1,E=1500,R=1
+        0.47 ms   0.7%      1x  matmul logits [1280→51866] q8_0r T=2,E=0,R=1
+        0.47 ms   0.7%    336x  fused[Add,Add] T=1,E=0,R=1
+        0.44 ms   0.7%      4x  cache_write decoder.layers.*.cross_k T=1,E=1500,R=1
+        0.43 ms   0.7%      5x  fused[Add] T=1,E=1500,R=1
+        0.43 ms   0.7%      4x  cache_write decoder.layers.*.cross_v T=1,E=1500,R=1
+        0.36 ms   0.6%    112x  attention decoder.layers.*.cross_attn combine T=1,E=0,R=1
+        0.34 ms   0.5%      8x  matmul matmul_* [1280→1280] q8_0r x→ranged f16 T=1,E=1500,R=1
+        0.20 ms   0.3%      4x  matmul matmul_* [1280→5120] q8_0r fused[Add,Gelu] int-dot T=2,E=0,R=1
+        0.20 ms   0.3%      4x  matmul decoder.layers.*.ffn_out [5120→1280] q8_0r fused[Add,Add] int-dot T=2,E=0,R=1
+--- profile base jfk30.wav: GPU ms per launch kind (profiled, inflated)
+[speech-timing] request 1825.6 ms
+  Features       5.4 ms     1 runs      5.39 ms/run  device     0.00 ms/run  host    5.39 ms/run
+  Encoder      731.2 ms     2 runs    365.59 ms/run  device   247.58 ms/run  host  118.01 ms/run
+  Prompt        43.1 ms     2 runs     21.55 ms/run  device     6.18 ms/run  host   15.37 ms/run
+  Step         995.9 ms    76 runs     13.10 ms/run  device     1.95 ms/run  host   11.15 ms/run
+  Rows          33.6 ms     2 runs     16.78 ms/run  device     2.04 ms/run  host   14.74 ms/run
+  other         16.4 ms (sampling, timestamp rules, tokenizer, scheduling)
+[speech-timing] encoder segment 0 per launch kind: GPU 495.16 ms
+      128.90 ms  26.0%     64x  attention encoder.layers.*.attn 
+       85.04 ms  17.2%     64x  matmul encoder.layers.*.ffn_out [5120→1280] q8_0r 
+       72.79 ms  14.7%     64x  matmul matmul_* [1280→5120] q8_0r 
+       65.65 ms  13.3%    192x  matmul matmul_* [1280→1280] q8_0r 
+       29.33 ms   5.9%     64x  fused[Add,Gelu] 
+       21.56 ms   4.4%     64x  matmul encoder.layers.*.ffn_out [5120→1280] q8_0r x→ranged f16 
+       20.70 ms   4.2%    128x  fused[Add,Add] 
+       20.46 ms   4.1%     64x  matmul encoder.layers.*.attn_out [1280→1280] q8_0r 
+       13.67 ms   2.8%    128x  fused[Add] 
+       10.02 ms   2.0%      2x  matmul conv1 [3840→1280] f32 
+        9.07 ms   1.8%    128x  layernorm layernorm_* 
+        7.29 ms   1.5%    192x  matmul matmul_* [1280→1280] q8_0r x→ranged f16 
+        3.07 ms   0.6%     64x  matmul encoder.layers.*.attn_out [1280→1280] q8_0r x→ranged f16 
+        2.34 ms   0.5%     64x  matmul matmul_* [1280→5120] q8_0r x→ranged f16 
+        1.92 ms   0.4%      2x  matmul conv0 [384→1280] f32 
+        0.70 ms   0.1%    192x  matmul matmul_* [1280→1280] q8_0r f16 range 
+        0.51 ms   0.1%      2x  conv1d-im2col conv1 
+        0.48 ms   0.1%      2x  fused[Gelu] 
+        0.30 ms   0.1%      2x  fused[Gelu,Add] 
+        0.26 ms   0.1%      2x  conv1d-bias conv0 
+        0.26 ms   0.1%     64x  matmul matmul_* [1280→5120] q8_0r f16 range 
+        0.25 ms   0.1%     64x  matmul encoder.layers.*.ffn_out [5120→1280] q8_0r f16 range 
+        0.24 ms   0.0%     64x  matmul encoder.layers.*.attn_out [1280→1280] q8_0r f16 range 
+        0.15 ms   0.0%      2x  layernorm encoder_output 
+        0.13 ms   0.0%      2x  conv1d-bias conv1 
+        0.04 ms   0.0%      2x  conv1d-im2col conv0 
+        0.03 ms   0.0%      2x  dense_f32:conv1d 
+[speech-timing] decoder segment 0 per launch kind: GPU 164.85 ms
+       40.17 ms  24.4%    304x  attention decoder.layers.*.cross_attn T=1,E=0,R=1
+       35.85 ms  21.7%     76x  matmul logits [1280→51866] q8_0r T=1,E=0,R=1
+       14.71 ms   8.9%    304x  matmul decoder.layers.*.ffn_out [5120→1280] q8_0r T=1,E=0,R=1
+       14.62 ms   8.9%    304x  matmul matmul_* [1280→5120] q8_0r T=1,E=0,R=1
+       13.47 ms   8.2%    912x  matmul matmul_* [1280→1280] q8_0r T=1,E=0,R=1
+        7.61 ms   4.6%    304x  matmul multi [1280→1280+1280] q8_0r +bias matvec_sk T=1,E=0,R=1
+        5.54 ms   3.4%     24x  matmul matmul_* [1280→1280] q8_0r T=1,E=1500,R=1
+        4.03 ms   2.4%    304x  matmul matmul_* [1280→1280] q8_0r +bias T=1,E=0,R=1
+        3.99 ms   2.4%    304x  matmul decoder.layers.*.cross_attn_out [1280→1280] q8_0r T=1,E=0,R=1
+        3.96 ms   2.4%    304x  matmul decoder.layers.*.attn_out [1280→1280] q8_0r T=1,E=0,R=1
+        2.89 ms   1.8%    912x  layernorm layernorm_* T=1,E=0,R=1
+        1.81 ms   1.1%    304x  attention decoder.layers.*.attn T=1,E=0,R=1
+        1.27 ms   0.8%    912x  fused[Add,Add] T=1,E=0,R=1
+        1.09 ms   0.7%      8x  attention decoder.layers.*.cross_attn T=2,E=0,R=1
+        1.03 ms   0.6%      8x  attention decoder.layers.*.cross_attn T=1,E=1500,R=1
+        0.97 ms   0.6%    304x  attention decoder.layers.*.cross_attn combine T=1,E=0,R=1
+        0.95 ms   0.6%      2x  matmul logits [1280→51866] q8_0r T=1,E=1500,R=1
+        0.94 ms   0.6%      2x  matmul logits [1280→51866] q8_0r T=2,E=0,R=1
+        0.87 ms   0.5%     10x  fused[Add] T=1,E=1500,R=1
+        0.87 ms   0.5%      8x  cache_write decoder.layers.*.cross_k T=1,E=1500,R=1
+        0.85 ms   0.5%      8x  cache_write decoder.layers.*.cross_v T=1,E=1500,R=1
+        0.67 ms   0.4%     16x  matmul matmul_* [1280→1280] q8_0r x→ranged f16 T=1,E=1500,R=1
+        0.46 ms   0.3%    304x  fused[Add,Gelu] T=1,E=0,R=1
+        0.42 ms   0.3%    304x  cache_write decoder.layers.*.k_cache T=1,E=0,R=1
+13:33  up 20:43, 1 user, load averages: 0.89 2.36 4.48

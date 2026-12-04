@@ -61,6 +61,34 @@ public sealed class QuantFormatTests
             atol: (reducedPrecision ? 5e-2 : 2e-3) * scale, rtol: reducedPrecision ? 1e-2 : 1e-3, disabledFeatures: disabled);
     }
 
+    /// <summary>
+    /// Single rows of the grid formats at K &gt;= 1024 (#1298): the split-K matvec (<c>matvec_sk</c>; on Apple10 Metal its sub-block steps,
+    /// <c>MV_IQ_SUB</c>), alone and as the dual gate / up pair with the SiLU·Mul epilogue, against the CPU oracle. K = 2304 is no multiple of
+    /// the 256 sub-blocks a workgroup covers per iteration, N = 37 no multiple of the rows per workgroup.
+    /// </summary>
+    [Theory]
+    [InlineData("iq2_xxs", false)]
+    [InlineData("iq2_xs", false)]
+    [InlineData("iq2_s", false)]
+    [InlineData("iq3_xxs", false)]
+    [InlineData("iq3_s", false)]
+    [InlineData("iq2_xxs", true)]
+    [InlineData("iq2_xs", true)]
+    [InlineData("iq2_s", true)]
+    [InlineData("iq3_xxs", true)]
+    [InlineData("iq3_s", true)]
+    public void SplitKMatVec(string type, bool dual)
+    {
+        Gpu.Require();
+        const int K = 2304;
+        const int N = 37;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        var g = tg.B.MatMul(x, tg.RandW("wg", DataType.Get(type), 1f, N, K));
+        tg.B.Output("y", dual ? tg.B.Mul(tg.B.Silu(g), tg.B.MatMul(x, tg.RandW("wu", DataType.Get(type), 1f, N, K))) : g);
+        Diff.Check($"SplitKMatVec.{type}.{(dual ? "dual" : "single")}", tg.B.Build(), new Step(1, 0, (x, Rnd.ExactInt8(K, 3))), atol: 2e-3, rtol: 1e-3);
+    }
+
     [Theory, MemberData(nameof(Formats))]
     public void Gather(string type)
     {

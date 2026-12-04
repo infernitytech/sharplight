@@ -1,0 +1,6 @@
+before decode_best 11.55 decode_median 11.36 gpu_best 86.31 gpu_median 87.78
+after decode_best 12.76 decode_median 12.67 gpu_best 78.08 gpu_median 78.63
+after decode_best 12.76 decode_median 12.68 gpu_best 78.14 gpu_median 78.55
+before decode_best 11.57 decode_median 11.36 gpu_best 86.14 gpu_median 87.77
+before decode_best 11.76 decode_median 11.44 gpu_best 84.69 gpu_median 87.11
+after decode_best 12.79 decode_median 12.75 gpu_best 77.97 gpu_median 78.14

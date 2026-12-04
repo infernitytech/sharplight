@@ -1,0 +1,7 @@
+12:24:36 serve serve_r1 sharplight qwen3-8b-fp8 try 1
+rc=0
+foreign mean max secs: 0.0 0 58
+12:26:14 serve serve_r1 vllm qwen3-8b-fp8 try 1
+rc=0
+foreign mean max secs: 0.0 0 67
+ALLDONE
