@@ -9,7 +9,6 @@ namespace Sharplight.Architectures;
 /// <c>mimi.streaming()</c>: every causal convolution keeps its last input rows, every transposed convolution its overlap-add tail and every transformer layer its last keys and
 /// values in f32 graph states (zeros after <see cref="Runtime.CompiledModel.ResetState"/>, the package's left zero padding). A state is updated by a
 /// <c>CacheWrite</c> at row <see cref="StateRowScalar"/> (always 0) of rows that depend on the state's readers, so no lowering can move the write before a read.
-/// </summary>
 /// <para>
 /// A graph of several frames per run built with <c>partialRuns</c> (#1435) also runs fewer frames than it is built for: the host sets the valid frames in
 /// <see cref="FrameMaskInput"/> and the rows each state keeps in the <see cref="KeepRowsInput"/> inputs, the padded frames' inputs are zeroed before every transposed
@@ -31,8 +30,6 @@ internal sealed class MimiStream(GraphBuilder b, string prefix, int frames = 1, 
     /// <summary>The prefix of <see cref="KeepRowsInput"/>'s names.</summary>
     public const string KeepRowsPrefix = "keep_rows_";
 
-    private readonly Dictionary<(long Rate, long Rows), Value> _keepRows = [];
-    private Value? _frameMask;
     /// <summary>The runtime scalar of the state writes' first row: always 0 (the states are replaced as a whole).</summary>
     public const string StateRowScalar = "state_row";
 
@@ -42,6 +39,8 @@ internal sealed class MimiStream(GraphBuilder b, string prefix, int frames = 1, 
     /// </summary>
     public const string FreshInput = "fresh";
 
+    private readonly Dictionary<(long Rate, long Rows), Value> _keepRows = [];
+    private Value? _frameMask;
     private Value? _fresh;
 
     /// <summary>
