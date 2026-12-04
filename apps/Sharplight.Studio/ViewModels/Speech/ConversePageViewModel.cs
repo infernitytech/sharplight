@@ -26,6 +26,9 @@ namespace Sharplight.Studio.ViewModels.Speech;
 /// microphone into <see cref="ISpeechConversation.RespondStreamingAsync"/> and plays the model's audio as it arrives, with its text as a running transcript; <i>Stop talking</i>
 /// ends the input and the model listens to <see cref="SpeechConversationOptions.ListenAfter"/> of silence for its reply. <b>Recording</b> sends a chosen or recorded clip
 /// to <see cref="ISpeechConversation.RespondAsync"/>. The page tells when the device cannot keep up with real time (the updates arrive later than the audio they hold).
+/// Chat models that hear recordings and speak in their own voice (<see cref="ModelCapabilities.SpeechConversation"/>: Qwen2.5-Omni, #1193) are offered too: their
+/// conversation is turn-based (the reply starts when the user's audio ends, its times count from there), so live mode answers after <i>Stop talking</i>, measures
+/// the lag from the reply's first audio, and the page offers the model's voices (<see cref="SpeechConversationOptions.Voice"/>).
 /// </summary>
 internal sealed partial class ConversePageViewModel : InferencePageViewModel
 {
@@ -37,6 +40,9 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
 
     /// <summary>The model's text of a run, one line per piece with its time.</summary>
     public const string TranscriptName = "transcript.txt";
+
+    /// <summary>The voice item that asks for the model's default voice.</summary>
+    public const string DefaultVoice = "Model's default";
 
     /// <summary>How far the reply may run behind the conversation before the page says the device cannot keep up (beyond one update's own latency).</summary>
     public static readonly TimeSpan LagTolerance = TimeSpan.FromSeconds(1);
@@ -51,6 +57,9 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
     private string? _replyPath;
     private string _transcriptLines = "";
     private volatile bool _inputEnded;
+    private bool _turnBased;
+    private ILoadedModel? _voicesOf;
+    private int _voiceRefresh;
 
     /// <param name="services">The services.</param>
     /// <param name="navigator">Moves to the library and Discover.</param>
@@ -75,6 +84,19 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
 
     /// <summary>The typed parameter panel (maps to <see cref="SpeechConversationOptions"/>).</summary>
     public ParameterPanelViewModel<SpeechConversationOptions> Panel => (ParameterPanelViewModel<SpeechConversationOptions>)Parameters;
+
+    /// <summary>
+    /// The chosen model is a chat model that holds a turn-based conversation (<see cref="ModelCapabilities.SpeechConversation"/>: Qwen2.5-Omni): it answers after the
+    /// user's audio ends, speaks in one of its voices (<see cref="Voices"/>), and the listen and chunk settings do not apply.
+    /// </summary>
+    public bool IsTurnBased => SelectedModel?.Capabilities.HasFlag(ModelCapabilities.SpeechConversation) == true;
+
+    /// <summary>The voices of a turn-based model (<see cref="DefaultVoice"/> first, then the model's once it is loaded).</summary>
+    public System.Collections.ObjectModel.ObservableCollection<string> Voices { get; } = [DefaultVoice];
+
+    /// <summary>The voice the model answers in (<see cref="DefaultVoice"/>: its own default).</summary>
+    [ObservableProperty]
+    public partial string SelectedVoice { get; set; } = DefaultVoice;
 
     /// <summary>The player of the chosen or recorded clip (Recording mode).</summary>
     public AudioPlayerViewModel InputPlayer { get; }
@@ -182,7 +204,7 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
     public string RecordText => IsRecording ? "Stop recording" : "Record";
 
     /// <summary>Why the run button cannot run, for the hint next to it; empty when it can.</summary>
-    public string RunHint => !HasModel ? "Load a speech-to-speech model first."
+    public string RunHint => !HasModel ? "Load a speech-to-speech model (or a chat model that hears and speaks, such as Qwen2.5-Omni) first."
         : IsLiveMode && !CanRecord ? RecordHint
         : !IsLiveMode && !HasAudio ? "Choose or record a clip first."
         : "";
@@ -235,7 +257,73 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
     }
 
     /// <inheritdoc/>
-    protected override void OnModelChanged(ILoadedModel? model) => OnInputChanged();
+    protected override void OnModelChanged(ILoadedModel? model)
+    {
+        OnPropertyChanged(nameof(IsTurnBased));
+        bool turnBased = IsTurnBased;
+        Panel.SetVisible("listen", !turnBased);
+        Panel.SetVisible("chunk", !turnBased);
+        if (!ReferenceEquals(model, _voicesOf))
+        {
+            _voicesOf = null;
+            _voiceRefresh++;
+            string chosen = SelectedVoice;
+            Voices.Clear();
+            Voices.Add(DefaultVoice);
+            SelectedVoice = DefaultVoice;
+            if (turnBased && model!.State is ResidentState.Ready or ResidentState.Busy)
+            {
+                _ = RefreshVoicesAsync(model, chosen);
+            }
+        }
+
+        OnInputChanged();
+    }
+
+    /// <inheritdoc/>
+    protected override void OnModelStateChanged(ILoadedModel model)
+    {
+        // A turn-based model's voices are listed once it is loaded (listing a sleeping model's voices would load it and its speech models).
+        if (IsTurnBased && _voicesOf is null && model.State is ResidentState.Ready)
+        {
+            _ = RefreshVoicesAsync(model, SelectedVoice);
+        }
+    }
+
+    /// <summary>Lists the voices of a turn-based model, keeping <paramref name="chosen"/> when the model has it.</summary>
+    private async Task RefreshVoicesAsync(ILoadedModel model, string chosen)
+    {
+        _voicesOf = model;
+        int refresh = ++_voiceRefresh;
+        try
+        {
+            var own = await model.GetOwnVoicesAsync(CancellationToken.None);
+            Services.Dispatcher.Post(() =>
+            {
+                if (refresh != _voiceRefresh)
+                {
+                    return;
+                }
+
+                Voices.Clear();
+                Voices.Add(DefaultVoice);
+                foreach (string voice in own.Voices)
+                {
+                    Voices.Add(voice);
+                }
+
+                SelectedVoice = Voices.FirstOrDefault(voice => string.Equals(voice, chosen, StringComparison.OrdinalIgnoreCase)) ?? DefaultVoice;
+            });
+        }
+        catch (Exception error) when (error is NotSupportedException or InvalidOperationException or IOException or OperationCanceledException)
+        {
+            // The voices stay at the default; the model reports a problem when it speaks.
+            if (refresh == _voiceRefresh)
+            {
+                _voicesOf = null;
+            }
+        }
+    }
 
     /// <inheritdoc/>
     protected override void OnBusyChanged()
@@ -248,6 +336,16 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
     protected override void Restore(RunRecord record)
     {
         Panel.Apply(record.Options);
+        if (record.Options.TryGetValue("voice", out var voice))
+        {
+            if (!Voices.Contains(voice))
+            {
+                Voices.Add(voice);
+            }
+
+            SelectedVoice = voice;
+        }
+
         StopPlayback();
         string transcript = Archive.PathOf(record, TranscriptName);
         TranscriptText = record.Preview ?? "";
@@ -338,6 +436,18 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
         var model = SelectedModel!;
         var options = Panel.Options;
         var values = Panel.Snapshot();
+        _turnBased = IsTurnBased;
+        if (_turnBased)
+        {
+            // The picker may clear its choice while its list is rebuilt: no choice is the default voice.
+            string? voice = SelectedVoice is { Length: > 0 } chosen && chosen != DefaultVoice ? chosen : null;
+            options = options with { Voice = voice };
+            if (voice is not null)
+            {
+                values["voice"] = voice;
+            }
+        }
+
         Panel.Persist();
         Notice = "";
         LagWarning = "";
@@ -360,7 +470,8 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
         {
             var audio = _audio!;
             string name = Path.GetFileName(AudioPath);
-            Queue.Enqueue(name, model.Id, context => RespondAsync(model, audio, options, values, name, context));
+            bool turnBased = _turnBased;
+            Queue.Enqueue(name, model.Id, context => RespondAsync(model, audio, options, values, name, turnBased, context));
         }
 
         OnPropertyChanged(nameof(IsBusy));
@@ -374,6 +485,10 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
         _inputEnded = true;
         _liveStream?.Stop();
         IsMicrophoneOpen = false;
+        if (_turnBased && IsLive)
+        {
+            LiveStatus = "The model is answering…";
+        }
     }
 
     private async Task ConverseLiveAsync(ILoadedModel model, SpeechConversationOptions options, Dictionary<string, string> values, RunContext context)
@@ -388,6 +503,10 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
         int heardRate = 24000;
         TimeSpan worstLag = TimeSpan.Zero;
         TimeSpan firstReply = TimeSpan.Zero;
+        TimeSpan inputEnd = TimeSpan.Zero;
+        // A turn-based reply (its first update starts after the user's audio, once the input ended) is measured from its first audio's arrival: the wait for the
+        // answer is "answer after", not lag.
+        TimeSpan? replyOffset = null;
         bool behind = false;
         Task playing = Task.CompletedTask;
         var playback = Channel.CreateUnbounded<AudioBuffer>();
@@ -408,28 +527,34 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
             }
 
             watch.Start();
+            string listening = _turnBased ? "Listening — talk, then press Stop talking for the model's answer." : "Listening — talk to the model.";
             Services.Dispatcher.Post(() =>
             {
                 IsMicrophoneOpen = true;
-                LiveStatus = "Listening — talk to the model.";
+                LiveStatus = listening;
             });
             playing = StartStreamPlayback(playback.Reader);
             context.Report(null, "Listening");
             try
             {
-                await foreach (var update in client.RespondStreamingAsync(Tee(stream.Buffers, heard, rate => heardRate = rate, context.CancellationToken), options, context.CancellationToken).ConfigureAwait(false))
+                var input = Tee(stream.Buffers, heard, rate => heardRate = rate, () => inputEnd = watch.Elapsed, context.CancellationToken);
+                await foreach (var update in client.RespondStreamingAsync(input, options, context.CancellationToken).ConfigureAwait(false))
                 {
                     var arrival = watch.Elapsed;
                     var audioEnd = update.Time + update.Audio.Duration;
-                    if (reply.Count == 0)
+                    if (reply.Count == 0 && words.Count == 0)
                     {
                         firstReply = arrival;
+                        if (_inputEnded && update.Time > TimeSpan.Zero)
+                        {
+                            replyOffset = arrival - update.Time;
+                        }
                     }
 
                     reply.AddRange(update.Audio.ConvertTo(sampleRate, 1).Samples.Span);
                     words.AddRange(update.Words);
                     playback.Writer.TryWrite(update.Audio);
-                    bool late = IsBehind(arrival, audioEnd, chunk, out var lag);
+                    bool late = IsBehind(arrival - (replyOffset ?? TimeSpan.Zero), audioEnd, chunk > update.Audio.Duration ? chunk : update.Audio.Duration, out var lag);
                     if (lag > worstLag)
                     {
                         worstLag = lag;
@@ -477,8 +602,17 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
             ["mode"] = "live",
             ["you"] = AudioFormat.Length(TimeSpan.FromSeconds(heard.Count / (double)heardRate)),
             ["conversation"] = AudioFormat.Length(TimeSpan.FromSeconds(reply.Count / (double)sampleRate)),
-            ["first reply"] = $"{firstReply.TotalSeconds:0.00} s",
         };
+        if (replyOffset is not null)
+        {
+            // Turn-based: how long the model took to answer after the user stopped.
+            metadata["answer after"] = $"{(firstReply - inputEnd).TotalSeconds:0.00} s";
+        }
+        else
+        {
+            metadata["first reply"] = $"{firstReply.TotalSeconds:0.00} s";
+        }
+
         if (behind)
         {
             metadata["behind"] = $"{worstLag.TotalSeconds:0.0} s";
@@ -488,7 +622,8 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
             new AudioBuffer(reply.ToArray(), sampleRate), new AudioBuffer(heard.ToArray(), heardRate), words, playing, context).ConfigureAwait(false);
     }
 
-    private async Task RespondAsync(ILoadedModel model, AudioBuffer audio, SpeechConversationOptions options, Dictionary<string, string> values, string name, RunContext context)
+    private async Task RespondAsync(ILoadedModel model, AudioBuffer audio, SpeechConversationOptions options, Dictionary<string, string> values, string name, bool turnBased,
+        RunContext context)
     {
         var watch = Stopwatch.StartNew();
         RunOutcome outcome = RunOutcome.Completed;
@@ -518,7 +653,15 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
             ["mode"] = "recording",
             ["clip"] = AudioFormat.Length(audio.Duration),
         };
-        if (result is not null)
+        if (result is not null && turnBased)
+        {
+            // Turn-based: the reply follows silence as long as the clip; keep the reply alone.
+            int lead = Math.Min(result.Audio.Samples.Length, (int)Math.Round(audio.Duration.TotalSeconds * result.Audio.SampleRate));
+            result = result with { Audio = new AudioBuffer(result.Audio.Samples[lead..].ToArray(), result.Audio.SampleRate) };
+            metadata["reply"] = AudioFormat.Length(result.Audio.Duration);
+            metadata["speed"] = $"{result.Audio.Duration.TotalSeconds / Math.Max(0.001, seconds):0.00}x real time";
+        }
+        else if (result is not null)
         {
             double conversation = result.Audio.Duration.TotalSeconds;
             metadata["conversation"] = AudioFormat.Length(result.Audio.Duration);
@@ -628,7 +771,7 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
             $"{(int)word.Time.TotalMinutes:00}:{word.Time.Seconds:00}.{word.Time.Milliseconds / 100}\t{word.Text.Trim()}\n")));
 
     /// <summary>Passes the microphone's buffers on and keeps a copy of what the model heard.</summary>
-    private static async IAsyncEnumerable<AudioBuffer> Tee(IAsyncEnumerable<AudioBuffer> buffers, List<float> heard, Action<int> rate,
+    private static async IAsyncEnumerable<AudioBuffer> Tee(IAsyncEnumerable<AudioBuffer> buffers, List<float> heard, Action<int> rate, Action ended,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         await foreach (var buffer in buffers.WithCancellation(cancellationToken).ConfigureAwait(false))
@@ -638,6 +781,8 @@ internal sealed partial class ConversePageViewModel : InferencePageViewModel
             heard.AddRange(mono.Samples.Span);
             yield return buffer;
         }
+
+        ended();
     }
 
     /// <summary>Plays the model's audio back to back on one output stream while it arrives, when the player exists.</summary>
