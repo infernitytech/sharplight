@@ -383,7 +383,8 @@ internal sealed class FlowAudioDiffusionClient : IAudioGenerator, IAudioLatentGe
             }
         }
 
-        var samples = new float[latents.Frames * _samplesPerFrame * Channels];
+        using var samples = AudioBuffer.RentSamples(_model.BufferPool, latents.Frames * _samplesPerFrame, Channels);
+        samples.Span.Clear();
         var latentInput = Input(_decode, AudioGenerationGraphs.LatentInput);
         var noiseInput = Input(_decode, TimedAudioDiffusionGraphs.NoiseInput);
         int window = _decodeFrames;
@@ -413,13 +414,15 @@ internal sealed class FlowAudioDiffusionClient : IAudioGenerator, IAudioLatentGe
             _decode.Run(new RunParameters());
             _decode.GetOutput<float>(AudioGenerationGraphs.AudioOutput, decoded);
             int perFrame = _samplesPerFrame * Channels;
-            decoded.AsSpan(keepFrom * perFrame, (keepTo - keepFrom) * perFrame).CopyTo(samples.AsSpan((start + keepFrom) * perFrame));
+            decoded.AsSpan(keepFrom * perFrame, (keepTo - keepFrom) * perFrame).CopyTo(samples.Span.Slice((start + keepFrom) * perFrame));
         }
 
-        var audio = samples[..(length * Channels)];
-        for (int i = 0; i < audio.Length; i++)
+        var audio = AudioBuffer.RentSamples(_model.BufferPool, length, Channels);
+        var source = samples.Span;
+        var target = audio.Span;
+        for (int i = 0; i < target.Length; i++)
         {
-            audio[i] = Math.Clamp(audio[i], -1f, 1f);
+            target[i] = Math.Clamp(source[i], -1f, 1f);
         }
 
         return new AudioBuffer(audio, SampleRate, Channels);

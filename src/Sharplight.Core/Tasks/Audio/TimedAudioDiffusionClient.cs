@@ -279,10 +279,21 @@ internal sealed class TimedAudioDiffusionClient : IAudioGenerator, IAudioLatentG
     {
         int length = (int)(duration.TotalSeconds * SampleRate);
         int frames = Math.Min(latents.Frames, (length + _samplesPerFrame - 1) / _samplesPerFrame);
-        var decoded = AudioLatentDecoder.Decode(_decode, latents.Values.Span, latents.Frames, frames, LatentChannels, _samplesPerFrame, Channels, _decodeFrames, _decodeOverlap,
-            cancellationToken);
-        var samples = decoded[..(length * Channels)];
-        AudioLatentDecoder.LimitPeak(samples);
+        using var decoded = AudioBuffer.RentSamples(_model.BufferPool, frames * _samplesPerFrame, Channels);
+        AudioLatentDecoder.Decode(_decode, latents.Values.Span, latents.Frames, frames, LatentChannels, _samplesPerFrame, Channels, _decodeFrames, _decodeOverlap,
+            decoded.Span, cancellationToken);
+        var samples = AudioBuffer.RentSamples(_model.BufferPool, length, Channels);
+        try
+        {
+            decoded.Span[..(length * Channels)].CopyTo(samples.Span);
+            AudioLatentDecoder.LimitPeak(samples.Span);
+        }
+        catch
+        {
+            samples.Dispose();
+            throw;
+        }
+
         return new AudioBuffer(samples, SampleRate, Channels);
     }
 }
