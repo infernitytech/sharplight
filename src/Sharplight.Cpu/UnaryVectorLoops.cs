@@ -33,17 +33,64 @@ internal static unsafe class UnaryVectorLoops
         return i;
     }
 
-    /// <summary>The vector part of <see cref="UnaryKind.Erf"/>.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    /// <summary>
+    /// The vector part of <see cref="UnaryKind.Erf"/>: the double-precision rational per lane (<see cref="ScalarMath.ErfV(Vector256{float})"/>).
+    /// On NEON the last values (fewer than four) go through the same lanes on a padded copy, so a value's result does not depend on its
+    /// position (#1446); on x86 they stay with the scalar <see cref="ScalarMath.ErfF"/>.
+    /// </summary>
     public static long Erf(float* x, float* y, long n)
     {
-        long i = 0;
         if (CpuIsa.Use256)
         {
-            for (; i + 8 <= n; i += 8)
+            return Erf256(x, y, n);
+        }
+
+        if (!CpuIsa.UseNeon)
+        {
+            return 0;
+        }
+
+        long i = Erf128(x, y, n);
+        if (i < n)
+        {
+            float* pad = stackalloc float[4];
+            int rest = (int)(n - i);
+            for (int j = 0; j < 4; j++)
             {
-                ScalarMath.ErfV(Vector256.Load(x + i)).Store(y + i);
+                pad[j] = j < rest ? x[i + j] : 0f;
             }
+
+            Erf128(pad, pad, 4);
+            for (int j = 0; j < rest; j++)
+            {
+                y[i + j] = pad[j];
+            }
+        }
+
+        return n;
+    }
+
+    /// <summary>The 8-lane loop of <see cref="Erf"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static long Erf256(float* x, float* y, long n)
+    {
+        long i = 0;
+        for (; i + 8 <= n; i += 8)
+        {
+            ScalarMath.ErfV(Vector256.Load(x + i)).Store(y + i);
+        }
+
+        return i;
+    }
+
+    /// <summary>The 4-lane (NEON) loop of <see cref="Erf"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static long Erf128(float* x, float* y, long n)
+    {
+        long i = 0;
+        for (; i + 4 <= n; i += 4)
+        {
+            ScalarMath.ErfV(Vector128.Load(x + i)).Store(y + i);
         }
 
         return i;
@@ -393,35 +440,96 @@ internal static unsafe class UnaryVectorLoops
         return i;
     }
 
-    /// <summary>The vector part of <see cref="UnaryKind.Gelu"/>.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    /// <summary>
+    /// The vector part of <see cref="UnaryKind.Gelu"/>, 0.5 x (1 + erf(x / √2)) with the f32 erf (<see cref="ScalarMath.ErfFastV(Vector256{float})"/>):
+    /// GELU error below 1e-6 for |x| ≤ 8 (5.9e-7 with the double erf); the double-precision erf cost a vit-base b8 forward ~11 ms in its
+    /// 3072-wide GEMM epilogues (§163). One method per vector width (#1443, #1446). On NEON the last values (fewer than four) go through
+    /// the same lanes on a padded copy, so a value's result does not depend on its position (GEMM epilogues run it per tile row); on x86
+    /// they stay with the scalar double-erf tail of <see cref="ScalarMath.Unary"/>.
+    /// </summary>
     public static long Gelu(float* x, float* y, long n)
     {
-        // erf in f32 (ScalarMath.ErfFastV): GELU error below 1e-6 for |x| ≤ 8 (5.9e-7 with the double erf); the double-precision erf cost a vit-base b8 forward
-        // ~11 ms in its 3072-wide GEMM epilogues (§163).
         long i = 0;
         if (CpuIsa.Use512)
         {
-            var half = Vector512.Create(0.5f);
-            var one = Vector512<float>.One;
-            var r2 = Vector512.Create(0.7071067811865476f);
-            for (; i + 16 <= n; i += 16)
-            {
-                var v = Vector512.Load(x + i);
-                (half * v * (one + ScalarMath.ErfFastV(v * r2))).Store(y + i);
-            }
+            i = Gelu512(x, y, n);
         }
 
         if (CpuIsa.Use256)
         {
-            var half = Vector256.Create(0.5f);
-            var one = Vector256<float>.One;
-            var r2 = Vector256.Create(0.7071067811865476f);
-            for (; i + 8 <= n; i += 8)
+            return Gelu256(x, y, i, n);
+        }
+
+        if (!CpuIsa.UseNeon)
+        {
+            return i;
+        }
+
+        i = Gelu128(x, y, n);
+        if (i < n)
+        {
+            float* pad = stackalloc float[4];
+            int rest = (int)(n - i);
+            for (int j = 0; j < 4; j++)
             {
-                var v = Vector256.Load(x + i);
-                (half * v * (one + ScalarMath.ErfFastV(v * r2))).Store(y + i);
+                pad[j] = j < rest ? x[i + j] : 0f;
             }
+
+            Gelu128(pad, pad, 4);
+            for (int j = 0; j < rest; j++)
+            {
+                y[i + j] = pad[j];
+            }
+        }
+
+        return n;
+    }
+
+    /// <summary>The 16-lane loop of <see cref="Gelu"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static long Gelu512(float* x, float* y, long n)
+    {
+        long i = 0;
+        var half = Vector512.Create(0.5f);
+        var one = Vector512<float>.One;
+        var r2 = Vector512.Create(0.7071067811865476f);
+        for (; i + 16 <= n; i += 16)
+        {
+            var v = Vector512.Load(x + i);
+            (half * v * (one + ScalarMath.ErfFastV(v * r2))).Store(y + i);
+        }
+
+        return i;
+    }
+
+    /// <summary>The 8-lane loop of <see cref="Gelu"/>, from <paramref name="i"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static long Gelu256(float* x, float* y, long i, long n)
+    {
+        var half = Vector256.Create(0.5f);
+        var one = Vector256<float>.One;
+        var r2 = Vector256.Create(0.7071067811865476f);
+        for (; i + 8 <= n; i += 8)
+        {
+            var v = Vector256.Load(x + i);
+            (half * v * (one + ScalarMath.ErfFastV(v * r2))).Store(y + i);
+        }
+
+        return i;
+    }
+
+    /// <summary>The 4-lane (NEON) loop of <see cref="Gelu"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static long Gelu128(float* x, float* y, long n)
+    {
+        long i = 0;
+        var half = Vector128.Create(0.5f);
+        var one = Vector128<float>.One;
+        var r2 = Vector128.Create(0.7071067811865476f);
+        for (; i + 4 <= n; i += 4)
+        {
+            var v = Vector128.Load(x + i);
+            (half * v * (one + ScalarMath.ErfFastV(v * r2))).Store(y + i);
         }
 
         return i;
