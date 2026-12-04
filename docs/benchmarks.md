@@ -39971,3 +39971,102 @@ Correctness (`logits.sh` / `cmp.py`, last-token logits of the 1,700-word prompt)
 
 - The gate's x (the layer output, written by the post-FFN norm + residual add) has no producer-written split rows, so `split_rows`
   takes 6.85 ms per pass (24 x 0.29 ms, memory-bound): #1352.
+
+## 405. Qwen3-30B-A3B-NVFP4 on the RTX PRO 6000 after the 128-row MoE tile fix (#1275, re-measure of §346 after §359): the fixed 2,048-row prompt step is 43.8-44.5 ms GPU (§346's 44.2 ms skipped half the tile's rows; other changes since make up the difference), the 128-row routing tile 1.12x / 1.23x faster than the 32-row one at 64 / 128 items per expert. Prefill 1.04-1.11x of vLLM 0.33 CUTLASS, serving 1.51x / 1.32x at 16 / 64 streams with natural prompts (1.52x / 1.21x on random words). PPL 9.4182 at 2,048-row steps, as on the RTX 5090 (§389) (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-04)
+
+Issue #1275. Machine fedora-blackwell: RTX PRO 6000 Blackwell Max-Q (96 GB, sm_120, 300 W), main at 6025d13c8, the setup of §346 (vLLM 0.33
+with `--linear-backend cutlass --moe-backend cutlass`, `RedHatAI/Qwen3-30B-A3B-NVFP4` from its Hugging Face folder). Raw data and scripts:
+[`bench/results/s1275/`](../bench/results/s1275). Step numbers are BatchBench's GPU-time minimum of the free-running steps, as in §346 / §359.
+
+**Why.** §359 (#1160) found that the grouped FP4 MoE GEMM's 128-row routing tile computed only rows 0-63 since #1107. So every §346 prompt
+step at 512 rows or more, its 128-row tile sweep, and its prefill and serving comparison with vLLM were measured with half the expert work missing.
+
+**Quality** (`ppl.sh`, wikitext-2, `--seq 2048 --tokens 8192`):
+
+| steps of | rule | `SHARPLIGHT_NATIVE_FP4_MOE_TILE=32` | `SHARPLIGHT_NATIVE_F16_NARROW=0` | #1160's merge (88a807a26) |
+|---|---:|---:|---:|---:|
+| 2,048 rows | 9.4182 | 9.4182 | 9.3491 | 9.3491 |
+| 1,024 rows | 9.4182 | | | 9.3491 |
+| 512 rows | 9.3491 | 9.3491 | 9.4182 (`=1`) | |
+
+The routing tile no longer changes the result (the same NLL at 32 and 128 rows). The issue expected 9.35. The 9.4182 is #1283's narrow f16 form
+for the router `[2048 → 128]`, which takes over from 1,024 rows (`git bisect --first-parent`: 545d47863, the merge of #1283; `bisect.log`). §389
+(#1308) already explained this shift on the RTX 5090 as rounding-level, not a precision loss, and the RTX PRO 6000 gives the same two values
+bit for bit. #1349, filed here before §389 was found, is a duplicate of that finding.
+
+**Prompt steps** (GPU ms, 8 slots, two runs; `steps.sh` / `steps.log`, raw profiles in `steps/`; §346 used 64 slots, which gives
+44.32 / 44.51 ms at 2,048 rows here, the same within noise):
+
+| prompt step (items per expert) | §346 (128-row tile broken) | now | RTX 5090 (§359) |
+|---|---:|---:|---:|
+| 8 x 32 (16) | 14.14 | 11.52 / 11.51 | 10.94 |
+| 8 x 48 (24) | 17.84 | 13.74 / 13.79 | 12.59-12.77 |
+| 8 x 64 (32) | 20.23 | 16.08 / 16.11 | 14.40-14.43 |
+| 8 x 128 (64) | 28.09 | 23.89 / 23.82 | 20.83-20.89 |
+| 4 x 256 (64) | 28.35 | 24.24 / 24.30 | |
+| 8 x 256 (128) | 44.23 | 43.94 / 44.18 | 35.19-35.77 |
+
+Every fixed step is at or below §346's broken one. The 128-row tile now does all its rows (2,048 rows: experts 19.4 → 22.4 ms per step in the
+profile, gate/up 12.6 + down 9.9). Other changes since §346 more than paid for that: the dense FP4 GEMMs on the packed NVFP4_GS form
+(`nvfp4p_gs`: q/k/v 78.2 → 57.7 µs, o 66.6 → 50.4 µs per layer) and #1160's persistent 16- / 32-row tiles (8 x 32: 14.14 → 11.52 ms). The
+profile's sum is 44.5-44.7 ms per 2,048-row step against vLLM's 40.95 ms for 1,792 rows (~46.8 per 2,048, §346's vLLM profile, not re-taken).
+Kernel for kernel, the grouped expert GEMMs remain behind CUTLASS (22.4 against ~17.6 ms per 2,048 rows).
+
+**The routing tile on this GPU** (forced by `SHARPLIGHT_NATIVE_FP4_MOE_TILE`; `steps.log`, and `tile512.log` with three interleaved rounds):
+
+| prompt step (items per expert) | 32-row tile | 128-row tile | rule |
+|---|---:|---:|---|
+| 8 x 48 (24) | 13.80-15.67 (profile 15.73-15.79) | 14.52-16.80 (profile 16.87-17.12) | 32 |
+| 8 x 64 (32) | 15.96 / 16.17 (profile 17.59-17.63) | 16.03 / 16.16 (profile 17.95-18.08) | 128 |
+| 8 x 128 (64) | 26.81 | 23.99 | 128 |
+| 8 x 256 (128) | 53.89 | 43.79 | 128 |
+
+The rule holds. At 32 items per expert the two tiles are equal free-running, with the 32-row tile 0.4 ms ahead in the serialized profile
+(within the free-running noise, so no change). From 64 items the 128-row tile wins by 12 % and 23 %.
+
+**Prefill and serving against vLLM** (`vs_vllm.sh`: `bench/s234_gate.sh gap|serve` with §346.2's arguments, then a `NATURAL=1` serve pass):
+
+| | Sharplight | vLLM | ratio | §346 (broken) |
+|---|---|---|---:|---:|
+| pp512 | 22547 | 20342 | **1.11** | 1.08 |
+| pp2048 | 34073 | 32710 | **1.04** | 1.11 |
+| pp8192 | 23946 | 23067 | **1.04** | 1.07 |
+| tg after 512 / at depth 16 | 294 | 125 | 2.35 | 2.36 |
+| tg at depth 8192 | 248 | 118 | 2.09 | 2.10 |
+| serving 16 streams, random words | 2258 / 2142 / 2303 | 1489 / 1488 / 1466 | **1.52** | 1.04 |
+| serving 64 streams, random words | 4586 / 4462 / 4275 | 3668 / 3763 / 3673 | **1.21** | 0.93 |
+| serving 16 streams, natural prompts | 1978 / 1928 / 1959 | 1318 / 1281 / 1300 | **1.51** | |
+| serving 64 streams, natural prompts | 5279 / 5246 / 5293 | 4002 / 3940 / 4028 | **1.32** | |
+
+TTFT p50 / ITL p50 / p99 (ms): random words 46 / 6.0 / 24.0 (16 streams) and 116 / 11.1 / 57.1 (64), vLLM 118 / 9.9 / 11.2 and 302 / 14.2 /
+18.4. Natural prompts: 29 / 8.1 / 9.2 and 61 / 11.6 / 15.6, vLLM 47 / 12.1 / 13.6 and 85 / 15.3 / 19.8. Output diversity
+(`out_distinct_chunks_mean`): 72-75 on both engines with natural prompts, so that pass compares like with like (§343). On random words
+Sharplight's 16-stream rounds have 2.4-9.0 against vLLM's 5.6-7.8, so the 1.52x there is partly routing concentration. vLLM's text check
+failed again (as in §333 / §346); Sharplight's passed.
+
+**Conditions.** The desktop session on this GPU (the compositor, a browser's GPU process) used 6-13 % of the SMs during these runs, so the gate ran with
+`LIMIT=10` instead of 6 (vLLM's random-word serve needed four tries; the fourth, at 5.8 %, is the one in the table). Both engines' absolute
+numbers are ~13-15 % below §346's (vLLM pp2048 37,741 → 32,710, tg 145 → 125; Sharplight tg 342 → 294). The best decode step time is the
+same as in §346 (2.84 ms), but the median rose from 2.85 to 3.23 ms, so the steps were time-sliced with the desktop, not slower kernels.
+The ratios were taken under the same conditions. A first prompt-step pass (`steps_disturbed.log`) ran 49-52 ms at 2,048 rows against a
+43.5 ms profile sum. Feature switches did not explain it (`freerun.log`). Later interleaved runs (`abab.log`) gave 43.9-44.6 ms, at the
+profile sum, and the #1160 merge build 46.5-46.7 ms. So the step table above is the quiet second pass, and the first pass is discarded.
+
+**§346's conclusions, corrected.**
+* The 128-row routing tile from 32 items per expert is right, now on correct numbers (12-23 % ahead from 64 items). §346's "70.9 → 43.3 ms" at
+  2,048 rows did not hold with all rows computed. The #1160 merge build (fixed tile, before the later dense-GEMM work) measures
+  46.5-46.7 ms here (`abab.log`). The 44 ms of main is #1107 plus #1160 plus later work.
+* Prefill against vLLM is 1.04-1.11x, not 1.07-1.11x: at 2,048 tokens the lead is 1.04x, not 1.11x.
+* Serving is ahead of vLLM at both stream counts (1.51x / 1.32x with natural prompts), not 1.04x / 0.93x. The random-word 64-stream point moved
+  0.93x → 1.21x on the same benchmark. §346's serving rows were taken with the broken tile: wrong prefill numerics, and so a different routing.
+* The kernel-level gap stays: grouped FP4 expert GEMMs 22.4 ms per 2,048-row step against CUTLASS's ~17.6.
+
+### 405.1 Reproduce
+
+```bash
+bench/results/s1275/steps.sh > bench/results/s1275/steps.log      # PPL at 2,048-row steps + prompt steps + tile override sweep
+bench/results/s1275/ppl.sh                                         # PPL by step size, tile and router form
+bench/results/s1275/tile512.sh                                     # 32 vs 128-row tile at 24 / 32 items per expert, interleaved
+bench/results/s1275/vs_vllm.sh                                     # s234_gate.sh serve / gap (LIMIT=10) and the NATURAL=1 serve pass
+bench/results/s1275/bisect.sh                                      # git bisect run script (PPL at 1,024-row steps; run in a worktree)
+```
