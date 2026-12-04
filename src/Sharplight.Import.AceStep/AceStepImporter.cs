@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Import.PyTorch;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -55,60 +56,45 @@ internal sealed class AceStepImporter : IModelImporter
         string transformer = FindTransformer(path) ?? throw new InvalidDataException($"'{path}' has no ACE-Step diffusion transformer folder.");
         string textDir = FindTextEncoder(path) ?? throw new InvalidDataException($"'{path}' has no Qwen3 text encoder folder.");
         string vaeDir = Path.Combine(path, "vae");
-        var owned = new List<IDisposable>();
-        try
+        using var scope = new ImporterScope();
+        using var config = HfConfig.Load(transformer);
+        if (config.GetBool("is_turbo") != true)
         {
-            using var config = HfConfig.Load(transformer);
-            if (config.GetBool("is_turbo") != true)
-            {
-                throw new NotSupportedException("Only the distilled (turbo) ACE-Step transformer is supported: the base and SFT variants need classifier-free guidance.");
-            }
-
-            using var textConfig = HfConfig.Load(textDir);
-            using var vaeConfig = HfConfig.Load(vaeDir);
-            var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
-            var metadata = new Dictionary<string, object>(StringComparer.Ordinal);
-
-            var dit = SafetensorsFile.Open(Path.Combine(transformer, "model.safetensors"));
-            owned.Add(dit);
-            MapTransformer(dit, weights);
-            var text = SafetensorsFile.Open(Path.Combine(textDir, "model.safetensors"));
-            owned.Add(text);
-            foreach (var (name, tensor) in text.Tensors)
-            {
-                weights["text." + name] = WeightTransforms.Plain(tensor.ToWeightInfo(), "text." + name);
-            }
-
-            var vae = SafetensorsFile.Open(Path.Combine(vaeDir, VaeFile));
-            owned.Add(vae);
-            OobleckDecoderWeights.Map(vae.Tensors, "vae.", w => weights[w.Name] = w);
-            HfTokenizerTranslator.AddTo(metadata, textDir, textConfig);
-
-            var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
-            int silenceFrames = AddSilence(Path.Combine(transformer, "silence_latent.pt"), attachments, _torch);
-            AddHyperParameters(config, textConfig, vaeConfig, silenceFrames, metadata);
-            metadata[CanonicalKeys.Architecture] = Architecture;
-            metadata[CanonicalKeys.Name] = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)) + "/" + Path.GetFileName(transformer);
-            return new ModelSource
-            {
-                Format = "ace-step",
-                Architecture = Architecture,
-                Metadata = metadata,
-                Weights = weights,
-                Attachments = attachments,
-                OwnedResources = owned,
-                Path = path,
-            };
+            throw new NotSupportedException("Only the distilled (turbo) ACE-Step transformer is supported: the base and SFT variants need classifier-free guidance.");
         }
-        catch
+
+        using var textConfig = HfConfig.Load(textDir);
+        using var vaeConfig = HfConfig.Load(vaeDir);
+        var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        var metadata = new Dictionary<string, object>(StringComparer.Ordinal);
+
+        var dit = scope.Own(SafetensorsFile.Open(Path.Combine(transformer, "model.safetensors")));
+        MapTransformer(dit, weights);
+        var text = scope.Own(SafetensorsFile.Open(Path.Combine(textDir, "model.safetensors")));
+        foreach (var (name, tensor) in text.Tensors)
         {
-            foreach (var resource in owned)
-            {
-                resource.Dispose();
-            }
-
-            throw;
+            weights["text." + name] = WeightTransforms.Plain(tensor.ToWeightInfo(), "text." + name);
         }
+
+        var vae = scope.Own(SafetensorsFile.Open(Path.Combine(vaeDir, VaeFile)));
+        OobleckDecoderWeights.Map(vae.Tensors, "vae.", w => weights[w.Name] = w);
+        HfTokenizerTranslator.AddTo(metadata, textDir, textConfig);
+
+        var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
+        int silenceFrames = AddSilence(Path.Combine(transformer, "silence_latent.pt"), attachments, _torch);
+        AddHyperParameters(config, textConfig, vaeConfig, silenceFrames, metadata);
+        metadata[CanonicalKeys.Architecture] = Architecture;
+        metadata[CanonicalKeys.Name] = ModelSource.NameFromPath(path) + "/" + Path.GetFileName(transformer);
+        return new ModelSource
+        {
+            Format = "ace-step",
+            Architecture = Architecture,
+            Metadata = metadata,
+            Weights = weights,
+            Attachments = attachments,
+            OwnedResources = scope.Complete(),
+            Path = path,
+        };
     }
 
     private static string? FindTransformer(string path)
@@ -128,7 +114,7 @@ internal sealed class AceStepImporter : IModelImporter
 
     private static string? FindTextEncoder(string path)
         => Directory.EnumerateDirectories(path, "Qwen3-Embedding*").Order(StringComparer.Ordinal)
-            .FirstOrDefault(d => File.Exists(Path.Combine(d, "model.safetensors")) && File.Exists(Path.Combine(d, "tokenizer.json")));
+            .FirstOrDefault(d => File.Exists(Path.Combine(d, "model.safetensors")) && HfTokenizerTranslator.HasTokenizer(d));
 
     private static void MapTransformer(SafetensorsFile file, Dictionary<string, WeightInfo> weights)
     {
@@ -169,9 +155,7 @@ internal sealed class AceStepImporter : IModelImporter
     // silence_latent.pt is a bare tensor [1, 64, frames] stored as [frames, 64]: the attachment is that storage order (frame-major f32).
     private static int AddSilence(string file, Dictionary<string, IWeightSource> attachments, TorchCheckpointOptions? torch)
     {
-        var options = TorchCheckpointOptions.CopyOf(torch);
-        options.AllowPermuted = true;
-        using var checkpoint = TorchCheckpointFile.Open(file, options);
+        using var checkpoint = TorchCheckpointFile.Open(file, TorchCheckpointOptions.With(torch, allowPermuted: true));
         var entry = checkpoint.Tensors.Values.Single();
         if (entry.DType != TorchDType.Float32 || entry.Shape.Length != 3 || entry.Shape[0] != 1)
         {
@@ -180,10 +164,7 @@ internal sealed class AceStepImporter : IModelImporter
 
         int channels = (int)entry.Shape[1];
         int frames = (int)entry.Shape[2];
-        var raw = new byte[entry.ByteLength];
-        new TorchTensorWeightSource(checkpoint, entry).Read(0, raw);
-        var storage = MemoryMarshal.Cast<byte, float>(raw).ToArray();
-        float[] logical = entry.Permutation is { } permutation ? TorchPermutation.ToLogical<float>(storage, entry.Shape, permutation) : storage;
+        var logical = MemoryMarshal.Cast<byte, float>(checkpoint.ReadLogical(entry));
         var frameMajor = new float[frames * channels];
         for (int c = 0; c < channels; c++)
         {

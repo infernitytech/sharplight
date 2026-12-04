@@ -32,43 +32,36 @@ public sealed partial class WhisperCppImporter : IModelImporter
     /// <exception cref="NotSupportedException">The model uses a tensor type or layout that is not supported.</exception>
     public ModelSource Open(string path)
     {
-        var file = WhisperCppFile.Open(path);
-        try
+        using var scope = new ImporterScope();
+        var file = scope.Own(WhisperCppFile.Open(path));
+        var hp = file.HyperParameters;
+        if (hp.AudioWidth != hp.TextWidth || hp.AudioHeads != hp.TextHeads)
         {
-            var hp = file.HyperParameters;
-            if (hp.AudioWidth != hp.TextWidth || hp.AudioHeads != hp.TextHeads)
-            {
-                throw new NotSupportedException($"{path}: encoder and decoder of different widths or head counts are not supported.");
-            }
-
-            if (file.MelBins != hp.MelBins)
-            {
-                throw new InvalidDataException($"{path}: the filter bank has {file.MelBins} mel bins, the model {hp.MelBins}.");
-            }
-
-            var metadata = HyperParameters(hp, (file.FrequencyBins - 1) * 2);
-            metadata[CanonicalKeys.Architecture] = Architecture;
-            metadata[CanonicalKeys.Name] = Path.GetFileNameWithoutExtension(path);
-            WhisperCppVocabulary.AddTo(file, metadata);
-            return new ModelSource
-            {
-                Format = ModelFormats.WhisperCpp,
-                Architecture = Architecture,
-                Metadata = metadata,
-                Weights = Weights(file),
-                Attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
-                {
-                    ["feature-extractor/mel-filters"] = new MemoryWeightSource(file.MelFilters),
-                },
-                OwnedResources = [file],
-                Path = path,
-            };
+            throw new NotSupportedException($"{path}: encoder and decoder of different widths or head counts are not supported.");
         }
-        catch
+
+        if (file.MelBins != hp.MelBins)
         {
-            file.Dispose();
-            throw;
+            throw new InvalidDataException($"{path}: the filter bank has {file.MelBins} mel bins, the model {hp.MelBins}.");
         }
+
+        var metadata = HyperParameters(hp, (file.FrequencyBins - 1) * 2);
+        metadata[CanonicalKeys.Architecture] = Architecture;
+        metadata[CanonicalKeys.Name] = Path.GetFileNameWithoutExtension(path);
+        WhisperCppVocabulary.AddTo(file, metadata);
+        return new ModelSource
+        {
+            Format = ModelFormats.WhisperCpp,
+            Architecture = Architecture,
+            Metadata = metadata,
+            Weights = Weights(file),
+            Attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
+            {
+                ["feature-extractor/mel-filters"] = new MemoryWeightSource(file.MelFilters),
+            },
+            OwnedResources = scope.Complete(),
+            Path = path,
+        };
     }
 
     private static Dictionary<string, object> HyperParameters(WhisperCppHyperParameters hp, int fftSize)

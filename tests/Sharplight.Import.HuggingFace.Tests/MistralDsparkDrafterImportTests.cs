@@ -1,5 +1,6 @@
 using System.Collections;
 using Sharplight.Import.Gguf;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 using Xunit;

@@ -20,4 +20,30 @@ public class TorchCheckpointOptionsTests
         Assert.Equal("state_dict", configured.StateDictKey);
         Assert.Equal(new TorchCheckpointOptions().MaxObjects, TorchCheckpointOptions.CopyOf(null).MaxObjects);
     }
+
+    /// <summary>The per-file builder (#1533): only the named settings change, prefixes are added without duplicates, limits stay.</summary>
+    [Fact]
+    public void With_AppliesPerFileSettings()
+    {
+        var configured = new TorchCheckpointOptions { MaxObjects = 99, InertModulePrefixes = ["a."] };
+
+        var same = TorchCheckpointOptions.With(configured);
+        Assert.NotSame(configured, same);
+        Assert.Equal("state_dict", same.StateDictKey);
+        Assert.False(same.AllowPermuted);
+        Assert.Equal(99, same.MaxObjects);
+
+        var voice = TorchCheckpointOptions.With(configured, allowPermuted: true, unwrapStateDict: false);
+        Assert.True(voice.AllowPermuted);
+        Assert.Null(voice.StateDictKey);
+
+        var training = TorchCheckpointOptions.With(configured, stateDictKey: "model", inertModulePrefixes: ["a.", "b."]);
+        Assert.Equal("model", training.StateDictKey);
+        Assert.Equal(["a.", "b."], training.InertModulePrefixes);
+        Assert.Equal(["a."], configured.InertModulePrefixes);
+        Assert.Equal("state_dict", configured.StateDictKey);
+
+        Assert.True(TorchCheckpointOptions.With(new TorchCheckpointOptions { AllowPermuted = true }).AllowPermuted);
+        Assert.Equal(new TorchCheckpointOptions().MaxObjects, TorchCheckpointOptions.With(null).MaxObjects);
+    }
 }

@@ -57,71 +57,57 @@ internal sealed class MiniCpmoToken2WavImporter : IModelImporter
     public ModelSource Open(string path)
     {
         string folder = Folder(path) ?? throw new InvalidDataException($"{path} is not openbmb's token2wav GGUF set (encoder, flow_extra, flow_matching, hifigan2 and prompt_cache .gguf).");
-        var owned = new List<IDisposable>();
-        try
+        using var scope = new ImporterScope();
+        var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        foreach (var (file, architecture, prefix) in s_parts)
         {
-            var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
-            foreach (var (file, architecture, prefix) in s_parts)
+            var gguf = scope.Own(GgufFile.Open(Path.Combine(folder, file)));
+            if (gguf.Architecture != architecture)
             {
-                var gguf = GgufFile.Open(Path.Combine(folder, file));
-                owned.Add(gguf);
-                if (gguf.Architecture != architecture)
-                {
-                    throw new InvalidDataException($"{gguf.Path}: expected general.architecture '{architecture}', got '{gguf.Architecture}'.");
-                }
-
-                foreach (var tensor in gguf.Tensors)
-                {
-                    if (!weights.TryAdd(prefix + tensor.Name, tensor.ToWeightInfo().As(prefix + tensor.Name)))
-                    {
-                        throw new InvalidDataException($"{gguf.Path}: two tensors map to '{prefix}{tensor.Name}'.");
-                    }
-                }
+                throw new InvalidDataException($"{gguf.Path}: expected general.architecture '{architecture}', got '{gguf.Architecture}'.");
             }
 
-            var cache = GgufFile.Open(Path.Combine(folder, PromptCacheFile));
-            owned.Add(cache);
-            var tensors = cache.Tensors.ToDictionary(t => t.Name, StringComparer.Ordinal);
-            var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
-            foreach (var (tensor, part) in s_voiceParts)
+            foreach (var tensor in gguf.Tensors)
             {
-                if (!tensors.TryGetValue(CachePrefix + tensor, out var info) || info.DataType != Tensors.DataType.F32)
+                if (!weights.TryAdd(prefix + tensor.Name, tensor.ToWeightInfo().As(prefix + tensor.Name)))
                 {
-                    throw new InvalidDataException($"{cache.Path}: missing the f32 tensor '{CachePrefix}{tensor}'.");
+                    throw new InvalidDataException($"{gguf.Path}: two tensors map to '{prefix}{tensor.Name}'.");
                 }
-
-                attachments[$"voices/default/{part}"] = info.CreateSource();
             }
-
-            string a = Architecture + ".";
-            var metadata = new Dictionary<string, object>(StringComparer.Ordinal)
-            {
-                [CanonicalKeys.Architecture] = Architecture,
-                ["general.name"] = "MiniCPM-o 4.5 token2wav",
-                [a + "flow_steps"] = Convert.ToInt32(cache.Metadata.GetValueOrDefault("mtmd.prompt_cache.n_timesteps", 5), System.Globalization.CultureInfo.InvariantCulture),
-                [a + "pre_lookahead"] = Convert.ToInt32(cache.Metadata.GetValueOrDefault("mtmd.prompt_cache.pre_lookahead", 3), System.Globalization.CultureInfo.InvariantCulture),
-                [a + "guidance"] = 0.7,
-            };
-            return new ModelSource
-            {
-                Format = ModelFormats.Gguf,
-                Architecture = Architecture,
-                Metadata = metadata,
-                Weights = weights,
-                Attachments = attachments,
-                OwnedResources = owned,
-                Path = folder,
-            };
         }
-        catch
+
+        var cache = scope.Own(GgufFile.Open(Path.Combine(folder, PromptCacheFile)));
+        var tensors = cache.Tensors.ToDictionary(t => t.Name, StringComparer.Ordinal);
+        var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
+        foreach (var (tensor, part) in s_voiceParts)
         {
-            foreach (var resource in owned)
+            if (!tensors.TryGetValue(CachePrefix + tensor, out var info) || info.DataType != Tensors.DataType.F32)
             {
-                resource.Dispose();
+                throw new InvalidDataException($"{cache.Path}: missing the f32 tensor '{CachePrefix}{tensor}'.");
             }
 
-            throw;
+            attachments[$"voices/default/{part}"] = info.CreateSource();
         }
+
+        string a = Architecture + ".";
+        var metadata = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            [CanonicalKeys.Architecture] = Architecture,
+            ["general.name"] = "MiniCPM-o 4.5 token2wav",
+            [a + "flow_steps"] = Convert.ToInt32(cache.Metadata.GetValueOrDefault("mtmd.prompt_cache.n_timesteps", 5), System.Globalization.CultureInfo.InvariantCulture),
+            [a + "pre_lookahead"] = Convert.ToInt32(cache.Metadata.GetValueOrDefault("mtmd.prompt_cache.pre_lookahead", 3), System.Globalization.CultureInfo.InvariantCulture),
+            [a + "guidance"] = 0.7,
+        };
+        return new ModelSource
+        {
+            Format = ModelFormats.Gguf,
+            Architecture = Architecture,
+            Metadata = metadata,
+            Weights = weights,
+            Attachments = attachments,
+            OwnedResources = scope.Complete(),
+            Path = folder,
+        };
     }
 
     // The folder holding the set, for the folder itself or one of its files; null when it is not one.

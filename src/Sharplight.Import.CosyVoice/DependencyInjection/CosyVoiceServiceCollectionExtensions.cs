@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Options;
 using Sharplight.Import.PyTorch;
 using Sharplight.Import.CosyVoice;
 
@@ -17,11 +16,6 @@ public static class CosyVoiceServiceCollectionExtensions
         /// </summary>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddCosyVoiceImporter()
-        {
-            ArgumentNullException.ThrowIfNull(services);
-            services.AddOptions<TorchCheckpointOptions>();
-            return services.AddModelImporter(provider => new CosyVoiceImporter(provider.GetRequiredService<IOptions<TorchCheckpointOptions>>().Value))
-                .AddModelImporter<MiniCpmoToken2WavCloningImporter>();
-        }
+            => services.AddTorchModelImporter(torch => new CosyVoiceImporter(torch)).AddModelImporter<MiniCpmoToken2WavCloningImporter>();
     }
 }

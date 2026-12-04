@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 
 namespace Sharplight.Import.HuggingFace;
 

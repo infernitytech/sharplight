@@ -1,6 +1,6 @@
 using Sharplight.Import.PyTorch;
 using Sharplight.Import.Gguf;
-using Sharplight.Import.HuggingFace;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.Diffusers;
@@ -166,7 +166,7 @@ internal static partial class SingleFileCheckpoint
                     + "encoder files are not supported yet; use a full single-file checkpoint (UNet, VAE and text encoders in one file).");
             }
 
-            string format = CheckpointTensors.IsGguf(path) ? "gguf" : TorchCheckpoints.HasExtension(path) ? "pytorch" : "safetensors";
+            string format = CheckpointTensors.IsGguf(path) ? "gguf" : CheckpointFiles.IsTorch(path) ? "pytorch" : "safetensors";
             if (names.Any(n => n.StartsWith(SdxlPrefix, StringComparison.Ordinal)))
             {
                 var second = OpenClipNames.ToTransformers(tensors.Tensors, SdxlOpenClipPrefix, droppedLayers: 0, projection: true);
@@ -350,7 +350,7 @@ internal static partial class SingleFileCheckpoint
             return [.. gguf.Tensors.Select(t => t.Name)];
         }
 
-        if (TorchCheckpoints.HasExtension(path))
+        if (CheckpointFiles.IsTorch(path))
         {
             using var checkpoint = TorchCheckpoints.Open(path, torch);
             return [.. checkpoint.Tensors.Keys];

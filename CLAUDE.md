@@ -112,9 +112,17 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   reuse or move it. Format-neutral pieces are internal Core types every importer sees through InternalsVisibleTo: decode a weight to
   floats / lazy f32 conversion `Sharplight.Models.WeightValues`, weight transforms `WeightTransforms`, weight_norm folds `WeightNormFolding`,
   FP8 and block-type decoders `Sharplight.Tensors.Fp8Codec` / `BlockDecoder`, GPT-2 byte table `Sharplight.Tokenizers.Bpe.ByteEncoding`.
-  Format-bound code stays in the project owning the format (tokenizer.json / config.json: Import.HuggingFace; torch pickles: Import.PyTorch;
-  GGUF: Import.Gguf); an importer never references another importer only to borrow a helper — move the helper (a new importer gets its
-  Core InternalsVisibleTo entry). Open sharing work: #1532-#1536.
+  Mapped files: `Sharplight.Storage.MappedFile` (the one mmap wrapper) and `MappedWeightSource` (a mapped byte range as a weight).
+  Format-bound code stays in the project owning the format (tokenizer.json / config.json: Import.HuggingFace; torch pickles: Import.PyTorch,
+  incl. `TorchCheckpointFile.Source` / `ToWeightInfo`, `TorchDType.ToDataType()`; GGUF: Import.Gguf). Safetensors reading (`SafetensorsFile` /
+  `SafetensorsTensor` / `SafetensorsCheckpoint`, `OpenTorch` / `OpenAny`, `CheckpointFiles.IsSafetensors` / `IsTorch`) is its own small project
+  `Sharplight.Import.Safetensors` (#1532): not Import.PyTorch, because the safetensors view already depends on the pickle reader (`OpenTorch`)
+  and a PyTorch-only importer must not carry a safetensors reader; small importers reference it instead of Import.HuggingFace. An importer
+  never references another importer only to borrow a helper — move the helper (a new importer gets its Core / Import.Safetensors
+  InternalsVisibleTo entry). Importer plumbing (#1533): `ImporterScope` (dispose-on-failure, `scope.Complete()` into `OwnedResources`),
+  `ModelSource.NameFromPath`, `WeightNormFolding.Pairs` / `AddFolded` (both weight_norm spellings), `TorchCheckpointOptions.With(...)`,
+  `TorchCheckpointFile.ReadLogical`, DI `services.AddTorchModelImporter(torch => new X(torch))`, `HfTokenizerTranslator.AddWithoutConfig` /
+  `HasTokenizer`, `OnnxProbe.TryProbe`. Open sharing work: #1534-#1536.
 - `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, Classification, Embeddings, ImageGeneration, Llm, Scoring,
   Speech, ThreeD, TimeSeries, VideoEnhancement, VideoGeneration, Vision; a new task area goes there too; `Llm` is text generation only); the root holds only shared parts (Graph, Runtime, Models,
   Tokenizers, Imaging, Video, ...). Namespaces are public API and have no `Tasks` segment (`Tasks/Llm` is `Sharplight.Llm`).

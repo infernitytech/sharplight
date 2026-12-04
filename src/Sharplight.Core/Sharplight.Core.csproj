@@ -34,11 +34,14 @@
     <InternalsVisibleTo Include="Sharplight.Import.WhisperCpp" />
     <!-- PositionGridResampling (TripoSR position embeddings). -->
     <InternalsVisibleTo Include="Sharplight.Import.PyTorch" />
+    <InternalsVisibleTo Include="Sharplight.Import.Safetensors" />
     <!-- The mel filter banks (HtkMelFilterBank, SlaneyMelFilterBank) of the speech importers. -->
     <InternalsVisibleTo Include="Sharplight.Import.Chatterbox" />
     <InternalsVisibleTo Include="Sharplight.Import.CosyVoice" />
     <InternalsVisibleTo Include="Sharplight.Import.F5Tts" />
     <InternalsVisibleTo Include="Sharplight.Import.Xtts" />
+    <InternalsVisibleTo Include="Sharplight.Import.SileroVad" />
+    <InternalsVisibleTo Include="Sharplight.Import.Ultralytics" />
     <InternalsVisibleTo Include="Sharplight.Cuda.Tests" />
     <InternalsVisibleTo Include="Sharplight.Hub.Tests" />
     <InternalsVisibleTo Include="Sharplight.Serving.Tests" />

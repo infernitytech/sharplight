@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Sharplight.Audio;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Import.PyTorch;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.Xtts;
@@ -35,9 +36,6 @@ internal sealed partial class XttsImporter : IModelImporter
 
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "xtts";
-
-    private const string Gain = ".parametrizations.weight.original0";
-    private const string Direction = ".parametrizations.weight.original1";
 
     /// <inheritdoc/>
     public string Format => "xtts";
@@ -84,157 +82,132 @@ internal sealed partial class XttsImporter : IModelImporter
         int width = Int("gpt_n_model_channels", 1024);
         int heads = Int("gpt_n_heads", 16);
         int audioTokens = Int("gpt_num_audio_tokens", 1026);
-        var owned = new List<IDisposable>();
-        try
+        using var scope = new ImporterScope();
+        // The training checkpoint keeps its config object (XttsConfig, a coqpit dataclass) beside the weights: built inert, nothing runs.
+        var checkpointOptions = TorchCheckpointOptions.With(_torch, stateDictKey: "model", inertModulePrefixes: ["TTS.", "coqpit", "trainer."]);
+        var file = scope.Own(SafetensorsFile.OpenTorch(Path.Combine(path, "model.pth"), checkpointOptions));
+        var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        var gpt = new Dictionary<string, SafetensorsTensor>(StringComparer.Ordinal);
+        foreach (var (name, tensor) in file.Tensors)
         {
-            // The training checkpoint keeps its config object (XttsConfig, a coqpit dataclass) beside the weights: built inert, nothing runs.
-            var checkpointOptions = TorchCheckpointOptions.CopyOf(_torch);
-            checkpointOptions.StateDictKey = "model";
-            checkpointOptions.InertModulePrefixes = [.. checkpointOptions.InertModulePrefixes, "TTS.", "coqpit", "trainer."];
-            var file = SafetensorsFile.OpenTorch(Path.Combine(path, "model.pth"), checkpointOptions);
-            owned.Add(file);
-            var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
-            var gpt = new Dictionary<string, SafetensorsTensor>(StringComparer.Ordinal);
-            foreach (var (name, tensor) in file.Tensors)
+            if (tensor.Type is null)
             {
-                if (tensor.Type is null)
-                {
-                    continue;
-                }
+                continue;
+            }
 
-                if (name.StartsWith("gpt.gpt.h.", StringComparison.Ordinal) || name.StartsWith("gpt.gpt.ln_f.", StringComparison.Ordinal))
+            if (name.StartsWith("gpt.gpt.h.", StringComparison.Ordinal) || name.StartsWith("gpt.gpt.ln_f.", StringComparison.Ordinal))
+            {
+                gpt[name["gpt.gpt.".Length..]] = tensor;
+            }
+            else if (name == "gpt.mel_embedding.weight")
+            {
+                gpt["wte.weight"] = tensor;
+            }
+            else if (name == "gpt.mel_head.weight")
+            {
+                gpt["lm_head.weight"] = tensor;
+            }
+            else if (name == "gpt.mel_head.bias")
+            {
+                weights["lm_head.bias"] = tensor.ToWeightInfo().As("lm_head.bias");
+            }
+            else if (name is "gpt.final_norm.weight" or "gpt.final_norm.bias")
+            {
+                string canonical = "output_norm_2." + name[(name.LastIndexOf('.') + 1)..];
+                weights[canonical] = tensor.ToWeightInfo().As(canonical);
+            }
+            else if ((name.StartsWith("gpt.conditioning_encoder.", StringComparison.Ordinal) || name.StartsWith("gpt.conditioning_perceiver.", StringComparison.Ordinal)
+                || name.StartsWith("hifigan_decoder.speaker_encoder.", StringComparison.Ordinal)) && !name.EndsWith(".num_batches_tracked", StringComparison.Ordinal))
+            {
+                // The cloning encoders: the style encoder of the GPT and the decoder's speaker encoder.
+                weights[name] = tensor.ToWeightInfo().As(name);
+            }
+            else if (name is "gpt.text_embedding.weight" or "gpt.text_pos_embedding.emb.weight" or "gpt.mel_pos_embedding.emb.weight")
+            {
+                weights[name] = tensor.ToWeightInfo().As(name);
+            }
+            else if (name.StartsWith("hifigan_decoder.waveform_decoder.", StringComparison.Ordinal) && !WeightNormFolding.IsDirection(name))
+            {
+                if (WeightNormFolding.IsGain(name, out string module, out string direction))
                 {
-                    gpt[name["gpt.gpt.".Length..]] = tensor;
+                    weights[module + ".weight"] = WeightNormFolding.Fold(tensor.ToWeightInfo(), file.Tensors[direction].ToWeightInfo(), module + ".weight");
                 }
-                else if (name == "gpt.mel_embedding.weight")
+                else
                 {
-                    gpt["wte.weight"] = tensor;
-                }
-                else if (name == "gpt.mel_head.weight")
-                {
-                    gpt["lm_head.weight"] = tensor;
-                }
-                else if (name == "gpt.mel_head.bias")
-                {
-                    weights["lm_head.bias"] = tensor.ToWeightInfo().As("lm_head.bias");
-                }
-                else if (name is "gpt.final_norm.weight" or "gpt.final_norm.bias")
-                {
-                    string canonical = "output_norm_2." + name[(name.LastIndexOf('.') + 1)..];
-                    weights[canonical] = tensor.ToWeightInfo().As(canonical);
-                }
-                else if ((name.StartsWith("gpt.conditioning_encoder.", StringComparison.Ordinal) || name.StartsWith("gpt.conditioning_perceiver.", StringComparison.Ordinal)
-                    || name.StartsWith("hifigan_decoder.speaker_encoder.", StringComparison.Ordinal)) && !name.EndsWith(".num_batches_tracked", StringComparison.Ordinal))
-                {
-                    // The cloning encoders: the style encoder of the GPT and the decoder's speaker encoder.
                     weights[name] = tensor.ToWeightInfo().As(name);
                 }
-                else if (name is "gpt.text_embedding.weight" or "gpt.text_pos_embedding.emb.weight" or "gpt.mel_pos_embedding.emb.weight")
-                {
-                    weights[name] = tensor.ToWeightInfo().As(name);
-                }
-                else if (name.StartsWith("hifigan_decoder.waveform_decoder.", StringComparison.Ordinal) && !name.EndsWith(Direction, StringComparison.Ordinal))
-                {
-                    if (name.EndsWith(Gain, StringComparison.Ordinal))
-                    {
-                        string module = name[..^Gain.Length];
-                        weights[module + ".weight"] = WeightNormFolding.Fold(tensor.ToWeightInfo(), file.Tensors[module + Direction].ToWeightInfo(), module + ".weight");
-                    }
-                    else
-                    {
-                        weights[name] = tensor.ToWeightInfo().As(name);
-                    }
-                }
             }
-
-            var metadata = new Dictionary<string, object>(StringComparer.Ordinal);
-            string gptConfig = $$"""
-                { "model_type": "gpt2", "n_embd": {{width}}, "n_layer": {{layers}}, "n_head": {{heads}}, "vocab_size": {{audioTokens}}, "n_positions": 4096,
-                  "layer_norm_epsilon": 1e-05, "activation_function": "gelu_new", "tie_word_embeddings": false }
-                """;
-            using (var config = HfConfig.Parse(gptConfig, path))
-            {
-                var mapping = new Gpt2HfMapping();
-                var options = new HuggingFaceImportOptions();
-                foreach (var (key, value) in mapping.MapHyperParameters(config, options))
-                {
-                    metadata[key] = value;
-                }
-
-                foreach (var (name, w) in mapping.MapWeights(config, gpt, options))
-                {
-                    weights[name] = w;
-                }
-            }
-
-            using (var tokenizerConfig = HfConfig.Parse("{}", path))
-            {
-                HfTokenizerTranslator.AddFromFile(metadata, Path.Combine(path, "vocab.json"), path, tokenizerConfig);
-            }
-
-            var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
-            string melStats = Path.Combine(path, "mel_stats.pth");
-            if (File.Exists(melStats) && weights.ContainsKey("gpt.conditioning_encoder.init.weight"))
-            {
-                // torch.save(tensor): a single entry named "tensor".
-                var statsOptions = TorchCheckpointOptions.CopyOf(_torch);
-                statsOptions.StateDictKey = null;
-                var stats = SafetensorsFile.OpenTorch(melStats, statsOptions);
-                owned.Add(stats);
-                weights["gpt.mel_stats"] = stats.Tensors["tensor"].ToWeightInfo().As("gpt.mel_stats");
-                AddCloningFilters(attachments);
-            }
-
-            string speakers = Path.Combine(path, "speakers_xtts.pth");
-            if (File.Exists(speakers))
-            {
-                var voiceOptions = TorchCheckpointOptions.CopyOf(_torch);
-                voiceOptions.AllowPermuted = true;
-                voiceOptions.StateDictKey = null;
-                using var voices = TorchCheckpointFile.Open(speakers, voiceOptions);
-                AddVoices(voices, attachments);
-            }
-
-            const string A = Architecture + ".";
-            metadata[CanonicalKeys.Architecture] = Architecture;
-            metadata[CanonicalKeys.Name] = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar));
-            metadata[A + "start_text_token"] = 261;
-            metadata[A + "stop_text_token"] = 0;
-            metadata[A + "start_audio_token"] = Int("gpt_start_audio_token", 1024);
-            metadata[A + "stop_audio_token"] = Int("gpt_stop_audio_token", 1025);
-            metadata[A + "max_audio_tokens"] = Int("gpt_max_audio_tokens", 605);
-            metadata[A + "code_stride"] = Int("gpt_code_stride_len", 1024);
-            metadata[A + "output_hop"] = Int("output_hop_length", 256);
-            metadata[A + "input_sample_rate"] = Int("input_sample_rate", 22050);
-            metadata[A + "sample_rate"] = Int("output_sample_rate", 24000);
-            metadata[A + "speaker_width"] = Int("d_vector_dim", 512);
-            // The sampling settings of the model's inference (top level of config.json).
-            var root = configDocument.RootElement;
-            float Float(string key, float fallback) => root.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetSingle() : fallback;
-            metadata[A + "temperature"] = Float("temperature", 0.75f);
-            metadata[A + "top_k"] = (int)Float("top_k", 50);
-            metadata[A + "top_p"] = Float("top_p", 0.85f);
-            metadata[A + "repetition_penalty"] = Float("repetition_penalty", 5f);
-            return new ModelSource
-            {
-                Format = "xtts",
-                Architecture = Architecture,
-                Metadata = metadata,
-                Weights = weights,
-                Attachments = attachments,
-                OwnedResources = owned,
-                Path = path,
-            };
         }
-        catch
+
+        var metadata = new Dictionary<string, object>(StringComparer.Ordinal);
+        string gptConfig = $$"""
+            { "model_type": "gpt2", "n_embd": {{width}}, "n_layer": {{layers}}, "n_head": {{heads}}, "vocab_size": {{audioTokens}}, "n_positions": 4096,
+              "layer_norm_epsilon": 1e-05, "activation_function": "gelu_new", "tie_word_embeddings": false }
+            """;
+        using (var config = HfConfig.Parse(gptConfig, path))
         {
-            foreach (var resource in owned)
+            var mapping = new Gpt2HfMapping();
+            var options = new HuggingFaceImportOptions();
+            foreach (var (key, value) in mapping.MapHyperParameters(config, options))
             {
-                resource.Dispose();
+                metadata[key] = value;
             }
 
-            throw;
+            foreach (var (name, w) in mapping.MapWeights(config, gpt, options))
+            {
+                weights[name] = w;
+            }
         }
+
+        HfTokenizerTranslator.AddWithoutConfig(metadata, path, Path.Combine(path, "vocab.json"));
+
+        var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
+        string melStats = Path.Combine(path, "mel_stats.pth");
+        if (File.Exists(melStats) && weights.ContainsKey("gpt.conditioning_encoder.init.weight"))
+        {
+            // torch.save(tensor): a single entry named "tensor".
+            var stats = scope.Own(SafetensorsFile.OpenTorch(melStats, TorchCheckpointOptions.With(_torch, unwrapStateDict: false)));
+            weights["gpt.mel_stats"] = stats.Tensors["tensor"].ToWeightInfo().As("gpt.mel_stats");
+            AddCloningFilters(attachments);
+        }
+
+        string speakers = Path.Combine(path, "speakers_xtts.pth");
+        if (File.Exists(speakers))
+        {
+            using var voices = TorchCheckpointFile.Open(speakers, TorchCheckpointOptions.With(_torch, allowPermuted: true, unwrapStateDict: false));
+            AddVoices(voices, attachments);
+        }
+
+        const string A = Architecture + ".";
+        metadata[CanonicalKeys.Architecture] = Architecture;
+        metadata[CanonicalKeys.Name] = ModelSource.NameFromPath(path);
+        metadata[A + "start_text_token"] = 261;
+        metadata[A + "stop_text_token"] = 0;
+        metadata[A + "start_audio_token"] = Int("gpt_start_audio_token", 1024);
+        metadata[A + "stop_audio_token"] = Int("gpt_stop_audio_token", 1025);
+        metadata[A + "max_audio_tokens"] = Int("gpt_max_audio_tokens", 605);
+        metadata[A + "code_stride"] = Int("gpt_code_stride_len", 1024);
+        metadata[A + "output_hop"] = Int("output_hop_length", 256);
+        metadata[A + "input_sample_rate"] = Int("input_sample_rate", 22050);
+        metadata[A + "sample_rate"] = Int("output_sample_rate", 24000);
+        metadata[A + "speaker_width"] = Int("d_vector_dim", 512);
+        // The sampling settings of the model's inference (top level of config.json).
+        var root = configDocument.RootElement;
+        float Float(string key, float fallback) => root.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetSingle() : fallback;
+        metadata[A + "temperature"] = Float("temperature", 0.75f);
+        metadata[A + "top_k"] = (int)Float("top_k", 50);
+        metadata[A + "top_p"] = Float("top_p", 0.85f);
+        metadata[A + "repetition_penalty"] = Float("repetition_penalty", 5f);
+        return new ModelSource
+        {
+            Format = "xtts",
+            Architecture = Architecture,
+            Metadata = metadata,
+            Weights = weights,
+            Attachments = attachments,
+            OwnedResources = scope.Complete(),
+            Path = path,
+        };
     }
 
     // speakers_xtts.pth: { name: { gpt_cond_latent [1, 32, 1024], speaker_embedding [1, 512, 1] } }.
@@ -260,15 +233,7 @@ internal sealed partial class XttsImporter : IModelImporter
                 continue;
             }
 
-            var bytes = new byte[entry.ByteLength];
-            new TorchTensorWeightSource(file, entry).Read(0, bytes);
-            if (entry.Permutation is { } permutation)
-            {
-                var logical = TorchPermutation.ToLogical<float>(MemoryMarshal.Cast<byte, float>(bytes), entry.Shape, permutation);
-                bytes = MemoryMarshal.AsBytes(logical.AsSpan()).ToArray();
-            }
-
-            attachments[$"voices/{voice}/{part}"] = new MemoryWeightSource(bytes);
+            attachments[$"voices/{voice}/{part}"] = new MemoryWeightSource(file.ReadLogical(entry));
         }
     }
 
