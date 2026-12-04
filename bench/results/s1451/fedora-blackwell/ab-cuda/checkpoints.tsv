@@ -1,0 +1,3 @@
+qwen27b-nvfp4	vllm	unsloth/Qwen3.8-27B-NVFP4	-
+qwen27b-nvfp4	sharplight-cuda	unsloth/Qwen3.8-27B-NVFP4	-
+qwen27b-nvfp4-gguf	sharplight-cuda	williamliao/Qwen3.8-27B-NVFP4-GGUF	Qwen3.8-27B-Nvidia-NVFP4.gguf

@@ -1,7 +1,8 @@
 device: vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
-sequence 0: 1023 tokens, mean NLL 1.64899, PPL 5.2017
-sequence 1: 1023 tokens, mean NLL 1.99292, PPL 7.3369
-sequence 2: 1023 tokens, mean NLL 1.89685, PPL 6.6649
-sequence 3: 1023 tokens, mean NLL 1.88342, PPL 6.5760
-4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 4092 predictions, mean NLL 1.85555, PPL 6.3952
-argmax hash 55cde6238618310c
+sequence 0: 1023 tokens, mean NLL 1.64723, PPL 5.1926
+sequence 1: 1023 tokens, mean NLL 1.99071, PPL 7.3207
+sequence 2: 1023 tokens, mean NLL 1.89907, PPL 6.6797
+sequence 3: 1023 tokens, mean NLL 1.88555, PPL 6.5900
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 4092 predictions, mean NLL 1.85564, PPL 6.3958
+step ms (mean over sequences 2..4, by depth): 803.1; sum 803.1 ms
+argmax hash 27e211347c7c0b08
