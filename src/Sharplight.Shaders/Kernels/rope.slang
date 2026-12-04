@@ -245,11 +245,36 @@ void qkv_cache_store(uint8_t* cache, uint64_t di, float v)
 #endif
 }
 
+// Q16_MIN / K16_MIN / V16_MIN (#1373; CUDA): at steps of that many rows or more, the q / k / v rows are bf16 planes (their FP8 GEMM
+// stores them so, GemmOutputBf16MinRows): element e of the row tensor is the 16-bit word e of its bytes, at the same element strides.
+// 0: always f32.
+#ifndef Q16_MIN
+#define Q16_MIN 0
+#endif
+#ifndef K16_MIN
+#define K16_MIN 0
+#endif
+#ifndef V16_MIN
+#define V16_MIN 0
+#endif
+
+// Element i of the row at element offset row of tensor xb: f32 (xr = xb + row), or the bf16 word row + i of xb's plane (b16).
+float qkv_x(float* xr, uint64_t row, float* xb, uint i, bool b16)
+{
+    return b16 ? bf2f(((uint16_t*)xb)[row + i]) : xr[i];
+}
+
+// True when rows of this launch with bf16 planes from min16 rows on (Q16_MIN / K16_MIN / V16_MIN) are bf16.
+bool qkv_b16(QkvParams p, uint min16)
+{
+    return min16 > 0 && p.T >= min16;
+}
+
 // The reciprocal RMS of row xr (all 64 threads take part).
-float qkv_rms_scale(float* xr, uint lt, float eps)
+float qkv_rms_scale(float* xr, uint64_t row, float* xb, bool b16, uint lt, float eps)
 {
     float ss = 0;
-    for (uint i = lt; i < D; i += 64) { float v = xr[i]; ss += v * v; }
+    for (uint i = lt; i < D; i += 64) { float v = qkv_x(xr, row, xb, i, b16); ss += v * v; }
     qkvRed[lt] = ss;
     GroupMemoryBarrierWithGroupSync();
     [ForceUnroll]
@@ -262,13 +287,15 @@ float qkv_rms_scale(float* xr, uint lt, float eps)
 
 // Query head hh (Q) or key head hh of row t: the norm (with weight w), the rotation, the store to yq or to the key cache. The row and
 // weight pointers are arguments (not selected inside: the SPIR-V target does not take a select of two buffer pointers).
-void qkv_rope_head(QkvParams p, float* xr, float* w, bool norm, float eps, bool Q, uint t, uint hh, uint lt)
+void qkv_rope_head(QkvParams p, float* xb, uint64_t row, float* w, bool norm, float eps, bool Q, uint t, uint hh, uint lt)
 {
     const uint PAIRS = D / 2;
+    float* xr = xb + row;
+    bool b16 = qkv_b16(p, Q ? Q16_MIN : K16_MIN);
     float scale = 1.0;
     if (norm)
     {
-        scale = qkv_rms_scale(xr, lt, eps);
+        scale = qkv_rms_scale(xr, row, xb, b16, lt, eps);
     }
 
     for (uint i = lt; i < PAIRS; i += 64)
@@ -280,7 +307,7 @@ void qkv_rope_head(QkvParams p, float* xr, float* w, bool norm, float eps, bool 
 #else
         i0 = 2 * i; i1 = 2 * i + 1;
 #endif
-        float x0 = xr[i0] * scale, x1 = xr[i1] * scale;
+        float x0 = qkv_x(xr, row, xb, i0, b16) * scale, x1 = qkv_x(xr, row, xb, i1, b16) * scale;
         if (norm)
         {
             x0 *= w[i0];
@@ -317,24 +344,26 @@ void qkv_rope_head(QkvParams p, float* xr, float* w, bool norm, float eps, bool 
 // barrier. The q / k norm's reduction is the 64-thread form's tree, bit for bit: lane l holds the partials of threads l and l + 32
 // (their sum is the tree's first level), and the xor butterfly computes every later level of lane 0's chain from the same operands.
 // The rotation runs the same arithmetic per pair, two pairs per lane where the 64-thread form ran one.
-float qkv_rms_scale_warp(float* xr, uint lane, float eps)
+float qkv_rms_scale_warp(float* xr, uint64_t row, float* xb, bool b16, uint lane, float eps)
 {
     float a = 0, b = 0;
-    for (uint i = lane; i < D; i += 64) { float v = xr[i]; a += v * v; }
-    for (uint i = lane + 32; i < D; i += 64) { float v = xr[i]; b += v * v; }
+    for (uint i = lane; i < D; i += 64) { float v = qkv_x(xr, row, xb, i, b16); a += v * v; }
+    for (uint i = lane + 32; i < D; i += 64) { float v = qkv_x(xr, row, xb, i, b16); b += v * v; }
     float s = a + b;
     [ForceUnroll]
     for (uint m = 16; m > 0; m >>= 1) { s += WaveReadLaneAt(s, lane ^ m); }
     return rsqrt(WaveReadLaneAt(s, 0) / float(D) + eps);
 }
 
-void qkv_rope_head_warp(QkvParams p, float* xr, float* w, bool norm, float eps, bool Q, uint t, uint hh, uint lane)
+void qkv_rope_head_warp(QkvParams p, float* xb, uint64_t row, float* w, bool norm, float eps, bool Q, uint t, uint hh, uint lane)
 {
     const uint PAIRS = D / 2;
+    float* xr = xb + row;
+    bool b16 = qkv_b16(p, Q ? Q16_MIN : K16_MIN);
     float scale = 1.0;
     if (norm)
     {
-        scale = qkv_rms_scale_warp(xr, lane, eps);
+        scale = qkv_rms_scale_warp(xr, row, xb, b16, lane, eps);
     }
 
     for (uint i = lane; i < PAIRS; i += 32)
@@ -346,7 +375,7 @@ void qkv_rope_head_warp(QkvParams p, float* xr, float* w, bool norm, float eps, 
 #else
         i0 = 2 * i; i1 = 2 * i + 1;
 #endif
-        float x0 = xr[i0] * scale, x1 = xr[i1] * scale;
+        float x0 = qkv_x(xr, row, xb, i0, b16) * scale, x1 = qkv_x(xr, row, xb, i1, b16) * scale;
         if (norm)
         {
             x0 *= w[i0];
@@ -381,19 +410,21 @@ void rope_qkv_row_warp(QkvParams p, uint row, uint lane)
     uint t = row / HEADS, h = row % HEADS;
     if (h < HQ)
     {
-        qkv_rope_head_warp(p, p.xq + uint64_t(t) * QS0 + uint64_t(h) * QS1, p.wq, NORM_Q != 0, EPS_Q, true, t, h, lane);
+        qkv_rope_head_warp(p, p.xq, uint64_t(t) * QS0 + uint64_t(h) * QS1, p.wq, NORM_Q != 0, EPS_Q, true, t, h, lane);
     }
     else if (h < HQ + HK)
     {
-        qkv_rope_head_warp(p, p.xk + uint64_t(t) * KS0 + uint64_t(h - HQ) * KS1, p.wk, NORM_K != 0, EPS_K, false, t, h - HQ, lane);
+        qkv_rope_head_warp(p, p.xk, uint64_t(t) * KS0 + uint64_t(h - HQ) * KS1, p.wk, NORM_K != 0, EPS_K, false, t, h - HQ, lane);
     }
     else
     {
         uint hv = h - HQ - HK;
-        float* vr = p.xv + uint64_t(t) * VS0 + uint64_t(hv) * VS1;
+        uint64_t vrow = uint64_t(t) * VS0 + uint64_t(hv) * VS1;
+        float* vr = p.xv + vrow;
+        bool b16 = qkv_b16(p, V16_MIN);
         for (uint i = lane; i < D; i += 32)
         {
-            qkv_cache_store(p.vc, qkv_cache_index(p, t, hv, i), vr[i]);
+            qkv_cache_store(p.vc, qkv_cache_index(p, t, hv, i), qkv_x(vr, vrow, p.xv, i, b16));
         }
     }
 }
@@ -411,19 +442,21 @@ void rope_qkv_row(QkvParams p, uint row, uint lt)
     uint t = row / HEADS, h = row % HEADS;
     if (h < HQ)
     {
-        qkv_rope_head(p, p.xq + uint64_t(t) * QS0 + uint64_t(h) * QS1, p.wq, NORM_Q != 0, EPS_Q, true, t, h, lt);
+        qkv_rope_head(p, p.xq, uint64_t(t) * QS0 + uint64_t(h) * QS1, p.wq, NORM_Q != 0, EPS_Q, true, t, h, lt);
     }
     else if (h < HQ + HK)
     {
-        qkv_rope_head(p, p.xk + uint64_t(t) * KS0 + uint64_t(h - HQ) * KS1, p.wk, NORM_K != 0, EPS_K, false, t, h - HQ, lt);
+        qkv_rope_head(p, p.xk, uint64_t(t) * KS0 + uint64_t(h - HQ) * KS1, p.wk, NORM_K != 0, EPS_K, false, t, h - HQ, lt);
     }
     else
     {
         uint hv = h - HQ - HK;
-        float* vr = p.xv + uint64_t(t) * VS0 + uint64_t(hv) * VS1;
+        uint64_t vrow = uint64_t(t) * VS0 + uint64_t(hv) * VS1;
+        float* vr = p.xv + vrow;
+        bool b16 = qkv_b16(p, V16_MIN);
         for (uint i = lt; i < D; i += 64)
         {
-            qkv_cache_store(p.vc, qkv_cache_index(p, t, hv, i), vr[i]);
+            qkv_cache_store(p.vc, qkv_cache_index(p, t, hv, i), qkv_x(vr, vrow, p.xv, i, b16));
         }
     }
 }

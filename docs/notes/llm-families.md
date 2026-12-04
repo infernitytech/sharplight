@@ -60,6 +60,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `ContextFeedRows` observed rows through `StepContext`. `SHARPLIGHT_DRAFT_CONTEXT=0` = old path. On fedora-blackwell the real checkpoints are in
   `~/models/{hf,gguf}/dspark-real/`, Qwen3-8B Q8_0 in `~/models/gguf/Qwen3-8B/`, a CUDA llama.cpp (15fcfc735) in `~/scratch/llama.cpp-up/build-cuda`
   (nvcc `~/.local/cuda-13.2`, `-DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-15`, rpath to its lib64).
+  #950: prompt chunks reach the context pass device to device (`ISpeculator.TryObserveOnDevice` → `MultiSequenceDecoder.TryStepContext` →
+  `CompiledModel.TrySetInputFrom`, segments implementing `IDeviceInputCopySegment`: CUDA only so far; others fall back to the host read-back
+  at the first chunk). `SHARPLIGHT_DRAFT_DEVICE_FEATURES=0` = host path. A speculator wrapper (tests' `RecordingSpeculator`) must forward
+  `TryObserveOnDevice`, or the default `false` silently keeps the host path. On fedora-ws: `~/models/gguf/dspark_qwen3_8b_block7/` (Q8_0).
   #740: Mistral Large 4's DSpark backbone (`dflash.mla.*`, stages on `LatentAttention` with `causal: false`); tiny case
   `DSPARK_VARIANT=mistral4 tools/mk_tiny_dspark.py` (artifact `models/tiny-dspark-mistral4-issue-740.tar.gz`). Cross-check a numpy drafter
   reference against llama.cpp without writing C: `llama-server -m <target> -md <drafter> --spec-type draft-dspark --spec-draft-n-max 3 -ngl 0

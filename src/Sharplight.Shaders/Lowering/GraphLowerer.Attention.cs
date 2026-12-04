@@ -956,7 +956,8 @@ internal sealed partial class GraphLowerer
     /// Tile of <c>fm</c>'s tensor form (<c>FM_TM</c>, 8 SIMD-groups): queries per workgroup, keys per tile, and whether the queries are read as
     /// f32 from device memory by the score product (<c>FM_TQD</c>) instead of being staged as f16 in threadgroup memory.
     /// </summary>
-    private readonly record struct Frag8TensorTile(int Queries, int Keys, Frag8TensorQueries DeviceQueries, bool DeviceKv = false, bool ConvertKv = false);
+    private readonly record struct Frag8TensorTile(int Queries, int Keys, Frag8TensorQueries DeviceQueries, bool DeviceKv = false, bool ConvertKv = false,
+        int ScoreSlices = 1);
 
     /// <summary>
     /// The tile of <c>fm</c>'s tensor form (<c>FM_TM</c>, #854: S = Q·Kᵀ and O += P·V as Metal 4 <c>matmul2d</c>, the softmax on the scores in
@@ -964,12 +965,14 @@ internal sealed partial class GraphLowerer
     /// simdgroup-matrix form; <paramref name="convert"/> for the variant of single-run prompt steps, which reads a quantized cache's f16 copy
     /// (see <see cref="Frag8WithDeviceKv"/>). 8 SIMD-groups. Where K / V come from device memory (#910: f16 caches, converted copies) 32 queries
     /// staged as f16 with 32-key tiles; staged K / V take 16-key tiles, 64 or 32 staged queries where they fit beside the tile; above that (padded
-    /// head sizes above 256) 32 queries read from their f16 copy in device memory with 16-key tiles (<c>SHARPLIGHT_ATTN_FM_TM_CFG</c> fixes one).
+    /// head sizes above 256) 32 queries read from their f16 copy in device memory, with 64- or 32-key tiles where K / V come from device memory
+    /// too (#1217, the score product split by <see cref="Frag8WithScoreSlices"/>), else 16 (<c>SHARPLIGHT_ATTN_FM_TM_CFG</c> fixes one).
     /// Apple M6, pp2048 in 512-row passes, profiled attention: #854 (q8_0 caches) Gemma 4 12B QAT q4_0 605 → 393 ms, Llama-3.1-8B 288 → 220;
     /// #910 (benchmarks §348) the f16 query copy at head size 512 23.4 → 15.7 ms per layer over the 4 passes; K / V from device memory with
     /// 32-key tiles, against staged: Gemma 4 q8_0 329 → 262 ms (conversion included), f16 354 → 271, Llama-3.1-8B q8_0 240 → 133, f16 214 → 134.
-    /// 32-key tiles over staged K / V, 32-key tiles at head size 512 (14 → 30 ms), 4 or 16 SIMD-groups, and 64 queries at head size 512 (128
-    /// accumulators per thread) were slower.
+    /// #1217 at head size 512 (Gemma 4 12B, per layer): 32 x 16 13.9 ms, split score product 9.1, 32 x 32 with 4 slices 7.0, 32 x 64 with 2 6.3.
+    /// 32-key tiles over staged K / V, 4 or 16 SIMD-groups, and 64 queries at head size 512 (128 accumulators per thread, 24-29 ms even split)
+    /// were slower.
     /// </summary>
     private Frag8TensorTile? Frag8FlashTensorTile(AttentionPlan plan, bool convert = false)
     {
@@ -981,7 +984,7 @@ internal sealed partial class GraphLowerer
         if (DiagnosticSwitches.AttentionFrag8FlashTensorConfig is { Length: >= 2 } c)
         {
             var fixedTile = new Frag8TensorTile(c[0], c[1], c.Length > 2 ? (Frag8TensorQueries)Math.Clamp(c[2], 0, 2) : Frag8TensorQueries.Staged);
-            fixedTile = Frag8WithDeviceKv(plan, fixedTile, convert);
+            fixedTile = Frag8WithScoreSlices(plan, Frag8WithDeviceKv(plan, fixedTile, convert));
             if (Frag8TensorTileValid(fixedTile) && Frag8FlashTensorSharedBytes(plan, fixedTile) <= _opt.MaxSharedMemory)
             {
                 return fixedTile;
@@ -989,10 +992,11 @@ internal sealed partial class GraphLowerer
         }
 
         foreach (var candidate in (ReadOnlySpan<Frag8TensorTile>)[new(32, 32, Frag8TensorQueries.Staged), new(64, 16, Frag8TensorQueries.Staged),
-                     new(32, 16, Frag8TensorQueries.Staged), new(32, 16, Frag8TensorQueries.DeviceF16)])
+                     new(32, 16, Frag8TensorQueries.Staged), new(32, 64, Frag8TensorQueries.DeviceF16), new(32, 32, Frag8TensorQueries.DeviceF16),
+                     new(32, 16, Frag8TensorQueries.DeviceF16)])
         {
             // 32-key tiles only where K / V come from device memory (staged, they were slower than 16 everywhere).
-            var tile = Frag8WithDeviceKv(plan, candidate, convert);
+            var tile = Frag8WithScoreSlices(plan, Frag8WithDeviceKv(plan, candidate, convert));
             if ((tile.Keys <= 16 || tile.DeviceKv) && Frag8TensorTileValid(tile) && Frag8FlashTensorSharedBytes(plan, tile) <= _opt.MaxSharedMemory)
             {
                 return tile;
@@ -1022,6 +1026,22 @@ internal sealed partial class GraphLowerer
 
         convert = convert && DiagnosticSwitches.AttentionFrag8FlashTensorConvertKv && Frag8KvScratchBytes(plan) is > 0 and <= Frag8KvScratchMaxBytes;
         return t with { DeviceKv = convert, ConvertKv = convert };
+    }
+
+    /// <summary>
+    /// The score product's reduction split into slices over the SIMD-groups (attention.slang <c>FMT_QKS</c>, #1217) where K comes from device
+    /// memory (<see cref="Frag8TensorTile.DeviceKv"/>; staged queries or their f16 copy): slice g of <c>8 / slices</c> SIMD-groups multiplies
+    /// dimensions [g·D / slices, (g + 1)·D / slices) into its own score rows, which the softmax sums. As one product of all 8 SIMD-groups each
+    /// output fragment ran the whole reduction in sequence. 2 slices (4 for 32-key tiles above head size 256) where the split tile's scores fit
+    /// the threadgroup memory, else 1; <c>SHARPLIGHT_ATTN_FM_TM_QKS</c> overrides the count. Apple M6, pp2048, profiled attention: Gemma 4 12B
+    /// head size 512 13.9 → 6.2 ms per layer (with 64-key tiles), its head-size-256 layers 2.65 → 2.41 ms, Llama-3.1-8B 129 → 122 ms.
+    /// </summary>
+    private Frag8TensorTile Frag8WithScoreSlices(AttentionPlan plan, Frag8TensorTile t)
+    {
+        int slices = DiagnosticSwitches.AttentionFrag8FlashTensorScoreSlices ?? (plan.D > 256 && t.Keys == 32 ? 4 : 2);
+        bool split = t.DeviceQueries != Frag8TensorQueries.DeviceF32 && t.DeviceKv && slices is 2 or 4 or 8 && plan.D % (16 * slices) == 0;
+        var sliced = t with { ScoreSlices = slices };
+        return split && Frag8FlashTensorSharedBytes(plan, sliced) <= _opt.MaxSharedMemory ? sliced : t;
     }
 
     /// <summary>Largest f16 copy of a quantized cache <c>fm</c> converts its K / V into (<see cref="Frag8KvScratchBytes"/>); larger caches stay staged.</summary>
@@ -1058,7 +1078,7 @@ internal sealed partial class GraphLowerer
         long paddedD = (plan.D + 15) / 16 * 16;
         long paddedKv = Math.Max(paddedD, (plan.DV + 15) / 16 * 16);
         long queries = t.DeviceQueries != Frag8TensorQueries.Staged ? 0 : 2L * t.Queries * (paddedD + 8);
-        return queries + 2L * (t.DeviceKv ? 1 : t.Keys) * (paddedKv + 8) + 6L * t.Queries * t.Keys + 4L * t.Queries;
+        return queries + 2L * (t.DeviceKv ? 1 : t.Keys) * (paddedKv + 8) + (4L * t.ScoreSlices + 2) * t.Queries * t.Keys + 4L * t.Queries;
     }
 
     /// <summary>
@@ -1166,6 +1186,7 @@ internal sealed partial class GraphLowerer
 
             macros["FMT_PF"] = DiagnosticSwitches.AttentionFrag8FlashTensorPrefetch ? "1" : "0";
             macros["FMT_KVDEV"] = tile.DeviceKv ? "1" : "0";
+            macros["FMT_QKS"] = tile.ScoreSlices.ToString(CultureInfo.InvariantCulture);
         }
 
         else

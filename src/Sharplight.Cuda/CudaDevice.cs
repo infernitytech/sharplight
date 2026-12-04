@@ -193,7 +193,8 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     /// <summary>
     /// The caps of <see cref="DeviceOptions.MemoryLimits"/> and the environment that apply to this device: the device memory cap fails
     /// allocations beyond it, the pinned host memory cap bounds page-locked staging (0: pageable copies). CUDA has no BAR window to
-    /// cap and no per-allocation limit of its own; <see cref="DeviceMemoryLimits.MaxAllocation"/> only bounds staging buffers here.
+    /// cap and no per-allocation limit of its own; <see cref="DeviceMemoryLimits.MaxAllocation"/> bounds staging buffers and the weight
+    /// buffers (<see cref="LargestWeightBuffer"/>: larger weights are split into row ranges, as on devices with such a limit).
     /// </summary>
     internal DeviceMemoryLimits Limits { get; }
 
@@ -233,6 +234,13 @@ internal sealed unsafe class CudaDevice : IComputeDevice
 
     /// <inheritdoc />
     public bool StreamsSelectedExperts => true;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// CUDA has no per-allocation limit: <see cref="DeviceMemoryLimits.MaxAllocation"/> when one is set (it emulates such a device, e.g. to
+    /// test split weights, #1009), else no limit.
+    /// </remarks>
+    public long LargestWeightBuffer => Limits.MaxAllocation ?? long.MaxValue;
 
     /// <inheritdoc/>
     public bool StreamsFromExpertCache => true;
@@ -346,8 +354,12 @@ internal sealed unsafe class CudaDevice : IComputeDevice
             // Mapped weight files are only read, so they lock read-only. The cache's slots are written by the CPU (disk reads) after they are
             // locked, and the driver refuses a read-only lock of such memory (CUDA_ERROR_NOT_SUPPORTED for the anonymous pool on the
             // RTX 4090 and RTX PRO 6000 drivers), which left every sparse GPU twin of disk experts uncompiled.
-            uint flags = committed ? 0 : CudaApi.MemHostRegisterReadOnly;
-            if (CudaApi.cuMemHostRegister(start, (nuint)bytes, flags) != 0)
+            // Devices without read-only registration (READ_ONLY_HOST_REGISTER_SUPPORTED 0: RTX 4090 on Linux driver 610) refuse every
+            // read-only lock (CUDA_ERROR_NOT_SUPPORTED), as do others for anonymous memory: writable memory (weights in native memory or on
+            // the pinned object heap) then locks read-write; a read-only file mapping refuses that too (#1009). Where the device reports no
+            // read-only registration, only the read-write lock is tried (#1427).
+            uint flags = committed || !ReadOnlyHostRegister ? 0 : CudaApi.MemHostRegisterReadOnly;
+            if (CudaApi.cuMemHostRegister(start, (nuint)bytes, flags) != 0 && (flags == 0 || CudaApi.cuMemHostRegister(start, (nuint)bytes, 0) != 0))
             {
                 return false;
             }
@@ -384,6 +396,73 @@ internal sealed unsafe class CudaDevice : IComputeDevice
             Enter();
             CudaApi.cuMemHostUnregister(start);
         }
+    }
+
+    private CudaStagedCopier? _stagedCopier;
+    private bool _stagedCopierTried;
+    private int _readOnlyRegister = -1;
+    private int _registerExplained;
+
+    /// <summary>
+    /// The copier that queues copies of pageable host memory without taking the calling thread (<see cref="CudaStagedCopier"/>), shared by
+    /// the device's sparse segments for the expert banks <see cref="TryRegisterHost"/> could not page-lock (#1427, with
+    /// <c>SHARPLIGHT_CUDA_STAGED_COPIES=1</c>); created on first use, null when the page-locked slots are refused. Hold
+    /// <see cref="StreamLock"/> while using it.
+    /// </summary>
+    internal CudaStagedCopier? StagedCopier()
+    {
+        lock (StreamLock)
+        {
+            if (!_stagedCopierTried)
+            {
+                _stagedCopierTried = true;
+                Enter();
+                _stagedCopier = CudaStagedCopier.TryCreate(this);
+            }
+
+            return _stagedCopier;
+        }
+    }
+
+    /// <summary>
+    /// Whether sparse expert compilations copy expert banks the driver cannot page-lock through <see cref="StagedCopier"/> instead of being
+    /// dropped (<c>SHARPLIGHT_CUDA_STAGED_COPIES=1</c>; settable for tests, before compiling).
+    /// </summary>
+    internal bool StagedExpertCopies { get; set; } = DiagnosticSwitches.StagedCopies;
+
+    /// <summary>
+    /// Whether the driver page-locks read-only host memory (<c>CU_DEVICE_ATTRIBUTE_READ_ONLY_HOST_REGISTER_SUPPORTED</c>), which mapped weight
+    /// files need (they are mapped read-only, and a read-write lock of them fails too). 0 with driver 610.57 (open kernel module, HMM on) on
+    /// the RTX 4090 and RTX PRO 6000; 1 with driver 595.112 on the RTX 5090 (#1427).
+    /// </summary>
+    internal bool ReadOnlyHostRegister
+    {
+        get
+        {
+            if (_readOnlyRegister < 0)
+            {
+                int value;
+                _readOnlyRegister = CudaApi.cuDeviceGetAttribute(&value, CuDeviceAttribute.ReadOnlyHostRegisterSupported, Properties.Ordinal) == 0 && value != 0 ? 1 : 0;
+            }
+
+            return _readOnlyRegister == 1;
+        }
+    }
+
+    /// <summary>
+    /// Says once per device on <paramref name="log"/> (a load's timing log) that its driver cannot page-lock mapped weights and what follows.
+    /// </summary>
+    internal void ExplainNoReadOnlyRegister(Action<string>? log)
+    {
+        if (log is null || ReadOnlyHostRegister || Interlocked.Exchange(ref _registerExplained, 1) != 0)
+        {
+            return;
+        }
+
+        log($"[load] {Info.Name}: the driver cannot page-lock read-only memory (READ_ONLY_HOST_REGISTER_SUPPORTED = 0, driver "
+            + $"{Properties.DriverText}), so the mapped weights of streamed segments are copied through staging on the calling thread and "
+            + "expert passes with experts on the CPU are not split with the GPU (SHARPLIGHT_CUDA_STAGED_COPIES=1 splits them, copying the "
+            + "selected experts through page-locked staging)");
     }
 
     /// <summary>Serializes the use of the streaming uploader (<see cref="StreamUploader"/>).</summary>
@@ -1148,6 +1227,9 @@ internal sealed unsafe class CudaDevice : IComputeDevice
             _lanes.Clear();
             _kernels.Clear();
             _streamUploader = null;
+            // Its stream, events and page-locked slots went with the context; only the accounting of the slots is left.
+            _stagedCopier?.Dispose();
+            _stagedCopier = null;
             _disposed = true;
             CudaApi.cuDevicePrimaryCtxRelease(Properties.Ordinal);
             return;
@@ -1175,6 +1257,8 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         _kernels.Clear();
         _streamUploader?.Dispose();
         _streamUploader = null;
+        _stagedCopier?.Dispose();
+        _stagedCopier = null;
         CudaApi.cuStreamDestroy(Stream);
         _disposed = true;
         CudaApi.cuDevicePrimaryCtxRelease(Properties.Ordinal);

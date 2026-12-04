@@ -123,6 +123,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool DraftContextPass { get; } = FeatureToggles.ReadBool("SHARPLIGHT_DRAFT_CONTEXT") is not false;
 
+    /// <summary>
+    /// False when a block drafter's context pass reads the target's hidden taps back to the host and uploads them
+    /// (<c>SHARPLIGHT_DRAFT_DEVICE_FEATURES=0</c>) instead of copying them on the device where both models share one (#950; for A/B checks).
+    /// </summary>
+    public static bool DraftDeviceFeatures { get; } = FeatureToggles.ReadBool("SHARPLIGHT_DRAFT_DEVICE_FEATURES") is not false;
+
     /// <summary>The file of the serving step profile, or null.</summary>
     public static string? StepProfile { get; } = FeatureToggles.Read("SHARPLIGHT_STEP_PROFILE");
 

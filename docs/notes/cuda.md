@@ -278,6 +278,16 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   lane's registers and is quantized there (byte stores, `GroupedNormCopyTests` keeps it bit-identical to `quantize_fp8`). Used at every row
   count, so a row's sums do not depend on the batch; an explicit `SHARPLIGHT_NORM_THREADS` keeps the workgroup-per-row layout.
 
+- Page-locking mapped weights (#1427, benchmarks/1427.md): streamed segments and sparse expert compilations lock the mapped weight files
+  read-only (`CudaDevice.TryRegisterHost`), which needs `READ_ONLY_HOST_REGISTER_SUPPORTED`. Driver 610.57 (open module, HMM on;
+  fedora-ws and fedora-blackwell) reports 0. Its read-only locks fail with 801, and read-write locks of read-only mappings fail with 1. Driver 595.112
+  (RTX 5090) reports 1. `TryRegisterHost` then tries only the read-write lock, which works for writable memory only (#1009). Without
+  read-only registration, mapped streamed weights go through the staging uploader on the calling thread and sparse compilations are dropped
+  (CPU-only small expert passes; one timing-log line per device). `SHARPLIGHT_CUDA_STAGED_COPIES=1` (`CudaDevice.StagedExpertCopies`)
+  keeps them by copying the selected experts through `CudaStagedCopier`: two page-locked slots, filled by `cuLaunchHostFunc` host functions on the
+  load threads and copied on the upload stream. It is off by default because split decode measured slower than the CPU alone on the RTX 4090.
+  Check a driver with `tools/cuda-host-register-check.py`.
+
 - Available memory and driver objects (#1422): `CudaDevice.GetMemoryInfo` adds `ReusableDriverBytes` to the driver's free memory — the
   modules of the kernels the device keeps loaded (cubins), the cuBLASLt handle and the idle part of the driver's stream pool (it keeps a
   destroyed stream's memory for the next stream: 67 segment streams took 36 MiB, the next placement's 70 took 2 MiB). Each is measured as

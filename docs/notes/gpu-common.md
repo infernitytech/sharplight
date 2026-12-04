@@ -116,6 +116,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `ConvInputBf16` throws when the conv reads another view than the GEMM wrote (e.g. a `DenseTemp`). `SHARPLIGHT_CONV_IN_BF16=0` off;
   `ConvInputBf16Tests`, `RecurrentFormInvarianceTests.ConvIntoGatedDeltaRuleReduced(projected: true)`, benchmarks §374. Blackwell's in-projection is the
   merged [qkv | z] multi-output `gemm_fp8_tma` launch, whose per-member thresholds store each planned member as bf16 (#1300).
+  Attention inputs (#1373, docs/benchmarks/1373.md; CUDA; `MatrixPrecision.Reduced` unless `SHARPLIGHT_QKV_OUT_BF16=1` / `=0`): an FP8
+  matmul whose non-view readers are only `rope_qkv` launches (`_ropeQkv`: the absorbed q / k norm or rope, or the value cache write,
+  reading a [T, heads, D] view as their x) and plain fused elementwise units (`_fusedUnitOf`, no norm / matmul / conv head; the gated
+  attention's Sigmoid · Mul of the gate) stores bf16 from 65 rows (`AttentionInputBf16Readers`, a branch of `GemmOutputBf16MinRows`):
+  Qwen3.5 / 3.8's q / k / v group. Same dense word layout. `rope_qkv` loads through `qkv_x` (`Q16_MIN` / `K16_MIN` / `V16_MIN` against
+  `p.T`, the rows must start at the plane's first byte); the elementwise kernel through a custom load (`ElementwiseBf16Loads`: `p.n`
+  against MinRows x the row's elements, words counted from the plane's start, so slices at an offset work; such launches are not
+  batched). The plane lists its expected readers (`Bf16Plane.Readers`); `CheckBf16Planes` throws when one read it as f32 (e.g. a
+  `rope_qkv` that fell back to separate launches). PPL on all 145 windows unchanged under Reduced and Strict. `AttentionInputBf16Tests`.
   Narrow sibling products (#1214): `NarrowProductMerging` (Core, run by `CompiledModel.CompilePlaced` before weight splitting) joins
   `MatMul`s of one x over F32 / F16 / BF16 weights of one K, each under 128 rows (a GDN layer's β / α), into one product over the
   concatenated rows plus a `Slice` per member (merged weights cached per source tuple, so prompt / decode compilations share one buffer;

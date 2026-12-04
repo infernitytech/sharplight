@@ -238,31 +238,43 @@ public partial class SpeculativeDecodingTests
             return Enumerable.Range(0, 100).Select(i => tokens[i % tokens.Length]).ToArray();
         })];
         var ct = TestContext.Current.CancellationToken;
-        async Task<(int[][] Outputs, List<(int[] Context, int[] Drafts)> Proposals)> Run(bool usesContextPass)
+        // #950: the context pass takes the target's features on the device where both models share it (CUDA); deviceFeatures false reads
+        // them back and uploads them.
+        async Task<(int[][] Outputs, List<(int[] Context, int[] Drafts)> Proposals)> Run(bool usesContextPass, bool deviceFeatures)
         {
             var decoder = model.CreateBatchDecoder(Slots, maxLogitsRows: Slots * (Drafts + 1), draftTokens: Drafts);
             var speculator = Assert.IsType<Llm.Serving.Speculative.BlockDraftSpeculator>(model.CreateMtpSpeculator(Slots, Drafts));
             Assert.True(speculator.UsesContextPass);
             speculator.UsesContextPass = usesContextPass;
+            speculator.DeviceFeatures = deviceFeatures;
             var recorder = new RecordingSpeculator(speculator);
             var outputs = await Generate(model, decoder, recorder, prompts, SamplingOptions.Greedy, ct);
+            if (deviceFeatures && vulkan && Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == Cuda.CudaProvider.ProviderName)
+            {
+                Assert.True(speculator.DeviceFeatures, "the CUDA context pass fell back to the host path");
+                Assert.True(speculator.DeviceFeatureRows > 0, $"{speculator.DeviceFeatureRows} rows copied on the device");
+            }
+
             return (outputs, recorder.Proposals);
         }
 
-        var (outputs, proposals) = await Run(true);
-        var (expectedOutputs, expectedProposals) = await Run(false);
-        Assert.Equal(expectedOutputs, outputs);
+        var (expectedOutputs, expectedProposals) = await Run(false, false);
         int compared = 0;
-        foreach (var (context, drafts) in expectedProposals)
+        foreach (bool deviceFeatures in new[] { true, false })
         {
-            var proposal = proposals.FirstOrDefault(p => p.Context.SequenceEqual(context));
-            Assert.NotNull(proposal.Drafts);
-            Assert.Equal(drafts, proposal.Drafts);
-            compared++;
+            var (outputs, proposals) = await Run(true, deviceFeatures);
+            Assert.Equal(expectedOutputs, outputs);
+            foreach (var (context, drafts) in expectedProposals)
+            {
+                var proposal = proposals.FirstOrDefault(p => p.Context.SequenceEqual(context));
+                Assert.NotNull(proposal.Drafts);
+                Assert.Equal(drafts, proposal.Drafts);
+                compared++;
+            }
         }
 
         TestContext.Current.SendDiagnosticMessage($"{drafterFile}: {compared} proposals compared");
-        Assert.True(compared >= prompts.Length * 4, $"only {compared} proposals compared");
+        Assert.True(compared >= prompts.Length * 8, $"only {compared} proposals compared");
     }
 
     /// <summary>

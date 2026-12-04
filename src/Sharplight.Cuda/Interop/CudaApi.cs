@@ -138,6 +138,10 @@ internal static unsafe partial class CudaApi
     [LibraryImport(CudaLibraries.Driver)]
     public static partial int cuStreamWaitEvent(nint stream, nint evt, uint flags);
 
+    /// <summary>Queues a host function on a stream (it runs on a driver thread in stream order and must make no CUDA calls).</summary>
+    [LibraryImport(CudaLibraries.Driver)]
+    public static partial int cuLaunchHostFunc(nint stream, delegate* unmanaged[Cdecl]<void*, void> function, void* userData);
+
     [LibraryImport(CudaLibraries.Driver, EntryPoint = "cuMemHostRegister_v2")]
     public static partial int cuMemHostRegister(void* pointer, nuint bytes, uint flags);
 

@@ -198,6 +198,9 @@ internal sealed partial class GraphLowerer
             ("MULTI_SEQ", seq is not null),
             ("SLOT_CTX", seq is null ? 0 : SlotContext(keyWrite, kc)),
             .. PageMacros(keyWrite, pages),
+            .. RopeQkvBf16Macro("Q16_MIN", queryNorm?.Inputs[0] ?? queryRope.Inputs[0], xq, keyWrite),
+            .. RopeQkvBf16Macro("K16_MIN", keyNorm?.Inputs[0] ?? keyRope.Inputs[0], xk, keyWrite),
+            .. RopeQkvBf16Macro("V16_MIN", valueWrite.Inputs[1], xv, keyWrite),
         ];
         // Rows with a q / k norm keep one row per workgroup: their reduction's barriers make the rows of a workgroup wait on each other.
         // The warp form (one 32-lane warp per row, four per workgroup) has no barriers, so normed rows also share a workgroup.
