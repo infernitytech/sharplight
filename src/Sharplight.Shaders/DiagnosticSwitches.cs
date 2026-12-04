@@ -726,6 +726,13 @@ internal static class DiagnosticSwitches
     public static bool NormSplitCopy { get; } = IsNotZero("SHARPLIGHT_NORM_SPLIT_COPY");
 
     /// <summary>
+    /// Let the fused row norms (RmsNorm / L2 norm groups) write the split activation rows of a pass-2 value that a split-f16 GEMM reads as x,
+    /// next to its f32 rows (no <c>split_rows</c> launch; #1352: Gemma 4's per-layer-embedding gate input);
+    /// <c>SHARPLIGHT_ROW_NORM_SPLIT_COPY=0</c> disables it.
+    /// </summary>
+    public static bool RowNormSplitCopy { get; } = IsNotZero("SHARPLIGHT_ROW_NORM_SPLIT_COPY");
+
+    /// <summary>
     /// Let the split pass of short rows (up to 1024 values) take a subgroup's lanes per row (<c>split_rows_narrow</c>) instead of a
     /// workgroup per row (#69); <c>SHARPLIGHT_SPLIT_ROWS_NARROW=0</c> keeps <c>split_rows</c>.
     /// </summary>
@@ -834,6 +841,13 @@ internal static class DiagnosticSwitches
     /// <c>attn_prefill_native.cu</c> with raw FP8 stages (CUDA).
     /// </summary>
     public static bool NativeAttentionFp8 { get; } = IsNotZero("SHARPLIGHT_NATIVE_ATTN_F8");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_ATTN_F8_REG=0</c>: <c>attn_prefill_native.cu</c> over f8e4m3_b32 caches converts each key and value tile into one
+    /// f16 tile behind a second barrier (the #1023 form) instead of reading the keys from the raw stage in registers and converting the
+    /// values one tile ahead (<c>FN_F8REG</c>, #1076).
+    /// </summary>
+    public static bool NativeAttentionFp8Registers { get; } = IsNotZero("SHARPLIGHT_NATIVE_ATTN_F8_REG");
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_ATTN_Q8=0</c>: prompt rows over q8_0 caches keep the generated flash kernels (and, at head size 512, the
@@ -1740,7 +1754,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_FP4_QSTORE_MIN_ROWS=n</c>: the dual gate / up FP4 GEMM stores its readers' FP4 activation rows (<c>F4_QOUT</c> of
-    /// gemm_fp4_native.cu and <c>fp4_rescale.cu</c>) from n rows on (0: never; default and minimum 65, the 128-column tiles; #1126).
+    /// gemm_fp4_native.cu and <c>fp4_rescale.cu</c>) from n rows on (0: never; minimum 65, the 128-column tiles; #1126). Off by default since #1110:
+    /// its codes differ from <c>quantize_fp4</c>'s, so steps above and below 65 rows computed a row differently.
     /// </summary>
     public static long? Fp4StoreMinRows { get; } = ReadLong("SHARPLIGHT_FP4_QSTORE_MIN_ROWS");
 
@@ -1780,7 +1795,10 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int? NativeFp4MoeStorePerExpert { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_QSTORE");
 
-    /// <summary><c>SHARPLIGHT_NATIVE_FP4_MIN_ROWS=n</c>: activation rows from which the FP4 GEMM serves NVFP4 matmuls, or null for the default.</summary>
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MIN_ROWS=n</c>: activation rows from which the FP4 GEMM serves dense NVFP4 matmuls, or null for the default
+    /// (1, every row count: batch invariance, #1110; 9 = the integer-dot matvec with 8-bit activations up to 8 rows, as before #1110).
+    /// </summary>
     public static long? NativeFp4MinRows { get; } = ReadLong("SHARPLIGHT_NATIVE_FP4_MIN_ROWS");
 
     /// <summary><c>SHARPLIGHT_NATIVE_FP8_DECODE_BN=n</c>: weight rows per tile of the hand-written FP8 GEMM at decode batches (at most 64 rows), or null for the default (128: no decode form).</summary>

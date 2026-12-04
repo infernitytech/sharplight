@@ -114,6 +114,16 @@ internal sealed class RowNormKernelSource
     /// </summary>
     public bool Fp4QuadCoding { get; init; }
 
+    /// <summary>
+    /// A pass-2 output (by index, as 32-bit words) that receives the value as the split-f16 GEMM's activation rows (<c>split_rows</c>' layout,
+    /// data.slang: per row K hi halves, K lo halves (<c>Halves</c> 1: none) and the f32 1 / split_scale of the row's largest magnitude) for
+    /// steps of <c>MinRows</c> rows or more (#1352). The row's values pass through shared memory; the row maximum is reduced across the
+    /// workgroup, then each thread splits eight values as split_rows does (<c>split8_scaled</c>), so the rows are bit-identical to its.
+    /// Requires subgroup operations and a row length that is a multiple of 32. Not with <see cref="Fp8Output"/>, <see cref="Q8Output"/> or
+    /// <see cref="Fp4Output"/>.
+    /// </summary>
+    public (int Index, long MinRows, int Halves)? SplitOutput { get; init; }
+
     /// <summary>True when a per-column f32 weight scales the normalized value.</summary>
     public required bool HasWeight { get; init; }
 
@@ -163,9 +173,14 @@ internal sealed class RowNormKernelSource
         _iterations = SubgroupRows > 0 ? _rowLength / 32 : (_rowLength + Threads - 1) / Threads;
         _unroll = SubgroupRows > 0 || _iterations <= MaxUnrolledIterations;
         if (SubgroupRows > 0 && (Threads != 32 * SubgroupRows || !UseSubgroupOps || _rowLength % (Fp8Output is null ? 32 : 128) != 0
-            || _rowLength > MaxSubgroupRowLength || Q8Output is not null || Fp4Output is not null))
+            || _rowLength > MaxSubgroupRowLength || Q8Output is not null || Fp4Output is not null || SplitOutput is not null))
         {
             throw new InvalidOperationException($"Row norm: no subgroup-row layout for {_rowLength}-value rows on {Threads} threads.");
+        }
+
+        if (SplitOutput is not null && (!UseSubgroupOps || _rowLength % 32 != 0 || Fp8Output is not null || Q8Output is not null || Fp4Output is not null))
+        {
+            throw new InvalidOperationException($"Row norm: no split rows for {_rowLength}-value rows next to other quantized rows or without subgroup operations.");
         }
 
         AppendParams();
@@ -174,7 +189,7 @@ internal sealed class RowNormKernelSource
             _sb.AppendLine($"groupshared float red[{(UseSubgroupOps && CompactReduction ? Math.Max(1, Threads / 4) : Threads)}];");
         }
 
-        if (SubgroupRows == 0 && (Fp8Output is not null || Q8Output is not null || Fp4Output is not null))
+        if (SubgroupRows == 0 && (Fp8Output is not null || Q8Output is not null || Fp4Output is not null || SplitOutput is not null))
         {
             // One padding word per 32 values: the quantization's lanes read four consecutive values each (a stride of four words),
             // which without it fall into the same banks four ways.
@@ -221,6 +236,7 @@ internal sealed class RowNormKernelSource
         AppendFp8Quantization();
         AppendQ8Quantization();
         AppendFp4Quantization();
+        AppendSplitRows();
         _sb.AppendLine("}");
         return _sb.ToString();
     }
@@ -416,6 +432,46 @@ internal sealed class RowNormKernelSource
         }
 
         _sb.AppendLine($"    if (lt.x == 0) qr[{18 * k}u + r] = asuint(gx);");
+        _sb.AppendLine("  }");
+    }
+
+    /// <summary>The split rows of <see cref="SplitOutput"/> from the values pass 2 left in <c>qrow</c>, as <c>split_rows</c> computes them.</summary>
+    private void AppendSplitRows()
+    {
+        if (SplitOutput is not { } split)
+        {
+            return;
+        }
+
+        long k = _rowLength;
+        long rowWords = (2 * split.Halves * k + 16) / 4;
+        int output = Pass1Outputs.Count + split.Index;
+        _sb.AppendLine($"  if (p.rows >= {split.MinRows}u) {{");
+        _sb.AppendLine("    GroupMemoryBarrierWithGroupSync();");
+        _sb.AppendLine("    float fm = 0;");
+        _sb.AppendLine($"    for (uint i = lt.x; i < {k}u; i += {Threads}u) fm = max(fm, abs(qrow[i + (i >> 5)]));");
+        // The norm's reduction read red before pass 2's barrier above, so it is free again.
+        _sb.AppendLine("    fm = WaveActiveMax(fm);");
+        _sb.AppendLine("    uint sgLanes = WaveGetLaneCount();");
+        _sb.AppendLine("    if (WaveIsFirstLane()) red[lt.x / sgLanes] = fm;");
+        _sb.AppendLine("    GroupMemoryBarrierWithGroupSync();");
+        _sb.AppendLine($"    float m = 0; for (uint w = 0; w < {Threads}u / sgLanes; w++) m = max(m, red[w]);");
+        _sb.AppendLine("    float s = split_scale(m);");
+        _sb.AppendLine($"    uint* sr = (uint*)p.out{output} + uint64_t(row) * {rowWords}u;");
+        _sb.AppendLine($"    for (uint c = lt.x; c < {k / 8}u; c += {Threads}u) {{");
+        // Eight consecutive values never cross a padding word (32-value blocks).
+        _sb.AppendLine("      uint o = c * 8u + (c >> 2);");
+        _sb.AppendLine("      float v[8] = { qrow[o], qrow[o + 1u], qrow[o + 2u], qrow[o + 3u], qrow[o + 4u], qrow[o + 5u], qrow[o + 6u], qrow[o + 7u] };");
+        _sb.AppendLine("      uint4 lo;");
+        _sb.AppendLine("      uint4 hi = split8_scaled(v, s, lo);");
+        _sb.AppendLine("      *(uint4*)(sr + c * 4u) = hi;");
+        if (split.Halves == 2)
+        {
+            _sb.AppendLine($"      *(uint4*)(sr + {k / 2}u + c * 4u) = lo;");
+        }
+
+        _sb.AppendLine("    }");
+        _sb.AppendLine($"    if (lt.x == 0) sr[{split.Halves * k / 2}u] = asuint(1.0 / s);");
         _sb.AppendLine("  }");
     }
 
@@ -640,6 +696,12 @@ internal sealed class RowNormKernelSource
             if (Fp4Output is { } fp4 && fp4.Index == i)
             {
                 sb.AppendLine($"    if (p.rows >= {fp4.MinRows}u) qrow[i + (i >> 5)] = {expression};");
+                continue;
+            }
+
+            if (SplitOutput is { } split && split.Index == i)
+            {
+                sb.AppendLine($"    if (p.rows >= {split.MinRows}u) qrow[i + (i >> 5)] = {expression};");
                 continue;
             }
 

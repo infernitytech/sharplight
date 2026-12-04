@@ -98,6 +98,18 @@ llama.cpp's GGUFs through PplBench against the same BF16 dump (#1374; `--no-llam
 it compares the BF16 package with transformers (`tools/model-feed/quality/hf_logits.py`: the token ids of the text and the logits of
 the same rows). It prints a markdown table and writes `<work>/<model>.json`.
 
+- **Chat-turn prefix** (`--prefix`, #1375): an instruction-tuned model can be far out of distribution on raw text, and then the check
+  measures rounding noise, not the weights. Gemma 4 12B scores raw wikitext at PPL ~730 and 26B-A4B at ~35,000 (transformers float32
+  agrees), where Q8_0 has KL 0.24-0.54, and transformers' own bfloat16 run differs from its float32 run by KL 0.14. With
+  `--prefix "<|turn>user\nWrite a Wikipedia article.<turn|>\n<|turn>model\n<|channel>thought\n<channel|>"` (the template's generation
+  prompt; special tokens parsed, after the BOS) every context starts with that turn, the text is the model's reply and the PPL is ~25.
+  PplBench and `hf_logits.py` take the same `--prefix`; `llama-perplexity` cannot, so it is skipped and llama.cpp's files are judged in
+  PplBench only (which decides anyway). Use it when the BF16 PPL on raw text is in the hundreds or more; say so in the note.
+- **Large float32 references**: `--hf-device auto` loads transformers with accelerate's device map (GPU first, then up to 40 GB of RAM,
+  then disk; `pip install accelerate`), so a 27-35B model's float32 reference (108-140 GB) runs on one 96 GB GPU. A bfloat16 reference
+  adds its own rounding: Qwen3.8-27B's BF16 package is at KL 4.9e-4 / top-1 98.4 % from transformers in bfloat16 and 4.1e-6 / 99.98 %
+  from transformers in float32 — compare in float32 where the criteria are tight.
+
 A variant passes, and gets its `verified` note in `feed-models.json`, when
 
 - its PPL and mean KL agree with llama.cpp's for the same mix on the same checkpoint (PPL within 1 %, mean KL within 10 % or 0.002):

@@ -43,6 +43,7 @@ public sealed partial class BatchedDecodeRowsTests
     [InlineData("mxfp4-moe", 40)]
     [InlineData("fp8-moe", 16)]
     [InlineData("fp8-moe", 40)]
+    [InlineData("nvfp4", 4)]
     [InlineData("nvfp4", 9)]
     [InlineData("nvfp4", 16)]
     [InlineData("nvfp4", 40)]
@@ -76,14 +77,15 @@ public sealed partial class BatchedDecodeRowsTests
             routes[t * Routes + 1] = (t * 3 + 1) % Experts == t % Experts ? (t + 1) % Experts : (t * 3 + 1) % Experts;
         }
 
-        bool fp4 = format.StartsWith("nvfp4", StringComparison.Ordinal);
+        bool fp4Experts = format == "nvfp4-moe";
         var batched = Run(model, x, ids, input, routes, rows);
         Assert.Equal(batched, Run(model, x, ids, input, routes, rows));
         for (int t = 0; t < rows; t++)
         {
-            // NVFP4 batches from 9 rows quantize their activations to FP4 per row and a single row runs the 8-bit integer-dot matvec, so
-            // their reference is the row repeated as a 9-row batch: every kernel then computes it alone in its row, in the same K order.
-            int copies = fp4 ? 9 : 1;
+            // Dense NVFP4 products run the FP4 GEMM at every row count (#1110), so a single row is its own reference. Routed NVFP4 experts
+            // quantize their activations to FP4 per row from 9 rows and a single row runs the 8-bit integer-dot expert matvec, so their
+            // reference is the row repeated as a 9-row batch: every kernel then computes it alone in its row, in the same K order.
+            int copies = fp4Experts ? 9 : 1;
             var single = Run(model, x, ids, Repeat(input.AsSpan(t * Hidden, Hidden), copies), Repeat(routes.AsSpan(t * Routes, Routes), copies), copies);
             double error = 0, norm = 0;
             for (int i = 0; i < Hidden; i++)

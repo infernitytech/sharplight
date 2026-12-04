@@ -78,7 +78,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   waits), no stores; the FP4 GEMM at 2,048 rows had loads ≈ compute per stage, with only two 40 KB stages fitting in 99 KB.
 - Fused FP4 activation quantization (#1126, benchmarks §352): a row norm whose every reader is the FP4 GEMM writes the FP4 rows itself above the
   wide (1024-thread) norm steps, i.e. rows > SM count (`RowNormKernelSource.Fp4Output`, `fp4_group` in e4m3.slang: quantize_fp4's arithmetic in software; the f32 rows are
-  skipped when every reader takes the copy), and the dual gate / up FP4 GEMM stores its down projection's FP4 rows from 65 rows (`F4_QOUT`, then
+  skipped when every reader takes the copy), and the dual gate / up FP4 GEMM can store its down projection's FP4 rows from 65 rows (off since #1110; `F4_QOUT`, then
   `fp4_rescale.cu`; `_fp4Copies`, `SHARPLIGHT_NORM_FP4_COPY=0` / `SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0`). The row maximum spans the GEMM's tiles, so
   each group is coded against its exact scale and the rescale sets gx = max scale / 448: keep the row maximum exact — power-of-two row scales
   with codes against the rounded scales cost 0.6 % PPL. **The CUDA provider loads a `.cu` source's first `.entry` only** (`CudaPtx.Parse`):
@@ -88,6 +88,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   shuffles, stores) — F4_QOUT 591 → 570 µs. FP4 PPL moves ±0.1-0.2 % with tie-breaking alone (the same criterion summed in another order),
   so compare bit-exact replicas when a change should not alter numerics. Wide (1024-thread) decode norms can code FP4 four threads per group
   (`Fp4QuadCoding`, `SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS`; opt-in: no decode gain measured).
+- NVFP4 batch invariance (#1110, docs/benchmarks/1110.md): dense NVFP4 matmuls run the FP4 GEMM from one row (`NativeFp4TakesAllRows`
+  keeps them off the int8 matvec, the dual matvec and the biased single-row matvec), and the dual gate / up's `F4_QOUT` store is off by
+  default (its codes differ from `quantize_fp4`'s). Every FP4 GEMM tile, `quantize_fp4` and the norm-written FP4 rows compute a row bit for
+  bit alike, so a request's products don't depend on the batch; keep it so (`Fp4BatchInvarianceTests`, CUDA). Batch-invariance checks of a
+  server need `--provider cuda`: the CLI's default provider is Vulkan. What still depends on the step (attention forms, the 1024- vs
+  256-thread norms): #1453.
 - FP4 decode GEMM tiles (#1176, benchmarks §360): the 9-64-row tiles are bound by **blocks per SM** more than by instructions: #1106's 144-byte
   activation rows let the dual 16-row tile (64 weight rows, 4 stages, 50,176 B) fit two blocks per SM (sm_120: 100 KB per SM, 1 KB reserved
   per block), which cost 2 µs per [4096 → 12288] x 2 layer, while compiling out the persistent scaffolding (1,496 → 872 SASS instructions)
@@ -145,6 +151,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - CUDA-only fusions (`_compiler.CompilesCuda`: `rope_qkv` = query rope + key / value cache writes, `GroupLayerRopes`) make a CUDA-only wrong result
   that Vulkan does not show; `SHARPLIGHT_NO_ROPE_QKV=1` turns that one off. `Schedule` orders a unit only after producers listed *before* it, so a
   merged unit must stand where the last of its members stood (#981: Moonshine projects k before v and q; `FusionTests.KeysWrittenBeforeValuesAndQueries`).
+  f8e4m3_b32 caches merge too (#1076, warp form only: `RopeWritesCache`); their absorbed key rope falls back to rope + `cache_write_q`
+  (`LowerRopeIntoCache`) wherever the merged launch is not taken. The merged bytes equal `cache_write_q`'s: `FusionTests.Fp8CacheFromRopeQkvMatchesCacheWriteQ`
+  compares the attention output bit for bit against a graph whose key rows have a second reader (which keeps the launches separate).
 
 - CUDA device loss (#668, #690): sticky results (`CudaApi.LeavesContextUnusable`) throw `DeviceLostException`; on the RTX PRO 6000 (driver 610.57)
   they poison the GPU for the whole process (no retain / `cuCtxCreate` succeeds again, also after `cuDevicePrimaryCtxReset`), so `CudaDevice`'s
