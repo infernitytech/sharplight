@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Options;
 using Sharplight.Import.PyTorch;
 using Sharplight.Import.AceStep;
 
@@ -15,10 +14,6 @@ public static class AceStepServiceCollectionExtensions
         /// </summary>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddAceStepImporter()
-        {
-            ArgumentNullException.ThrowIfNull(services);
-            services.AddOptions<TorchCheckpointOptions>();
-            return services.AddModelImporter(provider => new AceStepImporter(provider.GetRequiredService<IOptions<TorchCheckpointOptions>>().Value));
-        }
+            => services.AddTorchModelImporter(torch => new AceStepImporter(torch));
     }
 }

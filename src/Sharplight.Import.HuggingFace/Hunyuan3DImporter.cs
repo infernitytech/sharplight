@@ -38,8 +38,7 @@ public sealed partial class Hunyuan3DImporter : IModelImporter
     /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
     public Hunyuan3DImporter(TorchCheckpointOptions? torch = null)
     {
-        _torch = TorchCheckpointOptions.CopyOf(torch);
-        _torch.StateDictKey = null;
+        _torch = TorchCheckpointOptions.With(torch, unwrapStateDict: false);
     }
 
     /// <inheritdoc/>
@@ -70,27 +69,20 @@ public sealed partial class Hunyuan3DImporter : IModelImporter
             throw new NotSupportedException($"{Path.GetFileName(folder)}: the image encoder '{type}' is not supported (DINOv2 single- and multi-view encoders are).");
         }
 
-        var file = SafetensorsFile.OpenAny(checkpoint, _torch);
-        try
+        using var scope = new ImporterScope();
+        var file = scope.Own(SafetensorsFile.OpenAny(checkpoint, _torch));
+        var (weights, metadata) = Map(file.Tensors, config);
+        metadata[CanonicalKeys.Architecture] = FormatName;
+        metadata[CanonicalKeys.Name] = Path.GetFileName(folder);
+        return new ModelSource
         {
-            var (weights, metadata) = Map(file.Tensors, config);
-            metadata[CanonicalKeys.Architecture] = FormatName;
-            metadata[CanonicalKeys.Name] = Path.GetFileName(folder);
-            return new ModelSource
-            {
-                Format = FormatName,
-                Architecture = FormatName,
-                Metadata = metadata,
-                Weights = weights,
-                OwnedResources = [file],
-                Path = checkpoint,
-            };
-        }
-        catch
-        {
-            file.Dispose();
-            throw;
-        }
+            Format = FormatName,
+            Architecture = FormatName,
+            Metadata = metadata,
+            Weights = weights,
+            OwnedResources = scope.Complete(),
+            Path = checkpoint,
+        };
     }
 
     // The checkpoint a path names, or null when the path is not a Hunyuan3D shape model.

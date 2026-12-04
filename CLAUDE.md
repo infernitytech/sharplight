@@ -117,7 +117,10 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   `Sharplight.Import.Safetensors` (#1532): not Import.PyTorch, because the safetensors view already depends on the pickle reader (`OpenTorch`)
   and a PyTorch-only importer must not carry a safetensors reader; small importers reference it instead of Import.HuggingFace. An importer
   never references another importer only to borrow a helper — move the helper (a new importer gets its Core / Import.Safetensors
-  InternalsVisibleTo entry). Open sharing work: #1533-#1536.
+  InternalsVisibleTo entry). Importer plumbing (#1533): `ImporterScope` (dispose-on-failure, `scope.Complete()` into `OwnedResources`),
+  `ModelSource.NameFromPath`, `WeightNormFolding.Pairs` / `AddFolded` (both weight_norm spellings), `TorchCheckpointOptions.With(...)`,
+  `TorchCheckpointFile.ReadLogical`, DI `services.AddTorchModelImporter(torch => new X(torch))`, `HfTokenizerTranslator.AddWithoutConfig` /
+  `HasTokenizer`, `OnnxProbe.TryProbe`. Open sharing work: #1534-#1536.
 - `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, Classification, Embeddings, ImageGeneration, Llm, Scoring,
   Speech, ThreeD, TimeSeries, VideoEnhancement, VideoGeneration, Vision; a new task area goes there too; `Llm` is text generation only); the root holds only shared parts (Graph, Runtime, Models,
   Tokenizers, Imaging, Video, ...). Namespaces are public API and have no `Tasks` segment (`Tasks/Llm` is `Sharplight.Llm`).

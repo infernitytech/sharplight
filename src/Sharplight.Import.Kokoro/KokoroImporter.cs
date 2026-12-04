@@ -60,40 +60,27 @@ public sealed class KokoroImporter : IModelImporter
         string directory = Directory.Exists(path) ? path : Path.GetDirectoryName(path) ?? ".";
         string checkpoint = CheckpointOf(path, directory) ?? throw new InvalidDataException($"{path}: no Kokoro .pth checkpoint found.");
         var config = KokoroConfig.Read(Path.Combine(directory, "config.json"));
-        var owned = new List<IDisposable>();
-        try
+        using var scope = new ImporterScope();
+        var file = scope.Own(TorchCheckpointFile.Open(checkpoint, _torch));
+        var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
         {
-            var file = TorchCheckpointFile.Open(checkpoint, _torch);
-            owned.Add(file);
-            var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
-            {
-                [VocabularyAttachment] = new MemoryWeightSource(Encoding.UTF8.GetBytes(config.VocabularyJson)),
-            };
-            AddVoices(Path.Combine(directory, "voices"), attachments, owned, _torch);
-            AddLexicons(Path.Combine(directory, "lexicon"), attachments);
-            var metadata = HyperParameters(config);
-            metadata[CanonicalKeys.Architecture] = Architecture;
-            metadata[CanonicalKeys.Name] = Path.GetFileName(directory.TrimEnd(Path.DirectorySeparatorChar));
-            return new ModelSource
-            {
-                Format = "kokoro",
-                Architecture = Architecture,
-                Metadata = metadata,
-                Weights = KokoroWeights.Map(file),
-                Attachments = attachments,
-                OwnedResources = owned,
-                Path = path,
-            };
-        }
-        catch
+            [VocabularyAttachment] = new MemoryWeightSource(Encoding.UTF8.GetBytes(config.VocabularyJson)),
+        };
+        AddVoices(Path.Combine(directory, "voices"), attachments, scope.Resources, _torch);
+        AddLexicons(Path.Combine(directory, "lexicon"), attachments);
+        var metadata = HyperParameters(config);
+        metadata[CanonicalKeys.Architecture] = Architecture;
+        metadata[CanonicalKeys.Name] = ModelSource.NameFromPath(directory);
+        return new ModelSource
         {
-            foreach (var resource in owned)
-            {
-                resource.Dispose();
-            }
-
-            throw;
-        }
+            Format = "kokoro",
+            Architecture = Architecture,
+            Metadata = metadata,
+            Weights = KokoroWeights.Map(file),
+            Attachments = attachments,
+            OwnedResources = scope.Complete(),
+            Path = path,
+        };
     }
 
     private static string? CheckpointOf(string path, string directory)

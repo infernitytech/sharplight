@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Sharplight.Models;
 using Sharplight.Storage;
 using Sharplight.Tensors;
@@ -52,6 +53,34 @@ internal sealed unsafe class TorchCheckpointFile : IDisposable
     /// <summary>A zero-copy view of <paramref name="entry"/>'s stored bytes (storage order for a permuted tensor); reads fail once the file is disposed.</summary>
     /// <param name="entry">One of <see cref="Tensors"/>.</param>
     public IWeightSource Source(TorchTensorEntry entry) => new MappedWeightSource(Mapping, entry.FileOffset, entry.ByteLength);
+
+    /// <summary>
+    /// A copy of <paramref name="entry"/>'s bytes in row-major logical order: a tensor saved as a permuted view (<see cref="TorchTensorEntry.Permutation"/>)
+    /// is reordered with <see cref="TorchPermutation.ToLogical{T}"/>, a contiguous one is copied as stored.
+    /// </summary>
+    /// <param name="entry">One of <see cref="Tensors"/>.</param>
+    internal byte[] ReadLogical(TorchTensorEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        var bytes = new byte[entry.ByteLength];
+        Source(entry).Read(0, bytes);
+        if (entry.Permutation is not { } permutation)
+        {
+            return bytes;
+        }
+
+        return entry.DType.ElementSize switch
+        {
+            8 => Logical<long>(bytes, entry.Shape, permutation),
+            4 => Logical<int>(bytes, entry.Shape, permutation),
+            2 => Logical<short>(bytes, entry.Shape, permutation),
+            _ => TorchPermutation.ToLogical<byte>(bytes, entry.Shape, permutation),
+        };
+
+        static byte[] Logical<T>(byte[] storage, long[] shape, int[] permutation)
+            where T : unmanaged
+            => MemoryMarshal.AsBytes(TorchPermutation.ToLogical(MemoryMarshal.Cast<byte, T>(storage), shape, permutation).AsSpan()).ToArray();
+    }
 
     /// <summary>A zero-copy weight view of <paramref name="entry"/> in its stored type and shape.</summary>
     /// <param name="entry">One of <see cref="Tensors"/>.</param>

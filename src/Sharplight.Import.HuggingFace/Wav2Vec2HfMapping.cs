@@ -176,9 +176,7 @@ internal sealed partial class Wav2Vec2HfMapping : IHfArchitectureMapping
 
     private static WeightInfo FindDirection(IReadOnlyDictionary<string, SafetensorsTensor> tensors, string gainName)
     {
-        string direction = gainName.EndsWith("weight_g", StringComparison.Ordinal)
-            ? gainName[..^1] + "v"
-            : gainName[..^"original0".Length] + "original1";
+        WeightNormFolding.IsGain(gainName, out _, out string direction);
         string key = tensors.Keys.First(k => k.EndsWith(direction, StringComparison.Ordinal));
         return tensors[key].ToWeightInfo();
     }

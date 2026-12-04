@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Options;
 using Sharplight.Import.PyTorch;
 
 namespace Microsoft.Extensions.DependencyInjection;
@@ -14,12 +13,7 @@ public static class PyTorchServiceCollectionExtensions
         /// <c>services.Configure&lt;TorchCheckpointOptions&gt;(o =&gt; ...)</c>.
         /// </summary>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddSuperResolutionImporter()
-        {
-            ArgumentNullException.ThrowIfNull(services);
-            services.AddOptions<TorchCheckpointOptions>();
-            return services.AddModelImporter(provider => new SuperResolutionImporter(provider.GetRequiredService<IOptions<TorchCheckpointOptions>>().Value));
-        }
+        public IServiceCollection AddSuperResolutionImporter() => services.AddTorchModelImporter(torch => new SuperResolutionImporter(torch));
 
         /// <summary>
         /// Adds the TripoSR importer (<see cref="TripoSrImporter"/>). Idempotent. The pickle limits are the
@@ -27,11 +21,6 @@ public static class PyTorchServiceCollectionExtensions
         /// <c>services.Configure&lt;TorchCheckpointOptions&gt;(o =&gt; ...)</c>.
         /// </summary>
         /// <returns>The service collection.</returns>
-        public IServiceCollection AddTripoSrImporter()
-        {
-            ArgumentNullException.ThrowIfNull(services);
-            services.AddOptions<TorchCheckpointOptions>();
-            return services.AddModelImporter(provider => new TripoSrImporter(provider.GetRequiredService<IOptions<TorchCheckpointOptions>>().Value));
-        }
+        public IServiceCollection AddTripoSrImporter() => services.AddTorchModelImporter(torch => new TripoSrImporter(torch));
     }
 }

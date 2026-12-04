@@ -113,51 +113,37 @@ public sealed partial class MoshiImporter : IModelImporter
         var layout = Locate(path) ?? throw new NotSupportedException(
             $"'{path}' is not a Moshi model folder (the moshi package's layout: LM weights with Moshi's tensor names, a Mimi tokenizer-*.safetensors and a SentencePiece "
             + "model, and either no config.json or one with the package's lm_kwargs).");
-        var owned = new List<IDisposable>();
-        try
+        using var scope = new ImporterScope();
+        var lm = scope.Own(SafetensorsFile.Open(layout.Weights));
+        var codec = scope.Own(SafetensorsFile.Open(layout.Codec));
+        var metadata = HyperParameters(lm.Tensors, layout.Config);
+        var collector = new HfWeightCollector();
+        string a = FormatName + ".";
+        MapLm(collector, lm.Tensors, metadata.TryGetValue(a + "depformer.weight_sets", out var sets) ? (int)sets : 0,
+            (int)metadata["decoder.attention.head_dim"], layout.Config?.String("model_type") == "tts");
+        var attachments = metadata.ContainsKey(a + "conditions.cross")
+            ? Voices(layout.Folder, metadata.GetValueOrDefault(a + "tts.voice_suffix") as string, (int)metadata[a + "conditions.cross_width"], scope.Resources)
+            : [];
+        var codecCollector = new HfWeightCollector();
+        MapMimi(codecCollector, codec.Tensors);
+        foreach (var (name, w) in codecCollector.Weights)
         {
-            var lm = SafetensorsFile.Open(layout.Weights);
-            owned.Add(lm);
-            var codec = SafetensorsFile.Open(layout.Codec);
-            owned.Add(codec);
-            var metadata = HyperParameters(lm.Tensors, layout.Config);
-            var collector = new HfWeightCollector();
-            string a = FormatName + ".";
-            MapLm(collector, lm.Tensors, metadata.TryGetValue(a + "depformer.weight_sets", out var sets) ? (int)sets : 0,
-                (int)metadata["decoder.attention.head_dim"], layout.Config?.String("model_type") == "tts");
-            var attachments = metadata.ContainsKey(a + "conditions.cross")
-                ? Voices(layout.Folder, metadata.GetValueOrDefault(a + "tts.voice_suffix") as string, (int)metadata[a + "conditions.cross_width"], owned)
-                : [];
-            var codecCollector = new HfWeightCollector();
-            MapMimi(codecCollector, codec.Tensors);
-            foreach (var (name, w) in codecCollector.Weights)
-            {
-                collector.Add(w.As("codec." + name));
-            }
-
-            AddTokenizer(metadata, layout.Tokenizer);
-            metadata[CanonicalKeys.Architecture] = FormatName;
-            metadata[CanonicalKeys.Name] = Path.GetFileName(layout.Folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            return new ModelSource
-            {
-                Format = FormatName,
-                Architecture = FormatName,
-                Metadata = metadata,
-                Weights = new Dictionary<string, WeightInfo>(collector.Weights, StringComparer.Ordinal),
-                OwnedResources = owned,
-                Attachments = attachments,
-                Path = layout.Folder,
-            };
+            collector.Add(w.As("codec." + name));
         }
-        catch
+
+        AddTokenizer(metadata, layout.Tokenizer);
+        metadata[CanonicalKeys.Architecture] = FormatName;
+        metadata[CanonicalKeys.Name] = Path.GetFileName(layout.Folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        return new ModelSource
         {
-            foreach (var resource in owned)
-            {
-                resource.Dispose();
-            }
-
-            throw;
-        }
+            Format = FormatName,
+            Architecture = FormatName,
+            Metadata = metadata,
+            Weights = new Dictionary<string, WeightInfo>(collector.Weights, StringComparer.Ordinal),
+            OwnedResources = scope.Complete(),
+            Attachments = attachments,
+            Path = layout.Folder,
+        };
     }
 
     // The files of a Moshi folder: the moshiko / moshika release (no config.json: the package's default names) or a release with the package's config.json

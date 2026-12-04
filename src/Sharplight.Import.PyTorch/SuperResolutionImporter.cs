@@ -23,8 +23,7 @@ internal sealed partial class SuperResolutionImporter : IModelImporter
     /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
     public SuperResolutionImporter(TorchCheckpointOptions? torch = null)
     {
-        _options = TorchCheckpointOptions.CopyOf(torch);
-        _options.StateDictKey = null;
+        _options = TorchCheckpointOptions.With(torch, unwrapStateDict: false);
     }
 
     /// <inheritdoc/>
