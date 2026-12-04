@@ -225,6 +225,12 @@ public class FamilyGenerationTests
         new("Qwen3.8-Flash-Next UD-Q4_K_XL GGUF (llama.cpp)",
             "gguf/Qwen3.8-Flash-Next-UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf", "The capital of France is", "text", [],
             " Paris. The capital of Germany is Berlin. The capital of Italy is Rome.\n\n", NeedsCpuFallback: true, Large: true, Tokens: 16),
+        // Qwen4-35B-A3B (the release's qwen4_moe is qwen4exp in GGUF; "qwen4" pre-tokenizer = qwen35 split + ignore_merges), ggml-org's Q4_K_M
+        // (36 GB, imatrix): llama.cpp b12973's text (llama-completion and llama-server CPU agree, and Sharplight's CPU run gives it too). Other
+        // prompts hit near-ties that llama.cpp itself resolves differently between its own runs (docs/model-support/1396.md).
+        new("Qwen4-35B-A3B Q4_K_M GGUF (llama.cpp)", "gguf/Qwen4-35B-A3B/Qwen4-35B-A3B-Q4_K_M.gguf", "def fibonacci(n):", "text", [],
+            "\n    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1) + fibonacci(n-2)\n\ndef main():\n    n = int(input(\"Enter the number of terms: \"))",
+            NeedsCpuFallback: true, Large: true, Tokens: 48),
         // Generic-decoder families (waves 0 and 2 of docs/model-support.md section 5).
         .. DecoderFamilyCases.All,
         // Routed-MoE families, gpt-oss and BitNet (waves 3 and 6).

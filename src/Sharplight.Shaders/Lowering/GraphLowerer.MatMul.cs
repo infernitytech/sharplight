@@ -814,10 +814,73 @@ internal sealed partial class GraphLowerer
                 compile(Gemm2Macros(m, tileRows)), b => Gemm2Grid(p, b)));
         }
 
-        variants.Add(new KernelVariant(b => when(b) && p.Split(b) == 1,
-            compile(Gemm2Macros(m, widest)), b => Gemm2Grid(p, b)));
+        variants.AddRange(Gemm2TileVariants(b => when(b) && p.Split(b) == 1, Gemm2Macros(m, widest), widest, p.RowCount, compile,
+            b => Gemm2Grid(p, b)));
         return variants;
     }
+
+    /// <summary>
+    /// The gemm_cm2 launch variants of a <paramref name="tileRows"/>-token tile with macros <paramref name="macros"/> serving the batches
+    /// of <paramref name="when"/>: batches of whole token tiles take the plain kernel, those whose last 128-row tile is part-filled the
+    /// one that skips its fragments and activation rows past the batch (<c>GEMM_SKIP</c>, #791; outputs bit-identical) where the form
+    /// has it (<see cref="Gemm2SkipTile"/>). <paramref name="part"/>: only the variant for part-filled (true) or whole (false) tiles,
+    /// for a K split only one kind takes; both when null.
+    /// </summary>
+    private static IEnumerable<KernelVariant> Gemm2TileVariants(Func<Bindings, bool> when, Dictionary<string, string> macros, int tileRows,
+        Func<Bindings, long> rows, Func<Dictionary<string, string>, CompiledKernel> compile, Func<Bindings, Grid> grid, bool? part = null)
+    {
+        if (!Gemm2SkipTile(tileRows, macros))
+        {
+            return [new KernelVariant(when, compile(macros), grid)];
+        }
+
+        var variants = new List<KernelVariant>();
+        if (part != true)
+        {
+            variants.Add(new KernelVariant(b => when(b) && rows(b) % tileRows == 0, compile(macros), grid));
+        }
+
+        if (part != false)
+        {
+            variants.Add(new KernelVariant(b => when(b) && rows(b) % tileRows != 0, compile(new Dictionary<string, string>(macros) { ["GEMM_SKIP"] = "1" }), grid));
+        }
+
+        return variants;
+    }
+
+    /// <summary>
+    /// True when a batch of <paramref name="rows"/> ends in a 128-row gemm_cm2 tile (<paramref name="tileRows"/>) holding at most
+    /// <see cref="PartTileMaxRows"/> rows after whole ones: its K split is chosen with <see cref="PartTileWaveFactor"/>.
+    /// </summary>
+    private static bool Gemm2PartTile(long rows, int tileRows)
+        => tileRows == Gemm2TileRows && rows > tileRows && rows % tileRows != 0 && rows % tileRows <= PartTileMaxRows;
+
+    /// <summary>
+    /// Most rows of a part-filled last tile that take the deeper K split (<see cref="PartTileWaveFactor"/>). Fuller tiles skip too few
+    /// fragments for the split's larger reduction: at 240 rows (112) prefill lost 0.6 / 1.2 % with it (Qwen3-8B / Mistral-7B, RTX 5090).
+    /// </summary>
+    private const int PartTileMaxRows = 96;
+
+    /// <summary>
+    /// Factor on the concurrent tiles (<see cref="GemmWaveTiles"/>) with which <see cref="ChooseSplit"/> picks the K split of a batch ending
+    /// in a part-filled tile that skips its rows past the batch (<see cref="Gemm2TileVariants"/>). Its workgroups cost less than
+    /// the whole tiles' but nearly as long, since a K step waits for its weight loads and decode more than for its MMAs; the deeper split
+    /// gives the whole tiles' workgroups fewer steps each and lets the cheap ones fill in. RTX 5090 (170 SMs), Qwen3-8B Q4_K_M's Q6_K
+    /// [12288 → 4096] at 144 / 160 / 192 / 208 / 224 rows: 178 / 177 / 182 / 178 / 181 µs before, 166 / 172 / 170 / 167 / 172 skipping
+    /// with the split of 4, 144 / 144 / 148 / 158 / 163 with 16 (this factor), 154-182 with 32 (benchmarks/791.md). Only for last tiles of
+    /// at most <see cref="PartTileMaxRows"/> rows (<see cref="Gemm2PartTile"/>).
+    /// </summary>
+    private const long PartTileWaveFactor = 4;
+
+    /// <summary>
+    /// True when gemm_cm2's <paramref name="tileRows"/>-token tile with <paramref name="macros"/> has the part-filled tile form (<c>GEMM_SKIP</c>,
+    /// matmul.slang): the 128-row tile of the single-product f16 GEMM, not the split-f16, block-split, 8x8-fragment, expert-grouped or dual
+    /// forms; <c>SHARPLIGHT_GEMM_SKIP=0</c> disables it.
+    /// </summary>
+    private static bool Gemm2SkipTile(int tileRows, Dictionary<string, string> macros)
+        => DiagnosticSwitches.Gemm2SkipPartTiles && tileRows == Gemm2TileRows && !macros.ContainsKey("MOE") && !macros.ContainsKey("DUAL")
+           && !macros.ContainsKey("X_BLOCKS") && !macros.ContainsKey("GEMM_FRAG8") && macros.GetValueOrDefault("GEMM_SPLIT") != "1"
+           && !macros.ContainsKey("GEMM_SKIP");
 
     /// <summary>
     /// Lowers weight matmul <paramref name="n"/>. With <paramref name="epilogue"/> (an elementwise group consuming the product), the
@@ -1377,8 +1440,9 @@ internal sealed partial class GraphLowerer
                     int tileRows = Gemm2TileRowsFor(rows, splitHalf ? N : 0, splitHalf && SplitHalfFrag8);
                     bool wideK = (!splitHalf || FastMatrixProducts || (splitActivations && tileRows < Gemm2TileRows && !SplitHalfFrag8))
                                  && DiagnosticSwitches.GemmBlockK == 64 && K % 64 == 0;
+                    long wave = !splitHalf && Gemm2PartTile(rows, tileRows) && Gemm2SkipTile(tileRows, macros) ? PartTileWaveFactor * GemmWaveTiles : GemmWaveTiles;
                     return NativeKQuantPlanSplit(w.Type, N, K, rows, splitHalf,
-                        ChooseSplit(N, K, rows, tileRows, Gemm2Columns(tileRows), wideK ? 64 : 32, GemmWaveTiles));
+                        ChooseSplit(N, K, rows, tileRows, Gemm2Columns(tileRows), wideK ? 64 : 32, wave));
                 }
                 : rows => ChooseSimtSplit(N, K, rows);
 
@@ -1630,16 +1694,18 @@ internal sealed partial class GraphLowerer
         long rowsMax = p.X.Shape[0] * rowsPerLead;
         long scratchBytes = 0;
         var splits = new SortedSet<int>();
-        var tiledSplits = new SortedSet<(int TileRows, int Split)>();
-        // The split depends on rows only through the token tile size and count: NextSplitProbe visits every one at its largest row
-        // count, which bounds scratch.
+        // Part: the probe's last 128-row tile is part-filled and takes the GEMM_SKIP kernel (Gemm2TileVariants).
+        var tiledSplits = new SortedSet<(int TileRows, int Split, bool Part)>();
+        // The split depends on rows only through the token tile size and count and whether the last 128-row tile is part-filled:
+        // NextSplitProbe visits every such class at its largest row count, which bounds scratch.
         for (long rows = Math.Min(rowsMax, MatvecMaxRows + 1); rows <= rowsMax; rows = NextSplitProbe(rows, rowsMax))
         {
             int split = p.SplitRows(rows);
             if (split > 1)
             {
                 splits.Add(split);
-                tiledSplits.Add((p.WorkgroupMatrix ? NvTileTokens : p.TensorOpsSplit ? (int)SmallMatrixTiles[0].Rows : Gemm2TileRowsFor(p, rows), split));
+                int tileRows = p.WorkgroupMatrix ? NvTileTokens : p.TensorOpsSplit ? (int)SmallMatrixTiles[0].Rows : Gemm2TileRowsFor(p, rows);
+                tiledSplits.Add((tileRows, split, !p.WorkgroupMatrix && !p.TensorOpsSplit && Gemm2SkipTile(tileRows, p.Macros) && rows % tileRows != 0));
                 scratchBytes = Math.Max(scratchBytes, split * rows * N * 4);
             }
         }
@@ -1691,21 +1757,21 @@ internal sealed partial class GraphLowerer
             return b => (fusedCondition?.Invoke(b) ?? true) && p.RowCount(b) > MatvecMaxRows && p.Split(b) > 1;
         }
 
-        var partialVariants = tiledSplits.Select(ts => p.TensorOpsSplit
-            ? new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split,
-                TensorOpsSplitKernel(p, ts.Split, null), b => SmallMatrixGrid(p, b, (uint)ts.Split, SmallMatrixTiles[0]))
+        var partialVariants = tiledSplits.SelectMany(ts => p.TensorOpsSplit
+            ? [new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split,
+                TensorOpsSplitKernel(p, ts.Split, null), b => SmallMatrixGrid(p, b, (uint)ts.Split, SmallMatrixTiles[0]))]
             : p.WorkgroupMatrix
-            ? new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split,
+            ? [new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split,
                 Lib("matmul.slang", "gemm_nv2", partialMacros(splitMacros(ts.Split))),
-                b => new Grid(Grid.Div(N, NvTileColumns), Grid.Div(p.RowCount(b), NvTileTokens), (uint)ts.Split))
-            : new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split && Gemm2TileRowsFor(p, p.RowCount(b)) == ts.TileRows
+                b => new Grid(Grid.Div(N, NvTileColumns), Grid.Div(p.RowCount(b), NvTileTokens), (uint)ts.Split))]
+            : Gemm2TileVariants(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split && Gemm2TileRowsFor(p, p.RowCount(b)) == ts.TileRows
                                      && notMulti(b),
-                Lib("matmul.slang", "gemm_cm2", new Dictionary<string, string>(Gemm2Macros(p.Macros, ts.TileRows, ts.Split))
+                new Dictionary<string, string>(Gemm2Macros(p.Macros, ts.TileRows, ts.Split))
                 {
                     ["SPLITK"] = ts.Split.ToString(CultureInfo.InvariantCulture),
                     ["Y_STRIDE"] = N.ToString(CultureInfo.InvariantCulture),
-                }),
-                b => Gemm2Grid(p, b, (uint)ts.Split)));
+                },
+                ts.TileRows, p.RowCount, macros => Lib("matmul.slang", "gemm_cm2", macros), b => Gemm2Grid(p, b, (uint)ts.Split), ts.Part));
         KernelArg[] scaleArgs = p.WeightScales is { } weightScales ? [Pointer(weightScales)] : [];
         TensorRef[] scaleReads = p.WeightScales is { } scaleRead ? [scaleRead] : [];
         Emit($"{MatMulLabel(p)} split-k", [p.Node],
@@ -1809,14 +1875,14 @@ internal sealed partial class GraphLowerer
     /// The split-K GEMM of <paramref name="p"/> with the reduction (and <paramref name="epilogue"/>) in the last workgroup of each
     /// output tile: one launch instead of the partial GEMM and <c>splitk_reduce</c>, bit-identical to them (same slice order).
     /// </summary>
-    private void EmitFusedSplitKMatMul(MatMulPlan p, TensorRef activations, MatMulEpilogueCode? epilogue, SortedSet<(int TileRows, int Split)> tiledSplits,
+    private void EmitFusedSplitKMatMul(MatMulPlan p, TensorRef activations, MatMulEpilogueCode? epilogue, SortedSet<(int TileRows, int Split, bool Part)> tiledSplits,
         BufferDecl scratch, TensorRef partial, Func<Bindings, bool> notMulti)
     {
         long rowsMax = p.X.Shape[0] * p.RowsPerLead;
         long tiles = tiledSplits.Max(ts => Grid.Div(p.N, Gemm2Columns(ts.TileRows)) * Grid.Div(rowsMax, ts.TileRows));
         var arrivals = SplitArrivals(tiles);
         var y = epilogue?.Output ?? p.Y;
-        var variants = tiledSplits.Select(ts =>
+        var variants = tiledSplits.SelectMany(ts =>
         {
             var macros = new Dictionary<string, string>(Gemm2Macros(p.Macros, ts.TileRows, ts.Split))
             {
@@ -1824,10 +1890,11 @@ internal sealed partial class GraphLowerer
                 ["SPLITK_FUSED"] = "1",
             };
             AddCrossWorkgroupMacros(macros);
-            return new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split && Gemm2TileRowsFor(p, p.RowCount(b)) == ts.TileRows
+            return Gemm2TileVariants(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split && Gemm2TileRowsFor(p, p.RowCount(b)) == ts.TileRows
                                           && notMulti(b),
-                epilogue is null ? Lib("matmul.slang", "gemm_cm2", macros) : MatMulEpilogueKernel(epilogue, "gemm_cm2", macros),
-                b => Gemm2Grid(p, b, (uint)ts.Split));
+                macros, ts.TileRows, p.RowCount,
+                m => epilogue is null ? Lib("matmul.slang", "gemm_cm2", m) : MatMulEpilogueKernel(epilogue, "gemm_cm2", m),
+                b => Gemm2Grid(p, b, (uint)ts.Split), ts.Part);
         });
         Emit($"{MatMulLabel(p)} split-k{epilogue?.Label}", [p.Node, .. epilogue?.Group ?? []], [.. variants],
             [Pointer(activations), Pointer(p.W), new PointerArg(scratch, 0), .. MatMulEpilogueArgs(epilogue), Pointer(y), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
@@ -1885,13 +1952,20 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Next row count to probe when searching the split factors: the largest row count of each small token tile (32, 48), then
     /// every multiple of 64 (the tile heights are 64, up to <see cref="SplitHalfTile64MaxRows"/> rows for the split-f16 form, and 128,
-    /// so this visits the largest row count of every tile count of both), finishing at <paramref name="rowsMax"/>. A (tile, split) pair
+    /// so this visits the largest row count of every tile count of both) and the largest batches whose last 128-row tile holds at most
+    /// <see cref="PartTileMaxRows"/> rows or fewer than 128 (they take other splits and kernels, <see cref="PartTileWaveFactor"/>,
+    /// <see cref="Gemm2TileVariants"/>), finishing at <paramref name="rowsMax"/>. A (tile, split) pair
     /// no probe finds gets no partial launch, and the reduction then sums stale scratch (#479: 128-row steps missed the 64-token tiles'
     /// 129-192 rows).
     /// </summary>
     private static long NextSplitProbe(long rows, long rowsMax)
     {
-        long next = rows < 32 ? 32 : rows < 48 ? 48 : (rows / 64 + 1) * 64;
+        // The next row count above rows that leaves `remainder` rows in its last 128-row tile.
+        static long NextWithRemainder(long rows, long remainder)
+            => rows % Gemm2TileRows < remainder ? rows - rows % Gemm2TileRows + remainder : rows - rows % Gemm2TileRows + Gemm2TileRows + remainder;
+
+        long next = rows < 32 ? 32 : rows < 48 ? 48
+            : Math.Min((rows / 64 + 1) * 64, Math.Min(NextWithRemainder(rows, PartTileMaxRows), NextWithRemainder(rows, Gemm2TileRows - 1)));
         return rows == rowsMax ? rowsMax + 1 : Math.Min(rowsMax, next);
     }
 

@@ -348,3 +348,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `Qwen4Exp*`). The release folder holds a remote-code tiktoken tokenizer (`tiktoken.model`, which is NOT Kimi's) and no `tokenizer.json`; the
   transformers tokenizer and the Jinja chat template are in `tokenizer-compat/`, which `HuggingFaceImporter.TokenizerFolder` picks. Tiny model:
   `tests/Sharplight.Families.Tests/tools/mk_tiny_qwen4_moe.py` (needs transformers main), artifact `models/tiny-random-qwen4-moe-issue-1391.tar.gz` (into `~/models/hf`).
+
+- Qwen4 GGUFs (#1396): ggml-org's / unsloth's Qwen4-35B-A3B files are `qwen4exp` (the Flash-Next mapping) with `tokenizer.ggml.pre = qwen4`
+  (Qwen3.5 split + ignore_merges). llama.cpp b12948 rejects them, so use b12973 or later as the reference (`~/.local/share/llama.cpp/runtime.llama-b12973-cpu` on
+  9031898e6dc8: the release's `llama-b12973-bin-ubuntu-x64.tar.gz`). On this model llama.cpp disagrees with itself between micro-batch sizes (KL 0.025, top-1 93 %), and
+  llama-completion and llama-server pick different sides of near-ties. Judge parity with `tools/parity/llama_kld_compare.py` against llama.cpp's own
+  `-ub` noise, not with long greedy strings.

@@ -149,6 +149,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   count below the compiled maximum has a reduction but no partial GEMM and sums stale scratch. The splits depend on the compute units, so
   it shows on one GPU only; `SplitKVariantTests` lowers for several unit counts without a device. Symptom: `SHARPLIGHT_VK_LIST_LAUNCHES=1` lists
   a `split-k reduce` without its `split-k`.
+  Since #791 the gemm_cm2 split also depends on the fill of the last 128-row tile (`Gemm2PartTile`: ≤ 96 rows after whole tiles take a 4x
+  deeper split), so `NextSplitProbe` visits 128t + 96 and 128t + 127 too; a new split rule must keep its classes' largest row counts probed.
+- gemm_cm2 part-filled tiles (#791, `GEMM_SKIP`, `SHARPLIGHT_GEMM_SKIP=0` off): batches whose last 128-row tile is part-filled take a
+  kernel that interleaves fragment rows over the warp rows (`GEMM_ROW`), runs only live fragments (one instantiation per count, chosen per
+  warp) and does not stage dead activation rows; whole-tile batches keep the plain kernel (the dispatch cost ~3 %). Bit-identical:
+  `GemmPartTileTests` compares a part-filled batch with the 256-row batch (same tile, same split). Single-product f16 form only (no
+  split-f16, expert, dual or 8x8-fragment forms); the multi-output GEMM keeps its own split and plain kernel.
 
 - Split-f16 activations (#69, benchmarks §211): a LayerNorm whose output feeds a split-f16 GEMM writes the split rows itself
   (`GraphLowerer.SplitCopies.cs`, rows.slang `LN_SPLIT` 1 = also f32, 2 = split only once `ReadersUseCopy` holds; `SHARPLIGHT_NORM_SPLIT_COPY=0`

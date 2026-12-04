@@ -35,6 +35,11 @@ internal sealed partial record PreTokenizerPreset(PreTokenizer Splitter, bool Ig
             case "qwen35":
                 return new(new RegexFamilySplitter(RegexFamily.Llama, caseInsensitiveContractions: true, maxDigits: 1, marks: true), false, false);
 
+            // Qwen4 (ggml-org's Qwen4-35B-A3B GGUFs, llama.cpp b12973): the Qwen3.5 split with ignore_merges, as the release's
+            // tokenizer-compat/tokenizer.json has it.
+            case "qwen4":
+                return new(new RegexFamilySplitter(RegexFamily.Llama, caseInsensitiveContractions: true, maxDigits: 1, marks: true), true, false);
+
             case "qwen2" or "deepseek-r1-qwen" or "kormo" or "f2llmv2" or "megrez" or "stablelm2" or "hunyuan" or "solar-open" or "domyn-edge":
                 return new(new RegexFamilySplitter(RegexFamily.Llama, true, 1, false), false, false);
 
