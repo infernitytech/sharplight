@@ -23,6 +23,11 @@ of three prompts. Modes:
                 (tools/exl3-reference-dense.py's PyTorch decode, bit-identical to exllamav3's get_weight_tensor); a quantized
                 lm_head is skipped when the config ties the embeddings (transformers and the importer both use the embedding then);
                 modules padded to multiples of 128 are cut to the model's shapes
+  exl3-native   the EXL3 checkpoint through exllamav3's own forward (its quantized kernels with the activation rotations, CUDA; exllamav3
+                installed in the running Python, built from source), for architectures transformers has no class for (Inkling 2,
+                Qwen3.8-Flash-Next) and checkpoints whose token embeddings / n-gram tables are trellis-coded too; the same text and
+                prompts, tokenized by the checkpoint's tokenizer.json (prints the token ids of the text), greedy by re-running the
+                whole sequence (no cache)
   spqr-dense    the SpQR checkpoint's own config (without its quantization_config) and unquantized tensors, every projection replaced
                 by spqr_quant's own dequantize() with the input permutation applied (tools/spqr-reference-dense.py), in F16
 --layer0 saves the output of decoder layer 0 for the parity text (float32 [tokens, hidden]) to compare modes with each other.
@@ -114,6 +119,31 @@ def fp_quant_gemm(ck):
     print("worst %.5f" % worst)
 
 
+@torch.inference_mode()
+def exl3_native(ck):
+    from exllamav3 import Config, Model
+    from tokenizers import Tokenizer
+    config = Config.from_directory(ck)
+    model = Model.from_config(config)
+    model.load()
+    tok = Tokenizer.from_file(str(Path(ck) / "tokenizer.json"))
+
+    def logits(ids):
+        return model.forward(torch.tensor([ids]), {"attn_mode": "flash_attn_nc"}).float()[0]
+
+    ids = tok.encode(TEXT).ids
+    print("ids", ids)
+    out = logits(ids)
+    nll = torch.nn.functional.cross_entropy(out[:-1].cpu(), torch.tensor(ids[1:]))
+    print(mode, Path(ck).name, "tokens", len(ids), "perplexity %.4f" % nll.exp().item())
+    for prompt in PROMPTS:
+        seq = tok.encode(prompt).ids
+        start = len(seq)
+        for _ in range(24):
+            seq.append(int(logits(seq)[-1].argmax()))
+        print(repr(prompt + tok.decode(seq[start:])), seq[start:])
+
+
 argv = sys.argv[1:]
 layer0 = None
 if "--layer0" in argv:
@@ -123,6 +153,9 @@ mode, ck = argv[0], argv[1]
 original = argv[2] if len(argv) > 2 else None
 if mode == "fp_quant-gemm":
     fp_quant_gemm(ck)
+    sys.exit(0)
+if mode == "exl3-native":
+    exl3_native(ck)
     sys.exit(0)
 if mode in ("plain", "fp_quant"):
     tok = AutoTokenizer.from_pretrained(original or ck)

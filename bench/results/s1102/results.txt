@@ -1,0 +1,143 @@
+# ds.sh runs (CACHE=20G), fedora-ws RTX 4090 / 62 GB, 2026-12-04
+== p2048: SHARPLIGHT_EXPERT_TRACE=$R/trace_p2048.txt --provider cuda --cpu-offload --experts-on-disk --ctx 4096 --expert-cache 20G --chat -p Summarize the following text in
+Rows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+6.5 GB/s measured; a decode step reads up to 12.31 GB: about 0.53 tok/s from a cold cache, ~0.56 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 1.58 ms (8.26 MB): 1.2 reads in flight keep the drive busy; reading 32 at a time.
+prompt: 1549 tok in 85426 ms (18.1 tok/s) | generated: 32 tok, 0.60 tok/s
+experts on disk (io_uring qd32): hit rate 13.9% (11859 hits, 58010 read ahead, 15700 misses, 59613 prefetched, 72959 evictions), read 666.90 GB, waited 51.34 s, cache 20.0 GiB in 2426 slots; predicted 50981 reads, 49354 used; predictions skipped in 15 of 31 decode passes
+rc=0 wall=173 s
+
+== p1024:  --provider cuda --cpu-offload --experts-on-disk --ctx 4096 --expert-cache 20G --batch 1024 --chat -p Summarize the following text in three sentences.
+6.3 GB/s measured; a decode step reads up to 12.31 GB: about 0.51 tok/s from a cold cache, ~0.54 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 1.50 ms (8.26 MB): 1.2 reads in flight keep the drive busy; reading 32 at a time.
+prompt: 1549 tok in 181040 ms (8.6 tok/s) | generated: 8 tok, 0.45 tok/s
+experts on disk (io_uring qd32): hit rate 2.6% (2484 hits, 87277 read ahead, 6509 misses, 88087 prefetched, 92242 evictions), read 837.13 GB, waited 49.88 s, cache 20.0 GiB in 2426 slots; predicted 81170 reads, 80329 used; predictions skipped in 3 of 7 decode passes
+rc=0 wall=250 s
+
+== p512:  --provider cuda --cpu-offload --experts-on-disk --ctx 4096 --expert-cache 20G --batch 512 --chat -p Summarize the following text in three sentences.
+6.5 GB/s measured; a decode step reads up to 12.31 GB: about 0.53 tok/s from a cold cache, ~0.56 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 1.71 ms (8.26 MB): 1.4 reads in flight keep the drive busy; reading 32 at a time.
+prompt: 1549 tok in 461833 ms (3.4 tok/s) | generated: 8 tok, 0.43 tok/s
+experts on disk (io_uring qd32): hit rate 37.5% (123503 hits, 175931 read ahead, 30134 misses, 177168 prefetched, 204948 evictions), read 1870.35 GB, waited 167.41 s, cache 20.0 GiB in 2426 slots; predicted 121679 reads, 120433 used; predictions skipped in 4 of 8 decode passes
+rc=0 wall=520 s
+
+== d_auto: SHARPLIGHT_EXPERT_TRACE=$R/trace_d_auto.txt --provider cuda --cpu-offload --experts-on-disk --ctx 4096 --expert-cache 20G -p The capital of France is -n 64
+The capital of France isRows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+6.6 GB/s measured; a decode step reads up to 12.31 GB: about 0.54 tok/s from a cold cache, ~0.57 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 1.45 ms (8.26 MB): 1.2 reads in flight keep the drive busy; reading 32 at a time.
+prompt: 6 tok in 17736 ms (0.3 tok/s) | generated: 64 tok, 0.51 tok/s
+experts on disk (io_uring qd32): hit rate 31.0% (26431 hits, 29179 read ahead, 29575 misses, 32336 prefetched, 59557 evictions), read 549.77 GB, waited 69.28 s, cache 20.0 GiB in 2426 slots; predicted 17805 reads, 14607 used; predictions skipped in 32 of 64 decode passes
+rc=0 wall=177 s
+
+== d_depth8: SHARPLIGHT_EXPERT_READ_DEPTH=8 --provider cuda --cpu-offload --experts-on-disk --ctx 4096 --expert-cache 20G -p The capital of France is -n 64
+The capital of France isRows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+6.5 GB/s measured; a decode step reads up to 12.31 GB: about 0.53 tok/s from a cold cache, ~0.56 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 2.02 ms (8.26 MB): 1.6 reads in flight keep the drive busy; reading 8 at a time.
+prompt: 6 tok in 16294 ms (0.4 tok/s) | generated: 64 tok, 0.60 tok/s
+experts on disk (io_uring qd8): hit rate 31.0% (26431 hits, 29173 read ahead, 29581 misses, 32336 prefetched, 59515 evictions), read 549.82 GB, waited 55.31 s, cache 20.0 GiB in 2426 slots; predicted 17806 reads, 14607 used; predictions skipped in 32 of 64 decode passes
+rc=0 wall=153 s
+
+== d_depth64: SHARPLIGHT_EXPERT_READ_DEPTH=64 --provider cuda --cpu-offload --experts-on-disk --ctx 4096 --expert-cache 20G -p The capital of France is -n 64
+The capital of France isRows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+6.2 GB/s measured; a decode step reads up to 12.31 GB: about 0.51 tok/s from a cold cache, ~0.54 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 1.53 ms (8.26 MB): 1.2 reads in flight keep the drive busy; reading 64 at a time.
+prompt: 6 tok in 14689 ms (0.4 tok/s) | generated: 64 tok, 0.66 tok/s
+experts on disk (io_uring qd64): hit rate 31.0% (26431 hits, 29179 read ahead, 29575 misses, 32336 prefetched, 59621 evictions), read 549.77 GB, waited 63.03 s, cache 20.0 GiB in 2426 slots; predicted 17805 reads, 14607 used; predictions skipped in 32 of 64 decode passes
+rc=0 wall=135 s
+
+== d_ranks8: SHARPLIGHT_EXPERT_TRACE=$R/trace_d_ranks8.txt SHARPLIGHT_EXPERT_PREDICT_RANKS=8 --provider cuda --cpu-offload --experts-on-disk --ctx 4096 --expert-cache 20G -
+The capital of France isRows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+6.6 GB/s measured; a decode step reads up to 12.31 GB: about 0.53 tok/s from a cold cache, ~0.56 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 1.44 ms (8.26 MB): 1.1 reads in flight keep the drive busy; reading 32 at a time.
+prompt: 6 tok in 14235 ms (0.4 tok/s) | generated: 64 tok, 0.63 tok/s
+experts on disk (io_uring qd32): hit rate 30.9% (26358 hits, 34008 read ahead, 24819 misses, 44194 prefetched, 66659 evictions), read 612.71 GB, waited 59.57 s, cache 20.0 GiB in 2426 slots; predicted 32033 reads, 21739 used; predictions skipped in 32 of 64 decode passes
+rc=0 wall=135 s
+
+== d_ranks3: SHARPLIGHT_EXPERT_PREDICT_RANKS=3 --provider cuda --cpu-offload --experts-on-disk --ctx 4096 --expert-cache 20G -p The capital of France is -n 64
+The capital of France isRows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+6.6 GB/s measured; a decode step reads up to 12.31 GB: about 0.53 tok/s from a cold cache, ~0.56 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 1.47 ms (8.26 MB): 1.2 reads in flight keep the drive busy; reading 32 at a time.
+prompt: 6 tok in 13374 ms (0.4 tok/s) | generated: 64 tok, 0.67 tok/s
+experts on disk (io_uring qd32): hit rate 31.1% (26455 hits, 25196 read ahead, 33534 misses, 26008 prefetched, 57188 evictions), read 528.79 GB, waited 62.67 s, cache 20.0 GiB in 2426 slots; predicted 9504 reads, 8676 used; predictions skipped in 32 of 64 decode passes
+rc=0 wall=131 s
+
+== s3000_auto: SHARPLIGHT_EXPERT_READER=io_uring SHARPLIGHT_EXPERT_READ_LIMIT_MBPS=3000 --provider cuda --cpu-offload --experts-on-disk --ctx 4096 --expert-cache 20G -p The capital of France is -n 48
+The capital of France isRows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+3.0 GB/s measured; a decode step reads up to 12.31 GB: about 0.24 tok/s from a cold cache, ~0.26 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 2.77 ms (8.26 MB): 1.0 reads in flight keep the drive busy; reading 32 at a time.
+prompt: 6 tok in 25982 ms (0.2 tok/s) | generated: 48 tok, 0.39 tok/s
+experts on disk (io_uring qd32, limited to 3000 MB/s): hit rate 31.1% (20352 hits, 22836 read ahead, 22188 misses, 25248 prefetched, 45082 evictions), read 421.26 GB, waited 117.97 s, cache 20.0 GiB in 2426 slots; predicted 14418 reads, 11982 used; predictions skipped in 24 of 48 decode passes
+rc=0 wall=169 s
+
+== s3000_ranks8: SHARPLIGHT_EXPERT_READER=io_uring SHARPLIGHT_EXPERT_READ_LIMIT_MBPS=3000 SHARPLIGHT_EXPERT_PREDICT_RANKS=8 --provider cuda --cpu-offload --experts-on-disk --ctx 4096 --expert-cache 20
+The capital of France isRows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+3.0 GB/s measured; a decode step reads up to 12.31 GB: about 0.24 tok/s from a cold cache, ~0.26 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 2.78 ms (8.26 MB): 1.0 reads in flight keep the drive busy; reading 32 at a time.
+prompt: 6 tok in 28914 ms (0.2 tok/s) | generated: 48 tok, 0.35 tok/s
+experts on disk (io_uring qd32, limited to 3000 MB/s): hit rate 31.0% (20293 hits, 26736 read ahead, 18347 misses, 34475 prefetched, 50468 evictions), read 469.04 GB, waited 133.25 s, cache 20.0 GiB in 2426 slots; predicted 25566 reads, 17755 used; predictions skipped in 24 of 48 decode passes
+rc=0 wall=184 s
+
+== s3000_depth8: SHARPLIGHT_EXPERT_READER=io_uring SHARPLIGHT_EXPERT_READ_LIMIT_MBPS=3000 SHARPLIGHT_EXPERT_READ_DEPTH=8 --provider cuda --cpu-offload --experts-on-disk --ctx 4096 --expert-cache 20G -
+The capital of France isRows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+3.0 GB/s measured; a decode step reads up to 12.31 GB: about 0.24 tok/s from a cold cache, ~0.26 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 2.78 ms (8.26 MB): 1.0 reads in flight keep the drive busy; reading 8 at a time.
+prompt: 6 tok in 25953 ms (0.2 tok/s) | generated: 48 tok, 0.39 tok/s
+experts on disk (io_uring qd8, limited to 3000 MB/s): hit rate 31.1% (20351 hits, 22833 read ahead, 22192 misses, 25250 prefetched, 45040 evictions), read 421.31 GB, waited 116.08 s, cache 20.0 GiB in 2426 slots; predicted 14422 reads, 11985 used; predictions skipped in 24 of 48 decode passes
+rc=0 wall=168 s
+
+== s1500_auto: SHARPLIGHT_EXPERT_READER=io_uring SHARPLIGHT_EXPERT_READ_LIMIT_MBPS=1500 --provider cuda --cpu-offload --experts-on-disk --ctx 4096 --expert-cache 20G -p The capital of France is -n 48
+The capital of France isRows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+1.5 GB/s measured; a decode step reads up to 12.31 GB: about 0.12 tok/s from a cold cache, ~0.13 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 5.52 ms (8.26 MB): 1.0 reads in flight keep the drive busy; reading 32 at a time.
+prompt: 6 tok in 51288 ms (0.1 tok/s) | generated: 48 tok, 0.20 tok/s
+experts on disk (io_uring qd32, limited to 1500 MB/s): hit rate 31.1% (20352 hits, 22836 read ahead, 22188 misses, 25248 prefetched, 45082 evictions), read 421.26 GB, waited 259.51 s, cache 20.0 GiB in 2426 slots; predicted 14418 reads, 11982 used; predictions skipped in 24 of 48 decode passes
+rc=0 wall=306 s
+
+== s1500_ranks8: SHARPLIGHT_EXPERT_READER=io_uring SHARPLIGHT_EXPERT_READ_LIMIT_MBPS=1500 SHARPLIGHT_EXPERT_PREDICT_RANKS=8 --provider cuda --cpu-offload --experts-on-disk --ctx 4096 --expert-cache 20
+The capital of France isRows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+1.5 GB/s measured; a decode step reads up to 12.31 GB: about 0.12 tok/s from a cold cache, ~0.13 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 5.55 ms (8.26 MB): 1.0 reads in flight keep the drive busy; reading 32 at a time.
+prompt: 6 tok in 57219 ms (0.1 tok/s) | generated: 48 tok, 0.18 tok/s
+experts on disk (io_uring qd32, limited to 1500 MB/s): hit rate 31.0% (20293 hits, 26736 read ahead, 18347 misses, 34475 prefetched, 50468 evictions), read 469.04 GB, waited 290.90 s, cache 20.0 GiB in 2426 slots; predicted 25566 reads, 17755 used; predictions skipped in 24 of 48 decode passes
+rc=0 wall=338 s
+
+== s1500l2000_auto: SHARPLIGHT_EXPERT_READER=io_uring SHARPLIGHT_EXPERT_READ_LIMIT_MBPS=1500 SHARPLIGHT_EXPERT_READ_LATENCY_US=2000 --provider cuda --cpu-offload --experts-on-disk --ctx 4096 --expert-
+The capital of France isRows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+1.5 GB/s measured; a decode step reads up to 12.31 GB: about 0.12 tok/s from a cold cache, ~0.13 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 7.54 ms (8.26 MB): 1.4 reads in flight keep the drive busy; reading 32 at a time.
+prompt: 6 tok in 51535 ms (0.1 tok/s) | generated: 48 tok, 0.19 tok/s
+experts on disk (io_uring qd32, limited to 1500 MB/s, 2000 us latency): hit rate 31.1% (20352 hits, 22836 read ahead, 22188 misses, 25248 prefetched, 45082 evictions), read 421.26 GB, waited 256.67 s, cache 20.0 GiB in 2426 slots; predicted 14418 reads, 11982 used; predictions skipped in 24 of 48 decode passes
+rc=0 wall=312 s
+
+== s1500l2000_ranks8: SHARPLIGHT_EXPERT_READER=io_uring SHARPLIGHT_EXPERT_READ_LIMIT_MBPS=1500 SHARPLIGHT_EXPERT_READ_LATENCY_US=2000 SHARPLIGHT_EXPERT_PREDICT_RANKS=8 --provider cuda --cpu-offload --
+The capital of France isRows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+1.5 GB/s measured; a decode step reads up to 12.31 GB: about 0.12 tok/s from a cold cache, ~0.13 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 7.52 ms (8.26 MB): 1.4 reads in flight keep the drive busy; reading 32 at a time.
+prompt: 6 tok in 57713 ms (0.1 tok/s) | generated: 48 tok, 0.18 tok/s
+experts on disk (io_uring qd32, limited to 1500 MB/s, 2000 us latency): hit rate 31.0% (20293 hits, 26736 read ahead, 18347 misses, 34475 prefetched, 50468 evictions), read 469.04 GB, waited 290.14 s, cache 20.0 GiB in 2426 slots; predicted 25566 reads, 17755 used; predictions skipped in 24 of 48 decode passes
+rc=0 wall=347 s
+
+== s1500l2000_ranks5: SHARPLIGHT_EXPERT_READER=io_uring SHARPLIGHT_EXPERT_READ_LIMIT_MBPS=1500 SHARPLIGHT_EXPERT_READ_LATENCY_US=2000 SHARPLIGHT_EXPERT_PREDICT_RANKS=5 --provider cuda --cpu-offload --
+The capital of France isRows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+1.5 GB/s measured; a decode step reads up to 12.31 GB: about 0.12 tok/s from a cold cache, ~0.13 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 7.55 ms (8.26 MB): 1.4 reads in flight keep the drive busy; reading 32 at a time.
+prompt: 6 tok in 51540 ms (0.1 tok/s) | generated: 48 tok, 0.20 tok/s
+experts on disk (io_uring qd32, limited to 1500 MB/s, 2000 us latency): hit rate 31.1% (20352 hits, 22836 read ahead, 22188 misses, 25248 prefetched, 45082 evictions), read 421.26 GB, waited 262.62 s, cache 20.0 GiB in 2426 slots; predicted 14418 reads, 11982 used; predictions skipped in 24 of 48 decode passes
+rc=0 wall=312 s
+
+== s1500l2000_depth8: SHARPLIGHT_EXPERT_READER=io_uring SHARPLIGHT_EXPERT_READ_LIMIT_MBPS=1500 SHARPLIGHT_EXPERT_READ_LATENCY_US=2000 SHARPLIGHT_EXPERT_READ_DEPTH=8 --provider cuda --cpu-offload --exp
+The capital of France isRows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+1.5 GB/s measured; a decode step reads up to 12.31 GB: about 0.12 tok/s from a cold cache, ~0.13 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 7.57 ms (8.26 MB): 1.3 reads in flight keep the drive busy; reading 8 at a time.
+prompt: 6 tok in 51727 ms (0.1 tok/s) | generated: 48 tok, 0.20 tok/s
+experts on disk (io_uring qd8, limited to 1500 MB/s, 2000 us latency): hit rate 31.1% (20352 hits, 22833 read ahead, 22191 misses, 25250 prefetched, 45039 evictions), read 421.30 GB, waited 255.59 s, cache 20.0 GiB in 2426 slots; predicted 14422 reads, 11985 used; predictions skipped in 24 of 48 decode passes
+rc=0 wall=318 s
+
+== s1500l2000_depth64: SHARPLIGHT_EXPERT_READER=io_uring SHARPLIGHT_EXPERT_READ_LIMIT_MBPS=1500 SHARPLIGHT_EXPERT_READ_LATENCY_US=2000 SHARPLIGHT_EXPERT_READ_DEPTH=64 --provider cuda --cpu-offload --e
+The capital of France isRows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+1.5 GB/s measured; a decode step reads up to 12.31 GB: about 0.12 tok/s from a cold cache, ~0.13 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 7.56 ms (8.26 MB): 1.4 reads in flight keep the drive busy; reading 64 at a time.
+prompt: 6 tok in 51556 ms (0.1 tok/s) | generated: 48 tok, 0.20 tok/s
+experts on disk (io_uring qd64, limited to 1500 MB/s, 2000 us latency): hit rate 31.1% (20352 hits, 22836 read ahead, 22188 misses, 25248 prefetched, 45146 evictions), read 421.26 GB, waited 259.57 s, cache 20.0 GiB in 2426 slots; predicted 14418 reads, 11982 used; predictions skipped in 24 of 48 decode passes
+rc=0 wall=315 s
+
+== s3000_p2048: SHARPLIGHT_EXPERT_READER=io_uring SHARPLIGHT_EXPERT_READ_LIMIT_MBPS=3000 --provider cuda --cpu-offload --experts-on-disk --ctx 4096 --expert-cache 20G --chat -p Summarize the following
+Rows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+3.0 GB/s measured; a decode step reads up to 12.31 GB: about 0.24 tok/s from a cold cache, ~0.26 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 2.77 ms (8.26 MB): 1.0 reads in flight keep the drive busy; reading 32 at a time.
+prompt: 1549 tok in 150349 ms (10.3 tok/s) | generated: 4 tok, 0.47 tok/s
+experts on disk (io_uring qd32, limited to 3000 MB/s): hit rate 1.4% (690 hits, 45460 read ahead, 2762 misses, 45721 prefetched, 46129 evictions), read 429.00 GB, waited 111.47 s, cache 20.0 GiB in 2426 slots; predicted 43554 reads, 43283 used; predictions skipped in 1 of 3 decode passes
+rc=0 wall=180 s
+
+== s3000_p512: SHARPLIGHT_EXPERT_READER=io_uring SHARPLIGHT_EXPERT_READ_LIMIT_MBPS=3000 --provider cuda --cpu-offload --experts-on-disk --ctx 4096 --expert-cache 20G --batch 512 --chat -p Summarize th
+3.0 GB/s measured; a decode step reads up to 12.31 GB: about 0.24 tok/s from a cold cache, ~0.26 tok/s once the 20.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 2.76 ms (8.26 MB): 1.0 reads in flight keep the drive busy; reading 32 at a time.
+prompt: 1549 tok in 697836 ms (2.2 tok/s) | generated: 4 tok, 0.46 tok/s
+experts on disk (io_uring qd32, limited to 3000 MB/s): hit rate 37.5% (121726 hits, 174220 read ahead, 28387 misses, 175282 prefetched, 201315 evictions), read 1838.06 GB, waited 462.35 s, cache 20.0 GiB in 2426 slots; predicted 120675 reads, 119613 used; predictions skipped in 2 of 4 decode passes
+rc=0 wall=723 s
+
+# automatic cache run (no --expert-cache), OOM-killed while other processes grew
+The capital of France isRows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+Experts on disk: 366.9 GiB of routed experts on the CPU do not fit the 37.6 GiB of host memory available; they stay in the model file and are read on demand (io_uring qd32) into a 27.3 GiB cache.
+Experts on disk: 174 weights in 58 layers (366.9 GiB) read with io_uring qd32; 6.5 GB/s measured; a decode step reads up to 12.31 GB: about 0.53 tok/s from a cold cache, ~0.57 tok/s once the 27.3 GiB cache holds its share (reads only; compute adds to it). A read alone takes 1.92 ms (8.26 MB): 1.5 reads in flight keep the drive busy; reading 32 at a time.
+rc=137 wall=110 s
