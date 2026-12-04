@@ -909,7 +909,8 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   `=1` offers it on any Metal 4 GPU (llama.cpp measured no gain on Apple7-9; unmeasured here), `SHARPLIGHT_GEMM_TM=0` keeps the simdgroup
   products. Prefill on the M6 (benchmarks.md §305): Gemma 4 12B QAT q4_0 pp512 188 → 568 tok/s (llama.cpp with its tensor kernels 587),
   Llama-3.1-8B Q4_K_M 287 → 775 (840), Qwen3-0.6B Q8_0 3.9k → 9.1k (9.5k). The grouped MoE GEMM moved in #855 (below), attention in #854
-  (next item); `conv_cm`, `fa`'s `FA_FRAG8` form and the 8x8 forms in matmul.slang still run on simdgroup matrices.
+  (next item), the implicit-GEMM convolution in #1139; `fa`'s `FA_FRAG8` form and the 8x8 forms in matmul.slang still run on simdgroup
+  matrices.
 - **Grouped MoE GEMM on tensor operations (`moe_gemm_cm` `MOE_TM`, #855).** With `matrix_tensor_ops` the expert GEMM's 8x8 form multiplies
   each K step's staged item x weight-row tiles with one `matmul2d` (same double-buffered f16 staging, expert-sorted row-ranged f16 rows and
   routing as `MOE_FRAG8`; prelude `MTM_PRELUDE` in moe.slang). The store needs no shared staging: each element of the destination cooperative
@@ -917,6 +918,15 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   for 64-item tiles on 8 SIMD-groups (64 x 128, as `gemm_sg`); routings with few items per expert keep 32-item tiles on 4 SIMD-groups.
   OLMoE-1B-7B Q4_K_M on the M6 (benchmarks.md §337): pp512 1.50k → 3.03k tok/s (llama.cpp with its tensor kernels 3.2-3.4k), pp2048
   1.66k → 3.19k (2.8-3.2k); the expert GEMMs themselves ~2.5x. `SHARPLIGHT_MOE_TM=0` keeps the simdgroup matrices.
+- **Convolutions on tensor operations (`conv_cm` `CONV_TM`, #1139).** With `matrix_tensor_ops` the implicit-GEMM convolution's 8x8 forms
+  (f16 products under reduced precision, and the split-f16 form of f32 weights under strict / fast precision) multiply each K step's staged
+  weight x im2col tiles with one `matmul2d` (prelude `CTM_PRELUDE` in conv_cm.slang; tiles and staging as `CONV_FRAG8`). The split form runs
+  lo·hi, hi·lo, hi·hi as three `matmul2d` on the carried accumulators; its 16-pixel blocks keep their power-of-two scale across K steps while
+  the values fit it, and a block whose scale moved multiplies its accumulators by the factor first (as the fast form does), so no per-step
+  SIMT accumulation is left. The store applies bias / epilogue per element by its tile coordinates, without shared staging; convolutions that
+  also write the scaled channels-last input of a following `conv_cl` keep the simdgroup form. On the M6 (benchmarks/1139.md) large convs run
+  2x faster with f16 products (~7 TFLOPS) and 2.8x in the split form (~3.3 TFLOPS); the Flux / Z-Image VAE decode at 512 x 512 takes
+  881 → 507 ms, at 1024 x 1024 4.69 → 3.16 s. `SHARPLIGHT_CONV_TM=0` keeps the simdgroup matrices.
 - **Causal flash attention on tensor operations (`fm` `FM_TM`, #854).** With `matrix_tensor_ops` `fm` runs S = Q·Kᵀ and O += P·V as
   `matmul2d` over threadgroup tiles executed by 8 SIMD-groups (the shape of llama.cpp's `fa_tensor`): per tile of 16 keys K is staged as f16
   (any KV format, paged caches, windows, multi-sequence runs, sinks and lookahead as before), the scores go to threadgroup memory as f32, the

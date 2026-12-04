@@ -175,6 +175,74 @@ groupshared half sBh[TBN * SAS];
 groupshared uint4 sAh[TBM * SAS / 8];
 groupshared uint4 sBh[TBN * SAS / 8];
 #endif
+// CONV_TM (DeviceFeatures.MatrixTensorOps, M5 / M6; on top of CONV_FRAG8's half staging; #1139): each K step's TBM x TBN x 32
+// product runs as one Metal 4 mpp::tensor_ops::matmul2d over the staged row-major tiles, executed by all SIMD-groups (as moe_gemm_cm's
+// MOE_TM, moe.slang). The destination cooperative tensor lives only inside a step; its elements (CTM_CAP per thread, the same order in
+// every step) are carried in a thread array. The split f16 form (PARTS 4) runs lo*hi, hi*lo and hi*hi as three matmul2d on those
+// accumulators: instead of summing a step from zero and adding it times the block's inverse scale (SIMT code in the simdgroup form),
+// every block carries its scale across steps as HI_ONLY does (split_b, SPLIT_CARRY): the accumulators of a block whose scale moved are
+// multiplied by the power-of-two factor first, and the epilogue undoes the final scale (sInvB). The store reads each element's tile
+// coordinates (conv_tm_at), so the epilogue needs no shared staging; the scaled channels-last output (YS) does, and keeps the
+// simdgroup form.
+#ifndef CONV_TM
+#define CONV_TM 0
+#endif
+#if CONV_TM && (!CONV_FRAG8 || TBK != 32 || YS)
+#error "CONV_TM multiplies CONV_FRAG8's half tiles in K steps of 32, without the scaled output form"
+#endif
+#if PARTS == 4 && (HI_ONLY || CONV_TM)
+#define SPLIT_CARRY 1
+#else
+#define SPLIT_CARRY 0
+#endif
+#if CONV_TM
+#define CTM_CAP (TBM * TBN / NT)
+// Template arguments of the prelude calls: TBM, TBN, TBK, SAS and the SIMD-group count (string literals: keep them in step).
+#if TBM == 64 && TBN == 64
+#define CTM_STEP "sl_conv_tm_step<64, 64, 32, 40, 4>(&(*($0))[0], &(*($1))[0], *($2))"
+#define CTM_AT "sl_conv_tm_at<64, 64, 32, 40, 4>($0)"
+#elif TBM == 64 && TBN == 128
+#define CTM_STEP "sl_conv_tm_step<64, 128, 32, 40, 4>(&(*($0))[0], &(*($1))[0], *($2))"
+#define CTM_AT "sl_conv_tm_at<64, 128, 32, 40, 4>($0)"
+#elif TBM == 128 && TBN == 64
+#define CTM_STEP "sl_conv_tm_step<128, 64, 32, 40, 8>(&(*($0))[0], &(*($1))[0], *($2))"
+#define CTM_AT "sl_conv_tm_at<128, 64, 32, 40, 8>($0)"
+#elif TBM == 128 && TBN == 128
+#define CTM_STEP "sl_conv_tm_step<128, 128, 32, 40, 8>(&(*($0))[0], &(*($1))[0], *($2))"
+#define CTM_AT "sl_conv_tm_at<128, 128, 32, 40, 8>($0)"
+#else
+#error "CONV_TM: no prelude arguments for this tile"
+#endif
+#define CTM_PRELUDE R"(
+#include <metal_tensor>
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
+template <int BM, int BN, int BK, int SG>
+using sl_conv_tm_op = mpp::tensor_ops::matmul2d<mpp::tensor_ops::matmul2d_descriptor(BM, BN, BK, false, true, false,
+    mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate), metal::execution_simdgroups<SG>>;
+typedef metal::tensor<threadgroup half, metal::dextents<int32_t, 2>, metal::tensor_inline> sl_conv_tm_tile;
+template <int BM, int BN, int BK, int S, int SG, typename A>
+static inline void sl_conv_tm_step(threadgroup half* sA, threadgroup half* sB, thread A& acc)
+{
+    sl_conv_tm_op<BM, BN, BK, SG> mm;
+    auto tA = sl_conv_tm_tile(sA, metal::dextents<int32_t, 2>(BK, BM), metal::array<int, 2>({1, S}));
+    auto tB = sl_conv_tm_tile(sB, metal::dextents<int32_t, 2>(BK, BN), metal::array<int, 2>({1, S}));
+    auto c = mm.template get_destination_cooperative_tensor<decltype(tA), decltype(tB), float>();
+    for (int i = 0; i < c.get_capacity(); i++) c[i] = acc[i];
+    mm.run(tA, tB, c);
+    for (int i = 0; i < c.get_capacity(); i++) acc[i] = c[i];
+}
+template <int BM, int BN, int BK, int S, int SG>
+static inline int sl_conv_tm_at(int i)
+{
+    sl_conv_tm_op<BM, BN, BK, SG> mm;
+    auto c = mm.template get_destination_cooperative_tensor<sl_conv_tm_tile, sl_conv_tm_tile, float>();
+    if (i >= c.get_capacity() || !c.is_valid_element(i)) return -1;
+    auto at = c.get_multidimensional_index(i);
+    return int(at[1]) * BN + int(at[0]);
+}
+)"
+#endif
+
 #if HAS_LO && CONV_FRAG8
 groupshared half sAl[TBM * SAS];
 groupshared half sBl[TBN * SAS];
@@ -187,12 +255,27 @@ groupshared uint4 sAm[TBM * SAS / 8];
 groupshared uint4 sBm[TBN * SAS / 8];
 #endif
 #if PARTS == 4
-groupshared float sScB[TBN / 16];   // inverse scale of each 16-pixel block of the staged step (HI_ONLY: accumulator factor)
-#if HI_ONLY
-groupshared float sInvB[TBN / 16];  // HI_ONLY: inverse of each block's final scale
+groupshared float sScB[TBN / 16];   // inverse scale of each 16-pixel block of the staged step (SPLIT_CARRY: accumulator factor)
+#if SPLIT_CARRY
+groupshared float sInvB[TBN / 16];  // SPLIT_CARRY: inverse of each block's final scale
 #endif
 #endif
+#if !CONV_TM
 groupshared float sC[WARPS_M * WARPS_N * 256];
+#endif
+
+#if CONV_TM
+// acc += a (TBM rows x 32 k, row stride SAS) x b (TBN pixels x 32 k)^T.
+void conv_tm_step<let NA : int, let NB : int>(__constref groupshared half[NA] a, __constref groupshared half[NB] b, inout float acc[CTM_CAP])
+{
+    __target_switch { case metal: __requirePrelude(CTM_PRELUDE); __intrinsic_asm CTM_STEP; }
+}
+// Tile coordinates of accumulator element i: row * TBN + column, -1 for an element the thread does not hold.
+int conv_tm_at(int i)
+{
+    __target_switch { case metal: __requirePrelude(CTM_PRELUDE); __intrinsic_asm CTM_AT; }
+}
+#endif
 
 float cm_weight(uint8_t* base, uint row, uint k)
 {
@@ -437,7 +520,8 @@ void fetch(ConvParams p, uint g, uint mBase, uint k0, uint kEnd, uint tid, uint 
 // Scales and splits the raw im2col values bv of a step (fetch only issues their loads, so that they stay in flight during the
 // previous step's products): the block's largest magnitude, from the thread's values and then the 16 * B_TPP lanes of its 16
 // pixels, sets the power-of-two scale. Returns the block's inverse scale.
-// HI_ONLY: the block keeps its scale (cur, 0 before the first nonzero step) while the step's largest magnitude scales into
+// SPLIT_CARRY (HI_ONLY, and the strict form on tensor operations): the block keeps its scale (cur, 0 before the first nonzero step)
+// while the step's largest magnitude scales into
 // [2^3, 2^15): no overflow, and values below 2^-18 of the largest still convert to normal halves, whose error is far below
 // the largest product's rounding. Otherwise the scale moves to the step's and the return value is the factor that converts the
 // block's accumulators (new scale / old, a power of two; 1 when unchanged).
@@ -459,7 +543,7 @@ float split_b(float bv[B_ITEMS][8], uint tid, out uint4 bh[B_ITEMS], out uint4 b
     {
         m = max(m, WaveReadLaneAt(m, lane ^ d));
     }
-#if HI_ONLY
+#if SPLIT_CARRY
     float factor = 1.0;
     float scaled = m * cur;
     if (m > 0 && (cur == 0 || scaled >= 32768.0 || scaled < 8.0))
@@ -477,7 +561,7 @@ float split_b(float bv[B_ITEMS][8], uint tid, out uint4 bh[B_ITEMS], out uint4 b
     {
         bh[it] = split8_scaled(bv[it], s, bl[it]);
     }
-#if HI_ONLY
+#if SPLIT_CARRY
     return factor;
 #else
     return 1.0 / s;
@@ -527,7 +611,10 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
     float* xb2 = xb;
 #endif
 
-#if CONV_FRAG8 && PARTS == 4
+#if CONV_TM
+    float tacc[CTM_CAP];
+    [ForceUnroll] for (int i = 0; i < CTM_CAP; i++) tacc[i] = 0.0;
+#elif CONV_FRAG8 && PARTS == 4
     // SIMT accumulators: value e of 16x16 tile (i, j) is row (lane + 32 e) / 16, column (lane + 32 e) % 16 of the tile.
     float accs[FRAG_M][FRAG_N][8];
     [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) [ForceUnroll] for (int e = 0; e < 8; e++) accs[i][j][e] = 0.0;
@@ -570,7 +657,7 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
     uint4 bm[B_ITEMS];
     uint4 bl[B_ITEMS];
     float bv[B_ITEMS][8];
-    float bcur = 0;   // HI_ONLY: the current scale of the thread's 16-pixel block (see split_b)
+    float bcur = 0;   // SPLIT_CARRY: the current scale of the thread's 16-pixel block (see split_b)
     fetch(p, g, mBase, kBeg, kEnd, tid, bq0, bvalid, ih0, iw0, xb, xb2, ah, am, al, bh, bm, bl, bv);
     for (uint k0 = kBeg; k0 < kEnd; k0 += TBK)
     {
@@ -626,7 +713,26 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
             fetch(p, g, mBase, k0 + TBK, kEnd, tid, bq0, bvalid, ih0, iw0, xb, xb2, ah, am, al, bh, bm, bl, bv);
         }
 
-#if CONV_FRAG8 && PARTS == 4
+#if CONV_TM
+#if PARTS == 4
+        // A block whose scale moved converts its accumulators first (sScB holds the factors), then lo*hi, hi*lo, hi*hi (HI_ONLY hi*hi)
+        // accumulate on them.
+        [ForceUnroll]
+        for (int i = 0; i < CTM_CAP; i++)
+        {
+            int at = conv_tm_at(i);
+            if (at >= 0)
+            {
+                tacc[i] *= sScB[(uint(at) % TBN) / 16];
+            }
+        }
+#if !HI_ONLY
+        conv_tm_step(sAl, sBh, tacc);
+        conv_tm_step(sAh, sBl, tacc);
+#endif
+#endif
+        conv_tm_step(sAh, sBh, tacc);
+#elif CONV_FRAG8 && PARTS == 4
         // Per 16x16 tile: the step's products from zero in 2 x 2 fragments (lo*hi + hi*lo + hi*hi; HI_ONLY hi*hi), staged in the
         // subgroup's slice of sC, then rescaled into the SIMT accumulators (strict: acc + t * r with the block's inverse scale;
         // HI_ONLY: acc * f + t with the block's scale factor, the same conversion as the 16x16 form's).
@@ -821,13 +927,73 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
     }
 
     // ---- epilogue: each subgroup stages one accumulator at a time in its shared slice; guarded store (+ bias) ----
-#if PARTS == 4 && HI_ONLY
+#if SPLIT_CARRY
     if (bcol % 16 == 0 && bq0 == 0)
     {
         sInvB[bcol / 16] = bcur == 0 ? 1.0 : 1.0 / bcur;
     }
 #endif
     uint64_t outBase = uint64_t(split) * uint64_t(p.N) * (O * HW);
+#if CONV_TM
+#if SPLIT_CARRY
+    GroupMemoryBarrierWithGroupSync();
+#endif
+    // Each element straight from the accumulators by its tile coordinates, 8 at a time (loads before stores, as below).
+    [ForceUnroll]
+    for (int c0 = 0; c0 < CTM_CAP; c0 += 8)
+    {
+        float vs[8];
+        uint64_t at[8];
+#if Y_GAP
+        uint64_t yGap[8];
+#endif
+        bool inside[8];
+        [ForceUnroll]
+        for (uint e = 0; e < 8; e++)
+        {
+            int t = conv_tm_at(c0 + int(e));
+            uint lr = t >= 0 ? uint(t) / TBN : 0u;
+            uint lc = t >= 0 ? uint(t) % TBN : 0u;
+            uint m = mBase + lr;
+            uint col = colBase + lc;
+            inside[e] = t >= 0 && m < OG && col < NC;
+            uint n = col / HW;
+            uint pix = col - n * HW;
+            uint o = inside[e] ? g * OG + m : 0;
+            float v = tacc[c0 + e];
+#if PARTS == 4
+            v = v * sInvB[lc / 16] / p.ws[o];
+#endif
+            at[e] = outBase + uint64_t(n) * (O * HW) + uint64_t(o) * HW + pix;
+#if Y_GAP
+            yGap[e] = uint64_t(n) * Y_GAP;
+#endif
+#if SPLITK == 1
+#if HAS_BIAS
+            v += p.bias[o];
+#endif
+#if EPI && EPI_RES
+            v = CONV_EPI_AT(v, inside[e] ? p.res[at[e]] : 0.0, o);
+#elif EPI
+            v = CONV_EPI_AT(v, 0.0, o);
+#endif
+#endif
+            vs[e] = v;
+        }
+        [ForceUnroll]
+        for (uint e = 0; e < 8; e++)
+        {
+            if (inside[e] && !YS_ONLY)
+            {
+#if Y_GAP
+                p.y[at[e] + yGap[e]] = vs[e];
+#else
+                p.y[at[e]] = vs[e];
+#endif
+            }
+        }
+    }
+#else
     const uint lane = tid % 32;
     [ForceUnroll]
     for (int i = 0; i < FRAG_M; i++)
@@ -949,4 +1115,5 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
             GroupMemoryBarrierWithGroupSync();
         }
     }
+#endif
 }
