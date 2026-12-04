@@ -22,4 +22,8 @@
     <ProjectReference Include="../../src/Sharplight.Metal/Sharplight.Metal.csproj" />
     <ProjectReference Include="../../src/Sharplight.Import.Gguf/Sharplight.Import.Gguf.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Real chat templates for prompt tests (#1394). -->
+    <None Include="../Sharplight.Core.Tests/Templating/Templates/Qwen4-35B-A3B.jinja;../Sharplight.Core.Tests/Templating/Templates/Qwen3.8-27B.jinja" Link="Templates/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

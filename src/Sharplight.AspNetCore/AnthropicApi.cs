@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
@@ -72,12 +73,29 @@ internal static class AnthropicApi
     private static void AddMessage(List<ChatTurn> turns, JsonElement m, int i)
     {
         string role = m.Str("role") ?? throw ApiException.BadRequest($"messages.{i}.role: Field required");
-        if (role is not ("user" or "assistant"))
+        if (role is not ("user" or "assistant" or "system"))
         {
-            throw ApiException.BadRequest($"messages.{i}.role: Input should be 'user' or 'assistant'");
+            throw ApiException.BadRequest($"messages.{i}.role: Input should be 'user', 'assistant' or 'system'");
         }
 
         var content = m.Get("content") ?? throw ApiException.BadRequest($"messages.{i}.content: Field required");
+        if (role == "system")
+        {
+            // Mid-conversation system messages (Claude Code's mid-conversation-tool-changes beta, #1408): text blocks only. ModelService folds them
+            // into the leading system prompt for templates that take no system turn after the first user message.
+            if (content.ValueKind == JsonValueKind.Array && content.EnumerateArray().FirstOrDefault(x => x.Str("type") != "text") is { ValueKind: JsonValueKind.Object } other)
+            {
+                throw ApiException.BadRequest($"messages.{i}.content: system messages take text blocks only, not '{other.Str("type")}'");
+            }
+
+            if (content.ValueKind is not (JsonValueKind.String or JsonValueKind.Array))
+            {
+                throw ApiException.BadRequest($"messages.{i}.content: Input should be a string or an array");
+            }
+
+            turns.Add(new ChatTurn("system", TextOf(content)));
+            return;
+        }
         if (content.ValueKind == JsonValueKind.String)
         {
             turns.Add(new ChatTurn(role, content.GetString()));
@@ -195,13 +213,7 @@ internal static class AnthropicApi
         }
 
         var reasoning = b.Obj("thinking")?.Str("type") switch { "enabled" => ChatReasoning.On, "disabled" => ChatReasoning.Off, _ => null };
-        var defaults = ctx.DefaultSampling(http);
-        var sampling = defaults with
-        {
-            Temperature = b.Float("temperature") ?? defaults.Temperature,
-            TopP = b.Float("top_p") ?? defaults.TopP,
-            TopK = b.Int("top_k") ?? defaults.TopK,
-        };
+        var sampling = ParseSampling(b, ctx.DefaultSampling(http));
         return new ChatRequest
         {
             Messages = SharplightServerContext.WithSystemPrompt(http, turns), Tools = tools, ToolChoice = toolChoice, Sampling = sampling, MaxTokens = maxTokens,
@@ -210,6 +222,14 @@ internal static class AnthropicApi
             CachePartition = SharplightServerContext.CachePartition(http), CacheSalt = ctx.CacheSalt(http, b.Str("cache_salt")),
         };
     }
+
+    /// <summary>The request's <c>temperature</c> / <c>top_p</c> / <c>top_k</c> over <paramref name="defaults"/>.</summary>
+    private static SamplingOptions ParseSampling(JsonElement b, SamplingOptions defaults) => defaults with
+    {
+        Temperature = b.Float("temperature") ?? defaults.Temperature,
+        TopP = b.Float("top_p") ?? defaults.TopP,
+        TopK = b.Int("top_k") ?? defaults.TopK,
+    };
 
     // ---- responses --------------------------------------------------------------------------------------------------
 
@@ -255,7 +275,9 @@ internal static class AnthropicApi
         var req = ParseRequest(b, ctx, http, requireMaxTokens: true);
         bool stream = b.Bool("stream") ?? false;
         using var lease = await ctx.AcquireAsync(http, b.Str("model"));   // held until the response is complete
-        var run = SharplightServerContext.ChatOf(lease).Submit(req, http.RequestAborted);
+        var service = SharplightServerContext.ChatOf(lease);
+        req = req with { Sampling = ParseSampling(b, ctx.DefaultSampling(http, service)) };   // the fields the request leaves out from the model's recommended sampling
+        var run = service.Submit(ctx.Submit(req), http.RequestAborted);
         string id = "msg_" + Guid.NewGuid().ToString("N")[..24];
 
         if (stream)

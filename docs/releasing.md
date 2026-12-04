@@ -16,10 +16,10 @@
 | Workflow | Trigger | Does |
 |---|---|---|
 | `ci.yml` | push to `main`, `release/**`; pull requests | restore, build, run every test suite that works on a hosted runner (not the Vulkan and ONNX conformance suites); check that every listed API break is described in docs/migration.md ([API compatibility](#api-compatibility)) |
-| `packages.yml` | push to `release/**`; pull requests | pack the NuGet libraries (artifact); the pack fails on an API break against the last published version that is not listed ([API compatibility](#api-compatibility)). **Publishes to nuget.org only on `release/**` pushes** (trusted publishing, environment `nuget`, variable `NUGET_USER`); never from `main` or a pull request. `main` is not packed here (since #891); its nuget.org prereleases come from `prerelease.yml` |
-| `prerelease.yml` | after every `CI` run on `main`; daily 03:17 UTC (fallback only); manual | after a successful `main` push run: packs that run's commit with the native libraries the run built and publishes it to the GitHub Packages feed; the first such run once nuget.org has no alpha from the last 20 h also publishes it to nuget.org as `0.X.0-alpha.<height>` (trusted publishing, environment `nuget`; #1261). Manually from `main` with *publish-nuget-org*: the newest green `main` commit to nuget.org at once. A manual run without the box is a dry run ([Prerelease feed](#prerelease-feed)); the pack fails on an unlisted API break as in `packages.yml` |
+| `packages.yml` | push to `release/**`; pull requests | pack the NuGet libraries (artifact); the pack fails on an API break against the last published version that is not listed ([API compatibility](#api-compatibility)). **Publishes to nuget.org only on `release/**` pushes** (stages them for `prerelease.yml`, which pushes them: [nuget.org publishing](#nugetorg-publishing-one-workflow-file)); never from `main` or a pull request. `main` is not packed here (since #891); its nuget.org prereleases come from `prerelease.yml` |
+| `prerelease.yml` | after every `CI` run on `main`; after every `C API` / `Packages` run on `main` / `release/**` (nuget.org relay); daily 03:17 UTC (fallback only); manual | after a successful `main` push run: packs that run's commit with the native libraries the run built and publishes it to the GitHub Packages feed; the first such run once nuget.org has no alpha from the last 20 h also publishes it to nuget.org as `0.X.0-alpha.<height>` (trusted publishing, environment `nuget`; #1261). Manually from `main` with *publish-nuget-org*: the newest green `main` commit to nuget.org at once. A manual run without the box is a dry run ([Prerelease feed](#prerelease-feed)); the pack fails on an unlisted API break as in `packages.yml`. The only workflow that logs in to nuget.org: it also pushes what `c-api.yml` and `packages.yml` stage (job `nuget-org-relay`, #1386) |
 | `studio.yml` | same (not for documentation-only changes) | Studio packages for 5 runtimes on native runners. `main` push: upload to R2, channels `<rid>-unstable`. `release/**` push: upload to R2, channels `<rid>-stable`, and attach the installers to the GitHub release `v<version>`. Pull requests and other branches: build only. Job `catalog`: validates `catalog/verified-models.json` and, on `main` pushes, uploads it to R2 as `catalog/verified-models.json` (docs/verified-catalog.md) |
-| `c-api.yml` | same (not for documentation-only changes); daily 03:47 UTC (fallback); manual | the C API library ([c-api.md](c-api.md#distribution)) for linux-x64, linux-arm64, osx-arm64, win-x64 and win-arm64 on native runners (Linux linked against a glibc 2.27 sysroot), and through its `android` job (a call of `android.yml`, #799) for linux-bionic-arm64 / -x64: NativeAOT publish, release package (`packaging/c-api/package.sh`), C smoke test and Rust sample against that package (Android: C smoke test and CPU check in Android's user space), NuGet package `Sharplight.Native`. `release/**` push: the archives `sharplight-c-<version>-<rid>.*` go to the GitHub release `v<version>` and `Sharplight.Native` to nuget.org (environment `nuget`); `main` push: `Sharplight.Native` to the GitHub Packages prerelease feed. Daily nuget.org alpha (#1265): the first green `main` push run once nuget.org has no `Sharplight.Native` alpha from the last 20 h repacks its archives as `0.X.0-alpha.<height>` and pushes them; the 03:47 UTC schedule (fallback) and manual runs with *nuget-org-prerelease* build nothing and repack the newest green `main` push run's archives ([Prerelease feed](#prerelease-feed)). Other branches and pull requests: workflow artifacts `c-api-<rid>`, `c-api-nuget` |
+| `c-api.yml` | same (not for documentation-only changes); daily 03:47 UTC (fallback); manual | the C API library ([c-api.md](c-api.md#distribution)) for linux-x64, linux-arm64, osx-arm64, win-x64 and win-arm64 on native runners (Linux linked against a glibc 2.27 sysroot), and through its `android` job (a call of `android.yml`, #799) for linux-bionic-arm64 / -x64: NativeAOT publish, release package (`packaging/c-api/package.sh`), C smoke test and Rust sample against that package (Android: C smoke test and CPU check in Android's user space), NuGet package `Sharplight.Native`. `release/**` push: the archives `sharplight-c-<version>-<rid>.*` go to the GitHub release `v<version>` and `Sharplight.Native` to nuget.org (through `prerelease.yml`, [nuget.org publishing](#nugetorg-publishing-one-workflow-file)); `main` push: `Sharplight.Native` to the GitHub Packages prerelease feed. Daily nuget.org alpha (#1265): the first green `main` push run once nuget.org has no `Sharplight.Native` alpha from the last 20 h repacks its archives as `0.X.0-alpha.<height>` for `prerelease.yml` to push; the 03:47 UTC schedule (fallback) and manual runs with *nuget-org-prerelease* build nothing and repack the newest green `main` push run's archives ([Prerelease feed](#prerelease-feed)). Other branches and pull requests: workflow artifacts `c-api-<rid>`, `c-api-nuget` |
 | `studio-published-smoke.yml` | after every successful `Studio` run on `main`, nightly, manual | Tests the packages users get ([Published-build smoke test](#published-build-smoke-test)): downloads the newest unstable package of Linux x64, Windows x64 and macOS ARM64 from the update feed, starts it headless and runs `--smoke` |
 
 ## Release procedure
@@ -58,6 +58,12 @@ Before step 1, check the version's readiness gates: the 0.6 ones are in [release
 3. **Publish.** The last green push of the release branch is the release: the NuGet packages are on nuget.org (`Sharplight.Native`, the
    C API, from `c-api.yml`), the GitHub release `v0.1.N` has the Studio installers and the C API archives (`sharplight-c-0.1.N-<rid>.*`) (the tag is created by the workflow, never by hand), and R2 has the update feeds. Nothing
    else to do. Check the Actions run, then the GitHub release and `releases.<rid>-stable.json` at the update URL.
+   **Check nuget.org** (#1395): `tools/nuget-org-packages.sh verify X.Y.N` must list every package as `ok` — all libraries of
+   `src/` (but `Sharplight.Cuda.Blas`), `Sharplight.Native` and `Sharplight.Native.KernelCompiler.Android`. All of them are pushed by
+   `prerelease.yml`'s `nuget-org-relay` after the release branch's green `Packages` and `C API` runs (see
+   [nuget.org publishing](#nugetorg-publishing-one-workflow-file)); nuget.org indexes a push some minutes later. A missing package:
+   look at the `prerelease.yml` run triggered by that `Packages` / `C API` run (the relay re-runs when the source run's failed jobs
+   are re-run).
    Then move the API baseline to the version just published, on `main` and on the release branch (a commit on each): in
    `api/ApiCompat.props` set `SharplightApiBaselineVersion` to `X.Y.0` and `SharplightApiBaselinePackages` to the packages that
    version published, delete `api/suppressions/*.xml` (the breaks are released now), and start a `## X.Y → X.Y+1` section at the
@@ -144,7 +150,8 @@ When the nuget.org alpha is due (#1261), `tools/prerelease-target.sh` decides:
 
 Job `publish-nuget-org` (environment `nuget`, `id-token: write`) first checks again (`tools/prerelease-target.sh recheck`): another
 run may have published since this one's pack job decided, and nuget.org lists a push only minutes later, so it also looks for a
-successful *Push* step of another `prerelease.yml` run in the last 20 h (GitHub API, not for manual runs). Then it logs in with
+`nuget-org-pushed-sharplight` marker artifact (uploaded after every successful push) of another `prerelease.yml` run in the last
+20 h (`tools/nuget-org-recent.sh`, one GitHub API call; not for manual runs). Then it logs in with
 trusted publishing and pushes to nuget.org like `packages.yml` (packages above nuget.org's 250 MB, i.e. `Sharplight.Cuda.Blas`,
 are skipped with a warning). The job summaries say why a run did or did not publish to nuget.org. Dry-run the decision locally
 (`NUGET_INDEX` / `NUGET_REGISTRATION` take `file://` fixtures, `NUGET_INDEX=none` skips the lookups):
@@ -160,8 +167,8 @@ EVENT_NAME=workflow_dispatch PUBLISH_NUGET_ORG=false MAJOR_MINOR=0.6 HEIGHT=323 
 EVENT_NAME=workflow_run NUGET_VERSION=0.6.0-alpha.323 tools/prerelease-target.sh recheck
 ```
 
-Forks, pull requests, other branches, failed and cancelled CI runs never publish; release versions go to nuget.org from
-`packages.yml` only. `ci.yml` runs one main commit at a time with one pending run that newer pushes replace (#750), so intermediate
+Forks, pull requests, other branches, failed and cancelled CI runs never publish; release versions are built by `packages.yml` /
+`c-api.yml` on `release/*` and pushed by `nuget-org-relay` (see [nuget.org publishing](#nugetorg-publishing-one-workflow-file)). `ci.yml` runs one main commit at a time with one pending run that newer pushes replace (#750), so intermediate
 commits are not published to GitHub Packages; every green CI run is. Concurrency is per job: `pack` runs one at a time per group
 (`prerelease-pack-github` for `workflow_run`, `prerelease-pack-nuget-org` for the others; a newer one replaces the pending one), and
 `publish-nuget-org` has the group `prerelease-feed-nuget-org` shared by every trigger, so a green CI run never cancels a pending
@@ -184,7 +191,7 @@ event-driven daily alpha above; the schedule stays only as a fallback. Do not re
 
 **`Sharplight.Native`** (the C API, #1074) follows the same scheme from `c-api.yml`, whose builds need native runners for seven
 runtimes: GitHub Packages gets every green `main` push run's `c-api-nuget` (job `prerelease`, nbgv's version); nuget.org gets the
-daily alpha from jobs `nightly-pack` / `nightly-publish`, event-driven since #1265 (the `47 3 * * *` schedule had no run at all,
+daily alpha from job `nightly-pack` (pushed by `prerelease.yml`'s `nuget-org-relay`, #1386), event-driven since #1265 (the `47 3 * * *` schedule had no run at all,
 see above):
 
 | Trigger | `Sharplight.Native` nuget.org alpha |
@@ -196,24 +203,58 @@ see above):
 | `workflow_dispatch`, `off` (default) | none: builds everything like a push (no `nightly-*` jobs, since the event is not `push`) |
 
 `nightly-pack` checks out the run's commit (nbgv height), repacks the archives with `packaging/c-api/pack-nuget.sh dist nupkg <version>`
-(same file checks as the `nuget` job; artifact `c-api-nuget-<version>`) and writes the decision into the job summary.
-`nightly-publish` (environment `nuget`, `id-token: write`, `c-api.yml`'s existing trusted publishing policy) has its own concurrency
-group `c-api-nuget-org-publish`, shared by every trigger, so a publication is never replaced by a `main` push run (whose workflow-level
-group `c-api-refs/heads/main` it is not in); the schedule / manual runs have the workflow-level group `c-api-refs/heads/main-nuget-org`,
-so they never replace a pending `main` push run either. Right before the push it checks again like `prerelease.yml`:
-`tools/prerelease-target.sh recheck` plus a GitHub API look for a successful *Push Sharplight.Native* step of another non-pull-request
-`c-api.yml` run of `main` in the last 20 h (any conclusion: a run can publish and still fail elsewhere; not for manual runs). It fails
-above 250 MB instead of skipping the only package. The height is the c-api run's commit's: `c-api.yml` skips documentation-only pushes,
+(same file checks as the `nuget` job; artifact `c-api-nuget-<version>`) and writes the decision into the job summary. When the alpha
+is due it also stages the packages as artifact `nuget-org-push` (`tools/nuget-org-push.sh stage daily|version`; fails above 250 MB
+instead of skipping the only package); the push is `prerelease.yml`'s job `nuget-org-relay` once the `c-api.yml` run has completed
+successfully (see [nuget.org publishing](#nugetorg-publishing-one-workflow-file)). Its alpha hand-overs share the concurrency group
+`prerelease-nuget-org-relay-alpha` (one publication at a time, a pending one replaced only by a newer hand-over), and right before the
+push it checks again: `tools/prerelease-target.sh recheck` plus a `nuget-org-pushed-sharplight.native` marker artifact of another run
+in the last 20 h (`tools/nuget-org-recent.sh`; not for manual publications). The schedule / manual `c-api.yml` runs have the
+workflow-level group `c-api-refs/heads/main-nuget-org`, so they never replace a pending `main` push run. The height is the c-api run's commit's: `c-api.yml` skips documentation-only pushes,
 so `Sharplight.Native`'s alpha may have a lower height than the same day's `Sharplight` alpha (the C API package depends on no managed
 package). Dry-run the decision locally with
 `EVENT_NAME=workflow_run NUGET_INDEX=https://api.nuget.org/v3-flatcontainer/sharplight.native/index.json MAJOR_MINOR=0.6 HEIGHT=323 PRERELEASE=-alpha NBGV_VERSION=x tools/prerelease-target.sh`
 (`nuget_org=true|false`, `nuget_version=0.6.0-alpha.323`, `note=<why>`; `file://` fixtures as above) and the pack with
 `CAPI_REQUIRE_ALL_RUNTIMES=false packaging/c-api/pack-nuget.sh <archives> out 0.6.0-alpha.323`.
 
-**nuget.org setup** (one-time, by a package owner on nuget.org): trusted publishing policies are bound to a workflow file, so
-`prerelease.yml` needs a policy of its own next to `packages.yml`'s (and `c-api.yml`'s): *Account* → *Trusted Publishing* →
-*Create*, owner = the account that owns the Sharplight packages (the one in the repository variable `NUGET_USER`), repository
-owner `infernitytech`, repository `sharplight`, workflow file `prerelease.yml`, environment `nuget`. No API key is stored anywhere.
+### nuget.org publishing: one workflow file
+
+nuget.org's trusted publishing policy names one workflow file, and the account has one policy, `sharplight`: repository owner
+`infernitytech`, repository `sharplight`, workflow file **`prerelease.yml`**, environment `nuget`, owner = the account in the repository
+variable `NUGET_USER`. A `NuGet/login` from any other workflow file fails with "Workflow mismatch for policy 'sharplight': expected
+'prerelease.yml', actual '<file>'" (#1386: `c-api.yml`'s daily alpha failed on every `main` run, and `prerelease.yml` itself had failed
+while the policy named `packages.yml`). So since #1386 `prerelease.yml` is the only workflow that logs in to nuget.org, for every
+package: **do not change the policy's workflow file, and do not add a `NuGet/login` to another workflow.**
+
+| Package | Built and staged by | Pushed by |
+|---|---|---|
+| `Sharplight.*` daily alpha | `prerelease.yml` `pack` | `prerelease.yml` `publish-nuget-org` |
+| `Sharplight.Native` (+ `KernelCompiler.Android`) daily / manual alpha | `c-api.yml` `nightly-pack` | `prerelease.yml` `nuget-org-relay` |
+| `Sharplight.Native` release (`release/*` push) | `c-api.yml` `publish` | `prerelease.yml` `nuget-org-relay` |
+| `Sharplight.*` release (`release/*` push, or *Run workflow* with *publish* on `release/*`) | `packages.yml` `publish` | `prerelease.yml` `nuget-org-relay` |
+
+The staging jobs run `tools/nuget-org-push.sh stage <rule> <package> <version> <warn|error> <nupkg>...` and upload the folder as
+artifact `nuget-org-push`: the packages (with their `.snupkg`; above 250 MB left out with a warning for the libraries, an error for
+`Sharplight.Native`) and a manifest `push.env` (`rule` = `daily` / `version` / `release`, `package`, `version`). `prerelease.yml` runs on
+`workflow_run` of "C API" and "Packages" (and "CI") for `main` and `release/**`; `nuget-org-relay-find` looks for the artifact in a
+successful, non-pull-request run of this repository, and only then `nuget-org-relay` (environment `nuget`) downloads it,
+checks it (`tools/nuget-org-push.sh check`: alphas only from `main`, releases only from `release/*`, every file a `Sharplight.*` package
+of the manifest's version), rechecks an alpha, logs in and pushes (`--skip-duplicate`). A release has a concurrency group of its own
+(never replaced). The source run must be green as a whole: a failed job anywhere in it (e.g. the GitHub release upload of `c-api.yml`'s
+`publish`, or a `floor` test) means nothing is pushed — re-run the failed jobs and the completed run triggers the relay again.
+`workflow_run` takes `prerelease.yml` and `tools/` from `main`, so a change to the relay takes effect once merged; the environment `nuget`
+is entered with ref `main` (its deployment branches must list `main`). No API key is stored anywhere.
+
+**The complete set** (#1395): `tools/nuget-org-packages.sh list` names what every version publishes on nuget.org — each packable
+library under `src/` except `Sharplight.Native` (packed by `c-api.yml`) and `Sharplight.Cuda.Blas` (above 250 MB, [cuda.md](cuda.md)),
+plus `Sharplight.Native` and `Sharplight.Native.KernelCompiler.Android`. A new project under `src/` joins the set by itself. The
+release staging (`packages.yml` `publish`: `libraries`; `c-api.yml` `publish`: `native`) and the daily library alpha
+(`prerelease.yml` `publish-nuget-org`, before the login) run `tools/nuget-org-packages.sh check-staged <dir> <version> <set>` and
+fail when a package of the set is missing, so no version goes out incomplete. (The daily `Sharplight.Native` alpha is not checked:
+runs before #1114 have no Android kernel compiler.) After a publication, `tools/nuget-org-packages.sh verify <version>` asks
+nuget.org for every package; the first alpha through `prerelease.yml`, `0.6.0-alpha.639` (2026-12-04), published all 38 libraries,
+including the first versions of `Sharplight.ImageCodecs` and `Sharplight.ModelFeed.Publishing` (trusted publishing also creates new
+package ids). `Sharplight.Architectures.VideoEnhancement` (0.3.x) is no longer packed (#1338: merged into `Sharplight.Core`).
 
 ### GitHub Packages
 
@@ -320,7 +361,7 @@ One-time setup on GitHub:
 | environment `studio-release` (restrict it to `main` and `release/*`) | secret `R2_ACCOUNT_ID` | Cloudflare account id (endpoint `https://<id>.r2.cloudflarestorage.com`, region `auto`) |
 | same environment | secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | R2 API token with Object Read and Write on the bucket |
 | same environment | secret `R2_BUCKET` | bucket name |
-| environment `nuget` | (already exists) | trusted publisher for `packages.yml`, `c-api.yml` and `prerelease.yml` (nuget.org policy per workflow file, see [Prerelease feed](#prerelease-feed)) |
+| environment `nuget` | (already exists) | trusted publishing of `prerelease.yml`, the only workflow that pushes to nuget.org (nuget.org policy `sharplight` names `prerelease.yml`, see [nuget.org publishing](#nugetorg-publishing-one-workflow-file)) |
 
 Only the uploading pushes (main, release/*) enter the `studio-release` environment; pull requests and other branches build
 without any secret.

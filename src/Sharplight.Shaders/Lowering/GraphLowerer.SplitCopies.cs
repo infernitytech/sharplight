@@ -40,14 +40,15 @@ internal sealed partial class GraphLowerer
             }
 
             long n = weight.Shape.Dims[0].Fixed;
-            if (!CoopUsable(node, type, k) && SplitHalfGemmUsable(node, type, k)
-                && ((SplitHalfTensorOps && rowsBound > MatvecMaxRows) || FastMatrixProducts || !SmallCoopGrid(n, k, rowsBound, splitHalf: true, SplitHalfFrag8)))
+            // Mirrors PlanMatMul: reduced precision's f32 matmuls take the split form though CoopUsable holds (ReducedScaledProducts).
+            if ((!CoopUsable(node, type, k) || ReducedScaledProducts) && SplitHalfGemmUsable(node, type, k)
+                && ((SplitHalfTensorOps && rowsBound > MatvecMaxRows) || ScaledMatrixProducts || !SmallCoopGrid(n, k, rowsBound, splitHalf: true, SplitHalfFrag8)))
             {
                 any = true;
             }
         }
 
-        return any ? FastMatrixProducts ? ActivationCode.ScaledF16 : ActivationCode.SplitF16 : null;
+        return any ? ScaledMatrixProducts ? ActivationCode.ScaledF16 : ActivationCode.SplitF16 : null;
     }
 
     /// <summary>
@@ -119,7 +120,7 @@ internal sealed partial class GraphLowerer
     {
         if (!DiagnosticSwitches.GemmSplitCopy || !(_compiler.CompilesCuda(_opt.Target) || _opt.Has(DeviceFeatures.MatrixMmaLayout))
             || p.WeightScales is null || _launchCondition is not null
-            || (FastMatrixProducts && !DiagnosticSwitches.GemmScaledCopy)
+            || (ScaledMatrixProducts && !DiagnosticSwitches.GemmScaledCopy)
             || value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || y.Shape.Length == 0 || y.Shape[^1] != p.N
             || p.N % 32 != 0 || RootOf(value) != value || _splitCopies.ContainsKey(value) || _opt.SubgroupSize != 32
             || p.Macros.GetValueOrDefault("Y_STRIDE") != p.N.ToString(System.Globalization.CultureInfo.InvariantCulture)

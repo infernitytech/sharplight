@@ -178,6 +178,12 @@ public class FamilyGenerationTests
             [144327, 144327, 225506, 211030, 97146, 233136, 9370, 73769, 109242, 214491, 226975, 16650, 238421, 24763, 218821, 87098], "", NeedsCpuFallback: true),
         new("tiny-random-qwen3.8-flash-next HF, end-of-text in the prompt (transformers)", "hf/tiny-random-qwen3.8-flash-next", "Hi there<|endoftext|>The capital of France is", "ids",
             [144327, 144327, 144327, 225506, 128955, 40177, 244551, 164360, 41110, 144327, 41110, 144327, 144327, 144327, 225506, 128955], "", NeedsCpuFallback: true),
+        // Qwen4 MoE (official Qwen4-35B-A3B release, qwen4_moe: the qwen4_exp architecture under its release name) in the release's folder
+        // layout: a remote-code tiktoken tokenizer in the model folder, the transformers tokenizer in tokenizer-compat/ (tools/mk_tiny_qwen4_moe.py).
+        new("tiny-random-qwen4-moe HF (transformers)", "hf/tiny-random-qwen4-moe", "The capital of France is", "ids",
+            [223135, 63407, 195726, 41492, 201216, 5729, 207638, 193930, 231140, 138999, 127307, 244273, 123499, 201703, 239189, 48073], "", NeedsCpuFallback: true),
+        new("tiny-random-qwen4-moe HF, end-of-text in the prompt (transformers)", "hf/tiny-random-qwen4-moe", "Hi there<|endoftext|>The capital of France is", "ids",
+            [46491, 213400, 239964, 24198, 1698, 189919, 91721, 38101, 5476, 107296, 166777, 139894, 59646, 45840, 183945, 134281], "", NeedsCpuFallback: true),
         // Qwen3-VL text model (decoder with interleaved M-RoPE; image prompts are checked in Sharplight.Vision.Tests).
         new("Qwen3-VL-2B-Instruct HF (transformers)", "hf/Qwen3-VL-2B-Instruct", "The capital of France is", "ids",
             [12095, 11, 323, 279, 6722, 315, 17689, 374, 24081, 13, 1416, 279, 6722, 315, 9625, 374], ""),
@@ -219,6 +225,12 @@ public class FamilyGenerationTests
         new("Qwen3.8-Flash-Next UD-Q4_K_XL GGUF (llama.cpp)",
             "gguf/Qwen3.8-Flash-Next-UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf", "The capital of France is", "text", [],
             " Paris. The capital of Germany is Berlin. The capital of Italy is Rome.\n\n", NeedsCpuFallback: true, Large: true, Tokens: 16),
+        // Qwen4-35B-A3B (the release's qwen4_moe is qwen4exp in GGUF; "qwen4" pre-tokenizer = qwen35 split + ignore_merges), ggml-org's Q4_K_M
+        // (36 GB, imatrix): llama.cpp b12973's text (llama-completion and llama-server CPU agree, and Sharplight's CPU run gives it too). Other
+        // prompts hit near-ties that llama.cpp itself resolves differently between its own runs (docs/model-support/1396.md).
+        new("Qwen4-35B-A3B Q4_K_M GGUF (llama.cpp)", "gguf/Qwen4-35B-A3B/Qwen4-35B-A3B-Q4_K_M.gguf", "def fibonacci(n):", "text", [],
+            "\n    if n <= 1:\n        return n\n    else:\n        return fibonacci(n-1) + fibonacci(n-2)\n\ndef main():\n    n = int(input(\"Enter the number of terms: \"))",
+            NeedsCpuFallback: true, Large: true, Tokens: 48),
         // Generic-decoder families (waves 0 and 2 of docs/model-support.md section 5).
         .. DecoderFamilyCases.All,
         // Routed-MoE families, gpt-oss and BitNet (waves 3 and 6).

@@ -18,6 +18,9 @@ namespace Sharplight.Import.HuggingFace;
 /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
 public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null, TorchCheckpointOptions? torch = null) : IModelImporter
 {
+    /// <summary>Subfolder with the conventional transformers tokenizer when the model folder's own needs remote code (Qwen4).</summary>
+    private const string CompatTokenizerFolder = "tokenizer-compat";
+
     /// <inheritdoc/>
     public string Format => ModelFormats.Safetensors;
 
@@ -471,13 +474,21 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
 
     /// <summary>
     /// The folder with the tokenizer: the model folder, the weights folder, or for the text encoder of a diffusers pipeline
-    /// (<c>text_encoder{suffix}</c>) the sibling <c>tokenizer{suffix}</c> folder (Z-Image's Qwen3).
+    /// (<c>text_encoder{suffix}</c>) the sibling <c>tokenizer{suffix}</c> folder (Z-Image's Qwen3), or <c>tokenizer-compat/</c> (Qwen4).
     /// </summary>
     private static string TokenizerFolder(string dir, string weightsDir)
     {
         if (File.Exists(Path.Combine(dir, "tokenizer.json")) || File.Exists(Path.Combine(weightsDir, "tokenizer.json")))
         {
             return File.Exists(Path.Combine(dir, "tokenizer.json")) ? dir : weightsDir;
+        }
+
+        // Qwen4 keeps a remote-code tiktoken tokenizer in the model folder (tiktoken.model, which is not Kimi's) and the conventional
+        // transformers tokenizer with its Jinja chat template in tokenizer-compat/.
+        string compat = Path.Combine(dir, CompatTokenizerFolder);
+        if (File.Exists(Path.Combine(compat, "tokenizer.json")))
+        {
+            return compat;
         }
 
         string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir)));

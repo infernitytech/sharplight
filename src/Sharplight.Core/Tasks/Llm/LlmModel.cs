@@ -48,6 +48,11 @@ public sealed class LlmModel : IDisposable
     /// <summary>The Jinja chat template stored in the model file (<c>tokenizer.chat_template</c>), or null if it has none.</summary>
     public string? ChatTemplate { get; }
     /// <summary>
+    /// The release's recommended sampling stored in the model (<c>general.sampling.*</c> of a GGUF file, <c>generation_config.json</c> of a Hugging Face
+    /// checkpoint), or null if it names none. Servers apply it to the fields a request leaves out (<see cref="Serving.Chat.ModelService.RecommendedSampling"/>).
+    /// </summary>
+    public SamplingDefaults? RecommendedSampling { get; }
+    /// <summary>
     /// Weight buffers shared by everything compiled from this model (sessions, batch decoders, the draft head): on devices that
     /// support it (<see cref="IComputeDevice.SharesWeights"/>) each tensor is uploaded once per device, so e.g. the MTP head reuses
     /// the decoder's embedding and LM head.
@@ -166,6 +171,7 @@ public sealed class LlmModel : IDisposable
         }
 
         ChatTemplate = Definition.SourceMetadata.TryGetValue(CanonicalKeys.ChatTemplate, out var t) ? t as string : null;
+        RecommendedSampling = SamplingDefaults.FromMetadata(Definition.SourceMetadata);
     }
 
     /// <summary>The loaded model this is the text-generation view of (owner of the weights and compilation artifacts).</summary>

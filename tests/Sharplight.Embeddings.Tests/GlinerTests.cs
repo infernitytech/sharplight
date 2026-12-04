@@ -11,7 +11,7 @@ namespace Sharplight.Embeddings.Tests;
 /// <c>predict_entities</c>' entities at two thresholds, flat and nested. Models in <c>~/models/hf/gliner</c> (tiny random checkpoints with and
 /// without LSTM / projection / <c>embed_ent_token</c>, urchade/gliner_small-v2.1, -medium, -large and gliner_multi-v2.1 with the tokenizers of
 /// microsoft/deberta-v3-small / -base / -large / mdeberta-v3-base in the sibling folders named like those repositories); skipped when a
-/// model is missing. Token-level models (#831: tiny-random-gliner-token, knowledgator/gliner-multitask-large-v0.5 with its own tokenizer files)
+/// model is missing. Token-level models (#831: tiny-random-gliner-token, knowledgator/gliner-multitask-large-v0.5 and, #1017, -v1.0 (DeBERTa-v2-xlarge) with their own tokenizer files)
 /// compare the start / end / inside logits of every word and type instead of span logits.
 /// Bi-encoders (issue #832): tiny-random-gliner-bi (its label tokenizer in <c>labels_tokenizer</c>) and
 /// knowledgator/gliner-bi-small-v1.0 (label encoder sentence-transformers/all-MiniLM-L6-v2 in the sibling folder <c>all-MiniLM-L6-v2</c>), with
@@ -33,6 +33,7 @@ public class GlinerTests
         { "gliner_large-v2.1", "cpu" }, { "gliner_large-v2.1", "vulkan" },
         { "tiny-random-gliner-token", "cpu" }, { "tiny-random-gliner-token", "vulkan" }, { "tiny-random-gliner-token.slm", "cpu" },
         { "gliner-multitask-large-v0.5", "cpu" }, { "gliner-multitask-large-v0.5", "vulkan" },
+        { "gliner-multitask-v1.0", "cpu" }, { "gliner-multitask-v1.0", "vulkan" },
         { "tiny-random-gliner-bi", "cpu" }, { "tiny-random-gliner-bi", "vulkan" }, { "tiny-random-gliner-bi.slm", "cpu" },
         { "gliner-bi-small-v1.0", "cpu" }, { "gliner-bi-small-v1.0", "vulkan" },
         { "gliner-bi-base-v1.0", "cpu" }, { "gliner-bi-base-v1.0", "vulkan" },

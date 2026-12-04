@@ -34,11 +34,19 @@ public sealed class BatchMatMulTests
         Diff.Check("BatchMatMul", g, steps, atol: atol ?? tol, rtol: tol, maxTokens: 32, what: label, precision: precision, inspect: m =>
         {
             segment = m.Segments[0];
-            ConvChannelsLastTests.SetProfile(segment);
+            // Every provider's segment (Vulkan, CUDA, Metal) records its launches by name while profiling.
+            if (segment is IProfiledSegment profiled)
+            {
+                profiled.Profile = true;
+            }
         });
         var features = Gpu.Device!.Info.Features;
-        if (expectLaunch is not null && features.Contains(DeviceFeatures.MatrixF16) && features.Contains(DeviceFeatures.Float16)
-            && segment is not null && ConvChannelsLastTests.LaunchNames(segment) is { } names)
+        // Apple GPUs (8x8 fragments only, #1000): the split form only under fast precision unless SHARPLIGHT_GEMM_SPLIT_FRAG8 says otherwise.
+        string? frag8 = Environment.GetEnvironmentVariable("SHARPLIGHT_GEMM_SPLIT_FRAG8");
+        bool splitDevice = features.Contains(DeviceFeatures.MatrixF16)
+            || (TestSwitches.Provider == "metal" && features.Contains(DeviceFeatures.MatrixF16Small) && frag8 != "0" && (precision == MatrixPrecision.Fast || frag8 == "1"));
+        if (expectLaunch is not null && splitDevice && features.Contains(DeviceFeatures.Float16)
+            && segment is IProfiledSegment { ProfileData.Keys: { } names })
         {
             Assert.True(names.Any(n => n.Contains(expectLaunch, StringComparison.Ordinal)), $"no '{expectLaunch}' launch among: {string.Join("; ", names)}");
         }

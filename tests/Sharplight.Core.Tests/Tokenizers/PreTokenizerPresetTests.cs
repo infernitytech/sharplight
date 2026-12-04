@@ -19,7 +19,7 @@ public class PreTokenizerPresetTests
         "bloom", "gpt3-finnish", "exaone", "exaone4", "exaone-moe", "chameleon", "minerva-7b", "gpt-4o", "llama4", "kanana2", "superbpe", "trillion",
         "granite-docling", "bailingmoe", "bailingmoe2", "llada-moe", "seed-coder", "hunyuan", "hunyuan-dense", "joyai-llm", "hy_v4", "kimi-k2", "grok-2",
         "afmoe", "minimax-m2", "solar-open", "minicpm5", "tiny_aya", "cohere2moe", "spark2_5", "jais-2", "granite-embed-multi-97m", "ufakzeka", "laguna",
-        "mellum2", "k2-horizon", "nemotron-3.5-embed", "talkie", "flint", "glm4", "f2llmv2",
+        "mellum2", "k2-horizon", "nemotron-3.5-embed", "talkie", "flint", "glm4", "f2llmv2", "qwen4",
     ];
 
     /// <summary>
@@ -34,6 +34,21 @@ public class PreTokenizerPresetTests
         Assert.Equal(Split(PreTokenizerPreset.Resolve("gpt-4o"), text), Split(inkling, text));
         Assert.True(inkling.IgnoreMerges);
         Assert.False(inkling.DefaultAddBos);
+    }
+
+    /// <summary>
+    /// ggml-org's Qwen4-35B-A3B GGUFs write "qwen4": the Qwen3.5 split with ignore_merges and no BOS (llama.cpp b12973, as the release's
+    /// tokenizer-compat/tokenizer.json). llama.cpp before b12973 (b12948) rejects the preset.
+    /// </summary>
+    [Fact]
+    public void Qwen4_SplitsAsQwen35_IgnoringMerges()
+    {
+        const string text = "The capital of France's 1234567 ünïcödé 日本語 \n\n  spaces";
+        var qwen4 = PreTokenizerPreset.Resolve("qwen4");
+        Assert.Equal(Split(PreTokenizerPreset.Resolve("qwen35"), text), Split(qwen4, text));
+        Assert.True(qwen4.IgnoreMerges);
+        Assert.False(PreTokenizerPreset.Resolve("qwen35").IgnoreMerges);
+        Assert.False(qwen4.DefaultAddBos);
     }
 
     [Theory]

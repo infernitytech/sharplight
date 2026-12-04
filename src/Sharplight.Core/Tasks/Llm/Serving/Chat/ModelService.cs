@@ -68,6 +68,11 @@ public sealed class ModelService
     public bool SupportsAudioInVideo => SupportsVideo && _audio is not null && _images!.Encoder.Parameters.TakesAudioInVideo;
     /// <summary>False when the model has no chat template and a plain <c>Role: text</c> transcript is used.</summary>
     public bool HasChatTemplate => _template is not null;
+    /// <summary>
+    /// The sampling the model's release recommends (<see cref="ModelServiceOptions.RecommendedSampling"/>, else <see cref="LlmModel.RecommendedSampling"/>), or null.
+    /// The HTTP server applies it to the sampling fields a request leaves out (#1407); <see cref="Submit(ChatRequest, CancellationToken)"/> itself uses the request's <see cref="GenerationRequestBase.Sampling"/> as given.
+    /// </summary>
+    public SamplingDefaults? RecommendedSampling => Options.RecommendedSampling ?? Engine.RecommendedSampling;
 
     /// <summary>
     /// Creates the chat layer over <paramref name="engine"/> (<see cref="LlmModel.CreateEngine"/>): the model's chat template and, for an engine
@@ -155,6 +160,13 @@ public sealed class ModelService
             msgs = [.. msgs.Select(m => m.FlattenParts(imageToken))];
         }
 
+        if (chatTemplate?.TakesMidConversationSystem == false)
+        {
+            // System messages inside the conversation (Anthropic's mid-conversation-tool-changes beta, OpenAI system / developer turns, #1408) go
+            // into the leading system prompt, in order, for templates that raise on them or drop them.
+            msgs = [.. Templating.ChatMessage.FoldSystemMessages(msgs)];
+        }
+
         if (r.Speech?.SystemPrompt is { } speechSystem && !msgs.Any(m => m.Role == "system"))
         {
             // A spoken answer needs the model's speech system prompt (Qwen2.5-Omni's "You are Qwen, a virtual human ..."), unless the caller wrote their own.
@@ -201,9 +213,35 @@ public sealed class ModelService
             (ctx ??= [])["enable_thinking"] = reasoning.Enabled;
         }
 
-        string text = chatTemplate is not null
-            ? chatTemplate.Render(msgs, addGenerationPrompt: true, ctx, tools)
-            : FallbackPrompt(msgs);
+        // The request's effort also reaches templates that read a reasoning_effort variable (Qwen4, gpt-oss, Qwen3.8, DeepSeek-V4, #1394), unless
+        // chat_template_kwargs set it. Thinking off stays enable_thinking=false alone: templates spell it differently (Qwen4 "off", Hy3 "no_think")
+        // and Qwen4 rejects enable_thinking=false next to any other effort.
+        bool effortAdded = false;
+        if (chatTemplate is not null && r.Reasoning is { Enabled: true, Effort: { } effort } && ctx?.ContainsKey("reasoning_effort") != true)
+        {
+            (ctx ??= [])["reasoning_effort"] = effort;
+            effortAdded = true;
+        }
+
+        string text;
+        if (chatTemplate is null)
+        {
+            text = FallbackPrompt(msgs);
+        }
+        else
+        {
+            try
+            {
+                text = chatTemplate.Render(msgs, addGenerationPrompt: true, ctx, tools);
+            }
+            catch (TemplateRaisedException) when (effortAdded)
+            {
+                // The template rejects that effort (Qwen3.8 takes xhigh / medium / low only, Qwen4 xhigh / high / low): render with the template's
+                // default effort as before #1394, rather than failing a request that names an OpenAI effort. Model-side steering still gets it.
+                ctx!.Remove("reasoning_effort");
+                text = chatTemplate.Render(msgs, addGenerationPrompt: true, ctx, tools);
+            }
+        }
         if (images.Count > 0)
         {
             // Templates that write plain placeholder text for an image (Kimi K3) get the tower's image token in its place (#167).
@@ -690,7 +728,9 @@ public sealed class ModelService
                 calls is not null && _reasoning.EndsAtToolCall && callFormat!.StartMarker is { } start && start != _reasoning.End
                     ? b.UntilAny([(_reasoning.End, afterEnd), (start, ToolCallGrammar.Calls(b, callFormat, tools, afterStartMarker: true)!)])
                     : GrammarExpr.Seq(b.Until(_reasoning.End), afterEnd);
-            var afterReasoning = GrammarExpr.Seq(JsonSchemaCompiler.Whitespace(), body);
+            // Templates such as Qwen's write "\n\n" after the end marker; any other blank lets a model that would rather write prose
+            // stall before the forced answer (#987: Gemma 4 12B spent 80 blanks of the former JSON whitespace allowance).
+            var afterReasoning = GrammarExpr.Seq(GrammarExpr.Repeat(GrammarExpr.Literal("\n"), 0, 2), body);
             if (prompt.StartsInReasoning)
             {
                 return Reasoning(afterReasoning);

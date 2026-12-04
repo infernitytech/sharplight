@@ -74,10 +74,10 @@ The Linux builds link against an older sysroot than the runner's (below, #697). 
   `PublishImportLibrary` target copies it into the publish folder, #696). Packed by `packaging/c-api/Sharplight.Native.Package.csproj` from the seven packages (`packaging/c-api/pack-nuget.sh <archives> <out> [version]`); the `nuget` job fails when a runtime's `native/` folder, an import library or the header is missing, or an Android folder holds more than `libSharplight.Native.so`, and lists the package's files in an "aot-step nuget" notice (#754). CI results without a token: `bench/arm64/read_ci_results.py --workflow c-api.yml --aot` (step notices, the lavapipe device and subgroup size per Linux runtime as "c-api <rid>" notices).
   .NET for Android apps (`android-arm64` / `android-x64`) need no folder of their own: NuGet's RID graph takes `android-<arch>` to
   `linux-bionic-<arch>` and only then to `linux-<arch>`, and takes the nearest folder whole (checked with a restore of the packed package, #799).
-  The daily nuget.org alpha (#1074, #1265, jobs `nightly-pack` / `nightly-publish`) is event-driven: the first green `c-api.yml` push run
+  The daily nuget.org alpha (#1074, #1265, job `nightly-pack`; pushed by `prerelease.yml`'s `nuget-org-relay`, #1386) is event-driven: the first green `c-api.yml` push run
   of `main` once nuget.org has no `Sharplight.Native` alpha from the last 20 h repacks its own `c-api-<rid>` archives with the version
   `tools/prerelease-target.sh` gives its commit, the same `0.X.0-alpha.<height>` scheme as the managed packages (`prerelease.yml`), and
-  pushes it after a recheck. The 03:47 UTC schedule (fallback) and *Run workflow* → *nuget-org-prerelease* `dry-run` / `publish` build
+  hands it to `prerelease.yml`, which pushes it after a recheck (docs/releasing.md "nuget.org publishing"). The 03:47 UTC schedule (fallback) and *Run workflow* → *nuget-org-prerelease* `dry-run` / `publish` build
   nothing and repack the newest green push run's archives. Skipped when nuget.org has that version already; fails above nuget.org's 250 MB limit.
   Without the Android folders such an app would have received linux-arm64's glibc library and Slang, which cannot load there. An Android app
   normally uses the managed packages instead (android.md "Build"); the C API in an APK is for apps whose code calls C (JNI, Rust, Flutter FFI).

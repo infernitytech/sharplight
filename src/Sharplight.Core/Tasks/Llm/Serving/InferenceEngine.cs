@@ -191,6 +191,8 @@ public sealed class InferenceEngine : IDisposable
     public ITokenizer Tokenizer => _tokenizer;
     /// <summary>The model's Jinja chat template (<see cref="LlmModel.ChatTemplate"/>) for a <see cref="Chat.ModelService"/> over this engine, or null.</summary>
     internal string? ChatTemplate { get; init; }
+    /// <summary>The model's recommended sampling (<see cref="LlmModel.RecommendedSampling"/>) for a <see cref="Chat.ModelService"/> over this engine, or null.</summary>
+    internal SamplingDefaults? RecommendedSampling { get; init; }
     /// <summary>Image prompts of an engine whose decoders take media rows (owned: disposed with the engine), or null.</summary>
     internal ImagePrompts? Images { get; init; }
     /// <summary>Audio prompts of an engine whose decoders take media rows (owned: disposed with the engine), or null.</summary>

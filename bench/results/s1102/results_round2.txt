@@ -1,0 +1,43 @@
+# round2.sh (real drive, 64 tokens, interleaved; load = 1-min load average at start)
+== auto r1  load=4.76
+prompt: 6 tok in 13394 ms (0.4 tok/s) | generated: 64 tok, 0.67 tok/s
+experts on disk (io_uring qd32): hit rate 31.0% (26431 hits, 29179 read ahead, 29575 misses, 32336 prefetched, 59557 evictions), read 549.77 GB, waited 57.45 s, cache 20.0 GiB in 2426 slots; predicted
+== depth8 r1 SHARPLIGHT_EXPERT_READ_DEPTH=8 load=16.98
+prompt: 6 tok in 13389 ms (0.4 tok/s) | generated: 64 tok, 0.69 tok/s
+experts on disk (io_uring qd8): hit rate 31.0% (26430 hits, 29175 read ahead, 29580 misses, 32336 prefetched, 59514 evictions), read 549.81 GB, waited 50.39 s, cache 20.0 GiB in 2426 slots; predicted 
+== depth64 r1 SHARPLIGHT_EXPERT_READ_DEPTH=64 load=15.01
+prompt: 6 tok in 14648 ms (0.4 tok/s) | generated: 64 tok, 0.60 tok/s
+experts on disk (io_uring qd64): hit rate 31.0% (26431 hits, 29179 read ahead, 29575 misses, 32336 prefetched, 59621 evictions), read 549.77 GB, waited 66.87 s, cache 20.0 GiB in 2426 slots; predicted
+== ranks8 r1 SHARPLIGHT_EXPERT_PREDICT_RANKS=8 load=22.49
+prompt: 6 tok in 14623 ms (0.4 tok/s) | generated: 64 tok, 0.55 tok/s
+experts on disk (io_uring qd32): hit rate 30.9% (26358 hits, 34008 read ahead, 24819 misses, 44193 prefetched, 66658 evictions), read 612.70 GB, waited 69.93 s, cache 20.0 GiB in 2426 slots; predicted
+== ranks3 r1 SHARPLIGHT_EXPERT_PREDICT_RANKS=3 load=14.92
+prompt: 6 tok in 14287 ms (0.4 tok/s) | generated: 64 tok, 0.61 tok/s
+experts on disk (io_uring qd32): hit rate 31.1% (26457 hits, 25193 read ahead, 33535 misses, 26006 prefetched, 57187 evictions), read 528.78 GB, waited 67.74 s, cache 20.0 GiB in 2426 slots; predicted
+== gate0 r1 SHARPLIGHT_EXPERT_PREDICT_GATE=0 load=18.33
+prompt: 6 tok in 15667 ms (0.4 tok/s) | generated: 64 tok, 0.58 tok/s
+experts on disk (io_uring qd32): hit rate 31.0% (26404 hits, 36351 read ahead, 22430 misses, 42499 prefetched, 62575 evictions), read 576.46 GB, waited 61.99 s, cache 20.0 GiB in 2426 slots; predicted
+== gate0_ranks3 r1 SHARPLIGHT_EXPERT_PREDICT_GATE=0 SHARPLIGHT_EXPERT_PREDICT_RANKS=3 load=22.09
+prompt: 6 tok in 14058 ms (0.4 tok/s) | generated: 64 tok, 0.61 tok/s
+experts on disk (io_uring qd32): hit rate 31.0% (26448 hits, 29324 read ahead, 29413 misses, 31034 prefetched, 58093 evictions), read 536.77 GB, waited 65.05 s, cache 20.0 GiB in 2426 slots; predicted
+== auto r2  load=23.79
+prompt: 6 tok in 14110 ms (0.4 tok/s) | generated: 64 tok, 0.60 tok/s
+experts on disk (io_uring qd32): hit rate 31.0% (26431 hits, 29179 read ahead, 29575 misses, 32336 prefetched, 59557 evictions), read 549.77 GB, waited 65.68 s, cache 20.0 GiB in 2426 slots; predicted
+~/scratch/i1102/round2.sh: line 9: 4008300 Killed                     env "${e[@]}" $CLI $M "${base[@]}" >> $log 2>&1
+== depth8 r2 SHARPLIGHT_EXPERT_READ_DEPTH=8 load=22.35
+== depth64 r2 SHARPLIGHT_EXPERT_READ_DEPTH=64 load=48.18
+prompt: 6 tok in 16255 ms (0.4 tok/s) | generated: 64 tok, 0.52 tok/s
+experts on disk (io_uring qd64): hit rate 31.0% (26431 hits, 29179 read ahead, 29575 misses, 32336 prefetched, 59621 evictions), read 549.77 GB, waited 69.95 s, cache 20.0 GiB in 2426 slots; predicted
+== ranks8 r2 SHARPLIGHT_EXPERT_PREDICT_RANKS=8 load=24.73
+prompt: 6 tok in 14818 ms (0.4 tok/s) | generated: 64 tok, 0.57 tok/s
+experts on disk (io_uring qd32): hit rate 30.9% (26358 hits, 34007 read ahead, 24820 misses, 44193 prefetched, 66659 evictions), read 612.71 GB, waited 60.94 s, cache 20.0 GiB in 2426 slots; predicted
+== ranks3 r2 SHARPLIGHT_EXPERT_PREDICT_RANKS=3 load=19.26
+prompt: 6 tok in 13526 ms (0.4 tok/s) | generated: 64 tok, 0.66 tok/s
+experts on disk (io_uring qd32): hit rate 31.1% (26457 hits, 25193 read ahead, 33535 misses, 26006 prefetched, 57187 evictions), read 528.78 GB, waited 62.20 s, cache 20.0 GiB in 2426 slots; predicted
+== gate0 r2 SHARPLIGHT_EXPERT_PREDICT_GATE=0 load=13.72
+prompt: 6 tok in 13154 ms (0.5 tok/s) | generated: 64 tok, 0.67 tok/s
+experts on disk (io_uring qd32): hit rate 31.0% (26402 hits, 36354 read ahead, 22429 misses, 42501 prefetched, 62576 evictions), read 576.47 GB, waited 48.10 s, cache 20.0 GiB in 2426 slots; predicted
+== gate0_ranks3 r2 SHARPLIGHT_EXPERT_PREDICT_GATE=0 SHARPLIGHT_EXPERT_PREDICT_RANKS=3 load=15.91
+prompt: 6 tok in 13820 ms (0.4 tok/s) | generated: 64 tok, 0.67 tok/s
+experts on disk (io_uring qd32): hit rate 31.0% (26448 hits, 29324 read ahead, 29413 misses, 31034 prefetched, 58093 evictions), read 536.77 GB, waited 52.88 s, cache 20.0 GiB in 2426 slots; predicted
+ROUND2DONE

@@ -110,6 +110,41 @@ public sealed class SplitHalfGemmTests
     }
 
     /// <summary>
+    /// Reduced precision (<see cref="MatrixPrecision.Reduced"/>) on constant f32 weights takes fast precision's single scaled product
+    /// on devices with f16 matrix products (#905): the same TF32-class error, also on ranges plain f16 products cannot hold, and on
+    /// small grids (196 rows, convnext-tiny's stage 3 at batch 1) that used to run the f32 SIMT GEMM.
+    /// </summary>
+    [Theory]
+    [InlineData(196, 384, 1536, 0.03f, 1f, false)]
+    [InlineData(196, 1536, 384, 0.03f, 1f, false)]
+    [InlineData(1000, 384, 1536, 0.03f, 1f, false)]
+    [InlineData(1024, 768, 1024, 1e-7f, 1e6f, false)]
+    [InlineData(1024, 768, 1024, 0.03f, 1f, true)]
+    public void ReducedPrecisionErrorLikeFast(int rows, int k, int n, float weightScale, float activationScale, bool wideRange)
+    {
+        Gpu.Require();
+        var x = Rnd.F((long)rows * k, 1, activationScale);
+        var w = Rnd.F((long)n * k, 2, weightScale);
+        if (wideRange)
+        {
+            var rng = new Random(3);
+            for (long i = 0; i < x.Length; i++)
+            {
+                x[i] = MathF.ScaleB(x[i], rng.Next(-20, 21));
+            }
+        }
+
+        var expected = Reference(x, w, rows, k, n);
+        var reducedResult = Run(x, w, rows, k, n, split: true, reduced: true);
+        double reduced = RelativeRms(reducedResult, expected);
+        double tf32 = RelativeRms(Tf32Reference(x, w, rows, k, n), expected);
+        TestContext.Current.TestOutputHelper?.WriteLine($"[{rows} x {k}] x [{k} -> {n}] w~{weightScale} x~{activationScale}{(wideRange ? " wide" : "")}: relative rms reduced {reduced:E2}, TF32 inputs {tf32:E2}");
+        Assert.All(reducedResult, v => Assert.True(float.IsFinite(v)));
+        Assert.True(reduced < 5e-4, $"reduced {reduced:E2}");
+        Assert.True(reduced <= tf32 * 1.5, $"reduced {reduced:E2} vs TF32 inputs {tf32:E2}");
+    }
+
+    /// <summary>
     /// Full matrix precision (<see cref="MatrixPrecision.Full"/>) with f16 / bf16 weights: only the activations are split, and the error is
     /// that of the f32 SIMT GEMM, where the default precision rounds the activations to f16. Shapes on and off the tile grid, batches
     /// below the GEMM (matvecs), small grids (f32 SIMT GEMM), K off the 32-value blocks, and activations outside f16's range.

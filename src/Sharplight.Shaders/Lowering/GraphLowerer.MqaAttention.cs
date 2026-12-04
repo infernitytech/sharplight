@@ -145,6 +145,6 @@ internal sealed partial class GraphLowerer
         var kernel = Lib("attention.slang", "fa_mqa", mqa.Macros);
         List<KernelVariant> variants = [Always(kernel, b => new Grid((uint)mqa.Groups, (uint)Rows(b, q), (uint)mqa.MaxSplits(Rows(b, q))))];
         EmitAttentionLaunch(plan, variants, part, 0, split: true);
-        EmitDecodeCombine(plan, part, mqa);
+        EmitDecodeCombine(plan, part, mqa, mqa.When);
     }
 }

@@ -545,7 +545,9 @@ public sealed class BenchTests
     [InlineData(8192, 2048, 64)]
     public void Bmm(int rows, int k, int columns)
     {
-        RequireBenchVulkanOrCuda();
+        // Every provider: Metal (SHARPLIGHT_TEST_PROVIDER=metal) runs the 8x8-fragment form (#1000), by default only under fast precision.
+        Gpu.Require();
+        Assert.SkipUnless(TestSwitches.BenchmarksEnabled, "set SHARPLIGHT_BENCH=1 to run benchmarks");
         foreach (var (name, precision, split) in new[] { ("simt", MatrixPrecision.Strict, false), ("strict", MatrixPrecision.Strict, true), ("fast", MatrixPrecision.Fast, true) })
         {
             var tg = new TG();

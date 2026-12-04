@@ -31,7 +31,12 @@ internal sealed class OpenCodeTool : CodingTool
         var model = JsonConfigDocument.String(endpoint.Model);
         var provider = "{\"npm\":\"@ai-sdk/openai-compatible\",\"name\":\"Sharplight Studio\",\"options\":{\"baseURL\":"
             + JsonConfigDocument.String(endpoint.BaseUrl + "/v1") + ",\"apiKey\":" + JsonConfigDocument.String(Token(endpoint))
-            + "},\"models\":{" + model + ":{\"name\":" + model + "}}}";
+            + "},\"models\":{" + model + ":{\"name\":" + model
+            // The model's window and output budget, so OpenCode compacts before the server's limit and asks for no more than fits.
+            + (endpoint.ContextLength > 0
+                ? ",\"limit\":{\"context\":" + Invariant(endpoint.ContextLength) + ",\"output\":" + Invariant(endpoint.MaxOutputTokens) + "}"
+                : "")
+            + "}}}";
         return
         [
             new("model", JsonConfigDocument.String(ProviderId + "/" + endpoint.Model)),

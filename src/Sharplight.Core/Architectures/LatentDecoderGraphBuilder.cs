@@ -49,6 +49,8 @@ internal sealed partial class LatentDecoderGraphBuilder
     private readonly float _steeringScale;   // Raon-1: the default reasoning effort's factor of the layers' steering vectors (mlp.steering)
     private Value? _steeringRows;   // while a graph is built: the per-row steering factors [T, 1] (InputRole.SteeringScale), null without
     private Value? _perLayer;   // while a graph is built: the per-layer inputs [T, L·P] (Raon-1 nano's PLE), null without them
+    private readonly int[] _taps;   // layers whose inputs the token graphs export (a DFlash drafter's features; the layer count: the final hidden state)
+    private Dictionary<int, Value>? _tapValues;   // while a graph is built: the tapped layer inputs
 
     /// <summary>
     /// The context length above which the graphs take the long RoPE frequency factors (the original context), or 0 when the model has none.
@@ -59,10 +61,25 @@ internal sealed partial class LatentDecoderGraphBuilder
     public bool LongRope => _longRope;
 
     /// <summary>Creates the builder and the latent cache state of every layer.</summary>
-    public LatentDecoderGraphBuilder(ModelSource source, AdapterOptions options, LatentDecoderHyperParameters hyperParameters)
+    /// <param name="source">The model source.</param>
+    /// <param name="options">The adapter options.</param>
+    /// <param name="hyperParameters">The hyper-parameters read from <paramref name="source"/>.</param>
+    /// <param name="taps">
+    /// Layers whose inputs the token graphs also output, concatenated, as <see cref="DflashDraftHead.TapsOutput"/> (the layer count: the final
+    /// hidden state before the output norm), for a separate DFlash drafter, which then replaces the NextN head; null: none. Only with the plain
+    /// residual sum (no hyper-connections or attention residuals).
+    /// </param>
+    /// <exception cref="InvalidDataException">A tapped layer is outside the trunk, or the model's residual is not a single stream.</exception>
+    public LatentDecoderGraphBuilder(ModelSource source, AdapterOptions options, LatentDecoderHyperParameters hyperParameters, int[]? taps = null)
     {
         _src = source;
         _hp = hyperParameters;
+        _taps = taps ?? [];
+        if (_taps.Any(il => il < 0 || il > _hp.LayerCount) || (_taps.Length > 0 && _hp.HyperConnections is not null))
+        {
+            throw new InvalidDataException($"latent_decoder: cannot export the inputs of layers {string.Join(", ", _taps)} ({_hp.LayerCount} layers).");
+        }
+
         _attention = new LatentAttention(_hp.Attention);
         var nope = new LatentAttention(_hp.Attention with { NopeDims = _hp.Attention.NopeDims + _hp.Attention.RopeDims, RopeDims = 0 });
         var sliding = new LatentAttention(_hp.SlidingAttention);
@@ -76,6 +93,11 @@ internal sealed partial class LatentDecoderGraphBuilder
         // Delta-attention layers (Kimi-Linear, Ling 3) keep a convolution window and a recurrent state instead of a latent cache.
         _delta = new ChannelDeltaAttention(_src);
         _residuals = AttentionResiduals.Read(_src, _hp.Eps);
+        if (_taps.Length > 0 && _residuals is not null)
+        {
+            throw new InvalidDataException("latent_decoder: a drafter cannot read the layer inputs of a model with attention residuals.");
+        }
+
         _steeringScale = _src.Arch("mlp.steering_scale", 0f);
         Efforts = Enumerable.Range(0, _hp.LayerCount).Any(il => _src.Weight($"layers.{il}.mlp.steering") is not null) ? ReadEfforts(_src) : null;
         _gatedDelta = new GatedDeltaNetAttention(_src);
@@ -124,7 +146,9 @@ internal sealed partial class LatentDecoderGraphBuilder
         // Raon-1 nano's MTP block is the exception: one layer on fresh chart-mixed streams of its own input (see DraftLayer).
         bool draftStreams = _hp.HyperConnections is null || _hp.HyperConnections is { ChartMixing: true, LaggedCollapse: false };
         // Not with M-RoPE either (the draft graph has one position axis).
-        _draft = draftStreams && _residuals is null && _hp.SlidingLayers.Length == 0 && _hp.Sections.Length == 0 ? MtpDraftHead.FirstNextnModule(_src.Weight) : null;
+        // A separate drafter (taps) replaces it.
+        _draft = draftStreams && _residuals is null && _hp.SlidingLayers.Length == 0 && _hp.Sections.Length == 0 && _taps.Length == 0
+            ? MtpDraftHead.FirstNextnModule(_src.Weight) : null;
         if (_draft is not null)
         {
             _draftCache = _attention.CreateCache("mtp.layers.0", options.KvCacheType);
@@ -316,11 +340,15 @@ internal sealed partial class LatentDecoderGraphBuilder
             x = StreamHyperConnections.Expand(b, x, hc.Streams);
         }
 
+        _tapValues = _taps.Length > 0 ? [] : null;
         for (int il = 0; il < _hp.LayerCount; il++)
         {
             using var _ = b.Group($"layers.{il}");
+            _tapValues?.TryAdd(il, x);
             x = Layer(b, x, $"layers.{il}.", il, headIds, rotate, temperature);
         }
+
+        _tapValues?.TryAdd(_hp.LayerCount, x);
 
         using (b.Group("output"))
         {
@@ -355,8 +383,13 @@ internal sealed partial class LatentDecoderGraphBuilder
 
             b.Output("logits", logits);
             b.Output("hidden", hidden);
+            if (_tapValues is not null)
+            {
+                b.Output(DflashDraftHead.TapsOutput, b.Concat(1, [.. _taps.Select(il => _tapValues[il])]));
+            }
         }
 
+        _tapValues = null;
         return b.Build();
     }
 

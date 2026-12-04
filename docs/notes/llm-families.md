@@ -77,7 +77,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   #890: deepseek-ai bundles these drafters into the target checkpoint (DeepSeek-V4-Flash/Pro-DSpark, DeepSeek-V4.1-Flash-1017: `mtp.0..2.*` + `dspark_*`
   config keys); `DeepseekV4DsparkHfMapping` opens them as `<target>/mtp.safetensors` (V4: stages counted from the shards, its num_nextn_predict_layers
   is 1; target ids + 1; V4.1: ids as-is, `dspark_n_routed_experts`). `tools/mk_tiny_dspark_dsv4_hf.py` writes the tiny dsv4 / dsv41 GGUFs in that form
-  (`~/models/hf/tiny-random-dspark-dsv4{,1}`, artifact `models/tiny-dspark-dsv4-hf-issue-890.tar.gz`, into `~/models/hf`).
+  (`~/models/hf/tiny-random-dspark-dsv4{,1}`, artifact `models/tiny-dspark-dsv4-hf-issue-889.tar.gz`, into `~/models/hf`; #890's dsv4 `config.json` still had #813's `sliding_window` 64 and fails the window-10 reference).
   #814: the same drafter in Mistral's native form (`params.json` + `consolidated*.safetensors`, `MistralDsparkHfMapping`; the importer takes the
   `params.json` file or a folder without `config.json`); `tools/mk_tiny_dspark_mistral_format.py` writes it from the mistral4 GGUF and converts it with
   llama.cpp's own `--mistral-format --dspark` (no mistral_common needed: the script patches the tokenizer step); artifact `models/tiny-dspark-mistral4-native-issue-814.tar.gz`.
@@ -94,6 +94,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   #878: speculators' YaRN drafter for Mistral Small 4 (shanjiaz/dspark-mistral-small-119b: `DSparkDraftModel`, qwen3 layer config, 5 sliding
   layers, YaRN 128) goes through `DflashHfMapping`, which sets `rope.attention_scale` for YaRN as the GGUF path does; tiny copy + llama.cpp conversion
   `tests/Sharplight.Families.Tests/tools/mk_tiny_dspark_speculators_yarn.py`, artifact `models/tiny-dspark-speculators-yarn-issue-878.tar.gz` (into `~/models`).
+  #923: its real run on Mistral Small 4 119B (bartowski Q4_K_M in `~/models/gguf/Mistral-Small-4-119B-2603-Q4_K_M/`, drafter
+  `~/models/hf/dspark-mistral-small-119b` and its llama.cpp bf16 GGUF `~/models/gguf/dspark-mistral-small-119b-bf16.gguf`, target tokenizer
+  files in `~/models/hf/Mistral-Small-4-119B-2603-tokenizer`, all on 9031898e6dc8): docs/benchmarks/923.md. Acceptance matches llama.cpp's.
+  `latent_decoder` takes DFlash drafters (`LatentDecoderGraphBuilder` taps, no hyper-connections / attention residuals); tiny case
+  `DflashDrafter_OnLatentDecoderTarget_*` (tiny Mistral Large 4 + `tools/mk_tiny_dspark_latent_target.py`, artifact
+  `models/tiny-dspark-latent-target-issue-923.tar.gz` into `~/models`). The real-checkpoint test takes `SHARPLIGHT_TEST_DFLASH_TOKENS` /
+  `_PROMPT`, always adds a CPU fallback, and judges a divergence by a prompt pass over the shared prefix. llama.cpp HEAD 72a780e needs two
+  local patches for this target (converter `impl`, deepseek2 `t_layer_inp`; docs/benchmarks/923.md #923.2, patch file in artifact
+  `reports/issue-923-dspark-mistral-small4-acceptance.tar.gz`).
   Kolibri 1.1 (#192, docs/model-support.md section 37): the reference is transformers main's native `kolibri1_1` (venv `~/venvs/kolibri11` on
   68a2a82ba96a) and llama.cpp PR 32891 (CPU build in `~/scratch/llama.cpp-k11`). Run `llamacpp_greedy` with `LLAMA_GREEDY_FA=0`: CPU flash
   attention rounds the queries to f16, which the NVFP4 key / value rounding amplifies. The sparse layers' `IndexerTopK` rows are
@@ -343,3 +352,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Sizing from a file's start (#641): `GgufImporter.OpenHeader` (truncated file or bytes) / `ModelLoader.OpenHeader` + `TaskModel.Load(loader, sources, options)` / `IModelHostManager.PlanFit(HostedModelOptions)`
   build the graphs without tensor data; a GGUF mapping or adapter that reads tensor data while importing / building (not lazily) breaks it
   (`GgufHeaderOnlyDataException`). The footprint must equal the complete file's (`HeaderPlanFitTests`).
+
+- Qwen4 (#1391, docs/model-support/1391.md): HF `qwen4_moe` (Qwen4-35B-A3B) maps exactly like `qwen4_exp` (transformers' `Qwen4Moe*` classes subclass
+  `Qwen4Exp*`). The release folder holds a remote-code tiktoken tokenizer (`tiktoken.model`, which is NOT Kimi's) and no `tokenizer.json`; the
+  transformers tokenizer and the Jinja chat template are in `tokenizer-compat/`, which `HuggingFaceImporter.TokenizerFolder` picks. Tiny model:
+  `tests/Sharplight.Families.Tests/tools/mk_tiny_qwen4_moe.py` (needs transformers main), artifact `models/tiny-random-qwen4-moe-issue-1391.tar.gz` (into `~/models/hf`).
+
+- Qwen4 GGUFs (#1396): ggml-org's / unsloth's Qwen4-35B-A3B files are `qwen4exp` (the Flash-Next mapping) with `tokenizer.ggml.pre = qwen4`
+  (Qwen3.5 split + ignore_merges). llama.cpp b12948 rejects them, so use b12973 or later as the reference (`~/.local/share/llama.cpp/runtime.llama-b12973-cpu` on
+  9031898e6dc8: the release's `llama-b12973-bin-ubuntu-x64.tar.gz`). On this model llama.cpp disagrees with itself between micro-batch sizes (KL 0.025, top-1 93 %), and
+  llama-completion and llama-server pick different sides of near-ties. Judge parity with `tools/parity/llama_kld_compare.py` against llama.cpp's own
+  `-ub` noise, not with long greedy strings.

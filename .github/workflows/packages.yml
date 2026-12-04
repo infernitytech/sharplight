@@ -2,8 +2,9 @@ name: Packages
 
 # Builds the solution and packs the libraries under src/ as NuGet packages (versions from version.json via
 # Nerdbank.GitVersioning). Every run uploads the packages as a build artifact.
-# A push to a release/* branch (cut with `nbgv prepare-release`, see docs/releasing.md) also publishes them to nuget.org
-# (trusted publishing). Nothing is published to nuget.org from here for main or a pull request, not even by a manual run.
+# A push to a release/* branch (cut with `nbgv prepare-release`, see docs/releasing.md) also publishes them to nuget.org: job
+# publish hands them to prerelease.yml (artifact nuget-org-push), the one workflow nuget.org's trusted publishing policy accepts
+# (#1386). Nothing is published to nuget.org for main or a pull request, not even by a manual run.
 # main is not packed here (#891): prerelease.yml packs and publishes the commit of every green ci.yml main run to the GitHub
 # Packages feed and, once a day, the newest one to nuget.org as 0.X.0-alpha.<height> (#1061); ci.yml checks the documentation
 # of API breaks on every push.
@@ -92,36 +93,31 @@ jobs:
       startsWith(github.ref, 'refs/heads/release/') &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
     runs-on: ubuntu-latest
-    environment: nuget
-    permissions:
-      id-token: write # nuget.org trusted publishing (OIDC)
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools
+          sparse-checkout-cone-mode: true
+
       - uses: actions/download-artifact@v4
         with:
           name: packages-${{ needs.pack.outputs.version }}
           path: packages
 
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '11.0.x'
-
-      - name: nuget.org login (trusted publishing)
-        id: login
-        uses: NuGet/login@v1
-        with:
-          user: ${{ vars.NUGET_USER }}
-
-      # nuget.org rejects packages above 250 MB (Sharplight.Cuda.Blas carries cuBLASLt, ~375 MB): those are skipped with a
-      # warning instead of failing the push of every package after them (docs/cuda.md: the Blas package is for other feeds).
-      - name: Push
+      # nuget.org's trusted publishing policy names one workflow file, prerelease.yml (#1386), so this run only hands the packages
+      # over: artifact nuget-org-push, which prerelease.yml's job nuget-org-relay pushes once this run has completed successfully.
+      # nuget.org rejects packages above 250 MB (Sharplight.Cuda.Blas carries cuBLASLt, ~375 MB): those are left out with a
+      # warning instead of failing the publication of every other package (docs/cuda.md: the Blas package is for other feeds).
+      - name: Hand the packages to prerelease.yml
         env:
-          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          VERSION: ${{ needs.pack.outputs.version }}
         run: |
-          limit=$((250 * 1024 * 1024))
-          for package in packages/*.nupkg; do
-            if [ "$(stat -c %s "$package")" -gt "$limit" ]; then
-              echo "::warning::$(basename "$package") exceeds nuget.org's 250 MB limit; not pushed"
-              continue
-            fi
-            dotnet nuget push "$package" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
-          done
+          tools/nuget-org-push.sh stage release Sharplight "$VERSION" warn packages/*.nupkg
+          # Every library of the release goes to nuget.org (#1395): fail here rather than publish an incomplete set.
+          tools/nuget-org-packages.sh check-staged nuget-org-push "$VERSION" libraries
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nuget-org-push
+          path: nuget-org-push
+          if-no-files-found: error

@@ -6,7 +6,6 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Sharplight.AspNetCore;
 using Sharplight.Hosting;
-using Sharplight.Llm;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Samples;
 
@@ -62,7 +61,9 @@ internal static class HttpServer
                 options.CorsOrigins.Add(origin);
             }
 
-            options.DefaultSampling = new SamplingOptions { Temperature = settings.DefaultTemperature };
+            // Requests that leave sampling fields out get the command line's, else the model's recommended ones (generation_config.json,
+            // GGUF general.sampling.*), else llama.cpp's defaults (#1407): coding agents send none, and the whole vocabulary garbles tool arguments.
+            options.SamplingOverrides = settings.SamplingOverrides.IsEmpty ? null : settings.SamplingOverrides;
             options.AllowClientCacheSalt = settings.AllowClientCacheSalt;
 
             // A single chat model answers to any name (clients often send arbitrary ones); with several, an unknown name is a 404.

@@ -355,9 +355,13 @@ internal sealed partial class GraphLowerer
 
         // Split-K decoding merges the partials in the last workgroup of each row instead of a combine launch, where that
         // workgroup's share (its heads one after another) stays small; see FusedDecodeCombineMaxWidth.
-        var arrivals = decode is not null && decode.Kernel == "decode" && (keySplits == 1 || CausalKeyRanges(plan) > 1) && !plan.Cross
-                       && FusedDecodeCombine(plan, long.Parse(decode.Macros["HPW"], CultureInfo.InvariantCulture))
-            ? DecodeArrivals(Math.Max(Math.Min(maxRows, decode.MaxRows) * decode.Groups, tailTiles > 0 ? NativeTailCounters(plan, tailTiles) : 0)) : null;
+        // A few-row form (DecodeAttentionPlan.FewRows) decides on its own heads per workgroup; both forms' launches share the counters.
+        bool fusable = decode is not null && decode.Kernel == "decode" && (keySplits == 1 || CausalKeyRanges(plan) > 1) && !plan.Cross;
+        bool Fused(DecodeAttentionPlan? form) => fusable && form is not null && FusedDecodeCombine(plan, long.Parse(form.Macros["HPW"], CultureInfo.InvariantCulture));
+        var few = decode?.FewRows;
+        bool decodeFused = Fused(decode), fewFused = Fused(few);
+        long counters = Math.Max(decodeFused ? Math.Min(maxRows, decode!.MaxRows) * decode.Groups : 0, fewFused ? Math.Min(maxRows, few!.MaxRows) * few.Groups : 0);
+        var arrivals = decodeFused || fewFused ? DecodeArrivals(Math.Max(counters, tailTiles > 0 ? NativeTailCounters(plan, tailTiles) : 0)) : null;
         var tailArrivals = tailTiles > 0 ? arrivals ?? DecodeArrivals(NativeTailCounters(plan, tailTiles)) : null;
         var splitMacros = new Dictionary<string, string>(plan.Macros) { ["SPLITS"] = splits.ToString(CultureInfo.InvariantCulture) };
 
@@ -379,17 +383,14 @@ internal sealed partial class GraphLowerer
                 variants.Add(mixed.Value.Flash);
             }
 
+            if (slice == 0 && few is not null)
+            {
+                variants.Add(DecodeVariant(plan, few, fewFused));
+            }
+
             if (slice == 0 && decode is not null)
             {
-                var decodeMacros = arrivals is null ? decode.Macros : new Dictionary<string, string>(decode.Macros) { ["DEC_FUSED_COMBINE"] = "1" };
-                if (arrivals is not null)
-                {
-                    AddCrossWorkgroupMacros(decodeMacros);
-                }
-
-                Func<Bindings, Grid> decodeGrid = b => new Grid((uint)decode.Groups, (uint)Rows(b, q), (uint)decode.MaxSplits(Rows(b, q)));
-                var decodeKernel = DecodeKernel(plan, decode, decodeMacros, arrivals is not null);
-                variants.Add(new KernelVariant(decode.When, decodeKernel, decodeGrid));
+                variants.Add(DecodeVariant(plan, decode, decodeFused));
             }
 
             if (slice == 0 && split)
@@ -454,14 +455,14 @@ internal sealed partial class GraphLowerer
             {
                 EmitAttentionCombine(plan, part, splitMacros);
             }
-            else if (decode is not null && arrivals is null)
+            else if (decode is not null)
             {
-                EmitDecodeCombine(plan, part, decode);
+                EmitDecodeCombines(plan, part, decode, decodeFused, fewFused);
             }
         }
-        else if (decode is not null && arrivals is null)
+        else if (decode is not null && (!decodeFused || (few is not null && !fewFused)))
         {
-            EmitDecodeCombine(plan, part, decode);
+            EmitDecodeCombines(plan, part, decode, decodeFused, fewFused);
         }
         else if (split)
         {
@@ -1603,7 +1604,7 @@ internal sealed partial class GraphLowerer
         }
 
         long group = plan.HQ / plan.HKV;
-        long headsPerGroup = Math.Min(group, 8);
+        long headsPerGroup = Math.Clamp(DiagnosticSwitches.AttentionDecodeHeadsPerGroup ?? 8, 1, group);
         while (group % headsPerGroup != 0)
         {
             headsPerGroup--;
@@ -1645,10 +1646,18 @@ internal sealed partial class GraphLowerer
         }
 
         // Fewer than 8 workgroups per key range (few KV heads, e.g. Gemma-3-1B's single one): shorter ranges, so short
-        // (sliding-window) contexts still spread over enough workgroups.
+        // (sliding-window) contexts still spread over enough workgroups. Where a few-row form takes the launches of up to
+        // FewRowDecodeMaxRows rows, the full group's launches have more rows' workgroups per key range than that, each with many heads:
+        // longer ranges instead (FewRowFullFormKeys).
+        long fewHeads = FewRowDecodeHeads(group, headsPerGroup);
         long groups = plan.HKV * (group / headsPerGroup);
-        long minKeysTarget = Math.Clamp(cfg[1] * groups / 8, 1, cfg[1]);
-        long minKeys = Math.Max(batch, (minKeysTarget + batch - 1) / batch * batch);
+        long MinKeys(long workgroups, long factor)
+        {
+            long target = factor > 1 ? cfg[1] * factor : Math.Clamp(cfg[1] * workgroups / 8, 1, cfg[1]);
+            return Math.Max(batch, (target + batch - 1) / batch * batch);
+        }
+
+        long minKeys = MinKeys(groups, fewHeads > 0 ? FewRowFullFormKeys : 1);
 
         var q = plan.Q;
         plan.FlashRows = flash ? FlashRowsFor(plan, headsPerGroup) : 0;
@@ -1664,41 +1673,102 @@ internal sealed partial class GraphLowerer
             return wide;
         }
 
-        var macros = new Dictionary<string, string>(plan.Macros);
-        (string Name, long Value)[] decodeMacros =
-        [
-            ("HPW", headsPerGroup), ("KLANES", keyLanes), ("DEC_WG", threads), ("DEC_R", rowsPerBatch), ("DEC_BC", batch),
-            ("DEC_MAX_SPLITS", cfg[2]), ("DEC_MIN_KEYS", minKeys), ("DEC_TARGET_WG", DecodeTargetWorkgroups(cfg)),
-        ];
-        foreach (var (name, value) in decodeMacros)
+        DecodeAttentionPlan Form(long heads, long workgroups, long keys, long rows, Func<Bindings, bool> when, DecodeAttentionPlan? fewRows)
         {
-            macros[name] = value.ToString(CultureInfo.InvariantCulture);
+            var macros = new Dictionary<string, string>(plan.Macros);
+            (string Name, long Value)[] decodeMacros =
+            [
+                ("HPW", heads), ("KLANES", keyLanes), ("DEC_WG", threads), ("DEC_R", rowsPerBatch), ("DEC_BC", batch),
+                ("DEC_MAX_SPLITS", cfg[2]), ("DEC_MIN_KEYS", keys), ("DEC_TARGET_WG", DecodeTargetWorkgroups(cfg)),
+            ];
+            foreach (var (name, value) in decodeMacros)
+            {
+                macros[name] = value.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (InvariantRows > 1)
+            {
+                macros["DEC_INVARIANT_ROWS"] = InvariantRows.ToString(CultureInfo.InvariantCulture);
+            }
+
+            long oneRange = NativeDecodeOneRangeWorkgroups(plan, heads);
+            if (oneRange > 0)
+            {
+                macros["DEC_ONE_RANGE_WG"] = oneRange.ToString(CultureInfo.InvariantCulture);
+            }
+
+            return new DecodeAttentionPlan
+            {
+                Macros = macros,
+                Groups = workgroups,
+                MaxRows = rows,
+                TargetWorkgroups = DecodeTargetWorkgroups(cfg),
+                MaxSplitCount = cfg[2],
+                InvariantRows = InvariantRows,
+                SingleRange = window > 0 && window <= keys,
+                OneRangeWorkgroups = oneRange,
+                When = when,
+                FewRows = fewRows,
+            };
         }
 
-        if (InvariantRows > 1)
+        Func<Bindings, bool> when = b => Rows(b, q) <= maxRows && (flashWhen is null || !flashWhen(b));
+        DecodeAttentionPlan? few = null;
+        if (fewHeads > 0)
         {
-            macros["DEC_INVARIANT_ROWS"] = InvariantRows.ToString(CultureInfo.InvariantCulture);
+            // Up to InvariantRows rows too: those launches split each row as a single-row launch does, so they take the single rows' form.
+            long fewRows = Math.Min(maxRows, Math.Max(FewRowDecodeMaxRows, InvariantRows));
+            long fewGroups = plan.HKV * (group / fewHeads);
+            few = Form(fewHeads, fewGroups, MinKeys(fewGroups, 1), fewRows, b => Rows(b, q) <= fewRows && when(b), null);
         }
 
-        long oneRange = NativeDecodeOneRangeWorkgroups(plan, headsPerGroup);
-        if (oneRange > 0)
-        {
-            macros["DEC_ONE_RANGE_WG"] = oneRange.ToString(CultureInfo.InvariantCulture);
-        }
-
-        return new DecodeAttentionPlan
-        {
-            Macros = macros,
-            Groups = groups,
-            MaxRows = maxRows,
-            TargetWorkgroups = DecodeTargetWorkgroups(cfg),
-            MaxSplitCount = cfg[2],
-            InvariantRows = InvariantRows,
-            SingleRange = window > 0 && window <= minKeys,
-            OneRangeWorkgroups = oneRange,
-            When = b => Rows(b, q) <= maxRows && (flashWhen is null || !flashWhen(b)),
-        };
+        return Form(headsPerGroup, groups, minKeys, maxRows, when, few);
     }
+
+    /// <summary>
+    /// Query rows up to which a launch takes the few-row form of the decode attention (<see cref="FewRowDecodeHeads"/>): at 16 rows
+    /// Qwen2.5-0.5B's one head per workgroup and its seven heads per workgroup are level, from 32 rows the seven heads win (benchmarks/1005.md).
+    /// </summary>
+    private const long FewRowDecodeMaxRows = 16;
+
+    /// <summary>
+    /// Query heads per workgroup of the few-row form of the decode attention (<see cref="DecodeAttentionPlan.FewRows"/>), or 0 for none: on
+    /// Metal, where a GQA group would put more than <see cref="FewRowDecodeMaxHeads"/> heads into one workgroup, the largest divisor of the
+    /// group up to that. One row's workgroups each keep fewer heads' queries and accumulators live and the key ranges spread over more
+    /// workgroups, while every head reads the cache rows itself (from the GPU's caches at few rows; batches of many rows read too much
+    /// and keep the whole group: Qwen2.5-0.5B, 7 heads per KV head, 64 rows at depth 1,500 25.4 against 45.2 ms per step).
+    /// Qwen2.5-0.5B on the Apple M6, 1 against 7 heads per workgroup: single-row decode at depth 512 4.37 → 3.29 GPU ms per step
+    /// (220 → 287 tok/s, llama.cpp 267), at 8192 6.9 → 4.9 ms; 16 rows at depth 700 20.1 → 8.1 ms (benchmarks/1005.md). Groups of 2-6 heads
+    /// (Qwen3-0.6B, Llama-3.1-8B, Gemma 4 12B, Qwen3.8-27B) measure level with any heads per workgroup. <c>SHARPLIGHT_ATTN_DECODE_HPW</c>
+    /// caps the heads per workgroup of every form instead.
+    /// </summary>
+    private long FewRowDecodeHeads(long group, long headsPerGroup)
+    {
+        if (_opt.Target != ShaderTarget.Metal || DiagnosticSwitches.AttentionDecodeHeadsPerGroup is not null || !DiagnosticSwitches.AttentionDecodeFewRows
+            || headsPerGroup <= FewRowDecodeMaxHeads)
+        {
+            return 0;
+        }
+
+        long heads = FewRowDecodeMaxHeads;
+        while (group % heads != 0)
+        {
+            heads--;
+        }
+
+        return heads;
+    }
+
+    /// <summary>
+    /// Minimum keys per range of the full-group decode form next to a few-row form, in multiples of the configured minimum (128 by default):
+    /// its launches of more than <see cref="FewRowDecodeMaxRows"/> rows run fewer, longer workgroups. Qwen2.5-0.5B on the Apple M6 at
+    /// depth 1,500, 32 / 64 rows: 32 keys (the few-KV-heads shortening) 38.5 / 32.0 ms per step, 128 keys 30.0 / 32.0, 512 keys 17.3 / 23.3
+    /// (benchmarks/1005.md).
+    /// </summary>
+    private const long FewRowFullFormKeys = 4;
+
+    /// <summary>Most query heads per workgroup of the few-row decode form (<see cref="FewRowDecodeHeads"/>).</summary>
+    private const long FewRowDecodeMaxHeads = 4;
 
     /// <summary>
     /// Workgroups per key range from which the hand-written CUDA decode kernel of head size 64 runs one key range per row
@@ -1714,15 +1784,17 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Blocks per SM of the hand-written CUDA decode kernel at head size 64 (4 warps, 112-116 registers: 4 resident per SM) from which
-    /// launches run one key range per row and skip the combine launch (#713, benchmarks.md §307). With two or more blocks per SM the
-    /// kernel already reads the cache at the device's bandwidth and more key ranges add nothing (RTX PRO 4500, Llama-3.2-1B's shape, 12-32
-    /// rows at 4096 / 16384 keys: 762-810 GB/s with 1-8 ranges), while the combine launch costs ~12 µs per layer at 64 rows: Llama-3.2-1B
-    /// at 32 / 64 sequences x 4096 keys (4 / 2 ranges before) 8.62 / 15.07 → 8.48 / 14.83 ms per step. On the RTX PRO 6000 (188 SMs: from
-    /// 47 rows of Llama-3.2-1B) 64 sequences is where <c>decode</c> with the fused combine beat the native kernel by 2-10 % (§294). Not at
-    /// head size 128 (Qwen3-0.6B, 32 sequences: one range 20.83 → 21.2 ms; its 256 blocks are just over one wave of resident blocks there,
-    /// and at 64 sequences the PTX split target already gives one range).
+    /// launches run one key range per row and skip the combine launch (#713, benchmarks.md §307; one instead of two since #896, §307.1).
+    /// From one block per SM the kernel already reads the cache at the device's bandwidth and more key ranges add nothing or lose (RTX
+    /// 4090, Llama-3.2-1B's shape, 12-64 rows at 4096 / 16384 keys: one range 892-932 GB/s, the fastest or within 2 %; RTX PRO 4500,
+    /// 12-32 rows: 762-810 GB/s with 1-8 ranges), while the combine launch costs ~6-12 µs per layer: Llama-3.2-1B at 16 / 24 / 32 / 64
+    /// sequences x 4096 keys on the RTX 4090, split → one range: 4.57 / 6.60 / 7.72 / 12.58 → 4.46 / 6.48 / 7.59 / 12.38 ms per step, ahead of
+    /// <c>decode</c> with the fused combine (7.73 / 12.54 at 32 / 64). On the RTX PRO 6000 (188 SMs: from 24 rows of Llama-3.2-1B) 64
+    /// sequences is where the fused combine beat the native kernel by 2-10 % (§294), not re-measured yet (#1401). Not at head size 128
+    /// (Qwen3-0.6B, 32 sequences: one range 20.83 → 21.2 ms; its 256 blocks are just over one wave of resident blocks there, and at 64
+    /// sequences the PTX split target already gives one range).
     /// </summary>
-    private const int NativeDecodeOneRangeBlocksPerSm = 2;
+    private const int NativeDecodeOneRangeBlocksPerSm = 1;
 
     /// <summary>
     /// The kernel of <paramref name="decode"/>'s decode rows for the macros <paramref name="macros"/>: its tensor-core <c>fa_mqa</c> form, the
@@ -1733,16 +1805,19 @@ internal sealed partial class GraphLowerer
             : !fusedCombine && NativeDecodeAttention(plan, decode) ? NativeDecodeKernel(plan, macros)
             : Lib("attention.slang", "decode", macros);
 
-    /// <summary>Scratch for the partials of split-K decoding (only rows that run more than one key range use it).</summary>
+    /// <summary>Scratch for the partials of split-K decoding (only rows that run more than one key range use it), its few-row form's included.</summary>
     private TensorRef DecodeScratch(AttentionPlan plan, DecodeAttentionPlan decode, long maxRows)
     {
         long partials = 1;
-        for (long rows = 1; rows <= Math.Min(maxRows, decode.MaxRows); rows++)
+        foreach (var form in decode.FewRows is { } few ? [decode, few] : (DecodeAttentionPlan[])[decode])
         {
-            long splits = decode.MaxSplits(rows);
-            if (splits > 1)
+            for (long rows = 1; rows <= Math.Min(maxRows, form.MaxRows); rows++)
             {
-                partials = Math.Max(partials, splits * rows);
+                long splits = form.MaxSplits(rows);
+                if (splits > 1)
+                {
+                    partials = Math.Max(partials, splits * rows);
+                }
             }
         }
 
@@ -1970,8 +2045,43 @@ internal sealed partial class GraphLowerer
         };
     }
 
-    /// <summary>Merges the partials of the rows that split-K decoding ran in more than one key range.</summary>
-    private void EmitDecodeCombine(AttentionPlan plan, TensorRef part, DecodeAttentionPlan decode)
+    /// <summary>
+    /// The launch variant of the decode form <paramref name="decode"/> (the full form or its few-row form), merging its partials itself where
+    /// <paramref name="fused"/>.
+    /// </summary>
+    private KernelVariant DecodeVariant(AttentionPlan plan, DecodeAttentionPlan decode, bool fused)
+    {
+        var q = plan.Q;
+        var macros = fused ? new Dictionary<string, string>(decode.Macros) { ["DEC_FUSED_COMBINE"] = "1" } : decode.Macros;
+        if (fused)
+        {
+            AddCrossWorkgroupMacros(macros);
+        }
+
+        return new KernelVariant(decode.When, DecodeKernel(plan, decode, macros, fused),
+            b => new Grid((uint)decode.Groups, (uint)Rows(b, q), (uint)decode.MaxSplits(Rows(b, q))));
+    }
+
+    /// <summary>
+    /// The combine launches of the decode forms that leave partials (<paramref name="decodeFused"/> / <paramref name="fewFused"/> false): the
+    /// few-row form's for its rows, the full form's for the others.
+    /// </summary>
+    private void EmitDecodeCombines(AttentionPlan plan, TensorRef part, DecodeAttentionPlan decode, bool decodeFused, bool fewFused)
+    {
+        var few = decode.FewRows;
+        if (few is not null && !fewFused)
+        {
+            EmitDecodeCombine(plan, part, few, few.When);
+        }
+
+        if (!decodeFused)
+        {
+            EmitDecodeCombine(plan, part, decode, few is null ? decode.When : b => decode.When(b) && !few.When(b));
+        }
+    }
+
+    /// <summary>Merges the partials of the rows that the decode form <paramref name="decode"/> ran in more than one key range, in launches where <paramref name="when"/> holds.</summary>
+    private void EmitDecodeCombine(AttentionPlan plan, TensorRef part, DecodeAttentionPlan decode, Func<Bindings, bool> when)
     {
         var q = plan.Q;
         var o = plan.Output;
@@ -1979,7 +2089,7 @@ internal sealed partial class GraphLowerer
         var seq = plan.Seq;
         var rowRuns = plan.Macros.ContainsKey("ROW_WINDOW") ? plan.Runs : null;   // decode_combine reads the runs table only for per-row windows
         Emit($"attention {plan.Node.Output.Name} combine", [plan.Node],
-            [new KernelVariant(b => decode.When(b) && decode.Combines(Rows(b, q)), Lib("attention.slang", "decode_combine", decode.Macros),
+            [new KernelVariant(b => when(b) && decode.Combines(Rows(b, q)), Lib("attention.slang", "decode_combine", decode.Macros),
                 b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
             [Pointer(part), Pointer(o), Pointer(sinks ?? o), new PointerArg(_runtime, 0), .. SeqArgs(seq, rowRuns), TokenArg(q)],
             [part, .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, rowRuns)], [o]);

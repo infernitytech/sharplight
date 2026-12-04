@@ -13,7 +13,9 @@ namespace Sharplight.Families.Tests;
 /// EAGLE-3 tests; <c>tools/mk_tiny_dflash.py</c>): a plain drafter and a DFlash2 drafter (convolution, selector lattice, sinks, post norms); a DSpark
 /// drafter (Inkling 2's form: per-layer context K / V, mask embeddings, gated Markov head; <c>tools/mk_tiny_dspark.py</c>, with its own tiny Qwen3 target),
 /// its anchor-sampling form (#558) and Mistral Large 4's DSpark backbone (#740: latent-attention stages, YaRN, <c>DSPARK_VARIANT=mistral4</c>; #814: the
-/// same drafter in Mistral's native form, params.json + consolidated.safetensors, through the HF importer).
+/// same drafter in Mistral's native form, params.json + consolidated.safetensors, through the HF importer). The GPU rows (<c>vulkan: true</c>) run on
+/// the provider in <c>SHARPLIGHT_TEST_PROVIDER</c> (Vulkan by default, <c>cuda</c> / <c>metal</c>; #889: the DeepSeek-V4 / V4.1 drafters' windowed
+/// non-causal attention with sinks on a K = V cache verified on CUDA).
 /// </summary>
 public partial class SpeculativeDecodingTests
 {
@@ -36,7 +38,9 @@ public partial class SpeculativeDecodingTests
     [InlineData(MistralFormatDrafter, false)]
     [InlineData(MistralFormatDrafter, true)]
     [InlineData(DeepseekV4HfDrafter, false)]
+    [InlineData(DeepseekV4HfDrafter, true)]
     [InlineData(DeepseekV41HfDrafter, false)]
+    [InlineData(DeepseekV41HfDrafter, true)]
     public async Task DflashDrafter_GreedyOutput_Matches_NonSpeculativeDecoding(string drafterFile, bool vulkan)
     {
         var (target, drafter, _) = DflashPaths(drafterFile);
@@ -46,6 +50,29 @@ public partial class SpeculativeDecodingTests
             Assert.Equal(DflashDraftHead.TapsOutput, m.Definition.Properties[WellKnown.DraftHiddenSource]);
             Assert.Equal(8, m.Definition.Property<int>(WellKnown.DraftBlockSize));
         }, new Dictionary<string, string> { [AuxiliaryRoles.Draft] = drafter });
+    }
+
+    /// <summary>
+    /// A DSpark drafter on a <c>latent_decoder</c> target (#923: Mistral Small 4 and Mistral Large 4 are latent-attention targets): the tiny
+    /// Mistral Large 4 target with the tiny mistral4 drafter, its Markov rows cut to the target's 512 tokens
+    /// (<c>tools/mk_tiny_dspark_latent_target.py</c>); the token graphs export the drafter's target layers and greedy speculative output equals plain
+    /// decoding.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DflashDrafter_OnLatentDecoderTarget_GreedyOutput_Matches_NonSpeculativeDecoding(bool vulkan)
+    {
+        string gguf = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(ModelPath))!, "gguf");
+        string target = Path.Combine(gguf, "tiny-random-mistral-large4-native-f32.gguf");
+        string drafter = Path.Combine(gguf, "tiny-random-dspark-mistral4-v512-f32.gguf");
+        Assert.SkipUnless(File.Exists(drafter), $"{drafter} not present (tools/mk_tiny_dspark_latent_target.py)");
+        await Matches_NonSpeculativeDecoding(target, vulkan, "mtp", vulkan, SamplingOptions.Greedy, m =>
+        {
+            Assert.Equal("latent_decoder", m.Definition.Architecture);
+            Assert.Equal(DflashDraftHead.TapsOutput, m.Definition.Properties[WellKnown.DraftHiddenSource]);
+            Assert.True(m.Definition.Graphs[WellKnown.DecodeGraph].Outputs.ContainsKey(DflashDraftHead.TapsOutput));
+        }, new Dictionary<string, string> { [AuxiliaryRoles.Draft] = drafter }, maxPromptToken: 512);
     }
 
     /// <summary>
@@ -240,10 +267,11 @@ public partial class SpeculativeDecodingTests
 
     /// <summary>
     /// A released target and its DFlash drafter (opt-in: <c>SHARPLIGHT_TEST_DFLASH_TARGET</c> and <c>SHARPLIGHT_TEST_DFLASH_DRAFTER</c>, a GGUF
-    /// file or an HF checkpoint folder, optionally <c>SHARPLIGHT_TEST_DFLASH_DRAFTS</c>; on the GPU, CUDA with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c>): greedy
-    /// output of a raw text prompt with speculation equals the output without, and the acceptance rate is reported (to compare with
-    /// llama.cpp's <c>llama-speculative-simple</c> on the same prompt). Inkling-2-Mini (#193): the ggml-org IQ4_NL GGUF with
-    /// incoai/Inkling-2-Mini-DFlash2.
+    /// file or an HF checkpoint folder, optionally <c>SHARPLIGHT_TEST_DFLASH_DRAFTS</c> (7), <c>SHARPLIGHT_TEST_DFLASH_TOKENS</c> (40) and <c>SHARPLIGHT_TEST_DFLASH_PROMPT</c> (raw text); on the GPU, CUDA with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c>): greedy
+    /// output of a raw text prompt with speculation equals the output without (up to a near tie the verification passes flip, #879), and the
+    /// acceptance rate and mean acceptance length are reported (to compare with llama.cpp's <c>llama-speculative-simple</c> on the same prompt).
+    /// Routed experts that do not fit the GPU go to a CPU fallback. Inkling-2-Mini (#193): the ggml-org IQ4_NL GGUF with
+    /// incoai/Inkling-2-Mini-DFlash2; Mistral Small 4 119B (#923): bartowski's Q4_K_M with shanjiaz/dspark-mistral-small-119b.
     /// </summary>
     [Fact]
     public async Task DflashDrafter_RealCheckpoint_GreedyOutput_Matches_NonSpeculativeDecoding()
@@ -253,24 +281,62 @@ public partial class SpeculativeDecodingTests
         Assert.SkipUnless(target is not null && drafter is not null && File.Exists(target) && (File.Exists(drafter) || Directory.Exists(drafter)),
             "SHARPLIGHT_TEST_DFLASH_TARGET / SHARPLIGHT_TEST_DFLASH_DRAFTER not set");
         int drafts = int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_DFLASH_DRAFTS"), out int d) ? d : 7;
+        int tokens = int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_DFLASH_TOKENS"), out int n) ? n : 40;
         using var device = OpenDevice(vulkan: true);
+        // A CPU fallback takes the routed experts that do not fit the GPU (Mistral Small 4 119B Q4_K_M on a 32 GB card, #923).
+        using var fallback = OpenDevice(vulkan: false);
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
             ModelPath = target,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 1024, MaxBatchTokens = 128, DeviceSampling = true,
+            Fallback = new DeviceSlot { Device = fallback },
             Auxiliary = { [AuxiliaryRoles.Draft] = drafter },
         }, cancellationToken: TestContext.Current.CancellationToken));
-        const string Text = "Write a Python function that returns the n-th Fibonacci number iteratively, with a docstring and type hints.\n\n```python\n";
-        int[] prompt = [.. model.Tokenizer.Encode(Text, addSpecial: true, parseSpecial: false)];
+        string text = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_DFLASH_PROMPT")
+            ?? "Write a Python function that returns the n-th Fibonacci number iteratively, with a docstring and type hints.\n\n```python\n";
+        int[] prompt = [.. model.Tokenizer.Encode(text, addSpecial: true, parseSpecial: false)];
         var ct = TestContext.Current.CancellationToken;
-        var expected = await Generate(model, model.CreateBatchDecoder(1), null, [prompt], SamplingOptions.Greedy, ct);
+        // As Matches_NonSpeculativeDecoding: the plain run on a multi-sequence decoder, reporting each step's runner-up, since verification passes of
+        // several rows round differently from single rows and may flip a near tie (#879; Mistral Small 4 Q4_K_M at step 63 of 256, #923).
+        var plain = model.CreateBatchDecoder(1, null, null, null, null, 0, null, false, singleSlotSession: false);
+        var (expected, _, alternatives) = await GenerateWithMetrics(model, plain, null, [prompt], SamplingOptions.Greedy, ct, topLogprobs: 2, maxTokens: tokens);
         var decoder = model.CreateBatchDecoder(1, maxLogitsRows: drafts + 1, draftTokens: drafts);
-        var (actual, metrics, _) = await GenerateWithMetrics(model, decoder, model.CreateMtpSpeculator(1, drafts), [prompt], SamplingOptions.Greedy, ct);
+        var (actual, metrics, _) = await GenerateWithMetrics(model, decoder, model.CreateMtpSpeculator(1, drafts), [prompt], SamplingOptions.Greedy, ct,
+            maxTokens: tokens);
+        // Every verification step after the prompt's first token yields its accepted drafts plus one token of its own.
+        long steps = actual[0].Length - 1 - metrics.AcceptedDraftTokens;
         TestContext.Current.SendDiagnosticMessage(
-            $"dflash: {metrics.AcceptedDraftTokens} of {metrics.DraftTokens} drafts accepted ({metrics.DraftAcceptanceRate:P1}); prompt {string.Join(',', prompt)}; output {string.Join(',', actual[0])}");
+            $"dflash: {metrics.AcceptedDraftTokens} of {metrics.DraftTokens} drafts accepted ({metrics.DraftAcceptanceRate:P1}), {steps} verification steps, "
+            + $"mean acceptance length {(actual[0].Length - 1) / (double)Math.Max(1, steps):F2}; prompt {string.Join(',', prompt)}; output {string.Join(',', actual[0])}");
+        int diverged = Enumerable.Range(0, Math.Min(expected[0].Length, actual[0].Length)).FirstOrDefault(k => expected[0][k] != actual[0][k], -1);
+        if (diverged >= 0 && alternatives[0][diverged] is [var top, var second])
+        {
+            TestContext.Current.SendDiagnosticMessage(
+                $"dflash: diverged at step {diverged}: plain {top.Id} ({top.Logprob:G4}), runner-up {second.Id} ({second.Logprob:G4}), speculative {actual[0][diverged]}");
+            // The same prefix scored by a fresh prompt pass (several rows, no rejected drafts in the caches): which run it sides with.
+            var (rescored, _, rescoredAlternatives) = await GenerateWithMetrics(model, model.CreateBatchDecoder(1, null, null, null, null, 0, null, false,
+                singleSlotSession: false), null, [[.. prompt, .. expected[0][..diverged]]], SamplingOptions.Greedy, ct, topLogprobs: 2, maxTokens: 1);
+            TestContext.Current.SendDiagnosticMessage(
+                $"dflash: a prompt pass over the shared prefix picks {rescored[0][0]} (top-2 {string.Join(", ", rescoredAlternatives[0][0].Select(a => $"{a.Id} {a.Logprob:G4}"))})");
+            // The verification passes are prompt passes too: the speculative token must be the prompt pass's choice or its near-tied runner-up, or the
+            // plain run's own near-tied runner-up. (#923, #1411: Mistral Small 4's single-row decode with CPU experts jitters by ~0.2 nats between runs, so
+            // the plain run alone is no reference there.)
+            bool promptPassAgrees = rescored[0][0] == actual[0][diverged]
+                || (rescoredAlternatives[0][0] is [var best, var next] && best.Logprob - next.Logprob < RealCheckpointNearTie && next.Id == actual[0][diverged]);
+            if (promptPassAgrees || (top.Logprob - second.Logprob < GpuNearTie && actual[0][diverged] == second.Id))
+            {
+                // A near tie the speculative run resolved the other way: equal up to it, the rest continues another text.
+                Assert.Equal(expected[0][..diverged], actual[0][..diverged]);
+                expected[0] = actual[0];
+            }
+        }
+
         Assert.Equal(expected[0], actual[0]);
         Assert.True(metrics.AcceptedDraftTokens > 0, "no draft was accepted");
     }
+
+    /// <summary>Top-2 log-probability margin of a prompt pass over a real quantized checkpoint below which a verification pass may pick the runner-up.</summary>
+    private const float RealCheckpointNearTie = 0.05f;
 
     /// <summary>
     /// The mistral4 drafter in Mistral's native form (#814, <c>tools/mk_tiny_dspark_mistral_format.py</c>: params.json + consolidated.safetensors

@@ -13,9 +13,13 @@ name: Prerelease feed
 #                     nuget.org packages as an artifact and publishes nothing
 #
 # nuget.org versions are permanent and listed, hence about one publication a day and a version that sorts above 0.3.x and
-# below 0.6.0 (tools/prerelease-target.sh). nuget.org trusted publishing needs a policy for this workflow file (prerelease.yml,
-# environment nuget) next to packages.yml's. Never from forks, pull requests, other branches or release/* (release branches publish
-# their releases from packages.yml).
+# below 0.6.0 (tools/prerelease-target.sh). The libraries' alphas never come from forks, pull requests, other branches or release/*.
+#
+# This is the only workflow that logs in to nuget.org (#1386): the account's trusted publishing policy names one workflow file,
+# prerelease.yml (environment nuget), and refuses every other ("Workflow mismatch for policy 'sharplight'"). So c-api.yml (the daily
+# Sharplight.Native alpha, the release/* Sharplight.Native) and packages.yml (the release/* libraries) stage their packages as
+# artifact nuget-org-push, and job nuget-org-relay pushes them after that run has completed successfully (workflow_run of "C API" /
+# "Packages" on main or release/*; tools/nuget-org-push.sh checks the hand-over against the run's branch).
 #
 # Until #891 job `prerelease` of packages.yml published a main commit only when ci.yml's run of the same commit succeeded. Both
 # workflows skip intermediate main commits independently (one running + one pending run per group, #750 / #812), so they rarely
@@ -30,9 +34,10 @@ name: Prerelease feed
 
 on:
   workflow_run:
-    workflows: [CI]
+    # CI: the prerelease packs below. C API / Packages: their nuget.org hand-overs (job nuget-org-relay), from main and release/*.
+    workflows: [CI, C API, Packages]
     types: [completed]
-    branches: [main]
+    branches: [main, 'release/**']
   schedule:
     - cron: '17 3 * * *' # fallback, daily 03:17 UTC (starts hours late or not at all on this repository, #1261)
   workflow_dispatch:
@@ -48,13 +53,15 @@ permissions:
 jobs:
   pack:
     # One pack per group at a time; GitHub replaces the pending one, so a burst of green runs packs the running and the newest one.
-    # Manual and scheduled runs have a group of their own. The nuget.org push is in job publish-nuget-org's own group.
+    # Manual and scheduled runs have a group of their own. The nuget.org push is in job publish-nuget-org's own group. Runs of the
+    # other triggering workflows (C API, Packages) never pack here and get a group of their own too.
     concurrency:
-      group: prerelease-pack-${{ github.event_name == 'workflow_run' && 'github' || 'nuget-org' }}
+      group: prerelease-pack-${{ github.event_name != 'workflow_run' && 'nuget-org' || github.event.workflow_run.name == 'CI' && 'github' || 'relay' }}
       cancel-in-progress: false
     if: >-
       !github.event.repository.fork && (
         github.event_name != 'workflow_run' || (
+          github.event.workflow_run.name == 'CI' &&
           github.event.workflow_run.conclusion == 'success' &&
           github.event.workflow_run.event == 'push' &&
           github.event.workflow_run.head_branch == 'main' &&
@@ -232,24 +239,15 @@ jobs:
           sparse-checkout: tools
           sparse-checkout-cone-mode: true
 
-      # nuget.org lists a pushed version only minutes later, so the recheck also asks GitHub: a successful Push step of another
-      # run of this workflow in the last 20 h means the day's alpha is out (not for manual runs).
+      # nuget.org lists a pushed version only minutes later, so the recheck also asks GitHub: a nuget-org-pushed-sharplight marker
+      # artifact (uploaded after every successful push) of another run of this workflow in the last 20 h means the day's alpha is out
+      # (not for manual runs). One API call; since #1386 most runs of this workflow are C API / Packages relays.
       - name: Recent publications
         id: recent
         if: github.event_name != 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          since=$(date -u -d '-20 hours' +%Y-%m-%dT%H:%M:%SZ)
-          recent=
-          for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow prerelease.yml --created ">=$since" --limit 300 \
-              --json databaseId,conclusion --jq '.[] | select(.conclusion == "success") | .databaseId'); do
-            [ "$id" = "$GITHUB_RUN_ID" ] && continue
-            url=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '.jobs[] | select(.name == "publish-nuget-org" and
-              any(.steps[]; .name == "Push" and .conclusion == "success")) | .html_url')
-            if [ -n "$url" ]; then recent=$url; break; fi
-          done
-          echo "recent=$recent" >> "$GITHUB_OUTPUT"
+        run: echo "recent=$(bash tools/nuget-org-recent.sh nuget-org-pushed-sharplight)" >> "$GITHUB_OUTPUT"
 
       - name: Recheck
         id: recheck
@@ -269,6 +267,17 @@ jobs:
         if: steps.recheck.outputs.publish == 'true'
         with:
           dotnet-version: '11.0.x'
+
+      # Every library goes to nuget.org (#1395, tools/nuget-org-packages.sh): a package missing from the pack fails before the login
+      # instead of publishing an incomplete alpha. (Commits before #1395 lack the script.)
+      - name: Complete set
+        if: steps.recheck.outputs.publish == 'true'
+        env:
+          NUGET_VERSION: ${{ needs.pack.outputs.nuget-version }}
+        run: |
+          if [ -f tools/nuget-org-packages.sh ]; then
+            bash tools/nuget-org-packages.sh check-staged packages "$NUGET_VERSION" libraries
+          fi
 
       - name: nuget.org login (trusted publishing)
         id: login
@@ -293,6 +302,15 @@ jobs:
             dotnet nuget push "$package" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
           done
           echo "Published ${{ needs.pack.outputs.nuget-version }} to nuget.org" >> "$GITHUB_STEP_SUMMARY"
+          mkdir marker && echo "${{ needs.pack.outputs.nuget-version }}" > marker/version
+
+      # Read by the Recent publications step of later runs.
+      - uses: actions/upload-artifact@v4
+        if: steps.recheck.outputs.publish == 'true'
+        with:
+          name: nuget-org-pushed-sharplight
+          path: marker
+          retention-days: 2
 
       - name: Summary
         if: steps.recheck.outputs.publish != 'true'
@@ -300,3 +318,140 @@ jobs:
           NOTE: ${{ steps.recheck.outputs.note }}
         run: |
           echo "Not published to nuget.org: $NOTE" >> "$GITHUB_STEP_SUMMARY"
+
+  # nuget.org pushes of the other workflows (#1386). nuget.org's trusted publishing policy names one workflow file, this one, so
+  # c-api.yml (the daily Sharplight.Native alpha: job nightly-pack; its release/* publication: job publish) and packages.yml (the
+  # release/* libraries: job publish) only stage their packages as artifact nuget-org-push (tools/nuget-org-push.sh stage), and
+  # this job pushes them once that run has completed successfully: from main (alphas) or release/* (releases), push / schedule /
+  # manual runs of this repository only, never pull requests. Most C API runs of main hand nothing over (no alpha due), so
+  # nuget-org-relay-find looks for the artifact first and only a run that has one enters nuget-org-relay's concurrency group.
+  nuget-org-relay-find:
+    if: >-
+      !github.event.repository.fork && github.event_name == 'workflow_run' &&
+      (github.event.workflow_run.name == 'C API' || github.event.workflow_run.name == 'Packages') &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.event != 'pull_request_target' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.head_branch == 'main' || startsWith(github.event.workflow_run.head_branch, 'release/'))
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # the triggering run's artifacts
+    outputs:
+      found: ${{ steps.find.outputs.found }}
+    steps:
+      - name: Hand-over
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?name=nuget-org-push" --jq '.total_count')
+          if [ "$count" -gt 0 ]; then found=true; else found=false; fi
+          echo "found=$found" >> "$GITHUB_OUTPUT"
+          [ "$found" = true ] || echo "Nothing handed over for nuget.org by $RUN_NAME run $RUN_URL" >> "$GITHUB_STEP_SUMMARY"
+
+  nuget-org-relay:
+    needs: nuget-org-relay-find
+    if: needs.nuget-org-relay-find.outputs.found == 'true'
+    runs-on: ubuntu-latest
+    environment: nuget
+    # Alphas (main) share one group: one publication at a time, a pending one replaced only by a newer hand-over. Every release
+    # publication has a group of its own, so none is ever replaced.
+    concurrency:
+      group: ${{ github.event.workflow_run.head_branch == 'main' && 'prerelease-nuget-org-relay-alpha' || format('prerelease-nuget-org-relay-{0}', github.event.workflow_run.id) }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read # download the hand-over, look for recent publications
+      id-token: write # nuget.org trusted publishing (OIDC); policy: this repository, workflow prerelease.yml, environment nuget
+    steps:
+      # The tools of main (this workflow's ref for workflow_run), not of the triggering commit.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools
+          sparse-checkout-cone-mode: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: nuget-org-push
+          path: nuget-org-push
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      # rule (daily / version / release), package, version and the package's nuget.org index, checked against the triggering
+      # run's branch (alphas from main only, releases from release/* only).
+      - name: Check the hand-over
+        id: handover
+        env:
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          bash tools/nuget-org-push.sh check nuget-org-push "$HEAD_BRANCH"
+          echo "Hand-over of $RUN_NAME run $RUN_URL ($HEAD_BRANCH): $(ls nuget-org-push | grep -v '^push.env$' | tr '\n' ' ')" >> "$GITHUB_STEP_SUMMARY"
+
+      # The daily alpha only, as in publish-nuget-org: a marker of another publication of this package in the last 20 h.
+      - name: Recent publications
+        id: recent
+        if: steps.handover.outputs.rule == 'daily'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MARKER: ${{ steps.handover.outputs.marker }}
+        run: echo "recent=$(bash tools/nuget-org-recent.sh "$MARKER")" >> "$GITHUB_OUTPUT"
+
+      # Alphas: is the version still due (another run may have published since the hand-over was packed)? Releases always push
+      # (--skip-duplicate makes a re-run harmless).
+      - name: Recheck
+        id: recheck
+        env:
+          RULE: ${{ steps.handover.outputs.rule }}
+          NUGET_VERSION: ${{ steps.handover.outputs.version }}
+          NUGET_INDEX: ${{ steps.handover.outputs.index }}
+          RECENT_PUBLICATION: ${{ steps.recent.outputs.recent }}
+        run: |
+          case $RULE in
+            release) { echo "publish=true"; echo "note=release $NUGET_VERSION"; } >> "$GITHUB_OUTPUT" ;;
+            daily) EVENT_NAME=workflow_run bash tools/prerelease-target.sh recheck ;;
+            version) EVENT_NAME=workflow_dispatch bash tools/prerelease-target.sh recheck ;;
+          esac
+
+      - uses: actions/setup-dotnet@v4
+        if: steps.recheck.outputs.publish == 'true'
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: nuget.org login (trusted publishing)
+        id: login
+        if: steps.recheck.outputs.publish == 'true'
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      - name: Push
+        if: steps.recheck.outputs.publish == 'true'
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          PACKAGE: ${{ steps.handover.outputs.package }}
+          VERSION: ${{ steps.handover.outputs.version }}
+        run: |
+          bash tools/nuget-org-push.sh push nuget-org-push
+          echo "Published $PACKAGE $VERSION to nuget.org" >> "$GITHUB_STEP_SUMMARY"
+          mkdir marker && echo "$VERSION" > marker/version
+
+      # Read by the Recent publications step of later alphas.
+      - uses: actions/upload-artifact@v4
+        if: steps.recheck.outputs.publish == 'true' && steps.handover.outputs.rule != 'release'
+        with:
+          name: ${{ steps.handover.outputs.marker }}
+          path: marker
+          retention-days: 2
+
+      - name: Summary
+        if: steps.recheck.outputs.publish != 'true'
+        env:
+          PACKAGE: ${{ steps.handover.outputs.package }}
+          NOTE: ${{ steps.recheck.outputs.note }}
+        run: |
+          echo "$PACKAGE not published to nuget.org: $NOTE" >> "$GITHUB_STEP_SUMMARY"

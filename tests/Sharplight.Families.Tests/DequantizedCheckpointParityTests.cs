@@ -65,7 +65,33 @@ public class DequantizedCheckpointParityTests(ITestOutputHelper output)
         Assert.StartsWith(continuationStart, continuation.TrimStart(), StringComparison.Ordinal);
     }
 
-    private static (double Perplexity, string Continuation) Evaluate(string path)
+    /// <summary>
+    /// EXL3 checkpoints that trellis-code their token embeddings (and n-gram tables) too (<c>HfExl3Tables</c>, #763), whole, against
+    /// exllamav3's own forward (<c>tools/dequantized-parity.py exl3-native</c>, exllamav3 1.6.9, issue #823): turboderp/Inkling-2-Mini-exl3
+    /// sc_2.10bpw (MUL1 trellis token embedding, 4-bit unembed, bundled DSpark drafter skipped), 194 tokens, exllamav3 6.0221. Its 48.7 GiB of
+    /// F16 go to the GPU as far as they fit and the rest to the CPU (<see cref="TaskLoadOptions.Fallback"/>); with
+    /// <c>SHARPLIGHT_TEST_PROVIDER=cpu</c> everything runs on the CPU (6.0221 there, 6.027 on CUDA with an RTX 5090, the same 12 greedy tokens).
+    /// </summary>
+    [Theory]
+    [InlineData("quant/exl3/Inkling-2-Mini-exl3-2.10bpw", 6.0221, "Paris.\n\nThe capital of France is Paris.")]
+    public void TableCodecCheckpointMatchesExllamaV3(string checkpoint, double reference, string continuationStart)
+    {
+        string path = Path.Combine(Home, "models/hf", checkpoint);
+        if (!Sharplight.Tests.ModelFiles.IsHfCheckpoint(path))
+        {
+            Assert.Skip("checkpoint not present");
+        }
+
+        var (perplexity, continuation) = Evaluate(path, cpuFallback: true);
+        output.WriteLine($"{checkpoint}: perplexity {perplexity:F3}, exllamav3 {reference:F3}, ratio {perplexity / reference:F4}");
+        output.WriteLine($"greedy: The capital of France is{continuation}");
+        Assert.InRange(perplexity / reference, 0.97, 1.03);
+        Assert.StartsWith(continuationStart, continuation.TrimStart(), StringComparison.Ordinal);
+    }
+
+    /// <param name="path">The checkpoint folder.</param>
+    /// <param name="cpuFallback">Whether layers that do not fit the GPU go to the CPU (Inkling-2-Mini is 48.7 GiB of F16).</param>
+    private static (double Perplexity, string Continuation) Evaluate(string path, bool cpuFallback = false)
     {
         IExecutionProvider provider = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() switch
         {
@@ -81,9 +107,18 @@ public class DequantizedCheckpointParityTests(ITestOutputHelper output)
         var devices = provider.GetDevices();
         var device = devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0];
         var slot = new DeviceSlot { Device = provider.OpenDevice(device) };
+        DeviceSlot? fallback = null;
+        if (cpuFallback && provider is not CpuProvider)
+        {
+            var cpu = new CpuProvider();
+            fallback = new DeviceSlot { Device = cpu.OpenDevice(cpu.GetDevices()[0]) };
+        }
+
         try
         {
-            using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = path, Devices = [slot], ContextLength = 512, MaxBatchTokens = 64 }));
+            using var model = new LlmModel(TaskModel.Load(
+                TestHost.Loader,
+                new LlmLoadOptions { ModelPath = path, Devices = [slot], Fallback = fallback, ContextLength = 512, MaxBatchTokens = 64 }));
             double perplexity;
             using (var session = model.CreateSession(WellKnown.DecodeGraph))
             {
@@ -120,6 +155,7 @@ public class DequantizedCheckpointParityTests(ITestOutputHelper output)
         finally
         {
             slot.Device.Dispose();
+            fallback?.Device.Dispose();
         }
     }
 

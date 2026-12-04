@@ -20,7 +20,8 @@ generation, vision, ...), written in C# for .NET 11, with a Vulkan GPU backend
   brought up on it.
 
 Start with the [public API overview](docs/api-overview.md). Benchmarks against llama.cpp and vLLM are in
-[docs/benchmarks.md](docs/benchmarks.md).
+[docs/benchmarks.md](docs/benchmarks.md); the one-glance charts (Gemma 4 E4B and Qwen3.8-27B, tokens/sec on CUDA, Vulkan and
+Metal, same files per engine) are in [docs/benchmarks/1392.md](docs/benchmarks/1392.md).
 
 ## Getting started
 
