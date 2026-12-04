@@ -80,6 +80,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   and the conversation WebSocket share `RealtimeAudioSession` (receive loop, PCM input, events, close) and the per-model gate `ClientSlots<TClient>`;
   WebSocket routes are mapped for `GET` and `CONNECT` (HTTP/2 extended CONNECT; a `MapGet` route answers HTTP/2 WebSockets with 405, #929, `AudioWebSocketHttp2Tests`);
   `stream=true` SSE in `AudioApi.StreamAsync`. Tests: Serving.Tests `LiveTranscriptionApiTests`, `AudioApiTests.StreamTrue_*`.
+  Re-decoding cuts (#1460): the next pass keeps 2-5 s of confirmed audio as context, cut at its quietest 0.1 s (`ContextBoundary`); never cut at or after
+  the confirmed end — parakeet-tdt-0.6b-v3 returns nothing (or "I'm not sure if you're not going to be able to do that.") for clean 6-10 s windows that
+  start inside speech, identically in transformers (checked on `ls-121-127105` 29.96 s + 5.88 s), and the old cut-at-the-end plus one-empty-pass-is-silence
+  rule lost whole sentences (15.6 % live WER vs 0.3 % offline). Silence cuts need two quiet passes and audio below a quarter of the speech level. Scripted
+  quirks for such behaviour: `LiveTranscriptionTests.Quirks` (the scripted recognizer reads words as runs of one level, so cuts may fall anywhere).
+  Real-model check: Speech.Tests `LiveReDecodeTests` (Parakeet TDT / CTC on CPU, live = offline words); `LongRecordingLiveWer` on `SHARPLIGHT_LONG_SPEECH`
+  (9031898e6dc8: `~/scratch/1044/long`, 4 chapters). Debug a seam by tracing each pass's start / duration / words in `LiveTranscriptionState.Accept`.
   Nemotron ASR streaming streams natively (#961): graph `encode_stream` (`ConformerEncoder.BuildStream`: per-layer attention-input / depthwise caches as
   inputs and row outputs, kept by `ConformerStreamEncoder`), loop in `FrameSpeechRecognizer.Live.cs`; tests `NemotronAsrLiveTests` (tiny model: artifact
   `models/tiny-random-nemotron-3.5-asr-issue-961.tar.gz` into `~/models/hf`, `tools/make_tiny_nemotron_asr.py`). An offline row count includes a last row
