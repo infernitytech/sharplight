@@ -46,7 +46,7 @@ internal static class GreedyTracer
         {
             var tokens = tokenizer.Encode(vision.Parameters.WithImageTokens(text), addSpecial: true, parseSpecial: true);
             var preprocessed = images.Select(vision.Preprocess).ToList();
-            var embeddings = preprocessed.Select(vision.Encode).ToList();
+            var embeddings = preprocessed.Select(vision.EncodeToArray).ToList();
             var context = new MultimodalContext(model.Definition,
                 t => tokenizer.Encode(t, addSpecial: false, parseSpecial: true) is [var id] ? id : null);
             var architecture = vision.Multimodal ?? throw new SampleException("The model has no multimodal prompt assembly.");

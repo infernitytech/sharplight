@@ -36,7 +36,7 @@ public class Gemma4E4bVisionTests
         Assert.False(vision.Parameters.Standardize);
         var pre = vision.Preprocess(PngCodec.Read(Png));
         Assert.Equal(266, pre.TokenCount);
-        var embeddings = vision.Encode(pre);
+        var embeddings = vision.EncodeToArray(pre);
 
         using var file = File.OpenRead(Reference);
         using var reader = new BinaryReader(file);

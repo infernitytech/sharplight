@@ -69,7 +69,7 @@ public class LlamaCppReferenceTests
     private float[] Encode(LlmModel model, float[] image, int n)
     {
         using var enc = model.CreateVisionEncoder();
-        return enc.Encode(enc.Preprocessor.Patchify(image, n, n));
+        return enc.EncodeToArray(enc.Preprocessor.Patchify(image, n, n));
     }
 
     private void Check(string what, float[] emb, int rows, int dim, Expected e, double tolerance = 2e-3, double sumTolerance = 2e-4)

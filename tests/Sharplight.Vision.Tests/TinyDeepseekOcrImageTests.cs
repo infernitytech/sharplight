@@ -89,7 +89,7 @@ public class TinyDeepseekOcrImageTests
 
         var image = ViewPreprocessor.Views(vision.Parameters, Sine(size, size), tiles, columns, rows);
         Assert.Equal(r.GetProperty("image_tokens").GetInt32(), image.TokenCount);
-        var embeddings = vision.Encode(image);
+        var embeddings = vision.EncodeToArray(image);
         var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
         Console.Error.WriteLine($"{name} {reference} ({(gpu ? "Vulkan" : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
         // The 12-layer SAM's rows reach ~40 (the 2-layer one's ~5).
@@ -267,7 +267,7 @@ public class TinyDeepseekOcrImageTests
             }
         }
 
-        var e = vision.Encode(ViewPreprocessor.Views(vision.Parameters, view, [], 0, 0));
+        var e = vision.EncodeToArray(ViewPreprocessor.Views(vision.Parameters, view, [], 0, 0));
         Assert.Equal((ocr2 ? 257 : 273) * 64, e.Length);
         double sum = e.Sum(v => (double)v);
         double sumSq = e.Sum(v => (double)v * v);

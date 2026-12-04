@@ -100,7 +100,7 @@ public class Llama4ScoutTests
         var root = doc.RootElement;
         using var vision = model.CreateVisionEncoder();
         var image = vision.Preprocess(PngCodec.Read(png));
-        var embeddings = vision.Encode(image);
+        var embeddings = vision.EncodeToArray(image);
         var ids = model.Tokenizer.Encode(ImagePrompt(model, vision, "Describe this image."), addSpecial: false, parseSpecial: true);
         var mm = model.Architectures.TryFindMultimodal(model.Definition.Architecture, out var multimodal) ? multimodal : throw new InvalidOperationException("no multimodal assembly");
         var prompt = mm.Assemble(new MultimodalContext(model.Definition, t => model.Tokenizer.Encode(t, addSpecial: false, parseSpecial: true) is [int one] ? (int?)one : null),

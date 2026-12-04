@@ -102,7 +102,7 @@ public class GotOcr2Tests
             Assert.Equal(sample[i], pre.Patches[i], 1e-5f);
         }
 
-        var actual = vision.Encode(pre);
+        var actual = vision.EncodeToArray(pre);
         Assert.Equal(expected.Length, actual.Length);
         var (maxAbs, maxRel, rms) = Env.Compare(actual, expected);
         double refRms = Math.Sqrt(expected.Average(v => (double)v * v));
