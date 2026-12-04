@@ -3,6 +3,10 @@
 Agent notes moved from CLAUDE.md (#1065). Engine lanes, segment workers, multi-node RDMA, batch-decoder sizing, step buckets, load-time threading, cancellation, the vLLM comparison. User-facing docs: docs/hosting.md, docs/serving-multitenant.md, docs/multinode.md, docs/kv-cache.md.
 Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
+- Segment protocol buffers (#1516, docs/api/buffers/distributed.md): a received `Frame` owns a pooled payload; whoever consumes the
+  message disposes it (views from `PayloadReader.Bytes` / `Rest` die with it). `PayloadWriter` is `IDisposable` over the connection's
+  pool (`ISegmentConnection.Pool`); reused writers are marked `Reused`. Don't keep a payload view past the frame: copy, or take the
+  frame's owner over as the peer mailbox does.
 - Segment workers (#57, benchmarks §214): `WorkerSession` runs each compiled segment's requests in order on a lane (thread) of its own,
   compilations on lane 0; abort numbers are global, per-lane reply / scratch buffers. A CUDA segment waits for another's pending execution
   only within its `StateScope` (`CudaDevice.PendingOf`): anything new that segments of *different* compiled models share on a device must

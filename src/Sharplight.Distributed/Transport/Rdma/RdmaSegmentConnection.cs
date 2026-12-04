@@ -45,11 +45,14 @@ internal sealed class RdmaSegmentConnection : ISegmentConnection
         _spinTicks = (long)(options.SpinBeforeBlocking.TotalSeconds * Stopwatch.Frequency);
         _closeTimeout = options.CloseTimeout;
         RemoteName = remoteName;
+        Pool = options.Bootstrap.BufferPool ?? BufferPool.Shared;
         _freeSendSlots = new Stack<int>(Enumerable.Range(0, queuePair.Shape.SendSlots).Reverse());
         _ = WatchAsync();
     }
 
     public string RemoteName { get; }
+
+    public BufferPool Pool { get; }
 
     /// <summary>Messages the frames took so far (sent), for tests.</summary>
     internal long MessagesSent { get; private set; }
@@ -126,31 +129,40 @@ internal sealed class RdmaSegmentConnection : ISegmentConnection
                 throw Malformed(e.Message);
             }
 
-            // Not zeroed: every byte is copied into it.
-            var payload = length == 0 ? [] : GC.AllocateUninitializedArray<byte>(length);
             int part = first.Length - FrameHeader.Size;
             if (part > length)
             {
                 throw Malformed($"the first message carries {part} payload bytes of a {length}-byte frame");
             }
 
-            _queuePair.ReceiveSlot(first.Slot).Slice(FrameHeader.Size, part).CopyTo(payload);
-            Repost(first.Slot);
-            int filled = part;
-            while (filled < length)
+            // Rented, not zeroed: every byte is copied into it out of the (borrowed) receive slots. The frame owns it (#1516).
+            var payload = Pool.Rent<byte>(length);
+            try
             {
-                var next = NextMessage();
-                if (next.Length == 0 || next.Length > length - filled)
+                var destination = payload.Span;
+                _queuePair.ReceiveSlot(first.Slot).Slice(FrameHeader.Size, part).CopyTo(destination);
+                Repost(first.Slot);
+                int filled = part;
+                while (filled < length)
                 {
-                    throw Malformed($"a {next.Length}-byte continuation with {length - filled} bytes of the frame left");
-                }
+                    var next = NextMessage();
+                    if (next.Length == 0 || next.Length > length - filled)
+                    {
+                        throw Malformed($"a {next.Length}-byte continuation with {length - filled} bytes of the frame left");
+                    }
 
-                _queuePair.ReceiveSlot(next.Slot)[..next.Length].CopyTo(payload.AsSpan(filled));
-                Repost(next.Slot);
-                filled += next.Length;
+                    _queuePair.ReceiveSlot(next.Slot)[..next.Length].CopyTo(destination[filled..]);
+                    Repost(next.Slot);
+                    filled += next.Length;
+                }
+            }
+            catch
+            {
+                payload.Dispose();
+                throw;
             }
 
-            return new Frame(kind, requestId, payload);
+            return length == 0 ? new Frame(kind, requestId, ReadOnlyMemory<byte>.Empty) : new Frame(kind, requestId, payload.Memory, payload);
         }
     }
 

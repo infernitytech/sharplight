@@ -27,8 +27,11 @@ contains a numeric array (`float[]`, `byte[]`, `int[]`, `Half[]`, …, also `flo
 - **`PooledBufferWriter<T> : IBufferWriter<T>`** grows through a pool and is the destination of the `IBufferWriter<T>` overloads when
   the caller has no writer of its own. `DetachBuffer()` hands over what was written as a `PooledBuffer<T>` without copying it.
 - **Choosing the pool:** per model, `TaskLoadOptions.BufferPool` (read through `TaskModel.BufferPool`). For services that have no model
-  (audio file encoders, codecs), register a `BufferPool` singleton in the container. Without either, `BufferPool.Shared` is used. The pool
-  is an object, not a setting, so there is no hosting JSON, CLI or Studio switch for it.
+  (audio file encoders, codecs, the HTTP endpoints' per-request buffers), register a `BufferPool` singleton in the container. Without either,
+  `BufferPool.Shared` is used. The pool is an object, not a setting, so there is no CLI or Studio switch for it. The one hosting switch
+  (#1517) is `clearBuffersOnReturn` (`SharplightHostingOptions.ClearBuffersOnReturn`): `AddSharplightHosting` registers `BufferPool.Shared`, or
+  an `ArrayBufferPool { ClearOnReturn = true }` with it, unless the application registered its own, and passes that pool to every hosted
+  model's `TaskLoadOptions.BufferPool`.
 
 Rented contents are undefined, so a producer writes the whole `Length` before handing the buffer out.
 
@@ -72,4 +75,4 @@ One file per area. Each holds that area's rows and names the follow-up issue tha
 | Runtime, graph, models, packages, importers, providers | [buffers/runtime.md](buffers/runtime.md) |
 
 The scan covers public members of public types only. Internal views with the same problem are listed in prose in their area's file
-(`IBatchDecoder.Step` / `HiddenStates`, `PayloadReader.Bytes` / `Rest`).
+(`IBatchDecoder.Step` / `HiddenStates`; `PayloadReader.Bytes` / `Rest`, borrowed until the received frame is disposed since #1516).

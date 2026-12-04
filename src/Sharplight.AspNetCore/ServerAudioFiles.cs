@@ -15,14 +15,13 @@ internal static class ServerAudioFiles
 
     /// <summary>Decodes an uploaded file.</summary>
     /// <param name="http">The request (its services hold the decoder).</param>
-    /// <param name="upload">The file's bytes.</param>
+    /// <param name="upload">The file's bytes (read only during the call; uploads come through <see cref="ServerBuffers.DecodeAudioAsync"/>, a pooled buffer).</param>
     /// <exception cref="InvalidDataException">The file is corrupt or in an unsupported format.</exception>
-    public static AudioBuffer Decode(HttpContext http, MemoryStream upload)
+    public static AudioBuffer Decode(HttpContext http, ReadOnlyMemory<byte> upload)
     {
         ArgumentNullException.ThrowIfNull(http);
-        ArgumentNullException.ThrowIfNull(upload);
         var decoder = http.RequestServices.GetService<IAudioFileDecoder>() ?? s_wavDecoder;
-        return decoder.Decode(upload.GetBuffer().AsMemory(0, (int)upload.Length));
+        return decoder.Decode(upload);
     }
 
     /// <summary>The encoder of the WAV answers.</summary>
