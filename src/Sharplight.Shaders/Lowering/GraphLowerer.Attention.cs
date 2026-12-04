@@ -791,7 +791,8 @@ internal sealed partial class GraphLowerer
         long paddedDV = (plan.DV + 63) / 64 * 64;
         long paddedKV = Math.Max(paddedD, paddedDV);
         long halfTiles = 32 * (paddedD + 8) * 2 + 32 * (paddedKV + 8) * 2 + 32 * 40 * 2;
-        long sharedBytes = halfTiles * (SplitFlash(plan) ? 2 : 1) + 32 * 32 * 4 + 32 * 64 * 4;
+        // The f32 scores and the P·V staging (FA_TM: the row factors instead, the accumulators stay in registers).
+        long sharedBytes = halfTiles * (SplitFlash(plan) ? 2 : 1) + 32 * 32 * 4 + (FlashTensorOps ? 32 * 4 : 32 * 64 * 4);
         bool typeAllowed = plan.K.Type == DataType.F16 || IsQuantizedKv(plan.K.Type)
                            || (plan.K.Type == DataType.F32 && (ReducedPrecision(plan) || FastMatrixProducts || SplitFlash(plan)));
         return DiagnosticSwitches.AttentionFlash && (_opt.Has(DeviceFeatures.MatrixF16) || SmallFragments) && _opt.Has(DeviceFeatures.Float16)
@@ -827,10 +828,7 @@ internal sealed partial class GraphLowerer
         var q = plan.Q;
         var runs = plan.Runs;
         var macros = new Dictionary<string, string>(plan.Macros) { ["FA_SPLIT"] = SplitFlash(plan) ? "1" : "0", ["FA_KSPLIT"] = keySplits.ToString(CultureInfo.InvariantCulture) };
-        if (SmallFragments)
-        {
-            macros["FA_FRAG8"] = "1";
-        }
+        AddSmallFragmentFlashMacros(macros);
 
         if (Frag8Flash(plan))
         {
@@ -1229,6 +1227,30 @@ internal sealed partial class GraphLowerer
     /// prompt rows run <c>fm</c> (see <see cref="Frag8Flash"/>).
     /// </summary>
     private bool SmallFragments => !_opt.Has(DeviceFeatures.MatrixF16) && _opt.Has(DeviceFeatures.MatrixF16Small);
+
+    /// <summary>Whether <c>fa</c> runs its tensor form FA_TM (see <see cref="AddSmallFragmentFlashMacros"/>).</summary>
+    private bool FlashTensorOps => SmallFragments && DiagnosticSwitches.AttentionFlashTensorOps && _opt.Has(DeviceFeatures.MatrixTensorOps)
+                                   && _opt.Target == ShaderTarget.Metal;
+
+    /// <summary>
+    /// <c>fa</c>'s form on devices with 8x8 fragments only (<see cref="SmallFragments"/>): FA_FRAG8, and on devices with
+    /// <see cref="DeviceFeatures.MatrixTensorOps"/> compiling MSL its tensor form FA_TM (#1140: S = Q·Kᵀ and O += P·V as Metal 4 <c>matmul2d</c>
+    /// of the workgroup's 4 SIMD-groups, the output accumulators carried in registers; the split-f16 form included) unless
+    /// <c>SHARPLIGHT_ATTN_FA_TM=0</c>. Apple M6: see docs/benchmarks/1140.md.
+    /// </summary>
+    private void AddSmallFragmentFlashMacros(Dictionary<string, string> macros)
+    {
+        if (!SmallFragments)
+        {
+            return;
+        }
+
+        macros["FA_FRAG8"] = "1";
+        if (FlashTensorOps)
+        {
+            macros["FA_TM"] = "1";
+        }
+    }
 
     /// <summary>
     /// Whether <c>fe</c> runs its softmax on the score fragments in registers (FE_REG: 64-key tiles, no score / probability staging,
@@ -1851,10 +1873,7 @@ internal sealed partial class GraphLowerer
         }
 
         var macros = new Dictionary<string, string>(plan.Macros) { ["FA_SPLIT"] = SplitFlash(plan) ? "1" : "0", ["FA_KSPLIT"] = "1" };
-        if (SmallFragments)
-        {
-            macros["FA_FRAG8"] = "1";
-        }
+        AddSmallFragmentFlashMacros(macros);
 
         var flash = new KernelVariant(FlashWhen(plan), Lib("attention.slang", "fa", macros), b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), 32), 1));
         EmitAttentionLaunch(plan, [flash, scalar], plan.Output, 0, split: false);
@@ -1962,18 +1981,16 @@ internal sealed partial class GraphLowerer
             ["DEC_SPLIT_ROWS"] = decode.MaxRows.ToString(CultureInfo.InvariantCulture),
         };
         var flashMacros = new Dictionary<string, string>(plan.Macros) { ["MIX_RUN"] = MixedFlashMinRunRows.ToString(CultureInfo.InvariantCulture) };
-        if (SmallFragments)
-        {
-            flashMacros["FA_FRAG8"] = "1";
-        }
+        AddSmallFragmentFlashMacros(flashMacros);
 
         bool causal = CausalFlash(plan);
         int keyRanges = causal ? CausalKeyRanges(plan) : 1;
+        // f32 caches under strict precision split f16 as in the flash variant (fa too: with FA_TM its split form fits at head size 64).
+        flashMacros["FA_SPLIT"] = SplitFlash(plan) ? "1" : "0";
         if (causal)
         {
             // The same kernel as the flash variant (with its adaptive key ranges, merged by the flash combine), so a prompt's rows sum
             // alike in mixed and prompt-only steps.
-            flashMacros["FA_SPLIT"] = SplitFlash(plan) ? "1" : "0";
             flashMacros["FA_KSPLIT"] = keyRanges.ToString(CultureInfo.InvariantCulture);
             flashMacros["FE_CAUSAL"] = "1";
             if (keyRanges > 1)

@@ -127,6 +127,8 @@ namespace Sharplight.Shaders;
 /// instead of <c>fe</c>.</item>
 /// <item><c>SHARPLIGHT_ATTN_FM=0</c>: causal prompt rows on Metal (8x8 fragments) without <c>fm</c> (#656): <c>fa</c> where its tiles fit,
 /// else the per-(head, query) kernel. <c>SHARPLIGHT_ATTN_FM_CFG=bk,qreg</c>: its keys per tile and query fragments in registers.</item>
+/// <item><c>SHARPLIGHT_ATTN_FA_TM=0</c>: devices with Metal 4 tensor operations run <c>fa</c>'s products (bidirectional / encoder attention and
+/// the prompt attention <c>fm</c> does not take) on 8x8 simdgroup matrices (FA_FRAG8) instead of <c>matmul2d</c> (FA_TM, #1140).</item>
 /// <item><c>SHARPLIGHT_ATTN_FM_TM=0</c>: devices with Metal 4 tensor operations run <c>fm</c>'s products on simdgroup matrices instead of
 /// <c>matmul2d</c> (#854). <c>SHARPLIGHT_ATTN_FM_TM_CFG=queries,keys[,qdev]</c>: the tensor form's tile (qdev 0 staged queries,
 /// 1 f32 queries from device memory, 2 their f16 copy; a tile that does not fit falls back to the lowering's choice);
@@ -1023,6 +1025,9 @@ internal static class DiagnosticSwitches
     /// lowering's choice (see <c>GraphLowerer.Frag8FlashKeys</c>).
     /// </summary>
     public static int[]? AttentionFrag8FlashConfig { get; } = Read("SHARPLIGHT_ATTN_FM_CFG")?.Split(',').Select(x => int.Parse(x, CultureInfo.InvariantCulture)).ToArray();
+
+    /// <summary>False (<c>SHARPLIGHT_ATTN_FA_TM=0</c>) when <c>fa</c>'s 8x8 form keeps its simdgroup-matrix products on devices with tensor operations (#1140).</summary>
+    public static bool AttentionFlashTensorOps { get; } = ReadBool("SHARPLIGHT_ATTN_FA_TM") is not false;
 
     /// <summary>False (<c>SHARPLIGHT_ATTN_FM_TM=0</c>) when <c>fm</c> keeps its simdgroup-matrix products on devices with tensor operations (#854).</summary>
     public static bool AttentionFrag8FlashTensorOps { get; } = ReadBool("SHARPLIGHT_ATTN_FM_TM") is not false;
