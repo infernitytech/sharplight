@@ -1,0 +1,77 @@
+Summarize the following text in three sentences.
+
+# Roadmap
+
+> **Note (2026-11-26):** open work from this document has been moved to the project issue board as backlog issues
+> (performance rounds, feature waves, Studio/platform tracks and the "Other" items). The board is the authoritative
+> list of planned work; this document stays as technical context (goals, measurements and the history of the
+> benchmark rounds) and is updated as rounds complete.
+
+Goals: run every architecture llama.cpp supports, match or beat llama.cpp and vLLM on the same hardware, and cover the
+full ONNX operator set. Optimizations stay generic (op and kernel selection, not per model); hardware paths are device
+features with a fallback and a disable switch; anything consumers see goes through the provider abstraction.
+
+Numbers below refer to sections of [benchmarks.md](benchmarks.md).
+
+## In progress
+
+- **Prefill against vLLM on identical weights** (§38-§40, same HF bf16 / FP8 checkpoints on both sides): prompts prefill in
+  passes of up to 2048 rows and the server prefills a prompt in whole passes; round 4 (§39) added a grouped tile order for
+  large-weight GEMMs, a dual bf16 gate / up GEMM and a register softmax in the prefill attention; round 5 (§40) converts bf16
+  weights after the MMAs instead of at the fetch (bf16 GEMMs +10-14 %) and lets the dual GEMM store the down projection's f16
+  input. pp2048 is now at 1.02x (Qwen3-0.6B), 1.02x (Llama-1B), 0.90x (Qwen3-8B bf16) and 0.74x (FP8) of
+  vLLM; pp8192 at 0.91x / 0.93x / 0.89x / 0.74x (same statistic on both sides, median of 5: pp2048 1.05x / 0.98x / 0.87x /
+  0.72x; GGUF against llama.cpp 1.65x / 1.02x / 0.93x for Qwen3-0.6B Q8_0 / Llama-1B Q8_0 / Qwen3-8B Q4_K_M, §40.9). Decode is level.
+  Round 6 (§42): per-model gap table with the identical procedure (Qwen3-8B bf16 0.87-0.89x, Llama-3.1-8B bf16 0.86-0.89x,
+  Qwen3-8B-FP8 0.71-0.74x of vLLM; Llama-3.1-8B Q4_K_M 0.91x → 0.97x and Qwen3.8-27B Q8_0 0.94-1.00x of llama.cpp; decode
+  1.00-1.05x); the dual gate / up GEMM now serves quantized weights; stream-K in one launch was built and measured (no gain
+  end to end, not kept); the FP8 GEMM is bound by L2 fetch bandwidth against MMAs at ~335 TFLOPS (§42.3). Next: the FP8 and
+  bf16 GEMM fetch (bigger tiles with less L2 traffic per FLOP), norms writing the f16 / E4M3 activations at prefill sizes,
+  the K/V staging of the attention kernel, Gemma-3 from Hugging Face.
+  Round 7 (§44): row norms write the GEMMs' f16 / E4M3 activations from 128 rows and skip their f32 rows when every reader takes
+  the copy (Qwen3-8B-FP8 pp2048 +3 %, bf16 +1.6 %, Q4_K_M +0.8 %, greedy output byte-identical); against §42's vLLM figures
+  Qwen3-8B bf16 0.91-0.92x, Llama-3.1-8B 0.91-0.92x, Qwen3-8B-FP8 0.76-0.78x. Gemma 3 vision-language checkpoints import as their
+  text decoder (gemma-3-12b-it matches transformers). Separate K/V staging in `fe` was slower (it runs at 255 registers, one
+  workgroup per SM; staging is 23 % of its time); bigger FP8 / bf16 GEMM tiles do not fit 48 KB of shared memory and 255
+  registers (§44.3). Next: attention at 8192 tokens (20 % of the FP8 pass), the down projection's E4M3 input.
+  Round 8 (§46): fresh vLLM 0.33.0 baseline with the identical procedures (vLLM measures 1.5-6 % faster prefill than in §42):
+  Qwen3-8B bf16 0.86-0.88x, Llama-3.1-8B 0.88-0.89x, Qwen3-8B-FP8 0.70-0.75x, decode 1.02x.
+  Round 9 (§47): prefill unchanged. FP8 GEMM 64-row tiles where they pad fewer rows (129-192, 257-320 rows) gain 12-13 % per mixed
+  step but not in serving, so they are opt-in (`SHARPLIGHT_FP8_SHORT_TILES=1`); the int8 / fp8 split-K variants are now probed every
+  64 rows (a tile-height change had left row counts without a GEMM launch). Host overhead per step is ~0.1 ms (0.5 %).
+  Next: FP8 prefill GEMM (§44.3), why per-step FP8 gains do not reach serving, decode-row attention in mixed steps.
+  Round 10 (§49): serving steps carry up to 2048 rows (the automatic rows per pass were capped at one slot's context: 512 in the
+  serving benchmark, against vLLM's 8192); a 64-stream round is ~75 % decode-only steps and prompt waves at the budget, which is
+  also why the 64-row FP8 tiles of round 9 never met their step sizes. Qwen3-8B-FP8 serving at 64 streams 0.74x → 0.79x of vLLM,
+  0.83x at 16. Next: FP8 prefill GEMM, Qwen3-8B-FP8 decode steps at 16-64 sequences, TTFT at 16 streams (now 1.4x vLLM's).
+  Round 11 (§50): load-adaptive step budget (at least 768 rows, 32 per sequence holding a slot, the oldest prompt always whole,
+  `--min-step-tokens`
+Summarize the following text in three sentences.
+
+# Roadmap
+
+> **Note (2026-11-26):** open work from this document has been moved to the project issue board as backlog issues
+> (performance rounds, feature waves, Studio/platform tracks and the "Other" items). The board is the authoritative
+> list of planned work; this document stays as technical context (goals, measurements and the history of the
+> benchmark rounds) and is updated as rounds complete.
+
+Goals: run every architecture llama.cpp supports, match or beat llama.cpp and vLLM on the same hardware, and cover the
+full ONNX operator set. Optimizations stay generic (op and kernel selection, not per model); hardware paths are device
+features with a fallback and a disable switch; anything consumers see goes through the provider abstraction.
+
+Numbers below refer to sections of [benchmarks.md](benchmarks.md).
+
+## In progress
+
+- **Prefill against vLLM on identical weights** (§38-§40, same HF bf16 / FP8 checkpoints on both sides): prompts prefill in
+  passes of up to 2048 rows and the server prefills a prompt in whole passes; round 4 (§39) added a grouped tile order for
+  large-weight GEMMs, a dual bf16 gate / up GEMM and a register softmax in the prefill attention; round 5 (§40) converts bf16
+  weights after the MMAs instead of at the fetch (bf16 GEMMs +10-14 %) and lets the dual GEMM store the down projection's f16
+  input. pp2048 is now at 1.02x (Qwen3-0.6B), 1.02x (Llama-1B), 0.90x (Qwen3-8B bf16) and 0.74x (FP8) of
+  vLLM; pp8192 at 0.91x / 0.93x / 0.89x / 0.74x (same statistic on both sides, median of 5: pp2048 1.05x / 0.98x / 0.87x /
+  0.72x; GGUF against llama.cpp 1.65x / 1.02x / 0.93x for Qwen3-0.6B Q8_0 / Llama-1B Q8_0 / Qwen3-8B Q4_K_M, §40.9). Decode is level.
+  Round 6 (§42): per-model gap table with the identical procedure (Qwen3-8B bf16 0.87-0.89x, Llama-3.1-8B bf16 0.86-0.89x,
+  Qwen3-8B-FP8 0.71-0.74x of vLLM; Llama-3.1-8B Q4_K_M 0.91x → 0.97x and Qwen3.8-27B Q8_0 0.94-1.00x of llama.cpp; decode
+  1.00-1.05x); the dual gate / up GEMM now serves quantized weights; stream-K in one launch was built and measured (no gain
+  end to end, not kept); the FP8 GEMM is bound by L2 fetch bandwidth against MMAs at ~335 TFLOPS (§42.3). Next: the FP8 and
+  bf16 GEMM fetch (bigger tiles wi

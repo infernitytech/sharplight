@@ -1,0 +1,551 @@
+table read-ahead at 399696.174 s (monotonic): 32768 rows queued in 32.1 ms
+table gather: 0 of 2048 rows queued again (1.5 ms)
+table gather: 0 of 2048 rows not in the page cache when read
+table gather: 0 of 2048 rows queued again (0.6 ms)
+table gather: 0 of 2048 rows not in the page cache when read
+table gather: 0 of 2048 rows queued again (0.7 ms)
+table gather: 0 of 2048 rows not in the page cache when read
+table gather: 0 of 2048 rows queued again (0.3 ms)
+table gather: 0 of 2048 rows not in the page cache when read
+table gather: 0 of 2048 rows queued again (0.3 ms)
+table gather: 0 of 2048 rows not in the page cache when read
+table gather: 0 of 2048 rows queued again (0.6 ms)
+table gather: 0 of 2048 rows not in the page cache when read
+table gather: 0 of 2048 rows queued again (0.3 ms)
+table gather: 0 of 2048 rows not in the page cache when read
+table gather: 0 of 2048 rows queued again (0.2 ms)
+table gather: 0 of 2048 rows not in the page cache when read
+table gather: 0 of 2048 rows queued again (0.3 ms)
+table gather: 0 of 2048 rows not in the page cache when read
+table gather: 0 of 2048 rows queued again (0.5 ms)
+table gather: 0 of 2048 rows not in the page cache when read
+table gather: 0 of 2048 rows queued again (0.3 ms)
+table gather: 0 of 2048 rows not in the page cache when read
+table gather: 0 of 2048 rows queued again (0.3 ms)
+table gather: 0 of 2048 rows not in the page cache when read
+table gather: 0 of 2048 rows queued again (0.6 ms)
+table gather: 0 of 2048 rows not in the page cache when read
+table gather: 0 of 2048 rows queued again (0.3 ms)
+table gather: 0 of 2048 rows not in the page cache when read
+table gather: 0 of 2048 rows queued again (0.3 ms)
+table gather: 0 of 2048 rows not in the page cache when read
+table gather: 0 of 2048 rows queued again (0.3 ms)
+table gather: 0 of 2048 rows not in the page cache when read
+table read-ahead at 399701.086 s (monotonic): 7504 rows queued in 8.0 ms
+table gather: 32 of 469 rows queued again (0.3 ms)
+table gather: 9 of 469 rows not in the page cache when read
+table gather: 48 of 469 rows queued again (0.5 ms)
+table gather: 20 of 469 rows not in the page cache when read
+table gather: 39 of 469 rows queued again (0.3 ms)
+table gather: 15 of 469 rows not in the page cache when read
+table gather: 0 of 469 rows queued again (0.5 ms)
+table gather: 0 of 469 rows not in the page cache when read
+table gather: 0 of 469 rows queued again (0.1 ms)
+table gather: 0 of 469 rows not in the page cache when read
+table gather: 0 of 469 rows queued again (0.1 ms)
+table gather: 0 of 469 rows not in the page cache when read
+table gather: 0 of 469 rows queued again (0.1 ms)
+table gather: 0 of 469 rows not in the page cache when read
+table gather: 0 of 469 rows queued again (0.1 ms)
+table gather: 0 of 469 rows not in the page cache when read
+table gather: 0 of 469 rows queued again (0.1 ms)
+table gather: 0 of 469 rows not in the page cache when read
+table gather: 0 of 469 rows queued again (0.1 ms)
+table gather: 0 of 469 rows not in the page cache when read
+table gather: 0 of 469 rows queued again (0.1 ms)
+table gather: 0 of 469 rows not in the page cache when read
+table gather: 0 of 469 rows queued again (0.1 ms)
+table gather: 0 of 469 rows not in the page cache when read
+table gather: 0 of 469 rows queued again (0.1 ms)
+table gather: 0 of 469 rows not in the page cache when read
+table gather: 0 of 469 rows queued again (0.2 ms)
+table gather: 0 of 469 rows not in the page cache when read
+table gather: 0 of 469 rows queued again (0.1 ms)
+table gather: 0 of 469 rows not in the page cache when read
+table gather: 0 of 469 rows queued again (0.1 ms)
+table gather: 0 of 469 rows not in the page cache when read
+table read-ahead at 399704.321 s (monotonic): 16 rows queued in 0.1 ms
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table read-ahead at 399704.406 s (monotonic): 16 rows queued in 0.1 ms
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table read-ahead at 399704.578 s (monotonic): 16 rows queued in 0.1 ms
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 1 of 1 rows queued again (0.0 ms)
+table gather: 1 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+table gather: 0 of 1 rows queued again (0.0 ms)
+table gather: 0 of 1 rows not in the page cache when read
+prompt: 2517 tok in 8582 ms (293.3 tok/s) | generated: 16 tok, 17.67 tok/s
+experts on disk (io_uring qd32): hit rate 13.2% (11289 hits, 68961 read ahead, 5520 misses, 71784 prefetched, 52824 evictions), read 35.44 GB, waited 1.29 s, cache 10.6 GiB in 24552 slots; predicted 62951 reads, 60153 used; predictions skipped in 7 of 15 decode passes

@@ -84,7 +84,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   makes it equal; deterministic, #1422).
 
 - Mapped weights (#472, §266; Linux, `MappedMemory` = madvise): `TableReadAhead` queues the rows gathered from a mapped table ≥ 64 MiB
-  (a fault reads around itself: 25 GB for 2.5 MB of n-gram rows on btrfs; `SHARPLIGHT_TABLE_READ_AHEAD=0`), `MappedWeightWarmup` reads the CPU segments'
+  (a fault reads around itself: 25 GB for 2.5 MB of n-gram rows on btrfs; `SHARPLIGHT_TABLE_READ_AHEAD=0`); each gather first queues its rows
+  again that left the page cache (`mincore`, up to 3 rounds; a cgroup's reclaim between the read-ahead and the gathers doubled cold prompts,
+  #912, docs/benchmarks/912.md; `SHARPLIGHT_TABLE_REQUEUE=0`, trace `SHARPLIGHT_TABLE_READ_AHEAD_TRACE=1`; `MADV_POPULATE_READ` instead
+  made it worse), `MappedWeightWarmup` reads the CPU segments'
   mapped weights in the background from the start of the compilation when they fit (`SHARPLIGHT_WEIGHT_WARMUP=0`; on macOS through 8 MiB file reads + touches,
   `MappedFileReads`, shared with Metal's `MappedFilePrefault` as linked source, #937). To time cold runs, drop the files
   (`dd oflag=nocache conv=notrunc,fdatasync count=0`) and check with `fincore`.
@@ -116,7 +119,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   pass on llvmpipe in ~30 s: `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json dotnet run --project tests/Sharplight.Vulkan.Tests -c Release -- -class Sharplight.Vulkan.Tests.WeightSplittingTests` (#989).
   Row-split banks stream on Vulkan (#991): a piece's experts are read from the mapped bank it was cut from (`WeightSourceMemory.PartPointer` /
   `TryGetHostRange`: one host import per bank), so CPU expert layers keep sparse / selected-expert streamed compilations
-  (`StreamedExpertsTests.RowSplitExpertBanksStreamSelectedExperts`); CUDA / Metal still copy such pieces whole or skip sparse (#1009).
+  (`StreamedExpertsTests.RowSplitExpertBanksStreamSelectedExperts`). CUDA and Metal too (#1009): CUDA page-locks the bank once (holders per
+  piece) and copies each selected expert from its `PartPointer`; CUDA's `LargestWeightBuffer` is `DeviceMemoryLimits.MaxAllocation` when set,
+  so `SHARPLIGHT_TEST_PROVIDER=cuda` runs the Vulkan suite's split tests. CUDA sparse compilations need page-locked banks: devices with
+  `READ_ONLY_HOST_REGISTER_SUPPORTED` 0 (RTX 4090, Linux driver 610) refuse every read-only lock, so writable memory falls back to a
+  read-write lock, and read-only mapped model files get no sparse compilation there.
 - States and the activation arena are not split (#990, measured in docs/hardware.md): a K/V cache above 1 GiB implies >= 2 · layers GiB
   of KV in total, so the memory budget binds first. The profile devices' `CompileOnlySegment.Buffers` list every buffer a device of that
   profile would allocate (kind, name, bytes): measure buffer sizes for a phone without one there (`PhoneAllocationLimitTests`, Families).
