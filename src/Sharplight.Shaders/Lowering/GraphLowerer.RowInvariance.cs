@@ -1,3 +1,4 @@
+using Sharplight.Graph;
 using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
@@ -26,6 +27,50 @@ internal sealed partial class GraphLowerer
     private bool PerRunAttention(AttentionPlan plan)
         => _opt.Compile.BatchInvariant && plan.Runs is not null && !plan.Full && !plan.Cross && DiagnosticSwitches.AttentionMixed
            && NativeFlashAttention(plan) && CausalKeyRanges(plan) <= 1;
+
+    /// <summary>
+    /// True when the dense matmul <paramref name="n"/> computes every activation row with one arithmetic at every row count (batch-invariant
+    /// serving, <see cref="Runtime.CompileOptions.BatchInvariant"/>, #1471): its weights (16-bit, Q8_0, K-quants and the other formats gemm_cm2
+    /// decodes) take gemm_cm2 on the f16 copy of the activations from one row on, with one K split for every row count
+    /// (<see cref="BatchInvariantSplitRows"/>; partials reduced in split order), instead of the f32 matvec for 1-8 rows,
+    /// the integer-dot matvec on q8_1 activations, the skinny GEMM, the int8 GEMM, the hand-written f16 / K-quant GEMMs, the vendor library
+    /// or a q / k / v group's multi-output kernels, whose arithmetic changes with the step's rows. gemm_cm2 sums every output in the same order
+    /// whatever its token tile (one K block of 64 values, the MMAs of a block chained in K order, row scales of the ranged f16 copy per row),
+    /// so a row comes out bit-identical alone and next to others. Without it the Q8_0 / bf16 output head of Qwen3-8B-FP4 moved logits by 2-4e-3
+    /// with the step's logits rows (Q8_0: 0.2), Qwen3.5-0.8B (bf16) by 6-8e-3. Gate / up pairs run as two products and their elementwise group.
+    /// CUDA only (where the batch-invariant attention runs); NVFP4 (row-invariant since #1110) and FP8 products
+    /// (#1472) keep their GEMMs, f32 weights and the split-f16 form (strict precision) their paths. <c>SHARPLIGHT_BATCH_INVARIANT_GEMM=0</c>
+    /// keeps the row-count forms under the option (measurements).
+    /// </summary>
+    private bool BatchInvariantMatMul(Node n)
+    {
+        if (!_opt.Compile.BatchInvariant || !DiagnosticSwitches.BatchInvariantGemm || !_compiler.CompilesCuda(_opt.Target) || n.Op.Name != "MatMul"
+            || n.Inputs.Length < 2 || !DiagnosticSwitches.Gemm2 || !DiagnosticSwitches.GemmHalfActivations)
+        {
+            return false;
+        }
+
+        var w = n.Inputs[1];
+        if (w.Kind is not (ValueKind.Weight or ValueKind.Constant) || w.Shape.Rank != 2 || w.Shape[0].IsSymbolic || w.Shape[1].IsSymbolic
+            || w.Type == DataType.F32 || WeightFormat(w.Type) is null)
+        {
+            return false;
+        }
+
+        long k = w.Shape[1].Fixed;
+        return k % 64 == 0 && CoopUsable(n, w.Type, k) && !SplitHalfGemmUsable(n, w.Type, k) && !UsesNativeFp4(w.Weight, w.Type)
+               && !UseFp8Gemm(w.Weight, w.Type, k);
+    }
+
+    /// <summary>
+    /// Rows whose K split a batch-invariant matmul (<see cref="BatchInvariantMatMul"/>) takes at every row count: the split of gemm_cm2's
+    /// smallest (32-row) tile, which fills the GPU for decode batches; prompt batches then sum the same partials through the split scratch.
+    /// A trade-off (benchmarks/1471.md, RTX 5090, Qwen3.5-0.8B bf16 against 1.33 / 16.3 ms without the option): unsplit, its 1,024-wide
+    /// projections run 8 tiles at decode (1-row step 3.10 ms, 2,048-row prompt step 18.1 ms); with this split 1.64 / 27.9 ms; at most 2 ways
+    /// 2.00 / 22.3 ms. Wide products (the output head) do not split either way. <c>SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT=n</c> caps the split.
+    /// Prompt steps would keep the decode split's arithmetic without its scratch if gemm_cm2 summed the K slices in registers (follow-up).
+    /// </summary>
+    private const long BatchInvariantSplitRows = 32;
 
     /// <summary>
     /// Scratch the split partials of batch-invariant decode attention may take (<see cref="PerRunAttention"/>): every row of a step may split

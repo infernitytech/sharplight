@@ -1,5 +1,7 @@
+using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Cuda;
 using Sharplight.Llm;
+using Sharplight.Models;
 using Sharplight.Llm.Serving;
 using Sharplight.Tests;
 using Sharplight.Runtime;
@@ -14,28 +16,36 @@ namespace Sharplight.Families.Tests;
 /// (12 + 2s tokens), and decodes one row of slot 0 alone and next to the other slots' rows (prompts prefilled in steps of their own).
 /// Without the option the prompt step's attention form followed the step (split-K decoding for 12 rows alone, flash attention for 26 rows
 /// together; the decode key splits followed the step's rows) and so did the row norm's reduction order above the SM count: Qwen3-8B-FP4 moved
-/// by 2.84 (2 sequences) / 1.55 (16). What is left are matmul forms chosen by the row count: the Q8_0 output head (the f32 matvec for one row,
-/// the integer-dot matvec for 2-8, the int8 GEMM above; 2-4e-3, #1471), and for Qwen3-8B-FP8 its FP8 products (the skinny GEMM below 9 rows,
-/// E4M3 activations above; 0.3-0.5, #1472), so the FP8 checkpoint is not checked here yet. Skips when the checkpoint is absent.
+/// by 2.84 (2 sequences) / 1.55 (16). Then the output head's forms chosen by the row count (bf16: the f32 matvec for one row, the skinny GEMM,
+/// gemm_cm2; Q8_0: the f32 matvec, the integer-dot matvec for 2-8, the int8 GEMM above) moved it by 2-4e-3 (bf16) / 0.2 (Q8_0), until its
+/// products took gemm_cm2 from one row (#1471): now bit-identical. Qwen3-8B-FP8's FP8 products still change form with the row count (the skinny
+/// GEMM below 9 rows, E4M3 activations above; 0.3-0.5, #1472), so the FP8 checkpoint is not checked here yet. Skips when the checkpoint is absent.
 /// </summary>
 public class ServingBatchInvarianceTests(ITestOutputHelper output)
 {
     private static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
+    /// <summary>Services importing quantized checkpoints with the Q8_0 output head, as served by default (#1314; <see cref="TestHost"/> keeps it 16-bit).</summary>
+    private static readonly Lazy<ServiceProvider> s_quantizedHead = new(() => SharplightDefaults.CreateServiceProvider());
+
     /// <summary>
-    /// Checkpoints (folder names under <c>~/models/hfsnap</c> or <c>~/models/hf</c>), the sequence counts of the shared steps and the largest
-    /// logit difference allowed (the output head's row forms).
+    /// Checkpoints (folder names under <c>~/models/hfsnap</c> or <c>~/models/hf</c>), the sequence counts of the shared steps and whether the
+    /// output head is imported as Q8_0 (else it keeps the checkpoint's bf16). Every case must come out bit-identical.
     /// </summary>
-    public static TheoryData<string, int, double> Cases() => new()
+    public static TheoryData<string, int, bool> Cases() => new()
     {
-        { "Qwen3-8B-FP4", 2, 1e-2 },
-        { "Qwen3-8B-FP4", 5, 1e-2 },
-        { "Qwen3-8B-FP4", 16, 1e-2 },
+        { "Qwen3-8B-FP4", 2, false },
+        { "Qwen3-8B-FP4", 5, false },
+        { "Qwen3-8B-FP4", 16, false },
+        { "Qwen3-8B-FP4", 2, true },
+        { "Qwen3-8B-FP4", 16, true },
+        { "Qwen3.5-0.8B", 2, false },
+        { "Qwen3.5-0.8B", 16, false },
     };
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void SequenceLogits_DoNotDependOnTheStep(string checkpoint, int sequences, double tolerance)
+    public void SequenceLogits_DoNotDependOnTheStep(string checkpoint, int sequences, bool quantizedHead)
     {
         string? path = new[] { "hfsnap", "hf" }.Select(d => Path.Combine(Home, "models", d, checkpoint)).FirstOrDefault(ModelFiles.HasWeights);
         if (path is null)
@@ -51,7 +61,8 @@ public class ServingBatchInvarianceTests(ITestOutputHelper output)
         var info = devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0];
         using var device = provider.OpenDevice(info);
         var ct = TestContext.Current.CancellationToken;
-        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
+        var loader = quantizedHead ? s_quantizedHead.Value.GetRequiredService<ModelLoader>() : TestHost.Loader;
+        using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
         {
             ModelPath = path,
             Devices = [new DeviceSlot { Device = device }],
@@ -103,8 +114,8 @@ public class ServingBatchInvarianceTests(ITestOutputHelper output)
         }
 
         double prompt = MaxDiff(promptAlone, promptShared), decode = MaxDiff(decodeAlone, decodeShared);
-        output.WriteLine($"{checkpoint}, {sequences} sequences: prompt step max |d| {prompt:G3}, decode step max |d| {decode:G3}");
-        Assert.InRange(prompt, 0, tolerance);
-        Assert.InRange(decode, 0, tolerance);
+        output.WriteLine($"{checkpoint} ({(quantizedHead ? "Q8_0" : "bf16")} head), {sequences} sequences: prompt step max |d| {prompt:G3}, decode step max |d| {decode:G3}");
+        Assert.Equal(0, prompt);
+        Assert.Equal(0, decode);
     }
 }
