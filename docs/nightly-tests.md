@@ -284,6 +284,34 @@ run is its baseline (failures in report.md, not filed). The installs on fedora-b
     ImageGeneration 605 of 766 (tiny LoRA / FLUX / SD references), Import.HuggingFace 281. Cuda.Tests: 12 sm_89 skips (no hand-written
     FP8 / FP4 GEMM with tensor copies below sm_90 / sm_120) and 3 for cuBLASLt not installed (`Sharplight.Cuda.Blas`). Vulkan.Tests: 97
     benchmarks (`SHARPLIGHT_BENCH`), 62 Vulkan-internal cases (provider is cuda). Families: 19 large models (`SHARPLIGHT_TEST_LARGE`).
+- **9031898e6dc8, `cuda`, RTX 5090 (32 GB, sm_120, container)**, first run (the baseline, #1377): main 306aa170a on 2026-12-04,
+  started 01:06 UTC by `start-loop.sh cuda` (idle wait 5 min), uploaded 02:59: 113 min wall clock, about 3 min of it building the 13
+  test projects. Baseline: `nightly/state/cuda-9031898e6dc8.json`, run folder `nightly/cuda-2026-12-04-9031898e6dc8.tar.gz`. Only 8
+  of the 13 suites have a baseline from it:
+
+  | suite | min | suite | min | suite | min |
+  |---|---|---|---|---|---|
+  | Vulkan (provider cuda) | 90.0, stopped | Import.Onnx | 1.9 | Import.HuggingFace | 0.1 |
+  | Cuda | 10.7 | Serving | 1.5 | AudioModels, TimeSeries | 0.0 each |
+  | TextToSpeech | 4.4 | Embeddings | 0.7 | Families, ImageGeneration, Speech, Vision | 0.0, did not start |
+
+  - Vulkan.Tests hit run.py's 90-min per-suite limit (exit 124, no result XML; RSS climbing 2.2 → 13.4 GB, the CPU references are
+    slower per thread on the EPYC than on the 7950X, 44 min there). The host's nightly.env now sets `SHARPLIGHT_NIGHTLY_SUITE_TIMEOUT=240`.
+  - Families, ImageGeneration, Speech and Vision exited at once with "Failed to connect to bus: No medium found": run.py wraps the big
+    suites in `systemd-run --user --scope` whenever the binary exists, and the container has no systemd user bus. report.md shows them
+    as 0 tests and "New failures: 0" (#1380: probe the scope and fall back, and report suites without results). Their baseline is
+    the first run after #1380.
+  - 3,000 cases in the 8 suites, 1,274 skipped, 13 not run, 2 failed (report.md's first-run list, not filed by the script), now on the
+    board: #1381 (Cuda.Tests `BatchedDecodeRowsTests.DependentKernelsReadEarlierOutputsCoherently`: `ld.global.nc` loads in two
+    dependent-launch kernels; the PTX check compiles a fixed sm_120 profile and passed on fedora-ws at 695f0c10e) and #1382 (Serving.Tests
+    `PrefixCacheTests.ConcurrentPrompts_RecomputeASharedPrefix_WhenThatCostsLessThanWaitingAPass`, a timing race of the fake decoder:
+    submits without pausing admission; passed in the cpu nightly at the same commit). None of #1289's out-of-memory failures: the
+    suites where they showed on the 4090 (Speech, Vision; Embeddings passed here) did not run or ran with most assets missing.
+  - Notable skips: assets not in this host's `~/models` (#1130): AudioModels 140 of 145, TextToSpeech 348 of 387, Embeddings 276 of
+    305 (GLiNER, wikineural NER, Qwen3.5-0.8B), Import.HuggingFace 326, TimeSeries 77 of 94 (moirai), Serving's real-model cases.
+    Cuda.Tests: 3 for cuBLASLt not installed (`Sharplight.Cuda.Blas`), 2 `NativeMmqMultiGemmMatchesItsMembers` rows (q6_k 200 rows,
+    q8_0 160 rows: Blackwell takes the int8 MMA GEMM only for Q4_K / Q5_K / IQ4 / Q4Z), `StickyError_LosesTheGpuForTheProcess` not run.
+    Vulkan.Tests: the Vulkan-internal cases skip (provider is cuda) before the timeout.
 - The `cpu` class stays on fedora-ws's `sharplight-nightly@cpu.timer` (no GPU wait). Since #1360 its `--upload` stores the drafts,
   which agent sessions file with `file-pending.py` like the GPU classes'.
 
