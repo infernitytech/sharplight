@@ -79,34 +79,63 @@ internal static unsafe class UnaryVectorLoops
         return i;
     }
 
-    /// <summary>The vector part of <see cref="UnaryKind.Sigmoid"/>.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    /// <summary>
+    /// The vector part of <see cref="UnaryKind.Sigmoid"/>. One method per vector width: with all three loops in one method the JIT
+    /// inlined the 512- and 256-bit <see cref="VectorExp.Exp(Vector512{float})"/> first, ran out of inline budget and called
+    /// <c>Vec128.MultiplyAdd</c> and <c>Vector128.Store</c> out of line in the NEON loop (#1443, as <c>LaneUnaryLoops.Run128</c> in #1441).
+    /// </summary>
     public static long Sigmoid(float* x, float* y, long n)
     {
         long i = 0;
         if (CpuIsa.Use512)
         {
-            var one = Vector512<float>.One;
-            for (; i + 16 <= n; i += 16)
-            {
-                (one / (one + VectorExp.Exp(-Vector512.Load(x + i)))).Store(y + i);
-            }
+            i = Sigmoid512(x, y, n);
         }
+
         if (CpuIsa.Use256)
         {
-            var one = Vector256<float>.One;
-            for (; i + 8 <= n; i += 8)
-            {
-                (one / (one + VectorExp.Exp(-Vector256.Load(x + i)))).Store(y + i);
-            }
+            return Sigmoid256(x, y, i, n);
         }
-        else if (CpuIsa.UseNeon)
+
+        return CpuIsa.UseNeon ? Sigmoid128(x, y, n) : i;
+    }
+
+    /// <summary>The 16-lane loop of <see cref="Sigmoid"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static long Sigmoid512(float* x, float* y, long n)
+    {
+        long i = 0;
+        var one = Vector512<float>.One;
+        for (; i + 16 <= n; i += 16)
         {
-            var one = Vector128<float>.One;
-            for (; i + 4 <= n; i += 4)
-            {
-                (one / (one + VectorExp.Exp(-Vector128.Load(x + i)))).Store(y + i);
-            }
+            (one / (one + VectorExp.Exp(-Vector512.Load(x + i)))).Store(y + i);
+        }
+
+        return i;
+    }
+
+    /// <summary>The 8-lane loop of <see cref="Sigmoid"/>, from <paramref name="i"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static long Sigmoid256(float* x, float* y, long i, long n)
+    {
+        var one = Vector256<float>.One;
+        for (; i + 8 <= n; i += 8)
+        {
+            (one / (one + VectorExp.Exp(-Vector256.Load(x + i)))).Store(y + i);
+        }
+
+        return i;
+    }
+
+    /// <summary>The 4-lane (NEON) loop of <see cref="Sigmoid"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static long Sigmoid128(float* x, float* y, long n)
+    {
+        long i = 0;
+        var one = Vector128<float>.One;
+        for (; i + 4 <= n; i += 4)
+        {
+            (one / (one + VectorExp.Exp(-Vector128.Load(x + i)))).Store(y + i);
         }
 
         return i;

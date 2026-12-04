@@ -63,6 +63,7 @@ internal static unsafe partial class IntDot
     private static Vector128<int> Round(Vector128<float> v, Vector128<float> half) =>
         Vector128.ConvertToInt32(v + Vector128.CopySign(half, v));
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static float DotNeonDot(byte* u, float* a, float* b, Q8Row x, int k)
     {
         if (!Dp.IsSupported || !AdvSimd.Arm64.IsSupported)
@@ -99,6 +100,7 @@ internal static unsafe partial class IntDot
     }
 
     /// <summary>sum((b + 128 * a) * groupSum) over the row: the offsets plus the term the u - 128 shift removed.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static float OffsetsNeon(float* a, float* b, Q8Row x, int k)
     {
         int groups = k / GroupSize;
