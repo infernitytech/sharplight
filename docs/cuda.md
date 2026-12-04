@@ -461,7 +461,9 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   and fragment (4 warps of two 16-row fragments for head size 64, so each K / V fragment feeds twice the MMAs: +7-12 % from 16K keys,
   [benchmarks.md §65.3](benchmarks.md), `SHARPLIGHT_ATTN_MR`; 8 warps of one for 128) of one head; each warp keeps its Q · SCALE fragments (f16), its scores, the online-softmax
   statistics and its output accumulators in registers for the whole key loop, and the probabilities become the A operands of P · V in
-  the accumulator layout. The block shares 64-key K / V tiles copied with `cp.async` into a two-stage ring (three at head size 128, where the
+  the accumulator layout. On GeForce cards (`half_rate_f32_accumulation`) P · V sums each 32-key chunk in f16 before adding it to the
+  f32 accumulators (`FN_PV16`, not at `MatrixPrecision.Full`, `SHARPLIGHT_ATTN_PV16=0` off): −11-16 % on the RTX 5090, mean error at the
+  level of an f16 output ([benchmarks/1548.md](benchmarks/1548.md)). The block shares 64-key K / V tiles copied with `cp.async` into a two-stage ring (three at head size 128, where the
   block has the SM to itself: +0.5-1 % at 16K-128K, `SHARPLIGHT_ATTN_STAGES`; 16-byte chunks, XOR swizzle; `ldmatrix` for K, `ldmatrix.trans` for V), one block barrier per tile. Masks are applied only on tiles that cross a row's
   limits (diagonal, window start), and tiles a warp's rows cannot see are skipped by a warp-uniform branch. Blocks run the longest query
   tiles first. Single-sequence passes of 16-64 query tiles and at most 8 waves (head sizes 128-256, f16 caches, no window or chunk) take

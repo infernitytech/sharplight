@@ -153,7 +153,7 @@ internal sealed partial class LatentDecoderGgufMapping
         return WeightInfo.Derived(w.Name, DataType.F32, new Shape(count), () =>
         {
             using var pooled = w.ReadPooled();
-            var values = GgmlBlockDecoder.Decode(w.Type, pooled.Span);
+            var values = BlockDecoder.Decode(w.Type, pooled.Span);
             for (int i = 0; i < values.Length; i++)
             {
                 values[i] *= sign;
@@ -183,7 +183,7 @@ internal sealed partial class LatentDecoderGgufMapping
                 var joined = parts.SelectMany(p =>
                 {
                     using var pooled = p.ReadPooled();
-                    return GgmlBlockDecoder.Decode(p.Type, pooled.Span);
+                    return BlockDecoder.Decode(p.Type, pooled.Span);
                 }).ToArray();
                 return MemoryMarshal.AsBytes(joined.AsSpan()).ToArray();
             });

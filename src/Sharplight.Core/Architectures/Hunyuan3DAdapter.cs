@@ -431,12 +431,12 @@ internal sealed class Hunyuan3DAdapter : IModelAdapter
     {
         var q = src.Weight(queryNorm);
         var k = src.Weight(keyNorm);
-        if (q is null || k is null || !WeightConversions.IsFloat(q.Type) || !WeightConversions.IsFloat(k.Type))
+        if (q is null || k is null || !WeightValues.IsFloat(q.Type) || !WeightValues.IsFloat(k.Type))
         {
             return false;
         }
 
-        return WeightConversions.ReadFloats(q).Max(MathF.Abs) * WeightConversions.ReadFloats(k).Max(MathF.Abs) <= F16ProductBound;
+        return WeightValues.ReadFloats(q).Max(MathF.Abs) * WeightValues.ReadFloats(k).Max(MathF.Abs) <= F16ProductBound;
     }
 
     private static Value Attend(GraphBuilder b, Value q, Value k, Value v, int headDim, bool f16Products)

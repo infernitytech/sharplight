@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -58,7 +59,7 @@ internal sealed class Moirai2HfMapping : IHfArchitectureMapping
         var collector = new HfWeightCollector();
         foreach (var (name, tensor) in tensors)
         {
-            collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), name));
+            collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), name));
         }
 
         return collector.Weights;

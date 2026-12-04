@@ -79,7 +79,7 @@ internal sealed partial class OnnxTranslator
         var layouts = BlockLayouts(ConstIn(ins, 5, "SparseAttention block_row_indices"), ConstIn(ins, 6, "SparseAttention block_col_indices"), t, block);
         var bias = _b.Add(GqaMask(s, t, starts, start, true, -1, name), BlockSparseMask(layouts, heads, s, t, block, starts, start, name));
         float scale = n.Float("scale", 0f) is var sc && sc != 0 ? sc : 1f / MathF.Sqrt(d);
-        var (y, _, _) = MultiHeadCore(qh, kh, vh, scale, bias, 0f, null, name, needScores: false);
+        var (y, _, _) = MultiHeadCore(qh, kh, vh, scale, bias, 0f, null, name);
         SetDyn(n, 0, MergeHeads(y, name));
     }
 

@@ -78,20 +78,20 @@ public class PocketTtsGgufTests
             int compared = 0;
             foreach (var (name, weight) in hf.Weights)
             {
-                var expected = WeightConversions.ReadFloats(weight);
+                var expected = WeightValues.ReadFloats(weight);
                 float[] actual;
                 if (name.EndsWith(".self_attn.in_proj.weight", StringComparison.Ordinal) && name.StartsWith("flow_lm.", StringComparison.Ordinal))
                 {
                     string stem = name[..^"in_proj.weight".Length];
-                    actual = [.. new[] { "q", "k", "v" }.SelectMany(p => WeightConversions.ReadFloats(gguf.Weights[$"{stem}{p}_proj.weight"]))];
+                    actual = [.. new[] { "q", "k", "v" }.SelectMany(p => WeightValues.ReadFloats(gguf.Weights[$"{stem}{p}_proj.weight"]))];
                 }
                 else if (name == "flow_lm.bos_emb")
                 {
                     // Stored only through input_linear: compare the projected row.
-                    var inputLinear = WeightConversions.ReadFloats(hf.Weights["flow_lm.input_linear.weight"]);
+                    var inputLinear = WeightValues.ReadFloats(hf.Weights["flow_lm.input_linear.weight"]);
                     int latent = expected.Length;
                     expected = [.. Enumerable.Range(0, inputLinear.Length / latent).Select(o => (float)Enumerable.Range(0, latent).Sum(i => (double)inputLinear[(o * latent) + i] * expected[i]))];
-                    actual = WeightConversions.ReadFloats(gguf.Weights["flow_lm.bos_row"]);
+                    actual = WeightValues.ReadFloats(gguf.Weights["flow_lm.bos_row"]);
                     Assert.True(RelativeRms(actual, expected) < 1e-6, name);
                     compared++;
                     continue;
@@ -100,7 +100,7 @@ public class PocketTtsGgufTests
                 {
                     Assert.True(gguf.Weights.ContainsKey(name), $"the GGUF pair lacks {name}");
                     Assert.Equal(weight.Shape.Elements(), gguf.Weights[name].Shape.Elements());
-                    actual = WeightConversions.ReadFloats(gguf.Weights[name]);
+                    actual = WeightValues.ReadFloats(gguf.Weights[name]);
                     if (gguf.Weights[name].Shape.Rank == 3 && name.StartsWith("codec.", StringComparison.Ordinal) && name != "codec.quantizer.output_proj.weight")
                     {
                         expected = [.. expected.Select(v => (float)(Half)v)];

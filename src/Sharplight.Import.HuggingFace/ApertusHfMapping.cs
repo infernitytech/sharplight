@@ -60,5 +60,5 @@ internal sealed class ApertusHfMapping : HfDecoderFamilyMapping
     private static float Softplus(float x) => x > 20f ? x : MathF.Log(1f + MathF.Exp(x));
 
     private static WeightInfo Effective(WeightInfo raw, string name, Func<float, float> transform)
-        => WeightInfo.Derived(name, DataType.F32, new Shape(1), () => HfTransforms.EncodeF32([transform(HfTransforms.DecodeF32(raw)[0])]));
+        => WeightInfo.Derived(name, DataType.F32, new Shape(1), () => WeightValues.ToBytes([transform(WeightValues.ReadFloats(raw)[0])]));
 }

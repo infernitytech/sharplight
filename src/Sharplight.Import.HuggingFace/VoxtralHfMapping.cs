@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Sharplight.Audio;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -63,8 +64,8 @@ internal sealed class VoxtralHfMapping : IHfArchitectureMapping
 
             string canonical = AudioName(name) ?? throw new NotSupportedException($"voxtral: tensor '{name}' has no canonical mapping.");
             var info = tensor.ToWeightInfo();
-            var w = canonical == "audio.position_embedding.weight" ? HfTransforms.ToF32(info, canonical)
-                : info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical);
+            var w = canonical == "audio.position_embedding.weight" ? WeightValues.ToF32(info, canonical)
+                : info.Shape.Rank == 1 ? WeightTransforms.Plain(info, canonical) : info.As(canonical);
             weights[w.Name] = w;
         }
 

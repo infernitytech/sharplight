@@ -262,7 +262,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   ranges (`FN_TAIL`, #59, benchmarks §141; `SHARPLIGHT_ATTN_TAIL=0` off, `=1` forced) where `TailSplitModel` (host replay of the block
   schedule, per SM count / heads / tiles; keep it in step with the kernel's candidates) gains ≥ 5 %, 4 % above head size 128 (#205, §242; checked on 82 SMs, #516 §242.6). The plan depends on the SM count, T and n_past, so split rows
   round differently from the plain grid (deterministic per GPU and shape). `bench/s58_attn/bench_attn.cu` times the kernel alone
-  (`-DFN_TAIL=1 -DFN_SLOTS=<SMs>`), and `bench/s141_tail_sim.py` models the block scheduler.
+  (`-DFN_TAIL=1 -DFN_SLOTS=<SMs>`; `-DMS=1` the paged multi-sequence form of serving steps, `SUS=n` sustained back-to-back launches), and
+  `bench/s141_tail_sim.py` models the block scheduler. On GeForce cards (`half_rate_f32_accumulation`) P · V sums 32-key chunks in f16
+  (`FN_PV16`, #1548, docs/benchmarks/1548.md; not at `MatrixPrecision.Full`, `SHARPLIGHT_ATTN_PV16=n|0`): the kernel was at 87 % of the
+  f32-accumulate MMA peak (258 of 514 TFLOPS f16-accumulate on the RTX 5090), −12-16 %, mean error at the level of an f16 output rounding.
+  Q · Kᵀ stays f32-accumulated (scores feed exp). Compare with FlashInfer by `bench/results/s1548/harness/fi_attn.py` and vLLM's own
+  per-kernel step profile (`bench/s54_vllm_decode_profile.py --prefill N`), not by inferring from step totals: at 8,192 rows our kernel
+  was already faster than FlashInfer's FP8-KV paged prefill (2.83 vs 3.08 ms per layer in the step).
 
 - Fast-precision convs on CUDA (#434, benchmarks §227): `MatrixPrecision.Fast` convs with f32 constant weights and CG % 8 == 0 run conv_cl's
   `SCALED` form (channels-last f16 items scaled per item by a power of two, exponent bytes in item planes [N][C/8][H][W], per-block rescale

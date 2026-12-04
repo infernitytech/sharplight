@@ -40,5 +40,5 @@ internal static class HfMappingHelpers
 
     /// <summary>A lazily encoded F32 weight over <paramref name="values"/> (e.g. rope frequency factors).</summary>
     public static WeightInfo F32Weight(string name, float[] values)
-        => WeightInfo.Derived(name, DataType.F32, new Shape(values.Length), () => HfTransforms.EncodeF32(values));
+        => WeightInfo.Derived(name, DataType.F32, new Shape(values.Length), () => WeightValues.ToBytes(values));
 }

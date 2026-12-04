@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Text;
+using Sharplight.Tokenizers.Bpe;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -140,14 +141,13 @@ internal static partial class DeepseekV41Engram
 
         var texts = new string?[vocabulary];
         var raw = new string?[vocabulary];
-        var bytes = ByteLevelBytes();
         foreach (var entry in root.GetProperty("model").GetProperty("vocab").EnumerateObject())
         {
             int id = entry.Value.GetInt32();
             if (id < vocabulary)
             {
                 raw[id] = entry.Name;
-                texts[id] = Encoding.UTF8.GetString([.. entry.Name.Select(ch => bytes.TryGetValue(ch, out var b) ? b : (byte)'?')]);
+                texts[id] = Encoding.UTF8.GetString([.. entry.Name.Select(ch => ByteEncoding.TryGetByte(ch, out var b) ? b : (byte)'?')]);
             }
         }
 
@@ -241,18 +241,4 @@ internal static partial class DeepseekV41Engram
 
     [GeneratedRegex("[ \t\r\n]+")]
     private static partial Regex Whitespace();
-
-    // GPT-2's bytes_to_unicode, inverted.
-    private static Dictionary<char, byte> ByteLevelBytes()
-    {
-        var map = new Dictionary<char, byte>();
-        int extra = 0;
-        for (int b = 0; b < 256; b++)
-        {
-            bool printable = b is >= '!' and <= '~' or >= 0xA1 and <= 0xAC or >= 0xAE and <= 0xFF;
-            map[(char)(printable ? b : 256 + extra++)] = (byte)b;
-        }
-
-        return map;
-    }
 }

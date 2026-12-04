@@ -45,7 +45,7 @@ internal sealed class CogVlmTextHfMapping : HfDecoderFamilyMapping
         int heads = HeadCount(c);
         int kvHeads = KvHeadCount(c, heads);
         int headDim = HeadDimOf(c);
-        var plain = HfTransforms.Plain(w, layerPrefix + set + "attention.qkv.weight");
+        var plain = WeightTransforms.Plain(w, layerPrefix + set + "attention.qkv.weight");
         collector.Add(plain.RowSlice($"{layerPrefix}{set}attention.q.weight", 0, heads * headDim));
         collector.Add(plain.RowSlice($"{layerPrefix}{set}attention.k.weight", heads * headDim, kvHeads * headDim));
         collector.Add(plain.RowSlice($"{layerPrefix}{set}attention.v.weight", (heads + kvHeads) * headDim, kvHeads * headDim));

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -269,7 +270,7 @@ internal sealed class MistralDsparkHfMapping : IHfArchitectureMapping
     }
 
     // Norms and biases are element-wise operands: f32, as llama.cpp's converter writes them.
-    private static WeightInfo Store(WeightInfo info, string name) => info.Shape.Rank <= 1 ? HfTransforms.ToF32(info, name) : info.As(name);
+    private static WeightInfo Store(WeightInfo info, string name) => info.Shape.Rank <= 1 ? WeightValues.ToF32(info, name) : info.As(name);
 
     /// <summary>
     /// <c>wkv_b</c> [H·(nope + v), latent] → <c>attention.k_up.weight</c> [H, latent, nope] (transposed per head) and <c>attention.v_up.weight</c>
@@ -278,7 +279,7 @@ internal sealed class MistralDsparkHfMapping : IHfArchitectureMapping
     /// </summary>
     private static (WeightInfo KeyUp, WeightInfo ValueUp) SplitKeyValueUp(WeightInfo kvUp, int heads, int nope, int value, string keyName, string valueName)
     {
-        var split = LatentAttentionWeights.SplitKeyValueUp(kvUp, heads, nope, value, keyName, valueName, static t => HfTransforms.DecodeF32(t));
+        var split = LatentAttentionWeights.SplitKeyValueUp(kvUp, heads, nope, value, keyName, valueName, static t => WeightValues.ReadFloats(t));
         if (kvUp.Type != DataType.F32 && kvUp.Type != DataType.F16 && kvUp.Type != DataType.BF16)
         {
             return split;

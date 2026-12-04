@@ -19,7 +19,7 @@ internal static class HfExpertLayouts
     /// </summary>
     public static WeightInfo Transposed(WeightInfo w, string name, int[]? rowOrder = null)
     {
-        w = HfTransforms.Elementwise(w);
+        w = WeightTransforms.Elementwise(w);
         long experts = w.Shape[0].Fixed;
         long inner = w.Shape[1].Fixed;
         long outer = w.Shape[2].Fixed;
@@ -55,7 +55,7 @@ internal static class HfExpertLayouts
         long width = w.Shape[1].Fixed;
         return WeightInfo.Derived(name, DataType.F32, new Shape(experts, columns.Length), () =>
         {
-            var values = HfTransforms.DecodeF32(w);
+            var values = WeightValues.ReadFloats(w);
             var result = new float[experts * columns.Length];
             for (long e = 0; e < experts; e++)
             {
@@ -65,7 +65,7 @@ internal static class HfExpertLayouts
                 }
             }
 
-            return HfTransforms.EncodeF32(result);
+            return WeightValues.ToBytes(result);
         });
     }
 

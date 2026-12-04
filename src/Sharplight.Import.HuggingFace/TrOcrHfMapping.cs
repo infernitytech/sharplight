@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -124,7 +125,7 @@ internal sealed class TrOcrHfMapping : IHfArchitectureMapping
                     collector.Add(info.RowSlice("decoder.position_embedding.weight", PositionOffset, info.Shape[0].Fixed - PositionOffset));
                     continue;
                 case "layernorm_embedding.weight" or "layernorm_embedding.bias":
-                    collector.Add(HfTransforms.Plain(info, name.Replace("layernorm_embedding", "decoder.embedding_norm", StringComparison.Ordinal)));
+                    collector.Add(WeightTransforms.Plain(info, name.Replace("layernorm_embedding", "decoder.embedding_norm", StringComparison.Ordinal)));
                     continue;
                 case "decoder.output_projection.weight" or "output_projection.weight":
                     collector.Add(info.As("output.weight"));
@@ -139,7 +140,7 @@ internal sealed class TrOcrHfMapping : IHfArchitectureMapping
             }
 
             string canonical = $"decoder.layers.{m.Groups[1].Value}.{module}.{m.Groups[3].Value}";
-            collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical));
+            collector.Add(info.Shape.Rank == 1 ? WeightTransforms.Plain(info, canonical) : info.As(canonical));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);

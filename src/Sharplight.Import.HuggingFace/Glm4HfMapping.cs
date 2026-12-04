@@ -30,8 +30,8 @@ internal sealed class Glm4HfMapping : HfDecoderFamilyMapping
         }
 
         int ffn = c.Int("intermediate_size");
-        collector.Add(HfTransforms.Plain(w.RowSlice("", 0, ffn), layerPrefix + "mlp.gate.weight"));
-        collector.Add(HfTransforms.Plain(w.RowSlice("", ffn, ffn), layerPrefix + "mlp.up.weight"));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", 0, ffn), layerPrefix + "mlp.gate.weight"));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", ffn, ffn), layerPrefix + "mlp.up.weight"));
         return true;
     }
 }

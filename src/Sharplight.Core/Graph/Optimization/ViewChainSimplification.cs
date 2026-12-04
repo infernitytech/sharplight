@@ -9,7 +9,7 @@ namespace Sharplight.Graph.Optimization;
 internal sealed class ViewChainSimplification : IGraphPass
 {
     /// <inheritdoc/>
-    public string Name => "view-chains";
+    public string Name => GraphPasses.ViewChains;
 
     /// <inheritdoc/>
     public bool RepeatUntilStable => true;

@@ -117,9 +117,9 @@ internal sealed partial class DbrxHfMapping : HfMoeFamilyMapping
                 int heads = HeadCount(c);
                 int headDim = hidden / heads;
                 int kvRows = KvHeadCount(c, heads) * headDim;
-                collector.Add(HfTransforms.Plain(w.RowSlice("", 0, heads * headDim), layerPrefix + "attention.q.weight"));
-                collector.Add(HfTransforms.Plain(w.RowSlice("", heads * headDim, kvRows), layerPrefix + "attention.k.weight"));
-                collector.Add(HfTransforms.Plain(w.RowSlice("", heads * headDim + kvRows, kvRows), layerPrefix + "attention.v.weight"));
+                collector.Add(WeightTransforms.Plain(w.RowSlice("", 0, heads * headDim), layerPrefix + "attention.q.weight"));
+                collector.Add(WeightTransforms.Plain(w.RowSlice("", heads * headDim, kvRows), layerPrefix + "attention.k.weight"));
+                collector.Add(WeightTransforms.Plain(w.RowSlice("", heads * headDim + kvRows, kvRows), layerPrefix + "attention.v.weight"));
                 return true;
             case "ffn.experts.mlp.w1":
             case "ffn.experts.mlp.v1":
@@ -127,8 +127,8 @@ internal sealed partial class DbrxHfMapping : HfMoeFamilyMapping
                 var experts = w.As(w.Name, new Shape(FfnInt(c, "moe_num_experts"), FfnInt(c, "ffn_hidden_size"), hidden));
                 collector.Add(suffix[^2..] switch
                 {
-                    "w1" => HfTransforms.Plain(experts, layerPrefix + "mlp.experts.gate.weight"),
-                    "v1" => HfTransforms.Plain(experts, layerPrefix + "mlp.experts.up.weight"),
+                    "w1" => WeightTransforms.Plain(experts, layerPrefix + "mlp.experts.gate.weight"),
+                    "v1" => WeightTransforms.Plain(experts, layerPrefix + "mlp.experts.up.weight"),
                     _ => HfExpertLayouts.Transposed(experts, layerPrefix + "mlp.experts.down.weight"),
                 });
                 return true;

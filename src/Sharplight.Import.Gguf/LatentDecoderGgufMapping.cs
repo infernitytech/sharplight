@@ -442,7 +442,7 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
             static w =>
             {
                 using var pooled = w.ReadPooled();
-                return GgmlBlockDecoder.Decode(w.Type, pooled.Span);
+                return BlockDecoder.Decode(w.Type, pooled.Span);
             });
         return [keyUp, valueUp];
     }

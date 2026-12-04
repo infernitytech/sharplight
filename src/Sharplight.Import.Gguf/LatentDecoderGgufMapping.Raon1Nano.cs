@@ -81,7 +81,7 @@ internal sealed partial class LatentDecoderGgufMapping
         return WeightInfo.Derived(w.Name, DataType.F32, new Shape(4), () =>
         {
             using var pooled = w.ReadPooled();
-            var chart = GgmlBlockDecoder.Decode(w.Type, pooled.Span);
+            var chart = BlockDecoder.Decode(w.Type, pooled.Span);
             double center = 0.5 * (1.0 + 1.0 / n);
             double gamma = -1.0 / (chart[mixes * entries] * center);
             float eta = gamma >= 1.0 ? 40f : gamma <= 0.0 ? -40f : (float)Math.Log(gamma / (1.0 - gamma));

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -225,11 +226,11 @@ internal static partial class DeepseekV4DsparkHfMapping
             var w = tensor.ToWeightInfo();
             if (s_global.TryGetValue(suffix, out var global))
             {
-                collector.Add(HfTransforms.Plain(w, global));
+                collector.Add(WeightTransforms.Plain(w, global));
             }
             else if (s_globalF32.TryGetValue(suffix, out var globalF32))
             {
-                collector.Add(HfTransforms.ToF32(w, globalF32));
+                collector.Add(WeightValues.ToF32(w, globalF32));
             }
             else if (ExpertName().Match(suffix) is { Success: true } expert)
             {
@@ -243,11 +244,11 @@ internal static partial class DeepseekV4DsparkHfMapping
             }
             else if (s_stage.TryGetValue(suffix, out var renamed))
             {
-                collector.Add(HfTransforms.Plain(w, prefix + renamed));
+                collector.Add(WeightTransforms.Plain(w, prefix + renamed));
             }
             else if (s_stageF32.TryGetValue(suffix, out var widened))
             {
-                collector.Add(HfTransforms.ToF32(w, prefix + widened));
+                collector.Add(WeightValues.ToF32(w, prefix + widened));
             }
             else if (suffix == "attn.wo_a.weight")
             {

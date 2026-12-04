@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Sharplight.Architectures;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -34,7 +35,7 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
     public void Plain(string name, string canonical)
     {
         var info = tensors[name].ToWeightInfo();
-        _collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical));
+        _collector.Add(info.Shape.Rank == 1 ? WeightTransforms.Plain(info, canonical) : info.As(canonical));
         _consumed.Add(name);
     }
 
@@ -43,7 +44,7 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
     {
         var shape = tensors[name].ToWeightInfo().Shape;
         Use(name);
-        _collector.Add(WeightInfo.Derived(canonical, DataType.F32, shape, () => HfTransforms.EncodeF32([.. Decode(name).Select(v => v * factor)])));
+        _collector.Add(WeightInfo.Derived(canonical, DataType.F32, shape, () => WeightValues.ToBytes([.. Decode(name).Select(v => v * factor)])));
     }
 
     /// <summary>A convolution (<c>{conv}.weight</c>, optional <c>{conv}.bias</c>) with its batch norm folded in, as <c>{canonical}.weight</c> / <c>.bias</c>.</summary>
@@ -383,8 +384,8 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
     private void Add(string canonical, Shape shape, long outputs, Func<(float[] Weight, float[] Bias)> fold)
     {
         var folded = new Lazy<(float[] Weight, float[] Bias)>(fold);
-        _collector.Add(WeightInfo.Derived(canonical + ".weight", DataType.F32, shape, () => HfTransforms.EncodeF32(folded.Value.Weight)));
-        _collector.Add(WeightInfo.Derived(canonical + ".bias", DataType.F32, new Shape(outputs), () => HfTransforms.EncodeF32(folded.Value.Bias)));
+        _collector.Add(WeightInfo.Derived(canonical + ".weight", DataType.F32, shape, () => WeightValues.ToBytes(folded.Value.Weight)));
+        _collector.Add(WeightInfo.Derived(canonical + ".bias", DataType.F32, new Shape(outputs), () => WeightValues.ToBytes(folded.Value.Bias)));
     }
 
     private void Use(params string[] names) => _consumed.UnionWith(names);
@@ -393,16 +394,9 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
 
     // A batch norm as scale γ / √(σ² + ε) and shift β − μ · scale.
     private (float[] Scale, float[] Shift) Norm(string norm)
-    {
-        var gamma = Decode(norm + ".weight");
-        var beta = Decode(norm + ".bias");
-        var mean = Decode(norm + ".running_mean");
-        var variance = Decode(norm + ".running_var");
-        var scale = gamma.Select((g, i) => g / MathF.Sqrt(variance[i] + eps)).ToArray();
-        return (scale, [.. beta.Select((b, i) => b - (mean[i] * scale[i]))]);
-    }
+        => BatchNormValues.ScaleShift(Decode(norm + ".weight"), Decode(norm + ".bias"), Decode(norm + ".running_mean"), Decode(norm + ".running_var"), eps);
 
-    private float[] Decode(string name) => HfTransforms.DecodeF32(tensors[name].ToWeightInfo());
+    private float[] Decode(string name) => WeightValues.ReadFloats(tensors[name].ToWeightInfo());
 
     private float[]? TryDecode(string name) => tensors.ContainsKey(name) ? Decode(name) : null;
 

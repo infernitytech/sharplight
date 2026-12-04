@@ -49,7 +49,7 @@ internal sealed class Generator(InferenceSession session, ITokenizer tokenizer, 
         var pre = images.Select(enc.Preprocess).ToList();
         var context = new MultimodalContext(enc.Definition, LookupToken) { EncodeText = text => tokenizer.Encode(text, addSpecial: false, parseSpecial: false) };
         var mm = arch.Assemble(context, tokens, pre, session.RopePosition);
-        var embeddings = pre.Select(enc.Encode).ToList();
+        var embeddings = pre.Select(enc.EncodeToArray).ToList();
         LastImageTime = sw.Elapsed;
         var textTokens = tokens;
         return Generate(textTokens, () => session.Process(mm, embeddings), row => session.ProcessSampled(mm, embeddings, row).Token, options, mm.Length);
@@ -57,8 +57,8 @@ internal sealed class Generator(InferenceSession session, ITokenizer tokenizer, 
 
     private int? LookupToken(string text)
     {
-        var ids = tokenizer.Encode(text, addSpecial: false, parseSpecial: true);
-        return ids.Length == 1 ? ids[0] : null;
+        using var ids = new PooledBufferWriter<int>(initialCapacity: 8);
+        return tokenizer.Encode(text, ids, addSpecial: false, parseSpecial: true) == 1 ? ids.WrittenSpan[0] : null;
     }
 
     /// <summary>

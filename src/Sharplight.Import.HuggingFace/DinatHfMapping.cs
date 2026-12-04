@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -108,7 +109,7 @@ internal sealed partial class DinatHfMapping : IHfArchitectureMapping
             }
 
             var info = tensor.ToWeightInfo();
-            collector.Add(HfTransforms.ToF32(info, canonical));
+            collector.Add(WeightValues.ToF32(info, canonical));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);

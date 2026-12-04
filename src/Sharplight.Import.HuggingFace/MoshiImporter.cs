@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 using Sharplight.Tokenizers.Spm;
@@ -112,51 +113,37 @@ public sealed partial class MoshiImporter : IModelImporter
         var layout = Locate(path) ?? throw new NotSupportedException(
             $"'{path}' is not a Moshi model folder (the moshi package's layout: LM weights with Moshi's tensor names, a Mimi tokenizer-*.safetensors and a SentencePiece "
             + "model, and either no config.json or one with the package's lm_kwargs).");
-        var owned = new List<IDisposable>();
-        try
+        using var scope = new ImporterScope();
+        var lm = scope.Own(SafetensorsFile.Open(layout.Weights));
+        var codec = scope.Own(SafetensorsFile.Open(layout.Codec));
+        var metadata = HyperParameters(lm.Tensors, layout.Config);
+        var collector = new HfWeightCollector();
+        string a = FormatName + ".";
+        MapLm(collector, lm.Tensors, metadata.TryGetValue(a + "depformer.weight_sets", out var sets) ? (int)sets : 0,
+            (int)metadata["decoder.attention.head_dim"], layout.Config?.String("model_type") == "tts");
+        var attachments = metadata.ContainsKey(a + "conditions.cross")
+            ? Voices(layout.Folder, metadata.GetValueOrDefault(a + "tts.voice_suffix") as string, (int)metadata[a + "conditions.cross_width"], scope.Resources)
+            : [];
+        var codecCollector = new HfWeightCollector();
+        MapMimi(codecCollector, codec.Tensors);
+        foreach (var (name, w) in codecCollector.Weights)
         {
-            var lm = SafetensorsFile.Open(layout.Weights);
-            owned.Add(lm);
-            var codec = SafetensorsFile.Open(layout.Codec);
-            owned.Add(codec);
-            var metadata = HyperParameters(lm.Tensors, layout.Config);
-            var collector = new HfWeightCollector();
-            string a = FormatName + ".";
-            MapLm(collector, lm.Tensors, metadata.TryGetValue(a + "depformer.weight_sets", out var sets) ? (int)sets : 0,
-                (int)metadata["decoder.attention.head_dim"], layout.Config?.String("model_type") == "tts");
-            var attachments = metadata.ContainsKey(a + "conditions.cross")
-                ? Voices(layout.Folder, metadata.GetValueOrDefault(a + "tts.voice_suffix") as string, (int)metadata[a + "conditions.cross_width"], owned)
-                : [];
-            var codecCollector = new HfWeightCollector();
-            MapMimi(codecCollector, codec.Tensors);
-            foreach (var (name, w) in codecCollector.Weights)
-            {
-                collector.Add(w.As("codec." + name));
-            }
-
-            AddTokenizer(metadata, layout.Tokenizer);
-            metadata[CanonicalKeys.Architecture] = FormatName;
-            metadata[CanonicalKeys.Name] = Path.GetFileName(layout.Folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            return new ModelSource
-            {
-                Format = FormatName,
-                Architecture = FormatName,
-                Metadata = metadata,
-                Weights = new Dictionary<string, WeightInfo>(collector.Weights, StringComparer.Ordinal),
-                OwnedResources = owned,
-                Attachments = attachments,
-                Path = layout.Folder,
-            };
+            collector.Add(w.As("codec." + name));
         }
-        catch
+
+        AddTokenizer(metadata, layout.Tokenizer);
+        metadata[CanonicalKeys.Architecture] = FormatName;
+        metadata[CanonicalKeys.Name] = Path.GetFileName(layout.Folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        return new ModelSource
         {
-            foreach (var resource in owned)
-            {
-                resource.Dispose();
-            }
-
-            throw;
-        }
+            Format = FormatName,
+            Architecture = FormatName,
+            Metadata = metadata,
+            Weights = new Dictionary<string, WeightInfo>(collector.Weights, StringComparer.Ordinal),
+            OwnedResources = scope.Complete(),
+            Attachments = attachments,
+            Path = layout.Folder,
+        };
     }
 
     // The files of a Moshi folder: the moshiko / moshika release (no config.json: the package's default names) or a release with the package's config.json
@@ -492,7 +479,7 @@ public sealed partial class MoshiImporter : IModelImporter
             }
 
             var info = tensor.ToWeightInfo();
-            result[$"voices/{name}.f32"] = (info.Type == DataType.F32 ? info : HfTransforms.ToF32(info, info.Name)).Source;
+            result[$"voices/{name}.f32"] = (info.Type == DataType.F32 ? info : WeightValues.ToF32(info, info.Name)).Source;
         }
     }
 
@@ -534,9 +521,9 @@ public sealed partial class MoshiImporter : IModelImporter
                 string p = $"{a}conditions.{match.Groups[1].Value}.";
                 collector.Add(match.Groups[2].Value switch
                 {
-                    "embed.weight" => HfTransforms.ToF32(w, p + "embed.weight"),
-                    "output_proj.weight" => HfTransforms.ToF32(w, p + "proj.weight"),
-                    _ => HfTransforms.ToF32(w, p + "padding", new Shape(w.Shape.Elements())),
+                    "embed.weight" => WeightValues.ToF32(w, p + "embed.weight"),
+                    "output_proj.weight" => WeightValues.ToF32(w, p + "proj.weight"),
+                    _ => WeightValues.ToF32(w, p + "padding", new Shape(w.Shape.Elements())),
                 });
             }
             else if ((match = MainTensor().Match(name)).Success)
@@ -563,10 +550,10 @@ public sealed partial class MoshiImporter : IModelImporter
                         collector.Add(w.As(p + "cross_attention.o.weight"));
                         break;
                     case "norm_cross.weight":
-                        collector.Add(HfTransforms.ToF32(w, p + "cross_norm.weight"));
+                        collector.Add(WeightValues.ToF32(w, p + "cross_norm.weight"));
                         break;
                     case "norm_cross.bias":
-                        collector.Add(HfTransforms.ToF32(w, p + "cross_norm.bias"));
+                        collector.Add(WeightValues.ToF32(w, p + "cross_norm.bias"));
                         break;
                     case "gating.linear_in.weight":
                         AddGating(collector, w, p);
@@ -581,7 +568,7 @@ public sealed partial class MoshiImporter : IModelImporter
             }
             else if (name == "depformer_text_emb.weight")
             {
-                collector.Add(HfTransforms.ToF32(w, "depth.text_embedding.weight"));
+                collector.Add(WeightValues.ToF32(w, "depth.text_embedding.weight"));
             }
             else if (name is "depformer_text_emb.out1.weight" or "depformer_text_emb.out2.weight")
             {
@@ -598,7 +585,7 @@ public sealed partial class MoshiImporter : IModelImporter
             else if ((match = DepthEmbedding().Match(name)).Success)
             {
                 // depformer_emb[k] embeds codebook k, the input of step k + 1.
-                collector.Add(HfTransforms.ToF32(w, $"depth.{int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) + 1}.embedding.weight"));
+                collector.Add(WeightValues.ToF32(w, $"depth.{int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) + 1}.embedding.weight"));
             }
             else if ((match = DepthEmbeddingUp().Match(name)).Success)
             {
@@ -670,7 +657,7 @@ public sealed partial class MoshiImporter : IModelImporter
     }
 
     // The [1, 1, width] alpha of an RMS norm as an f32 [width] norm weight.
-    private static WeightInfo Norm(WeightInfo alpha, string name) => HfTransforms.ToF32(alpha, name, new Shape(alpha.Shape.Elements()));
+    private static WeightInfo Norm(WeightInfo alpha, string name) => WeightValues.ToF32(alpha, name, new Shape(alpha.Shape.Elements()));
 
     // The fused q / k / v rows ("(p h d)": all of q, then k, then v); q and k move from interleaved rotary pairs to rotate-half order per head.
     private static void AddAttention(HfWeightCollector collector, WeightInfo fused, string prefix, int headDim, bool rotary)
@@ -738,20 +725,20 @@ public sealed partial class MoshiImporter : IModelImporter
             else if ((match = MimiProjection().Match(name)).Success)
             {
                 string stage = match.Groups[1].Value == "first" ? "semantic" : "acoustic";
-                collector.Add(HfTransforms.Plain(w, $"quantizer.{stage}.{match.Groups[2].Value}.weight"));
+                collector.Add(WeightTransforms.Plain(w, $"quantizer.{stage}.{match.Groups[2].Value}.weight"));
             }
             else if (name == "downsample.conv.conv.conv.weight")
             {
-                collector.Add(HfTransforms.Plain(w, "downsample.weight"));
+                collector.Add(WeightTransforms.Plain(w, "downsample.weight"));
             }
             else if (name == "upsample.convtr.convtr.convtr.weight")
             {
-                collector.Add(HfTransforms.Plain(w, "upsample.weight"));
+                collector.Add(WeightTransforms.Plain(w, "upsample.weight"));
             }
             else if ((match = MimiSeanet().Match(name)).Success)
             {
                 string rest = match.Groups[2].Value.Replace(".convtr.convtr.", ".", StringComparison.Ordinal).Replace(".conv.conv.", ".", StringComparison.Ordinal);
-                collector.Add(HfTransforms.Plain(w, $"{match.Groups[1].Value}.layers.{rest}"));
+                collector.Add(WeightTransforms.Plain(w, $"{match.Groups[1].Value}.layers.{rest}"));
             }
             else if ((match = MimiTransformer().Match(name)).Success)
             {
@@ -785,7 +772,7 @@ public sealed partial class MoshiImporter : IModelImporter
                 }
                 else
                 {
-                    collector.Add(HfTransforms.Plain(w, p + target));
+                    collector.Add(WeightTransforms.Plain(w, p + target));
                 }
             }
             else
@@ -800,8 +787,8 @@ public sealed partial class MoshiImporter : IModelImporter
     // A codebook from its EMA statistics: embedding_sum / max(cluster_usage, 1e-5) (the package's EuclideanCodebook).
     private static byte[] Codebook(WeightInfo sum, WeightInfo usage)
     {
-        var values = HfTransforms.DecodeF32(sum);
-        var counts = HfTransforms.DecodeF32(usage);
+        var values = WeightValues.ReadFloats(sum);
+        var counts = WeightValues.ReadFloats(usage);
         long width = sum.Shape[1].Fixed;
         for (int row = 0; row < counts.Length; row++)
         {
@@ -812,7 +799,7 @@ public sealed partial class MoshiImporter : IModelImporter
             }
         }
 
-        return HfTransforms.EncodeF32(values);
+        return WeightValues.ToBytes(values);
     }
 
     // The text tokenizer: SentencePiece unigram pieces (with byte fallback); only decoding is used.

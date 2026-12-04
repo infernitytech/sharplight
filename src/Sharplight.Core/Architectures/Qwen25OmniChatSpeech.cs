@@ -265,7 +265,7 @@ internal sealed class Qwen25OmniChatSpeech : ISampledChatSpeechOutput, IDisposab
                     {
                         if (!embeddings.TryGetValue(next[0], out var embedding))
                         {
-                            embedding = WeightConversions.ReadFloats(_embeddings, (long)next[0] * e, e);
+                            embedding = WeightValues.ReadFloats(_embeddings, (long)next[0] * e, e);
                             embeddings[next[0]] = embedding;
                         }
 
@@ -310,7 +310,7 @@ internal sealed class Qwen25OmniChatSpeech : ISampledChatSpeechOutput, IDisposab
             }
             else
             {
-                WeightConversions.ReadFloats(table, (long)tokens[i] * width, width).CopyTo(target);
+                WeightValues.ReadFloats(table, (long)tokens[i] * width, width).CopyTo(target);
                 first[tokens[i]] = i;
             }
         }

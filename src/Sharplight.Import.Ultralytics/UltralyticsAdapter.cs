@@ -24,7 +24,7 @@ internal sealed class UltralyticsAdapter : IModelAdapter
     public ModelDefinition Build(ModelSourceSet sources, AdapterOptions options)
     {
         var src = sources.Primary;
-        var onnx = OnnxGraphAdapter.Build(src, options.OptimizeGraphs);
+        var onnx = OnnxGraphAdapter.Build(src, options.OptimizeGraphs, options.DisabledGraphPasses);
         if (onnx.Properties.ContainsKey(OnnxGraphAdapter.OutputLayoutsProperty))
         {
             throw new NotSupportedException("The export has an output whose layout differs from the ONNX tensor; not a YOLO head.");

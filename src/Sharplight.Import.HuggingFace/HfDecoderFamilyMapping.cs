@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -121,7 +122,7 @@ internal abstract partial class HfDecoderFamilyMapping : IHfArchitectureMapping
     protected virtual (string Layer, string Suffix) LayerTensorOf(HfConfig c, Match match) => (match.Groups[1].Value, match.Groups[2].Value);
 
     /// <summary>The canonical norm weight for a checkpoint norm tensor (default: unchanged; models with a <c>1 + w</c> convention fold it).</summary>
-    protected virtual WeightInfo NormWeight(WeightInfo w, string name) => HfTransforms.Plain(w, name);
+    protected virtual WeightInfo NormWeight(WeightInfo w, string name) => WeightTransforms.Plain(w, name);
 
     /// <summary>A tensor name that marks a base-model checkpoint stored without the <c>model.</c> prefix (the prefix is then added to every name).</summary>
     protected virtual string BareTrunkMarker => "embed_tokens.weight";
@@ -235,7 +236,7 @@ internal abstract partial class HfDecoderFamilyMapping : IHfArchitectureMapping
             {
                 if (!(tied && name == "lm_head.weight"))
                 {
-                    collector.Add(IsNorm(globalName) ? NormWeight(w, globalName) : HfTransforms.Plain(w, globalName));
+                    collector.Add(IsNorm(globalName) ? NormWeight(w, globalName) : WeightTransforms.Plain(w, globalName));
                 }
 
                 continue;
@@ -277,7 +278,7 @@ internal abstract partial class HfDecoderFamilyMapping : IHfArchitectureMapping
             {
                 if (nextn is not null)
                 {
-                    collector.Add(IsNorm(nextn) ? NormWeight(w, prefix + nextn) : HfTransforms.Plain(w, prefix + nextn));
+                    collector.Add(IsNorm(nextn) ? NormWeight(w, prefix + nextn) : WeightTransforms.Plain(w, prefix + nextn));
                 }
 
                 return true;
@@ -294,7 +295,7 @@ internal abstract partial class HfDecoderFamilyMapping : IHfArchitectureMapping
             return false;
         }
 
-        collector.Add(IsNorm(canonical) ? NormWeight(w, prefix + canonical) : HfTransforms.Plain(w, prefix + canonical));
+        collector.Add(IsNorm(canonical) ? NormWeight(w, prefix + canonical) : WeightTransforms.Plain(w, prefix + canonical));
         return true;
     }
 

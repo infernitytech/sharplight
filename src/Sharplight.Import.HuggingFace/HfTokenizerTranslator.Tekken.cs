@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Sharplight.Models;
+using Sharplight.Tokenizers.Bpe;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -26,7 +27,7 @@ internal static partial class HfTokenizerTranslator
         var specials = root.GetProperty("special_tokens");
         int specialCount = settings.TryGetProperty("default_num_special_tokens", out var n) ? n.GetInt32() : specials.GetArrayLength();
         int vocabSize = config.GetInt("vocab_size") ?? (settings.TryGetProperty("default_vocab_size", out var v) ? v.GetInt32() : 131072);
-        var byteChars = ByteToUnicode();
+        var byteChars = ByteEncoding.ByteToChar;
         var tokens = new string[vocabSize];
         var types = new int[vocabSize];
         for (int i = 0; i < vocabSize; i++)

@@ -35,12 +35,23 @@ A pass pipeline over `ComputeGraph`, independent of devices:
 - Importers keep their own source-level folding (e.g. ONNX `OnnxFold`), the IR phase catches what remains and what every importer
   shares.
 
-Implemented in `Sharplight.Graph.Optimization` (pipeline id `sharplight-ir/1`): `GraphOptimizer.Default` runs `IdentityElimination`,
-`ViewChainSimplification`, `ConstantFolding` (bit-exact with the CPU backend, results up to 256 KiB), `CommonSubexpressionElimination`
-and `DeadNodeElimination`, also inside `If` branches. Values that are graph outputs, nodes that read or write state, own
-data-dependent symbols or run subgraphs are never removed or merged; graph inputs are kept as they are.
+Implemented in `Sharplight.Graph.Optimization` (pipeline id `sharplight-ir/3`, #1526, #1527): `GraphOptimizer.Default` runs `IdentityElimination`,
+`ViewChainSimplification`, `ConstantFolding` (bit-exact with the CPU backend, results up to 256 KiB), `TransposeSinking` (permutations
+moved past elementwise ops / last-axis normalizations until they cancel, merge or become a `BatchMatMul`'s `trans_a` / `trans_b`;
+bit-exact), `BatchNormFolding` (per-channel `· s + t` after a `Conv` / `MatMul` folded into its weight and bias as lazily derived f32
+weights; importers emit inference batch normalization that way instead of folding it themselves), the pattern fusions
+`ScaleFolding` (also scales applied to Q / K before the product), `GeluFusion`, `LayerNormFusion`, `ActivationFusion` (SiLU / Swish,
+HardSwish, Mish), `RmsNormFusion`, `AttentionFusion` (also masked_fill masks, constant causal masks as `causal`, rank-3 products with
+the mask added at rank 4) and `ProjectionMerge` (what exporters and traced modules write out
+with elementary ops, for every importer and hand-built graph; results within f32 rounding of the decomposed form),
+`CommonSubexpressionElimination` and `DeadNodeElimination`, also inside `If` branches. Values that are graph outputs, nodes that read
+or write state, own data-dependent symbols or run subgraphs are never removed or merged; graph inputs are kept as they are.
+`ProjectionMerge` and `BatchNormFolding` skip definitions with states (decoders); their derived weights (`a+b+c` merged views,
+`w*s#hash` folded weights) are referenced by the graphs only, and a package stores them with the graphs.
+Backend-specific fusions (elementwise chains, matmul epilogues, convolution layouts) stay in the backends' lowering.
 `ModelLoader.Build` (and so every load) and `OnnxGraphAdapter.Build` call `GraphOptimizer.PrepareForLoad`; `AdapterOptions.OptimizeGraphs = false`
-or `SHARPLIGHT_NO_GRAPH_OPT=1` skips the phase. A converter calls `GraphOptimizer.Default.Optimize(definition)` and gets per-pass
+or `SHARPLIGHT_NO_GRAPH_OPT=1` skips the phase, `AdapterOptions.DisabledGraphPasses` (names in `GraphPasses`) single passes
+(`GraphOptimizer.Without`; the recorded id then names them, so a later full load optimizes again). A converter calls `GraphOptimizer.Default.Optimize(definition)` and gets per-pass
 node counts (`ModelOptimizationResult.Statistics`).
 
 ## Container (version 3)

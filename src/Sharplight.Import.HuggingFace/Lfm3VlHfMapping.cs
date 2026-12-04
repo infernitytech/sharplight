@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -137,7 +138,7 @@ internal sealed partial class Lfm3VlHfMapping : IHfArchitectureMapping
             // The depthwise kernel [hidden, 1, k, k] as one row of taps per kernel position, [k², hidden], as ClipGgufMapping.Transform stores it.
             long depth = w.Shape[0].Fixed;
             long taps = w.Shape.Elements() / depth;
-            return HfTransforms.ToF32(w.As(canonical, new Shape(1, depth * taps)).TransposeRowBlocks(canonical, depth, taps).As(canonical, new Shape(taps, depth)), canonical);
+            return WeightValues.ToF32(w.As(canonical, new Shape(1, depth * taps)).TransposeRowBlocks(canonical, depth, taps).As(canonical, new Shape(taps, depth)), canonical);
         }
 
         return Plain(w, canonical);
@@ -263,5 +264,5 @@ internal sealed partial class Lfm3VlHfMapping : IHfArchitectureMapping
     }
 
     /// <summary>Norm weights and biases (vectors) are held as f32; matrices stay in their stored type.</summary>
-    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? HfTransforms.ToF32(w, name) : HfTransforms.Plain(w, name);
+    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? WeightValues.ToF32(w, name) : WeightTransforms.Plain(w, name);
 }

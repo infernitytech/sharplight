@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Sharplight.Import.Gguf;
 using Sharplight.Import.HuggingFace;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 

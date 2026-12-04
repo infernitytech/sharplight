@@ -34,11 +34,11 @@ internal sealed class KroneckerDelta(WeightInfo? w1, WeightInfo? w1a, WeightInfo
     public override float[] Compute()
     {
         float[] first = w1 is not null
-            ? DiffusionLoraPatch.Decode(w1)
-            : Multiply(DiffusionLoraPatch.Decode(w1a!), DiffusionLoraPatch.Decode(w1b!), FirstRows, w1b!.Shape[0].Fixed, FirstColumns);
-        float[] second = w2 is not null ? DiffusionLoraPatch.Decode(w2)
-            : t2 is null ? Multiply(DiffusionLoraPatch.Decode(w2a!), DiffusionLoraPatch.Decode(w2b!), SecondRows, w2b!.Shape[0].Fixed, SecondColumns)
-            : Tucker(DiffusionLoraPatch.Decode(t2), DiffusionLoraPatch.Decode(w2b!), DiffusionLoraPatch.Decode(w2a!), w2b!.Shape[0].Fixed, SecondRows,
+            ? WeightValues.ReadFloats(w1)
+            : Multiply(WeightValues.ReadFloats(w1a!), WeightValues.ReadFloats(w1b!), FirstRows, w1b!.Shape[0].Fixed, FirstColumns);
+        float[] second = w2 is not null ? WeightValues.ReadFloats(w2)
+            : t2 is null ? Multiply(WeightValues.ReadFloats(w2a!), WeightValues.ReadFloats(w2b!), SecondRows, w2b!.Shape[0].Fixed, SecondColumns)
+            : Tucker(WeightValues.ReadFloats(t2), WeightValues.ReadFloats(w2b!), WeightValues.ReadFloats(w2a!), w2b!.Shape[0].Fixed, SecondRows,
                 w2b.Shape[1].Fixed, Kernel(t2));
         // The kernel of a convolution's second factor stays innermost: out[i·c + k, (j·d + l)·s + q] = w1[i, j] · w2[k, l, q].
         long a = FirstRows;

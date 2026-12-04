@@ -18,7 +18,7 @@ internal sealed class ConstantFolding : IGraphPass
     public long MaxOutputBytes { get; init; } = DefaultMaxOutputBytes;
 
     /// <inheritdoc/>
-    public string Name => "constant-folding";
+    public string Name => GraphPasses.ConstantFolding;
 
     /// <inheritdoc/>
     public bool RepeatUntilStable => true;

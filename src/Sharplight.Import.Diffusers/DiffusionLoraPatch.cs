@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
-using Sharplight.Import.Gguf;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -226,7 +225,7 @@ internal sealed class DiffusionLoraPatch : IWeightPatch
             : DataType.F16;
         return WeightInfo.Derived(target.Name, type, target.Shape, () =>
         {
-            float[] w = Decode(target);
+            float[] w = WeightValues.ReadFloats(target);
             foreach (var (module, first, swap) in deltas)
             {
                 Apply(w, columns, module, first, swap, scale);
@@ -278,7 +277,7 @@ internal sealed class DiffusionLoraPatch : IWeightPatch
             return;
         }
 
-        float[] magnitude = Decode(magnitudeWeight);
+        float[] magnitude = WeightValues.ReadFloats(magnitudeWeight);
         if (magnitude.Length == outRows)
         {
             Parallel.For(0, outRows, i =>
@@ -317,32 +316,5 @@ internal sealed class DiffusionLoraPatch : IWeightPatch
                 w[(first + i) * columns + c] *= norms[c] > 0 ? (float)(magnitude[c] / Math.Sqrt(norms[c])) : 1f;
             }
         }
-    }
-
-    /// <summary>The values of a stored tensor as f32 (f32, f16, bf16 or any ggml type).</summary>
-    /// <param name="weight">The tensor.</param>
-    internal static float[] Decode(WeightInfo weight)
-    {
-        using var pooled = weight.ReadPooled();
-        ReadOnlySpan<byte> bytes = pooled.Span;
-        if (weight.Type == DataType.F32)
-        {
-            return MemoryMarshal.Cast<byte, float>(bytes).ToArray();
-        }
-
-        if (weight.Type == DataType.F16 || weight.Type == DataType.BF16)
-        {
-            var halves = MemoryMarshal.Cast<byte, ushort>(bytes);
-            var values = new float[halves.Length];
-            bool f16 = weight.Type == DataType.F16;
-            for (int i = 0; i < halves.Length; i++)
-            {
-                values[i] = f16 ? (float)BitConverter.UInt16BitsToHalf(halves[i]) : BitConverter.Int32BitsToSingle(halves[i] << 16);
-            }
-
-            return values;
-        }
-
-        return GgmlBlockDecoder.Decode(weight.Type, bytes);
     }
 }

@@ -1,3 +1,4 @@
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -43,7 +44,7 @@ internal sealed class DacHfMapping : IHfArchitectureMapping
         foreach (var (name, tensor) in tensors)
         {
             var info = tensor.ToWeightInfo();
-            collector.Add(name.EndsWith(".alpha", StringComparison.Ordinal) ? HfTransforms.ToF32(info, name, new Shape(info.Shape[1].Fixed)) : HfTransforms.Plain(info, name));
+            collector.Add(name.EndsWith(".alpha", StringComparison.Ordinal) ? WeightValues.ToF32(info, name, new Shape(info.Shape[1].Fixed)) : WeightTransforms.Plain(info, name));
         }
 
         return collector.Weights;

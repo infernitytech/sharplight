@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Sharplight.Audio;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Vision;
 
@@ -156,7 +157,7 @@ internal sealed class Qwen3TtsHfMapping : IHfArchitectureMapping
             }
             else if (name == TalkerModel + "text_embedding.weight")
             {
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), a + "text_embedding.weight"));
+                collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), a + "text_embedding.weight"));
             }
             else if (name == Talker + "codec_head.weight")
             {
@@ -168,23 +169,23 @@ internal sealed class Qwen3TtsHfMapping : IHfArchitectureMapping
             }
             else if (name.StartsWith(Talker + "text_projection.", StringComparison.Ordinal))
             {
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), a + name[Talker.Length..]));
+                collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), a + name[Talker.Length..]));
             }
             else if (name.StartsWith(CodePredictor + "model.codec_embedding.", StringComparison.Ordinal))
             {
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), a + "code_predictor.embedding." + name[(CodePredictor + "model.codec_embedding.").Length..]));
+                collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), a + "code_predictor.embedding." + name[(CodePredictor + "model.codec_embedding.").Length..]));
             }
             else if (name.StartsWith(CodePredictor + "lm_head.", StringComparison.Ordinal))
             {
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), a + "code_predictor.head." + name[(CodePredictor + "lm_head.").Length..]));
+                collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), a + "code_predictor.head." + name[(CodePredictor + "lm_head.").Length..]));
             }
             else if (name.StartsWith(CodePredictor + "small_to_mtp_projection.", StringComparison.Ordinal))
             {
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), a + "code_predictor.projection." + name[(CodePredictor + "small_to_mtp_projection.").Length..]));
+                collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), a + "code_predictor.projection." + name[(CodePredictor + "small_to_mtp_projection.").Length..]));
             }
             else if (name.StartsWith(SpeakerEncoder, StringComparison.Ordinal))
             {
-                collector.Add(HfTransforms.ToF32(tensor.ToWeightInfo(), name));
+                collector.Add(WeightValues.ToF32(tensor.ToWeightInfo(), name));
             }
             else if (name.StartsWith(CodePredictor + "model.", StringComparison.Ordinal))
             {

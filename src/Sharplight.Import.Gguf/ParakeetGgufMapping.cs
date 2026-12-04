@@ -144,7 +144,7 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping, IG
         var values = new Lazy<float[]>(() =>
         {
             using var pooled = tensor.ReadPooled();
-            return GgmlBlockDecoder.Decode(tensor.Type, pooled.Span);
+            return BlockDecoder.Decode(tensor.Type, pooled.Span);
         });
         byte[] Columns(long from, long count)
         {

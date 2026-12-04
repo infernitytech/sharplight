@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -357,7 +358,7 @@ internal sealed partial class DecoderHfMapping : IHfArchitectureMapping
     /// <summary>How the norm tensors of one checkpoint are interpreted (see <see cref="DecoderHfMapping.MapWeights"/>).</summary>
     private sealed record WeightContext(bool Extended, bool Gemma, bool PlusOne, string PostAttentionNorm)
     {
-        public WeightInfo Norm(WeightInfo w, string name) => PlusOne ? HfTransforms.NormPlusOne(w, name) : HfTransforms.Plain(w, name);
+        public WeightInfo Norm(WeightInfo w, string name) => PlusOne ? WeightTransforms.NormPlusOne(w, name) : WeightTransforms.Plain(w, name);
     }
 
     /// <inheritdoc/>
@@ -457,28 +458,28 @@ internal sealed partial class DecoderHfMapping : IHfArchitectureMapping
         switch (name)
         {
             case "model.embed_tokens.weight":
-                collector.Add(HfTransforms.Plain(w, "token_embedding.weight"));
+                collector.Add(WeightTransforms.Plain(w, "token_embedding.weight"));
                 return true;
             case "model.embed_tokens_per_layer.weight" when context.Extended:
-                collector.Add(HfTransforms.Plain(w, "per_layer.embedding.weight"));
+                collector.Add(WeightTransforms.Plain(w, "per_layer.embedding.weight"));
                 return true;
             case "model.per_layer_model_projection.weight" when context.Extended:
-                collector.Add(HfTransforms.Plain(w, "per_layer.model_projection.weight"));
+                collector.Add(WeightTransforms.Plain(w, "per_layer.model_projection.weight"));
                 return true;
             case "model.per_layer_projection_norm.weight" when context.Extended:
-                collector.Add(HfTransforms.Plain(w, "per_layer.projection_norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, "per_layer.projection_norm.weight"));
                 return true;
             case var altup when context.Extended && altup.StartsWith("model.altup_", StringComparison.Ordinal):
                 // Gemma 3n: model.altup_projections.{i} / model.altup_unembed_projections.{i}.
-                collector.Add(HfTransforms.Plain(w, "altup." + altup["model.altup_".Length..]));
+                collector.Add(WeightTransforms.Plain(w, "altup." + altup["model.altup_".Length..]));
                 return true;
             case "model.norm.weight":
-                collector.Add(c.ModelType == "muse_glimmer" ? HfTransforms.Plain(w, "output_norm.weight") : context.Norm(w, "output_norm.weight"));
+                collector.Add(c.ModelType == "muse_glimmer" ? WeightTransforms.Plain(w, "output_norm.weight") : context.Norm(w, "output_norm.weight"));
                 return true;
             case "lm_head.weight":
                 if (!(c.GetBool("tie_word_embeddings") ?? false))
                 {
-                    collector.Add(HfTransforms.Plain(w, "lm_head.weight"));
+                    collector.Add(WeightTransforms.Plain(w, "lm_head.weight"));
                 }
 
                 return true;
@@ -562,11 +563,11 @@ internal sealed partial class DecoderHfMapping : IHfArchitectureMapping
 
         if (suffix == "mlp.gate.weight" && (c.Has("num_experts") || c.Has("num_local_experts")))
         {
-            collector.Add(HfTransforms.Plain(w, prefix + "mlp.router.weight"));
+            collector.Add(WeightTransforms.Plain(w, prefix + "mlp.router.weight"));
         }
         else if (s_layer.TryGetValue(suffix, out var renamed))
         {
-            collector.Add(HfTransforms.Plain(w, prefix + renamed));
+            collector.Add(WeightTransforms.Plain(w, prefix + renamed));
         }
         else if (s_norms.TryGetValue(suffix, out var normName))
         {
@@ -587,8 +588,8 @@ internal sealed partial class DecoderHfMapping : IHfArchitectureMapping
         else if (suffix == "mlp.gate_up_proj.weight")
         {
             int ffnLength = c.Int("intermediate_size");
-            collector.Add(HfTransforms.Plain(w.RowSlice("", 0, ffnLength), prefix + "mlp.gate.weight"));
-            collector.Add(HfTransforms.Plain(w.RowSlice("", ffnLength, ffnLength), prefix + "mlp.up.weight"));
+            collector.Add(WeightTransforms.Plain(w.RowSlice("", 0, ffnLength), prefix + "mlp.gate.weight"));
+            collector.Add(WeightTransforms.Plain(w.RowSlice("", ffnLength, ffnLength), prefix + "mlp.up.weight"));
         }
         else if (context.Gemma && suffix == "post_feedforward_layernorm.weight")
         {
@@ -599,12 +600,12 @@ internal sealed partial class DecoderHfMapping : IHfArchitectureMapping
             // Gemma 3n: the scale of the active corrected stream that gates the per-layer embedding (unused unless altup_correct_scale).
             if (c.GetBool("altup_correct_scale") ?? true)
             {
-                collector.Add(HfTransforms.Plain(w, prefix + suffix));
+                collector.Add(WeightTransforms.Plain(w, prefix + suffix));
             }
         }
         else if (context.Extended && s_extended.TryGetValue(suffix, out var extendedName))
         {
-            collector.Add(extendedName.EndsWith("norm.weight", StringComparison.Ordinal) ? context.Norm(w, prefix + extendedName) : HfTransforms.Plain(w, prefix + extendedName));
+            collector.Add(extendedName.EndsWith("norm.weight", StringComparison.Ordinal) ? context.Norm(w, prefix + extendedName) : WeightTransforms.Plain(w, prefix + extendedName));
         }
         else
         {
@@ -620,9 +621,9 @@ internal sealed partial class DecoderHfMapping : IHfArchitectureMapping
         int headCount = c.Int("num_attention_heads");
         int kvHeadCount = c.GetInt("num_key_value_heads") ?? headCount;
         int headDim = HeadDim(c);
-        collector.Add(HfTransforms.Plain(w.RowSlice("", 0, headCount * headDim), prefix + "attention.q.weight"));
-        collector.Add(HfTransforms.Plain(w.RowSlice("", headCount * headDim, kvHeadCount * headDim), prefix + "attention.k.weight"));
-        collector.Add(HfTransforms.Plain(w.RowSlice("", (headCount + kvHeadCount) * headDim, kvHeadCount * headDim), prefix + "attention.v.weight"));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", 0, headCount * headDim), prefix + "attention.q.weight"));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", headCount * headDim, kvHeadCount * headDim), prefix + "attention.k.weight"));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", (headCount + kvHeadCount) * headDim, kvHeadCount * headDim), prefix + "attention.v.weight"));
     }
 
     private static void StackExperts(

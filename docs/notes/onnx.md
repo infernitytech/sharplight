@@ -54,8 +54,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   per-stripe-column flag words and a branch-free `MqDecoder.Decode` on registers held in locals; conditional (`?:`) selects there
   compile to branches and cost ~50 %, so keep the mask arithmetic, and time it single-core (`DOTNET_PROCESSOR_COUNT=1 taskset -c N`).
 
+- Pattern fusions (#1526): the translator emits attention, GELU, LayerNorm, scaled scores and sibling projections as written in
+  the file (`MultiHeadAttention` / contrib attention cores too, as BatchMatMul → [Add] → Softmax → BatchMatMul); the shared Core passes
+  (`src/Sharplight.Core/Graph/Optimization/{AttentionFusion,GeluFusion,LayerNormFusion,ScaleFolding,ProjectionMerge}.cs`) fuse them for
+  every importer. Don't add ONNX-only pattern code: extend those passes (unit tests in `tests/Sharplight.Cpu.Tests/Optimization`) and
+  check counts with `bench/GraphStats` (docs/benchmarks/1526.md). Tests switch a pass off with `disabledGraphPasses: [GraphPasses.X]`.
 - ONNX decode attention (#71, benchmarks §212): the fused Attention takes additive masks with a head extent of 1; GenAI exports
-  `Tile` the bias over heads, which `HeadInvariantSource` (OnnxTranslator.AttentionPattern.cs) looks through. Split-K matvecs
+  `Tile` the bias over heads, which `HeadInvariantSource` (Core `AttentionFusion`) looks through. Split-K matvecs
   (`matvec_sk`, `matvec_sk_multi` members) iterate over `load_step` / `step_x` steps (Q4_0 on CUDA C++: half blocks of 16 weights, `MV_Q4_HALF`;
   SPIR-V / Metal keep 8-weight groups, since the half-block step is 30-45 % slower on NVIDIA's Vulkan driver, §212.5); a new member
   loop or variant must use the same step, or rows stop being bit-identical across MV_COLS / members.

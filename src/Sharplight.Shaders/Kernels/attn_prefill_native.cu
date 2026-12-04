@@ -50,7 +50,9 @@
 // HAS_SINKS, MULTI_SEQ, SLOT_CTX, PAGED, PAGE_BS, PAGE_MB, RT_N_PAST, MIX_RUN, FN_WARPS (4 or 8), FN_MR (16-row fragments per
 // warp, default 1; the lowering takes 2 at head size 64, where deep contexts gain 7-12 %, and 1 at 128, where 2 spills), FN_STAGES
 // (2 or 3, default 2), FN_BC (keys per tile, 16, 32 or 64; default 64 up to head size 128, 32 up to 256, else 16), FN_TAIL and
-// FN_SLOTS (the tail split of single-sequence passes, see fn_tail_makespan; p.part holds the pieces' partials, p.arrivals their counters).
+// FN_SLOTS (the tail split of single-sequence passes, see fn_tail_makespan; p.part holds the pieces' partials, p.arrivals their counters),
+// FN_PV16 (#1548; 0: P · V summed in f32; n: in f16 chunks of n 16-key steps added to the f32 accumulators, for GPUs whose
+// f32-accumulating MMAs run at half the f16-accumulating rate).
 // Dynamic shared memory: FN_STAGES stages of FN_BC key and value rows, then (FN_DS = 2) the score exchange of FN_XCH floats.
 // Grid: x = HQ, y = query tiles: without MULTI_SEQ those of the T rows (FN_TAIL: plus ceil(tiles / 2) rows for pieces); with MULTI_SEQ
 // ceil(T / FN_BR) + runs, a bound on the tiles of all runs together, which the blocks enumerate run by run (the run count is grid y minus
@@ -100,6 +102,9 @@
 #ifndef FN_TAIL
 #define FN_TAIL 0
 #endif
+#ifndef FN_PV16
+#define FN_PV16 0
+#endif
 #define FN_THREADS (FN_WARPS * 32)
 #define FN_DS ((D > 256 || DV > 256) ? 2 : 1)   // warps sharing a row group (head dimensions split between them)
 #define FN_WR (FN_MR * 16)          // query rows per warp
@@ -113,6 +118,7 @@
 #endif
 #define FN_NB (FN_BC / 8)           // 8-key score fragments of a tile
 #define FN_KK (FN_BC / 16)          // 16-key K steps of P · V
+#define FN_PVC (FN_PV16 < FN_KK ? FN_PV16 : FN_KK)   // FN_PV16: 16-key steps per f16 chunk of P · V
 #define FN_KCH (D / 8)              // 16-byte chunks per key row
 #define FN_VCH (DV / 8)
 #define FN_KT (FN_BC * D)           // halves of a K tile
@@ -240,6 +246,23 @@ __device__ __forceinline__ void fn_mma(float* c, const fn_u32* a, fn_u32 b0, fn_
                  : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
 }
+
+#if FN_PV16
+// f16-accumulating MMA (c: two f16x2, rows g and g + 8): twice the f32-accumulating rate on GeForce cards (half_rate_f32_accumulation).
+__device__ __forceinline__ void fn_mma16(fn_u32* c, const fn_u32* a, fn_u32 b0, fn_u32 b1)
+{
+    asm volatile("mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%0,%1}, {%2,%3,%4,%5}, {%6,%7}, {%0,%1};\n"
+                 : "+r"(c[0]), "+r"(c[1])
+                 : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
+}
+
+// An f16x2 as two floats (lo: the low half).
+__device__ __forceinline__ void fn_unpack(fn_u32 x, float& lo, float& hi)
+{
+    asm("cvt.f32.f16 %0, %1;\n" : "=f"(lo) : "h"((unsigned short)(x & 0xFFFFu)));
+    asm("cvt.f32.f16 %0, %1;\n" : "=f"(hi) : "h"((unsigned short)(x >> 16)));
+}
+#endif
 
 // Two floats as f16x2 (lo in the low half), round to nearest.
 __device__ __forceinline__ fn_u32 fn_pack(float lo, float hi)
@@ -1135,6 +1158,53 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
         }
 
         // O += P · V: ldmatrix.x4.trans matrices m = lane / 8: keys kk * 16 + (m % 2) * 8 + lane % 8, chunk dn * 2 + m / 2.
+#if FN_PV16
+        // FN_PV16: each output fragment sums FN_PV16 consecutive 16-key steps in an f16 accumulator (zeroed per chunk), then adds the
+        // chunk to its f32 accumulators.
+#pragma unroll
+        for (fn_u32 dn = 0; dn < DV / FN_DS / 16; dn++)
+        {
+            const fn_u32 ch = part * (DV / FN_DS / 8) + dn * 2 + (lane >> 4);
+#pragma unroll
+            for (fn_u32 k0 = 0; k0 < FN_KK; k0 += FN_PVC)
+            {
+                fn_u32 hc[FN_MR][2][2];
+#pragma unroll
+                for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                {
+                    hc[mr][0][0] = hc[mr][0][1] = hc[mr][1][0] = hc[mr][1][1] = 0u;
+                }
+#pragma unroll
+                for (fn_u32 kk = k0; kk < k0 + FN_PVC; kk++)
+                {
+                    const fn_u32 r = kk * 16 + (((lane >> 3) & 1) << 3) + (lane & 7);
+                    fn_u32 b0, b1, b2, b3;
+                    fn_ldsm4t(vbase + (r * DV + ((ch ^ (r & 7)) * 8)) * 2, b0, b1, b2, b3);
+#pragma unroll
+                    for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                    {
+                        fn_mma16(hc[mr][0], pf[mr][kk], b0, b1);
+                        fn_mma16(hc[mr][1], pf[mr][kk], b2, b3);
+                    }
+                }
+#pragma unroll
+                for (fn_u32 mr = 0; mr < FN_MR; mr++)
+                {
+#pragma unroll
+                    for (fn_u32 e = 0; e < 2; e++)
+                    {
+                        float x0, x1, y0, y1;
+                        fn_unpack(hc[mr][e][0], x0, x1);
+                        fn_unpack(hc[mr][e][1], y0, y1);
+                        o[mr][2 * dn + e][0] += x0;
+                        o[mr][2 * dn + e][1] += x1;
+                        o[mr][2 * dn + e][2] += y0;
+                        o[mr][2 * dn + e][3] += y1;
+                    }
+                }
+            }
+        }
+#else
 #pragma unroll
         for (fn_u32 kk = 0; kk < FN_KK; kk++)
         {
@@ -1153,6 +1223,7 @@ extern "C" __global__ void __launch_bounds__(FN_THREADS) attn_prefill_native(FnP
                 }
             }
         }
+#endif
         stage = (stage + 1) % FN_STAGES;
 #if FN_F8REG
         vbuf ^= 1;

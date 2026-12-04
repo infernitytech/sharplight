@@ -121,11 +121,6 @@ internal sealed partial class OnnxTranslator
             return;
         }
 
-        if ((irOp == "Div" && TryDecomposedLayerNorm(n)) || (irOp == "Mul" && TryDecomposedGelu(n)) || (irOp is "Div" or "Mul" && TryScaledBatchMatMul(n)))
-        {
-            return;
-        }
-
         string name = Nm(n);
         if (n.OpType == "Pow" && OnnxType.IsInteger(ElemTypeOf(ins[0]!)))
         {

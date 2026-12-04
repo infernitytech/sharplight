@@ -116,7 +116,7 @@ internal sealed partial class LatentDecoderGgufMapping
             () =>
             {
                 using var pooled = w.ReadPooled();
-                return System.Runtime.InteropServices.MemoryMarshal.AsBytes(GgmlBlockDecoder.Decode(w.Type, pooled.Span).AsSpan()).ToArray();
+                return System.Runtime.InteropServices.MemoryMarshal.AsBytes(BlockDecoder.Decode(w.Type, pooled.Span).AsSpan()).ToArray();
             });
     }
 }

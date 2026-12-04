@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-using Sharplight.Import.Gguf;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -33,7 +31,7 @@ internal static class Conv3dKernels
         {
             if (stored.Type.IsQuantized)
             {
-                return FoldTaps(F32Bytes(stored), type, outputs, channels, taps, kh * kw);
+                return FoldTaps(WeightValues.ToBytes(WeightValues.ReadFloats(stored)), type, outputs, channels, taps, kh * kw);
             }
 
             using var pooled = stored.ReadPooled();
@@ -80,7 +78,7 @@ internal static class Conv3dKernels
 
         return WeightInfo.Derived(name, DataType.F32, shape, () =>
         {
-            float[] source = Floats(stored);
+            float[] source = WeightValues.ReadFloats(stored);
             long block = kh * kw;
             var summed = new float[outputs * channels * block];
             for (long oc = 0; oc < outputs * channels; oc++)
@@ -98,45 +96,5 @@ internal static class Conv3dKernels
             Buffer.BlockCopy(summed, 0, bytes, 0, bytes.Length);
             return bytes;
         });
-    }
-
-    private static float[] Floats(WeightInfo stored)
-    {
-        using var pooled = stored.ReadPooled();
-        ReadOnlySpan<byte> bytes = pooled.Span;
-        if (stored.Type.IsQuantized)
-        {
-            return GgmlBlockDecoder.Decode(stored.Type, bytes);
-        }
-
-        if (stored.Type == DataType.F32)
-        {
-            var floats = new float[bytes.Length / sizeof(float)];
-            bytes.CopyTo(MemoryMarshal.AsBytes(floats.AsSpan()));
-            return floats;
-        }
-
-        if (stored.Type != DataType.F16 && stored.Type != DataType.BF16)
-        {
-            throw new NotSupportedException($"{stored.Name}: {stored.Type} convolution kernels are not supported.");
-        }
-
-        var values = new float[bytes.Length / 2];
-        for (int i = 0; i < values.Length; i++)
-        {
-            ushort bits = BitConverter.ToUInt16(bytes.Slice(2 * i));
-            values[i] = stored.Type == DataType.F16 ? (float)BitConverter.UInt16BitsToHalf(bits) : BitConverter.Int32BitsToSingle(bits << 16);
-        }
-
-        return values;
-    }
-
-    private static byte[] F32Bytes(WeightInfo stored)
-    {
-        using var pooled = stored.ReadPooled();
-        var values = GgmlBlockDecoder.Decode(stored.Type, pooled.Span);
-        var bytes = new byte[values.Length * sizeof(float)];
-        Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
-        return bytes;
     }
 }

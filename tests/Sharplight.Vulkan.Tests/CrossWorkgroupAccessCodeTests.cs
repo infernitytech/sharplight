@@ -6,7 +6,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Vulkan.Tests;
 
 /// <summary>
-/// Kernels whose workgroups hand partial sums to the last workgroup of a tile (#433, #445) make those accesses coherent in SPIR-V
+/// Kernels whose workgroups hand partial sums (or, the single-row int-dot matvec writing q8_1 rows, #1173, its outputs) to the last workgroup of a tile (#433, #445) make those accesses coherent in SPIR-V
 /// (common.slang <c>XWG_LOAD</c> / <c>XWG_STORE</c>, <see cref="SlangCompiler.VulkanMemoryModelMacro"/>): plain loads may read stale L1
 /// lines. Without a device.
 /// </summary>
@@ -21,6 +21,7 @@ public sealed class CrossWorkgroupAccessCodeTests
     [InlineData("gemm_kq.slang", "gemm_kq", "SG=32 K=2048 N=4096 Y_STRIDE=4096 KQ_FMT=4 KQ_BM=16 KQ_SPLIT=4")]
     [InlineData("gemm_kq.slang", "gemm_kq", "SG=32 K=2048 N=4090 Y_STRIDE=4090 KQ_FMT=6 KQ_BM=32 KQ_SPLIT=2 H_BIAS=1")]
     [InlineData("matmul.slang", "gemm_cm2", Gemm)]
+    [InlineData("mmvq.slang", "mmvq", "SG=32 WFMT=12 K=1024 N=4096 Y_STRIDE=4096 ROW_BYTES=576ull MQ_COLS=1 MQ_ROWS=1 MQ_SG=4 MQ_LPR=32 MQ_FMA_CHAIN=1 KERNEL_MMVQ=1 MQ_Y8=1")]
     public void PartialsAreCoherent(string file, string entry, string form)
     {
         var compiler = new SlangCompiler();

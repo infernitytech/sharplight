@@ -161,26 +161,13 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
         }
 
         var p = _last ?? throw new InvalidOperationException("GetOutput called before Execute.");
-        var dims = new long[r.Rank];
-        for (int i = 0; i < dims.Length; i++)
-        {
-            dims[i] = r.Dim(i, p);
-        }
-
         long bytes = r.Elements(p) * r.ElemSize;
         if (byteOffset < 0 || byteOffset + destination.Length > bytes)
         {
             throw new ArgumentOutOfRangeException(nameof(byteOffset), $"Range [{byteOffset}, {byteOffset + destination.Length}) outside the {bytes}-byte output.");
         }
 
-        var dense = TRef.RowMajor(dims);
-        bool contiguous = true;
-        for (int i = 0; i < dims.Length; i++)
-        {
-            contiguous &= dims[i] <= 1 || r.Strides[i] == dense[i];
-        }
-
-        if (contiguous)
+        if (IsRowMajor(r, p))
         {
             new ReadOnlySpan<byte>(r.P + byteOffset, destination.Length).CopyTo(destination);
             return;
@@ -213,6 +200,12 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
             return;
         }
 
+        if (IsRowMajor(r, p))
+        {
+            new ReadOnlySpan<byte>(r.P, checked((int)bytes)).CopyTo(destination);
+            return;
+        }
+
         var dims = new long[r.Rank];
         for (int i = 0; i < dims.Length; i++)
         {
@@ -223,6 +216,27 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
         {
             Mem.CopyStrided(r.P, r.Strides, d, TRef.RowMajor(dims), r.Dims, r.Rank == 0 ? 1 : dims[0], r.ElemSize);
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="r"/>'s elements under <paramref name="p"/> lie row-major without gaps (size-1 axes aside), so a read is one copy.
+    /// Computed without arrays: outputs are read after every pass (#1525).
+    /// </summary>
+    private static bool IsRowMajor(TRef r, RunParameters p)
+    {
+        long dense = 1;
+        for (int i = r.Rank - 1; i >= 0; i--)
+        {
+            long dim = r.Dim(i, p);
+            if (dim > 1 && r.Strides[i] != dense)
+            {
+                return false;
+            }
+
+            dense *= dim;
+        }
+
+        return true;
     }
 
     /// <summary>Overwrites a state tensor with host data (f32, f16 or bf16 states, rounded to nearest; used by tests and for state restore).</summary>

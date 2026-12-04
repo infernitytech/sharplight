@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Sharplight.Audio;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -86,7 +87,7 @@ internal sealed class Qwen3AsrHfMapping : IHfArchitectureMapping
         foreach (var (name, tensor) in audio)
         {
             var info = tensor.ToWeightInfo();
-            var w = info.Shape.Rank == 1 ? HfTransforms.Plain(info, name) : info.As(name);
+            var w = info.Shape.Rank == 1 ? WeightTransforms.Plain(info, name) : info.As(name);
             weights[w.Name] = w;
         }
 

@@ -1,6 +1,6 @@
 using Sharplight.Import.Gguf;
-using Sharplight.Import.HuggingFace;
 using Sharplight.Import.PyTorch;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.Diffusers;
@@ -53,16 +53,13 @@ internal sealed class CheckpointTensors(TorchCheckpointOptions? torch)
             return;
         }
 
-        if (TorchCheckpoints.HasExtension(path))
+        if (CheckpointFiles.IsTorch(path))
         {
             var checkpoint = TorchCheckpoints.Open(path, torch);
             _resources.Add(checkpoint);
             foreach (var (name, entry) in checkpoint.Tensors)
             {
-                if (TorchCheckpoints.ToWeightInfo(checkpoint, entry, prefix + name) is { } weight)
-                {
-                    _tensors[prefix + name] = weight;
-                }
+                _tensors[prefix + name] = checkpoint.ToWeightInfo(entry, prefix + name);
             }
 
             return;

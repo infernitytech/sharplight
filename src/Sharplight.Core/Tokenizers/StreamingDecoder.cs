@@ -47,20 +47,33 @@ public sealed class StreamingDecoder
             return "";
         }
 
-        byte[] bytes = _tokenizer.TokenBytes(id);
+        var bytes = _tokenizer.TokenBytes(id);
         return Feed(bytes, flush: false);
     }
 
     /// <summary>Adds several tokens at once.</summary>
     public string Push(ReadOnlySpan<int> ids)
     {
-        var sb = new StringBuilder();
+        // Every token's bytes (a borrowed view of the vocabulary) go straight into one char buffer: one string per call, not per token.
+        int n = 0;
         foreach (int id in ids)
         {
-            sb.Append(Push(id));
+            if (_skipSpecial && _tokenizer.IsSpecial(id) && _keepSpecial?.Contains(id) != true)
+            {
+                continue;
+            }
+
+            var bytes = _tokenizer.TokenBytes(id);
+            int max = _decoder.GetCharCount(bytes, flush: false);
+            if (_chars.Length < n + max)
+            {
+                Array.Resize(ref _chars, Math.Max(n + max, _chars.Length * 2));
+            }
+
+            n += _decoder.GetChars(bytes, _chars.AsSpan(n), flush: false);
         }
 
-        return sb.ToString();
+        return n == 0 ? "" : new string(_chars, 0, n);
     }
 
     /// <summary>

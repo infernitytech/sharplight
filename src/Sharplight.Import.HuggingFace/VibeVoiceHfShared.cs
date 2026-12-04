@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -252,7 +253,7 @@ internal static partial class VibeVoiceHfShared
     public static WeightInfo Weight(SafetensorsTensor tensor, string canonical)
     {
         var info = tensor.ToWeightInfo();
-        return info.Shape.Rank == 3 ? HfTransforms.ToF32(info, canonical) : HfTransforms.Plain(info, canonical);
+        return info.Shape.Rank == 3 ? WeightValues.ToF32(info, canonical) : WeightTransforms.Plain(info, canonical);
     }
 
     private static string? OriginalTokenizerName(string rest)

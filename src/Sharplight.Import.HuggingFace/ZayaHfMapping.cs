@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -144,17 +145,17 @@ internal sealed partial class ZayaHfMapping : IHfArchitectureMapping
             string suffix = m.Groups[2].Value;
             if (s_layer.TryGetValue(suffix, out var renamed))
             {
-                collector.Add(HfTransforms.Plain(w, prefix + renamed));
+                collector.Add(WeightTransforms.Plain(w, prefix + renamed));
             }
             else if (suffix == "self_attn.qkv_proj.conv_qk_depthwise.weight")
             {
-                collector.Add(HfTransforms.ToF32(w, prefix + "attention.cca.conv.weight", new Shape(w.Shape[0].Fixed, w.Shape[2].Fixed)));
+                collector.Add(WeightValues.ToF32(w, prefix + "attention.cca.conv.weight", new Shape(w.Shape[0].Fixed, w.Shape[2].Fixed)));
             }
             else if (suffix == "self_attn.qkv_proj.conv_qk_grouped.weight")
             {
                 // [G·d (out), d (in), 2 (taps)] → [G, d (out), 2·d] with the taps outermost in each row: (previous row, current row).
                 long kernel = w.Shape[2].Fixed;
-                var rows = HfTransforms.ToF32(w, w.Name, new Shape(w.Shape[0].Fixed, w.Shape[1].Fixed * kernel)).TransposeRowBlocks(w.Name, w.Shape[1].Fixed, kernel);
+                var rows = WeightValues.ToF32(w, w.Name, new Shape(w.Shape[0].Fixed, w.Shape[1].Fixed * kernel)).TransposeRowBlocks(w.Name, w.Shape[1].Fixed, kernel);
                 collector.Add(rows.As(prefix + "attention.cca.group_conv.weight", new Shape(heads + kvHeads, headDim, headDim * kernel)));
             }
             else if (suffix.StartsWith("self_attn.qkv_proj.v_proj_", StringComparison.Ordinal)
@@ -201,19 +202,19 @@ internal sealed partial class ZayaHfMapping : IHfArchitectureMapping
         }
 
         var (hsScale, hsBias, resScale, resBias) = (parts[0]!, parts[1]!, parts[2]!, parts[3]!);
-        collector.Add(HfTransforms.ToF32(hsScale, prefix + canonical + "out_scale"));
-        collector.Add(HfTransforms.ToF32(resScale, prefix + canonical + "in_scale"));
+        collector.Add(WeightValues.ToF32(hsScale, prefix + canonical + "out_scale"));
+        collector.Add(WeightValues.ToF32(resScale, prefix + canonical + "in_scale"));
         collector.Add(WeightInfo.Derived(prefix + canonical + "bias", DataType.F32, hsBias.Shape, () =>
         {
-            float[] sh = HfTransforms.DecodeF32(hsScale), bh = HfTransforms.DecodeF32(hsBias);
-            float[] sr = HfTransforms.DecodeF32(resScale), br = HfTransforms.DecodeF32(resBias);
+            float[] sh = WeightValues.ReadFloats(hsScale), bh = WeightValues.ReadFloats(hsBias);
+            float[] sr = WeightValues.ReadFloats(resScale), br = WeightValues.ReadFloats(resBias);
             var bias = new float[sh.Length];
             for (int i = 0; i < bias.Length; i++)
             {
                 bias[i] = bh[i] * sh[i] + br[i] * sr[i];
             }
 
-            return HfTransforms.EncodeF32(bias);
+            return WeightValues.ToBytes(bias);
         }));
     }
 
@@ -222,21 +223,21 @@ internal sealed partial class ZayaHfMapping : IHfArchitectureMapping
         switch (name)
         {
             case "model.embed_tokens.weight":
-                collector.Add(HfTransforms.Plain(w, "token_embedding.weight"));
+                collector.Add(WeightTransforms.Plain(w, "token_embedding.weight"));
                 return true;
             case "model.norm.weight":
-                collector.Add(HfTransforms.Plain(w, "output_norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, "output_norm.weight"));
                 return true;
             case "model.input_hidden_states_scale":
-                collector.Add(HfTransforms.ToF32(w, "input_scale.weight"));
+                collector.Add(WeightValues.ToF32(w, "input_scale.weight"));
                 return true;
             case "model.input_hidden_states_bias":
-                collector.Add(HfTransforms.ToF32(w, "input_scale.bias"));
+                collector.Add(WeightValues.ToF32(w, "input_scale.bias"));
                 return true;
             case "lm_head.weight":
                 if (!(c.GetBool("tie_word_embeddings") ?? true))
                 {
-                    collector.Add(HfTransforms.Plain(w, "lm_head.weight"));
+                    collector.Add(WeightTransforms.Plain(w, "lm_head.weight"));
                 }
 
                 return true;

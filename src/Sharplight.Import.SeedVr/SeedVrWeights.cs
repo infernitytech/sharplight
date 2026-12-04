@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
-using Sharplight.Import.HuggingFace;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -122,7 +122,7 @@ internal static partial class SeedVrWeights
         {
             var info = tensor.ToWeightInfo();
             string canonical = Vae + name;
-            weights[canonical] = info.Shape.Rank == 5 ? FoldTimeTaps(canonical, info) : HfTransforms.Plain(info, canonical);
+            weights[canonical] = info.Shape.Rank == 5 ? FoldTimeTaps(canonical, info) : WeightTransforms.Plain(info, canonical);
         }
     }
 
@@ -138,7 +138,7 @@ internal static partial class SeedVrWeights
             throw new InvalidDataException($"A SeedVR2 text embedding file holds one [tokens, width] tensor; found {tensors.Count} tensors.");
         }
 
-        weights[canonical] = HfTransforms.ToF32(tensors.Values.First().ToWeightInfo(), canonical);
+        weights[canonical] = WeightValues.ToF32(tensors.Values.First().ToWeightInfo(), canonical);
     }
 
     /// <summary>
@@ -146,7 +146,7 @@ internal static partial class SeedVrWeights
     /// autocast, so f16 loses nothing it keeps and halves the DiT's memory); other matrices as stored (f16, bf16, the fp8 conversions' E4M3).
     /// </summary>
     private static void Add(Dictionary<string, WeightInfo> weights, string canonical, WeightInfo info)
-        => weights[canonical] = info.Shape.Rank <= 1 ? HfTransforms.ToF32(info, canonical)
+        => weights[canonical] = info.Shape.Rank <= 1 ? WeightValues.ToF32(info, canonical)
             : info.Type == DataType.F32 ? ToF16(info, canonical)
             : info.As(canonical);
 
@@ -184,7 +184,7 @@ internal static partial class SeedVrWeights
         long kh = stored.Shape[3].Fixed;
         long kw = stored.Shape[4].Fixed;
         var shape = new Shape(outputs, taps * channels, kh, kw);
-        var source = stored.Type.IsQuantized ? HfTransforms.ToF32(stored, name) : stored;
+        var source = stored.Type.IsQuantized ? WeightValues.ToF32(stored, name) : stored;
         if (taps == 1)
         {
             return source.As(name, shape);

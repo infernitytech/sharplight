@@ -198,7 +198,7 @@ internal sealed class Wav2Vec2CtcAdapter : IModelAdapter
         }
     }
 
-    private static WeightInfo ToF32(WeightInfo w, string name) => w.Type == DataType.F32 ? w.As(name, w.Shape) : WeightConversions.ToF32(w, name, w.Shape);
+    private static WeightInfo ToF32(WeightInfo w, string name) => w.Type == DataType.F32 ? w.As(name, w.Shape) : WeightValues.ToF32(w, name, w.Shape);
 
     private static Value LayerNorm(GraphBuilder b, Value x, string module, float eps)
         => b.Emit1("LayerNorm", [x, b.Weight(module + ".weight"), b.Weight(module + ".bias")], Attributes.From(("eps", eps)));

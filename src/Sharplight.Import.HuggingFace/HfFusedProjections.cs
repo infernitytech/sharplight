@@ -32,7 +32,7 @@ internal static class HfFusedProjections
 
             return result;
         });
-        return gathered.Shape.Rank <= 1 ? HfTransforms.Plain(gathered, name) : gathered;
+        return gathered.Shape.Rank <= 1 ? WeightTransforms.Plain(gathered, name) : gathered;
     }
 
     /// <summary>

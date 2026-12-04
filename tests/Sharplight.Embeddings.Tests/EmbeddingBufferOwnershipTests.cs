@@ -110,7 +110,7 @@ public sealed class EmbeddingBufferOwnershipTests
     /// Allocation of a batch embed on the calling thread (<see cref="TextEmbedderClient.Embed"/>, the body of <see cref="ITextEmbedder.EmbedAsync"/>),
     /// with the shared pool: beyond what the forward passes allocate themselves (measured by running into a preallocated buffer) and the
     /// tokenization, the pooled path allocates only bookkeeping (lengths, token counts, the result object), where the old path allocated
-    /// one array per vector plus one per forward pass.
+    /// one array per vector plus one per forward pass. The passes themselves allocate almost nothing either (#1525).
     /// </summary>
     [Fact]
     public void Batch_embed_allocates_no_vectors()
@@ -152,6 +152,9 @@ public sealed class EmbeddingBufferOwnershipTests
         TestContext.Current.TestOutputHelper?.WriteLine(
             $"batch of {texts.Length} x {client.Dimensions} (vectors {vectors:N0} B): forward passes {engine:N0} B, tokenization {tokenize:N0} B; "
             + $"result path pooled {pooledOwn:N0} B vs old arrays {legacyOwn:N0} B");
+        // The engine floor (#1525): a warm pass on the CPU provider allocates (almost) nothing; 7,117,416 B per call before (one thread job
+        // with its counter array per parallel loop, shape arrays per output read, closures in symbol evaluation, LINQ in CompiledModel).
+        Assert.True(engine < 16 * 1024, $"the forward passes allocated {engine:N0} B on the calling thread");
         Assert.True(legacyOwn >= vectors, $"the old path allocated {legacyOwn:N0} B beyond the passes, less than the vectors' {vectors:N0} B");
         Assert.True(pooledOwn < vectors / 8, $"the pooled path allocated {pooledOwn:N0} B beyond the passes and tokenization (vectors {vectors:N0} B)");
     }
