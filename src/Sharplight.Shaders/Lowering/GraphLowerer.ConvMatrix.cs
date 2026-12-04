@@ -20,9 +20,9 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Operand parts (1: f16, 2: bf16 hi + lo, 3: bf16 hi + mid + lo, 4: split f16 hi + lo with scales) and pixel columns of
-    /// the tile.
+    /// the tile; <paramref name="TensorOps"/>: the 8x8 forms' products on Metal 4 tensor operations (<c>CONV_TM</c>, no epilogue staging).
     /// </summary>
-    private readonly record struct ConvMatrixForm(int Parts, long TileColumns, long TileK = ConvMatrixTileK)
+    private readonly record struct ConvMatrixForm(int Parts, long TileColumns, long TileK = ConvMatrixTileK, bool TensorOps = false)
     {
         /// <summary>Shared operand tiles per operand (the split f16 form stages two).</summary>
         public int Tiles => Parts == 4 ? 2 : Parts;
@@ -46,12 +46,19 @@ internal sealed partial class GraphLowerer
     private const long ConvMatrixMinColumns = 32;
 
     /// <summary>
-    /// Shared memory of conv_cm in bytes: one packed operand tile pair per part and the epilogue staging of
-    /// 4 * <paramref name="warpsM"/> subgroups.
+    /// True when conv_cm's 8x8 forms (<c>CONV_FRAG8</c>: PARTS 1 and the split f16 PARTS 4) run each K step's products as Metal 4
+    /// <c>matmul2d</c> over the staged tiles (<c>CONV_TM</c>, <see cref="DeviceFeatures.MatrixTensorOps"/>, #1139); <c>SHARPLIGHT_CONV_TM=0</c>
+    /// keeps the simdgroup matrices. Convolutions that also store the scaled channels-last output (<c>YS</c>) keep them too.
+    /// </summary>
+    private bool TensorOpsConv => DiagnosticSwitches.TensorOpsConv && SmallFragments && _opt.Target == ShaderTarget.Metal && _opt.Has(DeviceFeatures.MatrixTensorOps);
+
+    /// <summary>
+    /// Shared memory of conv_cm in bytes: one packed operand tile pair per part, the epilogue staging of
+    /// 4 * <paramref name="warpsM"/> subgroups (none on tensor operations) and the split form's block scales.
     /// </summary>
     private static long ConvMatrixSharedBytes(int warpsM, ConvMatrixForm form)
-        => form.Tiles * (warpsM * ConvMatrixWarpRows + form.TileColumns) * (form.TileK + 8) * 2 + warpsM * 4 * 256 * 4
-           + (form.Parts == 4 ? form.TileColumns / 16 * 4 : 0);
+        => form.Tiles * (warpsM * ConvMatrixWarpRows + form.TileColumns) * (form.TileK + 8) * 2 + (form.TensorOps ? 0 : warpsM * 4 * 256 * 4)
+           + (form.Parts == 4 ? form.TileColumns / 16 * 4 * (form.TensorOps ? 2 : 1) : 0);
 
     /// <summary>
     /// Subgroup rows of the conv_cm tile: 2 (128 channels) when OG fills it and shared memory allows, else 1. The split f16 form
@@ -77,7 +84,8 @@ internal sealed partial class GraphLowerer
         bool bf16 = _opt.Has(DeviceFeatures.MatrixBF16) && _opt.Has(DeviceFeatures.BFloat16);
         // 8x8 fragments (Metal, CONV_FRAG8) serve the single-product form (PARTS 1, reduced precision) and the split f16 form (PARTS 4,
         // SIMT accumulators; on 64-pixel tiles, as its two staged tile pairs and the epilogue staging of 128-pixel tiles exceed
-        // Metal's 32 KiB of threadgroup memory).
+        // Metal's 32 KiB of threadgroup memory). On tensor operations (TensorOpsConv, no epilogue staging) 128-pixel tiles would fit,
+        // but ran the split form 2-3x slower on the M6 than 64-pixel tiles (#1139).
         bool f16 = (_opt.Has(DeviceFeatures.MatrixF16) || SmallFragments) && _opt.Has(DeviceFeatures.Float16);
         // Reduced precision: 128-pixel tiles, or 64 when the 128-pixel grid would not fill the device (small maps at batch 1).
         // Those convs are bound by staging the im2col tile, not by the products, so fewer, wider tiles are slower even with a
@@ -89,6 +97,11 @@ internal sealed partial class GraphLowerer
         ConvMatrixForm? form = _opt.Compile.AllowReducedPrecision && (halfProducts || bf16)
             ? halfProducts ? new ConvMatrixForm(1, reducedColumns) : new ConvMatrixForm(2, reducedColumns)
             : splitHalf ? new ConvMatrixForm(4, SmallFragments ? 64 : reducedColumns) : bf16 ? new ConvMatrixForm(3, 64) : null;
+        if (form is { Parts: 1 or 4 } tensorForm && TensorOpsConv)
+        {
+            form = tensorForm with { TensorOps = true };
+        }
+
         return form is { } f && columns * Math.Max(1, batchBound) >= ConvMatrixMinColumns && ConvMatrixSharedBytes(1, f) <= _opt.MaxSharedMemory ? f : null;
     }
 
@@ -155,6 +168,13 @@ internal sealed partial class GraphLowerer
             scaleReads = [.. scaleReads, second];
         }
 
+        var scaledOut = ScaledOutputFor(output, y, w.Shape[0], OG);
+        if (form.TensorOps && scaledOut is not null)
+        {
+            // The scaled channels-last store stages the outputs (conv_cm YS): the simdgroup form.
+            form = form with { TensorOps = false };
+        }
+
         int warpsM = ConvMatrixWarpsM(OG, form);
         long tileRows = warpsM * ConvMatrixWarpRows;
         var macros = common.Where(c => c.Item1 != "HAS_BIAS").ToList();
@@ -173,8 +193,8 @@ internal sealed partial class GraphLowerer
             macros.AddRange([("X2_C0", parts!.FirstChannels), ("X2S_N", second.Strides[0]), ("X2S_C", second.Strides[1]), ("X2S_H", second.Strides[2]),
                 ("X2S_W", second.Strides[3])]);
         }
-        var scaledOut = ScaledOutputFor(output, y, w.Shape[0], OG);
-        string label = $"{name} {form.Parts switch { 4 => hiOnly ? "scaled-f16" : "split-f16", 3 => "bf16x6", 2 => "bf16x3", _ => "f16" }} cm{(second is null ? "" : " parts")}"
+        macros.Add(("CONV_TM", form.TensorOps));
+        string label = $"{name} {form.Parts switch { 4 => hiOnly ? "scaled-f16" : "split-f16", 3 => "bf16x6", 2 => "bf16x3", _ => "f16" }} cm{(second is null ? "" : " parts")}{(form.TensorOps ? " tm" : "")}"
                        + ChannelsLastOutputLabel(scaledOut);
         EmitConvMatrix(label, nodes, "conv_cm.slang", "conv_cm", macros, epilogue, x, weightArgs, scaleArgs, scaleReads, bias, y, G, OG, HW, K, bound,
             tileRows, form.TileColumns, form.TileK, scaledOut: scaledOut is { } so ? (so.X, so.Exponents) : null, scaledOnly: scaledOut is { Only: true });
