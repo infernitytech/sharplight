@@ -75,12 +75,15 @@ public sealed class GigaAmV3ParityTests
     /// <summary>
     /// The encoder output matches the reference encoder (relative to its largest value) at the default precision. On GPUs with tensor cores
     /// the f16 GEMM activations move the CTC revisions by up to 2.0e-3 relative on CUDA (RTX PRO 4500, #278) and 3.8e-3 on
-    /// Vulkan (RTX PRO 6000, #489; tokens and text exact), so the GPU bound is 5e-3; <see cref="GpuEncoderMatchesReferenceWithF32Products"/> checks the graph itself tightly.
+    /// Vulkan (RTX PRO 6000, #489; tokens and text exact), so the GPU bound is 5e-3. GigaAM-v3-ctc amplifies them at encoder rows 329-331 of the
+    /// LibriSpeech recording: 8.3e-3 relative on CUDA (RTX 4090; above 5e-3 on the RTX PRO 6000 too; split-f16 flash attention) and 9.4e-3 on Vulkan with
+    /// <c>SHARPLIGHT_ATTN_SPLIT_F16=0</c>, about 1.2e-3 with the other attention kernel on either (#1011).
+    /// Its GPU bound is 2e-2, like GigaAM-v4-ctc's looser one; <see cref="GpuEncoderMatchesReferenceWithF32Products"/> checks the graph itself tightly.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
     public void EncoderMatchesReference(string name, string clip, string device)
-        => CheckEncoder(name, clip, device, device == "cpu" ? 1e-3 : 5e-3);
+        => CheckEncoder(name, clip, device, device == "cpu" ? 1e-3 : name == "GigaAM-v3-ctc" ? 2e-2 : 5e-3);
 
     /// <summary>Without the f16 tensor-core GEMMs, the GPU encoder matches the reference as closely as the CPU's.</summary>
     [Theory]

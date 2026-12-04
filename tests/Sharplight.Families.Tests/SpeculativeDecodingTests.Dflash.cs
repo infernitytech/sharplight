@@ -81,6 +81,9 @@ public partial class SpeculativeDecodingTests
     /// proposal whose smallest top-2 gap leaves room for f32 rounding; the first proposal always. The anchor-sampling DSpark drafter (#558:
     /// pending row drafting, vanilla Markov head over a reduced vocabulary, confidence head) also runs with a confidence cutoff: proposals end
     /// before the reference's first draft below it (proposals with a confidence within 0.02 of the cutoff are not compared).
+    /// <paramref name="padSteps"/> (#1437): with prompt-bearing steps padded to shape buckets the proposals stay the reference's; only the
+    /// prompt step is padded, the verification steps (a token and its drafts) keep their exact shapes. Padding them to 64 rows moved the
+    /// target features of every verified row on CUDA and flipped a DeepSeek-V4.1 drafter's proposal.
     /// </summary>
     [Theory]
     [InlineData("tiny-random-dflash-f32.gguf", false, 0f)]
@@ -111,7 +114,12 @@ public partial class SpeculativeDecodingTests
     [InlineData(Inkling2DsparkMtpDrafter, false, 0f)]
     [InlineData(Inkling2DsparkMtpDrafter, true, 0f)]
     [InlineData(Inkling2DsparkBundledDrafter, false, 0f)]
-    public async Task DflashDrafter_Proposes_ReferenceDrafts(string drafterFile, bool vulkan, float minConfidence)
+    [InlineData("tiny-random-dflash-f32.gguf", true, 0f, true)]
+    [InlineData("tiny-random-dspark-f32.gguf", true, 0f, true)]
+    [InlineData("tiny-random-dspark-dsv4-f32.gguf", true, 0f, true)]
+    [InlineData("tiny-random-dspark-dsv41-f32.gguf", true, 0f, true)]
+    [InlineData(DeepseekV41HfDrafter, true, 0f, true)]
+    public async Task DflashDrafter_Proposes_ReferenceDrafts(string drafterFile, bool vulkan, float minConfidence, bool padSteps = false)
     {
         var (target, drafter, referencePath) = DflashPaths(drafterFile);
         Assert.SkipUnless(DrafterPresent(drafter) && File.Exists(referencePath), $"{drafter} or its reference not present");
@@ -146,7 +154,16 @@ public partial class SpeculativeDecodingTests
         }
 
         var recorder = new RecordingSpeculator(speculator);
-        var outputs = await Generate(model, decoder, recorder, [.. cases.Select(c => c.Prompt)], SamplingOptions.Greedy, TestContext.Current.CancellationToken);
+        var outputs = await Generate(model, decoder, recorder, [.. cases.Select(c => c.Prompt)], SamplingOptions.Greedy, TestContext.Current.CancellationToken,
+            padSteps: padSteps);
+        if (padSteps && decoder is Llm.Serving.MultiSequenceDecoder { RecordsStepShapes: true } multi)
+        {
+            // The prompts run in one step, padded to a bucket of rows; no verification step adds pad rows.
+            int promptRows = cases.Sum(c => c.Prompt.Length);
+            Assert.True(promptRows < Llm.Serving.MultiSequenceDecoder.StepRowsBucket);
+            Assert.Equal(Llm.Serving.MultiSequenceDecoder.StepRowsBucket - promptRows, multi.PadRowsRun);
+        }
+
         int compared = 0;
         foreach (var c in cases)
         {
@@ -240,7 +257,7 @@ public partial class SpeculativeDecodingTests
         var ct = TestContext.Current.CancellationToken;
         // #950: the context pass takes the target's features on the device where both models share it (CUDA); deviceFeatures false reads
         // them back and uploads them.
-        async Task<(int[][] Outputs, List<(int[] Context, int[] Drafts)> Proposals)> Run(bool usesContextPass, bool deviceFeatures)
+        async Task<(int[][] Outputs, List<(int[] Context, int[] Drafts)> Proposals, Llm.Serving.TokenAlternative[][][] Alternatives)> Run(bool usesContextPass, bool deviceFeatures)
         {
             var decoder = model.CreateBatchDecoder(Slots, maxLogitsRows: Slots * (Drafts + 1), draftTokens: Drafts);
             var speculator = Assert.IsType<Llm.Serving.Speculative.BlockDraftSpeculator>(model.CreateMtpSpeculator(Slots, Drafts));
@@ -248,21 +265,33 @@ public partial class SpeculativeDecodingTests
             speculator.UsesContextPass = usesContextPass;
             speculator.DeviceFeatures = deviceFeatures;
             var recorder = new RecordingSpeculator(speculator);
-            var outputs = await Generate(model, decoder, recorder, prompts, SamplingOptions.Greedy, ct);
+            var (outputs, _, alternatives) = await GenerateWithMetrics(model, decoder, recorder, prompts, SamplingOptions.Greedy, ct, topLogprobs: 2);
             if (deviceFeatures && vulkan && Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == Cuda.CudaProvider.ProviderName)
             {
                 Assert.True(speculator.DeviceFeatures, "the CUDA context pass fell back to the host path");
                 Assert.True(speculator.DeviceFeatureRows > 0, $"{speculator.DeviceFeatureRows} rows copied on the device");
             }
 
-            return (outputs, recorder.Proposals);
+            return (outputs, recorder.Proposals, alternatives);
         }
 
-        var (expectedOutputs, expectedProposals) = await Run(false, false);
+        var (expectedOutputs, expectedProposals, expectedAlternatives) = await Run(false, false);
         int compared = 0;
         foreach (bool deviceFeatures in new[] { true, false })
         {
-            var (outputs, proposals) = await Run(true, deviceFeatures);
+            var (outputs, proposals, alternatives) = await Run(true, deviceFeatures);
+            for (int i = 0; i < prompts.Length; i++)
+            {
+                // Both runs verify the same drafts in steps of the same shapes, so a difference is no near tie to tolerate: report the step.
+                int diverged = Enumerable.Range(0, Math.Min(expectedOutputs[i].Length, outputs[i].Length)).FirstOrDefault(k => expectedOutputs[i][k] != outputs[i][k], -1);
+                if (diverged >= 0)
+                {
+                    static string Top(Llm.Serving.TokenAlternative[] top) => string.Join(", ", top.Select(a => $"{a.Id} {a.Logprob:G6}"));
+                    TestContext.Current.SendDiagnosticMessage(
+                        $"prompt {i} diverged at step {diverged} (deviceFeatures {deviceFeatures}): without the context pass {Top(expectedAlternatives[i][diverged])}, with it {Top(alternatives[i][diverged])}");
+                }
+            }
+
             Assert.Equal(expectedOutputs, outputs);
             foreach (var (context, drafts) in expectedProposals)
             {

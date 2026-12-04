@@ -1604,21 +1604,56 @@ public sealed class CudaCodeTests
 
         // silu(x · Wgᵀ) · (x · Wuᵀ) (or gelu_tanh) with K-quant weights [n, 512] past the matvec: the skinny GEMM's dual form leaves these
         // batches to the K-quant decode GEMM's dual form (the product in its store); 1000 outputs end in a partial 32-output tile.
+        // 5-8 rows: on Ada the hand-written K-quant GEMM where it applies (#601), else the int-dot matvec (8-bit activations, #620;
+        // SHARPLIGHT_CUDA_KQ_SKINNY=0 forces it), whose error the per-output bound does not allow for random activations. Those rows take
+        // exactly representable activations under the same bound and random ones under a relative RMS bound, as KQuantDecodeGemmTests (#1063).
         var type = format switch { "q4_k" => DataType.Q4_K, "q5_k" => DataType.Q5_K, _ => DataType.Q6_K };
         var exact = new DeviceOptions();
         exact.DisabledFeatures.Add(DeviceFeatures.IntDot);
-        var expected = RunGatedKQuant(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0], exact), rows, type, gelu, n);
-        var actual = RunGatedKQuant(provider.OpenDevice(info), rows, type, gelu, n);
+        var random = new float[rows * 512];
+        for (int i = 0; i < random.Length; i++)
+        {
+            random[i] = MathF.Sin(i * 0.37f);
+        }
+
+        const int IntDotRows = 8;
+        var input = rows <= IntDotRows ? Array.ConvertAll(Rnd.ExactInt8(rows * 512, 11), v => v * 0.25f) : random;
+        var expected = RunGatedKQuant(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0], exact), rows, type, gelu, n, input);
+        var actual = RunGatedKQuant(provider.OpenDevice(info), rows, type, gelu, n, input);
         double scale = expected.Max(MathF.Abs);
         Assert.True(scale > 0);
         for (int i = 0; i < expected.Length; i++)
         {
-            Assert.True(Math.Abs(expected[i] - actual[i]) <= 3e-3 * scale, $"y[{i}]: {actual[i]} vs {expected[i]}");
+            Assert.True(Math.Abs(expected[i] - actual[i]) <= 3e-3 * scale, $"y[{i}]: {actual[i]} vs {expected[i]} (scale {scale})");
         }
+
+        if (rows > IntDotRows)
+        {
+            return;
+        }
+
+        // Random activations: the int-dot matvec's error is proportional to the weight rows' norms, not to each output, so only the relative
+        // RMS error over all outputs is bounded (the f16 GEMMs stay far below it).
+        expected = RunGatedKQuant(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0], exact), rows, type, gelu, n, random);
+        actual = RunGatedKQuant(provider.OpenDevice(info), rows, type, gelu, n, random);
+        double error = 0, norm = 0;
+        for (int i = 0; i < expected.Length; i++)
+        {
+            double d = (double)actual[i] - expected[i];
+            error += d * d;
+            norm += (double)expected[i] * expected[i];
+        }
+
+        double rms = Math.Sqrt(error / norm);
+        TestContext.Current.TestOutputHelper?.WriteLine($"rows={rows}: relative RMS error {rms:E2} of random activations");
+        Assert.True(rms <= 1e-2, $"relative RMS error {rms:E2} of random activations (bound 1.0E-2)");
     }
 
-    /// <summary>silu(x · Wgᵀ) · (x · Wuᵀ) (<paramref name="gelu"/>: gelu_tanh) for weights [<paramref name="n"/>, 512] of <paramref name="type"/> on <paramref name="rows"/> rows.</summary>
-    private static float[] RunGatedKQuant(IComputeDevice device, int rows, DataType type, bool gelu, int n)
+    /// <summary>
+    /// silu(x · Wgᵀ) · (x · Wuᵀ) (<paramref name="gelu"/>: gelu_tanh) for weights [<paramref name="n"/>, 512] of <paramref name="type"/> on
+    /// <paramref name="rows"/> rows of <paramref name="input"/>.
+    /// </summary>
+    private static float[] RunGatedKQuant(IComputeDevice device, int rows, DataType type, bool gelu, int n, float[] input)
     {
         using (device)
         {
@@ -1634,12 +1669,6 @@ public sealed class CudaCodeTests
                 Compile = new CompileOptions { MaxTokens = 256, ContextLength = 256 },
                 DeviceReserveBytes = 0,
             });
-            var input = new float[rows * 512];
-            for (int i = 0; i < input.Length; i++)
-            {
-                input[i] = MathF.Sin(i * 0.37f);
-            }
-
             model.SetInput(graph.Inputs.Single(), System.Runtime.InteropServices.MemoryMarshal.AsBytes(input.AsSpan()));
             var parameters = new RunParameters();
             parameters.Symbols["T"] = rows;

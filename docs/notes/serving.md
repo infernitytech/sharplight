@@ -95,6 +95,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   and, with `EngineOptions.PricedStepShapes`, where `StepShapePrice` (row price fitted over the rows a step ran, pad rows included, against the
   reported recording time) says the pad rows cost less; nothing pads until both are measured. Step profiles have a `pad_rows` column and the price after each step
   (`shape_row_ms`, `shape_record_ms`, #671). CUDA serving A/B in benchmarks.md §289 (`bench/results/s289/ab.sh`, `rounds.py`).
+  Prompt-bearing means a non-speculative input of several rows (#1437): speculative verification steps (a token and its drafts) keep their
+  exact shapes like decode steps, and pad rows never extend a speculative input (padding 2 × 4 verification rows to 64 changed the verified
+  rows' features on CUDA and a block drafter's proposals).
   A bucketed step fills its runs table with empty runs up to the slot count, so it can have more runs than rows: lowering rules that assume every
   run has rows (the mixed attention step's flash-half skip, `SkipWithoutLongRuns`) must apply only where the step binds `WellKnown.EmptyRunsStepSymbol`
   to 0 (#1057: with 128 slots, mixed steps of ≤ 142 rows lost their prompt runs' attention: garbage first tokens under bursts of short prompts;

@@ -788,11 +788,14 @@ void gemm_kq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
             }
         }
     }
-    DeviceMemoryBarrier();
+    XWG_FENCE();
     GroupMemoryBarrierWithGroupSync();
     uint tile = gid.y * ((p.T + KQ_BM - 1) / KQ_BM) + gid.x;
     if (tid == 0)
     {
+#if SL_METAL_COHERENT
+        XWG_FENCE();   // the counting thread's own release (as splitk_arrive)
+#endif
         uint arrived;
         // Indexed, not through a dereferenced pointer: Slang's SPIR-V of an atomic on `*ptr` does not reach the buffer.
         InterlockedAdd(p.arrivals[tile], 1u, arrived);
@@ -808,7 +811,7 @@ void gemm_kq(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     {
         return;
     }
-    DeviceMemoryBarrier();
+    XWG_FENCE();
 #endif
     if (khOwn != 0)
     {

@@ -39,6 +39,8 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Lazy<MoshiStreams.Tables> _tables;
     private CompiledModel? _encoder;
+    private MimiStepper? _encodeStep;
+    private bool _encodeStepCompiled;
     private InferenceSession? _session;
     private bool _disposed;
 
@@ -219,7 +221,8 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
             var (reader, reading) = LiveTranscription.Read(audio, SampleRate, stop.Token);
             try
             {
-                var stream = new LiveStream(this, session, options, capacity);
+                var encoder = await Task.Run(() => EncodeStepper(cancellationToken), cancellationToken).ConfigureAwait(false);
+                var stream = new LiveStream(this, session, options, capacity, encoder);
                 long stepped = 0;
                 bool running = true;
                 while (running)
@@ -247,8 +250,36 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
     }
 
     /// <summary>
-    /// A live transcription: the received audio not yet in a window and the current window (its padded audio from the encoder's context on, its stepper and how many
-    /// of its words were yielded).
+    /// Whether this client uses the windowed Mimi graphs instead of the streaming ones; <see langword="null"/> (the default) follows <c>SHARPLIGHT_MOSHI_WINDOWED_CODEC</c>.
+    /// Tests set it to measure both without changing the process-wide switch.
+    /// </summary>
+    internal bool? WindowedCodec { get; set; }
+
+    /// <summary>Receives every step of a live transcription: the frames encoded and stepped, and the time it took (tests measure the codec with it).</summary>
+    internal Action<int, TimeSpan>? ObserveLiveStep { get; set; }
+
+    // The streaming Mimi encoder (compiled on first use; one live transcription at a time uses it, under _gate), or null for packages from before it or when
+    // SHARPLIGHT_MOSHI_WINDOWED_CODEC asks for the windowed encode.
+    private MimiStepper? EncodeStepper(CancellationToken cancellationToken)
+    {
+        if (WindowedCodec ?? DiagnosticSwitches.MoshiWindowedCodec)
+        {
+            return null;
+        }
+
+        if (!_encodeStepCompiled)
+        {
+            _encodeStep = MimiStepper.TryCreate(_model, MoshiAdapter.CodecEncoderRole, encoder: true, cancellationToken);
+            _encodeStepCompiled = true;
+        }
+
+        return _encodeStep;
+    }
+
+    /// <summary>
+    /// A live transcription: the received audio not yet in a window and the current window (its padded audio not encoded yet — with the windowed encode from the encoder's
+    /// context on —, its stepper and how many of its words were yielded). With the streaming encoder (<see cref="MimiStepper"/>, #1429) every frame is encoded once, continuing
+    /// the window's stream; each window starts a new stream.
     /// </summary>
     private sealed class LiveStream
     {
@@ -259,6 +290,7 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
         private readonly int _capacity;
         private readonly List<float> _received = [];
         private readonly List<float> _window = [];
+        private readonly MimiStepper? _encoder;
         private Stepper? _stepper;
         private int _windowBase;
         private int _audioFrames;
@@ -267,9 +299,10 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
         private bool _anyFinal;
         private string _partial = "";
 
-        public LiveStream(MoshiSpeechRecognizer owner, InferenceSession session, SpeechRecognitionOptions options, int capacity)
+        public LiveStream(MoshiSpeechRecognizer owner, InferenceSession session, SpeechRecognitionOptions options, int capacity, MimiStepper? encoder)
         {
             _owner = owner;
+            _encoder = encoder;
             _session = session;
             _options = options;
             _partials = (options.Live ?? new LiveTranscriptionOptions()).PartialResults;
@@ -329,6 +362,7 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
         private void Open()
         {
             _stepper = new Stepper(_owner, _session, _options.Sampling);
+            _encoder?.Reset();
             _window.Clear();
             _window.AddRange(new float[_owner._prefixFrames * _owner.FrameSamples]);
             _windowBase = 0;
@@ -346,7 +380,7 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
             _stepper = null;
         }
 
-        // Encodes and steps the window's frames not stepped yet (with up to the encoder's context of earlier frames), then drops the audio no context needs.
+        // Encodes and steps the window's frames not stepped yet.
         private void Step(CancellationToken cancellationToken)
         {
             int frameSamples = _owner.FrameSamples;
@@ -357,15 +391,46 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
                 return;
             }
 
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            try
+            {
+                Encode(first, count, cancellationToken);
+            }
+            finally
+            {
+                _owner.ObserveLiveStep?.Invoke(count, System.Diagnostics.Stopwatch.GetElapsedTime(started));
+            }
+        }
+
+        // Encodes and steps frames [first, first + count) of the window: with the streaming encoder one frame per run, continuing the window's stream, then drops them;
+        // windowed with up to the encoder's context of earlier frames, then drops the audio no context needs.
+        private void Encode(int first, int count, CancellationToken cancellationToken)
+        {
+            int frameSamples = _owner.FrameSamples;
+            var stepper = _stepper!;
+            if (_encoder is not null)
+            {
+                for (int f = 0; f < count; f++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var frame = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_window).Slice((first + f) * frameSamples, frameSamples);
+                    stepper.Step(_encoder.Encode(frame, _owner._audioStreams));
+                }
+
+                _window.RemoveRange(0, (first + count) * frameSamples);
+                _windowBase += first + count;
+                return;
+            }
+
             int context = Math.Min(MoshiStreams.EncodeContextFrames, first);
             var samples = _window.GetRange((first - context) * frameSamples, (context + count) * frameSamples).ToArray();
             foreach (var frame in MoshiStreams.Encode(_owner._model, ref _owner._encoder, samples, context, count, _owner._audioStreams, cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                _stepper.Step(frame);
+                stepper.Step(frame);
             }
 
-            int drop = _stepper.Steps - _windowBase - MoshiStreams.EncodeContextFrames;
+            int drop = stepper.Steps - _windowBase - MoshiStreams.EncodeContextFrames;
             if (drop > 0)
             {
                 _window.RemoveRange(0, drop * frameSamples);
@@ -702,6 +767,7 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
         _disposed = true;
         _session?.Dispose();
         _encoder?.Dispose();
+        _encodeStep?.Dispose();
         _gate.Dispose();
     }
 }

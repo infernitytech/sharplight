@@ -72,16 +72,32 @@ internal sealed partial class GraphLowerer
         }
     }
 
-    /// <summary>Output rows of a dense (one group) Conv1d below which the direct kernel stays (#939), for products under <see cref="Conv1dFewRowMinProduct"/>.</summary>
+    /// <summary>Output rows of a dense (one group) Conv1d below which the direct kernel stays (#939), for products under <see cref="Conv1dMidRowMinProduct"/>.</summary>
     private const long Conv1dGemmDefaultMinRows = 16;
 
     /// <summary>
     /// Weight elements (outputs · channels · taps) from which a dense Conv1d takes the im2col form at every row count (#985): below 16 rows
     /// its product runs on the matvec kernels (up to 8 rows) or the split-K GEMM, which read the weight once for all rows, while the direct
-    /// kernel reads it once per row (NVIDIA, #951: 1280 → 1280 k3 at 4-8 rows 436-459 µs direct, 144-164 µs on the unsplit GEMM; 256 → 256 k3
-    /// 88 µs vs 32-37 µs). Narrow products (32 → 32 k3: 3072 elements, 6.6 µs direct vs 9.8 µs) stay on the direct kernel below 16 rows.
+    /// kernel reads it once per row. RTX 5090, CUDA (#1045, docs/benchmarks/1045.md): from 2^16 the im2col form wins at 1 row too
+    /// (128 → 128 k4 15-16 vs 8-10 µs, 1280 → 1280 k3 118 vs 11 µs), below it a single row stays faster on the direct kernel
+    /// (64 → 64 k7 5.0 vs 9-11 µs, 96 → 96 k7 6.8-7.1 vs 8.7-9.0 µs).
     /// </summary>
     private const long Conv1dFewRowMinProduct = 1L << 16;
+
+    /// <summary>
+    /// Weight elements from which a dense Conv1d below <see cref="Conv1dFewRowMinProduct"/> takes the im2col form from
+    /// <see cref="Conv1dMidRowMinRows"/> output rows instead of <see cref="Conv1dGemmDefaultMinRows"/> (#1045, RTX 5090, CUDA): at 4-12 rows
+    /// the direct kernel is 1.4-3.6x slower from 64 → 64 k3 (12,288 elements: 17.9 vs 10.7 µs at 4 rows) up to 96 → 96 k7, while
+    /// 32 → 64 k3 (6,144) and 32 → 32 k3 (3,072) stay faster direct (10.4 vs 12.8 µs at 4 rows).
+    /// </summary>
+    private const long Conv1dMidRowMinProduct = 1L << 13;
+
+    /// <summary>
+    /// The fewest output rows of the im2col form for products in [<see cref="Conv1dMidRowMinProduct"/>, <see cref="Conv1dFewRowMinProduct"/>):
+    /// a single row stays on the direct kernel, from 2 rows im2col wins on every such shape (direct vs im2col at 2 rows: 128 → 128 k3
+    /// 26.9 vs 7.4 µs, 64 → 128 k3 15.0 vs 6.8, 64 → 64 k3 9.0 vs 6.6, 64 → 64 k7 8.9 vs 7.6).
+    /// </summary>
+    private const long Conv1dMidRowMinRows = 2;
 
     /// <summary>
     /// The fewest output rows from which dense Conv1d <paramref name="y"/> ([T, <paramref name="outputs"/>], reduction
@@ -90,7 +106,9 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private long? Conv1dGemmRows(TensorRef y, long outputs, long reduction, DataType weightType)
     {
-        long first = DiagnosticSwitches.Conv1dGemmMinRows ?? (outputs * reduction >= Conv1dFewRowMinProduct ? 1 : Conv1dGemmDefaultMinRows);
+        long product = outputs * reduction;
+        long first = DiagnosticSwitches.Conv1dGemmMinRows
+            ?? (product >= Conv1dFewRowMinProduct ? 1 : product >= Conv1dMidRowMinProduct ? Conv1dMidRowMinRows : Conv1dGemmDefaultMinRows);
         if (first <= 0 || outputs < 32 || reduction < 64 || reduction % 32 != 0 || WeightFormat(weightType) is null)
         {
             return null;

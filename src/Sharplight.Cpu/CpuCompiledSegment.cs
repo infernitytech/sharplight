@@ -62,6 +62,7 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
 
             IndexConsumers();
             PlanConcatsInPlace();
+            PlanConvInputActivations();
             var progress = new LoadProgressCounter(options.Progress, LoadStage.Compiling, segment.Nodes.Count, device.Info.Name);
             foreach (var node in segment.Nodes)
             {

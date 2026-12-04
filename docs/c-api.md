@@ -29,15 +29,23 @@ tools/c-api-check/run.sh                                              # publish,
 
 | Platform | Library | Next to it |
 | --- | --- | --- |
-| Linux | `libSharplight.Native.so` | `libslang-compiler.so` |
+| Linux | `libSharplight.Native.so` | `libslang-compiler.so`; linux-x64 also `libnvrtc.so.13`, `libnvrtc-builtins.so.13.0` and the CUDA floating-point headers (`cuda_fp16.h`, `cuda_bf16.h`, `cuda_fp8.h` and their `.hpp` parts) |
 | macOS | `libSharplight.Native.dylib` (install name `@rpath/...`) | `libslang-compiler.dylib` |
-| Windows | `Sharplight.Native.dll`, import library `Sharplight.Native.lib` | `slang-compiler.dll` |
+| Windows | `Sharplight.Native.dll`, import library `Sharplight.Native.lib` | `slang-compiler.dll`; win-x64 also `nvrtc64_130_0.dll`, `nvrtc-builtins64_130.dll` and the CUDA floating-point headers |
 
 Slang compiles the GPU kernels. It is looked up in the folder of the Sharplight library first, wherever the host's executable is
 (`dladdr` on Linux and macOS, `GetModuleHandleExW` on Windows); the engine logs that folder at debug level
 (`Sharplight library folder: ...; Slang next to it: yes`), which the smoke test checks. Without Slang the GPU providers run only the kernels
 a package holds (`SHARPLIGHT_KERNEL_COMPILER=off` emulates it), and the engine logs "No kernel compiler: ..." at information level. The library is the composition root: it
-references the providers (Metal, Vulkan, CPU), the GGUF and `.slm` importers and `Sharplight.Hosting`, and holds no engine logic of its own.
+references the providers (Metal, Vulkan, CUDA on linux-x64 / win-x64, CPU), the GGUF and `.slm` importers and `Sharplight.Hosting`, and holds no engine logic of its own.
+
+NVRTC (#1120), NVIDIA's runtime compiler, turns the CUDA provider's kernels into device code; it and the floating-point headers it compiles
+against are NVIDIA redistributables (CUDA Toolkit EULA, Attachment A; `licenses/LICENSE-NVIDIA-CUDA.txt`). They are found the same way, in the
+folder of the library (the debug line then ends in `; NVRTC next to it: yes`), unless `SHARPLIGHT_CUDA_RUNTIME_DIR` names another folder with
+them. Without NVRTC the CUDA provider runs only models precompiled for the GPU (`sharplight_model_prepare` on a machine with NVRTC); nothing
+else of CUDA comes with the package: the NVIDIA driver (`libcuda.so.1`, `nvcuda.dll`, CUDA 13.0 or newer) provides the rest, and no CUDA
+toolkit is needed. cuBLASLt is not shipped (about 500 MB); `SHARPLIGHT_CUDA_BLAS_DIR` can name a folder with `libcublasLt.so.13` /
+`cublasLt64_13.dll` (docs/cuda.md).
 
 ## Distribution
 
@@ -45,10 +53,10 @@ Every runtime is built, packaged and tested on its own runner by `.github/workfl
 
 | Runtime | Runner | Providers | Smoke test devices |
 | --- | --- | --- | --- |
-| `linux-x64` | ubuntu-24.04 | Vulkan, CPU | CPU, Vulkan (lavapipe) |
+| `linux-x64` | ubuntu-24.04 | Vulkan, CUDA (#1120, with NVRTC), CPU | CPU, Vulkan (lavapipe); CUDA checked on an RTX 4090 (#1120), no NVIDIA GPU on the runner |
 | `linux-arm64` | ubuntu-24.04-arm | Vulkan, CPU | CPU, Vulkan (lavapipe with `LP_NATIVE_VECTOR_WIDTH=256`: at its native 128 bits its subgroups are 4 lanes, the provider needs 8, #716; both runs green since run 46802884534, #754) |
 | `osx-arm64` | macos-15 | Metal, CPU (no MoltenVK, #661) | Metal, CPU; signed with the hardened runtime, no `allow-jit` |
-| `win-x64` | windows-latest | Vulkan, CPU | CPU |
+| `win-x64` | windows-latest | Vulkan, CUDA (#1120, with NVRTC), CPU | CPU |
 | `win-arm64` | windows-11-arm | Vulkan, CPU | CPU |
 | `linux-bionic-arm64` | ubuntu-24.04 (NDK), checked on ubuntu-24.04-arm | CPU (the library alone, no Slang; opt-in Slang below) | CPU, in Android's user space (termux-docker) |
 | `linux-bionic-x64` | ubuntu-24.04 (NDK) | CPU (x86-64-v2, no Slang) | CPU, in Android's user space (termux-docker) |
@@ -224,8 +232,11 @@ worker process. In the code an export is a body in `Exports.Guard`; `NativeError
 - `storage_root` (required, absolute): the folder of everything the engine writes (compiled kernels in `cache/artifacts`, kernel sources
   in `cache/shaders`). `SHARPLIGHT_HOME`, `SHARPLIGHT_COMPILATION_CACHE`, a portable marker and the `storage.json` of an installed Studio
   have no influence. Several engines and processes may share a root.
-- `providers`: which of `metal`, `vulkan` and `cpu` to register, all by default. A provider without a driver is not an error: it lists no
-  devices, and the reason is logged. The order is fixed (the one above), not the host's.
+- `providers`: which of `metal`, `vulkan`, `cuda` and `cpu` to register, all by default (`cuda` only in the linux-x64 and win-x64
+  libraries; elsewhere it is `INVALID_ARGUMENT` like any unknown name). A provider without a driver is not an error: it lists no
+  devices, and the reason is logged. The order is fixed (the one above), not the host's. On an NVIDIA GPU both Vulkan (`vulkan:N`) and
+  CUDA (`cuda:N`, same `uuid`) list the device; `auto` and `gpu` choose Vulkan, as the CLI and Studio do ([cuda.md](cuda.md) "Provider
+  selection"). Select `cuda:N` (or `cuda`) for CUDA, or register `cuda` without `vulkan`.
 - `log_callback`, `log_user_data`, `log_level`: with a callback nothing the engine says goes to stderr. That includes the lines of the diagnostic
   switches (`SHARPLIGHT_LOAD_TIMING=1` and others), which arrive at debug level with the category `diagnostics`; they carry no engine, so
   every engine with a callback gets them. Drivers and Slang may still write to stderr on their own. Without a callback the messages of
@@ -284,9 +295,13 @@ process. `sharplight_engine_get_restart_required(engine, &result, &error)` does 
   (a host that must not restart runs the library in a worker process). `reason` is the driver's message, `device_count` the number of
   devices with such a loss. Once set it stays set for the engine.
 
-Only drivers that report it set it. The C API registers Metal, Vulkan and CPU, whose losses are recoverable as far as Sharplight knows,
-so the result stays 0 with the providers of this library; it is there for providers that do report one (in .NET the CUDA provider, which the
-C API does not include).
+Only drivers that report it set it: the CUDA provider (linux-x64, win-x64; #1120). A CUDA "sticky" error (an illegal address, a
+trap, a misaligned address, a launch failure, ...; `CudaApi.LeavesContextUnusable`) is a device loss: the request fails with
+`DEVICE_LOST` and the engine opens the device again, resetting CUDA's primary context. NVIDIA documents that these errors need a new
+process, and real GPUs keep them after the reset (#690): the reopen then fails with `DEVICE_LOST` too, and from that moment
+`restart_required` is 1 with `device_id` `cuda:N` and the driver's error as `reason`. So after a CUDA `DEVICE_LOST`, try one reload (the
+model's next load or request); when that fails, or `restart_required` is 1, restart the process. Other CUDA failures fail the request
+without a loss. Metal, Vulkan and CPU losses are recoverable as far as Sharplight knows: with those providers the result stays 0.
 
 ## Models
 

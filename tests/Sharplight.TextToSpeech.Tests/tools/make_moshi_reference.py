@@ -1,7 +1,8 @@
 """Reference arrays of Kyutai's Moshi for MoshiTests (Sharplight.TextToSpeech.Tests).
 
 Runs the `moshi` package (PyTorch, CPU, float32) on a speech clip:
-  * Mimi (8 codebooks): the codes of the whole clip, the codes of a frame-by-frame streaming encode, and the audio of decoding the codes;
+  * Mimi (8 codebooks): the codes of the whole clip, the codes of a frame-by-frame streaming encode, the audio of decoding the codes, and the audio of
+    a frame-by-frame streaming decode of the codes (stream_decoded.f32, #955);
   * the LM through `LMGen` with greedy selection (use_sampling=False): per step the 17 input tokens, the text logits, the temporal transformer's
     output (after out_norm), the generated text token, the depformer logits of the 8 audio codebooks and the generated codes.
 
@@ -10,7 +11,8 @@ Usage (68a2a82ba96a: torch from ~/venvs/diffusers-cuda, the moshi package and it
   NO_TORCH_COMPILE=1 PYTHONPATH=~/venvs/moshi-pkgs ~/venvs/diffusers-cuda/bin/python make_moshi_reference.py \
       ~/models/s2s/moshiko-pytorch-bf16 ~/models/audio/jfk.wav ~/models/s2s/moshiko-ref [--frames 60]
 
-Writes raw little-endian arrays plus meta.json into the output folder.
+Writes raw little-endian arrays plus meta.json into the output folder. With --mimi-only, only the Mimi arrays are written (the clip is read from the folder's
+input.f32 when it exists, the wav argument is then ignored; meta.json and the LM arrays stay as they are), e.g. to add stream_decoded.f32 to an existing reference.
 """
 
 import argparse
@@ -49,6 +51,7 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--frames", type=int, default=60, help="LM steps (frames of 80 ms) to record")
     ap.add_argument("--threads", type=int, default=32)
+    ap.add_argument("--mimi-only", action="store_true", help="write only the Mimi arrays (codes, stream codes, decode, streaming decode)")
     args = ap.parse_args()
     torch.set_num_threads(args.threads)
     torch.manual_seed(0)
@@ -61,7 +64,12 @@ def main():
     mimi.set_num_codebooks(8)
     rate = mimi.sample_rate
     frame = int(mimi.frame_size)
-    audio = load_wav(args.wav, rate)
+    existing = os.path.join(args.out, "input.f32")
+    if args.mimi_only and os.path.exists(existing):
+        audio = np.fromfile(existing, dtype="<f4")
+        args.frames = len(audio) // frame
+    else:
+        audio = load_wav(args.wav, rate)
     total = args.frames * frame
     if len(audio) < total:
         audio = np.concatenate([audio, np.zeros(total - len(audio), np.float32)])
@@ -77,10 +85,20 @@ def main():
             for i in range(args.frames):
                 stream.append(mimi.encode(x[:, :, i * frame:(i + 1) * frame]))
         stream = torch.cat(stream, dim=2)
+        stream_decoded = []
+        with mimi.streaming(1):
+            for i in range(args.frames):
+                stream_decoded.append(mimi.decode(codes[:, :, i:i + 1]))
+        stream_decoded = torch.cat(stream_decoded, dim=2)
     codes_np = codes[0].numpy().astype("<i4")
     codes_np.tofile(os.path.join(args.out, "codes.i32"))
     stream[0].numpy().astype("<i4").tofile(os.path.join(args.out, "stream_codes.i32"))
     decoded[0, 0].numpy().astype("<f4").tofile(os.path.join(args.out, "decoded.f32"))
+    stream_decoded[0, 0].numpy().astype("<f4").tofile(os.path.join(args.out, "stream_decoded.f32"))
+    rel = float(((stream_decoded - decoded) ** 2).sum().sqrt() / (decoded ** 2).sum().sqrt())
+    print("mimi: streaming decode vs whole decode relative RMS", rel, file=sys.stderr)
+    if args.mimi_only:
+        return
     print("mimi: codes", codes.shape, "streaming equal", bool((stream == codes).all()),
           "frames differing", int((stream != codes).any(dim=1).sum()), file=sys.stderr)
 

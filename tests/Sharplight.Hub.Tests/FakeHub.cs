@@ -24,6 +24,12 @@ internal sealed class FakeHub : HttpMessageHandler
     /// <summary>Serve the full body with 200 even for range requests.</summary>
     public bool IgnoreRanges { get; set; }
 
+    /// <summary>
+    /// When set, file requests to <see cref="Endpoint"/> behave as if redirected to this host (the response's request address is the
+    /// CDN address of the same path, like a followed redirect), and requests to this host are served from the same repositories.
+    /// </summary>
+    public string? RedirectHost { get; set; }
+
     public List<HttpRequestMessage> Requests { get; } = [];
 
     public FakeRepository Add(string id, string commit = "0123456789abcdef0123456789abcdef01234567", bool gated = false)
@@ -55,6 +61,11 @@ internal sealed class FakeHub : HttpMessageHandler
 
         var response = Intercept?.Invoke(request) ?? Serve(request);
         response.RequestMessage = request;
+        if (RedirectHost is { } host && request.RequestUri!.Host == Endpoint.Host && request.RequestUri.AbsolutePath.Contains("/resolve/", StringComparison.Ordinal))
+        {
+            response.RequestMessage = new HttpRequestMessage(request.Method, new UriBuilder(request.RequestUri) { Host = host }.Uri);
+        }
+
         return Task.FromResult(response);
     }
 
@@ -112,14 +123,16 @@ internal sealed class FakeHub : HttpMessageHandler
 
     private HttpResponseMessage ServeFile(HttpRequestMessage request, byte[] content)
     {
-        long from = request.Headers.Range?.Ranges.First().From ?? 0;
-        bool partial = from > 0 && !IgnoreRanges;
+        var range = request.Headers.Range?.Ranges.First();
+        long from = range?.From ?? 0;
+        long to = Math.Min(range?.To ?? content.Length - 1, content.Length - 1);
+        bool partial = range is not null && (from > 0 || to < content.Length - 1) && !IgnoreRanges;
         if (partial && from >= content.Length)
         {
             return new HttpResponseMessage(HttpStatusCode.RequestedRangeNotSatisfiable);
         }
 
-        var body = partial ? content[(int)from..] : content;
+        var body = partial ? content[(int)from..(int)(to + 1)] : content;
         Stream stream = new MemoryStream(body);
         if (WrapBody is not null)
         {
@@ -130,7 +143,7 @@ internal sealed class FakeHub : HttpMessageHandler
         response.Content.Headers.ContentLength = body.Length;
         if (partial)
         {
-            response.Content.Headers.ContentRange = new ContentRangeHeaderValue(from, content.Length - 1, content.Length);
+            response.Content.Headers.ContentRange = new ContentRangeHeaderValue(from, to, content.Length);
         }
 
         return response;

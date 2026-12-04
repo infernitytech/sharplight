@@ -5,8 +5,8 @@ using SlangShaderSharp;
 namespace Sharplight.Native;
 
 /// <summary>
-/// Finds the native libraries shipped next to this one (Slang). The runtime looks for them in <see cref="AppContext.BaseDirectory"/>,
-/// which in a shared library is the folder of the host's executable.
+/// Finds the native libraries shipped next to this one (Slang; NVRTC in the linux-x64 / win-x64 packages). The runtime looks for them in
+/// <see cref="AppContext.BaseDirectory"/>, which in a shared library is the folder of the host's executable.
 /// </summary>
 internal static unsafe partial class NativeLibraries
 {
@@ -44,8 +44,29 @@ internal static unsafe partial class NativeLibraries
         }
 
         bool slang = File.Exists(Path.Combine(directory, FileNames("slang-compiler")[1]));
-        return $"Sharplight library folder: {directory}; Slang next to it: {(slang ? "yes" : "no")}";
+        string text = $"Sharplight library folder: {directory}; Slang next to it: {(slang ? "yes" : "no")}";
+#if NATIVE_CUDA
+        text += $"; NVRTC next to it: {(HasNvrtc(directory) ? "yes" : "no")}";
+#endif
+        return text;
     }
+
+#if NATIVE_CUDA
+    /// <summary>
+    /// The folder the CUDA provider takes NVRTC and the floating-point headers from (<c>CudaProviderOptions.RuntimeDirectory</c>): this
+    /// library's when NVRTC lies next to it and <c>SHARPLIGHT_CUDA_RUNTIME_DIR</c> names no other one, else null (the provider's own
+    /// search: that variable, then the host's folder).
+    /// </summary>
+    public static string? CudaRuntimeDirectory
+        => string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SHARPLIGHT_CUDA_RUNTIME_DIR")) && Directory is { } directory && HasNvrtc(directory)
+            ? directory
+            : null;
+
+    /// <summary>Whether NVRTC of a supported major version lies in <paramref name="directory"/> (the names of <c>CudaLibraries</c>).</summary>
+    private static bool HasNvrtc(string directory)
+        => (OperatingSystem.IsWindows() ? (string[])["nvrtc64_130_0.dll", "nvrtc64_120_0.dll"] : ["libnvrtc.so.13", "libnvrtc.so.12"])
+            .Any(name => File.Exists(Path.Combine(directory, name)));
+#endif
 
     private static nint Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath)
     {

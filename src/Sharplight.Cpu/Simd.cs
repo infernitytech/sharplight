@@ -484,6 +484,17 @@ internal static unsafe partial class Simd
             sum = ExpShiftedNeon(x, n, shift, ref i);
         }
 
+        return i < n ? ExpShiftedTail(x, i, n, shift, sum) : sum;
+    }
+
+    /// <summary>
+    /// The scalar tail of <see cref="ExpShifted"/> (fewer values than a vector), in a method of its own: inlined after the 512- and 256-bit
+    /// <see cref="VectorExp.Exp(Vector512{float})"/>, the scalar <see cref="VectorExp.Exp(float)"/> called <c>Vec128.MultiplyAdd</c> out of
+    /// line seven times per value on Arm64 (#1443).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static float ExpShiftedTail(float* x, long i, long n, float shift, float sum)
+    {
         for (; i < n; i++)
         {
             float e = VectorExp.Exp(x[i] - shift);

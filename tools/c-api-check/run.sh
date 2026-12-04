@@ -7,7 +7,7 @@
 #   C_API_LIB=<folder>                               test this library folder (a release archive's lib/, next to its include/) instead of
 #                                                    publishing; C_API_INCLUDE=<folder> overrides the header's folder
 #   SHARPLIGHT_SMOKE_MODEL=<small GGUF chat model>   also prepare, load, cancel, chat and unload it, once per device of
-#   SHARPLIGHT_SMOKE_DEVICES="cpu vulkan"            (or SHARPLIGHT_SMOKE_DEVICE=<one>; default auto)
+#   SHARPLIGHT_SMOKE_DEVICES="cpu vulkan"            (or SHARPLIGHT_SMOKE_DEVICE=<one>; default auto; linux-x64 / win-x64 also cuda, #1120)
 #   SHARPLIGHT_SMOKE_SPEECH_MODEL=<speech GGUF>      with SHARPLIGHT_SMOKE_SPEECH_WAV=<16-bit or float WAV>: live transcriptions (#959)
 #                                                    on SHARPLIGHT_SMOKE_SPEECH_DEVICE (default auto); SHARPLIGHT_SMOKE_SPEECH_EXPECT=<word> must be in the transcript,
 #                                                    SHARPLIGHT_SMOKE_SPEECH_PACE=1 pushes in real time (0.5 = twice as fast)
@@ -33,10 +33,14 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 source tools/aot-check/publish.sh
 rid="${RID:-linux-x64}"
+# nvrtc: the CUDA runtime compiler next to the library (linux-x64 / win-x64 only, #1120).
+nvrtc=''
 case "$rid" in
     linux-bionic-*) library=libSharplight.Native.so slang='' host=smoke ;;
+    linux-x64) library=libSharplight.Native.so slang=libslang-compiler.so nvrtc=libnvrtc.so.13 host=smoke ;;
     linux-*) library=libSharplight.Native.so slang=libslang-compiler.so host=smoke ;;
     osx-*) library=libSharplight.Native.dylib slang=libslang-compiler.dylib host=smoke ;;
+    win-x64) library=Sharplight.Native.dll slang=slang-compiler.dll nvrtc=nvrtc64_130_0.dll host=smoke.exe ;;
     win-*) library=Sharplight.Native.dll slang=slang-compiler.dll host=smoke.exe ;;
     *) echo "c-api-check: unknown RID $rid" >&2; exit 1 ;;
 esac
@@ -59,6 +63,7 @@ fi
 lib="$out/lib"
 [[ -f "$lib/$library" ]] || { echo "c-api-check: $lib has no $library" >&2; exit 1; }
 [[ -z "$slang" || -f "$lib/$slang" ]] || { echo "c-api-check: $lib has no $slang" >&2; exit 1; }
+[[ -z "$nvrtc" || -f "$lib/$nvrtc" ]] || { echo "c-api-check: $lib has no $nvrtc" >&2; exit 1; }
 # A prefix that runs the host (Android: tools/android-check/bionic-run.sh), word-split.
 read -r -a exec_prefix <<< "${C_API_EXEC:-}"
 # A prebuilt Android host (C_API_HOST) has no RUNPATH to this folder: bionic's linker takes LD_LIBRARY_PATH.
@@ -135,6 +140,10 @@ for device in "${devices[@]}"; do
     else
         grep -q 'Sharplight library folder: .*; Slang next to it: no' "$out/stdout.txt" \
             || { echo "c-api-check: the library did not report its folder" >&2; exit 1; }
+    fi
+    if [[ -n "$nvrtc" ]]; then
+        grep -q 'Sharplight library folder: .*; NVRTC next to it: yes' "$out/stdout.txt" \
+            || { echo "c-api-check: the library did not find NVRTC next to itself" >&2; exit 1; }
     fi
 done
 

@@ -1,0 +1,16 @@
+Graph optimization (sharplight-ir/1): decode 708 -> 708 nodes, decode_embeddings 707 -> 707 nodes, embed 644 -> 644 nodes, classify 644 -> 644 nodes [49 ms]
+Loaded Llama-3.1-8B-Instruct (decoder, text-generation, components decoder): 292 tensors, 16.06 GB [464 ms]
+Rows per forward pass: 2048 (automatic, 22648 MiB available).
+[load] lower segment 0: 643 ms (2633 launches, 380 buffers)
+Compiling 193 / 193, 193 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 16.06 / 16.06 GB (NVIDIA GeForce RTX 4090)
+[load] upload segment 0: 3107 ms, 16.06 GB; Runtime 0.0 MiB, Activations 1190.5 MiB, Input 0.1 MiB, State 4096.0 MiB, Output 63.3 MiB
+[load] kernels segment 0: waited 0 ms for 193 kernels; slang CompileStatistics { Compiled = 0, CompileTime = 00:00:00 }; nvrtc 0 kernels 0 ms; 193 linked, 0 cubins cached, 3203 ms summed
+[load] NVIDIA GeForce RTX 4090 after compiling 'decode': 2996 MiB available, 20667 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+Compiled 'decode' for 64 sequences x 512 tokens, paged KV cache of 32768 tokens in 4050 ms
+slot 0 NVIDIA GeForce RTX 4090: 34 groups, 18.96 GiB weights+state
+1 segment(s): [0@0: 709 nodes]
+Ready (decode)
+Model 'Llama-3' loaded in 5470 ms (estimated 20897 MiB, resident 20667 MiB).
+Serving 'Llama-3' (both API, VRAM reserve per device) on http://127.0.0.1:18080
+  Llama-3 [Chat] Loaded 20.2 GiB

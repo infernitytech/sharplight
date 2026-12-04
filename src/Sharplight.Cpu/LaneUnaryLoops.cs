@@ -15,30 +15,54 @@ namespace Sharplight.Cpu;
 /// </summary>
 internal static unsafe class LaneUnaryLoops
 {
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    // One fully optimized loop per vector width: a single method with all three loops ran out of the JIT's inline budget after the 512- and
+    // 256-bit Apply (with VectorExp inlined), so the 128-bit Apply of the ELU family stayed a call per four lanes, to a callee that tiered
+    // compilation had left at Tier0 (VectorExp.Exp not inlined, every value through the stack): Elu ran ~3x slower than the exp alone on
+    // Arm64 (#1441).
     private static long Run<TOp>(float* x, float* y, long n, TOp op) where TOp : struct, ILaneUnary
     {
-        long i = 0;
         if (CpuIsa.Use512)
         {
-            for (; i + 16 <= n; i += 16)
-            {
-                op.Apply(Vector512.Load(x + i)).Store(y + i);
-            }
+            return Run512(x, y, n, op);
         }
-        else if (CpuIsa.Use256)
+
+        if (CpuIsa.Use256)
         {
-            for (; i + 8 <= n; i += 8)
-            {
-                op.Apply(Vector256.Load(x + i)).Store(y + i);
-            }
+            return Run256(x, y, n, op);
         }
-        else if (CpuIsa.Use128 && op.Has128)
+
+        return CpuIsa.Use128 && op.Has128 ? Run128(x, y, n, op) : 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static long Run512<TOp>(float* x, float* y, long n, TOp op) where TOp : struct, ILaneUnary
+    {
+        long i = 0;
+        for (; i + 16 <= n; i += 16)
         {
-            for (; i + 4 <= n; i += 4)
-            {
-                op.Apply(Vector128.Load(x + i)).Store(y + i);
-            }
+            op.Apply(Vector512.Load(x + i)).Store(y + i);
+        }
+        return i;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static long Run256<TOp>(float* x, float* y, long n, TOp op) where TOp : struct, ILaneUnary
+    {
+        long i = 0;
+        for (; i + 8 <= n; i += 8)
+        {
+            op.Apply(Vector256.Load(x + i)).Store(y + i);
+        }
+        return i;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static long Run128<TOp>(float* x, float* y, long n, TOp op) where TOp : struct, ILaneUnary
+    {
+        long i = 0;
+        for (; i + 4 <= n; i += 4)
+        {
+            op.Apply(Vector128.Load(x + i)).Store(y + i);
         }
         return i;
     }
@@ -205,6 +229,7 @@ internal static unsafe class LaneUnaryLoops
     {
         public bool Has128 => true;
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector512<float> Apply(Vector512<float> x)
         {
             var keep = inclusive ? Vector512.GreaterThanOrEqual(x, Vector512<float>.Zero) : Vector512.GreaterThan(x, Vector512<float>.Zero);
@@ -212,6 +237,7 @@ internal static unsafe class LaneUnaryLoops
             return Vector512.ConditionalSelect(keep, inclusive ? x : x * linear, neg);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector256<float> Apply(Vector256<float> x)
         {
             var keep = inclusive ? Vector256.GreaterThanOrEqual(x, Vector256<float>.Zero) : Vector256.GreaterThan(x, Vector256<float>.Zero);
@@ -219,6 +245,7 @@ internal static unsafe class LaneUnaryLoops
             return Vector256.ConditionalSelect(keep, inclusive ? x : x * linear, neg);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector128<float> Apply(Vector128<float> x)
         {
             var keep = inclusive ? Vector128.GreaterThanOrEqual(x, Vector128<float>.Zero) : Vector128.GreaterThan(x, Vector128<float>.Zero);
@@ -231,12 +258,15 @@ internal static unsafe class LaneUnaryLoops
     {
         public bool Has128 => true;
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector512<float> Apply(Vector512<float> x) => Vector512.Max(Vector512<float>.Zero, x)
             + Vector512.Min(Vector512<float>.Zero, Vector512.Create(alpha) * (VectorExp.Exp(x / alpha) - Vector512<float>.One));
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector256<float> Apply(Vector256<float> x) => Vector256.Max(Vector256<float>.Zero, x)
             + Vector256.Min(Vector256<float>.Zero, Vector256.Create(alpha) * (VectorExp.Exp(x / alpha) - Vector256<float>.One));
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector128<float> Apply(Vector128<float> x) => Vector128.Max(Vector128<float>.Zero, x)
             + Vector128.Min(Vector128<float>.Zero, Vector128.Create(alpha) * (VectorExp.Exp(x / alpha) - Vector128<float>.One));
     }

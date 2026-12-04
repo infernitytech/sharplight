@@ -17,6 +17,11 @@ namespace Sharplight.Cuda;
 /// two hazards (the Vulkan provider's barrier batches) side by side.</item>
 /// <item><c>SHARPLIGHT_CUDA_GRAPH_EDGES=0</c>: captured step graphs join every barrier batch's launches before the next batch starts,
 /// instead of giving each launch edges from the launches it conflicts with only (#603).</item>
+/// <item><c>SHARPLIGHT_CUDA_STAGED_COPIES=1</c>: where the driver cannot page-lock the mapped expert banks (no read-only registration, as
+/// driver 610 with HMM, #1427), sparse expert compilations copy the selected experts through the device's page-locked staging slots,
+/// filled by host functions off the calling thread (<c>CudaStagedCopier</c>), instead of being dropped (the CPU then computes small
+/// expert passes alone). Off by default: the fills take the CPU memory bandwidth the CPU share needs, and split decode measured slower
+/// than the CPU alone on the RTX 4090 (docs/benchmarks/1427.md).</item>
 /// <item><c>SHARPLIGHT_LOAD_TIMING=1</c>, <c>SHARPLIGHT_SUBMISSION_BUDGET_MS</c>, <c>SHARPLIGHT_CONCURRENT_WORKGROUPS</c>,
 /// <c>SHARPLIGHT_DEVICE_FORWARDING=0</c>: as for the Vulkan provider.</item>
 /// </list>
@@ -49,6 +54,9 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_CUDA_SYNC=1</c>.</summary>
     public static bool SyncEachLaunch { get; } = IsSet("SHARPLIGHT_CUDA_SYNC");
+
+    /// <summary><c>SHARPLIGHT_CUDA_STAGED_COPIES</c> (default off).</summary>
+    public static bool StagedCopies { get; } = IsSet("SHARPLIGHT_CUDA_STAGED_COPIES");
 
     public static bool LoadTiming { get; } = FeatureToggles.ReadBool("SHARPLIGHT_LOAD_TIMING") == true;
 

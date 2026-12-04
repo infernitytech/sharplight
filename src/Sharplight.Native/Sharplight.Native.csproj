@@ -14,6 +14,13 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <PublishDocumentationFiles>false</PublishDocumentationFiles>
     <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
+    <!-- The CUDA provider (#1120): linux-x64 and win-x64 only (NVIDIA has no driver for macOS, Windows on ARM or Android; linux-arm64 is
+         left out of the C API packages for now). A build without a runtime identifier takes it on x64 Linux / Windows, so the solution
+         compiles that code; -p:NativeCuda=false leaves it out everywhere. -->
+    <NativeCuda Condition="'$(NativeCuda)' == '' And ('$(RuntimeIdentifier)' == 'linux-x64' Or '$(RuntimeIdentifier)' == 'win-x64')">true</NativeCuda>
+    <NativeCuda Condition="'$(NativeCuda)' == '' And '$(RuntimeIdentifier)' == '' And '$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)' == 'X64' And !$([MSBuild]::IsOSPlatform('OSX'))">true</NativeCuda>
+    <NativeCuda Condition="'$(NativeCuda)' == ''">false</NativeCuda>
+    <DefineConstants Condition="'$(NativeCuda)' == 'true'">$(DefineConstants);NATIVE_CUDA</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
@@ -24,6 +31,14 @@
     <ProjectReference Include="../Sharplight.Vulkan/Sharplight.Vulkan.csproj" />
     <ProjectReference Include="../Sharplight.Cpu/Sharplight.Cpu.csproj" />
     <None Include="include/sharplight.h" CopyToPublishDirectory="PreserveNewest" Link="include/sharplight.h" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(NativeCuda)' == 'true'">
+    <ProjectReference Include="../Sharplight.Cuda/Sharplight.Cuda.csproj" />
+    <!-- NVRTC and the floating-point headers next to the library (packaging/c-api/package.sh ships them). The SDK does not pass -r <rid>
+         on to the RID-agnostic project, so the target runtime goes as CudaTargetRid: without it a build machine without an NVIDIA driver
+         (CI) would fetch nothing. -->
+    <ProjectReference Include="../Sharplight.Cuda.Runtime/Sharplight.Cuda.Runtime.csproj" ReferenceOutputAssembly="false"
+                      AdditionalProperties="CudaTargetRid=$(RuntimeIdentifier)" />
   </ItemGroup>
   <!--
     Android (linux-bionic-*, #708): the exports carry the version V1.0, and bionic's linker resolves a host's version requirement by the

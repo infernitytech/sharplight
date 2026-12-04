@@ -1,0 +1,4 @@
+12:29:22 gap gap_qwen_vllm_triton vllm qwen3-8b-fp8 try 1
+rc=0
+foreign mean max secs: 0.0 0 44
+ALLDONE
