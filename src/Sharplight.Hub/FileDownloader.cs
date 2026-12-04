@@ -3,8 +3,9 @@ using Microsoft.Extensions.Logging;
 namespace Sharplight.Hub;
 
 /// <summary>
-/// Downloads large files reliably: writes to <c>.partial</c> files, resumes them with HTTP range requests (also across process
-/// restarts), retries transient failures and stalled transfers with exponential backoff, verifies the size and checksum
+/// Downloads large files reliably: writes to <c>.partial</c> files, fetches files larger than
+/// <see cref="HubClientOptions.DownloadSegmentSize"/> in segments over <see cref="HubClientOptions.DownloadConnections"/> concurrent
+/// range requests, resumes interrupted downloads with HTTP range requests (also across process restarts), retries transient failures and stalled transfers with exponential backoff, verifies the size and checksum
 /// (SHA-256 for LFS files, the git blob id otherwise) and only then renames the file into place. Thread safe; one instance can
 /// download several files at once as long as their destinations differ.
 /// </summary>
@@ -45,6 +46,26 @@ public sealed class FileDownloader
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(request.DestinationPath))!);
+        if (SegmentedTransfer.Applies(request, _options))
+        {
+            try
+            {
+                var segmented = new SegmentedTransfer(_http, _options, request, progress, logger);
+                await using (segmented.ConfigureAwait(false))
+                {
+                    await segmented.RunAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                File.Move(request.PartialPath, request.DestinationPath, overwrite: true);
+                return;
+            }
+            catch (RangesNotSupportedException)
+            {
+                logger?.LogInformation("{Name}: the server ignores byte ranges; downloading over a single connection", name);
+                SegmentedTransfer.Delete(request.PartialPath);
+            }
+        }
+
         var transfer = new FileTransfer(_http, _options, request, progress, logger);
         await using (transfer.ConfigureAwait(false))
         {
