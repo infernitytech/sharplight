@@ -1,5 +1,6 @@
 # name	engine	chosen pass	geomean pass 1	geomean pass 2	geomean pass 3
 # e4b sharplight-* rows: re-measured after #1317 (main e628d6cb6), two passes post1317-a / post1317-b (geomean pass a, pass b); the pre-#1317 files are in pre-1317/
+# e4b-nvfp4 sharplight-vulkan: re-measured after #1325 (#1343, main fc0b3a231), two passes s1343-pass1 / s1343-pass2; the #1317-era files are in pre-1325/
 qwen27b-fp8	sharplight-cuda	pass1b	549.06	550.59	549.75
 qwen27b-fp8	sharplight-vulkan	pass1	435.21	0.00	434.41
 qwen27b-fp8	vllm	pass2	512.07	540.03	540.58
@@ -24,7 +25,7 @@ qwen27b-w4a16	vllm	pass2	528.47	0.00	531.14
 e4b-fp8	sharplight-cuda	post1317-a	3058.18	3027.68
 e4b-fp8	sharplight-vulkan	post1317-a	2397.96	2380.55
 e4b-nvfp4	sharplight-cuda	post1317-a	3322.47	3320.97
-e4b-nvfp4	sharplight-vulkan	post1317-b	1099.20	1100.19
+e4b-nvfp4	sharplight-vulkan	s1343-pass1	2591.78	2583.16
 e4b-nvfp4-gguf	sharplight-cuda	post1317-a	2963.57	2958.89
 e4b-nvfp4-gguf	sharplight-vulkan	post1317-b	2314.47	2316.23
 e4b-q4_k_m	sharplight-cuda	post1317-a	2922.49	2857.08
