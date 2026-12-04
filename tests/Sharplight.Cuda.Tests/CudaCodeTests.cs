@@ -652,9 +652,10 @@ public sealed class CudaCodeTests
 
     /// <summary>
     /// <see cref="NativeMoeGemmMatchesTheCpu"/> on Q4Z_G128 experts (GPTQ / AWQ int4 with zero points, #1447): the fused gate / up halves
-    /// with bias rows and the biased down product (K = 640 and 384: five and three 128-value groups, the 640 outputs of the down product
-    /// a partial column tile), and the separate gate / up matrices of Qwen3-MoE checkpoints without biases. The generated grouped GEMMs
-    /// (gemm_cm2, the skinny GEMM up to 12 items per expert) decode the same halves.
+    /// with bias rows and the biased down product (K = 640 and 384: five and three 128-value groups, so the K steps alternate between
+    /// the two slots of the d / z ring), and the separate gate / up matrices of Qwen3-MoE checkpoints without biases. 16 tokens: 8 items
+    /// per expert (32-row tiles), 40 and more: 64-row tiles. The generated grouped GEMMs (gemm_cm2, the skinny GEMM up to 12 items per
+    /// expert) decode the same halves.
     /// </summary>
     [Theory]
     [InlineData(16, false)]

@@ -1205,7 +1205,10 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private (int Columns, int Stages, int MinBlocks, bool Table) NativeMoeConfig(long n, bool dual, int tileRows, bool q4z)
     {
-        int columns = DiagnosticSwitches.NativeMoeColumns ?? NativeMoeTileColumns(n, dual);
+        // Q4Z_G128: 128 weight rows (its dual tiles take them anyway where two blocks fit). RTX 4090, Qwen3-30B-A3B-GPTQ-Int4 (#1447):
+        // down projection 256 → 128 rows, decode steps at 16 / 32 / 64 sequences 11.56 / 15.83 / 20.33 → 11.32 / 15.42 / 19.88 ms,
+        // prefill 2,048 / 8,192 tokens 18,040 / 14,180 → 18,930 / 14,700 tok/s.
+        int columns = DiagnosticSwitches.NativeMoeColumns ?? (q4z ? 128 : NativeMoeTileColumns(n, dual));
         bool TwoFit(int width, int stages = 3, int staticShared = NativeMoeStaticShared)
             => 2 * (NativeMoeStageBytes(width, dual, q4z, tileRows) * (long)stages + (q4z ? NativeMoeExtraShared(width, true, false) : staticShared) + 1024)
                <= _opt.MaxSharedMemory + 1024;
