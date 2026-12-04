@@ -2693,6 +2693,16 @@ static void check_vision_arguments(sharplight_engine *engine, const char *header
     point.positive = 1;
     prompt.points = NULL;
     EXPECT(sharplight_model_segment_image(model, &image, &prompt, NULL, &segmented, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    prompt.points = &point;
+    sharplight_segmentation_image *encoded = (sharplight_segmentation_image *)1;
+    EXPECT(sharplight_model_encode_image(model, &image, NULL, &encoded, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(encoded == NULL);
+    EXPECT(sharplight_model_encode_image(model, &image, NULL, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_segmentation_image_segment(NULL, &prompt, NULL, &segmented, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    CHECK(segmented == NULL);
+    int32_t encoded_width, encoded_height;
+    EXPECT(sharplight_segmentation_image_size(NULL, &encoded_width, &encoded_height, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_segmentation_image_destroy(NULL, &error), SHARPLIGHT_OK);
 
     sharplight_semantic_result *semantic = (sharplight_semantic_result *)1;
     EXPECT(sharplight_model_segment_semantic(model, &image, NULL, &semantic, &error), SHARPLIGHT_ERROR_INVALID_STATE);
@@ -2917,8 +2927,54 @@ static void check_segmentation(sharplight_engine *engine, const char *path, cons
     EXPECT(sharplight_model_segment_image(model, &image, &prompt, &options, &result, &error), SHARPLIGHT_OK);
     printf("segmentation with a box: %zu mask(s)\n", result->mask_count);
     CHECK(result->mask_count == 1);
-    sharplight_free(result);
+    sharplight_segmentation_result *box = result;
+
+    /* Encode once, prompt many times (#1499): the same masks as the one-call function, the prompts without the image encoder. */
+    sharplight_segmentation_image *encoded;
+    double started = now_ms();
+    EXPECT(sharplight_model_encode_image(model, &image, NULL, &encoded, &error), SHARPLIGHT_OK);
+    double encode_ms = now_ms() - started;
+    int32_t width, height;
+    EXPECT(sharplight_segmentation_image_size(encoded, &width, &height, &error), SHARPLIGHT_OK);
+    CHECK(width == picture->width && height == picture->height);
+    EXPECT(sharplight_segmentation_image_size(encoded, NULL, &height, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    sharplight_segmentation_result *again;
+    EXPECT(sharplight_segmentation_image_segment(encoded, &prompt, &options, &again, &error), SHARPLIGHT_OK);
+    CHECK(again->struct_size == sizeof(sharplight_segmentation_result) && again->mask_count == 1);
+    const sharplight_segment_mask *one = sharplight_segment_mask_at(box, 0), *two = sharplight_segment_mask_at(again, 0);
+    CHECK(one->area == two->area && fabsf(one->score - two->score) < 1e-4f && fabsf(box->object_score - again->object_score) < 1e-3f);
+    CHECK(memcmp(one->mask.pixels, two->mask.pixels, (size_t)width * (size_t)height) == 0);
+    sharplight_free(again);
+    sharplight_free(box);
+    prompt.flags = 0;
+    double prompts_ms = 0;
+    for (int click = 0; click < 3; click++) {
+        point.x = picture->width * (0.3f + 0.2f * (float)click);
+        started = now_ms();
+        EXPECT(sharplight_segmentation_image_segment(encoded, &prompt, NULL, &again, &error), SHARPLIGHT_OK);
+        prompts_ms += now_ms() - started;
+        CHECK(again->mask_count > 0);
+        sharplight_free(again);
+    }
+    printf("segmentation: image encoded in %.0f ms, 3 point prompts on it in %.0f ms (%.1f ms each)\n", encode_ms, prompts_ms, prompts_ms / 3);
+    sharplight_segment_prompt empty = SHARPLIGHT_SEGMENT_PROMPT_INIT;
+    EXPECT(sharplight_segmentation_image_segment(encoded, &empty, NULL, &again, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    /* An unload invalidates the handle (also after a reload); destroying it still works. */
+    EXPECT(sharplight_model_unload(model, 0, &error), SHARPLIGHT_OK);
+    again = (sharplight_segmentation_result *)1;
+    EXPECT(sharplight_segmentation_image_segment(encoded, &prompt, NULL, &again, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(again == NULL);
+    EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_segmentation_image_segment(encoded, &prompt, NULL, &again, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    EXPECT(sharplight_segmentation_image_size(encoded, &width, &height, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    EXPECT(sharplight_segmentation_image_destroy(encoded, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_segmentation_image_segment(encoded, &prompt, NULL, &again, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    /* One left over: destroying the model invalidates it, destroying the engine releases it (the engine is destroyed at the end). */
+    EXPECT(sharplight_model_encode_image(model, &image, NULL, &encoded, &error), SHARPLIGHT_OK);
     EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_segmentation_image_segment(encoded, &prompt, NULL, &again, &error), SHARPLIGHT_ERROR_INVALID_STATE);
 }
 
 static void check_semantic(sharplight_engine *engine, const char *path, const test_image *picture) {

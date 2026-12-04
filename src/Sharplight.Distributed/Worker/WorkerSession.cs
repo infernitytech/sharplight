@@ -52,26 +52,35 @@ internal sealed class WorkerSession : IDisposable
             {
                 var frame = _connection.Receive();
                 Volatile.Write(ref _lastReceived, Stopwatch.GetTimestamp());
-                switch (frame.Kind)
+                if (frame.Kind is FrameKind.Ping or FrameKind.Abort or FrameKind.MemoryRequest or FrameKind.SupportsRequest or FrameKind.FeatureToggles)
                 {
-                    case FrameKind.Ping:
-                        Send(FrameKind.Pong, frame.RequestId, []);
-                        break;
-                    case FrameKind.Abort:
-                        Abort();
-                        break;
-                    case FrameKind.MemoryRequest:
-                        Answer(frame, _ => Memory());
-                        break;
-                    case FrameKind.SupportsRequest:
-                        Answer(frame, Supports);
-                        break;
-                    case FrameKind.FeatureToggles:
-                        Answer(frame, ApplyFeatureToggles);
-                        break;
-                    default:
-                        Enqueue(frame);
-                        break;
+                    // Answered here; the frame's buffer goes back to the pool at once (#1516).
+                    using (frame)
+                    {
+                        switch (frame.Kind)
+                        {
+                            case FrameKind.Ping:
+                                Send(FrameKind.Pong, frame.RequestId, []);
+                                break;
+                            case FrameKind.Abort:
+                                Abort();
+                                break;
+                            case FrameKind.MemoryRequest:
+                                Answer(frame, _ => Memory());
+                                break;
+                            case FrameKind.SupportsRequest:
+                                Answer(frame, Supports);
+                                break;
+                            default:
+                                Answer(frame, ApplyFeatureToggles);
+                                break;
+                        }
+                    }
+                }
+                else
+                {
+                    // The lane owns the frame from here and disposes it once the request ran.
+                    Enqueue(frame);
                 }
             }
         }
@@ -121,12 +130,13 @@ internal sealed class WorkerSession : IDisposable
         {
             if (_lanesClosed)
             {
+                frame.Dispose();
                 return;
             }
 
             if (!_lanes.TryGetValue(key, out var lane))
             {
-                lane = new Lane();
+                lane = new Lane(_connection.Pool);
                 _lanes[key] = lane;
                 var thread = new Thread(() => Serve(lane)) { IsBackground = true, Name = $"sharplight-worker {_connection.RemoteName} #{key}" };
                 _laneThreads.Add(thread);
@@ -148,7 +158,7 @@ internal sealed class WorkerSession : IDisposable
     {
         foreach (var request in lane.Requests.GetConsumingEnumerable())
         {
-            var frame = request.Frame;
+            using var frame = request.Frame;
             lane.Received = request.Received;
             if (frame.Kind == FrameKind.Release)
             {
@@ -175,6 +185,7 @@ internal sealed class WorkerSession : IDisposable
             });
         }
 
+        lane.Dispose();
         lock (_lanes)
         {
             _laneThreads.Remove(Thread.CurrentThread);
@@ -203,13 +214,26 @@ internal sealed class WorkerSession : IDisposable
         }
     }
 
-    /// <summary>Runs a request handler and sends its reply, or the error.</summary>
+    /// <summary>
+    /// Runs a request handler and sends its reply, or the error. A reply writer the handler made for this reply is disposed after the send;
+    /// a lane's reused writer (<see cref="PayloadWriter.Reused"/>) is kept.
+    /// </summary>
     private void Answer(Frame frame, Func<PayloadReader, (FrameKind Kind, PayloadWriter? Payload)> handler)
     {
         try
         {
             var (kind, payload) = handler(new PayloadReader(frame.Payload));
-            Send(kind, frame.RequestId, payload is null ? [] : payload.WrittenSpan);
+            try
+            {
+                Send(kind, frame.RequestId, payload is null ? [] : payload.WrittenSpan);
+            }
+            finally
+            {
+                if (payload is { Reused: false })
+                {
+                    payload.Dispose();
+                }
+            }
         }
         catch (Exception e)
         {
@@ -228,13 +252,14 @@ internal sealed class WorkerSession : IDisposable
             _worker.Log($"request from {_connection.RemoteName} failed: {message}");
         }
 
-        Send(FrameKind.Error, requestId, new PayloadWriter().Byte(kind).String(message).WrittenSpan);
+        using var w = new PayloadWriter(pool: _connection.Pool).Byte(kind).String(message);
+        Send(FrameKind.Error, requestId, w.WrittenSpan);
     }
 
     private (FrameKind, PayloadWriter?) Memory()
     {
         var devices = _worker.Describe();
-        var w = new PayloadWriter().Int32(devices.Count);
+        var w = new PayloadWriter(pool: _connection.Pool).Int32(devices.Count);
         foreach (var d in devices)
         {
             w.Int64(d.TotalMemory).Int64(d.AvailableMemory);
@@ -250,7 +275,7 @@ internal sealed class WorkerSession : IDisposable
         var options = _worker.Options;
         var unsupported = options.Devices.Select(d => d.Device.Supports(node)).FirstOrDefault(s => !s.IsSupported);
         bool fallback = options.Fallback is { } f && f.Device.Supports(node).IsSupported;
-        var w = new PayloadWriter().Bool(unsupported.Reason is null || fallback);
+        var w = new PayloadWriter(pool: _connection.Pool).Bool(unsupported.Reason is null || fallback);
         w.String(unsupported.Reason ?? "");
         return (FrameKind.SupportsReply, w);
     }
@@ -323,7 +348,7 @@ internal sealed class WorkerSession : IDisposable
 
         _worker.Log($"compiled {graph.Name} ({graph.Nodes.Count} nodes, {model.ResidentMemoryBytes / (1024.0 * 1024 * 1024):F2} GiB) for {_connection.RemoteName} "
             + $"in {stopwatch.ElapsedMilliseconds} ms\n{model.Plan.Describe()}");
-        return (FrameKind.CompileReply, new PayloadWriter().UInt32(handle).Int64(model.ResidentMemoryBytes).Bool(model.CanCopyStateRows));
+        return (FrameKind.CompileReply, new PayloadWriter(pool: _connection.Pool).UInt32(handle).Int64(model.ResidentMemoryBytes).Bool(model.CanCopyStateRows));
     }
 
     private (FrameKind, PayloadWriter?) Run(Lane lane, PayloadReader r)
@@ -356,8 +381,8 @@ internal sealed class WorkerSession : IDisposable
         {
             foreach (var (input, tag) in segment.ForwardedInputs)
             {
-                var data = _worker.Mailbox.Take(tag, sequence, timeout, abort);
-                SetInput(lane, segment, input, data);
+                using var value = _worker.Mailbox.Take(tag, sequence, timeout, abort);
+                SetInput(lane, segment, input, value.Data.Span);
             }
 
             var started = Stopwatch.GetTimestamp();
@@ -372,26 +397,7 @@ internal sealed class WorkerSession : IDisposable
             }
 
             segment.Model.Run(p);
-            byte[]? forwarded = null;
-            int forwardedOutput = -1;
-            foreach (var (output, endpoint, tag) in segment.Forwards)
-            {
-                if (output != forwardedOutput)
-                {
-                    forwarded = new byte[WireBytes(segment, output)];
-                    ReadOutput(lane, segment, output, forwarded);
-                    forwardedOutput = output;
-                }
-
-                if (endpoint.Length == 0)
-                {
-                    _worker.Mailbox.Post(tag, sequence, forwarded, null, source: null);
-                }
-                else
-                {
-                    _worker.Links.Send(endpoint, tag, sequence, forwarded!, null);
-                }
-            }
+            Forward(lane, segment, sequence);
 
             // The reply is built in place: the outputs are read straight into it.
             var w = lane.Reply;
@@ -416,7 +422,7 @@ internal sealed class WorkerSession : IDisposable
                 {
                     if (endpoint.Length == 0)
                     {
-                        _worker.Mailbox.Post(tag, sequence, null, e.Message, source: null);
+                        _worker.Mailbox.Post(tag, sequence, default, null, e.Message, source: null);
                     }
                     else
                     {
@@ -485,7 +491,7 @@ internal sealed class WorkerSession : IDisposable
         int input = r.Int32();
         long tag = _worker.Mailbox.Register();
         segment.ForwardedInputs.Add((input, tag));
-        return (FrameKind.ForwardedInputReply, new PayloadWriter().Int64(tag));
+        return (FrameKind.ForwardedInputReply, new PayloadWriter(pool: _connection.Pool).Int64(tag));
     }
 
     private HostedSegment Segment(uint handle)
@@ -540,9 +546,58 @@ internal sealed class WorkerSession : IDisposable
         }
     }
 
+    /// <summary>
+    /// Sends this execution's forwarded outputs to the neighbours: each output is read once into a pooled buffer (#1516). Links copy it into
+    /// their frames; a consumer on this worker takes the buffer over through the mailbox (the last one of an output without a copy).
+    /// </summary>
+    private void Forward(Lane lane, HostedSegment segment, long sequence)
+    {
+        var forwards = segment.Forwards;
+        var pool = _connection.Pool;
+        PooledBuffer<byte>? forwarded = null;
+        int forwardedOutput = -1;
+        try
+        {
+            for (int f = 0; f < forwards.Count; f++)
+            {
+                var (output, endpoint, tag) = forwards[f];
+                if (forwarded is null || output != forwardedOutput)
+                {
+                    forwarded?.Dispose();
+                    forwarded = pool.Rent<byte>(WireBytes(segment, output));
+                    ReadOutput(lane, segment, output, forwarded.Span);
+                    forwardedOutput = output;
+                }
+
+                if (endpoint.Length == 0)
+                {
+                    bool lastUse = f + 1 == forwards.Count || forwards[f + 1].Output != output;
+                    var value = lastUse ? forwarded : pool.RentCopy<byte>(forwarded.Span);
+                    if (lastUse)
+                    {
+                        forwarded = null;
+                    }
+
+                    _worker.Mailbox.Post(tag, sequence, value.Memory, value, null, source: null);
+                }
+                else
+                {
+                    _worker.Links.Send(endpoint, tag, sequence, forwarded.Span, null);
+                }
+            }
+        }
+        finally
+        {
+            forwarded?.Dispose();
+        }
+    }
+
     private Sharplight.Graph.ComputeGraph ReadGraph(ReadOnlyMemory<byte> blob, out IReadOnlyList<string> outputNames)
     {
-        using var stream = new MemoryStream(blob.ToArray(), writable: false);
+        // The blob is a view of the request's payload, read before the request's frame is released: no copy.
+        using var stream = System.Runtime.InteropServices.MemoryMarshal.TryGetArray(blob, out var segment)
+            ? new MemoryStream(segment.Array!, segment.Offset, segment.Count, writable: false)
+            : new MemoryStream(blob.ToArray(), writable: false);
         using var reader = new BinaryReader(stream, Encoding.UTF8);
         try
         {
@@ -632,15 +687,15 @@ internal sealed class WorkerSession : IDisposable
     /// <summary>A request queued on a lane: the frame, its number in arrival order (for aborts) and when it arrived.</summary>
     private readonly record struct Request(Frame Frame, long Index, long Received);
 
-    /// <summary>The ordered requests of one compiled segment (or of the compilations) and the buffers its thread reuses.</summary>
-    private sealed class Lane
+    /// <summary>The ordered requests of one compiled segment (or of the compilations) and the pooled buffers its thread reuses.</summary>
+    private sealed class Lane(BufferPool pool) : IDisposable
     {
-        private byte[] _scratch = [];
+        private PooledBuffer<byte>? _scratch;
 
         public BlockingCollection<Request> Requests { get; } = new();
 
-        /// <summary>The execution reply, built in place.</summary>
-        public PayloadWriter Reply { get; } = new(64 << 10);
+        /// <summary>The execution reply, built in place and reused (kept by <see cref="Answer"/>).</summary>
+        public PayloadWriter Reply { get; } = new(64 << 10, pool) { Reused = true };
 
         /// <summary>When the request the lane handles arrived (the time it queued behind earlier work counts as waiting).</summary>
         public long Received { get; set; }
@@ -648,12 +703,23 @@ internal sealed class WorkerSession : IDisposable
         /// <summary>The lane's buffer for widened values (valid until the next call).</summary>
         public Span<byte> Scratch(int length)
         {
-            if (_scratch.Length < length)
+            if (_scratch is null || _scratch.Length < length)
             {
-                _scratch = new byte[Math.Max(length, _scratch.Length * 2)];
+                int capacity = Math.Max(length, (_scratch?.Length ?? 0) * 2);
+                _scratch?.Dispose();
+                _scratch = null;
+                _scratch = pool.Rent<byte>(capacity);
             }
 
-            return _scratch.AsSpan(0, length);
+            return _scratch.Span[..length];
+        }
+
+        /// <summary>Returns the lane's buffers to the pool (its thread ended).</summary>
+        public void Dispose()
+        {
+            Reply.Dispose();
+            _scratch?.Dispose();
+            _scratch = null;
         }
     }
 }

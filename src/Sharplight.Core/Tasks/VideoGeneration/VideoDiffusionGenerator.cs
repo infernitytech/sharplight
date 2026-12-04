@@ -187,6 +187,34 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Compile-only (#1474): compiles the text encoders and the (first) denoiser at the model's default size and frame count and runs
+    /// nothing through them: a denoising run is far too long for a load. The VAE decoders (whole-video, causal or tiled, chosen per
+    /// request), the image encoders of image-to-video, the second expert of two-expert models and graphs for other sizes or frame counts
+    /// still compile on the request that needs them. Models that hold one stage at a time (they barely fit the device) compile only the
+    /// text encoders, the first stage of a request.
+    /// </remarks>
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return BackgroundCompute.RunAsync(() =>
+        {
+            Compiled(ModelComponentRoles.TextEncoder, VideoDiffusionGraphs.TextEncode, null, cancellationToken);
+            if (_secondTokenizer is not null)
+            {
+                Compiled(DiffusionGraphs.SecondTextEncoderRole, DiffusionGraphs.TextEncode2, null, cancellationToken);
+            }
+
+            if (!_holdOneStage)
+            {
+                Compiled(ModelComponentRoles.Transformer, VideoDiffusionGraphs.Denoise, null, cancellationToken);
+            }
+
+            return true;
+        }, cancellationToken);
+    }
+
+    /// <inheritdoc/>
     public async Task<VideoGenerationResult> GenerateAsync(VideoGenerationRequest request, VideoGenerationOptions? options = null,
         CancellationToken cancellationToken = default)
     {

@@ -74,7 +74,7 @@ public sealed class RemoteComputeDevice : IComputeDevice
     /// <exception cref="SegmentWorkerException">The worker does not answer.</exception>
     public DeviceMemoryInfo GetMemoryInfo()
     {
-        var reply = _connection.Call(FrameKind.MemoryRequest, [], Options.ExecuteTimeout);
+        using var reply = _connection.Call(FrameKind.MemoryRequest, [], Options.ExecuteTimeout);
         var r = new PayloadReader(reply.Payload);
         int count = r.Count();
         long total = 0;
@@ -116,7 +116,7 @@ public sealed class RemoteComputeDevice : IComputeDevice
             SegmentCodec.Write(bw, segment);
         }
 
-        var w = new PayloadWriter((int)blob.Length + 1024);
+        using var w = new PayloadWriter((int)blob.Length + 1024, _connection.Pool);
         CompileOptionsCodec.Write(w, options);
         w.Byte((byte)verification).String(fingerprint);
         var precision = Options.ResolvedBoundaryPrecision;
@@ -135,6 +135,7 @@ public sealed class RemoteComputeDevice : IComputeDevice
             throw pipeline.Fail(e);
         }
 
+        using var owner = reply;
         var r = new PayloadReader(reply.Payload);
         uint handle = r.UInt32();
         long bytes = r.Int64();
@@ -213,7 +214,7 @@ public sealed class RemoteComputeDevice : IComputeDevice
         }
 
         _connection.SendFeatureToggles();
-        var reply = _connection.Call(FrameKind.SupportsRequest, blob.GetBuffer().AsSpan(0, (int)blob.Length), Options.ExecuteTimeout);
+        using var reply = _connection.Call(FrameKind.SupportsRequest, blob.GetBuffer().AsSpan(0, (int)blob.Length), Options.ExecuteTimeout);
         var r = new PayloadReader(reply.Payload);
         return r.Bool() ? OpSupport.Yes : OpSupport.No(r.String());
     }
