@@ -102,10 +102,10 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
             switch (name)
             {
                 case "logit_scale_a":
-                    collector.Add(HfTransforms.ToF32(info, "logit_scale_audio", new Shape(1)));
+                    collector.Add(WeightValues.ToF32(info, "logit_scale_audio", new Shape(1)));
                     continue;
                 case "logit_scale_t":
-                    collector.Add(HfTransforms.ToF32(info, "logit_scale_text", new Shape(1)));
+                    collector.Add(WeightValues.ToF32(info, "logit_scale_text", new Shape(1)));
                     continue;
                 case AudioPrefix + "batch_norm.weight":
                     foreach (var folded in FoldBatchNorm(tensors, eps))
@@ -120,13 +120,13 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
                     collector.Add(info.As("audio.patch_embed.weight", new Shape(embed, info.Shape.Elements() / embed)));
                     continue;
                 case AudioPrefix + "patch_embed.proj.bias":
-                    collector.Add(HfTransforms.Plain(info, "audio.patch_embed.bias"));
+                    collector.Add(WeightTransforms.Plain(info, "audio.patch_embed.bias"));
                     continue;
                 case AudioPrefix + "patch_embed.mel_conv2d.weight":
                     collector.Add(info.As("audio.fusion.mel_conv.weight", new Shape(embed, info.Shape.Elements() / embed)));
                     continue;
                 case AudioPrefix + "patch_embed.mel_conv2d.bias":
-                    collector.Add(HfTransforms.Plain(info, "audio.fusion.mel_conv.bias"));
+                    collector.Add(WeightTransforms.Plain(info, "audio.fusion.mel_conv.bias"));
                     continue;
                 case var _ when name.StartsWith(FusionPrefix, StringComparison.Ordinal):
                     if (FusionConvolution().Match(name[FusionPrefix.Length..]) is not { Success: true } conv)
@@ -147,10 +147,10 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
                     collector.Add(info.As("text.token_embedding.weight"));
                     continue;
                 case "text_model.embeddings.position_embeddings.weight":
-                    collector.Add(HfTransforms.ToF32(info, "text.position_embedding.weight"));
+                    collector.Add(WeightValues.ToF32(info, "text.position_embedding.weight"));
                     continue;
                 case "text_model.embeddings.token_type_embeddings.weight":
-                    collector.Add(HfTransforms.ToF32(info, "text.token_type_embedding.weight"));
+                    collector.Add(WeightValues.ToF32(info, "text.token_type_embedding.weight"));
                     continue;
                 case var _ when name.EndsWith("embeddings.position_ids", StringComparison.Ordinal) || name.EndsWith("embeddings.token_type_ids", StringComparison.Ordinal)
                     || name.EndsWith("relative_position_index", StringComparison.Ordinal):
@@ -164,7 +164,7 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(mapped.EndsWith("relative_bias", StringComparison.Ordinal) ? HfTransforms.ToF32(info, mapped) : info.Shape.Rank <= 1 ? HfTransforms.Plain(info, mapped) : info.As(mapped));
+            collector.Add(mapped.EndsWith("relative_bias", StringComparison.Ordinal) ? WeightValues.ToF32(info, mapped) : info.Shape.Rank <= 1 ? WeightTransforms.Plain(info, mapped) : info.As(mapped));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);
@@ -285,8 +285,8 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
         float[] Scale() => scale ??= Compute();
         float[] Compute()
         {
-            var g = HfTransforms.DecodeF32(gamma);
-            var v = HfTransforms.DecodeF32(variance);
+            var g = WeightValues.ReadFloats(gamma);
+            var v = WeightValues.ReadFloats(variance);
             var result = new float[g.Length];
             for (int i = 0; i < g.Length; i++)
             {
@@ -296,19 +296,19 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
             return result;
         }
 
-        yield return WeightInfo.Derived("audio.batch_norm.scale", DataType.F32, shape, () => HfTransforms.EncodeF32(Scale()));
+        yield return WeightInfo.Derived("audio.batch_norm.scale", DataType.F32, shape, () => WeightValues.ToBytes(Scale()));
         yield return WeightInfo.Derived("audio.batch_norm.shift", DataType.F32, shape, () =>
         {
             var s = Scale();
-            var b = HfTransforms.DecodeF32(beta);
-            var m = HfTransforms.DecodeF32(mean);
+            var b = WeightValues.ReadFloats(beta);
+            var m = WeightValues.ReadFloats(mean);
             var result = new float[s.Length];
             for (int i = 0; i < s.Length; i++)
             {
                 result[i] = b[i] - (m[i] * s[i]);
             }
 
-            return HfTransforms.EncodeF32(result);
+            return WeightValues.ToBytes(result);
         });
     }
 
@@ -334,8 +334,8 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
         float[] Scale() => scale ??= Compute();
         float[] Compute()
         {
-            var g = HfTransforms.DecodeF32(gamma);
-            var v = HfTransforms.DecodeF32(variance);
+            var g = WeightValues.ReadFloats(gamma);
+            var v = WeightValues.ReadFloats(variance);
             var result = new float[g.Length];
             for (int i = 0; i < g.Length; i++)
             {
@@ -348,7 +348,7 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
         yield return WeightInfo.Derived(target + "weight", DataType.F32, new Shape(outputs, inputs), () =>
         {
             var s = Scale();
-            var w = HfTransforms.DecodeF32(weight);
+            var w = WeightValues.ReadFloats(weight);
             for (int o = 0; o < outputs; o++)
             {
                 for (int i = 0; i < inputs; i++)
@@ -357,21 +357,21 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
                 }
             }
 
-            return HfTransforms.EncodeF32(w);
+            return WeightValues.ToBytes(w);
         });
         yield return WeightInfo.Derived(target + "bias", DataType.F32, new Shape(outputs), () =>
         {
             var s = Scale();
-            var b = HfTransforms.DecodeF32(bias);
-            var m = HfTransforms.DecodeF32(mean);
-            var t = HfTransforms.DecodeF32(beta);
+            var b = WeightValues.ReadFloats(bias);
+            var m = WeightValues.ReadFloats(mean);
+            var t = WeightValues.ReadFloats(beta);
             var result = new float[outputs];
             for (int o = 0; o < outputs; o++)
             {
                 result[o] = ((b[o] - m[o]) * s[o]) + t[o];
             }
 
-            return HfTransforms.EncodeF32(result);
+            return WeightValues.ToBytes(result);
         });
     }
 

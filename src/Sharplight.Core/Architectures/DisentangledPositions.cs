@@ -186,8 +186,8 @@ internal sealed class DisentangledPositions
         weights[name] = WeightInfo.Derived(name, DataType.F32, new Shape(_heads, rows, _headDim), () =>
         {
             var e = _embeddings.Value;
-            var w = WeightConversions.ReadFloats(weight);
-            var bv = bias is null ? null : WeightConversions.ReadFloats(bias);
+            var w = WeightValues.ReadFloats(weight);
+            var bv = bias is null ? null : WeightValues.ReadFloats(bias);
             var result = new float[_heads * rows * _headDim];
             Parallel.For(0, rows, r =>
             {
@@ -211,15 +211,15 @@ internal sealed class DisentangledPositions
     private float[] NormedEmbeddings()
     {
         int rows = 2 * Span;
-        var all = WeightConversions.ReadFloats(_src.Weight("relative_embedding.weight")!);
+        var all = WeightValues.ReadFloats(_src.Weight("relative_embedding.weight")!);
         var e = all.AsSpan(0, rows * _hidden).ToArray();
         if (_src.Weight("relative_embedding_norm.weight") is not { } gamma)
         {
             return e;
         }
 
-        var g = WeightConversions.ReadFloats(gamma);
-        var beta = _src.Weight("relative_embedding_norm.bias") is { } bw ? WeightConversions.ReadFloats(bw) : new float[_hidden];
+        var g = WeightValues.ReadFloats(gamma);
+        var beta = _src.Weight("relative_embedding_norm.bias") is { } bw ? WeightValues.ReadFloats(bw) : new float[_hidden];
         for (int r = 0; r < rows; r++)
         {
             var row = e.AsSpan(r * _hidden, _hidden);

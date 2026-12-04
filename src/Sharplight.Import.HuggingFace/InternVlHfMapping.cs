@@ -74,7 +74,7 @@ internal sealed class InternVlHfMapping : IHfArchitectureMapping
         {
             // The config may claim tied embeddings (the PretrainedConfig default) while the checkpoint stores its own head, which transformers
             // loads untied (the text config decides); a stored head is always the one the model uses.
-            weights["lm_head.weight"] = HfTransforms.Plain(head.ToWeightInfo(), "lm_head.weight");
+            weights["lm_head.weight"] = WeightTransforms.Plain(head.ToWeightInfo(), "lm_head.weight");
         }
 
         foreach (var (name, w) in vision)

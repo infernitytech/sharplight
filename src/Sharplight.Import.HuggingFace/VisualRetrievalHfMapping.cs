@@ -182,7 +182,7 @@ internal sealed class VisualRetrievalHfMapping : IHfArchitectureMapping
 
                 string canonical = "embedding_projection.0." + part;
                 var w = tensor.ToWeightInfo();
-                projection[canonical] = w.Shape.Rank == 1 ? HfTransforms.ToF32(w, canonical) : HfTransforms.Plain(w, canonical);
+                projection[canonical] = w.Shape.Rank == 1 ? WeightValues.ToF32(w, canonical) : WeightTransforms.Plain(w, canonical);
             }
             else if (qwen3Vl)
             {

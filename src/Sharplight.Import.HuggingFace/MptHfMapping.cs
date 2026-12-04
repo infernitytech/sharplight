@@ -115,9 +115,9 @@ internal sealed partial class MptHfMapping : HfDecoderFamilyMapping
         int heads = HeadCount(c);
         int headDim = HiddenSize(c) / heads;
         int kvRows = KvHeadCount(c, heads) * headDim;
-        collector.Add(HfTransforms.Plain(w.RowSlice("", 0, heads * headDim), $"{layerPrefix}attention.q.{kind}"));
-        collector.Add(HfTransforms.Plain(w.RowSlice("", heads * headDim, kvRows), $"{layerPrefix}attention.k.{kind}"));
-        collector.Add(HfTransforms.Plain(w.RowSlice("", heads * headDim + kvRows, kvRows), $"{layerPrefix}attention.v.{kind}"));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", 0, heads * headDim), $"{layerPrefix}attention.q.{kind}"));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", heads * headDim, kvRows), $"{layerPrefix}attention.k.{kind}"));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", heads * headDim + kvRows, kvRows), $"{layerPrefix}attention.v.{kind}"));
         return true;
     }
 

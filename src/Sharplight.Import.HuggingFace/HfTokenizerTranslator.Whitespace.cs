@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Sharplight.Models;
+using Sharplight.Tokenizers.Bpe;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -24,7 +25,7 @@ internal static partial class HfTokenizerTranslator
         var vocab = ReadBpeVocabulary(model, addedTokens, tokenizerConfig, addedById);
         int vocabSize = config.GetInt("vocab_size") ?? (vocab.Count == 0 ? 0 : vocab.Values.Max() + 1);
         var (tokens, types) = BuildBpeTokens(vocab, addedById, vocabSize, spaceBpe: false);
-        var byteChars = ByteToUnicode();
+        var byteChars = ByteEncoding.ByteToChar;
         string Respell(string text) => Spell(Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(text)), byteChars);
         var characterMerges = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);

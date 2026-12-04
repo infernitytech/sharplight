@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
-using Sharplight.Architectures;
 using Sharplight.Audio;
 using Sharplight.Models;
 using Sharplight.Tensors;
@@ -373,7 +372,7 @@ internal sealed partial class Qwen3TtsGenGgufMapping : IGgufArchitectureMapping,
         if (weight.Type == DataType.F16 || weight.Type == DataType.BF16)
         {
             var source = weight;
-            return WeightInfo.Derived(weight.Name, DataType.F32, weight.Shape, () => MemoryMarshal.AsBytes(WeightConversions.ReadFloats(source).AsSpan()).ToArray());
+            return WeightInfo.Derived(weight.Name, DataType.F32, weight.Shape, () => MemoryMarshal.AsBytes(WeightValues.ReadFloats(source).AsSpan()).ToArray());
         }
 
         // The speaker encoder runs in f32 (as the safetensors import, which widens its bf16 weights).

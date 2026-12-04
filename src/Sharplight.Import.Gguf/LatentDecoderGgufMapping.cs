@@ -439,7 +439,7 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
         var (keyUp, valueUp) = LatentAttentionWeights.SplitKeyValueUp(
             t, HeadCount(g), QueryKeyDims(g) - ropeDims, ValueDims(g),
             prefix + "attention.k_up.weight", prefix + "attention.v_up.weight",
-            static w => GgmlBlockDecoder.Decode(w.Type, w.ReadAll()));
+            static w => BlockDecoder.Decode(w.Type, w.ReadAll()));
         return [keyUp, valueUp];
     }
 

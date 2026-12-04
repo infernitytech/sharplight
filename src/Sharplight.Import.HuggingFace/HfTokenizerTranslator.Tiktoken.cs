@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Sharplight.Models;
+using Sharplight.Tokenizers.Bpe;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -44,7 +45,7 @@ internal static partial class HfTokenizerTranslator
 
         int baseCount = ranks.Count;
         int vocabSize = config.GetInt("vocab_size") ?? baseCount + KimiReservedSpecialTokens;
-        var byteChars = ByteToUnicode();
+        var byteChars = ByteEncoding.ByteToChar;
         var tokens = new string[vocabSize];
         var types = new int[vocabSize];
         for (int i = 0; i < vocabSize; i++)
@@ -177,7 +178,7 @@ internal static partial class HfTokenizerTranslator
     }
 
     private static string Spelling(string bytes, Dictionary<string, string> spellings)
-        => spellings.TryGetValue(bytes, out var spelling) ? spelling : Spell(bytes, ByteToUnicode());
+        => spellings.TryGetValue(bytes, out var spelling) ? spelling : Spell(bytes, ByteEncoding.ByteToChar);
 
     /// <summary>The GPT-2 byte-to-unicode spelling of a Latin-1 byte string.</summary>
     private static string Spell(string bytes, char[] byteChars)
@@ -189,19 +190,5 @@ internal static partial class HfTokenizerTranslator
         }
 
         return builder.ToString();
-    }
-
-    /// <summary>GPT-2's byte-to-unicode table: printable bytes map to themselves, the others to U+0100 onwards.</summary>
-    private static char[] ByteToUnicode()
-    {
-        var map = new char[256];
-        int next = 0;
-        for (int b = 0; b < 256; b++)
-        {
-            bool printable = b is >= '!' and <= '~' or >= 0xA1 and <= 0xAC or >= 0xAE and <= 0xFF;
-            map[b] = printable ? (char)b : (char)(256 + next++);
-        }
-
-        return map;
     }
 }

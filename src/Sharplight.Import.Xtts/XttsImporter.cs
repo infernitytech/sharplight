@@ -138,7 +138,7 @@ internal sealed partial class XttsImporter : IModelImporter
                     if (name.EndsWith(Gain, StringComparison.Ordinal))
                     {
                         string module = name[..^Gain.Length];
-                        weights[module + ".weight"] = HfWeightNormFolding.Fold(tensor.ToWeightInfo(), file.Tensors[module + Direction].ToWeightInfo(), module + ".weight");
+                        weights[module + ".weight"] = WeightNormFolding.Fold(tensor.ToWeightInfo(), file.Tensors[module + Direction].ToWeightInfo(), module + ".weight");
                     }
                     else
                     {

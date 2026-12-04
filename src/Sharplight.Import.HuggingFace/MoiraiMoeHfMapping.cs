@@ -97,7 +97,7 @@ internal sealed partial class MoiraiMoeHfMapping : IHfArchitectureMapping
             }
             else if (name.StartsWith("encoder.", StringComparison.Ordinal))
             {
-                collector.Add(HfTransforms.Plain(info, name));
+                collector.Add(WeightTransforms.Plain(info, name));
             }
             else if (name is "in_proj.weight" or "in_proj.bias" or "res_proj.weight" or "res_proj.bias" or "feat_proj.weight" or "feat_proj.bias")
             {
@@ -143,7 +143,7 @@ internal sealed partial class MoiraiMoeHfMapping : IHfArchitectureMapping
         {
             int index = layer;
             collector.Add(WeightInfo.Derived($"encoder.layers.{layer}.ffn.centroid", DataType.F32, new Shape(count, hidden), () =>
-                HfTransforms.EncodeF32(HfTransforms.DecodeF32(centroids)[(index * count * hidden)..((index + 1) * count * hidden)])));
+                WeightValues.ToBytes(WeightValues.ReadFloats(centroids)[(index * count * hidden)..((index + 1) * count * hidden)])));
         }
 
         int maxSize = sizes.Max();

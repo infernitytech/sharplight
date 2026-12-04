@@ -50,7 +50,7 @@ internal sealed class GptOssHfMapping : HfMoeFamilyMapping
         switch (suffix)
         {
             case "mlp.router.bias":
-                collector.Add(HfTransforms.Plain(w, layerPrefix + "mlp.router.bias"));
+                collector.Add(WeightTransforms.Plain(w, layerPrefix + "mlp.router.bias"));
                 return true;
             case "mlp.experts.gate_up_proj":
                 collector.Add(HfExpertLayouts.Transposed(w, prefix + "gate_up.weight", HfExpertLayouts.DeinterleavedPairs((int)w.Shape[2].Fixed)));
@@ -62,7 +62,7 @@ internal sealed class GptOssHfMapping : HfMoeFamilyMapping
                 collector.Add(HfExpertLayouts.Transposed(w, prefix + "down.weight"));
                 return true;
             case "mlp.experts.down_proj_bias":
-                collector.Add(HfTransforms.ToF32(w, prefix + "down.bias"));
+                collector.Add(WeightValues.ToF32(w, prefix + "down.bias"));
                 return true;
             case "mlp.experts.gate_up_proj_blocks" or "mlp.experts.down_proj_blocks":
                 s_blocks.GetOrCreateValue(collector)[layerPrefix + suffix] = w;

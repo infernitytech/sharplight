@@ -126,8 +126,8 @@ public sealed class MistralLarge4ImportTests
         {
             var h = hf.Weights[name];
             Assert.Equal(g.Shape.ToString(), h.Shape.ToString());
-            var gv = HfTransforms.DecodeF32(g);
-            var hv = HfTransforms.DecodeF32(h);
+            var gv = WeightValues.ReadFloats(g);
+            var hv = WeightValues.ReadFloats(h);
             if (name == "rope.freq_factors")
             {
                 // exp(−alpha): llama.cpp's converter stores torch's f32 exp, which is not correctly rounded (an ulp off for some values); the

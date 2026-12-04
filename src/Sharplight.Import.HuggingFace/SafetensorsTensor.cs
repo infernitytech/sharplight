@@ -40,7 +40,7 @@ internal sealed class SafetensorsTensor
     /// <exception cref="InvalidDataException">The tensor has more than one element.</exception>
     public float Scalar()
     {
-        var values = HfTransforms.DecodeF32(ToWeightInfo());
+        var values = WeightValues.ReadFloats(ToWeightInfo());
         return values.Length == 1 ? values[0] : throw new InvalidDataException($"{Name}: expected one value, found {values.Length}.");
     }
 
@@ -49,7 +49,7 @@ internal sealed class SafetensorsTensor
 
     /// <summary>The values of a scale tensor in f32: any readable float dtype, or <see cref="E8m0DType"/> (2^(e - 127), 255 is NaN).</summary>
     /// <exception cref="NotSupportedException">The dtype is neither.</exception>
-    public float[] DecodeScales() => DType == E8m0DType ? DecodeExponentScales() : HfTransforms.DecodeF32(ToWeightInfo());
+    public float[] DecodeScales() => DType == E8m0DType ? DecodeExponentScales() : WeightValues.ReadFloats(ToWeightInfo());
 
     /// <summary>
     /// The values of a scale tensor of exponent bytes (<see cref="E8m0DType"/>, or U8 holding the same codes as MXFP8 / MXFP4 checkpoints

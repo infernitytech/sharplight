@@ -105,14 +105,14 @@ internal sealed class MimiHfMapping : IHfArchitectureMapping
             }
 
             string target = name.Replace("_residual_vector_quantizer", "", StringComparison.Ordinal).Replace(".conv.", ".", StringComparison.Ordinal);
-            collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), target));
+            collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), target));
         }
     }
 
     private static byte[] Codebook(WeightInfo sum, WeightInfo usage)
     {
-        var values = HfTransforms.DecodeF32(sum);
-        var counts = HfTransforms.DecodeF32(usage);
+        var values = WeightValues.ReadFloats(sum);
+        var counts = WeightValues.ReadFloats(usage);
         long width = sum.Shape[1].Fixed;
         for (int row = 0; row < counts.Length; row++)
         {
@@ -123,6 +123,6 @@ internal sealed class MimiHfMapping : IHfArchitectureMapping
             }
         }
 
-        return HfTransforms.EncodeF32(values);
+        return WeightValues.ToBytes(values);
     }
 }

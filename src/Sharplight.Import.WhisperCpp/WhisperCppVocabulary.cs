@@ -1,6 +1,7 @@
 using System.Text;
 using Sharplight.Models;
 using Sharplight.Tokenizers;
+using Sharplight.Tokenizers.Bpe;
 
 namespace Sharplight.Import.WhisperCpp;
 
@@ -30,7 +31,7 @@ internal static class WhisperCppVocabulary
     {
         var hp = file.HyperParameters;
         var ids = new WhisperCppSpecialTokens(hp);
-        var alphabet = ByteAlphabet();
+        var alphabet = ByteEncoding.ByteToChar;
         int vocabulary = hp.VocabSize;
         var tokens = new string[vocabulary];
         var types = new int[vocabulary];
@@ -160,32 +161,6 @@ internal static class WhisperCppVocabulary
         }
 
         return [.. merges];
-    }
-
-    /// <summary>GPT-2's byte-level alphabet: printable bytes map to themselves, the others to code points from U+0100 upwards.</summary>
-    private static char[] ByteAlphabet()
-    {
-        var alphabet = new char[256];
-        var assigned = new bool[256];
-        foreach (var (first, last) in new[] { ('!', '~'), ('¡', '¬'), ('®', 'ÿ') })
-        {
-            for (int b = first; b <= last; b++)
-            {
-                alphabet[b] = (char)b;
-                assigned[b] = true;
-            }
-        }
-
-        int next = 256;
-        for (int b = 0; b < 256; b++)
-        {
-            if (!assigned[b])
-            {
-                alphabet[b] = (char)next++;
-            }
-        }
-
-        return alphabet;
     }
 
     private static string ToAlphabet(byte[] bytes, char[] alphabet)

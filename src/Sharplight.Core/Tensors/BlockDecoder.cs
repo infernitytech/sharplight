@@ -1,14 +1,14 @@
 using System.Buffers.Binary;
-using Sharplight.Tensors;
 
-namespace Sharplight.Import.Gguf;
+namespace Sharplight.Tensors;
 
 /// <summary>
-/// Managed reference decoder of the ggml storage formats (float types, the 32-element legacy blocks, the k-quant super-blocks
-/// and, in <c>GgmlBlockDecoder.LowBit.cs</c>, the 2- and 3-bit k-quants, the lattice (IQ), ternary and 4-bit float formats) to f32. Used at import time for the few tensors that need a layout change a byte-level
-/// row reorder cannot express (e.g. transposing a quantized matrix); compute paths use the providers' own kernels.
+/// Managed reference decoder of the block storage types of <see cref="DataType"/> (the ggml layouts: float types, the 32-element legacy blocks, the k-quant super-blocks
+/// and, in <c>BlockDecoder.LowBit.cs</c>, the 2- and 3-bit k-quants, the lattice (IQ), ternary and 4-bit float formats) to f32. Used at import time for the few tensors that need a layout change a byte-level
+/// row reorder cannot express (e.g. transposing a quantized matrix) and for host-side folds of quantized weights (<see cref="Sharplight.Models.WeightValues"/>);
+/// compute paths use the providers' own kernels. Shared by every importer (#1528).
 /// </summary>
-internal static partial class GgmlBlockDecoder
+internal static partial class BlockDecoder
 {
     /// <summary>Decodes a whole tensor of <paramref name="type"/> to f32.</summary>
     /// <param name="type">Storage type of <paramref name="data"/>.</param>

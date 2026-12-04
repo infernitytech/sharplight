@@ -62,7 +62,7 @@ internal sealed class OmniVoiceHfMapping : IHfArchitectureMapping
             }
             else if (name == "audio_embeddings.weight")
             {
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), Architecture + ".audio_embedding.weight"));
+                collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), Architecture + ".audio_embedding.weight"));
             }
             else if (name != "codebook_layer_offsets")
             {

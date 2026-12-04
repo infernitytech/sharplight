@@ -86,7 +86,7 @@ internal sealed class Qwen3AsrHfMapping : IHfArchitectureMapping
         foreach (var (name, tensor) in audio)
         {
             var info = tensor.ToWeightInfo();
-            var w = info.Shape.Rank == 1 ? HfTransforms.Plain(info, name) : info.As(name);
+            var w = info.Shape.Rank == 1 ? WeightTransforms.Plain(info, name) : info.As(name);
             weights[w.Name] = w;
         }
 

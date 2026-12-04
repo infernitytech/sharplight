@@ -116,13 +116,13 @@ internal static partial class HfJointSchemaHead
                 }
                 else
                 {
-                    weights[$"{prefix}.{suffix}"] = HfTransforms.Plain(w, $"{prefix}.{suffix}");
+                    weights[$"{prefix}.{suffix}"] = WeightTransforms.Plain(w, $"{prefix}.{suffix}");
                 }
             }
             else if (GlobalTensor().Match(name) is { Success: true } g && s_global.TryGetValue(g.Groups[1].Value, out var global))
             {
                 string canonical = $"{P}{global}.{g.Groups[2].Value}";
-                weights[canonical] = HfTransforms.Plain(w, canonical);
+                weights[canonical] = WeightTransforms.Plain(w, canonical);
             }
             else
             {
@@ -138,11 +138,11 @@ internal static partial class HfJointSchemaHead
         var values = s_scalars.Select(n => scalars[n]).ToArray();
         weights[P + "scales"] = WeightInfo.Derived(P + "scales", DataType.F32, new Shape(3), () =>
         {
-            float prior = HfTransforms.DecodeF32(values[0])[0];
-            float joint = HfTransforms.DecodeF32(values[1])[0];
-            float gate = HfTransforms.DecodeF32(values[2])[0];
+            float prior = WeightValues.ReadFloats(values[0])[0];
+            float joint = WeightValues.ReadFloats(values[1])[0];
+            float gate = WeightValues.ReadFloats(values[2])[0];
             float cap = MathF.Log(100f);
-            return HfTransforms.EncodeF32([MathF.Exp(MathF.Min(prior, cap)), MathF.Exp(MathF.Min(joint, cap)), 1f / (1f + MathF.Exp(-gate))]);
+            return WeightValues.ToBytes([MathF.Exp(MathF.Min(prior, cap)), MathF.Exp(MathF.Min(joint, cap)), 1f / (1f + MathF.Exp(-gate))]);
         });
         return weights;
     }

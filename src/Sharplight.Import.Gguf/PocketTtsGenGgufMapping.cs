@@ -212,7 +212,7 @@ internal sealed partial class PocketTtsGenGgufMapping : IGgufArchitectureMapping
         if (weight.Type == DataType.F16 || weight.Type == DataType.BF16)
         {
             var source = weight;
-            return WeightInfo.Derived(weight.Name, DataType.F32, weight.Shape, () => MemoryMarshal.AsBytes(WeightConversions.ReadFloats(source).AsSpan()).ToArray());
+            return WeightInfo.Derived(weight.Name, DataType.F32, weight.Shape, () => MemoryMarshal.AsBytes(WeightValues.ReadFloats(source).AsSpan()).ToArray());
         }
 
         return weight;

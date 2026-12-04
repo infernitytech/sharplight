@@ -60,7 +60,7 @@ internal static class ChunkedAudioTowerGraph
             long o = w.Shape[0].Fixed, c = w.Shape[1].Fixed, kf = w.Shape[2].Fixed, kt = w.Shape[3].Fixed;
             yield return WeightInfo.Derived(KernelName(i), DataType.F32, new Shape(o, c, kt, kf), () =>
             {
-                var source = WeightConversions.ReadFloats(w);
+                var source = WeightValues.ReadFloats(w);
                 var result = new float[source.Length];
                 for (long oc = 0; oc < o * c; oc++)
                 {

@@ -31,15 +31,15 @@ internal static class OobleckDecoderWeights
             if (name.EndsWith(Gain, StringComparison.Ordinal))
             {
                 string module = name[..^Gain.Length];
-                add(HfWeightNormFolding.Fold(info, tensors[module + Direction].ToWeightInfo(), prefix + module + ".weight"));
+                add(WeightNormFolding.Fold(info, tensors[module + Direction].ToWeightInfo(), prefix + module + ".weight"));
             }
             else if (name.EndsWith(".alpha", StringComparison.Ordinal) || name.EndsWith(".beta", StringComparison.Ordinal))
             {
-                add(HfTransforms.ToF32(info, canonical, new Shape(info.Shape[1].Fixed)));
+                add(WeightValues.ToF32(info, canonical, new Shape(info.Shape[1].Fixed)));
             }
             else
             {
-                add(HfTransforms.ToF32(info, canonical));
+                add(WeightValues.ToF32(info, canonical));
             }
         }
     }

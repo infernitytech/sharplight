@@ -208,7 +208,7 @@ internal static partial class DeepseekOcrVisionHfMapping
         var w = t.ToWeightInfo();
         if (s_global.TryGetValue(name, out var canonical))
         {
-            yield return HfTransforms.Plain(w, canonical);
+            yield return WeightTransforms.Plain(w, canonical);
             yield break;
         }
 
@@ -237,28 +237,28 @@ internal static partial class DeepseekOcrVisionHfMapping
         var m = SamLayer().Match(name);
         if (m.Success && s_samLayer.TryGetValue(m.Groups[2].Value, out var samName))
         {
-            yield return HfTransforms.Plain(w, $"vision.sam.layers.{m.Groups[1].Value}.{samName}");
+            yield return WeightTransforms.Plain(w, $"vision.sam.layers.{m.Groups[1].Value}.{samName}");
             yield break;
         }
 
         m = ClipLayer().Match(name);
         if (m.Success && s_clipLayer.TryGetValue(m.Groups[2].Value, out var clipName))
         {
-            yield return HfTransforms.Plain(w, $"vision.layers.{m.Groups[1].Value}.{clipName}");
+            yield return WeightTransforms.Plain(w, $"vision.layers.{m.Groups[1].Value}.{clipName}");
             yield break;
         }
 
         m = QueryLayer().Match(name);
         if (m.Success && s_queryLayer.TryGetValue(m.Groups[2].Value, out var queryName))
         {
-            yield return HfTransforms.Plain(w, $"vision.layers.{m.Groups[1].Value}.{queryName}");
+            yield return WeightTransforms.Plain(w, $"vision.layers.{m.Groups[1].Value}.{queryName}");
             yield break;
         }
 
         if (name is "model.qwen2_model.query_768.weight" or "model.qwen2_model.query_1024.weight")
         {
             // One query set per feature count (144 for 768-pixel views, 256 for 1024).
-            yield return HfTransforms.Plain(w, $"vision.query_embedding.{w.Shape[0].Fixed}.weight");
+            yield return WeightTransforms.Plain(w, $"vision.query_embedding.{w.Shape[0].Fixed}.weight");
         }
     }
 

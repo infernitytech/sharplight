@@ -193,7 +193,7 @@ internal sealed class ChatterboxImporter : IModelImporter
                 string module = name[..^Gain.Length];
                 string canonical = prefix + module + ".weight";
                 var direction = file.Tensors[module + Direction].ToWeightInfo();
-                weights[canonical] = HfWeightNormFolding.Fold(tensor.ToWeightInfo(), direction, canonical);
+                weights[canonical] = WeightNormFolding.Fold(tensor.ToWeightInfo(), direction, canonical);
                 continue;
             }
 
