@@ -7,7 +7,8 @@ usage: best_pass.py <dest host dir> <pass dir> [<pass dir> ...]
   Copies the chosen pass's result files (and logs) into dest. status.tsv / checkpoints.tsv / passes.tsv of dest are merged, not
   replaced (#1379): rows dest already has stay, and only the (name, engine) keys the passes measured are replaced, so a re-run of one
   row (ROWS=... ENGINES=...) can be merged into a full host folder. passes.tsv: name, engine, chosen pass, geometric mean per pass;
-  its other lines (and `#` comments) stay as they are.
+  its other lines (and `#` comments) stay as they are. A pass's `skipped` status lines (engines left out by ENGINES=...) never replace
+  a line dest already has (#1383).
   A pass dir is either `<pass>/<host>` (the README layout; the pass is then labelled `<pass>`) or holds the files itself (labelled by
   its own name)."""
 import glob
@@ -25,6 +26,15 @@ def files_of(d, eng, name):
             "vllm": [f"{eng}_{name}.json", f"{eng}_{name}.log"]}[eng.split("-")[0]]
     return [f for p in pats for f in glob.glob(os.path.join(d, p))
             if not (p.endswith("_*.err") and not os.path.basename(f)[len(f"{eng}_{name}_"):-4].isdigit())]
+
+
+def is_skipped(line):
+    """A status.tsv line run.sh writes for an engine it did not run (`name, engine, skipped, 0, note`).
+    >>> is_skipped("e4b-q8\\tvllm\\tskipped\\t0\\tnot in ENGINES\\n"), is_skipped("e4b-q8\\tvllm\\tok\\t4/4\\t\\n")
+    (True, False)
+    """
+    parts = line.rstrip("\n").split("\t")
+    return len(parts) >= 3 and parts[2] == "skipped"
 
 
 def tsv(path):
@@ -48,7 +58,13 @@ def main():
     merged_ckpts = tsv(os.path.join(dest, "checkpoints.tsv"))
     lines = {}
     for k in set().union(*status):
-        merged_status[k] = next(s[k] for s in status if k in s)
+        # #1383: a pass run with ENGINES=<subset> writes `skipped / not in ENGINES` for the engines it left out (its fresh OUT_DIR has
+        # no earlier line to keep); such a placeholder never replaces dest's line, and a measured line of another pass wins over it
+        measured = [s[k] for s in status if k in s and not is_skipped(s[k])]
+        if measured:
+            merged_status[k] = measured[0]
+        elif k not in merged_status:
+            merged_status[k] = next(s[k] for s in status if k in s)
     for k in set().union(*ckpts):
         merged_ckpts[k] = next(c[k] for c in ckpts if k in c)
     for name, eng in keys:
@@ -63,7 +79,7 @@ def main():
         for f in files_of(passes[best], eng, name):
             if os.path.abspath(os.path.dirname(f)) != os.path.abspath(dest):
                 shutil.copy2(f, dest)
-        if (name, eng) in status[best]:
+        if (name, eng) in status[best] and not is_skipped(status[best][(name, eng)]):
             merged_status[(name, eng)] = status[best][(name, eng)]
         lines[(name, eng)] = "\t".join([name, eng, pass_label(passes[best], dest)] + [f"{s:.2f}" for s in scores]) + "\n"
     with open(os.path.join(dest, "status.tsv"), "w") as f:

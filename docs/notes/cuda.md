@@ -113,6 +113,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous
   launch (#500; intermittent, so repeat new CUDA tests ~10 times).
+  Reads in dependent kernels: weight streams (codes and scales) through `ld.global.nc.L1::no_allocate` (inline asm, e.g. `f8n_ldw` in
+  gemm_fp8_tma.cu, #1381), never `__ldg` / `const __restrict__` (plain `ld.global.nc`); activations and their scales with plain loads (an
+  earlier launch may still write them). `BatchedDecodeRowsTests.DependentKernelsReadEarlierOutputsCoherently` checks the PTX (sm_120 profile).
   `mma.sync…f32` does not round its f32 accumulation to nearest (#1349, #1358): a whole K in one accumulator errs ~2.5e-9 · √K of
   Σ|x·w| (3e-7 at K = 17,408), far below the f16 rounding of the activations and without measurable model effect
   (docs/benchmarks/1358.md). Where sums must match split-K or exact sums, chunk K (`H_KCHUNK`, decode / narrow form) or add each MMA

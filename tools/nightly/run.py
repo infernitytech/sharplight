@@ -10,7 +10,8 @@ a night instead:
   4. for each new failure, runs only that test on the first-parent merges between the last commit it passed on and now (binary
      search, one build of the suite per probe) to find the first bad merge,
   5. writes report.md and new-failures.json (one issue draft per new failure: title, body with the failure, the first bad merge and the
-     command that reproduces it) into runs/<date>-<commit>/, and
+     command that reproduces it; a suite without test results — build failed, no result XML, 0 tests — gets one draft when it breaks
+     and a WARNING in the report, #1380) into runs/<date>-<commit>/, and
   6. files the drafts: with SHARPLIGHT_NIGHTLY_FILE_ISSUE set it runs that command once per new failure (title as the argument, body
      on stdin); with --upload it puts them into the artifact store as nightly/new-failures/<date>-<class>-<host>.json, where agent
      sessions pick them up with tools/nightly/file-pending.py and file them with create_issue (#1360, docs/nightly-tests.md).
@@ -29,6 +30,8 @@ pushes):
   metal   macOS: Sharplight.Metal.Tests, the kernel suite and the mixed suites on Metal (MoltenVK stays with macos.yml).
 Every class runs from a timer on its machine (#1360): tools/nightly/when-idle.py waits for the start window and an idle GPU, then runs
 this script with --upload --state-store. SHARPLIGHT_NIGHTLY_STORE_DIR=<folder> replaces the artifact store with a local folder.
+The big suites (BIG_SUITES) run in a systemd-run --user scope capped at 24 GB (#430) when a probe scope starts; without a user session
+bus (containers) they run uncapped and the report says so (#1380).
 """
 
 import argparse
@@ -60,6 +63,7 @@ MIXED_GPU_SUITES = [
 CLASS_REQUIRES = {"cpu": [], "cuda": ["gpu", "cuda"], "vulkan": ["gpu", "nvidia"], "metal": ["gpu", "macos"]}
 CPU_ONLY_ENV = {"VK_DRIVER_FILES": "/nonexistent.json", "CUDA_VISIBLE_DEVICES": ""}
 BIG_SUITES = {"Sharplight.Families.Tests", "Sharplight.Vision.Tests", "Sharplight.Speech.Tests", "Sharplight.ImageGeneration.Tests"}
+MEMORY_CAP = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=24G", "-p", "MemorySwapMax=0"]
 
 
 def all_suites(root):
@@ -128,6 +132,25 @@ def vulkan_pinning(env):
     return value, f"Vulkan devices: SHARPLIGHT_VK_DEVICES={value} from CUDA_VISIBLE_DEVICES={visible}: " + "; ".join(pairs)
 
 
+def memory_cap(run=subprocess.run, system=platform.system, which=shutil.which):
+    """(command prefix, note) for the big suites: a systemd-run --user scope with a 24 GB memory cap (#430) where one can be started.
+    Without a user session bus (9031898e6dc8's container: "Failed to connect to bus: No medium found") every wrapped suite exited 1
+    in 0 s with no results (#1380), so the cap is probed once with `true` and the suites run uncapped when it fails."""
+    if system() != "Linux":
+        return [], None
+    if not which("systemd-run"):
+        return [], "WARNING: no systemd-run: the big suites run without the 24G memory cap"
+    try:
+        probe = run([*MEMORY_CAP, "true"], capture_output=True, text=True, timeout=60)
+        if probe.returncode == 0:
+            return list(MEMORY_CAP), None
+        reason = (probe.stderr or probe.stdout or "").strip().splitlines()
+        reason = reason[-1] if reason else f"exit {probe.returncode}"
+    except (OSError, subprocess.SubprocessError) as error:
+        reason = str(error)
+    return [], f"WARNING: systemd-run --user --scope does not work here ({reason}): the big suites run without the 24G memory cap"
+
+
 def tmpfs_warning(path):
     """A warning when path lies on a tmpfs (fedora-ws's /tmp is small: the worktree, the builds and the test scratch won't fit)."""
     if not Path("/proc/mounts").exists():
@@ -182,11 +205,12 @@ def build(worktree, suites, log):
     return failed
 
 
-def run_suite(worktree, suite, env, result_xml, log, timeout_minutes, filters=()):
+def run_suite(worktree, suite, env, result_xml, log, timeout_minutes, filters=(), cap=()):
+    """Runs one suite; cap = memory_cap()'s prefix, used for the BIG_SUITES."""
     command = ["dotnet", "run", "--project", f"tests/{suite}", "-c", "Release", "--no-build", "--",
                "-result-xml", str(result_xml), *filters]
-    if suite in BIG_SUITES and platform.system() == "Linux" and shutil.which("systemd-run"):
-        command = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=24G", "-p", "MemorySwapMax=0", *command]
+    if suite in BIG_SUITES and cap:
+        command = [*cap, *command]
     wrapped = ["python3", str(worktree / "tools/xunit-run.py"), "--timeout", str(timeout_minutes), suite, "nice", "-n", "10", *command]
     started = time.time()
     code = sh(wrapped, worktree, env=env, log=log)
@@ -209,13 +233,48 @@ def results(result_xml):
     return failed, total
 
 
+def no_results(result):
+    """True for a suite result without test results: build failed, no result XML or a result XML with 0 tests."""
+    return bool(result.get("status")) or result.get("failed") is None or not result.get("total")
+
+
+def log_tail(log, suite, lines=15):
+    """The last lines of the suite's run in run.log (from its last `$ ... <suite> ...` command line on)."""
+    try:
+        text = Path(log).read_text(errors="replace").splitlines()
+    except OSError:
+        return ""
+    start = max((i for i, line in enumerate(text) if line.startswith("$ ") and f" {suite} " in line), default=None)
+    if start is None:
+        return ""
+    return "\n".join(text[start + 1:][-lines:])
+
+
+def broken_suite_draft(machine_class, suite, result, head, log, env):
+    """The issue draft of a suite that produced no test results (#1380)."""
+    why = result.get("status") or f"exit {result.get('exit')} after {result.get('seconds', 0) / 60:.1f} min, " + \
+        ("no result XML" if result.get("failed") is None else "0 tests in the result XML")
+    reproduce = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items() if k != "SHARPLIGHT_VK_DEVICES") + \
+        f" python3 tools/nightly/run.py --class {machine_class} --suites {suite} --no-bisect"
+    body = "\n".join([
+        f"The nightly `{machine_class}` run ({platform.node()}, main {head[:9]}) got no test results from `{suite}` ({why}), so none "
+        "of its failures are known.", "", "End of its output in run.log:", "", "```", log_tail(log, suite) or "(none)", "```", "",
+        f"Reproduce: `{reproduce}`", "",
+        "Filed by tools/nightly/run.py (#1380) once per breakage; the suite is drafted again only after it produced results in between.",
+    ])
+    return {"test": suite, "search": f"{suite} no test results", "suite": suite,
+            "title": f"Nightly {machine_class}: {suite} produced no test results on {platform.node().split('.')[0]} ({why})",
+            "body": body, "first_bad": None, "issues": [], "priority": "high", "labels": ["nightly"],
+            "requires": CLASS_REQUIRES[machine_class]}
+
+
 def first_parent_commits(worktree, good, bad):
     """Commits on main's first-parent line after good up to bad, oldest first."""
     out = git(worktree, "rev-list", "--first-parent", "--reverse", f"{good}..{bad}")
     return out.split() if out else []
 
 
-def bisect(worktree, suite, env, tests, good, bad, work, log, max_probes, timeout_minutes):
+def bisect(worktree, suite, env, tests, good, bad, work, log, max_probes, timeout_minutes, cap=()):
     """{test: (first bad commit, last good commit, probes)} for tests failing at bad and passing at good."""
     commits = first_parent_commits(worktree, good, bad)
     cache = {}
@@ -228,7 +287,7 @@ def bisect(worktree, suite, env, tests, good, bad, work, log, max_probes, timeou
             else:
                 xml = work / f"probe-{commit[:12]}-{suite}.xml"
                 filters = [arg for test in tests for arg in ("-method", test)]
-                run_suite(worktree, suite, env, xml, log, timeout_minutes, filters)
+                run_suite(worktree, suite, env, xml, log, timeout_minutes, filters, cap)
                 failed, _ = results(xml)
                 cache[commit] = set(failed or {})
         return cache[commit]
@@ -317,6 +376,9 @@ def main():
     warning = tmpfs_warning(next(p for p in [work, *work.parents] if p.exists()))
     if warning:
         notes.append(warning)
+    cap, cap_note = memory_cap() if any(s in BIG_SUITES for s in suites) else ([], None)
+    if cap_note:
+        notes.append(cap_note)
     for note in notes:
         print(note, file=sys.stderr if note.startswith("WARNING") else sys.stdout, flush=True)
     if options.dry_run:
@@ -351,7 +413,7 @@ def main():
             suite_results[suite] = {"status": "build failed"}
             continue
         xml = run_dir / f"{suite}.xml"
-        code, seconds = run_suite(worktree, suite, env, xml, log, options.suite_timeout)
+        code, seconds = run_suite(worktree, suite, env, xml, log, options.suite_timeout, cap=cap)
         failed, total = results(xml)
         suite_results[suite] = {"exit": code, "seconds": round(seconds), "total": total,
                                 "failed": None if failed is None else len(failed)}
@@ -370,7 +432,8 @@ def main():
             by_suite.setdefault(suite, []).append(test)
         for suite, tests in by_suite.items():
             good = state["suites"][suite]["last_commit"]
-            culprits.update(bisect(worktree, suite, env, tests, good, head, run_dir, log, options.max_probes, options.suite_timeout))
+            culprits.update(bisect(worktree, suite, env, tests, good, head, run_dir, log, options.max_probes, options.suite_timeout,
+                                   cap))
 
     drafts = []
     for test, (name, message, suite) in sorted(new.items()):
@@ -395,10 +458,22 @@ def main():
         drafts.append({"test": test, "suite": suite, "title": title, "body": body, "first_bad": bad, "issues": issues,
                        "priority": "high", "labels": ["nightly"], "requires": CLASS_REQUIRES[options.machine_class]})
 
-    # Update the state: a suite that ran records the commit; each of its tests records its status.
-    ran = {suite for suite, result in suite_results.items() if result.get("failed") is not None}
+    # Suites without results (build failed, no result XML, 0 tests: a runner that could not start, a timeout) hide every failure in
+    # them, so they are drafted like a failure, once per breakage (#1380).
+    broken = {suite: result for suite, result in suite_results.items() if no_results(result)}
+    for suite, result in broken.items():
+        if state["suites"].get(suite, {}).get("broken_since"):
+            continue  # filed when it broke
+        drafts.append(broken_suite_draft(options.machine_class, suite, result, head, log, env))
+
+    # Update the state: a suite that ran records the commit; each of its tests records its status. A broken suite keeps its last
+    # good commit (the baseline of its tests) and records since when it is broken.
+    ran = {suite for suite in suite_results if suite not in broken}
     for suite in ran:
         state["suites"][suite] = {"last_commit": head, **suite_results[suite]}
+    for suite in broken:
+        entry = state["suites"].setdefault(suite, {})
+        entry["broken_since"] = entry.get("broken_since") or head
     for test, (_, _, suite) in current.items():
         known[test] = {"status": "fail", "suite": suite, "since": known.get(test, {}).get("since", head)}
     for test, entry in known.items():
@@ -409,11 +484,25 @@ def main():
         store.put(state_file, state_artifact, f"nightly {options.machine_class} state on {host}, main {head[:9]}")
 
     lines = [f"# Nightly {options.machine_class} run on {platform.node()}, main {head[:9]} ({stamp})", "",
-             *notes, *([""] if notes else []), "| suite | tests | failed | minutes | |", "|---|---|---|---|---|"]
+             *notes, *([""] if notes else [])]
+    if broken:
+        lines += [f"WARNING: {len(broken)} of {len(suite_results)} suites produced no test results; their failures are unknown: "
+                  + ", ".join(broken), ""]
+    lines += ["| suite | tests | failed | minutes | |", "|---|---|---|---|---|"]
     for suite, result in suite_results.items():
-        lines.append(f"| {suite} | {result.get('total', '')} | {result.get('failed', '')} | "
-                     f"{result.get('seconds', 0) / 60:.1f} | {result.get('status', '') or ('exit ' + str(result.get('exit')))} |")
-    lines += ["", f"New failures: {len(drafts)}"] + [f"- {d['title']}" for d in drafts]
+        failed = result.get("failed")
+        status = result.get("status", "") or f"exit {result.get('exit')}"
+        if suite in broken and not result.get("status"):
+            status = f"**no results** ({status})"
+        lines.append(f"| {suite} | {result.get('total', '')} | {'' if failed is None else failed} | "
+                     f"{result.get('seconds', 0) / 60:.1f} | {status} |")
+    test_drafts = [d for d in drafts if d["suite"] not in broken or d["test"] != d["suite"]]
+    lines += ["", f"New failures: {len(test_drafts)}" + (" (of the suites with results only)" if broken else "")] + \
+        [f"- {d['title']}" for d in test_drafts]
+    if broken:
+        suite_drafts = [d for d in drafts if d not in test_drafts]
+        lines += ["", f"Suites without results: {len(broken)} ({len(suite_drafts)} newly broken, filed; the rest filed before)"] + \
+            [f"- {suite}: {result.get('status') or 'exit ' + str(result.get('exit'))}" for suite, result in broken.items()]
     if first_run:
         lines += ["", f"Failures on the first run of their suite (no baseline, not filed): {len(first_run)}"] + \
                  [f"- {v[0]}" for v in sorted(first_run.values())[:50]]
@@ -431,7 +520,7 @@ def main():
             subprocess.run([*shlex.split(hook), draft["title"]], input=draft["body"], text=True)
     if options.upload and store.available():
         upload_run(store, run_dir, drafts, options.machine_class, stamp, host, head)
-    return 1 if drafts or build_failed else 0
+    return 1 if drafts or build_failed or broken else 0
 
 
 if __name__ == "__main__":

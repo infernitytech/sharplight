@@ -21,6 +21,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Without it the bench tools (`bench/Shared/BenchDevices.cs`, device printed on stderr) and tests take discrete GPUs first (#404).
   Vulkan on llvmpipe reports `DeviceKind.Cpu`, though it runs segments as device submissions: code that needs "is the native CPU
   provider" must not test `Info.Kind` (the planner asks `IComputeDevice.PublishesCountsAtSegmentEnd`, tests the provider name; #373).
+  llvmpipe (8-lane subgroups, no compute-unit count) also stands in for RADV iGPUs (64 lanes) on machines without one: neither gets the
+  32-lane flash attention kernels, so lowering paths of such devices show up there (#885: `VerificationRowInvarianceTests` with
+  `SHARPLIGHT_VK_DEVICES=<llvmpipe index>`, about 10 minutes for the Qwen3-0.6B cases).
 
 - One GPU test at a time (#1286): xunit runs several test classes at once (Speech at the default of one per core, Vision at 4), and every GPU
   test loads its model onto the same device. On a 24 GB card the models of the parallel GPU tests ran out of room ("Model does not fit ...

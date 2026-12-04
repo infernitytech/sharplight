@@ -383,6 +383,16 @@ static __device__ __forceinline__ f8n_u32 f8n_swz(f8n_u32 r, f8n_u32 c)
     return r * 128u + ((c ^ (r & 7u)) << 4);
 }
 
+// A 32-bit word of a weight stream (codes or scales; no launch of a step writes them): non-coherent and L1::no_allocate, the convention
+// for weight streams in dependent launches (BatchedDecodeRowsTests.DependentKernelsReadEarlierOutputsCoherently, #1381). Activations
+// (and their scales) are read with plain coherent loads: an earlier launch of the step may still write them when this grid starts.
+static __device__ __forceinline__ f8n_u32 f8n_ldw(const void* p)
+{
+    f8n_u32 v;
+    asm volatile("ld.global.nc.L1::no_allocate.u32 %0, [%1];\n" : "=r"(v) : "l"(p));
+    return v;
+}
+
 // Scales of weight row n at K block 0 (the 128 rows of a group are adjacent per block, blocks 512 bytes apart).
 static __device__ __forceinline__ const f8n_u8* f8n_wscales(const f8n_u8* w, f8n_u32 n)
 {
@@ -395,7 +405,7 @@ static __device__ __forceinline__ const f8n_u8* f8n_wscales(const f8n_u8* w, f8n
 // mantissa on top, in [1, 2). Requantized rows have power-of-two scales: 1, which multiplies exactly.
 static __device__ __forceinline__ float f8n_wres(const f8n_u8* w, f8n_u32 n)
 {
-    return __uint_as_float((__ldg((const unsigned int*)f8n_wscales(w, n)) & 0x7FFFFFu) | 0x3F800000u);
+    return __uint_as_float((f8n_ldw(f8n_wscales(w, n)) & 0x7FFFFFu) | 0x3F800000u);
 }
 
 // Multiplies a tile's accumulators (outputs n0 + ... of the launch's columns) by their weight rows' factors (f8n_wres) once all of
@@ -654,7 +664,7 @@ static __device__ __forceinline__ void f8n_wide_load(const F8nWideScales& sc, f8
 #pragma unroll
     for (int i = 0; i < F8N_FM; i++)
     {
-        xr[i] = __ldg(sc.x + kb * XCAP + min(sc.row + i * 16, (f8n_u32)XCAP - 1));
+        xr[i] = sc.x[kb * XCAP + min(sc.row + i * 16, (f8n_u32)XCAP - 1)];
     }
 #pragma unroll
     for (int j = 0; j < F8N_FN; j++)
@@ -666,7 +676,7 @@ static __device__ __forceinline__ void f8n_wide_load(const F8nWideScales& sc, f8
         const f8n_u8* b = sc.w;
         const f8n_u32 row = f8n_brow(wn, j) + g;
 #endif
-        wr[j] = __ldg((const f8n_u32*)(b + kb * 512u + row * 4u));
+        wr[j] = f8n_ldw(b + kb * 512u + row * 4u);
     }
 }
 #endif
