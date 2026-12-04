@@ -89,6 +89,22 @@ public sealed record CompileOptions
     public long RowInvariantRows { get; init; }
 
     /// <summary>
+    /// Whether multi-sequence steps choose their forms per sequence instead of per step (batch-invariant serving, #1453), so that a sequence's
+    /// logits do not depend on what else the step holds: causal attention takes its kernel per run (runs shorter than
+    /// <see cref="BatchInvariantFlashRunRows"/> rows on split-K decoding, whose key ranges follow each row's own keys, longer runs on flash
+    /// attention; CUDA, where the hand-written flash kernel serves the attention). Off by default: a step's forms then follow its whole batch.
+    /// Dense matmuls of 16-bit, Q8_0 and K-quant weights take one GEMM form with one K split at every row count (CUDA, #1471); FP8 products keep
+    /// their row-count forms (#1472; see <c>LlmLoadOptions.BatchInvariant</c>).
+    /// </summary>
+    public bool BatchInvariant { get; init; }
+
+    /// <summary>
+    /// Rows from which a run of a <see cref="BatchInvariant"/> multi-sequence step takes flash attention; shorter runs take split-K decoding.
+    /// A run's form follows its own rows, so the serving decoder never pads a run shorter than this into a longer one (shape buckets).
+    /// </summary>
+    internal const int BatchInvariantFlashRunRows = 16;
+
+    /// <summary>
     /// Whether single-row products on Q8_0 weights stay on the f32 matvec, exact in the activations (true), or take the integer-dot
     /// matvec on q8_1-quantized activations like the other block and K-quant formats (false; llama.cpp's MMVQ form). Null (default):
     /// the backend's choice (#157) — Vulkan (SPIR-V) compiles take the int-dot matvec, where row-invariant speculative verification
@@ -203,6 +219,7 @@ public sealed record CompileOptions
         Models.WellKnown.PrunedLookaheadSymbol => MaxTokens,
         Models.WellKnown.RowInvariantStepSymbol => 1,
         Models.WellKnown.EmptyRunsStepSymbol => 1,
+        Models.WellKnown.ShortRunsStepSymbol => 1,
         _ when !Tensors.SymbolicExpression.IsSymbolName(symbol) => Tensors.SymbolicExpression.Parse(symbol).UpperBound(Bound),
         _ => throw new InvalidOperationException($"No bound for symbol '{symbol}'."),
     };
@@ -210,7 +227,8 @@ public sealed record CompileOptions
     /// <summary>Whether <see cref="Bound"/> knows a bound for the symbol or for every symbol of the expression.</summary>
     public bool HasBound(string symbol) => symbol is Models.WellKnown.TokenSymbol or Models.WellKnown.ContextSymbol or Models.WellKnown.LookaheadSymbol or Models.WellKnown.PrunedSymbol
                                                  or Models.WellKnown.PrunedLookaheadSymbol
-                                                 or Models.WellKnown.RowInvariantStepSymbol or Models.WellKnown.EmptyRunsStepSymbol || SymbolBounds.ContainsKey(symbol)
+                                                 or Models.WellKnown.RowInvariantStepSymbol or Models.WellKnown.EmptyRunsStepSymbol
+                                                 or Models.WellKnown.ShortRunsStepSymbol || SymbolBounds.ContainsKey(symbol)
         || (!Tensors.SymbolicExpression.IsSymbolName(symbol) && Tensors.SymbolicExpression.Parse(symbol).Atoms().All(HasBound));
 
     /// <summary>A copy with additional symbol bounds (existing bounds of the same symbols are replaced).</summary>

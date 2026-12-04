@@ -136,7 +136,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   so a thread's element i is the same (row, column) in both; the epilogue stores call the generated matmul.slang sources (`MOE_EPI` /
   `MOE_EPI1`, footer swapped to moe.slang by `MoeLibrarySource`) at the coordinates of `sl_moe_tm_coord`. The prelude defines every helper
   in every tensor-op kernel, so tests look for calls (`sl_moe_tm_step2<`), not names. The store scatters the destination cooperative tensor by element coordinates
-  (`is_valid_element` / `get_multidimensional_index`; there is no `get_mask` despite the MPP header comment). MSL compile errors of a rejected
+  (`is_valid_element` / `get_multidimensional_index`; there is no `get_mask` despite the MPP header comment). #1423 (benchmarks/1423.md): the dual store
+  writes the down projection's expert-sorted f16 rows itself (`MOE_Y16`, `MoeSortedStore`; ranged rows via `moe_range_fixup`;
+  `SHARPLIGHT_MOE_SORTED_STORE_CM=0`). It only switches on when the down projection reads the same routing serial. `moe_route` orders
+  items within an expert by atomics, so a second routing gives other sorted positions, and a launch condition built per product (the
+  int-dot matvec range) made every down projection route again: build shared conditions once (`AboveExpertMatvec`). The A operand from device
+  memory (`MOE_TMX`, as gemm_sg form 2) and 128-item tiles gained nothing end to end (patch in `bench/results/1423/`). MSL compile errors of a rejected
   kernel are cut to their first line in the fallback notice: compile the `SHARPLIGHT_DUMP_KERNELS` `.metal` file with a few lines of Swift
   (`MTLDevice.makeLibrary(source:options:)`, language 4.0) to see them all; the CommandLineTools have no `metal` compiler.
   `conv_cm` on tensor operations (#1139, `CONV_TM`, benchmarks/1139.md, `SHARPLIGHT_CONV_TM=0`): `CONV_FRAG8`'s tiles (64 x 64 / 64 x 128 on 4

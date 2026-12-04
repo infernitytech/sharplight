@@ -79,6 +79,9 @@ public sealed record HostedModelSettings
     /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention.</summary>
     public Runtime.MatrixPrecision MatrixPrecision { get; init; }
 
+    /// <summary>Batch-invariant serving of a chat model (<see cref="Llm.LlmLoadOptions.BatchInvariant"/>).</summary>
+    public bool BatchInvariant { get; init; }
+
     /// <summary>What loading an <c>.slm</c> package does with its stored graphs (<see cref="Models.AdapterOptions.PackageGraphs"/>).</summary>
     public Models.PackageGraphs PackageGraphs { get; init; }
 
@@ -177,6 +180,7 @@ public sealed record HostedModelSettings
             Workers = model.Workers is { } workers ? [.. workers.Where(w => !string.IsNullOrWhiteSpace(w))] : [],
             MicroBatches = Math.Max(0, model.MicroBatches ?? defaults.MicroBatches ?? 0),
             MatrixPrecision = model.MatrixPrecision ?? defaults.MatrixPrecision ?? Runtime.MatrixPrecision.Strict,
+            BatchInvariant = model.BatchInvariant ?? defaults.BatchInvariant ?? false,
             PackageGraphs = model.PackageGraphs ?? defaults.PackageGraphs ?? Models.PackageGraphs.Auto,
             AudioFeatureExtraction = model.AudioFeatureExtraction ?? defaults.AudioFeatureExtraction ?? Tasks.AudioFeatureExtraction.Auto,
             WarmUp = model.WarmUp ?? defaults.WarmUp ?? true,

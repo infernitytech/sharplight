@@ -39,4 +39,20 @@ public sealed class LlmLoadOptions : TaskLoadOptions
     /// penalties, logit bias, alternatives for logprobs) still run on the CPU. Also disabled by <c>SHARPLIGHT_DEVICE_SAMPLING=0</c>.
     /// </summary>
     public bool DeviceSampling { get; set; } = true;
+
+    /// <summary>
+    /// Batch-invariant serving (default false; #1453): a serving step chooses its attention form per sequence instead of per step, so a
+    /// sequence's logits stop depending on how many and which other requests share the step. Causal attention takes its kernel per run:
+    /// runs shorter than 16 rows (decode rows, short prompt chunks) split-K decoding, whose key ranges follow each row's own keys (not the
+    /// step's rows), longer runs flash attention; the decoder no longer pads a short prompt chunk into a long one. CUDA, where the hand-written
+    /// attention kernels serve the model; other providers keep the per-step choice. Cost (Qwen3-8B-FP8, RTX 5090, docs/benchmarks/1453.md):
+    /// decode steps of 16-64 rows within ±1 %, 1-4 rows +1.5-8 % at 2,048-4,096 keys (fewer key ranges: the partials of every row of a
+    /// step share a fixed scratch), prompt-only steps unchanged, steps mixing decode rows with prompt chunks +2-3 %. Dense matmuls of 16-bit,
+    /// Q8_0 and K-quant weights (output heads included) take one GEMM form with one K split at every row count (#1471): about +0.25 ms per
+    /// Qwen3-8B-FP4 step (its Q8_0 head); a whole bf16 model pays more (Qwen3.5-0.8B decode +23 % at 1 row, +3-8 % at 16-64, 2,048-row prompt
+    /// steps +70 %; docs/benchmarks/1471.md). Not covered yet, so greedy text can still part from the single-request text: FP8 block-scaled
+    /// weights (#1472; dense NVFP4 is row-invariant since #1110) and run lengths that prompt chunking or prefix-cache hits change (#1473). <c>SHARPLIGHT_BATCH_INVARIANT=0|1</c>
+    /// overrides it for measurements.
+    /// </summary>
+    public bool BatchInvariant { get; set; }
 }

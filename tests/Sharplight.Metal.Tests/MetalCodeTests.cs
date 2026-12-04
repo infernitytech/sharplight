@@ -324,7 +324,8 @@ public sealed class MetalCodeTests
     /// <summary>
     /// A routed-expert block on the grouped expert GEMM's tensor-op form (#1141): gate and up (separate matrices, or the two halves of one
     /// fused matrix) run as one dual <c>moe_gemm_cm</c> launch that stores SiLU(gate)·up, and the down projection stores its product times
-    /// the router weight; against the simdgroup-matrix form, which runs gate and up as two GEMMs and the activation on its own. 300 tokens
+    /// the router weight; against the simdgroup-matrix form, which runs gate and up as two GEMMs and the activation on its own. The dual
+    /// launch stores SiLU(gate)·up as the down projection's expert-sorted f16 rows (#1423), so the down projection skips its gather. 300 tokens
     /// (600 items over 8 experts) take the 64-item tiles, 60 tokens the 32-item ones; the 160-wide gate / up experts end in a partial 64-column tile of the dual form.
     /// </summary>
     [Theory]
@@ -352,6 +353,9 @@ public sealed class MetalCodeTests
         // The down projection's epilogue store (by tile coordinates) without the dual step.
         Assert.Contains(actualSources, source => source.Contains("moe_gemm_cm", StringComparison.Ordinal) && Calls(source, "sl_moe_tm_coord")
                                                  && !Calls(source, "sl_moe_tm_step2"));
+        // The dual launch's sorted f16 store (MOE_Y16, #1423): the down projection reads the expert-sorted rows it writes.
+        Assert.Contains(actualSources, source => source.Contains("moe_gemm_cm", StringComparison.Ordinal) && Calls(source, "sl_moe_tm_step2")
+                                                 && source.Contains("y16", StringComparison.Ordinal));
         Assert.Equal(expected.Length, actual.Length);
         double scale = Math.Sqrt(expected.Average(v => (double)v * v));
         Assert.True(scale > 0.01, $"rms {scale}");

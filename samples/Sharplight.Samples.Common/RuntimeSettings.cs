@@ -41,6 +41,7 @@ namespace Sharplight.Samples;
 /// <param name="WarmUp">Prepare task clients as part of the load (<c>TaskLoadOptions.WarmUp</c>), or null for the default (true).</param>
 /// <param name="ReproducibleDecode">Decode passes split experts between CPU and GPU at a fixed share (<c>ExpertOptions.ReproducibleDecode</c>), or
 /// null for the default (false).</param>
+/// <param name="BatchInvariant">Batch-invariant serving (<c>LlmLoadOptions.BatchInvariant</c>), or null for the default (false).</param>
 public sealed record RuntimeSettings(
     bool UseCpu,
     int? DeviceIndex,
@@ -70,4 +71,5 @@ public sealed record RuntimeSettings(
     bool? FragmentationCheck = null,
     Tasks.AudioFeatureExtraction? AudioFeatureExtraction = null,
     bool? ReproducibleDecode = null,
-    bool? WarmUp = null);
+    bool? WarmUp = null,
+    bool? BatchInvariant = null);

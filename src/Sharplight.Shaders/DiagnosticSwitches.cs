@@ -47,6 +47,7 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_NO_BIAS_FOLD=1</c>: do not add matmul biases in the single-row matvec's store.</item>
 /// <item><c>SHARPLIGHT_NORM_WIDE=0</c>: fused row norms of 4096 values and more keep 256-thread workgroups at decode-size steps on
 /// CUDA instead of 1024; <c>SHARPLIGHT_NORM_THREADS=n</c>: threads per workgroup of every fused row norm (experiments).</item>
+/// <item><c>SHARPLIGHT_NORM_INVARIANT=0</c>: the 256-thread form of those norms sums in its own order instead of the 1024-thread form's (#1453).</item>
 /// <item><c>SHARPLIGHT_NO_CONV_EPILOGUE=1</c>: run the elementwise group consuming a convolution (activation, residual add) as its
 /// own launch instead of in the convolution's store.</item>
 /// <item><c>SHARPLIGHT_NO_MATMUL_EPILOGUE=1</c>: run the elementwise group consuming a weight matmul (bias, activation, residual
@@ -447,6 +448,15 @@ internal static class DiagnosticSwitches
     /// default on; #794, <c>RowInvariantSteps</c>).
     /// </summary>
     public static bool RowInvariantSteps { get; } = IsNotZero("SHARPLIGHT_ROW_INVARIANT_STEPS");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_BATCH_INVARIANT_GEMM=0</c>) when batch-invariant compiles keep the row-count forms of 16-bit / Q8_0 / K-quant dense
+    /// matmuls (matvecs, skinny GEMM, int8 GEMM, ...) instead of gemm_cm2 from one row (#1471, <c>BatchInvariantMatMul</c>).
+    /// </summary>
+    public static bool BatchInvariantGemm { get; } = IsNotZero("SHARPLIGHT_BATCH_INVARIANT_GEMM");
+
+    /// <summary>Largest K split of batch-invariant matmuls (<c>SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT=n</c>, #1471; default: the split of 32 rows), or null.</summary>
+    public static int? BatchInvariantGemmSplit { get; } = ReadInt("SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT") is { } split && split >= 1 ? split : null;
 
     /// <summary>Forced largest activation row count served by the integer-dot matvec, or null for the per-format default.</summary>
     public static long? IntDotMaxRows { get; } = ReadLong("SHARPLIGHT_MMVQ_MAX_ROWS");
@@ -997,6 +1007,13 @@ internal static class DiagnosticSwitches
     public static bool RelativeAttentionTiled { get; } = IsNotZero("SHARPLIGHT_RELATTN_TILED");
 
     /// <summary>
+    /// True (default) when the tiled RelativeAttention kernel runs on 8x8 f32 simdgroup matrices where the device has them (Metal; #1421):
+    /// both score terms and the weighted sum as fragment products, the softmax in registers. <c>SHARPLIGHT_RELATTN_SG=0</c> keeps the
+    /// scalar tiled kernel (#1123).
+    /// </summary>
+    public static bool RelativeAttentionFragments { get; } = IsNotZero("SHARPLIGHT_RELATTN_SG");
+
+    /// <summary>
     /// True (default) when flash attention over f32 K/V may run in the split-f16 form under strict precision (two f16 parts per
     /// value, three tensor-core products); <c>SHARPLIGHT_ATTN_SPLIT_F16=0</c> leaves those to the f32 scalar kernel.
     /// </summary>
@@ -1449,6 +1466,12 @@ internal static class DiagnosticSwitches
     public static bool MoeSortedStoreCm2 { get; } = IsNotZero("SHARPLIGHT_MOE_SORTED_STORE_CM2");
 
     /// <summary>
+    /// False (<c>SHARPLIGHT_MOE_SORTED_STORE_CM=0</c>) keeps Metal's dual gate / up <c>moe_gemm_cm</c> (tensor operations) on its f32 store
+    /// per item, which the down projection gathers into expert-sorted f16 rows, instead of the dual store writing those rows (#1423).
+    /// </summary>
+    public static bool MoeSortedStoreCm { get; } = IsNotZero("SHARPLIGHT_MOE_SORTED_STORE_CM");
+
+    /// <summary>
     /// False (<c>SHARPLIGHT_MOE_TOKEN_ROWS=0</c>) gathers the expert-sorted f16 rows of the gate / up GEMM's activations for the
     /// hand-written grouped GEMM instead of letting it read its items' token rows from the f16 copy another GEMM (the router) reads.
     /// </summary>
@@ -1849,6 +1872,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>False (<c>SHARPLIGHT_NORM_WIDE=0</c>): fused row norms of decode-size steps keep 256-thread workgroups instead of 1024.</summary>
     public static bool RowNormWide { get; } = IsNotZero("SHARPLIGHT_NORM_WIDE");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_NORM_INVARIANT=0</c>): the 256-thread form of row norms that also take 1024-thread workgroups sums in its own
+    /// order instead of the wide form's (#1453: the two forms then differ in the last bit, so a row's norm changes with the step's rows).
+    /// </summary>
+    public static bool RowNormInvariant { get; } = IsNotZero("SHARPLIGHT_NORM_INVARIANT");
 
     /// <summary><c>SHARPLIGHT_MULTI_SPLIT=n</c>: the K split of every multi-output GEMM (experiments), or null for the chosen one.</summary>
     public static int? MultiGemmSplit { get; } = ReadInt("SHARPLIGHT_MULTI_SPLIT");
