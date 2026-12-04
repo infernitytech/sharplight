@@ -160,7 +160,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   #910 (benchmarks §348): `FMT_KVDEV` reads K / V from device memory (f16 caches; quantized ones through `fm_kv16`'s f16 copy by key position;
   #1218: a region of `FM_SLOT_ROWS` rows per run, found by counting the converted runs before it in the runs table (`fmt_conv_slot`; the mixed
   form counts only runs of `MIX_RUN` rows), so the converted `fm` variants, the pass and `Frag8ConvertWhen` / `Frag8MixedConvertWhen` must agree on
-  which runs convert; paged f16 caches in blocks smaller than a tile are copied too, but not in window layers, where the copy lost), `FM_TQD=2` an f16 query copy at head size
+  which runs convert; paged f16 caches in blocks smaller than a tile are copied too; in window layers (#1431) only in steps of at least window / 4 query rows per run, `Frag8WindowCopyWhen`, since the copy repeats each run's window), `FM_TQD=2` an f16 query copy at head size
   512. Pitfalls met: without the K / V staging loop the staged queries need a barrier of their own before the first product; a 32-key score
   product with both operands in device memory ran 1.4x slower than two 16-key ones (`sl_fmt_qk_dd` splits it), while splitting P·V into
   16-key halves was slower; a whole SIMD-group per score row made 32-key tiles slow (`FMT_LPR` is at most 16).
