@@ -298,6 +298,7 @@ internal sealed class SeedVrTransformerGraphBuilder
             throw new InvalidDataException($"SeedVR2: '{weight.Name}' must be f32.");
         }
 
-        return MemoryMarshal.Cast<byte, float>(weight.ReadAll()).ToArray();
+        using var buffer = weight.ReadPooled();
+        return MemoryMarshal.Cast<byte, float>(buffer.Span).ToArray();
     }
 }

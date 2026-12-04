@@ -42,7 +42,8 @@ internal static class HalfPrecisionMatrices
     /// <summary>Lazily converted copy (read when the weight is uploaded).</summary>
     private static WeightInfo ToHalf(WeightInfo w) => WeightInfo.Derived(w.Name, DataType.F16, w.Shape, () =>
     {
-        var src = MemoryMarshal.Cast<byte, float>(w.ReadAll());
+        using var buffer = w.ReadPooled();
+        var src = MemoryMarshal.Cast<byte, float>(buffer.Span);
         var dst = new byte[src.Length * 2];
         var h = MemoryMarshal.Cast<byte, Half>(dst);
         for (int i = 0; i < src.Length; i++)

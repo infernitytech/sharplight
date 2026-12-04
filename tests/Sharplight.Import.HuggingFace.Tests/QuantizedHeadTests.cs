@@ -45,7 +45,7 @@ public sealed class QuantizedHeadTests : IDisposable
         var head = result[headName];
         Assert.Equal(DataType.Q8_0, head.Type);
         Assert.Equal(new Shape(Rows, Columns), head.Shape);
-        byte[] bytes = head.ReadAll();
+        byte[] bytes = head.ReadArray();
         for (int i = 0; i < values.Length; i++)
         {
             int o = i / 32 * 34;

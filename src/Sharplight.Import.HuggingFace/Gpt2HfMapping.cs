@@ -129,13 +129,14 @@ internal sealed partial class Gpt2HfMapping : HfDecoderFamilyMapping
         int elementBytes = checked((int)w.Type.ByteSize(1));
         return WeightInfo.Derived(name, w.Type, new Sharplight.Tensors.Shape(columns, rows), () =>
         {
-            var source = w.ReadAll();
+            using var pooled = w.ReadPooled();
+            ReadOnlySpan<byte> source = pooled.Span;
             var result = new byte[source.Length];
             for (long r = 0; r < rows; r++)
             {
                 for (long col = 0; col < columns; col++)
                 {
-                    Buffer.BlockCopy(source, checked((int)((r * columns + col) * elementBytes)), result, checked((int)((col * rows + r) * elementBytes)), elementBytes);
+                    source.Slice(checked((int)((r * columns + col) * elementBytes)), elementBytes).CopyTo(result.AsSpan(checked((int)((col * rows + r) * elementBytes)), elementBytes));
                 }
             }
 

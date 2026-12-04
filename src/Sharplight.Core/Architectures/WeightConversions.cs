@@ -16,7 +16,8 @@ internal static class WeightConversions
     /// <exception cref="NotSupportedException">The weight has another type.</exception>
     public static float[] ReadFloats(WeightInfo weight)
     {
-        byte[] bytes = weight.ReadAll();
+        using var buffer = weight.ReadPooled();
+        ReadOnlySpan<byte> bytes = buffer.Span;
         if (weight.Type == DataType.F32)
         {
             return MemoryMarshal.Cast<byte, float>(bytes).ToArray();

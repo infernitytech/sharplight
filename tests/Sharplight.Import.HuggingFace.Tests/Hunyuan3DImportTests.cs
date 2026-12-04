@@ -104,16 +104,16 @@ public sealed class Hunyuan3DImportTests : IDisposable
         var raw = SafetensorsFile.Open(Path.Combine(folder, "model.fp16.safetensors"));
         using (raw)
         {
-            var qkv = source.Weights["dit.blocks.1.attn1.qkv.weight"].ReadAll();
+            var qkv = source.Weights["dit.blocks.1.attn1.qkv.weight"].ReadArray();
             int part = Dit * Dit * 2;
             foreach (var (name, index) in new[] { ("to_q", 0), ("to_k", 1), ("to_v", 2) })
             {
-                var expected = raw.Tensors[$"model.blocks.1.attn1.{name}.weight"].ToWeightInfo().ReadAll();
+                var expected = raw.Tensors[$"model.blocks.1.attn1.{name}.weight"].ToWeightInfo().ReadArray();
                 Assert.True(qkv.AsSpan(index * part, part).SequenceEqual(expected), name);
             }
 
-            var up = source.Weights["dit.blocks.4.moe.experts.up.weight"].ReadAll();
-            var third = raw.Tensors["model.blocks.4.moe.experts.2.net.0.proj.weight"].ToWeightInfo().ReadAll();
+            var up = source.Weights["dit.blocks.4.moe.experts.up.weight"].ReadArray();
+            var third = raw.Tensors["model.blocks.4.moe.experts.2.net.0.proj.weight"].ToWeightInfo().ReadArray();
             Assert.True(up.AsSpan(2 * third.Length, third.Length).SequenceEqual(third));
         }
 
@@ -141,7 +141,7 @@ public sealed class Hunyuan3DImportTests : IDisposable
         // The turbo models run the encoder above its position table's size.
         var positions = source.Weights["image.position_embedding"];
         Assert.Equal(new Shape(turbo ? 10 : 5, Image), positions.Shape);
-        Assert.Equal(positions.ByteSize, positions.ReadAll().Length);
+        Assert.Equal(positions.ByteSize, positions.ReadArray().Length);
         Assert.Equal(turbo ? 42 : 28, source.Arch<int>("image_size"));
         Assert.Equal(DataType.F16, source.Weights["dit.latent_in.weight"].Type);
         Assert.Equal(DataType.F32, source.Weights["dit.latent_in.bias"].Type);
@@ -182,7 +182,7 @@ public sealed class Hunyuan3DImportTests : IDisposable
         {
             var other = actual.Source.Weights[name];
             Assert.Equal((weight.Type, weight.Shape), (other.Type, other.Shape));
-            Assert.True(weight.ReadAll().AsSpan().SequenceEqual(other.ReadAll()), name);
+            Assert.True(weight.ReadArray().AsSpan().SequenceEqual(other.ReadArray()), name);
         }
     }
 

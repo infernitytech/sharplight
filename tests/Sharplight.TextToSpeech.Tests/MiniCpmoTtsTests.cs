@@ -72,7 +72,7 @@ public class MiniCpmoTtsTests
                 var stored = new byte[tensor.ByteSize];
                 file.Position = tensor.Offset;
                 file.ReadExactly(stored);
-                Assert.Equal(stored, imported.ReadAll());
+                Assert.Equal(stored, imported.ReadArray());
             }
         }
     }

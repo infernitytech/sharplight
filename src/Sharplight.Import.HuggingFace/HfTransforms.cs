@@ -96,7 +96,8 @@ internal static class HfTransforms
     /// <summary>Decodes a weight to F32 values (F32/F16/BF16/F64, integer and FP8 types), optionally mapping each element.</summary>
     public static float[] DecodeF32(WeightInfo w, Func<float, float>? map = null)
     {
-        var bytes = w.ReadAll();
+        using var pooled = w.ReadPooled();
+        ReadOnlySpan<byte> bytes = pooled.Span;
         long n = w.Shape.Elements();
         var f = new float[n];
         var t = w.Type;
@@ -108,21 +109,21 @@ internal static class HfTransforms
         {
             for (int i = 0; i < f.Length; i++)
             {
-                f[i] = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(i * 2)) << 16);
+                f[i] = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadUInt16LittleEndian(bytes[(i * 2)..]) << 16);
             }
         }
         else if (t == DataType.F16)
         {
             for (int i = 0; i < f.Length; i++)
             {
-                f[i] = (float)BinaryPrimitives.ReadHalfLittleEndian(bytes.AsSpan(i * 2));
+                f[i] = (float)BinaryPrimitives.ReadHalfLittleEndian(bytes[(i * 2)..]);
             }
         }
         else if (t == DataType.F64)
         {
             for (int i = 0; i < f.Length; i++)
             {
-                f[i] = (float)BinaryPrimitives.ReadDoubleLittleEndian(bytes.AsSpan(i * 8));
+                f[i] = (float)BinaryPrimitives.ReadDoubleLittleEndian(bytes[(i * 8)..]);
             }
         }
         else if (t == DataType.I8)
@@ -143,28 +144,28 @@ internal static class HfTransforms
         {
             for (int i = 0; i < f.Length; i++)
             {
-                f[i] = BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(i * 2));
+                f[i] = BinaryPrimitives.ReadInt16LittleEndian(bytes[(i * 2)..]);
             }
         }
         else if (t == DataType.I32)
         {
             for (int i = 0; i < f.Length; i++)
             {
-                f[i] = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(i * 4));
+                f[i] = BinaryPrimitives.ReadInt32LittleEndian(bytes[(i * 4)..]);
             }
         }
         else if (t == DataType.U32)
         {
             for (int i = 0; i < f.Length; i++)
             {
-                f[i] = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(i * 4));
+                f[i] = BinaryPrimitives.ReadUInt32LittleEndian(bytes[(i * 4)..]);
             }
         }
         else if (t == DataType.I64)
         {
             for (int i = 0; i < f.Length; i++)
             {
-                f[i] = BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(i * 8));
+                f[i] = BinaryPrimitives.ReadInt64LittleEndian(bytes[(i * 8)..]);
             }
         }
         else if (HfFp8Codec.IsFp8(t))

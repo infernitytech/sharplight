@@ -29,7 +29,7 @@ public sealed class ImporterTests
             {
                 var other = file.Weights[name];
                 Assert.Equal(weight.Shape, other.Shape);
-                Assert.True(weight.ReadAll().AsSpan().SequenceEqual(other.ReadAll()), $"{name} differs");
+                Assert.True(weight.ReadArray().AsSpan().SequenceEqual(other.ReadArray()), $"{name} differs");
             }
 
             foreach (string key in new[] { "block_channels", "down_transformer_depths", "up_transformer_depths", "layers_per_block", "context_dim" })
@@ -154,7 +154,7 @@ public sealed class ImporterTests
             Assert.Equal("pytorch", ckpt.Format);
             foreach (string name in safetensors.Weights.Keys.Where((_, i) => i % 37 == 0))
             {
-                Assert.True(safetensors.Weights[name].ReadAll().AsSpan().SequenceEqual(ckpt.Weights[name].ReadAll()), $"{name} differs");
+                Assert.True(safetensors.Weights[name].ReadArray().AsSpan().SequenceEqual(ckpt.Weights[name].ReadArray()), $"{name} differs");
             }
         }
         finally

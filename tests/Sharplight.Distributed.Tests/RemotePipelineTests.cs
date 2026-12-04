@@ -264,7 +264,7 @@ public class RemotePipelineTests
         // The same model with one stored weight of the last layer altered (a different revision or a damaged copy). Weights the importer
         // derives (permuted q/k projections) are checked by metadata only unless WeightVerification.Full.
         var victim = definition.Weights["layers.29.mlp.down.weight"];
-        var data = victim.ReadAll();
+        var data = victim.ReadArray();
         data[0] ^= 0xFF;
         var weights = new Dictionary<string, WeightInfo>(definition.Weights)
         {

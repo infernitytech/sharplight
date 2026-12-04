@@ -323,7 +323,8 @@ internal sealed class DiffusionLoraPatch : IWeightPatch
     /// <param name="weight">The tensor.</param>
     internal static float[] Decode(WeightInfo weight)
     {
-        byte[] bytes = weight.ReadAll();
+        using var pooled = weight.ReadPooled();
+        ReadOnlySpan<byte> bytes = pooled.Span;
         if (weight.Type == DataType.F32)
         {
             return MemoryMarshal.Cast<byte, float>(bytes).ToArray();

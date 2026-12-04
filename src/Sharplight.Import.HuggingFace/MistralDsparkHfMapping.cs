@@ -289,7 +289,8 @@ internal sealed class MistralDsparkHfMapping : IHfArchitectureMapping
         int headRows = nope + value;
         var keyUp = WeightInfo.Derived(keyName, kvUp.Type, new Shape(heads, latent, nope), () =>
         {
-            var src = kvUp.ReadAll();
+            using var pooled = kvUp.ReadPooled();
+            ReadOnlySpan<byte> src = pooled.Span;
             var dst = new byte[(long)heads * latent * nope * size];
             for (int h = 0; h < heads; h++)
             {
@@ -298,7 +299,7 @@ internal sealed class MistralDsparkHfMapping : IHfArchitectureMapping
                     long row = ((long)h * headRows + n) * latent;
                     for (int l = 0; l < latent; l++)
                     {
-                        Buffer.BlockCopy(src, (int)((row + l) * size), dst, (int)((((long)h * latent + l) * nope + n) * size), size);
+                        src.Slice((int)((row + l) * size), size).CopyTo(dst.AsSpan((int)((((long)h * latent + l) * nope + n) * size), size));
                     }
                 }
             }

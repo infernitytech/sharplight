@@ -57,7 +57,7 @@ public sealed class TorchAoLayoutTests : IDisposable
     {
         // Bias zero - 8 * scale = 2^-12 - 2, which f16 rounds to -2: every q4_1 block holds d = 0.25, m = -2.
         var tensors = Open(TileWeight("layer", "layer", Tile, new byte[8 * 32 * 4 * 4], 0.000244140625f));
-        byte[] blocks = HfIntegerWeights.Resolve(Config(), tensors)["layer.weight"].ToWeightInfo().ReadAll();
+        byte[] blocks = HfIntegerWeights.Resolve(Config(), tensors)["layer.weight"].ToWeightInfo().ReadArray();
         Assert.Equal(5 * 256 / 32 * 20, blocks.Length);
         for (int b = 0; b < blocks.Length; b += 20)
         {

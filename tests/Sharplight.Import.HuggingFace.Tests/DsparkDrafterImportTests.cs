@@ -145,7 +145,7 @@ public sealed class DsparkDrafterImportTests : IDisposable
         var rows = src.Weight(DflashDraftHead.MarkovDraftRowsWeight)!;
         Assert.Equal([(long)DraftVocab, Rank], rows.Shape.Dims.Select(d => d.Fixed));
         // markov_w1 row t holds t in every column (bf16-exact for these small values): the derived rows are the target ids.
-        var bytes = rows.ReadAll();
+        var bytes = rows.ReadArray();
         for (int i = 0; i < DraftVocab; i++)
         {
             float value = BitConverter.ToSingle([0, 0, bytes[i * Rank * 2], bytes[(i * Rank * 2) + 1]]);
@@ -183,7 +183,7 @@ public sealed class DsparkDrafterImportTests : IDisposable
 
     private static int[] TargetIds(Models.WeightInfo map)
     {
-        var bytes = map.ReadAll();
+        var bytes = map.ReadArray();
         return [.. Enumerable.Range(0, (int)map.Shape.Elements()).Select(i => BitConverter.ToInt32(bytes, i * 4))];
     }
 }

@@ -85,11 +85,11 @@ public sealed class ReleaseQuantLayoutsTests : IDisposable
         var q = resolved["backbone.layers.0.mixer.q_proj.weight"].ToWeightInfo();
         Assert.Equal(DataType.Q8_0, q.Type);
         Assert.Equal(new Shape(4, 64), q.Shape);
-        Assert.Equal(q8, q.ReadAll());
+        Assert.Equal(q8, q.ReadArray());
         var up = resolved["backbone.layers.0.mixer.experts.0.up_proj.weight"].ToWeightInfo();
         Assert.Equal(DataType.IQ2_XXS, up.Type);
         Assert.Equal(new Shape(2, 256), up.Shape);
-        Assert.Equal(iq2, up.ReadAll());
+        Assert.Equal(iq2, up.ReadArray());
     }
 
     [Fact]

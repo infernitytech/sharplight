@@ -71,7 +71,8 @@ internal sealed class CanonicalWeights
 
     private static WeightInfo ToF32(string name, WeightInfo stored, Shape shape) => WeightInfo.Derived(name, DataType.F32, shape, () =>
     {
-        var values = GgmlBlockDecoder.Decode(stored.Type, stored.ReadAll());
+        using var pooled = stored.ReadPooled();
+        var values = GgmlBlockDecoder.Decode(stored.Type, pooled.Span);
         var bytes = new byte[values.Length * sizeof(float)];
         Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
         return bytes;

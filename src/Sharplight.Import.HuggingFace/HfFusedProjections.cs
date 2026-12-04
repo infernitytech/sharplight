@@ -22,11 +22,12 @@ internal static class HfFusedProjections
 
         var gathered = WeightInfo.Derived(name, source.Type, new Shape(dims), () =>
         {
-            var all = source.ReadAll();
+            using var pooled = source.ReadPooled();
+            ReadOnlySpan<byte> all = pooled.Span;
             var result = new byte[rows.Length * rowBytes];
             for (int i = 0; i < rows.Length; i++)
             {
-                Buffer.BlockCopy(all, checked((int)(rows[i] * rowBytes)), result, checked((int)(i * rowBytes)), checked((int)rowBytes));
+                all.Slice(checked((int)(rows[i] * rowBytes)), checked((int)rowBytes)).CopyTo(result.AsSpan(checked((int)(i * rowBytes)), checked((int)rowBytes)));
             }
 
             return result;
@@ -79,11 +80,12 @@ internal static class HfFusedProjections
         WeightInfo Part(string name, long firstRow, long length)
             => WeightInfo.Derived(name, fused.Type, new Shape(experts, length, columns), () =>
             {
-                var all = fused.ReadAll();
+                using var pooled = fused.ReadPooled();
+                ReadOnlySpan<byte> all = pooled.Span;
                 var result = new byte[experts * length * rowBytes];
                 for (long e = 0; e < experts; e++)
                 {
-                    Buffer.BlockCopy(all, checked((int)((e * rows + firstRow) * rowBytes)), result, checked((int)(e * length * rowBytes)), checked((int)(length * rowBytes)));
+                    all.Slice(checked((int)((e * rows + firstRow) * rowBytes)), checked((int)(length * rowBytes))).CopyTo(result.AsSpan(checked((int)(e * length * rowBytes)), checked((int)(length * rowBytes))));
                 }
 
                 return result;

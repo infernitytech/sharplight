@@ -256,11 +256,12 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null, Tor
             string canonical = $"gliner.scorer.in.{part}.weight";
             weights[canonical] = WeightInfo.Derived(canonical, w.Type, new Sharplight.Tensors.Shape(rows, d), () =>
             {
-                var all = w.ReadAll();
+                using var pooled = w.ReadPooled();
+                ReadOnlySpan<byte> all = pooled.Span;
                 var block = new byte[rows * d * eb];
                 for (long r = 0; r < rows; r++)
                 {
-                    Buffer.BlockCopy(all, (int)((r * columns + index * d) * eb), block, (int)(r * d * eb), (int)(d * eb));
+                    all.Slice((int)((r * columns + index * d) * eb), (int)(d * eb)).CopyTo(block.AsSpan((int)(r * d * eb), (int)(d * eb)));
                 }
 
                 return block;

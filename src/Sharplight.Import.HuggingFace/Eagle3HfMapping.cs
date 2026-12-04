@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -125,11 +126,12 @@ internal sealed class Eagle3HfMapping : IHfArchitectureMapping
         int n = (int)offsets.Shape.Elements();
         return WeightInfo.Derived("draft_to_target", DataType.I32, new Shape(n), () =>
         {
-            var raw = offsets.ReadAll();
+            using var pooled = offsets.ReadPooled();
+            ReadOnlySpan<byte> raw = pooled.Span;
             var bytes = new byte[n * 4];
             for (int i = 0; i < n; i++)
             {
-                long offset = offsets.Type == DataType.I64 ? BitConverter.ToInt64(raw, i * 8) : BitConverter.ToInt32(raw, i * 4);
+                long offset = offsets.Type == DataType.I64 ? BinaryPrimitives.ReadInt64LittleEndian(raw[(i * 8)..]) : BinaryPrimitives.ReadInt32LittleEndian(raw[(i * 4)..]);
                 BitConverter.TryWriteBytes(bytes.AsSpan(i * 4, 4), checked((int)(i + offset)));
             }
 

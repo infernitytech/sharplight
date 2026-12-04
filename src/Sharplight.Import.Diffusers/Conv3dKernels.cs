@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Sharplight.Import.Gguf;
 using Sharplight.Models;
 using Sharplight.Tensors;
@@ -30,24 +31,34 @@ internal static class Conv3dKernels
         var type = stored.Type.IsQuantized ? DataType.F32 : stored.Type;
         return WeightInfo.Derived(name, type, shape, () =>
         {
-            byte[] source = stored.Type.IsQuantized ? F32Bytes(stored) : stored.ReadAll();
-            int block = (int)type.ByteSize(kh * kw);
-            var folded = new byte[source.Length];
-            for (long o = 0; o < outputs; o++)
+            if (stored.Type.IsQuantized)
             {
-                for (long c = 0; c < channels; c++)
-                {
-                    for (long t = 0; t < taps; t++)
-                    {
-                        long from = ((o * channels + c) * taps + t) * block;
-                        long to = ((o * taps + t) * channels + c) * block;
-                        Array.Copy(source, from, folded, to, block);
-                    }
-                }
+                return FoldTaps(F32Bytes(stored), type, outputs, channels, taps, kh * kw);
             }
 
-            return folded;
+            using var pooled = stored.ReadPooled();
+            return FoldTaps(pooled.Span, type, outputs, channels, taps, kh * kw);
         });
+    }
+
+    private static byte[] FoldTaps(ReadOnlySpan<byte> source, DataType type, long outputs, long channels, long taps, long elements)
+    {
+        int block = (int)type.ByteSize(elements);
+        var folded = new byte[source.Length];
+        for (long o = 0; o < outputs; o++)
+        {
+            for (long c = 0; c < channels; c++)
+            {
+                for (long t = 0; t < taps; t++)
+                {
+                    long from = ((o * channels + c) * taps + t) * block;
+                    long to = ((o * taps + t) * channels + c) * block;
+                    source.Slice(checked((int)from), block).CopyTo(folded.AsSpan(checked((int)to), block));
+                }
+            }
+        }
+
+        return folded;
     }
 
     /// <summary>
@@ -91,7 +102,8 @@ internal static class Conv3dKernels
 
     private static float[] Floats(WeightInfo stored)
     {
-        byte[] bytes = stored.ReadAll();
+        using var pooled = stored.ReadPooled();
+        ReadOnlySpan<byte> bytes = pooled.Span;
         if (stored.Type.IsQuantized)
         {
             return GgmlBlockDecoder.Decode(stored.Type, bytes);
@@ -100,7 +112,7 @@ internal static class Conv3dKernels
         if (stored.Type == DataType.F32)
         {
             var floats = new float[bytes.Length / sizeof(float)];
-            Buffer.BlockCopy(bytes, 0, floats, 0, bytes.Length);
+            bytes.CopyTo(MemoryMarshal.AsBytes(floats.AsSpan()));
             return floats;
         }
 
@@ -112,7 +124,7 @@ internal static class Conv3dKernels
         var values = new float[bytes.Length / 2];
         for (int i = 0; i < values.Length; i++)
         {
-            ushort bits = BitConverter.ToUInt16(bytes, 2 * i);
+            ushort bits = BitConverter.ToUInt16(bytes.Slice(2 * i));
             values[i] = stored.Type == DataType.F16 ? (float)BitConverter.UInt16BitsToHalf(bits) : BitConverter.Int32BitsToSingle(bits << 16);
         }
 
@@ -121,7 +133,8 @@ internal static class Conv3dKernels
 
     private static byte[] F32Bytes(WeightInfo stored)
     {
-        var values = GgmlBlockDecoder.Decode(stored.Type, stored.ReadAll());
+        using var pooled = stored.ReadPooled();
+        var values = GgmlBlockDecoder.Decode(stored.Type, pooled.Span);
         var bytes = new byte[values.Length * sizeof(float)];
         Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
         return bytes;
