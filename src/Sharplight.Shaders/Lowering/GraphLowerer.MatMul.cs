@@ -1279,9 +1279,13 @@ internal sealed partial class GraphLowerer
     /// GEMM's single scaled product, the form of <see cref="FastMatrixProducts"/> (#905): on devices with f16 matrix products, where
     /// gemm_cm2 over f32 weights converted on load ran at a third of its speed (convnext-tiny b1 [384→1536] 28.7 vs 11.3 µs, RTX 4090)
     /// and lost its epilogue fusion. The products are those of fast precision; reduced precision allows at least that loss.
-    /// <c>SHARPLIGHT_GEMM_REDUCED_SCALED=0</c> off.
+    /// Apple GPUs (<see cref="SplitHalfFrag8"/>, #1457) too: gemm_sg over f32 weights converted to f16 on load put weights far below
+    /// f16's normal range into its subnormals (weights ~1e-7: relative error 0.315, against 2.8e-4 with the row-scaled hi parts); they
+    /// take the single product on tensor operations (<see cref="SplitHalfTensorOps"/>, gemm_sg <c>SPLIT_PARTS</c> 1) or on 8x8
+    /// fragments (fast precision's gemm_cm2 form). <c>SHARPLIGHT_GEMM_REDUCED_SCALED=0</c> off.
     /// </summary>
-    private bool ReducedScaledProducts => HalfActivations && DiagnosticSwitches.GemmReducedScaled && _opt.Has(DeviceFeatures.MatrixF16);
+    private bool ReducedScaledProducts
+        => HalfActivations && DiagnosticSwitches.GemmReducedScaled && (_opt.Has(DeviceFeatures.MatrixF16) || SplitHalfFrag8);
 
     /// <summary>
     /// True when the split-f16 GEMM of f32 weights takes one scaled f16 product (<c>SPLIT_PARTS</c> 1, the weights' hi parts only):
@@ -1539,19 +1543,20 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// True when the split-f16 GEMM serves f32-accurate products on this device: always with f16 matrix products (tensor cores); on
     /// 8x8 fragments (<see cref="SplitHalfFrag8"/>) by <see cref="DiagnosticSwitches.GemmSplitFrag8"/>: by default only the single
-    /// product of <see cref="MatrixPrecision.Fast"/>, since on Apple GPUs the strict form's three f16 products (and full precision's
+    /// product of <see cref="MatrixPrecision.Fast"/> and of <see cref="ReducedScaledProducts"/>, since on Apple GPUs the strict form's three f16 products (and full precision's
     /// two) run at 0.5-0.75x the f32 SIMT GEMM (M6, #263), which keeps those products.
     /// </summary>
     private bool SplitHalfGemmDevice
         => _opt.Has(DeviceFeatures.MatrixF16)
-           || (SplitHalfFrag8 && DiagnosticSwitches.GemmSplitFrag8 != "0" && (FastMatrixProducts || DiagnosticSwitches.GemmSplitFrag8 == "1"));
+           || (SplitHalfFrag8 && DiagnosticSwitches.GemmSplitFrag8 != "0" && (ScaledMatrixProducts || DiagnosticSwitches.GemmSplitFrag8 == "1"));
 
     /// <summary>
     /// True when f32 weights under strict (or full) precision take the split-f16 form on Metal 4 tensor operations (<c>gemm_sg</c>
     /// <c>GEMM_TM</c> 2 with <c>GEMM_SPLIT</c>, #1318), and f16 / bf16 weights that keep f32-accurate activations
     /// (<see cref="F32AccurateHalfWeights"/>) its two-product form on whole weights (<c>SPLIT_W16</c>, #999): Apple GPUs with
     /// <see cref="DeviceFeatures.MatrixTensorOps"/> running the
-    /// tensor-operation form 2, for every row count above the matvecs (K split as for <c>gemm_sg</c>). Fast matrix precision keeps its
+    /// tensor-operation form 2, for every row count above the matvecs (K split as for <c>gemm_sg</c>). Reduced precision's f32 weights
+    /// (<see cref="ReducedScaledProducts"/>, #1457) take its single-product form (<c>SPLIT_PARTS</c> 1). Fast matrix precision keeps its
     /// single-product 8x8-fragment form. <c>SHARPLIGHT_GEMM_SPLIT_TM=0</c> keeps such matmuls on the f32 SIMT GEMM.
     /// </summary>
     private bool SplitHalfTensorOps
