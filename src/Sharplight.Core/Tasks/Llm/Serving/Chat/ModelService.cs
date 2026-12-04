@@ -201,9 +201,35 @@ public sealed class ModelService
             (ctx ??= [])["enable_thinking"] = reasoning.Enabled;
         }
 
-        string text = chatTemplate is not null
-            ? chatTemplate.Render(msgs, addGenerationPrompt: true, ctx, tools)
-            : FallbackPrompt(msgs);
+        // The request's effort also reaches templates that read a reasoning_effort variable (Qwen4, gpt-oss, Qwen3.8, DeepSeek-V4, #1394), unless
+        // chat_template_kwargs set it. Thinking off stays enable_thinking=false alone: templates spell it differently (Qwen4 "off", Hy3 "no_think")
+        // and Qwen4 rejects enable_thinking=false next to any other effort.
+        bool effortAdded = false;
+        if (chatTemplate is not null && r.Reasoning is { Enabled: true, Effort: { } effort } && ctx?.ContainsKey("reasoning_effort") != true)
+        {
+            (ctx ??= [])["reasoning_effort"] = effort;
+            effortAdded = true;
+        }
+
+        string text;
+        if (chatTemplate is null)
+        {
+            text = FallbackPrompt(msgs);
+        }
+        else
+        {
+            try
+            {
+                text = chatTemplate.Render(msgs, addGenerationPrompt: true, ctx, tools);
+            }
+            catch (TemplateRaisedException) when (effortAdded)
+            {
+                // The template rejects that effort (Qwen3.8 takes xhigh / medium / low only, Qwen4 xhigh / high / low): render with the template's
+                // default effort as before #1394, rather than failing a request that names an OpenAI effort. Model-side steering still gets it.
+                ctx!.Remove("reasoning_effort");
+                text = chatTemplate.Render(msgs, addGenerationPrompt: true, ctx, tools);
+            }
+        }
         if (images.Count > 0)
         {
             // Templates that write plain placeholder text for an image (Kimi K3) get the tower's image token in its place (#167).
