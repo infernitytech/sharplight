@@ -18,6 +18,8 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
     private readonly Func<ChatAnswerStream, CancellationToken, IAsyncEnumerable<AudioBuffer>>? _speakStreaming;
     private readonly ChatAnswerStream? _stream;
     private int _speaking;
+    /// <summary>Set once the first audio chunk is out.</summary>
+    private int _firstAudio;
     private readonly Channel<AudioBuffer> _audio = Channel.CreateUnbounded<AudioBuffer>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
     private readonly CancellationTokenSource _stop = new();
     private int[] _tokens = new int[64];
@@ -74,6 +76,12 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
         IncludesPrompt = includesPrompt;
         SystemPrompt = systemPrompt;
     }
+
+    /// <summary>
+    /// The longest the language model yields the device to the voice's first audio (<see cref="IHiddenStateSink.HoldsGeneration"/>, #1424): from when the voice
+    /// takes its first text chunk; <c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS</c> (default 1000 ms), zero = never.
+    /// </summary>
+    internal TimeSpan FirstAudioHold { get; init; } = TimeSpan.FromMilliseconds(DiagnosticSwitches.SpokenFirstAudioHoldMs);
 
     /// <summary>Whether the answer is spoken while its text is generated.</summary>
     internal bool Streams => _stream is not null;
@@ -146,6 +154,16 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
     }
 
     bool IHiddenStateSink.IncludesPrompt => IncludesPrompt;
+
+    /// <summary>
+    /// A voice that speaks while the text is generated holds the generation from when it takes its first text chunk until its first audio is out (#1424), while
+    /// it is not waiting for more text or once it has what that audio needs (<see cref="ChatAnswerStream.HoldGeneration"/>), and for at most <c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS</c> (1000 ms; 0 = never). On one GPU each language-model step
+    /// otherwise slows the voice's steps (Apple M6, MiniCPM-o 4.5: token2wav's first chunk 430 ms beside the decode steps instead of ~200 ms). The text has the
+    /// time: its next chunk is needed only after the first audio chunk's second of speech.
+    /// </summary>
+    bool IHiddenStateSink.HoldsGeneration
+        => _stream is { } stream && FirstAudioHold > TimeSpan.Zero && Volatile.Read(ref _firstAudio) == 0 && Volatile.Read(ref _completed) == 0
+            && stream.Holds(out long since) && System.Diagnostics.Stopwatch.GetElapsedTime(since) < FirstAudioHold;
 
     void IHiddenStateSink.Rows(int position, ReadOnlySpan<int> tokens, ReadOnlySpan<float> hidden)
     {
@@ -237,6 +255,7 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
                 if (chunk.Samples.Length > 0)
                 {
                     _audio.Writer.TryWrite(chunk);
+                    Volatile.Write(ref _firstAudio, 1);
                 }
             }
 

@@ -883,6 +883,13 @@ public sealed class InferenceEngine : IDisposable
                     _profiler.AdmitMs += Stopwatch.GetElapsedTime(admitStart).TotalMilliseconds;
                 }
 
+                if (_active.Count > 0 && HoldsAll())
+                {
+                    Hold();
+                    continue;
+                }
+
+                EndHold();
                 if (_active.Count > 0)
                 {
                     StepOnce();
@@ -902,6 +909,75 @@ public sealed class InferenceEngine : IDisposable
         {
             _idle.TrySetResult();
         }
+    }
+
+    /// <summary>How long a held scheduler waits before it asks the requests again (<see cref="IHiddenStateSink.HoldsGeneration"/>).</summary>
+    private const int HoldPollMs = 1;
+
+    /// <summary>When the current hold began (a stopwatch timestamp; 0 = no hold).</summary>
+    private long _holdStart;
+
+    /// <summary>Whether every running request holds its generation (<see cref="IHiddenStateSink.HoldsGeneration"/>, #1424).</summary>
+    private bool HoldsAll()
+    {
+        foreach (var s in _active)
+        {
+            if (s.Finished != 0 || s.Request.HiddenStates is not { } sink)
+            {
+                return false;
+            }
+
+            bool holds;
+            try
+            {
+                holds = sink.HoldsGeneration;
+            }
+            catch
+            {
+                holds = false;   // observers must not break the scheduler
+            }
+
+            if (!holds)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Skips a step for the held requests: streams the tokens deferred so far and waits a moment (a submit wakes it at once).</summary>
+    private void Hold()
+    {
+        if (_holdStart == 0)
+        {
+            _holdStart = Stopwatch.GetTimestamp();
+            FlushEmits();
+        }
+
+        lock (_gate)
+        {
+            if (_queue.Count == 0 && !_stop)
+            {
+                Monitor.Wait(_gate, HoldPollMs);
+            }
+        }
+    }
+
+    /// <summary>Ends a hold (<see cref="Hold"/>), tracing its length.</summary>
+    private void EndHold()
+    {
+        if (_holdStart == 0)
+        {
+            return;
+        }
+
+        if (DiagnosticSwitches.SchedulerTrace)
+        {
+            Console.Error.WriteLine($"[sched] held {Stopwatch.GetElapsedTime(_holdStart).TotalMilliseconds:F1} ms for {_active.Count} request(s) (#1424)");
+        }
+
+        _holdStart = 0;
     }
 
     /// <summary>
