@@ -7233,15 +7233,16 @@ tokenizer. `MoshiTests` (Sharplight.TextToSpeech.Tests; `~/models/s2s/{moshiko-p
 |---|---|---|---|
 | Mimi codes, whole clip / streamed frame by frame (60 frames x 8) | 0 / 0 differ | 0 / 0 differ | 0 / 0 differ |
 | Mimi decode of the reference codes, relative RMS | 2.6e-6 | 2.1e-6 | 2.0e-6 |
-| streaming Mimi (#955; tiny model = the real Mimi, 40 frames; RTX 5090): codes vs the package's streaming encode, decode vs its streaming decode | 0 differ, 1.8e-6 | 0 differ, see #955 | |
+| streaming Mimi (#955; 60 frames x 8, RTX 5090 for CUDA): codes vs the package's streaming encode, decode vs its streaming decode (relative RMS) | 0 differ, 2.2e-6 | 0 differ, 1.9e-6 | |
 | streaming Mimi over 160 frames (320 transformer rows, past the 250-row window) vs the whole-window graph, and after a reset (#955) | 0 / 0 differ | 0 / 0 differ (RTX 5090) | |
 | teacher forced over 60 steps: input tokens, text / depformer argmax disagreements | identical, 0 / 0 | identical, 0 / 0 | identical, 0 / 0 |
 | worst top text / depformer logit error | 4.7e-3 / 8.3e-3 | 5.5e-3 / 1.4e-2 | 4.3e-3 / 1.4e-2 |
 | temporal transformer output, relative RMS | 2.1e-3 | 3.7e-3 | 2.5e-3 |
 | tiny random model (40 steps): text / depformer logit error, output relative RMS | 6.8e-4 / 2.1e-3, 3.6e-4 | 6.8e-4 / 2.4e-3, 4.7e-4 | 6.8e-4 / 2.2e-3, 3.6e-4 |
 | greedy run (`RespondAsync`) vs the reference's frames | | 59 of 59 identical, text "Hey what's up?" | 59 of 59 identical, text "Hey what's up?" |
-| streamed (`RespondStreamingAsync`, 1000-sample input buffers, 3-frame chunks) vs `RespondAsync`, seeded sampling | | same text, audio relative RMS 9.8e-5 | same text, audio relative RMS 9.8e-5 |
-| speed (`RespondAsync`, encode + steps + decode) | | 23.5 ms per 80 ms frame; 14.5 ms on an RTX PRO 6000 with the ring session (#872) | 18.2-18.6 ms per 80 ms frame (CUDA on the same RTX 4090: 18.3-18.4 ms) |
+| streamed (`RespondStreamingAsync`, 1000-sample input buffers, 3-frame chunks) vs `RespondAsync`, seeded sampling | | same text, audio relative RMS 9.8e-5; identical with the streaming Mimi (#955, RTX 5090) | same text, audio relative RMS 9.8e-5 |
+| speed (`RespondAsync`, encode + steps + decode) | | 23.5 ms per 80 ms frame; 14.5 ms on an RTX PRO 6000 with the ring session (#872); RTX 5090: 11.7-11.9 ms windowed, 12.9-13.2 ms streaming Mimi (#955) | 18.2-18.6 ms per 80 ms frame (CUDA on the same RTX 4090: 18.3-18.4 ms) |
+| speed streamed one frame per chunk (`ChunkFrames` 1, #955, RTX 5090) | | 24.9-25.3 ms per frame windowed, 13.5-13.7 ms streaming Mimi ([benchmarks/955.md](benchmarks/955.md)) | |
 | past the context (#872): tiny model teacher forced along LMGen's 9600 greedy steps (two ring wraps), text / depformer disagreements, output relative RMS | 0 / 0, 8.8e-5 (3.6e-4 before frame 3000) | 0 / 0, 1.4e-4 (4.8e-4 before; RTX PRO 6000) | 0 / 0, 9.3e-5 (3.6e-4 before; 0.73 ms per step) |
 
 The undelayed frames of the teacher-forced run equal `LMGen.step`'s outputs; the tiny model's `.slm` round trip gives the same conversation (text and audio).

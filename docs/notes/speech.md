@@ -171,7 +171,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Conversations have no frame limit (#872): `decoder.attention.sliding_window` 3000 + `LlmModel.CreateUnboundedSession` (window-only ring layout; the session's
   cache positions move back by one ring at the block table's end, `InferenceSession.WrapsCachePositions`, rotary positions go on). Long reference:
   `tools/make_moshi_long_reference.py` (artifact `refs/tiny-moshi-long-ref-issue-872.tar.gz`, into `~/models/s2s`). fedora-blackwell has `~/models/s2s/` (moshiko,
-  tiny, refs) and the moshi package in `~/venvs/moshi-pkgs` (torch from `~/venvs/diffusers`). Streaming Mimi state: #955. fedora-ws has the same set plus `moshika-pytorch-bf16` / `moshika-ref` (#873; `SHARPLIGHT_MOSHI` / `SHARPLIGHT_MOSHI_REF` point `MoshiTests` at another
+  tiny, refs) and the moshi package in `~/venvs/moshi-pkgs` (torch from `~/venvs/diffusers`). Streaming Mimi (#955): `MimiGraph.BuildEncoderStep` /
+  `BuildDecoderStep` + `MimiStream` (states written back by `CacheWrite` at row 0, scalar `state_row`, of rows sliced from the window that read them, so the write
+  depends on its readers; keep that pattern for new state updates) + `MimiStepper` (host positions / spans / `fresh`); refs `stream_codes.i32` / `stream_decoded.f32`
+  (`make_moshi_reference.py --mimi-only` adds them to an existing reference). 9031898e6dc8 has moshiko + tiny + refs in `~/models/s2s` and the package in
+  `~/venvs/moshi` (its own torch; `NO_TORCH_COMPILE=1 ~/venvs/moshi/bin/python -I ...`). fedora-ws has the same set plus `moshika-pytorch-bf16` / `moshika-ref` (#873; `SHARPLIGHT_MOSHI` / `SHARPLIGHT_MOSHI_REF` point `MoshiTests` at another
   release) and the package in `~/venvs/moshi-pkgs` (torch from `~/venvs/diffusers-cuda`; install with `uv pip install --python <venv python> --target ...`, else the
   sentencepiece wheel is for the wrong Python).
   Kyutai's delayed-streams STT (#875, section 45.1): folders with the package's `config.json` (`MoshiConfig`) import through `MoshiImporter`; `dep_q` 0 gives a
