@@ -966,6 +966,16 @@ internal static class DiagnosticSwitches
     public static bool AttentionFlashKeySplit { get; } = IsNotZero("SHARPLIGHT_ATTN_FA_KSPLIT");
 
     /// <summary>
+    /// Keys per range of causal prompt attention on <c>fe</c> with adaptive key ranges (<c>FE_KCHUNK</c>, #1332;
+    /// <c>SHARPLIGHT_ATTN_FE_KCHUNK</c>, default 4096; 0 = one workgroup per query block, as before): a block whose last query sees L keys
+    /// splits them into ceil(L / chunk) ranges, at most <see cref="AttentionCausalKeyRanges"/>.
+    /// </summary>
+    public static int AttentionCausalKeyChunk { get; } = ReadInt("SHARPLIGHT_ATTN_FE_KCHUNK") ?? 4096;
+
+    /// <summary>Most key ranges per query block of <c>fe</c>'s adaptive key ranges (<c>SHARPLIGHT_ATTN_FE_KRANGES</c>, default 4, 2-8).</summary>
+    public static int AttentionCausalKeyRanges { get; } = Math.Clamp(ReadInt("SHARPLIGHT_ATTN_FE_KRANGES") ?? 4, 2, 8);
+
+    /// <summary>
     /// True (default) when plain bidirectional attention (encoders, also packed in spans: no window, causal mask, distance biases,
     /// softcap or sinks) may use the encoder flash kernel <c>fe</c>; <c>SHARPLIGHT_ATTN_FE=0</c> uses the general flash kernel.
     /// </summary>

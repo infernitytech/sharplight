@@ -50,7 +50,10 @@ public sealed class QuantizedKvFlashPrefillTests
             var b = new Bindings(new Dictionary<string, long> { ["T"] = rows });
             var entries = program.Launches.Where(l => l.Name.StartsWith("attention", StringComparison.Ordinal) && l.Select(b) is not null)
                 .Select(l => l.Select(b)!.Kernel.EntryPoint).ToList();
-            Assert.True(entries.SequenceEqual(["fe"]), $"{cacheType} D={D}, {rows} rows: {string.Join(", ", entries)}");
+            // Up to head size 256 the prompt rows' key ranges of a long cache are merged by the combine (#1332; Gemma 4's 512 keeps one
+            // workgroup per block).
+            string[] expected = D <= 256 && Sharplight.Shaders.DiagnosticSwitches.AttentionCausalKeyChunk > 0 ? ["fe", "combine"] : ["fe"];
+            Assert.True(entries.SequenceEqual(expected), $"{cacheType} D={D}, {rows} rows: {string.Join(", ", entries)}");
         }
     }
 }
