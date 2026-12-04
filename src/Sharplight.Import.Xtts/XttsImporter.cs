@@ -37,7 +37,6 @@ internal sealed partial class XttsImporter : IModelImporter
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "xtts";
 
-
     /// <inheritdoc/>
     public string Format => "xtts";
 
