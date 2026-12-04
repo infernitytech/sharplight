@@ -42,6 +42,9 @@ namespace Sharplight.Llm;
 /// (<see cref="Speech.SpeechStageTiming"/>, #1260). Reading device times waits for each run. Read when a recognizer compiles its graphs.</item>
 /// <item><c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS=&lt;n&gt;</c> (#1424, default 1000): the longest the serving scheduler skips its steps while every running request
 /// is an answer whose voice works on its first audio (<see cref="Serving.IHiddenStateSink.HoldsGeneration"/>); 0 never holds. Read when an answer is created.</item>
+/// <item><c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_SHARE=&lt;0..0.9&gt;</c> (#1495, default 0.7): the share of the device a holding request gets while other requests run
+/// beside it: after each step the serving scheduler waits <c>share / (1 - share)</c> of the step's time while some running request holds; 0 steps back to back.
+/// Read when an engine is created.</item>
 /// <item><c>SHARPLIGHT_TASK_WARMUP=0|1</c>: overrides <see cref="Tasks.TaskLoadOptions.WarmUp"/> (whether hosts prepare a load's task clients: compile
 /// their graphs and run a short silent request, #1463). Read when a host creates the clients of a load.</item>
 /// </list>
@@ -69,6 +72,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>The longest hold for a spoken answer's first audio in ms (<c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS</c>, default 1000; 0 = none).</summary>
     public static int SpokenFirstAudioHoldMs => Math.Max(0, FeatureToggles.ReadInt("SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS") ?? 1000);
+
+    /// <summary>The share of the device a holding request gets beside other running requests (<c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_SHARE</c>, default 0.7, 0-0.9).</summary>
+    public static double SpokenFirstAudioShare => FeatureToggles.ReadDouble("SHARPLIGHT_SPOKEN_FIRST_AUDIO_SHARE") is { } share && double.IsFinite(share) ? Math.Clamp(share, 0, 0.9) : 0.7;
 
     /// <summary>True when the serving scheduler traces its steps.</summary>
     public static bool SchedulerTrace { get; } = FeatureToggles.ReadBool("SHARPLIGHT_SCHED_TRACE") is true;
