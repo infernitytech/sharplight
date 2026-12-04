@@ -70,8 +70,8 @@ public sealed class PagedAttentionTests
 
     /// <summary>
     /// Prompt steps of a single run in a shared paged pool (#910): on Metal with tensor operations `fm` converts the run's rows of a quantized
-    /// cache into an f16 copy by key position first (attention.slang <c>fm_kv16</c>) and reads that from device memory; steps of several runs
-    /// keep the staged tiles. A second sequence's prompt after the first's, one continuing over earlier blocks, and a window.
+    /// cache into an f16 copy by key position first (attention.slang <c>fm_kv16</c>) and reads that from device memory (steps of several runs:
+    /// <see cref="PagedMultiRunPrompts"/>). A second sequence's prompt after the first's, one continuing over earlier blocks, and a window.
     /// </summary>
     [Theory]
     [InlineData("q8_0", 128, 128, 16, 4, 0)]
@@ -93,6 +93,36 @@ public sealed class PagedAttentionTests
             new[] { (0, 1), (1, 1), (2, 1) },
         };
         Check(cacheType, D, valueDims, Hq, Hkv, ThreeSlots, ThreeSlotContext, ThreeSlotPoolBlocks, script, resetStep: -1, maxTokens: 192, window: window);
+    }
+
+    /// <summary>
+    /// Prompt steps of several runs and mixed steps in a shared paged pool (#1218): on Metal with tensor operations `fm` converts each run's
+    /// rows (quantized caches, and f16 caches in 16-row blocks, which hold no whole 32-key tile) into a region of its own of the f16 copy, found
+    /// by counting the converted runs before it (attention.slang <c>fm_kv16</c>). Three prompts at once (one short), two continuing over
+    /// earlier blocks, then decode rows of 72 sequences next to three prompt chunks (the mixed form, whose flash half converts only its long
+    /// runs), and decode rows.
+    /// </summary>
+    [Theory]
+    [InlineData("q8_0", 128, 16, 4, 0)]
+    [InlineData("q8_0", 256, 8, 2, 40)]
+    [InlineData("q8_0", 512, 16, 2, 0)]
+    [InlineData("f16", 128, 16, 4, 0)]
+    [InlineData("f16", 256, 8, 2, 40)]
+    [InlineData("f16", 512, 16, 2, 0)]
+    [InlineData("f8e4m3_b32", 256, 8, 2, 40)]
+    public void PagedMultiRunPrompts(string cacheType, int D, int Hq, int Hkv, int window)
+    {
+        const int slots = 72, slotContext = 256;
+        var mixed = Enumerable.Range(0, slots).Select(s => (s, s switch { 1 => 20, 4 => 40, 5 => 50, _ => 1 })).ToArray();
+        var decode = Enumerable.Range(0, slots).Select(s => (s, 1)).ToArray();
+        var script = new List<(int Slot, int Tokens)[]>
+        {
+            new[] { (0, 70), (1, 100), (2, 3) },
+            new[] { (0, 66), (3, 40) },
+            mixed,
+            decode,
+        };
+        Check(cacheType, D, D, Hq, Hkv, slots, slotContext, slots * slotContext / BlockSize, script, resetStep: -1, maxTokens: 192, window: window);
     }
 
     /// <summary>
