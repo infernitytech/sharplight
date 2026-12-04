@@ -18,6 +18,9 @@
  * ("sparse-embedding"), SHARPLIGHT_SMOKE_ZERO_SHOT_MODEL ("zero-shot-classification", an NLI model), SHARPLIGHT_SMOKE_NER_MODEL
  * ("token-classification"), SHARPLIGHT_SMOKE_GLINER_MODEL ("entity-extraction"; SHARPLIGHT_SMOKE_GLINER_TINY=1 for random weights),
  * SHARPLIGHT_SMOKE_DECISION_MODEL ("span-scoring"), SHARPLIGHT_SMOKE_FORECAST_MODEL ("time-series").
+ * Generation models (#1488) on SHARPLIGHT_SMOKE_GENERATION_DEVICE (default auto): SHARPLIGHT_SMOKE_IMAGE_MODEL ("image-generation"),
+ * SHARPLIGHT_SMOKE_VIDEO_MODEL ("video-generation"), SHARPLIGHT_SMOKE_ENHANCE_MODEL ("video-enhancement"), SHARPLIGHT_SMOKE_MESH_MODEL
+ * ("3d-generation").
  */
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
@@ -1257,6 +1260,462 @@ static void check_live_transcription(sharplight_engine *engine, const char *path
     free(audio.samples);
 }
 
+/* ---- Generation models (#1488) -------------------------------------------------------------------------------------------- */
+
+/* A synthetic RGB(A) picture: a bright disc on a dark background (alpha 255 on the disc, 0 around it). */
+static uint8_t *disc_pixels(int32_t width, int32_t height, int32_t channels) {
+    uint8_t *pixels = (uint8_t *)malloc((size_t)width * (size_t)height * (size_t)channels);
+    CHECK(pixels != NULL);
+    for (int32_t y = 0; y < height; y++) {
+        for (int32_t x = 0; x < width; x++) {
+            int32_t dx = 2 * x - width, dy = 2 * y - height;
+            int inside = dx * dx + dy * dy < (width * width) / 4;
+            uint8_t *p = pixels + ((size_t)y * (size_t)width + (size_t)x) * (size_t)channels;
+            p[0] = inside ? 220 : 20;
+            p[1] = inside ? (uint8_t)(60 + x % 64) : 30;
+            p[2] = inside ? 40 : (uint8_t)(40 + y % 32);
+            if (channels == 4) {
+                p[3] = inside ? 255 : 0;
+            }
+        }
+    }
+    return pixels;
+}
+
+static sharplight_image make_image(int32_t width, int32_t height, int32_t format, const uint8_t *pixels) {
+    sharplight_image image = SHARPLIGHT_IMAGE_INIT;
+    image.width = width;
+    image.height = height;
+    image.format = format;
+    image.pixels = pixels;
+    return image;
+}
+
+/* An RGB8 image of a result: tightly packed, inside the result. */
+static void check_rgb(const sharplight_image *image, int32_t width, int32_t height) {
+    CHECK(image->struct_size == sizeof(sharplight_image));
+    CHECK(image->format == SHARPLIGHT_PIXEL_RGB8 && image->pixels != NULL && image->stride == image->width * 3);
+    CHECK(image->width > 0 && image->height > 0);
+    CHECK(width == 0 || (image->width == width && image->height == height));
+}
+
+typedef struct generation_log {
+    int reports;
+    int previews;
+    int phases;          /* bit per phase seen */
+    int last_step;
+    int cancel_at;       /* cancel at this report (0 = never) */
+    sharplight_cancellation *cancellation;
+} generation_log;
+
+static void SHARPLIGHT_CALL on_generation(void *user_data, const sharplight_generation_progress *progress) {
+    generation_log *log = (generation_log *)user_data;
+    CHECK(progress->struct_size == sizeof(sharplight_generation_progress));
+    CHECK(progress->phase >= SHARPLIGHT_GENERATION_DENOISING && progress->phase <= SHARPLIGHT_GENERATION_WORKING);
+    CHECK(progress->fraction >= 0 && progress->fraction <= 1);
+    CHECK(progress->total_steps == 0 || (progress->step >= 0 && progress->step <= progress->total_steps));
+    CHECK((progress->preview_count == 0) == (progress->previews == NULL));
+    for (size_t i = 0; i < progress->preview_count; i++) {
+        check_rgb(sharplight_generation_preview_at(progress, i), 0, 0);
+    }
+    log->previews += progress->preview_count > 0;
+    log->phases |= 1 << progress->phase;
+    log->last_step = progress->step;
+    log->reports++;
+    if (log->cancel_at > 0 && log->reports == log->cancel_at) {
+        char *error;
+        EXPECT(sharplight_cancellation_cancel(log->cancellation, &error), SHARPLIGHT_OK);
+    }
+}
+
+/* Every generation function refuses bad arguments, models that are not loaded and NULL out parameters, without a model file. */
+static void check_generation_arguments(sharplight_engine *engine, const char *header) {
+    char *error;
+    sharplight_model_options model_options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    model_options.path = header;
+    model_options.task = "image-generation";
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &model_options, &model, &error), SHARPLIGHT_OK);
+    uint8_t *rgb = disc_pixels(16, 16, 3);
+    sharplight_image image = make_image(16, 16, SHARPLIGHT_PIXEL_RGB8, rgb);
+    sharplight_image small = make_image(8, 8, SHARPLIGHT_PIXEL_RGB8, rgb);
+
+    /* Image generation. */
+    sharplight_image_generation_result *images = (sharplight_image_generation_result *)1;
+    sharplight_image_generation_options options = SHARPLIGHT_IMAGE_GENERATION_OPTIONS_INIT;
+    EXPECT(sharplight_model_generate_image(model, "a cat", NULL, &images, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded */
+    CHECK(images == NULL);
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_generate_image(model, NULL, &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_generate_image(NULL, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.flags = 0x80;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.flags = 0;
+    options.steps = -1;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.steps = 0;
+    options.count = 65;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.count = 0;
+    options.strength = 2.0f;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.strength = 0.0f;
+    options.guidance_scale = -1.0f;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.guidance_scale = 0.0f;
+    options.mask = &image; /* a mask without an image */
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.image = &image;
+    options.mask = &small; /* of another size */
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.mask = NULL;
+    sharplight_image broken = image;
+    broken.pixels = NULL;
+    options.image = &broken;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    broken = image;
+    broken.format = 9;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    broken = image;
+    broken.struct_size = 4;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.image = NULL;
+    options.reference_image_count = 1; /* with NULL images */
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.reference_image_count = 0;
+    sharplight_image_control control = SHARPLIGHT_IMAGE_CONTROL_INIT; /* no image and no options.image */
+    options.controls = &control;
+    options.control_count = 1;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    control.image = &image;
+    control.end = 1.5f;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    sharplight_image_generation_info *image_info = (sharplight_image_generation_info *)1;
+    EXPECT(sharplight_model_get_image_generation_info(model, &image_info, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(image_info == NULL);
+    EXPECT(sharplight_model_get_image_generation_info(model, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    /* Video generation. */
+    sharplight_video_result *video = (sharplight_video_result *)1;
+    sharplight_video_generation_options video_options = SHARPLIGHT_VIDEO_GENERATION_OPTIONS_INIT;
+    EXPECT(sharplight_model_generate_video(model, "a cat", NULL, &video, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(video == NULL);
+    EXPECT(sharplight_model_generate_video(model, NULL, NULL, &video, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    video_options.flags = SHARPLIGHT_VIDEO_TILED_DECODE | SHARPLIGHT_VIDEO_NO_TILED_DECODE;
+    EXPECT(sharplight_model_generate_video(model, "a cat", &video_options, &video, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    video_options.flags = 0;
+    video_options.frames_per_second = -1;
+    EXPECT(sharplight_model_generate_video(model, "a cat", &video_options, &video, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    video_options.frames_per_second = 0;
+    video_options.width = 1 << 20;
+    EXPECT(sharplight_model_generate_video(model, "a cat", &video_options, &video, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    sharplight_video_generation_info *video_info;
+    EXPECT(sharplight_model_get_video_generation_info(model, &video_info, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+
+    /* Video enhancement. */
+    sharplight_image frames[2] = {image, small};
+    sharplight_video_enhancement_options enhance_options = SHARPLIGHT_VIDEO_ENHANCEMENT_OPTIONS_INIT;
+    EXPECT(sharplight_model_enhance_video(model, frames, 1, NULL, &video, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    EXPECT(sharplight_model_enhance_video(model, frames, 0, NULL, &video, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_enhance_video(model, NULL, 1, NULL, &video, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_enhance_video(model, frames, 2, NULL, &video, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT); /* two sizes */
+    enhance_options.color_correction = 9;
+    EXPECT(sharplight_model_enhance_video(model, frames, 1, &enhance_options, &video, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    sharplight_video_enhancement_info *enhance_info;
+    EXPECT(sharplight_model_get_video_enhancement_info(model, &enhance_info, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+
+    /* 3D generation. */
+    sharplight_mesh_result *mesh = (sharplight_mesh_result *)1;
+    sharplight_mesh_view view = SHARPLIGHT_MESH_VIEW_INIT;
+    sharplight_mesh_generation_options mesh_options = SHARPLIGHT_MESH_GENERATION_OPTIONS_INIT;
+    view.image = &image;
+    EXPECT(sharplight_model_generate_mesh(model, &view, 1, NULL, &mesh, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(mesh == NULL);
+    EXPECT(sharplight_model_generate_mesh(model, NULL, 0, NULL, &mesh, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT); /* nothing to generate from */
+    EXPECT(sharplight_model_generate_mesh(model, NULL, 1, NULL, &mesh, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    view.side = 9;
+    EXPECT(sharplight_model_generate_mesh(model, &view, 1, NULL, &mesh, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    view.side = SHARPLIGHT_SIDE_FRONT;
+    view.foreground = &small; /* of another size */
+    EXPECT(sharplight_model_generate_mesh(model, &view, 1, NULL, &mesh, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    view.foreground = NULL;
+    mesh_options.flags = SHARPLIGHT_MESH_REMOVE_BACKGROUND | SHARPLIGHT_MESH_KEEP_BACKGROUND;
+    EXPECT(sharplight_model_generate_mesh(model, &view, 1, &mesh_options, &mesh, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    mesh_options.flags = 0;
+    mesh_options.foreground_ratio = 2.0f;
+    EXPECT(sharplight_model_generate_mesh(model, &view, 1, &mesh_options, &mesh, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    sharplight_mesh_generation_info *mesh_info;
+    EXPECT(sharplight_model_get_mesh_generation_info(model, &mesh_info, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+    free(rgb);
+}
+
+static sharplight_model *load_generation_model(sharplight_engine *engine, const char *path, const char *task) {
+    char *error;
+    sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    options.path = path;
+    options.task = task;
+    options.device = getenv("SHARPLIGHT_SMOKE_GENERATION_DEVICE");
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
+    double started = now_ms();
+    EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
+    printf("%s model loaded in %.0f ms: %s\n", task, now_ms() - started, path);
+    return model;
+}
+
+static int same_pixels(const sharplight_image *a, const sharplight_image *b) {
+    return a->width == b->width && a->height == b->height &&
+           memcmp(a->pixels, b->pixels, (size_t)a->width * (size_t)a->height * 3) == 0;
+}
+
+static void check_image_generation(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_generation_model(engine, path, "image-generation");
+    sharplight_image_generation_info *info;
+    EXPECT(sharplight_model_get_image_generation_info(model, &info, &error), SHARPLIGHT_OK);
+    CHECK(info->struct_size == sizeof(sharplight_image_generation_info));
+    CHECK(info->width > 0 && info->height > 0 && info->steps > 0 && info->sampler != NULL);
+    printf("image generation: default %dx%d, %d steps, guidance %.2f, sampler %s, flags 0x%x, %d reference image(s), %zu control mode(s)\n",
+           info->width, info->height, info->steps, info->guidance_scale, info->sampler, info->flags, info->max_reference_images,
+           info->control_mode_count);
+    uint32_t capabilities = info->flags;
+    sharplight_free(info);
+
+    /* Two images, seeded, with progress and previews. */
+    generation_log log;
+    memset(&log, 0, sizeof(log));
+    sharplight_image_generation_options options = SHARPLIGHT_IMAGE_GENERATION_OPTIONS_INIT;
+    options.width = 64;
+    options.height = 64;
+    options.steps = 2;
+    options.count = 2;
+    options.flags = SHARPLIGHT_GENERATE_SEED;
+    options.seed = 42;
+    options.preview_interval = 1;
+    options.on_progress = on_generation;
+    options.user_data = &log;
+    if (capabilities & SHARPLIGHT_IMAGE_GENERATION_GUIDANCE) {
+        options.negative_prompt = "blurry";
+    }
+    sharplight_image_generation_result *result;
+    EXPECT(sharplight_model_generate_image(model, "a red apple on a table", &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_image_generation_result));
+    CHECK(result->image_count == 2 && result->seed == 42);
+    check_rgb(sharplight_generated_image_at(result, 0), 64, 64);
+    check_rgb(sharplight_generated_image_at(result, 1), 64, 64);
+    printf("generated %zu images in %.0f ms: %d progress reports, %d with a preview\n", result->image_count, result->total_ms, log.reports,
+           log.previews);
+    CHECK(log.reports >= 2 && log.last_step > 0 && (log.phases & 1));
+
+    /* The same seed again, without progress: the same first image. */
+    options.on_progress = NULL;
+    options.count = 1;
+    sharplight_image_generation_result *again;
+    EXPECT(sharplight_model_generate_image(model, "a red apple on a table", &options, &again, &error), SHARPLIGHT_OK);
+    CHECK(again->image_count == 1 && same_pixels(sharplight_generated_image_at(again, 0), sharplight_generated_image_at(result, 0)));
+    sharplight_free(again);
+
+    /* Image to image from the first result, and inpainting with a gray mask. */
+    sharplight_image input = *sharplight_generated_image_at(result, 0);
+    uint8_t *mask_pixels = (uint8_t *)malloc(64 * 64);
+    CHECK(mask_pixels != NULL);
+    for (int i = 0; i < 64 * 64; i++) {
+        mask_pixels[i] = (i % 64) < 32 ? 255 : 0;
+    }
+    sharplight_image mask = make_image(64, 64, SHARPLIGHT_PIXEL_GRAY8, mask_pixels);
+    options.image = &input;
+    options.strength = 0.5f;
+    EXPECT(sharplight_model_generate_image(model, "a green apple on a table", &options, &again, &error), SHARPLIGHT_OK);
+    check_rgb(sharplight_generated_image_at(again, 0), 64, 64);
+    sharplight_free(again);
+    options.mask = &mask;
+    sharplight_status inpaint = sharplight_model_generate_image(model, "a green apple on a table", &options, &again, &error);
+    if (inpaint == SHARPLIGHT_OK) {
+        check_rgb(sharplight_generated_image_at(again, 0), 64, 64);
+        sharplight_free(again);
+    } else {
+        /* Not every pipeline inpaints; it must say so as an argument error. */
+        expect(inpaint, SHARPLIGHT_ERROR_INVALID_ARGUMENT, error);
+    }
+    free(mask_pixels);
+    sharplight_free(result);
+
+    /* Inputs the model does not take are refused, not ignored. */
+    options.image = NULL;
+    options.mask = NULL;
+    options.strength = 0;
+    if (!(capabilities & SHARPLIGHT_IMAGE_GENERATION_TINY_AUTOENCODER)) {
+        options.flags |= SHARPLIGHT_GENERATE_TINY_AUTOENCODER;
+        EXPECT(sharplight_model_generate_image(model, "a cat", &options, &again, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+        options.flags &= ~(uint32_t)SHARPLIGHT_GENERATE_TINY_AUTOENCODER;
+    }
+
+    /* Cancelled from the progress callback. */
+    memset(&log, 0, sizeof(log));
+    EXPECT(sharplight_cancellation_create(&log.cancellation, &error), SHARPLIGHT_OK);
+    log.cancel_at = 1;
+    options.steps = 4;
+    options.on_progress = on_generation;
+    options.user_data = &log;
+    options.cancellation = log.cancellation;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &again, &error), SHARPLIGHT_ERROR_CANCELLED);
+    CHECK(again == NULL);
+    EXPECT(sharplight_cancellation_destroy(log.cancellation, &error), SHARPLIGHT_OK);
+
+    /* Not another task's function. */
+    sharplight_video_result *video;
+    EXPECT(sharplight_model_generate_video(model, "a cat", NULL, &video, &error), SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+    sharplight_embedding_result *embedded;
+    const char *texts[] = {"a cat"};
+    EXPECT(sharplight_model_embed(model, texts, 1, NULL, &embedded, &error), SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_video_generation(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_generation_model(engine, path, "video-generation");
+    sharplight_video_generation_info *info;
+    EXPECT(sharplight_model_get_video_generation_info(model, &info, &error), SHARPLIGHT_OK);
+    CHECK(info->struct_size == sizeof(sharplight_video_generation_info));
+    CHECK(info->size_multiple > 0 && info->frame_step > 0 && info->frames_per_second > 0 && info->sampler != NULL);
+    printf("video generation: default %dx%d, %d frames at %.1f fps, %d steps, sampler %s, size multiple %d, frame step %d, flags 0x%x\n",
+           info->width, info->height, info->frames, info->frames_per_second, info->steps, info->sampler, info->size_multiple,
+           info->frame_step, info->flags);
+    sharplight_video_generation_options options = SHARPLIGHT_VIDEO_GENERATION_OPTIONS_INIT;
+    options.width = info->size_multiple * (info->size_multiple >= 32 ? 2 : 4);
+    options.height = options.width;
+    options.frames = 1 + info->frame_step;
+    options.steps = 2;
+    options.flags = SHARPLIGHT_GENERATE_SEED;
+    options.seed = 3;
+    uint8_t *first = NULL;
+    sharplight_image start;
+    if (info->flags & SHARPLIGHT_VIDEO_GENERATION_REQUIRES_IMAGE) {
+        first = disc_pixels(options.width, options.height, 3);
+        start = make_image(options.width, options.height, SHARPLIGHT_PIXEL_RGB8, first);
+        options.image = &start;
+    }
+    sharplight_free(info);
+
+    generation_log log;
+    memset(&log, 0, sizeof(log));
+    options.on_progress = on_generation;
+    options.user_data = &log;
+    sharplight_video_result *result;
+    EXPECT(sharplight_model_generate_video(model, "a boat on a lake", &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_video_result));
+    CHECK(result->frame_count > 0 && result->frames_per_second > 0 && result->seed == 3);
+    for (size_t i = 0; i < result->frame_count; i++) {
+        check_rgb(sharplight_video_frame_at(result, i), options.width, options.height);
+    }
+    printf("generated %zu frames at %.1f fps in %.0f ms: %d progress reports (phases 0x%x)%s\n", result->frame_count, result->frames_per_second,
+           result->total_ms, log.reports, log.phases, result->audio_samples ? ", with sound" : "");
+    CHECK(log.reports > 0 && (log.phases & (1 << SHARPLIGHT_GENERATION_DENOISING)));
+    sharplight_free(result);
+    free(first);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_video_enhancement(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_generation_model(engine, path, "video-enhancement");
+    sharplight_video_enhancement_info *info;
+    EXPECT(sharplight_model_get_video_enhancement_info(model, &info, &error), SHARPLIGHT_OK);
+    CHECK(info->struct_size == sizeof(sharplight_video_enhancement_info) && info->scale > 0);
+    printf("video enhancement: scale %.2f, %d frames per batch, colour correction %d, size multiple %d, frame multiple %d\n", info->scale,
+           info->frames_per_batch, info->color_correction, info->size_multiple, info->frame_multiple);
+    sharplight_free(info);
+
+    /* Two BGRA frames (the converter swaps them to RGB), twice as large. */
+    uint8_t *pixels = disc_pixels(32, 32, 4);
+    sharplight_image frames[2] = {make_image(32, 32, SHARPLIGHT_PIXEL_BGRA8, pixels), make_image(32, 32, SHARPLIGHT_PIXEL_BGRA8, pixels)};
+    generation_log log;
+    memset(&log, 0, sizeof(log));
+    sharplight_video_enhancement_options options = SHARPLIGHT_VIDEO_ENHANCEMENT_OPTIONS_INIT;
+    options.width = 64;
+    options.height = 64;
+    options.frames_per_second = 12;
+    options.flags = SHARPLIGHT_GENERATE_SEED;
+    options.seed = 1;
+    options.on_progress = on_generation;
+    options.user_data = &log;
+    sharplight_video_result *result;
+    EXPECT(sharplight_model_enhance_video(model, frames, 2, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->frame_count == 2 && result->frames_per_second == 12);
+    check_rgb(sharplight_video_frame_at(result, 0), 64, 64);
+    printf("enhanced %zu frames to %dx%d in %.0f ms: %d progress reports (phases 0x%x)\n", result->frame_count,
+           sharplight_video_frame_at(result, 0)->width, sharplight_video_frame_at(result, 0)->height, result->total_ms, log.reports, log.phases);
+    CHECK(log.reports > 0);
+    sharplight_free(result);
+    free(pixels);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_mesh_generation(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_generation_model(engine, path, "3d-generation");
+    sharplight_mesh_generation_info *info;
+    EXPECT(sharplight_model_get_mesh_generation_info(model, &info, &error), SHARPLIGHT_OK);
+    CHECK(info->struct_size == sizeof(sharplight_mesh_generation_info) && info->max_images >= 0);
+    printf("3D generation: flags 0x%x, %d view(s), %d steps, guidance %.2f, resolution %d\n", info->flags, info->max_images, info->steps,
+           info->guidance_scale, info->resolution);
+    uint32_t capabilities = info->flags;
+    sharplight_free(info);
+
+    /* The object on a transparent background: its alpha is the foreground. */
+    uint8_t *pixels = disc_pixels(256, 256, 4);
+    sharplight_image photo = make_image(256, 256, SHARPLIGHT_PIXEL_RGBA8, pixels);
+    sharplight_mesh_view view = SHARPLIGHT_MESH_VIEW_INIT;
+    view.image = &photo;
+    generation_log log;
+    memset(&log, 0, sizeof(log));
+    sharplight_mesh_generation_options options = SHARPLIGHT_MESH_GENERATION_OPTIONS_INIT;
+    options.flags = SHARPLIGHT_MESH_GLB | SHARPLIGHT_GENERATE_SEED;
+    options.seed = 5;
+    options.resolution = 64;
+    options.on_progress = on_generation;
+    options.user_data = &log;
+    if (capabilities & SHARPLIGHT_MESH_GENERATION_DIFFUSION) {
+        options.steps = 2;
+    }
+    if (!(capabilities & SHARPLIGHT_MESH_GENERATION_IMAGE)) {
+        options.prompt = "a round stone";
+    }
+    sharplight_mesh_result *result;
+    EXPECT(sharplight_model_generate_mesh(model, (capabilities & SHARPLIGHT_MESH_GENERATION_IMAGE) ? &view : NULL,
+                                          (capabilities & SHARPLIGHT_MESH_GENERATION_IMAGE) ? 1 : 0, &options, &result, &error),
+           SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_mesh_result));
+    CHECK(result->vertex_count > 0 && result->positions != NULL);
+    CHECK(((result->flags & SHARPLIGHT_MESH_GENERATION_POINT_CLOUD) != 0) == (result->triangle_count == 0));
+    for (size_t i = 0; i < result->triangle_count * 3; i++) {
+        CHECK(result->indices[i] >= 0 && (size_t)result->indices[i] < result->vertex_count);
+    }
+    CHECK(result->glb != NULL && result->glb_size > 12 && memcmp(result->glb, "glTF", 4) == 0);
+    printf("generated a mesh of %zu vertices, %zu triangles (%s colours, %zu bytes of glb) in %.0f ms: %d progress reports\n",
+           result->vertex_count, result->triangle_count, result->colors ? "with" : "without", result->glb_size, result->total_ms, log.reports);
+    sharplight_free(result);
+    free(pixels);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_generations(sharplight_engine *engine) {
+    if (getenv("SHARPLIGHT_SMOKE_IMAGE_MODEL") != NULL) {
+        check_image_generation(engine, getenv("SHARPLIGHT_SMOKE_IMAGE_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_VIDEO_MODEL") != NULL) {
+        check_video_generation(engine, getenv("SHARPLIGHT_SMOKE_VIDEO_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_ENHANCE_MODEL") != NULL) {
+        check_video_enhancement(engine, getenv("SHARPLIGHT_SMOKE_ENHANCE_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_MESH_MODEL") != NULL) {
+        check_mesh_generation(engine, getenv("SHARPLIGHT_SMOKE_MESH_MODEL"));
+    }
+}
+
 /* ---- Task models (#1485) -------------------------------------------------------------------------------------------------- */
 
 /* Every task function refuses bad arguments, models that are not loaded and models of another task, without a model file. */
@@ -2072,6 +2531,8 @@ int main(int argc, char **argv) {
         thread_join(&threads[i]);
     }
 
+    check_generation_arguments(engine, argv[2]);
+    check_generations(engine);
     check_plan_fit(engine, argv[2], argv[0]);
     check_live_arguments(engine, argv[2]);
     check_task_arguments(engine, argv[2]);
