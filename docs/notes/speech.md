@@ -79,7 +79,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Nemotron ASR streaming streams natively (#961): graph `encode_stream` (`ConformerEncoder.BuildStream`: per-layer attention-input / depthwise caches as
   inputs and row outputs, kept by `ConformerStreamEncoder`), loop in `FrameSpeechRecognizer.Live.cs`; tests `NemotronAsrLiveTests` (tiny model: artifact
   `models/tiny-random-nemotron-3.5-asr-issue-961.tar.gz` into `~/models/hf`, `tools/make_tiny_nemotron_asr.py`). An offline row count includes a last row
-  completed by the subsampling's right padding (`CompleteRowsOf`).
+  completed by the subsampling's right padding (`CompleteRowsOf`). Live tests feed audio faster than real time: hold the feed while the model lags (the
+  live test's `Progress`, #1044), or a loaded CPU gets every final after the audio ended. `LongRecordingUpdateLatency` times updates native vs re-decoding
+  on `SHARPLIGHT_LONG_SPEECH` (real time, ~4 min per device; LibriSpeech test-clean parquet:
+  `openslr/librispeech_asr` `refs/convert/parquet` `clean/test/0000.parquet` → `tools/make_long_librispeech.py <parquet> <out> 4 120`).
   Hosted `speech-recognition` models get `slots` recognizer clients (#979, `TaskKindClients.ClientCount`, footprint activations per client); uploads run on
   the least busy one without taking it (`ClientSlots.Share`); tests `HostedSpeechRecognizerApiTests`, Hosting.Tests `TaskModelClientCountTests`.
   Studio's Transcribe page has a *Live* mode over it (#960, `TranscribePageViewModel.TranscribeLiveAsync`, docs/studio.md); tests `SpeechPageTests.TranscribeLive_*`
