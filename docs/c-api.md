@@ -542,7 +542,26 @@ host's decision). Requests run on the serving engine (`ModelService` over `Infer
 number of threads may call it at once, the model batches them over its slots, queues the rest (`queue_ms` in the result) and reuses the
 KV of prompt prefixes it computed before (`cached_tokens`).
 
-- **Messages** (`role`, `content`) are rendered with the model's chat template.
+- **Messages** (`role`, `content`) are rendered with the model's chat template. Since #1492 a message also has `parts`, `tool_calls`,
+  `tool_call_id`, `name` and `reasoning`, and the request's `message_size` (= `sizeof(sharplight_chat_message)`, set by
+  `SHARPLIGHT_CHAT_REQUEST_INIT`) is the stride of `messages`, so the message struct can grow. A request whose `struct_size` covers
+  `message_size` must set it (0 is `INVALID_ARGUMENT`, never a guess); hosts built against an older header pass a shorter request and
+  two-pointer messages, which still work. Write messages with designated initializers (`{.role = "user", .content = "Hi"}`):
+  positional ones (`{"user", "Hi"}`) trip `-Wmissing-field-initializers` now.
+- **Images and audio** (#1492): `parts` (`sharplight_chat_part`, in order) replace `content` with text, image and audio parts. An image
+  part carries the encoded file (`data` / `data_size`: PNG, JPEG, WebP, ...; `format` an optional MIME type) and needs a vision model
+  loaded with its `projector`; an audio part carries an encoded file (WAV; other formats need a decoder the native library does not
+  have) or decoded float samples (`samples`, `frames`, `channels`, `sample_rate`) and needs an audio model (Qwen2.5-Omni, MiniCPM-o
+  with its audio projector, ...). The bytes are copied during the call. A picture the decoder cannot read is an error. Video parts
+  are not in the C API yet.
+- **Tool calling** (#1492): `tools` (`sharplight_tool`: `name`, `description`, `parameters` as a JSON schema object,
+  `SHARPLIGHT_TOOL_STRICT`) are offered through the chat template; `tool_choice` is `AUTO` (default), `NONE`, `REQUIRED` or `FUNCTION`
+  (`tool_choice_function`). Forced calls (and strict tools) are enforced by constrained decoding, so even a small model produces a
+  well-formed call. The model's calls come back in the result's `tool_calls` (`id`, `name`, `arguments` as a JSON object; read them
+  through `sharplight_chat_tool_call_at()`) with `SHARPLIGHT_FINISH_TOOL_CALLS`. Send them back as history: an `assistant` message with
+  `tool_calls`, then one `tool` message per call with `tool_call_id` and the result as `content`.
+- **Stop strings, penalties, logit bias** (#1492): generation ends where one of `stop` appears (the string is not part of `text`);
+  `presence_penalty` / `frequency_penalty` are OpenAI's; `logit_bias` adds a bias to token ids of the model's vocabulary.
 - **JSON schema**: `json_schema` is enforced by constrained decoding (a grammar compiled once per schema and cached). By default the
   schema's instruction is also appended to the system message, as `serve` does (#650); `SHARPLIGHT_CHAT_NO_SCHEMA_HINT` leaves the prompt
   unchanged (the grammar still enforces the format). `SHARPLIGHT_CHAT_JSON_OBJECT` asks for any JSON object instead. An invalid schema is
@@ -556,7 +575,7 @@ KV of prompt prefixes it computed before (`cached_tokens`).
   samples with 0.7 / top-k 40 / top-p 0.95 by default; the C API does not use it. Set the values you want explicitly. A struct zeroed
   by hand (`struct_size` set) samples greedily.
 - **Result** (`sharplight_chat_result`, one `sharplight_free`): `text`, `finish_reason` (`STOP`, `LENGTH`, `TIMEOUT` with the text so
-  far), `prompt_tokens`, `cached_tokens` (of the prompt, from the prefix cache), `generated_tokens`, and the engine's timings
+  far, `TOOL_CALLS` with `tool_calls`), `prompt_tokens`, `cached_tokens` (of the prompt, from the prefix cache), `generated_tokens`, and the engine's timings
   `queue_ms`, `prefill_ms` (from getting a slot to the first token), `decode_ms`, `total_ms`.
 - **Failures are errors** (#660): a generation the device or the sampler fails returns `INTERNAL` with the engine's message, never an
   empty answer. A request cut off by `sharplight_model_unload` (after its `drain_ms`) returns `INVALID_STATE`.
@@ -572,7 +591,7 @@ share into the prefix cache, without an answer: typically the system message, wi
 The prefix is everything the template renders before the text of a following user message (its turn header included), so later
 `sharplight_model_chat` calls with the same leading messages, `json_schema` and flags find it cached (`cached_tokens`). The schema's
 grammar is compiled too. The result has `prompt_tokens` (prefilled), `cached_tokens` (found already) and `prefill_ms`; `text` is "".
-Sampling fields, `max_tokens` and `on_text` are ignored; `cancellation` and `timeout_ms` apply. This replaces the "Hi" request with
+Sampling fields, `stop`, `max_tokens` and `on_text` are ignored (`tools` count: they are part of the prompt); `cancellation` and `timeout_ms` apply. This replaces the "Hi" request with
 `max_tokens` 1. The same is `ModelService.WarmUpAsync(ChatRequest)` in .NET.
 
 A chat request or warm-up that fails because the device was lost (or that is submitted after the loss) returns
@@ -581,6 +600,11 @@ the engine's message.
 
 Measured by the smoke test (Qwen3-0.6B Q8_0 on the CPU, Ryzen 9 9950X): the warm-up prefills 98 tokens in 60 ms, a second one finds 97 of
 them cached (17 ms); the following chat request (115 prompt tokens) takes 98 from the cache and prefills in 34 ms.
+
+Smoke test on the Mac mini (M6, CPU, 2026-12-04, #1492): Qwen2.5-0.5B-Instruct Q4_K_M makes a forced `get_weather` call
+(`{"city": "Vienna"}`, 20 tokens, 0.55 s) and answers from the tool result in text; a stop string cuts the greedy answer after two
+tokens; the pre-#1492 request layout gives the same answer as the current one. tiny-random-gemma3-vl with its mmproj takes a PNG part,
+tiny-random-qwen2_5-omni (converted to `.slm`) jfk.wav as WAV bytes and as samples (303 vs 26 prompt tokens without it).
 
 ## Transcription
 
@@ -679,7 +703,7 @@ GGUF and `.slm` only: models of other formats run once converted to `.slm` (`sha
 
 | Task (`task`) | .NET client | C API | State |
 | --- | --- | --- | --- |
-| `chat` (default) | `ModelService` | `sharplight_model_chat`, `sharplight_model_warm_up` | text only; images / audio in messages, tools, stop strings: #1492 |
+| `chat` (default) | `ModelService` | `sharplight_model_chat`, `sharplight_model_warm_up` | done (#1492: images / audio parts, tools, stop strings, penalties, logit bias); spoken answers (`ChatSpokenAnswer`) and video parts: #1500 |
 | `speech-recognition` | `ISpeechRecognizer` | `sharplight_model_transcribe`, `sharplight_live_transcription_*` | done |
 | `text-embedding` | `ITextEmbedder` | `sharplight_model_embed` | done |
 | `text-reranking` | `ITextReranker` | `sharplight_model_rerank` | done |
@@ -695,7 +719,7 @@ GGUF and `.slm` only: models of other formats run once converted to `.slm` (`sha
 | `entity-extraction` | `IEntityExtractor` | `sharplight_model_extract_entities` | done |
 | `span-scoring` | `ISpanScorer` | `sharplight_model_score_spans` | done; prompts with images, typed decisions: #1497 |
 | `time-series` | `ITimeSeriesForecaster` | `sharplight_model_forecast` | done |
-| `speech-to-speech` | `ISpeechConversation` | loads | #1492 |
+| `speech-to-speech` | `ISpeechConversation` | loads | #1500 |
 
 All task functions block until their result is complete, hold the model for the call (an unload waits `drain_ms` for it, then cuts
 it off with `INVALID_STATE`), may be called from any number of threads at once (as the HTTP server calls the clients), take a

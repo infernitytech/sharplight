@@ -15,6 +15,10 @@
 #   SHARPLIGHT_SMOKE_RERANK_MODEL=<model>            reranking, text classification and speech synthesis (SHARPLIGHT_SMOKE_TTS_PROJECTOR: its
 #   SHARPLIGHT_SMOKE_CLASSIFY_MODEL=<model>          projector, e.g. Qwen3-TTS's gen mmproj; SHARPLIGHT_SMOKE_TTS_VOICE: a voice name)
 #   SHARPLIGHT_SMOKE_TTS_MODEL=<model>
+#   SHARPLIGHT_SMOKE_VL_MODEL=<GGUF> SHARPLIGHT_SMOKE_VL_PROJECTOR=<mmproj> SHARPLIGHT_SMOKE_IMAGE=<PNG/JPEG>   image parts in chat
+#                                                    messages (#1492, on SHARPLIGHT_SMOKE_TASK_DEVICE; tiny-random-gemma3-vl is enough)
+#   SHARPLIGHT_SMOKE_OMNI_MODEL=<GGUF/.slm> [SHARPLIGHT_SMOKE_OMNI_PROJECTOR=<audio mmproj>] SHARPLIGHT_SMOKE_OMNI_WAV=<WAV>   audio parts
+#                                                    (WAV bytes and decoded samples; tiny-random-qwen2_5-omni converted to .slm is enough)
 #   SHARPLIGHT_SMOKE_COLBERT_MODEL=<model>           text and retrieval task models (#1490), same device: multi-vector ("multi-vector-embedding"),
 #   SHARPLIGHT_SMOKE_SPLADE_MODEL=<model>            sparse ("sparse-embedding"), zero-shot (an NLI model), token classification (NER),
 #   SHARPLIGHT_SMOKE_ZERO_SHOT_MODEL=<model>         entity extraction (GLiNER; SHARPLIGHT_SMOKE_GLINER_TINY=1 for random weights), span

@@ -17,5 +17,7 @@ internal unsafe struct NativeChatResult
     public uint PromptTokens;
     public uint CachedTokens;
     public uint GeneratedTokens;
-    public uint Reserved;
+    public uint ToolCallSize;
+    public NativeToolCall* ToolCalls;
+    public nuint ToolCallCount;
 }

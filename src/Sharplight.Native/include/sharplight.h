@@ -474,11 +474,89 @@ typedef struct sharplight_image {
 
 /* ---- Chat requests (docs/c-api.md, "Chat requests") ------------------------------------------------------------------------ */
 
-/* One message of a conversation. */
+/* Kinds of sharplight_chat_part. */
+typedef uint32_t sharplight_chat_part_type;
+enum {
+    SHARPLIGHT_PART_TEXT = 1,  /* `text` */
+    SHARPLIGHT_PART_IMAGE = 2, /* `data` / `data_size`: an encoded picture (PNG, JPEG, WebP, ...); needs a vision model (its projector) */
+    SHARPLIGHT_PART_AUDIO = 3  /* `data` / `data_size`: an encoded recording (WAV; `format` "wav"), or `samples` / `frames` / `channels` /
+                                  `sample_rate`: decoded float samples (-1..1, interleaved); needs an audio model (Qwen2.5-Omni, MiniCPM-o, ...) */
+};
+
+/*
+ * One part of a message's content (images and audio for vision and omni models, #1492). The layout is fixed (an array element); new kinds
+ * come as new types using these fields. Fields a type does not use must be 0 / NULL.
+ */
+typedef struct sharplight_chat_part {
+    sharplight_chat_part_type type; /* SHARPLIGHT_PART_* */
+    uint32_t channels;              /* audio samples: interleaved channels */
+    const char *text;               /* text part */
+    const void *data;               /* image / audio: the encoded file's bytes */
+    size_t data_size;
+    const char *format;             /* of `data`: a MIME type ("image/png", "audio/wav") or an audio format ("wav"); NULL = detected */
+    const float *samples;           /* audio: decoded samples instead of `data` */
+    size_t frames;                  /* frames of `channels` samples */
+    uint32_t sample_rate;           /* of `samples`, in Hz */
+    uint32_t reserved;              /* 0 */
+} sharplight_chat_part;
+
+/*
+ * A tool call: one an earlier assistant message made (sharplight_chat_message.tool_calls, a plain array: fixed layout), or one of the
+ * result's tool_calls (read them through sharplight_chat_tool_call_at()).
+ */
+typedef struct sharplight_tool_call {
+    const char *id;        /* the call's id, which the "tool" message with its result refers to (tool_call_id) */
+    const char *name;      /* the function */
+    const char *arguments; /* its arguments, a JSON object */
+} sharplight_tool_call;
+
+/*
+ * One message of a conversation. A host built against a header before #1492 passes only `role` and `content` (its request has no
+ * message_size); every later host sets sharplight_chat_request.message_size to sizeof(sharplight_chat_message) (SHARPLIGHT_CHAT_REQUEST_INIT
+ * does), so fields can be added here at the end. Fields after `content` may be 0 / NULL: `{.role = "user", .content = "Hi"}` is a whole
+ * text message (designated initializers keep -Wmissing-field-initializers quiet as the struct grows).
+ */
 typedef struct sharplight_chat_message {
-    const char *role;    /* "system", "user", "assistant" */
-    const char *content;
+    const char *role;    /* "system", "user", "assistant", "tool" */
+    const char *content; /* the text; NULL when `parts` holds the content, or for an assistant message with only tool_calls */
+    const sharplight_chat_part *parts; /* content parts instead of `content` (text, images, audio), in order; NULL = none */
+    size_t part_count;
+    const sharplight_tool_call *tool_calls; /* role "assistant": the calls it made (replayed history); NULL = none */
+    size_t tool_call_count;
+    const char *tool_call_id; /* role "tool": the id of the call whose result `content` is */
+    const char *name;         /* optional author / function name */
+    const char *reasoning;    /* role "assistant": its earlier reasoning, for templates that replay it; NULL = none */
 } sharplight_chat_message;
+
+/* A function the model may call (sharplight_chat_request.tools). Fixed layout. */
+typedef struct sharplight_tool {
+    const char *name;        /* the function's name */
+    const char *description; /* what it does, shown to the model; NULL = none */
+    const char *parameters;  /* JSON schema object of its arguments; NULL = none */
+    uint32_t flags;          /* SHARPLIGHT_TOOL_STRICT */
+    uint32_t reserved;       /* 0 */
+} sharplight_tool;
+
+/* Flags of sharplight_tool. */
+enum {
+    SHARPLIGHT_TOOL_STRICT = 1u /* enforce the call syntax and `parameters` with constrained decoding even when the model may answer instead */
+};
+
+/* sharplight_chat_request.tool_choice. */
+typedef uint32_t sharplight_tool_choice;
+enum {
+    SHARPLIGHT_TOOL_CHOICE_AUTO = 0,     /* the model decides whether to call a tool (default) */
+    SHARPLIGHT_TOOL_CHOICE_NONE = 1,     /* tools are not offered */
+    SHARPLIGHT_TOOL_CHOICE_REQUIRED = 2, /* the model must call one of the tools */
+    SHARPLIGHT_TOOL_CHOICE_FUNCTION = 3  /* the model must call tool_choice_function */
+};
+
+/* A bias added to one token's logit before sampling (sharplight_chat_request.logit_bias, OpenAI's): -100 practically bans the token, +100
+   practically forces it. Ids outside the vocabulary are ignored. */
+typedef struct sharplight_logit_bias {
+    int32_t token; /* the token id of the model's vocabulary */
+    float bias;
+} sharplight_logit_bias;
 
 /* Flags of sharplight_chat_request. */
 enum {
@@ -517,17 +595,32 @@ typedef struct sharplight_chat_request {
     float min_p;              /* 0 = off (default) */
     float repetition_penalty; /* 0 or 1 = off (default) */
     uint32_t timeout_ms;      /* queue wait plus generation; 0 = no limit. The answer so far comes back with SHARPLIGHT_FINISH_TIMEOUT. */
-    uint32_t reserved;        /* 0 */
+    /* sizeof(sharplight_chat_message), the stride of `messages` (#1492). Must be set when struct_size covers it (SHARPLIGHT_CHAT_REQUEST_INIT
+       does); only hosts built before #1492, whose struct_size ends before it, pass 0 and two-pointer messages. */
+    uint32_t message_size;
+    /* Functions the model may call (#1492); its calls come back in the result's tool_calls with SHARPLIGHT_FINISH_TOOL_CALLS. NULL = none. */
+    const sharplight_tool *tools;
+    size_t tool_count;
+    sharplight_tool_choice tool_choice;  /* SHARPLIGHT_TOOL_CHOICE_*; default auto */
+    uint32_t stop_count;                 /* strings in `stop` */
+    const char *tool_choice_function;    /* with SHARPLIGHT_TOOL_CHOICE_FUNCTION: the tool's name */
+    const char *const *stop;             /* generation ends where one of these appears; the string is not part of the text. NULL = none */
+    float presence_penalty;              /* subtracted from the logits of tokens generated before (OpenAI's); 0 = off (default) */
+    float frequency_penalty;             /* subtracted per earlier occurrence (OpenAI's); 0 = off (default) */
+    const sharplight_logit_bias *logit_bias; /* NULL = none */
+    size_t logit_bias_count;
 } sharplight_chat_request;
 
-#define SHARPLIGHT_CHAT_REQUEST_INIT \
-    { (uint32_t)sizeof(sharplight_chat_request), 0, NULL, 0, NULL, 0, NULL, NULL, NULL, 0, 1.0f, 1.0f, 0, 0.0f, 1.0f, 0, 0 }
+#define SHARPLIGHT_CHAT_REQUEST_INIT                                                                                                     \
+    { (uint32_t)sizeof(sharplight_chat_request), 0, NULL, 0, NULL, 0, NULL, NULL, NULL, 0, 1.0f, 1.0f, 0, 0.0f, 1.0f, 0,                \
+      (uint32_t)sizeof(sharplight_chat_message), NULL, 0, 0, 0, NULL, NULL, 0.0f, 0.0f, NULL, 0 }
 
 typedef int32_t sharplight_finish_reason;
 enum {
     SHARPLIGHT_FINISH_STOP = 0,   /* the model ended its answer */
     SHARPLIGHT_FINISH_LENGTH = 1, /* max_tokens or the context was reached */
-    SHARPLIGHT_FINISH_TIMEOUT = 2 /* timeout_ms ran out */
+    SHARPLIGHT_FINISH_TIMEOUT = 2,   /* timeout_ms ran out */
+    SHARPLIGHT_FINISH_TOOL_CALLS = 3 /* the model called tools (the result's tool_calls); only for requests with tools */
 };
 
 /* The result of sharplight_model_chat() and sharplight_model_warm_up(). Read only fields below struct_size. */
@@ -543,8 +636,17 @@ typedef struct sharplight_chat_result {
     uint32_t prompt_tokens;    /* the rendered prompt (warm-up: the prefilled prefix) */
     uint32_t cached_tokens;    /* of the prompt, served from the prefix cache instead of being computed */
     uint32_t generated_tokens;
-    uint32_t reserved;
+    uint32_t tool_call_size; /* stride of `tool_calls` (#1492; 0 from libraries before it): use sharplight_chat_tool_call_at() */
+    /* The tool calls of the answer (#1492; SHARPLIGHT_FINISH_TOOL_CALLS), in order; NULL when it made none. `text` holds what the model
+       wrote besides them (often ""). */
+    const sharplight_tool_call *tool_calls;
+    size_t tool_call_count;
 } sharplight_chat_result;
+
+/* The result's tool call `index` (< tool_call_count; check struct_size covers tool_call_count with older libraries). */
+static inline const sharplight_tool_call *sharplight_chat_tool_call_at(const sharplight_chat_result *result, size_t index) {
+    return (const sharplight_tool_call *)((const char *)result->tool_calls + index * result->tool_call_size);
+}
 
 /*
  * Answers a chat request on a loaded model (SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded: this call does not load it). Blocks
