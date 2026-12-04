@@ -170,6 +170,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   32-key steps, value heads up to 128); `SHARPLIGHT_RELATTN_TILED=0` falls back to the old per-(row, head) kernel. To profile a transcription on Metal,
   `SHARPLIGHT_MTL_PROFILE=1` collects per-launch times, but `sharplight-transcribe` does not print them: read `IProfiledSegment.ProfileReport()` of the
   task model's compiled segments (a temporary print at process exit works; encoder-decoders print it with `SHARPLIGHT_SPEECH_TIMING=1`). Next speech GPU gaps: #1420 (1x1 subsampling convs), #1421.
+  On Metal the kernel runs on 8x8 f32 simdgroup matrices (#1421, docs/benchmarks/1421.md, `GraphLowerer.RelativeAttentionFragments.cs`,
+  `SHARPLIGHT_RELATTN_SG=0` for the scalar tiled kernel; value heads a multiple of 8 up to 128): 8 SIMD-groups x 8 query rows, qc / qp held as A
+  fragments in registers for the whole key walk, the position term as an 8 x 40 product per SIMD-group whose diagonals are gathered through
+  threadgroup memory, the softmax in registers (a lane's score elements share its accumulator elements' row; 4 lanes per row, xor 1 / 8) and
+  the probabilities fed to P·V as A fragments unchanged. Fragment products of each 32-dim chunk / key step start from zero and are added to
+  f32 registers (#907). Staging the qc / qp rows per key step cost as much as the products (first version no faster than the scalar kernel).
 - Pointwise SequenceConv2d (#1420, docs/benchmarks/1420.md): 1×1 / stride 1 / one group runs as `seqconv2d-rows` transpose + the weight type's matmul +
   `seqconv2d-cols` transpose with the bias (`LowerPointwiseSequenceConv2d`; `SHARPLIGHT_SEQCONV2D_GEMM=0` for the direct kernel). The 3×3 stride-2 and
   depthwise subsampling convolutions still run the direct kernel (0.74 / 0.88 ms at 2940 frames on the M6). `SHARPLIGHT_SPEECH_TIMING=1` lists only the
