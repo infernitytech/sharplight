@@ -278,6 +278,11 @@ Where it runs:
     test noted on #1044), #1417 (Serving ChatSpeechConversation word start 0.500625 vs 0.5), and the existing #1287
     (PagedAttention f8e4m3_b32, same numbers as on the 4090) and #983 (parakeet-ultra encoder 1.72e-4). The draft's log excerpt quoted
     Vision's output instead of ImageGeneration's: #1418.
+  - #1413: the ImageGeneration kill was `CogVideoXTests.TextToVideoMatchesDiffusers(2b, vulkan)` (fedora-ws has no CogVideoX-2b/5b
+    references). With 77 GiB free on the RTX PRO 6000 the 720x480 VAE decode runs full frames (no spatial tiles), and
+    `CausalDecoderStream` copied its ~5.4 GB of causal-conv caches into new host arrays three times per chunk: 29.5 GB peak anon.
+    Reusing the cache arrays brought it to 13.4 GB (2b and 5b still pass), and the suite then ran in its 24G scope on the
+    fix's commit: 766 cases, 0 failed, 507 skipped, 12.6 min, peak RSS 26.3 GB (mapped weights included).
   - Memory: TextToSpeech.Tests (not in a scope) peaked at 79 GB RSS (mapped weights included), Speech 30.5 GB, Vision 27.9 GB; the
     baseline unit had `MemoryMax=48G` like the timer's service, and nothing outside the 24G scopes was killed.
   - Notable skips: 353 CUDA-only rows by design, 116 benchmarks (`SHARPLIGHT_BENCH`), 36 Metal-only matvec_mma rows, 18
