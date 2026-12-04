@@ -455,7 +455,7 @@ internal sealed partial class ChatMediaViewModel : ObservableObject
             string path = RecordingPath;
             return await Task.Run(async () =>
             {
-                var audio = _services.Decoder.Decode(path);
+                using var audio = _services.Decoder.Decode(path);
                 using var lease = await model.AcquireClientAsync<ISpeechRecognizer>(CancellationToken.None).ConfigureAwait(false);
                 var transcript = await lease.Client.TranscribeAsync(audio, null, CancellationToken.None).ConfigureAwait(false);
                 return transcript.Text.Trim();

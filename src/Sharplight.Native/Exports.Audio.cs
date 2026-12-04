@@ -96,7 +96,7 @@ internal static unsafe partial class Exports
             var (embedding, cancellation) = AudioEmbeddingOptions(options);
             OnModel(model, (e, m) => *result = e.OnTask<IAudioEmbedder, nint>(m, ModelKinds.AudioEmbedding, cancellation, (embedder, token) =>
             {
-                var embedded = embedder.EmbedAudioAsync(audio, embedding, token).GetAwaiter().GetResult();
+                using var embedded = embedder.EmbedAudioAsync(audio, embedding, token).GetAwaiter().GetResult();
                 return (nint)NativeTaskResults.Embedding(new TextEmbeddingResult([embedded.Embedding], [0]), Stopwatch.GetElapsedTime(started));
             }));
         });
@@ -213,7 +213,17 @@ internal static unsafe partial class Exports
             OnModel(model, (e, m) => *result = e.OnTask<IAudioSeparator, nint>(m, ModelKinds.AudioSeparation, cancellation, (separator, token) =>
             {
                 var stems = NativeAudioTasks.Separate(separator, audio, separation, read.OnProgress, read.UserData, started, token);
-                return (nint)NativeAudioResults.Separation(stems, Stopwatch.GetElapsedTime(started));
+                try
+                {
+                    return (nint)NativeAudioResults.Separation(stems, Stopwatch.GetElapsedTime(started));
+                }
+                finally
+                {
+                    foreach (var stem in stems)
+                    {
+                        stem.Dispose();
+                    }
+                }
             }));
         });
     }
@@ -235,7 +245,7 @@ internal static unsafe partial class Exports
             var cancellation = Cancellation(read.Cancellation);
             OnModel(model, (e, m) => *result = e.OnTask<IAudioCodec, nint>(m, ModelKinds.AudioCodec, cancellation, (codec, token) =>
             {
-                var codes = codec.EncodeAsync(audio, encoding, token).GetAwaiter().GetResult();
+                using var codes = codec.EncodeAsync(audio, encoding, token).GetAwaiter().GetResult();
                 return (nint)NativeAudioResults.Codes(codes, codec, Stopwatch.GetElapsedTime(started));
             }));
         });
@@ -270,7 +280,7 @@ internal static unsafe partial class Exports
                     }
                 }
 
-                var audio = codec.DecodeAsync(input, token).GetAwaiter().GetResult();
+                using var audio = codec.DecodeAsync(input, token).GetAwaiter().GetResult();
                 return (nint)NativeAudioResults.Audio(audio, 0, Stopwatch.GetElapsedTime(started));
             }));
         });
@@ -345,7 +355,7 @@ internal static unsafe partial class Exports
             OnModel(model, (e, m) => *result = e.OnTask<IMusicGenerator, nint>(m, ModelKinds.MusicGeneration, cancellation, (generator, token) =>
             {
                 var sized = request with { Duration = Duration(read.DurationMs, generator.MaxDuration) };
-                var generated = NativeAudioTasks.GenerateMusic(generator, sized, music, read.OnProgress, read.OnAudio, read.UserData, started, token);
+                using var generated = NativeAudioTasks.GenerateMusic(generator, sized, music, read.OnProgress, read.OnAudio, read.UserData, started, token);
                 return (nint)NativeAudioResults.Audio(generated.Audio, generated.Seed, Stopwatch.GetElapsedTime(started));
             }));
         });
@@ -422,7 +432,7 @@ internal static unsafe partial class Exports
             OnModel(model, (e, m) => *result = e.OnTask<IAudioGenerator, nint>(m, ModelKinds.AudioGeneration, cancellation, (generator, token) =>
             {
                 var sized = request with { Duration = Duration(read.DurationMs, generator.MaxDuration) };
-                var generated = NativeAudioTasks.GenerateAudio(generator, sized, generation, read.OnProgress, read.UserData, started, token);
+                using var generated = NativeAudioTasks.GenerateAudio(generator, sized, generation, read.OnProgress, read.UserData, started, token);
                 return (nint)NativeAudioResults.Audio(generated.Audio, generated.Seed, Stopwatch.GetElapsedTime(started));
             }));
         });

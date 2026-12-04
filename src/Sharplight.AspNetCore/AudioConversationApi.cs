@@ -95,6 +95,7 @@ internal static class AudioConversationApi
             audio = ServerAudioFiles.Decode(http, buffer);
         }
 
+        using var inputAudio = audio;
         var usage = SharplightRequestFeature.Of(http);
         usage?.AddInputAudio(audio.Duration);
         var (slot, lease) = await AcquireAsync(http, models, form["model"].FirstOrDefault());
@@ -105,6 +106,7 @@ internal static class AudioConversationApi
             result = await slot.Client.RespondAsync(audio, options, http.RequestAborted);
         }
 
+        using var output = result;
         usage?.AddOutputAudio(result.Audio.Duration);
 
         using var wav = ServerAudioFiles.Wav(http, result.Audio);
@@ -340,8 +342,10 @@ internal static class AudioConversationApi
             var end = TimeSpan.Zero;
             await foreach (var update in client.RespondStreamingAsync(Input.ReadAllAsync(cancellationToken), options, cancellationToken))
             {
+                using var chunk = update;
                 Usage?.AddOutputAudio(update.Audio.Duration);
-                var audio = Encode(update.Audio.ToMono().Samples.Span, outputFormat);
+                using var mono = update.Audio.ToMono();
+                var audio = Encode(mono.Samples.Span, outputFormat);
                 if (binaryAudio)
                 {
                     await SendBinaryAsync(audio, cancellationToken);
