@@ -235,3 +235,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Per-kernel sums leave out the sustained-load slowdown (#1296, benchmarks §387): the profile mode idles the GPU between launches, while
   15+ s of back-to-back prompt passes on the M6 slow identical passes down by up to 7 %. So a profile sum below a long prompt's wall time
   is not host overhead. `--bench --segment-timing` prints the host vs device time per prompt pass.
+- Decode attention (#1005, benchmarks/1005.md): GQA groups of more than 4 heads get a few-row form (`DecodeAttentionPlan.FewRows`, at most
+  4 heads per workgroup, up to 16 rows); larger launches keep the whole group with 512-key ranges. Both forms share the scratch and the
+  fused-combine counters; a form whose width is over the fused limit gets its own combine launch, restricted to its rows. An attention
+  launch far above its cache bytes / 145 GB/s in the profile usually means too many short key ranges (each pays the lane / SIMD-group merge).
