@@ -130,7 +130,10 @@ PATH_CHECKS = (
     ("design/", "dotnet run --project tools/design-tokens/Sharplight.DesignTool -c Release -- generate --check"),
     ("api/", "python3 tools/api-compat/check.py"),
     ("docs/migration.md", "python3 tools/api-compat/check.py"),
-)
+    ("docs/migration.d/", "python3 tools/api-compat/check.py"),
+) + tuple((prefix, command) for prefix in ("CHANGELOG.md", "changelog.d/", "docs/migration", "docs/benchmarks", "docs/model-support",
+                                           "tools/changelog/")
+          for command in ("python3 tools/changelog/assemble.py check", "python3 tools/changelog/check-shared-docs.py"))
 STYLE_CHECKS = ("python3 tools/check-one-type-per-file.py", "python3 tools/check-single-line-scopes.py",
                 "python3 tools/check-feature-toggles.py")
 
