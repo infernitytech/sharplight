@@ -26,9 +26,6 @@ internal static unsafe partial class Exports
     /// <summary>Flag <c>SHARPLIGHT_SEGMENT_BOX</c>.</summary>
     private const uint SegmentBox = 1;
 
-    /// <summary>Images or prompt points of one call at most: a garbage count must not read through the host's memory.</summary>
-    private const nuint MaxImages = 1 << 16;
-
     [UnmanagedCallersOnly(EntryPoint = "sharplight_model_classify_image", CallConvs = [typeof(CallConvCdecl)])]
     public static int ModelClassifyImage(nint model, void* image, byte** candidates, nuint candidateCount, void* options, nint* result, byte** error)
     {

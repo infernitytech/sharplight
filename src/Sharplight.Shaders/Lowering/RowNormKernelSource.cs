@@ -78,6 +78,9 @@ internal sealed class RowNormKernelSource
     /// <summary>Outputs written in pass 1.</summary>
     public required List<(TensorRef Ref, string Expr)> Pass1Outputs { get; init; }
 
+    /// <summary>True when the kernel leaves out the pass-1 stores (another launch stored those values, <see cref="RowNormStoredForm"/>).</summary>
+    public bool SkipPass1Stores { get; init; }
+
     /// <summary>Statements evaluated in pass 2 after <c>nrm</c> is known.</summary>
     public required List<string> PostStatements { get; init; }
 
@@ -768,7 +771,7 @@ internal sealed class RowNormKernelSource
 
         if (!second)
         {
-            for (int i = 0; i < Pass1Outputs.Count; i++)
+            for (int i = 0; i < Pass1Outputs.Count && !SkipPass1Stores; i++)
             {
                 sb.AppendLine($"    p.out{i}[{ElementwiseCodegen.Offset(Pass1Outputs[i].Ref, Shape)}] = {Pass1Outputs[i].Expr};");
             }

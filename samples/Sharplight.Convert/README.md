@@ -10,7 +10,8 @@ C="dotnet run -c Release --project samples/Sharplight.Convert --"
 
 # GGUF, Hugging Face directory, ONNX or another package -> package without artifacts
 $C convert ~/models/gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf qwen3.slm
-$C convert model.onnx model.slm --shape pixel_values=-1x3x224x224
+$C convert model.onnx model.slm --shape pixel_values=-1x3x224x224   # --shape: generic ONNX importer with these input shapes
+$C convert silero_vad_16k_op15.onnx silero.slm                       # no --shape: the registered importers (here Silero VAD's own)
 
 # Add precompiled kernels (portable across drivers) and the driver pipeline cache of this GPU
 $C precompile qwen3.slm --device vulkan:0 --tier code

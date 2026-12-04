@@ -48,7 +48,7 @@ internal static unsafe class NativeSpeechSynthesis
     }
 
     /// <summary>Calls the host with one piece; the samples are pinned for the call.</summary>
-    private static void Send(delegate* unmanaged[Cdecl]<void*, NativeAudioChunk*, void> onAudio, void* userData, AudioBuffer piece, double startMs)
+    internal static void Send(delegate* unmanaged[Cdecl]<void*, NativeAudioChunk*, void> onAudio, void* userData, AudioBuffer piece, double startMs)
     {
         using var pin = piece.Samples.Pin();
         var chunk = new NativeAudioChunk

@@ -22,5 +22,17 @@ internal unsafe struct NativeChatRequest
     public float MinP;
     public float RepetitionPenalty;
     public uint TimeoutMs;
-    public uint Reserved;
+    public uint MessageSize;
+    public NativeTool* Tools;
+    public nuint ToolCount;
+    public uint ToolChoice;
+    public uint StopCount;
+    public byte* ToolChoiceFunction;
+    public byte** Stop;
+    public float PresencePenalty;
+    public float FrequencyPenalty;
+    public NativeLogitBias* LogitBias;
+    public nuint LogitBiasCount;
+    public delegate* unmanaged[Cdecl]<void*, NativeAudioChunk*, void> OnAudio;
+    public byte* Voice;
 }
