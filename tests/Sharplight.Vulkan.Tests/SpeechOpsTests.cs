@@ -131,6 +131,38 @@ public sealed class SpeechOpsTests
         Diff.Check("RelativeAttention", tg.B.Build(), steps, 2e-4, 2e-4, maxTokens: 160, what: $"h{heads} d{dim} dv{valueDim} spans={spans}");
     }
 
+    /// <summary>
+    /// SequenceConv2d (#1420): pointwise kernels (1×1, stride 1, one group) run as transposes around the matmul kernels — feature axes wider
+    /// than the matvec rows (gemm only) and narrower (4 positions, 1-row steps on the matvecs), f16 kernels with f16 activations as matmuls on
+    /// f16 weights; a 3×3 stride-2 and a depthwise kernel check the direct kernel next to them.
+    /// </summary>
+    [Theory]
+    [InlineData(256, 256, 32, 1, 1, 1, 1, "f32", true, 2e-4)]
+    [InlineData(256, 256, 16, 1, 1, 1, 1, "f16", true, 3e-3)]
+    [InlineData(64, 96, 4, 1, 1, 1, 1, "f32", false, 2e-4)]
+    [InlineData(96, 64, 9, 1, 1, 1, 1, "f32", true, 2e-4)]
+    [InlineData(8, 16, 17, 3, 3, 2, 1, "f32", true, 2e-4)]
+    [InlineData(16, 16, 9, 3, 3, 2, 16, "f32", true, 2e-4)]
+    public void SequenceConv2d_MatchesTheCpu(int channels, int outputs, int width, int kt, int kw, int stride, int groups, string wtype, bool bias, double tolerance)
+    {
+        Gpu.Require();
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, channels, width);
+        var inputs = new List<Value> { x, tg.RandW("w", DataType.Get(wtype), 0.2f, outputs, channels / groups, kt, kw) };
+        if (bias)
+        {
+            inputs.Add(tg.RandW("b", DataType.F32, 1f, outputs));
+        }
+
+        long pt = (kt - 1) / 2;
+        long pw = (kw - 1) / 2;
+        var attributes = Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pt, pw, pt, pw }), ("groups", (long)groups));
+        tg.B.Output("y", tg.B.Emit1("SequenceConv2d", inputs, attributes));
+        var steps = new[] { 1, 3, 40 }.Select((t, i) => new Step(t, 0, (x, Rnd.F((long)t * channels * width, 80 + i)))).ToList();
+        Diff.Check("SequenceConv2d", tg.B.Build(), steps, tolerance, tolerance, maxTokens: 64,
+            what: $"{channels}->{outputs} w{width} k{kt}x{kw} s{stride} g{groups} {wtype}");
+    }
+
     [Fact]
     public void Conv1d_ReflectPadding_MatchesTheCpu()
     {
