@@ -59,7 +59,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `tests/Sharplight.Speech.Tests/tools/make_long_librispeech.py`; `_OUT` dumps the transcripts, `_FILES=n` takes the first n). parakeet-tdt-0.6b-v3
   skips whole sentences of windows that start mid-speech (transformers too): check a suspicious window against transformers' `ParakeetForTDT`
   (`~/venvs/audioref` on fedora-blackwell) before calling it an engine bug. fedora-blackwell has nemotron-3.5-asr-streaming-0.6b, parakeet-tdt-0.6b-v3
-  and wav2vec2-base-960h in `~/models/hf`.
+  and wav2vec2-base-960h in `~/models/hf`; 9031898e6dc8 has those and parakeet-ctc-0.6b (catalog revisions, #1416), so the CPU rows of
+  `FrameWindowingTests` run there.
 
 - Live transcription (#948, model-support section 13 "Live transcription"): `ISpeechRecognizer.TranscribeLiveAsync` is a default interface method
   (`LiveTranscription` re-decodes with local agreement, `LiveTranscriptionState` holds the logic; call it through the interface type), overridden by
