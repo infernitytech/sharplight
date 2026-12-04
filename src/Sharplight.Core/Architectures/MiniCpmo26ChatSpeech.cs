@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Sharplight.Audio;
 using Sharplight.Llm.Serving.Chat;
+using Sharplight.Speech;
 using Sharplight.Tasks;
 using Sharplight.Templating;
 using Sharplight.Tokenizers;
@@ -75,10 +76,10 @@ internal sealed class MiniCpmo26ChatSpeech : IChatSpeechOutput, IDisposable
     public string DefaultVoice => Voice;
 
     /// <inheritdoc/>
-    public ValueTask<IReadOnlyList<string>> GetVoicesAsync(CancellationToken cancellationToken = default) => ValueTask.FromResult<IReadOnlyList<string>>([Voice]);
+    public ValueTask<IReadOnlyList<string>> GetVoicesAsync(VoiceLibrary? library = null, CancellationToken cancellationToken = default) => ValueTask.FromResult<IReadOnlyList<string>>([Voice]);
 
     /// <inheritdoc/>
-    public async ValueTask<ChatSpokenAnswer> BeginAnswerAsync(string? voice = null, CancellationToken cancellationToken = default)
+    public async ValueTask<ChatSpokenAnswer> BeginAnswerAsync(string? voice = null, VoiceLibrary? library = null, CancellationToken cancellationToken = default)
     {
         voice ??= DefaultVoice;
         if (voice != Voice)
