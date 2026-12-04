@@ -116,10 +116,11 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when matmul <paramref name="p"/> (on the fp8 GEMM, <see cref="UseFp8Gemm"/>) runs on the hand-written FP8 GEMM, whose prompt forms
-    /// add the residual Add <paramref name="epilogue"/> in their store (<c>F8N_RES</c>; the decode forms keep the norm's add).
+    /// add the residual Add <paramref name="epilogue"/> in their store (<c>F8N_RES</c>; the decode forms keep the norm's add). Not under
+    /// batch-invariant serving (#1472, <see cref="BatchInvariantFp8"/>): the norm adds at every row count.
     /// </summary>
     private bool UseResidualFp8Gemm(MatMulPlan p, MatMulEpilogue epilogue)
-        => UseNativeFp8Gemm(p.W.Type, p.N, p.K) && !_multiGemmOf.ContainsKey(p.Node) && ResidualRowsDense(p, epilogue);
+        => UseNativeFp8Gemm(p.W.Type, p.N, p.K) && !BatchInvariantFp8(p.W.Type, p.N, p.K) && !_multiGemmOf.ContainsKey(p.Node) && ResidualRowsDense(p, epilogue);
 
     /// <summary>
     /// Lowers a residual Add + row norm unit with its matmul (<see cref="FoldResidualMatMuls"/>): the matmul with the Add as its epilogue where
