@@ -107,7 +107,7 @@ internal static unsafe class HfQuarkFloatWeights
             int match = -1;
             for (int e4m3 = 0; e4m3 < 127; e4m3++)
             {
-                if (HfFp8Codec.E4m3((byte)e4m3) == magnitude)
+                if (Fp8Codec.E4m3((byte)e4m3) == magnitude)
                 {
                     match = e4m3;
                     break;

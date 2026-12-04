@@ -392,7 +392,7 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
             _text = w[Prefix + "text_embedding.weight"];
             _audio = w[Prefix + "audio_embedding.weight"];
             Hidden = (int)_text.Shape[1].Fixed;
-            _projector = WeightConversions.ReadFloats(w[Prefix + "depth.projector.weight"]);
+            _projector = WeightValues.ReadFloats(w[Prefix + "depth.projector.weight"]);
             DepthHidden = _projector.Length / Hidden;
             _headWeight = w[Prefix + "depth.heads.weight"];
             _heads = new float[codebooks - 1][];
@@ -446,9 +446,9 @@ internal sealed class CsmSynthesizer : ISpeechSynthesizer
         private float[] ReadHead(int head)
         {
             long count = (long)DepthHidden * _vocabulary;
-            return WeightConversions.ReadFloats(_headWeight, head * count, count);
+            return WeightValues.ReadFloats(_headWeight, head * count, count);
         }
 
-        private static float[] ReadRow(WeightInfo weight, int row, int width) => WeightConversions.ReadFloats(weight, (long)row * width, width);
+        private static float[] ReadRow(WeightInfo weight, int row, int width) => WeightValues.ReadFloats(weight, (long)row * width, width);
     }
 }

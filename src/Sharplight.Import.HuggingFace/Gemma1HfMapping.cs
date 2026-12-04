@@ -15,7 +15,7 @@ internal sealed class Gemma1HfMapping : HfDecoderFamilyMapping
     protected override string Activation(HfConfig c) => "gelu_tanh";
 
     /// <inheritdoc/>
-    protected override WeightInfo NormWeight(WeightInfo w, string name) => HfTransforms.NormPlusOne(w, name);
+    protected override WeightInfo NormWeight(WeightInfo w, string name) => WeightTransforms.NormPlusOne(w, name);
 
     /// <inheritdoc/>
     protected override void AddHyperParameters(Dictionary<string, object> md, HfConfig c)

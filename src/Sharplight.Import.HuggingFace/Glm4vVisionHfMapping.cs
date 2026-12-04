@@ -110,7 +110,7 @@ internal static class Glm4vVisionHfMapping
         {
             // The m×m convolution kernel [out, C, m, m] as a linear map of the merged row, whose input is the window's patches in (row, column)
             // order, each C wide.
-            return HfTransforms.Plain(w, "vision.merger.downsample.weight")
+            return WeightTransforms.Plain(w, "vision.merger.downsample.weight")
                 .TransposeRowBlocks("vision.merger.downsample.weight", w.Shape[1].Fixed, w.Shape[2].Fixed * w.Shape[3].Fixed);
         }
 
@@ -119,13 +119,13 @@ internal static class Glm4vVisionHfMapping
             var m = System.Text.RegularExpressions.Regex.Match(name, @"^visual\.blocks\.(\d+)\.attn\.([qk])_norm\.weight$");
             if (m.Success)
             {
-                return HfTransforms.ToF32(w, $"vision.layers.{m.Groups[1].Value}.attention.{m.Groups[2].Value}_norm.weight");
+                return WeightValues.ToF32(w, $"vision.layers.{m.Groups[1].Value}.attention.{m.Groups[2].Value}_norm.weight");
             }
         }
 
         if (s_global.TryGetValue(name, out var canonical))
         {
-            return w.Shape.Rank == 1 ? HfTransforms.ToF32(w, canonical) : HfTransforms.Plain(w, canonical);
+            return w.Shape.Rank == 1 ? WeightValues.ToF32(w, canonical) : WeightTransforms.Plain(w, canonical);
         }
 
         return QwenVisionHfMapping.MapVisionTensor(c, rawName, t);

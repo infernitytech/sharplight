@@ -187,10 +187,10 @@ internal sealed partial class Qwen35HfMapping
     {
         if (suffix == "hc_norm.weight")
         {
-            return HfTransforms.NormPlusOne(w, canonicalPrefix + "norm.weight");
+            return WeightTransforms.NormPlusOne(w, canonicalPrefix + "norm.weight");
         }
 
-        return s_hyperConnectionPlain.TryGetValue(suffix, out var plain) ? HfTransforms.Plain(w, canonicalPrefix + plain) : null;
+        return s_hyperConnectionPlain.TryGetValue(suffix, out var plain) ? WeightTransforms.Plain(w, canonicalPrefix + plain) : null;
     }
 
     /// <summary>Maps a qwen4_exp-only layer tensor; <see cref="TensorOutcome.Unmapped"/> when the tensor is not one.</summary>
@@ -206,7 +206,7 @@ internal sealed partial class Qwen35HfMapping
 
         if (s_qwen4ExpLayer.TryGetValue(suffix, out var rule))
         {
-            targets.Collector.Add(rule.NormPlusOne ? HfTransforms.NormPlusOne(w, prefix + rule.Name) : HfTransforms.Plain(w, prefix + rule.Name));
+            targets.Collector.Add(rule.NormPlusOne ? WeightTransforms.NormPlusOne(w, prefix + rule.Name) : WeightTransforms.Plain(w, prefix + rule.Name));
             return TensorOutcome.Mapped;
         }
 
@@ -220,7 +220,7 @@ internal sealed partial class Qwen35HfMapping
         {
             case "ple.conv1d.weight":
                 long channels = w.Shape[0].Fixed;
-                targets.Collector.Add(HfTransforms.ToF32(w, prefix + "ngram.conv1d.weight", new Shape(channels, w.Shape.Elements() / channels)));
+                targets.Collector.Add(WeightValues.ToF32(w, prefix + "ngram.conv1d.weight", new Shape(channels, w.Shape.Elements() / channels)));
                 return TensorOutcome.Mapped;
             case "ple.ple_embedding.layer_multipliers" or "ple.ple_embedding.ngram_heads_offsets" or "ple.ple_embedding.ngram_heads_vocab_sizes":
                 return TensorOutcome.Skipped;   // derived from the config (hyper-parameters)

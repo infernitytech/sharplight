@@ -108,7 +108,7 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
             }
 
             AddProjections(weights, p, proj, (int)dims[s], ds);
-            float[] residualScales = WeightConversions.ReadFloats(Required(p + "residual_scales"));
+            float[] residualScales = WeightValues.ReadFloats(Required(p + "residual_scales"));
             if (residualScales.Length != layers[s] + 1)
             {
                 throw new NotSupportedException($"{src.Architecture}: {p}residual_scales has {residualScales.Length} entries, expected {layers[s] + 1}.");
@@ -125,13 +125,13 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
             }
 
             _stacks[s] = new Stack(s, first, (int)layers[s], (int)dims[s], ds, (int)heads[s], (int)queryDims[s], (int)valueDims[s], (int)kernels[s],
-                WeightConversions.ReadFloats(Required(p + "input_scale"))[0], residualScales);
+                WeightValues.ReadFloats(Required(p + "input_scale"))[0], residualScales);
             first += (int)layers[s];
         }
 
-        _outScale = WeightConversions.ReadFloats(Required("encoder.out_norm.scale"))[0];
+        _outScale = WeightValues.ReadFloats(Required("encoder.out_norm.scale"))[0];
         // GigaAM's BiasNorm-style output norm adds eps² (its parameter is the square root of the epsilon).
-        float outEps = WeightConversions.ReadFloats(Required("encoder.out_norm.eps"))[0];
+        float outEps = WeightValues.ReadFloats(Required("encoder.out_norm.eps"))[0];
         _outEps = outEps * outEps;
 
         if (src.Weight("encoder.language.embedding") is { } embedding)
@@ -139,7 +139,7 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
             _languageSlots = (int)embedding.Shape[0].Fixed;
             int embeddingDim = (int)embedding.Shape[1].Fixed;
             weights["encoder.language.embedding.transposed"] = WeightInfo.Derived("encoder.language.embedding.transposed", DataType.F32,
-                new Shape(embeddingDim, _languageSlots), () => Bytes(Transpose(WeightConversions.ReadFloats(embedding), _languageSlots, embeddingDim)));
+                new Shape(embeddingDim, _languageSlots), () => Bytes(Transpose(WeightValues.ReadFloats(embedding), _languageSlots, embeddingDim)));
             foreach (long layer in src.Arch("encoder.language.film_layers", Array.Empty<long>()))
             {
                 var film = Required($"encoder.layers.{layer}.film.weight");
@@ -162,9 +162,9 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
 
                 // The fusion MLP's first layer over [row, embedding] as two products: the rows' columns and the language's.
                 weights["encoder.language.fusion.up.hidden"] = WeightInfo.Derived("encoder.language.fusion.up.hidden", DataType.F32, new Shape(inner, _hidden),
-                    () => Bytes(Columns(WeightConversions.ReadFloats(up), inner, _hidden + embeddingDim, 0, _hidden)));
+                    () => Bytes(Columns(WeightValues.ReadFloats(up), inner, _hidden + embeddingDim, 0, _hidden)));
                 weights["encoder.language.fusion.up.language"] = WeightInfo.Derived("encoder.language.fusion.up.language", DataType.F32,
-                    new Shape(inner, embeddingDim), () => Bytes(Columns(WeightConversions.ReadFloats(up), inner, _hidden + embeddingDim, _hidden, embeddingDim)));
+                    new Shape(inner, embeddingDim), () => Bytes(Columns(WeightValues.ReadFloats(up), inner, _hidden + embeddingDim, _hidden, embeddingDim)));
                 _lateFusion = true;
             }
         }
@@ -415,7 +415,7 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
 
         float[] Scaled()
         {
-            float[] values = WeightConversions.ReadFloats(proj);
+            float[] values = WeightValues.ReadFloats(proj);
             for (int i = 0; i < values.Length; i++)
             {
                 values[i] *= factor;
@@ -464,7 +464,7 @@ internal sealed class ZapformerEncoder : ISpeechEncoderGraph
     }
 
     private static WeightInfo ToF32(WeightInfo w, string name, Shape shape)
-        => w.Type != DataType.F32 ? WeightConversions.ToF32(w, name, shape) : w.As(name, shape);
+        => w.Type != DataType.F32 ? WeightValues.ToF32(w, name, shape) : w.As(name, shape);
 
     private static float[] Transpose(float[] values, int rows, int columns)
     {

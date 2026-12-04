@@ -181,7 +181,7 @@ internal sealed partial class CosyVoiceImporter : IModelImporter
             {
                 string module = name[..^Gain.Length];
                 string canonical = prefix + module + ".weight";
-                weights[canonical] = HfWeightNormFolding.Fold(tensor.ToWeightInfo(), file.Tensors[module + Direction].ToWeightInfo(), canonical);
+                weights[canonical] = WeightNormFolding.Fold(tensor.ToWeightInfo(), file.Tensors[module + Direction].ToWeightInfo(), canonical);
                 continue;
             }
 

@@ -97,17 +97,17 @@ internal sealed partial class BartHfMapping : IHfArchitectureMapping
                     collector.Add(info.As("output.weight"));
                     continue;
                 case "final_logits_bias":
-                    collector.Add(HfTransforms.ToF32(info, "output.bias", new Shape(info.Shape.Elements())));
+                    collector.Add(WeightValues.ToF32(info, "output.bias", new Shape(info.Shape.Elements())));
                     continue;
                 case "encoder.embed_positions.weight" or "decoder.embed_positions.weight":
                     string stack = name[..name.IndexOf('.', StringComparison.Ordinal)];
                     collector.Add(info.RowSlice($"{stack}.position_embedding.weight", PositionOffset, info.Shape[0].Fixed - PositionOffset));
                     continue;
                 case "encoder.layernorm_embedding.weight" or "encoder.layernorm_embedding.bias" or "decoder.layernorm_embedding.weight" or "decoder.layernorm_embedding.bias":
-                    collector.Add(HfTransforms.Plain(info, name.Replace("layernorm_embedding", "embedding_norm", StringComparison.Ordinal)));
+                    collector.Add(WeightTransforms.Plain(info, name.Replace("layernorm_embedding", "embedding_norm", StringComparison.Ordinal)));
                     continue;
                 case "encoder.layer_norm.weight" or "encoder.layer_norm.bias" or "decoder.layer_norm.weight" or "decoder.layer_norm.bias":
-                    collector.Add(HfTransforms.Plain(info, name.Replace("layer_norm", "output_norm", StringComparison.Ordinal)));
+                    collector.Add(WeightTransforms.Plain(info, name.Replace("layer_norm", "output_norm", StringComparison.Ordinal)));
                     continue;
             }
 
@@ -118,7 +118,7 @@ internal sealed partial class BartHfMapping : IHfArchitectureMapping
             }
 
             string canonical = $"{m.Groups[1].Value}.layers.{m.Groups[2].Value}.{module}.{m.Groups[4].Value}";
-            collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical));
+            collector.Add(info.Shape.Rank == 1 ? WeightTransforms.Plain(info, canonical) : info.As(canonical));
         }
 
         return collector.Weights;

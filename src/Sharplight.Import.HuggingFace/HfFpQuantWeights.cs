@@ -67,7 +67,7 @@ internal static class HfFpQuantWeights
             throw new NotSupportedException($"{name}: FP-Quant tensors of shapes qweight [{string.Join(", ", codes.Shape)}], scales [{string.Join(", ", scales.Shape)}], rotation [{string.Join(", ", matrix.Shape)}] are not a known layout.");
         }
 
-        var rotation = HfTransforms.DecodeF32(matrix.ToWeightInfo());
+        var rotation = WeightValues.ReadFloats(matrix.ToWeightInfo());
         float inverseGlobal = 1f / globalScale.Scalar();
         var shape = new Shape([(Dim)rows, (Dim)columns]);
         var decoder = new Decoder(codes, scales, rotation, (int)matrix.Shape[0], block, nvfp4, inverseGlobal, columns);

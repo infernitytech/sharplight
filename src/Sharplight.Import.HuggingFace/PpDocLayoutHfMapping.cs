@@ -140,7 +140,7 @@ internal sealed partial class PpDocLayoutHfMapping : IHfArchitectureMapping
                 {
                     // A plain convolution with a bias (the prototype projection).
                     collector.Add(info.As(conv.Canonical + ".weight"));
-                    collector.Add(HfTransforms.Plain(tensors[rawName.Replace(".weight", ".bias", StringComparison.Ordinal)].ToWeightInfo(), conv.Canonical + ".bias"));
+                    collector.Add(WeightTransforms.Plain(tensors[rawName.Replace(".weight", ".bias", StringComparison.Ordinal)].ToWeightInfo(), conv.Canonical + ".bias"));
                     continue;
                 }
 
@@ -163,7 +163,7 @@ internal sealed partial class PpDocLayoutHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical));
+            collector.Add(info.Shape.Rank == 1 ? WeightTransforms.Plain(info, canonical) : info.As(canonical));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);

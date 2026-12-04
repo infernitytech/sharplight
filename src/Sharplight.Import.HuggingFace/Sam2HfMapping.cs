@@ -115,11 +115,11 @@ internal sealed class Sam2HfMapping : IHfArchitectureMapping
             var info = tensor.ToWeightInfo();
             if (s_dense.Any(d => name.EndsWith(d, StringComparison.Ordinal)))
             {
-                collector.Add(HfTransforms.ToF32(info, name));
+                collector.Add(WeightValues.ToF32(info, name));
             }
             else
             {
-                collector.Add(info.Shape.Rank <= 1 ? HfTransforms.Plain(info, name) : info.As(name));
+                collector.Add(info.Shape.Rank <= 1 ? WeightTransforms.Plain(info, name) : info.As(name));
             }
         }
 

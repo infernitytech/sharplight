@@ -561,14 +561,14 @@ internal sealed class MiniCpmoChatTts : ITaskClient
             _width = width;
             _llmWidth = llmWidth;
             _codebooks = codebooks;
-            _text = WeightConversions.ReadFloats(w[p + "emb_text.weight"]);
-            _code = [.. Enumerable.Range(0, codebooks).Select(k => WeightConversions.ReadFloats(w[$"{p}emb_code.{k}.weight"]))];
-            _w1 = WeightConversions.ReadFloats(w[p + "projector.linear1.weight"]);
-            _b1 = WeightConversions.ReadFloats(w[p + "projector.linear1.bias"]);
-            _w2 = WeightConversions.ReadFloats(w[p + "projector.linear2.weight"]);
-            _b2 = WeightConversions.ReadFloats(w[p + "projector.linear2.bias"]);
-            _projectW = [.. Enumerable.Range(0, groups).Select(g => WeightConversions.ReadFloats(w[$"{p}dvae.vq.{g}.project_out.weight"]))];
-            _projectB = [.. Enumerable.Range(0, groups).Select(g => WeightConversions.ReadFloats(w[$"{p}dvae.vq.{g}.project_out.bias"]))];
+            _text = WeightValues.ReadFloats(w[p + "emb_text.weight"]);
+            _code = [.. Enumerable.Range(0, codebooks).Select(k => WeightValues.ReadFloats(w[$"{p}emb_code.{k}.weight"]))];
+            _w1 = WeightValues.ReadFloats(w[p + "projector.linear1.weight"]);
+            _b1 = WeightValues.ReadFloats(w[p + "projector.linear1.bias"]);
+            _w2 = WeightValues.ReadFloats(w[p + "projector.linear2.weight"]);
+            _b2 = WeightValues.ReadFloats(w[p + "projector.linear2.bias"]);
+            _projectW = [.. Enumerable.Range(0, groups).Select(g => WeightValues.ReadFloats(w[$"{p}dvae.vq.{g}.project_out.weight"]))];
+            _projectB = [.. Enumerable.Range(0, groups).Select(g => WeightValues.ReadFloats(w[$"{p}dvae.vq.{g}.project_out.bias"]))];
             _dims = (int)w[$"{p}dvae.vq.0.project_out.weight"].Shape[1].Fixed;
             GroupWidth = _projectB[0].Length;
             if (codebooks % groups != 0)

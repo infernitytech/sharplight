@@ -115,7 +115,7 @@ internal sealed partial class DetrHfMapping : IHfArchitectureMapping
             }
 
             collector.Add(info.Shape.Rank == 1 || canonical.StartsWith("input_proj.", StringComparison.Ordinal) || canonical == "query_position.weight"
-                ? HfTransforms.ToF32(info, canonical)
+                ? WeightValues.ToF32(info, canonical)
                 : info.As(canonical));
         }
 

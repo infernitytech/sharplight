@@ -83,7 +83,7 @@ internal sealed partial class Qwen3VlHfMapping : IHfArchitectureMapping
                 string layer = $"layers.{m.Groups[1].Value}.mlp.";
                 var w = m.Groups[2].Value switch
                 {
-                    "gate.weight" => HfTransforms.Plain(tensor.ToWeightInfo(), layer + "router.weight"),
+                    "gate.weight" => WeightTransforms.Plain(tensor.ToWeightInfo(), layer + "router.weight"),
                     "experts.down_proj" => FusedExpert(config, tensor.ToWeightInfo(), layer + "experts.down.weight"),
                     _ => FusedExpert(config, tensor.ToWeightInfo(), layer + "experts.gate_up.weight"),
                 };
@@ -110,6 +110,6 @@ internal sealed partial class Qwen3VlHfMapping : IHfArchitectureMapping
     {
         long outRows = name.EndsWith("gate_up.weight", StringComparison.Ordinal) ? 2L * config.Int("moe_intermediate_size") : config.Int("hidden_size");
         bool canonical = w.Shape[1].Fixed == outRows && w.Shape[2].Fixed != outRows;
-        return canonical ? HfTransforms.Plain(w, name) : HfExpertLayouts.Transposed(w, name);
+        return canonical ? WeightTransforms.Plain(w, name) : HfExpertLayouts.Transposed(w, name);
     }
 }

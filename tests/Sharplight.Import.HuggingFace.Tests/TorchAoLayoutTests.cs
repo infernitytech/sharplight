@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Sharplight.Models;
 using Sharplight.Tensors;
 using Xunit;
 
@@ -73,7 +74,7 @@ public sealed class TorchAoLayoutTests : IDisposable
             .AddBF16("layer._weight_act_pre_scale", [256], [.. Enumerable.Range(0, 256).Select(k => k == 3 ? 4f : 1f)]));
         var resolved = HfIntegerWeights.Resolve(Config(), tensors);
         Assert.Equal("layer.weight", Assert.Single(resolved).Key);
-        float[] values = HfTransforms.DecodeF32(resolved["layer.weight"].ToWeightInfo());
+        float[] values = WeightValues.ReadFloats(resolved["layer.weight"].ToWeightInfo());
         Assert.Equal((-1.5f, -6f), (values[2], values[3]));   // (0 - 8) * 0.25 + 0.5, times 1 and 4
     }
 

@@ -1,13 +1,12 @@
 using System.Buffers.Binary;
-using Sharplight.Tensors;
 using Sharplight.Tensors.Grids;
 
-namespace Sharplight.Import.Gguf;
+namespace Sharplight.Tensors;
 
 // The 2- and 3-bit k-quants (Q2_K, Q3_K), the lattice formats (IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S), the non-linear
 // 4-bit formats (IQ4_NL, IQ4_XS), the ternary formats (TQ1_0, TQ2_0) and the 4-bit floats (MXFP4, NVFP4), one block at a time and with
 // ggml's arithmetic order, so the values equal ggml's reference decoders bit for bit.
-internal static partial class GgmlBlockDecoder
+internal static partial class BlockDecoder
 {
     private const float Iq1Delta = 0.125f;
 

@@ -701,14 +701,14 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
         {
             _embedding = definition.Weights["token_embedding.weight"];
             _hidden = hidden;
-            LatentScale = WeightConversions.ReadFloats(definition.Weights["vibevoice.latent_scale"])[0];
-            LatentBias = WeightConversions.ReadFloats(definition.Weights["vibevoice.latent_bias"])[0];
+            LatentScale = WeightValues.ReadFloats(definition.Weights["vibevoice.latent_scale"])[0];
+            LatentBias = WeightValues.ReadFloats(definition.Weights["vibevoice.latent_bias"])[0];
         }
 
         public float LatentScale { get; }
 
         public float LatentBias { get; }
 
-        public float[] TokenRow(int token) => WeightConversions.ReadFloats(_embedding, (long)token * _hidden, _hidden);
+        public float[] TokenRow(int token) => WeightValues.ReadFloats(_embedding, (long)token * _hidden, _hidden);
     }
 }

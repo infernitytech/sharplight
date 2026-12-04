@@ -58,7 +58,7 @@ internal sealed class TimesFmHfMapping : IHfArchitectureMapping
         var collector = new HfWeightCollector();
         foreach (var (name, tensor) in tensors)
         {
-            collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), name.StartsWith("decoder.", StringComparison.Ordinal) ? name["decoder.".Length..] : name));
+            collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), name.StartsWith("decoder.", StringComparison.Ordinal) ? name["decoder.".Length..] : name));
         }
 
         return collector.Weights;

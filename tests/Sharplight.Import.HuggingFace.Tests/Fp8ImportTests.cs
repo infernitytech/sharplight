@@ -126,13 +126,13 @@ public sealed class Fp8ImportTests : IDisposable
         // Against the element-wise V-head reorder (grouped [numK][vPerK] → tiled [vPerK][numK]) of the dequantized values.
         static float[] Reorder(float[] values, long outer, long inner)
             => System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(
-                HfTransforms.ReorderVHeads(HfTransforms.EncodeF32(values), 4, outer, 2, 2, inner)).ToArray();
+                WeightTransforms.ReorderVHeads(WeightValues.ToBytes(values), 4, outer, 2, 2, inner)).ToArray();
         var qkv = _dense["model.language_model.layers.0.linear_attn.in_proj_qkv.weight"];
         long qkRows = 2 * 2 * 128;
         float[] expectedQkv = [.. qkv[..(int)(qkRows * 256)], .. Reorder(qkv[(int)(qkRows * 256)..], 1, 128 * 256)];
-        Assert.Equal(expectedQkv, HfTransforms.DecodeF32(weights["layers.0.linear_attention.qkv.weight"]));
+        Assert.Equal(expectedQkv, WeightValues.ReadFloats(weights["layers.0.linear_attention.qkv.weight"]));
         var output = _dense["model.language_model.layers.0.linear_attn.out_proj.weight"];
-        Assert.Equal(Reorder(output, 256, 128), HfTransforms.DecodeF32(weights["layers.0.linear_attention.out.weight"]));
+        Assert.Equal(Reorder(output, 256, 128), WeightValues.ReadFloats(weights["layers.0.linear_attention.out.weight"]));
     }
 
     /// <summary>
@@ -156,8 +156,8 @@ public sealed class Fp8ImportTests : IDisposable
         {
             Assert.Equal(expected[name].Shape.ToString(), weight.Shape.ToString());
             Assert.True(weight.Type.IsQuantized, $"{name} lost its FP8 type ({weight.Type})");
-            var actual = HfTransforms.DecodeF32(weight);
-            Assert.True(HfTransforms.DecodeF32(expected[name]).AsSpan().SequenceEqual(actual), $"{name}: FP8 import differs from the dequantized reference");
+            var actual = WeightValues.ReadFloats(weight);
+            Assert.True(WeightValues.ReadFloats(expected[name]).AsSpan().SequenceEqual(actual), $"{name}: FP8 import differs from the dequantized reference");
         }
 
         return quantized;
@@ -219,7 +219,7 @@ public sealed class Fp8ImportTests : IDisposable
         {
             for (long c = 0; c < columns; c++)
             {
-                values[r * columns + c] = HfFp8Codec.E4m3ToFloat(codes[r * columns + c]) * scaleOf(r, c);
+                values[r * columns + c] = Fp8Codec.E4m3ToFloat(codes[r * columns + c]) * scaleOf(r, c);
             }
         }
 

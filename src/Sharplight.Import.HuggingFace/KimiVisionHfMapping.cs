@@ -196,7 +196,7 @@ internal static partial class KimiVisionHfMapping
             case "patch_embed.pos_emb.weight" or "patch_embed.pos_emb.position_embeddings":
                 // [H, W, C] in raster order; the bicubic / bilinear resample reads the table as an f32 activation.
                 long channels = w.Shape[w.Shape.Rank - 1].Fixed;
-                return [HfTransforms.ToF32(w, "vision.position_embedding.weight", new Shape(w.Shape.Elements() / channels, channels))];
+                return [WeightValues.ToF32(w, "vision.position_embedding.weight", new Shape(w.Shape.Elements() / channels, channels))];
             case "patch_embed.pos_emb.time_weight" or "patch_embed.pos_emb.time_position_embeddings":
                 return [];   // video frames only: a still image has no temporal term
             case "encoder.final_layernorm.weight" or "final_layernorm.weight":
@@ -287,5 +287,5 @@ internal static partial class KimiVisionHfMapping
     }
 
     /// <summary>Norm weights and biases (vectors) are held as f32; matrices stay in their stored type.</summary>
-    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? HfTransforms.ToF32(w, name) : HfTransforms.Plain(w, name);
+    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? WeightValues.ToF32(w, name) : WeightTransforms.Plain(w, name);
 }

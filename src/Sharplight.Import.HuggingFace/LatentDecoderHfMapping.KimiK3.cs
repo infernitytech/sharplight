@@ -114,9 +114,9 @@ internal sealed partial class LatentDecoderHfMapping
             long hidden = norm.Shape.Elements();
             collector.Add(WeightInfo.Derived(name, DataType.F32, new Shape(hidden), () =>
             {
-                var n = HfTransforms.DecodeF32(norm);
-                var p = HfTransforms.DecodeF32(projection);
-                return HfTransforms.EncodeF32([.. n.Select((v, i) => v * p[i])]);
+                var n = WeightValues.ReadFloats(norm);
+                var p = WeightValues.ReadFloats(projection);
+                return WeightValues.ToBytes([.. n.Select((v, i) => v * p[i])]);
             }));
         }
     }
@@ -136,7 +136,7 @@ internal sealed partial class LatentDecoderHfMapping
             return false;
         }
 
-        collector.Add(HfTransforms.Plain(w, prefix + canonical));
+        collector.Add(WeightTransforms.Plain(w, prefix + canonical));
         return true;
     }
 
@@ -147,8 +147,8 @@ internal sealed partial class LatentDecoderHfMapping
         long dims = w.Shape.Elements();
         return WeightInfo.Derived(name, DataType.F32, new Shape(heads * dims), () =>
         {
-            var rates = HfTransforms.DecodeF32(w).Select(static v => -MathF.Exp(v)).ToArray();
-            return HfTransforms.EncodeF32([.. Enumerable.Range(0, heads).SelectMany(_ => rates)]);
+            var rates = WeightValues.ReadFloats(w).Select(static v => -MathF.Exp(v)).ToArray();
+            return WeightValues.ToBytes([.. Enumerable.Range(0, heads).SelectMany(_ => rates)]);
         });
     }
 }

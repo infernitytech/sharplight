@@ -423,13 +423,13 @@ internal sealed class MiniCpmoTts : ITaskClient
             var w = definition.Weights;
             _width = width;
             _llmWidth = llmWidth;
-            _code = WeightConversions.ReadFloats(w["token_embedding.weight"]);
+            _code = WeightValues.ReadFloats(w["token_embedding.weight"]);
             _text = w[MiniCpmoTtsAdapter.TextEmbeddingWeight];
             string p = MiniCpmoTtsAdapter.ProjectorPrefix;
-            _w1 = WeightConversions.ReadFloats(w[p + "linear1.weight"]);
-            _b1 = WeightConversions.ReadFloats(w[p + "linear1.bias"]);
-            _w2 = WeightConversions.ReadFloats(w[p + "linear2.weight"]);
-            _b2 = WeightConversions.ReadFloats(w[p + "linear2.bias"]);
+            _w1 = WeightValues.ReadFloats(w[p + "linear1.weight"]);
+            _b1 = WeightValues.ReadFloats(w[p + "linear1.bias"]);
+            _w2 = WeightValues.ReadFloats(w[p + "linear2.weight"]);
+            _b2 = WeightValues.ReadFloats(w[p + "linear2.bias"]);
         }
 
         public ReadOnlySpan<float> CodeEmbedding(int token) => _code.AsSpan(token * _width, _width);
@@ -442,7 +442,7 @@ internal sealed class MiniCpmoTts : ITaskClient
                 return;
             }
 
-            _textAll ??= WeightConversions.ReadFloats(_text);
+            _textAll ??= WeightValues.ReadFloats(_text);
             _textAll.AsSpan(token * _width, _width).CopyTo(target);
         }
 

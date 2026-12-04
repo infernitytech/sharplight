@@ -144,7 +144,7 @@ internal sealed partial class LatentDecoderHfMapping
             return false;
         }
 
-        collector.Add(HfTransforms.Plain(w, canonical));
+        collector.Add(WeightTransforms.Plain(w, canonical));
         return true;
     }
 
@@ -160,25 +160,25 @@ internal sealed partial class LatentDecoderHfMapping
             case "per_layer_input_gate.gate":
                 // The reference gates the stream mean, the canonical gate the stream sum: 1/N folded in (exact, N is a power of two in practice).
                 float streams = c.GetInt("raon_mhc_streams") ?? 4;
-                collector.Add(HfTransforms.ToF32(w, prefix + "per_layer.gate.weight", w.Shape, v => v / streams));
+                collector.Add(WeightValues.ToF32(w, prefix + "per_layer.gate.weight", w.Shape, v => v / streams));
                 return true;
             case "per_layer_input_gate.projection":
-                collector.Add(HfTransforms.Plain(w, prefix + "per_layer.projection.weight"));
+                collector.Add(WeightTransforms.Plain(w, prefix + "per_layer.projection.weight"));
                 return true;
             case "per_layer_input_gate.output_norm.weight":
-                collector.Add(HfTransforms.Plain(w, prefix + "per_layer.norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, prefix + "per_layer.norm.weight"));
                 return true;
         }
 
         if (suffix == "mlp.reasoning_effort_steering")
         {
-            collector.Add(HfTransforms.ToF32(w, prefix + "mlp.steering", new Shape(w.Shape.Elements())));
+            collector.Add(WeightValues.ToF32(w, prefix + "mlp.steering", new Shape(w.Shape.Elements())));
             return true;
         }
 
         if (suffix == "self_attn.rda_w_proj.weight")
         {
-            collector.Add(HfTransforms.Plain(w, prefix + "linear_attention.write.weight"));
+            collector.Add(WeightTransforms.Plain(w, prefix + "linear_attention.write.weight"));
             return true;
         }
 
@@ -218,13 +218,13 @@ internal sealed partial class LatentDecoderHfMapping
             long width = fn[0].Shape[-1].Fixed;
             long rows = fn.Sum(p => p.Shape[0].Fixed);
             collector.Add(WeightInfo.Derived(module + "fn.weight", DataType.F32, new Shape(rows, width),
-                () => HfTransforms.EncodeF32([.. fn.SelectMany(p => HfTransforms.DecodeF32(p))])));
+                () => WeightValues.ToBytes([.. fn.SelectMany(p => WeightValues.ReadFloats(p))])));
             var bases = new[] { parts["b_pre"], parts["b_post"], parts["res.b_z"] };
             collector.Add(WeightInfo.Derived(module + "base", DataType.F32, new Shape(bases.Sum(p => p.Shape.Elements())),
-                () => HfTransforms.EncodeF32([.. bases.SelectMany(p => HfTransforms.DecodeF32(p))])));
+                () => WeightValues.ToBytes([.. bases.SelectMany(p => WeightValues.ReadFloats(p))])));
             var scales = new[] { parts["alpha_pre"], parts["alpha_post"], parts["res.alpha_z"], parts["res.eta"] };
             collector.Add(WeightInfo.Derived(module + "scale", DataType.F32, new Shape(scales.Length),
-                () => HfTransforms.EncodeF32([.. scales.SelectMany(p => HfTransforms.DecodeF32(p))])));
+                () => WeightValues.ToBytes([.. scales.SelectMany(p => WeightValues.ReadFloats(p))])));
         }
     }
 }
