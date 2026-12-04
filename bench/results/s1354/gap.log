@@ -1,0 +1,8 @@
+10:38:46 gap gap_before sharplight q30nvfp4 try 1
+rc=0
+foreign mean max secs: 0.0 0 3
+ALLDONE
+10:40:14 gap gap_after sharplight q30nvfp4 try 1
+rc=0
+foreign mean max secs: 0.0 0 4
+ALLDONE
