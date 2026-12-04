@@ -289,7 +289,9 @@ def main():
     parser.add_argument("--suites", help="comma-separated suite names instead of the class's list")
     parser.add_argument("--no-bisect", action="store_true")
     parser.add_argument("--max-probes", type=int, default=8)
-    parser.add_argument("--suite-timeout", type=float, default=90, help="minutes per suite")
+    parser.add_argument("--suite-timeout", type=float, default=float(os.environ.get("SHARPLIGHT_NIGHTLY_SUITE_TIMEOUT") or 90),
+                        help="minutes per suite (default SHARPLIGHT_NIGHTLY_SUITE_TIMEOUT, else 90; the kernel suite on CUDA takes "
+                             "over 90 on 9031898e6dc8's EPYC, #1360)")
     parser.add_argument("--upload", action="store_true",
                         help="upload the run folder (nightly/<class>-<date>-<host>.tar.gz) and the issue drafts "
                              "(nightly/new-failures/<date>-<class>-<host>.json) to the artifact store")
