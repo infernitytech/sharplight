@@ -486,6 +486,42 @@ internal sealed class NativeEngine : IDisposable
 
     /// <summary>A lease on a loaded speech recognition model and its recognizer; a model that is not loaded or is no speech recognition model is an error.</summary>
     private (ModelLease Lease, ISpeechRecognizer Recognizer) AcquireRecognizer(NativeModel model, CancellationToken cancellationToken)
+        => AcquireClient<ISpeechRecognizer>(model, Models.ModelKinds.SpeechRecognition, cancellationToken);
+
+    /// <summary>
+    /// Runs <paramref name="body"/> with the <typeparamref name="TClient"/> of a loaded task model (#1485: embeddings, reranking, text classification,
+    /// speech synthesis), holding a lease on the model for the call (an unload waits for it up to its drain time). Calls of several threads run at
+    /// once, as the server's endpoints call the clients. A model that is not loaded or was created for another task is an error.
+    /// </summary>
+    /// <param name="model">The model.</param>
+    /// <param name="task">The task the client serves (<see cref="Models.ModelKinds"/>), for the error message.</param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    /// <param name="body">The work, with the client and the call's token (also cancelled when the engine is destroyed).</param>
+    public T OnTask<TClient, T>(NativeModel model, string task, CancellationToken cancellationToken, Func<TClient, CancellationToken, T> body)
+        where TClient : class, Tasks.ITaskClient
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
+        var token = linked.Token;
+        var (lease, client) = AcquireClient<TClient>(model, task, token);
+        using (lease)
+        {
+            try
+            {
+                return body(client, token);
+            }
+            catch (Exception error) when (error is not (NativeApiException or OperationCanceledException) && !IsLoaded(model))
+            {
+                throw new NativeApiException(NativeStatus.InvalidState, "The model was unloaded during the call.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// A lease on a loaded task model and its <typeparamref name="TClient"/>; a model that is not loaded or has no such client (another task) is an
+    /// error.
+    /// </summary>
+    private (ModelLease Lease, TClient Client) AcquireClient<TClient>(NativeModel model, string task, CancellationToken cancellationToken)
+        where TClient : class, Tasks.ITaskClient
     {
         cancellationToken.ThrowIfCancellationRequested();
         ModelLease lease;
@@ -498,20 +534,21 @@ internal sealed class NativeEngine : IDisposable
                     $"The model is not loaded ({(state ?? ModelState.Unloaded).ToString().ToLowerInvariant()}); load it with sharplight_model_load() first.");
             }
 
-            if (model.Options.Kind != HostedModelKind.TaskModel)
+            if (model.Options.Kind == HostedModelKind.Chat)
             {
                 throw new NativeApiException(NativeStatus.ModelUnsupported,
-                    "The model is not a speech recognition model; create it with task \"speech-recognition\" (sharplight_model_options.task).");
+                    $"The model is a chat model, not a {task} model; create it with task \"{task}\" (sharplight_model_options.task).");
             }
 
-            lease = Manager.Host.AcquireAsync(model.Name, HostedModelKind.TaskModel, cancellationToken).GetAwaiter().GetResult();
+            lease = Manager.Host.AcquireAsync(model.Name, model.Options.Kind, cancellationToken).GetAwaiter().GetResult();
         }
 
         try
         {
-            var recognizer = (lease.Model as Hosting.Loaders.ITaskClientModel)?.FindClient<ISpeechRecognizer>()
-                ?? throw new NativeApiException(NativeStatus.ModelUnsupported, "The model is not a speech recognition model.");
-            return (lease, recognizer);
+            var client = (lease.Model as Hosting.Loaders.ITaskClientModel)?.FindClient<TClient>()
+                ?? throw new NativeApiException(NativeStatus.ModelUnsupported,
+                    $"The model is not a {task} model (it was created with task \"{model.Options.Task ?? model.Options.Kind.ToString().ToLowerInvariant()}\").");
+            return (lease, client);
         }
         catch
         {
