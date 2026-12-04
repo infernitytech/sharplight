@@ -21,7 +21,7 @@ walks the ProjectReference graph to the test projects. Then it applies these rul
 | only `//` comments / blank lines in a source file | its project | none |
 | a test file | its test project | the changed test methods (`-method`) if the diff lies inside them, else the class (`-class`) |
 | a test helper (no `[Fact]` / `[Theory]`) | its test project | the test classes that use its type |
-| a source file `Foo.cs` | the test projects that run its tests | test classes named `Foo*Tests` and, when at most 12 per suite, those using `Foo`; with none, the project's own suite whole if it takes ≤ 5 min |
+| a source file `Foo.cs` | the test projects that run its tests | test classes named `Foo*Tests` and, when at most 12 per suite, those using `Foo`; with none, the project's own suite whole if it takes ≤ 5 min and is not a GPU run |
 | a shared layer: `Sharplight.Core/{Graph,Runtime,Tensors}/`, `Sharplight.Shaders` (not `Kernels/`) | + Core / Cpu / kernel suites | Core.Tests + Cpu.Tests whole, plus the GPU smoke filter (MatMul / Norm / Rope / Elementwise / FullAttention kernel classes) on one provider |
 | GPU provider code (`Sharplight.{Vulkan,Cuda*,Metal}`), a kernel (`.slang`, `.cu`, `.metal`) | the kernel suite | the classes that use the type / name the kernel, on that provider only (`SHARPLIGHT_TEST_PROVIDER`); the smoke filter if none |
 | `Directory.Build.*`, `Directory.Packages.props`, `Sharplight.slnx`, `global.json`, `version.json` | `Sharplight.slnx` | the nightly run |
@@ -31,6 +31,12 @@ Runs without a provider hide the GPUs (`VK_DRIVER_FILES=/nonexistent.json CUDA_V
 A plan wider than 6 suites keeps only the changed projects' own suites, the changed test files' suites and the shared-layer / kernel
 suites; the notes list what the nightly run covers instead. The estimate adds up measured full-suite times on fedora-ws
 (`SUITE_MINUTES`), scaled by the share of a suite's test classes a filter selects.
+
+GPU runs (#1356): a GPU suite never runs whole per issue, and the GPU runs of one plan stop at about 10 estimated minutes
+(`--gpu-cap`). Changed test methods come first, then the classes of the changed projects' own suites and the kernel suite; the rest is
+printed under "Left to the nightly GPU runs" (name that list in `complete_work`). A cheap suite that runs whole as a CPU fallback runs
+CPU-only even when a GPU type's classes joined it. The worker runs the plan as printed; the reviewer runs none of it again (CLAUDE.md
+"Test policy").
 
 ## tools/nightly/run.py
 

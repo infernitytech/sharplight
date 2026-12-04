@@ -10,6 +10,12 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
+**Until the 0.6 release, new entries are in [changelog.d/](changelog.d/)**, one file per issue (#1359); the release procedure
+merges them in here (`python3 tools/changelog/assemble.py changelog --write --delete`). Don't add entries to this section.
+
+<!-- changelog.d: begin (tools/changelog/assemble.py changelog --write) -->
+<!-- changelog.d: end -->
+
 Strict f32 matmuls on Metal 4 tensor operations (#1318, benchmarks §404): on Apple GPUs with Metal 4 tensor operations (M5 / M6), matmuls
   with f32 weights under the default strict precision run the split-f16 form (hi / lo f16 parts, three `matmul2d` products per K step)
   instead of the f32 SIMT GEMM: as accurate (error against f64 at or below the SIMT GEMM's), 1.4-2x faster from 128 rows. Gemma 4 E4B's
@@ -20,6 +26,10 @@ Lossless block-scaled FP8 for per-channel checkpoints (#1339, benchmarks §403):
   layers of unsloth/Qwen3.8-27B-NVFP4) to power-of-two scales: they keep their codes, the MMA applies the scale's exponent and the epilogue
   its mantissa. Qwen3.8-27B-NVFP4 wikitext-2 PPL 6.3432 → 6.2849 on the RTX 5090 (+0.82 % → −0.10 % against `SHARPLIGHT_FP8_BLOCK_SCALED=0`),
   prefill unchanged; 128 x 128 block checkpoints (Qwen3-8B-FP8) are bit-identical.
+
+Group-128 int4 weights (GPTQ / AWQ g128, `q4z_g128`) on the raw ring of CUDA's int8 MMA GEMM (#1345, docs/benchmarks/1345.md): their prompt
+  matmuls are 7-18 % faster at 2,048 rows on the RTX 4090, level with group 32 and Q4_K, with bit-identical output.
+  `SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0` keeps the staged form.
 
 Int4 group-scale weights on CUDA's int8 MMA GEMM (#1330, benchmarks §399): GPTQ / AWQ / compressed-tensors int4 weights (`q4z_g32` /
   `q4z_g128`, e.g. W4A16 checkpoints) run their prompt matmuls on `gemm_mmq_native` (group 32 on its raw ring) instead of the f16 GEMM

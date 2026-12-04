@@ -1,7 +1,7 @@
 # Machine notes
 
 Agent notes moved from CLAUDE.md (#1065). Per-machine toolchain and asset notes: SDK paths, `$LLAMA_ROOT` reference builds, HF tokens, provisioned model sets, the RTX PRO 4500 container. Short versions are in CLAUDE.md "Machines".
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - Many suites need model assets under `~/models` (tiny-* test models, audio, whisper.cpp, sd, onnx) and skip without
   them; the layout table is in docs/handoff/README.md, tiny models are regenerable with `tools/make-tiny-*.py` /

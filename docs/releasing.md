@@ -34,6 +34,17 @@ Before step 1, check the version's readiness gates: the 0.6 ones are in [release
    ```
    (Install it with `dotnet tool install -g nbgv`.) With `firstUnstableTag: alpha` the release branch's version.json gets `0.1`
    (the `-alpha` suffix is removed); `main` moves on.
+   **Assemble the per-issue fragments** (#1359) on `main` before `nbgv prepare-release`, as one commit:
+   ```sh
+   python3 tools/changelog/assemble.py changelog --write --delete   # changelog.d/*.md -> CHANGELOG.md "(in development)"
+   python3 tools/changelog/assemble.py migration --write --delete   # docs/migration.d/*.md -> migration.md's newest section
+   python3 tools/changelog/assemble.py benchmarks --write           # index of docs/benchmarks/ at the end of benchmarks.md
+   python3 tools/changelog/assemble.py model-support --write        # index of docs/model-support/
+   python3 tools/api-compat/check.py
+   ```
+   Then rename the "(in development)" heading to the version, drop its "Until the X.Y release ... changelog.d/" line and start a
+   new `## X.Y+1 (in development)` section with that line and the two `changelog.d` marker comments.
+   (`tools/changelog/check-shared-docs.py` accepts additions to CHANGELOG.md / migration.md in a change that deletes fragments.)
    Write the curated release notes as `docs/release-notes/vX.Y.md` on the release branch (and a line in `CHANGELOG.md`): for a
    stable version, `packaging/release-notes.sh` hands them to Velopack and `studio.yml` uses them for the GitHub release
    (otherwise both fall back to the commit subjects / GitHub's generated notes).
@@ -76,12 +87,13 @@ An intended break:
 
 1. Make the change, then run `tools/api-compat/suppress.sh` (needs the .NET SDK and network access to nuget.org; builds and packs
    the solution in Release, rewrites `api/suppressions/*.xml` and runs `check.py`).
-2. Add the break to the newest section of migration.md: old → new, and what callers do instead. Say "binary only" when code
-   compiles unchanged (a parameter with a default added): dependent libraries still have to be rebuilt.
-3. Commit the suppression files and migration.md with the change. A reviewer sees the break in the diff of `api/suppressions`.
+2. Add the break for the newest section of migration.md as `docs/migration.d/<issue>.md` (#1359: one file per issue, so parallel
+   branches don't conflict; format in `tools/changelog/assemble.py`): old → new, and what callers do instead. Say "binary only"
+   when code compiles unchanged (a parameter with a default added): dependent libraries still have to be rebuilt.
+3. Commit the suppression files and the fragment with the change. A reviewer sees the break in the diff of `api/suppressions`.
 
 Changed defaults and behavior (an endpoint that answers differently, a different default device or option value) are not visible
-to ApiCompat: add them to the version's "Changed behavior and defaults" in migration.md by hand, in the same change.
+to ApiCompat: add them under `### Changed behavior and defaults` in the same `docs/migration.d/<issue>.md`, in the same change.
 
 ### Breaking changes until 1.0
 

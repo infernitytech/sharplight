@@ -1,7 +1,7 @@
 # Weights in memory: MoE experts on disk, mapped weights, segment I/O, weight splitting
 
 Agent notes moved from CLAUDE.md (#1065). How weights and activations are placed, read and split. See also docs/load-times.md and docs/storage.md.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - MoE experts on disk (`ExpertStore`, `--experts-on-disk`): the slot cache evicts by frequency (#5, benchmarks §138;
   `SHARPLIGHT_EXPERT_CACHE_POLICY=slru` (`Experts.CachePolicy = ExpertCachePolicy.SegmentedLru`) for round 6's policy). Tune policies offline: `SHARPLIGHT_EXPERT_TRACE=<file>` records each pass's

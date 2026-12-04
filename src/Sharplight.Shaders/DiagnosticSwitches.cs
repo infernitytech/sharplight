@@ -1538,6 +1538,12 @@ internal static class DiagnosticSwitches
     public static bool? NativeF16Narrow { get; } = ReadBool("SHARPLIGHT_NATIVE_F16_NARROW");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_F16_NARROW_KCHUNK=n</c>: 64-value K steps the narrow form of the hand-written f16 GEMM sums in the tensor cores'
+    /// accumulator before adding them to the output's f32 sum (0: the whole K in the accumulator, as before #1349), or null for the default.
+    /// </summary>
+    public static long? NativeF16NarrowKChunk { get; } = ReadLong("SHARPLIGHT_NATIVE_F16_NARROW_KCHUNK");
+
+    /// <summary>
     /// <c>SHARPLIGHT_NATIVE_KQ_MIN_ROWS=n</c>: fewest rows the hand-written K-quant decode GEMM serves, or null for the default (the first batch past
     /// the matvec: 9, and on CUDA C++ 5 where the int-dot matvec stops at 4 rows, #599). Above 5 it keeps the skinny GEMM at 5-8 rows.
     /// </summary>

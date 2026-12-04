@@ -1,7 +1,7 @@
 # CUDA provider
 
 Agent notes moved from CLAUDE.md (#1065). CUDA C++ / NVRTC kernels (prompt GEMMs, int-dot matvec, attention), cuBLASLt, CUDA-only fusions, device loss. User-facing docs: docs/cuda.md. Lowering shared with Vulkan: gpu-common.md.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - cuBLASLt library GEMMs (`CudaBlas`, only with `native_gemm_f16` disabled: the hand-written f16 GEMM wins wherever both exist) use a
   32 MB workspace that no launch's `Writes` lists: in a captured graph a barrier batch's library GEMMs run on one stream
@@ -26,8 +26,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   split-K + `splitk_reduce` (128-column tiles pad them; label `native narrow`; `SHARPLIGHT_NATIVE_F16_NARROW=0|1` off / always). The decode form
   is matrix-rate-bound per SM (one block per SM: its time is flat from 6 to 96 blocks, deeper rings or 8 warps change nothing), so the estimate
   counts whole waves of blocks × K / 64 against the split tiles' steps / SMs + 24; fitted on the 128-SM RTX 4090 only (Blackwell: #1304).
-  It moved Qwen3-30B-A3B-NVFP4's 8K-token PPL at 2,048-row steps 9.3491 → 9.4182 (router [2048 → 128]): noise, not precision (#1308,
-  §389) — router logits x (1 ± 1e-6) alone span 9.365-9.424 there; at 32K tokens both forms agree to 0.03 %. Judge NVFP4 MoE PPL shifts at 32K tokens.
+  It sums its K in chunks of 4 steps (`H_KCHUNK`, `SHARPLIGHT_NATIVE_F16_NARROW_KCHUNK`, #1349, docs/benchmarks/1349.md): the MMA's f32 accumulator
+  does not round to nearest, so one accumulator over a whole K drifts linearly with K (5-15x split-K's rms error against exact sums). With
+  chunks it is at or below split-K's error, and where split-K's K ranges are whole chunks (the [2048 → 128] router, [1024 → 32]) its results
+  bit for bit: Qwen3-30B-A3B-NVFP4's PPL at 2,048-row steps is that of 512-row steps again (#1308 / §389 had called the shift noise).
+  Router PPL still swings ±0.4 % at 8K tokens with any rounding-level change (§389): judge NVFP4 MoE PPL shifts at 32K tokens. The prompt tiles
+  and unsplit gemm_cm2 still sum a whole K per accumulator (up to 2x split-K's error at [2048 → 1024]): #1358.
 - PPL checks of hybrid DeltaNet models (Qwen3.5 / 3.8, #1329, §393): any rounding-level change moves each 2,048-token window's NLL by
   1.3-2.1 %, so the 4-window `PplBench --score-from 1024` PPL carries ±0.8 % of noise (switches flip order with the window count). Judge a
   precision switch on all 145 wikitext-2 windows (`bench/s1329/ppl.sh` with `PPL_ARGS="--tokens 1000000"`, ~4 min on the RTX PRO 6000 when the
@@ -168,7 +172,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   the Q4_K row rules too (before: gemm_cm2 on f16-decoded weights): codes 0..15 as int8, the zero point as the minimum term
   (m_w = z * d, exact in f32). Q4Z_G32 runs the raw ring (a step's four 20-byte blocks are 80 contiguous, 16-byte aligned bytes per row
   = Q4_K's weight stage; unswizzled 80-byte rows are conflict-free for the B words; one word gives b0 / b1 as low / high nibbles);
-  Q4Z_G128's 68-byte blocks are only 4-byte aligned, so it stays staged. `mmq.slang` takes both too (33-95 rows on Blackwell).
+  Q4Z_G128 (#1345, benchmarks/1345.md) too: its 68-byte blocks are only 4-byte aligned (rows multiples of 136 bytes), so the ring copies the five
+  16-byte chunks around a step's block (as Q6_K's ql chunks) and readers add the block's offset m = (row address + 68 s) & 15 (0 / 4 /
+  8 / 12; B words stay aligned); rows of one m are conflict-free, K % 512 == 256 alternates m by 8 (2-way conflicts, measured within
+  2 % of Q4_K). The copies read at most 12 bytes past a row's end, inside its last 16-byte chunk. `mmq.slang` takes both too (33-95 rows on Blackwell).
   The dual gate / up form writes the down projection's q8_1 rows itself (`MQN_Y8`, `ProducerQ8Copy`; f32 rows only when another node
   reads the product; #216 §187, `SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=0` off). `bench/s216_mmq/bench_mmq.cu` times and checks the kernel
   standalone with nvcc (no dotnet round trip; usage in the file; it prints SM cycles per block, which do not move with the boost clock —
