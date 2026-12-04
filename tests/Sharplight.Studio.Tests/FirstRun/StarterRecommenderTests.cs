@@ -1,5 +1,6 @@
 using Sharplight.Hosting.Recommendation;
 using Sharplight.ModelFeed;
+using Sharplight.ModelFeed.Index;
 using Sharplight.ModelFeed.Resolution;
 using Sharplight.Studio.Services.FirstRun;
 
@@ -261,6 +262,48 @@ public sealed class StarterRecommenderTests
         Assert.Equal("qwen3-0.6b.q8-0-gguf", ChatId(recommendation));
         Assert.Contains("No GPU found", recommendation.Reason, StringComparison.Ordinal);
         Assert.Contains("16.0 GB system memory", recommendation.Reason, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The smallest chat models of the official feed with their manifests' memory figures (one slot of 4,096 tokens; #1459 built them with
+    /// <c>feedtool build</c>): weights, overhead and context bytes, and the package size.
+    /// </summary>
+    private static IReadOnlyList<FeedPackageSummary> OfficialSmallChatModels() =>
+    [
+        FeedChat("qwen3-0.6b.q4-k-m", "Qwen3", 390_753_280, 739_675_529, 469_762_048, 404_319_332),
+        FeedChat("qwen3-0.6b.q8-0", "Qwen3", 633_495_552, 749_385_220, 469_762_048, 645_685_348),
+        FeedChat("qwen3-1.7b.q4-k-m", "Qwen3", 1_101_457_408, 801_658_126, 469_762_048, 1_114_560_612),
+        FeedChat("qwen3-1.7b.q8-0", "Qwen3", 1_828_474_880, 830_738_825, 469_762_048, 1_840_431_204),
+        FeedChat("ministral3-3b.q4-k-m", "Ministral 3", 2_980_000_000, 880_000_000, 440_000_000, 2_800_000_000),
+        FeedChat("gemma4-e4b.qat-q4-0", "Gemma 4", 4_900_000_000, 900_000_000, 500_000_000, 4_900_000_000),
+    ];
+
+    private static FeedPackageSummary FeedChat(string id, string family, long weights, long overhead, long context, long size)
+        => StarterCatalog.Chat(id, family, 1, 1) with
+        {
+            Requirements = new PackageRequirements
+            {
+                Memory = [new MemoryRequirement { Device = "cpu", Weights = weights, Overhead = overhead, PerSlotContext = new SlotContextMemory { Bytes = context, Tokens = 4096 } }],
+            },
+            Size = size,
+        };
+
+    [Theory]
+    [InlineData(16, 10.0, "qwen3-1.7b.q8-0")]
+    [InlineData(8, 6.5, "qwen3-1.7b.q4-k-m")]
+    [InlineData(8, 5.0, "qwen3-0.6b.q8-0")]
+    [InlineData(4, 4.2, "qwen3-0.6b.q4-k-m")]
+    public void WithoutAGpu_TheBuiltInPreferences_OfferAFeedQwen3(long ramGib, double freeGib, string expected)
+    {
+        // #1459: the feed of #1363 had no chat model under Studio's 3 GiB CPU cap (Ministral 3 3B Q4_K_M needs ~4.3 GB), so a machine without a
+        // usable GPU got none. The Qwen3 0.6B / 1.7B packages fit, the largest one the free memory allows (40 % of it, at most 3 GiB).
+        var machine = new MachineProfile(null, 0, null, 0, ramGib * Gib, 500 * Gib, SystemFreeBytes: (long)(freeGib * Gib));
+
+        var recommendation = Recommender().Recommend(OfficialSmallChatModels(), machine, s_environment);
+
+        Assert.Equal(StarterOutcome.Recommended, recommendation.Outcome);
+        Assert.Equal(expected, ChatId(recommendation));
+        Assert.True(recommendation.Items[0].MemoryBytes <= recommendation.MemoryBudgetBytes);
     }
 
     [Fact]
