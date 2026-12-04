@@ -91,6 +91,10 @@ OUT_DIR=<scratch>/pass2/<host> ... bench/s1292/run.sh cuda vulkan             # 
 python3 bench/s1292/best_pass.py bench/results/s1292/<host> <scratch>/pass1/<host> <scratch>/pass2/<host>
 ```
 
+`best_pass.py` merges into the host folder: rows the passes didn't measure keep their `status.tsv` / `checkpoints.tsv` /
+`passes.tsv` lines, so a re-run of one row (`ROWS=... ENGINES=...`) can be merged into the full folder (#1379). Passes are labelled
+`<pass>` for the `<pass>/<host>` layout, or by their own folder name. Test: `python3 bench/s1292/test_best_pass.py`.
+
 PplBench runs with `--bos auto`: llama-perplexity starts each window with BOS where the vocabulary adds one, and without it Gemma's PPL
 is ~4x higher. On a host without `/usr/local/cuda`, the vLLM runs take nvcc from the venv's `nvidia/cu13` wheel (see `s1251_matrix.sh`).
 Without nvcc, FlashInfer's JIT modules fail to build, and vLLM fails on the NVFP4 checkpoints or picks other kernels.

@@ -23,6 +23,14 @@ internal sealed record FeedVariantDefinition
     public string? Quantize { get; init; }
 
     /// <summary>
+    /// With <see cref="Quantize"/>: compute an importance matrix (llama-imatrix's statistics) from the feed's committed calibration text
+    /// (<c>tools/model-feed/calibration/</c>, never the text the quality check scores) on the converted source and quantize with ggml's
+    /// importance-weighted quantizers; also allows mixes that need one (IQ1 / IQ2). The manifest records the text, its SHA-256 and the
+    /// chunks in <c>provenance.converter.options</c> and in its verification summary (docs/model-feed.md "Feed models").
+    /// </summary>
+    public bool Calibrate { get; init; }
+
+    /// <summary>
     /// With <see cref="Quantize"/>: the note of a passed comparison of the quantized weights with their source (perplexity and KL divergence
     /// of the next-token distributions against the unquantized package, llama.cpp's numbers for the same mix; docs/model-feed.md
     /// "Quality checks"). The manifest then keeps the source's verification level instead of capping it at <c>partial</c> and puts the note

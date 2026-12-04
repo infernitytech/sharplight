@@ -41,6 +41,16 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   f32 scale s (`Fp8PowerOfTwoScales.KeepsRow`), the MMA takes s's exponent field and `gemm_fp8_tma.cu` multiplies each output column by s's
   mantissa once all K blocks are summed (`f8n_residuals`: before F8N_EPI2 / QOUT's maxima / stores, after the stream-K fix-up). Every other
   reader of `F8E4M3_B128G` multiplies by the f32 scales, so it needs nothing; 128 x 128 block checkpoints are requantized as before.
+- FP8 prompt GEMM at the power cap (#1341, docs/benchmarks/1341.md, `bench/results/s1341/harness`): as for FP4 (#1340), the 300 W RTX PRO 6000
+  Max-Q runs `gemm_fp8_tma.cu` at its cap, and by ablation the tensor copies from L2 take ~half of its energy (down [17408 → 5120] at
+  2,048 rows: ~250 mJ, ~120 copies, ~60 MMAs, ~10-20 the f32 stores); the block-scaled MMA costs no more than the plain one. vLLM's
+  `cutlass_scaled_mm` runs the same 128 x 128 x 128 tile (2 stages, 4 x 2 warps of 32 x 64, plain E4M3 MMA, bf16 out). `F8N_WIDE`
+  (block-scaled + copy warpgroup, single and multi-output forms; not the dual / QOUT form, whose held outputs would not fit) is a 256 x 128
+  tile: two 48 KB stages fill the shared memory, so the computing warps read the scales from global memory one K block ahead; 4 x 2 warps
+  of 64 x 64. `NativeFp8WideRows`: above 256 rows where its rounds x 1.8 are fewer than the 128-row tile's (batches the stream-K walk
+  takes stay on it). Bit for bit the 128-row tile's results; `SHARPLIGHT_NATIVE_FP8_WIDE=0` off. **Ablation pitfall:** ptxas deletes
+  `asm volatile` loads and MMAs whose results are dead, so a "no MMA" or "no store" ablation must keep the results live (an XOR of the
+  fragments, a store under a condition the compiler cannot fold), or it measures an empty loop (`abl/mkabl.py`).
 - CUDA FP4 prompt GEMM (`gemm_fp4_native.cu`, #1106, benchmarks §338): above 64 rows `F4_TMA` (persistent blocks, one copy warp, full / empty
   mbarriers per stage, `SHARPLIGHT_NATIVE_FP4_TMA=0` for `cp.async`), bit-identical. Tensor maps take an optional sixth field `0` for unswizzled
   boxes, `64` for the 64-byte swizzle (`CudaTensorMapSpec.Swizzle`). #1125 (§348): four stages of 128 values of K over the planar FP4 activation
@@ -103,6 +113,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous
   launch (#500; intermittent, so repeat new CUDA tests ~10 times).
+  Reads in dependent kernels: weight streams (codes and scales) through `ld.global.nc.L1::no_allocate` (inline asm, e.g. `f8n_ldw` in
+  gemm_fp8_tma.cu, #1381), never `__ldg` / `const __restrict__` (plain `ld.global.nc`); activations and their scales with plain loads (an
+  earlier launch may still write them). `BatchedDecodeRowsTests.DependentKernelsReadEarlierOutputsCoherently` checks the PTX (sm_120 profile).
   `mma.sync…f32` does not round its f32 accumulation to nearest (#1349, #1358): a whole K in one accumulator errs ~2.5e-9 · √K of
   Σ|x·w| (3e-7 at K = 17,408), far below the f16 rounding of the activations and without measurable model effect
   (docs/benchmarks/1358.md). Where sums must match split-K or exact sums, chunk K (`H_KCHUNK`, decode / narrow form) or add each MMA

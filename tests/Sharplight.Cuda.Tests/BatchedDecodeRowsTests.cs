@@ -117,8 +117,11 @@ public sealed partial class BatchedDecodeRowsTests
         Assert.SkipWhen(NvrtcTranslator.NvrtcVersion is null, "NVRTC is not installed (Sharplight.Cuda.Runtime).");
         var provider = new CudaProvider();
         // A Blackwell workstation GPU's opt-in shared memory, so that the hand-written GEMMs (FP8 prompt and decode forms, f16) serve.
-        // With the block-scaled MMAs a CUDA 12.9 driver adds on 12.x, so that the FP4 GEMMs are checked too.
-        var profile = CudaCodeTests.Profile(120, 99 * 1024, DeviceFeatures.BlockScaledFp8, DeviceFeatures.BlockScaledFp4);
+        // With the block-scaled MMAs and register reallocation a CUDA 12.9 driver adds on 12.x, so that the FP4 GEMMs and the FP8 GEMM's
+        // copy-warpgroup forms (F8N_WG, and the 256-row tiles of F8N_WIDE above 256 rows, which read their scales from global memory) are
+        // checked too (#1381).
+        var profile = CudaCodeTests.Profile(120, 99 * 1024, DeviceFeatures.BlockScaledFp8, DeviceFeatures.BlockScaledFp4,
+            DeviceFeatures.RegisterReallocation);
         var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(profile, (device, artifacts, cancellationToken) =>
         {
             CudaCodeTests.Workload(device, artifacts, cancellationToken);

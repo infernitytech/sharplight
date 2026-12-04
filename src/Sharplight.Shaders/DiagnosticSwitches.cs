@@ -565,6 +565,13 @@ internal static class DiagnosticSwitches
     public static bool Fp8CopyWarpgroup { get; } = IsNotZero("SHARPLIGHT_FP8_WG");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP8_WIDE=0</c> keeps the block-scaled FP8 tensor-copy GEMM's prompt batches above 256 rows on 128-row tiles
+    /// (default: 256-row tiles, <c>F8N_WIDE</c> of gemm_fp8_tma.cu, where they take fewer rounds of the persistent blocks' work; single and
+    /// multi-output forms with the copy warpgroup; #1341, the same results bit for bit).
+    /// </summary>
+    public static bool NativeFp8Wide { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP8_WIDE");
+
+    /// <summary>
     /// <c>SHARPLIGHT_FP8_UNIFORM_SCALES=0</c>: <c>gemm_fp8_tma.cu</c> promotes every K block with per-row weight scales even for weights
     /// whose 128-row groups share each block's scale (default: one weight scale per group, <c>F8N_WUNI</c>; the same results).
     /// </summary>
@@ -1124,7 +1131,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// Rows of a step from which causal attention takes flash attention instead of the split-K decode kernel (<c>SHARPLIGHT_ATTN_FLASH_ROWS=n</c>,
-    /// up to 65; 0: from 8 rows per run on any device, the rule before #546; unset: the lowering's choice per attention).
+    /// up to 65; 0 or below 8: from 8 rows per run on any device, the rule before #546, in sessions too since #885; unset: the lowering's choice per attention).
     /// </summary>
     public static long? AttentionFlashRows { get; } = ReadLong("SHARPLIGHT_ATTN_FLASH_ROWS");
 
