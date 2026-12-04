@@ -605,9 +605,15 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
 
   | Tool | File edited | What is set |
   |---|---|---|
-  | Claude Code | `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR`) | `env`: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` (the server's key, or a placeholder), `ANTHROPIC_MODEL` and the opus / sonnet / haiku / small-fast / subagent model variables; an `ANTHROPIC_API_KEY` there is removed while connected |
-  | Codex CLI | `~/.codex/config.toml` (`$CODEX_HOME`) | `model`, `model_provider = "sharplight-studio"` and `[model_providers.sharplight-studio]` (`base_url` …`/v1`, `wire_api = "responses"` (the Responses API, `/v1/responses`), an `Authorization` header when the server has a key) |
-  | OpenCode | `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME`) | `model = "sharplight-studio/<id>"` and `provider.sharplight-studio` (`@ai-sdk/openai-compatible`) |
+  | Claude Code | `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR`) | `env`: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` (the server's key, or a placeholder), `ANTHROPIC_MODEL` and the opus / sonnet / haiku / small-fast / subagent model variables, `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (the model's context) and `CLAUDE_CODE_MAX_OUTPUT_TOKENS`; an `ANTHROPIC_API_KEY` there is removed while connected |
+  | Codex CLI | `~/.codex/config.toml` (`$CODEX_HOME`) | `model`, `model_provider = "sharplight-studio"`, `model_context_window` (the model's context) and `[model_providers.sharplight-studio]` (`base_url` …`/v1`, `wire_api = "responses"` (the Responses API, `/v1/responses`), an `Authorization` header when the server has a key) |
+  | OpenCode | `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME`) | `model = "sharplight-studio/<id>"` and `provider.sharplight-studio` (`@ai-sdk/openai-compatible`, the model with `limit.context` / `limit.output`) |
+
+  The tools assume a cloud model's window for a model they do not know (Claude Code: 1M tokens) and would never compact before the
+  server's limit, so they are told the context the model is loaded with, and an output budget of an eighth of it (4,096 to 32,000 tokens;
+  their default of 32,000 would fill a 32k context). Verified end to end (#1006, Claude Code 2.1, Codex CLI 0.174, OpenCode 1.19, Qwen3-4B
+  on Metal): tool calls round-trip over streaming `/v1/messages` (Claude Code's `anthropic-beta` headers and `?beta=true` are ignored),
+  `/v1/responses` (Codex) and `/v1/chat/completions` (OpenCode).
 
   Only those keys are touched; everything else in the files stays (TOML is edited line by line; JSON files with comments are refused).
   The values found before the first connection are recorded in `coding-tools.json` in Studio's data folder before a file is changed, and

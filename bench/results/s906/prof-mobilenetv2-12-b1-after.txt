@@ -1,0 +1,43 @@
+min 0.216 gpu 0.193 rms 0.0018597767709258109
+GPU time 0.67 ms
+     0.040 ms   5.9%     12x  min      3.1 us  conv [64→384 1x1 s1 g1] fused[Clip] f16 channels-last conv_cl T=1
+     0.038 ms   5.7%      9x  min      3.6 us  conv [160→960 1x1 s1 g1] fused[Clip] f16 channels-last conv_cl T=1
+     0.032 ms   4.7%      9x  min      3.1 us  conv [96→576 1x1 s1 g1] fused[Clip] f16 channels-last conv_cl T=1
+     0.030 ms   4.4%     12x  min      2.0 us  conv [384→384 3x3 s1 g384] f32 fused[Clip] cl out only conv_dw T=1
+     0.028 ms   4.1%      9x  min      3.1 us  conv [32→192 1x1 s1 g1] fused[Clip] f16 channels-last conv_cl T=1
+     0.024 ms   3.5%      9x  min      2.0 us  conv [960→960 3x3 s1 g960] f32 fused[Clip] cl out only conv_dw T=1
+     0.023 ms   3.4%      6x  min      3.1 us  conv [24→144 1x1 s1 g1] fused[Clip] f16 channels-last conv_cl T=1
+     0.021 ms   3.1%      6x  min      3.1 us  conv [384→64 1x1 s1 g1] fused[Add] f16 channels-last +cl out gemm conv_cl T=1
+     0.019 ms   2.8%      6x  min      3.1 us  conv [192→192 3x3 s1 g192] f32 fused[Clip] cl out only conv_dw T=1
+     0.018 ms   2.7%      3x  min      6.1 us  conv [16→96 1x1 s1 g1] fused[Clip] f16 channels-last conv_cl T=1
+     0.017 ms   2.6%      3x  min      4.8 us  conv [192→64 1x1 s1 g1] f16 channels-last +cl out conv_cl T=1
+     0.017 ms   2.5%      3x  min      5.1 us  conv [144→144 3x3 s1 g144] f32 fused[Clip] cl out only conv_dw T=1
+     0.017 ms   2.5%      3x  min      5.2 us  conv [3→32 3x3 s2 g1] f32 fused[Clip] f16 cm conv_cm T=1
+     0.016 ms   2.4%      6x  min      2.0 us  conv [576→576 3x3 s1 g576] f32 fused[Clip] cl out only conv_dw T=1
+     0.015 ms   2.3%      3x  min      5.1 us  conv [144→32 1x1 s1 g1] f16 channels-last +cl out conv_cl T=1
+     0.015 ms   2.3%      3x  min      5.1 us  conv [192→32 1x1 s1 g1] fused[Add] f16 channels-last cl out only conv_cl T=1
+     0.015 ms   2.2%      3x  min      4.6 us  conv [192→32 1x1 s1 g1] fused[Add] f16 channels-last +cl out conv_cl T=1
+     0.014 ms   2.1%      3x  min      4.1 us  conv [32→32 3x3 s1 g32] f32 fused[Clip] cl out only conv_dw T=1
+     0.013 ms   2.0%      6x  min      2.0 us  conv [384→64 1x1 s1 g1] fused[Add] f16 channels-last +cl out reduce conv_splitk_reduce T=1
+     0.013 ms   1.9%      3x  min      3.6 us  conv [144→24 1x1 s1 g1] fused[Add] f16 channels-last cl out only conv_cl T=1
+     0.012 ms   1.9%      3x  min      4.1 us  conv [384→64 1x1 s1 g1] fused[Add] f16 channels-last cl out only gemm conv_cl T=1
+     0.012 ms   1.8%      3x  min      4.1 us  conv [32→16 1x1 s1 g1] f16 channels-last cl out only conv_cl T=1
+     0.012 ms   1.8%      3x  min      4.1 us  conv [96→96 3x3 s2 g96] f32 fused[Clip] cl out only conv_dw T=1
+     0.012 ms   1.8%      3x  min      4.1 us  conv [96→24 1x1 s1 g1] f16 channels-last +cl out conv_cl T=1
+     0.012 ms   1.8%      3x  min      4.1 us  conv [384→96 1x1 s1 g1] f16 channels-last +cl out gemm conv_cl T=1
+     0.012 ms   1.8%      3x  min      4.1 us  conv [576→96 1x1 s1 g1] fused[Add] f16 channels-last +cl out gemm conv_cl T=1
+     0.012 ms   1.8%      3x  min      4.1 us  conv [576→160 1x1 s1 g1] f16 channels-last +cl out gemm conv_cl T=1
+     0.012 ms   1.8%      3x  min      4.1 us  conv [960→160 1x1 s1 g1] fused[Add] f16 channels-last +cl out gemm conv_cl T=1
+     0.012 ms   1.8%      3x  min      4.1 us  conv [320→1280 1x1 s1 g1] fused[Clip] f16 channels-last gemm conv_cl T=1
+     0.012 ms   1.7%      3x  min      3.3 us  conv [960→160 1x1 s1 g1] fused[Add] f16 channels-last cl out only gemm conv_cl T=1
+     0.011 ms   1.7%      3x  min      3.7 us  conv [960→320 1x1 s1 g1] f16 channels-last cl out only gemm conv_cl T=1
+     0.011 ms   1.7%      3x  min      3.1 us  conv [576→96 1x1 s1 g1] fused[Add] f16 channels-last cl out only gemm conv_cl T=1
+     0.010 ms   1.5%      3x  min      3.1 us  matmul [1280→1000] f32 matvec_sk T=1
+     0.009 ms   1.4%      3x  min      3.1 us  conv [144→144 3x3 s2 g144] f32 fused[Clip] cl out only conv_dw T=1
+     0.007 ms   1.1%      3x  min      2.0 us  conv [576→96 1x1 s1 g1] fused[Add] f16 channels-last cl out only reduce conv_splitk_reduce T=1
+     0.007 ms   1.1%      3x  min      2.0 us  conv [192→192 3x3 s2 g192] f32 fused[Clip] cl out only conv_dw T=1
+     0.007 ms   1.1%      3x  min      2.0 us  conv [960→160 1x1 s1 g1] fused[Add] f16 channels-last cl out only reduce conv_splitk_reduce T=1
+     0.007 ms   1.0%      3x  min      2.0 us  conv [576→96 1x1 s1 g1] fused[Add] f16 channels-last +cl out reduce conv_splitk_reduce T=1
+     0.006 ms   0.9%      3x  min      2.0 us  conv [384→96 1x1 s1 g1] f16 channels-last +cl out reduce conv_splitk_reduce T=1
+     0.006 ms   0.9%      3x  min      2.0 us  conv [576→576 3x3 s2 g576] f32 fused[Clip] cl out only conv_dw T=1
+

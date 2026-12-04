@@ -26,7 +26,7 @@ internal sealed class ClaudeCodeTool : CodingTool
     public override IReadOnlyList<KeyValuePair<string, string?>> Values(CodingToolEndpoint endpoint)
     {
         var model = JsonConfigDocument.String(endpoint.Model);
-        return
+        List<KeyValuePair<string, string?>> values =
         [
             new("env/ANTHROPIC_BASE_URL", JsonConfigDocument.String(endpoint.BaseUrl)),
             new("env/ANTHROPIC_AUTH_TOKEN", JsonConfigDocument.String(Token(endpoint))),
@@ -39,5 +39,13 @@ internal sealed class ClaudeCodeTool : CodingTool
             new("env/ANTHROPIC_SMALL_FAST_MODEL", model),
             new("env/CLAUDE_CODE_SUBAGENT_MODEL", model),
         ];
+        if (endpoint.ContextLength > 0)
+        {
+            // Claude Code takes a model it does not know for a 1M-token one and would never compact before the server's limit.
+            values.Add(new("env/CLAUDE_CODE_MAX_CONTEXT_TOKENS", JsonConfigDocument.String(Invariant(endpoint.ContextLength))));
+            values.Add(new("env/CLAUDE_CODE_MAX_OUTPUT_TOKENS", JsonConfigDocument.String(Invariant(endpoint.MaxOutputTokens))));
+        }
+
+        return values;
     }
 }
