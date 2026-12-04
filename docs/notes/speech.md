@@ -123,6 +123,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `af4ea6d4` in `~/src/transcribe.cpp/build-{cuda,vk}/bin` (CUDA: nvcc `~/.local/cuda-13.2`, `-DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-15`), the same
   GGUFs, oxide-lab's files and the HF speech checkpoints. `BenchTests.Conv1dForms` (`SHARPLIGHT_BENCH=1`, twice: default and
   `SHARPLIGHT_CONV1D_GEMM_MIN_ROWS=0`) times the GEMM and direct Conv1d forms on the speech / codec shapes.
+  Stage profile (#1260, docs/benchmarks/1260.md): `SHARPLIGHT_SPEECH_TIMING=1` makes encoder-decoder recognizers print per request
+  features / encoder / decoder first pass / single-token steps with wall, device and host ms per run (`SpeechStageTiming`), plus the
+  encoder's and decoder's GPU ms per launch kind under `SHARPLIGHT_MTL_PROFILE=1` (profiled kernels run ~2x slower: compare shares, and
+  A/B with unprofiled device times). The M1-M4 kernels on the M6: `SHARPLIGHT_MTL_TENSOR_OPS=0 SHARPLIGHT_MTL_MV_FAMILY=7`
+  (transcribe.cpp: `GGML_METAL_TENSOR_DISABLE=1`). `bench/results/s1260/whisper-ab.sh` runs the encoder / decoder switch variants
+  against transcribe.cpp (written for the customer's M1 Pro). transcribe.cpp's `timings:` line covers the first window only.
 
 - Conformer RelativeAttention on GPU (#1123, docs/benchmarks/1123.md): `GraphLowerer.RelativeAttention.cs` is a tiled flash kernel (64 query rows,
   32-key steps, value heads up to 128); `SHARPLIGHT_RELATTN_TILED=0` falls back to the old per-(row, head) kernel. To profile a transcription on Metal,

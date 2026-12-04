@@ -19,6 +19,9 @@ public sealed class GemmThroughputTests(ITestOutputHelper output)
         { "q6_k", 4096, 14336, 512 },  // ffn_down (Q4_K_M's q6_k layers)
         { "q4_k", 4096, 4096, 512 },   // q / o
         { "q8_0", 4096, 4096, 512 },
+        { "q8_0", 5120, 1280, 1500 },   // Whisper large-v3 encoder fc1 (one 30 s window, #1260)
+        { "q8_0", 1280, 5120, 1500 },   // fc2
+        { "q8_0", 1280, 1280, 1500 },   // q / k / v / o
         { "q4_0", 15360, 3840, 512 },  // Gemma 4 12B QAT ffn
         { "q4_k", 14336, 4096, 72 },   // partial tiles, batched prompts
         { "q4_k", 14336, 4096, 160 },

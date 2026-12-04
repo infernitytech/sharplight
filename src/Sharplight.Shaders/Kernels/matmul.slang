@@ -1824,15 +1824,34 @@ using namespace linalg;
 #define SBK 32
 #endif
 #define SGS (SBK + 8)
-#define SG_COLS (SBN / 32)
+// Block of one SIMD-group in the simdgroup form (GEMM_TM 0): SG_SGM tokens x SG_SGN rows, 32 x 32 (4 x 4 accumulators) by default.
+// 16 makes the block smaller with more SIMD-groups per tile (#1260: e.g. SG_TBM=32,SG_TBN=64,SG_SGM=16 is ggml's kernel_mul_mm block,
+// 64 weight rows x 32 tokens on 4 SIMD-groups of 32 rows x 16 tokens, 8 accumulators each), for GPUs without dynamic register
+// allocation (M1 / M2), where 16 accumulators per thread may cost occupancy. The tensor-operation forms keep 32 x 32.
+#if GEMM_TM
+#undef SG_SGM
+#undef SG_SGN
+#endif
+#ifndef SG_SGM
+#define SG_SGM 32
+#endif
+#ifndef SG_SGN
+#define SG_SGN 32
+#endif
+#define SG_FM (SG_SGM / 8)
+#define SG_FN (SG_SGN / 8)
+#define SG_COLS (SBN / SG_SGN)
 #ifndef SG_THREADS
-#define SG_THREADS (SBM * SBN / 32)
+#define SG_THREADS (SBM / SG_SGM * SG_COLS * 32)
 #endif
 // 8-value groups of x and of W per thread and K step (g = tid + i * SG_THREADS: tile row g / 4, K group g % 4).
 #define SG_XG (SBM * SBK / 8 / SG_THREADS)
 #define SG_WG (SBN * SBK / 8 / SG_THREADS)
 #if SBM % 32 != 0 || SBN % 32 != 0 || 128 % SBM != 0 || 128 % SBN != 0 || SG_THREADS > 512 || (SG_LAYOUT != 0 && SG_LAYOUT != 2)
 #error gemm_sg tile: SG_TBM and SG_TBN must divide 128 into multiples of 32 (each thread stages whole groups), at most 512 threads
+#endif
+#if (SG_SGM != 32 && SG_SGM != 16) || (SG_SGN != 32 && SG_SGN != 16) || (SBM * SBK / 8) % SG_THREADS != 0 || (SBN * SBK / 8) % SG_THREADS != 0
+#error gemm_sg SIMD-group block: SG_SGM / SG_SGN are 16 or 32, and each thread must stage whole groups of x and of W (SG_XG, SG_WG >= 1)
 #endif
 typealias SgA = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixA>;
 typealias SgB = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixB>;
@@ -2247,8 +2266,8 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     uint n0 = gid.x * SBN;
     uint t0 = gid.y * SBM;
 #endif
-    uint wm = (sg / SG_COLS) * 32;
-    uint wn = (sg % SG_COLS) * 32;
+    uint wm = (sg / SG_COLS) * SG_SGM;
+    uint wn = (sg % SG_COLS) * SG_SGN;
 
 #if GEMM_TM
     float tacc[SGT_CAP];
@@ -2258,8 +2277,8 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     [ForceUnroll] for (int i = 0; i < SGT_CAP; i++) tacc2[i] = 0;
 #endif
 #else
-    SgC acc[4][4];
-    [ForceUnroll] for (int i = 0; i < 4; i++) [ForceUnroll] for (int j = 0; j < 4; j++) acc[i][j] = SgC(0.0);
+    SgC acc[SG_FM][SG_FN];
+    [ForceUnroll] for (int i = 0; i < SG_FM; i++) [ForceUnroll] for (int j = 0; j < SG_FN; j++) acc[i][j] = SgC(0.0);
 #endif
 
 #if GEMM_SPLITK > 1
@@ -2288,11 +2307,11 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         [ForceUnroll]
         for (uint kk = 0; kk < SBK; kk += 8)
         {
-            SgA a[4];
-            SgB b[4];
-            [ForceUnroll] for (int i = 0; i < 4; i++) a[i] = SgA.Load<CoopMatMatrixLayout.RowMajor>(sgA, cur * SG_ASIZE + SG_FRAG(wm + i * 8, kk), SG_FSTRIDE);
-            [ForceUnroll] for (int j = 0; j < 4; j++) b[j] = SgB.Load<CoopMatMatrixLayout.ColumnMajor>(sgB, cur * SG_BSIZE + SG_FRAG(wn + j * 8, kk), SG_FSTRIDE);
-            [ForceUnroll] for (int i = 0; i < 4; i++) [ForceUnroll] for (int j = 0; j < 4; j++) acc[i][j] = coopMatMulAdd<float, false>(a[i], b[j], acc[i][j]);
+            SgA a[SG_FM];
+            SgB b[SG_FN];
+            [ForceUnroll] for (int i = 0; i < SG_FM; i++) a[i] = SgA.Load<CoopMatMatrixLayout.RowMajor>(sgA, cur * SG_ASIZE + SG_FRAG(wm + i * 8, kk), SG_FSTRIDE);
+            [ForceUnroll] for (int j = 0; j < SG_FN; j++) b[j] = SgB.Load<CoopMatMatrixLayout.ColumnMajor>(sgB, cur * SG_BSIZE + SG_FRAG(wn + j * 8, kk), SG_FSTRIDE);
+            [ForceUnroll] for (int i = 0; i < SG_FM; i++) [ForceUnroll] for (int j = 0; j < SG_FN; j++) acc[i][j] = coopMatMulAdd<float, false>(a[i], b[j], acc[i][j]);
         }
         if (more) sg_stage(tid, f, 1 - cur);
         GroupMemoryBarrierWithGroupSync();
@@ -2349,11 +2368,11 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         [ForceUnroll]
         for (uint kk = 0; kk < SBK; kk += 8)
         {
-            SgA a[4];
-            SgB b[4];
-            [ForceUnroll] for (int i = 0; i < 4; i++) a[i] = SgA.Load<CoopMatMatrixLayout.RowMajor>(sgA, SG_FRAG(wm + i * 8, kk), SG_FSTRIDE);
-            [ForceUnroll] for (int j = 0; j < 4; j++) b[j] = SgB.Load<CoopMatMatrixLayout.ColumnMajor>(sgB, SG_FRAG(wn + j * 8, kk), SG_FSTRIDE);
-            [ForceUnroll] for (int i = 0; i < 4; i++) [ForceUnroll] for (int j = 0; j < 4; j++) acc[i][j] = coopMatMulAdd<float, false>(a[i], b[j], acc[i][j]);
+            SgA a[SG_FM];
+            SgB b[SG_FN];
+            [ForceUnroll] for (int i = 0; i < SG_FM; i++) a[i] = SgA.Load<CoopMatMatrixLayout.RowMajor>(sgA, SG_FRAG(wm + i * 8, kk), SG_FSTRIDE);
+            [ForceUnroll] for (int j = 0; j < SG_FN; j++) b[j] = SgB.Load<CoopMatMatrixLayout.ColumnMajor>(sgB, SG_FRAG(wn + j * 8, kk), SG_FSTRIDE);
+            [ForceUnroll] for (int i = 0; i < SG_FM; i++) [ForceUnroll] for (int j = 0; j < SG_FN; j++) acc[i][j] = coopMatMulAdd<float, false>(a[i], b[j], acc[i][j]);
         }
 #endif
         GroupMemoryBarrierWithGroupSync();
@@ -2412,15 +2431,15 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     if (t0 + SBM <= p.T && (N % SBN == 0 || n0 + SBN <= N))
     {
         float* y = yb + uint64_t(t0 + wm) * yStride + n0 + wn;
-        [ForceUnroll] for (int i = 0; i < 4; i++) [ForceUnroll] for (int j = 0; j < 4; j++) acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(y + uint64_t(i * 8) * yStride + j * 8, 0u, yStride);
+        [ForceUnroll] for (int i = 0; i < SG_FM; i++) [ForceUnroll] for (int j = 0; j < SG_FN; j++) acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(y + uint64_t(i * 8) * yStride + j * 8, 0u, yStride);
         return;
     }
     // Partial tile: stage each accumulator through the subgroup's shared slice and store guarded (two values per lane).
     [ForceUnroll]
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < SG_FM; i++)
     {
         [ForceUnroll]
-        for (int j = 0; j < 4; j++)
+        for (int j = 0; j < SG_FN; j++)
         {
             acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(sgC, sg * 64, 8u);
             GroupMemoryBarrierWithGroupSync();

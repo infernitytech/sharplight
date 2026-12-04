@@ -173,7 +173,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `gemm_sg`'s simdgroup form (#788, benchmarks §310; what M1-M4 run, `SHARPLIGHT_GEMM_TM=0` on the M6): 128 x 32 tiles (64 x 64 where they pad
   fewer rows, `SmallMatrixTileFor`), contiguous 8x8 staging, double-buffered; tile / layout / buffering only reorder work, never sums, so outputs
   stay bit-identical across them. Kernel experiments: `SHARPLIGHT_GEMM_SG_MACROS` (e.g. `SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0` = the old form) and
-  `bench/results/s310/gemm.sh` (`GemmThroughputTests`, explicit). Run benchmarks with `-parallel none` (the bench filters stderr: a pipeline
+  `bench/results/s310/gemm.sh` (`GemmThroughputTests`, explicit). `SG_SGM` / `SG_SGN` (16 or 32, simdgroup form only, #1260) shrink a
+  SIMD-group's 32 x 32 block for GPUs without dynamic register allocation (M1 / M2): `SG_TBM=32,SG_TBN=64,SG_SGM=16` is ggml's `mul_mm`
+  block; every thread must stage whole x / W groups (`(SG_TBM·32/8) % threads == 0`, same for `SG_TBN`), else the compile fails and falls
+  back. 1-3 % slower on the M6, bit-identical. Run benchmarks with `-parallel none` (the bench filters stderr: a pipeline
   that fails to build falls back to the SIMT kernels with an `[mtl] fallback` line, seen as other checksums at ~2.9 TFLOPS).
   The single-buffer K loop (`GEMM_TM`, `SG_DB=0`) loads and stores each group in turn (`sg_load_stage`): fetching the whole step into registers
   first (`sg_fetch` + `sg_stage`, the double-buffered form's order) cost the M6's `GEMM_TM` launches ~20 % (#909, benchmarks §322).

@@ -29,6 +29,15 @@ internal sealed class SpeechEncoderDecoder : IDisposable
     private int[] _positionBuffer = [];
     private int[] _spanBuffer = [];
 
+    /// <summary>The stage timer (<c>SHARPLIGHT_SPEECH_TIMING=1</c>), or null.</summary>
+    internal SpeechStageTiming? Timing { get; } = SpeechStageTiming.CreateIfEnabled();
+
+    /// <summary>The compiled encoder graph (diagnostics).</summary>
+    internal CompiledModel EncoderModel => _encoder.Compiled;
+
+    /// <summary>The compiled decoder graph (diagnostics).</summary>
+    internal CompiledModel DecoderModel => _decoder;
+
     /// <summary>Compiles the encoder and decoder components of <paramref name="model"/>.</summary>
     /// <param name="model">The loaded model.</param>
     public SpeechEncoderDecoder(TaskModel model)
@@ -89,7 +98,9 @@ internal sealed class SpeechEncoderDecoder : IDisposable
     /// <param name="frames">The window's frames (see <see cref="SpeechEncoder.Encode"/>).</param>
     public void Encode(ReadOnlySpan<float> window, int frames)
     {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         _encoder.Encode(window, frames);
+        Timing?.Add(SpeechStageTiming.Stage.Encoder, started, _encoder.Compiled);
         Position = 0;
     }
 
@@ -177,7 +188,9 @@ internal sealed class SpeechEncoderDecoder : IDisposable
 
         aligner.SetInput<float>(graph.Input(InputRole.EncoderOutput), _encoder.Output);
         _alignRun.Symbols[WellKnown.TokenSymbol] = tokens.Length;
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         aligner.Run(_alignRun);
+        Timing?.Add(SpeechStageTiming.Stage.Align, started, aligner);
         long[] shape = aligner.OutputShape(WellKnown.AlignmentScoresOutput, _alignRun);
         heads = (int)(shape[0] / tokens.Length);
         var scores = new float[shape[0] * shape[1]];
@@ -195,6 +208,7 @@ internal sealed class SpeechEncoderDecoder : IDisposable
 
     private void Run(ReadOnlySpan<int> tokens, bool wantLogits)
     {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         int rows = tokens.Length;
         _decoder.SetInput(_tokens, tokens);
         if (_positions is not null)
@@ -253,5 +267,7 @@ internal sealed class SpeechEncoderDecoder : IDisposable
         {
             _decoder.GetOutput<float>(WellKnown.LogitsOutput, _logits);
         }
+
+        Timing?.Add(sourceRows > 0 ? SpeechStageTiming.Stage.Prompt : rows == 1 ? SpeechStageTiming.Stage.Step : SpeechStageTiming.Stage.Rows, started, _decoder);
     }
 }
