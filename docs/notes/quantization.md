@@ -23,7 +23,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   The n-gram tables are in `ngram_embedding.safetensors`, outside the index: `truncate-hf-remote.py --extra-file ngram_embedding.safetensors`. turboderp's
   `sc_*` branches bundle Inkling 2's DSpark drafter (vLLM's `mtp.safetensors` form, config `mtp_config`: top-level `fuse_weight`, `mask_embed`, `norm.weight`,
   `markov_head.*` rnn_hidden head, `layers.N.*` with `k_proj_ctx` / `v_proj_ctx`; exllamav3 `inkling2_loop_mtp.py`); `Inkling2HfMapping` skips it for
-  the target, Hy4's `model.dfly_layers.*` were skipped already. Cuts: artifact `models/exl3-table-cuts-issue-763.tar.gz`; the Inkling 2 cut with
+  the target, Hy4's `model.dfly_layers.*` were skipped already. Whole-checkpoint reference (#823): `tools/dequantized-parity.py exl3-native <dir>` runs exllamav3's own forward (built
+  from source on 9031898e6dc8 in a uv venv with torch 2.14 cu130, `CUDA_HOME=/usr/local/cuda-13.2`, `TORCH_CUDA_ARCH_LIST=12.0`, `uv pip install --no-build-isolation .`, ~12 min). Cuts: artifact `models/exl3-table-cuts-issue-763.tar.gz`; the Inkling 2 cut with
   the drafter kept: `models/exl3-inkling2-sc-drafter-cut-issue-1136.tar.gz` (the #822 cut plus the #763 `sharplight-reference` tables; it
   replaces the same-named folder of the #763 artifact, which has no drafter — the `Inkling2*` tests skip on that one, #1136).
   #918: the drafter opens as `<target dir>/mtp.safetensors` (also when the file does not exist and the drafter is bundled in the shards) and maps
