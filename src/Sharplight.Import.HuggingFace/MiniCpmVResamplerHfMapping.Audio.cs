@@ -118,7 +118,7 @@ internal sealed partial class MiniCpmVResamplerHfMapping
 
             var info = tensor.ToWeightInfo();
             // The position table is gathered (an activation, f32 as Voxtral's); biases and norms f32; matrices and convolutions as stored.
-            var w = canonical == "audio.position_embedding.weight" ? HfTransforms.ToF32(info, canonical) : HfTransforms.Plain(info, canonical);
+            var w = canonical == "audio.position_embedding.weight" ? WeightValues.ToF32(info, canonical) : WeightTransforms.Plain(info, canonical);
             weights[w.Name] = w;
         }
 

@@ -87,7 +87,7 @@ internal sealed class TimesFm25HfMapping : IHfArchitectureMapping
         {
             if (Canonical(name) is { } canonical)
             {
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), canonical));
+                collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), canonical));
             }
             else
             {

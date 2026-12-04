@@ -173,7 +173,7 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(mapped is "decoder.position_table.weight" or "text.relative_bias.weight" ? HfTransforms.ToF32(info, mapped) : info.Shape.Rank <= 1 ? HfTransforms.Plain(info, mapped) : info.As(mapped));
+            collector.Add(mapped is "decoder.position_table.weight" or "text.relative_bias.weight" ? WeightValues.ToF32(info, mapped) : info.Shape.Rank <= 1 ? WeightTransforms.Plain(info, mapped) : info.As(mapped));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);
@@ -194,7 +194,7 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
             if (norm.Groups[2].Value == "g")
             {
                 string stem = norm.Groups[1].Value;
-                collector.Add(HfWeightNormFolding.Fold(tensor.ToWeightInfo(), tensors["audio_encoder." + stem + ".conv.weight_v"].ToWeightInfo(), "codec." + stem + ".weight"));
+                collector.Add(WeightNormFolding.Fold(tensor.ToWeightInfo(), tensors["audio_encoder." + stem + ".conv.weight_v"].ToWeightInfo(), "codec." + stem + ".weight"));
             }
 
             return;
@@ -202,12 +202,12 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
 
         if (rest.EndsWith(".conv.bias", StringComparison.Ordinal))
         {
-            collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), "codec." + rest.Replace(".conv.bias", ".bias", StringComparison.Ordinal)));
+            collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), "codec." + rest.Replace(".conv.bias", ".bias", StringComparison.Ordinal)));
         }
         else if (LstmInput().Match(rest) is { Success: true } lstm)
         {
             string n = lstm.Groups[2].Value;
-            collector.Add(HfWeightNormFolding.Sum(tensor.ToWeightInfo(), tensors[$"audio_encoder.{lstm.Groups[1].Value}.bias_hh_l{n}"].ToWeightInfo(), $"codec.{lstm.Groups[1].Value}.bias_l{n}"));
+            collector.Add(WeightNormFolding.Sum(tensor.ToWeightInfo(), tensors[$"audio_encoder.{lstm.Groups[1].Value}.bias_hh_l{n}"].ToWeightInfo(), $"codec.{lstm.Groups[1].Value}.bias_l{n}"));
         }
         else if (rest.Contains(".lstm.bias_hh_l", StringComparison.Ordinal))
         {
@@ -215,13 +215,13 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
         }
         else if (rest.Contains(".lstm.weight_", StringComparison.Ordinal))
         {
-            collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), "codec." + rest));
+            collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), "codec." + rest));
         }
         else if (Codebook().Match(rest) is { Success: true } book)
         {
             if (int.Parse(book.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) < codebooks)
             {
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), "codec." + rest));
+                collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), "codec." + rest));
             }
         }
         else

@@ -93,7 +93,7 @@ public sealed class QuantizedImportTests(ITestOutputHelper output)
             var weight = resolved[weightName].ToWeightInfo();
             Assert.Equal(DataType.Get(type), weight.Type);
             float[] actual = Decode(weight, device!);
-            float[] library = HfTransforms.DecodeF32(expected.ToWeightInfo());
+            float[] library = WeightValues.ReadFloats(expected.ToWeightInfo());
             Assert.Equal(library.Length, actual.Length);
             long columns = weight.Shape[-1].Fixed;
             int mismatches = 0;
@@ -143,7 +143,7 @@ public sealed class QuantizedImportTests(ITestOutputHelper output)
     private static float Round(float value, string dtype) => dtype switch
     {
         "F16" => (float)(Half)value,
-        "BF16" => BitConverter.Int32BitsToSingle(HfFp8Codec.ToBFloat16(value) << 16),
+        "BF16" => BitConverter.Int32BitsToSingle(Fp8Codec.ToBFloat16(value) << 16),
         _ => value,
     };
 

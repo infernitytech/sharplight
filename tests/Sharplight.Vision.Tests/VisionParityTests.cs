@@ -16,7 +16,7 @@ public class VisionParityTests(ITestOutputHelper output)
         Assert.SkipUnless(Sharplight.Tests.ModelFiles.IsHfCheckpoint(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
         using var model = LoadHf(Env.Cpu());
         using var enc = model.CreateVisionEncoder();
-        var got = enc.Encode(Env.Shapes());
+        var got = enc.EncodeToArray(Env.Shapes());
         var expected = Env.ReadFloats(Env.Fixture("shapes_hf_embeddings_100x1024.f32"));
         var (abs, rel, rms) = Env.Compare(got, expected);
         { output.WriteLine($"CPU vs torch: max abs {abs:E3}, max rel {rel:E3}, relative RMS {rms:E3}"); Console.Error.WriteLine($"CPU vs torch: max abs {abs:E3}, max rel {rel:E3}, relative RMS {rms:E3}"); }
@@ -31,7 +31,7 @@ public class VisionParityTests(ITestOutputHelper output)
         Assert.SkipUnless(slot is not null, "no Vulkan device");
         using var model = LoadHf(slot!);
         using var enc = model.CreateVisionEncoder();
-        var got = enc.Encode(Env.Shapes());
+        var got = enc.EncodeToArray(Env.Shapes());
         var expected = Env.ReadFloats(Env.Fixture("shapes_hf_embeddings_100x1024.f32"));
         var (abs, rel, rms) = Env.Compare(got, expected);
         { output.WriteLine($"Vulkan vs torch: max abs {abs:E3}, max rel {rel:E3}, relative RMS {rms:E3}"); Console.Error.WriteLine($"Vulkan vs torch: max abs {abs:E3}, max rel {rel:E3}, relative RMS {rms:E3}"); }
@@ -65,12 +65,12 @@ public class VisionParityTests(ITestOutputHelper output)
         using (var m = LoadHf(Env.Cpu()))
         {
             using var e = m.CreateVisionEncoder();
-            cpu = e.Encode(image);
+            cpu = e.EncodeToArray(image);
         }
         using (var m = LoadHf(slot!))
         {
             using var e = m.CreateVisionEncoder();
-            vk = e.Encode(image);
+            vk = e.EncodeToArray(image);
         }
         var (abs, rel, rms) = Env.Compare(vk, cpu);
         Console.Error.WriteLine($"Vulkan vs CPU ({w}x{h}): max abs {abs:E3}, max rel {rel:E3}, relative RMS {rms:E3}");

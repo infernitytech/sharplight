@@ -38,7 +38,7 @@ public sealed class FakeTokenizer : ITokenizer
 
         return [.. l];
     }
-    public byte[] TokenBytes(int id) => id < 256 ? [(byte)id] : TokenString(id) is { } s ? Encoding.UTF8.GetBytes(s) : [];
+    public ReadOnlySpan<byte> TokenBytes(int id) => id < 256 ? new[] { (byte)id } : TokenString(id) is { } s ? Encoding.UTF8.GetBytes(s) : [];
     public string? TokenString(int id) => id < 128 ? ((char)id).ToString() : id switch
     {
         Bos => "<s>",

@@ -7,7 +7,7 @@ namespace Sharplight.Tokenizers.Tests;
 public class UnigramTests
 {
     // ids: 0 <s>, 1 <pad>, 2 </s>, 3 <unk>, then pieces with log-probabilities.
-    private static UnigramTokenizer Make(bool splitPunctuation = false, string? scheme = null) => new(new TokenizerData
+    internal static UnigramTokenizer Make(bool splitPunctuation = false, string? scheme = null) => new(new TokenizerData
     {
         Model = "unigram",
         Tokens = ["<s>", "<pad>", "</s>", "<unk>", "▁", "▁hello", "▁he", "llo", "l", "o", "h", "e", "▁world", "▁wor", "ld", "!", "▁!"],

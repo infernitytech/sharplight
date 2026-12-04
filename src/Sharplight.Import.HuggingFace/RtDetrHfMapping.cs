@@ -145,7 +145,7 @@ internal sealed partial class RtDetrHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical));
+            collector.Add(info.Shape.Rank == 1 ? WeightTransforms.Plain(info, canonical) : info.As(canonical));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);

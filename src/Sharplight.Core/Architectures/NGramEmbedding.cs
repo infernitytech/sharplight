@@ -54,7 +54,7 @@ internal static class NGramEmbedding
         long dense = DenseKernel(conv, dilation);
         weights[DenseConvName(p)] = WeightInfo.Derived(DenseConvName(p), DataType.F32, new Shape(channels, dense), () =>
         {
-            var src = WeightConversions.ReadFloats(conv);
+            var src = WeightValues.ReadFloats(conv);
             var dst = new float[channels * dense];
             for (long c = 0; c < channels; c++)
             {

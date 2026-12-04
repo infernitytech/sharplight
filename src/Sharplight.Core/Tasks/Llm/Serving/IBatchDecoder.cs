@@ -6,6 +6,12 @@ namespace Sharplight.Llm.Serving;
 /// Implementations: <see cref="SessionBatchDecoder"/> (one slot over an <see cref="InferenceSession"/>, inputs run one
 /// after another) and the multi-sequence decoder of the runtime, which batches rows of different slots together.
 /// Not thread-safe: one scheduler thread drives it.
+/// <para>
+/// Buffer ownership (docs/api/buffers.md, #1512): the logits <see cref="Step"/> returns and the rows <see cref="HiddenStates"/> returns are
+/// <b>borrowed</b> views of decoder-owned buffers, valid until the next <see cref="Step"/> (or other call that runs the model) and never to be kept.
+/// A caller that needs them longer copies them, into a buffer rented from a <see cref="BufferPool"/> where it is per step. The engine guards
+/// them in Debug builds (<see cref="StepViewGuard"/>): reading one after the next step throws.
+/// </para>
 /// </summary>
 internal interface IBatchDecoder : IDisposable
 {
@@ -92,7 +98,8 @@ internal interface IBatchDecoder : IDisposable
     }
     /// <summary>
     /// Hidden states [rows, <see cref="HiddenSize"/>] of the first <paramref name="rows"/> rows of input <paramref name="input"/>
-    /// of the last <see cref="Step"/>, captured with <see cref="CaptureHiddenStates"/>. Valid until the next step or call.
+    /// of the last <see cref="Step"/>, captured with <see cref="CaptureHiddenStates"/>. Borrowed: a view of a decoder buffer, valid until the
+    /// next step or call; copy what must outlive it.
     /// </summary>
     /// <exception cref="NotSupportedException">The decoder does not expose hidden states.</exception>
     public ReadOnlyMemory<float> HiddenStates(int input, int rows) => throw new NotSupportedException("This decoder does not expose hidden states.");
@@ -105,7 +112,9 @@ internal interface IBatchDecoder : IDisposable
     /// Runs one forward pass over the given inputs (at most one per slot, total rows ≤ <see cref="MaxBatchTokens"/>).
     /// Returns, in input order, the logits of each input: <see cref="SequenceInput.OutputRows"/> consecutive rows of
     /// <see cref="VocabSize"/> floats (row-major, oldest row first), or an empty slice for inputs without logits.
-    /// The slices point into decoder-owned memory that the next call overwrites; callers may modify them in place.
+    /// Borrowed: the slices point into decoder-owned memory that the next call overwrites, so they are valid until the next <see cref="Step"/>
+    /// only (callers may modify them in place meanwhile, e.g. masking); copy what must outlive the step (as the engine does for a forked
+    /// sequence's first logits row, into a pooled buffer).
     /// </summary>
     public IReadOnlyList<Memory<float>> Step(IReadOnlyList<SequenceInput> inputs);
     /// <summary>

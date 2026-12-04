@@ -141,7 +141,7 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping, IG
             throw new InvalidDataException($"transcribe.cpp GGUF: the prompt projector input has {width} columns, not more than the encoder width {hidden}.");
         }
 
-        var values = new Lazy<float[]>(() => GgmlBlockDecoder.Decode(tensor.Type, tensor.ReadAll()));
+        var values = new Lazy<float[]>(() => BlockDecoder.Decode(tensor.Type, tensor.ReadAll()));
         byte[] Columns(long from, long count)
         {
             var part = new float[rows * count];

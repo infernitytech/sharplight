@@ -193,7 +193,7 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
                 {
                     string name = p + parts[i] + (bias ? ".bias" : ".weight");
                     var slice = info.RowSlice(name, i * d, d);
-                    collector.Add(bias ? HfTransforms.Plain(slice, name) : slice);
+                    collector.Add(bias ? WeightTransforms.Plain(slice, name) : slice);
                 }
 
                 continue;
@@ -206,7 +206,7 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical));
+            collector.Add(info.Shape.Rank == 1 ? WeightTransforms.Plain(info, canonical) : info.As(canonical));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);

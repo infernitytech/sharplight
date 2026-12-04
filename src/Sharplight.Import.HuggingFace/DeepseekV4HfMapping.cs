@@ -248,11 +248,11 @@ internal sealed partial class DeepseekV4HfMapping : IHfArchitectureMapping
             }
             else if (s_layer.TryGetValue(suffix, out var renamed))
             {
-                collector.Add(HfTransforms.Plain(w, prefix + renamed));
+                collector.Add(WeightTransforms.Plain(w, prefix + renamed));
             }
             else if (s_layerF32.TryGetValue(suffix, out var widened))
             {
-                collector.Add(HfTransforms.ToF32(w, prefix + widened));
+                collector.Add(WeightValues.ToF32(w, prefix + widened));
             }
             else if (suffix == "attn.wo_a.weight")
             {
@@ -312,26 +312,26 @@ internal sealed partial class DeepseekV4HfMapping : IHfArchitectureMapping
         switch (name)
         {
             case "model.embed_tokens.weight" or "embed.weight":
-                collector.Add(HfTransforms.Plain(w, "token_embedding.weight"));
+                collector.Add(WeightTransforms.Plain(w, "token_embedding.weight"));
                 return true;
             case "model.norm.weight" or "norm.weight":
-                collector.Add(HfTransforms.Plain(w, "output_norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, "output_norm.weight"));
                 return true;
             case "head.weight" or "lm_head.weight":
                 if (!(c.GetBool("tie_word_embeddings") ?? false))
                 {
-                    collector.Add(HfTransforms.Plain(w, "lm_head.weight"));
+                    collector.Add(WeightTransforms.Plain(w, "lm_head.weight"));
                 }
 
                 return true;
             case "model.hc_head.hc_fn" or "hc_head_fn":
-                collector.Add(HfTransforms.ToF32(w, "output_hc.fn.weight"));
+                collector.Add(WeightValues.ToF32(w, "output_hc.fn.weight"));
                 return true;
             case "model.hc_head.hc_base" or "hc_head_base":
-                collector.Add(HfTransforms.ToF32(w, "output_hc.base"));
+                collector.Add(WeightValues.ToF32(w, "output_hc.base"));
                 return true;
             case "model.hc_head.hc_scale" or "hc_head_scale":
-                collector.Add(HfTransforms.ToF32(w, "output_hc.scale"));
+                collector.Add(WeightValues.ToF32(w, "output_hc.scale"));
                 return true;
             default:
                 return false;
@@ -361,8 +361,8 @@ internal sealed partial class DeepseekV4HfMapping : IHfArchitectureMapping
     // The Engram gate [N, H] = q_weight · k_weight elementwise, in f32 (exact for the BF16 factors).
     private static WeightInfo EngramGate(string name, WeightInfo q, WeightInfo k) => WeightInfo.Derived(name, DataType.F32, q.Shape, () =>
     {
-        var a = HfTransforms.DecodeF32(q);
-        var b = HfTransforms.DecodeF32(k);
+        var a = WeightValues.ReadFloats(q);
+        var b = WeightValues.ReadFloats(k);
         var bytes = new byte[a.Length * 4];
         for (int i = 0; i < a.Length; i++)
         {
@@ -382,7 +382,7 @@ internal sealed partial class DeepseekV4HfMapping : IHfArchitectureMapping
 
         return WeightInfo.Derived(name, DataType.I32, w.Shape, () =>
         {
-            var values = HfTransforms.DecodeF32(w);
+            var values = WeightValues.ReadFloats(w);
             var bytes = new byte[values.Length * 4];
             for (int i = 0; i < values.Length; i++)
             {

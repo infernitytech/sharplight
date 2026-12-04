@@ -106,13 +106,13 @@ internal static class HfFp4Weights
         if (tensors.TryGetValue(stem + ".weight_scale_2", out var multiplier))
         {
             consumed.Add(multiplier.Name);
-            return HfTransforms.DecodeF32(multiplier.ToWeightInfo());
+            return WeightValues.ReadFloats(multiplier.ToWeightInfo());
         }
 
         if (tensors.TryGetValue(stem + ".weight_global_scale", out var divisor))
         {
             consumed.Add(divisor.Name);
-            return [.. HfTransforms.DecodeF32(divisor.ToWeightInfo()).Select(v => 1f / v)];
+            return [.. WeightValues.ReadFloats(divisor.ToWeightInfo()).Select(v => 1f / v)];
         }
 
         // ModelOpt parameter groups (weight_scale_format "amax_denominator"): the factor of matrix e is amax[e] / outer_scale_denominator.
@@ -120,8 +120,8 @@ internal static class HfFp4Weights
         {
             consumed.Add(amax.Name);
             consumed.Add(denominator.Name);
-            float d = HfTransforms.DecodeF32(denominator.ToWeightInfo())[0];
-            return [.. HfTransforms.DecodeF32(amax.ToWeightInfo()).Select(v => v / d)];
+            float d = WeightValues.ReadFloats(denominator.ToWeightInfo())[0];
+            return [.. WeightValues.ReadFloats(amax.ToWeightInfo()).Select(v => v / d)];
         }
 
         return [1f];
@@ -147,9 +147,9 @@ internal static class HfFp4Weights
             {
                 for (long k = 0; k < columns; k++)
                 {
-                    float multiplier = HfFp8Codec.E4m3(scaleBase[row * (columns / 16) + k / 16]) * Global(row);
+                    float multiplier = Fp8Codec.E4m3(scaleBase[row * (columns / 16) + k / 16]) * Global(row);
                     float value = E2m1(Nibble(codeBase + row * (columns / 2), k)) * multiplier;
-                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], HfFp8Codec.ToBFloat16(value));
+                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], Fp8Codec.ToBFloat16(value));
                 }
             });
         }
@@ -233,14 +233,14 @@ internal static class HfFp4Weights
         var exact = new Dictionary<float, byte>();
         for (int code = 0; code < 0x7F; code++)
         {
-            exact.TryAdd(HfFp8Codec.E4m3((byte)code), (byte)code);
+            exact.TryAdd(Fp8Codec.E4m3((byte)code), (byte)code);
         }
 
         var map = new byte[256];
         var valid = new bool[256];
         for (int code = 0; code < 0x7F; code++)
         {
-            if (exact.TryGetValue(HfFp8Codec.E4m3((byte)code) * g, out byte scaled))
+            if (exact.TryGetValue(Fp8Codec.E4m3((byte)code) * g, out byte scaled))
             {
                 map[code] = scaled;
                 valid[code] = true;

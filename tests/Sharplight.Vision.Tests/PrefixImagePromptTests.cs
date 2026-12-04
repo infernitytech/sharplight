@@ -86,7 +86,7 @@ public class PrefixImagePromptTests
         int side = r.GetProperty("width").GetInt32();
         using var vision = model.CreateVisionEncoder();
         var image = vision.Preprocessor.Patchify(TinyQwenVlImageTests.SineImage(side, side), side, side);
-        var embeddings = vision.Encode(image);
+        var embeddings = vision.EncodeToArray(image);
         var promptIds = r.GetProperty("prompt_ids").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         Assert.True(model.Architectures.TryFindMultimodal(model.Definition.Architecture, out var multimodal));
         var mm = multimodal.Assemble(new MultimodalContext(model.Definition, t => Single(model, t)), promptIds, [image], 0);

@@ -123,7 +123,7 @@ public class MiniCpmVResamplerTests
             Assert.Equal(root.GetProperty("tile_columns").GetInt32(), image.TileColumns);
             Assert.Equal(root.GetProperty("tile_rows").GetInt32(), image.TileRows);
             Assert.Equal(root.GetProperty("image_tokens").GetInt32(), image.TokenCount);
-            var embeddings = vision.Encode(image);
+            var embeddings = vision.EncodeToArray(image);
             var expected = root.GetProperty("embeddings").EnumerateArray().Select(e => e.GetSingle()).ToArray();
             var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
             Console.Error.WriteLine($"MiniCPM-V {release} tower {size} ({(gpu ? TestGpu.ProviderName : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
@@ -219,7 +219,7 @@ public class MiniCpmVResamplerTests
         Assert.Equal(refIds, mm.Tokens.Select((t, i) => mm.ImageIndex[i] >= 0 ? unk : t).ToArray());
 
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
-        var logits = session.Process(mm, [vision.Encode(pre)]);
+        var logits = session.Process(mm, [vision.EncodeToArray(pre)]);
         var forced = new List<int>();
         for (int step = 0; step < greedy.Length; step++)
         {

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 
@@ -10,6 +11,7 @@ namespace Sharplight.Tokenizers.Spm;
 internal abstract class ByteFallbackTokenizer : ITokenizer
 {
     private readonly byte[][] _bytes;   // UTF-8 of each vocabulary string
+    private readonly byte[]?[] _rendered;   // TokenBytes of each token, computed on first use (a benign race computes equal arrays)
     private readonly string? _spacePrefixScheme;   // TokenizerData.SpacePrefixScheme
     private int[] _endOfGeneration = [];
 
@@ -25,6 +27,7 @@ internal abstract class ByteFallbackTokenizer : ITokenizer
         Tokens = data.Tokens;
         Types = TokenizerSetup.ResolveTypes(data);
         _bytes = new byte[vocab][];
+        _rendered = new byte[vocab][];
         Array.Fill(ByteToken, -1);
         for (int i = 0; i < vocab; i++)
         {
@@ -132,14 +135,15 @@ internal abstract class ByteFallbackTokenizer : ITokenizer
     /// <inheritdoc/>
     public abstract int[] Encode(string text, bool addSpecial = true, bool parseSpecial = true);
 
-    /// <summary>Bytes a token renders to: normal pieces with ▁ turned into spaces, byte tokens as the byte, control tokens literally.</summary>
-    public byte[] TokenBytes(int id)
-    {
-        if ((uint)id >= (uint)Tokens.Length)
-        {
-            return [];
-        }
+    /// <summary>
+    /// Bytes a token renders to: normal pieces with ▁ turned into spaces, byte tokens as the byte, control tokens literally. A view of the
+    /// vocabulary (computed once per token), valid as long as the tokenizer.
+    /// </summary>
+    public ReadOnlySpan<byte> TokenBytes(int id)
+        => (uint)id >= (uint)Tokens.Length ? default : _rendered[id] ??= ComputeTokenBytes(id);
 
+    private byte[] ComputeTokenBytes(int id)
+    {
         switch (Types[id])
         {
             case TokenType.Byte:
@@ -156,7 +160,15 @@ internal abstract class ByteFallbackTokenizer : ITokenizer
     /// <inheritdoc/>
     public byte[] DecodeBytes(ReadOnlySpan<int> ids, bool skipSpecial = false)
     {
-        var ms = new MemoryStream();
+        using var writer = new PooledBufferWriter<byte>(initialCapacity: ids.Length * 4);
+        DecodeBytes(ids, writer, skipSpecial);
+        return writer.WrittenSpan.ToArray();
+    }
+
+    /// <inheritdoc/>
+    public int DecodeBytes(ReadOnlySpan<int> ids, IBufferWriter<byte> destination, bool skipSpecial = false)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
 
         // llama.cpp: the dummy prefix space is removed from the first piece; a skipped leading BOS keeps it.
         bool removeSpace = AddSpacePrefix;
@@ -166,6 +178,7 @@ internal abstract class ByteFallbackTokenizer : ITokenizer
             ids = ids[1..];
         }
 
+        int written = 0;
         foreach (int id in ids)
         {
             if (skipSpecial && IsSpecial(id))
@@ -180,10 +193,11 @@ internal abstract class ByteFallbackTokenizer : ITokenizer
             }
 
             removeSpace = false;
-            ms.Write(piece);
+            destination.Write(piece);
+            written += piece.Length;
         }
 
-        return ms.ToArray();
+        return written;
     }
 
     /// <inheritdoc/>

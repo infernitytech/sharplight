@@ -1,10 +1,12 @@
-using Sharplight.Models;
 using Sharplight.Tensors;
 
-namespace Sharplight.Import.HuggingFace;
+namespace Sharplight.Models;
 
-/// <summary>Folds weight-normalized layers (<c>weight_g</c> and <c>weight_v</c>, as <c>torch.nn.utils.weight_norm</c> stores them) into plain weights.</summary>
-internal static class HfWeightNormFolding
+/// <summary>
+/// Folds weight-normalized layers (<c>weight_g</c> / <c>weight_v</c>, or the parametrization's <c>original0</c> / <c>original1</c>, as
+/// <c>torch.nn.utils.weight_norm</c> stores them) into plain weights. The one implementation every importer uses (#1528).
+/// </summary>
+internal static class WeightNormFolding
 {
     /// <summary>
     /// The effective weight <c>g · v / ‖v‖</c> with the norm taken per row of the first dimension of <paramref name="direction"/>, computed on first read as F32.
@@ -15,8 +17,8 @@ internal static class HfWeightNormFolding
     public static WeightInfo Fold(WeightInfo gain, WeightInfo direction, string name)
         => WeightInfo.Derived(name, DataType.F32, direction.Shape, () =>
         {
-            var g = HfTransforms.DecodeF32(gain);
-            var v = HfTransforms.DecodeF32(direction);
+            var g = WeightValues.ReadFloats(gain);
+            var v = WeightValues.ReadFloats(direction);
             long rows = direction.Shape[0].Fixed;
             long per = v.Length / rows;
             for (long r = 0; r < rows; r++)
@@ -34,7 +36,7 @@ internal static class HfWeightNormFolding
                 }
             }
 
-            return HfTransforms.EncodeF32(v);
+            return WeightValues.ToBytes(v);
         });
 
     /// <summary>
@@ -47,8 +49,8 @@ internal static class HfWeightNormFolding
     public static WeightInfo FoldLastAxis(WeightInfo gain, WeightInfo direction, string name)
         => WeightInfo.Derived(name, DataType.F32, direction.Shape, () =>
         {
-            var g = HfTransforms.DecodeF32(gain);
-            var v = HfTransforms.DecodeF32(direction);
+            var g = WeightValues.ReadFloats(gain);
+            var v = WeightValues.ReadFloats(direction);
             long last = direction.Shape[2].Fixed;
             var norms = new double[last];
             for (long i = 0; i < v.LongLength; i++)
@@ -62,7 +64,7 @@ internal static class HfWeightNormFolding
                 v[i] = (float)(v[i] * g[k] / Math.Sqrt(norms[k]));
             }
 
-            return HfTransforms.EncodeF32(v);
+            return WeightValues.ToBytes(v);
         });
 
     /// <summary>The element-wise sum of two same-shaped weights (the two bias vectors of an LSTM layer), computed on first read as F32.</summary>
@@ -72,13 +74,13 @@ internal static class HfWeightNormFolding
     public static WeightInfo Sum(WeightInfo a, WeightInfo b, string name)
         => WeightInfo.Derived(name, DataType.F32, a.Shape, () =>
         {
-            var x = HfTransforms.DecodeF32(a);
-            var y = HfTransforms.DecodeF32(b);
+            var x = WeightValues.ReadFloats(a);
+            var y = WeightValues.ReadFloats(b);
             for (int i = 0; i < x.Length; i++)
             {
                 x[i] += y[i];
             }
 
-            return HfTransforms.EncodeF32(x);
+            return WeightValues.ToBytes(x);
         });
 }

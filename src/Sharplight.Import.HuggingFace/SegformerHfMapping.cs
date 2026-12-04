@@ -101,7 +101,7 @@ internal sealed class SegformerHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), name));
+            collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), name));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);

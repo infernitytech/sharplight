@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using Sharplight.Models;
 using Sharplight.Tensors;
@@ -204,7 +203,7 @@ internal static class Inkling2DsparkHfMapping
         WeightInfo Need(string name) => drafter.GetValueOrDefault(name) ?? throw new InvalidDataException($"inkling2 drafter: {name} is missing.");
         var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
         void Add(string canonical, WeightInfo w)
-            => weights[canonical] = w.Shape.Rank <= 1 || canonical.EndsWith(".bias", StringComparison.Ordinal) ? HfTransforms.ToF32(w, canonical) : w.As(canonical);
+            => weights[canonical] = w.Shape.Rank <= 1 || canonical.EndsWith(".bias", StringComparison.Ordinal) ? WeightValues.ToF32(w, canonical) : w.As(canonical);
 
         foreach (var (name, w) in drafter)
         {
@@ -238,12 +237,12 @@ internal static class Inkling2DsparkHfMapping
             throw new InvalidDataException($"inkling2 drafter: fuse_weight is {fuse.Shape}, expected [{layers + 1}, {taps}].");
         }
 
-        var alpha = new Lazy<float[]>(() => Softmax(HfTransforms.DecodeF32(fuse), taps));
+        var alpha = new Lazy<float[]>(() => Softmax(WeightValues.ReadFloats(fuse), taps));
         for (int i = 0; i <= layers; i++)
         {
             int row = i;
             string name = i < layers ? $"layers.{i}.context.mix" : "markov.context_mix";
-            weights[name] = WeightInfo.Derived(name, DataType.F32, new Shape(taps), () => HfTransforms.EncodeF32(alpha.Value[(row * taps)..((row + 1) * taps)]));
+            weights[name] = WeightInfo.Derived(name, DataType.F32, new Shape(taps), () => WeightValues.ToBytes(alpha.Value[(row * taps)..((row + 1) * taps)]));
         }
 
         // The one mask embedding, for every mask row of the block.
@@ -251,14 +250,14 @@ internal static class Inkling2DsparkHfMapping
         long hidden = mask.Shape.Elements();
         weights["mask_embedding.weight"] = WeightInfo.Derived("mask_embedding.weight", DataType.F32, new Shape(block - 1, hidden), () =>
         {
-            var row = HfTransforms.DecodeF32(mask);
+            var row = WeightValues.ReadFloats(mask);
             var all = new float[(block - 1) * hidden];
             for (int i = 0; i < block - 1; i++)
             {
                 row.CopyTo(all, i * hidden);
             }
 
-            return HfTransforms.EncodeF32(all);
+            return WeightValues.ToBytes(all);
         });
 
         // Markov rows of the unpadded vocabulary (padded tokens are never drafted).
@@ -275,13 +274,13 @@ internal static class Inkling2DsparkHfMapping
             throw new InvalidDataException($"inkling2 drafter: hidden_out {hiddenOut.Shape} does not fit the unembed {unembed.Shape} and Markov rank {rank}.");
         }
 
-        var fold = new Lazy<(float[] Weight, float[] Bias)>(() => Fold(unembed, unpadded, HfTransforms.DecodeF32(hiddenOut), HfTransforms.DecodeF32(hiddenOutBias), (int)hidden, (int)rank));
-        weights["markov.w2.weight"] = WeightInfo.Derived("markov.w2.weight", DataType.F32, new Shape(unpadded, rank), () => HfTransforms.EncodeF32(fold.Value.Weight));
-        weights["markov.w2.bias"] = WeightInfo.Derived("markov.w2.bias", DataType.F32, new Shape(unpadded), () => HfTransforms.EncodeF32(fold.Value.Bias));
+        var fold = new Lazy<(float[] Weight, float[] Bias)>(() => Fold(unembed, unpadded, WeightValues.ReadFloats(hiddenOut), WeightValues.ReadFloats(hiddenOutBias), (int)hidden, (int)rank));
+        weights["markov.w2.weight"] = WeightInfo.Derived("markov.w2.weight", DataType.F32, new Shape(unpadded, rank), () => WeightValues.ToBytes(fold.Value.Weight));
+        weights["markov.w2.bias"] = WeightInfo.Derived("markov.w2.bias", DataType.F32, new Shape(unpadded), () => WeightValues.ToBytes(fold.Value.Bias));
 
         if (s_embedNorm.Select(n => tensors.GetValueOrDefault(n)).FirstOrDefault(t => t is not null) is { } embedNorm)
         {
-            weights["embedding_norm.weight"] = HfTransforms.ToF32(embedNorm.ToWeightInfo(), "embedding_norm.weight");
+            weights["embedding_norm.weight"] = WeightValues.ToF32(embedNorm.ToWeightInfo(), "embedding_norm.weight");
         }
 
         for (int i = 0; i < layers; i++)
@@ -396,27 +395,7 @@ internal static class Inkling2DsparkHfMapping
 
     /// <summary>Rows [first, first + count) of an f32 / f16 / bf16 weight [rows, width] as floats.</summary>
     private static float[] ReadRows(WeightInfo w, int first, int count, int width)
-    {
-        var values = new float[count * width];
-        if (w.Type == DataType.F32)
-        {
-            w.Source.Read((long)first * width * sizeof(float), MemoryMarshal.AsBytes(values.AsSpan()));
-            return values;
-        }
-
-        if (w.Type != DataType.F16 && w.Type != DataType.BF16)
-        {
-            throw new NotSupportedException($"inkling2 drafter: the target's unembed is {w.Type}; folding the rnn_hidden head needs f32, f16 or bf16.");
-        }
-
-        var raw = new ushort[values.Length];
-        w.Source.Read((long)first * width * sizeof(ushort), MemoryMarshal.AsBytes(raw.AsSpan()));
-        bool f16 = w.Type == DataType.F16;
-        for (int i = 0; i < raw.Length; i++)
-        {
-            values[i] = f16 ? (float)BitConverter.UInt16BitsToHalf(raw[i]) : BitConverter.Int32BitsToSingle(raw[i] << 16);
-        }
-
-        return values;
-    }
+        => WeightValues.IsFloat(w.Type)
+            ? WeightValues.ReadFloats(w, (long)first * width, (long)count * width)
+            : throw new NotSupportedException($"inkling2 drafter: the target's unembed is {w.Type}; folding the rnn_hidden head needs f32, f16 or bf16.");
 }

@@ -53,7 +53,7 @@ internal sealed partial class Qwen35HfMapping
     {
         if (s_moePlain.TryGetValue(suffix, out var plainName))
         {
-            targets.Collector.Add(HfTransforms.Plain(w, prefix + plainName));
+            targets.Collector.Add(WeightTransforms.Plain(w, prefix + plainName));
             return true;
         }
 

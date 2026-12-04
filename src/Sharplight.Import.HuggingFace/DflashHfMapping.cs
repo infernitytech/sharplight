@@ -280,7 +280,7 @@ internal sealed class DflashHfMapping : IHfArchitectureMapping
             // Norms, sinks and the convolution base kernels are element-wise operands: f32, as llama.cpp's converter writes them.
             var info = tensor.ToWeightInfo();
             weights[canonical] = info.Shape.Rank <= 1 || canonical.EndsWith(".conv.base", StringComparison.Ordinal)
-                ? HfTransforms.ToF32(info, canonical) : info.As(canonical);
+                ? WeightValues.ToF32(info, canonical) : info.As(canonical);
         }
 
         if (weights.GetValueOrDefault("markov.w1.weight") is { } w1 && weights.GetValueOrDefault("draft_to_target") is { } map)

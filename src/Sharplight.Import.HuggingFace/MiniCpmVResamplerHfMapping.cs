@@ -174,7 +174,7 @@ internal sealed partial class MiniCpmVResamplerHfMapping : IHfArchitectureMappin
         if (!weights.ContainsKey("lm_head.weight") && textTensors.TryGetValue("lm_head.weight", out var head))
         {
             // The releases store an untied head; a stored head is always the one the model uses.
-            weights["lm_head.weight"] = HfTransforms.Plain(head.ToWeightInfo(), "lm_head.weight");
+            weights["lm_head.weight"] = WeightTransforms.Plain(head.ToWeightInfo(), "lm_head.weight");
         }
 
         foreach (var (name, w) in vision)
@@ -332,7 +332,7 @@ internal sealed partial class MiniCpmVResamplerHfMapping : IHfArchitectureMappin
 
             if (s_tower.TryGetValue(name, out var towerName))
             {
-                return [HfTransforms.Plain(w, towerName)];
+                return [WeightTransforms.Plain(w, towerName)];
             }
 
             var m = EncoderLayer().Match(name);
@@ -345,7 +345,7 @@ internal sealed partial class MiniCpmVResamplerHfMapping : IHfArchitectureMappin
                     return [];
                 }
 
-                return [HfTransforms.Plain(w, $"vision.layers.{layer}.{layerName}")];
+                return [WeightTransforms.Plain(w, $"vision.layers.{layer}.{layerName}")];
             }
 
             return [];
@@ -359,7 +359,7 @@ internal sealed partial class MiniCpmVResamplerHfMapping : IHfArchitectureMappin
         string r = rawName[ResamplerPrefix.Length..];
         if (s_resampler.TryGetValue(r, out var resamplerName))
         {
-            return [HfTransforms.Plain(w, resamplerName)];
+            return [WeightTransforms.Plain(w, resamplerName)];
         }
 
         switch (r)

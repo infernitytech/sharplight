@@ -22,28 +22,28 @@ internal static class HybridHfTensors
         switch (mixerSuffix)
         {
             case "in_proj.weight":
-                collector.Add(inProjection is null ? HfTransforms.Plain(w, prefix + "ssm.in.weight") : inProjection(w, prefix + "ssm.in.weight"));
+                collector.Add(inProjection is null ? WeightTransforms.Plain(w, prefix + "ssm.in.weight") : inProjection(w, prefix + "ssm.in.weight"));
                 return true;
             case "out_proj.weight":
-                collector.Add(outProjectionScale == 1f ? HfTransforms.Plain(w, prefix + "ssm.out.weight") : Scaled(w, prefix + "ssm.out.weight", outProjectionScale));
+                collector.Add(outProjectionScale == 1f ? WeightTransforms.Plain(w, prefix + "ssm.out.weight") : Scaled(w, prefix + "ssm.out.weight", outProjectionScale));
                 return true;
             case "D":
-                collector.Add(HfTransforms.ToF32(w, prefix + "ssm.d"));
+                collector.Add(WeightValues.ToF32(w, prefix + "ssm.d"));
                 return true;
             case "dt_bias":
-                collector.Add(HfTransforms.ToF32(w, prefix + "ssm.dt_bias"));
+                collector.Add(WeightValues.ToF32(w, prefix + "ssm.dt_bias"));
                 return true;
             case "conv1d.bias":
-                collector.Add(HfTransforms.ToF32(w, prefix + "ssm.conv1d.bias"));
+                collector.Add(WeightValues.ToF32(w, prefix + "ssm.conv1d.bias"));
                 return true;
             case "norm.weight":
-                collector.Add(HfTransforms.ToF32(w, prefix + "ssm.norm.weight"));
+                collector.Add(WeightValues.ToF32(w, prefix + "ssm.norm.weight"));
                 return true;
             case "A_log":
-                collector.Add(HfTransforms.ToF32(w, prefix + "ssm.a", map: static v => -MathF.Exp(v)));
+                collector.Add(WeightValues.ToF32(w, prefix + "ssm.a", map: static v => -MathF.Exp(v)));
                 return true;
             case "conv1d.weight":
-                collector.Add(HfTransforms.ToF32(w, prefix + "ssm.conv1d.weight", new Shape(w.Shape[0].Fixed, w.Shape[w.Shape.Rank - 1].Fixed)));
+                collector.Add(WeightValues.ToF32(w, prefix + "ssm.conv1d.weight", new Shape(w.Shape[0].Fixed, w.Shape[w.Shape.Rank - 1].Fixed)));
                 return true;
             default:
                 return false;
@@ -51,7 +51,7 @@ internal static class HybridHfTensors
     }
 
     /// <summary>The weight multiplied by a constant, as F32.</summary>
-    public static WeightInfo Scaled(WeightInfo w, string name, float factor) => HfTransforms.ToF32(w, name, map: v => v * factor);
+    public static WeightInfo Scaled(WeightInfo w, string name, float factor) => WeightValues.ToF32(w, name, map: v => v * factor);
 
     /// <summary>The rows of a [rows, columns] weight multiplied by <paramref name="rowFactor"/>(row), as F32.</summary>
     public static WeightInfo ScaledRows(WeightInfo w, string name, Func<long, float> rowFactor)
@@ -59,13 +59,13 @@ internal static class HybridHfTensors
         long columns = w.Shape.Elements() / w.Shape[0].Fixed;
         return WeightInfo.Derived(name, DataType.F32, w.Shape, () =>
         {
-            var values = HfTransforms.DecodeF32(w);
+            var values = WeightValues.ReadFloats(w);
             for (long i = 0; i < values.LongLength; i++)
             {
                 values[i] *= rowFactor(i / columns);
             }
 
-            return HfTransforms.EncodeF32(values);
+            return WeightValues.ToBytes(values);
         });
     }
 }

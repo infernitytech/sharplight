@@ -141,7 +141,7 @@ internal sealed partial class MiniMaxHfMapping : IHfArchitectureMapping
             if (IsLinearLayer(c, il) && !slopes.Contains(il))
             {
                 var decay = ComputedDecay(Heads(c), il, layers);
-                collector.Add(WeightInfo.Derived($"layers.{il}.lightning.decay", DataType.F32, new Shape(decay.Length), () => HfTransforms.EncodeF32(decay)));
+                collector.Add(WeightInfo.Derived($"layers.{il}.lightning.decay", DataType.F32, new Shape(decay.Length), () => WeightValues.ToBytes(decay)));
             }
         }
 
@@ -161,15 +161,15 @@ internal sealed partial class MiniMaxHfMapping : IHfArchitectureMapping
         switch (name)
         {
             case "model.embed_tokens.weight":
-                collector.Add(HfTransforms.Plain(w, "token_embedding.weight"));
+                collector.Add(WeightTransforms.Plain(w, "token_embedding.weight"));
                 return true;
             case "model.norm.weight":
-                collector.Add(HfTransforms.Plain(w, "output_norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, "output_norm.weight"));
                 return true;
             case "lm_head.weight":
                 if (!(c.GetBool("tie_word_embeddings") ?? false))
                 {
-                    collector.Add(HfTransforms.Plain(w, "lm_head.weight"));
+                    collector.Add(WeightTransforms.Plain(w, "lm_head.weight"));
                 }
 
                 return true;
@@ -184,7 +184,7 @@ internal sealed partial class MiniMaxHfMapping : IHfArchitectureMapping
         string prefix = $"layers.{layer}.";
         if (s_layer.TryGetValue(suffix, out var renamed))
         {
-            collector.Add(HfTransforms.Plain(w, prefix + renamed));
+            collector.Add(WeightTransforms.Plain(w, prefix + renamed));
             return true;
         }
 
@@ -196,7 +196,7 @@ internal sealed partial class MiniMaxHfMapping : IHfArchitectureMapping
 
         if (suffix == "self_attn.slope_rate")
         {
-            collector.Add(HfTransforms.ToF32(w, prefix + "lightning.decay", new Shape(Heads(c)), static v => -v));
+            collector.Add(WeightValues.ToF32(w, prefix + "lightning.decay", new Shape(Heads(c)), static v => -v));
             slopes.Add(layer);
             return true;
         }

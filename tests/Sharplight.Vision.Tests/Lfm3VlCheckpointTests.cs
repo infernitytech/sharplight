@@ -32,7 +32,7 @@ public class Lfm3VlCheckpointTests
         Assert.Equal(20 * 15, pre.TokenCount);
         using var doc = JsonDocument.Parse(File.ReadAllBytes(RefPath));
         var expected = doc.RootElement.GetProperty("embeddings").EnumerateArray().Select(e => e.GetSingle()).ToArray();
-        var (maxAbs, _, rms) = Env.Compare(vision.Encode(pre), expected);
+        var (maxAbs, _, rms) = Env.Compare(vision.EncodeToArray(pre), expected);
         Console.Error.WriteLine($"LFM3-VL-2B safetensors tower ({(gpu ? "Vulkan" : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
         Assert.True(rms < (gpu ? 5e-3 : 1e-3), $"embeddings relative rms {rms}");
     }
