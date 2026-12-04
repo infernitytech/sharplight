@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Sharplight.Import.PyTorch;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -171,7 +172,7 @@ public sealed class Qwen25OmniToken2WavImporter(HuggingFaceImportOptions? option
             }
 
             var bytes = new byte[entry.ByteLength];
-            new TorchTensorWeightSource(file, entry).Read(0, bytes);
+            file.Source(entry).Read(0, bytes);
 
             // The releases store ref_mel as a transposed view ([1, 400, 80] over [80, 400] storage).
             var values = MemoryMarshal.Cast<byte, float>(bytes).ToArray();

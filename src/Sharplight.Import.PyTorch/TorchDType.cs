@@ -1,3 +1,5 @@
+using Sharplight.Tensors;
+
 namespace Sharplight.Import.PyTorch;
 
 /// <summary>Element type of a tensor stored in a PyTorch checkpoint.</summary>
@@ -46,6 +48,22 @@ internal static class TorchDTypeExtensions
             TorchDType.Float32 or TorchDType.Int32 => 4,
             TorchDType.Float16 or TorchDType.BFloat16 or TorchDType.Int16 => 2,
             _ => 1,
+        };
+
+        /// <summary>The Sharplight type of the elements (every PyTorch storage type has one).</summary>
+        public DataType ToDataType() => dtype switch
+        {
+            TorchDType.Float64 => DataType.F64,
+            TorchDType.Float32 => DataType.F32,
+            TorchDType.Float16 => DataType.F16,
+            TorchDType.BFloat16 => DataType.BF16,
+            TorchDType.Int64 => DataType.I64,
+            TorchDType.Int32 => DataType.I32,
+            TorchDType.Int16 => DataType.I16,
+            TorchDType.Int8 => DataType.I8,
+            TorchDType.UInt8 => DataType.U8,
+            TorchDType.Bool => DataType.Bool,
+            _ => throw new ArgumentOutOfRangeException(nameof(dtype), dtype, null),
         };
     }
 }

@@ -1,3 +1,5 @@
+using Sharplight.Import.Safetensors;
+
 namespace Sharplight.Import.SeedVr;
 
 /// <summary>
@@ -72,10 +74,5 @@ internal sealed record SeedVrFiles(string Transformer, string Vae, string Positi
         return name.StartsWith(VaePrefix, StringComparison.OrdinalIgnoreCase) && HasWeightExtension(name);
     }
 
-    /// <summary>Whether <paramref name="name"/> is a PyTorch or safetensors file.</summary>
-    /// <param name="name">A file name.</param>
-    public static bool IsSafetensors(string name) => name.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase);
-
-    private static bool HasWeightExtension(string name)
-        => IsSafetensors(name) || name.EndsWith(".pth", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".pt", StringComparison.OrdinalIgnoreCase);
+    private static bool HasWeightExtension(string name) => CheckpointFiles.IsSafetensors(name) || CheckpointFiles.IsTorch(name);
 }

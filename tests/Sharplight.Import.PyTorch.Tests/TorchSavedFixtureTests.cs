@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Xunit;
 
 namespace Sharplight.Import.PyTorch.Tests;

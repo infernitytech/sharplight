@@ -28,7 +28,7 @@ internal static class TorchWeightNorm
             throw new NotSupportedException($"Tensor '{entry.Name}' is {entry.DType}; only float32 checkpoints are supported here.");
         }
 
-        return new WeightInfo { Name = name, Type = DataType.F32, Shape = shape ?? ShapeOf(entry), Source = new TorchTensorWeightSource(file, entry) };
+        return new WeightInfo { Name = name, Type = DataType.F32, Shape = shape ?? ShapeOf(entry), Source = file.Source(entry) };
     }
 
     /// <summary>

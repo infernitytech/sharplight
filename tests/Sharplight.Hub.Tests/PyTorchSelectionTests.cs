@@ -1,3 +1,4 @@
+using Sharplight.Import.Safetensors;
 namespace Sharplight.Hub.Tests;
 
 /// <summary>PyTorch checkpoints on the Hub: format detection in search results and details, and the files a pull takes.</summary>

@@ -11,6 +11,7 @@
     <InternalsVisibleTo Include="Sharplight.Import.Diffusers" />
     <InternalsVisibleTo Include="Sharplight.Import.HuggingFace" />
     <InternalsVisibleTo Include="Sharplight.Import.Kokoro" />
+    <InternalsVisibleTo Include="Sharplight.Import.Safetensors" />
     <InternalsVisibleTo Include="Sharplight.Import.SeedVr" />
     <InternalsVisibleTo Include="Sharplight.Import.Snac" />
     <InternalsVisibleTo Include="Sharplight.Import.Xtts" />
