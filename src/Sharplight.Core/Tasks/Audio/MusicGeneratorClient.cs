@@ -182,10 +182,10 @@ internal sealed class MusicGeneratorClient : IMusicGenerator, IMusicCodeGenerato
                 if (pieces)
                 {
                     int from = Math.Max(0, emitted - StreamContextFrames);
-                    var audio = Decode(session.Codes(from, target - from), token);
+                    using var audio = Decode(session.Codes(from, target - from), token);
                     int skip = (emitted - from) * _samplesPerFrame * _channels;
                     int count = (end - emitted) * _samplesPerFrame * _channels;
-                    piece = new AudioBuffer(audio.Samples.Span.Slice(skip, count).ToArray(), SampleRate, _channels);
+                    piece = AudioBuffer.CopyOf(audio.Samples.Span.Slice(skip, count), SampleRate, _channels, _model.BufferPool);
                 }
 
                 emit(new AudioGenerationUpdate(end, session.Frames, Preview: piece));
@@ -202,10 +202,25 @@ internal sealed class MusicGeneratorClient : IMusicGenerator, IMusicCodeGenerato
     /// </summary>
     private AudioBuffer Decode(CodecCodes codes, CancellationToken cancellationToken)
     {
+        var audioBuffer = AudioBuffer.RentSamples(_model.BufferPool, codes.Frames * _samplesPerFrame, _channels);
+        try
+        {
+            Decode(codes, audioBuffer.Span, cancellationToken);
+        }
+        catch
+        {
+            audioBuffer.Dispose();
+            throw;
+        }
+
+        return new AudioBuffer(audioBuffer, SampleRate, _channels);
+    }
+
+    private void Decode(CodecCodes codes, Span<float> audio, CancellationToken cancellationToken)
+    {
         int perChannel = codes.Codebooks / _channels;
         var mask = new float[_codecCodebooks];
         mask.AsSpan(0, Math.Min(perChannel, _codecCodebooks)).Fill(1f);
-        var audio = new float[codes.Frames * _samplesPerFrame * _channels];
         var part = new float[Math.Min(_codecFrames, codes.Frames) * _samplesPerFrame];
         for (int channel = 0; channel < _channels; channel++)
         {
@@ -232,8 +247,6 @@ internal sealed class MusicGeneratorClient : IMusicGenerator, IMusicCodeGenerato
                 }
             }
         }
-
-        return new AudioBuffer(audio, SampleRate, _channels);
     }
 
     /// <summary>The inputs of a melody step graph.</summary>
@@ -400,7 +413,7 @@ internal sealed class MusicGeneratorClient : IMusicGenerator, IMusicCodeGenerato
             float[] chroma;
             if (_request.Melody is { } melody)
             {
-                var mono = melody.ConvertTo(_client._melodyChroma!.Settings.SampleRate, 1);
+                using var mono = melody.ConvertTo(_client._melodyChroma!.Settings.SampleRate, 1, _client._model.BufferPool);
                 chroma = _client._melodyChroma.OneHot(mono.Samples.Span);
             }
             else

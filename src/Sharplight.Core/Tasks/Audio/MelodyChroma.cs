@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace Sharplight.Audio;
 
 /// <summary>
@@ -39,6 +41,7 @@ internal sealed class MelodyChroma
     /// <see cref="MelodyChromaSettings.MaxSamples"/> and zero-padded (centered) to at least one FFT size.
     /// </summary>
     /// <param name="samples">The melody.</param>
+    /// <remarks>The padded signal and the per-thread frame buffers are rented from <see cref="ArrayPool{T}.Shared"/> and returned before it returns.</remarks>
     public int[] Frames(ReadOnlySpan<float> samples)
     {
         int n = _settings.FftSize;
@@ -51,28 +54,46 @@ internal sealed class MelodyChroma
         // Shorter clips are zero-padded to one FFT size (the odd sample at the end), then reflect-padded by half an FFT on both sides (torch.stft center=True).
         int length = Math.Max(samples.Length, n);
         int before = (length - samples.Length) / 2;
-        var clip = new double[length];
-        for (int i = 0; i < samples.Length; i++)
+        double[] clip = ArrayPool<double>.Shared.Rent(length);
+        double[] padded = ArrayPool<double>.Shared.Rent(length + n);
+        try
         {
-            clip[before + i] = samples[i];
-        }
-
-        int half = n / 2;
-        var padded = new double[length + n];
-        for (int i = 0; i < padded.Length; i++)
-        {
-            int j = i - half;
-            if (j < 0)
+            clip.AsSpan(0, length).Clear();
+            for (int i = 0; i < samples.Length; i++)
             {
-                j = -j;
-            }
-            else if (j >= length)
-            {
-                j = (2 * (length - 1)) - j;
+                clip[before + i] = samples[i];
             }
 
-            padded[i] = clip[j];
+            int half = n / 2;
+            for (int i = 0; i < length + n; i++)
+            {
+                int j = i - half;
+                if (j < 0)
+                {
+                    j = -j;
+                }
+                else if (j >= length)
+                {
+                    j = (2 * (length - 1)) - j;
+                }
+
+                padded[i] = clip[j];
+            }
+
+            return Chroma(padded, length);
         }
+        finally
+        {
+            ArrayPool<double>.Shared.Return(clip);
+            ArrayPool<double>.Shared.Return(padded);
+        }
+    }
+
+    // The chroma bin of every frame of the reflect-padded clip of length samples (padded holds length + fftSize values).
+    private int[] Chroma(double[] padded, int length)
+    {
+        int n = _settings.FftSize;
+        int hop = _settings.HopLength;
 
         int frames = 1 + (length / hop);
         int bins = (n / 2) + 1;
@@ -84,19 +105,24 @@ internal sealed class MelodyChroma
             norm += _window[i] * _window[i];
         }
 
-        Parallel.For(0, frames, () => (Frame: new double[n], Real: new double[n], Imaginary: new double[n], Work: new double[4 * n], Power: new double[bins]),
+        // Per thread one rented array: frame, real, imaginary (n each), work (4 n), power (bins).
+        Parallel.For(0, frames, () => ArrayPool<double>.Shared.Rent((7 * n) + bins),
             (frame, _, s) =>
             {
+                var input = s.AsSpan(0, n);
+                var real = s.AsSpan(n, n);
+                var imaginary = s.AsSpan(2 * n, n);
+                var power = s.AsSpan(7 * n, bins);
                 int offset = frame * hop;
                 for (int i = 0; i < n; i++)
                 {
-                    s.Frame[i] = padded[offset + i] * _window[i];
+                    input[i] = padded[offset + i] * _window[i];
                 }
 
-                _transform.Forward(s.Frame, s.Real, s.Imaginary, s.Work);
+                _transform.Forward(input, real, imaginary, s.AsSpan(3 * n, 4 * n));
                 for (int k = 0; k < bins; k++)
                 {
-                    s.Power[k] = ((s.Real[k] * s.Real[k]) + (s.Imaginary[k] * s.Imaginary[k])) / norm;
+                    power[k] = ((real[k] * real[k]) + (imaginary[k] * imaginary[k])) / norm;
                 }
 
                 // The max normalization (eps 1e-6) does not move the arg max, except that all-zero frames (silence) pick bin 0, as here.
@@ -108,7 +134,7 @@ internal sealed class MelodyChroma
                     var filter = _filters[c];
                     for (int k = 0; k < bins; k++)
                     {
-                        sum += filter[k] * s.Power[k];
+                        sum += filter[k] * power[k];
                     }
 
                     if (sum > bestValue)
@@ -120,7 +146,7 @@ internal sealed class MelodyChroma
 
                 result[frame] = best;
                 return s;
-            }, _ => { });
+            }, static s => ArrayPool<double>.Shared.Return(s));
         return result;
     }
 

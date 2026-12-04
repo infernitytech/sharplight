@@ -7,6 +7,14 @@ namespace Sharplight.Audio;
 internal sealed class NativeAudioFileDecoder : IAudioFileDecoder
 {
     private const int ChunkFrames = 16384;
+    private readonly BufferPool? _pool;
+
+    /// <summary>Creates the decoder.</summary>
+    /// <param name="pool">The pool the decoded samples are rented from, or <see langword="null"/> for <see cref="BufferPool.Shared"/>.</param>
+    public NativeAudioFileDecoder(BufferPool? pool = null)
+    {
+        _pool = pool;
+    }
 
     /// <inheritdoc />
     public AudioBuffer Decode(string path)
@@ -28,34 +36,24 @@ internal sealed class NativeAudioFileDecoder : IAudioFileDecoder
     /// <inheritdoc />
     public IAudioReader OpenReader(ReadOnlyMemory<byte> data) => NativeAudioReader.Open(data);
 
-    private static AudioBuffer ReadAll(NativeAudioReader reader)
+    private AudioBuffer ReadAll(NativeAudioReader reader)
     {
         AudioStreamInfo info = reader.Info;
         int channels = info.Channels;
         long expected = info.TotalFrames ?? 0;
-        var samples = new float[(int)Math.Min(Math.Max(expected, ChunkFrames), int.MaxValue / channels - ChunkFrames) * channels];
-        int frames = 0;
+        int capacity = (int)Math.Min(Math.Max(expected, ChunkFrames), int.MaxValue / channels - ChunkFrames) * channels;
+        using var writer = new PooledBufferWriter<float>(_pool, capacity);
         while (true)
         {
-            if ((frames + ChunkFrames) * channels > samples.Length)
-            {
-                Array.Resize(ref samples, Math.Min(samples.Length * 2, int.MaxValue / 2 / channels * channels));
-            }
-
-            int read = reader.Read(samples.AsSpan(frames * channels, ChunkFrames * channels));
+            int read = reader.Read(writer.GetSpan(ChunkFrames * channels)[..(ChunkFrames * channels)]);
             if (read == 0)
             {
                 break;
             }
 
-            frames += read;
+            writer.Advance(read * channels);
         }
 
-        if (frames * channels != samples.Length)
-        {
-            Array.Resize(ref samples, frames * channels);
-        }
-
-        return new AudioBuffer(samples, info.SampleRate, channels);
+        return new AudioBuffer(writer.DetachBuffer(), info.SampleRate, channels);
     }
 }

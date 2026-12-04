@@ -953,7 +953,15 @@ internal sealed partial class GraphLowerer
         };
         Func<Bindings, bool> serves = b => parts.All(pt => pt.Serves(b));
         var rowsOf = first.Rows;
-        KernelVariant[] Variants(bool sk) => Unless(NativeF16Variants(n, k, first.MaxRows, null, rowsOf, first.MinRows, bias, first.RangeScales, Allowed, multi, sk, widths), serves);
+        // Members whose output the gated norm loads as bf16 (#1301: the z gate) store bf16 from their plane's rows on.
+        long[]? y16 = parts.Any(pt => pt.Y16Min > 0) && widths.All(w => w % 4 == 0) ? [.. parts.Select(pt => pt.Y16Min)] : null;
+        if (y16 is null && parts.Any(pt => pt.Y16Min > 0))
+        {
+            return;
+        }
+
+        KernelVariant[] Variants(bool sk) => Unless(NativeF16Variants(n, k, first.MaxRows, null, rowsOf, first.MinRows, bias, first.RangeScales, Allowed, multi, sk, widths,
+            y16Min: y16), serves);
         KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
         KernelArg[] firstBias = bias ? [Pointer(first.Bias!)] : [];

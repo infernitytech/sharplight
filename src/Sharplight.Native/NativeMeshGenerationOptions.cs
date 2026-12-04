@@ -17,4 +17,7 @@ internal unsafe struct NativeMeshGenerationOptions
     public int Steps;
     public float GuidanceScale;
     public float ForegroundRatio;
+
+    /// <summary><c>const sharplight_output_allocator *output</c> (#1531): NULL = the mesh arrays and the GLB stay in the result's allocation.</summary>
+    public NativeOutputAllocator* Output;
 }

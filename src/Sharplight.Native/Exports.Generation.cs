@@ -188,6 +188,7 @@ internal static unsafe partial class Exports
             bool glb = (read.Flags & MeshGlb) != 0;
             var progress = new GenerationProgressSink(read.OnProgress, read.UserData);
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = e.OnTask<IMeshGenerator, nint>(m, ModelKinds.ThreeDGeneration, cancellation, (generator, token) =>
             {
                 var capabilities = generator.Capabilities;
@@ -211,7 +212,7 @@ internal static unsafe partial class Exports
                     throw NativeApiException.InvalidArgument("view_count is 0, but the model generates from images.");
                 }
 
-                return NativeGeneration.Mesh(generator, request, generation, glb, progress, started, token);
+                return NativeGeneration.Mesh(generator, request, generation, glb, output, progress, started, token);
             }));
         });
     }
