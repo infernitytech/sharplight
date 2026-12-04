@@ -14,7 +14,9 @@ namespace Sharplight.Architectures;
 /// speech system prompt (<see cref="SystemPrompt"/>) unless it has a system turn of its own; the thinker's final hidden states and input embeddings of the whole turn
 /// (prompt and answer, media rows without their embedding) and its M-RoPE positions go to the talker (<see cref="Qwen25OmniTalker"/>), whose codes token2wav
 /// (<see cref="Qwen25OmniToken2Wav"/>) decodes in chunks while they are generated (<see cref="Qwen25OmniToken2WavStream"/>). The talker and token2wav are loaded on
-/// the first spoken answer (or voice list) and live as long as this object; answers are spoken one at a time.
+/// the first spoken answer (or voice list) and live as long as this object; answers are spoken one at a time. By default (<see cref="Streaming"/>, #1194) the
+/// talker follows the thinker: it starts once the prompt's rows and the answer's first row are final and waits for each later answer row at the decode step
+/// that reads it, so the first audio comes while the text is still generated; its codes are those of the whole answer.
 /// </summary>
 internal sealed class Qwen25OmniChatSpeech : ISampledChatSpeechOutput, IDisposable
 {
@@ -39,6 +41,8 @@ internal sealed class Qwen25OmniChatSpeech : ISampledChatSpeechOutput, IDisposab
     private readonly Lock _gate = new();
     private Task<Loaded>? _loadTask;
     private bool _disposed;
+    private int _speaking;
+    private Loaded? _release;
 
     /// <summary>Creates the voice; nothing is loaded yet.</summary>
     /// <param name="thinker">The chat model (Qwen2.5-Omni's thinker), whose token embedding rows the talker reads.</param>
@@ -66,6 +70,12 @@ internal sealed class Qwen25OmniChatSpeech : ISampledChatSpeechOutput, IDisposab
     /// <summary>The talker's sampling of the answers (<see langword="null"/>: the release's, <see cref="Qwen25OmniTalker.DefaultSampling"/>).</summary>
     public SamplingOptions? TalkerSampling { get; init; }
 
+    /// <summary>
+    /// Whether the talker starts while the thinker still generates (#1194, the default), reading each answer row as it becomes final; false: after the whole
+    /// answer (#1029). Both give the same codes.
+    /// </summary>
+    public bool Streaming { get; init; } = true;
+
     /// <inheritdoc/>
     /// <remarks>The release's voices (<c>spk_dict.pt</c>); the model takes no voices from recordings, so <paramref name="library"/> is not read.</remarks>
     public async ValueTask<IReadOnlyList<string>> GetVoicesAsync(VoiceLibrary? library = null, CancellationToken cancellationToken = default)
@@ -87,8 +97,11 @@ internal sealed class Qwen25OmniChatSpeech : ISampledChatSpeechOutput, IDisposab
         string name = voice ?? DefaultVoice;
         string resolved = loaded.Decoder.Voices.FirstOrDefault(v => string.Equals(v, name, StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException($"The model has no voice '{name}'; it has {string.Join(", ", loaded.Decoder.Voices)}.", nameof(voice));
-        return new ChatSpokenAnswer(resolved, loaded.Decoder.SampleRate, s_noContext, [], (rows, ct) => SpeakAsync(loaded, resolved, rows, sampling, ct),
-            includesPrompt: true, systemPrompt: SystemPrompt);
+        return Streaming
+            ? new ChatSpokenAnswer(resolved, loaded.Decoder.SampleRate, s_noContext, [], (ChatAnswerStream stream, CancellationToken ct) => SpeakStreamingAsync(loaded, resolved, stream, sampling, ct),
+                includesPrompt: true, systemPrompt: SystemPrompt)
+            : new ChatSpokenAnswer(resolved, loaded.Decoder.SampleRate, s_noContext, [], (ChatAnswerRows rows, CancellationToken ct) => SpeakAsync(loaded, resolved, rows, sampling, ct),
+                includesPrompt: true, systemPrompt: SystemPrompt);
     }
 
     /// <inheritdoc/>
@@ -124,14 +137,53 @@ internal sealed class Qwen25OmniChatSpeech : ISampledChatSpeechOutput, IDisposab
             load = _loadTask;
         }
 
-        // A load still running is released when it ends.
+        // A load still running is released when it ends, and models that still speak an answer when it stops (Exit).
         load?.ContinueWith(t =>
         {
             if (t.IsCompletedSuccessfully)
             {
-                t.Result.Dispose();
+                Release(t.Result);
             }
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    private void Release(Loaded loaded)
+    {
+        lock (_gate)
+        {
+            if (_speaking > 0)
+            {
+                _release = loaded;
+                return;
+            }
+        }
+
+        loaded.Dispose();
+    }
+
+    /// <summary>An answer starts using the models (they stay loaded until it ends, <see cref="Exit"/>).</summary>
+    private void Enter()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _speaking++;
+        }
+    }
+
+    /// <summary>An answer stopped using the models; after <see cref="Dispose"/>, the last one releases them.</summary>
+    private void Exit()
+    {
+        Loaded? release = null;
+        lock (_gate)
+        {
+            if (--_speaking == 0)
+            {
+                (release, _release) = (_release, null);
+            }
+        }
+
+        release?.Dispose();
     }
 
     /// <summary>
@@ -154,6 +206,78 @@ internal sealed class Qwen25OmniChatSpeech : ISampledChatSpeechOutput, IDisposab
         positions.AsSpan(rows.PromptRows * axes, axes).Fill(rows.NextPosition);
         positions.AsSpan((rows.PromptRows + 1) * axes, axes).Fill(rows.NextPosition + 1);
         return (input, positions, axes);
+    }
+
+    /// <summary>
+    /// The talker's input of a turn whose answer is still generated (#1194): waits for the prompt's rows and the answer's first row in
+    /// <paramref name="stream"/> (whose <see cref="ChatAnswerStream.Prompt"/> is set) and lays them out as <see cref="TalkerInput"/> does; the returned reply
+    /// reads decode step k's row when the talker asks for it (waiting for the answer row k + 1, then the text eos row after the last fed row, then the text pad
+    /// row), so the rows are those of the whole answer's <see cref="Qwen25OmniTalkerInput.Reply"/>. <see langword="null"/> when the answer has no fed row.
+    /// </summary>
+    /// <param name="talker">The talker.</param>
+    /// <param name="stream">The rows of the prompt and answer as they become final.</param>
+    /// <param name="voice">The voice.</param>
+    /// <param name="cancellationToken">Stops waiting.</param>
+    /// <exception cref="OperationCanceledException">The thinker's request failed or was cancelled.</exception>
+    internal (float[] Prompt, Func<int, ReadOnlyMemory<float>> Reply, int[] Positions, int Axes)? StreamedTalkerInput(Qwen25OmniTalker talker, ChatAnswerStream stream,
+        string voice, CancellationToken cancellationToken)
+    {
+        var layout = stream.Prompt;
+        if (layout.Rows < 1)
+        {
+            throw new InvalidOperationException("The answer's stream carries no prompt rows.");
+        }
+
+        if (!stream.TryNext(layout.Rows + 1, cancellationToken, out var tokens, out var hidden, out bool ended))
+        {
+            throw new OperationCanceledException("The answer's generation failed or was cancelled.");
+        }
+
+        if (tokens.Length < layout.Rows + 1)
+        {
+            return null;
+        }
+
+        int e = talker.EmbeddingSize;
+        var (input, positions, axes) = TalkerInput(talker, layout.Answer(tokens, hidden, stream.Width), voice);
+        var eos = talker.TextRow(talker.TextEos);
+        var pad = talker.TextRow(talker.TextPad);
+        var row = new float[e];
+        var embeddings = new Dictionary<int, float[]>();   // the answer's distinct tokens, for this answer only (#1216)
+        int answerRows = 1;   // the answer rows read so far (row 0 is in the prompt)
+        ReadOnlyMemory<float> Reply(int step)
+        {
+            // Step k reads answer row k + 1; once the answer ended at N rows, step N - 1 reads the text eos row and later steps the text pad row.
+            while (answerRows <= step + 1 && !ended)
+            {
+                if (!stream.TryNext(1, cancellationToken, out var next, out var nextHidden, out ended))
+                {
+                    throw new OperationCanceledException("The answer's generation failed or was cancelled.");
+                }
+
+                if (next.Length == 1)
+                {
+                    answerRows++;
+                    if (answerRows == step + 2)
+                    {
+                        if (!embeddings.TryGetValue(next[0], out var embedding))
+                        {
+                            embedding = WeightConversions.ReadFloats(_embeddings, (long)next[0] * e, e);
+                            embeddings[next[0]] = embedding;
+                        }
+
+                        for (int i = 0; i < e; i++)
+                        {
+                            row[i] = nextHidden[i] + embedding[i];
+                        }
+                    }
+                }
+            }
+
+            return step + 1 < answerRows ? row : step + 1 == answerRows ? eos : pad;
+        }
+
+        return (input.Prompt, Reply, positions, axes);
     }
 
     /// <summary>
@@ -195,31 +319,83 @@ internal sealed class Qwen25OmniChatSpeech : ISampledChatSpeechOutput, IDisposab
     private async IAsyncEnumerable<AudioBuffer> SpeakAsync(Loaded loaded, string voice, ChatAnswerRows rows, SamplingOptions? sampling,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var codes = Channel.CreateUnbounded<int>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
-        var talker = loaded.Talker;
-        var producer = Task.Run(() =>
-        {
-            try
-            {
-                var (input, positions, axes) = TalkerInput(talker, rows, voice);
-                talker.Codes(input, positions, axes, sampling ?? talker.DefaultSampling, cancellationToken: cancellationToken, produced: c => codes.Writer.TryWrite(c));
-                codes.Writer.TryComplete();
-            }
-            catch (Exception e)
-            {
-                codes.Writer.TryComplete(e);
-            }
-        }, CancellationToken.None);
+        Enter();
         try
         {
-            await foreach (var chunk in loaded.Decoder.DecodeStreamingAsync(codes.Reader.ReadAllAsync(cancellationToken), voice, cancellationToken).ConfigureAwait(false))
+            var codes = Channel.CreateUnbounded<int>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+            var talker = loaded.Talker;
+            var producer = Task.Run(() =>
             {
-                yield return chunk;
+                try
+                {
+                    var (input, positions, axes) = TalkerInput(talker, rows, voice);
+                    talker.Codes(input, positions, axes, sampling ?? talker.DefaultSampling, cancellationToken: cancellationToken, produced: c => codes.Writer.TryWrite(c));
+                    codes.Writer.TryComplete();
+                }
+                catch (Exception e)
+                {
+                    codes.Writer.TryComplete(e);
+                }
+            }, CancellationToken.None);
+            try
+            {
+                await foreach (var chunk in loaded.Decoder.DecodeStreamingAsync(codes.Reader.ReadAllAsync(cancellationToken), voice, cancellationToken).ConfigureAwait(false))
+                {
+                    yield return chunk;
+                }
+            }
+            finally
+            {
+                await producer.ConfigureAwait(false);
             }
         }
         finally
         {
-            await producer.ConfigureAwait(false);
+            Exit();
+        }
+    }
+
+    /// <summary>The audio of an answer that is still generated (#1194): the talker reads the answer rows as they become final.</summary>
+    private async IAsyncEnumerable<AudioBuffer> SpeakStreamingAsync(Loaded loaded, string voice, ChatAnswerStream stream, SamplingOptions? sampling,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        Enter();
+        try
+        {
+            var codes = Channel.CreateUnbounded<int>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+            var talker = loaded.Talker;
+            var producer = Task.Run(() =>
+            {
+                try
+                {
+                    if (StreamedTalkerInput(talker, stream, voice, cancellationToken) is var (prompt, reply, positions, axes))
+                    {
+                        talker.Codes(prompt, reply, positions, axes, sampling ?? talker.DefaultSampling, cancellationToken: cancellationToken,
+                            produced: c => codes.Writer.TryWrite(c));
+                    }
+
+                    codes.Writer.TryComplete();
+                }
+                catch (Exception e)
+                {
+                    codes.Writer.TryComplete(e);
+                }
+            }, CancellationToken.None);
+            try
+            {
+                await foreach (var chunk in loaded.Decoder.DecodeStreamingAsync(codes.Reader.ReadAllAsync(cancellationToken), voice, cancellationToken).ConfigureAwait(false))
+                {
+                    yield return chunk;
+                }
+            }
+            finally
+            {
+                await producer.ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            Exit();
         }
     }
 

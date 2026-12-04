@@ -568,6 +568,13 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         return files.Count > 0 ? files[0] : current;
     }
 
+    /// <summary>
+    /// The model cannot load with the panel's defaults: a vocoder or a companion file must be chosen first (a task page's
+    /// *Load from library* opens the panel instead of loading, #1364).
+    /// </summary>
+    internal bool NeedsChoices => NeedsVocoder && !File.Exists(VocoderPath.Trim()) && !Directory.Exists(VocoderPath.Trim())
+        || NeedsCompanions && MissingCompanion() is not null;
+
     /// <summary>The first companion that is not an existing file, as the user knows it, or null.</summary>
     private string? MissingCompanion() => Companions.FirstOrDefault(companion => !File.Exists(companion.Path.Trim()))?.Label;
 

@@ -263,6 +263,26 @@ internal sealed partial class LibraryViewModel : ObservableObject
             () => [.. Entries.Select(other => other.Entry)], OpenVariant);
     }
 
+    /// <summary>Opens the load panel of the library model at <paramref name="path"/>, reading the library first when it is not listed yet.</summary>
+    /// <param name="path">The model's file or directory.</param>
+    /// <returns>Whether the model is in the library (the panel opened, or the model's status says why it cannot load).</returns>
+    public async Task<bool> OpenLoadPanelAsync(string path)
+    {
+        if (!Entries.Any(entry => entry.Entry.Path == path))
+        {
+            await RefreshAsync();
+        }
+
+        if (Entries.FirstOrDefault(entry => entry.Entry.Path == path) is not { } found)
+        {
+            Status = $"{path} is no longer in the library.";
+            return false;
+        }
+
+        Load(found);
+        return true;
+    }
+
     /// <summary>Switches the load panel to another library model (a smaller quantization the estimate suggests).</summary>
     private void OpenVariant(LibraryEntry variant)
     {
