@@ -7389,7 +7389,7 @@ audio). On the Mac mini: `~/models/s2s/tiny-moshi-tts` with `tiny-moshi-tts-ref`
 | streamed vs whole synthesis, `.slm` round trip | equal |
 
 Artifact `models/tiny-moshi-tts-and-ref-issue-930.tar.gz` (into `~/models/s2s`; add the Mimi file as its description says). The real `kyutai/tts-1.6b-en_fr`, the
-CUDA / Vulkan rows and the catalog entry: #1040; Metal: #1041; real CFG, audio-prefix voices (`tts-0.75b-en-public`) and voice files by path: #1042 (section 45.3.1).
+CUDA / Vulkan rows and the catalog entry: #1040 ([model-support/1040.md](model-support/1040.md): the real model on CPU and CUDA, catalog voices); Metal: #1041; real CFG, audio-prefix voices (`tts-0.75b-en-public`) and voice files by path: #1042 (section 45.3.1).
 
 ### 45.3.1 Kyutai TTS: real CFG, audio-prefix voices, voice files by path (2026-12-02, issue #1042)
 

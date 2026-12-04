@@ -193,5 +193,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   encoder and take a recording as prefix (`SpeechVoice.FromRecording`, WAV path in `Voice`, a profile's `codes`); without a `cfg` condition guidance is real CFG on a second compiled
   temporal step. Tiny `tiny-moshi-tts-public` / `-nocfg` + refs: artifact `models/tiny-moshi-tts-guidance-issue-1042.tar.gz`; 9031898e6dc8 has the venv `~/venvs/moshi`
   (torch CPU + moshi 0.2.13) and `~/models/s2s/tts-0.75b-en-public`. The reference script needs `n_q` = the model's (it passes config `n_q`).
+  The real tts-1.6b-en_fr (#1040, model-support/1040.md): 9031898e6dc8 has `~/models/s2s/tts-1.6b-en_fr` (+ voices) and `tts-1.6b-en_fr-ref` (artifact
+  `refs/moshi-tts-1.6b-ref-issue-1040.tar.gz`). Voices also come from a `tts-voices` folder beside the release (the catalog companion); kyutai/tts-voices' expresso / EARS
+  sets are CC-BY-NC, so the catalog ships only CC-BY / CC0 voices and the default falls back to `unmute-prod-website/default_voice.wav`. Big Hub files: a single
+  connection can stall, 64 curl range requests took ~1 min for the 3.7 GB checkpoint.
   Studio's *Converse* page (#871, `ConversePageViewModel`): live mic streaming through `IAudioRecorder.StartStream` (`CaptureStream`), fakes
   `FakeSpeechConversation` / `FakeAudioStream`; `ConversePageRealTests` runs `~/models/s2s/tiny-moshi` (a stream ends up to one frame before `RespondAsync`'s reply).
