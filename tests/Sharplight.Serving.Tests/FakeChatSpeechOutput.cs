@@ -31,6 +31,9 @@ internal sealed class FakeChatSpeechOutput : IChatSpeechOutput
 
     public bool IncludesPrompt { get; init; }
 
+    /// <summary>The voice's own chat template (MiniCPM-o 2.6's TTS template, #1162), or null for the model's.</summary>
+    public string? Template { get; init; }
+
     /// <summary>The text chunk size of the streaming mode, or 0 to speak after the whole text.</summary>
     public int StreamingChunk { get; init; }
 
@@ -105,9 +108,10 @@ internal sealed class FakeChatSpeechOutput : IChatSpeechOutput
         }
 
         var context = new Dictionary<string, object?> { ["use_tts_template"] = true };
+        var template = Template is null ? null : new Templating.ChatTemplate(Template, null, null);
         return new(StreamingChunk > 0
-            ? new ChatSpokenAnswer(voice, Rate, context, ["<|tts_eos|>"], (stream, ct) => SpeakStreamingAsync(stream, voice, ct))
-            : new ChatSpokenAnswer(voice, Rate, context, ["<|tts_eos|>"], (rows, ct) => SpeakAsync(rows, voice, ct), IncludesPrompt, IncludesPrompt ? "Speak." : null));
+            ? new ChatSpokenAnswer(voice, Rate, context, ["<|tts_eos|>"], (stream, ct) => SpeakStreamingAsync(stream, voice, ct)) { Template = template }
+            : new ChatSpokenAnswer(voice, Rate, context, ["<|tts_eos|>"], (rows, ct) => SpeakAsync(rows, voice, ct), IncludesPrompt, IncludesPrompt ? "Speak." : null) { Template = template });
     }
 
     private async IAsyncEnumerable<AudioBuffer> SpeakStreamingAsync(ChatAnswerStream stream, string voice, [EnumeratorCancellation] CancellationToken cancellationToken)

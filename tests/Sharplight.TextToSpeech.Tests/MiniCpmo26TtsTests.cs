@@ -1,6 +1,10 @@
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Architectures;
+using Sharplight.Audio;
+using Sharplight.Llm;
+using Sharplight.Llm.Serving.Chat;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Models;
 using Sharplight.Tasks;
 
@@ -18,6 +22,10 @@ public class MiniCpmo26TtsTests
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "tts", "MiniCPM-o-2_6-tts");
 
     private static string Reference => Path.Combine(Model, "reference");
+
+    // The language model GGUF, with the TTS folder as tts/ beside it (a link to Model works).
+    private static string Llm => Environment.GetEnvironmentVariable("SHARPLIGHT_MINICPMO26_LLM") is { Length: > 0 } path ? path
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "gguf", "MiniCPM-o-2_6", "Model-7.6B-Q4_K_M.gguf");
 
     private static float[] Floats(string name) => MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(Path.Combine(Reference, name + ".bin"))).ToArray();
 
@@ -157,11 +165,71 @@ public class MiniCpmo26TtsTests
 
         using var whisper = TtsModels.Load(slot, whisperPath);
         using var recognizer = TtsModels.Recognizer(whisper);
-        var text = (await recognizer.TranscribeAsync(new Sharplight.Audio.AudioBuffer(audio, rate), null, TestContext.Current.CancellationToken)).Text;
+        var text = (await recognizer.TranscribeAsync(new AudioBuffer(audio, rate), null, TestContext.Current.CancellationToken)).Text;
         ParityReport.Write($"MiniCPM-o 2.6 TTS end to end cpu: {audio.Length / (double)rate:F2} s; whisper base.en hears \"{text.Trim()}\"");
         Assert.Contains("test", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("speech", text, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// The model's own voice through the chat service (#1162): MiniCPM-o 2.6's language model (openbmb/MiniCPM-o-2_6-gguf <c>Model-7.6B-Q4_K_M.gguf</c>, with the TTS
+    /// folder as <c>tts/</c> beside it) answers a chat request with <see cref="ChatRequest.Speech"/>: the prompt in the release's TTS template, its final hidden state
+    /// at <c>&lt;|spk|&gt;</c> as the speaker row, the answer up to <c>&lt;|tts_eos|&gt;</c> as the spoken text, the release's sampling; whisper.cpp base.en hears most
+    /// of the text answer's words.
+    /// </summary>
+    [Fact]
+    public async Task Chat_answer_is_spoken_in_the_models_own_voice()
+    {
+        string whisperPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "whisper.cpp", "ggml-base.en.bin");
+        TtsModels.Require(Llm, Path.Combine(Path.GetDirectoryName(Llm)!, "tts", "model.safetensors"), whisperPath);
+        var ct = TestContext.Current.CancellationToken;
+        // Hosting finds the TTS folder beside the text GGUF as the speech generator alone.
+        var paired = TtsModels.Services.GetRequiredService<ModelLoader>().Importers.FindPairedModels(Llm);
+        string ttsFolder = Assert.Single(paired, p => p.Key == Vision.AuxiliaryRoles.SpeechGenerator).Value;
+        Assert.DoesNotContain(Vision.AuxiliaryRoles.SpeechDecoder, paired.Keys);
+        var slot = TtsModels.Open(false);
+        using var llmModel = TtsModels.Load(slot, Llm);
+        using var llm = new LlmModel(llmModel, leaveOpen: true);
+        Assert.True(MiniCpmo26ChatSpeech.Speaks(llm.Tokenizer));
+        using var engine = llm.CreateEngine(new ChatModelOptions { Slots = 1 });
+        using var speech = new MiniCpmo26ChatSpeech(llm.Tokenizer, _ => TtsModels.Load(slot, ttsFolder), CancellationToken.None);
+        var service = new ModelService(engine, new ModelServiceOptions { SpeechOutput = speech });
+        using var answer = await speech.BeginAnswerAsync(cancellationToken: ct);
+        Assert.Equal(24000, answer.SampleRate);
+        var request = new ChatRequest
+        {
+            Messages = [new ChatTurn("user", "Repeat exactly this sentence and nothing else: The quick brown fox jumps over the lazy dog.")],
+            MaxTokens = 64, Sampling = SamplingOptions.Greedy, Speech = answer,
+        };
+        Assert.EndsWith("<|im_start|>assistant\n<|spk_bos|><|spk|><|spk_eos|><|tts_bos|>", service.BuildPrompt(request).Text);
+        var result = await service.Submit(request, ct).CompleteAsync(ct);
+        string text = result.Choices[0].Text;
+        var samples = new List<float>();
+        int chunks = 0;
+        int rate = answer.SampleRate;
+        await foreach (var chunk in answer.ReadAudioAsync(ct))
+        {
+            chunks++;
+            rate = chunk.SampleRate;
+            samples.AddRange(chunk.ToMono().Samples.Span);
+        }
+
+        using var whisper = TtsModels.Load(slot, whisperPath);
+        using var recognizer = TtsModels.Recognizer(whisper);
+        string heard = (await recognizer.TranscribeAsync(new AudioBuffer(samples.ToArray(), rate), null, ct)).Text;
+        var said = Words(text);
+        var heardWords = Words(heard).ToHashSet();
+        int matched = said.Count(heardWords.Contains);
+        ParityReport.Write($"MiniCPM-o 2.6 own voice cpu: answer \"{text.Trim()}\" ({result.Choices[0].Finish}), {chunks} chunks, {samples.Count / (double)rate:F2} s; "
+            + $"whisper base.en hears \"{heard.Trim()}\" ({matched} of {said.Length} words)");
+        Assert.NotEmpty(said);
+        Assert.DoesNotContain("<|tts_eos|>", text);
+        Assert.True(chunks >= 1);
+        Assert.True(matched >= 0.7 * said.Length, $"whisper heard {matched} of {said.Length} words");
+    }
+
+    private static string[] Words(string text)
+        => [.. text.ToLowerInvariant().Split((char[])[' ', '\n', '\t', '.', ',', '!', '?', ';', ':', '"'], StringSplitOptions.RemoveEmptyEntries)];
 
     private static double RelativeError(float[] reference, float[] actual)
     {
