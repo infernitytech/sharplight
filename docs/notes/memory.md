@@ -62,7 +62,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (and `_ROWS`, `_READS`, `_DECAY`, `_TRIAL`, `_RUN`, `_MARGIN`); tests that count predictions set `ExpertStore.Gate = PredictionGate.Always`.
   Spare VRAM tier (#474, §331): after #471 the planner fills the GPU with whole expert layers, so with experts on disk the VRAM idle in decode is the
   streamed bank (one per device, 0.49 GB for Qwen3.6-35B-A3B): replay -22 % reads at a 0.8 GiB host cache, -5 % at 4.2 GiB; building it means GPU
-  compute for the bank's experts (split decode, #473) — #1099. GPUDirect Storage needs a host with nvidia-fs (none yet, #1101); DeepSeek-V3.1 waits for a download OK (#1102).
+  compute for the bank's experts (split decode, #473) — #1099. GPUDirect Storage needs a host with nvidia-fs (none yet, #1101); DeepSeek-V3.1 Q4_K_M (405 GB, in
+  `~/models/gguf/DeepSeek-V3.1/` on fedora-ws; #1102, benchmarks/1102.md): the automatic depth, ranks (5 of 8) and 2048-row passes pick right on
+  the real and emulated slow drives; its 1.5-2 s decode passes keep the prediction gate in its 64-pass trial for a whole short generation.
   Decode tier (#1099, §376; CUDA, `IDiskExpertBankSegment`): between prompt passes the streamed bank keeps the experts decode selects most
   (`DeviceExpertTier`): every (layer, expert) at its own place in its layer's banks, greedily by count as long as its bytes overlap no expert
   taken before, so no id remapping and no new compilation (UD quants with different expert sizes per layer just overlap differently).
