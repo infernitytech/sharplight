@@ -133,6 +133,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (the GDN pre-norm: fp8 in-projection + 16-bit β / α) writes both the E4M3 rows and the f16 copy and drops its f32 rows when every reader
   takes its copy (`MixedPrefillReaders`, `SHARPLIGHT_NORM_MIXED_COPIES=0`; `MixedNormCopyTests`). Readers that switch to the int8 GEMMs at
   some row count do not mix.
+  Norm-written f16 copies of values the norm does not bound (#1147: pass-2 outputs other than `nrm`, e.g. the GDN output norm's
+  norm · silu(z)) are row-ranged and prefill-only: the norm stores them unscaled, raises the reader row's flag (`RangeFlags`) from 2^15
+  on and stores those values' f32 too; `f16_range_fixup` with `FIXUP_FROM_HALF` follows the norm. Read through a reshape (per-head norms
+  → output projection) they are laid out in the readers' rows (`_copyRowGroups`, `SHARPLIGHT_NORM_GROUPED_COPY`; `GroupedNormHalfCopyTests`).
   `delta_chunk_state` skips the Tb / P tiles above the diagonal, so prep kernels must keep both lower triangular in 16-row tiles; the SSD
   prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants; at least 3/5 of the compute units in workgroups, #556 §308). State plan (#422, §229): 16 columns
   × 8 subgroups while heads × blocks × runs ≤ `ComputeUnits`, else 32 × 8 (`DeltaChunkFitColumns`, per-batch variants); beyond that 32 × 4, and on

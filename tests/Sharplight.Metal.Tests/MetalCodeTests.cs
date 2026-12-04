@@ -1845,6 +1845,41 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>The profile of an Apple GPU as the provider reports it.</summary>
+    /// <summary>
+    /// #1147: on tensor-operation devices (M5 / M6) the per-head gated RmsNorm before a bf16 output projection writes the GEMM's row-ranged
+    /// f16 copy at prefill sizes (an atomic max on the reader row's flag) and <c>f16_range_fixup</c> (<c>FIXUP_FROM_HALF</c>) follows it: both
+    /// compile to MSL.
+    /// </summary>
+    [Fact]
+    public async Task ProfileDeviceCompilesTheGatedNormRangedCopy()
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(true, tensorOps: true), GatedNormWorkload), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
+            .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
+        Assert.Contains(sources, source => source.Contains("f16_range_fixup", StringComparison.Ordinal));
+        Assert.Contains(sources, source => source.Contains("atomic_fetch_max", StringComparison.Ordinal));
+    }
+
+    private static void GatedNormWorkload(IComputeDevice device, CompilationArtifacts artifacts, CancellationToken cancellationToken)
+    {
+        const int Heads = 4, HeadDim = 128;
+        var tg = new TG("metal-gated-norm");
+        var b = tg.B;
+        var x = tg.InF("x", TG.T, Heads * HeadDim);
+        var z = tg.InF("z", TG.T, Heads * HeadDim);
+        var normed = b.RmsNorm(b.Reshape(x, 0, Heads, HeadDim), tg.RandW("nw", DataType.F32, 1f, HeadDim), 1e-6f);
+        var gated = b.Mul(normed, b.Silu(b.Reshape(z, 0, Heads, HeadDim)));
+        b.Output("y", b.MatMul(b.Reshape(gated, 0, (long)Heads * HeadDim), tg.RandW("wo", DataType.BF16, 0.05f, 256, Heads * HeadDim)));
+        using var model = CompiledModel.Compile(b.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 256, ContextLength = 256, CacheFor = artifacts.For, MatrixPrecision = MatrixPrecision.Reduced },
+            DeviceReserveBytes = 0,
+        });
+    }
+
     private static DeviceProfile Profile(bool simdgroupMatrix, bool tensorOps = false, bool coherentDeviceMemory = false) => new()
     {
         Provider = "metal",

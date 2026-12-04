@@ -262,7 +262,8 @@ internal sealed partial class GraphLowerer
         int valueOutputs = pass2Outputs.Count;
         var guards = new Dictionary<int, string>();
         var prefill = new List<Value>();
-        AddHalfCopyOutputs(pass2Values, pass2Outputs, guards, prefill);
+        var rangedCopies = new List<RangedNormCopy>();
+        AddHalfCopyOutputs(pass2Values, pass2Outputs, guards, prefill, rangedCopies);
         var fp8Copy = AddFp8CopyOutput(pass2Values, pass2Outputs, valueOutputs, prefill);
         int? fp8Output = fp8Copy?.Index;
         long fp8Group = fp8Copy?.Group ?? 1;
@@ -296,6 +297,7 @@ internal sealed partial class GraphLowerer
             PostStatements = postStmts,
             Pass2Outputs = pass2Outputs,
             Pass2Guards = pass2Guards,
+            RangedHalfOutputs = rangedCopies.ToDictionary(r => r.Half, r => (r.Source, r.Flags, r.Group)),
             Fp8Output = fp8Output is { } index ? (index, prefillRows * fp8Group, fp8Group) : null,
             Fp8DenseScaleCapacity = fp8Output is { } dense ? DenseScaleCapacityOf(pass2Outputs[dense].Ref) : 0,
             Q8Output = q8Output,
@@ -386,9 +388,20 @@ internal sealed partial class GraphLowerer
         var weightOrFirstOutput = w ?? outputs[0].Ref;
         KernelArg[] headWeight = head is null ? [] : [Pointer(head.Weight ?? weightOrFirstOutput)];
         TensorRef[] reads = [.. inputs, .. w is null ? [] : new[] { w }, .. head?.Weight is { } hw ? new[] { hw } : []];
-        Emit(name, nodes, variants,
+        Node[] nodeArray = [.. nodes];
+        Emit(name, nodeArray, variants,
             [.. inputs.Select(r => (KernelArg)Pointer(r)), Pointer(weightOrFirstOutput), .. headWeight, .. outputs.Select(o => (KernelArg)Pointer(o.Ref)), rows],
             reads, outputs.Select(o => o.Ref));
+
+        // The ranged f16 copies: the flagged reader rows get their range scale, every row its scale word (#1147).
+        foreach (var copy in rangedCopies)
+        {
+            long group = copy.Group;
+            KernelArg readerRows = symbol is null ? new UIntArg((uint)(ElementwiseCodegen.ElementCount(shape) / rowLength / group)) : new SymbolArg(symbol, rowsPerSymbol / group);
+            var written = copy.Written;
+            EmitRangeFixup(name, nodeArray, pass2Outputs[copy.Source].Ref, copy.Copy, copy.FlagsRef, copy.ReaderK, b => rowCount(b) / group, readerRows,
+                b => written(rowCount(b) / group), fromHalf: true);
+        }
     }
 
     // loads: optional per-input load expressions replacing the elementwise load; a null expression means the input is only

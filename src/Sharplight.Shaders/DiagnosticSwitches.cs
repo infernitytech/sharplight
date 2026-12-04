@@ -1331,8 +1331,9 @@ internal static class DiagnosticSwitches
     public static bool ConvValueBf16 { get; } = IsNotZero("SHARPLIGHT_CONV_V_BF16");
 
     /// <summary>
-    /// Whether a row norm writes the E4M3 rows of fp8 GEMMs that read several of its rows as one row of theirs through a reshape (#1117:
-    /// the per-head gated RmsNorm of a gated DeltaNet layer before its output projection; <c>SHARPLIGHT_NORM_GROUPED_COPY=0</c> disables).
+    /// Whether a row norm writes the E4M3 rows of fp8 GEMMs (#1117) or the row-ranged f16 copy of f16 tensor-core GEMMs (#1147) that read
+    /// several of its rows as one row of theirs through a reshape (the per-head gated RmsNorm of a gated DeltaNet layer before its output
+    /// projection; <c>SHARPLIGHT_NORM_GROUPED_COPY=0</c> disables).
     /// </summary>
     public static bool NormGroupedCopy { get; } = IsNotZero("SHARPLIGHT_NORM_GROUPED_COPY");
 
