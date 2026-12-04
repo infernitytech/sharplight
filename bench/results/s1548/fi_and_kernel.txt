@@ -1,0 +1,25 @@
+# RTX 5090, CUDA 13.2, 2026-12-04. 8,192 causal rows, n_past 0, 32 query heads / 8 KV heads, head size 128.
+# FlashInfer 0.7.3 / vLLM 0.34 flash-attn (bench/results/s1548/harness/fi_attn.py 8192; min of 30 launches, 128 MB L2 flush before each)
+paged_prefill q=torch.bfloat16 kv=torch.bfloat16             2.808 ms   195.8 TFLOPS
+paged_prefill q=torch.bfloat16 kv=torch.float8_e4m3fn        3.065 ms   179.4 TFLOPS
+ragged_prefill torch.bfloat16                                2.710 ms   202.9 TFLOPS
+vllm_flash_attn fa2 varlen torch.bfloat16                    2.728 ms   201.6 TFLOPS
+paged_prefill q=torch.float16 kv=torch.float16               2.780 ms   197.8 TFLOPS
+paged_prefill q=torch.float16 kv=torch.float8_e4m3fn         2.948 ms   186.5 TFLOPS
+ragged_prefill torch.float16                                 2.748 ms   200.1 TFLOPS
+vllm_flash_attn fa2 varlen torch.float16                     2.729 ms   201.5 TFLOPS
+# (single_prefill_with_kv_cache: JIT build needs ninja, not installed in the venv)
+# attn_prefill_native.cu (bench/s58_attn/bench_attn.cu, NOREF=1, min of 20 after an L2 flush; SUS=2000: mean of 2000 back-to-back launches at the 575 W cap)
+MS=0 pv16 0: 2.464 ms 223.2 TFLOPS
+MS=0 pv16 1: 2.156 ms 255.1 TFLOPS
+MS=0 pv16 2: 2.079 ms 264.5 TFLOPS
+MS=0 pv16 4: 2.033 ms 270.5 TFLOPS
+MS=1 pv16 0: 2.548 ms 215.8 TFLOPS   sustained 2.603 ms
+MS=1 pv16 2: 2.166 ms 253.9 TFLOPS   sustained 2.301 ms
+MS=1 pv16 4: 2.137 ms 257.3 TFLOPS   sustained 2.261 ms
+# accuracy vs the f32 reference (reference rounded to bf16: max 0.00195 mean 0.000373; to f16: max 0.000244 mean 4.65e-05 at head size 128)
+T=2048 D=128 pv16 0: max err 0.000165 mean 1.34e-05 | pv16 1: 0.000474 / 4.25e-05 | pv16 2: 0.000799 / 5.21e-05 | pv16 4: 0.00147 / 6.51e-05
+T=8192 D=128 pv16 0: max err 0.000194 mean 1.29e-05 | pv16 1: 0.000466 / 3.27e-05 | pv16 2: 0.000906 / 4.1e-05  | pv16 4: 0.0013 / 5.22e-05
+T=2048 D=64 HQ 64 sinks pv16 0: 0.000163 / 1.26e-05, 0.182 ms | pv16 2: 0.000819 / 3.99e-05, 0.150 ms | pv16 4: 0.00116 / 4.92e-05, 0.147 ms
+T=2048 D=256 HQ 16 pv16 0: 0.000177 / 1.19e-05, 0.221 ms | pv16 2: 0.000849 / 4.89e-05, 0.190 ms
+# mma.sync m16n8k16 f16 peak (harness/mma.cu): f32 accumulation 257-259 TFLOPS, f16 accumulation 508-514 TFLOPS

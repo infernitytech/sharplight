@@ -1865,6 +1865,12 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_ATTN_STAGES=n</c>: stages of the key / value ring of the hand-written prefill attention, or null for the default.</summary>
     public static int? NativeAttentionStages { get; } = ReadInt("SHARPLIGHT_ATTN_STAGES");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_PV16=n</c>: the hand-written prefill attention sums P · V in f16 chunks of n 16-key steps (<c>FN_PV16</c>, #1548),
+    /// <c>=0</c> in f32; null for the default (2 on devices with <c>half_rate_f32_accumulation</c> unless the precision is Full, else 0).
+    /// </summary>
+    public static int? NativeAttentionHalfPv { get; } = ReadInt("SHARPLIGHT_ATTN_PV16");
+
     /// <summary><c>SHARPLIGHT_ATTN_MR=n</c>: 16-row query fragments per warp (1 or 2) of the hand-written prefill attention, or null for the default.</summary>
     public static int? NativeAttentionFragments { get; } = ReadInt("SHARPLIGHT_ATTN_MR");
 
