@@ -434,9 +434,9 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Dynamic shared memory of <c>delta_chunk_rows.cu</c>: the K and Q planes (64 x <paramref name="dk"/> halves), the Tb and P planes
-    /// (64 x 64) per part and G.
+    /// (64 x 64) per part and 3 x 64 floats (exp(G), exp(G_last - G), exp(G_last); #1156).
     /// </summary>
-    private static long DeltaChunkRowsSharedBytes(long dk, int parts) => parts * 2L * DeltaChunkRows * dk * 2 + parts * 2L * DeltaChunkRows * DeltaChunkRows * 2 + DeltaChunkRows * 4;
+    private static long DeltaChunkRowsSharedBytes(long dk, int parts) => parts * 2L * DeltaChunkRows * dk * 2 + parts * 2L * DeltaChunkRows * DeltaChunkRows * 2 + 3L * DeltaChunkRows * 4;
 
     /// <summary>
     /// Warps per block of the row form of the CUDA state pass (<c>delta_chunk_rows.cu</c>, #1116) for <paramref name="headRuns"/> (value heads
@@ -452,6 +452,10 @@ internal sealed partial class GraphLowerer
     /// sums): 48 heads two parts 8 x 256 359 → 231 (8 warps; 252 with 4), 4 x 512 392 → 288 (8 and 4 even), 1 x 2048 500 → 350 (4 warps); 16 heads two parts
     /// 8 x 256 115 → 75 (8 warps: 256 four-warp blocks need two waves of 188, 128 eight-warp blocks one; 103 with 4), 4 x 512 126 → 98
     /// (4 warps), 1 x 2048 state; one part 48 heads 180 → 102, 200 → 119, 269 → 183, 16 heads 59 → 30, 68 → 44, 1 x 2048 state (4 warps). Benchmarks §358.
+    /// After #1156 (exp table, fused S K^T / S Q^T, early staging; docs/benchmarks/1156.md), RTX 4090, rows form chosen / forced other
+    /// warp count: 48 heads two parts 8 x 256 266 (8 warps; 302 with 4), 4 x 512 286 (8; 290 with 4), 1 x 2048 338 (4; 479 with 8); one
+    /// part 167, 154, 173; 16 heads two parts 82 (8; 103 with 4), 4 x 512 95-101 (4; 124 with 8), 1 x 2048 state 212 (rows 307 with 4);
+    /// one part 40, 44, 1 x 2048 state 122 (rows 153). The choice is unchanged.
     /// </summary>
     private int DeltaChunkRowsWarps(int parts, long headRuns, long dv)
     {

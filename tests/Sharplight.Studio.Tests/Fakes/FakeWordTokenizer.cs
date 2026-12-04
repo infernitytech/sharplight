@@ -49,7 +49,7 @@ internal sealed class FakeWordTokenizer(IReadOnlyList<string>? vocabulary = null
         return Encoding.UTF8.GetBytes(string.Join(' ', words));
     }
 
-    public byte[] TokenBytes(int id) => TokenString(id) is { } word ? Encoding.UTF8.GetBytes(word) : [];
+    public ReadOnlySpan<byte> TokenBytes(int id) => TokenString(id) is { } word ? Encoding.UTF8.GetBytes(word) : [];
 
     public string? TokenString(int id) => id switch
     {

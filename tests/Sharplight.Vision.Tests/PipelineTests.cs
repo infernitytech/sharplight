@@ -31,7 +31,7 @@ public class PipelineTests
     private static float[] Encode(ModelDefinition def, DeviceSlot slot, RgbImage image)
     {
         using var enc = VisionEncoder.Create(def, [slot], limits: new ImageTokenLimits(null, 64));
-        return enc.Encode(image);
+        return enc.EncodeToArray(image);
     }
 
     [Fact]

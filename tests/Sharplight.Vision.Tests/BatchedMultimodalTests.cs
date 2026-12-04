@@ -228,7 +228,7 @@ public class BatchedMultimodalTests
             var pre = vision.Preprocess(image);
             var mm = vision.Multimodal!.Assemble(new MultimodalContext(model.Definition, t => model.Tokenizer.Encode(t, addSpecial: false, parseSpecial: true) is [var id] ? id : null),
                 tokens, [pre], 0);
-            logits = session.Process(mm, [vision.Encode(pre)]);
+            logits = session.Process(mm, [vision.EncodeToArray(pre)]);
         }
 
         for (int i = 0; ; i++)

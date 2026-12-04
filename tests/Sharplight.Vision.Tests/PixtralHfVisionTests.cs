@@ -47,7 +47,7 @@ public class PixtralHfVisionTests
         var pre = vision.Preprocess(img);
         Assert.Equal(tokens, pre.TokenCount);
         Assert.Equal(r.GetProperty("image_tokens").GetInt32(), pre.TokenCount);
-        var embeddings = vision.Encode(pre);
+        var embeddings = vision.EncodeToArray(pre);
         var expected = Read(refBin, pre.TokenCount, vision.EmbeddingSize);
         var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
         float range = expected.Max(MathF.Abs);

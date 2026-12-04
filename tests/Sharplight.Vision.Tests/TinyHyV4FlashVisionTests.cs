@@ -242,7 +242,7 @@ public class TinyHyV4FlashVisionTests
         // Every grid row is followed by the newline column.
         Assert.Equal((columns, rows, rows * (columns + 1)), (pre.MergedWidth, pre.MergedHeight, pre.TokenCount));
 
-        var embeddings = vision.Encode(pre);
+        var embeddings = vision.EncodeToArray(pre);
         var expected = Read(reference, pre.TokenCount, vision.EmbeddingSize);
         var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
         Console.Error.WriteLine($"hy_v4_flash {image} ({(huggingFace ? "HF" : "GGUF")}, {(gpu ? "GPU" : "CPU")}) vs libmtmd: max |diff| {maxAbs:E2} of range {expected.Max(MathF.Abs):F2}, relative rms {rms:E2}");
@@ -255,7 +255,7 @@ public class TinyHyV4FlashVisionTests
             // The same f32 weights and preprocessing: the embeddings of the GGUF and its mmproj, bit for bit.
             using var gguf = Load(slot!, huggingFace: false);
             using var ggufVision = gguf.CreateVisionEncoder();
-            Assert.Equal(ggufVision.Encode(ggufVision.Preprocess(input)), embeddings);
+            Assert.Equal(ggufVision.EncodeToArray(ggufVision.Preprocess(input)), embeddings);
         }
 
         // M-RoPE rows of the image: (p, p + row, p + column); the text after it continues at p + max(columns + 1, rows).
