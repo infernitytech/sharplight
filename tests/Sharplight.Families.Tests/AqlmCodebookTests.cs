@@ -149,6 +149,132 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// The fused forms of the decoded panels (#635) on TinyLlama's first layer: a row norm read by the q / k / v projections and by the
+    /// gate / up pair of the SwiGLU FFN. From 9 rows the codebook products run on the panels as the dense weights run (the norm's f16
+    /// copy, q / k / v as one multi-output GEMM, gate / up as one dual GEMM with SiLU · mul in its store); the panels hold the dense
+    /// weights' f16 values, so every output equals the dense graph's up to the choice of GEMM. On CUDA, the fused launches ran.
+    /// </summary>
+    [Fact]
+    public void FusedPanelFormsMatchTheDensePath()
+    {
+        string dir = Path.Combine(Quant, TinyLlama);
+        if (!Directory.Exists(dir))
+        {
+            Assert.Skip("checkpoint not present");
+        }
+
+        var source = HuggingFaceImporter.Open(dir);
+        try
+        {
+            var modules = source.Weights.Values.Where(w => w.Codebook is not null && w.Name.StartsWith("layers.0.", StringComparison.Ordinal)).ToList();
+            WeightInfo Module(string part) => modules.SingleOrDefault(w => w.Name.Contains(part, StringComparison.Ordinal))
+                ?? throw new InvalidOperationException($"no {part} among {string.Join(", ", modules.Select(w => w.Name))}");
+            WeightInfo[] weights = [Module("attention.q."), Module("attention.k."), Module("attention.v."), Module("mlp.gate."), Module("mlp.up.")];
+            var gpu = OpenGpu();
+            if (gpu is null)
+            {
+                Assert.Skip("no GPU");
+            }
+
+            try
+            {
+                foreach (int rows in new[] { 9, 40, 130, 260 })
+                {
+                    var values = Activations(weights[0], rows);
+                    var codebook = Block(weights, values, gpu, codebook: true, out var launches);
+                    var dense = Block(weights, values, gpu, codebook: false, out _);
+                    for (int i = 0; i < codebook.Length; i++)
+                    {
+                        double error = RelativeError(codebook[i], dense[i]);
+                        int equal = codebook[i].Zip(dense[i], (a, b) => a == b).Count(e => e);
+                        output.WriteLine($"T={rows} output {i}: {error:E2} from the dense graph, {equal} of {codebook[i].Length} values equal");
+                        Assert.True(error < 1e-5, $"T={rows} output {i}: {error:E2} from the dense graph");
+                    }
+
+                    output.WriteLine($"T={rows}: {string.Join(" | ", launches.Where(l => l.Contains("multi", StringComparison.Ordinal) || l.Contains("matmul2", StringComparison.Ordinal)))}");
+                    if (Provider() is CudaProvider && rows >= 130)
+                    {
+                        Assert.Contains(launches, l => l.StartsWith("matmul2", StringComparison.Ordinal) && l.Contains("codebook panel", StringComparison.Ordinal));
+                        // The multi-output GEMM's label lists the members' widths ([2048→2048+256+256]; the profile drops the label's second word).
+                        Assert.Contains(launches, l => l.StartsWith("matmul [", StringComparison.Ordinal) && l.Contains('+', StringComparison.Ordinal));
+                        Assert.DoesNotContain(launches, l => l.Contains("to_f16", StringComparison.Ordinal));
+                    }
+                }
+            }
+            finally
+            {
+                gpu.Dispose();
+            }
+        }
+        finally
+        {
+            foreach (var resource in source.OwnedResources)
+            {
+                resource.Dispose();
+            }
+        }
+    }
+
+    /// <summary>
+    /// RmsNorm(x) read by q / k / v (<paramref name="weights"/>[0..2]) and SiLU(gate) · up ([3], [4]) on <paramref name="device"/>, with the
+    /// codebook products or the dense fallback weights; returns q, k, v and the FFN product, and the profile labels of the run's launches.
+    /// </summary>
+    private static float[][] Block(WeightInfo[] weights, float[] values, IComputeDevice device, bool codebook, out string[] launches)
+    {
+        var lookup = new Dictionary<string, WeightInfo>();
+        foreach (var w in weights)
+        {
+            lookup[w.Name] = codebook ? w : new WeightInfo { Name = w.Name, Type = w.Type, Shape = w.Shape, Source = w.Source };
+        }
+
+        var b = new GraphBuilder("aqlm-block", name => lookup.GetValueOrDefault(name));
+        long k = weights[0].Shape[1].Fixed;
+        int rows = (int)(values.Length / k);
+        var x = b.Input("x", InputRole.Other, DataType.F32, new Shape(Dim.Sym("T"), k));
+        var h = b.RmsNorm(x, null, 1e-5f);
+        var products = weights.Select(w => codebook ? b.MatMul(h, b.Weight(w.Name)) : b.Emit1("MatMul", [h, b.Weight(w.Name)])).ToArray();
+        Assert.All(products, p => Assert.Equal(codebook ? "CodebookMatMul" : "MatMul", p.Producer!.Op.Name));
+        b.Output("q", products[0]);
+        b.Output("k", products[1]);
+        b.Output("v", products[2]);
+        b.Output("ffn", b.Mul(b.Silu(products[3]), products[4]));
+        var graph = b.Build();
+        using var model = CompiledModel.Compile(graph, new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 260, ContextLength = 260 },
+            DeviceReserveBytes = 0,
+        });
+        model.SetInput(graph.Inputs.Single(v => v.Name == "x"), values.AsSpan());
+        var parameters = new RunParameters();
+        parameters.Symbols["T"] = rows;
+        var profiled = model.Segments.OfType<IProfiledSegment>().ToArray();
+        foreach (var segment in profiled)
+        {
+            segment.Profile = true;
+            segment.ResetProfile();
+        }
+
+        model.Run(parameters);
+        launches = [.. profiled.SelectMany(s => s.ProfileData.Keys)];
+        foreach (var segment in profiled)
+        {
+            segment.Profile = false;
+        }
+
+        string[] names = ["q", "k", "v", "ffn"];
+        var results = new float[names.Length][];
+        for (int i = 0; i < names.Length; i++)
+        {
+            long width = (i < 3 ? weights[i] : weights[3]).Shape[0].Fixed;
+            results[i] = new float[rows * width];
+            model.GetOutput<float>(names[i], results[i]);
+        }
+
+        return results;
+    }
+
     [Fact]
     public void TinyLlamaKeepsTheDensePerplexity()
     {

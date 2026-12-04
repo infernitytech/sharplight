@@ -1,6 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using Sharplight.Architectures.VideoEnhancement;
+using Sharplight.Architectures;
 using Sharplight.Audio;
 using Sharplight.Llm;
 using Sharplight.Models;
@@ -27,12 +27,17 @@ public class RegistrationTests
         Assert.DoesNotContain(services, d => d.ServiceType == typeof(ITaskClientFactory));
     }
 
-    /// <summary><c>AddSharplightArchitectures()</c> adds the built-in adapters and no importers; each declaration is registered once.</summary>
+    /// <summary>
+    /// <c>AddSharplightArchitectures()</c> adds the built-in adapters (SeedVR2 and its <c>IVideoEnhancer</c> factory included, #1338) and no
+    /// importers; each declaration is registered once.
+    /// </summary>
     [Fact]
     public void Architectures_AddNoImporters()
     {
         var services = new ServiceCollection().AddSharplightArchitectures();
         Assert.Contains(services, d => d.ServiceType == typeof(IModelAdapter));
+        Assert.Contains(services, d => d.ImplementationType == typeof(SeedVrAdapter));
+        Assert.Contains(services, d => d.ImplementationType == typeof(SeedVrEnhancerFactory));
         Assert.DoesNotContain(services, d => d.ServiceType == typeof(IModelImporter));
         var auxiliary = services.Where(d => d.ServiceType == typeof(AuxiliaryArchitecture)).Select(d => d.ImplementationInstance).ToList();
         Assert.Equal(auxiliary.Count, auxiliary.Distinct().Count());
@@ -48,17 +53,16 @@ public class RegistrationTests
             o.Vulkan = false;
             o.Audio = false;
             o.Video = false;
-            o.VideoEnhancement = false;
         });
         Assert.DoesNotContain(services, d => d.ServiceType == typeof(IAudioDeviceProvider));
-        Assert.DoesNotContain(services, d => d.ImplementationType == typeof(SeedVrAdapter));
+        Assert.Contains(services, d => d.ImplementationType == typeof(SeedVrAdapter));
         using var provider = services.BuildServiceProvider();
         Assert.Equal(["cpu"], provider.GetServices<IExecutionProvider>().Select(p => p.Name));
         Assert.Equal("WavAudioFileDecoder", provider.GetRequiredService<IAudioFileDecoder>().GetType().Name);
         Assert.NotNull(provider.GetRequiredService<ModelLoader>());
     }
 
-    /// <summary>The defaults include the native audio services and the video-enhancement architectures.</summary>
+    /// <summary>The defaults include the native audio services and the built-in architectures (SeedVR2 video enhancement included, #1338).</summary>
     [Fact]
     public void AddSharplight_DefaultsIncludeEverything()
     {

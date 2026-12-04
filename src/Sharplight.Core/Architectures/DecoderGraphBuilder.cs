@@ -36,12 +36,15 @@ internal sealed partial class DecoderGraphBuilder
     private bool _lookaheadSlidingOnly;                           // ... and only the sliding-window layers take it (Gemma 4)
     private bool _lookaheadBlock;                                 // ... and a block's rows see the whole block beyond a window (PaliGemma)
     private Value? _lookahead;                                    // its value (i32 [A]) once declared
+    private Value? _prunedLookahead;                              // ... and that of the pruned rows (i32 [PA], #1326)
     private Value? _valueEmbeddings;                              // while a graph with token inputs is built: value_embedding rows [T, KvH·D]
     private readonly int[] _kvExports;                            // layers whose keys and values the decode graphs export (a shared-KV drafter's)
     private Dictionary<int, (Value K, Value V)>? _kvExportValues; // while a trunk graph is built: the exported keys and values by layer
     private Dictionary<int, (Value K, Value V)>? _suppliedKv;     // while a shared-KV draft graph is built: keys and values from the input, by slot
     private readonly (StateDefinition Key, StateDefinition Value)? _routerCache; // token-activated adapter routing (AdapterRouter): its KV cache
     private Value? _adapterSlots;                                 // while a graph with adapter routing is built: every row's adapter slot, i32 [T, 1]
+    private (int Layer, Value Rows, Value Positions)? _prune;     // while the token decode graph is built: where it prunes rows (#1317)
+    private bool _pruned;                                         // ... and the layers being built compute only the pruned rows
     private string _pooling = "last";
     private bool _normalize = true;
 
@@ -219,6 +222,11 @@ internal sealed partial class DecoderGraphBuilder
                 packed[WellKnown.SparseEmbedGraph] = BuildPackedSparse();
             }
 
+            if (GlinerSpanHead.IsPresent(_src))
+            {
+                packed[WellKnown.ExtractEntitiesGraph] = BuildPackedEntities();
+            }
+
             if (IsDiffusion)
             {
                 packed[WellKnown.DenoiseGraph] = BuildDenoise();
@@ -344,6 +352,7 @@ internal sealed partial class DecoderGraphBuilder
             _lookaheadBlock = false;
             _scaleMedia = false;
             _lookahead = null;
+            _prunedLookahead = null;
         }
     }
 
@@ -390,7 +399,24 @@ internal sealed partial class DecoderGraphBuilder
         _tapValues = _taps.Length > 0 ? [] : null;
         _kvExportValues = _kvExports.Length > 0 ? [] : null;
         _keyIndexerPool = null;
-        x = Layers(b, x, positions, FrequencyFactors(b), perLayer, rowSpans: null, deepstack);
+        int pruneAt = name is WellKnown.DecodeGraph or WellKnown.DecodeMultimodalGraph ? PruneLayer(b) : -1;
+        if (pruneAt > 0)
+        {
+            var P = Dim.Sym(WellKnown.PrunedSymbol);
+            _prune = (pruneAt, b.Input("pruned_rows", InputRole.PrunedRows, DataType.I32, new Shape(P)),
+                b.Input("pruned_positions", InputRole.PrunedPositions, DataType.I32, new Shape(P, _hp.PositionAxes)));
+        }
+
+        try
+        {
+            x = Layers(b, x, positions, FrequencyFactors(b), perLayer, rowSpans: null, deepstack);
+        }
+        finally
+        {
+            _prune = null;
+            _pruned = false;
+        }
+
         _keyIndexerPool = null;
         if (_tapValues is not null)
         {
@@ -605,6 +631,20 @@ internal sealed partial class DecoderGraphBuilder
         return b.Build();
     }
 
+    // The extract_entities graph of a GLiNER model on a bidirectional encoder (ModernBERT / Ettin backbones): the packed layers, the output norm, the span head.
+    private ComputeGraph BuildPackedEntities()
+    {
+        var b = new GraphBuilder(WellKnown.ExtractEntitiesGraph, _src.Weight);
+        var inp = PackedSequences.Declare(b, tokenTypes: false);
+        var x = PackedLayers(b, inp);
+        using (b.Group("output"))
+        {
+            GlinerSpanHead.Output(b, _src, OutputNorm(b, x));
+        }
+
+        return b.Build();
+    }
+
     // The sparse_embed graph of a bidirectional encoder with a masked-LM head (SPLADE on ModernBERT): the packed layers, the output norm, the head.
     private ComputeGraph BuildPackedSparse()
     {
@@ -706,6 +746,40 @@ internal sealed partial class DecoderGraphBuilder
         return SuppressedLogits.Apply(b, logits, checked((int)head.Shape[0].Fixed), _hp.SuppressedTokenRanges);
     }
 
+    /// <summary>
+    /// The first layer of the token decode graph from which no layer writes state, or -1 (#1317). Gemma 4's (and Gemma 3n's) last layers read
+    /// the KV caches of earlier layers and write none, so their rows only matter where an output is read: the graph computes them for the
+    /// <see cref="InputRole.PrunedRows"/> only (llama.cpp's <c>prune_shared</c>; E4B's 18 of 42 layers). Not for graphs that export layer inputs,
+    /// keys or hidden states of a draft head, nor for layers that read per-row inputs other than the positions, per-layer inputs and, in the
+    /// multimodal graph (#1326), the DeepStack blocks, the media weight-set mask (both gathered) and the attention lookahead (the
+    /// <see cref="InputRole.PrunedAttentionLookahead"/>; not with <c>lookahead_block</c>, whose rows also need the entries of earlier rows).
+    /// <c>SHARPLIGHT_PRUNE_ROWS=0</c> turns it off.
+    /// </summary>
+    private int PruneLayer(GraphBuilder b)
+    {
+        if (!Llm.DiagnosticSwitches.PruneRows || !_hp.Causal || _hp.Cycles is not null || _hp.LogicalLayers != _hp.NLayer || _hp.DenseConnections is not null
+            || _taps.Length > 0 || _kvExports.Length > 0 || _draft is not null || _routerCache is not null || _keyIndexer is not null || _blockIndexer is not null
+            || _suppliedKv is not null || _src.Weight(ValueEmbeddingWeight) is not null || (_lookaheadInput && _lookaheadBlock))
+        {
+            return -1;
+        }
+
+        int first = _hp.NLayer;
+        while (first > 0 && ReadsOnly(first - 1))
+        {
+            first--;
+        }
+
+        return first < _hp.NLayer ? first : -1;
+
+        bool ReadsOnly(int il)
+        {
+            string p = $"layers.{il}.";
+            return _hp.KvSourceOf(il) != il && b.HasWeight(p + "attention.q.weight") && !b.HasWeight(p + "embedding_skip.weight")
+                && !b.HasWeight(p + "attention.value_residual.weight") && !b.HasWeight(p + "attention.exclusive.weight");
+        }
+    }
+
     // The transformer layers; rowSpans selects packed-sequence attention (no KV cache) instead of cached attention. With layer loops
     // (layer_loops) the physical layers run several times, each pass with KV caches of its own, optionally separated by the output norm.
     // deepstack: [T, H·K] blocks added to the hidden state after the first K layers (Qwen3-VL DeepStack).
@@ -737,6 +811,18 @@ internal sealed partial class DecoderGraphBuilder
             using var _ = b.Group($"layers.{logical}");
             string p = $"layers.{il}.";
             var slot = new LayerSlot(il, logical);
+            if (_prune is { } prune && logical == prune.Layer)
+            {
+                // From here on no layer writes state: only the pruned rows (the output rows, each run's suffix from its first output row) matter.
+                x = b.Gather(x, prune.Rows, "pruned_rows");
+                positions = prune.Positions;
+                perLayer = perLayer is null ? null : b.Gather(perLayer, prune.Rows, "pruned_per_layer");
+                // The multimodal graph's per-row inputs of the later layers (#1326): DeepStack blocks still to add, the media weight-set mask.
+                deepstack = deepstack is not null && logical < deepstackLayers ? b.Gather(deepstack, prune.Rows, "pruned_deepstack") : deepstack;
+                _mediaMask = _mediaMask is null ? null : b.Gather(_mediaMask, prune.Rows, "pruned_media_mask");
+                _pruned = true;
+            }
+
             _tapValues?.TryAdd(logical, x);
             if (streams > 0)
             {

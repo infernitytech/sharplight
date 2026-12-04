@@ -228,6 +228,15 @@ internal sealed class SlangCompiler : IDisposable
         string source = text.ToString();
         string key = CacheKey(KernelLibrary.Digest(source), entryPoint, target, new Dictionary<string, string>(), translator.Id);
         string ckey = KernelKeyPrefix + key;
+        string? dumpPath = null;
+        if (DiagnosticSwitches.DumpKernelsDirectory is { } dumpDirectory)
+        {
+            // The CUDA C++ source with its headers and macros (#1274), then the code it compiled to next to it.
+            Directory.CreateDirectory(dumpDirectory);
+            dumpPath = Path.Combine(dumpDirectory, $"{Path.GetFileNameWithoutExtension(file)}_{entryPoint}_{key[..12]}");
+            File.WriteAllText(dumpPath + ".cu", source);
+        }
+
         var kernel = GetOrQueue(key, () => new CompiledKernel(file, entryPoint, target, key), cancellationToken, fresh =>
         {
             if (cache is not null && cache.TryGet(ckey, out var stored))
@@ -238,6 +247,11 @@ internal sealed class SlangCompiler : IDisposable
 
             Enqueue(fresh, () => fresh.Complete(translator.Translate(file, entryPoint, Encoding.UTF8.GetBytes(source))));
         });
+
+        if (dumpPath is not null)
+        {
+            kernel.WhenReady(code => File.WriteAllBytes(dumpPath + ".cu.txt", code));
+        }
 
         if (cache is not null && !cache.TryGet(ckey, out _))
         {
@@ -257,8 +271,8 @@ internal sealed class SlangCompiler : IDisposable
     /// Start of the header line of a CUDA C++ kernel whose parameters end in tensor maps (<c>CUtensorMap</c>, 64-byte aligned after the
     /// 32-bit scalars), followed by one description per map, separated by <c>;</c>: the index of the pointer argument it covers, the
     /// rank, the dimensions innermost first, the byte strides of the outer dimensions and the box, each a comma-separated list
-    /// (<c>// sharplight-tensormaps: 0 2 4096,2048 4224 128,128</c>), and optionally <c>0</c> for unswizzled boxes. Elements are bytes;
-    /// by default the copies swizzle 128-byte rows. The translator keeps the line in front of the PTX after the shared memory line.
+    /// (<c>// sharplight-tensormaps: 0 2 4096,2048 4224 128,128</c>), and optionally the swizzle span: <c>0</c> for unswizzled boxes,
+    /// <c>64</c> or <c>128</c> (the default) bytes. Elements are bytes. The translator keeps the line in front of the PTX after the shared memory line.
     /// </summary>
     public const string CudaTensorMapsHeader = "// sharplight-tensormaps: ";
 
@@ -440,10 +454,15 @@ internal sealed class SlangCompiler : IDisposable
 
     /// <summary>
     /// Macros naming the code generation target, for the kernels with target-specific forms: <c>SL_TARGET_CUDA</c> for CUDA C++ (the
-    /// cooperative-matrix fragments of <c>cuda_mma.slang</c>). The target is part of every cache key, so they are not.
+    /// cooperative-matrix fragments of <c>cuda_mma.slang</c>), <c>SL_TARGET_METAL</c> for MSL (the IQ4 codebook lookup of
+    /// <c>common.slang</c>, #1299). The target is part of every cache key, so they are not.
     /// </summary>
-    private static IEnumerable<KeyValuePair<string, string>> TargetMacros(ShaderTarget target)
-        => target == ShaderTarget.CudaSource ? [new KeyValuePair<string, string>("SL_TARGET_CUDA", "1")] : [];
+    private static IEnumerable<KeyValuePair<string, string>> TargetMacros(ShaderTarget target) => target switch
+    {
+        ShaderTarget.CudaSource => [new KeyValuePair<string, string>("SL_TARGET_CUDA", "1")],
+        ShaderTarget.Metal => [new KeyValuePair<string, string>("SL_TARGET_METAL", "1")],
+        _ => [],
+    };
 
     private static string FormatMacros(IReadOnlyDictionary<string, string> m) => string.Join(" ", m.Select(kv => $"{kv.Key}={kv.Value}"));
 

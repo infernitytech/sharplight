@@ -37,7 +37,7 @@ wait "$pid" || status=$?
 
 echo "CUDA / NVIDIA libraries the process mapped:"
 grep -E 'lib(cuda|nvrtc|nvidia-ptxjit|nvidia-gpucomp|nvidia-nvvm|cudart|cublas)' "$maps" | sort -u | sed 's/^/  /'
-if grep -E '^/usr/local/cuda|/targets/x86_64-linux/|/compat/' "$maps" | grep -q .; then
+if grep -qE '^/usr/local/cuda|/targets/x86_64-linux/|/compat/' "$maps"; then
     echo "FAIL: a CUDA toolkit library was loaded"
     exit 1
 fi

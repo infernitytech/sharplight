@@ -39,6 +39,13 @@ public sealed class WeightInfo
     /// shape; reshapes, slices, stacks and concatenations drop it (they read the dense bytes).
     /// </summary>
     internal CodebookWeight? Codebook { get; init; }
+    /// <summary>
+    /// For the integer block types with a zero point (<see cref="DataType.Q4Z_G32"/>, <see cref="DataType.Q8Z_G32"/>, ...): every block's zero
+    /// point is the midpoint code 2^(bits-1) (8, 128), as symmetric checkpoints store them (compressed-tensors without a zero point, GPTQ
+    /// <c>sym</c>). A backend may then keep the codes as <see cref="DataType.Q4_0"/> / <see cref="DataType.Q8_0"/> blocks, the same values without
+    /// the zero point's bytes (Metal, #1314). Kept by renames, row slices and joins of parts that all have it; not stored in packages.
+    /// </summary>
+    internal bool SymmetricZero { get; init; }
     /// <summary>Size of the tensor in bytes, from <see cref="Type"/> and <see cref="Shape"/>.</summary>
     public long ByteSize => Type.ByteSize(Shape.Elements());
     /// <inheritdoc/>
@@ -76,7 +83,7 @@ public sealed class WeightInfo
         return new()
         {
             Name = name, Type = Type, Shape = s, Source = Source, InputOrder = InputOrder, ScaleRowBlock = ViewScaleRowBlock(s), Activations = Activations,
-            Codebook = s.Equals(Shape) ? Codebook : null,
+            Codebook = s.Equals(Shape) ? Codebook : null, SymmetricZero = SymmetricZero,
         };
     }
 
@@ -85,6 +92,7 @@ public sealed class WeightInfo
         => new()
         {
             Name = Name, Type = Type, Shape = Shape, Source = Source, InputOrder = InputOrder, ScaleRowBlock = scaleRowBlock, Activations = activations, Codebook = Codebook,
+            SymmetricZero = SymmetricZero,
         };
 
     /// <summary><see cref="ScaleRowBlock"/> of a view of this tensor as <paramref name="shape"/> (the same elements, row-major).</summary>
@@ -137,6 +145,7 @@ public sealed class WeightInfo
             // Slices of a stack keep whole matrices; slices of a matrix keep the groups where they start on one.
             ScaleRowBlock = Shape.Rank > 2 || (ScaleRowBlock > 0 && firstRow % ScaleRowBlock == 0) ? ScaleRowBlock : 0,
             Activations = Activations,
+            SymmetricZero = SymmetricZero,
         };
     }
 
@@ -170,6 +179,7 @@ public sealed class WeightInfo
             InputOrder = CommonInputOrder(name, parts),
             ScaleRowBlock = first.Shape.Rank >= 2 ? CommonScaleRowBlock(parts, _ => true) : 0,
             Activations = CommonActivations(parts),
+            SymmetricZero = parts.All(w => w.SymmetricZero),
         };
     }
 
@@ -208,6 +218,7 @@ public sealed class WeightInfo
             // Matrices joined by rows keep the groups where every part holds whole groups; stacks joined by matrices keep them.
             ScaleRowBlock = CommonScaleRowBlock(parts, w => w.Shape.Rank > 2 || w.Shape[0].Fixed % w.ScaleRowBlock == 0),
             Activations = CommonActivations(parts),
+            SymmetricZero = parts.All(w => w.SymmetricZero),
         };
     }
 

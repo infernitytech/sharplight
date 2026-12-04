@@ -53,6 +53,71 @@ public sealed class RecurrentFormInvarianceTests
         Check(tg.B.Build(), (n, seed) => Random(n, seed, 0.1f, (q, hk * dk), (k, hk * dk), (v, hv * dv), (g, hv), (beta, hv)));
     }
 
+    /// <summary>
+    /// A gated delta rule read only by a per-head gated RmsNorm that writes an fp8 projection's E4M3 rows (#1229): every form stores the
+    /// rule's output as bf16 from the same step size on, so the forms still agree bit for bit.
+    /// </summary>
+    [Fact]
+    public void GatedDeltaRuleIntoFp8GatedNorm()
+    {
+        Gpu.Require();
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(Sharplight.Runtime.DeviceFeatures.MatrixFp8), "The device has no fp8 matrices.");
+        const int Hk = 1, Hv = 2, Dk = 128, Dv = 128;
+        var tg = new TG();
+        var b = tg.B;
+        var t = TG.T;
+        var q = tg.InF("q", t, Hk, Dk);
+        var k = tg.InF("k", t, Hk, Dk);
+        var v = tg.InF("v", t, Hv, Dv);
+        var g = tg.InF("g", t, Hv);
+        var beta = tg.InF("beta", t, Hv);
+        var z = tg.InF("z", t, Hv * Dv);
+        var st = tg.State("st", DataType.F32, StateKind.Recurrent, Hv, Dv, Dk);
+        var o = b.Emit("GatedDeltaRule", [b.L2Norm(q, 1e-6f), b.L2Norm(k, 1e-6f), v, g, beta, st], Attributes.From(("scale", 1f / MathF.Sqrt(Dk))), writes: [st])[0];
+        var gated = b.Mul(b.RmsNorm(o, tg.RandW("nw", DataType.F32, 1f, Dv), 1e-6f), b.Silu(b.Reshape(z, 0, Hv, Dv)));
+        var w = tg.W("wo", DataType.F8E4M3_B128, new Shape(256, Hv * Dv), Rnd.WeightBytes(DataType.F8E4M3_B128, 256L * Hv * Dv, 61, 0.05f));
+        b.Output("y", b.MatMul(b.Reshape(gated, 0, (long)Hv * Dv), w));
+        Check(b.Build(), (n, seed) => Random(n, seed, 0.1f, (q, Hk * Dk), (k, Hk * Dk), (v, Hv * Dv), (g, Hv), (beta, Hv), (z, Hv * Dv)));
+    }
+
+    /// <summary>
+    /// A gated DeltaNet mixer (conv over q / k / v channels, q / k / v views, L2 norms, the rule) under
+    /// <see cref="Sharplight.Runtime.MatrixPrecision.Reduced"/> (#1248): every form's conv stores v as bf16 from the same step size on and
+    /// every form's rule loads it so (the single form with the conv's q / k planes, the rollback form without), so the forms agree bit for bit.
+    /// With <paramref name="projected"/>, x is the product of an fp8 in-projection (#1305): on the CUDA FP8 GEMM of Ada it stores x as bf16
+    /// from its native tiles' rows on, and every form's conv kernels load it so.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ConvIntoGatedDeltaRuleReduced(bool projected)
+    {
+        const int Hk = 2, Hv = 2, Dk = 128, Dv = 128, Taps = 4, Hidden = 512;
+        int keyWidth = Hk * Dk, channels = (2 * keyWidth) + (Hv * Dv);
+        var tg = new TG();
+        var b = tg.B;
+        var t = TG.T;
+        var input = tg.InF(projected ? "h" : "x", t, projected ? Hidden : channels);
+        var x = projected
+            ? b.MatMul(input, tg.W("wqkv", DataType.F8E4M3_B128, new Shape(channels, Hidden), Rnd.WeightBytes(DataType.F8E4M3_B128, (long)channels * Hidden, 71, 0.05f)))
+            : input;
+        var g = tg.InF("g", t, Hv);
+        var beta = tg.InF("beta", t, Hv);
+        var cs = tg.State("cs", DataType.F32, StateKind.Recurrent, Taps - 1, channels);
+        var st = tg.State("st", DataType.F32, StateKind.Recurrent, Hv, Dv, Dk);
+        var mixed = b.Emit("CausalConv1d", [x, tg.RandW("cw", DataType.F32, 1f, channels, Taps), cs], Attributes.From(("activation", "silu")), writes: [cs])[0];
+        var q = b.L2Norm(b.Reshape(b.Slice(mixed, 1, 0, keyWidth), 0, Hk, Dk), 1e-6f);
+        var k = b.L2Norm(b.Reshape(b.Slice(mixed, 1, keyWidth, keyWidth), 0, Hk, Dk), 1e-6f);
+        var v = b.Reshape(b.Slice(mixed, 1, 2L * keyWidth, (long)Hv * Dv), 0, Hv, Dv);
+        b.Output("y", b.Emit("GatedDeltaRule", [q, k, v, g, beta, st], Attributes.From(("scale", 1f / MathF.Sqrt(Dk))), writes: [st])[0]);
+        Check(b.Build(), (n, seed) =>
+        [
+            (input, Rnd.F((long)n * (projected ? Hidden : channels), seed)),
+            (g, Rnd.F((long)n * Hv, seed + 1).Select(e => -Math.Abs(e) * 0.1f).ToArray()),
+            (beta, Rnd.F((long)n * Hv, seed + 2).Select(Math.Abs).ToArray()),
+        ], allowReducedPrecision: true);
+    }
+
     /// <summary>The selective scans and RWKV recurrences of <see cref="RecurrentState16Tests"/>.</summary>
     [Theory]
     [InlineData("SelectiveScan", "f32")]
@@ -69,7 +134,7 @@ public sealed class RecurrentFormInvarianceTests
     private static (Value V, Array Data)[] Random(int rows, int seed, float scale, params (Value V, int Width)[] inputs)
         => [.. inputs.Select((x, i) => (x.V, (Array)Rnd.F((long)rows * x.Width, seed + i, scale)))];
 
-    private static void Check(ComputeGraph single, Func<int, int, (Value V, Array Data)[]> inputs)
+    private static void Check(ComputeGraph single, Func<int, int, (Value V, Array Data)[]> inputs, bool allowReducedPrecision = false)
     {
         Gpu.Require();
         Assert.Equal(Run(single, null), Run(MultiSequence.Transform(single, 1).Graph, false));
@@ -99,7 +164,7 @@ public sealed class RecurrentFormInvarianceTests
                 first += n;
             }
 
-            return [.. Diff.RunVulkan(g, steps, maxTokens: 128).SelectMany(x => x)];
+            return [.. Diff.RunVulkan(g, steps, maxTokens: 128, allowReducedPrecision: allowReducedPrecision).SelectMany(x => x)];
         }
     }
 }

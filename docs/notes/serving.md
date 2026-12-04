@@ -1,7 +1,7 @@
 # Serving, scheduling and runtime threading
 
 Agent notes moved from CLAUDE.md (#1065). Engine lanes, segment workers, multi-node RDMA, batch-decoder sizing, step buckets, load-time threading, cancellation, the vLLM comparison. User-facing docs: docs/hosting.md, docs/serving-multitenant.md, docs/multinode.md, docs/kv-cache.md.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - Segment workers (#57, benchmarks §214): `WorkerSession` runs each compiled segment's requests in order on a lane (thread) of its own,
   compilations on lane 0; abort numbers are global, per-lane reply / scratch buffers. A CUDA segment waits for another's pending execution
@@ -31,7 +31,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   (`MODELS` = table names or `name=checkpoint-dir` pairs, `VLLM_ARGS` / `VLLM_SERVE_ARGS` / `SL_SERVE_ARGS`, `CONCS`, `PMON_GPU`); compare within one gated hold, never across days.
   #1021 (§333 = the re-measured points, follow-ups #1106-#1110): the NVFP4 checkpoints are in `~/models/hfsnap/{Qwen3-8B-FP4,Qwen3-8B-NVFP4,Qwen3-30B-A3B-NVFP4}`;
   vLLM runs them with `--linear-backend cutlass --moe-backend cutlass` (FlashInfer's FP4 JIT fails), the ModelOpt one also with `JIT_MODELS=<name>` (its FP8-KV
-  attention is JIT-compiled). fedora-blackwell is a desktop shared with other agents: ~27 GB of the GPU is taken (vLLM `--gpu-memory-utilization 0.6`), its
+  attention is JIT-compiled). FlashInfer's JIT (its CUTLASS FP4 GEMM, xqa attention) builds on fedora-blackwell with `CUDA_HOME=~/.local/cuda-13.2`, that
+  `bin` and the venv's `bin` on `PATH`, `NVCC_CCBIN=/usr/bin/g++-15 CXX=/usr/bin/g++-15 CC=/usr/bin/gcc-15` (CUDA 13.2 rejects gcc 16) and `MAX_JOBS=6` (the
+  default parallel build ran out of memory) (#1329, §393). fedora-blackwell is a desktop shared with other agents: ~27 GB of the GPU is taken (vLLM `--gpu-memory-utilization 0.6`), its
   load average sits at 9-14 (`MAX_LOAD=16`), and an agent's leftover `llama-server` makes `s16_serve.sh` refuse to start (rc=2; the queue moves on).
   Per-kernel profiles of both engines: `bench/results/s1021/profile.sh` (vLLM without FlashInfer's sampler, like `s16_serve.sh`); `bench/s1021_summarize.py`
   pools the serving rounds of several passes. Replace non-engine process names in `*.pmon.txt` / `*.gpu.txt` before committing (the desktop's apps show up).
@@ -39,12 +41,18 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   batch routes to few experts and decode gets cheaper. A kernel change that moves prefill numerics can move Qwen3-30B-A3B at 16 streams by ±15 %
   through the text alone. Check `out_distinct_chunks_mean` in the loadgen JSON before blaming main. Pin MoE kernel claims on BatchBench steps
   (`--text`, `--mixed`, `--engine N --engine-profile`) or on `NATURAL=1` serves. A/B builds by alternating them, never against an old day's number.
-  9031898e6dc8 (RTX 5090, #1023) has vLLM 0.34 in `~/.venvs/vllm` (FlashInfer kernels from `vllm download-kernels`: no nvcc / ninja there), .NET 11 in
+  9031898e6dc8 (RTX 5090, #1023) has vLLM 0.34 in `~/.venvs/vllm` (FlashInfer kernels from `vllm download-kernels`; JIT-built FlashInfer modules such as the xqa decode attention need the venv's `bin/ninja` and `/usr/local/cuda/bin/nvcc` (13.2) on PATH, else vLLM fails or, with a forced `TRITON_ATTN`, runs 10-20 % slower, #1251), .NET 11 in
   `~/.dotnet` (`PATH` + `DOTNET_ROOT`), Qwen3-8B-FP8 / nvidia/Qwen3-8B-FP4 in `~/models/hfsnap`, wikitext-2 in `~/data/wikitext2_test.txt`; its host load
   average is ~30 from other containers, so run the gate with `MAX_LOAD=200`. `sharplight serve` needs `--max-queue` above the stream count beyond 64.
 - KV cache type from the checkpoint (#1023, docs/kv-cache.md 2.4): `general.kv_cache_quantization` (`fp8` from ModelOpt `kv_cache_quant_algo` /
   compressed-tensors `kv_cache_scheme`) makes `ArchitectureCatalog.WithCheckpointKvCache` build `f8e4m3_b32` caches when the load sets no type
   (`AdapterOptions.RequireKvCacheType` false). Front ends must pass null, not "f16", for "the model's default" (CLI `--kv-type` has no default value now).
+  ITL tail (#1024, §349): in the closed loop vLLM's p99 is low because it prefills a whole wave (8,192-row steps) and its streams stay in
+  step; judge scheduling changes on both the closed loop and Poisson arrivals (`RATES`), `bench/results/s349/sweep.sh` + `pareto.py`.
+  `EngineOptions.MaxInterTokenLatency` (`InferenceEngine.LatencyBound`) caps steps on `_cost` / `_tiles` predictions; it must stay off by
+  default (closed-loop throughput at 64 streams -11 to -20 %).
+  Default wave policy (#1138, §350): kept; the closed-loop p99 of `base` counts prompt-bearing gaps per stream (6-8 per 128 tokens), the whole-wave
+  settings trade it for TTFT. Serving A/Bs need the host-load gate on (`MAX_LOAD` <= ~8 on fedora-blackwell): §349's 6 % `base` gap was host load.
 
 - Batch decoders fit themselves to the device (#210, benchmarks §154, docs/kv-cache.md "Defaults and sizing"): without a fallback,
   `CreateBatchDecoder` shrinks a default-sized paged pool, then halves its rows per step below `LlmModel.BatchTokens` (≥ 128) until

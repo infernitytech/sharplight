@@ -101,12 +101,12 @@ for abi in "${abis[@]}"; do
 
     # Checks: the ABI's machine, bionic's system libraries only (no libc++_shared, no glibc), no symbol versions bionic lacks.
     for f in "$dest"/*.so; do
-        "$llvm/llvm-readelf" -h "$f" | grep -q "Machine:.*$machine" || { echo "build-slang: $f is not $machine" >&2; exit 1; }
+        "$llvm/llvm-readelf" -h "$f" | grep -c "Machine:.*$machine" > /dev/null || { echo "build-slang: $f is not $machine" >&2; exit 1; }
         needed=$("$llvm/llvm-readelf" -d "$f" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort | tr '\n' ' ')
         for n in $needed; do
             [[ "$n" =~ ^lib(c|m|dl|log)\.so$ ]] || { echo "build-slang: $f needs $n (only libc / libm / libdl / liblog)" >&2; exit 1; }
         done
-        if "$llvm/llvm-readelf" -V "$f" | grep -q GLIBC; then echo "build-slang: $f references glibc symbol versions" >&2; exit 1; fi
+        if "$llvm/llvm-readelf" -V "$f" | grep -c GLIBC_ > /dev/null; then echo "build-slang: $f references glibc symbol versions" >&2; exit 1; fi
         echo "$rid/$(basename "$f"): $(stat -c %s "$f") bytes, gzip $(gzip -9c "$f" | wc -c), needs $needed"
     done
 done

@@ -1,7 +1,7 @@
 # Studio notes
 
 Agent notes moved from CLAUDE.md (#1065). Sharplight.Studio and its tests. User-facing docs: docs/studio.md, docs/studio-published-test.md.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - Sharplight.Studio.Tests (#762): Avalonia's headless session runs one UI action at a time, so the window tests of all collections queue on one thread:
   a full run is ~5.5 min on the Mac mini with minutes of near-0 % CPU and no output (not a hang; `-longRunning 60` shows what is running).
@@ -12,3 +12,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `~/.config/opencode/opencode.json` key by key (Codex with `wire_api = "responses"`, served by `/v1/responses`, #1007) and resets them from `coding-tools.json` (at exit / next start). Tests must build `CodingToolsService`
   on a temporary home (`TestServices.CodingTools` does); never `ForCurrentUser` in a test. Its model dropdown (#1066) lists `ILoadedModel`s with `ModelCapabilities.Tools` and
   `ContextLength >= CodingTool.MinimumContextLength` (32,768); tests add such models with `CodingToolsTests.CodingModel`.
+
+- Third-party credits (#1243, `Models/ThirdPartyCredits.cs`, *Settings > Data and about*): a new NuGet package Studio ships (directly or through an engine
+  project) needs an entry with its package id, or `StudioCreditsTests.EveryPackageStudioShips_IsCredited` fails; native libraries (third_party/, FFmpeg,
+  Slang, NVIDIA redistributables) are listed by hand, keep them in step with the THIRD-PARTY-NOTICES.md files.

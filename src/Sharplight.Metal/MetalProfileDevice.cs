@@ -36,6 +36,9 @@ internal sealed class MetalProfileDevice : IComputeDevice
             Features = new HashSet<string>(profile.Features, StringComparer.OrdinalIgnoreCase),
             SubmissionBudgetMs = profile.SubmissionBudgetMs,
             ConcurrentWorkgroups = profile.ConcurrentWorkgroups,
+            // As the live device reports it, so a package precompiled for this profile sizes its passes like the load on the Mac (#1262).
+            PreferredPrefillRows = MetalDeviceProperties.PreferredPrefillRowsOf(profile.Kind),
+            PlacementReserveBytes = MetalDeviceProperties.PlacementReserveBytesOf(profile.Kind),
             Capabilities = profile.Properties,
         };
         EnabledFeatures = DeviceFeatures.Effective(Info.Features, options.DisabledFeatures);

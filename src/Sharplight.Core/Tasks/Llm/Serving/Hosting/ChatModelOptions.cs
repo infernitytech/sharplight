@@ -1,4 +1,5 @@
 using Sharplight.Llm.Serving.Chat;
+using Sharplight.Models;
 using Sharplight.Runtime;
 
 namespace Sharplight.Llm.Serving.Hosting;
@@ -38,6 +39,13 @@ public sealed class ChatModelOptions
     /// <see cref="RgbImage"/>, with the audio tower loaded beside the decoder. Off: audio parts are rejected.
     /// </summary>
     public bool AudioInput { get; set; } = true;
+    /// <summary>
+    /// Speak answers in the model's own voice when its speech models lie beside it (default on; MiniCPM-o 4.5's TTS GGUF and token2wav set,
+    /// <see cref="ModelImporterCatalog.FindPairedModels"/>): they load on the first spoken answer, on the model's first device (its fallback
+    /// device when that has no room left by then), and their memory is part of what the host admits the model with. Off: the paired models
+    /// are not looked for and take no memory. Ignored when <see cref="ModelServiceOptions.SpeechOutput"/> is set.
+    /// </summary>
+    public bool OwnVoice { get; set; } = true;
     /// <summary>
     /// Decode micro-batches: scheduler lanes of the model's engine, each with its own decoder over <c>Slots / MicroBatches</c> slots (and its
     /// share of the paged KV cache), stepping as soon as its previous step returned.
@@ -89,6 +97,13 @@ public sealed class ChatModelOptions
     public EngineOptions Engine { get; set; } = new();
     /// <summary>Name reported by the API is the registration name; the other settings (chat template override, tool formats, default max tokens) apply.</summary>
     public ModelServiceOptions Service { get; set; } = new();
+
+    /// <summary>
+    /// Where the model's own voice (MiniCPM-o 4.5's speech models found beside it, <see cref="ModelServiceOptions.SpeechOutput"/>) saves the voices it takes from
+    /// recordings (<see cref="IChatSpeechOutput.CreateVoiceAsync"/>) and finds saved ones by name; <see langword="null"/> (default) keeps them in memory.
+    /// Hosting sets the application's library (<c>StorageLayout</c>'s <c>voices</c> folder, shared with Studio).
+    /// </summary>
+    public Speech.VoiceLibrary? VoiceLibrary { get; set; }
     /// <summary>
     /// N-gram (prompt lookup) speculation: draft tokens per step copied from the sequence's own context where its last tokens occurred before,
     /// verified by the model in one pass; 0 (default) for none. Used for models without a draft head, or when <see cref="MtpDraftTokens"/> is 0.

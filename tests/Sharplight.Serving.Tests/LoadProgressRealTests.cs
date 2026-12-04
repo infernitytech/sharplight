@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Sharplight.Cpu;
 using Sharplight.Cuda;
 using Sharplight.Llm;
+using Sharplight.Metal;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
 using Sharplight.Vulkan;
@@ -99,23 +100,31 @@ public class LoadProgressRealTests
 
     /// <summary>
     /// A cancel while the GPU's kernels compile (#647, customer item 11: a 0.3.3 load ran on for 8.5 s) ends the load within a few seconds. The
-    /// elapsed times are printed; run with <c>SHARPLIGHT_COMPILATION_CACHE=off</c> (and <c>CUDA_CACHE_DISABLE=1</c>) for a cold compile. Vulkan,
-    /// or CUDA with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c>.
+    /// elapsed times are printed; run with <c>SHARPLIGHT_COMPILATION_CACHE=off</c> (and <c>CUDA_CACHE_DISABLE=1</c>) for a cold compile. Vulkan
+    /// by default, CUDA or Metal with <c>SHARPLIGHT_TEST_PROVIDER=cuda|metal</c> (#694). Two cancel points: the first kernel compile report
+    /// that has done some work, and half-way through the device (pipeline / module) compiles of the first segment.
     /// </summary>
-    [Fact]
-    public void CancelDuringKernelCompile_EndsTheLoadPromptly()
+    [Theory]
+    [InlineData(LoadStage.Compiling, 0.0)]
+    [InlineData(LoadStage.DeviceCompiling, 0.5)]
+    public void CancelDuringKernelCompile_EndsTheLoadPromptly(LoadStage cancelStage, double cancelFraction)
     {
         Assert.SkipUnless(File.Exists(ModelPath), "model not found: " + ModelPath);
-        IExecutionProvider provider = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == CudaProvider.ProviderName
-            ? new CudaProvider()
-            : new VulkanProvider();
+        IExecutionProvider provider = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() switch
+        {
+            CudaProvider.ProviderName => new CudaProvider(),
+            MetalProvider.ProviderName => new MetalProvider(),
+            _ => new VulkanProvider(),
+        };
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, $"{provider.Name} is not available");
-        var info = provider.GetDevices().FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu);
-        Assert.SkipWhen(info is null, $"no discrete {provider.Name} device");
+        // A discrete GPU, else an integrated one (Apple silicon); never Vulkan's llvmpipe.
+        var devices = provider.GetDevices();
+        var info = devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices.FirstOrDefault(d => d.Kind == DeviceKind.IntegratedGpu);
+        Assert.SkipWhen(info is null, $"no {provider.Name} GPU");
         using var device = provider.OpenDevice(info!);
         using var cts = new CancellationTokenSource();
         var clock = Stopwatch.StartNew();
-        var progress = new CancelAtCompile(cts, clock);
+        var progress = new CancelAtCompile(cts, clock, cancelStage, cancelFraction);
         var error = Assert.ThrowsAny<OperationCanceledException>(() =>
         {
             // The model compiles its graphs with the first session; both observe the load's token.
@@ -132,23 +141,27 @@ public class LoadProgressRealTests
         Assert.NotNull(progress.CanceledAt);
         var latency = clock.Elapsed - progress.CanceledAt!.Value;
         TestContext.Current.SendDiagnosticMessage(
-            $"{provider.Name} {device.Info.Name}: cancelled at {progress.CanceledAt.Value.TotalMilliseconds:F0} ms ({progress.Stage}), load ended {latency.TotalMilliseconds:F0} ms later ({error.GetType().Name})");
+            $"{provider.Name} {device.Info.Name}: cancelled at {progress.CanceledAt.Value.TotalMilliseconds:F0} ms ({progress.Stage} {progress.Done}), load ended {latency.TotalMilliseconds:F0} ms later ({error.GetType().Name})");
         Assert.True(latency < TimeSpan.FromSeconds(5), $"the load ran on for {latency.TotalMilliseconds:F0} ms after the cancel");
     }
 
-    /// <summary>Cancels at the first kernel (or pipeline) compile report that has done some work.</summary>
-    private sealed class CancelAtCompile(CancellationTokenSource source, Stopwatch clock) : IProgress<LoadProgress>
+    /// <summary>Cancels at the first report of <paramref name="stage"/> that has done some work and at least <paramref name="fraction"/> of it.</summary>
+    private sealed class CancelAtCompile(CancellationTokenSource source, Stopwatch clock, LoadStage stage, double fraction) : IProgress<LoadProgress>
     {
         public TimeSpan? CanceledAt { get; private set; }
 
         public LoadStage? Stage { get; private set; }
 
+        /// <summary>Completed / total of the report that cancelled.</summary>
+        public string Done { get; private set; } = "";
+
         public void Report(LoadProgress value)
         {
-            if (CanceledAt is null && value.Stage is LoadStage.Compiling or LoadStage.DeviceCompiling && value.Completed > 0)
+            if (CanceledAt is null && value.Stage == stage && value.Completed > 0 && value.Completed >= fraction * value.Total)
             {
                 CanceledAt = clock.Elapsed;
                 Stage = value.Stage;
+                Done = $"{value.Completed}/{value.Total}";
                 source.Cancel();
             }
         }

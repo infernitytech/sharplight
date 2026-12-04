@@ -1,7 +1,7 @@
 # ONNX models
 
 Agent notes moved from CLAUDE.md (#1065). ONNX translator notes (maps, ImageDecoder), ONNX decode attention, ONNX CPU benchmarks against ORT. Coverage: docs/onnx-support.md.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - ONNX CPU benchmarks (#74, benchmarks §152): `bench/results/onnx-cpu-1128/ab.sh` runs this build, another build's `OnnxBench.dll` and ORT CPU
   pinned to the same cores (a venv with the `onnxruntime` CPU wheel is enough for `ort_latency.py ... cpu`). The onnx wheel ships no

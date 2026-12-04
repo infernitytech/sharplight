@@ -91,6 +91,7 @@ internal sealed class MetalCodeGenerator
             ComputeUnits = ComputeUnits,
             CrossWorkgroupFences = false,
             Matvec = Matvec,
+            SymmetricZeroBlocks = DiagnosticSwitches.SymmetricZeroBlocks,
             Cache = cache,
             MatMulInputStatistics = (device as MetalDevice)?.Options.MatMulInputStatistics,
         });

@@ -1,0 +1,18 @@
+== ppl chunk 2048
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 8188 predictions, mean NLL 2.24265, PPL 9.4182
+== ppl chunk 2048 tile 32
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 8188 predictions, mean NLL 2.24265, PPL 9.4182
+== ppl chunk 512
+4 sequences of 2048 tokens (8192 tokens of text), steps of 512 rows: 8188 predictions, mean NLL 2.23528, PPL 9.3491
+== ppl chunk 512 tile 32
+4 sequences of 2048 tokens (8192 tokens of text), steps of 512 rows: 8188 predictions, mean NLL 2.23528, PPL 9.3491
+== ppl chunk 2048 NORM_FP4_COPY=0
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 8188 predictions, mean NLL 2.24291, PPL 9.4207
+== ppl chunk 2048 FP4_QSTORE_MIN_ROWS=0
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 8188 predictions, mean NLL 2.24265, PPL 9.4182
+== ppl chunk 1024
+4 sequences of 2048 tokens (8192 tokens of text), steps of 1024 rows: 8188 predictions, mean NLL 2.24265, PPL 9.4182
+== ppl chunk 2048 NATIVE_F16_NARROW=0
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 8188 predictions, mean NLL 2.23528, PPL 9.3491
+== ppl chunk 512 NATIVE_F16_NARROW=1
+4 sequences of 2048 tokens (8192 tokens of text), steps of 512 rows: 8188 predictions, mean NLL 2.24265, PPL 9.4182

@@ -1,7 +1,7 @@
 # Packages, compilation artifacts and precompilation
 
 Agent notes moved from CLAUDE.md (#1065). Compile-only segments, the package format and providers, stale artifacts, offline precompilation for absent GPUs, package rebuilds. User-facing docs: docs/model-format.md.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - Package operations (#1094): they live on the `PackageTools` service (convert, optimize, quantize, rebuild, precompile, add / remove artifact sets, strip,
   compact; no static helpers), report through `IProgress<PackageProgress>` (no `Log` callbacks), and precompile targets come from the `PrecompileTarget`
@@ -25,6 +25,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Surfaced (#686) in Studio's inspector (*Artifacts* → *Check on this machine* / *Prune*: `IPrecompileService.CheckArtifactsAsync` /
   `PruneArtifactSetsAsync`, `ArtifactsViewModel`), hosting (`LoadedModel.LoadStatistics` → `HostedModelStatus.LoadStatistics`; a new
   `LoadedModel` subclass wrapping a model should override it) and the C API (`sharplight_model_get_load_statistics`).
+  Checked on a real Vulkan GPU (#704, RTX 4090): `InspectorArtifactCheckGpuTests` (Studio.Tests, skips without a Vulkan GPU) precompiles
+  for the first Vulkan GPU, re-stores the pipeline-binary set under another `binary_key` (what a driver update leaves), checks, prunes
+  with compaction and re-checks with the real `PrecompileService`; `SHARPLIGHT_TEST_ARTIFACT_SLM=<x.slm>` runs it on a real package.
+- Vulkan device-code size and portability (#1324, docs/load-times.md): kernel binary data is content-addressed once per set
+  (`vulkan/pipeline_binary/data/<sha-256>`, `PipelineBinaryCodec` format 2); NVIDIA stores the pipeline cache instead (driver workaround),
+  so on NVIDIA GPUs a precompiled Vulkan package has a `pipeline-cache` set. Check precompiled packages on a fresh driver cache
+  (`__GL_SHADER_DISK_CACHE_PATH=<empty dir>`), not only on the machine that built them.
 
 - Offline precompilation for GPUs that are not present (#34): CUDA profiles of known models come from `CudaKnownGpus`
   (`sharplight-convert precompile x.slm --profile cuda:rtx-4090`, `profile --known`/`--list`). Metal (#252): `MetalKnownFamilies`

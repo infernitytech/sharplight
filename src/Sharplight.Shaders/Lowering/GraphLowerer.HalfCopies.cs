@@ -22,6 +22,13 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private readonly Dictionary<TensorRef, long> _rangeScales = new(ReferenceEqualityComparer.Instance);
 
+    /// <summary>
+    /// True when row norms may write the f16 copies their matmul readers take: devices with f16 tensor-core matrices, and Metal devices
+    /// whose <c>gemm_sg</c> runs on tensor operations (M5 / M6, #1310: E4B's gate / up and q / k / v readers otherwise convert the
+    /// norm's f32 rows in launches of their own).
+    /// </summary>
+    private bool NormCopyDevice => (_opt.Has(DeviceFeatures.MatrixF16) || TensorOpsGemm) && _opt.Has(DeviceFeatures.Float16);
+
     /// <summary>Root values read as x by a matmul over non-f32 weights (built on first use).</summary>
     private HashSet<Value>? _halfMatMulRoots;
 
@@ -57,7 +64,7 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The activation form the GEMMs reading <paramref name="value"/> as x take at prefill sizes when they all agree on one
     /// that a row norm can write: <see cref="ActivationCode.F16"/> (tensor-core GEMMs over 16-bit or decoded quantized weights),
-    /// <see cref="ActivationCode.Fp8"/> (the fp8 GEMM); else null. A prediction: whether a reader actually takes the copy is
+    /// <see cref="ActivationCode.Fp8"/> (the fp8 GEMM), <see cref="ActivationCode.Fp4"/> (the FP4 GEMM of NVFP4 weights, #1126); else null. A prediction: whether a reader actually takes the copy is
     /// checked after lowering (<see cref="ReadersUseCopy"/>) before the norm skips its f32 rows. MaxRows bounds the steps the form
     /// serves: a reader that takes the int8 GEMMs only from a row count above <see cref="NormCopyPrefillMinRows"/> (the hand-written
     /// int8 MMA GEMM's <see cref="MmqMinRowsFor"/>, e.g. 128 rows for Q8_0 on Blackwell) reads the f16 copy below it.
@@ -71,8 +78,25 @@ internal sealed partial class GraphLowerer
     /// [T, heads, k] output read as [T, heads · k] by the output projection). ReaderK: the readers' row length (x's K).
     /// </summary>
     private (ActivationCode Code, long MaxRows, long ReaderK)? PrefillCopyCode(Value value, long k, bool throughReshapes)
+        => PrefillCopyCode(value, k, throughReshapes, mixed: false);
+
+    /// <summary>
+    /// Whether the readers of <paramref name="value"/> at prefill sizes are fp8 GEMMs and f16 tensor-core GEMMs, both, and nothing else
+    /// (#1214: a gated DeltaNet layer's pre-norm read by the fp8 in-projection and the 16-bit β / α projection): the norm then writes
+    /// the E4M3 rows for the former and the f16 copy for the latter (<see cref="AddFp8CopyOutput"/>, <see cref="AddHalfCopyOutputs"/>),
+    /// and leaves out its f32 rows where every reader takes its copy. Readers that switch to the int8 GEMMs at some row count do not mix.
+    /// <c>SHARPLIGHT_NORM_MIXED_COPIES=0</c> disables it.
+    /// </summary>
+    private bool MixedPrefillReaders(Value value, long k)
+        => DiagnosticSwitches.NormMixedCopies && PrefillCopyCode(value, k, throughReshapes: false, mixed: true) is { MaxRows: long.MaxValue };
+
+    /// <summary>
+    /// <see cref="PrefillCopyCode(Value, long, bool)"/>; with <paramref name="mixed"/>, only for readers of both forms
+    /// (<see cref="ActivationCode.Fp8"/> and <see cref="ActivationCode.F16"/>, reported as Fp8), else null.
+    /// </summary>
+    private (ActivationCode Code, long MaxRows, long ReaderK)? PrefillCopyCode(Value value, long k, bool throughReshapes, bool mixed)
     {
-        if (!DiagnosticSwitches.NormPrefillCopy || !_opt.Has(DeviceFeatures.MatrixF16) || !_opt.Has(DeviceFeatures.Float16))
+        if (!DiagnosticSwitches.NormPrefillCopy || !NormCopyDevice)
         {
             return null;
         }
@@ -81,6 +105,8 @@ internal sealed partial class GraphLowerer
         long maxRows = long.MaxValue;
         long readerK = k;
         bool any = false;
+        bool fp8Readers = false;
+        bool f16Readers = false;
         // Reshapes of the value read through (throughReshapes only; otherwise readers are matched by root, as always).
         var views = throughReshapes ? new HashSet<Value> { value } : [];
         foreach (var node in _seg.Nodes)
@@ -95,6 +121,20 @@ internal sealed partial class GraphLowerer
                 if (throughReshapes && node.Op.Name == "Reshape" && i == 0 && !_segmentOutputs.Contains(node.Output))
                 {
                     views.Add(node.Output);
+                    continue;
+                }
+
+                // Codebook products whose decoded panels serve every prefill step read the f16 copy on the panels' GEMMs (#635).
+                if (!throughReshapes && i == 0 && CodebookPanelReader(node, NormCopyPrefillMinRows))
+                {
+                    if (!mixed && code is { } other && other != ActivationCode.F16)
+                    {
+                        return null;
+                    }
+
+                    f16Readers = true;
+                    code ??= ActivationCode.F16;
+                    any = true;
                     continue;
                 }
 
@@ -120,7 +160,8 @@ internal sealed partial class GraphLowerer
                 var w = node.Inputs[1];
                 var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
                 long n = w.Shape.Rank > 0 ? w.Shape.Dims[0].Fixed : 0;
-                ActivationCode reader = UseFp8Gemm(w.Weight, type, readerK) && !UseMmq(type, n, readerK) ? ActivationCode.Fp8
+                ActivationCode reader = UseNativeFp4Gemm(node, type, n, readerK, readerK, n) ? ActivationCode.Fp4
+                    : UseFp8Gemm(w.Weight, type, readerK) && !UseMmq(type, n, readerK) ? ActivationCode.Fp8
                     : UseMmq(type, n, readerK) ? ActivationCode.Q8_1 : ActivationCode.F16;
                 if (reader == ActivationCode.Q8_1 && MmqMinRowsFor(type, n, readerK) - 1 >= NormCopyPrefillMinRows)
                 {
@@ -128,14 +169,21 @@ internal sealed partial class GraphLowerer
                     maxRows = Math.Min(maxRows, MmqMinRowsFor(type, n, readerK) - 1);
                 }
 
-                if (reader == ActivationCode.Q8_1 || (code is { } c && c != reader))
+                if (reader == ActivationCode.Q8_1 || (!mixed && code is { } c && c != reader))
                 {
                     return null;
                 }
 
+                fp8Readers |= reader == ActivationCode.Fp8;
+                f16Readers |= reader == ActivationCode.F16;
                 code = reader;
                 any = true;
             }
+        }
+
+        if (mixed)
+        {
+            return fp8Readers && f16Readers ? (ActivationCode.Fp8, maxRows, readerK) : null;
         }
 
         return any && code is { } found ? (found, maxRows, readerK) : null;
@@ -151,13 +199,14 @@ internal sealed partial class GraphLowerer
     /// Adds an f16 copy output to a row norm for each pass-2 output that a tensor-core matmul reads as x: the norm stores the
     /// same value rounded to f16 next to the f32 row (bit-identical to the separate conversion) for steps of
     /// <see cref="NormHalfCopyMaxRows"/> rows or fewer where some GEMM reads an f16 copy, and from
-    /// <see cref="NormCopyPrefillMinRows"/> rows where every reader is an f16 tensor-core GEMM (<paramref name="prefill"/> gets
+    /// <see cref="NormCopyPrefillMinRows"/> rows where every reader is an f16 tensor-core GEMM, or one of them and the rest fp8 GEMMs
+    /// (<see cref="MixedPrefillReaders"/>; <paramref name="prefill"/> gets
     /// those values). Needs f16 tensor-core matrices; <c>SHARPLIGHT_NORM_HALF_COPY=0</c> disables it.
     /// </summary>
     private void AddHalfCopyOutputs(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs,
         Dictionary<int, string> guards, List<Value> prefill)
     {
-        if (values is null || !DiagnosticSwitches.NormHalfCopy || !_opt.Has(DeviceFeatures.MatrixF16) || !_opt.Has(DeviceFeatures.Float16))
+        if (values is null || !DiagnosticSwitches.NormHalfCopy || !NormCopyDevice)
         {
             return;
         }
@@ -179,8 +228,8 @@ internal sealed partial class GraphLowerer
 
             bool small = minRows <= maxRows;
             var prefillCode = PrefillCopyCode(value, k);
-            bool large = prefillCode?.Code == ActivationCode.F16;
-            long prefillMax = large ? prefillCode!.Value.MaxRows : long.MaxValue;
+            bool large = prefillCode?.Code == ActivationCode.F16 || MixedPrefillReaders(value, k);
+            long prefillMax = prefillCode is { Code: ActivationCode.F16 } single ? single.MaxRows : long.MaxValue;
             if (!small && !large)
             {
                 continue;
@@ -216,7 +265,7 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Adds an output of E4M3 activation rows (the fp8 GEMM's x, see <see cref="RowNormKernelSource.Fp8Output"/>) for the first
-    /// pass-2 value every reader of which is an fp8 GEMM, written for steps of <see cref="NormCopyPrefillMinRows"/> rows or more
+    /// pass-2 value every reader of which is an fp8 GEMM (or, <see cref="MixedPrefillReaders"/>, an fp8 or an f16 tensor-core GEMM), written for steps of <see cref="NormCopyPrefillMinRows"/> rows or more
     /// (smaller steps quantize separately into the same rows). Returns the output's index, or null.
     /// </summary>
     private (int Index, long Group)? AddFp8CopyOutput(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs, int count, List<Value> prefill)
@@ -240,7 +289,7 @@ internal sealed partial class GraphLowerer
 
             // The GEMMs read the norm's rows directly, or (#1117) `group` consecutive norm rows as one row of theirs through reshapes
             // (per-head norms of an output projection's input): the norm then writes its row as part `row % group` of the reader's row.
-            long readerK = PrefillCopyCode(value, k)?.Code == ActivationCode.Fp8 ? k
+            long readerK = PrefillCopyCode(value, k)?.Code == ActivationCode.Fp8 || MixedPrefillReaders(value, k) ? k
                 : DiagnosticSwitches.NormGroupedCopy && PrefillCopyCode(value, k, throughReshapes: true) is { Code: ActivationCode.Fp8 } grouped ? grouped.ReaderK : 0;
             if (readerK == 0 || readerK % 128 != 0)
             {
@@ -480,7 +529,8 @@ internal sealed partial class GraphLowerer
         bool fp8 = _fp8Copies.TryGetValue(root, out var f) && f.Copy.ByteOffset == result.ByteOffset;
         bool q8 = _producerQ8Copies.TryGetValue(root, out var q) && q.Copy.ByteOffset == result.ByteOffset;
         bool split = _splitCopies.TryGetValue(root, out var sc) && sc.Copy.ByteOffset == result.ByteOffset;
-        if (result.Buffer != _arena || (!half && !fp8 && !q8 && !split))
+        bool fp4 = _fp4Copies.TryGetValue(root, out var f4) && f4.Copy.ByteOffset == result.ByteOffset;
+        if (result.Buffer != _arena || (!half && !fp8 && !q8 && !split && !fp4))
         {
             return;
         }
@@ -642,6 +692,12 @@ internal sealed partial class GraphLowerer
             {
                 if (node.Op.Name == "MatMul" && node.Inputs.Length > 1 && node.Inputs[1].Type != DataType.F32
                     && !FullPrecisionWeights(node.Inputs[1].Type))
+                {
+                    _halfMatMulRoots.Add(RootOf(node.Inputs[0]));
+                }
+
+                // Codebook products read x on the f16 GEMMs of their decoded panels (#635).
+                if (CodebookPanelReader(node, long.MaxValue))
                 {
                     _halfMatMulRoots.Add(RootOf(node.Inputs[0]));
                 }

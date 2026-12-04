@@ -183,13 +183,15 @@ internal sealed partial class GraphLowerer
 
         // Rows that see later rows of their pass (Gemma 3's image rows): passes without them (the lookahead input bound to one entry: text
         // prompts, decode and verification steps) run the usual kernels; passes with them, which come once per image, the per-(head, query)
-        // kernel with the per-row key limit.
+        // kernel with the per-row key limit. The usual kernels get the plan without the lookahead, so they are chosen exactly as for the
+        // graph without media rows (#1258: with it Metal's fm was ruled out and every text prompt of Gemma 4 with a projector loaded ran
+        // the per-(head, query) kernel in its sliding-window layers, ~1/3 slower prefill).
         string symbol = lookahead.Symbol ?? throw new NotSupportedException("CachedAttention: the lookahead input needs a symbolic length.");
         var outer = _launchCondition;
         try
         {
             _launchCondition = b => (outer is null || outer(b)) && b[symbol] <= 1;
-            LowerAttentionPlan(plan);
+            LowerAttentionPlan(plan.With(lookahead: null, plan.Macros));
             _launchCondition = b => (outer is null || outer(b)) && b[symbol] > 1;
             EmitLookaheadAttention(plan, lookahead);
         }
@@ -219,14 +221,7 @@ internal sealed partial class GraphLowerer
             macros["LOOK_BLOCK"] = "1";
         }
 
-        var look = new AttentionPlan
-        {
-            Node = plan.Node, Full = plan.Full, Q = plan.Q, K = plan.K, V = plan.V, Output = plan.Output, Sinks = plan.Sinks, Seq = plan.Seq,
-            Runs = plan.Runs, Pages = plan.Pages, RelativeBias = plan.RelativeBias, PositionBias = plan.PositionBias, Selection = plan.Selection,
-            Disentangled = plan.Disentangled, DisentangledIndex = plan.DisentangledIndex,
-            Compressed = plan.Compressed, Lookahead = plan.Lookahead, Spans = plan.Spans, Mask = plan.Mask, SequenceRows = plan.SequenceRows,
-            Cross = plan.Cross, HQ = plan.HQ, HKV = plan.HKV, D = plan.D, DV = plan.DV, Macros = macros,
-        };
+        var look = plan.With(plan.Lookahead, macros);
         bool form = DiagnosticSwitches.AttentionLookaheadFlash && plan.Selection is null && plan.Compressed is null && plan.RelativeBias is null
                     && plan.Sinks is not { Rank: 2 } && a.Get("chunk", 0) == 0 && MqaAttention(plan) is null;
         bool frag8 = form && Frag8Flash(look, lookahead: true);
@@ -235,12 +230,27 @@ internal sealed partial class GraphLowerer
         long maxRows = q.Symbol is null ? q.Shape[0] : Bound(Dim.Sym(q.Symbol));
         long sliceRows = SliceRows(look, flash, maxRows);
         var kernel = Lib("attention.slang", "main", macros);
+        // fm's scratch (its f16 query copy, then its f16 copy of a quantized cache, converted first) before the variants that read its offsets.
+        var lookPart = frag8 ? Frag8FlashQueryScratch(look, maxRows, null) : null;
+        bool converted = false;
+        if (frag8 && Frag8FlashKvScratch(look, lookPart) is { } kvPart)
+        {
+            lookPart = kvPart;
+            converted = true;
+            EmitFrag8KvConversion(look, lookPart, lookahead);
+        }
+
         for (long firstRow = 0; firstRow < maxRows; firstRow += sliceRows)
         {
             long first = firstRow;
             var variants = new List<KernelVariant>();
             if (first == 0 && frag8)
             {
+                if (converted)
+                {
+                    variants.Add(Frag8FlashVariant(look, Frag8ConvertWhen(look), macros, convert: true));
+                }
+
                 variants.Add(Frag8FlashVariant(look, FlashWhen(look), macros));
             }
             else if (first == 0 && flash)
@@ -258,7 +268,7 @@ internal sealed partial class GraphLowerer
             }
 
             variants.Add(new KernelVariant(b => Rows(b, q) > first, kernel, b => new Grid((uint)plan.HQ, (uint)Math.Min(sliceRows, Rows(b, q) - first))));
-            EmitAttentionLaunch(look, variants, plan.Output, first, split: false, lookahead: lookahead);
+            EmitAttentionLaunch(look, variants, lookPart ?? plan.Output, first, split: lookPart is not null, lookahead: lookahead, readsPart: converted);
         }
     }
 
@@ -315,6 +325,23 @@ internal sealed partial class GraphLowerer
         {
             bool scratch = decode is not null || split || keySplits > 1;
             part = AttentionScratch(Math.Max(scratch ? part.Shape[0] * 4 : 0, NativeTailScratchBytes(plan, tailTiles)));
+        }
+
+        // fm's f16 query copy (FM_TQD 2) goes into the same scratch behind the other uses (the split partials of a mixed step stay live across
+        // the fm launch until their combine).
+        bool fmScratch = false, fmConverted = false;
+        if (flash && Frag8Flash(plan) && Frag8FlashQueryScratch(plan, maxRows, ReferenceEquals(part, o) ? null : part) is { } fmPart)
+        {
+            part = fmPart;
+            fmScratch = true;
+        }
+
+        // ... and its f16 copy of a quantized cache behind that, converted before the attention launch.
+        if (flash && Frag8Flash(plan) && Frag8FlashKvScratch(plan, ReferenceEquals(part, o) ? null : part) is { } kvPart)
+        {
+            part = kvPart;
+            fmScratch = fmConverted = true;
+            EmitFrag8KvConversion(plan, part);
         }
 
         // Split-K decoding merges the partials in the last workgroup of each row instead of a combine launch, where that
@@ -376,6 +403,11 @@ internal sealed partial class GraphLowerer
                     variants.Add(NativeFlashVariant(plan, FlashWhen(plan), headBlocks: nativeHeadGroups));
                 }
 
+                if (fmConverted)
+                {
+                    variants.Add(Frag8FlashVariant(plan, Frag8ConvertWhen(plan), plan.Macros, convert: true));
+                }
+
                 if (!wide || !native)
                 {
                     variants.Add(FlashVariant(plan, keySplits));
@@ -397,7 +429,8 @@ internal sealed partial class GraphLowerer
                     b => new Grid((uint)plan.HQ, (uint)Math.Min(sliceRows, Rows(b, q) - firstRow))));
             }
 
-            EmitAttentionLaunch(plan, variants, part, firstRow, split || decode is not null || keySplits > 1 || tailTiles > 0, slice == 0 ? tailArrivals ?? arrivals : null);
+            EmitAttentionLaunch(plan, variants, part, firstRow, split || decode is not null || keySplits > 1 || tailTiles > 0 || fmScratch, slice == 0 ? tailArrivals ?? arrivals : null,
+                readsPart: fmConverted);
         }
 
         if (keySplits > 1)
@@ -901,19 +934,22 @@ internal sealed partial class GraphLowerer
     /// Tile of <c>fm</c>'s tensor form (<c>FM_TM</c>, 8 SIMD-groups): queries per workgroup, keys per tile, and whether the queries are read as
     /// f32 from device memory by the score product (<c>FM_TQD</c>) instead of being staged as f16 in threadgroup memory.
     /// </summary>
-    private readonly record struct Frag8TensorTile(int Queries, int Keys, bool DeviceQueries);
+    private readonly record struct Frag8TensorTile(int Queries, int Keys, Frag8TensorQueries DeviceQueries, bool DeviceKv = false, bool ConvertKv = false);
 
     /// <summary>
-    /// The tile of <c>fm</c>'s tensor form (<c>FM_TM</c>, #854: S = Q·Kᵀ and O += P·V as Metal 4 <c>matmul2d</c> over threadgroup tiles, the
-    /// softmax on the scores in threadgroup memory) on devices with <see cref="DeviceFeatures.MatrixTensorOps"/> unless
-    /// <c>SHARPLIGHT_ATTN_FM_TM=0</c>, or null for the simdgroup-matrix form. 8 SIMD-groups and 16 keys per tile; 64 or 32 queries staged as f16 where
-    /// they fit the threadgroup memory beside the tile, else (padded head sizes above 256) 32 queries read from device memory
-    /// (<c>SHARPLIGHT_ATTN_FM_TM_CFG</c> fixes one). Apple M6, q8_0 caches, pp2048, profiled attention per model: Gemma 4 12B QAT q4_0 605 → 393 ms
-    /// (head size 256, 32 x 16 staged: 9.0 → 5.1 ms per layer; 512, 32 x 16 from device memory: 30.6 → 23.1 ms; staged at 512 the largest tile that
-    /// fits, 8 x 16, took 36.8 ms, device queries at 256 8.8 ms), Llama-3.1-8B (head size 128, 64 x 16) 288 → 220 ms; 32-key tiles, 4 or 16
-    /// SIMD-groups were slower everywhere (the kernel's accumulator count assumes 8).
+    /// The tile of <c>fm</c>'s tensor form (<c>FM_TM</c>, #854: S = Q·Kᵀ and O += P·V as Metal 4 <c>matmul2d</c>, the softmax on the scores in
+    /// threadgroup memory) on devices with <see cref="DeviceFeatures.MatrixTensorOps"/> unless <c>SHARPLIGHT_ATTN_FM_TM=0</c>, or null for the
+    /// simdgroup-matrix form; <paramref name="convert"/> for the variant of single-run prompt steps, which reads a quantized cache's f16 copy
+    /// (see <see cref="Frag8WithDeviceKv"/>). 8 SIMD-groups. Where K / V come from device memory (#910: f16 caches, converted copies) 32 queries
+    /// staged as f16 with 32-key tiles; staged K / V take 16-key tiles, 64 or 32 staged queries where they fit beside the tile; above that (padded
+    /// head sizes above 256) 32 queries read from their f16 copy in device memory with 16-key tiles (<c>SHARPLIGHT_ATTN_FM_TM_CFG</c> fixes one).
+    /// Apple M6, pp2048 in 512-row passes, profiled attention: #854 (q8_0 caches) Gemma 4 12B QAT q4_0 605 → 393 ms, Llama-3.1-8B 288 → 220;
+    /// #910 (benchmarks §348) the f16 query copy at head size 512 23.4 → 15.7 ms per layer over the 4 passes; K / V from device memory with
+    /// 32-key tiles, against staged: Gemma 4 q8_0 329 → 262 ms (conversion included), f16 354 → 271, Llama-3.1-8B q8_0 240 → 133, f16 214 → 134.
+    /// 32-key tiles over staged K / V, 32-key tiles at head size 512 (14 → 30 ms), 4 or 16 SIMD-groups, and 64 queries at head size 512 (128
+    /// accumulators per thread) were slower.
     /// </summary>
-    private Frag8TensorTile? Frag8FlashTensorTile(AttentionPlan plan)
+    private Frag8TensorTile? Frag8FlashTensorTile(AttentionPlan plan, bool convert = false)
     {
         if (!DiagnosticSwitches.AttentionFrag8FlashTensorOps || !_opt.Has(DeviceFeatures.MatrixTensorOps))
         {
@@ -922,13 +958,20 @@ internal sealed partial class GraphLowerer
 
         if (DiagnosticSwitches.AttentionFrag8FlashTensorConfig is { Length: >= 2 } c)
         {
-            var fixedTile = new Frag8TensorTile(c[0], c[1], c.Length > 2 && c[2] != 0);
-            return Frag8TensorTileValid(fixedTile) && Frag8FlashTensorSharedBytes(plan, fixedTile) <= _opt.MaxSharedMemory ? fixedTile : null;
+            var fixedTile = new Frag8TensorTile(c[0], c[1], c.Length > 2 ? (Frag8TensorQueries)Math.Clamp(c[2], 0, 2) : Frag8TensorQueries.Staged);
+            fixedTile = Frag8WithDeviceKv(plan, fixedTile, convert);
+            if (Frag8TensorTileValid(fixedTile) && Frag8FlashTensorSharedBytes(plan, fixedTile) <= _opt.MaxSharedMemory)
+            {
+                return fixedTile;
+            }
         }
 
-        foreach (var tile in (ReadOnlySpan<Frag8TensorTile>)[new(64, 16, false), new(32, 16, false), new(32, 16, true)])
+        foreach (var candidate in (ReadOnlySpan<Frag8TensorTile>)[new(32, 32, Frag8TensorQueries.Staged), new(64, 16, Frag8TensorQueries.Staged),
+                     new(32, 16, Frag8TensorQueries.Staged), new(32, 16, Frag8TensorQueries.DeviceF16)])
         {
-            if (Frag8TensorTileValid(tile) && Frag8FlashTensorSharedBytes(plan, tile) <= _opt.MaxSharedMemory)
+            // 32-key tiles only where K / V come from device memory (staged, they were slower than 16 everywhere).
+            var tile = Frag8WithDeviceKv(plan, candidate, convert);
+            if ((tile.Keys <= 16 || tile.DeviceKv) && Frag8TensorTileValid(tile) && Frag8FlashTensorSharedBytes(plan, tile) <= _opt.MaxSharedMemory)
             {
                 return tile;
             }
@@ -937,10 +980,53 @@ internal sealed partial class GraphLowerer
         return null;
     }
 
+    /// <summary>
+    /// Whether <c>fm</c>'s tensor form reads its K / V tiles from device memory (attention.slang <c>FMT_KVDEV</c>, #910) instead of staging them,
+    /// with staged or f16-copied queries, unless <c>SHARPLIGHT_ATTN_FM_TM_KVDEV=0</c>: f16 caches themselves (contiguous, or paged in blocks of
+    /// whole key tiles), and with <paramref name="convert"/> (the variant of single-run prompt steps) the f16 copy of any other cache that
+    /// <c>fm_kv16</c> writes first (<c>FMT_KVCONV</c>, unless <c>SHARPLIGHT_ATTN_FM_TM_KVCONV=0</c>).
+    /// </summary>
+    private Frag8TensorTile Frag8WithDeviceKv(AttentionPlan plan, Frag8TensorTile t, bool convert)
+    {
+        if (!DiagnosticSwitches.AttentionFrag8FlashTensorDeviceKv || t.DeviceQueries == Frag8TensorQueries.DeviceF32)
+        {
+            return t;
+        }
+
+        if (plan.K.Type == DataType.F16 && plan.V.Type == DataType.F16)
+        {
+            return t with { DeviceKv = plan.Pages is null || plan.Node.Attributes.Get("block_size", 0L) % t.Keys == 0 };
+        }
+
+        convert = convert && DiagnosticSwitches.AttentionFrag8FlashTensorConvertKv && Frag8KvScratchBytes(plan) is > 0 and <= Frag8KvScratchMaxBytes;
+        return t with { DeviceKv = convert, ConvertKv = convert };
+    }
+
+    /// <summary>Largest f16 copy of a quantized cache <c>fm</c> converts its K / V into (<see cref="Frag8KvScratchBytes"/>); larger caches stay staged.</summary>
+    private const long Frag8KvScratchMaxBytes = 256L << 20;
+
+    /// <summary>
+    /// Bytes of the f16 copy of a quantized cache (attention.slang <c>fm_kv16</c>: the K and V rows of one sequence's whole context, by key position)
+    /// for causal attention over a cache, else 0.
+    /// </summary>
+    private long Frag8KvScratchBytes(AttentionPlan plan)
+    {
+        if (plan.Full)
+        {
+            return 0;
+        }
+
+        long rows = plan.Pages is not null ? plan.Pages.Shape[1] * plan.Node.Attributes.Get("block_size", 0L)
+            : plan.Seq is not null ? long.Parse(plan.Macros["SLOT_CTX"], CultureInfo.InvariantCulture)
+            : plan.K.Symbol is null ? plan.K.Shape[0] : Bound(Dim.Sym(plan.K.Symbol));
+        long vrs = long.Parse(plan.Macros["VRS"], CultureInfo.InvariantCulture);
+        return rows * plan.HKV * (plan.D + vrs) * 2;
+    }
+
     /// <summary>Whether each SIMD-group of the tile owns whole passes of score rows (attention.slang <c>FMT_IT</c>) and the keys are a multiple of 16 (<c>matmul2d</c>'s K).</summary>
     private static bool Frag8TensorTileValid(Frag8TensorTile t)
     {
-        int lanesPerRow = Math.Min(32, t.Keys), rowsPerPass = 32 / lanesPerRow, rowsPerGroup = t.Queries / 8;
+        int lanesPerRow = Math.Min(16, t.Keys), rowsPerPass = 32 / lanesPerRow, rowsPerGroup = t.Queries / 8;
         return t.Queries % 8 == 0 && rowsPerGroup >= rowsPerPass && rowsPerGroup % rowsPerPass == 0 && t.Keys % 16 == 0;
     }
 
@@ -949,26 +1035,115 @@ internal sealed partial class GraphLowerer
     {
         long paddedD = (plan.D + 15) / 16 * 16;
         long paddedKv = Math.Max(paddedD, (plan.DV + 15) / 16 * 16);
-        long queries = t.DeviceQueries ? 0 : 2L * t.Queries * (paddedD + 8);
-        return queries + 2L * t.Keys * (paddedKv + 8) + 6L * t.Queries * t.Keys + 4L * t.Queries;
+        long queries = t.DeviceQueries != Frag8TensorQueries.Staged ? 0 : 2L * t.Queries * (paddedD + 8);
+        return queries + 2L * (t.DeviceKv ? 1 : t.Keys) * (paddedKv + 8) + 6L * t.Queries * t.Keys + 4L * t.Queries;
+    }
+
+    /// <summary>
+    /// The scratch of <c>fm</c>'s f16 query copy (<see cref="Frag8TensorQueries.DeviceF16"/>: [rows, HQ, padded D] f16, each workgroup writes
+    /// its own block), grown into <paramref name="shared"/> (the launch's split scratch) when there is one, or null when the tile needs none.
+    /// </summary>
+    private TensorRef? Frag8FlashQueryScratch(AttentionPlan plan, long maxRows, TensorRef? shared)
+    {
+        if (Frag8FlashTensorTile(plan) is not { DeviceQueries: Frag8TensorQueries.DeviceF16 }
+            && Frag8FlashTensorTile(plan, convert: true) is not { DeviceQueries: Frag8TensorQueries.DeviceF16 })
+        {
+            return null;
+        }
+
+        long offset = shared is null ? 0 : (shared.Shape[0] * 4 + 15) / 16 * 16;
+        plan.Frag8QueryOffset = offset;
+        return AttentionScratch(offset + maxRows * plan.HQ * ((plan.D + 15) / 16 * 16) * 2);
+    }
+
+    /// <summary>
+    /// The scratch of <c>fm</c>'s f16 copy of a quantized cache (<c>FMT_KVCONV</c>: K rows then V rows, [key position, HKV, D / VRS]) behind the
+    /// launch's other scratch uses (<paramref name="shared"/>), or null when no tile converts.
+    /// </summary>
+    private TensorRef? Frag8FlashKvScratch(AttentionPlan plan, TensorRef? shared)
+    {
+        if (Frag8FlashTensorTile(plan, convert: true) is not { ConvertKv: true })
+        {
+            return null;
+        }
+
+        long offset = shared is null ? 0 : (shared.Shape[0] * 4 + 15) / 16 * 16;
+        long kBytes = Frag8KvScratchBytes(plan) / (plan.D + long.Parse(plan.Macros["VRS"], CultureInfo.InvariantCulture)) * plan.D;
+        plan.Frag8KvOffset = offset;
+        plan.Frag8ValueOffset = offset + (kBytes + 15) / 16 * 16;
+        return AttentionScratch(plan.Frag8ValueOffset + Frag8KvScratchBytes(plan) - kBytes);
+    }
+
+    /// <summary>
+    /// The conversion pass of <c>fm</c> over a quantized cache (attention.slang <c>fm_kv16</c>): the rows the prompt pass reads as f16 into the
+    /// scratch, under the converted variant's condition (<see cref="Frag8ConvertWhen"/>; decode steps and steps of several runs convert nothing).
+    /// </summary>
+    private void EmitFrag8KvConversion(AttentionPlan plan, TensorRef part, TensorRef? lookahead = null)
+    {
+        var tile = Frag8FlashTensorTile(plan, convert: true)!.Value;
+        var macros = new Dictionary<string, string>(plan.Macros)
+        {
+            ["KERNEL_FM"] = "1",   // fm_kv16 lives in fm's section
+            ["FM_TM"] = "1",
+            ["FM_TQ"] = tile.Queries.ToString(CultureInfo.InvariantCulture),
+            ["FM_BK"] = tile.Keys.ToString(CultureInfo.InvariantCulture),
+            ["FMT_KVDEV"] = "1",
+            ["FMT_KVCONV"] = "1",
+            ["FM_KOFF"] = (plan.Frag8KvOffset / 2).ToString(CultureInfo.InvariantCulture),
+            ["FM_VOFF"] = (plan.Frag8ValueOffset / 2).ToString(CultureInfo.InvariantCulture),
+        };
+        Emit($"attention {plan.Node.Output.Name} kv16", [plan.Node],
+            [new KernelVariant(Frag8ConvertWhen(plan), Lib("attention.slang", "fm_kv16", macros), _ => new Grid(512))],
+            [Pointer(plan.Q), Pointer(plan.K), Pointer(plan.V), Pointer(plan.Output), Pointer(part), Pointer(plan.Output), new PointerArg(_runtime, 0),
+             .. SeqArgs(plan.Seq, plan.Runs, plan.Pages, plan.Spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead),
+             TokenArg(plan.Q), new UIntArg(0), .. plan.Cross ? (KernelArg[])[TokenArg(plan.K)] : [], Pointer(plan.Output)],
+            [plan.K, plan.V, .. lookahead is null ? [] : (TensorRef[])[lookahead]], [part]);
+    }
+
+    /// <summary>
+    /// When the converted <c>fm</c> variant and its conversion pass run: the flash variant's prompt steps of a single run (the copy holds one
+    /// sequence).
+    /// </summary>
+    private Func<Bindings, bool> Frag8ConvertWhen(AttentionPlan plan)
+    {
+        var when = FlashWhen(plan);
+        var runs = plan.Runs;
+        return runs is null ? when : b => when(b) && Rows(b, runs) == 1;
     }
 
     /// <summary>Queries per <c>fm</c> workgroup in either form.</summary>
-    private int Frag8FlashWorkgroupRows(AttentionPlan plan) => Frag8FlashTensorTile(plan) is { } t ? t.Queries : Frag8FlashRows(plan);
+    private int Frag8FlashWorkgroupRows(AttentionPlan plan, bool convert = false)
+        => Frag8FlashTensorTile(plan, convert) is { } t ? t.Queries : Frag8FlashRows(plan);
 
-    /// <summary>The <c>fm</c> variant (see <see cref="Frag8Flash"/>) for <paramref name="when"/>: grid (heads, query blocks, runs).</summary>
-    private KernelVariant Frag8FlashVariant(AttentionPlan plan, Func<Bindings, bool> when, Dictionary<string, string> baseMacros)
+    /// <summary>
+    /// The <c>fm</c> variant (see <see cref="Frag8Flash"/>) for <paramref name="when"/>: grid (heads, query blocks, runs); with
+    /// <paramref name="convert"/> the one reading the f16 copy of a quantized cache (<see cref="EmitFrag8KvConversion"/>).
+    /// </summary>
+    private KernelVariant Frag8FlashVariant(AttentionPlan plan, Func<Bindings, bool> when, Dictionary<string, string> baseMacros, bool convert = false)
     {
         var q = plan.Q;
         var runs = plan.Runs;
         var macros = new Dictionary<string, string>(baseMacros);
-        if (Frag8FlashTensorTile(plan) is { } tile)
+        if (Frag8FlashTensorTile(plan, convert) is { } tile)
         {
             macros["FM_TM"] = "1";
             macros["FM_TQ"] = tile.Queries.ToString(CultureInfo.InvariantCulture);
             macros["FM_BK"] = tile.Keys.ToString(CultureInfo.InvariantCulture);
-            macros["FM_TQD"] = tile.DeviceQueries ? "1" : "0";
+            macros["FM_TQD"] = ((int)tile.DeviceQueries).ToString(CultureInfo.InvariantCulture);
+            if (tile.ConvertKv)
+            {
+                macros["FMT_KVCONV"] = "1";
+                macros["FM_KOFF"] = (plan.Frag8KvOffset / 2).ToString(CultureInfo.InvariantCulture);
+                macros["FM_VOFF"] = (plan.Frag8ValueOffset / 2).ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (tile.DeviceQueries == Frag8TensorQueries.DeviceF16)
+            {
+                macros["FM_QOFF"] = (plan.Frag8QueryOffset / 2).ToString(CultureInfo.InvariantCulture);
+            }
+
             macros["FMT_PF"] = DiagnosticSwitches.AttentionFrag8FlashTensorPrefetch ? "1" : "0";
+            macros["FMT_KVDEV"] = tile.DeviceKv ? "1" : "0";
         }
 
         else
@@ -979,7 +1154,7 @@ internal sealed partial class GraphLowerer
         }
 
         var kernel = Lib("attention.slang", "fm", macros);
-        uint rows = (uint)Frag8FlashWorkgroupRows(plan);
+        uint rows = (uint)Frag8FlashWorkgroupRows(plan, convert);
         return new KernelVariant(when, kernel, b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), rows), runs is null ? 1u : (uint)Rows(b, runs)));
     }
 
@@ -1093,8 +1268,10 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// K/V types, head sizes and shared memory of <c>fe</c> (f32 or f16 K/V, padded head sizes up to 128; up to 512 with the register
     /// softmax: 32-key tiles and 64-query blocks up to 256, above that 16-key tiles (32 with <see cref="FeSharedTiles"/>) and split head
-    /// dimensions). The register softmax also takes q8_0 caches (head sizes that are multiples of 32; each value d · q rounded once to
-    /// f16 in the tile, as the CUDA prefill kernel's FN_KVQ8), unless <c>SHARPLIGHT_ATTN_FE_Q8=0</c>.
+    /// dimensions). The register softmax also takes q8_0 and f8e4m3_b32 caches (head sizes that are multiples of 32; each value d · q
+    /// rounded once to f16 in the tile, as the CUDA prefill kernel's FN_KVQ8), unless <c>SHARPLIGHT_ATTN_FE_Q8=0</c>. Without it, f8e4m3_b32
+    /// caches at head size 512 (Gemma 4's global layers) had only the per-(head, query) kernel on Vulkan: unsloth/gemma-4-E4B-it-NVFP4
+    /// prefill fell from 13.4K tok/s at 512 tokens to 944 at 32K (#1325).
     /// </summary>
     private bool FlashTileFits(AttentionPlan plan)
     {
@@ -1104,8 +1281,8 @@ internal sealed partial class GraphLowerer
         if (RegisterSoftmax(plan))
         {
             // FE_BC-key K / V tiles (or the staged Q), and the score exchange of split heads (FE_KVSHARE: one tile at a time, the
-            // exchange in the same buffer). q8_0 rows are converted into the f16 tiles (whole 32-value blocks per row).
-            bool q8 = DiagnosticSwitches.AttentionFeQ8 && plan.K.Type == DataType.Q8_0 && plan.V.Type == DataType.Q8_0
+            // exchange in the same buffer). q8_0 and f8e4m3_b32 rows are converted into the f16 tiles (whole 32-value blocks per row).
+            bool q8 = DiagnosticSwitches.AttentionFeQ8 && FeByteQuantizedKv(plan.K.Type) && plan.V.Type == plan.K.Type
                       && plan.D % 32 == 0 && plan.DV % 32 == 0;
             long keys = FeRegisterKeys(plan);
             int split = FeDimensionSplit(plan);
@@ -1125,6 +1302,9 @@ internal sealed partial class GraphLowerer
         long sharedBytes = buffer + 4 * 16 * 36 * 4 + 4 * 16 * 40 * 2 * parts + 4 * 256 * 4;
         return kv && paddedD <= 128 && paddedDV <= 128 && sharedBytes <= _opt.MaxSharedMemory;
     }
+
+    /// <summary>The byte-per-value block cache types <c>fe</c> converts into its f16 tiles: q8_0 and f8e4m3_b32 (not q4_0).</summary>
+    private static bool FeByteQuantizedKv(DataType type) => type == DataType.Q8_0 || type == DataType.F8E4M3_B32;
 
     /// <summary>
     /// Whether bidirectional attention on a device without the tensor-core flash kernels runs the f32 encoder flash kernel
@@ -1285,9 +1465,10 @@ internal sealed partial class GraphLowerer
     /// Whether split-K decoding of <paramref name="plan"/> with <paramref name="headsPerGroup"/> query heads per workgroup merges its partials
     /// itself (<see cref="FusedDecodeCombineMaxWidth"/>): not where the hand-written CUDA decode kernel serves the rows, which is faster than
     /// <c>decode</c> with the fused combine at every row count (#679, benchmarks.md §294; <c>SHARPLIGHT_ATTN_DECODE_FUSED_NATIVE=1</c> keeps the fused combine).
+    /// Without cross-workgroup fences, Metal's coherent device memory serves the hand-off (<see cref="DeviceFeatures.CoherentDeviceMemory"/>, #934).
     /// </summary>
     private bool FusedDecodeCombine(AttentionPlan plan, long headsPerGroup)
-        => DiagnosticSwitches.AttentionDecodeFusedCombine && _opt.CrossWorkgroupFences
+        => DiagnosticSwitches.AttentionDecodeFusedCombine && (_opt.CrossWorkgroupFences || (_opt.Target == ShaderTarget.Metal && _opt.Has(DeviceFeatures.CoherentDeviceMemory)))
            && headsPerGroup * plan.DV <= (DiagnosticSwitches.AttentionDecodeFusedWidth ?? FusedDecodeCombineMaxWidth)
            && (DiagnosticSwitches.AttentionDecodeFusedOverNative || !(NativeDecodeForm(plan) && headsPerGroup <= 8));
 
@@ -1523,7 +1704,7 @@ internal sealed partial class GraphLowerer
     /// output, which those kernels never read through it.
     /// </summary>
     private void EmitAttentionLaunch(AttentionPlan plan, List<KernelVariant> variants, TensorRef part, long firstRow, bool split, TensorRef? arrivals = null,
-        TensorRef? lookahead = null)
+        TensorRef? lookahead = null, bool readsPart = false)
     {
         var o = plan.Output;
         var sinks = plan.Sinks;
@@ -1535,7 +1716,7 @@ internal sealed partial class GraphLowerer
             [Pointer(plan.Q), Pointer(plan.K), Pointer(plan.V), Pointer(o), Pointer(part), Pointer(sinks ?? o), new PointerArg(_runtime, 0),
              .. SeqArgs(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead), TokenArg(plan.Q), new UIntArg((uint)firstRow), .. plan.Cross ? (KernelArg[])[TokenArg(plan.K)] : [],
              Pointer(arrivals ?? o)],
-            [plan.Q, plan.K, plan.V, .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead)],
+            [plan.Q, plan.K, plan.V, .. readsPart ? (TensorRef[])[part] : [], .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, plan.Runs, plan.Pages, spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead)],
             arrivals is null ? outputs : [.. outputs, arrivals]);
     }
 

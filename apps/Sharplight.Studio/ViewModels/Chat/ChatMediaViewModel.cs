@@ -53,6 +53,8 @@ internal sealed partial class ChatMediaViewModel : ObservableObject
         Painters = Prefer(new ModelPickerViewModel(services, ModelKinds.ImageGeneration), settings.ImageModel,
             id => services.Settings.Update(current => current with { Voice = current.Voice with { ImageModel = id } }));
         ReadAloud = settings.ReadAloud;
+        InitializeOwnVoices();
+        services.Runtime.ModelsChanged += (_, _) => services.Dispatcher.Post(() => OnPropertyChanged(nameof(CanReadAloud)));
         _ = RefreshVoicesAsync();
     }
 
@@ -163,6 +165,12 @@ internal sealed partial class ChatMediaViewModel : ObservableObject
 
     /// <summary>A speech-synthesis model is resident, so answers can be read aloud.</summary>
     public bool CanSpeak => Synthesizers.HasModels;
+
+    /// <summary>
+    /// Answers can be read aloud while they are generated: a speech-synthesis model is resident, or a resident chat model speaks in its own voice
+    /// (<see cref="ModelCapabilities.SpeechOutput"/>).
+    /// </summary>
+    public bool CanReadAloud => CanSpeak || _services.Runtime.LoadedModels.Any(model => model.Capabilities.HasFlag(ModelCapabilities.SpeechOutput));
 
     /// <summary>An image-generation model is resident, so the <c>/image</c> command works.</summary>
     public bool CanPaint => Painters.HasModels;
@@ -301,8 +309,10 @@ internal sealed partial class ChatMediaViewModel : ObservableObject
     /// <summary>
     /// Starts reading an answer aloud while it is generated (Read aloud on): feed its content into the returned <see cref="SpokenAnswer"/> as it
     /// streams, and each sentence is synthesized and played as soon as it is complete, in one playback (Stop, or the next answer, ends it).
-    /// The chat model's own voice is preferred when it has one (<see cref="ModelCapabilities.SpeechOutput"/>); otherwise the chosen speech-synthesis
-    /// model reads with the chosen voice. Replaces what is being read.
+    /// The chat model's own voice is preferred when it has one (<see cref="ModelCapabilities.SpeechOutput"/>): the answer's <see cref="SpokenAnswer.OwnVoice"/>
+    /// then goes with the chat request and the model speaks the answer itself, from the generation (MiniCPM-o speaks from the answer's hidden states, so it
+    /// cannot read arbitrary sentences, #1180). Otherwise, or when the model declines, the chosen speech-synthesis model reads the sentences with the chosen
+    /// voice. Replaces what is being read.
     /// </summary>
     /// <param name="chatModel">The model that writes the answer, or null.</param>
     /// <param name="notice">Receives a problem to show the user, or null.</param>
@@ -328,24 +338,43 @@ internal sealed partial class ChatMediaViewModel : ObservableObject
         _speech = speech;
         IsSpeaking = true;
         _services.Player.Hub.Claim(this, StopSpeaking);
-        var answer = new SpokenAnswer(speech);
-        answer.Playback = PlayAnswerAsync(answer, own, chosen, voice, speech, notice);
+        // The chosen voice belongs to the chosen synthesis model; the chat model speaks with the voice chosen for it (its default unless one was chosen, #1205).
+        var answer = new SpokenAnswer(speech, own is null ? null : new ChatVoice(OwnVoiceRequest));
+        answer.Playback = PlayAnswerAsync(answer, chosen, voice, speech, notice);
         return answer;
     }
 
-    private async Task PlayAnswerAsync(SpokenAnswer answer, ILoadedModel? own, ILoadedModel? chosen, string? voice, CancellationTokenSource speech, Action<string?> notice)
+    private async Task PlayAnswerAsync(SpokenAnswer answer, ILoadedModel? chosen, string? voice, CancellationTokenSource speech, Action<string?> notice)
     {
         try
         {
             await Task.Run(async () =>
             {
-                var (lease, ownVoice) = await AcquireVoiceAsync(own, chosen, speech.Token).ConfigureAwait(false);
-                using (lease)
+                if (answer.OwnVoice is { } own)
                 {
-                    // The chosen voice belongs to the chosen synthesis model; the chat model speaks with its own default.
-                    var options = ownVoice || voice is null ? null : new SpeechSynthesisOptions { Voice = voice };
-                    await _services.Player.PlayStreamAsync(SynthesizeSentencesAsync(lease.Client, answer.Sentences, options, speech.Token), speech.Token).ConfigureAwait(false);
+                    var audio = await own.Audio.WaitAsync(speech.Token).ConfigureAwait(false);
+                    if (audio is not null)
+                    {
+                        await _services.Player.PlayStreamAsync(audio, speech.Token).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (chosen is null)
+                    {
+                        // Nothing else reads: say why the model's voice did not speak, when it failed.
+                        if (own.Failure is { } failure)
+                        {
+                            notice($"The answer could not be read aloud: {failure.GetBaseException().Message}");
+                        }
+
+                        return;
+                    }
                 }
+
+                // Read the sentences with the chosen model (the chat model has no voice of its own, or declined).
+                using var lease = await chosen!.AcquireClientAsync<ISpeechSynthesizer>(speech.Token).ConfigureAwait(false);
+                var options = voice is null ? null : new SpeechSynthesisOptions { Voice = voice };
+                await _services.Player.PlayStreamAsync(SynthesizeSentencesAsync(lease.Client, answer.Sentences, options, speech.Token), speech.Token).ConfigureAwait(false);
             }, CancellationToken.None);
         }
         catch (OperationCanceledException)
@@ -358,7 +387,7 @@ internal sealed partial class ChatMediaViewModel : ObservableObject
         }
         finally
         {
-            answer.Cancel();
+            answer.Cancel();   // also releases the chat model's own voice (its spoken answer and lease)
             if (ReferenceEquals(_speech, speech))
             {
                 _speech = null;
@@ -368,24 +397,6 @@ internal sealed partial class ChatMediaViewModel : ObservableObject
 
             speech.Dispose();
         }
-    }
-
-    // The chat model's own synthesizer when it serves one, else the chosen synthesis model's.
-    private static async Task<(TaskClientLease<ISpeechSynthesizer> Lease, bool Own)> AcquireVoiceAsync(ILoadedModel? own, ILoadedModel? chosen, CancellationToken cancellationToken)
-    {
-        if (own is not null)
-        {
-            try
-            {
-                return (await own.AcquireClientAsync<ISpeechSynthesizer>(cancellationToken).ConfigureAwait(false), true);
-            }
-            catch (NotSupportedException) when (chosen is not null)
-            {
-                // Its voice is not available (companions missing): read with the chosen model.
-            }
-        }
-
-        return (await chosen!.AcquireClientAsync<ISpeechSynthesizer>(cancellationToken).ConfigureAwait(false), false);
     }
 
     private static async IAsyncEnumerable<Sharplight.Audio.AudioBuffer> SynthesizeSentencesAsync(ISpeechSynthesizer synthesizer, ChannelReader<string> sentences,
@@ -482,6 +493,7 @@ internal sealed partial class ChatMediaViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(CanDictate));
                 OnPropertyChanged(nameof(CanSpeak));
+                OnPropertyChanged(nameof(CanReadAloud));
                 OnPropertyChanged(nameof(CanPaint));
             }
         };

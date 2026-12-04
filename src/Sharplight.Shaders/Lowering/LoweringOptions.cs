@@ -36,7 +36,8 @@ internal sealed record LoweringOptions
     /// True (default) when workgroups of one dispatch can hand results to each other through device-scope fences and atomics (a
     /// workgroup publishes partial results, the last one to arrive acquires and merges them). False on Metal, whose memory model
     /// only has relaxed atomics and threadgroup-scope barriers within a dispatch, and on Vulkan devices without device scope in the
-    /// Vulkan memory model: kernels then merge in a separate launch.
+    /// Vulkan memory model: kernels then merge in a separate launch. Exception: split-K decode attention, whose hand-off uses
+    /// <c>XWG_FENCE</c>, merges in place on Metal with <see cref="DeviceFeatures.CoherentDeviceMemory"/> (#934).
     /// </summary>
     public bool CrossWorkgroupFences { get; init; } = true;
     /// <summary>
@@ -47,6 +48,12 @@ internal sealed record LoweringOptions
     public bool AlignedVectorAccess { get; init; }
     /// <summary>The device's choices of the single-row matvecs (#1051; Metal: per GPU family, <c>MetalMatvecTuning</c>).</summary>
     internal MatvecTuning Matvec { get; init; } = MatvecTuning.Default;
+    /// <summary>
+    /// Keep Q4Z_G32 / Q8Z_G32 weights whose zero points are all the midpoint code (<c>WeightInfo.SymmetricZero</c>: symmetric
+    /// compressed-tensors / GPTQ checkpoints) as Q4_0 / Q8_0 blocks, the same values in 10 % / 6 % fewer bytes (<see cref="SymmetricBlockSource"/>,
+    /// #1314). Metal sets it (its decode matvecs are bandwidth-bound); CUDA keeps Q4Z_G32 for its native MMQ GEMMs (#1330).
+    /// </summary>
+    internal bool SymmetricZeroBlocks { get; init; }
     /// <summary>Model-level compile options (symbol bounds, context length, precision policy).</summary>
     public required CompileOptions Compile { get; init; }
 

@@ -2,15 +2,18 @@ namespace Sharplight.Hosting.Fit;
 
 /// <summary>
 /// Decides whether a footprint fits the chosen devices the way the engine's model host admits a load: each device must have its
-/// share of the footprint free beyond the reserve; the host first unloads idle, unpinned models holding memory there, and when the
+/// share of the footprint free beyond its reserve (<see cref="DeviceMemory.ReserveBytes"/>, else <see cref="FitQuery.ReserveBytes"/>); the host first unloads idle, unpinned models holding memory there, and when the
 /// first device is still short and CPU offload is on, it caps that device and the layers that do not fit run on the CPU.
+/// Free memory is <see cref="DeviceMemory.PlanningFreeBytes"/>: on unified memory the stable budget the provider reports rather than the
+/// free pages of the moment, so the verdict does not flip with other applications; a part that needs reclaimed memory is
+/// <see cref="FitReport.IsTight"/> (#1263).
 /// </summary>
 public static class FitPlanner
 {
     /// <summary>The smallest weight a device gets when a model is split (so a device that is nearly full still gets a few layers).</summary>
     public const long MinSplitWeight = 256L << 20;
 
-    /// <summary>The share weight of a device when a model is split over several: its free memory beyond the reserve.</summary>
+    /// <summary>The share weight of a device when a model is split over several: its free memory (<see cref="DeviceMemory.PlanningFreeBytes"/>) beyond the reserve.</summary>
     /// <param name="freeBytes">Free memory of the device.</param>
     /// <param name="reserveBytes">The reserve.</param>
     public static double SplitWeight(long freeBytes, long reserveBytes) => Math.Max(MinSplitWeight, freeBytes - reserveBytes);
@@ -120,7 +123,7 @@ public static class FitPlanner
         long primaryLayered = (long)(layered * primaryShare);
         long onGpu = Math.Max(0, fits[0].AvailableBytes - footprint.ActivationBytes);
         long onCpu = Math.Max(0, primaryLayered - onGpu);
-        var systemFit = new DeviceFit(system, onCpu, 0, query.ReserveBytes);
+        var systemFit = new DeviceFit(system, onCpu, 0, system.ReserveBytes ?? query.ReserveBytes);
         var devices = fits.Select((fit, i) => i == 0 ? fit with { NeededBytes = Math.Min(fit.NeededBytes, fit.AvailableBytes) } : fit).ToList();
         bool fromDisk = !systemFit.Fits && query.ExpertsOnDisk;
         return new FitReport
@@ -144,7 +147,7 @@ public static class FitPlanner
             return [total];
         }
 
-        var weights = targets.Select(target => SplitWeight(target.FreeBytes, reserve)).ToArray();
+        var weights = targets.Select(target => SplitWeight(target.PlanningFreeBytes, target.ReserveBytes ?? reserve)).ToArray();
         double sum = weights.Sum();
         var shares = weights.Select(weight => (long)(total * (weight / sum))).ToArray();
         shares[^1] += total - shares.Sum();
@@ -152,7 +155,7 @@ public static class FitPlanner
     }
 
     private static List<DeviceFit> Fits(IReadOnlyList<DeviceMemory> targets, long[] needs, Dictionary<string, long> freed, long reserve)
-        => [.. targets.Select((target, i) => new DeviceFit(target, needs[i], freed.GetValueOrDefault(target.Id), reserve))];
+        => [.. targets.Select((target, i) => new DeviceFit(target, needs[i], freed.GetValueOrDefault(target.Id), target.ReserveBytes ?? reserve))];
 
     private static void Free(Dictionary<string, long> freed, ResidentUsage model)
     {

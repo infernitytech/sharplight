@@ -1,0 +1,11 @@
+00:33:53 serve serve_nvfp4_natural sharplight q30nvfp4 try 1
+rc=0
+foreign mean max secs: 7.2 32 34
+00:35:18 serve serve_nvfp4_natural vllm q30nvfp4 try 1
+rc=3
+foreign mean max secs: 8.5 44 53
+ALLDONE
+| model | streams | Sharplight tok/s | vLLM tok/s | **ratio** | SL TTFT p50 / ITL p50 / p99 ms | vLLM TTFT p50 / ITL p50 / p99 ms |
+|---|---:|---|---|---:|---|---|
+| q30nvfp4 | 16 | 1978 / 1928 / 1959 | 1318 / 1281 / 1300 | **1.51** | 29 / 8.1 / 9.2 | 47 / 12.1 / 13.6 |
+| q30nvfp4 | 64 | 5279 / 5246 / 5293 | 4002 / 3940 / 4028 | **1.32** | 61 / 11.6 / 15.6 | 85 / 15.3 / 19.8 |

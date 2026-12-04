@@ -17,7 +17,7 @@
 // memory, the next stage prefetched into registers during the MMAs). SPLITK > 1: workgroup z sums its share of K into
 // slice z of y ([SPLITK][T][N], reduced by splitk_reduce in matmul.slang).
 //
-// Specialization macros: WFMT (q8_0r, q4_k, q5_k, q6_k, iq4_nl, iq4_xs), K, N, Y_STRIDE, ROW_BYTES, MQ_WM, MQ_WN, MQ_FM,
+// Specialization macros: WFMT (q8_0r, q4_k, q5_k, q6_k, iq4_nl, iq4_xs, q4z_g32, q4z_g128), K, N, Y_STRIDE, ROW_BYTES, MQ_WM, MQ_WN, MQ_FM,
 // MQ_FN, MQ_BK, SPLITK, MQ_GENERIC_LAYOUT (1: always use the per-element scale loads; tests).
 // Requires K % MQ_BK == 0, 32-lane subgroups.
 #include "common.slang"
@@ -66,7 +66,7 @@ using namespace linalg;
 #else
 #define MQ_UB 1
 #endif
-#if WFMT == FMT_Q4_K || WFMT == FMT_Q5_K
+#if WFMT == FMT_Q4_K || WFMT == FMT_Q5_K || WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G128
 #define MQ_MIN 1
 #else
 #define MQ_MIN 0
@@ -113,24 +113,6 @@ uint4 load16_a2(uint8_t* p)
     return uint4(uint(h[0]) | (uint(h[1]) << 16), uint(h[2]) | (uint(h[3]) << 16), uint(h[4]) | (uint(h[5]) << 16), uint(h[6]) | (uint(h[7]) << 16));
 }
 
-#if WFMT == FMT_IQ4_NL || WFMT == FMT_IQ4_XS
-// Four nibbles (one per byte of u, low 4 bits) through the IQ4 codebook, as four int8 bytes.
-uint iq4_bytes(uint u)
-{
-    // kvalues = {-127,-104,-83,-65,-49,-35,-22,-10,1,13,25,38,53,69,89,113} packed four per word.
-    const uint kv[4] = { 0xBFAD9881u, 0xF6EADDCFu, 0x26190D01u, 0x71594535u };
-    uint r = 0;
-    [ForceUnroll]
-    for (uint i = 0; i < 4; i++)
-    {
-        uint n = (u >> (8 * i)) & 0xF;
-        r |= ((kv[n >> 2] >> (8 * (n & 3))) & 0xFF) << (8 * i);
-    }
-    return r;
-}
-
-uint4 iq4_bytes4(uint4 u) { return uint4(iq4_bytes(u.x), iq4_bytes(u.y), iq4_bytes(u.z), iq4_bytes(u.w)); }
-#endif
 
 // The int8 codes (K order) of the MQ_UB 32-value blocks from block `b` (K offset 32b) of weight row `row`, and their
 // scale pairs: block u is q[2u], q[2u + 1] with scales s[u].
@@ -205,8 +187,7 @@ void load_unit(uint8_t* w, uint row, uint b, out uint4 q[2 * MQ_UB], out float2 
     // Blocks of 32 = { f16 d; u8 qs[16] } (18 bytes): values 0..15 are the low nibbles, 16..31 the high nibbles.
     uint8_t* blk = r + uint64_t(b) * 18;
     uint4 qs = load16_a2(blk + 2);
-    q[0] = iq4_bytes4(qs & 0x0F0F0F0Fu);
-    q[1] = iq4_bytes4((qs >> 4) & 0x0F0F0F0Fu);
+    iq4_codes(qs, q[0], q[1]);
     s[0] = float2(h2f(*(uint16_t*)blk), 0);
 #elif WFMT == FMT_IQ4_XS
     // Super-block of 256 = { f16 d; u16 scales_h; u8 scales_l[4]; u8 qs[128] } (136 bytes); sub-block ib like IQ4_NL
@@ -219,9 +200,24 @@ void load_unit(uint8_t* w, uint row, uint b, out uint4 q[2 * MQ_UB], out float2 
     // 136-byte blocks are 8-byte aligned.
     uint2* q8 = (uint2*)(blk + (8 + 16 * ib));
     uint4 qs = uint4(q8[0], q8[1]);
-    q[0] = iq4_bytes4(qs & 0x0F0F0F0Fu);
-    q[1] = iq4_bytes4((qs >> 4) & 0x0F0F0F0Fu);
+    iq4_codes(qs, q[0], q[1]);
     s[0] = float2(f16tof32(head & 0xFFFF) * float(int(ls) - 32), 0);
+#elif WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G128
+    // Q4Z (#1330): { f16 d; f16 z; u8 qs[16 or 64] } (20 / 68 bytes, 4-byte aligned) of 32 / 128 values, value = (q - z) * d; each run
+    // of 32 values is 16 code bytes, values 0..15 the low nibbles, 16..31 the high ones. The zero point is the minimum term z * d.
+#if WFMT == FMT_Q4Z_G32
+    uint* blk = (uint*)(r + uint64_t(b) * 20);
+    uint* qs = blk + 1;
+#else
+    uint* blk = (uint*)(r + uint64_t(b >> 2) * 68);
+    uint* qs = blk + (1 + 4 * (b & 3));
+#endif
+    uint dz = blk[0];
+    uint4 c = uint4(qs[0], qs[1], qs[2], qs[3]);
+    q[0] = c & 0x0F0F0F0Fu;
+    q[1] = (c >> 4) & 0x0F0F0F0Fu;
+    float d = f16tof32(dz & 0xFFFF);
+    s[0] = float2(d, d * f16tof32(dz >> 16));
 #else
 #error "gemm_mmq: unsupported weight format"
 #endif

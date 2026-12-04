@@ -1,7 +1,7 @@
 # LLM families and multimodal LLMs
 
 Agent notes moved from CLAUDE.md (#1065). Architecture bring-up (tiny remote-code checkpoints, llama.cpp references), importer rules, vision towers (mmproj) of multimodal LLMs, header-only sizing. Coverage: docs/model-support.md, docs/bringup-brief.md.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - LLM architecture bring-up: tiny remote-code checkpoints come from `tests/Sharplight.Families.Tests/tools/mk_tiny_remote_code.py`
   (references: `hf_greedy_reference.py`); architectures llama.cpp added after the 8ca5a80 pin go in `LlamaCppAdditionsFamilyCases.cs`
@@ -124,6 +124,18 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   prints every step's gap. Small f32 matmuls (MoE routers) switch from the SIMT GEMM to split-f16 by the rows per pass, so `--batch` /
   `MaxBatchTokens` can move a near tie.
 
+- Row pruning in layers that write no state (#1317, benchmarks §385): the token decode graph of a model whose last layers all read earlier
+  layers' KV caches (Gemma 4 / 3n `kv_source_layers`) gathers `InputRole.PrunedRows` before the first such layer (`DecoderGraphBuilder.PruneLayer`;
+  symbol `P`, offset `pruned_past`, pruned rows / runs tables after `MultiSequence.Transform`), and its output rows index the pruned rows. Every
+  runtime that runs such a graph must fill them (`PrunedRowInputs`: each run's suffix from its first output row; all rows when it reads every
+  row's hidden states). The multimodal graph prunes too (#1326): the pruned layers gather the DeepStack blocks and the media weight-set mask,
+  and their cached attention reads `InputRole.PrunedAttentionLookahead` (symbol `PA`: the pruned rows' lookahead entries, or one ignored
+  entry so text passes keep the plain kernels; `PrunedRowInputs.Set(..., lookahead)`); not with `lookahead_block` (PaliGemma 2, whose rows need
+  earlier rows' entries). Not with taps, KV exports, a draft head or value embeddings. Pruned layers' non-output rows only show in captured
+  hidden states, so parity tests of their per-row inputs compare those (`PrunedRowsTests` image cases).
+  `SHARPLIGHT_PRUNE_ROWS=0` builds unpruned graphs (peeked at each build: `PrunedRowsTests` loads an unpruned reference next to the pruned model).
+  Compare a model's per-op time with llama.cpp's own graph through `bench/results/s1317/llama-metal-profile-ops.patch` (Metal), not through
+  `test-backend-ops perf`: llama.cpp's graphs can skip work (E4B runs 24 of 42 layers over prompt rows).
 - `IModelImporter.Format` must be unique: `ModelImporterCatalog` keeps only the last importer per format name (#851: a second "gguf" importer
   dropped `GgufImporter` from every host). Importers sharing a container claim files through `Priority` + `CanOpen`, under a name of their own.
 - Importer conventions after #1089: format ids are kebab-case (`ModelFormats` in Core for the containers; a family importer names its own, e.g.
@@ -145,6 +157,16 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   prefill kernel with the per-row key limit where the plain pass would run flash, else the per-(head, query) kernel; #106, `LookaheadAttentionTests`);
   every caller of a graph with that input must bind `A`. `bidirectional_sliding` (Gemma 4 12B / 26B-A4B / 31B, set per file by the gemma4v
   mapping from the projection width; #104) gives the lookahead to the sliding-window layers only, the full layers stay causal.
+  Gemma 4 E2B / E4B mmproj (#1335): clippable linears (`<linear>.{input,output}_{min,max}` one-element weights next to `<linear>.weight`,
+  any stem the mapping knows) are clamped by `VisionTowerGraph.Linear` for every tower linear; a vision mmproj's audio half other than
+  `gemma4ua` / `gemma4a` is dropped by `ClipGgufMapping.IgnoresTensor`. Real-file test `Gemma4E4bVisionTests` (files and
+  libmtmd reference in `~/models/gguf/gemma-4-E4B-it`, artifact `references/gemma-4-E4B-it-moon-issue-1335.tar.gz`).
+  Their audio half `gemma4a` (#1337) is the `gemma4-conformer` chat audio tower (`Gemma4AudioTowerGraph`, `Gemma4AudioEncoder`, front end
+  `Gemma4AudioFeatures`): llama.cpp's converter swaps the conv module's norms (GGUF `conv_norm` = the module's input norm, `norm_conv` = after the
+  depthwise conv); all norms are eps 1e-6 whatever the file says; libmtmd encodes 30-s segments cold, so the graph encodes one segment per run, its
+  frames padded to whole 12-row attention blocks (symbol `E` = blocks, rows `12*E`; causal after the stem, so padding changes nothing but the stem's
+  second conv, which `conv_row_mask` handles). Real-file test `Gemma4E4bAudioTests` (`audio-reference/` in the same folder, artifact
+  `references/gemma-4-E4B-it-audio-issue-1337.tar.gz`; the text GGUF may be Q4_K_M or Q8_0).
   `gemma4uv` (#867, Google's QAT GGUF mmproj) has no blocks: `PatchScale` 3 (48-pixel patches), `vision.patch_input_norm` on the raw patch rows;
   reference `tests/Sharplight.Vision.Tests/tools/gemma4uv_reference.py`, real-file test `Gemma4UnifiedVisionTests` (files in `~/models/gguf/gemma-4-12b-it-qat-q4_0` on 68a2a82ba96a, fedora-blackwell and the Mac mini; Metal: #881).
   Its audio half `gemma4ua` (#882) is chat audio input from the same mmproj (no encoder: 640-sample frames, RMS norm, projection; tower `waveform-frames`):
@@ -271,7 +293,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `GgufImporter.FindCompanions` in `audio/` or as `*audio*.gguf` beside the text GGUF); `DecoderAdapter` merges its keys / filter bank / `audio.*` weights and adds the
   `audio_encode` graph, `LlmModel.CreateAudioPrompts` → `AudioPrompts` (an `IMediaEncoder`), `ChatPart.FromAudio` / OpenAI `input_audio`. openbmb's `chat(do_sample=False)` is
   3-beam search with repetition penalty 1.2: greedy references need `num_beams=1, repetition_penalty=1.0` (`minicpmo_audio_chat_reference.py`).
-  Front ends (#846): CLI `--audio` (one-shot via engine + `ModelService`, `AudioChat`) / `--audio-tower`, `run --audio` and `/audio FILE`, `serve` key `audio=`;
+  Front ends (#846): CLI `--audio` (one-shot via engine + `ModelService`, `MediaChat`) / `--audio-tower`, `run --audio` and `/audio FILE`, `serve` key `audio=`;
   Studio `ModelCapabilities.AudioInput` + WAV attachments (`AudioCompanion`); `ServingChatClient` maps `audio/*` `DataContent`; Hub selects `audio/*.gguf`
   (`ModelSelection.AudioPath`). Part order is text then recordings (the checked `chat` layout).
   MiniCPM-o 4.5 token2wav (#781, model-support section 12.5): `MiniCpmoToken2WavImporter` opens openbmb's `token2wav-gguf/` set as `minicpmo_token2wav`
@@ -301,6 +323,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   `qwen25_omni_reference.py ref ... --video-frames N [--audio-in-video]` (fedora-ws `~/venvs/ppocr`), artifact `models/tiny-random-qwen2_5-omni-issue-964.tar.gz`.
   Qwen2-VL / Qwen2.5-VL video (#1068, docs/model-support.md): `qwen2_vl_video_reference.py ref <tiny dir> <tiny dir>/reference-video <case> --video-frames N`
   (fedora-blackwell `~/venvs/audioref`); checkpoints from `mk_tiny_qwen2_vl.py` made before #1068 need `qwen2_vl_video_reference.py video-config <dir>` first.
+  Artifacts (#1186): `models/tiny-random-qwen2-vl-video-refs-issue-1068.tar.gz` (both tiny checkpoints with `video_preprocessor_config.json` and
+  `reference-video/`; extract into `~/models/hf`) and `refs/qwen25-vl-3b-video-refs-issue-1186.tar.gz` (Qwen2.5-VL-3B-Instruct's `reference-video/`; extract into
+  `~/models/hf/Qwen2.5-VL-3B-Instruct`). On a release folder the script renders the release's own template and, as the release ships no video processor
+  config, passes the video processor's bounds explicitly (transformers would use the image bounds); it runs `generate()` with `repetition_penalty=1.0`
+  (the releases' generation_config.json sets 1.05, which applies even without sampling). vLLM's prompt ids / positions for a reference JSON:
+  build `MULTIMODAL_REGISTRY.create_processor(ModelConfig(model=dir, mm_processor_kwargs=...))`, call it with the prompt text and
+  `(frames, metadata)`, then `Qwen2_5_VLForConditionalGeneration.get_mrope_input_positions` on a stub with `config` (`~/.venvs/vllm`, CPU only).
   transformers 5's Qwen2-VL / 2.5-VL `get_rope_index` puts the text after a video at start + max(h, w) / merge, not after its largest time position:
   compare positions with the script's `positions` (original rule), not `transformers_positions`.
   Its token2wav (#870, section 45.2): open the release folder's `spk_dict.pt` (`Qwen25OmniToken2WavImporter`) → decode-only `IAudioCodec` `Qwen25OmniToken2Wav`

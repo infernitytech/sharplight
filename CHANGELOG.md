@@ -10,14 +10,401 @@ The first published version since 0.3.3: 0.4 and 0.5 were cut but never publishe
 "0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
 "0.5 → 0.6", in that order).
 
-MiniCPM-o 2.6 speaks its own answers (#1162, docs/model-support.md section 12.7): with its TTS folder as `tts/` beside the text GGUF (or inside the
-  release folder), `/v1/chat/completions` with `modalities: ["text", "audio"]` speaks from the LLM's hidden state at `<|spk|>` and the answer text
-  (ChatTTS decoder + Vocos, 24 kHz).
+**Until the 0.6 release, new entries are in [changelog.d/](changelog.d/)**, one file per issue (#1359); the release procedure
+merges them in here (`python3 tools/changelog/assemble.py changelog --write --delete`). Don't add entries to this section.
 
-Qwen2.5-Omni speaks (#1029, docs/model-support.md section 45.5): the thinker's answers in the release's own voice (talker → streamed token2wav, voices Chelsie and
-  Ethan) on `/v1/chat/completions` with `modalities: ["text", "audio"]` (hosting pairs the release folder's `talker` and `spk_dict.pt`), and the thinker as a
-  turn-based `ISpeechConversation`. New: `SpeechConversationOptions.Voice`; the engine's hidden-state sink can take the prompt's rows; token2wav decodes in
-  streamed chunks (`Qwen25OmniToken2Wav.DecodeStreamingAsync`).
+<!-- changelog.d: begin (tools/changelog/assemble.py changelog --write) -->
+<!-- changelog.d: end -->
+
+Strict f32 matmuls on Metal 4 tensor operations (#1318, benchmarks §404): on Apple GPUs with Metal 4 tensor operations (M5 / M6), matmuls
+  with f32 weights under the default strict precision run the split-f16 form (hi / lo f16 parts, three `matmul2d` products per K step)
+  instead of the f32 SIMT GEMM: as accurate (error against f64 at or below the SIMT GEMM's), 1.4-2x faster from 128 rows. Gemma 4 E4B's
+  per-layer-embedding projections take 34.5 instead of 45.5 ms of a 2,048-row prefill pass. `SHARPLIGHT_GEMM_SPLIT_TM=0` keeps the SIMT GEMM.
+
+Lossless block-scaled FP8 for per-channel checkpoints (#1339, benchmarks §403): the block-scaled FP8 GEMM (`gemm_fp8_tma.cu`,
+  `F8N_BLOCK_SCALED`) no longer requantizes weight rows whose 128-value blocks share one scale (per-channel / per-tensor FP8, e.g. the FP8
+  layers of unsloth/Qwen3.8-27B-NVFP4) to power-of-two scales: they keep their codes, the MMA applies the scale's exponent and the epilogue
+  its mantissa. Qwen3.8-27B-NVFP4 wikitext-2 PPL 6.3432 → 6.2849 on the RTX 5090 (+0.82 % → −0.10 % against `SHARPLIGHT_FP8_BLOCK_SCALED=0`),
+  prefill unchanged; 128 x 128 block checkpoints (Qwen3-8B-FP8) are bit-identical.
+
+Group-128 int4 weights (GPTQ / AWQ g128, `q4z_g128`) on the raw ring of CUDA's int8 MMA GEMM (#1345, docs/benchmarks/1345.md): their prompt
+  matmuls are 7-18 % faster at 2,048 rows on the RTX 4090, level with group 32 and Q4_K, with bit-identical output.
+  `SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0` keeps the staged form.
+
+Int4 group-scale weights on CUDA's int8 MMA GEMM (#1330, benchmarks §399): GPTQ / AWQ / compressed-tensors int4 weights (`q4z_g32` /
+  `q4z_g128`, e.g. W4A16 checkpoints) run their prompt matmuls on `gemm_mmq_native` (group 32 on its raw ring) instead of the f16 GEMM
+  over decoded weights, with the zero point as the minimum term. Qwen3.8-27B AWQ-INT4 prefill on the RTX 5090 1.48-1.70x at 512-32K
+  tokens (3,557 → 6,062 tok/s at 512), Gemma 4 E4B QAT W4A16 1.38-1.54x; decode unchanged. `mmq.slang` reads both formats too.
+  `SHARPLIGHT_NATIVE_MMQ_FORMATS` lists without `q4z_g32` / `q4z_g128` restore the old path.
+
+Quantized safetensors checkpoints decode faster (#1314, benchmarks §401): when a Hugging Face checkpoint's matrix weights are quantized
+  (W4A16, FP8, NVFP4, GPTQ, AWQ, ...) and it keeps `lm_head` (or the tied embedding) in 16 bits, the importer now stores the head as Q8_0,
+  as llama.cpp's converted GGUFs do (`HuggingFaceImportOptions.QuantizeOutputHead`, default true; `SHARPLIGHT_HF_QUANTIZED_HEAD=0` keeps it).
+  On Metal, symmetric int4 / int8 weights (compressed-tensors without a zero point, GPTQ `sym`) run as Q4_0 / Q8_0 blocks, the same
+  values in fewer bytes. Gemma 4 E4B decode on the M6: W4A16 35.2 → 44.7 tok/s (1.07x Q4_K_M), FP8-dynamic 25.4 → 28.4 (1.05x Q8_0);
+  PPL unchanged.
+
+Metal reads only 16-byte aligned weights in place (#1344): the zero-copy wrap of memory-mapped model files (#940) bound every weight at
+  its file offset, and safetensors does not align tensors (a 2-byte bf16 scalar shifts every tensor behind it), so the kernels' vector loads
+  read misaligned weights wrong without an error. unsloth/gemma-4-E4B-it-NVFP4 gave garbage on Metal (prompt top-1 " designed" 6.2 instead
+  of " Paris" 28.0) and is now correct (" Paris" 28.06, CPU 28.04; decode 30.4 tok/s on the M6). Misaligned weights are copied instead;
+  GGUF files (32-byte aligned) are unaffected.
+
+Gemma 4 E2B / E4B take chat audio (#1337): the `gemma4a` conformer in their llama.cpp mmproj (unsloth/gemma-4-E4B-it-GGUF `mmproj-F16.gguf`)
+  is now imported and runs as the model's audio tower (log-mel front end, 12 conformer blocks with chunked local attention and clamped linears,
+  30-s segments), so `LlmModel.SupportsAudio` is true with the mmproj and chat audio parts work as with Gemma 4 unified. E4B's rows match libmtmd
+  within 1.06e-3 relative rms on the CPU, and a transcription prompt gives libmtmd's greedy text.
+
+Gemma 4 E2B / E4B mmproj files load (#1335): the llama.cpp converter's `gemma4v` towers of E2B / E4B clamp the input and output of every
+  linear (`*.input_min` / `*.output_max` scalars, now applied by the vision tower), have no standardization tensors (now optional) and carry
+  a `gemma4a` audio conformer, which the importer leaves out (images only; audio is #1337). E4B's tower matches libmtmd within 5.4e-3 relative rms.
+
+SeedVR2 moved into Core (#1338): the package `Sharplight.Architectures.VideoEnhancement` is gone; its adapter, graph builders and
+  `IVideoEnhancer` factory are built-in architectures of `Sharplight.Core` (namespace `Sharplight.Architectures`), registered by
+  `AddSharplightArchitectures()`. `AddVideoEnhancementArchitectures()` and `SharplightOptions.VideoEnhancement` are removed
+  ([migration.md](docs/migration.md)).
+
+Studio keeps each device's own reserve too (#1334, follows #1333): *Settings > Residency > Keep free per device* is *Automatic (per device)*
+  by default — fit estimates, the residency view, split weights and the model host keep each device's `DeviceInfo.PlacementReserveBytes`
+  free (512 MiB on unified-memory Metal), else 1 GiB, instead of a flat 1024 MiB; the page shows the figure per device. Settings files
+  that held the old default (1024) become automatic; other stored values stay.
+
+NVFP4 decode on Apple M5 / M6 (#1311, benchmarks §396): the split-K matvec of NVFP4 weights (GGUF NVFP4 and the NVFP4 / NVFP4_GS
+  safetensors) now has each lane decode one whole 16-value sub-block (one scale, two 32-bit code loads, codes through half bits) instead of
+  8 weights byte by byte. Same weights and greedy output; Gemma 4 E4B NVFP4 GGUF decode on the M6 32.2 / 31.4 / 29.0 / 25.9 →
+  45.1 / 43.6 / 37.7 / 34.6 tok/s at depths 512 / 4K / 16K / 32K (1.00-1.06x llama.cpp b12774), fused gate/up 327 → 199 µs per
+  layer. Apple GPU family 10 default (`MatvecTuning.Fp4SubBlockSteps`), `SHARPLIGHT_MTL_MV_FP4_SUB=0` off.
+
+IQ4 decode on Metal back to its speed before #1277 (#1299, benchmarks §390): #1277's packed IQ4 codebook (selects) made the f32 matvec of
+  IQ4_XS / IQ4_NL weights 1.8x slower on Apple GPUs. Metal kernels now look the codebook up in a local array, one entry per call
+  (`SL_TARGET_METAL`, new target macro), also in the int-dot matvec. Qwen3.8-27B UD-IQ3_XXS on the M6: decode 10.3-10.6 → 11.4-11.6 tok/s
+  (83-86 GPU ms per step, as before #1277). Two-row steps keep IQ4_XS on the int-dot matvec (fused gate/up 998 → 705 µs). Elsewhere outside
+  CUDA, the f32 values look up only the nibbles they use.
+
+Hosting keeps each device's own reserve (#1333, follows #1297): `SharplightHostingOptions.ReserveBytes` and `ModelHostOptions.ReserveBytes`
+  are nullable and unset by default; the host's fit plans, admission, `auto` placement and status then keep a device's
+  `DeviceInfo.PlacementReserveBytes` free (512 MiB on unified-memory Metal) instead of a flat 1 GiB, so `PlanFit` agrees with what the load
+  itself does on a 16 GB Mac. `ReserveFor(device)` gives the effective figure, `DeviceStatus.ReserveBytes` reports it per device.
+
+Smaller device reserve on Apple GPUs (#1297, benchmarks §388): a load that sets no `DeviceReserveBytes` keeps 512 MiB free on Metal with
+  unified memory instead of 1 GiB (new `DeviceInfo.PlacementReserveBytes`, `PlacementOptions.DefaultReserveFor` /
+  `DefaultDeviceReserveBytes`). The working set the placement fills is already the system's headroom figure; Qwen3.8-27B UD-IQ3_XXS now
+  loads with a 16K context on a 16 GB Mac (Metal holds 202 MiB beyond the plan at 512 rows per pass, 739 MiB at 2048, no out-of-memory).
+  `sharplight --bench` prints each device's memory against the plan; PplBench steps at the decoder's rows per step when `--chunk` is larger.
+
+Vulkan prompt attention over FP8 KV caches at head size 512 (#1325, benchmarks §387): the register-softmax flash kernel `fe` takes
+  f8e4m3_b32 caches as it takes q8_0 (rows converted to its f16 tiles). Before, Gemma 4's global layers (head size 512) over an FP8 cache
+  (checkpoints that declare an FP8 `kv_cache_scheme`, e.g. unsloth/gemma-4-E4B-it-NVFP4) ran the per-(head, query) kernel, so prefill
+  fell with context: E4B NVFP4 on the RTX 4090 at 32K tokens 1,625 → 20,829 tok/s (f16 KV: 21,310). `SHARPLIGHT_ATTN_FE_Q8=0` restores the
+  old kernels.
+
+Gemma 4 KV-shared layers compute only the output rows (#1317, benchmarks §385): the last layers of Gemma 4 (E2B / E4B, and Gemma 3n) read the
+  KV caches of earlier layers and write none, so the token decode graph runs them for the rows whose outputs are read (each run's rows from
+  its first output row: one row per sequence in a prompt pass) instead of every row, as llama.cpp's `prune_shared` does. On every provider;
+  Gemma 4 E4B prefill on the Apple M6 (Metal) 1.6-1.7x (Q4_K_M 1,703 → 2,759 tok/s at 512 tokens, 1,009 → 1,743 at 32K), now 1.2-1.4x of
+  llama.cpp. Sessions and batch decoders fill the new inputs (`InputRole.PrunedRows` and its tables); runtimes that read the hidden states
+  of every row compute every row. `SHARPLIGHT_PRUNE_ROWS=0` builds the graphs without pruning.
+  The multimodal graph prunes the same layers (#1326), so models served with a projector (where serving runs every prompt on that graph)
+  get the gain too: the pruned layers read the pruned rows' image lookahead (`InputRole.PrunedAttentionLookahead`), media mask and DeepStack blocks.
+
+Vulkan device code on NVIDIA (#1324, docs/load-times.md): precompiled packages for NVIDIA GPUs store the driver pipeline cache instead of
+  VK_KHR_pipeline_binary binaries. NVIDIA's binaries (driver 610) are compressed against a dictionary of the capturing machine's shader disk
+  cache — a 2 MiB binary added to every pipeline, which made a Qwen3-0.6B package 397 MiB larger — and every other machine rejected them, so
+  the package compiled from SPIR-V there. Now 5.9 MiB, and its pipelines load on a fresh machine in 0.15 s summed (SPIR-V: 16 s).
+  Kernel binary sets store each binary's data once per set (entry format 2; format 1 sets are recompiled). Where the driver allows it,
+  its internal pipeline cache is off while our own device code persists pipelines: warm GGUF loads create their pipelines 40x faster
+  (7.4 s → 0.19 s summed).
+
+AQLM prompts on the decoded panels, fused forms (#635, benchmarks §382): from 9 rows the codebook products' panels run the dense path's
+  fused GEMMs — q / k / v as one multi-output GEMM, gate / up as one dual GEMM with SiLU · mul in its store, the RmsNorm writing the f16 copy
+  they read — and on CUDA the panels alternate between two slots so a panel's decode runs next to the previous GEMMs
+  (`SHARPLIGHT_CODEBOOK_PANEL_SLOTS=0|1`). TinyLlama AQLM prompt 512 on an RTX 4090: CUDA 44.3k → 47.1k tok/s (0.86x the dense path),
+  Vulkan 37.9k → 39.5k (0.81x); outputs equal the dense weights' products.
+
+AQLM on integrated GPUs (#630, benchmarks §243.6): the load picks the dense (dequantized) form of AQLM products when every accelerator of
+  the placement is an integrated GPU and the dense weights and states fit 80 % of its budget; discrete GPUs and the CPU keep the codebook
+  form. On the Ryzen 9950X iGPU (RADV) the codebook kernels decode TinyLlama-1.1B AQLM 1x16 at 3.4 tok/s against 18.2 dense (§243.4).
+  `SHARPLIGHT_AQLM_DENSE=1` now also takes the dense form for packages (WCBK) and for any placement; `=0` keeps the codebook form everywhere.
+
+Vulkan aligned matvec loads on NVIDIA Ada (#626, benchmarks §380): `aligned_vector_loads` (§287's 16-byte-aligned integer-dot and
+  matmul.slang matvec loads) now also on AD10x GPUs: RTX 4090 Q4_K_M decode steps of 1-8 rows 2-30 % faster, Q8_0 / FP8 level. The E4M3
+  skinny GEMM's aligned loads, 0.4-1.8 % slower on Ada, moved behind the new feature `aligned_skinny_loads` (Blackwell only).
+
+CUDA FP4 GEMM store (#1274, benchmarks §383): the f32 store of `gemm_fp4_native` writes through predicated stores instead of branching on
+  each lane's row. ptxas moved the last `mma.sync` into such a branch, so the grouped MoE GEMM's 128-row tile with 2 x 4 warps gave wrong
+  NVFP4_GS products on partial routing tiles (the shipped 4 x 2 shape was not affected and stays, 0.5-1 % faster). Same results bit for bit.
+  `SHARPLIGHT_DUMP_KERNELS` now also writes kernels written in CUDA C++ (`.cu` with headers and macros, `.cu.txt`).
+
+Vulkan split-K matvecs on NVIDIA Ada (#616, benchmarks §377): `subgroup_sum_tree` (the transposed subgroup sums of §283) now also on
+  AD10x GPUs (RTX 40 series, PCI ids 2680-28FF): logits byte-identical, row-invariant 2-4-row (verification) steps 3-13 % faster on the RTX 4090.
+
+MoE experts on disk, decode tier on CUDA (#1099, benchmarks §376): between prompt passes the streamed expert bank, idle during decode,
+  keeps the experts decode selects most (each at its own place in its layer's bank), and decode passes of the disk layers compute those
+  on the GPU in place while the CPU computes the rest; the next decode pass after a prompt refills it. Qwen3.6-35B-A3B UD-Q4_K_M at
+  `--gpu-mem 6` on an RTX 4090: 12.0 → 12.6 tok/s at a 0.6G cache, 3.72 → 4.11 on a 1.5 GB/s drive, 17.9 → 18.4 at 4G. Decoded text can
+  differ from the CPU-only run at near-ties. `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` turns it off (with every decode split).
+
+CUDA FP4 decode GEMM tiles (#1268, benchmarks §379): the `cp.async` tiles (9-64 rows) copy two activation rows' scales per 16-byte copy;
+  isolated Qwen3-8B NVFP4 GEMMs −2 to −6 % at 9-32 rows on the RTX 5090, decode step −0.5 to −0.8 % at 16 / 64 rows, the same results.
+
+CUDA NVFP4 expert stacks in the planar layout (#1267, benchmarks §375): MoE expert weights [E, N, K] with N % 128 == 0 are repacked per
+  expert into #1188's planar 128-row groups where the FP4 GEMM serves them; the grouped FP4 GEMM, the expert matvecs and the decoding MoE
+  kernels read them. RTX 5090, Qwen3-30B-A3B-NVFP4: 64-row decode step 9.86 → 9.40 ms, 2,048-row prompt step 35.2 → 33.4 ms, the same
+  results. `SHARPLIGHT_FP4_PLANAR=0` keeps the stored blocks.
+
+CUDA IQ4_XS / IQ4_NL prompt GEMMs (#1291, benchmarks §373): from 65 rows on Ada (Blackwell: as Q4_K) they run the hand-written
+  int8 MMA GEMM (`gemm_mmq_native.cu`) with its dual gate / up and q / k / v forms instead of the generic `mmq.slang` GEMM. RTX 4090:
+  IQ4_XS [5120→17408] at 512 rows 637 → 458 µs (Q4_K 436), gate / up with SiLU 1,418 → 815 µs; unsloth Qwen3.8-27B-UD-Q4_K_M prefill
+  2,974 → 3,442 tok/s at 512 tokens, 3,291 → 3,846 at 4,096. `SHARPLIGHT_NATIVE_MMQ_FORMATS` without iq4_nl / iq4_xs restores the old path.
+
+Metal decode on M1 (Apple7) GPUs (#1104, benchmarks §332.1): single decode rows of every weight format run llama.cpp's mul_mv layout
+  (`matvec_nr`, 4 rows per SIMD-group) by default. A customer's M1 Pro decodes Gemma 4 12B QAT q4_0 at 19.05 instead of 12.88 tok/s
+  (depth 512, KV f16; llama.cpp b12774 20.5), +42-48 % at depth 512 / 2048 with KV f16 and q8_0. Speculative verification rows take the
+  same kernel (its new multi-row form), so they still reproduce plain decoding bit for bit. M2-M4 are unchanged (not measured);
+  `SHARPLIGHT_MTL_MV_NR=0` restores the previous layout on an M1.
+
+Narrow f16 products at prompt sizes on CUDA (#1283, benchmarks §371): products of at most 128 outputs (the merged β / α of gated DeltaNet
+  layers, routers) run their prompt batches on the hand-written f16 GEMM's 64 x 32 decode tiles with no K split, where estimated faster than the
+  split-K GEMM and its reduction. RTX 4090 at 2,048 rows: [5120 → 96] 34.1 → 27.6 µs, [1024 → 32] 15.1 → 7.2 µs; Qwen3.5-0.8B 2,048-row step
+  19.79 → 19.70 ms GPU. `SHARPLIGHT_NATIVE_F16_NARROW=0` turns it off.
+
+bf16 z gate and conv input on Blackwell (#1300, benchmarks §386): the tensor-copy FP8 GEMM (`gemm_fp8_tma.cu`: 128-row tiles, stream-K,
+  the merged [qkv | z] multi-output launch, one threshold per member) stores the planned outputs of #1247 / #1305 as bf16 too, so the
+  gated DeltaNet z gate (and under Reduced the conv's in-projection) no longer stays f32 on Blackwell. RTX 5090, Qwen3.5-0.8B-FP8 2,048-row
+  step: 7.43 → 7.37 ms GPU (Reduced 7.38 → 7.27 ms), gated norm 13 → 11.7 µs.
+
+Gated DeltaNet conv input at prefill sizes under `MatrixPrecision.Reduced` (#1305, benchmarks §374): on CUDA FP8 (Ada) the in-projection
+  GEMM read only by the causal conv stores its output as bf16 from 65-row steps on, and every conv kernel (walk, token-parallel, state) loads
+  it so. RTX 4090 at 2,048 rows: 27B-shaped `conv1d_tokens` 119.8 → 74.6 µs, in-projection 834 → 817 µs; Qwen3.5-0.8B-FP8 step 13.55 →
+  13.30 ms GPU. `SHARPLIGHT_CONV_IN_BF16=0` turns it off.
+
+Gated DeltaNet v at prefill sizes under `MatrixPrecision.Reduced` (#1248, benchmarks §372): the causal conv stores the delta rule's v as bf16
+  from 17-row steps on and every delta rule kernel loads it so; the chunked rule also takes one f16 part under every Reduced activation
+  precision. Qwen3.8-27B layer at 2,048 rows on the RTX 5090: `conv1d_tokens` 90 → 76 µs, state pass 96 → 93 µs. `SHARPLIGHT_CONV_V_BF16=0` turns it off.
+
+Gated DeltaNet z gate at prefill sizes (#1247, benchmarks §370): on CUDA FP8 (Ada) the in-projection's z GEMM stores z as bf16 from 65-row
+  steps on where only the gated output norm's group reads it and the norm writes an fp8 output projection's E4M3 rows. Qwen3.5-0.8B-FP8: gated
+  norm 26 → 17.4 µs, 2,048-row step 13.89 → 13.50 ms GPU (RTX 4090). `SHARPLIGHT_GEMM_OUT_BF16=0` turns it off.
+
+Gated DeltaNet layers at prefill sizes (#1229, benchmarks §367): where only the gated output norm reads the delta rule's output and the norm writes an
+  fp8 output projection's E4M3 rows, the rule stores that output as bf16 from 17-row steps on. At Qwen3.8-27B's shape the norm takes 142 → 104 µs per
+  2,048-row step. `SHARPLIGHT_DELTA_OUT_BF16=0` turns it off.
+
+CUDA NVFP4 fused quantization, round 2 (#1209, docs/benchmarks.md section 366): the dual gate / up FP4 GEMM's FP4 store epilogue
+  runs in phases over all of a lane's rows and picks the scale candidate with two quad shuffles instead of four, with per-lane 2-byte code
+  stores and hardware E2M1 decoding: 591-597 → 570-575 µs per layer at 2,048 rows (Qwen3-8B-FP4, RTX PRO 6000; the f32 store ~560),
+  2,048-row prompt step −0.2 to −0.8 ms. The 1024-thread decode norms can code their FP4 rows on all threads (four per group), opt-in with
+  `SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS` (no measurable decode gain on the RTX PRO 6000, so the default stays as in #1126).
+
+Automatic rows per pass by measured benefit (#1262, docs/benchmarks.md section 365): devices report the rows where prompt passes stop
+  paying (`DeviceInfo.PreferredPrefillRows`), and the automatic choice (`MaxBatchTokens` 0) stays at or below it instead of taking the
+  largest that fits. Metal on unified memory reports 512: from 3B up, 2048-row passes prefill 5-18 % slower per token on the M6. Gemma 4 12B
+  QAT q4_0 served with ctx 8192, 2 slots and q8_0 KV went back from 2048 to 512 rows, −650 MB footprint, with 2,000-token prompts 9 % faster.
+  CUDA, Vulkan and phones (Adreno: still 2048) are unchanged. Set `MaxBatchTokens` / `--batch` to choose the rows yourself.
+
+Text prompts with a projector loaded (#1258): a loaded mmproj no longer slows text-only prefill on Metal. The multimodal decode graph (which
+  serving compiles whenever a projector is loaded) gives Gemma 3 / 4's attention a lookahead input for image rows; its passes without image
+  rows kept that input in their kernel plan, which ruled out Metal's `fm` flash kernel, so every text prompt ran the per-(head, query) kernel
+  in the sliding-window layers. They now take the kernels of the text graph. Gemma 4 12B QAT q4_0 on the M6, 1,422-row prompt step:
+  5.2 → 2.9 s with the mmproj (2.8 s without); serving, ~1,430-token prompts: 296 → ~420 tok/s (~440 without); decode unchanged.
+
+DiNAT / NAT neighborhood attention as one op (#1280, docs/benchmarks.md section 363): the new `NeighborhoodAttention2D` op (CPU, and one
+  generated kernel for Metal, Vulkan and CUDA, stored in `.slm` like every op) reads each query's kernel² window straight from k and v. DiNAT
+  no longer gathers 121 keys and values per query in 128 MiB chunks: OneFormer DiNAT-L's semantic graph went from 6,673 to 1,923 nodes, and
+  6.4 → 3.2 s per run on the CPU (Apple M6), with the same outputs.
+
+FP4 decode GEMM, 17-64 rows (#1237, docs/benchmarks.md section 369): the dense CUDA FP4 GEMM's decode tiles choose their stage count
+  (2-4) and blocks per SM from the device's SMs and shared memory so the grid runs in the fewest waves, and the single / q / k / v forms
+  take narrower tiles up to 32 rows. Qwen3-8B-FP4 on the RTX 5090: isolated gate / up 39.9-44.4 → 37.0-38.8 µs per layer, o / down / q-k-v
+  −1 to −13 %, decode step −2 to −3 % at 24 / 32 / 64 rows, 32 / 64-stream serving +1.5 / +1.9 %.
+
+IQ4_XS / IQ4_NL GGUF weights on the GPU (#1277, docs/benchmarks.md section 368): the IQ4 codebook is no longer looked up through a local
+  array (CUDA byte permutes, selects on Vulkan / Metal), and IQ4_XS decode products run on the integer-dot matvec. unsloth's
+  Qwen3.8-27B-UD-Q4_K_M on the RTX 4090 (CUDA): decode 3.2 → 53.4 tok/s, prefill +13 % at 512 tokens. IQ4_NL decode matvecs ~15x faster,
+  IQ4 prompt GEMMs 26-29 % faster; on Vulkan the same model decodes at 49.7 instead of 24.2 tok/s.
+
+CUDA NVFP4 weights in a planar layout (#1188, docs/benchmarks.md section 361): on Blackwell (`block_scaled_fp4`), dense NVFP4 / NVFP4_GS
+  matrices are repacked at upload into 128-row groups of K-contiguous codes and a scale plane, the layout of the FP4 activations. Weight
+  tiles of the FP4 GEMM cost 72 instead of 96 bytes per row per 128 values and take `ldmatrix`; the decode matvec reads aligned codes. Same
+  memory, bit-identical results. Qwen3-8B-FP4 on the RTX PRO 6000: 2,048-row prompt step 53.2 → 50.3 ms, prefill +4-6 %, decode (1 / 16 /
+  64 rows) −5 / −6 / −6 % per step. `SHARPLIGHT_FP4_PLANAR=0` keeps the stored blocks.
+
+CUDA gated delta rule state pass per device (#1155, benchmarks §358): the row form (`delta_chunk_rows.cu`) sums its two-part cross products
+  in f16 only on GPUs with the new device feature `half_rate_f32_accumulation` (GeForce cards); professional / data-center GPUs sum them in f32,
+  faster there and more precise (RTX PRO 6000: 246 → 231 µs per Qwen3.8-27B layer at 8 x 256 rows, 413 → 350 at 1 x 2048). Eight warps per
+  block once four-warp blocks need a second wave (16 value heads, 8 x 256: 106 → 74 µs).
+
+Long recordings with frame recognizers (#1257): no word is lost or doubled at a window cut any more. A window keeps the words up to 1 s
+  past its cut (`FrameWindowing.OverlapSeconds`), the windows' word sequences are aligned by text and time at the threshold, and words the
+  next window skips at its start come from the earlier one (a German "damit" on the cut was lost on Parakeet).
+
+Prefix cache on models with recurrent state (#1266, docs/kv-cache.md 2.6): a long prompt also asks for *branch* snapshots at 1/2, 3/4
+  and 7/8 of the way to its prompt end, so the first later prompt that parts from it inside (the same system prompt without an appended
+  schema hint) restores the state before that point instead of recomputing the whole prompt. They come on top of the shared-prefix /
+  prompt-end snapshot a chunk takes (an in-step one plus one at the cut chunk's end), only where the cost model says the extra pass pays
+  (weighted by how often branch snapshots were restored), and are speculative: they never push out a wanted snapshot.
+
+Prefix cache on sliding-window models (#1259): a prompt that branches inside an earlier prompt (the same request without a schema hint,
+  an edited message) attaches the shared part after a reply longer than the window, instead of recomputing the whole prompt. The window
+  blocks of every block boundary of a prompt now stay cached below its prompt end and shared prefix (and above the reply's), and the windows
+  earlier requests kept firmly rank below those of the prompts admitted later, so a request's own branch points outlast older conversations'
+  prompt ends in a one-slot pool (Gemma 4 12B on Metal: 0 cached tokens after a 269-token reply).
+
+Pocket TTS per-variant settings (#1246): the importers take the settings of the package's variant configs (pocket-tts 4.0.1) by the full folder / GGUF variant
+  name, falling back to the language: english_2026-01 pads inputs under 5 words with 8 spaces (`pockettts.text.pad_short`), the 18m / 7m / 2m English models
+  (and their REFL versions) end speech at threshold -1 instead of -4 and also replace en / em dashes by commas.
+
+Fit plans on unified memory (#1263): `FitPlanner` counts the GPU's stable budget (Metal: the working set less this process's use,
+  `DeviceMemoryInfo.StableAvailable` → `DeviceMemory.StableFreeBytes` / `PlanningFreeBytes`) instead of the host's free pages of the moment,
+  so a model that fits the working set no longer flips between `Fits`, `NeedsOffload` and `DoesNotFit` (16 GB Macs). Needing reclaimed
+  memory is a warning, `FitReport.IsTight` / `DeviceFit.IsTight` (Studio: "(tight)"). `DeviceMemoryInfo.Capacity` counts the stable figure too.
+
+Daily nuget.org alphas are event-driven (#1261, docs/releasing.md "Prerelease feed"): the first green CI push run of `main` once nuget.org
+  has no alpha from the last 20 h publishes `0.6.0-alpha.<height>` next to its GitHub Packages build, instead of the 03:17 UTC schedule,
+  which GitHub starts many hours late or not at all on this repository (it stays as a fallback). A recheck right before the push keeps
+  it at about one alpha a day; *Run workflow* → *publish-nuget-org* still publishes at once.
+
+`Sharplight.Native`'s daily nuget.org alpha is event-driven too (#1265, docs/releasing.md "Prerelease feed"): the first green `c-api.yml`
+  push run of `main` once nuget.org has no `Sharplight.Native` alpha from the last 20 h repacks its archives as `0.6.0-alpha.<height>` and
+  publishes them (with the same recheck), instead of the 03:47 UTC schedule, which never fired (it stays as a fallback).
+
+Pocket TTS voice cloning (#739, docs/model-support.md 12.4): checkpoints with the Mimi encoder (the gated `kyutai/pocket-tts`, its CC-BY-4.0
+  re-uploads) import it with `speaker_proj_weight`, and the synthesizer is an `IVoiceCloner` (`get_state_for_audio_prompt`: 24 kHz, `end_on_pause`, the encoder up to the
+  continuous latent, `MimiGraph.BuildLatentEncoder`, and the speaker projection); saved voices hold the projected frames, `SpeechVoice.FromRecording` clones per request.
+  Also fixes the safetensors import of Pocket TTS, which since #1089 named the architecture `pocket-tts` (the format id) and found no adapter.
+
+Metal few-row matmuls, per-block form round 2 (#949, docs/benchmarks.md section 357): `matvec_mma` builds half A fragments from the raw quants
+  now also in its one-tile form (3-8 rows) for Q4_0 and Q4_K. Q4_K folds its 6-bit sub-block scales into the fragments, so one tile covers a
+  sub-block pair. Q4_0's 4-row steps run this kernel instead of the single-row bucket, which keeps 3 rows. Q8_0 weights that are not repacked
+  take the two-tile form (9-16 rows). Per step on an M6: Gemma 4 12B QAT 4 / 8 rows −10 % / −2 %, Llama-3.1-8B Q4_K_M 3-4 rows −3 %,
+  Qwen3-0.6B Q4_K_M 3-8 rows −2.5 %. Per-format A/B: `SHARPLIGHT_MV_MACROS=MM_BLK_ONE=n,MM_BLK_TWO=n`.
+
+Studio credits third-party software (#1243): *Settings > Data and about* lists the libraries Studio ships or is built on (use,
+  license, website) and links the repository's notices; the About dialog has a *Credits* button.
+
+Chunked gated delta rule in one f16 part for bf16 / FP8 / quantized checkpoints (#1228, docs/benchmarks.md section 356): the rule takes one f16
+  product per step (two at `MatrixPrecision.Full` and for f32 checkpoints) when its values come from a projection on non-f32 weights. Its
+  state pass and prep take half the time (Qwen3.5-0.8B 2,048-row prompt step 22.25 → 19.80 ms GPU on an RTX 4090), at no measurable
+  quality cost (wikitext-2 PPL over 8,192-token contexts within the noise of a different prompt step size). `SHARPLIGHT_DELTA_CHUNK_PARTS=2`
+  restores the two-part split.
+
+GPU `Dft` FFT above 1024 points (#1172): the workgroup FFT takes every 2 / 3 / 5 / 7-smooth length whose row fits the device's
+  workgroup memory (up to 2048 on Metal and llvmpipe, 3072 on NVIDIA) instead of stopping at 1024, so WavTokenizer's 1280-point iSTFT,
+  2048-point vocoders and 1500-point ONNX DFTs leave the direct O(L²) kernel.
+
+`GET /v1/models` lists `"input_modalities": ["text", "image"]` for a loaded decision model whose span scorer takes images (#1250; Clef with its
+  vision tower, `ISpanScorer.SupportsImages`); other decision models stay `["text"]`.
+
+Images in typed decisions for Clef (#1204): `POST /v1/systemone` takes `"images"` / `"files"` (up to 8 data URLs, llama.cpp's shape) for Clef
+  loaded with its vision tower (Clef-Flash's HF checkpoint, or a GGUF with its mmproj), instead of answering 501; `DecisionRequest.Images`,
+  `ISpanScorer.SupportsImages` / `ScoreWithImagesAsync`, `PromptSegmentRole.Media`. The Qwen3.5 adapter builds a `score_spans_multimodal` graph
+  for decision models with a tower (the scorer then runs it for text prompts too). Decision 2.0, audio and video stay 501.
+
+Metal cold loads start the prefault at compile start (#936, docs/benchmarks.md section 355): the read + touch of the mapped model file runs
+  beside graph lowering and kernel loads instead of after them, and locks the weights as it reads them; the first wrap waits for it. Cold
+  `.slm` loads with cached kernels on an M6: Llama-3.1-8B −0.15 to −0.25 s, Gemma 4 12B −0.1 to −0.6 s. `SHARPLIGHT_MTL_PREFAULT_EARLY=0` off.
+
+`VoiceLibrary.Empty` (#1236): a library without a folder that lists no voice and refuses saves; requests with saved voices off (#1225) give a chat
+  model's own voice this one instead of a never-created folder under the temp directory.
+
+FP4 decode GEMM, 9-16 rows (#1176, docs/benchmarks.md section 360): the dense dual gate / up FP4 GEMM takes 32-row weight tiles of two
+  warps up to 16 rows, the FP4 GEMM no longer copies activation rows past T (an L2 hot spot), and its one-tile form drops the persistent
+  scaffolding. Qwen3-8B-NVFP4 on the RTX PRO 6000: gate / up 51.0 → 44.8 µs per layer at 16 rows, decode step 5.52 → 5.28 ms (16 rows) and
+  5.50 → 5.10 ms (12 rows), 16-stream serving +5 %; the 2,048-row prompt step is unchanged.
+
+Metal offline toolchain behind the Command Line Tools (#1235): when `xcode-select` points at the Command Line Tools and `DEVELOPER_DIR`
+is unset, `MetalToolchain` retries `xcrun` with an installed Xcode's developer directory (child processes only), so portable stages get
+metallibs on Macs with Xcode.app without `sudo xcode-select -s` or a `DEVELOPER_DIR` export.
+
+Metallibs for MSL 3.2 kernels (#1233): the offline Metal compiler builds kernels with `coherent(device)` accesses or device-scope fences (#934's
+  fused decode combine) at `-std=metal3.2 -mmacosx-version-min=15.0`; at the macOS 13 target they were rejected and only loaded from MSL.
+
+Fused decode combine on Metal (#934, docs/benchmarks.md section 354): on macOS 15+ split-K decode attention merges its key ranges in the
+  last threadgroup of a row through MSL 3.2's coherent device memory and device-scope fences (`DeviceFeatures.CoherentDeviceMemory`) instead of
+  a separate `decode_combine` launch per layer: Qwen3-0.6B batched decode steps −0.5 to −1.6 % at 8-64 rows on an M6.
+  `SHARPLIGHT_DISABLE_FEATURES=coherent_device_memory` keeps the separate launch.
+
+Short-row norms and the token-parallel conv1d (#1215, docs/benchmarks.md section 353): CUDA row norms over rows of up to 256 values (a gated DeltaNet
+  layer's per-head gated norm) run one subgroup per row, four rows per workgroup, with no barriers, and quantize their E4M3 copy from
+  registers. `conv1d_tokens` loads its rows before the first store. Qwen3.8-27B-shaped gated norm at 512 rows: 24.4 → 14.0 µs (RTX 4090);
+  Qwen3.5-0.8B `conv1d_tokens` 98-100 → 96 µs. `SHARPLIGHT_NORM_SUBGROUP_ROWS=0` restores the old norm layout.
+
+Per-request voice libraries for chat models' own voices (#1222, docs/api-overview.md "Saved voices over HTTP"): `IChatSpeechOutput.GetVoicesAsync` /
+  `BeginAnswerAsync` / `CreateVoiceAsync` take a `VoiceLibrary` per call, so `/v1/audio/voices` and chat `audio.voice` with MiniCPM-o 4.5 use the
+  request's library (a tenant's) instead of refusing (400); token2wav reads saved voices per answer instead of registering them by name.
+
+Added tokens' `single_word` and GGUF strip attributes (#1226): the Hugging Face importer stores `single_word` as `tokenizer.single_word_token_ids`
+  (`TokenizerData.SingleWordIds`; such a token only matches where no letter, digit or `_` touches it, as in tokenizers), and the GGUF importer
+  derives `tokenizer.lstrip_token_ids` / `rstrip_token_ids` with llama.cpp's name rules (`<mask>` lstrip for jina-v2-de/es/code, mmbert,
+  nomic-bert-moe and jina-bert-v3, `[MASK]` lstrip for modern-bert, rstrip special tokens for Phi-3). GGUF models imported before keep the old behaviour.
+
+Grouped NVFP4 MoE GEMM fixes and tensor copies on CUDA (#1160, docs/benchmarks.md section 359): the 128-row routing tiles (from 32 items
+  per expert, e.g. Qwen3-30B-A3B prompts from 512 tokens per step) computed only their first 64 rows since #1107, so experts with more than 64
+  items in a step gave wrong outputs (Qwen3-30B-A3B-NVFP4 wikitext-2 PPL 26,438 → 9.35 at 2,048-row steps). Fixed; the 128-row tile now runs
+  1,024- / 2,048-row prompt steps 12 / 19 % faster than the 32-row one. The 16- / 32-row tiles run persistent blocks with a copy warp (tensor
+  copies of the expert weights, gathered activation rows): decode −1.7 / −2.3 % at 16 / 64 rows, 256-row prompt step 12.08 → 10.94 ms on an
+  RTX 5090. `fp4_rescale` runs a warp per row (19 → 7 µs per layer at 16k rows). The gate / up storing the down projection's FP4 rows
+  (`SHARPLIGHT_NATIVE_FP4_MOE_QSTORE`) measured slower and is off.
+Fused FP4 activation quantization on CUDA (#1126, docs/benchmarks.md section 352): the add + RmsNorm in front of NVFP4 q / k / v and gate / up
+  writes the FP4 GEMM's activation rows itself, and the dual gate / up FP4 GEMM stores the down projection's FP4 rows (a 6 µs `fp4_rescale` sets
+  the row scales), so three of the four `quantize_fp4` launches per layer go. Qwen3-8B-FP4 on an RTX 5090: 2,048-row prompt step GPU time
+  41.6-41.8 → 38.7-39.9 ms, prefill +4.6 % at 2,048 tokens; wikitext-2 PPL unchanged (9.3211 → 9.3318 on 49k tokens).
+
+Added tokens' `lstrip` / `rstrip` (#1224): the Hugging Face importer stores them as `tokenizer.lstrip_token_ids` / `tokenizer.rstrip_token_ids`
+  (`TokenizerData.LstripIds` / `RstripIds`), and every tokenizer that splits on special tokens takes the neighbouring whitespace into the token,
+  as transformers and llama.cpp (`LLAMA_TOKEN_ATTR_LSTRIP` / `RSTRIP`) do: RoBERTa's and ModernBERT / Ettin's mask tokens no longer leave a `Ġ`
+  before them, and tokens with `rstrip` (Whisper's special tokens) swallow the whitespace after them. Models imported before keep the old behaviour.
+
+A chat model's own voice in the memory accounting, with a switch (#1187, docs/hosting.md `ownVoice`): MiniCPM-o 4.5's TTS and token2wav beside
+  the text GGUF are sized from their file starts and added to the model's primary-device requirement (`LlmChatModelLoader.EstimateOwnVoiceFootprint`,
+  also in `PlanFit`); they load on the first spoken answer on that device, or on the CPU fallback when the room is gone by then.
+  `ChatModelOptions.OwnVoice` (default on; off = not looked for), hosting `ownVoice`, `serve --model` key `own-voice`, Studio *Own voice*.
+
+Gated DeltaNet prompt steps (#1214, docs/notes/gpu-common.md): narrow sibling products of one input (β / α projections) run as one product,
+  and a pre-norm read by fp8 and 16-bit GEMMs writes both activation copies itself (no `quantize_fp8` / `to_f16` launches). Qwen3.5-0.8B-FP8,
+  2,048-row prompt step on an RTX 4090: 414 → 342 launches, β / α + conversions 0.75 → 0.32 ms (profiled); logits bit-identical.
+
+Calibrated typed decisions (#1203, docs/api-overview.md "Typed decisions"): `/v1/systemone` and `ISpanScorer.DecideAsync` apply the model's
+  score biases (Decision 2.0's `score_bias.json`, GGUF `decision.score_bias.*`) and answer temperatures (GGUF `decision.temperature.*`) as
+  llama.cpp does; `ISpanScorer.DecisionCalibration` exposes them, `DecisionPrompts.Answer` takes them.
+
+CLI on the public API (#1198): plain `sharplight -p ...` generation runs through a one-slot `InferenceEngine` (as `--speculate-*` already did)
+  and `--image` through a `ModelService` chat (reasoning of `--think` goes to stderr, as with `--audio`); `--bench`, `--logits` and `--trace`
+  moved into `samples/Sharplight.Cli.Diagnostics`, which replaces `Sharplight.Cli` in Sharplight.Core's `InternalsVisibleTo`.
+
+Metal prompt attention without K / V staging (#910, docs/macos.md "`fm` without K / V staging"): on Apple M5 / M6 the tensor form of `fm`
+  reads K / V tiles from device memory (f16 caches in place, quantized caches through an f16 copy a pass of its own writes for single-run prompt
+  steps) with 32-key tiles, and above head size 256 an f16 copy of the queries. Profiled pp2048 attention: Gemma 4 12B q8_0 329 → 262 ms,
+  Llama-3.1-8B q8_0 240 → 133 ms (benchmarks §348). `SHARPLIGHT_ATTN_FM_TM_KVDEV=0` / `SHARPLIGHT_ATTN_FM_TM_KVCONV=0` restore staging.
+
+MiniCPM-o 4.5 voices in Studio (#1205, docs/studio.md): the Audio page offers token2wav's voices and the saved ones for its round trip and
+  creates or deletes voices from the input recording; the chat picks, creates and deletes the chat model's own voices, saved in Studio's voice
+  library. New `IVoicedAudioCodec` (`GetService` on a codec): decode in a chosen voice and add saved voices streamed from a `VoiceLibrary`.
+
+Studio chat in MiniCPM-o's own voice (#1180, docs/studio.md "Read aloud"): a chat model with speech companions (`tts/` + `token2wav-gguf/`)
+  reads its answers aloud itself, with no text-to-speech model needed. The request carries the spoken answer (`ChatRequest.Speech`), and the
+  audio from token2wav plays once the text is complete.
+
+GLiNER with ModernBERT / Ettin text encoders (#1167, docs/model-support.md section 44.1): knowledgator/gliner-bi-edge / -small / -base /
+  -large-v2.0 and modern-gliner-bi-base / -large-v1.0 import (the backbone runs as the bidirectional decoder) and are verified catalog
+  entries (new label tokenizer companion all-MiniLM-L12-v2); words get the leading space of a ByteLevel `add_prefix_space` tokenizer.
+
+Remote speech synthesizers per request (#1181, docs/api-overview.md "Spoken chat answers"): `SharplightRequestContext.RemoteSynthesizer` lets a resolver
+  serve a speech-synthesis name the host does not hold (the enterprise server's cluster: a replica on another node) for chat audio output and
+  `/v1/audio/speech`.
+
+Audio quotas end live speech sessions (#1177, docs/serving-multitenant.md "Usage and metrics"): an `IRequestAdmission` attaches an `ILiveAudioBudget`
+  (`HttpContext.SetSharplightAudioBudget`); live transcription / conversation WebSockets report their audio to it every
+  `AudioApiOptions.LiveAudioReportInterval` (1 s) and end with an `error` event (code `quota_exceeded`) and close 1008 when it is used up;
+  `SharplightUsage.MeteredAudioSeconds` is what was reported.
+
+Studio Classify shows GLiNER bi-encoders (#1169, docs/studio.md "Classify"): in entity mode a model whose extractor reports
+  `PrecomputesEntityTypes` gets the hint that its entity types are encoded once and reused.
+
+Typed decisions on decision models (#1150, docs/api-overview.md "Typed decisions"): llama.cpp's `POST /v1/systemone` (`{state, questions: {id:
+  {type, instructions, criteria}}}` → `answers`, 400 / 501 like llama-server) renders Clef and vLLM Decision 2.0 prompts from typed questions, and
+  `GET /v1/models` marks decision models with `"output_modalities": ["decisions"]`. New API: `ISpanScorer.DecideAsync(DecisionRequest)` /
+  `DecisionFormat`, `DecisionPrompts`, `DecisionQuestion`, `DecisionAnswer`, `SharplightEndpointOptions.Decisions`.
 
 Slang for Android, opt-in (#1114, docs/android.md "Shipping the Android Slang"): CI builds Slang for bionic (android.yml `slang` job, cached)
   and checks its SPIR-V against the desktop's in Android's user space; it ships as release assets `sharplight-c-<version>-linux-bionic-<arch>-slang.tar.gz`
@@ -38,6 +425,10 @@ Feature toggles parse alike everywhere (#1121, #1091 follow-up): the remaining o
   (`FeatureToggles.ReadBool`, each switch keeps its default), and numeric switches (e.g. `SHARPLIGHT_COMPILE_IDLE_MS`, `SHARPLIGHT_MMVQ_*_MAX_ROWS`,
   `SHARPLIGHT_SSD_PREP_HEADS`) parse in the invariant culture and ignore a malformed value instead of throwing on the first read
   (`ReadInt` / `ReadLong` / `ReadDouble`). `tools/check-feature-toggles.py` flags `int.Parse` / `long.Parse` / `double.Parse` of a toggle.
+
+MiniCPM-o 4.5 speaks while it writes (#1158, docs/model-support.md section 12.6): its own voice now runs in the model's streaming mode. The answer's
+  text goes to the TTS model in chunks of 10 tokens while it is generated, as `streaming_generate` does it, so speech starts after the first chunk. The
+  speech tokens match the remote code's `TTSStreamingGenerator` (252 of 252 greedy). `MiniCpmoChatSpeech(..., streaming: false)` keeps the old path.
 
 MiniCPM-o 4.5 speaks its own answers (#1058, docs/api-overview.md "Spoken chat answers"): with `tts/*.gguf` and `token2wav-gguf/` beside the text
   GGUF, `/v1/chat/completions` with `modalities: ["text", "audio"]` and no `audio.model` speaks in the model's own voice, from the answer tokens' hidden
@@ -122,6 +513,14 @@ MiniCPM-o 4.5 TTS token generator (#992, docs/model-support.md section 12.6): op
 Inpainting ControlNets in front ends (#986): `ImageGenerationCapabilities.SupportsInpaintingControl` says that the loaded ControlNet takes
   the request's image + mask instead of a control image (SD3's alimama-creative/SD3-Controlnet-Inpainting); Studio's Image page then hides the
   control image and runs the ControlNet on the input image and mask, its control scale and step range sent as one condition repeating the image.
+
+Latency-bounded serving steps (#1024, docs/hosting.md "Streaming latency or throughput", benchmarks.md §349): `EngineOptions.MaxInterTokenLatency`
+  (hosting `maxInterTokenLatency`, `serve --max-itl-ms`, off by default) caps a step's rows while some sequence decodes, so the steps
+  prompts ride stay within the target on the engine's measured step prices (Poisson arrivals at 16 / 64 streams: ITL p99 0.43-0.79x of vLLM's).
+
+Serving default wave policy re-measured (#1138, benchmarks.md §350): unchanged. §349's 6 % throughput gap of the defaults at 16 closed-loop
+  streams (Qwen3-8B-FP8) was host load; the defaults are level with every step setting in tokens per second and keep the lowest TTFT, and
+  no setting improves the closed-loop ITL p99 without giving TTFT up.
 
 Span scoring over HTTP (#1115, docs/api-overview.md section 5): `POST /v1/score/spans` serves decision models (`ISpanScorer`: Clef, vLLM
   Decision 2.0) registered with `services.AddSharplightSpanScorer(scorer, name)` or hosted as `span-scoring` task models; a prompt is a list of

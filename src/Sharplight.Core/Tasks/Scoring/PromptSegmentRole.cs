@@ -9,4 +9,10 @@ public enum PromptSegmentRole
     Question,
     /// <summary>The text of an option of the last question before it.</summary>
     Option,
+    /// <summary>
+    /// The model's media markers (Clef: <c>&lt;|vision_start|&gt;&lt;|image_pad|&gt;&lt;|vision_end|&gt;</c> per image): not read as a span, and
+    /// special-token text is always parsed (whatever <see cref="SpanScoringOptions.ParseSpecialTokens"/> says), so each image placeholder takes
+    /// the next image of <see cref="ISpanScorer.ScoreWithImagesAsync"/>.
+    /// </summary>
+    Media,
 }

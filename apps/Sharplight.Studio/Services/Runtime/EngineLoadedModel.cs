@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
+using Sharplight.Audio;
 using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Threading;
@@ -12,7 +14,9 @@ namespace Sharplight.Studio.Services.Runtime;
 /// A model registered by <see cref="EngineModelRuntime"/> on its <see cref="ModelHost"/>. Each request takes a lease (loading the
 /// model when it sleeps). Every conversation runs through the model's batching engine: images too, for a model loaded with its vision
 /// encoder (they are batched with text requests and share the prefix cache). A decoder-only OCR model (<see cref="ModelCapabilities.TextRecognition"/>)
-/// also hands out an <see cref="ITextRecognizer"/> (<see cref="AcquireClientAsync{TClient}"/>) whose requests go through that engine too.
+/// also hands out an <see cref="ITextRecognizer"/> (<see cref="AcquireClientAsync{TClient}"/>) whose requests go through that engine too. A model with a
+/// voice of its own (<see cref="ModelServiceOptions.SpeechOutput"/>: MiniCPM-o's TTS and token2wav companions) has <see cref="ModelCapabilities.SpeechOutput"/>
+/// and speaks the answer of a request that carries a <see cref="ChatInput.Voice"/> (<see cref="ChatRequest.Speech"/>, #1180).
 /// </summary>
 internal sealed class EngineLoadedModel : IEngineModel
 {
@@ -169,6 +173,32 @@ internal sealed class EngineLoadedModel : IEngineModel
     }
 
     /// <inheritdoc/>
+    public async Task<ChatOwnVoices> GetOwnVoicesAsync(CancellationToken cancellationToken)
+    {
+        using var lease = await _host.AcquireAsync(Id, HostedModelKind.Chat, cancellationToken).ConfigureAwait(false);
+        var own = OwnVoiceOf(lease);
+        var voices = await own.GetVoicesAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        return new ChatOwnVoices(own.DefaultVoice, voices, own.VoiceArchitecture);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>The chat model's voice saves the voice to the voice library it was loaded with (<see cref="ChatModelOptions.VoiceLibrary"/>: Studio's).</remarks>
+    public async Task CreateOwnVoiceAsync(string name, AudioBuffer recording, CancellationToken cancellationToken)
+    {
+        using var lease = await _host.AcquireAsync(Id, HostedModelKind.Chat, cancellationToken).ConfigureAwait(false);
+        var own = OwnVoiceOf(lease);
+        if (own.VoiceArchitecture is null)
+        {
+            throw new NotSupportedException($"{Id} takes no voices from recordings.");
+        }
+
+        await own.CreateVoiceAsync(name, recording, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    private IChatSpeechOutput OwnVoiceOf(ModelLease lease)
+        => lease.As<IChatModel>().Service.Options.SpeechOutput ?? throw new NotSupportedException($"{Id} has no voice of its own.");
+
+    /// <inheritdoc/>
     public int CountTokens(string text) => _countTokens?.Invoke(text) ?? (text.Length + CharactersPerToken - 1) / CharactersPerToken;
 
     /// <inheritdoc/>
@@ -233,6 +263,11 @@ internal sealed class EngineLoadedModel : IEngineModel
         if (instance.Service.SupportsVideo)
         {
             capabilities |= ModelCapabilities.VideoInput;
+        }
+
+        if (instance.Service.Options.SpeechOutput is not null)
+        {
+            capabilities |= ModelCapabilities.SpeechOutput;
         }
 
         if (instance.Model is { HasDraftHead: true })
@@ -339,43 +374,107 @@ internal sealed class EngineLoadedModel : IEngineModel
 
         if (lease is null)
         {
+            input.Voice?.Decline();
             yield return ChatStreamUpdate.Finished(new MessageStats { Finish = "cancelled" });
             yield break;
         }
 
-        using (lease)
+        var holders = new SharedLease(lease);
+        using (holders)
         {
-            var instance = lease.As<IChatModel>();
-            if (input.HasImages && !instance.Service.SupportsImages)
+            try
             {
-                yield return ChatStreamUpdate.Finished(new MessageStats { Finish = "error" }, $"{Id} has no vision tower the engine can run, so it cannot read images.");
-                yield break;
-            }
+                var instance = lease.As<IChatModel>();
+                if (input.HasImages && !instance.Service.SupportsImages)
+                {
+                    yield return ChatStreamUpdate.Finished(new MessageStats { Finish = "error" }, $"{Id} has no vision tower the engine can run, so it cannot read images.");
+                    yield break;
+                }
 
-            if (input.HasAudio && !instance.Service.SupportsAudio)
-            {
-                yield return ChatStreamUpdate.Finished(new MessageStats { Finish = "error" }, $"{Id} has no audio tower the engine can run, so it cannot listen to recordings.");
-                yield break;
-            }
+                if (input.HasAudio && !instance.Service.SupportsAudio)
+                {
+                    yield return ChatStreamUpdate.Finished(new MessageStats { Finish = "error" }, $"{Id} has no audio tower the engine can run, so it cannot listen to recordings.");
+                    yield break;
+                }
 
-            if (input.HasVideo && !instance.Service.SupportsVideo)
-            {
-                yield return ChatStreamUpdate.Finished(new MessageStats { Finish = "error" }, $"{Id} cannot take video (it needs a video-capable vision tower and a video decoder), so it cannot watch videos.");
-                yield break;
-            }
+                if (input.HasVideo && !instance.Service.SupportsVideo)
+                {
+                    yield return ChatStreamUpdate.Finished(new MessageStats { Finish = "error" }, $"{Id} cannot take video (it needs a video-capable vision tower and a video decoder), so it cannot watch videos.");
+                    yield break;
+                }
 
-            await foreach (var update in StreamEngineAsync(instance, input, cancellationToken).ConfigureAwait(false))
+                var spoken = input.Voice is { } voice ? await BeginOwnVoiceAsync(instance, voice, holders, cancellationToken).ConfigureAwait(false) : null;
+                await foreach (var update in StreamEngineAsync(instance, input, spoken, cancellationToken).ConfigureAwait(false))
+                {
+                    yield return update;
+                }
+            }
+            finally
             {
-                yield return update;
+                // A request that ended before its voice was attached (refused input, no voice of its own) has no audio.
+                input.Voice?.Decline();
             }
         }
     }
 
-    private async IAsyncEnumerable<ChatStreamUpdate> StreamEngineAsync(IChatModel instance, ChatInput input, [EnumeratorCancellation] CancellationToken cancellationToken)
+    /// <summary>
+    /// Starts the spoken answer of a request with a <see cref="ChatInput.Voice"/>: attaches its audio to the voice, which then holds the spoken answer and a
+    /// share of the lease (the audio is decoded after the text, the model stays loaded until it was played). Declines when the model has no voice of its own
+    /// or its voice fails to start (the answer is then only text).
+    /// </summary>
+    private static async Task<ChatSpokenAnswer?> BeginOwnVoiceAsync(IChatModel instance, ChatVoice voice, SharedLease holders, CancellationToken cancellationToken)
+    {
+        if (instance.Service.Options.SpeechOutput is not { } own)
+        {
+            voice.Decline();
+            return null;
+        }
+
+        ChatSpokenAnswer answer;
+        try
+        {
+            try
+            {
+                answer = await own.BeginAnswerAsync(voice.Name, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+            catch (ArgumentException) when (voice.Name is not null)
+            {
+                // The chosen voice is gone (deleted from the voice library, or another model's): the answer is spoken in the model's default voice (#1205).
+                answer = await own.BeginAnswerAsync(null, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception failure) when (failure is not OutOfMemoryException)
+        {
+            voice.Decline(failure);
+            return null;
+        }
+
+        voice.Attach(answer.ReadAudioAsync(), new SpokenAnswerHold(answer, holders.Share()));
+        return answer;
+    }
+
+    private async IAsyncEnumerable<ChatStreamUpdate> StreamEngineAsync(IChatModel instance, ChatInput input, ChatSpokenAnswer? spoken, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var request = ChatRequestMapper.ToChatRequest(input, _reasoningTemplate);
+        if (spoken is not null)
+        {
+            request = request with { Speech = spoken, N = 1 };
+        }
+
         // Building the prompt (template, tokenization, grammar, image decoding and preprocessing) can take a while: not on the caller's thread.
-        var run = await Task.Run(() => instance.Service.Submit(request, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var run = await Task.Run(() =>
+        {
+            try
+            {
+                return instance.Service.Submit(request, cancellationToken);
+            }
+            catch
+            {
+                // Refused before generating: the spoken answer never completes on its own, so its audio ends here.
+                spoken?.Dispose();
+                throw;
+            }
+        }, CancellationToken.None).ConfigureAwait(false);
         await foreach (var chatEvent in run.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
         {
             if (chatEvent.Text is { Length: > 0 } content)

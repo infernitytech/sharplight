@@ -24,6 +24,8 @@ namespace Sharplight.Metal;
 /// <item><c>SHARPLIGHT_MTL_PREFAULT_LOCK=0</c> (#1052): do not <c>mlock</c> the wrapped parts of a mapped model file during the prefault
 /// until the residency set has wired them (with it off, pages the prefault read can be evicted again before the wiring, which then
 /// faults them in slowly when the file does not fit the free memory).</item>
+/// <item><c>SHARPLIGHT_MTL_PREFAULT_EARLY=0</c> (#936): do not start the prefault of the mapped model files when the placement is known
+/// (<see cref="MappedFileEarlyPrefault"/>, beside graph lowering and kernel loads); the first wrap of each mapping then reads it.</item>
 /// <item><c>SHARPLIGHT_MTL_RESIDENCY_SET=0</c>: make each segment's buffers resident with <c>useResources</c> per command encoder
 /// instead of the device's <c>MTLResidencySet</c> (macOS 15+, see <see cref="MetalResidencySet"/>).</item>
 /// <item><c>SHARPLIGHT_MTL_METALLIB=0</c> (#648): neither build metallibs in the portable stage (with the Metal toolchain of Xcode) nor
@@ -32,9 +34,9 @@ namespace Sharplight.Metal;
 /// write the pipelines a load compiled into it (models without a package then rely on macOS's own Metal cache).</item>
 /// <item><c>SHARPLIGHT_MTL_DUMP_SOURCE=dir</c>: writes the MSL of every kernel a pipeline is created for into <c>dir</c>.</item>
 /// <item>Single-row matvecs (decode, #1051; defaults per GPU family in <see cref="MetalMatvecTuning"/>): <c>SHARPLIGHT_MTL_MV_NR=q4_0[,q6_k,..]|all|0</c>
-/// (rows-per-SIMD-group <c>matvec_nr</c>, llama.cpp's mul_mv layout), <c>SHARPLIGHT_MTL_MV_NR_R0=n</c> / <c>_NR_SG=n</c> (its rows per SIMD-group /
+/// (rows-per-SIMD-group <c>matvec_nr</c>, llama.cpp's mul_mv layout; Apple7's default is <c>all</c>, <c>0</c> turns it off), <c>SHARPLIGHT_MTL_MV_NR_R0=n</c> / <c>_NR_SG=n</c> (its rows per SIMD-group /
 /// SIMD-groups per threadgroup), <c>SHARPLIGHT_MTL_MV_SK_SG=1|2|4|8</c> (SIMD-groups per row of the split-K <c>matvec_sk</c>, 0: the shape rule),
-/// <c>SHARPLIGHT_MTL_MV_Q4_HALF=1|0</c> (Q4_0 half-block steps), <c>SHARPLIGHT_MTL_MV_MACROS=NAME=v,...</c>, <c>SHARPLIGHT_MTL_MV_FAMILY=n</c>
+/// <c>SHARPLIGHT_MTL_MV_Q4_HALF=1|0</c> (Q4_0 half-block steps), <c>SHARPLIGHT_MTL_MV_FP4_SUB=1|0</c> (NVFP4 sub-block steps, #1311), <c>SHARPLIGHT_MTL_MV_MACROS=NAME=v,...</c>, <c>SHARPLIGHT_MTL_MV_FAMILY=n</c>
 /// (the defaults of Apple GPU family n instead of the device's). Any of them set prints the resulting choice once per process.</item>
 /// <item><c>SHARPLIGHT_LOAD_TIMING=1</c>, <c>SHARPLIGHT_SUBMISSION_BUDGET_MS</c>, <c>SHARPLIGHT_CONCURRENT_WORKGROUPS</c>,
 /// <c>SHARPLIGHT_DEVICE_FORWARDING=0</c>: as for the Vulkan provider.</item>
@@ -47,6 +49,8 @@ internal static class DiagnosticSwitches
     public static bool PrefaultRead { get; } = ReadBool("SHARPLIGHT_MTL_PREFAULT_READ") is not false;
 
     public static bool ResidencySet { get; } = ReadBool("SHARPLIGHT_MTL_RESIDENCY_SET") is not false;
+
+    public static bool PrefaultEarly { get; } = ReadBool("SHARPLIGHT_MTL_PREFAULT_EARLY") is not false;
 
     public static bool PrefaultLock { get; } = ReadBool("SHARPLIGHT_MTL_PREFAULT_LOCK") is not false;
 
@@ -90,8 +94,17 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_MTL_MV_SK_SG</c>: SIMD-groups per output row of <c>matvec_sk</c> (1, 2, 4, 8; 0: the shape rule), or null.</summary>
     public static int? MatvecSplitKSimdgroups { get; } = ReadInt("SHARPLIGHT_MTL_MV_SK_SG");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_MTL_SYMMETRIC_BLOCKS=0</c>: keeps symmetric Q4Z_G32 / Q8Z_G32 weights (W4A16 / W8A16 compressed-tensors, GPTQ <c>sym</c>) in
+    /// their stored blocks instead of Q4_0 / Q8_0 (#1314, A/B).
+    /// </summary>
+    public static bool SymmetricZeroBlocks { get; } = ReadBool("SHARPLIGHT_MTL_SYMMETRIC_BLOCKS") ?? true;
+
     /// <summary><c>SHARPLIGHT_MTL_MV_Q4_HALF</c>: Q4_0 half-block steps in the split-K matvecs (1 / 0), or null.</summary>
     public static bool? MatvecQ4HalfSteps { get; } = ReadBool("SHARPLIGHT_MTL_MV_Q4_HALF");
+
+    /// <summary><c>SHARPLIGHT_MTL_MV_FP4_SUB</c>: NVFP4 steps of one 16-value sub-block in the split-K matvecs (1 / 0), or null.</summary>
+    public static bool? MatvecFp4SubBlockSteps { get; } = ReadBool("SHARPLIGHT_MTL_MV_FP4_SUB");
 
     /// <summary><c>SHARPLIGHT_MTL_MV_MACROS=NAME=value,...</c>: extra macros of the single-row matvecs.</summary>
     public static IReadOnlyDictionary<string, string> MatvecExtraMacros { get; } = (Read("SHARPLIGHT_MTL_MV_MACROS") ?? "")
@@ -102,7 +115,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>True when any <c>SHARPLIGHT_MTL_MV_*</c> switch is set.</summary>
     public static bool MatvecSwitched => MatvecRowsPerSimdgroup is not null || MatvecNrRows is not null || MatvecNrSimdgroups is not null
-                                         || MatvecSplitKSimdgroups is not null || MatvecQ4HalfSteps is not null || MatvecExtraMacros.Count > 0 || MatvecFamily is not null;
+                                         || MatvecSplitKSimdgroups is not null || MatvecQ4HalfSteps is not null
+                                         || MatvecFp4SubBlockSteps is not null || MatvecExtraMacros.Count > 0 || MatvecFamily is not null;
 
     private static string? Read(string name) => FeatureToggles.Read(name);
     private static bool? ReadBool(string name) => FeatureToggles.ReadBool(name);

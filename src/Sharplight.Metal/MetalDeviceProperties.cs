@@ -13,6 +13,30 @@ internal sealed class MetalDeviceProperties
     /// <summary><see cref="DeviceInfo.ConcurrentWorkgroups"/> of the Apple GPUs (sized like integrated GPUs, see docs/macos.md).</summary>
     private const int SmallDeviceWorkgroups = 64;
 
+    /// <summary>
+    /// <see cref="DeviceInfo.PreferredPrefillRows"/> of the Apple GPUs on unified memory (#1262): the rows per pass where prefill per token
+    /// peaks, so the automatic rows per pass do not take activations from the RAM the system shares for no gain. Apple M6, 2048-token prompt
+    /// in passes of 512 / 1024 / 2048 rows (docs/benchmarks.md §365): Llama-3.2-3B 1760 / 1747 / 1587 tok/s, Qwen3-4B 1256 / 1245 / 1189,
+    /// Llama-3.1-8B 722 / 717 / 675, Gemma 4 12B QAT Q4_0 553 / 539 / 455 (peak footprint 1192 / 1358 / 1610 MiB); only Gemma 3 1B gains
+    /// (5633 / 6021 / 6060). The customer's M1 Pro measured the same (Gemma 4 12B pp2048 slower per token than pp512).
+    /// </summary>
+    internal const int UnifiedMemoryPrefillRows = 512;
+
+    /// <summary><see cref="DeviceInfo.PreferredPrefillRows"/> of a Metal device of <paramref name="kind"/>: <see cref="UnifiedMemoryPrefillRows"/> on unified memory, else no preference.</summary>
+    internal static int PreferredPrefillRowsOf(DeviceKind kind) => kind == DeviceKind.IntegratedGpu ? UnifiedMemoryPrefillRows : 0;
+
+    /// <summary>
+    /// <see cref="DeviceInfo.PlacementReserveBytes"/> of the Apple GPUs on unified memory (#1297): 512 MiB instead of the 1 GiB default. The
+    /// budget is already the system's headroom figure (<c>recommendedMaxWorkingSetSize</c>, 12,124 MiB of the M6's 16 GB), and Metal has no
+    /// library workspaces: Qwen3.8-27B UD-IQ3_XXS at a 16K context holds 202 MiB beyond its weights and state with 512-row passes and 739 MiB
+    /// with 2048-row passes, whose arena beyond the reserve's 256 MiB the planner counts (docs/benchmarks.md §388). With 1 GiB that model did
+    /// not load at 16K, which llama.cpp runs.
+    /// </summary>
+    internal const long UnifiedMemoryReserveBytes = 512L << 20;
+
+    /// <summary><see cref="DeviceInfo.PlacementReserveBytes"/> of a Metal device of <paramref name="kind"/>: <see cref="UnifiedMemoryReserveBytes"/> on unified memory, else no estimate.</summary>
+    internal static long PlacementReserveBytesOf(DeviceKind kind) => kind == DeviceKind.IntegratedGpu ? UnifiedMemoryReserveBytes : 0;
+
     private MetalDeviceProperties()
     {
     }
@@ -56,6 +80,9 @@ internal sealed class MetalDeviceProperties
 
     public bool Metal4 { get; private init; }
 
+    /// <summary>Compiles MSL 3.2 (macOS 15 on): coherent device memory and device-scope fences (<see cref="DeviceFeatures.CoherentDeviceMemory"/>).</summary>
+    public bool CoherentDeviceMemory { get; private init; }
+
     /// <summary>Offers Metal 4 tensor operations on matrix units (<see cref="DeviceFeatures.MatrixTensorOps"/>, <see cref="MetalTensorOps"/>).</summary>
     public bool TensorOps { get; private init; }
 
@@ -83,6 +110,7 @@ internal sealed class MetalDeviceProperties
         ArgumentBuffersTier = MetalConstants.ArgumentBuffersTier2,
         // Metal 4 (MTLGPUFamilyMetal4) needs macOS 26 and an Apple7 or later GPU.
         Metal4 = osVersion.Major >= 26,
+        CoherentDeviceMemory = osVersion.Major >= 15,
         // The probe kernel cannot run for a GPU that is not present; Metal 4 on a family with matrix units is what decides it on a live one.
         TensorOps = MetalTensorOps.Offered(family.Generation, osVersion.Major >= 26),
         KnownOsVersion = osVersion.ToString(),
@@ -134,6 +162,7 @@ internal sealed class MetalDeviceProperties
             Mac2 = Supports(device, MetalConstants.FamilyMac2),
             ArgumentBuffersTier = argumentBuffers,
             Metal4 = metal4,
+            CoherentDeviceMemory = OperatingSystem.IsMacOSVersionAtLeast(15),
             TensorOps = missing.Count == 0 && MetalTensorOps.Offered(apple, metal4) && MetalTensorOps.Probe(device),
             MissingFeatures = missing,
         };
@@ -176,6 +205,11 @@ internal sealed class MetalDeviceProperties
         // int_dot: Metal has no packed int8 dot instruction; the integer-dot matvecs compile to unpacked integer multiply-adds, which
         // still beat the f32 matvecs for Q8_0 decode (fewer bytes of activations per weight byte).
         var features = new HashSet<string> { DeviceFeatures.Float16, DeviceFeatures.SubgroupOps, DeviceFeatures.IntDot };
+        if (CoherentDeviceMemory)
+        {
+            features.Add(DeviceFeatures.CoherentDeviceMemory);
+        }
+
         if (AppleFamily >= 7 || Mac2)
         {
             // simdgroup_matrix (8x8 f16 / f32 fragments): Apple7 (A14, M1) and later, and the Mac2 family.
@@ -201,6 +235,8 @@ internal sealed class MetalDeviceProperties
         Uuid = RegistryId.ToString("x16", CultureInfo.InvariantCulture),
         Features = Features(),
         ConcurrentWorkgroups = UnifiedMemory ? SmallDeviceWorkgroups : 0,
+        PreferredPrefillRows = PreferredPrefillRowsOf(UnifiedMemory ? DeviceKind.IntegratedGpu : DeviceKind.DiscreteGpu),
+        PlacementReserveBytes = PlacementReserveBytesOf(UnifiedMemory ? DeviceKind.IntegratedGpu : DeviceKind.DiscreteGpu),
         Capabilities = new Dictionary<string, string>
         {
             ["apple_family"] = AppleFamily.ToString(CultureInfo.InvariantCulture),

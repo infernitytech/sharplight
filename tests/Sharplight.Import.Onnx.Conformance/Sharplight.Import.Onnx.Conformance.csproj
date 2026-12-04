@@ -15,6 +15,7 @@
     <ProjectReference Include="../../src/Sharplight.Cuda/Sharplight.Cuda.csproj" />
     <ProjectReference Include="../../src/Sharplight.Metal/Sharplight.Metal.csproj" />
     <Compile Include="../Shared/TestGpu.cs" Link="Shared/TestGpu.cs" />
+    <Compile Include="../Shared/DeviceMemoryTraceAttribute.cs" Link="Shared/DeviceMemoryTraceAttribute.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="conformance-skips.txt" CopyToOutputDirectory="PreserveNewest" />

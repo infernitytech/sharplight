@@ -99,9 +99,14 @@ internal sealed class EngineSequence
     public int InsideSnapshot { get; set; }
     /// <summary>
     /// Window-sized caches: ranges of block boundaries (prompt positions) whose window blocks are to stay cached longest once the slot's context
-    /// reaches them (<see cref="IBatchDecoder.KeepKvWindow"/>): the prefix shared with other contexts and the prompt's end. Null for none.
+    /// reaches them (<see cref="IBatchDecoder.KeepKvWindow"/>, firmly): the prefix shared with other contexts and the prompt's end. Null for none.
     /// </summary>
     public List<(int From, int To)>? WindowKeeps { get; set; }
+    /// <summary>
+    /// Window-sized caches: the prompt position up to which the window blocks of every block boundary of the prompt are marked to stay cached
+    /// (<see cref="IBatchDecoder.KeepKvWindow"/>, plainly; #1259: a later prompt branching inside this one), or -1 when they are not marked.
+    /// </summary>
+    public int PromptWindowsKept { get; set; } = -1;
     /// <summary>
     /// Another sampling of the same prompt (n &gt; 1): the running sequence whose prompt this one waits for instead of computing it; at
     /// the leader's first token this one forks its context (shared blocks, copy-on-write) and samples from the same logits. Null otherwise.

@@ -91,6 +91,13 @@ public class HostedModelTuning
     public Tasks.AudioFeatureExtraction? AudioFeatureExtraction { get; set; }
 
     /// <summary>
+    /// Speak a chat model's answers in its own voice when its speech models lie beside it (built-in default on; MiniCPM-o 4.5's TTS GGUF and
+    /// token2wav set): their memory is admitted with the model and they load on the first spoken answer. <c>false</c>: they are not looked for
+    /// and take no memory. See <see cref="Llm.Serving.Hosting.ChatModelOptions.OwnVoice"/>. Other models ignore it.
+    /// </summary>
+    public bool? OwnVoice { get; set; }
+
+    /// <summary>
     /// Unload the model after it served nothing for this long (it reloads on demand); zero = never, as is unset (the built-in default). JSON: a number
     /// of seconds, or a span such as <c>"90s"</c>, <c>"10m"</c>, <c>"1h"</c> or <c>"00:10:00"</c>.
     /// </summary>
@@ -120,6 +127,15 @@ public class HostedModelTuning
     /// 0 = every step uses the whole budget.
     /// </summary>
     public int? MinStepTokens { get; set; }
+
+    /// <summary>
+    /// Latency-bounded engine steps (<see cref="Llm.Serving.EngineOptions.MaxInterTokenLatency"/>): while some sequence decodes, a step carries no
+    /// more rows than the engine's measured step prices fit into this time, so arriving prompts stall the running streams less (lower ITL tail)
+    /// at the cost of their own time to first token; zero or unset = off (the built-in default). JSON: a span such as <c>"20ms"</c>
+    /// (a plain number is seconds).
+    /// </summary>
+    [JsonConverter(typeof(NullableSecondsTimeSpanJsonConverter))]
+    public TimeSpan? MaxInterTokenLatency { get; set; }
 
     /// <summary>
     /// Paged KV cache: how requests are admitted when the pool runs short (<see cref="Llm.Serving.EngineOptions.KvAdmission"/>: <c>queue</c> waits for

@@ -217,6 +217,10 @@ internal static class HfIntegerWeights
             Shape = new Shape(layout.Rows, columns),
             Source = new HfRowConvertedSource(layout.Rows, rowBytes, Convert),
             InputOrder = order,
+            // the zero points are the midpoint code of the block type only for 4-bit codes in Q4Z, 8-bit in Q8Z
+            SymmetricZero = layout.SymmetricZero && (type == DataType.Q4Z_G32 || type == DataType.Q4Z_G128
+                ? layout.Bits == 4
+                : (type == DataType.Q8Z_G32 || type == DataType.Q8Z_G128) && layout.Bits == 8),
         };
         return new SafetensorsTensor
         {

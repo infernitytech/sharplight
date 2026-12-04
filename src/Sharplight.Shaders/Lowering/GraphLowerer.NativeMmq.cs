@@ -22,9 +22,14 @@ internal sealed partial class GraphLowerer
                                        && (_opt.Has(DeviceFeatures.NativeGemmInt8) || (DiagnosticSwitches.NativeMmq == "1" && _opt.Has(DeviceFeatures.NativeGemmKQuant)))
                                        && 2 * NativeMmqStageBytes(128) <= _opt.MaxSharedMemory;
 
-    /// <summary>The <c>MQN_FMT</c> id of a weight format of <c>gemm_mmq_native.cu</c>, or 0 when it does not take it.</summary>
+    /// <summary>
+    /// The <c>MQN_FMT</c> id of a weight format of <c>gemm_mmq_native.cu</c>, or 0 when it does not take it. IQ4_NL / IQ4_XS (#1291) take
+    /// their <c>common.slang</c> ids (20, 23) and the staged form, the codebook applied once per weight value as the tile is staged;
+    /// Q4Z_G32 / Q4Z_G128 (#1330, GPTQ / AWQ / compressed-tensors int4) theirs (61, 62), the zero point as the minimum term.
+    /// </summary>
     private static int NativeMmqFormat(DataType type)
-        => type == DataType.Q4_K ? 4 : type == DataType.Q5_K ? 5 : type == DataType.Q6_K ? 6 : type == ShaderTypes.Q8_0R ? 8 : 0;
+        => type == DataType.Q4_K ? 4 : type == DataType.Q5_K ? 5 : type == DataType.Q6_K ? 6 : type == ShaderTypes.Q8_0R ? 8
+           : type == DataType.IQ4_NL ? 20 : type == DataType.IQ4_XS ? 23 : type == DataType.Q4Z_G32 ? 61 : type == DataType.Q4Z_G128 ? 62 : 0;
 
     /// <summary>
     /// True when prompt batches of [<paramref name="k"/>] weights of <paramref name="type"/> run on the hand-written int8 MMA GEMM: one of
@@ -46,7 +51,15 @@ internal sealed partial class GraphLowerer
             return false;
         }
 
-        return DiagnosticSwitches.NativeMmqFormats is not { } only || only.Contains(format == 8 ? "q8_0" : $"q{format}_k");
+        return DiagnosticSwitches.NativeMmqFormats is not { } only || only.Contains(format switch
+        {
+            8 => "q8_0",
+            20 => "iq4_nl",
+            23 => "iq4_xs",
+            61 => "q4z_g32",
+            62 => "q4z_g128",
+            _ => $"q{format}_k",
+        });
     }
 
     /// <summary>
@@ -68,7 +81,8 @@ internal sealed partial class GraphLowerer
     /// Dynamic shared memory of <c>gemm_mmq_native.cu</c> for <paramref name="tileRows"/> tokens of <paramref name="type"/> weights
     /// (<c>MQN_SMEM_BYTES</c>): two stages of the staged form (Q8_0R: plus two slots of its raw block scales, 8 bytes per row), or with
     /// <paramref name="raw"/> (<c>MQN_RAW</c>) the raw ring. Q4_K / Q5_K: two activation stages (<see cref="NativeMmqRawActivationStages"/>;
-    /// swizzled 128-byte rows and their block scales), three weight stages (64 code bytes and the 16-byte head per row), for Q5_K two
+    /// swizzled 128-byte rows and their block scales), three weight stages (64 code bytes and the 16-byte head per row; Q4Z_G32: the 80 raw
+    /// bytes of four blocks, Q4Z_G128: the five chunks around its block), for Q5_K two
     /// superblock slots of the 32 high-bit bytes per row, and two (d_w, m_w) tables of 4 x 128 float2. Q6_K: two stages of the activations
     /// and the 80 bytes of ql chunks per weight row, two superblock slots of 112 bytes per row (qh, scales, d) and two (d_lo, d_hi) tables.
     /// </summary>
@@ -85,11 +99,12 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// True when Q4_K / Q5_K / Q6_K launches take the raw ring (<c>MQN_RAW</c>, benchmarks §189 / §191 / §196: 10-18 % fewer cycles than
     /// the staged form on the RTX 4090, bit-identical output; §197: 21-30 % fewer for Q4_K / Q5_K on Blackwell sm_120, so no
-    /// compute-capability gate): when its 128-token tiles fit the shared memory;
-    /// <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0</c> keeps the staged form.
+    /// compute-capability gate), Q4Z_G32 (#1330; its 80 raw bytes per row and step fill Q4_K's weight stage) and Q4Z_G128 (#1345; the five
+    /// 16-byte chunks around its 4-byte aligned 68-byte block, read at the block's offset): when its 128-token tiles fit the shared
+    /// memory; <c>SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0</c> keeps the staged form.
     /// </summary>
     private bool NativeMmqRaw(DataType type)
-        => (type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K) && NativeMmqSharedBytes(128, raw: true, type) <= _opt.MaxSharedMemory
+        => (type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || type == DataType.Q4Z_G32 || type == DataType.Q4Z_G128) && NativeMmqSharedBytes(128, raw: true, type) <= _opt.MaxSharedMemory
            && (!DiagnosticSwitches.NativeMmqExtraMacros.TryGetValue("MQN_RAW", out var raw) || raw != "0");
 
     /// <summary>

@@ -117,17 +117,9 @@ if (options.OutputU8 is { } raw)
 
 if (options.Json is { } json)
 {
-    File.WriteAllText(json, JsonSerializer.Serialize(new Dictionary<string, object>
-    {
-        ["model"] = model.Definition.Name,
-        ["provider"] = provider.Name,
-        ["device"] = device.Info.Name,
-        ["load_seconds"] = loadSeconds,
-        ["frames"] = last!.Video.Frames.Count,
-        ["output"] = $"{last.Video.Width}x{last.Video.Height}",
-        ["runs"] = runs,
-        ["median"] = median,
-    }, new JsonSerializerOptions { WriteIndented = true }));
+    var report = new VideoEnhancementReport(
+        model.Definition.Name, provider.Name, device.Info.Name, loadSeconds, last!.Video.Frames.Count, $"{last.Video.Width}x{last.Video.Height}", runs, median);
+    File.WriteAllText(json, JsonSerializer.Serialize(report, VideoEnhancementJson.Default.VideoEnhancementReport));
 }
 
 return 0;

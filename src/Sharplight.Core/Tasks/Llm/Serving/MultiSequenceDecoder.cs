@@ -68,6 +68,8 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
     private readonly int _hiddenSize, _hiddenInputSize;
     private readonly string _hiddenOutput;
     private float[] _hiddenBuf = [];
+    // A graph that computes only the output rows in its last layers (#1317): their rows of each step.
+    private readonly PrunedRowInputs? _prunedRows;
     private int[] _inputRows = [];
 
     /// <inheritdoc/>
@@ -331,6 +333,7 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
         _runs = g.Input(InputRole.SequenceRuns);
         _positions = g.TryInput(InputRole.Positions);
         _outputRows = g.TryInput(InputRole.OutputRows);
+        _prunedRows = PrunedRowInputs.For(g);
         _samplingParams = g.TryInput(InputRole.SamplingParameters);
         _blockTable = g.TryInput(InputRole.KvBlockTable);
         _windowTable = g.TryInput(InputRole.KvWindowBlockTable);
@@ -722,14 +725,17 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
     }
 
     /// <inheritdoc/>
-    public void KeepKvWindow(int slot, int from, int to)
+    public void KeepKvWindow(int slot, int from, int to, bool firm)
     {
         Check(slot);
         if (_pool is { CachesBlocks: true })
         {
-            _pool.KeepWindow(slot, from, Math.Min(to, _length[slot]));
+            _pool.KeepWindow(slot, from, Math.Min(to, _length[slot]), firm);
         }
     }
+
+    /// <inheritdoc/>
+    public void LoosenKeptKvWindows() => _pool?.LoosenWindows();
 
     /// <inheritdoc/>
     public bool SaveKvStateSnapshot(int slot, UInt128 hash, bool speculative = false)
@@ -780,7 +786,7 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
             int row = -1;
             if (SnapshotsInsideSteps && k > 0 && k <= input.Tokens.Length && !input.Speculative && (_length[input.Slot] + k) % KvBlockSize == 0)
             {
-                row = _pool!.ReserveSnapshot();
+                row = _pool!.ReserveSnapshot(input.SpeculativeSnapshot);
             }
 
             _snapBuf[u * RecurrentSnapshots.Columns] = row >= 0 ? k : 0;
@@ -830,6 +836,8 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
             run.Symbols["R"] = n;
             run.Symbols[WellKnown.RunSymbol] = n;
             run.Symbols[WellKnown.LookaheadSymbol] = 1;
+            run.Symbols[WellKnown.PrunedSymbol] = n;
+            run.Symbols[WellKnown.PrunedLookaheadSymbol] = 1;
             run.Symbols[WellKnown.RowInvariantStepSymbol] = 0;
             run.Symbols[WellKnown.EmptyRunsStepSymbol] = 0;
             _compiled.Prepare(run);
@@ -991,6 +999,14 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
         {
             FillSnapshots(inputs);
             SetStepInput<int>(_snapshots, _snapBuf.AsSpan(0, count * RecurrentSnapshots.Columns));
+        }
+
+        if (_prunedRows is not null && !_contextStep)
+        {
+            // The pruned layers compute each run's rows from its first output row (#1317), every row when the hidden states are read; a step padded
+            // to a shape bucket rounds them up to a bucket of rows too. The output rows then index the pruned rows.
+            _prunedRows.Set(_compiled, _run, _runBuf.AsSpan(0, runs * 4), runs, _outBuf.AsSpan(0, logitsRows), _positions is null ? [] : _posBuf.AsSpan(0, T * _posAxes),
+                CaptureHiddenStates, bucketed ? StepRowsBucket : 0, _lookahead is not null && _anyLookahead ? _lookBuf.AsSpan(0, T) : default);
         }
 
         if (_outputRows is not null)

@@ -27,6 +27,8 @@ public class MiniCpmoTtsTests
 
     private static string Reference => Environment.GetEnvironmentVariable("SHARPLIGHT_MINICPMO_TTS_REF") is { Length: > 0 } path ? path : Path.Combine(s_root, "tts-ref");
 
+    private static string StreamReference => Path.Combine(Path.GetDirectoryName(Reference)!, "tts-stream-ref");
+
     private static string Llm => Environment.GetEnvironmentVariable("SHARPLIGHT_MINICPMO_LLM") is { Length: > 0 } path ? path : Path.Combine(s_root, "MiniCPM-o-4_5-Q4_K_M.gguf");
 
     private static string Token2Wav => Path.Combine(s_root, "token2wav-gguf");
@@ -138,6 +140,90 @@ public class MiniCpmoTtsTests
     }
 
     /// <summary>
+    /// The streaming mode (#1158) against <c>TTSStreamingGenerator.generate_with_buffer</c> (<c>tools/make_minicpmo_tts_reference.py --streaming 10</c>: a 25-token
+    /// sentence in text chunks of 10, 10 and 5, the last with the text end row, each chunk's speech tokens until its end token, greedy after the repetition
+    /// penalty, at most 120 tokens per chunk): each chunk's first logits under teacher forcing, the per-chunk token counts and the greedy tokens (equal, or after
+    /// a near tie every teacher-forced choice equal but two).
+    /// </summary>
+    [Fact]
+    public void Streaming_tokens_match_the_reference()
+    {
+        TtsModels.Require(Model, Path.Combine(StreamReference, "stream_tokens.bin"));
+        int[] Load(string name) => MemoryMarshal.Cast<byte, int>(File.ReadAllBytes(Path.Combine(StreamReference, name + ".bin"))).ToArray();
+        var text = Load("text_tokens");
+        var hidden = MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(Path.Combine(StreamReference, "hidden.bin"))).ToArray();
+        var firstLogits = MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(Path.Combine(StreamReference, "stream_logits.bin"))).ToArray();
+        var counts = Load("stream_chunks");
+        var reference = Load("stream_tokens");
+        int chunkCount = counts.Length / 2;
+        using var model = TtsModels.Load(TtsModels.Open(false), Model);
+        using var tts = Generator(model);
+        int llmWidth = tts.LlmHiddenSize;
+        var chunks = new List<(int[] Tokens, float[] Hidden, bool Last)>();
+        var forced = new List<IReadOnlyList<int>>();
+        for (int c = 0, begin = 0, produced = 0; c < chunkCount; c++)
+        {
+            int n = counts[2 * c];
+            chunks.Add((text[begin..(begin + n)], hidden[(begin * llmWidth)..((begin + n) * llmWidth)], c == chunkCount - 1));
+            forced.Add(reference[produced..(produced + counts[2 * c + 1])]);
+            begin += n;
+            produced += counts[2 * c + 1];
+        }
+
+        var greedy = new SamplingOptions { Temperature = 0f, RepetitionPenalty = tts.DefaultSampling.RepetitionPenalty, RepetitionWindow = tts.DefaultSampling.RepetitionWindow };
+        var ct = TestContext.Current.CancellationToken;
+        var tokens = tts.StreamSpeechTokens(chunks, greedy, chunkMaxTokens: 120, cancellationToken: ct);
+        int same = 0;
+        while (same < Math.Min(tokens.Length, reference.Length) && tokens[same] == reference[same])
+        {
+            same++;
+        }
+
+        // Teacher forcing: every step's logits along the reference's tokens (each chunk: its tokens, then the step that chose the end token).
+        var steps = new List<float[]>();
+        var forcedTokens = tts.StreamSpeechTokens(chunks, greedy, chunkMaxTokens: 120, cancellationToken: ct, observe: steps.Add, forced: forced);
+        Assert.Equal(reference, forcedTokens);
+        Assert.Equal(reference.Length + chunkCount, steps.Count);
+        double worst = 0;
+        int agree = 0;
+        int decisions = 0;
+        double widestMargin = 0;
+        var previous = new List<int>();
+        for (int c = 0, step = 0; c < chunkCount; c++)
+        {
+            worst = Math.Max(worst, RelativeError(firstLogits.AsSpan(c * steps[0].Length, steps[0].Length).ToArray(), steps[step]));
+            foreach (int expected in (int[])[.. forced[c], tts.EndToken])
+            {
+                var sampler = new MiniCpmoTtsSampler(greedy, steps[step].Length);
+                var logits = (float[])steps[step].Clone();
+                int choice = sampler.Next(logits, previous, tts.EndToken, maskEnd: false);
+                decisions++;
+                if (choice == expected)
+                {
+                    agree++;
+                }
+                else
+                {
+                    widestMargin = Math.Max(widestMargin, Math.Abs(logits[choice] - logits[expected]));
+                }
+
+                if (expected != tts.EndToken)
+                {
+                    previous.Add(expected);
+                }
+
+                step++;
+            }
+        }
+
+        ParityReport.Write($"MiniCPM-o TTS streaming cpu: chunk first logits worst relative RMS error {worst:E2}; greedy tokens equal for {same} of {reference.Length}"
+            + $" ({tokens.Length} generated); teacher-forced choices {agree} of {decisions}" + (agree < decisions ? $" (largest disagreement margin {widestMargin:E2})" : ""));
+        Assert.True(worst < 1e-2, $"chunk first logits relative RMS error {worst:E2}");
+        Assert.True(same == reference.Length && tokens.Length == reference.Length || agree >= decisions - 2,
+            $"greedy tokens equal for {same} of {reference.Length}, teacher-forced choices {agree} of {decisions}");
+    }
+
+    /// <summary>
     /// Text → tokens → audio: the MiniCPM-o LLM (Q4_K_M) reads a teacher-forced answer (<c>&lt;|tts_bos|&gt;</c> sentence <c>&lt;|tts_eos|&gt;</c>, as
     /// <c>MiniCPMO.chat(teacher_forcing=True)</c> builds it); its final hidden states at the sentence's tokens condition the generator (seeded sampling with the
     /// release's settings); token2wav decodes the tokens after the silence prefix, and whisper.cpp base.en hears the sentence.
@@ -190,10 +276,13 @@ public class MiniCpmoTtsTests
     /// <summary>
     /// The model's own voice through the chat service (#1058): MiniCPM-o (Q4_K_M) answers a chat request with <see cref="ChatRequest.Speech"/> (the TTS template,
     /// the answer's hidden states kept by the engine), the TTS model and token2wav speak it in streamed chunks, and whisper.cpp base.en hears most of the
-    /// text answer's words.
+    /// text answer's words. Spoken in the streaming mode (#1158: text chunks reach the TTS model while the answer is generated) and after the whole text; the
+    /// report has each one's time to the first audio chunk, measured from the submit after a short warm-up answer.
     /// </summary>
-    [Fact]
-    public async Task Chat_answer_is_spoken_in_the_models_own_voice()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Chat_answer_is_spoken_in_the_models_own_voice(bool streaming)
     {
         TtsModels.Require(Model, Llm, Path.Combine(Token2Wav, "prompt_cache.gguf"), Whisper);
         var ct = TestContext.Current.CancellationToken;
@@ -205,26 +294,47 @@ public class MiniCpmoTtsTests
         using var llmModel = TtsModels.Load(slot, Llm);
         using var llm = new LlmModel(llmModel, leaveOpen: true);
         using var engine = llm.CreateEngine(new ChatModelOptions { Slots = 1 });
-        using var speech = new MiniCpmoChatSpeech(_ => (TtsModels.Load(slot, Model), TtsModels.Load(slot, Token2Wav)), CancellationToken.None);
+        using var speech = new MiniCpmoChatSpeech(_ => (TtsModels.Load(slot, Model), TtsModels.Load(slot, Token2Wav)), CancellationToken.None, streaming: streaming);
         var service = new ModelService(engine, new ModelServiceOptions { SpeechOutput = speech });
-        Assert.Contains(MiniCpmoToken2Wav.DefaultVoice, await speech.GetVoicesAsync(ct));
+        Assert.Contains(MiniCpmoToken2Wav.DefaultVoice, await speech.GetVoicesAsync(cancellationToken: ct));
+        // A short first answer compiles the speech models' graphs, so the measured one shows the steady time to the first audio.
+        using (var warmup = await speech.BeginAnswerAsync(cancellationToken: ct))
+        {
+            var warm = new ChatRequest { Messages = [new ChatTurn("user", "Say yes.")], MaxTokens = 4, Sampling = SamplingOptions.Greedy, Speech = warmup };
+            await service.Submit(warm, ct).CompleteAsync(ct);
+            await foreach (var _ in warmup.ReadAudioAsync(ct))
+            {
+            }
+        }
+
         using var answer = await speech.BeginAnswerAsync(cancellationToken: ct);
         var request = new ChatRequest
         {
-            Messages = [new ChatTurn("user", "Repeat exactly this sentence and nothing else: The quick brown fox jumps over the lazy dog.")],
+            Messages = [new ChatTurn("user", "Repeat exactly this sentence and nothing else: The quick brown fox jumps over the lazy dog, then it runs back into the quiet green forest to sleep.")],
             MaxTokens = 64, Sampling = SamplingOptions.Greedy, Speech = answer,
         };
-        var result = await service.Submit(request, ct).CompleteAsync(ct);
-        string text = result.Choices[0].Text;
         var samples = new List<float>();
         int chunks = 0;
         int rate = answer.SampleRate;
+        TimeSpan firstAudio = default;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var completion = service.Submit(request, ct).CompleteAsync(ct);
+        var textDone = completion.ContinueWith(_ => clock.Elapsed, ct, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         await foreach (var chunk in answer.ReadAudioAsync(ct))
         {
-            chunks++;
+            if (chunks++ == 0)
+            {
+                firstAudio = clock.Elapsed;
+            }
+
             rate = chunk.SampleRate;
             samples.AddRange(chunk.ToMono().Samples.Span);
         }
+
+        var allAudio = clock.Elapsed;
+        var result = await completion;
+        var textTime = await textDone;
+        string text = result.Choices[0].Text;
 
         var audio = new AudioBuffer(samples.ToArray(), rate);
         using var whisper = TtsModels.Load(slot, Whisper);
@@ -233,7 +343,9 @@ public class MiniCpmoTtsTests
         var said = Words(text);
         var heardWords = Words(heard).ToHashSet();
         int matched = said.Count(heardWords.Contains);
-        ParityReport.Write($"MiniCPM-o own voice cpu: answer \"{text.Trim()}\", {chunks} chunks, {samples.Count / (double)rate:F2} s; whisper base.en hears \"{heard.Trim()}\" ({matched} of {said.Length} words)");
+        ParityReport.Write($"MiniCPM-o own voice cpu ({(streaming ? "streaming" : "after the text")}): answer \"{text.Trim()}\" in {textTime.TotalSeconds:F2} s, first audio after"
+            + $" {firstAudio.TotalSeconds:F2} s, all audio after {allAudio.TotalSeconds:F2} s ({chunks} chunks, {samples.Count / (double)rate:F2} s); whisper base.en hears \"{heard.Trim()}\""
+            + $" ({matched} of {said.Length} words)");
         Assert.NotEmpty(said);
         Assert.True(chunks >= 1);
         Assert.True(matched >= 0.7 * said.Length, $"whisper heard {matched} of {said.Length} words");

@@ -1,4 +1,5 @@
 using Sharplight.Models;
+using Sharplight.Scoring;
 using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
@@ -61,7 +62,9 @@ namespace Sharplight.Architectures;
 /// EmbeddingGemma, Llama embedding models): only <see cref="WellKnown.EmbedGraph"/> is built (mean pooling unless declared), every token attends to its
 /// whole sequence, sliding windows are symmetric (keys less than <c>attention.sliding_window</c> positions away on either side), no KV cache and no
 /// draft head; a layer without <c>input_norm.weight</c> has no norm in front of its attention. Optional <c>embedding_projection.{i}.weight</c>
-/// (+ <c>.bias</c>) project the pooled embedding (sentence-transformers Dense modules). A bidirectional model that declares
+/// (+ <c>.bias</c>) project the pooled embedding (sentence-transformers Dense modules). A GLiNER head (<see cref="GlinerSpanHead"/>, ModernBERT / Ettin
+/// backbones) adds <see cref="WellKnown.ExtractEntitiesGraph"/> on the normed final hidden states, and for a bi-encoder
+/// <see cref="WellKnown.EncodeEntityTypesGraph"/> (its label encoder built by <see cref="EncoderAdapter"/>). A bidirectional model that declares
 /// <c>diffusion.shift_logits</c> is a masked-diffusion language model (Dream: true, LLaDA: false) and also gets <see cref="WellKnown.DenoiseGraph"/>.</item>
 /// <item>Attention temperature (Llama 4, Mistral 3): <c>attention.temperature_scale</c> (β, 0 = off), <c>attention.temperature_length</c> (L),
 /// <c>attention.temperature_offset</c> (o, default 0) and optional <c>attention.temperature_layers</c> (int[layer_count], default all): queries of
@@ -153,6 +156,12 @@ internal sealed class DecoderAdapter : IModelAdapter
         var graphBuilder = new DecoderGraphBuilder(src, options, hp, taps,
             sharedKvDrafter is null ? null : SharedKvDraftHead.TargetKvLayers(sharedKvDrafter, hp));
         var graphs = graphBuilder.BuildGraphs();
+        if (GlinerSpanHead.IsBiEncoder(src) && graphs.ContainsKey(WellKnown.ExtractEntitiesGraph))
+        {
+            // A GLiNER bi-encoder's label encoder is a BERT-family encoder of its own; its weights are the model's (bound by their prefixed names).
+            var labelEncoder = new EncoderAdapter().Build(new ModelSourceSet { Primary = GlinerSpanHead.LabelEncoderSource(src) }, options);
+            graphs[WellKnown.EncodeEntityTypesGraph] = labelEncoder.Graphs[WellKnown.EncodeEntityTypesGraph];
+        }
 
         // Vision tower: in the primary source or an auxiliary "mmproj" source, same canonical names either way.
         var visionSrc = sources.Auxiliary.GetValueOrDefault(AuxiliaryRoles.Mmproj) ?? src;
@@ -208,7 +217,7 @@ internal sealed class DecoderAdapter : IModelAdapter
         }
 
         // Chat audio input (MiniCPM-o's pooled Whisper tower, #777): in an auxiliary "audio" source (openbmb's audio GGUF) or the primary (a package
-        // saved from such a pair). Gemma 4 unified's encoder-free waveform frames (#882) come with the mmproj, whose other half is the vision tower.
+        // saved from such a pair). Gemma 4 unified's encoder-free waveform frames (#882) and E2B / E4B's conformer (#1337) come with the mmproj, whose other half is the vision tower.
         // The tower's graph joins the definition; LlmModel.CreateAudioPrompts compiles it and the rows enter through the multimodal graph.
         var metadata = src.Metadata;
         var attachments = src.Attachments;
@@ -241,6 +250,11 @@ internal sealed class DecoderAdapter : IModelAdapter
             if (chatAudio.Tower == AudioTowerParameters.WaveformFrames)
             {
                 tower = WaveformFramesAudioTowerGraph.Build(chatAudio, merged.GetValueOrDefault);
+            }
+            else if (chatAudio.Tower == AudioTowerParameters.Gemma4Conformer)
+            {
+                // Gemma 4 E2B / E4B (#1337): the gemma4a conformer of the llama.cpp mmproj, 30-s segments encoded on their own.
+                tower = Gemma4AudioTowerGraph.Build(chatAudio, merged.GetValueOrDefault);
             }
             else if (chatAudio.Tower == AudioTowerParameters.ChunkedWhisper)
             {
@@ -429,6 +443,7 @@ internal sealed class DecoderAdapter : IModelAdapter
         if (SpanScoring.IsPresent(src))
         {
             props[WellKnown.SpanHeadType] = SpanScoring.HeadType(src);
+            DecisionCalibration.CopyToProperties(src.Metadata, props);
         }
 
         if (graphBuilder.IsDiffusion)

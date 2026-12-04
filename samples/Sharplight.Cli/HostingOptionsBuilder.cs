@@ -14,12 +14,10 @@ namespace Sharplight.Cli;
 /// </summary>
 internal static class HostingOptionsBuilder
 {
-    private const string DefaultReserve = "1G";
-
     /// <exception cref="SampleException">The configuration is unreadable, a model setting is invalid or model names collide.</exception>
     public static SharplightHostingOptions Build(ServeSettings settings)
     {
-        var options = settings.ConfigPath is { } path ? Load(path) : new SharplightHostingOptions { ReserveBytes = MemorySize.Parse(DefaultReserve) };
+        var options = settings.ConfigPath is { } path ? Load(path) : new SharplightHostingOptions();
         bool fromFile = settings.ConfigPath is not null;
         ApplyDefaults(options.Defaults, settings, fromFile);
 
@@ -120,6 +118,7 @@ internal static class HostingOptionsBuilder
         ApplyExperts(defaults.Experts ??= new(), runtime);
         defaults.StepTokens = settings.StepTokens ?? defaults.StepTokens;
         defaults.MinStepTokens = settings.MinStepTokens ?? defaults.MinStepTokens;
+        defaults.MaxInterTokenLatency = settings.MaxItlMs is > 0 ? TimeSpan.FromMilliseconds(settings.MaxItlMs.Value) : defaults.MaxInterTokenLatency;
         defaults.KvAdmission = settings.KvAdmission ?? defaults.KvAdmission;
         defaults.KvCacheTokens = settings.KvCacheTokens ?? defaults.KvCacheTokens;
         defaults.PrefixCache = settings.NoPrefixCache ? false : defaults.PrefixCache;

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Sharplight.Graph;
 using Sharplight.Metal;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
@@ -72,6 +73,9 @@ public sealed class MatMulTests
     [InlineData("q5_0", 1)]
     [InlineData("q5_0", 4)]
     [InlineData("iq4_nl", 2)]
+    [InlineData("iq4_xs", 1)]
+    [InlineData("iq4_xs", 3)]
+    [InlineData("iq4_xs", 8)]
     [InlineData("mxfp4", 1)]
     [InlineData("mxfp4", 8)]
     [InlineData("nvfp4", 1)]
@@ -102,7 +106,7 @@ public sealed class MatMulTests
             {
                 ("q4_k", 200, 1024, false), ("q4_k", 200, 1024, true), ("q6_k", 2056, 2048, false), ("q5_k", 72, 512, false),
                 ("q8_0", 136, 1024, true), ("q4_0", 8200, 256, false), ("f16", 96, 576, false), ("f32", 40, 64, true),
-                ("q4_k", 72, 8192, true),
+                ("q4_k", 72, 8192, true), ("iq4_xs", 2056, 2048, false), ("iq4_xs", 200, 1024, true), ("iq4_nl", 136, 1024, true),
             }
            from t in new[] { 3, 4, 5, 8, 9, 12, 16 }
            select new object[] { c.Fmt, c.N, c.K, c.Dual, t };
@@ -139,6 +143,12 @@ public sealed class MatMulTests
         // f32 GEMM accumulates every output over all of K in its register tiles (#1157: q6_k [2048 -> 2056] at 8 rows, outputs of RMS 1.1e3, 8e-7 relative RMS
         // and up to 8.6e-3 from a float64 product; the CUDA int-dot matvec 7e-8 and 5e-4). So the absolute bound is at least 2e-5 of the
         // outputs' RMS; a lost MMA accumulator (#907, ~1e-3 relative) still misses it by 50x.
+        if (KQuantF16Weights(fmt, n, k, t))
+        {
+            CheckF16WeightError($"MatMul.fewrows.{fmt}{(dual ? ".dual" : "")}", g, step, $"N={n} K={k} T={t}");
+            return;
+        }
+
         var reference = Diff.RunCpu(g, [step])[0];
         double rms = Math.Sqrt(reference.Sum(v => (double)v * v) / reference.Length);
         Diff.Check($"MatMul.fewrows.{fmt}{(dual ? ".dual" : "")}", g, step, atol: Math.Max(2e-3, 2e-5 * rms), rtol: 1e-3,
@@ -168,8 +178,52 @@ public sealed class MatMulTests
 
         var g = tg.B.Build();
         var step = new Step(t, 0, (x, Rnd.ExactInt8((long)t * k, 13)));
+        if (KQuantF16Weights(fmt, 1024, k, t))
+        {
+            CheckF16WeightError($"MatMul.fewrow-siblings.{fmt}", g, step, $"T={t}");
+            return;
+        }
+
         Diff.Check($"MatMul.fewrow-siblings.{fmt}", g, step, atol: 2e-3, rtol: 1e-3, what: $"T={t}");
     }
+
+    /// <summary>
+    /// True when <paramref name="t"/> rows of [<paramref name="n"/>, <paramref name="k"/>] weights of <paramref name="fmt"/> run a GEMM that
+    /// multiplies the weights rounded to f16, so activations that are exact in f16 do not make its outputs f32-tight (#1178, #1161):
+    /// CUDA's hand-written K-quant decode GEMM (<c>gemm_kq_native</c>) for Q4_K / Q5_K / Q6_K at 5-8 rows (#599; on Ada since #601,
+    /// benchmarks §276.2), from 1,024 outputs (below that the int-dot matvec keeps 8 rows, <c>KQuantSkinnyFromFiveRows</c>) and whole
+    /// 256-value blocks; and the skinny GEMM (<c>gemm_sk</c>, on NVIDIA its direct form) for Q8_0 at 5-8 rows from 1,024 outputs, where the
+    /// Q8_0 int-dot matvec stops at 4 rows (<c>Q8DirectSkinnyIntDotMaxRows</c>) on CUDA and Vulkan: it decodes each weight to f16 (code × f16 block
+    /// scale, rounded) before its MMA. Metal's 3-8 rows run <c>matvec_mma</c>, which stays f32-tight.
+    /// </summary>
+    private static bool KQuantF16Weights(string fmt, int n, int k, int t)
+        => t is >= 5 and <= 8 && n >= 1024
+           && (fmt is "q4_k" or "q5_k" or "q6_k" && TestSwitches.Provider == "cuda" && k % 256 == 0
+               || fmt == "q8_0" && TestSwitches.Provider is "cuda" or "vulkan" && k % 64 == 0);
+
+    /// <summary>
+    /// Bounds the relative RMS error against the CPU oracle of outputs computed with the weights rounded to f16 (<see cref="KQuantF16Weights"/>):
+    /// about 2^-11 / sqrt(3) per weight, so the rounding alone stays below <see cref="F16WeightRelativeRms"/>.
+    /// </summary>
+    private static void CheckF16WeightError(string op, ComputeGraph g, Step step, string what)
+    {
+        var gpu = Diff.RunVulkan(g, [step])[0];
+        var cpu = Diff.RunCpu(g, [step])[0];
+        double err = 0, sum = 0;
+        for (int i = 0; i < cpu.Length; i++)
+        {
+            Assert.True(float.IsFinite(gpu[i]), $"{op} {what}: output {i} is {gpu[i]}");
+            err += ((double)gpu[i] - cpu[i]) * ((double)gpu[i] - cpu[i]);
+            sum += (double)cpu[i] * cpu[i];
+        }
+
+        double rel = Math.Sqrt(err / sum);
+        TestContext.Current.TestOutputHelper?.WriteLine($"{op} {what}: relative RMS {rel:E2} (f16 weights)");
+        Assert.True(rel <= F16WeightRelativeRms, $"{op} {what}: relative RMS {rel:E2} > {F16WeightRelativeRms:E2}");
+    }
+
+    /// <summary>Relative RMS error bound of <see cref="CheckF16WeightError"/>.</summary>
+    private const double F16WeightRelativeRms = 1e-3;
 
     public static IEnumerable<object[]> UnalignedRowCases()
         => from fmt in new[] { "q8_0", "q4_0", "q5_0", "iq4_nl", "mxfp4", "q4z_g32", "q8z_g32" } from k in new[] { 32, 96, 160 } from t in new[] { 1, 2, 3, 5, 8 } select new object[] { fmt, k, t };

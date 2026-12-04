@@ -154,7 +154,7 @@ public sealed class HostingConfigurationTests
     [Fact]
     public void SpansAndSizesRoundTripAsNumbers()
     {
-        var options = new SharplightHostingOptions { RestartExitDelay = TimeSpan.FromSeconds(2) };
+        var options = new SharplightHostingOptions { RestartExitDelay = TimeSpan.FromSeconds(2), ReserveBytes = GiB };
         options.Defaults.IdleTimeout = TimeSpan.FromMinutes(5);
         options.Defaults.Experts = new HostedExpertOptions { CacheBytes = 4 * GiB };
         var json = ModelHostingJson.Serialize(options);
@@ -165,6 +165,11 @@ public sealed class HostingConfigurationTests
         Assert.Equal(TimeSpan.FromSeconds(2), again.RestartExitDelay);
         Assert.Equal(TimeSpan.FromMinutes(5), again.Defaults.IdleTimeout);
         Assert.Equal(4 * GiB, again.Defaults.Experts?.CacheBytes);
+        Assert.Equal(GiB, again.ReserveBytes);
+        // Unset (#1333): not written, and read back as unset (each device's own reserve).
+        var unset = ModelHostingJson.Serialize(new SharplightHostingOptions());
+        Assert.DoesNotContain("\"reserve\"", unset, StringComparison.Ordinal);
+        Assert.Null(ModelHostingJson.Parse(unset).ReserveBytes);
     }
 
     [Fact]
@@ -177,8 +182,8 @@ public sealed class HostingConfigurationTests
             Device = "cpu", ContextLength = 1024, BatchTokens = 64, Slots = 3, MicroBatches = 2, KvCacheTokens = 4096, KvCacheType = "q8_0",
             Projector = "/p", ChatTemplate = "/t", ResponseFormatHint = false, Lazy = true, Pinned = true, CpuOffload = true,
             Experts = new HostedExpertOptions { OnDisk = true, CacheBytes = GiB, ReadDepth = 4, PredictionLayers = 2 }, MatrixPrecision = MatrixPrecision.Fast,
-            PackageGraphs = PackageGraphs.Stored, AudioFeatureExtraction = Tasks.AudioFeatureExtraction.Graph, IdleTimeout = TimeSpan.FromMinutes(1), MaxQueue = 5,
-            PrefillChunk = 128, PrefixCache = false, KvStateSnapshots = 2, KvWindowSlots = 1, StepTokens = 256, MinStepTokens = 32,
+            PackageGraphs = PackageGraphs.Stored, AudioFeatureExtraction = Tasks.AudioFeatureExtraction.Graph, OwnVoice = false, IdleTimeout = TimeSpan.FromMinutes(1), MaxQueue = 5,
+            PrefillChunk = 128, PrefixCache = false, KvStateSnapshots = 2, KvWindowSlots = 1, StepTokens = 256, MinStepTokens = 32, MaxInterTokenLatency = TimeSpan.FromMilliseconds(20),
             KvAdmission = Llm.Serving.KvAdmissionPolicy.Preempt,
             NgramDraftTokens = 3, MtpDraftTokens = 2, DraftMinConfidence = 0.5f, SpeculationMaxBatch = 4,
         };

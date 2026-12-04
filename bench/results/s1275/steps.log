@@ -1,0 +1,146 @@
+ 00:46:15 up 3 days,  2:35,  1 user,  load average: 2.76, 4.06, 4.23
+NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition, 217 MHz, 300.00 W
+== ppl chunk 2048
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 8188 predictions, mean NLL 2.24265, PPL 9.4182
+== mixed 0+32x8 slots 8 (1)
+| 0 | 256 (8) | 22.4 | 870 / 0 | 11.55 / 11.89, 11.52; mean 11.86 ± 0.24 |  |
+GPU time 139.73 ms       
+44.158 ms 31.6% 480x min 69.4 us matmul-id [128x2048→768] nvfp4p_gs fp4
+24.421 ms 17.5% 480x min 39.5 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+3.068 ms 2.2% 480x min 5.5 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+2.013 ms 1.4% 480x min 3.4 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+48x8 slots 8 (1)
+| 0 | 384 (8) | 24.0 | 870 / 0 | 13.79 / 14.72, 13.74; mean 14.42 ± 0.58 |  |
+GPU time 156.99 ms       
+52.107 ms 33.2% 480x min 87.9 us matmul-id [128x2048→768] nvfp4p_gs fp4
+29.569 ms 18.8% 480x min 51.0 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+3.887 ms 2.5% 480x min 6.1 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+2.177 ms 1.4% 480x min 3.7 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+64x8 slots 8 (1)
+| 0 | 512 (8) | 26.3 | 870 / 0 | 16.12 / 17.52, 16.08; mean 17.14 ± 0.77 |  |
+GPU time 180.59 ms       
+61.150 ms 33.9% 480x min 96.8 us matmul-id [128x2048→768] nvfp4p_gs fp4
+41.426 ms 22.9% 480x min 65.1 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+4.371 ms 2.4% 480x min 7.6 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+2.360 ms 1.3% 480x min 3.8 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+128x8 slots 8 (1)
+| 0 | 1024 (8) | 34.3 | 822 / 0 | 23.94 / 25.96, 23.89; mean 25.85 ± 0.81 |  |
+GPU time 258.00 ms       
+82.677 ms 32.0% 480x min 140.4 us matmul-id [128x2048→768] nvfp4p_gs fp4
+61.221 ms 23.7% 480x min 104.3 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+6.957 ms 2.7% 480x min 13.2 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+3.344 ms 1.3% 480x min 5.7 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+256x8 slots 8 (1)
+| 0 | 2048 (8) | 50.5 | 822 / 0 | 44.02 / 45.00, 43.94; mean 44.79 ± 0.47 |  |
+GPU time 443.61 ms       
+125.600 ms 28.3% 480x min 229.2 us matmul-id [128x2048→768] nvfp4p_gs fp4
+98.647 ms 22.2% 480x min 170.6 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+11.764 ms 2.7% 480x min 21.5 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+4.838 ms 1.1% 480x min 8.0 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+256x4 slots 8 (1)
+| 0 | 1024 (4) | 33.0 | 822 / 0 | 24.32 / 25.96, 24.24; mean 25.89 ± 0.92 |  |
+GPU time 256.70 ms       
+80.326 ms 31.3% 480x min 131.5 us matmul-id [128x2048→768] nvfp4p_gs fp4
+59.565 ms 23.2% 480x min 100.3 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+6.939 ms 2.7% 480x min 12.8 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+3.254 ms 1.3% 480x min 5.7 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+32x8 slots 8 (2)
+| 0 | 256 (8) | 21.0 | 870 / 0 | 11.56 / 11.91, 11.51; mean 11.89 ± 0.25 |  |
+GPU time 139.37 ms       
+44.192 ms 31.7% 480x min 70.0 us matmul-id [128x2048→768] nvfp4p_gs fp4
+24.425 ms 17.5% 480x min 39.4 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+3.105 ms 2.2% 480x min 5.6 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+2.030 ms 1.5% 480x min 3.3 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+48x8 slots 8 (2)
+| 0 | 384 (8) | 24.0 | 870 / 0 | 13.83 / 14.76, 13.79; mean 14.48 ± 0.57 |  |
+GPU time 157.14 ms       
+52.145 ms 33.2% 480x min 88.1 us matmul-id [128x2048→768] nvfp4p_gs fp4
+29.560 ms 18.8% 480x min 51.8 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+3.897 ms 2.5% 480x min 6.6 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+2.260 ms 1.4% 480x min 3.8 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+64x8 slots 8 (2)
+| 0 | 512 (8) | 25.9 | 870 / 0 | 16.15 / 17.59, 16.11; mean 17.22 ± 0.77 |  |
+GPU time 180.30 ms       
+61.283 ms 34.0% 480x min 96.4 us matmul-id [128x2048→768] nvfp4p_gs fp4
+41.680 ms 23.1% 480x min 66.0 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+4.422 ms 2.5% 480x min 7.8 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+2.315 ms 1.3% 480x min 3.9 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+128x8 slots 8 (2)
+| 0 | 1024 (8) | 34.7 | 822 / 0 | 24.01 / 26.00, 23.82; mean 25.90 ± 0.78 |  |
+GPU time 257.67 ms       
+82.588 ms 32.1% 480x min 139.3 us matmul-id [128x2048→768] nvfp4p_gs fp4
+61.070 ms 23.7% 480x min 102.0 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+6.980 ms 2.7% 480x min 13.1 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+3.292 ms 1.3% 480x min 5.7 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+256x8 slots 8 (2)
+| 0 | 2048 (8) | 52.2 | 822 / 0 | 44.25 / 45.07, 44.18; mean 44.94 ± 0.46 |  |
+GPU time 446.79 ms       
+126.436 ms 28.3% 480x min 229.7 us matmul-id [128x2048→768] nvfp4p_gs fp4
+99.385 ms 22.2% 480x min 180.8 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+11.857 ms 2.7% 480x min 22.4 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+4.871 ms 1.1% 480x min 8.2 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+256x4 slots 8 (2)
+| 0 | 1024 (4) | 33.7 | 822 / 0 | 24.34 / 25.95, 24.30; mean 25.88 ± 0.80 |  |
+GPU time 255.45 ms       
+79.924 ms 31.3% 480x min 131.6 us matmul-id [128x2048→768] nvfp4p_gs fp4
+59.174 ms 23.2% 480x min 98.3 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+6.921 ms 2.7% 480x min 12.6 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+3.268 ms 1.3% 480x min 5.7 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+256x8 slots 64 (1)
+| 0 | 2048 (8) | 52.9 | 822 / 0 | 44.38 / 44.74, 44.32; mean 44.85 ± 0.33 |  |
+GPU time 445.13 ms       
+126.102 ms 28.3% 480x min 225.5 us matmul-id [128x2048→768] nvfp4p_gs fp4
+99.029 ms 22.2% 480x min 174.5 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+11.886 ms 2.7% 480x min 21.6 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+4.867 ms 1.1% 480x min 8.0 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+256x8 slots 64 (2)
+| 0 | 2048 (8) | 52.9 | 822 / 0 | 44.56 / 44.90, 44.51; mean 44.90 ± 0.29 |  |
+GPU time 445.19 ms       
+126.241 ms 28.4% 480x min 224.2 us matmul-id [128x2048→768] nvfp4p_gs fp4
+99.188 ms 22.3% 480x min 176.3 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+11.869 ms 2.7% 480x min 22.2 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+4.849 ms 1.1% 480x min 8.0 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+64x8 tile 32
+| 0 | 512 (8) | 26.1 | 870 / 0 | 16.12 / 17.37, 16.07; mean 17.00 ± 0.63 |  |
+GPU time 175.95 ms       
+61.048 ms 34.7% 480x min 106.3 us matmul-id [128x2048→768] nvfp4p_gs fp4
+35.580 ms 20.2% 480x min 64.9 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+4.597 ms 2.6% 480x min 7.8 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+2.331 ms 1.3% 480x min 3.9 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+64x8 tile 128
+| 0 | 512 (8) | 31.7 | 870 / 0 | 17.31 / 17.84, 17.27; mean 17.72 ± 0.29 |  |
+GPU time 180.54 ms       
+61.271 ms 33.9% 480x min 94.8 us matmul-id [128x2048→768] nvfp4p_gs fp4
+41.592 ms 23.0% 480x min 65.5 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+4.391 ms 2.4% 480x min 7.7 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+2.372 ms 1.3% 480x min 3.9 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+128x8 tile 32
+| 0 | 1024 (8) | 38.2 | 822 / 0 | 26.89 / 29.05, 26.81; mean 28.87 ± 0.74 |  |
+GPU time 286.63 ms       
+104.601 ms 36.5% 480x min 198.0 us matmul-id [128x2048→768] nvfp4p_gs fp4
+62.440 ms 21.8% 480x min 116.9 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+7.177 ms 2.5% 480x min 12.8 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+3.403 ms 1.2% 480x min 5.3 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+128x8 tile 128
+| 0 | 1024 (8) | 34.4 | 822 / 0 | 24.27 / 25.97, 23.99; mean 25.88 ± 0.74 |  |
+GPU time 257.72 ms       
+82.467 ms 32.0% 480x min 137.1 us matmul-id [128x2048→768] nvfp4p_gs fp4
+61.130 ms 23.7% 480x min 102.0 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+6.967 ms 2.7% 480x min 13.0 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+3.272 ms 1.3% 480x min 5.6 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+256x8 tile 32
+| 0 | 2048 (8) | 61.0 | 822 / 0 | 53.97 / 54.42, 53.89; mean 54.48 ± 0.37 |  |
+GPU time 540.19 ms       
+195.693 ms 36.2% 480x min 375.4 us matmul-id [128x2048→768] nvfp4p_gs fp4
+117.108 ms 21.7% 480x min 225.4 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+12.185 ms 2.3% 480x min 23.0 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+4.950 ms 0.9% 480x min 8.4 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+== mixed 0+256x8 tile 128
+| 0 | 2048 (8) | 51.7 | 822 / 0 | 43.88 / 45.80, 43.79; mean 45.64 ± 0.97 |  |
+GPU time 445.17 ms       
+125.932 ms 28.3% 480x min 227.0 us matmul-id [128x2048→768] nvfp4p_gs fp4
+99.031 ms 22.2% 480x min 180.2 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+11.824 ms 2.7% 480x min 22.3 us matmul-id [128x768→2048] nvfp4p_gs +epilogue
+4.865 ms 1.1% 480x min 8.1 us matmul-id [128x2048→768] nvfp4p_gs x→fp4
+9.1 92 437
+STEPSDONE

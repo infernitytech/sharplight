@@ -8,8 +8,11 @@ public sealed record HostStatus
     /// <summary>When the snapshot was taken.</summary>
     public required DateTimeOffset Timestamp { get; init; }
 
-    /// <summary>Memory kept free on every device, in bytes.</summary>
-    public required long ReserveBytes { get; init; }
+    /// <summary>
+    /// The configured reserve kept free on every device, in bytes (<see cref="SharplightHostingOptions.ReserveBytes"/>), or null when each device keeps
+    /// its own figure (<see cref="DeviceStatus.ReserveBytes"/>).
+    /// </summary>
+    public required long? ReserveBytes { get; init; }
 
     /// <summary>Resident model limit (0 = none).</summary>
     public required int MaxLoadedModels { get; init; }

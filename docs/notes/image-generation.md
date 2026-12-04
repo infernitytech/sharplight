@@ -1,7 +1,7 @@
 # Image and video generation
 
 Agent notes moved from CLAUDE.md (#1065). Diffusion tiny assets, CogVideoX, Mochi, the bundled FFmpeg of Sharplight.Video. Coverage: docs/model-support.md sections 15 and 18.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - Image generation tiny assets (#18, docs/model-support.md section 15): `tools/make-tiny-{diffusion-models,sd3,zimage,flux,flux2}.py`, `make-tiny-lora.py`,
   `make-flux-controlnet-references.py`; FLUX.1 / SD3 tokenizers are gated, so pass `--tokenizers` a folder with `tokenizer/` (openai/clip-vit-large-patch14)

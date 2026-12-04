@@ -51,6 +51,7 @@ internal sealed class EntityExtractorClient : IEntityExtractor
 
     private const int GroupRows = WellKnown.EntityGroupRows;
     private readonly bool _embedEntityToken;
+    private readonly bool _wordPrefixSpace;
     private readonly RunParameters _run = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -77,6 +78,7 @@ internal sealed class EntityExtractorClient : IEntityExtractor
         _entityToken = Int(md, CanonicalKeys.GlinerEntityTokenId);
         _separatorToken = Int(md, CanonicalKeys.GlinerSeparatorTokenId);
         _embedEntityToken = !md.TryGetValue(CanonicalKeys.GlinerEmbedEntityToken, out var ee) || Convert.ToBoolean(ee, CultureInfo.InvariantCulture);
+        _wordPrefixSpace = md.TryGetValue(CanonicalKeys.GlinerWordPrefixSpace, out var wps) && Convert.ToBoolean(wps, CultureInfo.InvariantCulture);
         TokenLevel = md.TryGetValue(CanonicalKeys.GlinerSpanMode, out var sm) && sm is string mode && mode == "token_level";
         MaxSequenceLength = EncoderLoadDefaults.ResolveMaxLength(def, 0, model.Options.MaxBatchTokens);
         int maxWords = md.TryGetValue(CanonicalKeys.GlinerMaxWords, out var mw) ? Convert.ToInt32(mw, CultureInfo.InvariantCulture) : 384;
@@ -132,6 +134,9 @@ internal sealed class EntityExtractorClient : IEntityExtractor
 
         Metadata = new TaskClientMetadata(ModelKinds.EntityExtraction, def.Name, def.Architecture);
     }
+
+    // The tokens of one pre-split word or entity type (gliner's is_split_into_words), with the space a ByteLevel add_prefix_space puts in front.
+    private int[] EncodeWord(string word) => _tokenizer.Encode(_wordPrefixSpace ? " " + word : word, addSpecial: false, parseSpecial: false);
 
     private static int Int(IReadOnlyDictionary<string, object> md, string key)
         => md.TryGetValue(key, out var v) ? Convert.ToInt32(v, CultureInfo.InvariantCulture) : throw new NotSupportedException($"The model has no '{key}'.");
@@ -236,7 +241,7 @@ internal sealed class EntityExtractorClient : IEntityExtractor
 
             rows[i] = tokens.Count + (_embedEntityToken ? 0 : 1);
             tokens.Add(_entityToken);
-            tokens.AddRange(_tokenizer.Encode(entityTypes[i], addSpecial: false, parseSpecial: false));
+            tokens.AddRange(EncodeWord(entityTypes[i]));
         }
 
         if (_bi)
@@ -318,7 +323,7 @@ internal sealed class EntityExtractorClient : IEntityExtractor
     // a text without words gives one empty window).
     private IEnumerable<Window> Windows(int text, string value, List<(int Start, int End)> words, (int[] Tokens, int[] TypeRows) prompt)
     {
-        var wordTokens = words.Select(w => _tokenizer.Encode(value.Substring(w.Start, w.End - w.Start), addSpecial: false, parseSpecial: false)).ToList();
+        var wordTokens = words.Select(w => EncodeWord(value.Substring(w.Start, w.End - w.Start))).ToList();
         int room = MaxSequenceLength - _layout.SingleSpecials - prompt.Tokens.Length;
         int first = 0;
         do
@@ -387,7 +392,7 @@ internal sealed class EntityExtractorClient : IEntityExtractor
     {
         var prompt = Prompt(entityTypes);
         var types = _bi ? TypeEmbeddings(entityTypes) : null;
-        var words = SplitWords(text).Select(w => _tokenizer.Encode(text.Substring(w.Start, w.End - w.Start), addSpecial: false, parseSpecial: false)).ToList();
+        var words = SplitWords(text).Select(w => EncodeWord(text.Substring(w.Start, w.End - w.Start))).ToList();
         if (words.Count > MaxWords || prompt.Tokens.Length + words.Sum(w => w.Length) + _layout.SingleSpecials > MaxSequenceLength)
         {
             throw new ArgumentException("The text does not fit one window.", nameof(text));

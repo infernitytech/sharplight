@@ -38,7 +38,15 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             var devs = load.Devices;
             double sum = devs.Sum(d => d.Weight ?? 1);
             var reqs = devs.Select(d => new MemoryRequirement(new DeviceMemoryDomain(d.Device), (long)(fp.Total * ((d.Weight ?? 1) / sum)))).ToList();
-            return new Prepared(this, model, fp, headBytes, visionBytes, media, reqs, lanes, cancellationToken);
+            // The model's own voice loads lazily on its first device; the host admits the model with that room (#1187).
+            var speech = ChatSpeechModels.Find(loader.Importers, path, _chat);
+            long speechBytes = speech is not null && reqs.Count > 0 ? speech.Footprint.Total : 0;
+            if (speechBytes > 0)
+            {
+                reqs[0] = reqs[0] with { Bytes = reqs[0].Bytes + speechBytes };
+            }
+
+            return new Prepared(this, model, fp, headBytes, visionBytes, media, reqs, lanes, speech, speechBytes, cancellationToken);
         }
         catch
         {
@@ -75,6 +83,22 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     }
 
     /// <summary>
+    /// The device memory of the model's own voice (<see cref="ChatModelOptions.OwnVoice"/>: MiniCPM-o 4.5's speech models beside the model file,
+    /// sized from their files' starts) that a load of <paramref name="path"/> with <paramref name="chat"/> adds to its primary device's requirement;
+    /// all zero when the option is off, the service brings its own speech output, or there are no such models.
+    /// </summary>
+    /// <param name="loader">The model loader whose importers find and size the models.</param>
+    /// <param name="path">The chat model file or directory.</param>
+    /// <param name="chat">The chat model's options.</param>
+    public static ModelFootprint EstimateOwnVoiceFootprint(ModelLoader loader, string path, ChatModelOptions chat)
+    {
+        ArgumentNullException.ThrowIfNull(loader);
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        ArgumentNullException.ThrowIfNull(chat);
+        return ChatSpeechModels.Find(loader.Importers, path, chat)?.Footprint ?? default;
+    }
+
+    /// <summary>
     /// Speculation with the model's MTP head: rollback records, verification logits rows and (with <paramref name="draftHead"/>) the head
     /// itself. (A custom speculator's draft count is known only once it is created at load; its records are not reserved here.) Image input:
     /// the multimodal decode graph and the vision encoder, loaded with the model and counted in its footprint.
@@ -88,7 +112,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     }
 
     private sealed class Prepared(LlmChatModelLoader owner, LlmModel model, ModelFootprint fp, long headBytes, long visionBytes, bool media,
-        IReadOnlyList<MemoryRequirement> reqs, int lanes, CancellationToken lifetime) : IPreparedModel
+        IReadOnlyList<MemoryRequirement> reqs, int lanes, ChatSpeechModels? speech, long speechBytes, CancellationToken lifetime) : IPreparedModel
     {
         private bool _consumed;
         public IReadOnlyList<MemoryRequirement> Requirements => reqs;
@@ -110,7 +134,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
                     return null;
                 }
 
-                return fp.Total - (kv.Tokens - kv.Least) * kv.PerToken + ShrinkMargin;
+                return fp.Total + speechBytes - (kv.Tokens - kv.Least) * kv.PerToken + ShrinkMargin;
             }
         }
 
@@ -128,6 +152,9 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             return (tokens, Math.Min(tokens, ctx + (long)owner._chat.Slots * MultiSequenceDecoder.DefaultKvBlockSize), perToken);
         }
         public ModelFootprint Footprint => fp;
+
+        /// <summary>The bytes of the own-voice models the primary device's requirement includes (0 without them).</summary>
+        public long SpeechBytes => speechBytes;
 
         /// <summary>Builds the parts of <see cref="Load(long?, CancellationToken)"/> without an engine and releases them.</summary>
         public void Compile(CancellationToken cancellationToken)
@@ -168,13 +195,13 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             {
                 var serviceOptions = owner._chat.Service.Copy();
                 serviceOptions.ModelName = owner.ModelName;
-                var speech = serviceOptions.SpeechOutput is null ? owner.CreateSpeechOutput(model, lifetime) : null;
-                serviceOptions.SpeechOutput ??= speech;
+                var voice = serviceOptions.SpeechOutput is null && speech is not null ? owner.CreateSpeechOutput(speech, model, lifetime) : null;
+                serviceOptions.SpeechOutput ??= voice;
                 var service = new ModelService(engine, serviceOptions);
                 _consumed = true;   // the instance owns the model now
                 long head = speculator?.DeviceMemoryBytes ?? 0;
                 return new ChatModelInstance(model, engine, service,
-                    decoders.Sum(d => d.DeviceMemoryBytes) + head + (engine.Images?.DeviceMemoryBytes ?? 0) + (engine.Audio?.DeviceMemoryBytes ?? 0)) { Speech = speech as IDisposable };
+                    decoders.Sum(d => d.DeviceMemoryBytes) + head + (engine.Images?.DeviceMemoryBytes ?? 0) + (engine.Audio?.DeviceMemoryBytes ?? 0)) { Speech = voice as IDisposable };
             }
             catch
             {
@@ -187,7 +214,8 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
         private (Speculative.ISpeculator? Speculator, EngineOptions Options, List<IBatchDecoder> Decoders) CreateDecoders(long? primaryLimit, CancellationToken cancellationToken)
         {
             // The limit covers the whole model on the primary device; placement only sees weights + state, so leave room for activations.
-            // The draft head (compiled first) and the vision encoder take their shares of the limit too.
+            // The draft head (compiled first) and the vision encoder take their shares of the limit too, the own-voice models theirs.
+            primaryLimit = primaryLimit is { } p ? Math.Max(0, p - speechBytes) : null;
             long? limit = primaryLimit is { } l ? Math.Max(0, l - fp.ActivationBytes - headBytes - visionBytes) : null;
             return ChatEngineBuilder.CreateDecoders(model, owner._chat, owner.Load.ContextLength, limit, KvTokensFor(primaryLimit), media, lanes, cancellationToken);
         }
@@ -234,35 +262,31 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     /// <summary>
     /// The model's own voice when its speech models lie beside it (<see cref="ModelImporterCatalog.FindPairedModels"/>): MiniCPM-o 4.5's TTS GGUF and token2wav
     /// set (#1058), or Qwen2.5-Omni's talker and token2wav (#1029, a thinker marked by <see cref="Architectures.Qwen25OmniChatSpeech.Speaks"/>), or MiniCPM-o 2.6's
-    /// TTS folder alone (#1162, a generator without a decoder, for a vocabulary with <c>&lt;|spk|&gt;</c>); else null. They load on the first spoken answer, on the
-    /// chat model's first device, and are not part of its footprint.
+    /// TTS folder alone (#1162, a generator without a decoder, for a vocabulary with <c>&lt;|spk|&gt;</c>; else null). They load on the first spoken answer, on
+    /// the device <see cref="ChatSpeechModels.PickDevice"/> picks then; their memory is part of the primary device's requirement (#1187).
     /// </summary>
-    private IChatSpeechOutput? CreateSpeechOutput(LlmModel model, CancellationToken lifetime)
+    private IChatSpeechOutput? CreateSpeechOutput(ChatSpeechModels speech, LlmModel model, CancellationToken lifetime)
     {
-        var paired = loader.Importers.FindPairedModels(path);
-        if (!paired.TryGetValue(Vision.AuxiliaryRoles.SpeechGenerator, out var generator))
-        {
-            return null;
-        }
-
-        if (!paired.TryGetValue(Vision.AuxiliaryRoles.SpeechDecoder, out var decoder))
+        string generator = speech.Generator;
+        if (speech.Decoder is not { } decoder)
         {
             if (!Architectures.MiniCpmo26ChatSpeech.Speaks(model.Tokenizer))
             {
                 return null;
             }
 
-            load.Log?.Invoke($"Speech output: {generator} (loaded on the first spoken answer).");
-            return new Architectures.MiniCpmo26ChatSpeech(model.Tokenizer, token => Tasks.TaskModel.Load(loader, generator, PairedLoadOptions(), token), lifetime);
+            load.Log?.Invoke($"Speech output: {generator}, {speech.Footprint} (loaded on the first spoken answer).");
+            return new Architectures.MiniCpmo26ChatSpeech(model.Tokenizer, token => Tasks.TaskModel.Load(loader, generator, PairedLoadOptions(speech), token), lifetime);
         }
 
-        load.Log?.Invoke($"Speech output: {generator} and {decoder} (loaded on the first spoken answer).");
+        load.Log?.Invoke($"Speech output: {generator} and {decoder}, {speech.Footprint} (loaded on the first spoken answer).");
         (Tasks.TaskModel, Tasks.TaskModel) Load(CancellationToken token)
         {
-            var first = Tasks.TaskModel.Load(loader, generator, PairedLoadOptions(), token);
+            var options = PairedLoadOptions(speech);
+            var first = Tasks.TaskModel.Load(loader, generator, options, token);
             try
             {
-                return (first, Tasks.TaskModel.Load(loader, decoder, PairedLoadOptions(), token));
+                return (first, Tasks.TaskModel.Load(loader, decoder, options, token));
             }
             catch
             {
@@ -273,12 +297,12 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
 
         return Architectures.Qwen25OmniChatSpeech.Speaks(model.Definition)
             ? new Architectures.Qwen25OmniChatSpeech(model.Definition, Load, lifetime)
-            : new Architectures.MiniCpmoChatSpeech(Load, lifetime);
+            : new Architectures.MiniCpmoChatSpeech(Load, lifetime, _chat.VoiceLibrary);
     }
 
-    private Tasks.TaskLoadOptions PairedLoadOptions() => new()
+    private Tasks.TaskLoadOptions PairedLoadOptions(ChatSpeechModels speech) => new()
     {
-        Devices = load.Devices.Count > 0 ? [load.Devices[0]] : [],
+        Devices = speech.PickDevice(load.Devices, load.Fallback, load.Log) is { } device ? [device] : [],
         Artifacts = load.Artifacts,
         Log = load.Log,
     };

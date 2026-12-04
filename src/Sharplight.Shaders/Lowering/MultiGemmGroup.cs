@@ -18,6 +18,12 @@ internal sealed class MultiGemmGroup
     /// </summary>
     public Dictionary<(Node Member, bool Fp8), MultiGemmPart> Parts { get; } = [];
 
+    /// <summary>
+    /// Arena allocations of the members' decoded codebook panels (#635): codebook products decode their weight into an f16 panel for
+    /// prompt-sized batches, which the multi-output GEMM reads as the members' weights; freed once it is emitted.
+    /// </summary>
+    public List<object> Panels { get; } = [];
+
     /// <summary>Members lowered so far; the multi-output GEMM is emitted after the last.</summary>
     public int Lowered { get; set; }
 

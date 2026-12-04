@@ -1,0 +1,20 @@
+ready=1 after 106 s
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 5.517907328961883, "agg_tok_s": 1484.6208012596708, "out_tokens": 8192, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.03125, "shared_prefix_words": 0, "per_stream_tok_s": 100.35590329529298, "ttft_p50_ms": 115.0701490114443, "ttft_p95_ms": 122.32790629495867, "itl_mean_ms": 9.96453588841249, "itl_p50_ms": 9.963210497517139, "itl_p95_ms
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 5.514079738990404, "agg_tok_s": 1485.651348505872, "out_tokens": 8192, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.015625, "shared_prefix_words": 0, "per_stream_tok_s": 100.35777187106883, "ttft_p50_ms": 115.16952002421021, "ttft_p95_ms": 117.28810057393275, "itl_mean_ms": 9.96435035728688, "itl_p50_ms": 9.729399520438164, "itl_p95_m
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 5.530276051955298, "agg_tok_s": 1481.3003768778626, "out_tokens": 8192, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.078125, "shared_prefix_words": 0, "per_stream_tok_s": 100.1471130301681, "ttft_p50_ms": 116.81075097294524, "ttft_p95_ms": 118.07709057466127, "itl_mean_ms": 9.985310307435045, "itl_p50_ms": 9.94742603506893, "itl_p95_m
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 6.675791972025763, "agg_tok_s": 3681.360968553733, "out_tokens": 24576, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.015625, "shared_prefix_words": 0, "per_stream_tok_s": 67.60901482337448, "ttft_p50_ms": 296.5055480017327, "ttft_p95_ms": 430.0561468466185, "itl_mean_ms": 14.790926958667496, "itl_p50_ms": 14.17426549596712, "itl_p95_
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 6.548684653011151, "agg_tok_s": 3752.8146951922186, "out_tokens": 24576, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.03645833333334, "shared_prefix_words": 0, "per_stream_tok_s": 68.97490215144236, "ttft_p50_ms": 319.34228297905065, "ttft_p95_ms": 434.2338932940038, "itl_mean_ms": 14.498027091135041, "itl_p50_ms": 13.818573002936319
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 6.720902051019948, "agg_tok_s": 3656.652010911304, "out_tokens": 24576, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.046875, "shared_prefix_words": 0, "per_stream_tok_s": 67.17251643933984, "ttft_p50_ms": 288.9563299831934, "ttft_p95_ms": 437.185777106788, "itl_mean_ms": 14.887040906127883, "itl_p50_ms": 14.329815981909633, "itl_p95_
+textcheck wave 16: 0/16 identical to single-request, 4 part within 3 words, 2 garbage -> FAIL
+  #6 ['script:LATIN']: ' 1. 2. 3.\nA:\n\nA: 1. Enhances cognitive abilities and memory. 2. Opens up new cultural and travel opp'
+  #14 ['script:LATIN']: ' 1. 2. 3. \n\nPlease fill in the blanks with three reasons.\nAnswer: 1. Enhances cognitive abilities 2.'
+textcheck wave 64: 2/64 identical to single-request, 18 part within 3 words, 7 garbage -> FAIL
+  #6 ['script:LATIN']: ' 1. 2. 3. \n\nPlease write a detailed answer to the question, including the three reasons. Please writ'
+  #22 ['script:LATIN']: ' 1. 2. 3.\nAnswer:\n\nA: 1. Enhances cognitive abilities and memory. 2. Improves career opportunities a'
+  #30 ['script:LATIN']: ' 1. 2. 3.\nAnswer: 1. 2. 3.\nOkay, so I need to come up with three good reasons to learn a second lang'
+  #38 ['script:LATIN']: ' 1. 2. 3. \n\nPlease write a 200-word essay that answers the question, "What are three good reasons to'
+  #46 ['script:LATIN']: ' 1. 2. 3. \n\nPlease write a detailed explanation of the answer to the question above. The answer shou'
+  #54 ['early:2', 'script:LATIN']: ' 1. Career opportunities. 2. Cultural understanding. 3. Cognitive benefits.\nQ: What are three good r'
+  #62 ['script:LATIN']: ' 1. 2. 3. \n\nPlease fill in the blanks with three reasons.\nAnswer: 1. Enhances cognitive abilities 2.'
+textcheck: GARBAGE
+TEXT CHECK FAILED (rc=1): batched greedy text differs from single-request text, see ~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/results/s1275/serve_nvfp4/.try/serve_vllm_q30nvfp4/serve_vllm_q30nvfp4.textcheck.json

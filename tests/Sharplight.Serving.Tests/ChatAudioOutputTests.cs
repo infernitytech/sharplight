@@ -230,6 +230,59 @@ public sealed class ChatAudioOutputTests
         Assert.Equal(0, admission.Held);
     }
 
+    [Fact]
+    public async Task A_remote_synthesizer_of_the_request_context_speaks_names_the_host_does_not_serve()
+    {
+        // #1181: a cluster node whose speech model runs on another node hands out a synthesizer that synthesizes there; it is used for the context's
+        // chat speech model (not one of the request's aliases), disposed after the response, and the request stays admitted once for its chat model.
+        var created = new List<FakeSpeechSynthesizer>();
+        var usage = new RecordingUsageObserver();
+        var admission = new ScopeAdmission("nobody");
+        await using var h = await ApiHost.Create(o => o.ServeHostModels = true, endpoint: o =>
+        {
+            o.UsageObserver = usage;
+            o.Admission = admission;
+            o.Resolver = new ScopeResolver(new SharplightRequestContext
+            {
+                Models = new Dictionary<string, string> { ["chat"] = "fake-model" },
+                ChatSpeechModel = "voice",
+                RemoteSynthesizer = name =>
+                {
+                    if (name != "voice")
+                    {
+                        return null;
+                    }
+
+                    var synthesizer = new FakeSpeechSynthesizer();
+                    created.Add(synthesizer);
+                    return synthesizer;
+                },
+            });
+        });
+        h.Decoder.Script("One two three.");
+        var (status, body) = await h.PostJson("/v1/chat/completions", """{"model":"chat","messages":[{"role":"user","content":"hi"}],"modalities":["text","audio"]}""");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("chat", body.GetProperty("model").GetString());
+        var used = Assert.Single(created);
+        Assert.Equal("One two three.", used.LastText);
+        Assert.True(used.Disposed);
+        Assert.Equal(1, admission.Admitted);
+
+        for (int i = 0; i < 500 && usage.Usages.Count == 0; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(("chat", 0.0375), (Assert.Single(usage.Usages).Model, Math.Round(usage.Usages[0].OutputAudioSeconds, 4)));
+
+        // A name the context does not know either is still 404.
+        h.Decoder.Script("Hi.");
+        (status, var error) = await h.PostJson("/v1/chat/completions", """{"model":"chat","messages":[{"role":"user","content":"hi"}],"modalities":["text","audio"],"audio":{"model":"nope"}}""");
+        Assert.Equal(HttpStatusCode.NotFound, status);
+        Assert.Equal("audio.model", error.GetProperty("error").GetProperty("param").GetString());
+        Assert.Single(created);
+    }
+
     [Theory]
     [InlineData(""","modalities":["text","audio"]""", "audio.model")]   // no synthesizer at all
     [InlineData(""","modalities":["video"]""", "modalities")]

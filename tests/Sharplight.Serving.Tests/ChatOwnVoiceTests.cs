@@ -169,10 +169,12 @@ public sealed class ChatOwnVoiceTests
         Assert.Throws<InvalidOperationException>(() => Architectures.MiniCpmo26ChatSpeech.SpeakerRow(rows with { PromptRows = 1 }, Spk));
     }
 
-    [Fact]
-    public async Task NonStreaming_answer_is_spoken_in_the_models_voice_from_its_hidden_states()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4)]   // the voice speaks while the text is generated (#1158)
+    public async Task NonStreaming_answer_is_spoken_in_the_models_voice_from_its_hidden_states(int streamingChunk)
     {
-        var voice = new FakeChatSpeechOutput();
+        var voice = new FakeChatSpeechOutput { StreamingChunk = streamingChunk };
         await using var h = await Create(voice);
         h.Decoder.Script("One two three.");
         var (status, body) = await h.PostJson("/v1/chat/completions", Request(""","modalities":["text","audio"],"audio":{"voice":"warm","format":"pcm16"}"""));
@@ -187,10 +189,12 @@ public sealed class ChatOwnVoiceTests
         Assert.Equal("warm", voice.Spoken[0].Voice);
     }
 
-    [Fact]
-    public async Task Streaming_sends_the_models_audio_after_the_text_and_before_the_finish()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4)]   // the voice speaks while the text is generated (#1158)
+    public async Task Streaming_sends_the_models_audio_after_the_text_and_before_the_finish(int streamingChunk)
     {
-        var voice = new FakeChatSpeechOutput();
+        var voice = new FakeChatSpeechOutput { StreamingChunk = streamingChunk };
         await using var h = await Create(voice);
         h.Decoder.Script("Hi there.");
         var events = await h.PostSse("/v1/chat/completions", Request(""","stream":true,"modalities":["text","audio"]"""));

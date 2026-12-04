@@ -123,6 +123,9 @@ if __name__ == "__main__":
     if want("embeddinggemma-2"): embedder("embeddinggemma-2", prompt_name="query")
     # hindsight-ai/hs-embed-1 (sweep 2026-11-28): ModernBERT (mmBERT-small) bi-encoder, mean pooling, empty query / document prompts.
     if want("hs-embed-1"): embedder("hs-embed-1")
+    # jhu-clsp/ettin-encoder-32m (#1212): ModernBERT MLM without a sentence-transformers config (mean pooling). Its own ByteLevel
+    # pre-tokenizer has add_prefix_space false (knowledgator's gliner-bi-*-v2.0 copies set it true: GlinerTests cover that).
+    if want("ettin-encoder-32m"): embedder("ettin-encoder-32m")
     # hs-rerank-1 and multilingual-reranker-small: ModernBERT (mmBERT-small) cross-encoders on a Gemma vocabulary.
     for n in ["ms-marco-MiniLM-L6-v2", "bge-reranker-base", "bge-reranker-v2-m3", "hs-rerank-1", "multilingual-reranker-small"]:
         if want(n): cross_encoder(n)

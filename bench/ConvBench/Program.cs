@@ -178,18 +178,34 @@ static (double Ms, string Report) Measure(IComputeDevice device, ConvCase c, Dat
         SetProfile(segment, true);
     }
 
+    // Per (segment, profile key) the fastest run's total: a key can take several launches per run (merged kinds, or a launch split
+    // into unequal pieces by a submission budget), so MinMs * Count / iters would be the smallest piece times the piece count (#621).
+    var best = new Dictionary<(int Segment, string Key), double>();
+    var before = new Dictionary<(int Segment, string Key), double>();
     for (int i = 0; i < iters; i++)
     {
         model.Run(parameters);
+        for (int s = 0; s < model.Segments.Count; s++)
+        {
+            if (model.Segments[s] is not IProfiledSegment profiled)
+            {
+                continue;
+            }
+
+            foreach (var (key, v) in profiled.ProfileData)
+            {
+                double run = v.Ms - before.GetValueOrDefault((s, key));
+                before[(s, key)] = v.Ms;
+                best[(s, key)] = best.TryGetValue((s, key), out double fastest) ? Math.Min(fastest, run) : run;
+            }
+        }
     }
 
-    double ms = 0;
+    double ms = best.Values.Sum();
     var report = new System.Text.StringBuilder();
     foreach (var segment in model.Segments)
     {
-        var (data, text) = Profile(segment);
-        ms += data.Values.Sum(v => v.MinMs * v.Count / iters);
-        report.Append(text);
+        report.Append(Profile(segment).Report);
         SetProfile(segment, false);
     }
 

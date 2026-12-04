@@ -1,0 +1,10 @@
+decoder: MultiSequenceDecoder, slots 17, vocab 262144, device sampling: True, KV paged 4352 x 16, window pool 755 blocks (35 per slot)
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+| 0 | 512 (1) | 28.6 | 853 / 0 | 20.13 / 20.16, 19.48; mean 20.16 ± 0.01 |  |
+| 0 | 2048 (1) | 65.9 | 853 / 0 | 61.30 / 61.64, 58.96; mean 61.63 ± 0.10 |  |
+| 8 | 512 (1) | 28.3 | 853 / 0 | 22.42 / 22.43, 21.78; mean 22.43 ± 0.01 |  |
+| 16 | 2048 (1) | 69.0 | 811 / 0 | 65.10 / 65.19, 62.77; mean 65.18 ± 0.05 |  |

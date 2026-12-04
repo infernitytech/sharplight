@@ -17,7 +17,9 @@ namespace Sharplight.Embeddings.Tests;
 /// knowledgator/gliner-bi-small-v1.0 (label encoder sentence-transformers/all-MiniLM-L6-v2 in the sibling folder <c>all-MiniLM-L6-v2</c>), with
 /// the label encoder's tokens and the type embeddings checked too; issue #1018: knowledgator/gliner-bi-base-v1.0 and
 /// gretelai/gretel-gliner-bi-base-v1.0, Ihor/gliner-biomed-bi-base-v1.0 (BAAI/bge-small-en-v1.5 in <c>bge-small-en-v1.5</c>) and
-/// knowledgator/gliner-bi-large-v1.0 (BAAI/bge-base-en-v1.5 in <c>bge-base-en-v1.5</c>), each with its own tokenizer.json.
+/// knowledgator/gliner-bi-large-v1.0 (BAAI/bge-base-en-v1.5 in <c>bge-base-en-v1.5</c>), each with its own tokenizer.json; issue #1167: ModernBERT /
+/// Ettin text encoders (knowledgator/gliner-bi-edge-, -small-, -base-, -large-v2.0 with all-MiniLM-L6-v2 / all-MiniLM-L12-v2 / bge-small-en-v1.5 /
+/// bge-base-en-v1.5, modern-gliner-bi-base- / -large-v1.0 with bge-small-en-v1.5 / bge-base-en-v1.5 as sibling folders).
 /// </summary>
 public class GlinerTests
 {
@@ -37,6 +39,12 @@ public class GlinerTests
         { "gliner-bi-large-v1.0", "cpu" }, { "gliner-bi-large-v1.0", "vulkan" },
         { "gliner-biomed-bi-base-v1.0", "cpu" }, { "gliner-biomed-bi-base-v1.0", "vulkan" },
         { "gretel-gliner-bi-base-v1.0", "cpu" }, { "gretel-gliner-bi-base-v1.0", "vulkan" },
+        { "gliner-bi-edge-v2.0", "cpu" }, { "gliner-bi-edge-v2.0", "vulkan" }, { "gliner-bi-edge-v2.0.slm", "cpu" },
+        { "gliner-bi-small-v2.0", "cpu" }, { "gliner-bi-small-v2.0", "vulkan" },
+        { "gliner-bi-base-v2.0", "cpu" }, { "gliner-bi-base-v2.0", "vulkan" },
+        { "gliner-bi-large-v2.0", "cpu" }, { "gliner-bi-large-v2.0", "vulkan" },
+        { "modern-gliner-bi-base-v1.0", "cpu" }, { "modern-gliner-bi-base-v1.0", "vulkan" },
+        { "modern-gliner-bi-large-v1.0", "cpu" }, { "modern-gliner-bi-large-v1.0", "vulkan" },
     };
 
     public static TheoryData<string, string> BiEncoders => new()
@@ -47,35 +55,29 @@ public class GlinerTests
         { "gliner-bi-large-v1.0", "cpu" }, { "gliner-bi-large-v1.0", "vulkan" },
         { "gliner-biomed-bi-base-v1.0", "cpu" }, { "gliner-biomed-bi-base-v1.0", "vulkan" },
         { "gretel-gliner-bi-base-v1.0", "cpu" }, { "gretel-gliner-bi-base-v1.0", "vulkan" },
+        { "gliner-bi-edge-v2.0", "cpu" }, { "gliner-bi-edge-v2.0", "vulkan" }, { "gliner-bi-edge-v2.0.slm", "cpu" },
+        { "gliner-bi-small-v2.0", "cpu" }, { "gliner-bi-small-v2.0", "vulkan" },
+        { "gliner-bi-base-v2.0", "cpu" }, { "gliner-bi-base-v2.0", "vulkan" },
+        { "gliner-bi-large-v2.0", "cpu" }, { "gliner-bi-large-v2.0", "vulkan" },
+        { "modern-gliner-bi-base-v1.0", "cpu" }, { "modern-gliner-bi-base-v1.0", "vulkan" },
+        { "modern-gliner-bi-large-v1.0", "cpu" }, { "modern-gliner-bi-large-v1.0", "vulkan" },
     };
-
-    private static readonly Dictionary<(string, string), (TaskModel Model, IEntityExtractor Client)> s_loaded = [];
 
     private static string Path(string model) => Env.Hf("gliner/" + (model.EndsWith(".slm", StringComparison.Ordinal) ? model[..^4] : model));
 
     private static EntityExtractorClient Load(string model, string device)
     {
-        lock (s_loaded)
+        // The package keeps the GLiNER head and its settings.
+        string? package = model.EndsWith(".slm", StringComparison.Ordinal) ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"sharplight-gliner-{model}") : null;
+        return (EntityExtractorClient)LoadedModels.Get("gliner/" + model, Env.Device(device), () =>
         {
-            if (!s_loaded.TryGetValue((model, device), out var h))
+            if (package is not null && !File.Exists(package))
             {
-                string path = Path(model);
-                if (model.EndsWith(".slm", StringComparison.Ordinal))
-                {
-                    // The package keeps the GLiNER head and its settings.
-                    path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"sharplight-gliner-{model}");
-                    if (!File.Exists(path))
-                    {
-                        TestHost.Packages.Convert(Path(model[..^4]), path);
-                    }
-                }
-
-                h = TestHost.Load<IEntityExtractor>(path, Env.Device(device), maxBatchTokens: 512);
-                s_loaded[(model, device)] = h;
+                TestHost.Packages.Convert(Path(model[..^4]), package);
             }
 
-            return (EntityExtractorClient)h.Client;
-        }
+            return TestHost.Load<IEntityExtractor>(package ?? Path(model), Env.Device(device), maxBatchTokens: 512);
+        }, package).Client;
     }
 
     // CPU: f32 throughout; GPUs: f16 GEMM inputs (logits relative to the largest).
@@ -348,6 +350,7 @@ public class GlinerTests
         { "gliner_small-v2.1", "cpu" }, { "gliner_small-v2.1", "vulkan" },
         { "tiny-random-gliner-token", "cpu" }, { "tiny-random-gliner-token", "vulkan" },
         { "tiny-random-gliner-bi", "cpu" }, { "tiny-random-gliner-bi", "vulkan" },
+        { "gliner-bi-edge-v2.0", "cpu" }, { "gliner-bi-edge-v2.0", "vulkan" },
     };
 
     /// <summary>

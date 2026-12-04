@@ -204,8 +204,8 @@ public class Qwen25OmniSpeechConversationTests
             TalkerSampling = new SamplingOptions { Temperature = 0.9f, TopK = 40, TopP = 0.8f, MinP = 0f, RepetitionPenalty = 1.05f, Seed = 7 },
         };
         var service = new ModelService(engine, new ModelServiceOptions { SpeechOutput = speech });
-        Assert.Equal(["Chelsie", "Ethan"], await speech.GetVoicesAsync(ct));
-        using var answer = await speech.BeginAnswerAsync("ethan", ct);
+        Assert.Equal(["Chelsie", "Ethan"], await speech.GetVoicesAsync(cancellationToken: ct));
+        using var answer = await speech.BeginAnswerAsync("ethan", cancellationToken: ct);
         Assert.Equal("Ethan", answer.Voice);
         var request = new ChatRequest
         {

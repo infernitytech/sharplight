@@ -97,6 +97,7 @@ internal static unsafe class HfCompressedIntLayouts
             GroupSize = (columns + groups - 1) / groups,
             GroupIndex = gIdx is null ? null : HfPackedBits.Int32s(gIdx),
             ScalesFitHalf = HfPackedBits.FitsHalf(scale),
+            SymmetricZero = zeroPoint is null,
             DecodeRow = (n, rowCodes, rowScales, rowZeros) =>
             {
                 uint* row = (uint*)words + n * rowWords;
@@ -137,6 +138,7 @@ internal static unsafe class HfCompressedIntLayouts
             Columns = columns,
             GroupSize = (columns + groups - 1) / groups,
             ScalesFitHalf = HfPackedBits.FitsHalf(scale),
+            SymmetricZero = zeroPoint is null,
             DecodeRow = (n, rowCodes, rowScales, rowZeros) =>
             {
                 sbyte* row = (sbyte*)codes + n * columns;

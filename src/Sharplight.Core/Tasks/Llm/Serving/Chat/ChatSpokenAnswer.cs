@@ -7,11 +7,16 @@ namespace Sharplight.Llm.Serving.Chat;
 /// <summary>
 /// One answer spoken in the chat model's own voice (<see cref="IChatSpeechOutput.BeginAnswerAsync"/>, #1058). Set it as <see cref="ChatRequest.Speech"/>: the
 /// prompt then asks for a spoken answer (MiniCPM-o's TTS template) and the engine keeps the answer tokens' hidden states; when the text is complete the model speaks
-/// it and <see cref="ReadAudioAsync"/> yields the audio in chunks as they are decoded. A failed or cancelled generation ends the audio without any.
+/// it and <see cref="ReadAudioAsync"/> yields the audio in chunks as they are decoded. A failed or cancelled generation ends the audio without any. A voice that
+/// streams (#1158, MiniCPM-o's streaming mode) starts speaking with the answer's first text chunk, while the text is still generated; a failed or cancelled
+/// generation then ends the audio after what was already spoken.
 /// </summary>
 public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
 {
-    private readonly Func<ChatAnswerRows, CancellationToken, IAsyncEnumerable<AudioBuffer>> _speak;
+    private readonly Func<ChatAnswerRows, CancellationToken, IAsyncEnumerable<AudioBuffer>>? _speak;
+    private readonly Func<ChatAnswerStream, CancellationToken, IAsyncEnumerable<AudioBuffer>>? _speakStreaming;
+    private readonly ChatAnswerStream? _stream;
+    private int _speaking;
     private readonly Channel<AudioBuffer> _audio = Channel.CreateUnbounded<AudioBuffer>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
     private readonly CancellationTokenSource _stop = new();
     private int[] _tokens = new int[64];
@@ -37,6 +42,7 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
     internal ChatSpokenAnswer(string voice, int sampleRate, IReadOnlyDictionary<string, object?> templateContext, IReadOnlyList<string> stopTokens,
         Func<ChatAnswerRows, CancellationToken, IAsyncEnumerable<AudioBuffer>> speak, bool includesPrompt = false, string? systemPrompt = null)
     {
+        ArgumentNullException.ThrowIfNull(speak);
         Voice = voice;
         SampleRate = sampleRate;
         TemplateContext = templateContext;
@@ -45,6 +51,29 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
         IncludesPrompt = includesPrompt;
         SystemPrompt = systemPrompt;
     }
+
+    /// <summary>Creates an answer spoken while its text is generated (#1158).</summary>
+    /// <param name="voice">The voice it is spoken with.</param>
+    /// <param name="sampleRate">The audio's sample rate.</param>
+    /// <param name="templateContext">Chat-template variables of a prompt for a spoken answer (MiniCPM-o: <c>use_tts_template</c>).</param>
+    /// <param name="stopTokens">Tokens that end a spoken answer (MiniCPM-o: <c>&lt;|tts_eos|&gt;</c>), where the vocabulary has them.</param>
+    /// <param name="speakStreaming">
+    /// Speaks the answer from its rows as they become final (<see cref="ChatAnswerStream"/>) → audio chunks; started with the answer's first row.
+    /// </param>
+    internal ChatSpokenAnswer(string voice, int sampleRate, IReadOnlyDictionary<string, object?> templateContext, IReadOnlyList<string> stopTokens,
+        Func<ChatAnswerStream, CancellationToken, IAsyncEnumerable<AudioBuffer>> speakStreaming)
+    {
+        ArgumentNullException.ThrowIfNull(speakStreaming);
+        Voice = voice;
+        SampleRate = sampleRate;
+        TemplateContext = templateContext;
+        StopTokens = stopTokens;
+        _speakStreaming = speakStreaming;
+        _stream = new ChatAnswerStream();
+    }
+
+    /// <summary>Whether the answer is spoken while its text is generated.</summary>
+    internal bool Streams => _stream is not null;
 
     /// <summary>The voice the answer is spoken with.</summary>
     public string Voice { get; }
@@ -74,7 +103,7 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
     /// The tokens whose hidden states arrived so far: the answer's generated tokens (the text the model speaks), preceded by the prompt's with
     /// <see cref="IncludesPrompt"/>.
     /// </summary>
-    internal ReadOnlySpan<int> Tokens => _tokens.AsSpan(0, _count);
+    internal ReadOnlySpan<int> Tokens => _stream is not null ? _stream.Tokens : _tokens.AsSpan(0, _count);
 
     /// <summary>
     /// Records the prompt of the request the answer is attached to (<see cref="ModelService.Submit(ChatRequest, CancellationToken)"/>): its length, its rope positions (empty: the row index)
@@ -113,6 +142,7 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
     public void Dispose()
     {
         Interlocked.Exchange(ref _completed, 1);
+        _stream?.Complete(0, speak: false);
         _stop.Cancel();
         _audio.Writer.TryComplete();
     }
@@ -123,6 +153,17 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
     {
         if (tokens.Length == 0 || Volatile.Read(ref _completed) != 0)
         {
+            return;
+        }
+
+        if (_stream is not null)
+        {
+            _stream.Rows(position, tokens, hidden);
+            if (Interlocked.Exchange(ref _speaking, 1) == 0)
+            {
+                _ = Task.Run(() => SpeakAsync(_speakStreaming!(_stream, _stop.Token)), CancellationToken.None);
+            }
+
             return;
         }
 
@@ -160,6 +201,20 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
             return;
         }
 
+        if (_stream is not null)
+        {
+            bool speak = reason is FinishReason.Stop or FinishReason.Length && fed > 0;
+            _stream.Complete(fed, speak);
+            if (!speak || Volatile.Read(ref _speaking) == 0)
+            {
+                // Nothing (more) to say: what was spoken stays, the rest stops.
+                _stop.Cancel();
+                _audio.Writer.TryComplete(reason == FinishReason.Error ? failure : null);
+            }
+
+            return;
+        }
+
         int prompt = IncludesPrompt ? _promptRows : 0;
         int count = Math.Clamp(prompt + fed, 0, _count);
         if (reason is not (FinishReason.Stop or FinishReason.Length) || count <= prompt)
@@ -176,14 +231,14 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
             NextPosition = _nextPosition,
             MediaRows = IncludesPrompt ? _mediaRows : [],
         };
-        _ = Task.Run(() => SpeakAsync(rows), CancellationToken.None);
+        _ = Task.Run(() => SpeakAsync(_speak!(rows, _stop.Token)), CancellationToken.None);
     }
 
-    private async Task SpeakAsync(ChatAnswerRows rows)
+    private async Task SpeakAsync(IAsyncEnumerable<AudioBuffer> audio)
     {
         try
         {
-            await foreach (var chunk in _speak(rows, _stop.Token).WithCancellation(_stop.Token).ConfigureAwait(false))
+            await foreach (var chunk in audio.WithCancellation(_stop.Token).ConfigureAwait(false))
             {
                 if (chunk.Samples.Length > 0)
                 {

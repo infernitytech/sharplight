@@ -95,6 +95,10 @@ public sealed class InferenceEngine : IDisposable
 
     /// <summary>Whether the current step's budget took the smaller prompt chunks (<see cref="PromptRowsPerSequence"/>; for the trace).</summary>
     private bool _smallChunks;
+    /// <summary>Whether <see cref="LatencyBound"/> cut the current step's budget (for the trace).</summary>
+    private bool _latencyBound;
+    /// <summary>Prompt rows a step bounded by <see cref="EngineOptions.MaxInterTokenLatency"/> may always carry beside its decode rows.</summary>
+    private const int LatencyFloorPromptRows = 16;
     private long _loadTimestamp;
     /// <summary>A step this long after the previous one sees the load of its own sequences only (see <see cref="StepTokens"/>).</summary>
     private static readonly TimeSpan LoadHoldTime = TimeSpan.FromSeconds(1);
@@ -130,12 +134,16 @@ public sealed class InferenceEngine : IDisposable
     private readonly Dictionary<UInt128, EngineSequence> _computing = [];
     private readonly HashSet<UInt128> _wantSnapshot = [];     // ends of prefixes shared with other contexts
     private readonly HashSet<UInt128> _wantPromptEnd = [];    // ends of prompts (a conversation's next turn)
+    private readonly HashSet<UInt128> _wantBranch = [];       // inner boundaries of long prompts (a later prompt branching inside them)
     private readonly HashSet<UInt128> _takeSnapshot = [];     // boundaries a prompt's chunk was cut at to keep the state there
     // Prompt-end snapshots taken and later restored (how often a prompt is continued by a later one), counted apart for prompts that
     // continued an earlier prompt themselves (index 1: a conversation's later turns) and others (index 0); the keys not restored yet
     // with the class of the prompt that left them.
     private readonly Dictionary<UInt128, int> _promptEndKeys = [];
     private readonly long[] _promptEndSaved = new long[2], _promptEndRestored = new long[2];
+    // Branch snapshots (inner boundaries of long prompts, #1266) taken and later restored, and the keys not restored yet.
+    private readonly HashSet<UInt128> _branchKeys = [];
+    private long _branchSaved, _branchRestored;
     // What steps and state copies cost, learnt from the steps run (prices the prefix cache's waits, recomputations and snapshots).
     private readonly StepCostModel _cost;
     private readonly TileStepCost? _tiles;
@@ -1291,6 +1299,8 @@ public sealed class InferenceEngine : IDisposable
 
             if (KeepsWindows && !seq.Request.BypassPrefixCache)
             {
+                // The windows earlier requests kept firmly rank below this prompt's from now on (its context released them above).
+                _decoder.LoosenKeptKvWindows();
                 WantWindows(seq, sharedBlocks, keep);
             }
         }
@@ -1304,6 +1314,9 @@ public sealed class InferenceEngine : IDisposable
     /// reuses or attached (<paramref name="keep"/> tokens), and at the prompt's end (its last two full blocks: a conversation's next turn
     /// diverges a few tokens before it, see <see cref="WantSnapshots"/>) are kept cached longest once the slot gets there, so later prompts
     /// with those prefixes still attach them after this sequence's context went on beyond its window (#714: one slot, a shared system prompt).
+    /// The window blocks of every other block boundary of the prompt are kept too, below those (and the windows earlier requests kept,
+    /// <see cref="IBatchDecoder.LoosenKeptKvWindows"/>) but above the reply's: a later prompt that branches inside this one (the same request
+    /// without a schema hint, an edited message) attaches the longest prefix whose window survived instead of nothing (#1259).
     /// </summary>
     private void WantWindows(EngineSequence seq, int shared, int keep)
     {
@@ -1326,22 +1339,46 @@ public sealed class InferenceEngine : IDisposable
         }
 
         seq.WindowKeeps = keeps.Count > 0 ? keeps : null;
+        seq.PromptWindowsKept = 0;
     }
 
-    /// <summary>Marks the window blocks of the slot's sequence's <see cref="EngineSequence.WindowKeeps"/> that its context has reached.</summary>
+    /// <summary>
+    /// Marks the window blocks of the slot's sequence's <see cref="EngineSequence.WindowKeeps"/> that its context has reached, and those of the
+    /// prompt's block boundaries it has reached (<see cref="EngineSequence.PromptWindowsKept"/>; every step, before the window leaves them).
+    /// </summary>
     private void KeepWindows(EngineSlot slot)
     {
-        if (slot.Active is not { WindowKeeps: { } keeps } seq)
+        if (slot.Active is not { } seq || (seq.WindowKeeps is null && seq.PromptWindowsKept < 0))
         {
             return;
         }
 
         int length = Math.Min(slot.Tokens.Count, _decoder.Length(slot.Index));
+        if (seq.PromptWindowsKept >= 0)
+        {
+            int to = Math.Min(length, seq.Prompt.Length);
+            if (to > seq.PromptWindowsKept)
+            {
+                _decoder.KeepKvWindow(slot.Index, seq.PromptWindowsKept, to, firm: false);
+                seq.PromptWindowsKept = to;
+            }
+
+            if (to == seq.Prompt.Length)
+            {
+                seq.PromptWindowsKept = -1;
+            }
+        }
+
+        if (seq.WindowKeeps is not { } keeps)
+        {
+            return;
+        }
+
         for (int i = keeps.Count - 1; i >= 0; i--)
         {
             if (keeps[i].To <= length)
             {
-                _decoder.KeepKvWindow(slot.Index, keeps[i].From, keeps[i].To);
+                _decoder.KeepKvWindow(slot.Index, keeps[i].From, keeps[i].To, firm: true);
                 keeps.RemoveAt(i);
             }
         }
@@ -1576,10 +1613,16 @@ public sealed class InferenceEngine : IDisposable
         if (added > 0)
         {
             Metrics.SharedPrefix(added, added / bs);
-            bool continues = _promptEndKeys.Remove(hashes[first + added / bs - 1], out int cls);
+            var restored = hashes[first + added / bs - 1];
+            bool continues = _promptEndKeys.Remove(restored, out int cls);
             if (continues)
             {
                 _promptEndRestored[cls]++;
+            }
+
+            if (_branchKeys.Remove(restored))
+            {
+                _branchRestored++;
             }
 
             seq.SnapshotPos = pos + added;
@@ -1618,16 +1661,18 @@ public sealed class InferenceEngine : IDisposable
 
     /// <summary>
     /// Recurrent state: asks for snapshots at the end of the prefix the prompt shares with another context (a running prompt or a slot's
-    /// context), so the next prompt with that prefix starts from it, and at the prompt's last full block (a later turn of the same chat).
+    /// context), so the next prompt with that prefix starts from it, at the prompt's last full block (a later turn of the same chat), and
+    /// at a few inner boundaries of a long prompt (<see cref="WantBranches"/>).
     /// </summary>
     private void WantSnapshots(EngineSequence seq, int shared, int pos)
     {
         var hashes = seq.PromptHashes!;
         int bs = _decoder.KvBlockSize;
-        if (_wantSnapshot.Count + _wantPromptEnd.Count > 4 * _slots.Length + 64)
+        if (_wantSnapshot.Count + _wantPromptEnd.Count + _wantBranch.Count > (4 + BranchSnapshots) * _slots.Length + 64)
         {
             _wantSnapshot.Clear();   // boundaries of requests that ended before reaching them
             _wantPromptEnd.Clear();
+            _wantBranch.Clear();
             _takeSnapshot.Clear();
         }
 
@@ -1643,6 +1688,39 @@ public sealed class InferenceEngine : IDisposable
         if (end > 0 && end * bs > pos && end <= hashes.Count)
         {
             _wantPromptEnd.Add(hashes[end - 1]);
+            WantBranches(hashes, Math.Max(shared, pos / bs), end);
+        }
+    }
+
+    /// <summary>Most branch snapshots asked for per prompt (<see cref="WantBranches"/>).</summary>
+    private const int BranchSnapshots = 3;
+
+    /// <summary>
+    /// Asks for <em>branch</em> snapshots at inner boundaries of a long prompt, so that the first later prompt that shares only its start
+    /// (e.g. the same system prompt without an appended schema hint) restores the state close to where it parts instead of recomputing
+    /// everything: geometrically spaced back from the prompt-end boundary <paramref name="end"/> (in blocks), at 1/2, 3/4 and 7/8 of it,
+    /// at least two blocks apart from each other and from <paramref name="end"/>, and after <paramref name="from"/> (blocks that are
+    /// attached or snapshotted for another reason already). A branch point at fraction f of the prompt then reuses at least
+    /// f - (1 - f) of it. They are priced like the others, with the learnt rate at which branch snapshots were restored, and kept as
+    /// speculative snapshots: they replace only free rows and other speculative ones, so they never push out a shared-prefix or prompt-end
+    /// snapshot.
+    /// </summary>
+    private void WantBranches(List<UInt128> hashes, int from, int end)
+    {
+        int previous = from;
+        for (int k = 1; k <= BranchSnapshots; k++)
+        {
+            int b = end - (end >> k);   // 1/2, 3/4, 7/8 of the way to the prompt end
+            if (b > end - 2)
+            {
+                break;
+            }
+
+            if (b >= previous + 2)
+            {
+                _wantBranch.Add(hashes[b - 1]);
+                previous = b;
+            }
         }
     }
 
@@ -1714,18 +1792,21 @@ public sealed class InferenceEngine : IDisposable
 
         bool chosen = _takeSnapshot.Remove(last);
         bool promptEnd = _wantPromptEnd.Contains(last);
+        bool branch = _wantBranch.Contains(last);
         // A chunk that ended here anyway (the budget): the state is kept when recomputing the tokens since the previous snapshot would
         // cost more than the copies, and no closer than the configured interval.
         bool chunkEnd = slot.Active is { } s && (s.Prefilling || s.Replay is not null)
             && length - s.SnapshotPos >= Math.Max(1, _opt.StateSnapshotInterval)
             && RecomputeMs(length - s.SnapshotPos) > 2 * _cost.CopyMs;
-        if (!(chosen || promptEnd || _wantSnapshot.Contains(last) || chunkEnd))
+        if (!(chosen || promptEnd || branch || _wantSnapshot.Contains(last) || chunkEnd))
         {
             return;
         }
 
+        // Branch snapshots are speculative too (no prompt is known to want them): they never push out a wanted one.
+        bool wanted = promptEnd || _wantSnapshot.Contains(last) || (chosen && !(slot.Active is { } a && BranchOnly(a, length)));
         long t0 = Stopwatch.GetTimestamp();
-        if (!_decoder.SaveKvStateSnapshot(slot.Index, last, speculative: !(chosen || promptEnd || _wantSnapshot.Contains(last))))
+        if (!_decoder.SaveKvStateSnapshot(slot.Index, last, speculative: !wanted))
         {
             return;
         }
@@ -1734,10 +1815,38 @@ public sealed class InferenceEngine : IDisposable
         NoteSnapshot(slot, last, length);
     }
 
+    /// <summary>
+    /// Whether a snapshot of <paramref name="owner"/>'s state at prompt position <paramref name="boundary"/> is wanted only as a branch
+    /// snapshot (<see cref="WantBranches"/>): no shared prefix or prompt end ends there and no running prompt waits for it. Such a snapshot
+    /// is kept as a speculative one.
+    /// </summary>
+    private bool BranchOnly(EngineSequence owner, int boundary)
+    {
+        int bs = _decoder.KvBlockSize;
+        if (owner.PromptHashes is not { } hashes || boundary % bs != 0 || boundary / bs - 1 >= hashes.Count || boundary < bs)
+        {
+            return false;
+        }
+
+        var h = hashes[boundary / bs - 1];
+        return _wantBranch.Contains(h) && !_wantSnapshot.Contains(h) && !_wantPromptEnd.Contains(h) && WaitingValue(owner, boundary) <= 0;
+    }
+
     /// <summary>Bookkeeping of a snapshot taken of the slot's state after <paramref name="length"/> tokens, the block boundary <paramref name="hash"/>.</summary>
     private void NoteSnapshot(EngineSlot slot, UInt128 hash, int length)
     {
         _wantSnapshot.Remove(hash);
+        if (_wantBranch.Remove(hash))
+        {
+            _branchSaved++;
+            if (_branchKeys.Count > 4 * _slots.Length + 256)
+            {
+                _branchKeys.Clear();
+            }
+
+            _branchKeys.Add(hash);
+        }
+
         if (_wantPromptEnd.Remove(hash))
         {
             int cls = slot.Active is { Continues: true } ? 1 : 0;
@@ -1800,7 +1909,7 @@ public sealed class InferenceEngine : IDisposable
         bool inside = _decoder.SnapshotsInsideSteps;
         if (SnapshotsState && !inside && end - pos > bs)
         {
-            int clip = SnapshotClip(s, hashes, pos, end, chunk, inside: false);
+            int clip = SnapshotClip(s, hashes, pos, end, chunk, inside: false).First;
             if (clip > 0)
             {
                 end = clip;
@@ -1817,11 +1926,19 @@ public sealed class InferenceEngine : IDisposable
         if (SnapshotsState && inside && end - pos > bs)
         {
             // The step keeps the state at the boundary itself: the chunk goes on.
-            int b = SnapshotClip(s, hashes, pos, end, chunk, inside: true);
+            var (b, cut) = SnapshotClip(s, hashes, pos, end, chunk, inside: true);
             if (b > 0)
             {
                 s.InsideSnapshot = b;
                 s.TraceClip += " snap-in";
+            }
+
+            if (cut > 0)
+            {
+                // A second snapshot at the chunk's end (one more pass).
+                end = cut;
+                _takeSnapshot.Add(hashes[cut / bs - 1]);
+                s.TraceClip += " snap";
             }
         }
 
@@ -1916,21 +2033,26 @@ public sealed class InferenceEngine : IDisposable
     }
 
     /// <summary>
-    /// Recurrent state: the block boundary inside the chunk [<paramref name="pos"/>, <paramref name="end"/>) at which to stop and keep the
-    /// state, or 0 for none. A snapshot at boundary b saves later prompts recomputing the tokens since the previous snapshot of this
-    /// prompt: prompts running now that part from this one at b and wait for it, a prefix this prompt shares with an idle context (expected
-    /// to come again), and the prompt's end (the next turn of a conversation, weighted by how often such snapshots were used). It costs this
-    /// prompt one more pass, unless the chunk is cut short by the budget anyway and stopping at b adds no pass to the rest of the prompt, or
-    /// the step keeps the state at b itself (<paramref name="inside"/>: <see cref="IBatchDecoder.SnapshotsInsideSteps"/>; the chunk is not cut).
+    /// Recurrent state: the block boundaries inside the chunk [<paramref name="pos"/>, <paramref name="end"/>) at which to keep the state,
+    /// (0, 0) for none. A snapshot at boundary b saves later prompts recomputing the tokens since the previous snapshot of this prompt:
+    /// prompts running now that part from this one at b and wait for it, a prefix this prompt shares with an idle context (expected to come
+    /// again), and the prompt's end (the next turn of a conversation, weighted by how often such snapshots were used). It costs this prompt
+    /// one more pass, unless the chunk is cut short by the budget anyway and stopping at b adds no pass to the rest of the prompt, or the
+    /// step keeps the state at b itself (<paramref name="inside"/>: <see cref="IBatchDecoder.SnapshotsInsideSteps"/>; the chunk is not cut).
+    /// The best of these is <c>First</c>. A branch snapshot (<see cref="WantBranches"/>, weighted by how often branch snapshots were used)
+    /// comes on top of it, never instead: a step keeps at most one state inside a chunk, so with <paramref name="inside"/> the branch
+    /// boundary before the chosen one becomes <c>First</c> (kept inside the step) and the chosen one <c>Second</c> (the chunk is cut there,
+    /// a pass unless free); otherwise the chunk is cut at the branch boundary first when the chosen one still pays from there in the next
+    /// chunk.
     /// </summary>
-    private int SnapshotClip(EngineSequence s, List<UInt128> hashes, int pos, int end, int chunk, bool inside)
+    private (int First, int Second) SnapshotClip(EngineSequence s, List<UInt128> hashes, int pos, int end, int chunk, bool inside)
     {
         int bs = _decoder.KvBlockSize;
         int length = s.Prompt.Length;
         int cls = s.Continues ? 1 : 0;
         double promptEndUse = (_promptEndRestored[cls] + 1.0) / (_promptEndSaved[cls] + 2.0);
         int best = 0;
-        double bestGain = 0;
+        double bestGain = 0, bestUses = 0, bestWaiting = 0;
         for (int j = pos / bs; j < hashes.Count && (j + 1) * bs < end; j++)
         {
             int b = (j + 1) * bs;
@@ -1940,23 +2062,79 @@ public sealed class InferenceEngine : IDisposable
             }
 
             double uses = (_wantSnapshot.Contains(hashes[j]) ? 1 : 0) + (_wantPromptEnd.Contains(hashes[j]) ? promptEndUse : 0);
-            double value = uses * RecomputeMs(b - s.SnapshotPos) + WaitingValue(s, b);
+            double waiting = WaitingValue(s, b);
+            double value = uses * RecomputeMs(b - s.SnapshotPos) + waiting;
             if (value <= 0)
             {
                 continue;
             }
 
-            // Free when the chunk ends early anyway (the budget) and the rest of the prompt needs no more passes from b than from end.
-            bool free = inside || (end < length && Passes(length - b, chunk) == Passes(length - end, chunk));
-            double gain = value - _cost.CopyMs - (free ? 0 : PassMs(s, end - b));
+            double gain = value - _cost.CopyMs - (inside || Free(b) ? 0 : PassMs(s, end - b));
             if (gain > bestGain)
             {
                 best = b;
                 bestGain = gain;
+                bestUses = uses;
+                bestWaiting = waiting;
             }
         }
 
-        return best;
+        if (_wantBranch.Count == 0)
+        {
+            return (best, 0);
+        }
+
+        // A branch snapshot before the chosen boundary (or anywhere in the chunk without one): what it saves the prompts branching
+        // there, less the copy and the pass it adds.
+        double branchUse = (_branchRestored + 1.0) / (_branchSaved + 2.0);
+        int branch = 0;
+        double branchGain = 0;
+        for (int j = pos / bs; j < hashes.Count && (j + 1) * bs < (best > 0 ? best : end); j++)
+        {
+            int b = (j + 1) * bs;
+            if (b <= pos || !_wantBranch.Contains(hashes[j]))
+            {
+                continue;
+            }
+
+            double pass;
+            if (best == 0)
+            {
+                pass = inside || Free(b) ? 0 : PassMs(s, end - b);
+            }
+            else if (inside)
+            {
+                pass = Free(best) ? 0 : PassMs(s, end - best);   // the chosen boundary becomes the chunk's end
+            }
+            else
+            {
+                // Cut here first; the chosen boundary must still pay from here (priced again in the next chunk).
+                double rest = bestUses * RecomputeMs(best - b) + bestWaiting - _cost.CopyMs - (Free(best) ? 0 : PassMs(s, end - best));
+                if (rest <= 0)
+                {
+                    continue;
+                }
+
+                pass = Free(b) ? 0 : PassMs(s, end - b);
+            }
+
+            double gain = branchUse * RecomputeMs(b - s.SnapshotPos) - _cost.CopyMs - pass;
+            if (gain > branchGain)
+            {
+                branch = b;
+                branchGain = gain;
+            }
+        }
+
+        if (branch == 0)
+        {
+            return (best, 0);
+        }
+
+        return inside && best > 0 ? (branch, best) : (branch, 0);
+
+        // Free when the chunk ends early anyway (the budget) and the rest of the prompt needs no more passes from b than from end.
+        bool Free(int b) => end < length && Passes(length - b, chunk) == Passes(length - end, chunk);
 
         static int Passes(int rows, int perPass) => (rows + Math.Max(1, perPass) - 1) / Math.Max(1, perPass);
     }
@@ -2046,7 +2224,76 @@ public sealed class InferenceEngine : IDisposable
     /// within <see cref="EngineOptions.MinBatchTokens"/> and the full budget. Few sequences: a wave of prompts is prefilled in
     /// smaller steps and its first prompts stream sooner; many: full steps, whose larger GEMMs prefill more rows per second.
     /// </summary>
-    private int StepTokens()
+    private int StepTokens() => LatencyBound(AdaptiveStepTokens());
+
+    /// <summary>
+    /// With <see cref="EngineOptions.MaxInterTokenLatency"/>, while some sequence decodes: the most rows (at most <paramref name="tokens"/>)
+    /// whose step the measured prices predict within the target (<see cref="PredictedStepMs"/>), rounded down to whole token tiles, but
+    /// never fewer than the decode rows plus <see cref="LatencyFloorPromptRows"/> prompt rows (prompts must progress even where the decode
+    /// rows alone take the target). Steps without a decoding sequence (a wave of prompts on an idle engine) are not bounded: no stream waits
+    /// for them. Without measured prices (the first steps of an engine) nothing is bounded either.
+    /// </summary>
+    private int LatencyBound(int tokens)
+    {
+        _latencyBound = false;
+        if (_opt.MaxInterTokenLatency is not { } target || target <= TimeSpan.Zero || !_cost.Warm)
+        {
+            return tokens;
+        }
+
+        int decodeRows = 0;
+        foreach (var s in _active)
+        {
+            if (!s.Prefilling && s.Replay is null)
+            {
+                decodeRows++;
+            }
+        }
+
+        double ms = target.TotalMilliseconds;
+        if (decodeRows == 0 || PredictedStepMs(tokens) <= ms)
+        {
+            return tokens;
+        }
+
+        int floor = Math.Min(tokens, decodeRows + LatencyFloorPromptRows);
+        int lo = floor, hi = tokens;
+        while (lo < hi)
+        {
+            int mid = lo + (hi - lo + 1) / 2;
+            if (PredictedStepMs(mid) <= ms)
+            {
+                lo = mid;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
+        }
+
+        // Whole token tiles where the bound spans one: a prompt-sized GEMM pays for the tile it starts.
+        int granule = Math.Max(1, _opt.BatchTokensGranule);
+        if (lo >= granule)
+        {
+            lo = Math.Max(floor, lo / granule * granule);
+        }
+
+        _latencyBound = lo < tokens;
+        return lo;
+    }
+
+    /// <summary>
+    /// Predicted milliseconds of a step of <paramref name="rows"/> rows on this engine's measured prices: the step cost fit, or where the
+    /// token-tile fit of prompt-bearing steps is established and predicts more, that one (a prompt-sized step pays whole tiles).
+    /// </summary>
+    private double PredictedStepMs(int rows)
+    {
+        double ms = _cost.StepMs(rows);
+        return _tiles is { Fitted: true } tiles ? Math.Max(ms, tiles.PromptStepMs(rows)) : ms;
+    }
+
+    /// <summary>The adaptive token budget of the next step, before <see cref="LatencyBound"/>.</summary>
+    private int AdaptiveStepTokens()
     {
         if (_minBudget >= _budget)
         {
@@ -2285,6 +2532,11 @@ public sealed class InferenceEngine : IDisposable
         if (_smallChunks)
         {
             sb.Append(" small");
+        }
+
+        if (_latencyBound)
+        {
+            sb.Append(System.Globalization.CultureInfo.InvariantCulture, $" itl-bound (predicted {PredictedStepMs(rows):F2} ms)");
         }
 
         Console.Error.WriteLine($"[sched] {elapsed.TotalMilliseconds,7:F2} ms rows {rows,5} decode {decode,3} active {_active.Count,3}{sb}");
@@ -2579,7 +2831,10 @@ public sealed class InferenceEngine : IDisposable
             budget.KvBlocks -= _decoder.KvBlocksNeeded(s.Slot!.Index, chunk);
             budget.WindowBlocks -= _decoder.KvWindowBlocksNeeded(s.Slot!.Index, chunk);
             int insideRows = InsideSnapshotRows(s, chunk);
-            AddInput(s, new SequenceInput(s.Slot!.Index, s.Prompt.AsMemory(s.PromptPos, chunk), last) { StateSnapshotRows = insideRows });
+            AddInput(s, new SequenceInput(s.Slot!.Index, s.Prompt.AsMemory(s.PromptPos, chunk), last)
+            {
+                StateSnapshotRows = insideRows, SpeculativeSnapshot = insideRows > 0 && BranchOnly(s, s.PromptPos + insideRows),
+            });
             budget.Tokens -= chunk;
             budget.LogitsRows -= last ? 1 : 0;
         }

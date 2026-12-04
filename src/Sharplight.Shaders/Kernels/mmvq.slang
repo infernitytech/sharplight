@@ -4,7 +4,7 @@
 // block is read once for all activation rows and the activation traffic is one byte per value.
 //
 // Quantized activation row (QROW bytes): [K int8 q][K/32 float2 (d, d * sum(q))], x ≈ d * q per 32-value block.
-// Specialization macros: WFMT (q8_0r, q4_k, q5_k, q6_k, the 32-value block formats q8_0, q4_0, q5_0, iq4_nl, mxfp4, the group formats q4z_*, q8z_*, nvfp4, nvfp4_gs
+// Specialization macros: WFMT (q8_0r, q4_k, q5_k, q6_k, the 32-value block formats q8_0, q4_0, q5_0, iq4_nl, iq4_xs (by sub-block), mxfp4, the group formats q4z_*, q8z_*, nvfp4, nvfp4_gs
 // and the grid formats iq2_xxs, iq2_xs, iq2_s, iq3_xxs, iq3_s), K, N,
 // Y_STRIDE, ROW_BYTES, SG;
 // MQ_COLS (activation rows handled per launch, >= T), MQ_ROWS (weight rows per workgroup), MQ_SG (subgroups per workgroup).
@@ -282,17 +282,24 @@ float dot_chunk(WChunk w, XChunk x, uint ch)
     return dot(w.s * x.d, i);
 #endif
 }
-#elif WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G128 || WFMT == FMT_Q8Z_G32 || WFMT == FMT_Q8Z_G128 || WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS
+#elif WFMT == FMT_Q4Z_G32 || WFMT == FMT_Q4Z_G128 || WFMT == FMT_Q8Z_G32 || WFMT == FMT_Q8Z_G128 || WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS || WFMT == FMT_NVFP4P \
+    || WFMT == FMT_NVFP4P_GS
 // The group-scaled formats of quantized Hugging Face checkpoints (quant_group.slang), 32 values per chunk:
 //  * Q4Z { f16 d; f16 z; u8 qs[16 * runs] } and Q8Z { f16 d; f16 z; u8 q[group] }: unsigned codes (Q8Z biased by -128 into
 //    int8) with the zero point applied through the activation block sum, d * (sum(q x) - z sum(x)), as Q4_0 does with its 8.
 //  * NVFP4 { u8 d[4]; u8 qs[32] } and NVFP4_GS { f32 g; u8 d[4]; u8 qs[32] }: one chunk is two 16-value sub-blocks with
 //    their own UE4M3 scales (times g); codes as the doubled int8 E2M1 values of MXFP4, sub-block i in lo / hi.
+//  * NVFP4P / NVFP4P_GS: the same values in the planar 128-row groups (common.slang): one aligned 16-byte load of the chunk's codes.
 #define CHUNK_VALUES 32
+#if WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS || WFMT == FMT_NVFP4P || WFMT == FMT_NVFP4P_GS
+#define MQ_NVFP4 1
+#else
+#define MQ_NVFP4 0
+#endif
 struct WChunk { uint4 lo; uint4 hi; float d; float d2; float off; };
 struct XChunk { uint4 lo; uint4 hi; float2 d; };
 
-#if WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS
+#if MQ_NVFP4
 uint fp4_bytes(uint u)
 {
     uint m = u & 0x07070707u;
@@ -315,6 +322,16 @@ uint4 fp4_sub_block(uint64_t at)
 WChunk load_chunk(uint8_t* w, uint row, uint ch)
 {
     WChunk c;
+#if WFMT == FMT_NVFP4P || WFMT == FMT_NVFP4P_GS
+    uint4 q = MQ_U4(nvfp4p_codes(w, ROW_BYTES, row) + uint64_t(ch) * 16);
+    uint s = *(uint16_t*)nvfp4p_scale_at(w, ROW_BYTES, row, ch * 2);
+    float g = nvfp4p_g(w, ROW_BYTES, row);
+    c.d = ue4m3_half(s & 0xFFu) * g;
+    c.d2 = ue4m3_half(s >> 8) * g;
+    c.lo = uint4(fp4_bytes(q.x), fp4_bytes(q.y), fp4_bytes(q.x >> 4), fp4_bytes(q.y >> 4));
+    c.hi = uint4(fp4_bytes(q.z), fp4_bytes(q.w), fp4_bytes(q.z >> 4), fp4_bytes(q.w >> 4));
+    c.off = 0.0;
+#else
     uint64_t base = uint64_t(rowStart(w, ROW_BYTES, row));
 #if WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS
 #if WFMT == FMT_NVFP4
@@ -362,6 +379,7 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
     c.off -= 128.0;
 #endif
 #endif
+#endif
     return c;
 }
 XChunk load_xchunk(uint8_t* x, uint ch)
@@ -372,7 +390,7 @@ XChunk load_xchunk(uint8_t* x, uint ch)
     c.d = *(float2*)(x + K + ch * 8);
     return c;
 }
-#if WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS
+#if MQ_NVFP4
 float dot_chunk(WChunk w, XChunk x, uint ch) { return x.d.x * (w.d * float(dot16(w.lo, x.lo)) + w.d2 * float(dot16(w.hi, x.hi))); }
 #define ADD_CHUNK_FMA
 float add_chunk_fma(float acc, WChunk w, XChunk x)
@@ -390,9 +408,10 @@ float add_chunk_fma(float acc, WChunk w, XChunk x)
     return fma(w.d, fma(x.d.x, float(dot16(w.lo, x.lo) + dot16(w.hi, x.hi)), -m), acc);
 }
 #endif
-#elif WFMT == FMT_Q8_0 || WFMT == FMT_Q4_0 || WFMT == FMT_Q5_0 || WFMT == FMT_IQ4_NL || WFMT == FMT_MXFP4 || WFMT == FMT_MXFP4R
+#elif WFMT == FMT_Q8_0 || WFMT == FMT_Q4_0 || WFMT == FMT_Q5_0 || WFMT == FMT_IQ4_NL || WFMT == FMT_IQ4_XS || WFMT == FMT_MXFP4 || WFMT == FMT_MXFP4R
 // One 32-value block per chunk: Q8_0 { f16 d; i8 qs[32] } (34 bytes), Q4_0 { f16 d; u8 qs[16] } (18), Q5_0 { f16 d; u32 qh;
-// u8 qs[16] } (22), IQ4_NL like Q4_0 through the codebook, MXFP4 { u8 e; u8 qs[16] } (17). Nibble formats hold values 0..15
+// u8 qs[16] } (22), IQ4_NL like Q4_0 through the codebook (common.slang), IQ4_XS's 32-value sub-blocks (#1277: super-blocks of 256 values
+// { f16 d; u16 scales_h; u8 scales_l[4]; u8 qs[128] }, 136 bytes, codes like IQ4_NL's with the 6-bit scale ls - 32), MXFP4 { u8 e; u8 qs[16] } (17). Nibble formats hold values 0..15
 // in the low nibbles and 16..31 in the high ones. Q4_0 / Q5_0 codes stay unsigned: their offset (8 / 16) is applied through
 // the activation block sum, sum((q - o) x) = sum(q x) - o sum(x).
 #define CHUNK_VALUES 32
@@ -414,21 +433,6 @@ uint fp4_bytes(uint u)
 }
 #endif
 
-#if WFMT == FMT_IQ4_NL
-// Four nibbles (one per byte of u, low 4 bits) through a 16-entry int8 codebook packed four per word.
-uint codebook_bytes(uint u, uint4 kv)
-{
-    uint r = 0;
-    [ForceUnroll]
-    for (uint i = 0; i < 4; i++)
-    {
-        uint n = (u >> (8 * i)) & 0xF;
-        r |= ((kv[n >> 2] >> (8 * (n & 3))) & 0xFF) << (8 * i);
-    }
-    return r;
-}
-#endif
-
 WChunk load_chunk(uint8_t* w, uint row, uint ch)
 {
 #if WFMT == FMT_MXFP4R
@@ -440,6 +444,18 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
     uint4 h = qs >> 4;
     c.lo = uint4(fp4_bytes(qs.x), fp4_bytes(qs.y), fp4_bytes(qs.z), fp4_bytes(qs.w));
     c.hi = uint4(fp4_bytes(h.x), fp4_bytes(h.y), fp4_bytes(h.z), fp4_bytes(h.w));
+    return c;
+#elif WFMT == FMT_IQ4_XS
+    uint8_t* blk = rowStart(w, ROW_BYTES, row) + uint64_t(ch >> 3) * 136;
+    uint ib = ch & 7;
+    uint head = *(uint*)blk;
+    uint ls = ((uint(blk[4 + (ib >> 1)]) >> (4 * (ib & 1))) & 0xF) | (((head >> (16 + 2 * ib)) & 3) << 4);
+    WChunk c;
+    c.off = 0.0;
+    c.d = f16tof32(head & 0xFFFF) * float(int(ls) - 32);
+    // 136-byte super-blocks are 8-byte aligned.
+    uint2* q8 = (uint2*)(blk + (8 + 16 * ib));
+    iq4_codes(uint4(q8[0], q8[1]), c.lo, c.hi);
     return c;
 #else
 #if WFMT == FMT_Q8_0
@@ -479,9 +495,7 @@ WChunk load_chunk(uint8_t* w, uint row, uint ch)
 #elif WFMT == FMT_Q4_0
     c.off = 8.0;
 #else
-    const uint4 kv = uint4(0xBFAD9881u, 0xF6EADDCFu, 0x26190D01u, 0x71594535u);
-    c.lo = uint4(codebook_bytes(c.lo.x, kv), codebook_bytes(c.lo.y, kv), codebook_bytes(c.lo.z, kv), codebook_bytes(c.lo.w, kv));
-    c.hi = uint4(codebook_bytes(c.hi.x, kv), codebook_bytes(c.hi.y, kv), codebook_bytes(c.hi.z, kv), codebook_bytes(c.hi.w, kv));
+    iq4_codes(qs, c.lo, c.hi);
 #endif
 #endif
     return c;

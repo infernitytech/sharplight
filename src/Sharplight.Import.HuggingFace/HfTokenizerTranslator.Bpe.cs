@@ -86,6 +86,10 @@ internal static partial class HfTokenizerTranslator
         {
             md[CanonicalKeys.TokenizerLowercase] = true;
         }
+        else if (!spaceBpe && ByteLevelPrefixSpace(tok, tokenizerConfig))
+        {
+            md[CanonicalKeys.TokenizerByteLevelPrefixSpace] = true;
+        }
 
         md[CanonicalKeys.TokenizerTokens] = tokens;
         md[CanonicalKeys.TokenizerTokenTypes] = types;
@@ -224,6 +228,38 @@ internal static partial class HfTokenizerTranslator
            || (token.StartsWith("<unused", StringComparison.Ordinal) && token.EndsWith('>'));
 
     // ---- pre-tokenizer ------------------------------------------------------------------------
+
+    /// <summary>
+    /// Whether transformers prepends a space to each text fragment that does not start with one (a ByteLevel <c>add_prefix_space</c>,
+    /// the Ettin encoders). The generic fast tokenizer (<c>PreTrainedTokenizerFast</c> / <c>TokenizersBackend</c>, or no class) runs
+    /// tokenizer.json as it is: its ByteLevel step decides when it comes first (alone or first in a <c>Sequence</c>). A ByteLevel step
+    /// after a <c>Split</c> would prefix every split piece, which the byte-level BPE does not do: left off there. A named class
+    /// (RobertaTokenizer, GPT2Tokenizer, Qwen2Tokenizer, ...) rebuilds its pre-tokenizer from tokenizer_config.json's
+    /// <c>add_prefix_space</c> (default false) and ignores tokenizer.json's flag (checked with transformers 5.25).
+    /// </summary>
+    private static bool ByteLevelPrefixSpace(JsonElement tok, JsonElement? tokenizerConfig)
+    {
+        string? tokenizerClass = tokenizerConfig is { ValueKind: JsonValueKind.Object } c && c.TryGetProperty("tokenizer_class", out var tc)
+            && tc.ValueKind == JsonValueKind.String ? tc.GetString() : null;
+        if (tokenizerClass is not (null or "" or "PreTrainedTokenizerFast" or "PreTrainedTokenizer" or "TokenizersBackend"))
+        {
+            return tokenizerConfig is { } config && config.TryGetProperty("add_prefix_space", out var add) && add.ValueKind == JsonValueKind.True;
+        }
+
+        if (!tok.TryGetProperty("pre_tokenizer", out var preTokenizer) || preTokenizer.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        var first = preTokenizer;
+        while (first.TypeName() == "Sequence" && first.TryGetProperty("pretokenizers", out var children)
+               && children.ValueKind == JsonValueKind.Array && children.GetArrayLength() > 0)
+        {
+            first = children[0];
+        }
+
+        return first.ValueKind == JsonValueKind.Object && first.TypeName() == "ByteLevel" && first.IsTrue("add_prefix_space");
+    }
 
     /// <summary>
     /// The preset of the split regex that tokenizer_config.json's <c>pretokenize_regex</c> sets (transformers 5 applies it over

@@ -12,10 +12,14 @@ internal sealed class SharplightRequestFeature(SharplightRequestContext context,
     private long _firstToken;
     private long _inputAudioTicks;
     private long _outputAudioTicks;
+    private long _meteredAudioTicks;
 
     public SharplightRequestContext Context { get; } = context;
     public SharplightEndpointOptions Endpoint { get; } = endpoint;
     public IRequestAdmission? Admission { get; init; }
+
+    /// <summary>The audio quota a live session reports to (<see cref="ILiveAudioBudget"/>), set by the admission hook.</summary>
+    public ILiveAudioBudget? AudioBudget { get; set; }
 
     /// <summary>The model name the request asked for (or the default alias), noted before the body is parsed.</summary>
     public string? RequestedModel { get; set; }
@@ -33,6 +37,9 @@ internal sealed class SharplightRequestFeature(SharplightRequestContext context,
 
     /// <summary>Audio the request generated so far (speech requests).</summary>
     public TimeSpan OutputAudio => TimeSpan.FromTicks(Interlocked.Read(ref _outputAudioTicks));
+
+    /// <summary>Audio reported to <see cref="AudioBudget"/> so far.</summary>
+    public TimeSpan MeteredAudio => TimeSpan.FromTicks(Interlocked.Read(ref _meteredAudioTicks));
 
     public TimeSpan Elapsed => Stopwatch.GetElapsedTime(_started);
 
@@ -67,6 +74,28 @@ internal sealed class SharplightRequestFeature(SharplightRequestContext context,
         {
             Interlocked.Add(ref _outputAudioTicks, duration.Ticks);
         }
+    }
+
+    /// <summary>
+    /// Reports the audio used since the last call to <see cref="AudioBudget"/> (a live session, about once a second).
+    /// </summary>
+    /// <returns><see langword="false"/> when the budget is used up.</returns>
+    public bool MeterAudio()
+    {
+        if (AudioBudget is not { } budget)
+        {
+            return true;
+        }
+
+        var used = Interlocked.Read(ref _inputAudioTicks) + Interlocked.Read(ref _outputAudioTicks);
+        var delta = used - Interlocked.Read(ref _meteredAudioTicks);
+        if (delta <= 0)
+        {
+            return true;
+        }
+
+        Interlocked.Add(ref _meteredAudioTicks, delta);
+        return budget.TryConsume(TimeSpan.FromTicks(delta));
     }
 
     /// <summary>Records the first streamed token (idempotent).</summary>

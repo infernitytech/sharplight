@@ -45,6 +45,23 @@ public sealed record DeviceInfo
     public int ConcurrentWorkgroups { get; init; }
 
     /// <summary>
+    /// Rows per forward pass beyond which larger prompt passes no longer prefill measurably faster on this device, so an automatic
+    /// choice of the rows per pass (<see cref="Llm.LlmModel.BatchTokens"/> with <see cref="Tasks.TaskLoadOptions.MaxBatchTokens"/> 0) stays at
+    /// or below it instead of holding the larger activations only because they fit; 0 = no preference (the largest that fits). Providers
+    /// report it from their measurements, for example Metal on unified memory, where the activations share RAM with the system (#1262).
+    /// </summary>
+    public int PreferredPrefillRows { get; init; }
+
+    /// <summary>
+    /// Device memory a placement on this device keeps free when the load sets no reserve (<see cref="Tasks.TaskLoadOptions.DeviceReserveBytes"/>):
+    /// the activation arena's first part, segment I/O, library workspaces and driver allocations the plan does not count; 0 = no estimate
+    /// (<see cref="PlacementOptions.DefaultDeviceReserveBytes"/>, 1 GiB). Providers report less where their allocations beyond the plan are
+    /// measured to be smaller, for example Metal on unified memory, whose budget (<c>recommendedMaxWorkingSetSize</c>) already leaves the
+    /// system its headroom and which has no library workspaces (#1297).
+    /// </summary>
+    public long PlacementReserveBytes { get; init; }
+
+    /// <summary>
     /// <see cref="ConcurrentWorkgroups"/> of a device with <paramref name="computeUnits"/> compute units (SMs, CUs) that keep
     /// <paramref name="threadsPerComputeUnit"/> threads resident each: 256-thread workgroups per unit times units; 0 when either is unknown.
     /// </summary>

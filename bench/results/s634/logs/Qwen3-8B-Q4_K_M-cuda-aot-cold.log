@@ -1,0 +1,11 @@
+Graph optimization (sharplight-ir/1): decode 868 -> 868 nodes, decode_embeddings 867 -> 867 nodes, embed 796 -> 796 nodes, classify 796 -> 796 nodes [14 ms]
+Loaded Qwen3 8B Awq Compatible Instruct (decoder, text-generation, components decoder): 399 tensors, 5.02 GB [148 ms]
+Rows per forward pass: 2048 (automatic, 20461 MiB available).
+Uploading weights 5.02 / 5.02 GB (NVIDIA GeForce RTX 4090)
+Compiling 295 / 295 (NVIDIA GeForce RTX 4090)
+Compiled 'decode' in 21654 ms
+slot 0 NVIDIA GeForce RTX 4090: 38 groups, 5.24 GiB weights+state
+1 segment(s): [0@0: 869 nodes]
+Ready (decode)
+segment 0: 474 launches per step (cuda, one stream)
+prefill 512 tok: best 35 ms = 14627.4 tok/s | decode: best 167.05, median 166.50, mean 165.42 tok/s | GPU ms/step: best 5.90, median 5.91, wall best 5.99 | prefill median of 5: 35.2 ms = 14548.8 tok/s | per run: prefill 14430.7 ± 325.3 tok/s of 5, decode 165.42 ± 0.00 tok/s of 1 (165.42)

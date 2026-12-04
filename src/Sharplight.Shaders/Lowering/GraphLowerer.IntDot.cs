@@ -18,7 +18,7 @@ internal sealed partial class GraphLowerer
     /// at 2-4 rows it loses 3-12 %, on the RTX 4090 CUDA 0.7-1.1 % at 3-4 rows; benchmarks sections 129, 129.7). That changes the rounding of batched 5-8-row steps (serving), not
     /// that of speculative verification rows: those keep the single-row arithmetic (<see cref="InvariantRows"/>), so greedy MTP
     /// output still equals plain decoding; where single rows take this matvec (<see cref="IntDotMinRows"/>), the row-invariant rows
-    /// above 4 stay on it too (#440). K-quants on CUDA C++ compiles (not Ada) likewise keep 1-4 rows (and the row-invariant ones) where the
+    /// above 4 stay on it too (#440). K-quants on CUDA C++ compiles (on Ada only where the hand-written K-quant GEMM takes 5-8 rows) likewise keep 1-4 rows (and the row-invariant ones) where the
     /// skinny GEMM takes 5-8 rows (<see cref="KQuantSkinnyFromFiveRows"/>). Metal compiles cap it by format (<see cref="MetalIntDotMaxRows"/>).
     /// </summary>
     private long IntDotMaxRows(DataType type, long k, long n)
@@ -84,18 +84,29 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when the int-dot matvec of K-quant weights (Q4_K / Q5_K / Q6_K) of depth <paramref name="k"/> and <paramref name="n"/> outputs
-    /// stops at <see cref="CudaKQuantIntDotMaxRows"/> rows and leaves 5-8 rows to the skinny GEMM (<c>gemm_sk</c> on the shared f16 copy of x):
-    /// CUDA C++ (NVRTC) compiles except on Ada, when the skinny GEMM serves 8 rows at this width (<see cref="SkinnyRowsFor"/>: from 1024
-    /// outputs). On Blackwell the two tie since the matvec takes <c>__dp4a</c> (#217, benchmarks §218.3). On Ada
-    /// (<see cref="DeviceFeatures.NativeGemmInt8Preferred"/>: f16 tensor-core products with f32 accumulation at half rate) the matvec wins
-    /// decode steps of 5-8 rows by 2-29 % (RTX 4090 at 8 rows: Gemma 4 31B Q4_K_M 41.6 → 32.7 ms, §218.4). Vulkan keeps the matvec up to
-    /// 8 rows: its SPIR-V compile is faster there (Gemma at 8 rows 34 ms on the RTX 4090). Row-invariant (verification) rows above 4 stay on the matvec's single-row layout.
+    /// stops at <see cref="CudaKQuantIntDotMaxRows"/> rows and leaves 5-8 rows to the skinny GEMM's range (<c>gemm_sk</c> on the shared f16
+    /// copy of x, or in its place the hand-written K-quant GEMM, <see cref="NativeKQuantSkinnyRange"/>, #599): CUDA C++ (NVRTC) compiles
+    /// when the skinny GEMM serves 8 rows at this width (<see cref="SkinnyRowsFor"/>: from 1024 outputs). On Blackwell the matvec and the skinny
+    /// GEMM tie since the matvec takes <c>__dp4a</c> (#217, benchmarks §218.3). On Ada (<see cref="DeviceFeatures.NativeGemmInt8Preferred"/>:
+    /// f16 tensor-core products with f32 accumulation at half rate) the matvec beats the skinny GEMM at 5-8 rows by 2-29 % (RTX 4090 at 8 rows:
+    /// Gemma 4 31B Q4_K_M 41.6 → 32.7 ms, §218.4), but loses to the hand-written K-quant GEMM (Qwen3-8B Q4_K_M at 8 rows 8.5 → 7.2 ms, #601,
+    /// §276.2), so there the matvec stops at 4 rows only where that GEMM takes 5-8 rows (<see cref="NativeKQuantTakesFiveRows"/>).
+    /// Vulkan keeps the matvec up to 8 rows: its SPIR-V compile is faster there (Gemma at 8 rows 34 ms on the RTX 4090). Row-invariant
+    /// (verification) rows above 4 stay on the matvec's single-row layout.
     /// </summary>
     private bool KQuantSkinnyFromFiveRows(DataType type, long k, long n)
         => (type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K) && _compiler.CompilesCuda(_opt.Target)
-           && (DiagnosticSwitches.CudaKQuantSkinny ?? !_opt.Has(DeviceFeatures.NativeGemmInt8Preferred))
+           && (DiagnosticSwitches.CudaKQuantSkinny ?? (!_opt.Has(DeviceFeatures.NativeGemmInt8Preferred) || NativeKQuantTakesFiveRows(type, k, n)))
            && DiagnosticSwitches.SkinnyGemm && CoopUsable(type, k)
            && (DiagnosticSwitches.SkinnyGemmMaxRows ?? SkinnyRowsFor(n, type)) >= MatvecMaxRows;
+
+    /// <summary>
+    /// True when the hand-written K-quant GEMM takes the skinny GEMM's rows above the int-dot matvec's <see cref="CudaKQuantIntDotMaxRows"/>
+    /// (and the row-invariant rows) for [<paramref name="n"/>, <paramref name="k"/>] weights of <paramref name="type"/>
+    /// (<see cref="NativeKQuantSkinnyRange"/>; not with <c>SHARPLIGHT_NATIVE_KQ_MIN_ROWS</c> above 5).
+    /// </summary>
+    private bool NativeKQuantTakesFiveRows(DataType type, long k, long n)
+        => NativeKQuantSkinnyRange(type, n, k, Math.Max(CudaKQuantIntDotMaxRows, InvariantRows) + 1) is not null;
 
     /// <summary>
     /// First row count the skinny GEMM serves for a matmul whose small batches take the int-dot matvec: right above the int-dot
@@ -127,7 +138,8 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when the integer-dot matvec (<c>mmvq.slang</c>, <see cref="DeviceFeatures.IntDot"/>) handles weights of
-    /// <paramref name="type"/> with reduction length <paramref name="k"/>: q8-quantized activations, int8 dot products.
+    /// <paramref name="type"/> with reduction length <paramref name="k"/>: q8-quantized activations, int8 dot products. IQ4_XS (#1277)
+    /// runs by 32-value sub-blocks like IQ4_NL, in whole 256-value super-blocks.
     /// </summary>
     /// <remarks>
     /// The matvec reads the quantized activation rows (k + k / 4 bytes) with 16-byte loads; where the target needs aligned vector loads
@@ -136,7 +148,7 @@ internal sealed partial class GraphLowerer
     private bool UseIntDotMatvec(Node n, DataType type, long k)
         => QuantizedActivationsAllowed(n) && _opt.Has(DeviceFeatures.IntDot) && _opt.Has(DeviceFeatures.SubgroupOps)
            && (!_opt.AlignedVectorAccess || k % 64 == 0)
-           && (k % 256 == 0 && (type == ShaderTypes.Q8_0R || type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K)
+           && (k % 256 == 0 && (type == ShaderTypes.Q8_0R || type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || type == DataType.IQ4_XS)
                || k % 32 == 0 && DiagnosticSwitches.IntDotBlockFormats && s_intDotBlockFormats.Contains(type));
 
     /// <summary>
@@ -175,7 +187,7 @@ internal sealed partial class GraphLowerer
     private static readonly HashSet<DataType> s_intDotBlockFormats =
     [
         DataType.Q8_0, DataType.Q4_0, DataType.Q5_0, DataType.IQ4_NL, DataType.MXFP4, ShaderTypes.MXFP4R,
-        DataType.Q4Z_G32, DataType.Q4Z_G128, DataType.Q8Z_G32, DataType.Q8Z_G128, DataType.NVFP4, DataType.NVFP4_GS,
+        DataType.Q4Z_G32, DataType.Q4Z_G128, DataType.Q8Z_G32, DataType.Q8Z_G128, DataType.NVFP4, DataType.NVFP4_GS, ShaderTypes.NVFP4P, ShaderTypes.NVFP4P_GS,
     ];
 
     /// <summary>
@@ -379,6 +391,17 @@ internal sealed partial class GraphLowerer
             return fp8Copy.Copy;
         }
 
+        if (code == ActivationCode.Fp4 && shareable && ProducerFp4Copy(root, x, xStride, k, rowsPerLead) is { } fp4Copy)
+        {
+            // The norm or the dual FP4 GEMM writes the rows from fp4Copy.MinRows rows on; smaller steps quantize into the same rows.
+            if (_quantizedActivations.TryAdd(cacheKey, fp4Copy.Copy))
+            {
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, fp4Copy.Copy, rows => rows >= fp4Copy.MinRows);
+            }
+
+            return fp4Copy.Copy;
+        }
+
         if (code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 or ActivationCode.SplitF16Blocks or ActivationCode.ScaledF16Blocks && shareable && NormSplitCopy(root, x, xStride, k, code) is { } splitCopy)
         {
             // The LayerNorm writes the split rows for some steps only; the others split into the same rows.
@@ -396,6 +419,12 @@ internal sealed partial class GraphLowerer
         {
             // With the hand-written FP8 GEMM, room for the dense copy of the scales after the rows.
             shape[0] = Fp8ActivationRows(rowsMax, shape[1]);
+        }
+
+        if (code == ActivationCode.Fp4)
+        {
+            // FP4 rows come in groups of 128 (codes, scale plane, row scales).
+            shape[0] = Fp4ActivationRows(rowsMax);
         }
 
         if (code == ActivationCode.F16 && DiagnosticSwitches.F16RangeGuard)
@@ -554,7 +583,8 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The same for the matmul.slang matvecs (<c>SL_A16_MV</c>, every weight format: f32, E4M3 and Q8_0 gain, the others measure equal) and the
-    /// skinny GEMM (<c>SL_A16_SK</c>: E4M3 only; Q8_0 is 2 % slower with it) of weights of <paramref name="type"/>.
+    /// skinny GEMM (<c>SL_A16_SK</c>: E4M3 only and only with <see cref="DeviceFeatures.AlignedSkinnyLoads"/>; Q8_0 is 2 % slower with it, E4M3 on
+    /// the RTX 4090 0.4-1.8 %, §380) of weights of <paramref name="type"/>.
     /// </summary>
     private Dictionary<string, string> AlignMatMulLoads(Dictionary<string, string> macros, DataType type)
     {
@@ -564,7 +594,7 @@ internal sealed partial class GraphLowerer
         }
 
         macros["SL_A16_MV"] = "1";
-        if (type == DataType.F8E4M3 || IsFp8Weight(type))
+        if ((type == DataType.F8E4M3 || IsFp8Weight(type)) && _opt.Has(DeviceFeatures.AlignedSkinnyLoads))
         {
             macros["SL_A16_SK"] = "1";
         }

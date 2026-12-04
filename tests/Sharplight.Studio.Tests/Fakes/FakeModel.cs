@@ -67,9 +67,33 @@ internal sealed class FakeModel(string id, ModelCapabilities capabilities = Mode
     /// <summary>Inputs received.</summary>
     public List<ChatInput> Inputs { get; } = [];
 
+    /// <summary>
+    /// The audio of an answer spoken in the model's own voice (a request with <see cref="ChatInput.Voice"/>), attached before the text like the engine does;
+    /// null: the model ignores the voice.
+    /// </summary>
+    public IReadOnlyList<Sharplight.Audio.AudioBuffer>? OwnAudio { get; set; }
+
+    /// <summary>Set when the voice declines instead (its speech models failed to start).</summary>
+    public Exception? OwnVoiceFailure { get; set; }
+
+    /// <summary>Holds of the spoken answers not released yet (the engine keeps its lease until the audio was played).</summary>
+    public int OwnVoiceHolds => Volatile.Read(ref _ownVoiceHolds);
+
+    private int _ownVoiceHolds;
+
     public async IAsyncEnumerable<ChatStreamUpdate> StreamChatAsync(ChatInput input, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         Inputs.Add(input);
+        if (input.Voice is { } voice && OwnVoiceFailure is { } failure)
+        {
+            voice.Decline(failure);
+        }
+        else if (input.Voice is { } speaking && OwnAudio is { } audio)
+        {
+            Interlocked.Increment(ref _ownVoiceHolds);
+            speaking.Attach(Speak(audio), new Releaser(() => Interlocked.Decrement(ref _ownVoiceHolds)));
+        }
+
         for (int i = 0; i < Script.Count; i++)
         {
             await Task.Yield();
@@ -82,6 +106,52 @@ internal sealed class FakeModel(string id, ModelCapabilities capabilities = Mode
             SlowWork.Block(StepWork);
             yield return Script[i];
         }
+    }
+
+    private static async IAsyncEnumerable<Sharplight.Audio.AudioBuffer> Speak(IReadOnlyList<Sharplight.Audio.AudioBuffer> audio)
+    {
+        foreach (var chunk in audio)
+        {
+            await Task.Yield();
+            yield return chunk;
+        }
+    }
+
+    /// <summary>The built-in voices of the model's own voice (<see cref="ModelCapabilities.SpeechOutput"/>; the first is the default).</summary>
+    public IReadOnlyList<string> OwnBuiltInVoices { get; set; } = ["default"];
+
+    /// <summary>Where the own voice saves voices taken from recordings and finds saved ones (family <c>fake-token2wav</c>), or null: it takes none.</summary>
+    public VoiceLibrary? OwnVoiceLibrary { get; set; }
+
+    /// <summary>The recordings own voices were taken from.</summary>
+    public List<(string Name, Sharplight.Audio.AudioBuffer Recording)> OwnVoicesCreated { get; } = [];
+
+    /// <summary>How often the own voices were listed.</summary>
+    public int OwnVoiceListings { get; private set; }
+
+    public Task<ChatOwnVoices> GetOwnVoicesAsync(CancellationToken cancellationToken)
+    {
+        if (!Capabilities.HasFlag(ModelCapabilities.SpeechOutput))
+        {
+            throw new NotSupportedException($"{Id} has no voice of its own.");
+        }
+
+        OwnVoiceListings++;
+        IReadOnlyList<string> saved = OwnVoiceLibrary?.List("fake-token2wav") ?? [];
+        return Task.FromResult(new ChatOwnVoices(OwnBuiltInVoices[0], [.. OwnBuiltInVoices.Union(saved).Order(StringComparer.Ordinal)], OwnVoiceLibrary is null ? null : "fake-token2wav"));
+    }
+
+    public Task CreateOwnVoiceAsync(string name, Sharplight.Audio.AudioBuffer recording, CancellationToken cancellationToken)
+    {
+        var library = OwnVoiceLibrary ?? throw new NotSupportedException($"{Id} takes no voices from recordings.");
+        OwnVoicesCreated.Add((name, recording));
+        library.Save(new VoiceProfile
+        {
+            Name = name,
+            Architecture = "fake-token2wav",
+            Tensors = new Dictionary<string, VoiceTensor> { ["cache"] = VoiceTensor.From([1f]) },
+        });
+        return Task.CompletedTask;
     }
 
     /// <summary>The task clients of the model, by interface type (<see cref="ISpeechRecognizer"/>, <see cref="ISpeechSynthesizer"/>).</summary>

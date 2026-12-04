@@ -62,6 +62,11 @@ page in the order of the navigation, Cmd+1 to Cmd+9) and *Help* (documentation, 
 Windows and Linux draw no native menu: the same pages and the Settings page are reached through the navigation as before, and the
 About dialog through the same command.
 
+*Settings > Data and about* credits the third-party software Studio ships or is built on (#1243): a *Third-party software* card with
+each component's use, license and website, and a link to the repository's notices (versions, license texts, the FFmpeg source offer);
+the About dialog's *Credits* button opens it. The list is `Models/ThirdPartyCredits.cs`; `StudioCreditsTests` fails when a NuGet
+package in `sharplight-studio.deps.json` is not credited there, so a new package reference needs an entry.
+
 ## Pages
 
 **Chat.** Conversations are stored, one per entry in the list. Answers stream as Markdown (code blocks have a copy button, tables,
@@ -97,9 +102,19 @@ is chosen when it loads).
 - **Read aloud.** With a text-to-speech model resident, every answer has a speaker button, and *Read answers aloud* reads each
   answer by itself while it is generated: the streamed text is cut into sentences (`SpeakableSentences`, never inside a code block) and
   each one is synthesized and queued to one playback as soon as it is complete, so speech starts after the first sentence (a failed
-  answer stops it). A chat model that speaks in its own voice (`ModelCapabilities.SpeechOutput`: it serves `ISpeechSynthesizer`, MiniCPM-o
-  with its TTS companions, #1058) reads its answers itself, even without a text-to-speech model; the chosen model reads when that voice is
-  not available. Markdown is not spoken (code blocks, link addresses, table and list markup are dropped). The audio is
+  answer stops it). A chat model that speaks in its own voice (`ModelCapabilities.SpeechOutput`: its `ModelService.Options.SpeechOutput`,
+  MiniCPM-o with the `tts/` and `token2wav-gguf/` companions beside its GGUF, #1058) speaks its answers itself, even without a text-to-speech
+  model (*Read answers aloud* is then enabled too). Such a voice speaks only the answer it generates, from the answer's hidden states and with its
+  own spoken prompt, so it can't read finished text sentence by sentence. Read-aloud therefore sends a `ChatVoice` with the chat request
+  (`ChatInput.Voice` → `ChatRequest.Speech`, #1180) and plays the model's audio, which arrives after the text. The voice holds the model's
+  lease until the audio has played or was stopped. Its voice is picked under *Chat model's own voice* (#1205): *List the voices* lists the model's
+  built-in voices and the saved voices of its family (`ILoadedModel.GetOwnVoicesAsync` → `IChatSpeechOutput.GetVoicesAsync`; on request only, since it
+  loads the speech models), the choice is remembered (`Voice.ChatModelVoice`) and sent as `ChatVoice.Name`; a voice the model lacks (deleted, another
+  model's) speaks in its default voice. *Create voice* takes a voice from a recording (an audio file or *Record*; the speaker alone, at most 30 s;
+  `ILoadedModel.CreateOwnVoiceAsync` → `IChatSpeechOutput.CreateVoiceAsync`), which the model saves to Studio's voice library (Studio loads chat
+  models with `ChatModelOptions.VoiceLibrary` = the storage layout's library); a chosen saved voice can be deleted.
+  When the model declines (no companions, or its speech models fail to start), the chosen text-to-speech model reads the sentences. The speaker
+  button on an older answer always uses the text-to-speech model. Markdown is not spoken (code blocks, link addresses, table and list markup are dropped). The audio is
   played while it is generated (the streaming synthesis call, so the first words start before the whole answer is synthesized);
   clicking the button again, or turning the setting off, stops it. A new answer replaces one still being read. When the model
   offers voices (Kokoro voices, the Qwen3-TTS speakers), the *Voice* choice below the model picker selects one (remembered in the
@@ -399,6 +414,9 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     (`TaskLoadOptions.Adapter.PackageGraphs`, docs/model-format.md "Rebuilding packages"); other files send the default.
   - **Audio features** (only for speech recognition models, #819): *Automatic* (default; the GPU on CUDA devices, the CPU elsewhere),
     *CPU* or *Model's device* (`TaskLoadOptions.AudioFeatureExtraction`); other kinds send the default.
+  - **Own voice** (only for language models, #1187): on by default; a model whose own speech models lie beside it (MiniCPM-o 4.5's
+    `tts/` and `token2wav-gguf/`) speaks its answers with them, loaded on the first spoken answer and counted in its memory
+    (`ChatModelOptions.OwnVoice`); off leaves them unloaded.
 
   Below the options, a memory estimate follows every change: the engine's footprint (weights, KV cache, activations) computed
   from the model's graph for these settings (`LlmModel.EstimateFootprint`, as the load sizes itself: with one slot the single-sequence
@@ -554,7 +572,7 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
   [model-format.md](model-format.md#the-per-user-artifact-store).
 - Load defaults.
 - Residency:
-  - memory kept free per device;
+  - memory kept free per device (*Automatic*, the default: each device's own reserve, 512 MiB on unified-memory Macs, else 1 GiB; #1334);
   - maximum resident models;
   - idle unload time;
   - pinning of manual loads;
@@ -751,6 +769,12 @@ user made stays (#957). The library recognizes the ACE-Step checkpoint folder, w
 `acestep-v15-*` transformer folder (with its `config.json`), a `vae` folder and a `Qwen3-Embedding*` text-encoder folder is an audio-generation model
 (`ModelInspector.IsAceStepFolder`); a `config.json` with `model_type` `vibevoice` is speech synthesis, or speech recognition when its architecture names
 ASR, and `csm`, `omnivoice` and `dia` (also the original Dia checkpoint's `config.json`, which has no `model_type` but a `data` section with the delay pattern) are speech synthesis.
+A codec that decodes in voices (`IVoicedAudioCodec` from `GetService`: MiniCPM-o 4.5's token2wav, #1205) gets a *Voice* choice: its built-in voices
+(*Default* first) and the saved voices of its family (`VoiceArchitecture`); the round trip decodes in the chosen one (`IVoicedAudioCodec.DecodeAsync(codes,
+voice)`). When it also clones (`IVoiceCloner`), *Create voice* takes a voice from the input recording and saves it in the voice library; a chosen saved
+voice can be deleted. Saved voices join the decoder with `IVoicedAudioCodec.AddVoice(library, name)`, which streams token2wav's estimator cache from the
+library's file; Studio never `VoiceLibrary.Load`s them (~33 MB per second of recording). The Speak page lists no saved voices until its model is resident
+and offers only that model's family, so token2wav voices never reach it.
 
 **Licence notices.** A verified-catalog entry whose licence is `other` or a non-commercial one (`cc-by-nc-*`, `*-non-commercial-*`: OmniVoice, XTTS,
 Depth Anything 3 large, FLUX dev) shows its notes prominently: in Discover's *Verified* detail as a warning callout "Read the licence before you use this
@@ -931,7 +955,9 @@ text, confidence, character range) and an *Aggregation* choice (None, Simple, Fi
 recognizes a `gliner_config.json` folder or a package with the `extract_entities` graph; the verified catalog has gliner small / medium / large / multi v2.1)
 shows an *Entity types* box (any words, comma or line separated; "person, organization, location, date" at first) and the *Threshold*, *Nested entities*
 and *Several types per span* parameters, and highlights the entities like token classification (a nested entity inside another one is listed, not
-highlighted). Results are kept in the run history (with the entity types), copy to the clipboard and export as JSON.
+highlighted). A GLiNER bi-encoder (`IEntityExtractor.PrecomputesEntityTypes`, #1169) gets the hint "Bi-encoder: the entity types are encoded
+once ..." under the input: its client keeps the types' embeddings, so further runs with the same types only read the text. The page learns it from a
+lease of the loaded model (a sleeping model is not loaded for it; its first run tells). Results are kept in the run history (with the entity types), copy to the clipboard and export as JSON.
 
 **Time series** (forecasting, `time-series`, `ITimeSeriesForecaster`; Chronos, Chronos-Bolt, TimesFM and Moirai). The input is a CSV, TSV or semicolon-separated file (choose, or drop it on the page). Its numeric
 columns are the series (empty or non-numeric cells are missing values); a leading column of dates is the time axis. *Column* picks the series to forecast (the first numeric column

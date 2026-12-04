@@ -1,7 +1,7 @@
 # Test assets and GPU test setup
 
 Agent notes moved from CLAUDE.md (#1065). Tiny test-model artifacts, popularity sweeps (ModelSweep / ParitySweep), device selection in GPU tests, Vulkan.Tests memory. The test policy and the basics are in CLAUDE.md; asset layout in docs/handoff/README.md.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - Tiny sparse-indexer / Kimi K3 / CogVLM test models (#268): artifact `models/tiny-sparse-indexer-cases.tar.gz` (extract into `~/models`):
   `hf/` + `gguf/` of minimax-m3, glm5-next, deepseek-v32, glm-moe-dsa (dense and `-sparse`), hy-v4(-sparse), kimi-k3(-f32), kimi-k31(-shared)-f32,
@@ -22,6 +22,32 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   Vulkan on llvmpipe reports `DeviceKind.Cpu`, though it runs segments as device submissions: code that needs "is the native CPU
   provider" must not test `Info.Kind` (the planner asks `IComputeDevice.PublishesCountsAtSegmentEnd`, tests the provider name; #373).
 
+- One GPU test at a time (#1286): xunit runs several test classes at once (Speech at the default of one per core, Vision at 4), and every GPU
+  test loads its model onto the same device. On a 24 GB card the models of the parallel GPU tests ran out of room ("Model does not fit ...
+  no room") for cases that pass alone. Device memory traced after every test fell back to 0, so it was not a leak. `tests/Shared/GpuTestGateAttribute.cs`
+  (`[assembly: GpuTestGate]`, linked by Speech and Vision) holds the GPU for one test from its first call to the suite's GPU accessor
+  (`SpeechEnvironment.Device("vulkan")`, `Env.Vulkan()`) until the test ends, while CPU tests keep running in parallel. Another suite with
+  the same symptom links the file, applies the attribute and calls `GpuTestGateAttribute.Enter()` in its GPU accessor. Don't open the GPU
+  around the accessor. Models cached across tests (class fixtures, static caches) are outside the gate: keep them bounded (#1285's
+  `LoadedModels`). `SHARPLIGHT_LIMIT_DEVICE_MEMORY=21800M` reproduces the RTX 4090's budget on a larger GPU.
+
 - Sharplight.Vulkan.Tests in one process grows past 45-77 GB (#202, #430; `-maxThreads 4` hit a 45 GB cap, `-maxThreads 2` was at 65 GB after 10
   minutes): run it in batches of classes (`-list classes`, then `-class A -class B ...`; ten batches stay under 45 GB), each under a cap that
   protects the other agents: `systemd-run --user --scope -p MemoryMax=45G -p MemorySwapMax=0 dotnet <suite>.dll ...`.
+
+## Models shared across test cases (#1285)
+
+Test classes that reuse a loaded model across theory rows must not keep it in an unbounded static dictionary: a suite that runs
+every model on a GPU then holds all of them (device buffers plus host copies) until it runs out of VRAM or is OOM-killed
+(Embeddings.Tests under Vulkan: 49 GB RSS). `tests/Sharplight.Embeddings.Tests/LoadedModels.cs` is the pattern: an LRU of
+2 models per device that disposes the evicted client and model and deletes the `.slm` package it converted. It relies on the
+suite running one test at a time (CollectionPerAssembly). `tools/xunit-run.py` reports the RSS of the whole process tree
+(the test host under `dotnet run` / a scope), not the wrapper's.
+
+## Where a suite's device memory goes (#1289)
+
+`SHARPLIGHT_TEST_MEMORY_TRACE=1` (stderr) or `=<file>` (appended) makes every test project that links `tests/Shared/TestGpu.cs` print,
+after each test, the minutes since start, how many tests were running, the device memory the process holds (`UsedByUs`, the provider's own
+allocation figure) and the device-wide usage of each device `TestGpu.Open` opened (`tests/Shared/DeviceMemoryTraceAttribute.cs`). Memory
+that falls back to ~0 when few tests run is concurrency (several GPU tests at once on one device, as in Speech / Vision, #1286); memory
+that climbs while one test runs at a time and never falls is a leak or a cache (Embeddings before #1285).

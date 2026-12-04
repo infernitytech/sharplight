@@ -16,4 +16,7 @@ internal sealed record ChatInput(IReadOnlyList<ChatInputMessage> Messages, Sampl
 
     /// <summary>True when any message carries a video.</summary>
     public bool HasVideo => Messages.Any(message => message.Video.Count > 0);
+
+    /// <summary>Speak the answer in the chat model's own voice when it has one (<see cref="ChatVoice"/>); null: text only.</summary>
+    public ChatVoice? Voice { get; init; }
 }

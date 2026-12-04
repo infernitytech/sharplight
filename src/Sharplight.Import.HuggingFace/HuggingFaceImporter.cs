@@ -217,7 +217,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
 
             if (decision != null)
             {
-                HfDecisionPackage.AddHyperParameters(md);
+                decision.AddHyperParameters(md);
             }
 
             // Cloudflare Clef: a joint schema head beside the checkpoint.
@@ -242,7 +242,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
                 md[CanonicalKeys.KvCacheQuantization] = kvCacheQuantization;
             }
 
-            var weights = mapping.MapWeights(config, HfQuantizedWeights.Resolve(config, checkpoint.Tensors, modelOptQuantization), options);
+            var weights = HfQuantizedHead.Apply(mapping.MapWeights(config, HfQuantizedWeights.Resolve(config, checkpoint.Tensors, modelOptQuantization), options), options);
             if (decision != null)
             {
                 weights = weights.Concat(decision.HeadWeights(owned)).ToDictionary(StringComparer.Ordinal);
