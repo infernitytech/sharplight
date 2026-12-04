@@ -21,7 +21,8 @@ internal sealed class PeerLinks(ISegmentTransport transport, TimeSpan connectTim
     /// <exception cref="IOException">The neighbour cannot be reached or the link broke twice.</exception>
     public void Send(string endpoint, long tag, long sequence, ReadOnlySpan<byte> data, string? error)
     {
-        var w = new PayloadWriter(data.Length + 32).Int64(tag).Int64(sequence).Bool(error is null);
+        var link = Get(endpoint);
+        using var w = new PayloadWriter(data.Length + 32, link.Pool).Int64(tag).Int64(sequence).Bool(error is null);
         if (error is null)
         {
             w.Bytes(data);
@@ -33,7 +34,11 @@ internal sealed class PeerLinks(ISegmentTransport transport, TimeSpan connectTim
 
         for (int attempt = 0; ; attempt++)
         {
-            var link = Get(endpoint);
+            if (attempt > 0)
+            {
+                link = Get(endpoint);
+            }
+
             try
             {
                 link.Send(FrameKind.PeerValue, 0, w.WrittenSpan);
@@ -87,7 +92,7 @@ internal sealed class PeerLinks(ISegmentTransport transport, TimeSpan connectTim
         {
             while (true)
             {
-                link.Receive();
+                link.Receive().Dispose();
             }
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException)
@@ -102,9 +107,13 @@ internal sealed class PeerLinks(ISegmentTransport transport, TimeSpan connectTim
         var link = transport.ConnectAsync(endpoint, timeout.Token).GetAwaiter().GetResult();
         try
         {
-            var hello = new PayloadWriter().UInt32(SegmentProtocol.Magic).Int32(SegmentProtocol.Version).Byte(SegmentProtocol.PeerRole).String(name);
-            link.Send(FrameKind.Hello, 0, hello.WrittenSpan);
-            var reply = TimedReceive.Receive(link, connectTimeout);
+            using (var hello = new PayloadWriter(pool: link.Pool))
+            {
+                hello.UInt32(SegmentProtocol.Magic).Int32(SegmentProtocol.Version).Byte(SegmentProtocol.PeerRole).String(name);
+                link.Send(FrameKind.Hello, 0, hello.WrittenSpan);
+            }
+
+            using var reply = TimedReceive.Receive(link, connectTimeout);
             try
             {
                 WorkerConnection.ReadHelloAck(reply, endpoint);
