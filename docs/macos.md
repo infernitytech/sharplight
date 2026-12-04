@@ -974,6 +974,13 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   layer and pp2048. Profiled attention of a pp2048 prefill against the staged kernel (benchmarks.md §348): Gemma 4 12B q8_0 329 → 262 ms
   (12-14 ms of it the conversion), f16 354 → 271, Llama-3.1-8B q8_0 240 → 133, f16 214 → 134, Qwen3-0.6B Q8_0 240 → 69-208 (noisy), f16
   323 → 123-197. `SHARPLIGHT_ATTN_FM_TM_KVDEV=0` stages every cache again, `SHARPLIGHT_ATTN_FM_TM_KVCONV=0` stages quantized ones.
+- **`fm`'s split score product (#1217).** Where K comes from device memory, the score product's reduction is split over the SIMD-groups
+  (`FMT_QKS`): each slice of 4 (or 2) SIMD-groups multiplies its share of the head dimensions on its own and the softmax sums the partial
+  scores; before, every output fragment ran the whole reduction in sequence. 2 slices, 4 for 32-key tiles above head size 256, where the
+  partial scores fit the 32 KiB of threadgroup memory; above head size 256 the tile grows to 64 keys, and P·V over 512 columns runs as two
+  256-column products. Apple M6, profiled attention of a pp2048 (q8_0 cache, benchmarks/1217.md): Gemma 4 12B 232 → 158 ms (head-size-512
+  layers 14.0 → 6.4 ms, 256: 2.70 → 2.50), Gemma 4 E4B 47 → 32 ms, Llama-3.1-8B 134 → 126 ms. `SHARPLIGHT_ATTN_FM_TM_QKS=n` sets the
+  slices (1 = one product).
 - **Registration.** `services.AddMetalProvider(o => ...)`; `AddSharplightProviders()` registers Metal, Vulkan, CPU in that order,
   so discovery, the CLI and Studio prefer Metal on Apple silicon; MoltenVK is the fallback only where an app bundles it (#661). Off macOS, or without a
   suitable GPU, the provider reports itself unavailable. Studio lists both devices of the same GPU but splits a model only over
