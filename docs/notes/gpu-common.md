@@ -308,7 +308,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   then one fma by the two scales, so tile height / width, tensor copies, dual and multi-output agree bit for bit. Off under the option:
   `gemm_fp8_decode.cu` (K split across warps), the generated gemm_fp8 + split-K, stream-K (`NativeFp8StreamK`), the block-scaled UE8M0
   mode (`Fp8BlockScaled`: weights keep f32 scales, as on devices without it; the 256-row tile needs it), the E4M3 output store of the dual
-  pair (`Fp8StoreMinRows`), norm-written E4M3 copies (`AddFp8CopyOutput`), bf16 output / delta / conv-v stores that start at a row count
+  pair (`Fp8StoreMinRows`), the residual add in the prompt tiles' store (#1149 `UseResidualFp8Gemm`), norm-written E4M3 copies (`AddFp8CopyOutput`), bf16 output / delta / conv-v stores that start at a row count
   (`GemmOutputBf16MinRows` with storeMin > 1, `DeltaOutputBf16MinRows`, `PlanConvValueBf16`). FP8 weights the native GEMM does not take
   decode on gemm_cm2 (`BatchInvariantMatMul`).
   The row norm's `ReductionLanes` forms add squares with an explicit `fma` (`RowNormKernelSource.SquareSum`): NVRTC contracted
