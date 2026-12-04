@@ -338,7 +338,7 @@ internal sealed class Qwen25OmniChatSpeech : ISampledChatSpeechOutput, IDisposab
                 try
                 {
                     var (input, positions, axes) = TalkerInput(talker, rows, voice);
-                    talker.Codes(input, positions, axes, sampling ?? talker.DefaultSampling, cancellationToken: cancellationToken, produced: c => Produced(codes, c));
+                    talker.Codes(input, positions, axes, talker.DecodableOnly(sampling ?? talker.DefaultSampling, loaded.Decoder.CodebookSize), cancellationToken: cancellationToken, produced: c => Produced(codes, c));
                     codes.Writer.TryComplete();
                 }
                 catch (Exception e)
@@ -379,7 +379,7 @@ internal sealed class Qwen25OmniChatSpeech : ISampledChatSpeechOutput, IDisposab
                 {
                     if (StreamedTalkerInput(talker, stream, voice, cancellationToken) is var (prompt, reply, positions, axes))
                     {
-                        talker.Codes(prompt, reply, positions, axes, sampling ?? talker.DefaultSampling, cancellationToken: cancellationToken,
+                        talker.Codes(prompt, reply, positions, axes, talker.DecodableOnly(sampling ?? talker.DefaultSampling, loaded.Decoder.CodebookSize), cancellationToken: cancellationToken,
                             produced: c => Produced(codes, c));
                     }
 

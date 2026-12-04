@@ -25,4 +25,8 @@ public sealed record ConversionResult(
     TimeSpan SaveTime,
     int KeptArtifactSets,
     int DroppedArtifactSets,
-    string? SourceArchitecture = null);
+    string? SourceArchitecture = null)
+{
+    /// <summary>The paired models written beside the package, by role (<see cref="ConversionOptions.PairedModels"/>; empty when off or none).</summary>
+    public IReadOnlyDictionary<string, ConversionResult> PairedPackages { get; init; } = new Dictionary<string, ConversionResult>();
+}

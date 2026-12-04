@@ -247,6 +247,8 @@ public sealed class PackageTools(ModelLoader loader)
             int dropped = (sources.Primary.Artifacts?.ArtifactSets.Count ?? 0) - artifacts.Count;
             stopwatch.Restart();
             ModelPackage.Save(destinationPath, definition, artifacts, progress, cancellationToken);
+            var saveTime = stopwatch.Elapsed;
+            var paired = ConvertPaired(sources.Primary.Path, destinationPath, options, progress, cancellationToken);
             return new ConversionResult(
                 destinationPath,
                 definition.Name,
@@ -256,15 +258,67 @@ public sealed class PackageTools(ModelLoader loader)
                 definition.Weights.Count,
                 new FileInfo(destinationPath).Length,
                 buildTime,
-                stopwatch.Elapsed,
+                saveTime,
                 artifacts.Count,
                 Math.Max(dropped, 0),
-                definition.SourceMetadata.TryGetValue(CanonicalKeys.Architecture, out var architecture) ? architecture as string : null);
+                definition.SourceMetadata.TryGetValue(CanonicalKeys.Architecture, out var architecture) ? architecture as string : null)
+            {
+                PairedPackages = paired,
+            };
         }
         finally
         {
             Dispose(definition.OwnedResources.Concat(SourceResources(sources)));
         }
+    }
+
+    /// <summary>
+    /// Converts the paired models of the source at <paramref name="sourcePath"/> (<see cref="ConversionOptions.PairedModels"/>) into packages beside
+    /// <paramref name="destinationPath"/>, with the destination's graph options (not its KV cache type and context length: those are the primary model's).
+    /// On a failure the primary package and the paired packages written so far are deleted.
+    /// </summary>
+    private Dictionary<string, ConversionResult> ConvertPaired(string? sourcePath, string destinationPath, ConversionOptions options,
+        IProgress<PackageProgress>? progress, CancellationToken cancellationToken)
+    {
+        var results = new Dictionary<string, ConversionResult>(StringComparer.Ordinal);
+        if (!options.PairedModels || sourcePath is null)
+        {
+            return results;
+        }
+
+        var log = PackageProgress.Log(progress);
+        try
+        {
+            foreach (var (role, path) in loader.Importers.FindPairedModels(sourcePath).OrderBy(p => p.Key, StringComparer.Ordinal))
+            {
+                string target = ModelPackageImporter.PairedPackagePath(destinationPath, role);
+                if (string.Equals(Path.GetFullPath(target), Path.GetFullPath(path), StringComparison.Ordinal))
+                {
+                    log?.Invoke($"The {role} is already {target}.");
+                    continue;
+                }
+
+                log?.Invoke($"Converting the {role} {path} -> {target}");
+                var pairedOptions = new ConversionOptions
+                {
+                    KeepArtifacts = options.KeepArtifacts,
+                    OptimizeGraphs = options.OptimizeGraphs,
+                    PackageGraphs = options.PackageGraphs,
+                };
+                results[role] = Convert(path, target, pairedOptions, progress: progress, cancellationToken: cancellationToken);
+            }
+        }
+        catch
+        {
+            foreach (var written in results.Values.Select(r => r.PackagePath).Append(destinationPath))
+            {
+                File.Delete(written);
+            }
+
+            throw;
+        }
+
+        return results;
     }
 
     /// <summary>The artifact sets of a package source to store with the result, unless dropped.</summary>
