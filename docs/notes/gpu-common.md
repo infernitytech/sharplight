@@ -162,6 +162,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   gemm_cm2 verifies that order once per workgroup through the A tile (`ACC_PROBE`) and stores NaN where it differs.
   Fast precision (#835, §330) does the same with block-scaled hi parts (`ActivationCode.ScaledF16Blocks`, `Y_SPLIT_PARTS 1`; the reader sums
   each 32-value block from zero and multiplies it by the block scales, `XB_ACC_ADD`); `SHARPLIGHT_GEMM_SCALED_COPY=0` off for fast only.
+  Reduced precision (f16 activations) takes the same single-product form for constant f32 weights on `MatrixF16` devices (#905,
+  benchmarks/905.md; `ReducedScaledProducts` / `ScaledMatrixProducts`, `SHARPLIGHT_GEMM_REDUCED_SCALED=0` off). Before, it ran gemm_cm2 on f32
+  weights converted on load: 3x slower per launch, with a `to_f16_ranged` and `f16_range_unscale` pass and no epilogue fusion. Matmul
+  rules that ask "fast?" for the split form must ask `ScaledMatrixProducts`; conv / attention rules keep `FastMatrixProducts`.
 
 - GPU concatenation slices (#424, benchmarks §226): 2-D conv outputs may be batch-strided slices of a channel concatenation, so every
   conv store kernel adds `n * Y_GAP` (conv_epilogue.slang) to its y index while residual / split-K workspace indices stay dense; a new

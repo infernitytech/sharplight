@@ -1044,6 +1044,14 @@ internal static class DiagnosticSwitches
     public static bool GemmSplitHalf { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_F16");
 
     /// <summary>
+    /// True (default) when f32-weight matmuls under reduced precision with f16 activations take the split-f16 GEMM's single scaled
+    /// product (fast matrix precision's form: host-scaled f16 weights, row-scaled f16 activations, fused epilogues; #905) on devices
+    /// with f16 matrix products; <c>SHARPLIGHT_GEMM_REDUCED_SCALED=0</c> keeps them on gemm_cm2 over f32 weights converted on load
+    /// (the f32 SIMT GEMM on grids under 96 workgroups).
+    /// </summary>
+    public static bool GemmReducedScaled { get; } = IsNotZero("SHARPLIGHT_GEMM_REDUCED_SCALED");
+
+    /// <summary>
     /// Which f32 matmuls take the split-f16 GEMM on 8x8 fragments (gemm_cm2 <c>GEMM_FRAG8</c>, devices with only small subgroup matrices:
     /// Apple GPUs; #263). Unset: fast matrix precision only (its one product per multiply-add beats the f32 SIMT GEMM, 1.2-1.4x on the
     /// M6); strict precision's three products and full precision's two run at 0.5-0.75x the SIMT GEMM there, so they stay on it (on GPUs
