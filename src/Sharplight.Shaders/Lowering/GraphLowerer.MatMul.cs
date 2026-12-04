@@ -2013,10 +2013,10 @@ internal sealed partial class GraphLowerer
     /// Adds the macros of a kernel whose workgroups hand results to other workgroups of the launch (<see cref="LoweringOptions.CrossWorkgroupFences"/>):
     /// on SPIR-V the Vulkan memory model, which its coherent accesses (common.slang, <c>XWG_LOAD</c> / <c>XWG_STORE</c>) need; on Metal
     /// (<see cref="DeviceFeatures.CoherentDeviceMemory"/>) <c>coherent(device)</c> accesses and device-scope fences (<c>XWG_FENCE</c>). Every
-    /// fused reduction hands off with <c>XWG_FENCE</c> (decode #934; splitk.slang and gemm_kq.slang #1232), but only split-K decode runs on
-    /// Metal: the others are cooperative-matrix GEMMs (<see cref="DeviceFeatures.MatrixF16"/>, <see cref="DeviceFeatures.MatrixFp8"/>,
-    /// <see cref="DeviceFeatures.MatrixMmaLayout"/>) that Metal's 8x8 fragments don't serve, so their gates keep requiring
-    /// <see cref="LoweringOptions.CrossWorkgroupFences"/>.
+    /// fused reduction hands off with <c>XWG_FENCE</c> (decode #934; splitk.slang and gemm_kq.slang #1232). On Metal run split-K decode and
+    /// the fused split-K <c>gemm_sg</c> (#1436, <see cref="SmallMatrixSplitKFusedUsable"/>); the others are cooperative-matrix GEMMs
+    /// (<see cref="DeviceFeatures.MatrixF16"/>, <see cref="DeviceFeatures.MatrixFp8"/>, <see cref="DeviceFeatures.MatrixMmaLayout"/>) that
+    /// Metal's 8x8 fragments don't serve, so their gates keep requiring <see cref="LoweringOptions.CrossWorkgroupFences"/>.
     /// </summary>
     private void AddCrossWorkgroupMacros(Dictionary<string, string> macros)
     {

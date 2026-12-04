@@ -1542,6 +1542,13 @@ internal static class DiagnosticSwitches
     public static bool SplitKFused { get; } = ReadBool("SHARPLIGHT_SPLITK_FUSED") is true;
 
     /// <summary>
+    /// <c>SHARPLIGHT_GEMM_SG_SPLITK_FUSED=1|0</c>: the split-K <c>gemm_sg</c> on Metal with coherent device memory reduces in the last
+    /// workgroup of each output tile (splitk.slang, #1436) for every form (1) or keeps the separate <c>splitk_reduce</c> launch (0).
+    /// Unset: fused on the simdgroup-matrix form only (see <c>GraphLowerer.SmallMatrixSplitKFusedUsable</c>).
+    /// </summary>
+    public static bool? SmallMatrixSplitKFused { get; } = ReadBool("SHARPLIGHT_GEMM_SG_SPLITK_FUSED");
+
+    /// <summary>
     /// True (<c>SHARPLIGHT_MULTI_FUSED=1</c>) reduces the multi-output GEMM in its last workgroups instead of a <c>splitk_reduce</c>
     /// launch over its partials.
     /// </summary>
