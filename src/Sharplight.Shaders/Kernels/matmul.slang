@@ -2568,6 +2568,17 @@ typealias AccH2 = CoopMat<half, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.M
 #if GEMM_FRAG8 && (!GEMM_SPLIT || MOE || DUAL || Y_SPLIT || X_BLOCKS || MULTI > 1)
 #error "GEMM_FRAG8 is the split-f16 form (GEMM_SPLIT) without experts, dual, multi-output, block-split rows or Y_SPLIT"
 #endif
+// GEMM_SKIP (gemm_cm2, 0 or 1; #791): the kernel for launches whose last token tile is part-filled. Each subgroup multiplies only its
+// fragment rows that hold a row below T (COMPUTE dispatches to an instantiation per count, see there) and the tile's activation rows
+// past T are not staged; their stale shared values only reach accumulator rows that are never stored, so every stored output is
+// bit-identical to GEMM_SKIP 0, which the launches of whole token tiles take (no dispatch). The single-product f16 form only (not
+// GEMM_SPLIT, X_BLOCKS, GEMM_FRAG8 or the expert-grouped tiles).
+#ifndef GEMM_SKIP
+#define GEMM_SKIP 0
+#endif
+#if GEMM_SKIP && (GEMM_SPLIT || X_BLOCKS || GEMM_FRAG8 || MOE || DUAL || FRAG_M > 8)
+#error "GEMM_SKIP is the single-product f16 gemm_cm2 without experts or dual weights (FRAG_M <= 8)"
+#endif
 #ifdef KERNEL_GEMM_CM2
 #if GEMM_FRAG8
 // Tiles of halves (offsets in halves; the staging macros take uint4 indices and write the 8 halves of one).
@@ -2909,6 +2920,17 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
 #endif
     uint wm = (sg / WARPS_N) * (FRAG_M * 16);
     uint wn = (sg % WARPS_N) * (FRAG_N * 16);
+#if GEMM_SKIP
+    // Fragment row i of warp row wmi holds tile rows GEMM_ROW(i): interleaved over the warp rows, so that a part-filled tile spreads its
+    // live fragments over all of them (as gemm_mmq_native.cu's MQN_FROW). fragLive: the subgroup's fragment rows holding a row below T
+    // (warp-uniform; FRAG_M in every tile but the batch's last; a prefix of i, so COMPUTE runs the first fragLive).
+    uint wmi = sg / WARPS_N;
+    #define GEMM_ROW(i) ((uint(i) * WARPS_M + wmi) * 16)
+    int liveFrags = int((min(uint(GBM), ROWS_LIVE - t0) + 15) / 16) - int(wmi);
+    uint fragLive = liveFrags <= 0 ? 0u : min(uint(liveFrags + WARPS_M - 1) / WARPS_M, uint(FRAG_M));
+#else
+    #define GEMM_ROW(i) (wm + uint(i) * 16)
+#endif
 #ifndef SPLITK
 #define SPLITK 1
 #endif
@@ -3142,7 +3164,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     #define XB_ACC_ADD(t, blk)                                                                          \
         [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++)    \
         {                                                                                               \
-            float s0 = gXS[(blk) * GBM + wm + i * 16 + lane / 4], s8 = gXS[(blk) * GBM + wm + i * 16 + lane / 4 + 8]; \
+            float s0 = gXS[(blk) * GBM + GEMM_ROW(i) + lane / 4], s8 = gXS[(blk) * GBM + GEMM_ROW(i) + lane / 4 + 8]; \
             float4 sv = float4(s0, s0, s8, s8);                                                         \
             acc[i][j].t0 = t[i][j].t0 * sv + acc[i][j].t0;                                              \
             acc[i][j].t1 = t[i][j].t1 * sv + acc[i][j].t1;                                              \
@@ -3151,7 +3173,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     #define XB_ACC_ADD(t, blk)                                                                          \
         [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++)    \
         {                                                                                               \
-            float s0 = gXS[(blk) * GBM + wm + i * 16 + lane / 4], s8 = gXS[(blk) * GBM + wm + i * 16 + lane / 4 + 8]; \
+            float s0 = gXS[(blk) * GBM + GEMM_ROW(i) + lane / 4], s8 = gXS[(blk) * GBM + GEMM_ROW(i) + lane / 4 + 8]; \
             [ForceUnroll] for (uint e = 0; e < 8; e++) acc[i][j][e] = t[i][j][e] * (e < 4 ? s0 : s8) + acc[i][j][e]; \
         }
 #endif
@@ -3189,7 +3211,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     {                                                                                                   \
         uint idx = tid + it * GTHREADS, r = idx / GQ, q = idx % GQ;                                       \
         uint ia = ((buf) * GBM * GAS + r * GAS + q * 8) / 8;                                            \
-        GSTORE8(gA, ia, xs[set][it])                                                                    \
+        if (!GEMM_SKIP || t0 + r < ROWS_LIVE) GSTORE8(gA, ia, xs[set][it])                              \
         STAGE_LO_A(set, it, ia)                                                                         \
         XB_STAGE(set, it, q, r, buf)                                                                    \
     }                                                                                                   \
@@ -3262,13 +3284,13 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
                 b[j] = MatB2.Load<CoopMatMatrixLayout.ColumnMajor>(gB, ((wn + j * 16) * GAS + s * 16) / 8, GAS / 8); \
             [ForceUnroll] for (int i = 0; i < FRAG_M; i++)                                              \
             {                                                                                           \
-                MatA2 al = MatA2.Load<CoopMatMatrixLayout.RowMajor>(gAl, ((wm + i * 16) * GAS + s * 16) / 8, GAS / 8); \
+                MatA2 al = MatA2.Load<CoopMatMatrixLayout.RowMajor>(gAl, ((GEMM_ROW(i)) * GAS + s * 16) / 8, GAS / 8); \
                 [ForceUnroll] for (int j = 0; j < FRAG_N; j++)                                          \
                     t[i][j] = coopMatMulAdd<float, false>(al, b[j], s % 2 == 0 ? Acc2(0.0) : t[i][j]);      \
             }                                                                                           \
             [ForceUnroll] for (int i = 0; i < FRAG_M; i++)                                              \
             {                                                                                           \
-                MatA2 a = MatA2.Load<CoopMatMatrixLayout.RowMajor>(gA, ((wm + i * 16) * GAS + s * 16) / 8, GAS / 8); \
+                MatA2 a = MatA2.Load<CoopMatMatrixLayout.RowMajor>(gA, ((GEMM_ROW(i)) * GAS + s * 16) / 8, GAS / 8); \
                 [ForceUnroll] for (int j = 0; j < FRAG_N; j++)                                          \
                     t[i][j] = coopMatMulAdd<float, false>(a, b[j], t[i][j]);                            \
             }                                                                                           \
@@ -3298,8 +3320,8 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
             MatA2 al[FRAG_M];                                                                           \
             [ForceUnroll] for (int i = 0; i < FRAG_M; i++)                                              \
             {                                                                                           \
-                a[i] = MatA2.Load<CoopMatMatrixLayout.RowMajor>(gA, ((wm + i * 16) * GAS + s * 16) / 8, GAS / 8); \
-                al[i] = MatA2.Load<CoopMatMatrixLayout.RowMajor>(gAl, ((wm + i * 16) * GAS + s * 16) / 8, GAS / 8); \
+                a[i] = MatA2.Load<CoopMatMatrixLayout.RowMajor>(gA, ((GEMM_ROW(i)) * GAS + s * 16) / 8, GAS / 8); \
+                al[i] = MatA2.Load<CoopMatMatrixLayout.RowMajor>(gAl, ((GEMM_ROW(i)) * GAS + s * 16) / 8, GAS / 8); \
             }                                                                                           \
             [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) \
                 t[i][j] = coopMatMulAdd<float, false>(al[i], b[s][j], s == 0 ? Acc2(0.0) : t[i][j]);    \
@@ -3335,7 +3357,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
                 [ForceUnroll]                                                                           \
                 for (int i = 0; i < FRAG_M; i++)                                                        \
                 {                                                                                       \
-                    MatA2 a = MatA2.Load<CoopMatMatrixLayout.RowMajor>(gA, (ba + (wm + i * 16) * GAS + kk) / 8, GAS / 8); \
+                    MatA2 a = MatA2.Load<CoopMatMatrixLayout.RowMajor>(gA, (ba + (GEMM_ROW(i)) * GAS + kk) / 8, GAS / 8); \
                     [ForceUnroll] for (int j = 0; j < FRAG_N; j++) t[i][j] = coopMatMulAdd<float, false>(a, b[j], kk == kb ? Acc2(0.0) : t[i][j]); \
                 }                                                                                       \
             }                                                                                           \
@@ -3343,8 +3365,9 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         }                                                                                               \
     }
 #else
-    // The MMAs of the staged step in buffer `buf` (K order: 16-value slices in sequence).
-    #define COMPUTE(buf)                                                                                \
+    // The MMAs of the staged step in buffer `buf` (K order: 16-value slices in sequence) for the subgroup's first NF fragment rows
+    // (FRAG_M, or fewer in a part-filled token tile: GEMM_SKIP).
+    #define COMPUTE_NF(buf, NF)                                                                         \
     {                                                                                                   \
         uint ba = (buf) * GBM * GAS, bb = (buf) * GBN * GAS;                                            \
         [ForceUnroll]                                                                                   \
@@ -3353,13 +3376,31 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
             MatB2 b[FRAG_N];                                                                            \
             [ForceUnroll] for (int j = 0; j < FRAG_N; j++) b[j] = MatB2.Load<CoopMatMatrixLayout.ColumnMajor>(gB, (bb + (wn + j * 16) * GAS + kk) / 8, GAS / 8); \
             [ForceUnroll]                                                                               \
-            for (int i = 0; i < FRAG_M; i++)                                                            \
+            for (int i = 0; i < (NF); i++)                                                              \
             {                                                                                           \
-                MatA2 a = MatA2.Load<CoopMatMatrixLayout.RowMajor>(gA, (ba + (wm + i * 16) * GAS + kk) / 8, GAS / 8); \
+                MatA2 a = MatA2.Load<CoopMatMatrixLayout.RowMajor>(gA, (ba + (GEMM_ROW(i)) * GAS + kk) / 8, GAS / 8); \
                 [ForceUnroll] for (int j = 0; j < FRAG_N; j++) acc[i][j] = coopMatMulAdd<float, false>(a, b[j], acc[i][j]); \
             }                                                                                           \
         }                                                                                               \
     }
+#if GEMM_SKIP
+    // One straight-line instantiation per count of live fragment rows, chosen per subgroup (warp-uniform): a subgroup whose rows are
+    // all past the batch only stages and syncs. A run-time test per fragment in the unrolled loop cost 40 % (#612, int8 GEMM).
+    #define GEMM_NF_CLAMP(n) ((n) < FRAG_M ? (n) : FRAG_M)
+    #define COMPUTE(buf)                                                                                \
+    {                                                                                                   \
+        if (fragLive >= FRAG_M) COMPUTE_NF(buf, FRAG_M)                                                 \
+        else if (fragLive == 1) COMPUTE_NF(buf, 1)                                                      \
+        else if (FRAG_M > 2 && fragLive == 2) COMPUTE_NF(buf, GEMM_NF_CLAMP(2))                         \
+        else if (FRAG_M > 3 && fragLive == 3) COMPUTE_NF(buf, GEMM_NF_CLAMP(3))                         \
+        else if (FRAG_M > 4 && fragLive == 4) COMPUTE_NF(buf, GEMM_NF_CLAMP(4))                         \
+        else if (FRAG_M > 5 && fragLive == 5) COMPUTE_NF(buf, GEMM_NF_CLAMP(5))                         \
+        else if (FRAG_M > 6 && fragLive == 6) COMPUTE_NF(buf, GEMM_NF_CLAMP(6))                         \
+        else if (FRAG_M > 7 && fragLive == 7) COMPUTE_NF(buf, GEMM_NF_CLAMP(7))                         \
+    }
+#else
+    #define COMPUTE(buf) COMPUTE_NF(buf, FRAG_M)
+#endif
 #endif
 
     // GEMM_FETCH_ALWAYS (macro, 0 or 1; the default K loop below): issue the prefetch of every step unconditionally, the last step
@@ -3493,6 +3534,9 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     }
 #endif
     #undef COMPUTE
+#ifdef COMPUTE_NF
+    #undef COMPUTE_NF
+#endif
     #undef X_K
     #undef FETCH
     #undef STAGE
@@ -3587,7 +3631,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         [ForceUnroll]
         for (uint h = 0; h < 2; h++)
         {
-            uint t = t0 + wm + i * 16 + lane / 4 + 8 * h;
+            uint t = t0 + GEMM_ROW(i) + lane / 4 + 8 * h;
 #if X_BLOCKS
             float xr = 1.0;
 #else
@@ -3656,7 +3700,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         [ForceUnroll]
         for (uint ii = 0; ii < 2; ii++)
         {
-            uint t = t0 + wm + i * 16 + ii * 8 + fr;
+            uint t = t0 + GEMM_ROW(i) + ii * 8 + fr;
             xr[ii] = t < p.T ? *(float*)(uint64_t(p.x) + uint64_t(t) * SPLIT_ROW_BYTES + 2 * SPLIT_HALVES * uint64_t(K)) : 0.0;
         }
         [ForceUnroll]
@@ -3677,7 +3721,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
                     [ForceUnroll]
                     for (uint ii = 0; ii < 2; ii++)
                     {
-                        uint t = t0 + wm + i * 16 + ii * 8 + fr;
+                        uint t = t0 + GEMM_ROW(i) + ii * 8 + fr;
                         if (t < p.T && n < N) yb[uint64_t(t) * Y_STRIDE + n] = MM_STORE(acc8[i][j][2 * (2 * ii + jj) + c] * xr[ii] * wr, t, n);
                     }
                 }
@@ -3694,7 +3738,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         [ForceUnroll]
         for (uint e = 0; e < 8; e++)
         {
-            uint t = t0 + wm + i * 16 + (lane + e * 32) / 16;
+            uint t = t0 + GEMM_ROW(i) + (lane + e * 32) / 16;
 #if X_BLOCKS
             xr[e] = 1.0;
 #else
@@ -3716,7 +3760,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
             for (uint e = 0; e < 8; e++)
             {
                 uint w = lane + e * 32;
-                uint t = t0 + wm + i * 16 + w / 16;
+                uint t = t0 + GEMM_ROW(i) + w / 16;
                 if (t < p.T && n < N) yb[uint64_t(t) * Y_STRIDE + n] = MM_STORE(gC[sg * 256 + w] * xr[e] * wr, t, n);
             }
             GroupMemoryBarrierWithWaveSync();
@@ -3739,7 +3783,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         [ForceUnroll]
         for (int j = 0; j < FRAG_N; j += 2)
         {
-            uint tRow = wm + i * 16, nCol = n0 + (wn + j * 16) / 2;
+            uint tRow = GEMM_ROW(i), nCol = n0 + (wn + j * 16) / 2;
             float m0[8];
             acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(gC, sg * 256, 16u);
             GroupMemoryBarrierWithWaveSync();
@@ -3799,7 +3843,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         {
             Acc2 r = Acc2(0.0);
             [ForceUnroll] for (uint e = 0; e < 8; e++) r[e] = epi2(acc[i][j][e], acc[i][j + 1][e]);
-            uint tRow = t0 + wm + i * 16, nCol = n0 + (wn + j * 16) / 2;
+            uint tRow = t0 + GEMM_ROW(i), nCol = n0 + (wn + j * 16) / 2;
             if (nCol >= N)
             {
                 continue;   // a tile past the last output (N not a multiple of GBN_OUT)
@@ -3898,7 +3942,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         [ForceUnroll]
         for (int i = 0; i < FRAG_M; i++)
         {
-            uint tRow = t0 + wm + i * 16;
+            uint tRow = t0 + GEMM_ROW(i);
 #if MULTI_BIAS
             acc[i][j] = bm + acc[i][j];
 #endif
@@ -3935,7 +3979,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     if (!MOE && t0 + GBM <= p.T && (N % GBN == 0 || n0 + GBN <= N))
     {
         [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++)
-            GEMM_PART_STORE_MATRIX(acc[i][j], yb + uint64_t(t0 + wm + i * 16) * GEMM_PART_STRIDE + n0 + wn + j * 16);
+            GEMM_PART_STORE_MATRIX(acc[i][j], yb + uint64_t(t0 + GEMM_ROW(i)) * GEMM_PART_STRIDE + n0 + wn + j * 16);
         GEMM_FINISH
         return;
     }
@@ -3952,7 +3996,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
             for (uint e = 0; e < 8; e++)
             {
                 uint w = lane + e * 32;
-                uint t = t0 + wm + i * 16 + w / 16;
+                uint t = t0 + GEMM_ROW(i) + w / 16;
                 uint n = n0 + wn + j * 16 + w % 16;
 #if MOE
 #if MOE_RANGED
@@ -3974,6 +4018,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     #undef GEMM_PART_STORE_MATRIX
 #endif   // !GEMM_FRAG8
 }
+#undef GEMM_ROW
 #endif   // KERNEL_GEMM_CM2 entry
 #include "matmul_skinny.slang"
 #endif
