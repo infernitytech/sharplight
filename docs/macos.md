@@ -967,8 +967,10 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   apart, tensor extents clipped to the tile's keys; two barriers per tile instead of four): f16 caches in place (contiguous, or paged in
   blocks that hold whole tiles), quantized caches (q8_0, q4_0, FP8) through an f16 copy that a pass of its own (`fm_kv16`, as llama.cpp's
   `fa_tensor`) writes first: the rows the pass reads ([first window row, n_past + T)) of the step's sequence, by key position, so paged and
-  multi-sequence caches work too. The copy is for prompt steps of a single run (steps of several runs keep the staged kernel) and caches
-  up to 256 MiB of f16 rows per sequence. With K / V from memory the tiles take 32 keys (rows owned by 16 lanes: a whole SIMD-group per row,
+  multi-sequence caches work too. The copy holds caches up to 256 MiB of f16 rows per sequence; since #1218 it has a region per run (prompt
+  steps of several sequences and the long runs of mixed steps, as many as fit 256 MiB together; steps with more keep the staged kernel), and
+  paged f16 caches whose blocks don't hold a whole tile (16-row blocks) take it as well where the attention has no sliding window
+  (benchmarks/1218.md). With K / V from memory the tiles take 32 keys (rows owned by 16 lanes: a whole SIMD-group per row,
   as #854 had it, made 32-key tiles slower), at head size 512 16 keys. Above head size 256 the score product reads an f16 copy of Q·SCALE
   that each workgroup writes into the attention scratch first (`FM_TQD=2`) instead of the f32 queries: 23.4 → 15.7 ms per Gemma 4 global
   layer and pp2048. Profiled attention of a pp2048 prefill against the staged kernel (benchmarks.md §348): Gemma 4 12B q8_0 329 → 262 ms

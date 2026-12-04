@@ -1059,6 +1059,18 @@ internal static class DiagnosticSwitches
     public static bool AttentionFrag8FlashTensorConvertKv { get; } = Read("SHARPLIGHT_ATTN_FM_TM_KVCONV") != "0";
 
     /// <summary>
+    /// Runs of a prompt step whose rows <c>fm</c>'s tensor form converts into its f16 copy (<c>SHARPLIGHT_ATTN_FM_TM_KVCONV_RUNS=n</c>, #1218: one
+    /// region of the copy per run, bounded by the copy's size cap), or null for as many as fit; 1 converts only steps of a single run (before #1218).
+    /// </summary>
+    public static int? AttentionFrag8FlashTensorConvertRuns { get; } = ReadInt("SHARPLIGHT_ATTN_FM_TM_KVCONV_RUNS");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_ATTN_FM_TM_KVCONV_F16=0</c>) when paged f16 caches whose blocks don't hold a whole 32-key tile (the serving default of
+    /// 16 rows) read 16-key tiles from the cache instead of copying the pass's rows by key position first and reading 32-key tiles from the copy (#1218).
+    /// </summary>
+    public static bool AttentionFrag8FlashTensorConvertF16 { get; } = ReadBool("SHARPLIGHT_ATTN_FM_TM_KVCONV_F16") is not false;
+
+    /// <summary>
     /// Slices of the reduction of <c>fm</c>'s score product (<c>SHARPLIGHT_ATTN_FM_TM_QKS=n</c>, 1 / 2 / 4 / 8, #1217) where the lowering splits it
     /// (head sizes above 256, f16 query copy, K from device memory), or null for its default.
     /// </summary>

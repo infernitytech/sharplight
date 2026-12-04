@@ -336,6 +336,12 @@ internal sealed partial class GraphLowerer
             part = AttentionScratch(Math.Max(scratch ? part.Shape[0] * 4 : 0, NativeTailScratchBytes(plan, tailTiles)));
         }
 
+        // Steps of many sequences beyond the decode kernel's rows that are not long runs only (decode rows next to prompt
+        // chunks): split-K decoding for the short runs, then flash attention for the long ones.
+        var mixed = flash && slices == 1 && decode is not null ? MixedAttention(plan, decode) : null;
+        // The mixed form's flash half is fm where the hand-written kernel doesn't serve the plan (see MixedAttention); it reads the f16 copy too.
+        var fmMixedWhen = mixed is not null && !NativeFlashAttention(plan) ? mixed.Value.Decode.When : null;
+
         // fm's f16 query copy (FM_TQD 2) goes into the same scratch behind the other uses (the split partials of a mixed step stay live across
         // the fm launch until their combine).
         bool fmScratch = false, fmConverted = false;
@@ -350,7 +356,7 @@ internal sealed partial class GraphLowerer
         {
             part = kvPart;
             fmScratch = fmConverted = true;
-            EmitFrag8KvConversion(plan, part);
+            EmitFrag8KvConversion(plan, part, mixedWhen: fmMixedWhen);
         }
 
         // Split-K decoding merges the partials in the last workgroup of each row instead of a combine launch, where that
@@ -365,9 +371,6 @@ internal sealed partial class GraphLowerer
         var tailArrivals = tailTiles > 0 ? arrivals ?? DecodeArrivals(NativeTailCounters(plan, tailTiles)) : null;
         var splitMacros = new Dictionary<string, string>(plan.Macros) { ["SPLITS"] = splits.ToString(CultureInfo.InvariantCulture) };
 
-        // Steps of many sequences beyond the decode kernel's rows that are not long runs only (decode rows next to prompt
-        // chunks): split-K decoding for the short runs, then flash attention for the long ones.
-        var mixed = flash && slices == 1 && decode is not null ? MixedAttention(plan, decode) : null;
         if (mixed is not null)
         {
             EmitAttentionLaunch(plan, [mixed.Value.Decode], part, 0, true);
@@ -380,6 +383,13 @@ internal sealed partial class GraphLowerer
             var variants = new List<KernelVariant>();
             if (mixed is not null)
             {
+                if (fmConverted && fmMixedWhen is not null)
+                {
+                    // Its converted form first, for steps whose long runs fit the copy (#1218).
+                    var mix = new Dictionary<string, string>(plan.Macros) { ["MIX_RUN"] = MixedFlashMinRunRows.ToString(CultureInfo.InvariantCulture) };
+                    variants.Add(SkipWithoutLongRuns(Frag8FlashVariant(plan, Frag8MixedConvertWhen(plan, fmMixedWhen), mix, convert: true), q, plan.Runs!));
+                }
+
                 variants.Add(mixed.Value.Flash);
             }
 
@@ -1009,8 +1019,12 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Whether <c>fm</c>'s tensor form reads its K / V tiles from device memory (attention.slang <c>FMT_KVDEV</c>, #910) instead of staging them,
     /// with staged or f16-copied queries, unless <c>SHARPLIGHT_ATTN_FM_TM_KVDEV=0</c>: f16 caches themselves (contiguous, or paged in blocks of
-    /// whole key tiles), and with <paramref name="convert"/> (the variant of single-run prompt steps) the f16 copy of any other cache that
-    /// <c>fm_kv16</c> writes first (<c>FMT_KVCONV</c>, unless <c>SHARPLIGHT_ATTN_FM_TM_KVCONV=0</c>).
+    /// whole key tiles), and with <paramref name="convert"/> (the variant of prompt steps whose runs fit the copy, see <see cref="Frag8ConvertWhen"/>)
+    /// the f16 copy that <c>fm_kv16</c> writes first (<c>FMT_KVCONV</c>, unless <c>SHARPLIGHT_ATTN_FM_TM_KVCONV=0</c>) of any other cache, and
+    /// (#1218, unless <c>SHARPLIGHT_ATTN_FM_TM_KVCONV_F16=0</c>) of paged f16 caches whose blocks don't hold a whole tile (the serving default
+    /// of 16 rows) in attention without a sliding window, which otherwise read 16-key tiles from the cache. With a window the copy (the window's
+    /// rows again in every pass) cost more than the 32-key tiles gained (docs/benchmarks/1218.md: Gemma 4 12B's window layers, 4 x 4,096-token
+    /// prompts, 1,483 → 1,599 ms of attention; its global layers 1,828 → 1,136, Llama-3.1-8B's 4,229 → 3,013).
     /// </summary>
     private Frag8TensorTile Frag8WithDeviceKv(AttentionPlan plan, Frag8TensorTile t, bool convert)
     {
@@ -1019,12 +1033,14 @@ internal sealed partial class GraphLowerer
             return t;
         }
 
+        convert = convert && DiagnosticSwitches.AttentionFrag8FlashTensorConvertKv && Frag8KvScratchBytes(plan) is > 0 and <= Frag8KvScratchMaxBytes;
         if (plan.K.Type == DataType.F16 && plan.V.Type == DataType.F16)
         {
-            return t with { DeviceKv = plan.Pages is null || plan.Node.Attributes.Get("block_size", 0L) % t.Keys == 0 };
+            bool wholeTiles = plan.Pages is null || plan.Node.Attributes.Get("block_size", 0L) % t.Keys == 0;
+            convert = convert && !wholeTiles && DiagnosticSwitches.AttentionFrag8FlashTensorConvertF16 && plan.Macros.GetValueOrDefault("WINDOW", "0") == "0";
+            return t with { DeviceKv = wholeTiles || convert, ConvertKv = convert };
         }
 
-        convert = convert && DiagnosticSwitches.AttentionFrag8FlashTensorConvertKv && Frag8KvScratchBytes(plan) is > 0 and <= Frag8KvScratchMaxBytes;
         return t with { DeviceKv = convert, ConvertKv = convert };
     }
 
@@ -1044,12 +1060,15 @@ internal sealed partial class GraphLowerer
         return split && Frag8FlashTensorSharedBytes(plan, sliced) <= _opt.MaxSharedMemory ? sliced : t;
     }
 
-    /// <summary>Largest f16 copy of a quantized cache <c>fm</c> converts its K / V into (<see cref="Frag8KvScratchBytes"/>); larger caches stay staged.</summary>
+    /// <summary>
+    /// Largest f16 copy <c>fm</c> converts K / V into: one run's region (<see cref="Frag8KvScratchBytes"/>; larger caches stay staged), and the
+    /// regions of all runs of a step together (<see cref="Frag8KvRuns"/>, at least one).
+    /// </summary>
     private const long Frag8KvScratchMaxBytes = 256L << 20;
 
     /// <summary>
-    /// Bytes of the f16 copy of a quantized cache (attention.slang <c>fm_kv16</c>: the K and V rows of one sequence's whole context, by key position)
-    /// for causal attention over a cache, else 0.
+    /// Bytes of one run's region of the f16 copy of a cache (attention.slang <c>fm_kv16</c>: the K and V rows of one sequence's whole context, by
+    /// key position) for causal attention over a cache, else 0.
     /// </summary>
     private long Frag8KvScratchBytes(AttentionPlan plan)
     {
@@ -1063,6 +1082,27 @@ internal sealed partial class GraphLowerer
             : plan.K.Symbol is null ? plan.K.Shape[0] : Bound(Dim.Sym(plan.K.Symbol));
         long vrs = long.Parse(plan.Macros["VRS"], CultureInfo.InvariantCulture);
         return rows * plan.HKV * (plan.D + vrs) * 2;
+    }
+
+    /// <summary>Key rows of one run's region of the f16 copy (<see cref="Frag8KvScratchBytes"/>).</summary>
+    private long Frag8KvRows(AttentionPlan plan)
+        => Frag8KvScratchBytes(plan) / (plan.HKV * (plan.D + long.Parse(plan.Macros["VRS"], CultureInfo.InvariantCulture)) * 2);
+
+    /// <summary>
+    /// Runs of a step whose rows the f16 copy holds (#1218), one region of <see cref="Frag8KvScratchBytes"/> each, which a run finds by counting
+    /// the converted runs before it in the runs table (attention.slang <c>fm_kv16</c>): as many as the step can have that fit
+    /// <see cref="Frag8KvScratchMaxBytes"/> together (at least one), at most <c>SHARPLIGHT_ATTN_FM_TM_KVCONV_RUNS</c>; 1 without a runs table.
+    /// </summary>
+    private long Frag8KvRuns(AttentionPlan plan)
+    {
+        if (plan.Runs is not { } runs)
+        {
+            return 1;
+        }
+
+        long maxRuns = runs.Symbol is null ? runs.Shape[0] : Bound(Dim.Sym(runs.Symbol));
+        long fit = Math.Min(Frag8KvScratchMaxBytes / Math.Max(1, Frag8KvScratchBytes(plan)), DiagnosticSwitches.AttentionFrag8FlashTensorConvertRuns ?? long.MaxValue);
+        return Math.Max(1, Math.Min(fit, maxRuns));
     }
 
     /// <summary>Whether each SIMD-group of the tile owns whole passes of score rows (attention.slang <c>FMT_IT</c>) and the keys are a multiple of 16 (<c>matmul2d</c>'s K).</summary>
@@ -1099,8 +1139,8 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// The scratch of <c>fm</c>'s f16 copy of a quantized cache (<c>FMT_KVCONV</c>: K rows then V rows, [key position, HKV, D / VRS]) behind the
-    /// launch's other scratch uses (<paramref name="shared"/>), or null when no tile converts.
+    /// The scratch of <c>fm</c>'s f16 copy of a cache (<c>FMT_KVCONV</c>: K rows then V rows, [run region, key position, HKV, D / VRS], see
+    /// <see cref="Frag8KvRuns"/>) behind the launch's other scratch uses (<paramref name="shared"/>), or null when no tile converts.
     /// </summary>
     private TensorRef? Frag8FlashKvScratch(AttentionPlan plan, TensorRef? shared)
     {
@@ -1110,17 +1150,21 @@ internal sealed partial class GraphLowerer
         }
 
         long offset = shared is null ? 0 : (shared.Shape[0] * 4 + 15) / 16 * 16;
-        long kBytes = Frag8KvScratchBytes(plan) / (plan.D + long.Parse(plan.Macros["VRS"], CultureInfo.InvariantCulture)) * plan.D;
+        long bytes = Frag8KvRuns(plan) * Frag8KvScratchBytes(plan);
+        long kBytes = bytes / (plan.D + long.Parse(plan.Macros["VRS"], CultureInfo.InvariantCulture)) * plan.D;
         plan.Frag8KvOffset = offset;
         plan.Frag8ValueOffset = offset + (kBytes + 15) / 16 * 16;
-        return AttentionScratch(plan.Frag8ValueOffset + Frag8KvScratchBytes(plan) - kBytes);
+        return AttentionScratch(plan.Frag8ValueOffset + bytes - kBytes);
     }
 
     /// <summary>
-    /// The conversion pass of <c>fm</c> over a quantized cache (attention.slang <c>fm_kv16</c>): the rows the prompt pass reads as f16 into the
-    /// scratch, under the converted variant's condition (<see cref="Frag8ConvertWhen"/>; decode steps and steps of several runs convert nothing).
+    /// The conversion pass of <c>fm</c> (attention.slang <c>fm_kv16</c>): the rows the prompt pass reads as f16 into the scratch, each run's into its
+    /// region, under the converted variants' conditions: <paramref name="mixedWhen"/> (the mixed form's flash half, which converts only the runs of
+    /// at least <see cref="MixedFlashMinRunRows"/> rows it serves, <see cref="Frag8MixedConvertWhen"/>), else <see cref="Frag8ConvertWhen"/>
+    /// (decode steps and steps of more runs than <see cref="Frag8KvRuns"/> convert nothing). Grid (workgroups, runs): 512 workgroups for a single
+    /// run, 128 per run otherwise.
     /// </summary>
-    private void EmitFrag8KvConversion(AttentionPlan plan, TensorRef part, TensorRef? lookahead = null)
+    private void EmitFrag8KvConversion(AttentionPlan plan, TensorRef part, TensorRef? lookahead = null, Func<Bindings, bool>? mixedWhen = null)
     {
         var tile = Frag8FlashTensorTile(plan, convert: true)!.Value;
         var macros = new Dictionary<string, string>(plan.Macros)
@@ -1133,9 +1177,30 @@ internal sealed partial class GraphLowerer
             ["FMT_KVCONV"] = "1",
             ["FM_KOFF"] = (plan.Frag8KvOffset / 2).ToString(CultureInfo.InvariantCulture),
             ["FM_VOFF"] = (plan.Frag8ValueOffset / 2).ToString(CultureInfo.InvariantCulture),
+            ["FM_SLOT_ROWS"] = Frag8KvRows(plan).ToString(CultureInfo.InvariantCulture),
+            ["FMT_CONV_RUNS"] = Frag8KvRuns(plan).ToString(CultureInfo.InvariantCulture),
         };
-        Emit($"attention {plan.Node.Output.Name} kv16", [plan.Node],
-            [new KernelVariant(Frag8ConvertWhen(plan), Lib("attention.slang", "fm_kv16", macros), _ => new Grid(512))],
+        var runs = plan.Runs;
+        var when = Frag8ConvertWhen(plan);
+        var variants = new List<KernelVariant>();
+        if (mixedWhen is not null)
+        {
+            var mixed = new Dictionary<string, string>(macros) { ["MIX_RUN"] = MixedFlashMinRunRows.ToString(CultureInfo.InvariantCulture), ["FMT_CONV_GROUPS"] = "128" };
+            variants.Add(new KernelVariant(Frag8MixedConvertWhen(plan, mixedWhen), Lib("attention.slang", "fm_kv16", mixed), b => new Grid(128, (uint)Rows(b, runs!))));
+        }
+
+        if (runs is not null && Frag8KvRuns(plan) > 1)
+        {
+            var several = new Dictionary<string, string>(macros) { ["FMT_CONV_GROUPS"] = "128" };
+            variants.Add(new KernelVariant(b => Rows(b, runs) == 1 && when(b), Lib("attention.slang", "fm_kv16", macros), _ => new Grid(512)));
+            variants.Add(new KernelVariant(when, Lib("attention.slang", "fm_kv16", several), b => new Grid(128, (uint)Rows(b, runs))));
+        }
+        else
+        {
+            variants.Add(new KernelVariant(when, Lib("attention.slang", "fm_kv16", macros), _ => new Grid(512)));
+        }
+
+        Emit($"attention {plan.Node.Output.Name} kv16", [plan.Node], variants,
             [Pointer(plan.Q), Pointer(plan.K), Pointer(plan.V), Pointer(plan.Output), Pointer(part), Pointer(plan.Output), new PointerArg(_runtime, 0),
              .. SeqArgs(plan.Seq, plan.Runs, plan.Pages, plan.Spans, plan.Selection, plan.Compressed, plan.Mask, plan.RelativeBias, plan.PositionBias, plan.Disentangled, plan.DisentangledIndex, lookahead),
              TokenArg(plan.Q), new UIntArg(0), .. plan.Cross ? (KernelArg[])[TokenArg(plan.K)] : [], Pointer(plan.Output)],
@@ -1143,14 +1208,27 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// When the converted <c>fm</c> variant and its conversion pass run: the flash variant's prompt steps of a single run (the copy holds one
-    /// sequence).
+    /// When the converted <c>fm</c> variant and its conversion pass run: the flash variant's prompt steps with at most <see cref="Frag8KvRuns"/>
+    /// runs (the copy holds a region per run; before #1218 single runs only).
     /// </summary>
     private Func<Bindings, bool> Frag8ConvertWhen(AttentionPlan plan)
     {
         var when = FlashWhen(plan);
         var runs = plan.Runs;
-        return runs is null ? when : b => when(b) && Rows(b, runs) == 1;
+        long regions = Frag8KvRuns(plan);
+        return runs is null ? when : b => when(b) && Rows(b, runs) <= regions;
+    }
+
+    /// <summary>
+    /// When the converted variant of the mixed form's flash half (decode rows next to prompt chunks, <paramref name="mixedWhen"/>) and its
+    /// conversion pass run: where the step's runs of at least <see cref="MixedFlashMinRunRows"/> rows, at most rows / that many, fit the copy's
+    /// regions (#1218).
+    /// </summary>
+    private Func<Bindings, bool> Frag8MixedConvertWhen(AttentionPlan plan, Func<Bindings, bool> mixedWhen)
+    {
+        var q = plan.Q;
+        long regions = Frag8KvRuns(plan);
+        return b => mixedWhen(b) && Rows(b, q) / MixedFlashMinRunRows <= regions;
     }
 
     /// <summary>Queries per <c>fm</c> workgroup in either form.</summary>
@@ -1177,6 +1255,7 @@ internal sealed partial class GraphLowerer
                 macros["FMT_KVCONV"] = "1";
                 macros["FM_KOFF"] = (plan.Frag8KvOffset / 2).ToString(CultureInfo.InvariantCulture);
                 macros["FM_VOFF"] = (plan.Frag8ValueOffset / 2).ToString(CultureInfo.InvariantCulture);
+                macros["FM_SLOT_ROWS"] = Frag8KvRows(plan).ToString(CultureInfo.InvariantCulture);
             }
 
             if (tile.DeviceQueries == Frag8TensorQueries.DeviceF16)
