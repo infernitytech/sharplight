@@ -75,7 +75,7 @@ def main(tdir, out):
         if not fn.endswith(".jinja"): continue
         name = fn[:-6]
         src = open(os.path.join(tdir, fn), encoding="utf-8").read()
-        primary = name.startswith("Qwen3.8") or name.startswith("gemma-4")
+        primary = name.startswith("Qwen3.8") or name.startswith("Qwen4") or name.startswith("gemma-4")
         # HF's `generation` tag is a tokenizer-side extension; for the Python reference it is a plain block.
         import re
         src = re.sub(r"\{%(-?)\s*generation\s*(-?)%\}", r"{%\1 if true \2%}", src)
