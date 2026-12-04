@@ -787,7 +787,7 @@ name and architecture, and the fields that apply to the task (the others are 0 /
 | Field | Filled for (.NET property) |
 | --- | --- |
 | `voices` | speech synthesis (`ISpeechSynthesizer.Voices`: the names for `sharplight_speech_options.voice`), voiced audio codecs |
-| `languages` | speech synthesis (`SupportedLanguages`), speech recognition (`ISpeechRecognizer.SupportedLanguages`; flags `SHARPLIGHT_TASK_INFO_DETECTS_LANGUAGE` = `CanDetectLanguage`, `SHARPLIGHT_TASK_INFO_REQUIRES_LANGUAGE` = `RequiresLanguage`) |
+| `languages` | speech synthesis (`SupportedLanguages`), speech recognition (`ISpeechRecognizer.SupportedLanguages`; flags `SHARPLIGHT_TASK_INFO_DETECTS_LANGUAGE` = `CanDetectLanguage`, `SHARPLIGHT_TASK_INFO_REQUIRES_LANGUAGE` = `RequiresLanguage`, `SHARPLIGHT_TASK_INFO_TRANSLATES` = `CanTranslate`: `SHARPLIGHT_TRANSCRIBE_TRANSLATE` works) |
 | `labels` | text / token / image classification and object detection (`Labels`), semantic segmentation (`ClassNames`), audio separation (`Stems`) |
 | `prompt_names`, `prompts` | text embedding (`ITextEmbedder.Prompts`: the names for `sharplight_embedding_options.prompt` and the text each prepends) |
 | `dimensions` | text / image / audio / multi-vector embedding (`Dimensions`), sparse embedding (`VocabularySize`) |
@@ -795,8 +795,7 @@ name and architecture, and the fields that apply to the task (the others are 0 /
 | `sample_rate`, `channels` | speech and audio tasks (`SampleRate`, `Channels`) |
 | `guidance_scales` | speech synthesis (`GuidanceScales`) |
 
-A model that is not loaded is `INVALID_STATE`. Whether a speech recognizer translates is not exposed by `ISpeechRecognizer` yet, so it is
-not in the info either.
+A model that is not loaded is `INVALID_STATE`.
 
 ## Generation progress
 

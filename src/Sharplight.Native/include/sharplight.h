@@ -437,7 +437,8 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_get_load_stati
 /* Flags of sharplight_task_info. */
 enum {
     SHARPLIGHT_TASK_INFO_DETECTS_LANGUAGE = 1u, /* speech recognition: detects the spoken language (sharplight_transcription_options.language may be NULL) */
-    SHARPLIGHT_TASK_INFO_REQUIRES_LANGUAGE = 2u /* speech recognition: a request must name one of `languages` */
+    SHARPLIGHT_TASK_INFO_REQUIRES_LANGUAGE = 2u, /* speech recognition: a request must name one of `languages` */
+    SHARPLIGHT_TASK_INFO_TRANSLATES = 4u /* speech recognition: translates into English (SHARPLIGHT_TRANSCRIBE_TRANSLATE); without it that flag fails */
 };
 
 /*
