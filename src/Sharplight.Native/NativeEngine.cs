@@ -599,26 +599,15 @@ internal sealed class NativeEngine : IDisposable
     private (ModelLease Lease, TClient Client) AcquireClient<TClient>(NativeModel model, string task, CancellationToken cancellationToken)
         where TClient : class, Tasks.ITaskClient
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        ModelLease lease;
-        lock (model.Gate)
+        if (model.Options.Kind == HostedModelKind.Chat)
         {
-            var state = model.Registered ? Manager.Host.Get(model.Name)?.State : null;
-            if (state != ModelState.Loaded)
-            {
-                throw new NativeApiException(NativeStatus.InvalidState,
-                    $"The model is not loaded ({(state ?? ModelState.Unloaded).ToString().ToLowerInvariant()}); load it with sharplight_model_load() first.");
-            }
-
-            if (model.Options.Kind == HostedModelKind.Chat)
-            {
-                throw new NativeApiException(NativeStatus.ModelUnsupported,
-                    $"The model is a chat model, not a {task} model; create it with task \"{task}\" (sharplight_model_options.task).");
-            }
-
-            lease = Manager.Host.AcquireAsync(model.Name, model.Options.Kind, cancellationToken).GetAwaiter().GetResult();
+            // Not loaded is reported first, as before.
+            _ = AcquireLease(model, cancellationToken, check: true);
+            throw new NativeApiException(NativeStatus.ModelUnsupported,
+                $"The model is a chat model, not a {task} model; create it with task \"{task}\" (sharplight_model_options.task).");
         }
 
+        var lease = AcquireLease(model, cancellationToken)!;
         try
         {
             var client = (lease.Model as Hosting.Loaders.ITaskClientModel)?.FindClient<TClient>()
@@ -630,6 +619,51 @@ internal sealed class NativeEngine : IDisposable
         {
             lease.Dispose();
             throw;
+        }
+    }
+
+    /// <summary>
+    /// A lease on a loaded model (any kind); a model that is not loaded is an error. With <paramref name="check"/> it only checks that the model
+    /// is loaded and returns <see langword="null"/>.
+    /// </summary>
+    private ModelLease? AcquireLease(NativeModel model, CancellationToken cancellationToken, bool check = false)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (model.Gate)
+        {
+            var state = model.Registered ? Manager.Host.Get(model.Name)?.State : null;
+            if (state != ModelState.Loaded)
+            {
+                throw new NativeApiException(NativeStatus.InvalidState,
+                    $"The model is not loaded ({(state ?? ModelState.Unloaded).ToString().ToLowerInvariant()}); load it with sharplight_model_load() first.");
+            }
+
+            return check ? null : Manager.Host.AcquireAsync(model.Name, model.Options.Kind, cancellationToken).GetAwaiter().GetResult();
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="body"/> with the task clients of a loaded model (#1494), holding a lease on it for the call: the clients of a task model,
+    /// <see langword="null"/> for a chat model. A model that is not loaded is an error.
+    /// </summary>
+    /// <param name="model">The model.</param>
+    /// <param name="body">The work, with the model's clients.</param>
+    public T OnLoaded<T>(NativeModel model, Func<Hosting.Loaders.ITaskClientModel?, T> body)
+    {
+        if (model.Options.Kind == HostedModelKind.Chat)
+        {
+            _ = AcquireLease(model, _closing.Token, check: true);
+            return body(null);
+        }
+
+        using var lease = AcquireLease(model, _closing.Token)!;
+        try
+        {
+            return body(lease.Model as Hosting.Loaders.ITaskClientModel);
+        }
+        catch (Exception error) when (error is not (NativeApiException or OperationCanceledException) && !IsLoaded(model))
+        {
+            throw new NativeApiException(NativeStatus.InvalidState, "The model was unloaded during the call.");
         }
     }
 

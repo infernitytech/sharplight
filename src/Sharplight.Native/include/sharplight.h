@@ -434,6 +434,47 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_get_info(sharp
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_get_load_statistics(sharplight_model *model, sharplight_load_statistics **statistics,
                                                                                       char **error);
 
+/* Flags of sharplight_task_info. */
+enum {
+    SHARPLIGHT_TASK_INFO_DETECTS_LANGUAGE = 1u, /* speech recognition: detects the spoken language (sharplight_transcription_options.language may be NULL) */
+    SHARPLIGHT_TASK_INFO_REQUIRES_LANGUAGE = 2u /* speech recognition: a request must name one of `languages` */
+};
+
+/*
+ * What a loaded model offers for its task (#1494); one sharplight_free() releases it. Fields that do not apply to the task are 0 / NULL
+ * with count 0. Read only fields below struct_size.
+ */
+typedef struct sharplight_task_info {
+    uint32_t struct_size;
+    uint32_t flags;                    /* SHARPLIGHT_TASK_INFO_* */
+    const char *task;                  /* the task the model was created with (sharplight_model_options.task); "chat" for a chat model */
+    const char *model_name;            /* the model's display name; "" when unknown (and for a chat model) */
+    const char *architecture;          /* the canonical architecture id; "" for a chat model */
+    int32_t dimensions;                /* embedding size (text / image / audio / multi-vector embedding); vocabulary size of a sparse embedder */
+    int32_t sample_rate;               /* Hz of the audio the model takes or produces (speech, audio tasks) */
+    int32_t channels;                  /* channels of that audio */
+    int32_t max_sequence_length;       /* tokens per input (text tasks; the document length of a multi-vector embedder) */
+    size_t voice_count;
+    const char *const *voices;         /* speech synthesis (sharplight_speech_options.voice), voiced audio codecs */
+    size_t language_count;
+    const char *const *languages;      /* speech synthesis / recognition: the languages a request can name; none = any or not applicable */
+    size_t label_count;
+    const char *const *labels;         /* text / token / image classification and object detection labels, semantic segmentation
+                                          class names, audio separation stems */
+    size_t prompt_count;
+    const char *const *prompt_names;   /* text embedding: names for sharplight_embedding_options.prompt ... */
+    const char *const *prompts;        /* ... and the text each prepends */
+    size_t guidance_scale_count;
+    const float *guidance_scales;      /* speech synthesis: the guidance scales the model was distilled for, if any */
+} sharplight_task_info;
+
+/*
+ * What the loaded model offers for its task: TTS voices and languages, classifier labels, embedding dimensions and prompt names, sample
+ * rates, ... SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded. A chat model gives task "chat" and nothing else.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_get_task_info(sharplight_model *model, sharplight_task_info **info,
+                                                                                char **error);
+
 /* Unloads (cutting requests off) and releases the model. NULL is allowed. Destroying the engine destroys its models. */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_destroy(sharplight_model *model, char **error);
 
