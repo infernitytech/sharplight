@@ -83,6 +83,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   live test's `Progress`, #1044), or a loaded CPU gets every final after the audio ended. `LongRecordingUpdateLatency` times updates native vs re-decoding
   on `SHARPLIGHT_LONG_SPEECH` (real time, ~4 min per device; LibriSpeech test-clean parquet:
   `openslr/librispeech_asr` `refs/convert/parquet` `clean/test/0000.parquet` → `tools/make_long_librispeech.py <parquet> <out> 4 120`).
+  Parakeet Unified streams natively too (#1465), but not cache-aware: its subsampling and depthwise convolutions are not causal and its front end normalizes
+  per channel, so it runs NeMo's buffered streaming (`speech_to_text_streaming_infer_rnnt.py`, as transcribe.cpp): graph `encode_window` (the offline encoder
+  with a `row_spans` input, `ConformerEncoder.Build(b, limited: true)`), loop `FrameSpeechRecognizer.Buffered.cs` (window of left / chunk / right context
+  samples, features normalized over the window, rows past the window's whole rows not encoded = NeMo's pad mask, chunk rows decoded with the carried RNN-T
+  state, right-context rows decoded from a state snapshot for the partial text, last step padded with right-context silence). The GGUF menus
+  (`stt.parakeet.encoder.att_chunk_*_choices`) become `encoder.attention.window.*`; `UpdateInterval` picks the chunk. Offline keeps full attention.
+  Test `ParakeetUnifiedLiveTests` (text = transcribe.cpp 0.5.2 `transcribe-cli --backend cpu --stream-buf-*-ms` at three geometries; `SHARPLIGHT_SPEECH_LATENCY=1`
+  for the latency measurement). Live words go through `LiveWords` (shared by both native loops).
   Hosted `speech-recognition` models get `slots` recognizer clients (#979, `TaskKindClients.ClientCount`, footprint activations per client); uploads run on
   the least busy one without taking it (`ClientSlots.Share`); tests `HostedSpeechRecognizerApiTests`, Hosting.Tests `TaskModelClientCountTests`.
   Studio's Transcribe page has a *Live* mode over it (#960, `TranscribePageViewModel.TranscribeLiveAsync`, docs/studio.md); tests `SpeechPageTests.TranscribeLive_*`

@@ -172,6 +172,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
 
         _disposed = true;
         _stream?.Dispose();
+        _windowEncoder?.Dispose();
         _transducer?.Dispose();
         _encoder?.Dispose();
         (_features as IDisposable)?.Dispose();

@@ -38,10 +38,14 @@ internal sealed class SpeechEncoder : IDisposable
     /// <summary>Compiles the encoder component of <paramref name="model"/>.</summary>
     /// <param name="model">The loaded model.</param>
     /// <param name="output">The output to keep (<see cref="WellKnown.EncoderOutput"/>, or <see cref="WellKnown.LogitsOutput"/> of CTC models).</param>
+    /// <param name="graph">The encoder component's graph to run (<see langword="null"/>: its first, <see cref="WellKnown.EncodeGraph"/>).</param>
+    /// <param name="frameBound">The most frames a window may have (<see langword="null"/>: the component's bound).</param>
+    /// <param name="cancellationToken">Cancels the compilation.</param>
     /// <exception cref="NotSupportedException">The encoder input is not two-dimensional.</exception>
-    public SpeechEncoder(TaskModel model, string output)
+    public SpeechEncoder(TaskModel model, string output, string? graph = null, int? frameBound = null, CancellationToken cancellationToken = default)
     {
-        _encoder = model.CompileComponent(ModelComponentRoles.Encoder);
+        var bounds = frameBound is { } bound ? new Dictionary<string, long>(StringComparer.Ordinal) { [WellKnown.AudioFrameSymbol] = bound } : null;
+        _encoder = model.CompileComponent(ModelComponentRoles.Encoder, graph, bounds, dimensions: null, cancellationToken);
         try
         {
             _output = output;
@@ -176,7 +180,7 @@ internal sealed class SpeechEncoder : IDisposable
     /// <summary>The output rows of the last window, row-major [<see cref="Rows"/>, <see cref="Width"/>].</summary>
     public ReadOnlySpan<float> Output => _encoded.AsSpan(0, Rows * Width);
 
-    /// <summary>The output rows of the last window as an array segment (valid until the next <see cref="Encode"/>).</summary>
+    /// <summary>The output rows of the last window as an array segment (valid until the next <see cref="Encode(ReadOnlySpan{float}, int)"/>).</summary>
     public ArraySegment<float> OutputSegment => new(_encoded, 0, Rows * Width);
 
     /// <summary>The compiled encoder graph (diagnostics: <see cref="SpeechStageTiming"/>).</summary>
@@ -186,7 +190,17 @@ internal sealed class SpeechEncoder : IDisposable
     /// <param name="window">Channel-major features [<see cref="Channels"/>, frames].</param>
     /// <param name="frames">The window's frames: <see cref="MaxFrames"/> for fixed-window encoders, <see cref="MinFrames"/> to <see cref="MaxFrames"/> otherwise.</param>
     /// <exception cref="ArgumentOutOfRangeException">The frame count does not fit the encoder.</exception>
-    public void Encode(ReadOnlySpan<float> window, int frames)
+    public void Encode(ReadOnlySpan<float> window, int frames) => Encode(window, frames, default);
+
+    /// <summary>Encodes one window with the given attention limits.</summary>
+    /// <param name="window">Channel-major features [<see cref="Channels"/>, frames].</param>
+    /// <param name="frames">The window's frames (see <see cref="Encode(ReadOnlySpan{float}, int)"/>).</param>
+    /// <param name="spans">
+    /// The first key and key count of every output row's attention ([rows, 2]) for a graph with an <see cref="InputRole.RowSpans"/> input, or empty for the
+    /// model's own chunk limits.
+    /// </param>
+    /// <exception cref="ArgumentOutOfRangeException">The frame count does not fit the encoder.</exception>
+    public void Encode(ReadOnlySpan<float> window, int frames, ReadOnlySpan<int> spans)
     {
         if (frames > MaxFrames || frames < MinFrames || (!VariableLength && frames != MaxFrames))
         {
@@ -212,7 +226,7 @@ internal sealed class SpeechEncoder : IDisposable
 
             if (_spans is not null)
             {
-                _encoder.SetInput<int>(_spans, ChunkSpans(Rows));
+                _encoder.SetInput<int>(_spans, spans.IsEmpty ? ChunkSpans(Rows) : spans);
             }
 
             if (_prompt is not null)
@@ -232,7 +246,9 @@ internal sealed class SpeechEncoder : IDisposable
     /// <inheritdoc/>
     public void Dispose() => _encoder.Dispose();
 
-    private long RowsOf(int frames)
+    /// <summary>The output rows of a window of <paramref name="frames"/> frames.</summary>
+    /// <param name="frames">The window's frames.</param>
+    public long RowsOf(int frames)
         => _rows.IsSymbolic ? _rows.Resolve(new Dictionary<string, long> { [WellKnown.AudioFrameSymbol] = frames }) : _rows.Fixed;
 
     // Binary search for the shortest window with one row (the row count grows with the frame count).
