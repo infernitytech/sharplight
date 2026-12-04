@@ -17,13 +17,26 @@ internal sealed unsafe partial class CpuCompiledSegment
     private void LowerConv1d(Node n)
     {
         var a = n.Attributes;
-        var x = Dense(RefF32(n.Inputs[0]));
+        UnaryKind? inputActivation = null;
+        float inputScale = 1;
+        float inputBias = 0;
+        var input = n.Inputs[0];
+        if (_inputActivations.TryGetValue(n, out var act))
+        {
+            // The convolution activates the rows it reads (#1439); the activation's own output is never materialized.
+            inputActivation = ActivationKind(act.Op.Name)!.Value;
+            (inputScale, inputBias) = UnaryParameters(inputActivation.Value, act.Attributes);
+            input = act.Inputs[0];
+        }
+
+        var x = Dense(RefF32(input));
         var w = Dense(RefF32(n.Inputs[1]));
         TRef? bias = n.Inputs.Length > 2 ? Dense(RefF32(n.Inputs[2])) : null;
         var y = NewDense(n.Output);
+        var epilogue = AbsorbEpilogue(n.Output, y);
         AddStep(new Conv1dOp(x, w, bias, y, (int)a.Get("stride", 1L), (int)a.Get("pad_left", 0L), (int)a.Get("dilation", 1L), (int)a.Get("groups", 1L), a.Get("pad_mode", "zeros") == "reflect",
-            (int)a.Get("pad_right", 0L), IsStatic(n.Inputs[1])),
-            Touched(x, y, w, bias));
+            (int)a.Get("pad_right", 0L), IsStatic(n.Inputs[1]), epilogue, inputActivation, inputScale, inputBias),
+            Touched(x, y, w, bias, epilogue?.Residual));
         _refs[n.Output] = y;
     }
 

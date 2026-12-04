@@ -81,6 +81,9 @@ public partial class SpeculativeDecodingTests
     /// proposal whose smallest top-2 gap leaves room for f32 rounding; the first proposal always. The anchor-sampling DSpark drafter (#558:
     /// pending row drafting, vanilla Markov head over a reduced vocabulary, confidence head) also runs with a confidence cutoff: proposals end
     /// before the reference's first draft below it (proposals with a confidence within 0.02 of the cutoff are not compared).
+    /// <paramref name="padSteps"/> (#1437): with prompt-bearing steps padded to shape buckets the proposals stay the reference's; only the
+    /// prompt step is padded, the verification steps (a token and its drafts) keep their exact shapes. Padding them to 64 rows moved the
+    /// target features of every verified row on CUDA and flipped a DeepSeek-V4.1 drafter's proposal.
     /// </summary>
     [Theory]
     [InlineData("tiny-random-dflash-f32.gguf", false, 0f)]
@@ -111,7 +114,12 @@ public partial class SpeculativeDecodingTests
     [InlineData(Inkling2DsparkMtpDrafter, false, 0f)]
     [InlineData(Inkling2DsparkMtpDrafter, true, 0f)]
     [InlineData(Inkling2DsparkBundledDrafter, false, 0f)]
-    public async Task DflashDrafter_Proposes_ReferenceDrafts(string drafterFile, bool vulkan, float minConfidence)
+    [InlineData("tiny-random-dflash-f32.gguf", true, 0f, true)]
+    [InlineData("tiny-random-dspark-f32.gguf", true, 0f, true)]
+    [InlineData("tiny-random-dspark-dsv4-f32.gguf", true, 0f, true)]
+    [InlineData("tiny-random-dspark-dsv41-f32.gguf", true, 0f, true)]
+    [InlineData(DeepseekV41HfDrafter, true, 0f, true)]
+    public async Task DflashDrafter_Proposes_ReferenceDrafts(string drafterFile, bool vulkan, float minConfidence, bool padSteps = false)
     {
         var (target, drafter, referencePath) = DflashPaths(drafterFile);
         Assert.SkipUnless(DrafterPresent(drafter) && File.Exists(referencePath), $"{drafter} or its reference not present");
@@ -146,7 +154,16 @@ public partial class SpeculativeDecodingTests
         }
 
         var recorder = new RecordingSpeculator(speculator);
-        var outputs = await Generate(model, decoder, recorder, [.. cases.Select(c => c.Prompt)], SamplingOptions.Greedy, TestContext.Current.CancellationToken);
+        var outputs = await Generate(model, decoder, recorder, [.. cases.Select(c => c.Prompt)], SamplingOptions.Greedy, TestContext.Current.CancellationToken,
+            padSteps: padSteps);
+        if (padSteps && decoder is Llm.Serving.MultiSequenceDecoder { RecordsStepShapes: true } multi)
+        {
+            // The prompts run in one step, padded to a bucket of rows; no verification step adds pad rows.
+            int promptRows = cases.Sum(c => c.Prompt.Length);
+            Assert.True(promptRows < Llm.Serving.MultiSequenceDecoder.StepRowsBucket);
+            Assert.Equal(Llm.Serving.MultiSequenceDecoder.StepRowsBucket - promptRows, multi.PadRowsRun);
+        }
+
         int compared = 0;
         foreach (var c in cases)
         {
