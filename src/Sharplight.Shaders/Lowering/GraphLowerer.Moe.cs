@@ -758,7 +758,7 @@ internal sealed partial class GraphLowerer
         // at the matvec's bandwidth instead of through gemm_cm2's 32-row tiles.
         // The hand-written grouped MXFP4 GEMM (CUDA, many rows per expert) takes over from the skinny GEMM at nativeMinItems.
         bool nativeMoe = gemm2 && UseNativeMoeGemm(w, K, N);
-        long nativeMinItems = NativeMoeMinItems(E);
+        long nativeMinItems = NativeMoeMinItems(E, Q4zMoe(w.Type));
         long skinnyItems = nativeMoe ? Math.Min(MoeSkinnyItems(w, K), nativeMinItems - 1) : MoeSkinnyItems(w, K);
         bool skinnyMoe = gemm2 && skinnyItems > 0;
         var wide = skinnyMoe ? MoeWideTiles(w, K) : null;
@@ -786,7 +786,7 @@ internal sealed partial class GraphLowerer
             : SmallFragments && !TensorOpsMoe ? SmallFragmentMoeTile(items(b), E)
             : skinnyMoe && items(b) <= skinnyItems ? MoeSkinnyTile
             : isWide(b) ? wideTile
-            : nativeRows(b) ? NativeMoeTileRowsFor(items(b), E)
+            : nativeRows(b) ? NativeMoeTileRowsFor(items(b), E, Q4zMoe(w.Type))
             : items(b) <= 24 * E ? 32
             : !gemm2 || items(b) <= MoeTallTileMinItems * E ? 64 : 128;
         Func<Bindings, uint> tiles = b => (uint)Math.Max(1, Math.Min(items(b), items(b) / tile(b) + E));
@@ -1034,7 +1034,7 @@ internal sealed partial class GraphLowerer
                 {
                     nativeOn = true;
                     long nativeN = isDual ? dualN : N;
-                    foreach (int nativeTile in NativeMoeTiles)
+                    foreach (int nativeTile in NativeMoeTiles(Q4zMoe(w.Type)))
                     {
                         bool q4z = Q4zMoe(w.Type);
                         var (bn, stages, minBlocks, table) = NativeMoeConfig(nativeN, isDual, nativeTile, q4z);
@@ -1091,7 +1091,7 @@ internal sealed partial class GraphLowerer
                                 }
 
                                 var kernel = _compiler.CompileCuda("gemm_moe_native.cu", nativeEpilogue!, "gemm_moe_native", NativeMoeWarps * 32,
-                                    NativeMoeStageBytes(bn, isDual, q4z, nativeTile) * stages, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
+                                    NativeMoeStageBytes(bn, isDual, q4z, nativeTile) * stages + (q4z ? NativeMoeExtraShared(bn, true, false) : 0), _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
                                 bool tokenForm = token, sortedForm = sorted;
                                 var input = token ? tokenCopy! : gemmX;
                                 KernelArg[] args = sorted

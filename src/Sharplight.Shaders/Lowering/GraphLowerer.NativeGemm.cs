@@ -1095,21 +1095,28 @@ internal sealed partial class GraphLowerer
         => _opt.Has(DeviceFeatures.NativeGemmMoe) && _compiler.CompilesCuda(_opt.Target) && n % 32 == 0
            && (w.Type == ShaderTypes.MXFP4R ? k % 64 == 0 : w.Type == DataType.Q4Z_G128 && k % 128 == 0 && DiagnosticSwitches.NativeMoeQ4z)
            && DiagnosticSwitches.MoeSortedHalfActivations
-           && _opt.MaxSharedMemory >= NativeMoeStageBytes(256, true, Q4zMoe(w.Type)) * 3 + NativeMoeStaticSharedFor(Q4zMoe(w.Type));
+           && _opt.MaxSharedMemory >= NativeMoeStageBytes(256, true, Q4zMoe(w.Type)) * 3 + NativeMoeExtraShared(256, Q4zMoe(w.Type), true);
 
     /// <summary>True for the expert weight type <c>gemm_moe_native.cu</c> runs as Q4Z_G128 (<c>NM_FMT</c> 62), false for MXFP4R.</summary>
     private static bool Q4zMoe(DataType type) => type == DataType.Q4Z_G128;
 
-    /// <summary>Static shared memory of <c>gemm_moe_native.cu</c>: MXFP4R's E8M0 factor table, none for Q4Z_G128.</summary>
-    private static int NativeMoeStaticSharedFor(bool q4z) => q4z ? 0 : NativeMoeStaticShared;
+    /// <summary>
+    /// Shared memory of <c>gemm_moe_native.cu</c> besides its stages for tiles of <paramref name="columns"/> weight rows: MXFP4R's E8M0
+    /// factor table (static, when <paramref name="table"/>), Q4Z_G128's two-slot ring of d / z words (dynamic, after the stages).
+    /// </summary>
+    private static int NativeMoeExtraShared(int columns, bool q4z, bool table) => q4z ? 2 * columns * 4 : table ? NativeMoeStaticShared : 0;
 
     /// <summary>
     /// Routed items (token, slot) from which the hand-written grouped MXFP4 GEMM serves a step of <paramref name="experts"/> experts:
     /// <see cref="NativeMoeDecodeMinItemsPerExpert"/> rows per expert on average (the expert-grouped skinny GEMM serves fewer), or <c>SHARPLIGHT_NATIVE_MOE_MIN_ROWS</c> per
     /// expert. RTX PRO 4500, gpt-oss-20b mixed serving steps (64 decode rows plus a prompt, GPU ms): 171 rows 33.7 → 25.8, 256 rows
     /// 40.2 → 29.6, 512 rows 58.2 → 45.6, 2048 rows 172.2 → 147.0 against gemm_cm2.
+    /// Q4Z_G128 experts (<paramref name="q4z"/>, #1447) take every step above the per-item matvec range: RTX 4090, Qwen3-30B-A3B expert
+    /// shapes (128 experts, 8 slots, uniform routing; gate / up + down, µs): 8 tokens 145 + 61 (skinny) → 103 + 66, 12 tokens 177 + 75
+    /// → 127 + 73.
     /// </summary>
-    private static long NativeMoeMinItems(long experts) => (DiagnosticSwitches.NativeMoeMinRows ?? NativeMoeDecodeMinItemsPerExpert) * experts;
+    private static long NativeMoeMinItems(long experts, bool q4z)
+        => (DiagnosticSwitches.NativeMoeMinRows ?? (q4z ? 0 : NativeMoeDecodeMinItemsPerExpert)) * experts;
 
     /// <summary>
     /// Routed items per expert from which the hand-written grouped MXFP4 GEMM takes a step over from the expert-grouped skinny GEMM
@@ -1123,14 +1130,14 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Bytes of one stage of <c>gemm_moe_native.cu</c>: activation rows, codes and scales of its weight rows (<paramref name="q4z"/>:
-    /// Q4Z_G128's 32 code bytes and d / z word per row).
+    /// Q4Z_G128's 32 code bytes per row; its d / z words are in <see cref="NativeMoeExtraShared"/>).
     /// </summary>
     private static int NativeMoeStageBytes(int columns, bool dual, bool q4z, int tileRows = NativeMoeTileRows)
-        => tileRows * 128 + 2 * columns * 16 + (q4z ? columns * 4 : 2 * (dual ? 2 : 1) * (dual ? columns / 2 : columns) / 16 * 16);
+        => tileRows * 128 + 2 * columns * 16 + (q4z ? 0 : 2 * (dual ? 2 : 1) * (dual ? columns / 2 : columns) / 16 * 16);
 
     /// <summary>The stages of <c>gemm_moe_native.cu</c> that fit the device's shared memory (<see cref="NativeMoeStages"/> or 3).</summary>
     private int NativeMoeStagesFor(int columns, bool dual, bool q4z, int tileRows = NativeMoeTileRows)
-        => _opt.MaxSharedMemory >= NativeMoeStageBytes(columns, dual, q4z, tileRows) * NativeMoeStages + NativeMoeStaticSharedFor(q4z) ? NativeMoeStages : 3;
+        => _opt.MaxSharedMemory >= NativeMoeStageBytes(columns, dual, q4z, tileRows) * NativeMoeStages + NativeMoeExtraShared(columns, q4z, true) ? NativeMoeStages : 3;
 
     /// <summary>
     /// Routed items per expert up to which the hand-written grouped MXFP4 GEMM runs <see cref="NativeMoeShortTileRows"/>-row routing
@@ -1153,26 +1160,38 @@ internal sealed partial class GraphLowerer
     /// <summary>Token rows of the decode routing tiles of <c>gemm_moe_native.cu</c> (see <see cref="NativeMoeDecodeItemsPerExpert"/>).</summary>
     private const int NativeMoeDecodeTileRows = 32;
 
-    /// <summary>The routing tile rows the hand-written grouped MXFP4 GEMM is compiled for: the decode and short tiles when they are on, and the full one.</summary>
-    private static int[] NativeMoeTiles
-        => (DiagnosticSwitches.NativeMoeShortItems ?? NativeMoeShortItemsPerExpert) > 0
-            ? [NativeMoeDecodeTileRows, NativeMoeShortTileRows, NativeMoeTileRows]
-            : [NativeMoeTileRows];
+    /// <summary>
+    /// The routing tile rows the hand-written grouped GEMM is compiled for: the decode and short tiles when they are on, and the full one
+    /// where steps reach it (Q4Z_G128, <paramref name="q4z"/>: not by default, see <see cref="NativeMoeShortItems"/>).
+    /// </summary>
+    private static int[] NativeMoeTiles(bool q4z)
+        => NativeMoeShortItems(q4z) is var shortItems && shortItems <= 0 ? [NativeMoeTileRows]
+            : shortItems == long.MaxValue ? [NativeMoeDecodeTileRows, NativeMoeShortTileRows]
+            : [NativeMoeDecodeTileRows, NativeMoeShortTileRows, NativeMoeTileRows];
+
+    /// <summary>
+    /// Routed items per expert up to which the hand-written grouped GEMM runs short tiles (<see cref="NativeMoeShortItemsPerExpert"/>,
+    /// <c>SHARPLIGHT_NATIVE_MOE_SHORT</c>). Q4Z_G128 experts (<paramref name="q4z"/>) keep them at every size (<see cref="long.MaxValue"/>):
+    /// the 128-row dual tile needs 255 registers per thread, so it runs one block (8 warps) per SM, where the 64-row tile runs two.
+    /// RTX 4090, Qwen3-30B-A3B expert shapes (uniform routing, gate / up + down, µs): 512 tokens 398 + 223 → 339 + 224, 1,024 tokens
+    /// 592 + 329 → 518 + 354, 2,048 tokens 1,024 + 573 → 856 + 601.
+    /// </summary>
+    private static long NativeMoeShortItems(bool q4z) => DiagnosticSwitches.NativeMoeShortItems ?? (q4z ? long.MaxValue : NativeMoeShortItemsPerExpert);
 
     /// <summary>
     /// Routing tile rows of the hand-written grouped MXFP4 GEMM for a step of <paramref name="items"/> routed items over
     /// <paramref name="experts"/> experts: <see cref="NativeMoeDecodeTileRows"/> up to <see cref="NativeMoeDecodeItemsPerExpert"/> items per
-    /// expert, <see cref="NativeMoeShortTileRows"/> up to <see cref="NativeMoeShortItemsPerExpert"/>, else <see cref="NativeMoeTileRows"/>.
+    /// expert, <see cref="NativeMoeShortTileRows"/> up to <see cref="NativeMoeShortItems"/>, else <see cref="NativeMoeTileRows"/>.
     /// </summary>
-    private static int NativeMoeTileRowsFor(long items, long experts)
+    private static int NativeMoeTileRowsFor(long items, long experts, bool q4z)
     {
-        long shortItems = DiagnosticSwitches.NativeMoeShortItems ?? NativeMoeShortItemsPerExpert;
+        long shortItems = NativeMoeShortItems(q4z);
         if (shortItems > 0 && items <= Math.Min(shortItems, NativeMoeDecodeItemsPerExpert) * experts)
         {
             return NativeMoeDecodeTileRows;
         }
 
-        return items <= shortItems * experts ? NativeMoeShortTileRows : NativeMoeTileRows;
+        return shortItems == long.MaxValue || items <= shortItems * experts ? NativeMoeShortTileRows : NativeMoeTileRows;
     }
 
     /// <summary>
@@ -1188,7 +1207,8 @@ internal sealed partial class GraphLowerer
     {
         int columns = DiagnosticSwitches.NativeMoeColumns ?? NativeMoeTileColumns(n, dual);
         bool TwoFit(int width, int stages = 3, int staticShared = NativeMoeStaticShared)
-            => 2 * (NativeMoeStageBytes(width, dual, q4z, tileRows) * (long)stages + (q4z ? 0 : staticShared) + 1024) <= _opt.MaxSharedMemory + 1024;
+            => 2 * (NativeMoeStageBytes(width, dual, q4z, tileRows) * (long)stages + (q4z ? NativeMoeExtraShared(width, true, false) : staticShared) + 1024)
+               <= _opt.MaxSharedMemory + 1024;
         if (tileRows < NativeMoeTileRows && DiagnosticSwitches.NativeMoeBlocks != 1)
         {
             // Decode tiles: dual tiles of 128 weight rows (twice the blocks: the step reads few weights per expert) and a fourth stage.

@@ -89,9 +89,15 @@
 // software power cap at 130-150 W and ~20 % slower (RTX PRO 4500, section 97 of docs/benchmarks.md).
 #define NM_A_BYTES (NM_BM * 128)
 #define NM_C_BYTES (2 * NM_BN * 16)
-// Q4Z_G128: the stage's codes as MXFP4R's (nm_cpos), then one d / z word per weight row.
+// Q4Z_G128: the stage's codes as MXFP4R's (nm_cpos); the d / z words of the weight rows change every other K step, so they have
+// a ring of their own after the stages (NM_H_BYTES): slot g % 2 for group g, copied with the group's first K step. With at most four
+// stages the copies of group g + 2 start after the last decode of group g (the first half of step 2g + 1, before its barrier).
 #if NM_Q4Z
-#define NM_S_BYTES (NM_BN * 4)
+#define NM_S_BYTES 0
+#define NM_H_BYTES (2 * NM_BN * 4)
+#if NM_STAGES > 4
+#error "gemm_moe_native: Q4Z_G128's d / z ring needs at most four stages"
+#endif
 #else
 #define NM_S_BYTES (2 * NM_MATS * (NM_BOUT / 16) * 16)
 #endif
@@ -453,6 +459,7 @@ extern "C" __global__ void __launch_bounds__(NM_THREADS, NM_MINB) gemm_moe_nativ
 #if NM_Q4Z
         // K step kb: half kb % 2 of group kb / 2 (block bytes 4 + 32 (kb % 2) ..), the group's d / z word at its start.
         const nm_u32 group = (kb >> 1) * 68u, koff = group + (kb & 1u) * 32u;
+        const nm_u32 hbase = (nm_u32)__cvta_generic_to_shared(smem + NM_STAGES * NM_STAGE_BYTES) + ((kb >> 1) & 1u) * (NM_BN * 4);
 #pragma unroll
         for (nm_u32 i = 0; i < NM_Q_PER; i++)
         {
@@ -465,9 +472,9 @@ extern "C" __global__ void __launch_bounds__(NM_THREADS, NM_MINB) gemm_moe_nativ
 #pragma unroll
         for (nm_u32 i = 0; i < NM_H_PER; i++)
         {
-            if (hLive[i])
+            if (hLive[i] && (kb & 1u) == 0)
             {
-                nm_cp4w(base + NM_A_BYTES + NM_C_BYTES + (tid + i * NM_THREADS) * 4, hSrc[i] + group);
+                nm_cp4w(hbase + (tid + i * NM_THREADS) * 4, hSrc[i] + group);
             }
         }
 #else
@@ -523,7 +530,8 @@ extern "C" __global__ void __launch_bounds__(NM_THREADS, NM_MINB) gemm_moe_nativ
 
     // Unit j of the B fragments of 32-value block b of stage s (two 16-value chunks of 8 weight rows), decoded once for all the
     // warp's row fragments.
-    auto decodeUnit = [&](nm_u32 s, nm_u32 b, int j, nm_u32 (&bf)[NM_FN][4]) {
+    // kb: the K step (Q4Z_G128: its group's slot of the d / z ring).
+    auto decodeUnit = [&](nm_u32 s, nm_u32 kb, nm_u32 b, int j, nm_u32 (&bf)[NM_FN][4]) {
         const nm_u32 sc = smem0 + s * NM_STAGE_BYTES + NM_A_BYTES, ss = sc + NM_C_BYTES;
         nm_u32 row = wn * NM_TN + j * 8 + g;
         uint4 raw = nm_lds128(sc + nm_cpos(row, b));
@@ -531,7 +539,7 @@ extern "C" __global__ void __launch_bounds__(NM_THREADS, NM_MINB) gemm_moe_nativ
 #if NM_Q4Z
         // The row's d (low half) and z (high half): d in both halves, 1024 + z in both halves (exact: z is an integer code).
         nm_u32 d2, z2;
-        nm_halves(nm_lds32(ss + row * 4), d2, z2);
+        nm_halves(nm_lds32(smem0 + NM_STAGES * NM_STAGE_BYTES + ((kb >> 1) & 1u) * (NM_BN * 4) + row * 4), d2, z2);
         const nm_u32 off = nm_hadd2(z2, 0x64006400u);
         // Code bytes 2c, 2c + 1 (and 2c + 8, 2c + 9) into the low bytes of the two halves; the low nibbles are the first 16-value
         // chunk, the high ones the second. Each nibble q becomes the half 1024 + q.
@@ -572,11 +580,11 @@ extern "C" __global__ void __launch_bounds__(NM_THREADS, NM_MINB) gemm_moe_nativ
         }
 #endif
     };
-    auto decode = [&](nm_u32 s, nm_u32 b, nm_u32 (&bf)[NM_FN][4]) {
+    auto decode = [&](nm_u32 s, nm_u32 kb, nm_u32 b, nm_u32 (&bf)[NM_FN][4]) {
 #pragma unroll
         for (int j = 0; j < NM_FN; j++)
         {
-            decodeUnit(s, b, j, bf);
+            decodeUnit(s, kb, b, j, bf);
         }
     };
     // The MMAs of 32-value block b of stage s with its decoded B fragments for the warp's F live row fragments (F = 0: the decode
@@ -606,11 +614,11 @@ extern "C" __global__ void __launch_bounds__(NM_THREADS, NM_MINB) gemm_moe_nativ
         asm volatile("cp.async.wait_group %0;\n" :: "n"(NM_STAGES - 3));
         __syncthreads();
         nm_u32 bf0[NM_FN][4], bf1[NM_FN][4];
-        decode(0, 0, bf0);
+        decode(0, 0, 0, bf0);
         for (nm_u32 kb = 0; kb < nk; kb++)
         {
             const nm_u32 cur = kb % NM_STAGES;
-            mmas(f, cur, 0, bf0, [&](int j) { decodeUnit(cur, 1, j, bf1); });
+            mmas(f, cur, 0, bf0, [&](int j) { decodeUnit(cur, kb, 1, j, bf1); });
             // Stage kb + 1 complete (own copies, then every thread's) before its decode; the slot of stage kb - 1 is free for
             // the copies of stage kb + NM_STAGES - 1.
             asm volatile("cp.async.wait_group %0;\n" :: "n"(NM_STAGES - 3));
@@ -623,7 +631,7 @@ extern "C" __global__ void __launch_bounds__(NM_THREADS, NM_MINB) gemm_moe_nativ
             asm volatile("cp.async.commit_group;\n" ::);
             const nm_u32 nextStage = (kb + 1) % NM_STAGES;
             const bool more = kb + 1 < nk;
-            mmas(f, cur, 1, bf1, [&](int j) { if (more) { decodeUnit(nextStage, 0, j, bf0); } });
+            mmas(f, cur, 1, bf1, [&](int j) { if (more) { decodeUnit(nextStage, kb + 1, 0, j, bf0); } });
         }
     };
     switch (liveFrags)
