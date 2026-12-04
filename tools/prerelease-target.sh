@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Picks the feeds and the package versions of a prerelease.yml run (#1061, #1261, docs/releasing.md "Prerelease feed"), and of
 # c-api.yml's Sharplight.Native alpha (#1265: its green push runs of main call it as EVENT_NAME=workflow_run, with NUGET_INDEX of
-# sharplight.native).
+# sharplight.native; the recheck of that alpha runs in prerelease.yml's job nuget-org-relay since #1386).
 #
 #   workflow_run (a green CI push run of main)  → GitHub Packages, nbgv's NuGetPackageVersion (0.6.323-alpha.g70c95c69fc), and
 #                                                 also nuget.org as 0.6.0-alpha.<height> when the daily alpha is due (below)
@@ -19,7 +19,7 @@
 #
 # Usage:
 #   tools/prerelease-target.sh            pick the target (job pack)
-#   tools/prerelease-target.sh recheck    right before the nuget.org push (job publish-nuget-org): is NUGET_VERSION still due?
+#   tools/prerelease-target.sh recheck    right before the nuget.org push (jobs publish-nuget-org / nuget-org-relay): is NUGET_VERSION still due?
 #                                         Another run may have published since this one's pack job decided; nuget.org lists a push
 #                                         only minutes later, so RECENT_PUBLICATION (non-empty: the job URL of another run's
 #                                         successful push in the last NUGET_MIN_AGE_HOURS, from the GitHub API) also means "not due"

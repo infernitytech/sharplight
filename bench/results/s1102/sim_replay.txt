@@ -1,0 +1,12 @@
+$ zcat trace_d_ranks8.txt.gz > t.txt; python3 bench/expert_cache_sim.py t.txt --fractions 0.054 --predict 0,3,5,8 --read-time 0.25,0.55,1.1
+3807 layer accesses, 58 layers, 14768 experts; predictions 1767 1 ahead: 62.8 % selected; rates over accesses 58..
+read time 0.25 per expert, latency 0.0: cached | none: time / waits / misses / reads | 0: time / waits / misses / reads | 3: time / waits / misses / reads | 5: time / waits / misses / reads | 8: time / waits / misses / reads
+5 % | 2.17 / 1.17 / 66.7 / 66.7 % | 2.17 / 1.17 / 66.7 / 66.7 % | 2.03 / 1.03 / 58.6 / 70.5 % | 1.94 / 0.94 / 52.8 / 74.4 % | 2.01 / 1.01 / 45.6 / 83.5 %
+read time 0.55 per expert, latency 0.0: cached | none: time / waits / misses / reads | 0: time / waits / misses / reads | 3: time / waits / misses / reads | 5: time / waits / misses / reads | 8: time / waits / misses / reads
+5 % | 3.57 / 2.57 / 66.7 / 66.7 % | 3.57 / 2.57 / 66.7 / 66.7 % | 3.35 / 2.35 / 58.6 / 70.5 % | 3.42 / 2.42 / 52.8 / 74.4 % | 3.75 / 2.75 / 45.6 / 83.5 %
+read time 1.1 per expert, latency 0.0: cached | none: time / waits / misses / reads | 0: time / waits / misses / reads | 3: time / waits / misses / reads | 5: time / waits / misses / reads | 8: time / waits / misses / reads
+5 % | 6.14 / 5.14 / 66.7 / 66.7 % | 6.14 / 5.14 / 66.7 / 66.7 % | 6.01 / 5.01 / 58.6 / 70.5 % | 6.27 / 5.27 / 52.8 / 74.4 % | 6.96 / 5.96 / 45.6 / 83.5 %
+
+$ ... --read-time 1.1 --read-latency 0.13
+read time 1.1 per expert, latency 0.13: cached | none: time / waits / misses / reads | 0: time / waits / misses / reads | 3: time / waits / misses / reads | 5: time / waits / misses / reads | 8: time / waits / misses / reads
+5 % | 6.26 / 5.26 / 66.7 / 66.7 % | 6.26 / 5.26 / 66.7 / 66.7 % | 6.09 / 5.09 / 58.6 / 70.5 % | 6.34 / 5.34 / 52.8 / 74.4 % | 7.03 / 6.03 / 45.6 / 83.5 %
