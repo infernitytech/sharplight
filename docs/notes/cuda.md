@@ -311,3 +311,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   otherwise every compilation after a model's first sees less available memory and a placement at the edge moves a layer to the
   fallback (Mistral Small 4 119B Q4_K_M: first decoder 53 GPU groups, later ones 52, logits differ). Unmeasured: events, page-locked
   staging mappings (~8 MiB stayed on that model). Debugging a "first run differs" report: compare `Plan.Describe()` of the decoders first.
+
+- Residual add in the GEMM's store (#1149, docs/benchmarks/1149.md, `GraphLowerer.ResidualGemm.cs`): a `fused[Add]+RmsNorm` whose Add sums a
+  weight matmul's product (read nowhere else) and the f32 residual stream takes the matmul as its `MatMulHead` (`FoldResidualMatMuls`, after
+  `FoldMatMulEpilogues`; f16 / bf16 weights with `native_gemm_f16`, block-scaled E4M3 with `native_gemm_fp8`). `LowerMatMul(..., residualNorm: true)`
+  gives the Add only to the prompt GEMMs (`H_RES` of `gemm_f16_native.cu` from `LibraryGemmMinRows`, `F8N_RES` of the FP8 prompt tiles
+  above 64 rows incl. `gemm_fp8_tma.cu` and stream-K; not the decode forms nor the generic skinny / split-K epilogues: at decode sizes the
+  residual read cost the GEMM 2-3 µs and the norm saved nothing) and returns the steps none applied it; the norm stays **one** launch with a stored form (`RowNormStoredForm`: reads the Add's output, loads neither operand, skips its
+  pass-1 store) for the other steps — never emit a second row-norm launch for the same norm output: its copies (`_fp8Copies`, `_halfCopies`, ...)
+  are registered by the first `EmitRowNormKernel` only. Bit-identical (`__fadd_rn`, the same f32 add; `ResidualGemmTests.SwitchChangesNoBit`).
+  In-place (y may be res): load a fragment row's residuals before any of its stores, or every load waits behind the previous store (+3x the
+  cost); an L2 prefetch of the tile's residual at tile start did not help (f16) or hurt (FP8). `SHARPLIGHT_RESIDUAL_GEMM=0` off.

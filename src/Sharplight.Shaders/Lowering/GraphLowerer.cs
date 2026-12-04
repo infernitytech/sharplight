@@ -448,6 +448,11 @@ internal sealed partial class GraphLowerer
             LowerConv2d(conv, new ConvEpilogue(unit.Fused!, unit.FusedOutputs![0]));
             FreeTemps();
         }
+        else if (unit is { MatMulHead: not null, NormTail: not null })
+        {
+            LowerResidualMatMul(unit);
+            FreeTemps();
+        }
         else if (unit.MatMulHead is { } matmulHead)
         {
             LowerMatMulEpilogue(matmulHead, new MatMulEpilogue(unit.Fused!, unit.FusedOutputs![0]));

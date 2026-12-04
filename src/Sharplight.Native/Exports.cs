@@ -263,7 +263,7 @@ internal static unsafe partial class Exports
         return Guard(error, result, "result", () =>
         {
             var read = ReadChatRequest(request);
-            var chat = NativeChat.Build(read, warmUp: false);
+            var chat = NativeChat.Build(read, *(uint*)request, warmUp: false);
             var sink = read.OnText == null ? null : new TextSink(read.OnText, read.UserData);
             var cancellation = Cancellation(read.Cancellation);
             OnModel(model, (e, m) => *result = e.OnChat(m, cancellation, (service, token) => NativeChat.Run(service, chat, sink, token)));
@@ -276,7 +276,7 @@ internal static unsafe partial class Exports
         return Guard(error, result, "result", () =>
         {
             var read = ReadChatRequest(prefix);
-            var chat = NativeChat.Build(read, warmUp: true);
+            var chat = NativeChat.Build(read, *(uint*)prefix, warmUp: true);
             var cancellation = Cancellation(read.Cancellation);
             OnModel(model, (e, m) => *result = e.OnChat(m, cancellation, (service, token) => NativeChat.WarmUp(service, chat, token)));
         });
@@ -411,7 +411,7 @@ internal static unsafe partial class Exports
     private const uint TranscribeFlags = TranscribeTranslate;
 
     /// <summary>Checks and copies <paramref name="frames"/> frames of interleaved samples (a push, a whole recording).</summary>
-    private static float[] ReadAudio(float* samples, nuint frames, uint sampleRate, uint channels)
+    internal static float[] ReadAudio(float* samples, nuint frames, uint sampleRate, uint channels)
     {
         if (sampleRate is < MinSampleRate or > MaxSampleRate)
         {
