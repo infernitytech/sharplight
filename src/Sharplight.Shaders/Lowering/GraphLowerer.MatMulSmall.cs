@@ -7,7 +7,8 @@ namespace Sharplight.Shaders.Lowering;
 /// <summary>
 /// Weight matmuls on 8x8 subgroup matrices (<see cref="Runtime.DeviceFeatures.MatrixF16Small"/>, Metal simdgroup_matrix): the
 /// <c>gemm_sg</c> tile (128 tokens x 32 rows or 64 x 64, see <see cref="SmallMatrixTiles"/>), split over K when the grid would leave
-/// most of the GPU idle (partials into the split-K scratch, then <c>splitk_reduce</c>). It reads the shared f16 copy of x the tensor-core GEMMs read (row-ranged unless
+/// most of the GPU idle (partials into the split-K scratch, then <c>splitk_reduce</c> or, see <see cref="GraphLowerer.SmallMatrixSplitKFusedUsable"/>,
+/// the reduction in the last workgroup of each tile). It reads the shared f16 copy of x the tensor-core GEMMs read (row-ranged unless
 /// <c>SHARPLIGHT_F16_RANGE=0</c>, so activations beyond f16's range stay finite; #312). With tensor operations
 /// (<see cref="Runtime.DeviceFeatures.MatrixTensorOps"/>) a 64 x 128 tile multiplies on Metal 4 <c>matmul2d</c> (<c>GEMM_TM</c>).
 /// </summary>
@@ -67,9 +68,16 @@ internal sealed partial class GraphLowerer
     private const int SmallMatrixMaxSplit = 8;
     private const long SmallMatrixMinSteps = 4;
 
-    private CompiledKernel SmallMatrixKernel(MatMulPlan p, int split, SmallMatrixTile tile)
+    private CompiledKernel SmallMatrixKernel(MatMulPlan p, int split, SmallMatrixTile tile, bool fused = false)
     {
         var macros = new Dictionary<string, string>(p.Macros) { ["GEMM_SPLITK"] = split.ToString(CultureInfo.InvariantCulture) };
+        if (fused)
+        {
+            macros["SPLITK"] = split.ToString(CultureInfo.InvariantCulture);
+            macros["SPLITK_FUSED"] = "1";
+            AddCrossWorkgroupMacros(macros);
+        }
+
         if (TensorOpsGemm)
         {
             macros["GEMM_TM"] = DiagnosticSwitches.TensorOpsGemmForm.ToString(CultureInfo.InvariantCulture);
@@ -135,6 +143,20 @@ internal sealed partial class GraphLowerer
     /// simdgroup-matrix products there, #717); <c>SHARPLIGHT_GEMM_TM=0</c> keeps the simdgroup matrices.
     /// </summary>
     private bool TensorOpsGemm => DiagnosticSwitches.TensorOpsGemm && _opt.Has(Runtime.DeviceFeatures.MatrixTensorOps);
+
+    /// <summary>
+    /// True when the split-K <c>gemm_sg</c> reduces in the last workgroup of each output tile (splitk.slang <c>SPLITK_FINISH</c>, #1436)
+    /// instead of a <c>splitk_reduce</c> launch: Metal with <see cref="Runtime.DeviceFeatures.CoherentDeviceMemory"/> (the partials cross
+    /// threadgroups as <c>coherent(device)</c> scalar stores handed off with device-scope fences), bit-identical to the separate reduction.
+    /// By default only on the simdgroup-matrix form (M1-M4, or <c>SHARPLIGHT_GEMM_TM=0</c>): on the M6 it made 32-128-row prompt steps
+    /// 0.4-1.7 % faster there, but 0.2-4 % slower on the tensor-operation form (128 x 64 tiles, whose tensor store becomes coherent scalar
+    /// stores and whose last workgroup reduces twice the elements; docs/benchmarks/1436.md). <c>SHARPLIGHT_GEMM_SG_SPLITK_FUSED=1|0</c>
+    /// forces it on (not tensor-operation form 1, which has no per-element store) or off.
+    /// </summary>
+    private bool SmallMatrixSplitKFusedUsable
+        => _opt.Target == ShaderTarget.Metal && _opt.Has(Runtime.DeviceFeatures.CoherentDeviceMemory)
+           && (DiagnosticSwitches.SmallMatrixSplitKFused ?? !TensorOpsGemm)
+           && !(TensorOpsGemm && DiagnosticSwitches.TensorOpsGemmForm == 1);
 
     private static Grid SmallMatrixGrid(MatMulPlan p, Bindings b, uint split, SmallMatrixTile tile)
         => new(Grid.Div(p.N, tile.Columns), Grid.Div(p.RowCount(b), tile.Rows), split);
@@ -229,7 +251,8 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Split-K <c>gemm_sg</c> reading <paramref name="activations"/> (the f16 copy of <see cref="EmitSmallMatrixMatMul"/>): partial sums
-    /// into the split-K scratch, then <c>splitk_reduce</c>, which also undoes a row-ranged copy's row scales.
+    /// into the split-K scratch, then <c>splitk_reduce</c> (or the fused reduction, <see cref="SmallMatrixSplitKFusedUsable"/>), which
+    /// also undoes a row-ranged copy's row scales.
     /// </summary>
     private void EmitSmallMatrixSplitKMatMul(MatMulPlan p, TensorRef activations)
     {
@@ -254,6 +277,20 @@ internal sealed partial class GraphLowerer
 
         var scratch = SplitScratch(scratchBytes);
         var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
+        if (SmallMatrixSplitKFusedUsable)
+        {
+            // One launch: the last workgroup of each output tile reduces the slices (splitk.slang, same slice order as splitk_reduce).
+            long tiles = splits.Max(v => Grid.Div(n, v.Tile.Columns) * Grid.Div(rowsMax, v.Tile.Rows));
+            var arrivals = SplitArrivals(tiles);
+            Emit($"{MatMulLabel(p)} split-k", [p.Node],
+                [.. splits.OrderBy(v => v.Split).ThenBy(v => v.Tile.Rows).Select(v => new KernelVariant(
+                    b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == v.Split && SmallMatrixTileFor(p.RowCount(b)) == v.Tile,
+                    SmallMatrixKernel(p, v.Split, v.Tile, fused: true), b => SmallMatrixGrid(p, b, (uint)v.Split, v.Tile)))],
+                [Pointer(activations), Pointer(p.W), new PointerArg(scratch, 0), Pointer(p.Y), Pointer(arrivals), TokenArg(p.X, p.RowsPerLead)],
+                [activations, p.W], [partial, p.Y, arrivals]);
+            return;
+        }
+
         Emit($"{MatMulLabel(p)} split-k", [p.Node],
             [.. splits.OrderBy(v => v.Split).ThenBy(v => v.Tile.Rows).Select(v => new KernelVariant(
                 b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == v.Split && SmallMatrixTileFor(p.RowCount(b)) == v.Tile,
