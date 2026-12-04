@@ -197,6 +197,48 @@ Where it runs:
   - The big suites (Families, Vision, Speech, ImageGeneration) run in a `MemoryMax=24G` scope, which the CPU device reports as its total memory: models larger than that don't place on the CPU, and the Pixtral-12B CPU case (23.1 GiB of BF16 weights) skips with the memory figures (#1129).
   - The FIEMAP test only runs where the scratch dir is a real filesystem: agent sessions use the tmpfs `/tmp`.
 
+  **Provisioning `~/models` for the cpu class (#1130, 2026-12-04; follow-up #1539).** Took about 120 GB, mostly anonymous Hub
+  downloads at ~11 MB/s: the stored HF token is expired, so set `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`; `HF_HUB_DISABLE_XET=1` if xet
+  stalls. Use `snapshot_download(..., local_dir=<~/models path>, allow_patterns=[...])`.
+  Effect in CPU-only re-runs (GPUs hidden):
+
+  | suite | before (pass / skip) | after (pass / fail / skip) |
+  |---|---|---|
+  | Audio | 6 / 37 | 43 / 0 / 0 |
+  | AudioModels | 5 / 140 | 70 / 5 / 70 |
+  | TextToSpeech | 50 / 337 | 175 / 0 / 232 |
+  | ImageGeneration | 91 / 675 | 271 / 3 / 492 |
+  | Embeddings, Speech, Families, Import.HuggingFace, Serving, TimeSeries | see #1130's summary | |
+
+  Most of the remaining skips are Vulkan / CUDA / Metal rows, the gated repos and the checkpoints over ~8 GB.
+  - Artifact store first: `mgent artifact ls models/`, then `tar tzf` before extracting, because the tarballs don't share one
+    layout. Extract with `--skip-old-files`. The tiny image-generation sets (issue-18, 721, 765, 784, 841, 842), tiny speech / TTS sets
+    (961, 1028, 1043, 930, 1042, 737, 739, 821), the audio references (`refs/audio-models-refs-issue-17` and 862-865, 732) and the tiny
+    dspark / zaya1 / exl3 / quant sets all come from there.
+  - Generators, run on CPU (`CUDA_VISIBLE_DEVICES=`) from `~/venvs/diffusers-cuda`, which needed `peft gguf torchvision` added:
+    - `tools/make-tiny-{wan,chroma,krea2,qwen-image,qwen-image21,qwen-image-edit,ltx,mochi,hunyuan-video,lora,lycoris,cogvideox-extras}.py`
+      take the real tokenizer / processor folders, downloaded alone (e.g. `Wan-AI/Wan2.1-T2V-1.3B-Diffusers` `tokenizer/*`).
+    - `make-tiny-stable-audio.py` needs a t5-base tokenizer saved with `model_max_length=512`.
+    - `make-tiny-stable-audio-3.py` reads `--tokenizer <stable-audio-3-small-music-base>/t5gemma-b-b-ul2`, because the Google repo is gated.
+    - Audio references: `tools/audio-reference/*.py`.
+    - Moirai references: a `~/venvs/uni2ts` venv. moirai-moe-1.0-R-base takes about 2 h, and MoiraiTests runs 25-38 min.
+  - Extra venvs that reference tools need: `~/venvs/{qwen3tts,chatterbox,xtts,f5tts,tts-voxcpm,uni2ts,quant}`. Run reference
+    tools with `python -I` from `/`: a stray `/tmp/dis.py` shadows the stdlib.
+  - `gguf/quant-test/qwen3-0.6b-*.gguf`: made with llama-quantize b11177 (`--pure --imatrix`). The IQ1_S / IQ1_M pair needs the fixture's own
+    calibration (#1539) and is not provisioned.
+  - Audio suite: `libsharplight_audio.so` is built locally and named by `SHARPLIGHT_AUDIO_LIBRARY` in `~/.config/sharplight/nightly.env`:
+    `ZIG=$(bash native/sharplight_audio/install-zig.sh /tmp/audio_zig | tail -1) SLA_OUT=/tmp/audio_native bash native/sharplight_audio/build.sh linux-x64`,
+    then copy it to `~/models/native-audio/`.
+  - Left out:
+    - Gated: stable-audio-open-1.0, cohere-transcribe-03-2026, gemma-2/3, pocket-tts (#739).
+    - Over ~8 GB: Voxtral 3B / 4B, Qwen2.5-Omni-3B, VibeVoice-ASR / 1.5B, Dia, CSM, orpheus, musicgen-medium / large, stable-audio-3-medium,
+      ace-step15, ColPali / ColQwen, Wan 14B / FLUX-dev / SD3 real checkpoints.
+    - No generator: kokoro-ref, snac-ref, orpheus-ref.
+    - SD 1.5 single files: the Hub ran at 1-2 MB/s.
+  - Memory: these suites now load multi-GB models. Peak RSS per test class on fedora-ws: MusicGenTests 20.8 GB, MoshiTests 22.5,
+    Qwen3TtsGgufTests 18.0, MiniCpmoTtsTests 12.2. With the default parallelism a whole run passed 24 GB and the kernel OOM-killed
+    it. So run.py has AudioModels and TextToSpeech in `BIG_SUITES` (24 GB scope) and in `SERIAL_SUITES` (`-maxThreads 1`).
+
 - **Mac-mini (M6, 16 GB), `metal`** (a board issue for the first run, #1241; the `com.sharplight.nightly.metal` launchd agent since
   #1366, installed 2026-12-04, first timer night 2026-12-05). Clone `~/sharplight-nightly/repo`, work folder `~/scratch/nightly/metal`
   (the first run used `/tmp/sharplight/nightly/metal`), baseline `nightly/state/metal-Mac-mini.json`, each run uploads
