@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Sharplight.Models;
+using Sharplight.Tokenizers.Spm;
 
 namespace Sharplight.Import.HuggingFace;
 

@@ -199,7 +199,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
         int from = state.Cut;
         var tokens = KeepWords(decoded, window, state);
         int[] ids = [.. tokens.Select(t => t.Token)];
-        string text = _tokenizer.Decode(ids, skipSpecial: true);
+        string text = SingleSpaced(_tokenizer.Decode(ids, skipSpecial: true));
         if (string.IsNullOrWhiteSpace(text))
         {
             return null;
@@ -274,6 +274,27 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
         }
 
         return kept;
+    }
+
+    // Runs of spaces as one space: a word-start marker before a skipped control token (Nemotron 3.5 ASR ends every sentence with "▁" and a language
+    // tag such as <en-US>, and the next word brings its own marker) would otherwise leave two spaces between the sentences (#1464).
+    private static string SingleSpaced(string text)
+    {
+        if (!text.Contains("  ", StringComparison.Ordinal))
+        {
+            return text;
+        }
+
+        var result = new StringBuilder(text.Length);
+        foreach (char c in text)
+        {
+            if (c != ' ' || result.Length == 0 || result[^1] != ' ')
+            {
+                result.Append(c);
+            }
+        }
+
+        return result.ToString();
     }
 
     // A word's text in lower case without punctuation (the two windows of a word may punctuate or capitalize it differently).
