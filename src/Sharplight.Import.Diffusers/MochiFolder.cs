@@ -43,8 +43,8 @@ internal static class MochiFolder
         var resources = new List<IDisposable>();
         try
         {
-            var transformerConfig = ReadJson(Path.Combine(path, "transformer", "config.json"));
-            var vaeConfig = ReadJson(Path.Combine(path, "vae", "config.json"));
+            var transformerConfig = ComponentFolder.ReadConfig(path, "transformer");
+            var vaeConfig = ComponentFolder.ReadConfig(path, "vae");
             CheckSupported(transformerConfig, vaeConfig);
             foreach (string component in (string[])["transformer", "vae"])
             {
@@ -188,7 +188,7 @@ internal static class MochiFolder
             return;
         }
 
-        var config = ReadJson(file);
+        var config = JsonValues.ReadFile(file);
         if (config.String("_class_name", "") != "FlowMatchEulerDiscreteScheduler" || !config.Bool("invert_sigmas", true) || config.Bool("use_dynamic_shifting", false))
         {
             throw new NotSupportedException("Not supported yet: a Mochi pipeline with another scheduler than FlowMatchEulerDiscreteScheduler with inverted σ.");
@@ -200,19 +200,13 @@ internal static class MochiFolder
     }
 
     private static int[] Ints(JsonElement config, string name, int[] fallback)
-        => config.TryGetProperty(name, out var array) && array.ValueKind == JsonValueKind.Array ? [.. array.EnumerateArray().Select(e => e.GetInt32())] : fallback;
+        => config.Property(name)?.ValueKind == JsonValueKind.Array ? config.Ints(name) : fallback;
 
     private static float[] Floats(JsonElement config, string name)
-        => config.TryGetProperty(name, out var array) && array.ValueKind == JsonValueKind.Array
+        => config.Property(name) is { ValueKind: JsonValueKind.Array } array
             ? [.. array.EnumerateArray().Select(e => (float)e.GetDouble())]
             : throw new NotSupportedException($"Not supported yet: a Mochi VAE config without {name}.");
 
     private static bool HasWeights(string path, string component)
         => Directory.Exists(Path.Combine(path, component)) && Directory.EnumerateFiles(Path.Combine(path, component), "*.safetensors").Any();
-
-    private static JsonElement ReadJson(string file)
-    {
-        using var document = JsonDocument.Parse(File.ReadAllBytes(file));
-        return document.RootElement.Clone();
-    }
 }

@@ -129,8 +129,8 @@ public sealed class Qwen25OmniTalkerImporter(TorchCheckpointOptions? torch = nul
         weights[a + "projection.bias"] = WeightValues.ToF32(projectionBias.ToWeightInfo(), a + "projection.bias");
 
         var (names, bos) = ReadVoices(Path.Combine(dir, Qwen25OmniToken2WavImporter.SpeakersFile), torch);
-        int textEos = Int(talkerJson, "tts_text_end_token_id", 151861);
-        int textPad = Int(talkerJson, "tts_text_pad_token_id", 151859);
+        int textEos = talkerJson.Int("tts_text_end_token_id", 151861);
+        int textPad = talkerJson.Int("tts_text_pad_token_id", 151859);
         int[] textRows = [.. bos.Append(textEos).Append(textPad).Distinct()];
         var table = thinkerEmbedding.ToWeightInfo();
         if (table.Shape[1].Fixed != width || textRows.Any(id => id >= table.Shape[0].Fixed))
@@ -145,10 +145,10 @@ public sealed class Qwen25OmniTalkerImporter(TorchCheckpointOptions? torch = nul
         md[CanonicalKeys.Name] = new DirectoryInfo(dir).Name + " talker";
         md[CanonicalKeys.SourceArchitecture] = "qwen2_5_omni";
         md[a + "embedding_size"] = width;
-        md[a + "codec.pad"] = Int(talkerJson, "tts_codec_pad_token_id", 8292);
-        md[a + "codec.bos"] = Int(talkerJson, "tts_codec_start_token_id", 8293);
-        md[a + "codec.eos"] = Int(talkerJson, "tts_codec_end_token_id", 8294);
-        md[a + "codec.mask"] = Int(talkerJson, "tts_codec_mask_token_id", 8296);
+        md[a + "codec.pad"] = talkerJson.Int("tts_codec_pad_token_id", 8292);
+        md[a + "codec.bos"] = talkerJson.Int("tts_codec_start_token_id", 8293);
+        md[a + "codec.eos"] = talkerJson.Int("tts_codec_end_token_id", 8294);
+        md[a + "codec.mask"] = talkerJson.Int("tts_codec_mask_token_id", 8296);
         md[a + "text.eos"] = textEos;
         md[a + "text.pad"] = textPad;
         md[a + "text_rows"] = textRows;
@@ -224,7 +224,4 @@ public sealed class Qwen25OmniTalkerImporter(TorchCheckpointOptions? torch = nul
             return null;
         }
     }
-
-    private static int Int(JsonElement e, string key, int fallback)
-        => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
 }

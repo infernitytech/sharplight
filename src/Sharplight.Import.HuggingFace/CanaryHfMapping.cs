@@ -58,12 +58,12 @@ internal sealed partial class CanaryHfMapping : IHfArchitectureMapping
             yield break;
         }
 
-        if (Int(decoder, "hidden_size", 0) != Int(config.Root.GetProperty("encoder_config"), "hidden_size", 0))
+        if (decoder.Int("hidden_size", 0) != config.Root.GetProperty("encoder_config").Int("hidden_size", 0))
         {
             yield return "canary: encoder and decoder widths differ (an encoder projection is not supported).";
         }
 
-        if (Int(decoder, "num_key_value_heads", Int(decoder, "num_attention_heads", 8)) != Int(decoder, "num_attention_heads", 8))
+        if (decoder.Int("num_key_value_heads", decoder.Int("num_attention_heads", 8)) != decoder.Int("num_attention_heads", 8))
         {
             yield return "canary: grouped key-value heads are not supported.";
         }
@@ -75,12 +75,12 @@ internal sealed partial class CanaryHfMapping : IHfArchitectureMapping
         string a = Architecture + ".";
         var result = ParakeetHfMapping.EncoderHyperParameters(c, a);
         var decoder = c.Root.GetProperty("decoder_config");
-        int hidden = Int(decoder, "hidden_size", 1024);
-        int heads = Int(decoder, "num_attention_heads", 8);
-        int headDim = Int(decoder, "head_dim", hidden / heads);
+        int hidden = decoder.Int("hidden_size", 1024);
+        int heads = decoder.Int("num_attention_heads", 8);
+        int headDim = decoder.Int("head_dim", hidden / heads);
         result[a + "encoder.type"] = "conformer";
         result[a + "encoder.input"] = "audio";
-        result[a + "decoder.layer_count"] = Int(decoder, "num_hidden_layers", 4);
+        result[a + "decoder.layer_count"] = decoder.Int("num_hidden_layers", 4);
         result[a + "attention.head_count"] = heads;
         result[a + "attention.head_dim"] = headDim;
         result[a + "attention.scale"] = 1f / MathF.Sqrt(headDim);
@@ -89,7 +89,7 @@ internal sealed partial class CanaryHfMapping : IHfArchitectureMapping
         result[a + "pre_norm"] = true;
         result[a + "mlp.activation"] = decoder.TryGetProperty("hidden_act", out var act) && act.GetString() is { } name ? name : "relu";
         result[a + "decoder_start_token"] = c.Int("decoder_start_token_id");
-        result[a + "context_length"] = Int(decoder, "max_position_embeddings", 1024);
+        result[a + "context_length"] = decoder.Int("max_position_embeddings", 1024);
         result[a + "cross_attention.cached"] = true;
         return result;
     }
@@ -102,14 +102,14 @@ internal sealed partial class CanaryHfMapping : IHfArchitectureMapping
     {
         var collector = new HfWeightCollector();
         var decoder = c.Root.GetProperty("decoder_config");
-        int hidden = Int(decoder, "hidden_size", 1024);
-        int positions = Int(decoder, "max_position_embeddings", 1024);
+        int hidden = decoder.Int("hidden_size", 1024);
+        int positions = decoder.Int("max_position_embeddings", 1024);
         collector.Add(WeightInfo.Derived("decoder.position_embedding.weight", DataType.F32, new Shape(positions, hidden),
             () => WeightValues.ToBytes(PositionTable(positions, hidden))));
         foreach (var (rawName, tensor) in tensors)
         {
             var info = tensor.ToWeightInfo();
-            string name = rawName.StartsWith("model.", StringComparison.Ordinal) ? rawName["model.".Length..] : rawName;
+            string name = HfNames.StripPrefix(rawName);
             if (ParakeetHfMapping.TryMapEncoder(name, info, collector))
             {
                 continue;
@@ -183,9 +183,6 @@ internal sealed partial class CanaryHfMapping : IHfArchitectureMapping
         metadata[SpeechKeys.ChunkOverlapSeconds] = 1f;
         metadata[SpeechKeys.ChunkEnergyWindow] = 1600;
     }
-
-    private static int Int(JsonElement element, string key, int fallback)
-        => element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : fallback;
 
     // NeMo's FixedPositionalEncoding in the Hugging Face checkpoint's channel order: [sin | cos] of the position over geometric timescales up
     // to 10000^((C − 2) / C), divided by √C. NeMo's buffer interleaves sin and cos, but transformers' conversion stores every decoder weight

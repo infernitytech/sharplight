@@ -56,8 +56,8 @@ internal static class ChromaFolder
             var t5 = FluxSource.AddT5Folder(Path.Combine(path, "text_encoder"), Path.Combine(path, "tokenizer"), weights, resources, torch, ChromaSource.T5Prefix);
             string schedulerPath = Path.Combine(path, "scheduler", "scheduler_config.json");
             var config = ChromaConfig.FromWeights(weights.Weights)
-                .WithDiffusers(File.Exists(schedulerPath) ? File.ReadAllText(schedulerPath) : null, ReadJson(path, "transformer"));
-            var vae = VaeConfig.FromDiffusers(ReadJson(path, "vae"), FluxConfig.RgbFactors);
+                .WithDiffusers(File.Exists(schedulerPath) ? File.ReadAllText(schedulerPath) : null, ComponentFolder.ReadConfig(path, "transformer"));
+            var vae = VaeConfig.FromDiffusers(ComponentFolder.ReadConfig(path, "vae"), FluxConfig.RgbFactors);
             string displayName = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
             return ChromaSource.Create("diffusers", displayName, path, weights, config, resources, vae, t5);
         }
@@ -71,11 +71,5 @@ internal static class ChromaFolder
 
             throw;
         }
-    }
-
-    private static JsonElement ReadJson(string root, string component)
-    {
-        using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, component, "config.json")));
-        return document.RootElement.Clone();
     }
 }

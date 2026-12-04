@@ -105,7 +105,9 @@ internal static partial class QwenImage21Names
     {
         var probe = new CanonicalWeights();
         probe.AddF32(name, stored);
-        byte[] bytes = probe.Weights[name].ReadAll();
+        var derived = probe.Weights[name];
+        byte[] bytes = GC.AllocateUninitializedArray<byte>(checked((int)derived.ByteSize));
+        derived.Read(bytes);
         var values = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(bytes);
         for (int i = 0; i < values.Length; i++)
         {

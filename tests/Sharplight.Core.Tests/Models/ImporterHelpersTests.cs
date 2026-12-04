@@ -82,7 +82,7 @@ public sealed class ImporterHelpersTests
     private static WeightInfo Weight(string name, float[] values, params long[] shape)
         => new() { Name = name, Type = DataType.F32, Shape = new Shape(shape.Select(d => (Dim)d)), Source = new MemoryWeightSource(MemoryMarshal.AsBytes(values.AsSpan()).ToArray()) };
 
-    private static float[] Floats(WeightInfo w) => MemoryMarshal.Cast<byte, float>(w.ReadAll()).ToArray();
+    private static float[] Floats(WeightInfo w) => MemoryMarshal.Cast<byte, float>(w.ReadArray()).ToArray();
 
     private sealed class Resource : IDisposable
     {

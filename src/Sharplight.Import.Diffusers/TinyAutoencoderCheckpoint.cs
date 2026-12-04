@@ -74,7 +74,7 @@ internal static partial class TinyAutoencoderCheckpoint
             }
 
             string configPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "config.json");
-            JsonElement? config = File.Exists(configPath) ? ReadJson(configPath) : null;
+            JsonElement? config = File.Exists(configPath) ? JsonValues.ReadFile(configPath) : null;
             if (config is { } c && c.String("_class_name", "") != "AutoencoderTiny")
             {
                 config = null;
@@ -178,12 +178,6 @@ internal static partial class TinyAutoencoderCheckpoint
         => weights.Keys.Where(k => k.StartsWith(WeightPrefix + "encoder.layers.", StringComparison.Ordinal) && k.EndsWith(".weight", StringComparison.Ordinal)
                 && k.Count(ch => ch == '.') == 4)
             .OrderBy(k => int.Parse(k.Split('.')[3], CultureInfo.InvariantCulture)).Last();
-
-    private static JsonElement ReadJson(string path)
-    {
-        using var document = JsonDocument.Parse(File.ReadAllBytes(path));
-        return document.RootElement.Clone();
-    }
 
     [GeneratedRegex(@"^(encoder|decoder)\.layers\.(\d+)((?:\.conv\.\d+|\.skip)?)\.(weight|bias)$")]
     private static partial Regex DiffusersName();

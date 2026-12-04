@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Sharplight.Import.Safetensors;
+using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -19,13 +20,13 @@ internal static unsafe class HfAwqGemvFastLayouts
     /// <exception cref="NotSupportedException">The bit width is not 4.</exception>
     public static List<HfIntegerLayout> Find(JsonElement settings, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HashSet<string> consumed)
     {
-        int bits = HfPackedBits.Int(settings, "bits", HfPackedBits.Int(settings, "w_bit", 4));
+        int bits = settings.Int("bits", settings.Int("w_bit", 4));
         if (bits != 4)
         {
             throw new NotSupportedException($"AWQ gemv_fast with {bits}-bit codes is not supported (4-bit).");
         }
 
-        int groupSize = HfPackedBits.Int(settings, "group_size", HfPackedBits.Int(settings, "q_group_size", 128));
+        int groupSize = settings.Int("group_size", settings.Int("q_group_size", 128));
         var layouts = new List<HfIntegerLayout>();
         foreach (var (name, qweight) in tensors)
         {

@@ -29,24 +29,34 @@ internal static class Conv3dKernels
         var type = stored.Type.IsQuantized ? DataType.F32 : stored.Type;
         return WeightInfo.Derived(name, type, shape, () =>
         {
-            byte[] source = stored.Type.IsQuantized ? WeightValues.ToBytes(WeightValues.ReadFloats(stored)) : stored.ReadAll();
-            int block = (int)type.ByteSize(kh * kw);
-            var folded = new byte[source.Length];
-            for (long o = 0; o < outputs; o++)
+            if (stored.Type.IsQuantized)
             {
-                for (long c = 0; c < channels; c++)
-                {
-                    for (long t = 0; t < taps; t++)
-                    {
-                        long from = ((o * channels + c) * taps + t) * block;
-                        long to = ((o * taps + t) * channels + c) * block;
-                        Array.Copy(source, from, folded, to, block);
-                    }
-                }
+                return FoldTaps(WeightValues.ToBytes(WeightValues.ReadFloats(stored)), type, outputs, channels, taps, kh * kw);
             }
 
-            return folded;
+            using var pooled = stored.ReadPooled();
+            return FoldTaps(pooled.Span, type, outputs, channels, taps, kh * kw);
         });
+    }
+
+    private static byte[] FoldTaps(ReadOnlySpan<byte> source, DataType type, long outputs, long channels, long taps, long elements)
+    {
+        int block = (int)type.ByteSize(elements);
+        var folded = new byte[source.Length];
+        for (long o = 0; o < outputs; o++)
+        {
+            for (long c = 0; c < channels; c++)
+            {
+                for (long t = 0; t < taps; t++)
+                {
+                    long from = ((o * channels + c) * taps + t) * block;
+                    long to = ((o * taps + t) * channels + c) * block;
+                    source.Slice(checked((int)from), block).CopyTo(folded.AsSpan(checked((int)to), block));
+                }
+            }
+        }
+
+        return folded;
     }
 
     /// <summary>

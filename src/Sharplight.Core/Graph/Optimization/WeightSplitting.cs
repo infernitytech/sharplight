@@ -471,23 +471,98 @@ internal static class WeightSplitting
     }
 
     /// <summary>
+    /// Resolves the name of a piece (<c>{weight}.rows{first}-{rows}</c>, or <c>{weight}.expertrows{first}-{rows}</c> for rows of every
+    /// expert of a bank) against another copy of the model, as a segment worker does for the coordinator's split weights (#1529): the
+    /// weight looked up by <paramref name="weights"/> and sliced the way <see cref="Split"/> does (the same instance as the worker's own
+    /// splits of it). The weight's name is resolved through <paramref name="weights"/> first and then as a piece itself, so pieces of pieces
+    /// (the second pass) resolve too. Null when the name is no piece, the weight is missing or the rows fall outside it.
+    /// </summary>
+    /// <param name="name">The piece's name.</param>
+    /// <param name="weights">Resolves a weight's name, or null.</param>
+    public static WeightInfo? Resolve(string name, Func<string, WeightInfo?> weights)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(weights);
+        if (!TryParsePieceName(name, out string weight, out bool ofEveryExpert, out long first, out long rows)
+            || (weights(weight) ?? Resolve(weight, weights)) is not { } w)
+        {
+            return null;
+        }
+
+        int axis = ofEveryExpert ? 1 : 0;
+        if (w.Shape.Rank <= axis || (ofEveryExpert && w.Shape.Rank != 3) || w.Shape.Dims.Take(axis + 1).Any(d => d.IsSymbolic)
+            || first + rows > w.Shape[axis].Fixed)
+        {
+            return null;
+        }
+
+        return PieceOf(w, ofEveryExpert, first, rows);
+    }
+
+    /// <summary>The name of a piece of <paramref name="w"/> (parsed back by <see cref="TryParsePieceName"/>).</summary>
+    internal static string PieceName(WeightInfo w, bool ofEveryExpert, long first, long rows)
+        => $"{w.Name}.{(ofEveryExpert ? ExpertRowsTag : RowsTag)}{first}-{rows}";
+
+    private const string RowsTag = "rows";
+
+    private const string ExpertRowsTag = "expertrows";
+
+    /// <summary>Splits a piece's name (<see cref="PieceName"/>) into its weight's name and its rows.</summary>
+    private static bool TryParsePieceName(string name, out string weight, out bool ofEveryExpert, out long first, out long rows)
+    {
+        weight = "";
+        ofEveryExpert = false;
+        first = rows = 0;
+        int dot = name.LastIndexOf('.');
+        int dash = name.LastIndexOf('-');
+        if (dot <= 0 || dash < dot)
+        {
+            return false;
+        }
+
+        var tag = name.AsSpan(dot + 1);
+        string? kind = tag.StartsWith(ExpertRowsTag, StringComparison.Ordinal) ? ExpertRowsTag
+            : tag.StartsWith(RowsTag, StringComparison.Ordinal) ? RowsTag : null;
+        if (kind is null
+            || !TryParseCount(name.AsSpan(dot + 1 + kind.Length, dash - dot - 1 - kind.Length), out first)
+            || !TryParseCount(name.AsSpan(dash + 1), out rows) || rows <= 0)
+        {
+            return false;
+        }
+
+        weight = name[..dot];
+        ofEveryExpert = kind == ExpertRowsTag;
+        return true;
+    }
+
+    /// <summary>A non-negative decimal of digits only (no sign, no white space), as <see cref="PieceName"/> writes it.</summary>
+    private static bool TryParseCount(ReadOnlySpan<char> digits, out long value)
+    {
+        value = 0;
+        return digits.Length > 0 && !digits.ContainsAnyExceptInRange('0', '9')
+            && long.TryParse(digits, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out value);
+    }
+
+    /// <summary>
     /// The row slice of <paramref name="w"/> (with <paramref name="ofEveryExpert"/>: rows [first, first + rows) of every expert of a bank
-    /// [E, N, K], gathered into [E, rows, K]), the same instance for every caller splitting the same source the same way.
+    /// [E, N, K], gathered into [E, rows, K]), the same instance for every caller splitting the same source the same way. Its name
+    /// (<see cref="PieceName"/>) carries the rows, so another copy of the model resolves it (<see cref="Resolve"/>).
     /// </summary>
     private static WeightInfo PieceOf(WeightInfo w, bool ofEveryExpert, long first, long rows)
     {
         var pieces = s_pieces.GetOrCreateValue(w.Source);
         return pieces.GetOrAdd((w.Type, w.Shape.ToString(), w.InputOrder, w.ScaleRowBlock, w.Activations, ofEveryExpert, first, rows), _ =>
         {
+            string name = PieceName(w, ofEveryExpert, first, rows);
             if (!ofEveryExpert)
             {
-                return w.RowSlice($"{w.Name}.rows{first}", first, rows);
+                return w.RowSlice(name, first, rows);
             }
 
             long experts = w.Shape[0].Fixed, total = w.Shape[1].Fixed;
             var matrices = w.As(w.Name, new Shape(w.Shape.Dims.Skip(2).Prepend(experts * total)));
             var parts = Enumerable.Range(0, (int)experts).Select(e => matrices.RowSlice($"{w.Name}.{e}.rows{first}", e * total + first, rows)).ToList();
-            return WeightInfo.Stack($"{w.Name}.rows{first}", parts);
+            return WeightInfo.Stack(name, parts);
         });
     }
 

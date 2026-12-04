@@ -49,9 +49,9 @@ internal static class HfHiggsWeights
             return tensors;
         }
 
-        int bits = HfPackedBits.Int(settings, "bits", 4);
-        int dimensions = HfPackedBits.Int(settings, "p", 2);
-        int hadamard = HfPackedBits.Int(settings, "hadamard_size", 512);
+        int bits = settings.Int("bits", 4);
+        int dimensions = settings.Int("p", 2);
+        int hadamard = settings.Int("hadamard_size", 512);
         if (bits != 4 || dimensions != 2)
         {
             throw new NotSupportedException($"HIGGS with {bits} bits and {dimensions}-dimensional grids is not supported (4 bits, p = 2).");

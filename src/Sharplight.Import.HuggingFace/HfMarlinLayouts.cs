@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Sharplight.Import.Safetensors;
+using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -29,7 +30,7 @@ internal static unsafe class HfMarlinLayouts
     /// <summary>The checkpoint formats of a GPTQ configuration that name Marlin.</summary>
     /// <param name="settings">The <c>quantization_config</c>.</param>
     public static bool IsMarlin(JsonElement settings)
-        => (HfPackedBits.String(settings, "checkpoint_format") ?? HfPackedBits.String(settings, "format"))?.ToLowerInvariant() is "marlin" or "gptq_marlin";
+        => (settings.StringOrNull("checkpoint_format") ?? settings.StringOrNull("format"))?.ToLowerInvariant() is "marlin" or "gptq_marlin";
 
     /// <summary>For each position of a 1024-value chunk of a tile row: where the value is stored, for 4-bit and 8-bit codes.</summary>
     private static readonly int[] s_inverse4 = BuildInverse(4);
@@ -46,13 +47,13 @@ internal static unsafe class HfMarlinLayouts
     /// <exception cref="InvalidDataException">Shapes, sort indices or groups do not match.</exception>
     public static List<HfIntegerLayout> Find(JsonElement settings, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HashSet<string> consumed)
     {
-        int bits = HfPackedBits.Int(settings, "bits", HfPackedBits.Int(settings, "w_bit", 4));
+        int bits = settings.Int("bits", settings.Int("w_bit", 4));
         if (bits is not (4 or 8))
         {
             throw new NotSupportedException($"Marlin with {bits}-bit codes is not supported (4 or 8).");
         }
 
-        int groupSize = HfPackedBits.Int(settings, "group_size", HfPackedBits.Int(settings, "q_group_size", 128));
+        int groupSize = settings.Int("group_size", settings.Int("q_group_size", 128));
         int[] inverse = bits == 4 ? s_inverse4 : s_inverse8;
         int pack = 32 / bits;
         int zero = 1 << (bits - 1);

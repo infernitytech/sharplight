@@ -113,7 +113,8 @@ internal static class CosyVoiceOnnxMapping
         int columns = (int)weight.Shape[1].Fixed;
         return WeightInfo.Derived(name, DataType.F32, new Shape(columns, rows), () =>
         {
-            var source = MemoryMarshal.Cast<byte, float>(weight.ReadAll().AsSpan());
+            using var pooled = weight.ReadPooled();
+            var source = MemoryMarshal.Cast<byte, float>(pooled.Span);
             var result = new float[source.Length];
             for (int r = 0; r < rows; r++)
             {

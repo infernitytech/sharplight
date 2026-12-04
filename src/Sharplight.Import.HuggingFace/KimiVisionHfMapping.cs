@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -149,8 +150,8 @@ internal static partial class KimiVisionHfMapping
             md[a + "resize.side_limit"] = (int)side;
         }
 
-        md[a + "image_mean"] = Floats(proc, "image_mean") ?? [0.5f, 0.5f, 0.5f];
-        md[a + "image_std"] = Floats(proc, "image_std") ?? [0.5f, 0.5f, 0.5f];
+        md[a + "image_mean"] = proc?.FloatsOrNull("image_mean") ?? ImageNormalization.Half;
+        md[a + "image_std"] = proc?.FloatsOrNull("image_std") ?? ImageNormalization.Half;
         md[a + "resize.mode"] = "navit";
         md[a + "resize.pass_order"] = "pillow";
         md[a + "image_token"] = ImageToken;
@@ -260,17 +261,14 @@ internal static partial class KimiVisionHfMapping
     }
 
     private static int Int(JsonElement vc, params string[] keys)
-        => keys.Select(k => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : (int?)null).FirstOrDefault(v => v is not null)
+        => keys.Select(k => vc.IntOrNull(k)).FirstOrDefault(v => v is not null)
            ?? throw new InvalidDataException($"config.json vision_config.{keys[0]} is missing.");
 
     private static int IntOr(JsonElement vc, int fallback, params string[] keys)
-        => keys.Select(k => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : (int?)null).FirstOrDefault(v => v is not null) ?? fallback;
+        => keys.Select(k => vc.IntOrNull(k)).FirstOrDefault(v => v is not null) ?? fallback;
 
     private static double? Number(JsonElement e, params string[] keys)
-        => keys.Select(k => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : (double?)null).FirstOrDefault(v => v is not null);
-
-    private static float[]? Floats(JsonElement? e, string key)
-        => e is { } o && o.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array ? v.EnumerateArray().Select(x => (float)x.GetDouble()).ToArray() : null;
+        => keys.Select(k => e.DoubleOrNull(k)).FirstOrDefault(v => v is not null);
 
     private static string Activation(string? act, string fallback) => act switch
     {
