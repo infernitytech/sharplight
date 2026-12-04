@@ -1,0 +1,16 @@
+rq1_0 | prompt: 2517 tok in 13319 ms | majflt=7040 | missing 13 | requeued 0
+rq1_1 | prompt: 2517 tok in 8536 ms | majflt=7086 | missing 23 | requeued 30
+rq2_0 | prompt: 2517 tok in 15789 ms | majflt=15587 | missing 9224 | requeued 0
+rq2_1 | prompt: 2517 tok in 8582 ms | majflt=7116 | missing 66 | requeued 142
+rq3_0 | prompt: 2517 tok in 8593 ms | majflt=6601 | missing 35 | requeued 0
+rq3_1 | prompt: 2517 tok in 8413 ms | majflt=7027 | missing 24 | requeued 32
+rq4_0 | prompt: 2517 tok in 12232 ms | majflt=7015 | missing 23 | requeued 0
+rq4_1 | prompt: 2517 tok in 12162 ms | majflt=6813 | missing 12 | requeued 13
+rq5_0 | prompt: 2517 tok in 8706 ms | majflt=6892 | missing 32 | requeued 0
+rq5_1 | prompt: 2517 tok in 9923 ms | majflt=6927 | missing 19 | requeued 29
+rq6_0 | prompt: 2517 tok in 8655 ms | majflt=6920 | missing 24 | requeued 0
+rq6_1 | prompt: 2517 tok in 8525 ms | majflt=6899 | missing 15 | requeued 20
+rq7_0 | prompt: 2517 tok in 9873 ms | majflt=6928 | missing 11 | requeued 0
+rq7_1 | prompt: 2517 tok in 9362 ms | majflt=6551 | missing 19 | requeued 29
+rq8_0 | prompt: 2517 tok in 8483 ms | majflt= | missing 31 | requeued 0
+rq8_1 | prompt: 2517 tok in 8586 ms | majflt=6908 | missing 14 | requeued 18

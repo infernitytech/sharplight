@@ -49,10 +49,14 @@ internal sealed unsafe class GatherOp : CpuOp
             return;
         }
 
-        _readAhead?.Run(this, p);
+        _readAhead?.Run(this, _idx, p);
         int chunks = (int)Math.Min(_n, CpuParallel.Chunks(_n * _d, 8192));
         _per = (_n + chunks - 1) / chunks;
         CpuParallel.For(chunks, _body);
+        if (_readAhead is not null && TableReadAhead.Trace)
+        {
+            _readAhead.Report(_n);
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -69,6 +73,11 @@ internal sealed unsafe class GatherOp : CpuOp
             }
 
             byte* src = _table.P + id * _rowBytes;
+            if (_readAhead is not null && TableReadAhead.Trace)
+            {
+                _readAhead.CheckResident(src);
+            }
+
             if (_y.Type == DataType.F32)
             {
                 Quant.Dequantize(_fmt, src, _d, (float*)_y.P + i * _d);
