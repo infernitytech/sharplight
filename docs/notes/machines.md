@@ -15,7 +15,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   for the bench/ scripts) is `LLAMA_ROOT=~/.local/share/llama.cpp` with the b11177 `cuda12` and `vulkan` release builds (`LLAMA_CUDA_BUILD=cuda12`;
   the feed models are in `~/models/gguf/feed/`, #4 / benchmarks §137); a llama.cpp checkout at the pinned parity commit 8ca5a80 sits unbuilt in
   `~/scratch/llama.cpp`. A CPU build of b12774 (Gemma 4 conversion; no CUDA toolkit on fedora-ws) for the feed quality check is the git worktree
-  `~/scratch/llama.cpp-b12774` of `~/scratch/llama.cpp-up` (#1374); transformers 5.25 with CUDA torch is `~/venvs/diffusers-cuda`. On fedora-blackwell the b11177 release builds sit in `~/llama-ref/{cuda12,vulkan}/llama-b11177` (CUDA 12.8 build
+  `~/scratch/llama.cpp-b12774` of `~/scratch/llama.cpp-up` (#1374); transformers 5.25 with CUDA torch is `~/venvs/diffusers-cuda`.
+  vLLM on fedora-ws (#1025, docs/benchmarks/1025.md): `~/.venvs/vllm` (vLLM 0.34.0, torch 2.14.0+cu132), the §234 checkpoints plus
+  Qwen3-30B-A3B-GPTQ-Int4 in `~/models/hfsnap/`. FlashInfer's JIT (gpt-oss) needs nvcc: the pip CUDA 13.2 toolkit in `~/.venvs/cuda132`
+  (`JIT_CUDA=~/.venvs/cuda132/lib/python3.12/site-packages/nvidia/cu13 PATH=~/.venvs/cuda132/bin:$PATH` for ninja). The host load average
+  is usually 5-10 from other slots: run `bench/s234_gate.sh` with `MAX_LOAD=16`. HF downloads: `hf download` stalls here; parallel ranged
+  curl of `resolve/main/<file>` with stall restarts reaches the ~11 MB/s line limit. On fedora-blackwell the b11177 release builds sit in `~/llama-ref/{cuda12,vulkan}/llama-b11177` (CUDA 12.8 build
   with its cudart libraries copied in; the CUDA 13.4 build needs a newer driver than 610.57; #97); run with `LD_LIBRARY_PATH` set to that folder.
   b12948 (reads the current NVFP4 GGUF layout) is in `~/llama-ref/b12948/runtime.llama-b12948-{cuda12,vulkan}` (`LLAMA_DIR=~/llama-ref/b12948`,
   #1293). The #1292 checkpoints are in `~/models/s1292`. fedora-blackwell has no `/usr/local/cuda`: vLLM's FlashInfer JIT uses the venv's

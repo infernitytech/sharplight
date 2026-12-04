@@ -1,0 +1,7 @@
+12:58:04 gap gap_r1 sharplight gpt-oss-20b try 1
+rc=0
+foreign mean max secs: 0.0 0 6
+12:59:39 gap gap_r1 vllm gpt-oss-20b try 1
+rc=0
+foreign mean max secs: 0.0 0 23
+ALLDONE
