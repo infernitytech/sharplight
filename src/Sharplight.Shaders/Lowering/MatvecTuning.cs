@@ -44,6 +44,13 @@ internal sealed record MatvecTuning
     /// </summary>
     public bool Fp4SubBlockSteps { get; init; }
 
+    /// <summary>
+    /// Split-K steps of one whole 32-value sub-block for ggml's grid formats IQ2_XXS / IQ2_XS / IQ2_S / IQ3_XXS / IQ3_S (<c>MV_IQ_SUB</c>, #1298:
+    /// the 2-byte aligned block's scale, sign word and index bytes loaded once per 32 weights instead of once per 8, the sub-block scale
+    /// applied per 8-weight group), in every split-K matvec of the compile like <see cref="Q4HalfSteps"/>.
+    /// </summary>
+    public bool GridSubBlockSteps { get; init; }
+
     /// <summary>Further macros of the single-row matvecs (kernel experiments).</summary>
     public IReadOnlyDictionary<string, string> ExtraMacros { get; init; } = new Dictionary<string, string>();
 
@@ -73,6 +80,11 @@ internal sealed record MatvecTuning
         if (Fp4SubBlockSteps)
         {
             parts.Add("nvfp4 sub-block steps");
+        }
+
+        if (GridSubBlockSteps)
+        {
+            parts.Add("iq2 / iq3 sub-block steps");
         }
 
         if (ExtraMacros.Count > 0)

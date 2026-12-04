@@ -963,7 +963,7 @@ public sealed class MetalCodeTests
 
     /// <summary>
     /// The single-row matvec layout is chosen per Apple GPU family (#1051, #1104, <see cref="MetalMatvecTuning"/>): family 10 (M5 / M6, measured
-    /// on the M6) takes Q4_0 half-block steps, NVFP4 sub-block steps (#1311) and 8 SIMD-groups per row from K = 2048, family 7 (M1, measured
+    /// on the M6) takes Q4_0 half-block steps, NVFP4 sub-block steps (#1311), IQ2 / IQ3 sub-block steps (#1298) and 8 SIMD-groups per row from K = 2048, family 7 (M1, measured
     /// on an M1 Pro) llama.cpp's rows-per-SIMD-group <c>matvec_nr</c> for every format, families 8-9 keep the layout of before until measured. So the known profiles'
     /// single-row matvec kernels of a Q4_0 [3840 → 2048] matmul differ between apple7, apple9 and apple10, and only apple7 compiles
     /// <c>matvec_nr</c>, in plain and row-invariant compiles alike.
@@ -980,10 +980,12 @@ public sealed class MetalCodeTests
         Assert.Equal(2, m1.RowsPerSubgroupSubgroups);
         Assert.False(m1.Q4HalfSteps);
         Assert.False(m1.Fp4SubBlockSteps);
+        Assert.False(m1.GridSubBlockSteps);
         Assert.Null(m1.SplitKSubgroups);
         var m6 = MetalMatvecTuning.FamilyDefault(10);
         Assert.True(m6.Q4HalfSteps);
         Assert.True(m6.Fp4SubBlockSteps);
+        Assert.True(m6.GridSubBlockSteps);
         Assert.Equal(8, m6.SplitKSubgroups);
         Assert.Equal(2048, m6.SplitKSubgroupsMinK);
         Assert.Empty(m6.RowsPerSubgroupFormats);
