@@ -51,7 +51,8 @@ internal sealed class MatMulPlan
 
     /// <summary>
     /// True when the split-f16 GEMM runs on Metal 4 tensor operations (<c>gemm_sg</c> with <c>GEMM_TM</c> 2 and <c>GEMM_SPLIT</c>: f32
-    /// weights under strict precision on Apple GPU family 10; #1318) instead of <c>gemm_cm2</c>.
+    /// weights under strict precision on Apple GPU family 10, #1318; f16 / bf16 weights with <see cref="SplitActivationsOnly"/>, #999)
+    /// instead of <c>gemm_cm2</c>.
     /// </summary>
     public bool TensorOpsSplit => SplitHalf && Macros.ContainsKey("GEMM_TM");
 

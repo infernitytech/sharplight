@@ -13,7 +13,9 @@ namespace Sharplight.Families.Tests;
 /// EAGLE-3 tests; <c>tools/mk_tiny_dflash.py</c>): a plain drafter and a DFlash2 drafter (convolution, selector lattice, sinks, post norms); a DSpark
 /// drafter (Inkling 2's form: per-layer context K / V, mask embeddings, gated Markov head; <c>tools/mk_tiny_dspark.py</c>, with its own tiny Qwen3 target),
 /// its anchor-sampling form (#558) and Mistral Large 4's DSpark backbone (#740: latent-attention stages, YaRN, <c>DSPARK_VARIANT=mistral4</c>; #814: the
-/// same drafter in Mistral's native form, params.json + consolidated.safetensors, through the HF importer).
+/// same drafter in Mistral's native form, params.json + consolidated.safetensors, through the HF importer). The GPU rows (<c>vulkan: true</c>) run on
+/// the provider in <c>SHARPLIGHT_TEST_PROVIDER</c> (Vulkan by default, <c>cuda</c> / <c>metal</c>; #889: the DeepSeek-V4 / V4.1 drafters' windowed
+/// non-causal attention with sinks on a K = V cache verified on CUDA).
 /// </summary>
 public partial class SpeculativeDecodingTests
 {
@@ -36,7 +38,9 @@ public partial class SpeculativeDecodingTests
     [InlineData(MistralFormatDrafter, false)]
     [InlineData(MistralFormatDrafter, true)]
     [InlineData(DeepseekV4HfDrafter, false)]
+    [InlineData(DeepseekV4HfDrafter, true)]
     [InlineData(DeepseekV41HfDrafter, false)]
+    [InlineData(DeepseekV41HfDrafter, true)]
     public async Task DflashDrafter_GreedyOutput_Matches_NonSpeculativeDecoding(string drafterFile, bool vulkan)
     {
         var (target, drafter, _) = DflashPaths(drafterFile);

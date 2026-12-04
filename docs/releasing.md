@@ -58,6 +58,12 @@ Before step 1, check the version's readiness gates: the 0.6 ones are in [release
 3. **Publish.** The last green push of the release branch is the release: the NuGet packages are on nuget.org (`Sharplight.Native`, the
    C API, from `c-api.yml`), the GitHub release `v0.1.N` has the Studio installers and the C API archives (`sharplight-c-0.1.N-<rid>.*`) (the tag is created by the workflow, never by hand), and R2 has the update feeds. Nothing
    else to do. Check the Actions run, then the GitHub release and `releases.<rid>-stable.json` at the update URL.
+   **Check nuget.org** (#1395): `tools/nuget-org-packages.sh verify X.Y.N` must list every package as `ok` — all libraries of
+   `src/` (but `Sharplight.Cuda.Blas`), `Sharplight.Native` and `Sharplight.Native.KernelCompiler.Android`. All of them are pushed by
+   `prerelease.yml`'s `nuget-org-relay` after the release branch's green `Packages` and `C API` runs (see
+   [nuget.org publishing](#nugetorg-publishing-one-workflow-file)); nuget.org indexes a push some minutes later. A missing package:
+   look at the `prerelease.yml` run triggered by that `Packages` / `C API` run (the relay re-runs when the source run's failed jobs
+   are re-run).
    Then move the API baseline to the version just published, on `main` and on the release branch (a commit on each): in
    `api/ApiCompat.props` set `SharplightApiBaselineVersion` to `X.Y.0` and `SharplightApiBaselinePackages` to the packages that
    version published, delete `api/suppressions/*.xml` (the breaks are released now), and start a `## X.Y → X.Y+1` section at the
@@ -238,6 +244,17 @@ of the manifest's version), rechecks an alpha, logs in and pushes (`--skip-dupli
 `publish`, or a `floor` test) means nothing is pushed — re-run the failed jobs and the completed run triggers the relay again.
 `workflow_run` takes `prerelease.yml` and `tools/` from `main`, so a change to the relay takes effect once merged; the environment `nuget`
 is entered with ref `main` (its deployment branches must list `main`). No API key is stored anywhere.
+
+**The complete set** (#1395): `tools/nuget-org-packages.sh list` names what every version publishes on nuget.org — each packable
+library under `src/` except `Sharplight.Native` (packed by `c-api.yml`) and `Sharplight.Cuda.Blas` (above 250 MB, [cuda.md](cuda.md)),
+plus `Sharplight.Native` and `Sharplight.Native.KernelCompiler.Android`. A new project under `src/` joins the set by itself. The
+release staging (`packages.yml` `publish`: `libraries`; `c-api.yml` `publish`: `native`) and the daily library alpha
+(`prerelease.yml` `publish-nuget-org`, before the login) run `tools/nuget-org-packages.sh check-staged <dir> <version> <set>` and
+fail when a package of the set is missing, so no version goes out incomplete. (The daily `Sharplight.Native` alpha is not checked:
+runs before #1114 have no Android kernel compiler.) After a publication, `tools/nuget-org-packages.sh verify <version>` asks
+nuget.org for every package; the first alpha through `prerelease.yml`, `0.6.0-alpha.639` (2026-12-04), published all 38 libraries,
+including the first versions of `Sharplight.ImageCodecs` and `Sharplight.ModelFeed.Publishing` (trusted publishing also creates new
+package ids). `Sharplight.Architectures.VideoEnhancement` (0.3.x) is no longer packed (#1338: merged into `Sharplight.Core`).
 
 ### GitHub Packages
 

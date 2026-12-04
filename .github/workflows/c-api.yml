@@ -393,7 +393,10 @@ jobs:
       - name: Hand the packages to prerelease.yml
         env:
           VERSION: ${{ needs.build.outputs.version }}
-        run: tools/nuget-org-push.sh stage release Sharplight.Native "$VERSION" error assets/*.nupkg
+        run: |
+          tools/nuget-org-push.sh stage release Sharplight.Native "$VERSION" error assets/*.nupkg
+          # Both C API packages go to nuget.org (#1395): Sharplight.Native and Sharplight.Native.KernelCompiler.Android.
+          tools/nuget-org-packages.sh check-staged nuget-org-push "$VERSION" native
 
       - uses: actions/upload-artifact@v4
         with:
