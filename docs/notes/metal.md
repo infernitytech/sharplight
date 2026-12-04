@@ -51,9 +51,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   fused decode combine once failed on the CI's paravirtual GPU). MSL 3.2 (macOS 15) has `coherent(device)` pointers and
   `atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device)`; with `DeviceFeatures.CoherentDeviceMemory` (macOS 15+,
   also in known-family profiles from driver 15) the lowering sets `SL_METAL_COHERENT`, and common.slang's `XWG_LOAD` / `XWG_STORE` / `XWG_FENCE`
-  become those. Only split-K `decode` uses them so far (the last key range of a row merges the partials, no `decode_combine` launch); the other
-  fused reductions (splitk, gemm_kq, multi-GEMM) still need `CrossWorkgroupFences` and use `DeviceMemoryBarrier()` directly — port them to
-  `XWG_FENCE` before enabling them on Metal. A Swift stress test of the pattern (512 rows x 16 groups, 300 launches) passed with the coherent
+  become those. Split-K `decode` uses them on Metal (the last key range of a row merges the partials, no `decode_combine` launch). splitk.slang's
+  `splitk_arrive` and gemm_kq.slang hand off with `XWG_FENCE` too (#1232, same code on SPIR-V / CUDA), but none of their users runs on Metal:
+  fused split-K / multi-GEMM are gemm_cm2 (`MatrixF16`, 16x16 fragments), FP8 split-K is gemm_fp8 (`MatrixFp8`), gemm_kq needs `MatrixMmaLayout`,
+  so their gates still require `CrossWorkgroupFences`. Metal's split-K GEMMs are the SIMT `gemm_sg` + a `splitk_reduce` launch (Llama-3.2-3B
+  Q4_K_M at 64 rows: 140 reduce launches, 1.7 of 170 ms profiled; benchmarks/1232.md); a fused form would include splitk.slang's
+  `SPLITK_FINISH` (Metal has no `XWG_STORE_MATRIX`, scalar `XWG_STORE` only). A Swift stress test of the pattern (512 rows x 16 groups, 300 launches) passed with the coherent
   form; `coherent(device)` stores fenced only by `threadgroup_barrier` failed massively, so never mix the two. A/B: `SHARPLIGHT_DISABLE_FEATURES=coherent_device_memory`.
 
 - Profiles vs steps (#908, benchmarks §344): a Metal segment encodes its launches in a concurrent compute encoder with barriers only where
