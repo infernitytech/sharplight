@@ -13,6 +13,9 @@ internal static class WavFile
     private const ushort FormatFloat = 3;
     private const ushort FormatExtensible = 0xFFFE;
 
+    /// <summary>RIFF, fmt (16 bytes of PCM / float format) and data chunk headers.</summary>
+    private const int HeaderSize = 44;
+
     /// <summary>Reads a WAVE file.</summary>
     /// <param name="path">The file.</param>
     /// <exception cref="InvalidDataException">The file is not a WAVE file or uses an unsupported encoding.</exception>
@@ -113,41 +116,67 @@ internal static class WavFile
     /// <param name="format">The sample encoding; integer formats clip samples to [-1, 1].</param>
     public static void Write(Stream stream, AudioBuffer audio, AudioEncodingFormat format = AudioEncodingFormat.WavPcm16)
     {
+        using var file = BufferPool.Shared.Rent<byte>(EncodedLength(audio, format));
+        Write(file.Span, audio, format);
+        stream.Write(file.Span);
+    }
+
+    /// <summary>The size in bytes of the WAVE file <see cref="Write(Span{byte}, AudioBuffer, AudioEncodingFormat)"/> writes.</summary>
+    /// <param name="audio">The audio.</param>
+    /// <param name="format">The sample encoding.</param>
+    /// <exception cref="NotSupportedException"><paramref name="format"/> is not a WAV format.</exception>
+    public static int EncodedLength(AudioBuffer audio, AudioEncodingFormat format)
+    {
+        int dataSize = DataSize(audio, format);
+        return checked(HeaderSize + dataSize + (dataSize & 1));
+    }
+
+    /// <summary>Writes a WAVE file into <paramref name="destination"/> (exactly <see cref="EncodedLength"/> bytes).</summary>
+    /// <param name="destination">The file's bytes; at least <see cref="EncodedLength"/> long.</param>
+    /// <param name="audio">The audio.</param>
+    /// <param name="format">The sample encoding; integer formats clip samples to [-1, 1].</param>
+    public static void Write(Span<byte> destination, AudioBuffer audio, AudioEncodingFormat format = AudioEncodingFormat.WavPcm16)
+    {
+        int dataSize = DataSize(audio, format);
+        int bytesPerSample = BytesPerSample(format);
+        int blockAlign = bytesPerSample * audio.Channels;
+        var header = destination[..HeaderSize];
+        "RIFF"u8.CopyTo(header);
+        BinaryPrimitives.WriteInt32LittleEndian(header[4..], 36 + dataSize);
+        "WAVE"u8.CopyTo(header[8..]);
+        "fmt "u8.CopyTo(header[12..]);
+        BinaryPrimitives.WriteInt32LittleEndian(header[16..], 16);
+        BinaryPrimitives.WriteUInt16LittleEndian(header[20..], format == AudioEncodingFormat.WavFloat32 ? FormatFloat : FormatPcm);
+        BinaryPrimitives.WriteUInt16LittleEndian(header[22..], (ushort)audio.Channels);
+        BinaryPrimitives.WriteInt32LittleEndian(header[24..], audio.SampleRate);
+        BinaryPrimitives.WriteInt32LittleEndian(header[28..], audio.SampleRate * blockAlign);
+        BinaryPrimitives.WriteUInt16LittleEndian(header[32..], (ushort)blockAlign);
+        BinaryPrimitives.WriteUInt16LittleEndian(header[34..], (ushort)(bytesPerSample * 8));
+        "data"u8.CopyTo(header[36..]);
+        BinaryPrimitives.WriteInt32LittleEndian(header[40..], dataSize);
+        Encode(audio.Samples.Span, format, destination.Slice(HeaderSize, dataSize));
+        if ((dataSize & 1) != 0)
+        {
+            destination[HeaderSize + dataSize] = 0;
+        }
+    }
+
+    private static int DataSize(AudioBuffer audio, AudioEncodingFormat format)
+    {
         if (!Supports(format))
         {
             throw new NotSupportedException($"{format} is not a WAV format.");
         }
 
-        int bytesPerSample = format switch
-        {
-            AudioEncodingFormat.WavPcm16 => 2,
-            AudioEncodingFormat.WavPcm24 => 3,
-            _ => 4,
-        };
-        int blockAlign = bytesPerSample * audio.Channels;
-        int dataSize = checked(audio.Samples.Length * bytesPerSample);
-        using var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true);
-        writer.Write("RIFF"u8);
-        writer.Write(36 + dataSize);
-        writer.Write("WAVE"u8);
-        writer.Write("fmt "u8);
-        writer.Write(16);
-        writer.Write(format == AudioEncodingFormat.WavFloat32 ? FormatFloat : FormatPcm);
-        writer.Write((ushort)audio.Channels);
-        writer.Write(audio.SampleRate);
-        writer.Write(audio.SampleRate * blockAlign);
-        writer.Write((ushort)blockAlign);
-        writer.Write((ushort)(bytesPerSample * 8));
-        writer.Write("data"u8);
-        writer.Write(dataSize);
-        var data = new byte[dataSize];
-        Encode(audio.Samples.Span, format, data);
-        writer.Write(data);
-        if ((dataSize & 1) != 0)
-        {
-            writer.Write((byte)0);
-        }
+        return checked(audio.Samples.Length * BytesPerSample(format));
     }
+
+    private static int BytesPerSample(AudioEncodingFormat format) => format switch
+    {
+        AudioEncodingFormat.WavPcm16 => 2,
+        AudioEncodingFormat.WavPcm24 => 3,
+        _ => 4,
+    };
 
     private static float[] Decode(byte[] data, ushort format, int bits, int channels)
     {

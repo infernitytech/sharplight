@@ -617,7 +617,7 @@ internal sealed class RowNormKernelSource
             body.AppendLine(_unroll ? $"    float a{i} = ar{i}[j];" : $"    float a{i} = {LoadInput(i)};");
         }
 
-        body.AppendLine($"    ssh{PartIndex} += ({HeadNormExpression}) * ({HeadNormExpression});");
+        body.AppendLine(SquareSum($"ssh{PartIndex}", $"({HeadNormExpression})"));
         if (_unroll)
         {
             AppendUnrolledLoop(body.ToString());
@@ -647,6 +647,15 @@ internal sealed class RowNormKernelSource
         AppendPassBody(second, weightExpression: "p.w[i]", headWeightExpression: "p.wh[i]");
         AppendLoopTail(accumulates: !second);
     }
+
+    /// <summary>
+    /// The statement adding the square of <paramref name="value"/> to the partial sum <paramref name="sum"/>. With <see cref="ReductionLanes"/>
+    /// an explicit fused multiply-add (#1472): NVRTC contracts <c>s += v * v</c> as it likes, and the 1024-thread form of a 4096-value row
+    /// summed <c>fma(v0, v0, v1 * v1)</c> where the 256-thread form summed <c>fma(v1, v1, v0 * v0)</c>, so the two forms' norms still
+    /// differed in the last bit (Qwen3-8B-FP8 prompt logits 0.44 apart between a step below and above the SM count).
+    /// </summary>
+    private string SquareSum(string sum, string value)
+        => ReductionLanes > 0 ? $"    {sum} = fma({value}, {value}, {sum});" : $"    {sum} += {value} * {value};";
 
     /// <summary>The declaration of the partial sum <paramref name="name"/>: one per thread, or <see cref="Parts"/> of them.</summary>
     private string PartialDeclaration(string name)
@@ -776,7 +785,7 @@ internal sealed class RowNormKernelSource
                 sb.AppendLine($"    p.out{i}[{ElementwiseCodegen.Offset(Pass1Outputs[i].Ref, Shape)}] = {Pass1Outputs[i].Expr};");
             }
 
-            sb.AppendLine($"    ss{PartIndex} += {NormExpression} * {NormExpression};");
+            sb.AppendLine(SquareSum($"ss{PartIndex}", NormExpression));
             return;
         }
 

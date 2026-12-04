@@ -46,7 +46,7 @@ internal static unsafe partial class Exports
             OnModel(model, (e, m) => *result = e.OnTask<IVoiceActivityDetector, nint>(m, ModelKinds.VoiceActivity, cancellation, (detector, token) =>
             {
                 // The probabilities once, segmented as the detector's DetectAsync does, so the result carries both.
-                var probabilities = detector.GetProbabilitiesAsync(audio, token).GetAwaiter().GetResult();
+                using var probabilities = detector.GetProbabilitiesAsync(audio, token).GetAwaiter().GetResult();
                 long analyzed = (long)Math.Round(audio.FrameCount * (double)detector.SampleRate / audio.SampleRate);
                 var segments = SpeechSegmentation.FromProbabilities(probabilities.Span, detector.FrameSamples, detector.SampleRate, analyzed, detection);
                 return (nint)NativeAudioResults.VoiceActivity(segments, probabilities.Span, detector.FrameSamples, detector.SampleRate, audio.SampleRate,

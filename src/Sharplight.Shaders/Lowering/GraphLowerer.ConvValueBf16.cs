@@ -25,7 +25,8 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private void PlanConvValueBf16(Dictionary<Value, List<Node>> consumers)
     {
-        if (!DiagnosticSwitches.ConvValueBf16 || !_opt.Compile.AllowReducedPrecision || !_opt.Has(DeviceFeatures.Float16))
+        // Batch-invariant serving (#1472): no bf16 store that only steps from NormCopyPrefillMinRows rows take.
+        if (!DiagnosticSwitches.ConvValueBf16 || !_opt.Compile.AllowReducedPrecision || !_opt.Has(DeviceFeatures.Float16) || _opt.Compile.BatchInvariant)
         {
             return;
         }

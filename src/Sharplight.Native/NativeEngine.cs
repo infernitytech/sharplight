@@ -40,6 +40,9 @@ internal sealed class NativeEngine : IDisposable
     /// <summary>The handles of the engine's live transcriptions (#959).</summary>
     private readonly ConcurrentDictionary<nint, bool> _live = new();
     private readonly ConcurrentDictionary<nint, bool> _conversations = new();
+
+    /// <summary>The encoded segmentation image handles (#1499), which the engine's disposal removes.</summary>
+    private readonly ConcurrentDictionary<nint, bool> _segmentationImages = new();
     /// <summary>Cancels every load and preparation when the engine is destroyed.</summary>
     private readonly CancellationTokenSource _closing = new();
     private readonly DeviceUse _deviceUse;
@@ -369,6 +372,14 @@ internal sealed class NativeEngine : IDisposable
                 conversation.Abort(new NativeApiException(NativeStatus.InvalidState, "The model was unloaded during the speech conversation."));
             }
 
+            // Encoded segmentation images hold no lease: they are dropped at once (a call segmenting one has its own lease and drains).
+            foreach (var image in model.SegmentationImages)
+            {
+                image.Invalidate();
+            }
+
+            model.SegmentationImages.Clear();
+
             try
             {
                 Manager.UnregisterAsync(model.Name, drain, force: true).GetAwaiter().GetResult();
@@ -667,6 +678,50 @@ internal sealed class NativeEngine : IDisposable
         }
     }
 
+    /// <summary>
+    /// Encodes an image on a loaded promptable segmentation model (#1499) for <paramref name="encoded"/>, which belongs to the model from the start
+    /// of the encoding, so that an unload meanwhile invalidates it.
+    /// </summary>
+    public void EncodeSegmentationImage(NativeSegmentationImage encoded, Vision.RgbImage image, CancellationToken cancellationToken)
+    {
+        var model = encoded.Model;
+        lock (model.Gate)
+        {
+            model.SegmentationImages.Add(encoded);
+        }
+
+        try
+        {
+            OnTask<Vision.IPromptableSegmenter, bool>(model, Models.ModelKinds.ImageSegmentation, cancellationToken, (segmenter, token) =>
+            {
+                encoded.Attach(segmenter, segmenter.EncodeImageAsync(image, token).GetAwaiter().GetResult());
+                return true;
+            });
+        }
+        catch
+        {
+            DetachSegmentationImage(encoded);
+            throw;
+        }
+    }
+
+    /// <summary>Detaches a destroyed (or failed) encoded image from its model.</summary>
+    public static void DetachSegmentationImage(NativeSegmentationImage encoded)
+    {
+        lock (encoded.Model.Gate)
+        {
+            encoded.Model.SegmentationImages.Remove(encoded);
+        }
+
+        encoded.Invalidate();
+    }
+
+    /// <summary>Remembers an encoded segmentation image handle, which the engine's disposal removes.</summary>
+    public void TrackSegmentationImage(nint encoded) => _segmentationImages[encoded] = true;
+
+    /// <summary>Forgets a destroyed encoded segmentation image handle.</summary>
+    public void ForgetSegmentationImage(nint encoded) => _segmentationImages.TryRemove(encoded, out _);
+
     /// <summary>Remembers a live transcription handle, which the engine's disposal ends.</summary>
     public void TrackLive(nint live) => _live[live] = true;
 
@@ -753,6 +808,18 @@ internal sealed class NativeEngine : IDisposable
             catch (NativeApiException)
             {
                 // Finished meanwhile.
+            }
+        }
+
+        foreach (var handle in _segmentationImages.Keys)
+        {
+            try
+            {
+                DetachSegmentationImage(NativeHandles.SegmentationImages.Remove(handle));
+            }
+            catch (NativeApiException)
+            {
+                // Destroyed meanwhile.
             }
         }
 

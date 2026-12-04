@@ -33,8 +33,8 @@ internal static class ServerAudioFiles
         return http.RequestServices.GetService<IAudioFileEncoder>() ?? s_wavEncoder;
     }
 
-    /// <summary>A 16-bit WAV file of <paramref name="audio"/>.</summary>
+    /// <summary>A 16-bit WAV file of <paramref name="audio"/>, in a pooled buffer the caller disposes.</summary>
     /// <param name="http">The request (its services hold the encoder).</param>
     /// <param name="audio">The audio.</param>
-    public static byte[] Wav(HttpContext http, AudioBuffer audio) => Encoder(http).Encode(audio);
+    public static PooledBuffer<byte> Wav(HttpContext http, AudioBuffer audio) => Encoder(http).Encode(audio);
 }
