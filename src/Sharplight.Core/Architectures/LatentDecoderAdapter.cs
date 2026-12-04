@@ -10,7 +10,9 @@ namespace Sharplight.Architectures;
 /// mixture of experts with optional shared experts. Optional vision tower (Kimi-VL, K2.5, K3.1, Hunyuan v4 Flash): hyper-parameters <c>latent_decoder.vision.*</c> and
 /// weights <c>vision.*</c> as documented on <see cref="Vision.VisionParameters"/>, in the primary source or an auxiliary <see cref="AuxiliaryRoles.Mmproj"/>
 /// source; the definition then has the <see cref="WellKnown.VisionEncodeGraph"/> and <see cref="WellKnown.DecodeMultimodalGraph"/> graphs (token or
-/// image rows per prompt row) and prompts are assembled by <see cref="Qwen35Multimodal"/> on one position axis.
+/// image rows per prompt row) and prompts are assembled by <see cref="Qwen35Multimodal"/> on one position axis. A DFlash / DSpark drafter
+/// (<see cref="DflashDraftHead"/>) loads as the auxiliary <see cref="AuxiliaryRoles.Draft"/> source (Mistral Small 4's, #923): the token graphs then
+/// export the inputs of its target layers and its graph replaces the NextN head.
 /// </summary>
 /// <remarks>
 /// Hyper-parameters (<c>latent_decoder.*</c>):
@@ -113,7 +115,15 @@ internal sealed class LatentDecoderAdapter : IModelAdapter
     {
         var src = sources.Primary;
         var hp = LatentDecoderHyperParameters.Read(src);
-        var graphBuilder = new LatentDecoderGraphBuilder(src, options, hp);
+        // A DFlash drafter (the draft auxiliary source, e.g. Mistral Small 4's DSpark drafter, #923) becomes the draft graph: the token graphs export
+        // the inputs of the layers it fuses, and it replaces the NextN head.
+        var drafter = sources.Auxiliary.GetValueOrDefault(AuxiliaryRoles.Draft);
+        if (drafter is not null && !DflashDraftHead.IsDrafter(drafter))
+        {
+            throw new NotSupportedException($"The draft source '{drafter.Path}' is a '{drafter.Architecture}' model; latent_decoder targets take DFlash drafters only.");
+        }
+
+        var graphBuilder = new LatentDecoderGraphBuilder(src, options, hp, drafter is null ? null : DflashDraftHead.TargetLayers(drafter));
 
         // Vision tower (Kimi-VL, K2.5, K3.1): in the primary source or an auxiliary "mmproj" source, same canonical names either way.
         var visionSrc = sources.Auxiliary.GetValueOrDefault(AuxiliaryRoles.Mmproj) ?? src;
@@ -159,6 +169,29 @@ internal sealed class LatentDecoderAdapter : IModelAdapter
             graphs[WellKnown.VisionEncodeGraph] = VisionTowerGraph.Build(vision, n => all.TryGetValue(n, out var w) ? w : null);
         }
 
+        var states = graphBuilder.States;
+        IReadOnlyDictionary<string, object> draftProperties = MtpDraftHead.NextnProperties(graphBuilder.HasDraftHead);
+        if (drafter is not null)
+        {
+            var merged = new Dictionary<string, WeightInfo>(weights, StringComparer.Ordinal);
+            foreach (var (name, w) in DflashDraftHead.PrefixedWeights(drafter))
+            {
+                merged[name] = w;
+            }
+
+            weights = merged;
+            owned.AddRange(drafter.OwnedResources);
+            var draftStates = DflashDraftHead.States(drafter, options);
+            states = [.. states, .. draftStates];
+            graphs[WellKnown.DraftGraph] = DflashDraftHead.Build(drafter, n => merged.GetValueOrDefault(n), hp.HiddenSize, hp.PositionAxes, draftStates);
+            if (DflashDraftHead.BuildContext(drafter, n => merged.GetValueOrDefault(n), hp.HiddenSize, hp.PositionAxes, draftStates) is { } context)
+            {
+                graphs[WellKnown.DraftContextGraph] = context;
+            }
+
+            draftProperties = DflashDraftHead.Properties(drafter);
+        }
+
         var eos = new List<int>();
         if (src.Has(CanonicalKeys.TokenizerEosId))
         {
@@ -170,7 +203,7 @@ internal sealed class LatentDecoderAdapter : IModelAdapter
             eos.Add(src.Get<int>(CanonicalKeys.TokenizerEotId));
         }
 
-        var properties = new Dictionary<string, object>(MtpDraftHead.NextnProperties(graphBuilder.HasDraftHead))
+        var properties = new Dictionary<string, object>(draftProperties)
         {
             [WellKnown.VocabSize] = hp.Vocab,
             [WellKnown.ContextLength] = hp.ContextLength,
@@ -194,7 +227,7 @@ internal sealed class LatentDecoderAdapter : IModelAdapter
             Name = src.Get(CanonicalKeys.Name, src.Architecture),
             Weights = weights,
             Graphs = graphs,
-            States = graphBuilder.States,
+            States = states,
             SourceMetadata = src.Metadata,
             OwnedResources = owned,
             Properties = properties,
