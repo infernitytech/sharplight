@@ -1131,7 +1131,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// Rows of a step from which causal attention takes flash attention instead of the split-K decode kernel (<c>SHARPLIGHT_ATTN_FLASH_ROWS=n</c>,
-    /// up to 65; 0: from 8 rows per run on any device, the rule before #546; unset: the lowering's choice per attention).
+    /// up to 65; 0 or below 8: from 8 rows per run on any device, the rule before #546, in sessions too since #885; unset: the lowering's choice per attention).
     /// </summary>
     public static long? AttentionFlashRows { get; } = ReadLong("SHARPLIGHT_ATTN_FLASH_ROWS");
 
