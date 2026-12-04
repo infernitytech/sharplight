@@ -415,6 +415,31 @@ public sealed class Fp4GemmTests
     [InlineData("nvfp4", 200)]
     public void WeightedRoutedExperts(string fmt, int t) => RoutedExpertMlp(fmt, t, weighted: true);
 
+    /// <summary>
+    /// <see cref="WeightedRoutedExperts"/> whose slot sum feeds a residual Add + RmsNorm (the next layer's input norm): that fused group sums
+    /// the slots itself, and on CUDA with <c>block_scaled_fp4</c> the grouped FP4 down projection stores its per-item rows as bf16 (<c>Y_BF16</c>,
+    /// #1354) for every batch above the per-item matvecs, at 12 (16-row routing tiles), 70 (32-row) and 300 tokens (the 128-row tile, with tensor
+    /// copies). A wrong bf16 word (row, slot or half) is of order 1 against the oracle; bf16 rounding moves the products by about 2^-9.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4_gs", 12)]
+    [InlineData("nvfp4", 70)]
+    [InlineData("nvfp4_gs", 300)]
+    public void RoutedExpertsIntoResidualNorm(string fmt, int t)
+    {
+        Gpu.Require();
+        const int K = 512;
+        var (graph, x, ids, routeWeights) = RoutedExpertGraph(fmt, weighted: true, residualNorm: true);
+        var step = RoutedExpertStep(t, x, ids, routeWeights);
+        var residual = graph.Inputs.Single(v => v.Name == "res");
+        step = step.With((residual, Rnd.F(Math.Max(t, 200L) * K, 7)[..(t * K)]));
+        var gpu = Diff.RunVulkan(graph, [step], maxTokens: Math.Max(256, t))[0];
+        var cpu = Diff.RunCpu(graph, [step], maxTokens: Math.Max(256, t))[0];
+        double relative = RelativeL2(gpu, cpu, cpu.Length);
+        TestContext.Current.TestOutputHelper?.WriteLine($"{fmt}, T={t}: {relative:E3} (relative L2) from the oracle");
+        Assert.True(relative < 0.2, $"{fmt}, T={t}: {relative:E2} (relative L2) away from the oracle");
+    }
+
     private static void RoutedExpertMlp(string fmt, int t, bool weighted, int n = 256)
     {
         Gpu.Require();
@@ -461,9 +486,11 @@ public sealed class Fp4GemmTests
 
     /// <summary>
     /// The routed expert MLP of <see cref="RoutedExperts"/>: K = 512, N = <paramref name="n"/> (256), 8 experts, 2 slots, with router weights
-    /// multiplying the down product when <paramref name="weighted"/>.
+    /// multiplying the down product when <paramref name="weighted"/>; with <paramref name="residualNorm"/> the output is
+    /// <c>RmsNorm(res + slot sum)</c> over a residual input <c>res</c> [T, K].
     /// </summary>
-    private static (Sharplight.Graph.ComputeGraph Graph, Sharplight.Graph.Value X, Sharplight.Graph.Value Ids, Sharplight.Graph.Value? RouteWeights) RoutedExpertGraph(string fmt, bool weighted, int n = 256)
+    private static (Sharplight.Graph.ComputeGraph Graph, Sharplight.Graph.Value X, Sharplight.Graph.Value Ids, Sharplight.Graph.Value? RouteWeights) RoutedExpertGraph(string fmt, bool weighted, int n = 256,
+        bool residualNorm = false)
     {
         const int K = 512;
         int N = n;
@@ -483,7 +510,14 @@ public sealed class Fp4GemmTests
             down = tg.B.Mul(down, routeWeights);
         }
 
-        tg.B.Output("y", tg.B.Reshape(tg.B.Emit1("ReduceSum", [tg.B.Permute(down, 0, 2, 1)]), 0, K));
+        var sum = tg.B.Reshape(tg.B.Emit1("ReduceSum", [tg.B.Permute(down, 0, 2, 1)]), 0, K);
+        if (residualNorm)
+        {
+            var residual = tg.InF("res", TG.T, K);
+            sum = tg.B.RmsNorm(tg.B.Add(residual, sum), tg.RandW("nw", DataType.F32, 1f, K), 1e-6f);
+        }
+
+        tg.B.Output("y", sum);
         return (tg.B.Build(), x, ids, routeWeights);
     }
 

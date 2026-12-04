@@ -3359,7 +3359,7 @@
       "kind": "text-generation",
       "family": "Gemma 4",
       "architecture": "gemma4",
-      "level": "partial",
+      "level": "verified",
       "license": "apache-2.0",
       "gated": false,
       "publisher": {
@@ -3425,16 +3425,17 @@
       "companions": [],
       "referencePrecision": "BF16",
       "verification": {
-        "reference": "llama.cpp, transformers",
-        "summary": "Not compared on this checkpoint: the Gemma 4 architecture and importer are verified on the E2B and 12B checkpoints (ids identical to transformers) and on this model\u0027s QAT Q4_0 GGUF (gemma-4-e4b-it-qat)",
+        "reference": "transformers, llama.cpp",
+        "summary": "Token ids identical to transformers; BF16 logits vs transformers 5.25.1 (float32) on wikitext-2 (16 x 512 tokens, 4,080 scored rows): mean KL 8.7e-6, top-1 agreement 99.88 %, PPL 78.525 vs 78.520; the llama.cpp b12774 BF16 GGUF of the same checkpoint gives identical logits in Sharplight (#1374)",
         "providers": [
           "CPU",
+          "CUDA",
           "Vulkan"
         ],
         "date": "2026-12-04",
         "tests": []
       },
-      "notes": "Official BF16 checkpoint of Gemma 4 E4B (#1363, the model feed\u0027s source); partial until its output is compared with transformers.",
+      "notes": "Official BF16 checkpoint of Gemma 4 E4B (#1363, the model feed\u0027s source), compared with transformers in #1374 (docs/benchmarks/1374.md).",
       "doc": []
     },
     {
@@ -46111,6 +46112,170 @@
             "model": "GLiNER multi v2.1",
             "repositories": "urchade/gliner_multi-v2.1",
             "task": "zero-shot entity extraction (any entity types, multilingual)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gliner-multitask-large-v0.5",
+      "name": "GLiNER multitask large v0.5",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Knowledgator",
+        "url": "https://knowledgator.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 2427887766,
+          "companions": [],
+          "repository": "knowledgator/gliner-multitask-large-v0.5",
+          "revision": "7a95e168036db9ec6f914c0cc6b218edbd87f310",
+          "include": [
+            "gliner_config.json",
+            "pytorch_model.bin",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 3756,
+              "gitOid": "f82603471286240dcb0578a81575f8af0f962e8d"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 1761073550,
+              "sha256": "c525ec47bac7dd49a0fef14a7d79c55247fe468e1e13ac0050d3b7136507a1f4"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 8657176,
+              "gitOid": "487ffea6459e62f3a1696210b124fbb913137257"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1837,
+              "gitOid": "cdfc495421b6e30183356c0ba2c2fa72487f40da"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: prompt ids and word rows identical, start / end / inside logits of every word and type within 1.8e-6 of the largest on the CPU and 3.5e-4 on Metal (Apple M6); predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4 (CPU)",
+        "providers": [
+          "CPU",
+          "Metal"
+        ],
+        "date": "2026-12-04",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities"
+        ]
+      },
+      "notes": "Zero-shot entity extraction, token-level (span mode token_level on a DeBERTa-v3-large backbone: start / end / inside scores per word and entity type, so entities are not limited to a maximum width): the caller names the entity types (IEntityExtractor, /v1/classify/entities, Studio\u0027s Classify page). The release ships its own tokenizer, so no backbone companion is needed. Knowledgator trained it for several information-extraction tasks phrased as entity types (relations, summaries, classification); Sharplight runs the entity extraction.",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER multitask large v0.5",
+            "repositories": "knowledgator/gliner-multitask-large-v0.5",
+            "task": "zero-shot entity extraction (any entity types, token-level)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gliner-multitask-v1.0",
+      "name": "GLiNER multitask v1.0",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Knowledgator",
+        "url": "https://knowledgator.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 4584758012,
+          "companions": [],
+          "repository": "knowledgator/gliner-multitask-v1.0",
+          "revision": "0f31be112e077396cc8fef5598f5ae6fdb8fec17",
+          "include": [
+            "gliner_config.json",
+            "pytorch_model.bin",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 3795,
+              "gitOid": "a124d23926190bcad903c239d013053d5f1b7ba6"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 3636612894,
+              "sha256": "ccc830fc194a875feac2f322b36b6b3a6078f2bf1dd5016af9ffd13eb7bd7701"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 8636448,
+              "gitOid": "d7fe89282899dbe4c6fa852dcd0b25167d1b6abb"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1632,
+              "gitOid": "71a8c3364a7ce1077929f64718f0dac2f385ab8e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: prompt ids and word rows identical, start / end / inside logits of every word and type within 4.0e-6 of the largest on the CPU and 2.8e-4 on Metal (Apple M6); predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4 (CPU)",
+        "providers": [
+          "CPU",
+          "Metal"
+        ],
+        "date": "2026-12-04",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities"
+        ]
+      },
+      "notes": "Zero-shot entity extraction, token-level (span mode token_level on a DeBERTa-v2-xlarge backbone: start / end / inside scores per word and entity type, so entities are not limited to a maximum width): the caller names the entity types (IEntityExtractor, /v1/classify/entities, Studio\u0027s Classify page). The release ships its own tokenizer, so no backbone companion is needed. Knowledgator trained it for several information-extraction tasks phrased as entity types (relations, summaries, classification); Sharplight runs the entity extraction.",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER multitask v1.0",
+            "repositories": "knowledgator/gliner-multitask-v1.0",
+            "task": "zero-shot entity extraction (any entity types, token-level)"
           }
         }
       ]

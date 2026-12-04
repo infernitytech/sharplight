@@ -76,6 +76,7 @@ internal sealed class SpanScoringRunner : IDisposable
             DeviceReserveBytes = o.DeviceReserveBytes ?? PlacementOptions.DefaultReserveFor(o.Devices),
             SegmentReserveBytes = o.PlacementSegmentReserveBytes(),
             SplitExperts = o.PlacementSplitExperts(),
+            ReproducibleSplitDecode = o.Experts.ReproducibleDecode,
             Compile = new CompileOptions
             {
                 MaxTokens = o.MaxBatchTokens,

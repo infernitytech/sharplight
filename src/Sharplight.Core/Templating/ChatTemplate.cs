@@ -10,6 +10,7 @@ public sealed class ChatTemplate
     private readonly string? _bos;
     private readonly string? _eos;
     private readonly Lazy<bool> _takesImageParts;
+    private readonly Lazy<bool> _takesMidConversationSystem;
 
     /// <summary>Compiles <paramref name="source"/>.</summary>
     /// <param name="source">Jinja template text.</param>
@@ -34,6 +35,7 @@ public sealed class ChatTemplate
         _bos = bosToken;
         _eos = eosToken;
         _takesImageParts = new Lazy<bool>(ProbeImageParts);
+        _takesMidConversationSystem = new Lazy<bool>(ProbeMidConversationSystem);
     }
 
     /// <summary>
@@ -70,6 +72,31 @@ public sealed class ChatTemplate
 
         return withImage != plain && withImage.Contains(probe, StringComparison.Ordinal)
             && !withImage.Contains("'type'", StringComparison.Ordinal) && !withImage.Contains("\"type\"", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Whether the template renders a <c>system</c> message after the first user message (chatml, Qwen, Llama 3: as a system turn in place).
+    /// False for templates that raise on it (Gemma's and Mistral's role alternation checks) or drop it (templates that read only
+    /// <c>messages[0]</c> as the system prompt): give such templates one leading system message instead
+    /// (<see cref="ChatMessage.FoldSystemMessages"/>). Found once by rendering a probe conversation user / assistant / system / user
+    /// (a system message where alternation checks expect a user one).
+    /// </summary>
+    public bool TakesMidConversationSystem => _takesMidConversationSystem.Value;
+
+    private bool ProbeMidConversationSystem()
+    {
+        const string probe = "Sharplight system probe 4b1d";
+        try
+        {
+            string text = Render(
+                [new ChatMessage("user", "Sharplight probe 1"), new ChatMessage("assistant", "Sharplight probe 2"), new ChatMessage("system", probe), new ChatMessage("user", "Sharplight probe 3")],
+                addGenerationPrompt: true);
+            return text.Contains(probe, StringComparison.Ordinal);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            return false;
+        }
     }
 
     /// <summary>The environment the template was compiled in; use it to register custom filters and tests.</summary>

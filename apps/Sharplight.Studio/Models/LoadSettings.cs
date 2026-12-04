@@ -91,6 +91,12 @@ internal sealed record LoadSettings
     public bool SplitExperts { get; init; } = true;
 
     /// <summary>
+    /// With experts on the CPU and a CUDA GPU: decode steps give the GPU a fixed half of the experts they split between the devices, so greedy
+    /// output is the same from run to run (<c>ExpertOptions.ReproducibleDecode</c>; default off: the share follows the measured step times).
+    /// </summary>
+    public bool ReproducibleDecode { get; init; }
+
+    /// <summary>
     /// Precision of the products of f32-weight matmuls, convolutions and attention (<c>TaskLoadOptions.MatrixPrecision</c>);
     /// <see cref="Sharplight.Runtime.MatrixPrecision.Reduced"/> also trades precision for speed in other kernels (f16 products where Strict keeps near-f32 accuracy).
     /// </summary>

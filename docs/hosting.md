@@ -168,8 +168,9 @@ Typed load options (#497, #1081; `TaskLoadOptions` properties of the same names,
 | `experts.cachePolicy` (defaults or per model) | `frequency` | with `experts.onDisk`: which cached expert is evicted, `frequency` or `segmentedLru`. `SHARPLIGHT_EXPERT_CACHE_POLICY` overrides it |
 | `experts.prefillOnDevices` (defaults or per model) | `true` | with `experts.onDisk`: CUDA GPUs run the prefill of layers whose experts are on disk, copying them from the cache |
 | `experts.splitFromLayers` (defaults or per model) | `true` | with `cpuOffload`: routed experts of the first layers go to the CPU before whole layers do (llama.cpp's `--n-cpu-moe`). `SHARPLIGHT_SPLIT_EXPERTS` overrides it |
+| `experts.reproducibleDecode` (defaults or per model) | `false` | with `cpuOffload` on CUDA: decode steps give the GPU a fixed half of the experts they split between the CPU and the GPU, so greedy output repeats exactly; off, the share follows the measured step times (fastest, but the logits move slightly with the timing) |
 | `packageGraphs` (defaults or per model; `TaskLoadOptions.Adapter.PackageGraphs`, #688) | `auto` | what loading an `.slm` package does with its stored graphs: `auto` keeps them unless the load cannot use them (a KV cache type other than f16 they were not built with, a context across a long-RoPE switch: rebuilt, failing when the package cannot be) or an older builder made them (rebuilt when possible), `stored` always the stored graphs (what they cannot honour is logged), `rebuild` always rebuilt from the package's weights and metadata (fails when it cannot be). Other model files ignore it; docs/model-format.md "Rebuilding packages" |
-| `audioFeatureExtraction` (defaults or per model; `TaskLoadOptions.AudioFeatureExtraction`, #752 / #817 / #819) | `auto` | where speech recognizers with a log-mel front end (Whisper, Parakeet, GigaAM, Canary, ...) compute their features: `auto` the graph when the model's first device is a CUDA GPU (faster there within the same parity bounds, docs/benchmarks.md §301.4), otherwise the host; `host` always on the CPU in double precision; `graph` always as a graph on the model's devices. Other models ignore it; the toggle `SHARPLIGHT_AUDIO_FEATURES=auto\|host\|graph` overrides it |
+| `audioFeatureExtraction` (defaults or per model; `TaskLoadOptions.AudioFeatureExtraction`, #752 / #817 / #819 / #1170) | `auto` | where speech recognizers with a log-mel front end (Whisper, Parakeet, GigaAM, Canary, ...) compute their features: `auto` the graph when the model's first device is a CUDA or Metal GPU (faster there within the same parity bounds, docs/benchmarks.md §301.4, [benchmarks/1170.md](benchmarks/1170.md)), otherwise the host; `host` always on the CPU in double precision; `graph` always as a graph on the model's devices. Other models ignore it; the toggle `SHARPLIGHT_AUDIO_FEATURES=auto\|host\|graph` overrides it |
 | `ownVoice` (defaults or per model; `ChatModelOptions.OwnVoice`, #1058 / #1187) | `true` | a chat model speaks its spoken answers (`modalities: ["text","audio"]`) in its own voice when its speech models lie beside it (MiniCPM-o 4.5: `tts/MiniCPM-o-4_5-tts-*.gguf` and `token2wav-gguf/`). Their memory (weights read from the files' starts plus a quarter and 256 MiB per model for activations) is added to the model's requirement on its first device, so the host evicts or refuses as for the model itself; they load on the first spoken answer, on that device, or on the CPU fallback (`cpuOffload`) when other models took the room by then. `false`: the files are not looked for and take no memory. Other models ignore it |
 | `experts.predictionLayers` (defaults or per model) | `1` | with `experts.onDisk`: routed layers ahead whose experts are predicted and read ahead: 0 none, 1 the next layer, 2 also the one after it (slow drives; was `expertPredictionLayers`). `SHARPLIGHT_EXPERT_PREDICT` / `_AHEAD` override it |
 
@@ -214,6 +215,30 @@ decode step time a step profile or the scheduler trace (`SHARPLIGHT_STEP_PROFILE
 Delegates that are not part of the JSON form: `Log` (load, unload and eviction messages; default the manager's `ILogger`),
 `ConfigureLoad` (adjust each model's load options: progress, logging, compilation artifacts) and `ConfigureChat` (adjust each chat
 model's options: request callbacks, speculators, service defaults).
+
+### Sampling of requests that give none
+
+Many clients send no sampling fields: Claude Code (`/v1/messages`) and Codex CLI (`/v1/responses`) send neither `temperature` nor
+`top_k` / `top_p`, OpenCode (`/v1/chat/completions`) no cut either. Sampling the whole vocabulary then lets rare tokens through every few
+hundred tokens, which garbles tool-call arguments (a wrong path, a tool call inside the thinking block). So the HTTP endpoints fill each
+field a request leaves out (#1407), first match wins:
+
+1. the request context's `SharplightRequestDefaults.SamplingOverrides` (per endpoint or model alias, `IModelEndpointResolver`), field by
+   field over everything below (#1409; the enterprise server's endpoint / model defaults go here, so an endpoint that only sets a
+   temperature keeps the model's top-k / top-p / min-p);
+2. the request context's `SharplightRequestDefaults.Sampling`, as a whole (fields it leaves at `SamplingOptions`' defaults sample the
+   whole vocabulary; prefer `SamplingOverrides`);
+3. `SharplightServerOptions.SamplingOverrides`, field by field (`sharplight serve --temp`, `--top-k`, `--top-p`, `--min-p`);
+4. `SharplightServerOptions.DefaultSampling` as a whole, when set (the same defaults for every model);
+5. the model's recommended sampling (`ModelService.RecommendedSampling`, from `LlmModel.RecommendedSampling`): the `generation_config.json`
+   of a Hugging Face checkpoint (`temperature`, `top_k`, `top_p`, `min_p`, `repetition_penalty`; skipped with `do_sample: false`) or the
+   `general.sampling.*` keys llama.cpp's converter writes into GGUF files (`temp`, `top_k`, `top_p`, `min_p`, `penalty_repeat`); packages
+   keep them. `ModelServiceOptions.RecommendedSampling` replaces it;
+6. llama.cpp's defaults, `SamplingDefaults.Fallback`: temperature 0.8, top-k 40, top-p 0.95, min-p 0.05.
+
+Qwen3, for example, recommends temperature 0.6, top-k 20, top-p 0.95, so a request without fields samples with those and min-p 0.05.
+A request that sets a field keeps it (`"top_k": 0` turns the cut off), and temperature 0 stays greedy. The library's own
+`SamplingOptions` defaults (temperature 1, no cuts) still apply to direct `ModelService.Submit` calls.
 
 ## Devices and placement
 

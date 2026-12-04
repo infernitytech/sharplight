@@ -530,7 +530,8 @@ internal sealed partial class GraphLowerer
     /// per-thread asynchronous copies and a block per pair.
     /// </summary>
     private bool NativeFp4MoeTensorCopies(int tileRows, bool dual)
-        => tileRows <= (DiagnosticSwitches.NativeFp4MoeTma ?? NativeFp4MoeTmaMaxTile) && DiagnosticSwitches.NativeFp4Tma && _opt.Has(DeviceFeatures.TensorCopies)
+        => tileRows <= ((dual ? null : DiagnosticSwitches.NativeFp4MoeTmaSingle) ?? DiagnosticSwitches.NativeFp4MoeTma ?? (dual ? NativeFp4MoeTmaMaxTile : NativeFp4MoeTmaSingleMaxTile))
+           && DiagnosticSwitches.NativeFp4Tma && _opt.Has(DeviceFeatures.TensorCopies)
            && _opt.MaxSharedMemory >= NativeFp4Shared(NativeFp4MoeTile(tileRows, dual, true), true, false);
 
     /// <summary>
@@ -555,8 +556,21 @@ internal sealed partial class GraphLowerer
         return shape;
     }
 
-    /// <summary>Routing tile rows up to which the grouped FP4 GEMM runs with tensor copies by default (<see cref="NativeFp4MoeTensorCopies"/>).</summary>
+    /// <summary>
+    /// Routing tile rows up to which the grouped dual FP4 GEMM (gate / up) runs with tensor copies by default (<see cref="NativeFp4MoeTensorCopies"/>).
+    /// Its 128-row tile stays on per-thread asynchronous copies: with tensor copies it is slower (RTX 5090, docs/benchmarks.md section 359; RTX PRO 6000
+    /// Max-Q, Qwen3-30B-A3B-NVFP4 2,048-row step: 223.7 → 253.2 µs per layer, docs/benchmarks/1354.md).
+    /// </summary>
     private const int NativeFp4MoeTmaMaxTile = 32;
+
+    /// <summary>
+    /// Routing tile rows up to which the grouped single FP4 GEMM (the down projection) runs with tensor copies by default: every tile (#1354). Its
+    /// short K (Qwen3-30B-A3B: 768, three steps of the <c>cp.async</c> tile) leaves a block per (routing tile, weight tile) mostly filling and draining
+    /// its pipeline; the persistent tensor-copy blocks load a tile's first stages under the previous tile's products and store. RTX PRO 6000 Max-Q,
+    /// Qwen3-30B-A3B-NVFP4 2,048-row prompt step (GPU ms, three interleaved rounds): 40.18 / 40.45 / 40.32 → 39.83 / 40.04 / 40.15
+    /// (docs/benchmarks/1354.md). A persistent <c>cp.async</c> form gained nothing (40.28 / 40.33 / 40.26).
+    /// </summary>
+    private const int NativeFp4MoeTmaSingleMaxTile = 128;
 
     /// <summary>The routing tile heights of the grouped FP4 GEMM.</summary>
     private static readonly int[] NativeFp4MoeTiles = [16, 32, 128];
@@ -592,11 +606,12 @@ internal sealed partial class GraphLowerer
     /// product into <paramref name="y"/>. With <paramref name="output"/> (the dual form's value) the 128-row routing tiles with tensor copies
     /// store the FP4 activation rows of the expert products reading it (one row per item, <c>F4_QOUT</c>; <c>fp4_rescale</c> completes their
     /// scales) once every reader is known to take them, as <see cref="EmitDualFp4Gemm"/> does for dense pairs: the f32 rows and the down
-    /// projection's <c>quantize_fp4</c> go (#1160).
+    /// projection's <c>quantize_fp4</c> go (#1160). With <paramref name="bf16Y"/> (a single product) every launch stores <paramref name="y"/> as bf16
+    /// (<c>Y_BF16</c>: element e as the 16-bit word e of its bytes) for a reader that loads it so (#1354).
     /// </remarks>
     private void EmitNativeFp4Moe(string label, Node[] nodes, Node node, TensorRef x, long xStride, long rowsPerLead, bool perSlot, TensorRef w, TensorRef ids, TensorRef y,
         long maxTiles, long matvecMaxItems, Func<Bindings, long> items, Func<Bindings, int> tile, Func<Bindings, uint> tiles, TensorRef scratch, KernelArg scratchArg,
-        (TensorRef W2, string Epilogue)? dual = null, (TensorRef[] Tables, string Epilogue)? single = null, Value? output = null)
+        (TensorRef W2, string Epilogue)? dual = null, (TensorRef[] Tables, string Epilogue)? single = null, Value? output = null, bool bf16Y = false)
     {
         long n = w.Shape[1];
         long k = w.Shape[2];
@@ -631,6 +646,11 @@ internal sealed partial class GraphLowerer
             var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", n), ("F4_BM", shape.Bm), ("F4_BN", shape.Bn), ("F4_WM", shape.Wm), ("F4_WN", shape.Wn),
                 ("F4_STAGES", shape.Stages), ("F4_MINB", shape.MinBlocks), ("F4_GS", HasFp4RowScale(w.Type) ? 1 : 0), ("F4_WP", planar ? 1 : 0), ("DUAL", isDual ? 1 : 0), ("F4_MOE", 1),
                 ("EXPERT_BYTES", w.Type.ByteSize(k) * n + "ull"), ("S", slots), ("MAXTILES", maxTiles), ("X_TOKEN", perSlot ? 0 : 1));
+            if (bf16Y)
+            {
+                macros["Y_BF16"] = "1";
+            }
+
             int columns = isDual ? shape.Bn / 2 : shape.Bn;
             string? maps = null;
             if (tma)

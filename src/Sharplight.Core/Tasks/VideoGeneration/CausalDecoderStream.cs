@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Sharplight.Runtime;
 using Sharplight.Vision;
 
@@ -48,8 +49,9 @@ internal sealed class CausalDecoderStream
         {
             string name = input.Name[VideoDiffusionGraphs.CacheInPrefix.Length..];
             long wanted = input.Shape.Elements();
-            var cache = _caches.TryGetValue(name, out var stored) ? stored.AsSpan(stored.Length - (int)wanted).ToArray() : new float[wanted];
-            graph.SetInput<float>(input, cache);
+            // The input is copied when it is set: the stored cache's last frames go in as they are (no copy per chunk, #1413).
+            ReadOnlySpan<float> cache = _caches.TryGetValue(name, out var stored) ? stored.AsSpan(stored.Length - (int)wanted) : new float[wanted];
+            graph.SetInput(input, cache);
         }
 
         var parameters = new RunParameters();
@@ -63,9 +65,7 @@ internal sealed class CausalDecoderStream
 
             string name = output[VideoDiffusionGraphs.CacheOutPrefix.Length..];
             var shape = graph.OutputShape(output, parameters);
-            var fresh = new float[shape.Aggregate(1L, (a, b) => a * b)];
-            graph.GetOutput<float>(output, fresh);
-            _caches[name] = KeepLastTwo(_caches.GetValueOrDefault(name), fresh, fresh.Length / (int)shape[0]);
+            _caches[name] = KeepLastTwo(graph, output, _caches.GetValueOrDefault(name), (int)shape[0], (int)(shape.Aggregate(1L, (a, b) => a * b) / shape[0]));
         }
 
         return parameters;
@@ -89,22 +89,25 @@ internal sealed class CausalDecoderStream
         return frames;
     }
 
-    /// <summary>The last two frames of the previous cache (zeros when absent) followed by the fresh frames.</summary>
-    private static float[] KeepLastTwo(float[]? previous, float[] fresh, int frameValues)
+    /// <summary>
+    /// The last two frames of the previous cache (zeros when absent) followed by the fresh frames of <paramref name="output"/>, kept in
+    /// the previous cache's array when it has the size: only the fresh output's last two frames are read, straight into it. A
+    /// full-frame decode of 720×480 CogVideoX carries about 5.4 GB of caches; reading each chunk's caches into new arrays and copying
+    /// them again left about three times that in garbage per chunk and took the test process past 24 GB (#1413).
+    /// </summary>
+    private static float[] KeepLastTwo(CompiledModel graph, string output, float[]? previous, int freshFrames, int frameValues)
     {
-        int freshFrames = fresh.Length / frameValues;
+        var cache = previous is not null && previous.Length == 2 * frameValues ? previous : new float[2 * frameValues];
         if (freshFrames >= 2)
         {
-            return fresh.AsSpan(fresh.Length - 2 * frameValues).ToArray();
+            graph.GetOutput(output, (long)(freshFrames - 2) * frameValues * sizeof(float), MemoryMarshal.AsBytes(cache.AsSpan()));
+            return cache;
         }
 
-        var cache = new float[2 * frameValues];
-        if (previous is not null)
-        {
-            previous.AsSpan(previous.Length - frameValues).CopyTo(cache);
-        }
+        // A new array is zeros; the previous cache's last frame moves to the front (CopyTo handles the overlap when it is the same array).
+        previous?.AsSpan(previous.Length - frameValues).CopyTo(cache);
 
-        fresh.CopyTo(cache.AsSpan(frameValues));
+        graph.GetOutput(output, 0, MemoryMarshal.AsBytes(cache.AsSpan(frameValues)));
         return cache;
     }
 }

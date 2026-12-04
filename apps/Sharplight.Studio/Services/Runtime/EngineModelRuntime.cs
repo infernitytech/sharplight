@@ -608,6 +608,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             Reader = settings.ExpertReader,
             CachePolicy = settings.ExpertCachePolicy,
             SplitFromLayers = settings.SplitExperts,
+            ReproducibleDecode = settings.ReproducibleDecode,
         };
         return experts;
     }

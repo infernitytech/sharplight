@@ -135,7 +135,8 @@ public partial class SpeculativeDecodingTests
     }
 
     private static async Task Matches_NonSpeculativeDecoding(string modelPath, bool vulkan, string speculator, bool deviceSampling, SamplingOptions sampling,
-        Action<LlmModel>? check = null, IReadOnlyDictionary<string, string>? auxiliary = null, bool cpuFallback = false, int slots = Slots)
+        Action<LlmModel>? check = null, IReadOnlyDictionary<string, string>? auxiliary = null, bool cpuFallback = false, int slots = Slots,
+        int maxPromptToken = 5000)
     {
         Assert.SkipUnless(Path.Exists(modelPath), $"{modelPath} not present");
         using var device = OpenDevice(vulkan);
@@ -153,7 +154,7 @@ public partial class SpeculativeDecodingTests
         // Repetitive prompts give the n-gram speculator something to find; the random model's own output repeats too.
         int[][] prompts = [.. Enumerable.Range(0, 4).Select(i =>
         {
-            int[] motif = [.. Enumerable.Range(0, 3 + i).Select(_ => rng.Next(10, 5000))];
+            int[] motif = [.. Enumerable.Range(0, 3 + i).Select(_ => rng.Next(10, maxPromptToken))];
             return Enumerable.Repeat(motif, 4).SelectMany(m => m).ToArray();
         })];
         var ct = TestContext.Current.CancellationToken;
@@ -251,18 +252,21 @@ public partial class SpeculativeDecodingTests
         Assert.True(withHead.StateBytes > spec.StateBytes, "the head's KV cache is counted");
     }
 
-    private static async Task<int[][]> Generate(LlmModel model, IBatchDecoder decoder, ISpeculator? spec, int[][] prompts, SamplingOptions sampling, CancellationToken ct)
-        => (await GenerateWithMetrics(model, decoder, spec, prompts, sampling, ct)).Tokens;
+    private static async Task<int[][]> Generate(LlmModel model, IBatchDecoder decoder, ISpeculator? spec, int[][] prompts, SamplingOptions sampling, CancellationToken ct,
+        int maxTokens = 40)
+        => (await GenerateWithMetrics(model, decoder, spec, prompts, sampling, ct, maxTokens: maxTokens)).Tokens;
 
-    /// <summary>Generates 40 tokens per prompt; with <paramref name="topLogprobs"/> also each step's top alternatives (best first).</summary>
+    /// <summary>
+    /// Generates <paramref name="maxTokens"/> tokens per prompt; with <paramref name="topLogprobs"/> also each step's top alternatives (best first).
+    /// </summary>
     private static async Task<(int[][] Tokens, EngineMetricsSnapshot Metrics, TokenAlternative[][][] Alternatives)> GenerateWithMetrics(LlmModel model, IBatchDecoder decoder,
-        ISpeculator? spec, int[][] prompts, SamplingOptions sampling, CancellationToken ct, int topLogprobs = 0)
+        ISpeculator? spec, int[][] prompts, SamplingOptions sampling, CancellationToken ct, int topLogprobs = 0, int maxTokens = 40)
     {
         using var engine = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions { Speculator = spec });
         Assert.Equal(spec is not null, engine.Speculates);
         var handles = prompts.Select(p => engine.Submit(new GenerationRequest
         {
-            PromptTokens = p, MaxTokens = 40, StopAtEog = false, Logprobs = true, TopLogprobs = topLogprobs, Sampling = sampling,
+            PromptTokens = p, MaxTokens = maxTokens, StopAtEog = false, Logprobs = true, TopLogprobs = topLogprobs, Sampling = sampling,
         }, ct)).ToList();
         var results = await Task.WhenAll(handles.Select(h => h.CompleteAsync(ct)));
         foreach (var r in results)

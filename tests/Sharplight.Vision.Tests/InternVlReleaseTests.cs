@@ -4,6 +4,7 @@ using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Tasks;
 using Sharplight.Templating;
+using Sharplight.Tests;
 
 namespace Sharplight.Vision.Tests;
 
@@ -20,9 +21,10 @@ public class InternVlReleaseTests
 {
     private static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/gguf/internvl");
 
-    // TiledForced: text put after the generation prompt of the tiled image, llama.cpp's first word where it and the engine sit on a near-tie of
-    // the first token (Tiled then holds the rest of llama.cpp's output).
-    public sealed record Release(string Dir, string Gguf, string Mmproj, string Single, string Tiled, string? TiledForced = null);
+    // SingleForced / TiledForced: a prefix of llama.cpp's text put after the generation prompt, through near-ties (margins of a few hundredths of a
+    // nat, where llama.cpp itself goes either way between its frontends) on which the engine takes the other token; the engine's greedy output
+    // must then continue with the rest of llama.cpp's text.
+    public sealed record Release(string Dir, string Gguf, string Mmproj, string Single, string Tiled, string? SingleForced = null, string? TiledForced = null);
 
     // llama-mtmd-cli's greedy output per release (its leading newline dropped): 448x448, then 896x448. A text ending in "…" is llama.cpp's output
     // up to where it leaves transformers on the files' weights (llama.cpp's CPU bf16 matmuls round the activations to bf16); the engine follows
@@ -56,15 +58,21 @@ public class InternVlReleaseTests
             // the Q8_0 text model under the two engines' 8-bit activations.
             "This image is a front page of The New York Times from July 21, 1969. The headline reads \"MEN WALK ON MOON\" with…"),
         // InternViT-6B (RMS norms, q/k norms) with the Qwen2.5-32B text model; unsloth's Q4_K_M, so the text side is the same quantized file in
-        // both engines (the BF16 text model is the next row). Single view: 64 tokens identical.
+        // both engines (the BF16 text model is the next row). Both images sit on near-ties that the references force (#1415; logit margins of
+        // the engine, then of llama.cpp b12948's llama-server, whose log-probabilities give the same differences):
+        // - single view, after "MEN WALK ON MOON\"": " with" vs " in", engine 25.460 vs 25.466 (" in" by 0.006), llama-server " in" by 0.041
+        //   while llama-mtmd-cli (9fa7a33 and b12948) takes " with". Since #138 the engine had taken " with"; by e2a7634e1 it took " in" and
+        //   then wrote llama-server's (and the BF16 release's) text, 64 tokens. From " with" on, the engine follows llama-mtmd-cli to the end.
+        // - tiled: the first token "This" vs "The" (engine "This" by 0.079, llama.cpp "The" by 0.042), then " from" vs " newspaper" (engine
+        //   " from" by 0.021, llama.cpp " newspaper" by 0.020). From there the engine follows llama.cpp for 34 tokens, until llama.cpp's
+        //   "Below the main headline, there are subheadings that say 'ASTRONAUTS LAND ON PL" against the engine's "Below the headline, ..."
+        //   (" headline" vs " main": engine 0.34, llama.cpp 0.29 the other way): the Q4_K_M text model under the two engines' different 8-bit
+        //   activations (no float32 reference for the 32B text model here).
         ["InternVL3-38B"] = new("InternVL3-38B", "InternVL3-38B-Instruct-Q4_K_M.gguf", "mmproj-F16.gguf",
             "The image is a front page of The New York Times newspaper dated July 21, 1969. The headline reads \"MEN WALK ON MOON\" with a subheadline stating \"Astronauts Land on Plain; Collect Rocks, Plant Flag.\" The page includes a photograph of the lunar",
-            " image is a front page of The New York Times newspaper dated Monday, July 21, 1969. The headline reads 'MEN WALK ON MOON' in large, bold letters. Below the …",
-            // Tiled: the first token is a near-tie ("This" 24.38 vs "The" 24.27 in the engine, whose tower is within 7e-4 of transformers);
-            // llama.cpp takes "The". From there the engine follows it for 30 tokens, until llama.cpp's "Below the main headline, there are
-            // subheadings that say 'ASTRONAUTS LAND ON PL" against the engine's "Below the headline, there is a subheading that states": the
-            // Q4_K_M text model under the two engines' different 8-bit activations (no float32 reference for the 32B text model here).
-            TiledForced: "The"),
+            "The image is a front page of The New York Times newspaper dated Monday, July 21, 1969. The headline reads 'MEN WALK ON MOON' in large, bold letters. Below the …",
+            SingleForced: "The image is a front page of The New York Times newspaper dated July 21, 1969. The headline reads \"MEN WALK ON MOON\" with",
+            TiledForced: "The image is a front page of The New York Times newspaper"),
         // The same release with unsloth's BF16 text model (65 GB in two split files, BF16/ next to the Q4_K_M; #151): 64 tokens identical on
         // both images, and with these weights both engines take "This" on the tiled image where the Q4_K_M has a near-tie. The text model is
         // larger than the host's available memory next to the other jobs; the CPU uses its mapped weights in place, which the planner counts
@@ -100,10 +108,11 @@ public class InternVlReleaseTests
         string mmproj = Path.Combine(Root, r.Dir, r.Mmproj);
         string png = Path.Combine(Root, $"moon-{size}.png");
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png), $"{release} GGUF, mmproj or moon-{size}.png not available");
+        var cpu = Env.Cpu();
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
             ModelPath = gguf,
-            Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
+            Devices = [cpu], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
         }, cancellationToken: TestContext.Current.CancellationToken));
         using var vision = model.CreateVisionEncoder();
         var image = PngCodec.Read(png);
@@ -112,14 +121,18 @@ public class InternVlReleaseTests
         // 256 tokens per 448-pixel view: one view, or two tiles and the thumbnail.
         Assert.Equal(tiled ? 3 * 256 : 256, pre.TokenCount);
 
-        using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
+        // The CPU counts the mapped weights against the host's memory: the 38B BF16 and 78B releases (45-62 GiB) skip under the nightly's MemoryMax=24G (#1414).
+        using var session = HostMemoryFit.OrSkip(() => model.CreateSession(WellKnown.DecodeMultimodalGraph), cpu.Device, $"{release} {size}");
         var gen = new Generator(session, model.Tokenizer, vision);
         // The templates take text content only (#136): the image token goes right before the text, where llama-mtmd-cli puts its marker.
         var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
             [new ChatMessage("user", vision.Parameters.ImageToken + "Describe this image.")], addGenerationPrompt: true);
         int maxNewTokens = 64;
-        if (tiled && r.TiledForced is { } forced)
+        string expected = tiled ? r.Tiled : r.Single;
+        if ((tiled ? r.TiledForced : r.SingleForced) is { } forced)
         {
+            Assert.StartsWith(forced, expected);
+            expected = expected[forced.Length..];
             prompt += forced;
             maxNewTokens -= model.Tokenizer.Encode(forced, addSpecial: false).Length;
         }
@@ -132,7 +145,6 @@ public class InternVlReleaseTests
 
         string text = sb.ToString();
         Console.Error.WriteLine($"{release} {size}: {text.ReplaceLineEndings(" ")}");
-        string expected = tiled ? r.Tiled : r.Single;
         if (expected.EndsWith('…'))
         {
             Assert.StartsWith(expected[..^1], text);
@@ -158,10 +170,11 @@ public class InternVlReleaseTests
         string png = Path.Combine(Root, $"moon-{size}.png");
         string refPath = Path.Combine(Root, r.Dir, $"reference-moon-{size}.json");
         Assert.SkipUnless(File.Exists(gguf) && File.Exists(mmproj) && File.Exists(png) && File.Exists(refPath), $"{release} GGUF, mmproj, moon-{size}.png or its reference not available");
+        var cpu = Env.Cpu();
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
             ModelPath = gguf,
-            Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
+            Devices = [cpu], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
         }, cancellationToken: TestContext.Current.CancellationToken));
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(refPath));
         var root = doc.RootElement;
@@ -184,7 +197,7 @@ public class InternVlReleaseTests
         var mm = model.Architectures.TryFindMultimodal(model.Definition.Architecture, out var multimodal) ? multimodal : throw new InvalidOperationException("no multimodal assembly");
         var prompt = mm.Assemble(new MultimodalContext(model.Definition, t => model.Tokenizer.Encode(t, addSpecial: false, parseSpecial: true) is [int one] ? (int?)one : null),
             ids, [image], 0);
-        using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
+        using var session = HostMemoryFit.OrSkip(() => model.CreateSession(WellKnown.DecodeMultimodalGraph), cpu.Device, $"{release} {size}");
         var logits = session.Process(prompt, [embeddings]);
         var topIds = root.GetProperty("top_ids").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var topLogits = root.GetProperty("top_logits").EnumerateArray().Select(e => e.GetSingle()).ToArray();

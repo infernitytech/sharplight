@@ -68,6 +68,11 @@ public sealed class ModelService
     public bool SupportsAudioInVideo => SupportsVideo && _audio is not null && _images!.Encoder.Parameters.TakesAudioInVideo;
     /// <summary>False when the model has no chat template and a plain <c>Role: text</c> transcript is used.</summary>
     public bool HasChatTemplate => _template is not null;
+    /// <summary>
+    /// The sampling the model's release recommends (<see cref="ModelServiceOptions.RecommendedSampling"/>, else <see cref="LlmModel.RecommendedSampling"/>), or null.
+    /// The HTTP server applies it to the sampling fields a request leaves out (#1407); <see cref="Submit(ChatRequest, CancellationToken)"/> itself uses the request's <see cref="GenerationRequestBase.Sampling"/> as given.
+    /// </summary>
+    public SamplingDefaults? RecommendedSampling => Options.RecommendedSampling ?? Engine.RecommendedSampling;
 
     /// <summary>
     /// Creates the chat layer over <paramref name="engine"/> (<see cref="LlmModel.CreateEngine"/>): the model's chat template and, for an engine
@@ -153,6 +158,13 @@ public sealed class ModelService
             // A template that takes string content only (InternVL's chatml) gets the image placeholder inside the text, where the parts were (#136).
             string imageToken = _images!.Encoder.Parameters.ImageToken;
             msgs = [.. msgs.Select(m => m.FlattenParts(imageToken))];
+        }
+
+        if (chatTemplate?.TakesMidConversationSystem == false)
+        {
+            // System messages inside the conversation (Anthropic's mid-conversation-tool-changes beta, OpenAI system / developer turns, #1408) go
+            // into the leading system prompt, in order, for templates that raise on them or drop them.
+            msgs = [.. Templating.ChatMessage.FoldSystemMessages(msgs)];
         }
 
         if (r.Speech?.SystemPrompt is { } speechSystem && !msgs.Any(m => m.Role == "system"))

@@ -2748,13 +2748,28 @@ Parity (`Streaming_tokens_match_the_reference`, CPU; reference from `make_minicp
 - Greedy tokens equal 252 of 252; teacher-forced choices 255 of 255.
 - Each chunk's first logits are within 2.4e-4 relative RMS.
 
-Time to first audio (`Chat_answer_is_spoken_in_the_models_own_voice`, Mac mini M6 CPU, shared with other jobs; a 23-token answer after a warm-up answer):
-- Streaming: 5.9-6.0 s, with the text done after 2.5-3.0 s.
-- After the whole text: 6.1 s, with the text done after 1.8 s.
-- On the CPU, TTS plus token2wav's first chunk (25 tokens) costs about 3.5-4 s in both modes. That dominates for short answers; the saving grows with the
-  answer's length (every text token after the first chunk). Running the TTS on the CPU at the same time as the LLM slows the text.
+Time to first audio (#1207, docs/benchmarks/1207.md; `Chat_answer_is_spoken_in_the_models_own_voice(streaming, gpu)`). Mac mini M6, all models on the
+device under test, a 70-token answer after a warm-up answer, times from the submit:
 
-Not done yet: GPU runs of the token parity and the time-to-first-audio measurement on a GPU.
+| Device | Streaming | After the whole text |
+|---|---|---|
+| Metal | 2.07-2.14 s (text done at 2.9 s) | 3.01-3.07 s (text done at 2.55 s) |
+| CPU | 6.53-6.75 s (text done at 11-15 s) | 8.21-8.24 s (text done at 4.9 s) |
+
+Where the first chunk's time goes (`First_audio_chunk_breakdown(gpu)`, each part on its own):
+- **TTS:** 25 tokens from the first 10-token text chunk take 0.1 s on Metal (12 ms prefill, 3.5-4 ms per step) and 0.2-0.3 s on the CPU.
+- **token2wav's first chunk** (25 + 3 tokens; flow = encoder + 5 steps of two estimator passes, then HiFT): 0.14-0.18 + 0.04 s on Metal,
+  1.2-1.4 + 1.0-1.1 s on the CPU. So on the CPU token2wav dominates (90 %). It decodes 1 s of audio in about 2.7 s there, so the CPU voice falls behind.
+- **Inside a streaming answer on Metal**, the TTS and token2wav share the GPU with the LLM's decode steps. 25 TTS tokens take 0.9 s instead of 0.1 s,
+  and the first chunk takes 0.6-0.7 s instead of 0.2 s. That contention, not the models, sets the 2.1 s.
+- **`MiniCpmoChatSpeech` lets the TTS run at most one chunk (25 tokens) ahead of token2wav** (`lead`, `DefaultLead`; 0 = unbounded, the earlier behavior).
+  Before, it generated the whole answer while token2wav decoded its first chunk on the same device. CPU after the text: 9.3 → 8.2 s; no change when streaming.
+- **Smaller first chunks:** 15 + 3 tokens would cut the CPU's first chunk from 2.4-2.8 s to 1.6-1.7 s (0.6 s of audio), and 10 + 3 to 1.1-1.2 s
+  (0.4 s). On Metal the gain is only 0.03-0.1 s, and the CPU cannot keep up after the first chunk anyway, so the chunk size stays MiniCPM-o's 25.
+- **Memory:** on the 16 GB Mac the test runs the engine text only with a 2,048-token KV cache, and whisper on the CPU. With the default (whole-context)
+  KV cache the machine swapped, token2wav's flow took 0.8-2.2 s per chunk, and the first audio after the text came at 3.5-4.0 s.
+
+Not done yet: the greedy and streaming token parity on a GPU (those tests open the CPU).
 
 ### 12.7 MiniCPM-o 2.6 TTS: ChatTTS decoder + Vocos (2026-12-03, #995)
 
@@ -2858,9 +2873,10 @@ How it is built (2026-11-15):
   host extractor to 1e-5 (Whisper, NeMo) / 4e-5 (GigaAM) with their configurations (`GraphLogMelSpectrogramTests`; real checkpoints:
   the `GraphFeatures…` theories of the Whisper / Parakeet / GigaAM parity classes; on CUDA, Vulkan and Metal within the same bounds, #817 /
   #818). The default `Auto` (#817) takes the graph when the model's first device is a CUDA GPU (1.3-9x faster than the host on an RTX 4090)
-  and the host otherwise: Vulkan's graph is 0.7-3.2x (long Whisper recordings lose in 2 of 5 rounds), Metal's is slower than the CPU graph, and on the CPU
-  the graph does not win every case (benchmarks §301-301.4; those GPU rows predate the FFT form of the GPU `Dft`, #1022 / §301.5, 9.6-10x faster
-  on a Radeon iGPU, not yet measured on discrete Vulkan / Metal GPUs).
+  or, since #1170, a Metal GPU (with the FFT `Dft` of #1022 4-7.5x faster than the host on an M6 and 1.6-1.9x faster than the CPU graph for
+  10 min recordings, Whisper error 3.8e-6 / 8.2e-6 of max; [benchmarks/1170.md](benchmarks/1170.md)), and the host otherwise: Vulkan's graph
+  is 0.7-3.2x (long Whisper recordings lose in 2 of 5 rounds) and on the CPU the graph does not win every case (benchmarks §301-301.4; the
+  Vulkan rows predate the FFT form of the GPU `Dft`, #1022 / §301.5, 9.6-10x faster on a Radeon iGPU, not yet measured on a discrete Vulkan GPU).
   Recognition: `EncoderDecoderSpeechRecognizer`: language detection,
   transcribe / translate, greedy, sampled or beam-search decoding with the timestamp rules (`SpeechRecognitionOptions.BeamSize`;
   `SpeechBeamSearch` follows transformers' `num_beams` selection and length normalization, and evaluates the beams on the single KV
@@ -4375,7 +4391,8 @@ Design notes:
     folder whose transformer has the same layout (`CogVideoXCompanionAdapter`), else from the release configs (1.0: 90 × 60 × 49, 1.5:
     170 × 96 × 81 at 16 fps). Image-to-video files need an image-to-video folder's VAE (the encoder). There are no real CogVideoX GGUFs on the
     Hub (2026-12): Kijai's `CogVideoX_GGUF` repository holds safetensors files with a custom Q4_0 packing (`*.Q4_0_qweight`, F8_E4M3 elsewhere),
-    which is not read; his CogVideoX-comfy bf16 single files (1.0 I2V, 1.5 T2V / I2V) are diffusers-named and load.
+    which is not read; his CogVideoX-comfy bf16 single files (1.0 I2V, 1.5 T2V / I2V) are diffusers-named and load (1.5 T2V checked against its
+    diffusers folder in #1071).
   - Dynamic guidance (`VideoGenerationOptions.DynamicGuidance`, model default `VideoConfigKeys.DynamicGuidance`, off as in diffusers; CLI
     `--dynamic-cfg`): the original (SAT) ramp 1 + s (1 − cos(π ((n − i) / n)^5)) / 2 over the step index i. diffusers' `use_dynamic_cfg` evaluates the
     formula at the timestep t instead of i (`num_inference_steps - t.item()`), which makes the scale jump between 1 and 1 + s from step to step;
@@ -4495,8 +4512,20 @@ tools/make-cogvideox-references.py, tools/make-tiny-mochi.py, tools/make-mochi-r
   on Vulkan, the same GPU, 5B, `--sampler cogvideox-dpm --dynamic-cfg true --seed 42`, the model's 50 steps, 477 s): a clean, temporally
   stable panda in a red jacket playing a guitar on a wooden stool (on a plain red background instead of the bamboo forest), no
   over-saturation or collapse; the tiled decode peaks at 14.1 GiB on Vulkan too. Not run: the Vulkan cases of `CogVideoXTests` (on a
-  machine with two GPUs the test fixture's Vulkan device is the first one, not the session's) and #767's optional real single file
-  (Kijai's CogVideoX 1.5 bf16 file with the CogVideoX1.5-5B folder).
+  machine with two GPUs the test fixture's Vulkan device is the first one, not the session's); #767's real single file followed in #1071
+  (next item).
+- #1071, #767's transformer-only loading on a real file: Kijai/CogVideoX-comfy `CogVideoX_1_5_5b_T2V_bf16.safetensors` (diffusers names)
+  with zai-org/CogVideoX1.5-5B (formerly THUDM) as companion against that folder alone. The file's 1024 tensors (all bf16, 5.57 B values)
+  are byte-identical to the folder's three transformer shards: same names, dtypes and shapes, and the same SHA-256 per tensor (both streamed
+  from the Hub and hashed tensor by tensor). The two model definitions, built through `ModelLoader.Open` / `Build` with no device on
+  skeletons of both checkpoints (real safetensors headers and configs, holes in place of the data), are identical. They match in
+  the description, the 77 `cogvideox.*` metadata values (42 layers, 48 heads of 64, rotary, temporal patch 2, the 170 × 96 × 81 latent
+  grid, SNR shift 1 with zero-terminal SNR, defaults 1360 × 768 × 81 at 16 fps, 50 steps, guidance 6), all 1551 weights (name, type,
+  shape, source kind) and the full dumps of the four graphs (`text_encode`, `denoise`, `vae_decode_first`, `vae_decode_next`). The file
+  only changes where the bytes are read from. A fixed-noise run therefore gives the folder's frames exactly, so the run was not repeated.
+  The Mac mini that took the issue could not hold it anyway: 16 GB of memory, 18 GB of free disk, and the folder's f32 T5-XXL alone is
+  19 GB. For this release the shapes alone already give the right configuration: the file's own fallbacks (1.5: 170 × 96 × 81, SNR shift 1
+  for the rotary 5B) agree with the companion's values.
 - Tiny random Mochi pipeline (`~/models/video/tiny-random-mochi`, tools/make-tiny-mochi.py with genmo's tokenizer folder, `TinyMochiTests`):
   tokenizer ids, masked T5 states (2.7e-7), transformer with a 7-token and an empty prompt mask (2.8e-6), the VAE decode of 3 latent frames
   streamed one latent frame per call against diffusers' one-shot decode (1.2e-6 relative RMS), and 4-step text-to-video with guidance 4.5
@@ -7050,6 +7079,14 @@ largest logit; `predict_entities` at thresholds 0.5 / 0.3, flat and nested: the 
 | urchade/gliner_large-v2.1 (DeBERTa-v3-large; #833) | 1.7e-6 | | |
 | tiny random token-level (LSTM, projection 32 → 24; also as `.slm`; #831) | 6.5e-7 | 4.4e-4 | 4.4e-4 |
 | knowledgator/gliner-multitask-large-v0.5 (token-level, DeBERTa-v3-large, tokenizer in the model folder; #831) | 1.8e-6 | 4.0e-4 | 3.8e-4 |
+| knowledgator/gliner-multitask-v1.0 (token-level, DeBERTa-v2-xlarge with its ConvLayer, tokenizer in the model folder; #1017) | 4.0e-6 | | |
+
+Metal (#1017, Apple M6, `SHARPLIGHT_TEST_PROVIDER=metal`, the `vulkan` rows of GlinerTests): every logits, entities and batch row of the
+models on the Mac mini passes. Logits: tiny random 1.2e-3, `embed_ent_token` false 7.1e-3, gliner_small-v2.1 4.7e-4, gliner_medium-v2.1
+7.1e-4, gliner_large-v2.1 4.1e-4, tiny random token-level 3.9e-4, gliner-multitask-large-v0.5 3.5e-4, gliner-multitask-v1.0 2.8e-4, tiny
+random bi-encoder 5.6e-3 (type embeddings 6.0e-4). Both multitask models are verified catalog entries (#1017) that install
+`gliner_config.json`, `pytorch_model.bin`, `tokenizer.json` and `tokenizer_config.json` (no backbone companion; the test passes with only
+those four files in the folder).
 
 GPU rows (#831 review, RTX 4090 Vulkan): the token logits of both token-level models match, and so do multitask-large-v0.5's entities. The tiny
 token model's types score within ~1e-4 of each other for every word (Funchal: person 0.53404, location 0.53395), so a GPU may label such a span

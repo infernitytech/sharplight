@@ -1729,13 +1729,13 @@ foreach (var set in store?.ArtifactSets ?? [])
   `.LoadTiming` (`SHARPLIGHT_LOAD_TIMING`, lines to `Log`), `.WeightWarmup` (`SHARPLIGHT_WEIGHT_WARMUP`), `.FragmentationCheck`
   (`SHARPLIGHT_FRAGMENTATION_CHECK`), `.Adapter.OptimizeGraphs` (`SHARPLIGHT_NO_GRAPH_OPT`), `.AudioFeatureExtraction` `Auto` / `Host` /
   `Graph` (speech recognizers' log-mel front end, `SHARPLIGHT_AUDIO_FEATURES=auto|host|graph`, #752; `Auto`, the default, is the graph on
-  CUDA, #817), next to `DeviceReserveBytes`,
+  CUDA, #817, and Metal, #1170), next to `DeviceReserveBytes`,
   `RecurrentStateType` (`SHARPLIGHT_RECURRENT_STATE`), `LlmLoadOptions.DeviceSampling` and `EngineOptions.KvAdmission` (the step-floor, rows-per-sequence,
   tile-aware and shape-bucket switches are toggles only since #1093: `SHARPLIGHT_STEP_FLOOR_WAVES`, `SHARPLIGHT_STEP_ROWS_PER_SEQUENCE`,
   `SHARPLIGHT_STEP_TILE_AWARE`, `SHARPLIGHT_STEP_SHAPE_BUCKETS`). The overrides are read in one internal place (`ProcessOverrides`) when a load resolves
   its settings or `CompiledModel.Compile` runs, never in option initializers.
   Where loads are configured (#497, #1081): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full` /
-  `reduced`), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserve`, `splitFromLayers`, ...),
+  `reduced`), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserve`, `splitFromLayers`, `reproducibleDecode`, ...),
   `audioFeatureExtraction` (`auto` / `host` / `graph`, #819), `ownVoice` (`ChatModelOptions.OwnVoice`, #1187) and the host-wide
   `cpuThreads`; the CLIs' `--matrix-precision`, `--expert-read-depth`,
   `--expert-predict 0|1|2`, `--threads`, `--segment-timing`, `--audio-features` (also `sharplight-transcribe`; `serve --model` keys `precision`,

@@ -1,0 +1,37 @@
+toggle: SHARPLIGHT_GEMM_OUT_BF16=1
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+sequence 0: 2047 tokens, mean NLL 1.59101, PPL 4.9087
+sequence 1: 2047 tokens, mean NLL 2.00793, PPL 7.4479
+sequence 2: 2047 tokens, mean NLL 2.18652, PPL 8.9041
+sequence 3: 2047 tokens, mean NLL 1.94635, PPL 7.0031
+sequence 4: 2047 tokens, mean NLL 1.76692, PPL 5.8528
+sequence 5: 2047 tokens, mean NLL 1.29121, PPL 3.6372
+sequence 6: 2047 tokens, mean NLL 1.15381, PPL 3.1703
+sequence 7: 2047 tokens, mean NLL 1.63544, PPL 5.1317
+sequence 8: 2047 tokens, mean NLL 1.90232, PPL 6.7014
+sequence 9: 2047 tokens, mean NLL 2.07778, PPL 7.9867
+sequence 10: 2047 tokens, mean NLL 1.87586, PPL 6.5264
+sequence 11: 2047 tokens, mean NLL 1.99045, PPL 7.3188
+sequence 12: 2047 tokens, mean NLL 1.89930, PPL 6.6812
+sequence 13: 2047 tokens, mean NLL 2.08625, PPL 8.0547
+sequence 14: 2047 tokens, mean NLL 1.93960, PPL 6.9560
+sequence 15: 2047 tokens, mean NLL 2.18748, PPL 8.9127
+sequence 16: 2047 tokens, mean NLL 2.23915, PPL 9.3853
+sequence 17: 2047 tokens, mean NLL 2.04558, PPL 7.7337
+sequence 18: 2047 tokens, mean NLL 1.90637, PPL 6.7286
+sequence 19: 2047 tokens, mean NLL 1.62403, PPL 5.0735
+sequence 20: 2047 tokens, mean NLL 1.82880, PPL 6.2264
+sequence 21: 2047 tokens, mean NLL 2.04659, PPL 7.7414
+sequence 22: 2047 tokens, mean NLL 1.82699, PPL 6.2152
+sequence 23: 2047 tokens, mean NLL 1.96290, PPL 7.1199
+sequence 24: 2047 tokens, mean NLL 1.93816, PPL 6.9460
+sequence 25: 2047 tokens, mean NLL 1.95885, PPL 7.0912
+sequence 26: 2047 tokens, mean NLL 2.22181, PPL 9.2240
+sequence 27: 2047 tokens, mean NLL 2.33661, PPL 10.3461
+sequence 28: 2047 tokens, mean NLL 2.13194, PPL 8.4312
+sequence 29: 2047 tokens, mean NLL 1.81718, PPL 6.1545
+sequence 30: 2047 tokens, mean NLL 1.68364, PPL 5.3851
+sequence 31: 2047 tokens, mean NLL 1.50719, PPL 4.5140
+32 sequences of 2048 tokens (65536 tokens of text), steps of 2048 rows: 65504 predictions, mean NLL 1.89419, PPL 6.6472
+step ms (mean over sequences 2..32, by depth): 418.3; sum 418.3 ms
+argmax hash 3bf315c9444286c0

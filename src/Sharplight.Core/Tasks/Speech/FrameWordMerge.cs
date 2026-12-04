@@ -16,15 +16,27 @@ namespace Sharplight.Speech;
 /// <item>A window that starts in speech can skip its first words altogether (parakeet-tdt-0.6b-v3 drops whole phrases there): the earlier
 /// window's words past its keep boundary that it heard whole are borrowed, up to the one the next window's first kept word is (by text and
 /// time), or without such a one those that start more than the jitter before it.</item>
+/// <item>A window that starts in speech can also emit its first words late (nemotron-3.5-asr-streaming-0.6b, a cache-aware streaming encoder,
+/// 0.2-0.3 s at its start: "Ask what what you can do", #1416), so its first kept word is also matched to the earlier window's words by a run of
+/// words: the same texts (up to <see cref="RunWords"/>, at least two unless the earlier window heard only one more) with the first starts within <see cref="RunLagJitters"/> jitters. A run
+/// that starts at one of the earlier window's last kept words drops the words that continue them; one in its words past the keep boundary
+/// stops the borrowing there.</item>
 /// </list>
 /// Stateful: one instance per recording, windows in order.
 /// </summary>
 internal sealed class FrameWordMerge
 {
+    /// <summary>The words of a run that matches two windows' words despite a late start (see the class remarks).</summary>
+    internal const int RunWords = 3;
+
+    /// <summary>How many jitters apart the first words of a matching run may start.</summary>
+    internal const int RunLagJitters = 4;
+
     private readonly long _jitter;
     private readonly long _row;
     private FrameWord? _last;
     private FrameWord? _next;
+    private List<FrameWord> _kept = [];
     private List<FrameWord> _tail = [];
 
     /// <summary>Creates the merge of one recording.</summary>
@@ -64,13 +76,14 @@ internal sealed class FrameWordMerge
             first--;
         }
 
+        first = SkipKept(words, first, keep);
         int stop = first;
         while (stop < words.Count && words[stop].Start < keep)
         {
             stop++;
         }
 
-        var borrowed = Borrowed(stop > first ? words[first] : null);
+        var borrowed = Borrowed(words, first, stop);
         if (stop > first)
         {
             var lastKept = words[stop - 1];
@@ -80,29 +93,111 @@ internal sealed class FrameWordMerge
             Threshold = Math.Max(threshold, lastKept.Start + 1);
             _last = lastKept;
             _next = after;
+            _kept = [.. words.Take(stop).Skip(first).Where(w => w.Start >= lastKept.Start - (RunLagJitters * _jitter))];
         }
         else
         {
             // Nothing kept: no word of this window can come back in the next one, which keeps everything from its start.
             _last = null;
             _next = stop < words.Count ? words[stop] : null;
+            _kept = [];
         }
 
         _tail = [.. words.Skip(stop).Where(w => w.End <= end - _row)];
         return (first, stop - first, borrowed);
     }
 
-    // The previous window's words past its keep boundary that this window skipped: those before the one this window's first kept word is
-    // (same text, start within the jitter), or without such a one, those starting more than the jitter before it.
-    private List<FrameWord> Borrowed(FrameWord? first)
+    // A window that emits its first words late (see the class remarks): the first word after those that continue a run of the earlier window's
+    // last kept words (and their punctuation), or first when its words start no such run.
+    private int SkipKept(IReadOnlyList<FrameWord> words, int first, long keep)
     {
-        if (first is not { } word)
+        if (_kept.Count == 0 || first >= words.Count || words[first].Start >= keep)
+        {
+            return first;
+        }
+
+        List<FrameWord> earlier = [.. _kept, .. _tail];
+        for (int m = 0; m < _kept.Count; m++)
+        {
+            if (!Runs(words, first, earlier, m))
+            {
+                continue;
+            }
+
+            int i = m;
+            int j = first;
+            while (i < _kept.Count && j < words.Count)
+            {
+                if (earlier[i].Key.Length == 0)
+                {
+                    i++;
+                }
+                else if (words[j].Key.Length == 0)
+                {
+                    j++;
+                }
+                else if (earlier[i].Key == words[j].Key)
+                {
+                    i++;
+                    j++;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            if (i < _kept.Count)
+            {
+                return first;
+            }
+
+            while (j < words.Count && words[j].Key.Length == 0)
+            {
+                j++;
+            }
+
+            return j;
+        }
+
+        return first;
+    }
+
+    // The previous window's words past its keep boundary that this window skipped: those before the one this window's first kept word is
+    // (same text, start within the jitter, or the start of the same run of words, see Runs), or without such a one, those starting more than
+    // the jitter before it.
+    private List<FrameWord> Borrowed(IReadOnlyList<FrameWord> words, int first, int stop)
+    {
+        if (first >= stop)
         {
             return _tail;
         }
 
+        var word = words[first];
         int match = _tail.FindIndex(w => Same(w, word));
+        if (match < 0)
+        {
+            match = Enumerable.Range(0, _tail.Count).Where(m => Runs(words, first, _tail, m)).DefaultIfEmpty(-1).First();
+        }
+
         return match >= 0 ? _tail[..match] : [.. _tail.Where(w => w.Start < word.Start - _jitter)];
+    }
+
+    // Whether the words from words[at] and earlier[from] on are the same run: the same texts for RunWords words (or as many as both have,
+    // at least two unless the earlier window heard no more whole words; words without text are passed over), the first two starting within
+    // RunLagJitters jitters of each other.
+    private bool Runs(IReadOnlyList<FrameWord> words, int at, IReadOnlyList<FrameWord> earlier, int from)
+    {
+        if (at >= words.Count || from >= earlier.Count || words[at].Key.Length == 0 || earlier[from].Key.Length == 0
+            || Math.Abs(words[at].Start - earlier[from].Start) > RunLagJitters * _jitter)
+        {
+            return false;
+        }
+
+        var a = words.Skip(at).Where(w => w.Key.Length > 0).Take(RunWords).Select(w => w.Key).ToList();
+        var b = earlier.Skip(from).Where(w => w.Key.Length > 0).Take(RunWords).Select(w => w.Key).ToList();
+        int n = Math.Min(a.Count, b.Count);
+        return n >= Math.Min(2, b.Count) && n > 0 && a.Take(n).SequenceEqual(b.Take(n));
     }
 
     private bool Same(FrameWord word, FrameWord other) => word.Key.Length > 0 && word.Key == other.Key && Math.Abs(word.Start - other.Start) <= _jitter;

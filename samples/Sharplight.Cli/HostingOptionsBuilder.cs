@@ -143,6 +143,7 @@ internal static class HostingOptionsBuilder
         experts.Reader = runtime.ExpertReader ?? experts.Reader;
         experts.CachePolicy = runtime.ExpertCachePolicy ?? experts.CachePolicy;
         experts.SplitFromLayers = runtime.SplitExperts ?? experts.SplitFromLayers;
+        experts.ReproducibleDecode = runtime.ReproducibleDecode ?? experts.ReproducibleDecode;
         if (!runtime.ExpertPrefillOnDevices)
         {
             experts.PrefillOnDevices = false;

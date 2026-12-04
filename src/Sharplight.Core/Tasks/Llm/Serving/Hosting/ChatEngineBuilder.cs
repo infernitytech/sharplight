@@ -148,6 +148,7 @@ internal static class ChatEngineBuilder
             return new InferenceEngine(decoders, model.Tokenizer, options)
             {
                 ChatTemplate = model.ChatTemplate,
+                RecommendedSampling = model.RecommendedSampling,
                 Images = images,
                 Audio = audio,
             };

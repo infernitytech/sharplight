@@ -1,0 +1,13 @@
+== f32
+2 sequences of 2048 tokens (4096 tokens of text), steps of 2048 rows: 4094 predictions, mean NLL 2.07165, PPL 7.9379
+== bf16
+2 sequences of 2048 tokens (4096 tokens of text), steps of 2048 rows: 4094 predictions, mean NLL 2.07280, PPL 7.9470
+== narrow0
+2 sequences of 2048 tokens (4096 tokens of text), steps of 2048 rows: 4094 predictions, mean NLL 2.07165, PPL 7.9379
+== bf16 rows vs f32 rows
+4094 rows: KL mean 5.256E-002 median 1.722E-002 99% 5.512E-001 max 8.789E+000, top-1 agreement 3721/4094 (90.89 %), max |logit diff| 15.0352
+== router f16 form (rounding baseline) vs f32 rows
+4094 rows: KL mean 0.000E+000 median 0.000E+000 99% 0.000E+000 max 0.000E+000, top-1 agreement 4094/4094 (100.00 %), max |logit diff| 0.0000
+== f32 rows, slot sum in reverse order (a temporary hack, not committed; f32 rounding-level baseline) vs f32 rows
+2 sequences of 2048 tokens (4096 tokens of text), steps of 2048 rows: 4094 predictions, mean NLL 2.06223, PPL 7.8635
+4094 rows: KL mean 5.165E-002 median 1.743E-002 99% 5.588E-001 max 4.389E+000, top-1 agreement 3714/4094 (90.72 %), max |logit diff| 20.5938

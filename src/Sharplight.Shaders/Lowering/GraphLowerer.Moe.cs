@@ -509,6 +509,11 @@ internal sealed partial class GraphLowerer
         // Batches on the grouped GEMMs apply the group (bias rows, router weights) in their store; the slot sum follows as usual.
         var ys = Produce(summed);
         Func<Bindings, bool>? served = null;
+        // The sum's one reader (a fused residual Add + RmsNorm) adds the slots itself: the grouped FP4 GEMM may then store them as bf16.
+        var view = _slotSums.Keys.FirstOrDefault(v => v.Producer is { } reshape && reshape.Inputs[0] == reduce.Output);
+        bool folded = view is not null && ys.IsDense && ys.Type == DataType.F32;
+        Func<Bindings, bool>? bf16Rows = null;
+        Action<Func<Bindings, bool>>? bf16Store = folded && N % 2 == 0 && DiagnosticSwitches.NativeFp4MoeBf16Rows ? f => bf16Rows = f : null;
         if (DiagnosticSwitches.MoeBiasEpilogue && ys.IsDense)
         {
             var inGroupValues = group.Select(g => g.Output).ToHashSet();
@@ -520,7 +525,7 @@ internal sealed partial class GraphLowerer
             {
                 string source = ExpertSumEpilogueSource(product, gathers, scalarValues, scalarRefs, group, summed, w.Shape[1], "matmul.slang")!;
                 served = LowerMatMulId(product, single: (ys, [.. gathers.Select(g => Ref(g.Inputs[0])), .. scalarRefs], source, [.. gathers, product, .. group],
-                    ExpertSumEpilogueSource(product, gathers, scalarValues, scalarRefs, group, summed, w.Shape[1], cuda: true)));
+                    ExpertSumEpilogueSource(product, gathers, scalarValues, scalarRefs, group, summed, w.Shape[1], cuda: true)), bf16Store: bf16Store);
             }
             else
             {
@@ -541,15 +546,21 @@ internal sealed partial class GraphLowerer
         LowerElementwise(group, [summed]);
         _launchCondition = beforeGroup;
         LowerNodeOp(permute);
-        var view = _slotSums.Keys.FirstOrDefault(v => v.Producer is { } reshape && reshape.Inputs[0] == reduce.Output);
-        if (view is not null && ys.IsDense && ys.Type == DataType.F32)
+        if (folded)
         {
             // The sum's one reader adds the slots itself; their rows must outlive this unit.
             Produce(reduce.Output);
             var condition = _launchCondition;
             TensorRef Slot(long s) => ys with { ByteOffset = ys.ByteOffset + s * ys.Strides[1] * 4, Shape = [ys.Shape[0], ys.Shape[2]], Strides = [ys.Strides[0], ys.Strides[2]] };
-            _slotSums[view] = new SlotSumSource([.. Enumerable.Range(0, (int)ys.Shape[1]).Select(s => Slot(s))], b => condition?.Invoke(b) ?? true);
-            _lastUse[RootOf(summed)] = Math.Max(_lastUse[RootOf(summed)], _lastUse[RootOf(view)]);
+            // The bf16 rows of the grouped FP4 GEMM's batches: element e of ys as the 16-bit word e of its bytes.
+            TensorRef Slot16(long s) => ys with { Type = DataType.BF16, ByteOffset = ys.ByteOffset + s * ys.Strides[1] * 2, Shape = [ys.Shape[0], ys.Shape[2]],
+                Strides = [ys.Strides[0], ys.Strides[2]] };
+            var slotRange = Enumerable.Range(0, (int)ys.Shape[1]);
+            Func<Bindings, bool> slotServes = b => condition?.Invoke(b) ?? true;
+            _slotSums[view!] = bf16Rows is { } rows16
+                ? new SlotSumSource([.. slotRange.Select(s => Slot(s))], slotServes, [.. slotRange.Select(s => Slot16(s))], b => slotServes(b) && rows16(b))
+                : new SlotSumSource([.. slotRange.Select(s => Slot(s))], slotServes);
+            _lastUse[RootOf(summed)] = Math.Max(_lastUse[RootOf(summed)], _lastUse[RootOf(view!)]);
         }
         else
         {
@@ -649,6 +660,21 @@ internal sealed partial class GraphLowerer
     private static string BiasEpilogueCudaSource(long n)
         => $"#define NM_EPI_FIELDS float* moe_bias;\n#define NM_EPI1(m0, e, n, t, s) ((m0) + p.moe_bias[(unsigned long long)(e) * {n} + (n)])\n";
 
+    /// <summary>
+    /// A generated expert epilogue source (written for matmul.slang's grouped GEMMs, see <see cref="MoeEpilogueWriter.Footer"/>) for
+    /// <c>moe_gemm_cm</c>: the same epilogue before moe.slang (#1141).
+    /// </summary>
+    private static string MoeLibrarySource(string source)
+    {
+        const string Matmul = "#include \"matmul.slang\"";
+        if (!source.Contains(Matmul, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("expert epilogue source without the matmul.slang footer");
+        }
+
+        return source.Replace(Matmul, "#include \"moe.slang\"", StringComparison.Ordinal);
+    }
+
     /// <summary>The elementwise operations the CUDA C++ epilogues of the hand-written GEMMs express (see <see cref="DualEpilogueCudaSource"/>).</summary>
     private static bool CudaEpilogueOps(IEnumerable<Node> group) => group.All(node => s_cudaEpilogueOps.Contains(node.Op.Name));
 
@@ -663,10 +689,13 @@ internal sealed partial class GraphLowerer
     /// launches apply an epilogue in their store and write <c>Y</c> instead of the product: without a source, the bias row of each
     /// tile's expert (table [E, N]); with one, its <c>MOE_EPI1</c> over the tables.
     /// <paramref name="dualOutput"/>: the value the dual epilogue stores (the grouped FP4 GEMM may store its readers' FP4 rows instead).
+    /// With <paramref name="bf16Store"/> (a single product whose <c>Y</c> only a slot-sum reader takes, <see cref="SlotSumSource"/>) the grouped FP4
+    /// GEMM stores <c>Y</c> as bf16 and reports its batches through it (#1354).
     /// Returns the batches the dual or biased grouped launches serve (null when there are none).
     /// </summary>
     private Func<Bindings, bool>? LowerMatMulId(Node n, (TensorRef W2, TensorRef Y, TensorRef[] Tables, string Source, Node[] Nodes, bool Halves, string? Cuda)? dual = null,
-        bool skipGrouped = false, (TensorRef Y, TensorRef[] Tables, string? Source, Node[] Nodes, string? Cuda)? single = null, Value? dualOutput = null)
+        bool skipGrouped = false, (TensorRef Y, TensorRef[] Tables, string? Source, Node[] Nodes, string? Cuda)? single = null, Value? dualOutput = null,
+        Action<Func<Bindings, bool>>? bf16Store = null)
     {
         var x = Ref(n.Inputs[0]);
         var w = Ref(n.Inputs[1]);
@@ -783,8 +812,10 @@ internal sealed partial class GraphLowerer
             if (fp4Single.Cuda is not null)
             {
                 EmitNativeFp4Moe(label + " +epilogue", fp4Single.Nodes, n, x, xs, rowsPerLead, perSlot, w, ids, fp4Single.Y, maxTiles, mv, items, tile, tiles,
-                    scratch, scratchArg, single: (fp4Single.Tables, fp4Single.Cuda));
-                return b => items(b) > mv;
+                    scratch, scratchArg, single: (fp4Single.Tables, fp4Single.Cuda), bf16Y: bf16Store is not null);
+                Func<Bindings, bool> fp4Served = b => items(b) > mv;
+                bf16Store?.Invoke(fp4Served);
+                return fp4Served;
             }
 
             EmitNativeFp4Moe(label, fp4Dual.Nodes ?? [n], n, x, xs, rowsPerLead, perSlot, w, ids, fp4Dual.Cuda is null ? y : fp4Dual.Y, maxTiles, mv, items, tile,
@@ -1160,6 +1191,22 @@ internal sealed partial class GraphLowerer
         }
         else if (coop)
         {
+            // The dual gate / up launch (tensor-op form over the expert-sorted f16 rows, #1141): the B tile holds rows of w, then the same
+            // rows of w2, and the store writes the group of both products (MOE_EPI), so neither product is stored nor read back.
+            var cd = dual is { Source: { Length: > 0 }, Y.IsDense: true } dv && TensorOpsMoe && DiagnosticSwitches.MoeSortedHalfActivations
+                     && (dv.Halves ? N % 2 == 0 : (DiagnosticSwitches.MoeDual & 1) != 0)
+                ? dv
+                : default;
+            bool cmDual = cd.Source is not null;
+            // A single product with a generated epilogue (the down projection's router weights, bias rows) stores the group (MOE_EPI1).
+            var cs = !cmDual && single is { Source: not null, Y.IsDense: true } sv && DiagnosticSwitches.MoeBiasEpilogue ? sv : default;
+            bool cmSingle = cs.Source is not null;
+            if (skipGrouped)
+            {
+                // The partner of a dual pair: its dual launch served the grouped batches.
+                return null;
+            }
+
             // The expert-sorted f16 rows (shared by the products reading the same x on the same routing), row-ranged under the f16
             // range guard: converting f32 rows while loading gives infinities beyond 65504 (Metal's 8x8 form, #312).
             var cmMacros = new Dictionary<string, string>(gm);
@@ -1183,21 +1230,57 @@ internal sealed partial class GraphLowerer
                 cmMacros[name] = value;
             }
 
-            Emit(label + " gemm-cm", [n],
+            // Halves: the pair is the two halves of n's own rows (N / 2 outputs, w2 at the upper half's first row; EXPERT_BYTES stays).
+            long cmN = cmDual && cd.Halves ? N / 2 : N;
+            string cmLabel = label + " gemm-cm";
+            Node[] cmNodes = [n];
+            KernelArg[] cmArgs = gargs;
+            TensorRef[] cmReads = [cmX, w, scratch];
+            TensorRef cmOut = y;
+            string? cmSource = null;
+            if (cmDual)
+            {
+                cmMacros["DUAL"] = "1";
+                cmMacros["N"] = cmN.ToString(CultureInfo.InvariantCulture);
+                cmLabel = label + "x2 fused gemm-cm";
+                cmNodes = cd.Nodes;
+                cmArgs = [Pointer(cmX), Pointer(w), Pointer(cd.W2), scratchArg, Pointer(cd.Y), .. cd.Tables.Select(Pointer), TokenArg(ids)];
+                cmReads = [cmX, w, cd.W2, scratch, .. cd.Tables];
+                cmOut = cd.Y;
+                cmSource = MoeLibrarySource(cd.Source!);
+            }
+            else if (cmSingle)
+            {
+                cmLabel += " +epilogue";
+                cmNodes = cs.Nodes;
+                cmArgs = [Pointer(cmX), Pointer(w), scratchArg, Pointer(cs.Y), .. cs.Tables.Select(Pointer), TokenArg(ids)];
+                cmReads = [cmX, w, scratch, .. cs.Tables];
+                cmOut = cs.Y;
+                cmSource = MoeLibrarySource(cs.Source!);
+            }
+
+            Emit(cmLabel, cmNodes,
                 [.. coopTiles.Select(t =>
                 {
                     var (warpsM, warpsN, fragM, fragN) = CoopMoeLayout(t);
-                    return new KernelVariant(b => items(b) > mv && tile(b) == t,
-                        Lib("moe.slang", "moe_gemm_cm", new Dictionary<string, string>(cmMacros)
-                        {
-                            ["WARPS_M"] = warpsM.ToString(CultureInfo.InvariantCulture), ["WARPS_N"] = warpsN.ToString(CultureInfo.InvariantCulture),
-                            ["FRAG_M"] = fragM.ToString(CultureInfo.InvariantCulture), ["FRAG_N"] = fragN.ToString(CultureInfo.InvariantCulture),
-                            ["MOE_FRAG8"] = SmallFragments ? "1" : "0",
-                            ["MOE_TM"] = TensorOpsMoe ? "1" : "0",
-                        }),
-                        b => new Grid(Grid.Div(N, (uint)(warpsN * fragN * 16)), tiles(b)));
+                    var macros = new Dictionary<string, string>(cmMacros)
+                    {
+                        ["WARPS_M"] = warpsM.ToString(CultureInfo.InvariantCulture), ["WARPS_N"] = warpsN.ToString(CultureInfo.InvariantCulture),
+                        ["FRAG_M"] = fragM.ToString(CultureInfo.InvariantCulture), ["FRAG_N"] = fragN.ToString(CultureInfo.InvariantCulture),
+                        ["MOE_FRAG8"] = SmallFragments ? "1" : "0",
+                        ["MOE_TM"] = TensorOpsMoe ? "1" : "0",
+                    };
+                    var kernel = cmSource is null ? Lib("moe.slang", "moe_gemm_cm", macros)
+                        : _compiler.Compile(cmDual ? "moe_dual.slang" : "moe_epi.slang", cmSource, "moe_gemm_cm", _opt.Target,
+                            new Dictionary<string, string>(macros) { ["KERNEL_MOE_GEMM_CM"] = "1" }, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
+                    int columns = warpsN * fragN * 16 / (cmDual ? 2 : 1);
+                    return new KernelVariant(b => items(b) > mv && tile(b) == t, kernel, b => new Grid(Grid.Div(cmN, (uint)columns), tiles(b)));
                 })],
-                gargs, [cmX, w, scratch], [y]);
+                cmArgs, cmReads, [cmOut]);
+            if (cmDual || cmSingle)
+            {
+                return b => items(b) > mv;
+            }
         }
         else
         {
