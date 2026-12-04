@@ -28,6 +28,11 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
 
 ## 0.5 → 0.6
 
+New breaks of 0.6 go into `docs/migration.d/<issue>.md`, one file per issue (#1359), not into this section: `### <subsection>`
+headings named like the ones below, each with the entries as they would appear here. `tools/api-compat/check.py` reads the
+fragments too, and the release procedure (docs/releasing.md) merges them in with `python3 tools/changelog/assemble.py migration
+--write --delete`. Correcting an existing entry in place is fine.
+
 0.6 is the first published version since 0.3.3; 0.5 ("0.5" in the tables below) was never published.
 
 ### Packages

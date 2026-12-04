@@ -172,7 +172,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   the Q4_K row rules too (before: gemm_cm2 on f16-decoded weights): codes 0..15 as int8, the zero point as the minimum term
   (m_w = z * d, exact in f32). Q4Z_G32 runs the raw ring (a step's four 20-byte blocks are 80 contiguous, 16-byte aligned bytes per row
   = Q4_K's weight stage; unswizzled 80-byte rows are conflict-free for the B words; one word gives b0 / b1 as low / high nibbles);
-  Q4Z_G128 (#1345, benchmarks.md#issue-1345) too: its 68-byte blocks are only 4-byte aligned (rows multiples of 136 bytes), so the ring copies the five
+  Q4Z_G128 (#1345, benchmarks/1345.md) too: its 68-byte blocks are only 4-byte aligned (rows multiples of 136 bytes), so the ring copies the five
   16-byte chunks around a step's block (as Q6_K's ql chunks) and readers add the block's offset m = (row address + 68 s) & 15 (0 / 4 /
   8 / 12; B words stay aligned); rows of one m are conflict-free, K % 512 == 256 alternates m by 8 (2-way conflicts, measured within
   2 % of Q4_K). The copies read at most 12 bytes past a row's end, inside its last 16-byte chunk. `mmq.slang` takes both too (33-95 rows on Blackwell).
