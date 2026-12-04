@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Tests of the nightly scripts without a GPU, a .NET build or the real artifact store (#1360): python3 tools/nightly/test_nightly.py"""
+
+import datetime
+import importlib.util
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import store as artifact_store  # noqa: E402
+
+
+def load(name, file):
+    spec = importlib.util.spec_from_file_location(name, HERE / file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+when_idle = load("when_idle", "when-idle.py")
+file_pending = load("file_pending", "file-pending.py")
+run = load("nightly_run", "run.py")
+
+
+class FakeClock:
+    def __init__(self, start):
+        self.now = start
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += datetime.timedelta(seconds=seconds)
+
+
+class StoreTests(unittest.TestCase):
+    def test_parse_ls(self):
+        text = ("nightly/new-failures/2026-12-04-cuda-a.json   2 KB  2026-12-04 05:10  a  — drafts\n"
+                "nightly/new-failures/2026-12-04-cuda-a.json.filed   1 KB  2026-12-04 07:10  b/1  — filed\n"
+                "nightly/state/cuda-a.json   5 KB  2026-12-04 05:10  a  — state\n"
+                "3 artifact(s), 8 KB\n")
+        self.assertEqual(artifact_store.parse_ls(text, "nightly/new-failures/"),
+                         ["nightly/new-failures/2026-12-04-cuda-a.json", "nightly/new-failures/2026-12-04-cuda-a.json.filed"])
+        self.assertEqual(artifact_store.parse_ls("0 artifact(s), 0 B\n"), [])
+
+    def test_folder_store_packs_directories(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            store = artifact_store.FolderStore(root / "store")
+            run_dir = root / "run"
+            run_dir.mkdir()
+            (run_dir / "report.md").write_text("x")
+            store.put(run_dir, "nightly/cuda-2026-12-04-a", "m")
+            self.assertEqual(store.ls("nightly/"), ["nightly/cuda-2026-12-04-a.tar.gz"])
+
+
+class WindowTests(unittest.TestCase):
+    def test_bounds(self):
+        start, end = when_idle.parse_window("01:00-07:00")
+        at = datetime.datetime(2026, 12, 4, 0, 30)
+        self.assertEqual(when_idle.window_bounds(at, start, end),
+                         (datetime.datetime(2026, 12, 4, 1, 0), datetime.datetime(2026, 12, 4, 7, 0)))
+        at = datetime.datetime(2026, 12, 4, 8, 0)  # after the window: the next one
+        self.assertEqual(when_idle.window_bounds(at, start, end)[0], datetime.datetime(2026, 12, 5, 1, 0))
+
+    def test_bounds_across_midnight(self):
+        start, end = when_idle.parse_window("22:00-06:00")
+        at = datetime.datetime(2026, 12, 5, 3, 0)
+        self.assertEqual(when_idle.window_bounds(at, start, end),
+                         (datetime.datetime(2026, 12, 4, 22, 0), datetime.datetime(2026, 12, 5, 6, 0)))
+
+    def test_loop_pause(self):
+        start, end = when_idle.parse_window("01:00-07:00")
+        # A run that ended after the window: no pause, night_once sleeps until the next window opens.
+        self.assertEqual(when_idle.loop_pause(datetime.datetime(2026, 12, 4, 9, 0), start, end), 0)
+        # A skipped night (06:59 at the end of the wait) or a short run: sleep past this window's end.
+        self.assertEqual(when_idle.loop_pause(datetime.datetime(2026, 12, 4, 6, 0), start, end), 3600 + 60)
+
+    def test_classes(self):
+        self.assertEqual(when_idle.parse_classes(["cuda:vulkan"]), ["cuda", "vulkan"])
+        self.assertEqual(when_idle.parse_classes(["cuda,vulkan", "cuda"]), ["cuda", "vulkan"])
+        with self.assertRaises(SystemExit):
+            when_idle.parse_classes(["rocm"])
+
+
+class IdleTests(unittest.TestCase):
+    def wait(self, states, minutes_to_deadline=60):
+        clock = FakeClock(datetime.datetime(2026, 12, 4, 1, 0))
+        deadline = clock.now + datetime.timedelta(minutes=minutes_to_deadline)
+        sequence = iter(states)
+        last = [states[-1]]
+
+        def probe():
+            last[0] = next(sequence, last[0])
+            return last[0], "fake"
+
+        ok = when_idle.wait_for_idle(probe, deadline, 300, 30, clock=clock, sleep=clock.sleep, note=lambda m: None)
+        return ok, clock.now
+
+    def test_starts_after_five_idle_minutes(self):
+        ok, at = self.wait([True] * 4 + [False])  # busy for 2 min, then idle
+        self.assertTrue(ok)
+        self.assertEqual(at, datetime.datetime(2026, 12, 4, 1, 7))
+
+    def test_busy_probe_resets_the_idle_time(self):
+        ok, at = self.wait([False] * 6 + [True] + [False])  # idle 3 min, busy once, idle again
+        self.assertTrue(ok)
+        self.assertEqual(at, datetime.datetime(2026, 12, 4, 1, 8, 30))
+
+    def test_skips_when_never_idle(self):
+        ok, at = self.wait([True], minutes_to_deadline=30)
+        self.assertFalse(ok)
+        self.assertEqual(at, datetime.datetime(2026, 12, 4, 1, 30))
+
+    def test_nvidia_probe_counts_only_the_nightly_gpu(self):
+        gpus = "0, GPU-aaaa-1\n1, GPU-bbbb-2\n"
+        apps = "GPU-bbbb-2, 4242, dotnet, 900 MiB\n"
+
+        def query(command, timeout=60):
+            return gpus if "--query-gpu=index,uuid" in command else apps
+
+        self.assertFalse(when_idle.nvidia_probe("0", query)[0])
+        self.assertTrue(when_idle.nvidia_probe("1", query)[0])
+        self.assertTrue(when_idle.nvidia_probe("GPU-bbbb", query)[0])
+        self.assertTrue(when_idle.nvidia_probe(None, query)[0])  # unset: every GPU
+        self.assertFalse(when_idle.nvidia_probe(None, lambda c, timeout=60: gpus if "--query-gpu=index,uuid" in c else "")[0])
+
+    def test_nvidia_probe_failure_counts_as_busy(self):
+        def query(command, timeout=60):
+            raise OSError("no nvidia-smi")
+
+        self.assertTrue(when_idle.nvidia_probe("0", query)[0])
+
+    def test_metal_probe(self):
+        ioreg = '"PerformanceStatistics" = {"Device Utilization %"=%d,"Renderer Utilization %"=0}'
+
+        def probe(utilization, processes=""):
+            return when_idle.metal_probe(lambda c, timeout=60: ioreg.replace("%d", str(utilization)), own_pid=1,
+                                         pgrep=lambda: processes)
+
+        self.assertFalse(probe(2)[0])
+        self.assertTrue(probe(40)[0])
+        self.assertTrue(probe(0, "777 /x/bin/Release/net11.0/Sharplight.Metal.Tests -result-xml a.xml\n")[0])
+        self.assertFalse(probe(0, "1 python3 when-idle.py Tests\n")[0])  # its own pid
+
+
+class NightTests(unittest.TestCase):
+    def options(self, **overrides):
+        values = dict(window="01:00-07:00", idle_minutes=5, poll=30, now=False, loop=False, dry_run=True, no_pull=True,
+                      repo=HERE.parents[1], extra=[], memory_max_gb=0)
+        values.update(overrides)
+        return SimpleNamespace(**values)
+
+    def night(self, states, start, **overrides):
+        clock = FakeClock(start)
+        sequence = iter(states)
+        last = [states[-1]]
+
+        def fake_probe(kind):
+            def probe():
+                last[0] = next(sequence, last[0])
+                return last[0], "fake"
+            return probe
+
+        saved = when_idle.probe_for
+        when_idle.probe_for = fake_probe
+        try:
+            with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()) as out:
+                os.environ["SHARPLIGHT_NIGHTLY_STORE_DIR"] = str(Path(folder) / "store")
+                result = when_idle.night_once(self.options(**overrides), ["cuda", "vulkan"], "nvidia", Path(folder) / "work", "h",
+                                              clock=clock, sleep=clock.sleep)
+                skipped = (Path(folder) / "store/nightly/skipped/2026-12-04-cuda-vulkan-h.txt").exists()
+        finally:
+            when_idle.probe_for = saved
+            os.environ.pop("SHARPLIGHT_NIGHTLY_STORE_DIR", None)
+        return result, out.getvalue(), skipped
+
+    def test_runs_both_classes_in_turn(self):
+        result, out, _ = self.night([False], datetime.datetime(2026, 12, 4, 1, 0))
+        self.assertEqual(result, "ran")
+        self.assertIn("--class cuda --upload --state-store", out)
+        self.assertLess(out.index("--class cuda"), out.index("--class vulkan"))
+
+    def test_outside_the_window(self):
+        result, _, _ = self.night([False], datetime.datetime(2026, 12, 4, 12, 0))
+        self.assertEqual(result, "outside")
+
+    def test_skipped_night_is_noted_in_the_store(self):
+        result, out, skipped = self.night([True], datetime.datetime(2026, 12, 4, 6, 0), dry_run=False)
+        self.assertEqual(result, "skipped")
+        self.assertIn("SKIPPED", out)
+        self.assertTrue(skipped)
+
+
+class FilePendingTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.root = Path(self.folder.name)
+        os.environ["SHARPLIGHT_NIGHTLY_STORE_DIR"] = str(self.root / "store")
+        self.store = artifact_store.FolderStore(self.root / "store")
+        drafts = [{"test": "Sharplight.Vulkan.Tests.PagedAttentionTests.ManySequencesLongContextsDecode", "suite": "Sharplight.Vulkan.Tests",
+                   "title": "Nightly cuda: PagedAttentionTests.ManySequencesLongContextsDecode fails on main since #1", "body": "b",
+                   "priority": "high", "labels": ["nightly"], "requires": ["gpu", "cuda"]}]
+        source = self.root / "d.json"
+        source.write_text(json.dumps(drafts))
+        self.name = "nightly/new-failures/2026-12-04-cuda-h.json"
+        self.store.put(source, self.name, "m")
+
+    def tearDown(self):
+        os.environ.pop("SHARPLIGHT_NIGHTLY_STORE_DIR", None)
+        self.folder.cleanup()
+
+    def call(self, *args):
+        with redirect_stdout(io.StringIO()) as out:
+            code = file_pending.main(list(args))
+        return code, out.getvalue()
+
+    def test_prints_claims_and_marks(self):
+        code, out = self.call()
+        self.assertEqual(code, 0)
+        self.assertIn("list_issues query: 'PagedAttentionTests.ManySequencesLongContextsDecode'", out)
+        self.assertIn('requires: ["gpu", "cuda"]', out)
+        self.assertIn(self.name + ".claimed", self.store.ls("nightly/"))
+        # Claimed: another session sees nothing for 30 min, --list still shows it.
+        self.assertIn("none", self.call()[1])
+        self.assertIn(self.name, self.call("--list")[1])
+        self.assertEqual(self.call("--mark", self.name, "--issues", "#1401")[0], 0)
+        marker = json.loads((self.root / "store" / (self.name + ".filed")).read_text())
+        self.assertEqual(marker["issues"], [1401])
+        self.assertIn("none", self.call("--list")[1])
+
+    def test_stale_claim_is_printed_again(self):
+        stale = self.root / "c.json"
+        stale.write_text(json.dumps({"claimed_at": 0, "by": "x"}))
+        self.store.put(stale, self.name + ".claimed", "m")
+        self.assertIn("claimed by x", self.call()[1])
+
+    def test_json_output(self):
+        code, out = self.call("--json", "--no-claim")
+        data = json.loads(out)
+        self.assertEqual(data[0]["drafts"][0]["query"], "PagedAttentionTests.ManySequencesLongContextsDecode")
+        self.assertNotIn(self.name + ".claimed", self.store.ls("nightly/"))
+
+    def test_mark_needs_issues_or_note(self):
+        with self.assertRaises(SystemExit):
+            self.call("--mark", self.name)
+
+
+class RunUploadTests(unittest.TestCase):
+    def test_drafts_get_their_own_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            run_dir = root / "runs" / "2026-12-04-abc"
+            run_dir.mkdir(parents=True)
+            (run_dir / "new-failures.json").write_text("[{}]")
+            store = artifact_store.FolderStore(root / "store")
+            run.upload_run(store, run_dir, [{}], "cuda", "2026-12-04", "h", "abcdef123456")
+            self.assertEqual(store.ls("nightly/"), ["nightly/cuda-2026-12-04-h.tar.gz", "nightly/new-failures/2026-12-04-cuda-h.json"])
+            empty = artifact_store.FolderStore(root / "store2")
+            run.upload_run(empty, run_dir, [], "cpu", "2026-12-04", "h", "abcdef123456")
+            self.assertEqual(empty.ls("nightly/"), ["nightly/cpu-2026-12-04-h.tar.gz"])
+
+
+if __name__ == "__main__":
+    unittest.main()

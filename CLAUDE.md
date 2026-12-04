@@ -31,6 +31,10 @@ sections → `docs/model-support/<issue>.md` (formats: `tools/changelog/assemble
 Machine time and GPU slots belong to new work, not to repeated runs. Complete suites run once a night per machine class
 (docs/nightly-tests.md), so a single issue runs only what its change can break, and each test runs once per issue.
 
+- **At the start of every session run `python3 tools/nightly/file-pending.py`** (#1360; seconds). If it prints nightly drafts: per draft
+  `list_issues` with its query, `create_issue` with its title / body / priority / labels / requires unless an open issue covers the test,
+  then `python3 tools/nightly/file-pending.py --mark <file> --issues <numbers>`. This is how nightly failures reach the board.
+
 - **Worker: run what `python3 tools/affected-tests.py` prints, nothing more** (plus the tests you wrote; `--run` runs the plan). It
   builds the affected test projects (never `Sharplight.slnx` unless a `Directory.*` file changed) and filters suites by `-class` / `-method`.
   Never a whole GPU suite per issue (Vulkan / Cuda / Metal kernel suites, Families, Vision): the planner filters them to one provider

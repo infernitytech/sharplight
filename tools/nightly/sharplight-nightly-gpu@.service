@@ -1,0 +1,21 @@
+# Nightly full test run of GPU classes once the GPU is idle (#1360, docs/nightly-tests.md). Instance = the classes, e.g. cuda:vulkan
+# (run in turn) or vulkan. tools/nightly/when-idle.py waits for the start window (01:00-07:00) and 5 idle minutes of the GPU, pulls
+# the clone and runs tools/nightly/run.py --upload --state-store per class.
+# Install (per user, no root):  cp sharplight-nightly-gpu@.{service,timer} ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now sharplight-nightly-gpu@cuda:vulkan.timer
+#   loginctl enable-linger "$USER"   # run while nobody is logged in
+# Settings: ~/.config/sharplight/nightly.env as for sharplight-nightly@.service (SHARPLIGHT_REPO = a clone of its own,
+# SHARPLIGHT_SCRATCH, PATH / DOTNET_ROOT, MGENT_SERVER / MGENT_PROJECT, CUDA_VISIBLE_DEVICES = the GPU to wait for and test on).
+# Another memory cap: systemctl --user edit sharplight-nightly-gpu@<instance>.service, [Service] MemoryMax=<n>G.
+[Unit]
+Description=Sharplight nightly %I test run (when the GPU is idle)
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/sharplight/nightly.env
+ExecStart=/usr/bin/env bash -c 'exec python3 "$SHARPLIGHT_REPO/tools/nightly/when-idle.py" --class "%I"'
+Nice=10
+MemoryMax=48G
+MemorySwapMax=0
+# Up to 6 h of waiting for the GPU plus the runs.
+TimeoutStartSec=18h

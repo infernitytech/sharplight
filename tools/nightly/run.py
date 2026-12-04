@@ -12,7 +12,8 @@ a night instead:
   5. writes report.md and new-failures.json (one issue draft per new failure: title, body with the failure, the first bad merge and the
      command that reproduces it) into runs/<date>-<commit>/, and
   6. files the drafts: with SHARPLIGHT_NIGHTLY_FILE_ISSUE set it runs that command once per new failure (title as the argument, body
-     on stdin); without it an agent session files them from new-failures.json (docs/nightly-tests.md).
+     on stdin); with --upload it puts them into the artifact store as nightly/new-failures/<date>-<class>-<host>.json, where agent
+     sessions pick them up with tools/nightly/file-pending.py and file them with create_issue (#1360, docs/nightly-tests.md).
 
 usage: python3 tools/nightly/run.py --class cpu|cuda|vulkan|metal [--workdir DIR] [--ref origin/main] [--suites A,B]
                                      [--no-bisect] [--max-probes N] [--suite-timeout MIN] [--upload] [--state-store] [--dry-run]
@@ -26,8 +27,8 @@ pushes):
           mixed model suites.
   vulkan  the same on Vulkan (NVIDIA / RADV).
   metal   macOS: Sharplight.Metal.Tests, the kernel suite and the mixed suites on Metal (MoltenVK stays with macos.yml).
-GPU classes run in a daily board issue per class (Q58, #1111; tools/nightly/board-issues.json): its session holds the GPU exclusively,
-runs this script with --upload --state-store and files new-failures.json with create_issue (each draft carries its fields).
+Every class runs from a timer on its machine (#1360): tools/nightly/when-idle.py waits for the start window and an idle GPU, then runs
+this script with --upload --state-store. SHARPLIGHT_NIGHTLY_STORE_DIR=<folder> replaces the artifact store with a local folder.
 """
 
 import argparse
@@ -43,6 +44,8 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+import store as artifact_store
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -267,6 +270,16 @@ def merge_issues(worktree, commit):
     return subject, issues
 
 
+def upload_run(store, run_dir, drafts, machine_class, stamp, host, head):
+    """Puts the run folder and, when there are new failures, the issue drafts into the artifact store (#1360). The drafts get a name
+    of their own so that tools/nightly/file-pending.py finds them without unpacking run folders."""
+    if drafts:
+        name = f"nightly/new-failures/{stamp}-{machine_class}-{host}.json"
+        store.put(run_dir / "new-failures.json", name,
+                  f"nightly {machine_class} issue drafts on {host}, main {head[:9]}: {len(drafts)} new failures")
+    store.put(run_dir, f"nightly/{machine_class}-{stamp}-{host}", f"nightly {machine_class} run on {host}, main {head[:9]}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--class", dest="machine_class", required=True, choices=("cpu", "cuda", "vulkan", "metal"))
@@ -276,10 +289,12 @@ def main():
     parser.add_argument("--no-bisect", action="store_true")
     parser.add_argument("--max-probes", type=int, default=8)
     parser.add_argument("--suite-timeout", type=float, default=90, help="minutes per suite")
-    parser.add_argument("--upload", action="store_true", help="upload the run folder to the artifact store (mgent artifact put)")
+    parser.add_argument("--upload", action="store_true",
+                        help="upload the run folder (nightly/<class>-<date>-<host>.tar.gz) and the issue drafts "
+                             "(nightly/new-failures/<date>-<class>-<host>.json) to the artifact store")
     parser.add_argument("--state-store", action="store_true",
-                        help="keep state.json in the artifact store as nightly/state/<class>-<host>.json (board-issue sessions, "
-                             "whose work folder may not survive until the next night)")
+                        help="keep state.json in the artifact store as nightly/state/<class>-<host>.json (the baseline survives a lost "
+                             "work folder and a move to another work folder)")
     parser.add_argument("--dry-run", action="store_true", help="print the plan and exit")
     options = parser.parse_args()
 
@@ -316,10 +331,11 @@ def main():
     state_file = work / "state.json"
     host = platform.node().split(".")[0]
     state_artifact = f"nightly/state/{options.machine_class}-{host}.json"
-    if options.state_store and shutil.which("mgent"):
+    store = artifact_store.open_store()
+    if options.state_store and store.available():
         # The store's copy wins: the last run on this host may have used another work folder. None yet = a first run (baseline).
         fetched = work / "state.fetched.json"
-        if subprocess.run(["mgent", "artifact", "get", state_artifact, str(fetched)], capture_output=True).returncode == 0:
+        if store.get(state_artifact, fetched):
             fetched.replace(state_file)
     state = json.loads(state_file.read_text()) if state_file.exists() else {"tests": {}, "suites": {}}
 
@@ -386,9 +402,8 @@ def main():
         if entry["status"] == "fail" and test not in current and entry.get("suite") in ran:
             known[test] = {"status": "pass", "suite": entry["suite"], "fixed_at": head}
     state_file.write_text(json.dumps(state, indent=1))
-    if options.state_store and shutil.which("mgent"):
-        subprocess.run(["mgent", "artifact", "put", str(state_file), state_artifact,
-                        "-m", f"nightly {options.machine_class} state on {host}, main {head[:9]}"])
+    if options.state_store and store.available():
+        store.put(state_file, state_artifact, f"nightly {options.machine_class} state on {host}, main {head[:9]}")
 
     lines = [f"# Nightly {options.machine_class} run on {platform.node()}, main {head[:9]} ({stamp})", "",
              *notes, *([""] if notes else []), "| suite | tests | failed | minutes | |", "|---|---|---|---|---|"]
@@ -411,9 +426,8 @@ def main():
     if hook:
         for draft in drafts:
             subprocess.run([*shlex.split(hook), draft["title"]], input=draft["body"], text=True)
-    if options.upload and shutil.which("mgent"):
-        subprocess.run(["mgent", "artifact", "put", str(run_dir), f"nightly/{options.machine_class}-{stamp}",
-                        "-m", f"nightly {options.machine_class} run, main {head[:9]}"])
+    if options.upload and store.available():
+        upload_run(store, run_dir, drafts, options.machine_class, stamp, host, head)
     return 1 if drafts or build_failed else 0
 
 
