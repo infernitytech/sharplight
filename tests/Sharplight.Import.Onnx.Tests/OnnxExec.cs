@@ -8,10 +8,10 @@ namespace Sharplight.Import.Onnx.Tests;
 /// <summary>Imports (or opens a package converted from), compiles and runs an ONNX model on a provider.</summary>
 internal static class OnnxExec
 {
-    public static ComputeGraph Import(string path, OnnxImportOptions? options, out ModelDefinition def)
+    public static ComputeGraph Import(string path, OnnxImportOptions? options, out ModelDefinition def, IEnumerable<string>? disabledGraphPasses = null)
     {
         var src = OnnxImporter.Open(path, options);
-        def = OnnxGraphAdapter.Build(src);
+        def = OnnxGraphAdapter.Build(src, disabledGraphPasses: disabledGraphPasses);
         return def.Graph(OnnxGraphAdapter.MainGraph);
     }
 
@@ -24,8 +24,9 @@ internal static class OnnxExec
     /// <param name="timedRuns">Runs to time after the first.</param>
     /// <param name="artifacts">Compilation artifacts to compile with and record into; null = those stored in a package (none for an ONNX file).</param>
     /// <param name="fallback">Whether ops the device lacks may run on the CPU (false: compiling fails instead).</param>
+    /// <param name="disabledGraphPasses">Graph optimization passes to leave out when importing an ONNX file.</param>
     public static OnnxExecResult Run(string path, OnnxImportOptions? options, IComputeDevice device, int batch, IReadOnlyList<float[]> inputs, int timedRuns = 1,
-        CompilationArtifacts? artifacts = null, bool fallback = true)
+        CompilationArtifacts? artifacts = null, bool fallback = true, IEnumerable<string>? disabledGraphPasses = null)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         ComputeGraph graph;
@@ -39,7 +40,7 @@ internal static class OnnxExec
         }
         else
         {
-            graph = Import(path, options, out def);
+            graph = Import(path, options, out def, disabledGraphPasses);
         }
 
         using var _ = new Disposer(def.OwnedResources);

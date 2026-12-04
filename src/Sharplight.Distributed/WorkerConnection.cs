@@ -53,6 +53,9 @@ internal sealed class WorkerConnection : IDisposable
     /// <summary>Why the connection failed, or null while it works.</summary>
     public SegmentWorkerException? Fault => Volatile.Read(ref _fault);
 
+    /// <summary>The pool the replies' payloads are rented from; request payloads are built on it too (#1516).</summary>
+    public BufferPool Pool => _connection.Pool;
+
     /// <summary>Raised once when the connection fails while in use (not when it is disposed), on the thread that noticed the failure.</summary>
     public event Action<SegmentWorkerException>? Faulted;
 
@@ -78,9 +81,13 @@ internal sealed class WorkerConnection : IDisposable
 
         try
         {
-            var hello = new PayloadWriter().UInt32(SegmentProtocol.Magic).Int32(SegmentProtocol.Version).Byte(SegmentProtocol.CoordinatorRole).String(Environment.MachineName);
-            connection.Send(FrameKind.Hello, 0, hello.WrittenSpan);
-            var reply = await TimedReceive.ReceiveAsync(connection, options.HeartbeatTimeout + TimeSpan.FromSeconds(5)).WaitAsync(cancellationToken).ConfigureAwait(false);
+            using (var hello = new PayloadWriter(pool: connection.Pool))
+            {
+                hello.UInt32(SegmentProtocol.Magic).Int32(SegmentProtocol.Version).Byte(SegmentProtocol.CoordinatorRole).String(Environment.MachineName);
+                connection.Send(FrameKind.Hello, 0, hello.WrittenSpan);
+            }
+
+            using var reply = await TimedReceive.ReceiveAsync(connection, options.HeartbeatTimeout + TimeSpan.FromSeconds(5)).WaitAsync(cancellationToken).ConfigureAwait(false);
             var info = ReadHelloAck(reply, endpoint);
             return new WorkerConnection(connection, endpoint, info, options);
         }
@@ -122,7 +129,10 @@ internal sealed class WorkerConnection : IDisposable
         return SegmentWorkerInfo.Read(r);
     }
 
-    /// <summary>Sends a request; the task completes with its reply, or fails with <see cref="SegmentWorkerException"/>.</summary>
+    /// <summary>
+    /// Sends a request; the task completes with its reply, or fails with <see cref="SegmentWorkerException"/>. Whoever reads the reply's
+    /// frame disposes it (its payload is a pooled buffer, #1516).
+    /// </summary>
     public Task<WorkerReply> Request(FrameKind kind, ReadOnlySpan<byte> payload)
     {
         ThrowIfFaulted();
@@ -147,7 +157,7 @@ internal sealed class WorkerConnection : IDisposable
         return reply.Task;
     }
 
-    /// <summary>Sends a request and waits for its reply.</summary>
+    /// <summary>Sends a request and waits for its reply; the caller disposes the returned frame.</summary>
     public Frame Call(FrameKind kind, ReadOnlySpan<byte> payload, TimeSpan timeout, CancellationToken cancellationToken = default)
         => Wait(Request(kind, payload), timeout, kind, cancellationToken).Frame;
 
@@ -198,9 +208,9 @@ internal sealed class WorkerConnection : IDisposable
                 return;
             }
 
-            var w = new PayloadWriter();
+            using var w = new PayloadWriter(pool: Pool);
             FeatureTogglesCodec.Write(w, changed);
-            Call(FrameKind.FeatureToggles, w.WrittenSpan, _options.ExecuteTimeout, cancellationToken);
+            Call(FrameKind.FeatureToggles, w.WrittenSpan, _options.ExecuteTimeout, cancellationToken).Dispose();
             foreach (var (name, value) in changed)
             {
                 _sentToggles[name] = value;
@@ -260,28 +270,30 @@ internal sealed class WorkerConnection : IDisposable
                 var frame = _connection.Receive();
                 Interlocked.Add(ref _bytesReceived, frame.Payload.Length + FrameHeader.Size);
                 Volatile.Write(ref _lastReceived, Stopwatch.GetTimestamp());
-                if (frame.Kind == FrameKind.Pong || frame.RequestId == 0)
+                if (frame.Kind == FrameKind.Pong || frame.RequestId == 0 || !_pending.TryRemove(frame.RequestId, out var reply))
                 {
-                    continue;
-                }
-
-                if (!_pending.TryRemove(frame.RequestId, out var reply))
-                {
+                    frame.Dispose();
                     continue;
                 }
 
                 if (frame.Kind == FrameKind.Error)
                 {
-                    var r = new PayloadReader(frame.Payload);
-                    byte errorKind = r.Byte();
-                    string message = r.String();
+                    byte errorKind;
+                    string message;
+                    using (frame)
+                    {
+                        var r = new PayloadReader(frame.Payload);
+                        errorKind = r.Byte();
+                        message = r.String();
+                    }
+
                     reply.TrySetException(new SegmentWorkerException(errorKind == SegmentProtocol.OutOfMemoryError
                         ? $"Segment worker {Endpoint} ran out of memory: {message}"
                         : $"Segment worker {Endpoint}: {message}") { Worker = Endpoint.ToString(), WorkerAlive = true });
                 }
-                else
+                else if (!reply.TrySetResult(new WorkerReply(frame, Stopwatch.GetTimestamp())))
                 {
-                    reply.TrySetResult(new WorkerReply(frame, Stopwatch.GetTimestamp()));
+                    frame.Dispose();
                 }
             }
         }

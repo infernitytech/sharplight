@@ -45,7 +45,7 @@ public sealed class ImageCodecDependencyTests
         await app.StartAsync(TestContext.Current.CancellationToken);
         Assert.Null(app.Services.GetService<IImageDecoder>());
         using var client = app.GetTestClient();
-        string png = Convert.ToBase64String(PngCodec.Encode(new RgbImage(1, 1, new byte[] { 1, 2, 3 })));
+        string png = Convert.ToBase64String(PngCodec.Encode(new RgbImage(1, 1, new byte[] { 1, 2, 3 })).ToArray());
         using var response = await client.PostAsync("/v1/multi-vector",
             new StringContent($$"""{"model":"fake-colpali","input":[{"image":"{{png}}"}]}""", Encoding.UTF8, "application/json"),
             TestContext.Current.CancellationToken);

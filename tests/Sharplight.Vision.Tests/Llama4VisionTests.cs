@@ -66,7 +66,7 @@ public class Llama4VisionTests
         Assert.Equal(r.GetProperty("tile_columns").GetInt32(), image.TileColumns);
         Assert.Equal(r.GetProperty("tile_rows").GetInt32(), image.TileRows);
         Assert.Equal(r.GetProperty("image_tokens").GetInt32(), image.TokenCount);
-        var embeddings = vision.Encode(image);
+        var embeddings = vision.EncodeToArray(image);
         var expected = r.GetProperty("embeddings").EnumerateArray().Select(e => e.GetSingle()).ToArray();
         var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
         int width = vision.Parameters.OutHiddenSize;

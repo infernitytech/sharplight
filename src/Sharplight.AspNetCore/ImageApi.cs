@@ -217,10 +217,13 @@ internal static class ImageApi
             gate.Release();
         }
 
+        // The images own pooled pixels and the PNG goes into a pooled buffer: both go back once the base64 text exists (#1514).
+        using var owned = result;
         var data = new JsonArray();
         foreach (var image in result.Images)
         {
-            data.Add((JsonNode)new JsonObject { ["b64_json"] = Convert.ToBase64String(PngCodec.Encode(image)) });
+            using var png = PngCodec.Encode(image);
+            data.Add((JsonNode)new JsonObject { ["b64_json"] = Convert.ToBase64String(png.Span) });
         }
 
         await HttpJson.WriteAsync(http, new JsonObject

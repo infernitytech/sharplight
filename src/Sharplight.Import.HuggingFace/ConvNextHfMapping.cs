@@ -114,8 +114,8 @@ internal sealed partial class ConvNextHfMapping : IHfArchitectureMapping
             var info = tensor.ToWeightInfo();
             bool linear = canonical.Contains(".pw", StringComparison.Ordinal) && canonical.EndsWith(".weight", StringComparison.Ordinal);
             collector.Add(linear && info.Shape.Rank == 4
-                ? HfTransforms.ToF32(info, canonical, new Shape(info.Shape[0].Fixed, info.Shape[1].Fixed))
-                : HfTransforms.ToF32(info, canonical));
+                ? WeightValues.ToF32(info, canonical, new Shape(info.Shape[0].Fixed, info.Shape[1].Fixed))
+                : WeightValues.ToF32(info, canonical));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);

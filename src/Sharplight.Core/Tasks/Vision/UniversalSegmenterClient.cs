@@ -75,8 +75,8 @@ internal sealed class UniversalSegmenterClient : IUniversalSegmenter
         {
             var outputs = Run(image, "instance");
             return _oneFormer
-                ? Mask2FormerPostProcessing.OneFormerInstances(outputs, image.Width, image.Height, settings, ClassNames)
-                : Mask2FormerPostProcessing.Instances(outputs, image.Width, image.Height, settings, ClassNames);
+                ? Mask2FormerPostProcessing.OneFormerInstances(outputs, image.Width, image.Height, settings, ClassNames, _model.BufferPool)
+                : Mask2FormerPostProcessing.Instances(outputs, image.Width, image.Height, settings, ClassNames, _model.BufferPool);
         }, cancellationToken);
     }
 
@@ -90,7 +90,7 @@ internal sealed class UniversalSegmenterClient : IUniversalSegmenter
             var outputs = Run(image, "panoptic");
             int width = settings.ResizeToInput ? image.Width : outputs.InputSize;
             int height = settings.ResizeToInput ? image.Height : outputs.InputSize;
-            return Mask2FormerPostProcessing.Panoptic(outputs, width, height, settings, ClassNames);
+            return Mask2FormerPostProcessing.Panoptic(outputs, width, height, settings, ClassNames, _model.BufferPool);
         }, cancellationToken);
     }
 
@@ -122,7 +122,7 @@ internal sealed class UniversalSegmenterClient : IUniversalSegmenter
         int classes = (int)classShape[1].Fixed;
         int maskHeight = (int)maskShape[1].Fixed;
         int maskWidth = (int)maskShape[2].Fixed;
-        var processed = _processor.Process(image);
+        using var processed = _processor.Process(image, _model.BufferPool);
         compiled.SetInput<float>(pixels, processed.Planes.Span);
         if (compiled.Graph.Inputs.FirstOrDefault(v => v.Input!.Name == "task") is { } taskInput)
         {

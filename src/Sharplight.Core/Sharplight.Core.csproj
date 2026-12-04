@@ -6,6 +6,7 @@
     <InternalsVisibleTo Include="Sharplight.Vision.Tests" />
     <InternalsVisibleTo Include="Sharplight.Metal" />
     <InternalsVisibleTo Include="Sharplight.Native" />
+    <InternalsVisibleTo Include="Sharplight.Native.Tests" />
     <InternalsVisibleTo Include="Sharplight.Hosting.Tests" />
     <InternalsVisibleTo Include="Sharplight.Studio.Tests" />
     <InternalsVisibleTo Include="Sharplight.AudioModels.Tests" />
@@ -21,6 +22,16 @@
     <InternalsVisibleTo Include="Sharplight.Import.HuggingFace" />
     <InternalsVisibleTo Include="Sharplight.Import.HuggingFace.Tests" />
     <InternalsVisibleTo Include="Sharplight.Import.Gguf.Tests" />
+    <!-- The shared import helpers every importer uses (#1528): WeightValues, WeightTransforms, WeightNormFolding, BlockDecoder, Fp8Codec, ByteEncoding. -->
+    <InternalsVisibleTo Include="Sharplight.Import.AceStep" />
+    <InternalsVisibleTo Include="Sharplight.Import.Diffusers" />
+    <InternalsVisibleTo Include="Sharplight.Import.Kokoro" />
+    <InternalsVisibleTo Include="Sharplight.Import.Onnx" />
+    <InternalsVisibleTo Include="Sharplight.Import.SeedVr" />
+    <InternalsVisibleTo Include="Sharplight.Import.Snac" />
+    <InternalsVisibleTo Include="Sharplight.Import.StableAudio" />
+    <InternalsVisibleTo Include="Sharplight.Import.VoxCpm" />
+    <InternalsVisibleTo Include="Sharplight.Import.WhisperCpp" />
     <!-- PositionGridResampling (TripoSR position embeddings). -->
     <InternalsVisibleTo Include="Sharplight.Import.PyTorch" />
     <!-- The mel filter banks (HtkMelFilterBank, SlaneyMelFilterBank) of the speech importers. -->

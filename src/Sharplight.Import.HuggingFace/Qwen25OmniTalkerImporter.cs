@@ -126,7 +126,7 @@ public sealed class Qwen25OmniTalkerImporter(TorchCheckpointOptions? torch = nul
             string a = Architecture + ".";
             weights[a + "codec_embedding.weight"] = codecEmbedding.ToWeightInfo().As(a + "codec_embedding.weight");
             weights[a + "projection.weight"] = projection.ToWeightInfo().As(a + "projection.weight");
-            weights[a + "projection.bias"] = HfTransforms.ToF32(projectionBias.ToWeightInfo(), a + "projection.bias");
+            weights[a + "projection.bias"] = WeightValues.ToF32(projectionBias.ToWeightInfo(), a + "projection.bias");
 
             var (names, bos) = ReadVoices(Path.Combine(dir, Qwen25OmniToken2WavImporter.SpeakersFile), torch);
             int textEos = Int(talkerJson, "tts_text_end_token_id", 151861);
@@ -138,7 +138,7 @@ public sealed class Qwen25OmniTalkerImporter(TorchCheckpointOptions? torch = nul
                 throw new NotSupportedException($"{dir}: the thinker embedding {table.Shape} does not hold the talker's text rows of width {width}.");
             }
 
-            weights[a + "text_rows.weight"] = HfTransforms.ToF32(table.GatherRows(a + "text_rows.weight", textRows.Select(id => ((long)id, 1L))), a + "text_rows.weight");
+            weights[a + "text_rows.weight"] = WeightValues.ToF32(table.GatherRows(a + "text_rows.weight", textRows.Select(id => ((long)id, 1L))), a + "text_rows.weight");
 
             HfTokenizerTranslator.AddTo(md, dir, full);
             md[CanonicalKeys.Architecture] = Architecture;

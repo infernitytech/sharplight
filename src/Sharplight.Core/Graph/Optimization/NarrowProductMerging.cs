@@ -83,6 +83,45 @@ internal static class NarrowProductMerging
         return rewriter.Build();
     }
 
+    /// <summary>
+    /// Resolves the name of a merged weight (its members' names joined by '+') against another copy of the model, as a segment worker does
+    /// for the coordinator's merged products (#1524) and a package reader for the merged projections and biases of
+    /// <see cref="ProjectionMerge"/> (#1526, stored as their members only): the members looked up by <paramref name="weights"/> and
+    /// concatenated by rows the way <see cref="MergedWeight"/> does (and shared with the process's own merges). Null when the name is no merge
+    /// or a member is missing or does not fit the others.
+    /// </summary>
+    /// <param name="name">The merged weight's name.</param>
+    /// <param name="weights">Resolves a member's name, or null.</param>
+    public static WeightInfo? Resolve(string name, Func<string, WeightInfo?> weights)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(weights);
+        var names = name.Split('+');
+        if (names.Length < 2)
+        {
+            return null;
+        }
+
+        var members = new List<WeightInfo>(names.Length);
+        foreach (string member in names)
+        {
+            if (member.Length == 0 || weights(member) is not { } w || w.Shape.Rank is not (1 or 2) || w.Shape.Dims.Any(d => d.IsSymbolic))
+            {
+                return null;
+            }
+
+            members.Add(w);
+        }
+
+        if (members.Any(w => w.Type != members[0].Type || w.Shape.Rank != members[0].Shape.Rank || !w.Shape.Dims[1..].SequenceEqual(members[0].Shape.Dims[1..])
+                             || !SameInputOrder(w, members[0])))
+        {
+            return null;
+        }
+
+        return MergedWeight(members);
+    }
+
     /// <summary>The group key of a narrow product (its x, weight type, K and attributes), or null when <paramref name="n"/> is none.</summary>
     private static (Value, DataType, long, string)? Candidate(Node n)
     {
@@ -97,11 +136,15 @@ internal static class NarrowProductMerging
         return (n.Inputs[0], w.Type, w.Shape[1].Fixed, attributes);
     }
 
-    private static bool SameInputOrder(WeightInfo a, WeightInfo b)
+    /// <summary>Whether two weights read their input in the same order (<see cref="WeightInfo.InputOrder"/>).</summary>
+    internal static bool SameInputOrder(WeightInfo a, WeightInfo b)
         => ReferenceEquals(a.InputOrder, b.InputOrder) || (a.InputOrder is not null && b.InputOrder is not null && a.InputOrder.AsSpan().SequenceEqual(b.InputOrder));
 
-    /// <summary>The rows of <paramref name="weights"/> concatenated, one tensor per sequence of sources for the whole process.</summary>
-    private static WeightInfo MergedWeight(List<WeightInfo> weights)
+    /// <summary>
+    /// The rows of <paramref name="weights"/> (matrices [N, K] or vectors [N]) concatenated and named after them joined by '+', one tensor per
+    /// sequence of sources for the whole process.
+    /// </summary>
+    internal static WeightInfo MergedWeight(List<WeightInfo> weights)
     {
         var entry = s_merged.GetValue(weights[0].Source, _ => new MergedWeights());
         for (int i = 1; i < weights.Count; i++)
@@ -112,7 +155,8 @@ internal static class NarrowProductMerging
         lock (entry)
         {
             string name = string.Join("+", weights.Select(w => w.Name));
-            if (entry.Weight is not { } known || known.Name != name || !known.Shape.Equals(new Shape(weights.Sum(w => w.Shape[0].Fixed), weights[0].Shape[1])))
+            var shape = new Shape([Dim.Of(weights.Sum(w => w.Shape[0].Fixed)), .. weights[0].Shape.Dims[1..]]);
+            if (entry.Weight is not { } known || known.Name != name || !known.Shape.Equals(shape))
             {
                 entry.Weight = known = WeightInfo.ConcatRows(name, weights);
             }

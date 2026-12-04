@@ -108,7 +108,7 @@ internal sealed partial class DinatHfMapping : IHfArchitectureMapping
             }
 
             var info = tensor.ToWeightInfo();
-            collector.Add(HfTransforms.ToF32(info, canonical));
+            collector.Add(WeightValues.ToF32(info, canonical));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);

@@ -4,12 +4,12 @@ using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Sharplight.ImageGeneration;
-using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Speech;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services;
 using Sharplight.Studio.Services.Audio;
+using Sharplight.Studio.Services.Imaging;
 using Sharplight.Studio.Services.Runtime;
 using Sharplight.Studio.ViewModels.Inference;
 
@@ -431,8 +431,11 @@ internal sealed partial class ChatMediaViewModel : ObservableObject
                 result = update.Result ?? result;
             }
 
-            var image = result?.Images.FirstOrDefault() ?? throw new InvalidOperationException($"{model.Id} returned no image.");
-            return new GeneratedPicture(PngCodec.Encode(image), model.Id, result!.Seed, image.Width, image.Height, watch.Elapsed.TotalSeconds);
+            // The picture keeps only the PNG, so the generated images go back to the pool once it is encoded (#1514).
+            using var owned = result ?? throw new InvalidOperationException($"{model.Id} returned no image.");
+            var image = owned.Images.FirstOrDefault() ?? throw new InvalidOperationException($"{model.Id} returned no image.");
+            return new GeneratedPicture(ImageFiles.ToPng(image, System.IO.Compression.CompressionLevel.Optimal), model.Id, owned.Seed, image.Width, image.Height,
+                watch.Elapsed.TotalSeconds);
         }, CancellationToken.None).ConfigureAwait(false);
     }
 

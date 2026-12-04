@@ -324,6 +324,42 @@ pub unsafe fn sharplight_transcription_segment_at(result: *const sharplight_tran
     (*result).segments.cast::<u8>().add(index * (*result).segment_size as usize).cast()
 }
 
+/// `sharplight_output_allocator` (#1518, docs/c-api.md "Output buffers"): the large arrays of a result go into memory it returns.
+pub type sharplight_allocate_callback = Option<unsafe extern "C" fn(user_data: *mut c_void, size: usize, alignment: usize) -> *mut c_void>;
+
+#[repr(C)]
+pub struct sharplight_output_allocator {
+    pub struct_size: u32,
+    pub reserved: u32,
+    pub allocate: sharplight_allocate_callback,
+    pub user_data: *mut c_void,
+}
+
+pub const SHARPLIGHT_EMBED_QUERY: u32 = 1;
+
+#[repr(C)]
+pub struct sharplight_embedding_options {
+    pub struct_size: u32,
+    pub flags: u32,
+    pub prompt: *const c_char,
+    pub cancellation: *mut sharplight_cancellation,
+    pub dimensions: i32,
+    pub reserved: u32,
+    pub output: *const sharplight_output_allocator,
+}
+
+/// The result of `sharplight_model_embed`; one `sharplight_free` releases it (but not `embeddings` when an output allocator placed them).
+#[repr(C)]
+pub struct sharplight_embedding_result {
+    pub struct_size: u32,
+    pub dimensions: u32,
+    pub count: usize,
+    pub total_tokens: u64,
+    pub total_ms: f64,
+    pub embeddings: *const f32,
+    pub token_counts: *const i32,
+}
+
 extern "C" {
     pub fn sharplight_abi_version() -> u32;
     pub fn sharplight_version() -> *const c_char;
@@ -387,4 +423,12 @@ extern "C" {
         error: *mut *mut c_char,
     ) -> sharplight_status;
     pub fn sharplight_live_transcription_finish(live: *mut sharplight_live_transcription, error: *mut *mut c_char) -> sharplight_status;
+    pub fn sharplight_model_embed(
+        model: *mut sharplight_model,
+        texts: *const *const c_char,
+        count: usize,
+        options: *const sharplight_embedding_options,
+        result: *mut *mut sharplight_embedding_result,
+        error: *mut *mut c_char,
+    ) -> sharplight_status;
 }

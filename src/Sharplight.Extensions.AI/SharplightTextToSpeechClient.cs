@@ -88,9 +88,10 @@ public sealed class SharplightTextToSpeechClient : ITextToSpeechClient
 
     private static DataContent ToContent(AudioBuffer audio)
     {
-        using var stream = new MemoryStream();
-        WavFile.Write(stream, audio, AudioEncodingFormat.WavPcm16);
-        return new DataContent(stream.ToArray(), WavMediaType);
+        // MEAI's DataContent keeps its memory, so the file is one exact array, written in place (no MemoryStream and copy, #1517).
+        var bytes = new byte[WavFile.EncodedLength(audio, AudioEncodingFormat.WavPcm16)];
+        WavFile.Write(bytes, audio, AudioEncodingFormat.WavPcm16);
+        return new DataContent(bytes, WavMediaType);
     }
 
     private static SpeechSynthesisOptions ToSynthesisOptions(TextToSpeechOptions? options)

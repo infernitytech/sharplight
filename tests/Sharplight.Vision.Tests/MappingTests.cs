@@ -1,6 +1,7 @@
 using Sharplight.Architectures;
 using Sharplight.Import.Gguf;
 using Sharplight.Import.HuggingFace;
+using Sharplight.Models;
 using Sharplight.Tensors;
 
 namespace Sharplight.Vision.Tests;
@@ -35,8 +36,8 @@ public class MappingTests
         {
             var g = gw[name];
             Assert.Equal(h.Shape.ToString(), g.Shape.ToString());
-            var a = HfTransforms.DecodeF32(h);
-            var b = HfTransforms.DecodeF32(g);
+            var a = WeightValues.ReadFloats(h);
+            var b = WeightValues.ReadFloats(g);
             double maxDiff = 0;
             for (int i = 0; i < a.Length; i++)
             {
@@ -102,8 +103,8 @@ public class MappingTests
         {
             var g = gw[key];
             Assert.Equal(g.Shape.ToString(), h.Shape.ToString());
-            var a = HfTransforms.DecodeF32(h);
-            var b = HfTransforms.DecodeF32(g);
+            var a = WeightValues.ReadFloats(h);
+            var b = WeightValues.ReadFloats(g);
             double maxDiff = 0;
             for (int i = 0; i < a.Length; i++)
             {

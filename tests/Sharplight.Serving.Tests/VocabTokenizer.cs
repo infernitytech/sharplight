@@ -45,11 +45,11 @@ public sealed class VocabTokenizer : ITokenizer
         return [.. bytes];
     }
 
-    public byte[] TokenBytes(int id)
+    public ReadOnlySpan<byte> TokenBytes(int id)
     {
         if (id < 256)
         {
-            return [(byte)id];
+            return new[] { (byte)id };
         }
 
         if (id < 256 + _words.Length)

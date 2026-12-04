@@ -242,13 +242,13 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
                     },
                     corrector => corrector.GetOutput<float>(SeedVrGraphs.Output, decoded),
                     cancellationToken);
-                return ClipPixels.ToImages(decoded, batch.Count, plan.PaddedWidth, plan.PaddedHeight, plan.Width, plan.Height, signed: false);
+                return ClipPixels.ToImages(decoded, batch.Count, plan.PaddedWidth, plan.PaddedHeight, plan.Width, plan.Height, signed: false, _model.BufferPool);
             case VideoColorCorrection.AdaIn:
                 AdaptiveInstanceNorm.Apply(decoded, reference, batch.PaddedFrames, plan.PaddedWidth * plan.PaddedHeight);
                 break;
         }
 
-        return ClipPixels.ToImages(decoded, batch.Count, plan.PaddedWidth, plan.PaddedHeight, plan.Width, plan.Height, signed: true);
+        return ClipPixels.ToImages(decoded, batch.Count, plan.PaddedWidth, plan.PaddedHeight, plan.Width, plan.Height, signed: true, _model.BufferPool);
     }
 
     private int LatentSize(EnhancementPlan plan, EnhancementBatch batch)

@@ -24,7 +24,7 @@ internal sealed unsafe class ImageDecodeOp(TRef x, TRef y, IImageDecoder decoder
 
         // The compiled bound is checked on the header, before the decoder allocates (hostile headers declaring huge sizes fail fast).
         long maxPixels = countSymbol is null ? y.Dims[0] * y.Dims[1] : y.Dims[0];
-        var image = decoder.Decode(encoded, format, maxPixels);
+        using var image = decoder.Decode(encoded, format, maxPixels);
 
         long pixels = (long)image.Width * image.Height;
         if (countSymbol is null)

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -18,6 +19,7 @@ internal sealed partial class ClipBpeTokenizer : ITokenizer
 
     private readonly string[] _tokens;
     private readonly TokenType[] _types;
+    private readonly byte[]?[] _rendered;   // TokenBytes of each token, computed on first use (a benign race computes equal arrays)
     private readonly Dictionary<string, int> _toId = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Left, string Right), int> _ranks = [];
     private readonly ConcurrentDictionary<string, int[]> _cache = new(StringComparer.Ordinal);
@@ -46,6 +48,7 @@ internal sealed partial class ClipBpeTokenizer : ITokenizer
         ArgumentNullException.ThrowIfNull(data);
         _tokens = data.Tokens;
         _types = TokenizerSetup.ResolveTypes(data);
+        _rendered = new byte[_tokens.Length][];
         for (int i = 0; i < _tokens.Length; i++)
         {
             _toId.TryAdd(_tokens[i], i);
@@ -93,31 +96,34 @@ internal sealed partial class ClipBpeTokenizer : ITokenizer
     public int? TokenId(string piece) => _toId.TryGetValue(piece, out int id) ? id : null;
 
     /// <inheritdoc/>
-    public byte[] TokenBytes(int id)
-    {
-        if ((uint)id >= (uint)_tokens.Length)
-        {
-            return [];
-        }
-
-        return _types[id] == TokenType.Normal ? PieceBytes(_tokens[id]) : Encoding.UTF8.GetBytes(_tokens[id]);
-    }
+    public ReadOnlySpan<byte> TokenBytes(int id)
+        => (uint)id >= (uint)_tokens.Length ? default
+            : _rendered[id] ??= _types[id] == TokenType.Normal ? PieceBytes(_tokens[id]) : Encoding.UTF8.GetBytes(_tokens[id]);
 
     /// <inheritdoc/>
     public byte[] DecodeBytes(ReadOnlySpan<int> ids, bool skipSpecial = false)
     {
-        var bytes = new List<byte>();
+        using var writer = new PooledBufferWriter<byte>(initialCapacity: ids.Length * 4);
+        DecodeBytes(ids, writer, skipSpecial);
+        return writer.WrittenSpan.ToArray();
+    }
+
+    /// <inheritdoc/>
+    public int DecodeBytes(ReadOnlySpan<int> ids, IBufferWriter<byte> destination, bool skipSpecial = false)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        int written = 0;
         foreach (int id in ids)
         {
-            if ((uint)id >= (uint)_tokens.Length || skipSpecial && IsSpecial(id))
+            if (!(skipSpecial && IsSpecial(id)))
             {
-                continue;
+                var piece = TokenBytes(id);
+                destination.Write(piece);
+                written += piece.Length;
             }
-
-            bytes.AddRange(TokenBytes(id));
         }
 
-        return [.. bytes];
+        return written;
     }
 
     /// <inheritdoc/>

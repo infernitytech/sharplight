@@ -595,7 +595,7 @@ internal static class OpenAiApi
                 spoke = true;
                 chunks.Delta(0, null, null, new JsonObject
                 {
-                    ["audio"] = new JsonObject { ["id"] = audioId, ["data"] = Convert.ToBase64String(AudioApi.Pcm16(chunk.Audio.Samples.Span)), ["sample_rate"] = chunk.Audio.SampleRate },
+                    ["audio"] = new JsonObject { ["id"] = audioId, ["data"] = ServerBuffers.Pcm16Base64(http, chunk.Audio.Samples.Span), ["sample_rate"] = chunk.Audio.SampleRate },
                 });
                 return true;
             }

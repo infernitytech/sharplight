@@ -112,6 +112,7 @@ internal static class ChatAudioOutput
 
             return new Speaker(null, null, new SpeechSynthesisOptions { Voice = answer.Voice }, request.Format, ServerAudioFiles.Encoder(http), answer)
             {
+                Pool = ServerBuffers.Pool(http),
                 Usage = SharplightRequestFeature.Of(http),
             };
         }
@@ -127,6 +128,7 @@ internal static class ChatAudioOutput
         var (synthesizer, lease) = await AudioApi.AcquireSynthesizerAsync(http, models, name, "audio.model", admit: false);   // the request is admitted and metered for its chat model
         return new Speaker(synthesizer, lease, new SpeechSynthesisOptions { Voice = VoiceApi.Resolve(http, synthesizer, request.Voice) }, request.Format, ServerAudioFiles.Encoder(http))
         {
+            Pool = ServerBuffers.Pool(http),
             Usage = usage,
         };
     }
@@ -138,24 +140,27 @@ internal static class ChatAudioOutput
     public static async Task<JsonObject?> SpeakAsync(Speaker speaker, string answer, CancellationToken cancellationToken)
     {
         AudioBuffer mono;
+        // The own voice's chunks are gathered in a pooled writer (#1517); the answer only reads them while it encodes.
+        using var samples = new PooledBufferWriter<float>(speaker.Pool);
         if (speaker.Answer is { } own)
         {
-            var samples = new List<float>();
             int rate = own.SampleRate;
             await foreach (var chunk in own.ReadAudioAsync(cancellationToken))
             {
                 using var received = chunk;
                 using var part = chunk.ToMono();
                 rate = part.SampleRate;
-                samples.AddRange(part.Samples.Span);
+                var source = part.Samples.Span;
+                source.CopyTo(samples.GetSpan(source.Length));
+                samples.Advance(source.Length);
             }
 
-            if (samples.Count == 0)
+            if (samples.WrittenCount == 0)
             {
                 return null;
             }
 
-            mono = new AudioBuffer(samples.ToArray(), rate);
+            mono = new AudioBuffer(samples.WrittenMemory, rate);
         }
         else
         {
@@ -179,7 +184,7 @@ internal static class ChatAudioOutput
         }
         else
         {
-            data = Convert.ToBase64String(AudioApi.Pcm16(mono.Samples.Span));
+            data = ServerBuffers.Pcm16Base64(speaker.Pool, mono.Samples.Span);
         }
 
         return new JsonObject
@@ -326,6 +331,9 @@ internal static class ChatAudioOutput
     {
         /// <summary>The request's usage, which counts the spoken seconds as output audio, or <see langword="null"/> outside the server pipeline.</summary>
         internal SharplightRequestFeature? Usage { get; init; }
+
+        /// <summary>The pool of the answer's PCM / sample buffers (the request's <see cref="ServerBuffers.Pool"/>).</summary>
+        internal BufferPool Pool { get; init; } = BufferPool.Shared;
 
         public void Dispose()
         {

@@ -109,7 +109,7 @@ internal static class HfHiggsWeights
             throw new NotSupportedException($"{name}: HIGGS grid dtype {grid.DType} differs from the scales' {scales.DType}.");
         }
 
-        var values = HfTransforms.DecodeF32(grid.ToWeightInfo());
+        var values = WeightValues.ReadFloats(grid.ToWeightInfo());
         var decoder = new Decoder(codes, scales, values, type, tileP, hadamard, columns, columns / scales.Shape[1]);
         var converted = new WeightInfo
         {

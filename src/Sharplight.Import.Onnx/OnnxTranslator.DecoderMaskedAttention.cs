@@ -150,7 +150,7 @@ internal sealed partial class OnnxTranslator
         }
 
         float scale = n.Float("scale", 0f) is var sc && sc != 0 ? sc : 1f / MathF.Sqrt(qh.Shape[3].Fixed);
-        var (y, scores, _) = MultiHeadCore(qh, kh, vh, scale, additive, 0f, null, name, needScores: qkRequested);
+        var (y, scores, _) = MultiHeadCore(qh, kh, vh, scale, additive, 0f, null, name);
         SetDyn(n, 0, MergeHeads(y, name));
         if (qkRequested)
         {

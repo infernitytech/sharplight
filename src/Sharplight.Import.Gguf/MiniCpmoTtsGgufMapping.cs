@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using Sharplight.Architectures;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -121,7 +120,7 @@ internal sealed class MiniCpmoTtsGgufMapping : IGgufArchitectureMapping
         var source = weight;
         return WeightInfo.Derived(weight.Name, DataType.F32, new Shape(codes, hidden), () =>
         {
-            var stored = WeightConversions.ReadFloats(source);
+            var stored = WeightValues.ReadFloats(source);
             var transposed = new float[stored.Length];
             for (int h = 0; h < hidden; h++)
             {

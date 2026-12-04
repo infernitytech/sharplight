@@ -182,10 +182,64 @@ streamed answer cancelled from its callback), built against a package as in `sam
 - The library copies its arguments. Nothing the host passes has to outlive the call, except the callbacks and their `user_data`, which
   live until `sharplight_engine_destroy` returns.
 - Every result (error messages, lists, structs) is **one** allocation, released with one `sharplight_free`. The strings and arrays in it
-  belong to it. Results do not depend on the engine and may outlive it. Engines are released with `sharplight_engine_destroy`.
+  belong to it, except the large arrays a host placed with an output allocator ("Output buffers" below), which are the host's. Results do
+  not depend on the engine and may outlive it. Engines are released with `sharplight_engine_destroy`.
+- Ownership of every out parameter is stated in `sharplight.h` above its type: owned results say "one sharplight_free() releases it",
+  handles name their `_destroy` / `_finish` function. What a callback receives (text pieces, audio chunks, progress, previews, transcript
+  updates) is borrowed: valid during that call only; copy what you keep. `tools/c-api-check/check-ownership.py` (run by `run.sh`) fails on an
+  out-parameter type whose comment says neither (#1518).
 - The results of `sharplight_version` and `sharplight_status_name` are static: never free them.
 - Handles (engines, models, cancellations) are opaque numbers that are never reused, also across kinds: a stale or foreign handle fails
   with an invalid argument, it does not crash.
+
+## Output buffers
+
+Functions with large results take an optional `const sharplight_output_allocator *output` in their options (#1518): with it, the large
+arrays of the result go into memory the host provides instead of the result's own allocation, so a host can synthesize straight into its
+audio ring, decode pixels into its texture staging memory or embed into its tensor / numpy / `Vec` storage without another copy.
+
+```c
+typedef void *(*sharplight_allocate_callback)(void *user_data, size_t size, size_t alignment);
+typedef struct sharplight_output_allocator {
+    uint32_t struct_size;                  /* sizeof(sharplight_output_allocator) */
+    uint32_t reserved;                     /* 0 */
+    sharplight_allocate_callback allocate; /* not NULL */
+    void *user_data;
+} sharplight_output_allocator;
+```
+
+| Options | Arrays placed with the allocator |
+| --- | --- |
+| `sharplight_speech_options` | `sharplight_speech_result.samples` |
+| `sharplight_music_options`, `sharplight_audio_generation_options`, `sharplight_audio_codec_options` (decode) | `sharplight_audio_result.samples` |
+| `sharplight_separation_options` | each stem's `samples` |
+| `sharplight_image_generation_options` | each image's `pixels` |
+| `sharplight_video_generation_options`, `sharplight_video_enhancement_options` | each frame's `pixels`, `audio_samples` |
+| `sharplight_embedding_options`, `sharplight_audio_embedding_options` | `sharplight_embedding_result.embeddings` |
+| `sharplight_multi_vector_options` | `sharplight_multi_vector_result` vectors |
+| `sharplight_vision_options` | image embeddings; depth `values`; segmentation and detection mask `pixels`; semantic `classes`, `logits`, `alpha`; the upscaled image's `pixels` |
+
+- `allocate` is called during the call (on the calling thread or one of the engine's), once per array, after the model has run and
+  before the result is written; never for an empty array (its pointer is NULL). It returns `size` bytes aligned to `alignment` (1, 4 or 8;
+  the library fills every byte), or NULL: the call then fails with `SHARPLIGHT_ERROR_OUT_OF_MEMORY` and has no result. A misaligned pointer is
+  `SHARPLIGHT_ERROR_INVALID_ARGUMENT`. Like every callback it must not call the API (except the functions callbacks may call) and must not
+  unwind.
+- The placed arrays belong to the host: `sharplight_free` of the result releases the struct, its strings and small arrays (token counts,
+  offsets, label lists), not them. Release them the way `allocate` allocated them. When a call fails after `allocate` was called, nothing
+  points to that memory any more: the host releases it too (an arena per call or a pool makes that trivial).
+- An allocator with `allocate` NULL, `reserved` not 0 or a wrong `struct_size` is `SHARPLIGHT_ERROR_INVALID_ARGUMENT`, checked before the
+  model runs. NULL `output` keeps the one-allocation result.
+
+Why an allocator and not `..._into(buffer, capacity, *written)` functions with a size query: most large results have a size known only
+after the model has run (speech and music length, the number of masks, stems or frames), so a too-small buffer would mean running the model
+again. The allocator is asked once the size is known, works the same for every result kind and keeps one function per task.
+
+Inside the library (#1518) the result writers copy straight from the engine's results into the result or the host's memory
+(`NativeBlock.ReserveOutput`): streamed speech is written piece by piece instead of being concatenated into a managed array first (a 10 s
+answer at 24 kHz: 872 B of managed allocations per call instead of more than 960 KB), masks are written as gray pixels without a byte
+array per mask, and the recordings of one-shot calls (`sharplight_model_transcribe`, voice activity, audio embedding / classification,
+separation, codec encode) are copied into pooled buffers returned when the call is done. Recordings pushed to live transcriptions and
+conversations stay plain copies: the engine keeps them after the call.
 
 ## Errors
 
@@ -767,7 +821,7 @@ GGUF and `.slm` only: models of other formats run once converted to `.slm` (`sha
 | `text-reranking` | `ITextReranker` | `sharplight_model_rerank` | done |
 | `text-classification` | `ITextClassifier` | `sharplight_model_classify_text` | done |
 | `speech-synthesis` | `ISpeechSynthesizer` | `sharplight_model_synthesize_speech` | done; voices / languages: `sharplight_model_get_task_info` (#1494) |
-| `image-classification`, `image-embedding`, `object-detection`, `depth-estimation`, `image-segmentation`, `image-segmentation-semantic`, `ocr`, `image-upscaling` | `IImageClassifier`, `IImageEmbedder`, `IObjectDetector`, `IDepthEstimator`, `IPromptableSegmenter`, `ISemanticSegmenter`, `ITextRecognizer`, `IImageUpscaler` | `sharplight_model_classify_image` (also zero-shot with candidates), `sharplight_model_embed_images`, `sharplight_model_embed_image_texts`, `sharplight_model_detect_objects`, `sharplight_model_estimate_depth`, `sharplight_model_segment_image`, `sharplight_model_segment_semantic`, `sharplight_model_recognize_text`, `sharplight_model_upscale_image` ("Vision") | done; encoded-image handle for interactive segmentation: #1499 |
+| `image-classification`, `image-embedding`, `object-detection`, `depth-estimation`, `image-segmentation`, `image-segmentation-semantic`, `ocr`, `image-upscaling` | `IImageClassifier`, `IImageEmbedder`, `IObjectDetector`, `IDepthEstimator`, `IPromptableSegmenter`, `ISemanticSegmenter`, `ITextRecognizer`, `IImageUpscaler` | `sharplight_model_classify_image` (also zero-shot with candidates), `sharplight_model_embed_images`, `sharplight_model_embed_image_texts`, `sharplight_model_detect_objects`, `sharplight_model_estimate_depth`, `sharplight_model_segment_image`, `sharplight_model_segment_semantic`, `sharplight_model_recognize_text`, `sharplight_model_upscale_image` ("Vision") | done; encoded-image handle for interactive segmentation (`sharplight_model_encode_image`, `sharplight_segmentation_image_*`, #1499) |
 | `image-generation`, `video-generation`, `video-enhancement`, `3d-generation` | `IImageGenerator`, `IVideoGenerator`, `IVideoEnhancer`, `IMeshGenerator` | `sharplight_model_generate_image`, `sharplight_model_generate_video`, `sharplight_model_enhance_video`, `sharplight_model_generate_mesh` (+ `_get_*_info`) | done (#1488) |
 | `voice-activity`, `audio-embedding`, `audio-separation`, `audio-codec`, `music-generation`, `audio-generation` | `IVoiceActivityDetector`, `IAudioEmbedder`, `IAudioSeparator`, `IAudioCodec`, `IMusicGenerator`, `IAudioGenerator` | `sharplight_model_detect_voice`, `_embed_audio`, `_embed_audio_text`, `_classify_audio`, `_separate_audio`, `_encode_audio`, `_decode_audio`, `_generate_music`, `_generate_audio` ("Audio tasks") | done; one request at a time per model |
 | `multi-vector-embedding` | `IMultiVectorEmbedder` | `sharplight_model_embed_multi_vector` | done |
@@ -1255,6 +1309,7 @@ translate between the C structs and the .NET clients of `Sharplight.Vision`; the
 | `sharplight_model_detect_objects` | `object-detection` (DETR, RT-DETR, YOLOS, layout detectors) | `IObjectDetector.DetectAsync` | boxes (left, top, width, height in input pixels), label, score, `reading_order`, mask (`GRAY8`) |
 | `sharplight_model_estimate_depth` | `depth-estimation` (Depth Anything, DPT) | `IDepthEstimator.EstimateAsync` | `width` × `height` floats with `min` / `max` |
 | `sharplight_model_segment_image` | `image-segmentation` (SAM 2) | `IPromptableSegmenter.SegmentAsync` | candidate masks best first, each with predicted IoU and area; `object_score` |
+| `sharplight_model_encode_image`, then `sharplight_segmentation_image_segment` per prompt | `image-segmentation` (SAM 2) | `IPromptableSegmenter.EncodeImageAsync`, then `SegmentAsync(SegmentationImage, ...)` | a `sharplight_segmentation_image` handle; per prompt the same result as `sharplight_model_segment_image` |
 | `sharplight_model_segment_semantic` | `image-segmentation-semantic` (SegFormer, Mask2Former / OneFormer semantic, BiRefNet / RMBG matting) | `ISemanticSegmenter.SegmentAsync` | class index per pixel, class names, optional logits, matting `alpha` |
 | `sharplight_model_recognize_text` | `ocr` (PaddleOCR, TrOCR, Florence-2, GOT-OCR) | `ITextRecognizer.RecognizeAsync` | the text and its regions (text, optional box and confidence) in reading order |
 | `sharplight_model_upscale_image` | `image-upscaling` (Real-ESRGAN, SwinIR, Swin2SR) | `IImageUpscaler.UpscaleAsync` | an RGB8 image `scale` times larger |
@@ -1288,8 +1343,14 @@ if (sharplight_model_detect_objects(detector, &image, &options, &found, &error) 
   `input` (the mode's text input) and `max_tokens` (0 = 128); upscaling `tile_size` (0 = 192) and `tile_padding` (0 = 16, -1 = none);
   embeddings `SHARPLIGHT_VISION_NO_NORMALIZE`.
 - **Segmentation prompt**: `sharplight_segment_prompt` holds points (`sharplight_segment_point`: x, y, `positive` 1 / 0 for background; a
-  fixed 16-byte array element) and / or a box with `SHARPLIGHT_SEGMENT_BOX`, in pixels of the image. Each call encodes the image again;
-  an encoded-image handle for interactive prompting is #1499.
+  fixed 16-byte array element) and / or a box with `SHARPLIGHT_SEGMENT_BOX`, in pixels of the image. `sharplight_model_segment_image` encodes the image on every call.
+- **Interactive segmentation** (#1499): `sharplight_model_encode_image(model, &image, options, &encoded, &error)` runs SAM 2's image
+  encoder once (only `options.cancellation` is used) and returns a `sharplight_segmentation_image`; each click is then a cheap
+  `sharplight_segmentation_image_segment(encoded, &prompt, options, &result, &error)` (the mask decoder only; same result struct,
+  `SHARPLIGHT_VISION_SINGLE_MASK` applies). `sharplight_segmentation_image_size()` gives the encoded image's size. The handle holds the
+  encoding in host memory, not a lease on the model: unloading (or destroying) the model invalidates it at once — later calls return
+  `INVALID_STATE`, encode again after reloading — and never holds the unload up. `sharplight_segmentation_image_destroy()` releases it
+  (also an invalidated one; NULL is a no-op); destroying the engine releases the handles left.
 - **Arrays** of results (labels, objects, masks, regions) are read through `sharplight_image_label_at()`,
   `sharplight_detected_object_at()`, `sharplight_segment_mask_at()` and `sharplight_text_region_at()`.
 Measured by the smoke test on 9031898e6dc8 (EPYC 7543, CPU device, 2026-12-04; `.slm` packages converted from the catalog's
@@ -1298,6 +1359,9 @@ rows gives the same scores); SigLIP base embeds three images in 905 ms and picks
 RT-DETR R18 detects in 497 ms; Depth Anything V2 small estimates depth in 1.0 s (518 x 518 at the model's size); SAM 2.1 tiny segments
 a point prompt in 1.7 s (3 masks); SegFormer b0 labels the picture in 165 ms (150 ADE classes, logits 128 x 128); PP-OCRv5 mobile reads
 a rendered two-line text image ("Sharplight OCR", "Hello", "2026", with boxes); Real-ESRGAN x4plus upscales 64 x 48 to 256 x 192 in 638 ms.
+Encode once, prompt many times (#1499; fedora-blackwell, Ryzen 9 9950X, CPU device, 2026-12-04, SAM 2.1 tiny converted from
+facebook/sam2.1-hiera-tiny, same picture): `sharplight_model_encode_image` 1.2 s, then 107 ms per point prompt with
+`sharplight_segmentation_image_segment`; its masks equal those of `sharplight_model_segment_image` bit for bit.
 
 - **Not in the C API yet**: universal (instance / panoptic) segmentation through `IUniversalSegmenter`, the document reader (layout +
   OCR per region), progress of long upscales.
@@ -1313,5 +1377,7 @@ a rendered two-line text image ("Sharplight OCR", "Hello", "2026", with boxes); 
 4. Extend `tools/c-api-check/smoke.c`. `run.sh` also compares the library's exports with the header (its one-line `static inline`
    helpers, the `_at()` functions, are left out of the comparison automatically).
 5. A task request function: `NativeEngine.OnTask<TClient, T>` leases the model and finds its client; results go into one allocation
-   through `NativeBlock` (`Exports.Tasks.cs`, `NativeTaskResults`). Update the "Tasks" table.
+   through `NativeBlock` (`Exports.Tasks.cs`, `NativeTaskResults`). Update the "Tasks" table. A large result (audio, pixels, embedding
+   values, maps) reserves its arrays with `ReserveOutput` and its options end with `const sharplight_output_allocator *output`
+   (`NativeOutput.Read`; "Output buffers"). Its result type's comment says who releases it (`check-ownership.py`).
 6. A change that breaks existing hosts raises `SHARPLIGHT_ABI_VERSION` and `NativeVersion.Abi` together.

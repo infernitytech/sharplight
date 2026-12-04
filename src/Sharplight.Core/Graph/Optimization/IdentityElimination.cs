@@ -12,7 +12,7 @@ namespace Sharplight.Graph.Optimization;
 internal sealed class IdentityElimination : IGraphPass
 {
     /// <inheritdoc/>
-    public string Name => "identities";
+    public string Name => GraphPasses.Identities;
 
     /// <inheritdoc/>
     public bool RepeatUntilStable => true;

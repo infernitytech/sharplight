@@ -788,7 +788,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <summary>The embedding tables on the host: the speech embedding read once, text rows read per token from the weight.</summary>
     private sealed class Tables(ModelDefinition definition)
     {
-        private readonly float[] _speech = WeightConversions.ReadFloats(definition.Weights["token_embedding.weight"]);
+        private readonly float[] _speech = WeightValues.ReadFloats(definition.Weights["token_embedding.weight"]);
         private readonly int _width = (int)definition.Weights["token_embedding.weight"].Shape[1].Fixed;
         private readonly WeightInfo _text = definition.Weights[CosyVoiceAdapter.TextEmbeddingWeight];
         private float[]? _textAll;
@@ -803,7 +803,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
                 return;
             }
 
-            _textAll ??= WeightConversions.ReadFloats(_text);
+            _textAll ??= WeightValues.ReadFloats(_text);
             _textAll.AsSpan(token * _width, _width).CopyTo(target);
         }
     }

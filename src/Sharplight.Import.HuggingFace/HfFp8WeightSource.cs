@@ -120,7 +120,7 @@ internal sealed unsafe class HfFp8WeightSource : IWeightSource
             var unitOutput = output.Slice(u * unitBytes, unitBytes);
             if (_target == DataType.BF16)
             {
-                BinaryPrimitives.WriteUInt16LittleEndian(unitOutput, HfFp8Codec.ToBFloat16(HfFp8Codec.E4m3(codes[u]) * scale));
+                BinaryPrimitives.WriteUInt16LittleEndian(unitOutput, Fp8Codec.ToBFloat16(Fp8Codec.E4m3(codes[u]) * scale));
             }
             else
             {

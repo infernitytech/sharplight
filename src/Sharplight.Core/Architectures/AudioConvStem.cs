@@ -47,7 +47,7 @@ internal sealed class AudioConvStem
             }
 
             _kernels[i] = w.Shape[2].Fixed;
-            weights[p + "kernel"] = w.Type == DataType.F32 ? w.As(p + "kernel", w.Shape) : WeightConversions.ToF32(w, p + "kernel", w.Shape);
+            weights[p + "kernel"] = w.Type == DataType.F32 ? w.As(p + "kernel", w.Shape) : WeightValues.ToF32(w, p + "kernel", w.Shape);
         }
 
         _padding = src.Arch("encoder.conv.padding", _kernels.Select(k => k / 2).ToArray());

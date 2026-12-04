@@ -102,6 +102,16 @@ public static class ModelPackage
                     }
                 }
             }
+            // Merged weights ('a+b+c', #1214 / #1526) whose members are stored are views: the reader resolves them from the members.
+            foreach (var name in byName.Keys.Where(n => n.Contains('+') && !definition.Weights.ContainsKey(n)).ToList())
+            {
+                if (Graph.Optimization.NarrowProductMerging.Resolve(name, m => m.Contains('+') ? null : byName.GetValueOrDefault(m)) is { } resolved
+                    && SameLayout(resolved, byName[name]))
+                {
+                    byName.Remove(name);
+                }
+            }
+
             var codebooks = WeightCodebookCodec.Entries(byName.Values);
             foreach (var tensor in codebooks.SelectMany(w => w.Codebook!.Tensors))
             {
@@ -486,6 +496,11 @@ public static class ModelPackage
     }
 
     // ---- writing ---------------------------------------------------------------------------------------
+
+    /// <summary>Whether two weights have the same type, shape and storage layout (so one can stand for the other).</summary>
+    private static bool SameLayout(WeightInfo a, WeightInfo b)
+        => a.Type == b.Type && a.Shape.Equals(b.Shape) && a.ScaleRowBlock == b.ScaleRowBlock && a.Codebook is null && b.Codebook is null
+           && (ReferenceEquals(a.InputOrder, b.InputOrder) || (a.InputOrder is not null && b.InputOrder is not null && a.InputOrder.AsSpan().SequenceEqual(b.InputOrder)));
 
     private static bool SameWeight(WeightInfo a, WeightInfo b) => ReferenceEquals(a.Source, b.Source) && a.Type == b.Type && a.Shape.Equals(b.Shape);
 

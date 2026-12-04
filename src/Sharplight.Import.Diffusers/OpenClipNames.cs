@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using Sharplight.Import.Gguf;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -113,7 +112,7 @@ internal static partial class OpenClipNames
         int element = (int)type.ByteSize(1);
         return WeightInfo.Derived(name, type, new Shape(columns, rows), () =>
         {
-            var source = weight.Type.IsQuantized ? ToBytes(GgmlBlockDecoder.Decode(weight.Type, weight.ReadAll())) : weight.ReadAll();
+            var source = weight.Type.IsQuantized ? ToBytes(BlockDecoder.Decode(weight.Type, weight.ReadAll())) : weight.ReadAll();
             var result = new byte[source.Length];
             for (long r = 0; r < rows; r++)
             {
@@ -129,7 +128,7 @@ internal static partial class OpenClipNames
 
     /// <summary>A block-quantized weight decoded to f32 on first read.</summary>
     private static WeightInfo Decoded(WeightInfo weight)
-        => WeightInfo.Derived(weight.Name, DataType.F32, weight.Shape, () => ToBytes(GgmlBlockDecoder.Decode(weight.Type, weight.ReadAll())));
+        => WeightInfo.Derived(weight.Name, DataType.F32, weight.Shape, () => ToBytes(BlockDecoder.Decode(weight.Type, weight.ReadAll())));
 
     private static byte[] ToBytes(float[] values)
     {

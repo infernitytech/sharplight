@@ -267,7 +267,7 @@ public class PrunedRowsTests
         }
 
         var image = vision.Preprocessor.Patchify(pixels, Width, Height);
-        var embeddings = vision.Encode(image);
+        var embeddings = vision.EncodeToArray(image);
         var ids = model.Tokenizer.Encode("Look at this " + vision.Parameters.ImageToken + " and describe it", addSpecial: true, parseSpecial: true);
         Assert.True(model.Architectures.TryFindMultimodal(model.Definition.Architecture, out var multimodal));
         var prompt = multimodal.Assemble(new MultimodalContext(model.Definition, t => Single(model, t)), ids, [image], 0);

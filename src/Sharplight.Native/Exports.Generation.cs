@@ -73,10 +73,11 @@ internal static unsafe partial class Exports
             var (request, generation) = ImageGeneration(text, read);
             var progress = new GenerationProgressSink(read.OnProgress, read.UserData);
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = e.OnTask<IImageGenerator, nint>(m, ModelKinds.ImageGeneration, cancellation, (generator, token) =>
             {
                 CheckImageGeneration(request, generation, generator.Capabilities);
-                return NativeGeneration.Image(generator, request, generation, progress, started, token);
+                return NativeGeneration.Image(generator, request, generation, progress, started, output, token);
             }));
         });
     }
@@ -99,6 +100,7 @@ internal static unsafe partial class Exports
             var (request, generation) = VideoGeneration(text, read);
             var progress = new GenerationProgressSink(read.OnProgress, read.UserData);
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = e.OnTask<IVideoGenerator, nint>(m, ModelKinds.VideoGeneration, cancellation, (generator, token) =>
             {
                 var capabilities = generator.Capabilities;
@@ -117,7 +119,7 @@ internal static unsafe partial class Exports
                     throw NativeApiException.InvalidArgument("options.last_image is set, but the model takes no last frame.");
                 }
 
-                return NativeGeneration.Video(generator, request, generation, progress, started, token);
+                return NativeGeneration.Video(generator, request, generation, progress, started, output, token);
             }));
         });
     }
@@ -155,8 +157,9 @@ internal static unsafe partial class Exports
             var request = new VideoEnhancementRequest { Frames = images, FramesPerSecond = read.FramesPerSecond > 0 ? read.FramesPerSecond : null };
             var progress = new GenerationProgressSink(read.OnProgress, read.UserData);
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = e.OnTask<IVideoEnhancer, nint>(m, ModelKinds.VideoEnhancement, cancellation, (enhancer, token)
-                => NativeGeneration.Enhance(enhancer, request, enhancement, progress, started, token)));
+                => NativeGeneration.Enhance(enhancer, request, enhancement, progress, started, output, token)));
         });
     }
 

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 
 namespace Sharplight.Tokenizers.Rwkv;
@@ -160,20 +161,30 @@ internal sealed class RwkvWorldTokenizer : ITokenizer
     /// <inheritdoc/>
     public byte[] DecodeBytes(ReadOnlySpan<int> ids, bool skipSpecial = false)
     {
-        var bytes = new List<byte>();
+        using var writer = new PooledBufferWriter<byte>(initialCapacity: ids.Length * 4);
+        DecodeBytes(ids, writer, skipSpecial);
+        return writer.WrittenSpan.ToArray();
+    }
+
+    /// <inheritdoc/>
+    public int DecodeBytes(ReadOnlySpan<int> ids, IBufferWriter<byte> destination, bool skipSpecial = false)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        int written = 0;
         foreach (int id in ids)
         {
             if ((uint)id < (uint)_bytes.Length && !(skipSpecial && IsSpecial(id)))
             {
-                bytes.AddRange(_bytes[id]);
+                destination.Write(_bytes[id]);
+                written += _bytes[id].Length;
             }
         }
 
-        return [.. bytes];
+        return written;
     }
 
     /// <inheritdoc/>
-    public byte[] TokenBytes(int id) => (uint)id < (uint)_bytes.Length ? _bytes[id] : [];
+    public ReadOnlySpan<byte> TokenBytes(int id) => (uint)id < (uint)_bytes.Length ? _bytes[id] : default;
 
     /// <inheritdoc/>
     public string? TokenString(int id) => (uint)id < (uint)_tokens.Length ? _tokens[id] : null;

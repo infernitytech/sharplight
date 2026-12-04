@@ -673,7 +673,7 @@ internal sealed partial class OmniVoiceSynthesizer : ISpeechSynthesizer, IVoiceC
             var w = definition.Weights;
             _text = w["token_embedding.weight"];
             Hidden = (int)_text.Shape[1].Fixed;
-            _audio = WeightConversions.ReadFloats(w[OmniVoiceAdapter.Architecture + ".audio_embedding.weight"]);
+            _audio = WeightValues.ReadFloats(w[OmniVoiceAdapter.Architecture + ".audio_embedding.weight"]);
             _vocab = audioVocab;
             if (_audio.Length != (long)codebooks * audioVocab * Hidden)
             {

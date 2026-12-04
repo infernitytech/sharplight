@@ -241,15 +241,15 @@ internal sealed partial class NemotronHHfMapping : IHfArchitectureMapping
         switch (name)
         {
             case "backbone.embeddings.weight" or "backbone.embedding.weight":
-                collector.Add(HfTransforms.Plain(w, "token_embedding.weight"));
+                collector.Add(WeightTransforms.Plain(w, "token_embedding.weight"));
                 return true;
             case "backbone.norm_f.weight":
-                collector.Add(HfTransforms.Plain(w, "output_norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, "output_norm.weight"));
                 return true;
             case "lm_head.weight":
                 if (!(c.GetBool("tie_word_embeddings") ?? false))
                 {
-                    collector.Add(HfTransforms.Plain(w, "lm_head.weight"));
+                    collector.Add(WeightTransforms.Plain(w, "lm_head.weight"));
                 }
 
                 return true;
@@ -280,13 +280,13 @@ internal sealed partial class NemotronHHfMapping : IHfArchitectureMapping
         string suffix = m.Groups[2].Value;
         if (s_mtp.TryGetValue(suffix, out var nextn))
         {
-            collector.Add(HfTransforms.Plain(w, Prefix + nextn));
+            collector.Add(WeightTransforms.Plain(w, Prefix + nextn));
             return true;
         }
 
         if (m.Groups[1].Value != "0" && suffix == "norm.weight")
         {
-            collector.Add(HfTransforms.Plain(w, Prefix + "post_attention_norm.weight"));
+            collector.Add(WeightTransforms.Plain(w, Prefix + "post_attention_norm.weight"));
             return true;
         }
 
@@ -316,23 +316,23 @@ internal sealed partial class NemotronHHfMapping : IHfArchitectureMapping
 
         if (s_layer.TryGetValue(suffix, out var renamed))
         {
-            collector.Add(HfTransforms.Plain(w, prefix + renamed));
+            collector.Add(WeightTransforms.Plain(w, prefix + renamed));
             return true;
         }
 
         if (s_layerF32.TryGetValue(suffix, out var f32Name))
         {
-            collector.Add(HfTransforms.ToF32(w, prefix + f32Name));
+            collector.Add(WeightValues.ToF32(w, prefix + f32Name));
             return true;
         }
 
         switch (suffix)
         {
             case "mixer.A_log":
-                collector.Add(HfTransforms.ToF32(w, prefix + "ssm.a", map: static v => -MathF.Exp(v)));   // A = -exp(A_log)
+                collector.Add(WeightValues.ToF32(w, prefix + "ssm.a", map: static v => -MathF.Exp(v)));   // A = -exp(A_log)
                 return true;
             case "mixer.conv1d.weight":
-                collector.Add(HfTransforms.ToF32(w, prefix + "ssm.conv1d.weight", new Shape(w.Shape[0].Fixed, w.Shape[w.Shape.Rank - 1].Fixed)));
+                collector.Add(WeightValues.ToF32(w, prefix + "ssm.conv1d.weight", new Shape(w.Shape[0].Fixed, w.Shape[w.Shape.Rank - 1].Fixed)));
                 return true;
             default:
                 return false;

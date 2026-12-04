@@ -136,7 +136,7 @@ internal static class HfSentenceTransformers
             var st = SafetensorsFile.Open(file);
             owned.Add(st);
             var weight = st.Tensors.TryGetValue("weight", out var w) ? w : throw new InvalidDataException($"{file}: no 'weight' tensor.");
-            weights[WellKnown.SparseQueryWeight] = HfTransforms.Plain(weight.ToWeightInfo(), WellKnown.SparseQueryWeight);
+            weights[WellKnown.SparseQueryWeight] = WeightTransforms.Plain(weight.ToWeightInfo(), WellKnown.SparseQueryWeight);
         }
 
         return weights;
@@ -239,7 +239,7 @@ internal static class HfSentenceTransformers
             {
                 string parameter = name.EndsWith("weight", StringComparison.Ordinal) ? "weight" : name.EndsWith("bias", StringComparison.Ordinal) ? "bias"
                     : throw new NotSupportedException($"{path}: unexpected Dense tensor '{name}'.");
-                weights[$"embedding_projection.{index}.{parameter}"] = HfTransforms.Plain(tensor.ToWeightInfo(), $"embedding_projection.{index}.{parameter}");
+                weights[$"embedding_projection.{index}.{parameter}"] = WeightTransforms.Plain(tensor.ToWeightInfo(), $"embedding_projection.{index}.{parameter}");
             }
 
             index++;

@@ -85,7 +85,7 @@ internal sealed class ChronosBoltHfMapping : IHfArchitectureMapping
         {
             if (name.StartsWith("input_patch_embedding.", StringComparison.Ordinal) || name.StartsWith("output_patch_embedding.", StringComparison.Ordinal))
             {
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), name));
+                collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), name));
             }
             else if (name != "lm_head.weight")
             {

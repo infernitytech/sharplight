@@ -1,6 +1,7 @@
 //! Sharplight's C API from Rust: load a GGUF chat model, ask for a JSON answer that matches a schema, stream an answer and cancel it,
-//! unload. With `--speech`, also transcribe a WAV recording with a speech recognition GGUF, whole and pushed live.
-//! Usage: `sharplight-chat MODEL.gguf [DEVICE] [--speech SPEECH.gguf RECORDING.wav]` (DEVICE: auto, cpu, gpu, metal, vulkan, an id
+//! unload. With `--speech`, also transcribe a WAV recording with a speech recognition GGUF, whole and pushed live. With `--embed`, embed
+//! texts with an embedding model straight into Rust-owned memory (an output allocator, docs/c-api.md "Output buffers").
+//! Usage: `sharplight-chat MODEL.gguf [DEVICE] [--speech SPEECH.gguf RECORDING.wav] [--embed EMBEDDING.gguf]` (DEVICE: auto, cpu, gpu, metal, vulkan, an id
 //! such as vulkan:0). Build: `SHARPLIGHT_LIB_DIR=<package>/lib cargo run --release -- model.gguf` (README.md).
 mod sys;
 
@@ -124,7 +125,7 @@ fn chat_request(messages: &[sharplight_chat_message]) -> sharplight_chat_request
     }
 }
 
-fn run(model_path: &str, device: Option<&str>, speech: Option<(&str, &str)>) -> Result<(), String> {
+fn run(model_path: &str, device: Option<&str>, speech: Option<(&str, &str)>, embed: Option<&str>) -> Result<(), String> {
     // SAFETY: plain calls into the library, with pointers that live across each call and results freed once with sharplight_free.
     unsafe {
         if sharplight_abi_version() != SHARPLIGHT_ABI_VERSION {
@@ -244,6 +245,11 @@ fn run(model_path: &str, device: Option<&str>, speech: Option<(&str, &str)>) -> 
         // 3. Speech: a whole recording, then the same recording pushed live.
         if let Some((speech_path, wav_path)) = speech {
             transcribe(engine, speech_path, wav_path, device.as_deref())?;
+        }
+
+        // 4. Embeddings into memory the host owns.
+        if let Some(embed_path) = embed {
+            embed_texts(engine, embed_path, device.as_deref())?;
         }
         check("engine", sharplight_engine_destroy(engine, &mut error), error)?;
     }
@@ -390,8 +396,94 @@ unsafe fn transcribe(engine: *mut sharplight_engine, model_path: &str, wav_path:
     check("speech model", sharplight_model_destroy(model, &mut error), error)
 }
 
+/// Output buffers: every array the library asks for is a `Vec<u64>` of this arena (8-byte aligned, enough for any `alignment` it
+/// passes), so the result's large arrays live in Rust memory and outlive `sharplight_free` of the result.
+struct Arena {
+    buffers: Vec<Vec<u64>>,
+}
+
+unsafe extern "C" fn arena_allocate(user_data: *mut c_void, size: usize, alignment: usize) -> *mut c_void {
+    // Never unwind into the library: a panic becomes NULL (the call fails with SHARPLIGHT_ERROR_OUT_OF_MEMORY).
+    catch_unwind(AssertUnwindSafe(|| {
+        if alignment > 8 {
+            return ptr::null_mut();
+        }
+        let arena = &mut *user_data.cast::<Arena>();
+        let mut buffer = vec![0u64; size.div_ceil(8)];
+        let pointer = buffer.as_mut_ptr().cast::<c_void>();
+        arena.buffers.push(buffer); // moving the Vec keeps its heap memory where it is
+        pointer
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+/// Loads a text embedding model and embeds three texts; the vectors land in the arena, not in the library's allocation.
+unsafe fn embed_texts(engine: *mut sharplight_engine, model_path: &str, device: Option<&CStr>) -> Result<(), String> {
+    let path = CString::new(model_path).map_err(|e| e.to_string())?;
+    let options = sharplight_model_options {
+        struct_size: std::mem::size_of::<sharplight_model_options>() as u32,
+        flags: 0,
+        context_length: 0,
+        path: path.as_ptr(),
+        device: device.map_or(ptr::null(), CStr::as_ptr),
+        kv_type: ptr::null(),
+        projector: ptr::null(),
+        kv_tokens: 0,
+        slots: 0,
+        batch_tokens: 0,
+        reserved: 0,
+        task: c"text-embedding".as_ptr(),
+    };
+    let mut error = ptr::null_mut();
+    let mut model = ptr::null_mut();
+    check("embedding model", sharplight_model_create(engine, &options, &mut model, &mut error), error)?;
+    check_device(engine, "embedding load", sharplight_model_load(model, ptr::null(), &mut error), error)?;
+
+    let mut arena = Arena { buffers: Vec::new() };
+    let allocator = sharplight_output_allocator {
+        struct_size: std::mem::size_of::<sharplight_output_allocator>() as u32,
+        reserved: 0,
+        allocate: Some(arena_allocate),
+        user_data: (&mut arena as *mut Arena).cast(),
+    };
+    let embed_options = sharplight_embedding_options {
+        struct_size: std::mem::size_of::<sharplight_embedding_options>() as u32,
+        flags: 0,
+        prompt: ptr::null(),
+        cancellation: ptr::null_mut(),
+        dimensions: 0,
+        reserved: 0,
+        output: &allocator,
+    };
+    let texts = [c"The cat sat on the mat.".as_ptr(), c"A cat was sitting on a rug.".as_ptr(), c"Stock markets fell on Monday.".as_ptr()];
+    let mut result: *mut sharplight_embedding_result = ptr::null_mut();
+    check("embed", sharplight_model_embed(model, texts.as_ptr(), texts.len(), &embed_options, &mut result, &mut error), error)?;
+    let (count, dimensions) = ((*result).count, (*result).dimensions as usize);
+    sharplight_free(result.cast()); // the struct and token counts; the vectors are the arena's
+    let values: &[f32] = std::slice::from_raw_parts(arena.buffers[0].as_ptr().cast(), count * dimensions);
+    let cosine = |a: usize, b: usize| {
+        let (x, y) = (&values[a * dimensions..(a + 1) * dimensions], &values[b * dimensions..(b + 1) * dimensions]);
+        let dot: f32 = x.iter().zip(y).map(|(p, q)| p * q).sum();
+        dot / (x.iter().map(|p| p * p).sum::<f32>().sqrt() * y.iter().map(|q| q * q).sum::<f32>().sqrt())
+    };
+    println!("embeddings in Rust memory: {count} x {dimensions}, cos(cat, cat) {:.3}, cos(cat, stocks) {:.3}", cosine(0, 1), cosine(0, 2));
+    if arena.buffers.len() != 1 || cosine(0, 1) <= cosine(0, 2) {
+        return Err("the embeddings did not land in the arena or do not rank the texts".to_owned());
+    }
+    check("embedding unload", sharplight_model_unload(model, 0, &mut error), error)?;
+    check("embedding model", sharplight_model_destroy(model, &mut error), error)
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().collect();
+    let mut embed = None;
+    if let Some(at) = args.iter().position(|a| a == "--embed") {
+        if args.len() < at + 2 {
+            eprintln!("--embed needs EMBEDDING.gguf");
+            return ExitCode::from(2);
+        }
+        embed = args.drain(at..at + 2).nth(1);
+    }
     let mut speech = None;
     if let Some(at) = args.iter().position(|a| a == "--speech") {
         if args.len() < at + 3 {
@@ -402,11 +494,11 @@ fn main() -> ExitCode {
         speech = Some((taken[0].clone(), taken[1].clone()));
     }
     if args.len() < 2 || args.len() > 3 {
-        eprintln!("usage: {} MODEL.gguf [DEVICE] [--speech SPEECH.gguf RECORDING.wav]", args[0]);
+        eprintln!("usage: {} MODEL.gguf [DEVICE] [--speech SPEECH.gguf RECORDING.wav] [--embed EMBEDDING.gguf]", args[0]);
         return ExitCode::from(2);
     }
     let speech = speech.as_ref().map(|(m, w)| (m.as_str(), w.as_str()));
-    match run(&args[1], args.get(2).map(String::as_str), speech) {
+    match run(&args[1], args.get(2).map(String::as_str), speech, embed.as_deref()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("error: {message}");

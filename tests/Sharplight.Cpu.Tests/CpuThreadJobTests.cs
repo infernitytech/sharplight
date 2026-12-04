@@ -32,6 +32,57 @@ public class CpuThreadJobTests
     }
 
     [Fact]
+    public void ReusedJobsRunEveryItemOnce()
+    {
+        // The pool reuses its jobs (#1525): back-to-back loops of different sizes, helper counts and cache splits, with no spinning between
+        // them so workers are often still leaving the previous job, must each run every item exactly once; an exception does not leak into
+        // the next loop.
+        var pool = new CpuThreadPool(7, 50);
+        var rng = new Random(1525);
+        for (int round = 0; round < 3000; round++)
+        {
+            int count = rng.Next(1, 200);
+            var hits = new int[count];
+            pool.Run(count, rng.Next(0, 8), i => Interlocked.Increment(ref hits[i]), rng.Next(1, 4));
+            Assert.All(hits, h => Assert.Equal(1, h));
+            if (round % 500 == 0)
+            {
+                Assert.Throws<InvalidOperationException>(() => pool.Run(count, 7, _ => throw new InvalidOperationException()));
+            }
+        }
+    }
+
+    [Fact]
+    public void ResetJobStartsOver()
+    {
+        // A finished job given a new, larger loop resets its counters (and grows them) instead of keeping the old progress.
+        var job = new CpuThreadJob(_ => { }, 10, 1);
+        job.Work(0);
+        Assert.True(job.IsComplete);
+        var hits = new int[1000];
+        job.Reset(i => hits[i]++, hits.Length, 6, 2);
+        Assert.False(job.IsComplete);
+        Assert.Null(job.Error);
+        job.Work(0);
+        Assert.True(job.IsComplete);
+        Assert.All(hits, h => Assert.Equal(1, h));
+    }
+
+    [Fact]
+    public void LateWorkersDoNotEnterAnUnpublishedJob()
+    {
+        CpuThreadJob? current = null;
+        var job = new CpuThreadJob();
+        Assert.False(job.TryEnter(ref current));
+        Assert.Equal(0, job.Users);
+        current = job;
+        Assert.True(job.TryEnter(ref current));
+        Assert.Equal(1, job.Users);
+        job.Leave();
+        Assert.Equal(0, job.Users);
+    }
+
+    [Fact]
     public void CurrentCacheIsInRange()
     {
         int caches = CpuTopology.LastLevelCaches;

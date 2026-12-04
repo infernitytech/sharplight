@@ -490,10 +490,10 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <summary>The GPT's input tables, read once on the host.</summary>
     private sealed class Tables(ModelDefinition definition)
     {
-        private readonly float[] _text = WeightConversions.ReadFloats(definition.Weights["gpt.text_embedding.weight"]);
-        private readonly float[] _textPositions = WeightConversions.ReadFloats(definition.Weights["gpt.text_pos_embedding.emb.weight"]);
-        private readonly float[] _audio = WeightConversions.ReadFloats(definition.Weights["token_embedding.weight"]);
-        private readonly float[] _audioPositions = WeightConversions.ReadFloats(definition.Weights["gpt.mel_pos_embedding.emb.weight"]);
+        private readonly float[] _text = WeightValues.ReadFloats(definition.Weights["gpt.text_embedding.weight"]);
+        private readonly float[] _textPositions = WeightValues.ReadFloats(definition.Weights["gpt.text_pos_embedding.emb.weight"]);
+        private readonly float[] _audio = WeightValues.ReadFloats(definition.Weights["token_embedding.weight"]);
+        private readonly float[] _audioPositions = WeightValues.ReadFloats(definition.Weights["gpt.mel_pos_embedding.emb.weight"]);
         private readonly int _width = (int)definition.Weights["token_embedding.weight"].Shape[1].Fixed;
 
         public ReadOnlySpan<float> TextEmbedding(int token) => _text.AsSpan(token * _width, _width);

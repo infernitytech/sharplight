@@ -47,7 +47,7 @@ public class Inkling2VisionTests
         var pre = vision.Preprocess(PngCodec.Read(png));
         // 16 × 12 merged tokens of 40 × 40 pixels (630 × 470 is padded to 640 × 480).
         Assert.Equal((16, 12, 192), (pre.MergedWidth, pre.MergedHeight, pre.TokenCount));
-        var embeddings = vision.Encode(pre);
+        var embeddings = vision.EncodeToArray(pre);
         // The GPU's reduced-precision accumulation leaves 1-2e-3 relative rms after the 23 layers (the CPU 1e-5).
         foreach (var (reference, name, bound) in new[] { (transformers, "transformers", gpu ? 5e-3 : 2e-4), (llamaCpp, "llama.cpp", 2.5e-2) })
         {

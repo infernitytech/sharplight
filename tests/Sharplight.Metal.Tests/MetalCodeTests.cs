@@ -214,8 +214,9 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
-    /// NeighborhoodAttention2D (#1280) compiles to MSL on the compile-only device: one kernel per (grid, kernel, dilation, head size), the window table a
-    /// buffer, nothing gathered (DiNAT's 11 x 11 window with dilation 1 and 3 on a 40 x 40 grid, heads of 32).
+    /// NeighborhoodAttention2D (#1280) compiles to MSL on the compile-only device: one kernel per (grid, kernel, dilation, head size), the window and tile
+    /// table a buffer, nothing gathered; the tiled form (#1152) stages its windows' keys and values in threadgroup memory (DiNAT's 11 x 11 window with
+    /// dilation 1 and 3 on a 40 x 40 grid, heads of 32).
     /// </summary>
     [Fact]
     public async Task ProfileDeviceCompilesNeighborhoodAttention()
@@ -225,7 +226,7 @@ public sealed class MetalCodeTests
 
         var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
             .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
-        Assert.Equal(2, sources.Count(source => source.Contains("exp(", StringComparison.Ordinal) && source.Contains("1600U", StringComparison.Ordinal)));
+        Assert.Equal(2, sources.Count(source => source.Contains("exp(", StringComparison.Ordinal) && source.Contains("threadgroup", StringComparison.Ordinal)));
     }
 
     private static void NeighborhoodWorkload(IComputeDevice device, CompilationArtifacts artifacts, CancellationToken cancellationToken)

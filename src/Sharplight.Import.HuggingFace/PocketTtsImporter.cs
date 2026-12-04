@@ -204,7 +204,7 @@ public sealed partial class PocketTtsImporter : IModelImporter
             {
                 if (name != SpeakerProjection || cloning)
                 {
-                    Add(weights, HfTransforms.Plain(tensor.ToWeightInfo(), name));
+                    Add(weights, WeightTransforms.Plain(tensor.ToWeightInfo(), name));
                 }
 
                 continue;
@@ -217,13 +217,13 @@ public sealed partial class PocketTtsImporter : IModelImporter
                 {
                     string stem = target[..^"in_proj.weight".Length];
                     long rows = info.Shape[0].Fixed / 3;
-                    Add(weights, HfTransforms.ToF32(info.RowSlice(stem + "q_proj.weight", 0, rows), stem + "q_proj.weight"));
-                    Add(weights, HfTransforms.ToF32(info.RowSlice(stem + "k_proj.weight", rows, rows), stem + "k_proj.weight"));
-                    Add(weights, HfTransforms.ToF32(info.RowSlice(stem + "v_proj.weight", 2 * rows, rows), stem + "v_proj.weight"));
+                    Add(weights, WeightValues.ToF32(info.RowSlice(stem + "q_proj.weight", 0, rows), stem + "q_proj.weight"));
+                    Add(weights, WeightValues.ToF32(info.RowSlice(stem + "k_proj.weight", rows, rows), stem + "k_proj.weight"));
+                    Add(weights, WeightValues.ToF32(info.RowSlice(stem + "v_proj.weight", 2 * rows, rows), stem + "v_proj.weight"));
                 }
                 else
                 {
-                    Add(weights, HfTransforms.ToF32(info, target));
+                    Add(weights, WeightValues.ToF32(info, target));
                 }
             }
         }
@@ -336,7 +336,7 @@ public sealed partial class PocketTtsImporter : IModelImporter
                 var info = cache.ToWeightInfo();
                 if (info.Type != DataType.F32)
                 {
-                    info = HfTransforms.ToF32(info, info.Name);
+                    info = WeightValues.ToF32(info, info.Name);
                 }
 
                 attachments[$"voices/{name}/{il.ToString(CultureInfo.InvariantCulture)}.f32"] = info.Source;

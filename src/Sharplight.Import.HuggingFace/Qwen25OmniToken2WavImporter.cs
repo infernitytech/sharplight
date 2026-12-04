@@ -67,7 +67,7 @@ public sealed class Qwen25OmniToken2WavImporter(HuggingFaceImportOptions? option
                 }
 
                 var info = tensor.ToWeightInfo();
-                weights[canonical] = (info.Type == Tensors.DataType.F32 ? info : HfTransforms.ToF32(info, name)).As(canonical);
+                weights[canonical] = (info.Type == Tensors.DataType.F32 ? info : WeightValues.ToF32(info, name)).As(canonical);
             }
 
             foreach (string required in new[] { "dit.proj_out.weight", "dit.text_embed.codec_embed.weight", "dit.input_embed.spk_encoder.fc.weight", "bigvgan.conv_pre.weight", "bigvgan.conv_post.weight" })

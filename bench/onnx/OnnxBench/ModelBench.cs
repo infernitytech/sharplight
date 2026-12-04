@@ -97,7 +97,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
             CompiledModel? compiled = null;
             try
             {
-                var options = new OnnxImportOptions { AllowHalfBlockScales = arguments.ReducedPrecision, FuseProjections = !arguments.NoProjectionFusion };
+                var options = new OnnxImportOptions { AllowHalfBlockScales = arguments.ReducedPrecision };
                 foreach (var (name, values) in manifest.Constants)
                 {
                     options.ConstantInputs[name] = values;
@@ -111,7 +111,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
                 result["stage"] = "import";
                 var watch = Stopwatch.StartNew();
                 var source = OnnxImporter.Open(manifest.ModelPath, options);
-                var definition = OnnxGraphAdapter.Build(source);
+                var definition = OnnxGraphAdapter.Build(source, disabledGraphPasses: arguments.NoProjectionFusion ? [Sharplight.Graph.Optimization.GraphPasses.ProjectionMerge] : null);
                 var graph = definition.Graph(OnnxGraphAdapter.MainGraph);
                 result["importMs"] = Math.Round(watch.Elapsed.TotalMilliseconds);
                 result["nodes"] = graph.Nodes.Count;

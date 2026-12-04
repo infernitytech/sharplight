@@ -163,7 +163,7 @@ internal sealed class SpanScorerClient : ISpanScorer
         {
             _vision ??= CompileVision();
             var preprocessed = images.Select(_vision.Preprocess).ToList();
-            var assembled = Assemble(prompt, preprocessed, i => _vision.Encode(preprocessed[i]), _vision.EmbeddingSize);
+            var assembled = Assemble(prompt, preprocessed, i => _vision.EncodeToArray(preprocessed[i]), _vision.EmbeddingSize);
             return Score(assembled);
         }, cancellationToken);
     }
@@ -173,7 +173,7 @@ internal sealed class SpanScorerClient : ISpanScorer
         var o = _model.Options;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var vision = VisionEncoder.Create(_model.Definition, [.. o.Devices], o.Fallback, null, o.CompileDisabledFeatures(), _model.Artifacts.For, _multimodal,
-            o.CompileMatrixPrecision(), _model.CancellationToken);
+            o.CompileMatrixPrecision(), _model.CancellationToken, _model.BufferPool);
         o.Log?.Invoke($"Compiled '{WellKnown.VisionEncodeGraph}' (up to {vision.MaxPatches / vision.Parameters.MergeUnit} image tokens) in {sw.ElapsedMilliseconds} ms");
         return vision;
     }

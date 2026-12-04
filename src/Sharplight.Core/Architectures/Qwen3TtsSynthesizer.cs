@@ -834,7 +834,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         public Tables(ModelDefinition definition, int predictorGroups)
         {
             var w = definition.Weights;
-            _codec = WeightConversions.ReadFloats(w["token_embedding.weight"]);
+            _codec = WeightValues.ReadFloats(w["token_embedding.weight"]);
             Hidden = (int)w["token_embedding.weight"].Shape[1].Fixed;
             if (w.TryGetValue(Prefix + "text_rows.weight", out var projected))
             {
@@ -845,20 +845,20 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             else
             {
                 _text = w[Prefix + "text_embedding.weight"];
-                _fc1 = WeightConversions.ReadFloats(w[Prefix + "text_projection.linear_fc1.weight"]);
-                _fc1Bias = WeightConversions.ReadFloats(w[Prefix + "text_projection.linear_fc1.bias"]);
-                _fc2 = WeightConversions.ReadFloats(w[Prefix + "text_projection.linear_fc2.weight"]);
-                _fc2Bias = WeightConversions.ReadFloats(w[Prefix + "text_projection.linear_fc2.bias"]);
+                _fc1 = WeightValues.ReadFloats(w[Prefix + "text_projection.linear_fc1.weight"]);
+                _fc1Bias = WeightValues.ReadFloats(w[Prefix + "text_projection.linear_fc1.bias"]);
+                _fc2 = WeightValues.ReadFloats(w[Prefix + "text_projection.linear_fc2.weight"]);
+                _fc2Bias = WeightValues.ReadFloats(w[Prefix + "text_projection.linear_fc2.bias"]);
             }
 
             _textWidth = (int)_text.Shape[1].Fixed;
-            _embeddings = [.. Enumerable.Range(0, predictorGroups).Select(i => WeightConversions.ReadFloats(w[$"{Prefix}code_predictor.embedding.{i}.weight"]))];
-            _heads = [.. Enumerable.Range(0, predictorGroups).Select(i => WeightConversions.ReadFloats(w[$"{Prefix}code_predictor.head.{i}.weight"]))];
+            _embeddings = [.. Enumerable.Range(0, predictorGroups).Select(i => WeightValues.ReadFloats(w[$"{Prefix}code_predictor.embedding.{i}.weight"]))];
+            _heads = [.. Enumerable.Range(0, predictorGroups).Select(i => WeightValues.ReadFloats(w[$"{Prefix}code_predictor.head.{i}.weight"]))];
             PredictorHidden = (int)w[$"{Prefix}code_predictor.head.0.weight"].Shape[1].Fixed;
             if (w.TryGetValue(Prefix + "code_predictor.projection.weight", out var projection))
             {
-                _projection = WeightConversions.ReadFloats(projection);
-                _projectionBias = WeightConversions.ReadFloats(w[Prefix + "code_predictor.projection.bias"]);
+                _projection = WeightValues.ReadFloats(projection);
+                _projectionBias = WeightValues.ReadFloats(w[Prefix + "code_predictor.projection.bias"]);
             }
         }
 
@@ -875,7 +875,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         {
             if (_projected)
             {
-                return WeightConversions.ReadFloats(_text.RowSlice(_text.Name, token, 1));
+                return WeightValues.ReadFloats(_text.RowSlice(_text.Name, token, 1));
             }
 
             var embedding = new float[_textWidth];

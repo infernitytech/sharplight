@@ -187,7 +187,7 @@ internal static partial class Inkling2VisionHfMapping
 
         if (name is "backbone.embeddings.position_embedding" or "embeddings.position_embedding.weight" or "embeddings.position_embedding")
         {
-            return HfTransforms.ToF32(w, "vision.position_embedding.weight");
+            return WeightValues.ToF32(w, "vision.position_embedding.weight");
         }
 
         if (s_global.TryGetValue(name, out var globalName))
@@ -204,7 +204,7 @@ internal static partial class Inkling2VisionHfMapping
         return m.Success && s_layer.TryGetValue(m.Groups[2].Value, out var layerName) ? Plain(w, $"vision.layers.{m.Groups[1].Value}.{layerName}") : null;
     }
 
-    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? HfTransforms.ToF32(w, name) : HfTransforms.Plain(w, name);
+    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? WeightValues.ToF32(w, name) : WeightTransforms.Plain(w, name);
 
     private static JsonDocument? ReadJson(string path) => File.Exists(path) ? JsonDocument.Parse(File.ReadAllBytes(path)) : null;
 }

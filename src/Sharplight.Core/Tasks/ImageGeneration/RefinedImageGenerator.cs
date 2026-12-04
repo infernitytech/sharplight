@@ -55,6 +55,14 @@ internal sealed class RefinedImageGenerator : IImageGenerator
         CancellationToken cancellationToken = default)
         => _generator.GenerateStreamingAsync(request, options, _refiner, cancellationToken);
 
+    /// <summary>Prepares both generators (<see cref="LatentDiffusionGenerator.PrepareAsync"/>; graphs already compiled are kept).</summary>
+    /// <param name="cancellationToken">Stops the preparation.</param>
+    public async Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        await _generator.PrepareAsync(cancellationToken).ConfigureAwait(false);
+        await _refiner.PrepareAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Does nothing: the two generators stay with their owner.</summary>
     public void Dispose()
     {

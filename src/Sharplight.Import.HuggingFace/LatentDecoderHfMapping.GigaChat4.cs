@@ -166,7 +166,7 @@ internal sealed partial class LatentDecoderHfMapping
             return false;
         }
 
-        collector.Add(HfTransforms.Plain(w, canonical));
+        collector.Add(WeightTransforms.Plain(w, canonical));
         return true;
     }
 
@@ -180,7 +180,7 @@ internal sealed partial class LatentDecoderHfMapping
         {
             if (GigaChat4NormTensor(suffix, module, canonicalBase) is { } norm)
             {
-                collector.Add(HfTransforms.Plain(w, prefix + norm));
+                collector.Add(WeightTransforms.Plain(w, prefix + norm));
                 return true;
             }
         }
@@ -192,7 +192,7 @@ internal sealed partial class LatentDecoderHfMapping
                 return false;
             }
 
-            collector.Add(HfTransforms.Plain(w, prefix + "attention.gate.weight"));   // sigmoid gate per value channel
+            collector.Add(WeightTransforms.Plain(w, prefix + "attention.gate.weight"));   // sigmoid gate per value channel
             return true;
         }
 
@@ -221,19 +221,19 @@ internal sealed partial class LatentDecoderHfMapping
                 return true;
             }
             case "self_attn.conv1d.weight":
-                collector.Add(HfTransforms.ToF32(w, prefix + "linear_attention.conv1d.weight", new Shape(w.Shape[0].Fixed, w.Shape[-1].Fixed)));
+                collector.Add(WeightValues.ToF32(w, prefix + "linear_attention.conv1d.weight", new Shape(w.Shape[0].Fixed, w.Shape[-1].Fixed)));
                 return true;
             case "self_attn.A_log":
-                collector.Add(HfTransforms.ToF32(w, prefix + "linear_attention.a", new Shape(w.Shape.Elements()), static v => -MathF.Exp(v)));
+                collector.Add(WeightValues.ToF32(w, prefix + "linear_attention.a", new Shape(w.Shape.Elements()), static v => -MathF.Exp(v)));
                 return true;
             case "self_attn.dt_bias":
-                collector.Add(HfTransforms.ToF32(w, prefix + "linear_attention.dt_bias", new Shape(w.Shape.Elements())));
+                collector.Add(WeightValues.ToF32(w, prefix + "linear_attention.dt_bias", new Shape(w.Shape.Elements())));
                 return true;
             case "self_attn.norm.weight":
-                collector.Add(HfTransforms.Plain(w, prefix + "linear_attention.norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, prefix + "linear_attention.norm.weight"));
                 return true;
             case "self_attn.out_proj.weight":
-                collector.Add(HfTransforms.Plain(w, prefix + "linear_attention.out.weight"));
+                collector.Add(WeightTransforms.Plain(w, prefix + "linear_attention.out.weight"));
                 return true;
             default:
                 return false;
