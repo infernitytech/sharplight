@@ -26,23 +26,54 @@ and with the branch were identical (HF: EnCodec 24 kHz, wav2vec2-base-960h, Musi
 tiny Inkling2, tiny Zaya1, tiny Kimi K2.5-VL, tiny DeepSeek-V4, torchao float8wo / int4-f8dyn; Gguf: Parakeet Q8_0;
 Diffusers: tiny Wan 2.x, SD 1.5 Q8_0 GGUF; WhisperCpp: ggml-tiny f16 / q5_1).
 
+## Done in #1532
+
+| Duplicate | Copies before | Shared home now | Lines saved |
+| --- | --- | --- | --- |
+| R1: safetensors reader (`SafetensorsFile` / `SafetensorsTensor` / `SafetensorsCheckpoint`, `OpenTorch`) in Import.HuggingFace, reached by 9 importers through its InternalsVisibleTo (F5Tts and SeedVr only for this) | `Import.HuggingFace/Safetensors*.cs` | new project `Sharplight.Import.Safetensors` (references Core + Import.PyTorch for `OpenTorch`); F5Tts and SeedVr no longer reference Import.HuggingFace, which drops them from its InternalsVisibleTo | 0 (de-borrowing) |
+| R2: mmap wrapper (map, view, `AcquirePointer`, dispose guard, symlink-following length) | `Onnx/MappedFile.cs`, `Gguf/GgufFile.cs`, `HuggingFace/SafetensorsFile.cs`, `PyTorch/TorchCheckpointFile.cs`, `WhisperCpp/WhisperCppFile.cs` | `Sharplight.Storage.MappedFile` (Core, internal) | ~120 |
+| R3: mapped-range `IWeightSource` | `PyTorch/TorchTensorSource.cs`, `PyTorch/TorchTensorWeightSource.cs`, `Diffusers/TorchWeightSource.cs`, `HuggingFace/SafetensorsWeightSource.cs`, `Onnx/MappedRegionSource.cs` | `Sharplight.Storage.MappedWeightSource` (Core; `exposeFile` keeps the safetensors views' mapping / file range); `TorchCheckpointFile.Source(entry)` / `ToWeightInfo(entry, name)` | ~110 |
+| R4: torch dtype → `DataType`, safetensors-or-torch by extension | `Diffusers/TorchCheckpoints.cs`, `HuggingFace/SafetensorsFile.cs` (via the dtype string), `HfHiggsWeights.cs` / `HfVptqModule.cs` (F16/BF16 switches on the dtype string), `Diffusers/CheckpointTensors.cs`, `SeedVr/SeedVrFiles.cs` / `SeedVrImporter.cs`, `SafetensorsCheckpoint`, `Hunyuan3DImporter` | `TorchDType.ToDataType()`, `SafetensorsTensor.Type`, `CheckpointFiles.IsSafetensors` / `IsTorch`, `SafetensorsFile.OpenAny` | ~40 |
+
+Kept on purpose: `SuperResolutionImporter` (`.pt` / `.pth`) and `TripoSrImporter` (`.ckpt`) filter by the extension their release uses before probing
+the pickle; that is model identification, not a second checkpoint opener. Behaviour notes: Diffusers and SeedVR2 now treat `.bin` (and SeedVR2
+`.ckpt`) like the other PyTorch extensions; a PyTorch file opened through `SafetensorsFile.OpenTorch` reports its real mapping length (was 0).
+
+Verification: weights (SHA-256 + `TryGetPointer` / `TryGetMapping` / `TryGetFileRange` flags), attachments and metadata of 14 imports hashed through
+`ModelImporterCatalog` with the #1528 build and with the branch were identical (HF safetensors: tiny Gemma 3 VL, Depth Anything V2 small,
+Qwen2.5-Omni 3B; HF PyTorch `.bin`: DiNAT mini; GGUF: Qwen2.5 0.5B Q4_K_M; whisper.cpp ggml-tiny; ONNX: CAM++ (MiniCPM-o 4.5 token2wav);
+Diffusers: tiny Wan 2.x / Flux schnell / LTX / SD3 folders, SD 1.5, tiny Flux single-file safetensors and Q8_0 GGUF).
+
+## Done in #1533
+
+| Duplicate | Copies before | Shared home now |
+| --- | --- | --- |
+| P1: DI registration of torch-checkpoint importers (`AddOptions<TorchCheckpointOptions>` + `IOptions<>.Value` factory) | 12 extensions: AceStep, Chatterbox, CosyVoice, F5Tts (Vocos), Kokoro, SeedVr, Snac, VoxCpm, Xtts, Diffusers, PyTorch (SuperResolution, TripoSR) | internal `AddTorchModelImporter<T>(Func<TorchCheckpointOptions, T>)` in `Import.PyTorch/DependencyInjection/TorchImporterRegistration.cs`; the public `AddXImporter()` names stay |
+| P2: dispose-on-failure `owned` list + `catch { foreach Dispose; throw }`, and the single-file `try { ... } catch { file.Dispose(); throw; }` | AceStep, Chatterbox, CosyVoice (+ MiniCPM-o token2wav cloning), SeedVr, StableAudio, VoxCpm, Xtts, Kokoro, F5Tts, Snac, Gguf MiniCPM-o token2wav, HF MiniCPM-o ChatTTS / PocketTts / Moshi / GLiNER / Hunyuan3D / Qwen2.5-Omni talker + token2wav, TripoSR, whisper.cpp | `Sharplight.Models.ImporterScope` (`Own`, `Complete`, `Resources`); model name of a folder `ModelSource.NameFromPath` |
+| P3: weight_norm pair loop (fold `<module>.weight_g` / `.parametrizations.weight.original0` with its direction, skip the direction) | Chatterbox and CosyVoice (identical `MapFolded`), VoxCpm, Xtts, Kokoro, Snac, HF Oobleck, MiniCPM-o ChatTTS (its own fold arithmetic), Wav2Vec2 (direction-name rule) | `WeightNormFolding.Pairs` / `AddFolded` / `IsGain` / `IsDirection` (both spellings), `WeightNormPair<T>` |
+| P4: torch options boilerplate (`CopyOf` + `StateDictKey` / `AllowPermuted` / `InertModulePrefixes`) | Xtts (3x), SeedVr, Chatterbox, AceStep, Qwen2.5-Omni talker + token2wav, Hunyuan3D, Diffusers, SuperResolution, TripoSR | `TorchCheckpointOptions.With(source, allowPermuted, unwrapStateDict, stateDictKey, inertModulePrefixes)` |
+| P5: read a torch tensor in logical order | AceStep, Chatterbox (via double[]), Xtts | `TorchCheckpointFile.ReadLogical(entry)` (over `TorchPermutation`) |
+| P6: tokenizer folder without `config.json` (`HfConfig.Parse("{}")` + `AddTo` / `AddFromFile`), `tokenizer.json` existence checks | Chatterbox, VoxCpm, Xtts, PocketTts, MiniCPM-o ChatTTS; checks in Chatterbox, AceStep, PocketTts | `HfTokenizerTranslator.AddWithoutConfig` / `HasTokenizer` |
+| P7: ONNX-derived importer probe (exists / `.onnx` / size cap / open / key check / catch / dispose) | SileroVad, Ultralytics | `OnnxProbe.TryProbe` (Import.Onnx); their `Dispose(ModelSource)` copies use `ModelSource.DisposeResources` |
+
+Left on purpose: `StableAudioWeights` folds one named tensor (`mapping.weight_g`) inside its name switch, and the AceStep / StableAudio /
+Qwen2.5-Omni talker `HfTokenizerTranslator.AddTo` calls already pass the folder's real `config.json` (no glue to share). The remaining
+`File.Exists(Path.Combine(dir, "tokenizer.json"))` checks sit in HF mappings (#1535's area). `HuggingFaceImporter.Open` keeps its own
+`owned` list (it has several early returns).
+
+Verification: weights (SHA-256 + pointer / mapping / file-range flags), attachments and metadata of 8 imports hashed through every importer
+whose `CanOpen` accepts the path, with the `main` build and with the branch, were identical (Pocket TTS english, tiny Moshi, tiny Moshi TTS,
+whisper.cpp ggml-tiny, tiny GLiNER and GLiNER bi-encoder, tiny Qwen2.5-Omni talker and token2wav). Not hashed (no checkpoint on the Mac mini):
+AceStep, Chatterbox, CosyVoice, F5-TTS / Vocos, Kokoro, SeedVR2, SNAC, StableAudio, VoxCPM, XTTS, Silero VAD, Ultralytics, Hunyuan3D,
+MiniCPM-o ChatTTS / token2wav, wav2vec2, Diffusers `.ckpt`; the shared pieces they now call have unit tests (`Core.Tests` `ImporterHelpersTests`,
+`Import.PyTorch.Tests` `ReadLogicalTests` / `TorchCheckpointOptionsTests`, `Import.Onnx.Tests` `OnnxProbeTests`).
+
 ## Open (follow-up issues)
 
 Rows are grouped by follow-up issue; each issue lists its files so they can run in parallel.
 
 | # | Duplicate | Copies | Proposed shared home | Est. lines saved | Issue |
 | --- | --- | --- | --- | --- | --- |
-| R1 | Safetensors reader (`SafetensorsFile` / `Tensor` / `Checkpoint`, `OpenTorch`) lives in HuggingFace; 9 importers reach it through InternalsVisibleTo (F5Tts, SeedVr only for this) | `Import.HuggingFace/Safetensors*.cs` | a small neutral checkpoint project (or Import.PyTorch) every importer may reference | 0 (de-borrowing) | #1532 |
-| R2 | mmap file wrapper | `Onnx/MappedFile.cs`, `Gguf/GgufFile.cs`, `HuggingFace/SafetensorsFile.cs`, `PyTorch/TorchCheckpointFile.cs`, `WhisperCpp/WhisperCppFile.cs` | `Core/Storage/MappedFile.cs` | 100-130 | #1532 |
-| R3 | torch tensor `IWeightSource` | `PyTorch/TorchTensorSource.cs`, `PyTorch/TorchTensorWeightSource.cs`, `Diffusers/TorchWeightSource.cs` | one class in Import.PyTorch | ~50 | #1532 |
-| R4 | torch dtype → `DataType`, open-by-extension | `Diffusers/TorchCheckpoints.cs`, `Diffusers/CheckpointTensors.cs`, `HuggingFace/SafetensorsFile.cs`, `HfHiggsWeights.cs`, `HfVptqModule.cs`, `SeedVr/SeedVrFiles.cs` | `TorchDType.ToDataType()`, one `CheckpointFiles` helper | 60-80 | #1532 |
-| P1 | DI registration of torch-checkpoint importers | 10 `DependencyInjection/*ServiceCollectionExtensions.cs` | `AddTorchModelImporter<T>` in Import.PyTorch | 80-120 | #1533 |
-| P2 | dispose-on-failure + model name from path | 9 small `*Importer.cs` | `ImporterScope` in Core/Models | 70-90 | #1533 |
-| P3 | weight_norm pair loop (gain/direction suffixes) | Chatterbox, CosyVoice, VoxCpm, Xtts, Kokoro, Snac, HF Wav2Vec2 / Oobleck / MiniCPM-o / StableAudio | `WeightNormFolding.Pairs` | 60-80 | #1533 |
-| P4 | torch options boilerplate | Xtts (3×), SeedVr, VoxCpm, Chatterbox, AceStep, Qwen2.5-Omni talker, Hunyuan3D, Diffusers | `TorchCheckpointOptions.With(...)` | 60-80 | #1533 |
-| P5 | read a torch tensor in logical order | AceStep, Chatterbox, Xtts | `TorchTensorEntry.ReadLogical` | ~30 | #1533 |
-| P6 | tokenizer discovery + translator glue | AceStep, StableAudio, Chatterbox, VoxCpm, PocketTts, Qwen2.5-Omni talker, MiniCPM-o | `HfTokenizerTranslator.TryAddFromDirectory` | 40-60 | #1533 |
-| P7 | ONNX-derived importer probe | SileroVad, Ultralytics | `OnnxProbe.TryProbe` | ~40 | #1533 |
 | G1 | `Linear` / `LayerNorm` / `Conv` module wrappers | >20 private copies in Core/Architectures graph builders | graph-builder extension members | 60-100 | #1534 |
 | G2 | Snake epsilon + wrapper | Dac, HiggsAudioCodec, AudioVaeV2, Qwen3TtsCodec, Qwen2.5-Omni token2wav graphs | `SnakeActivation.Apply(b, x, alphaName)` | 20-25 | #1534 |
 | G3 | Snake residual unit of vocoders | Kokoro, Chatterbox (CosyVoice), AudioVaeV2, Dac | `VocoderBlocks` | 20-30 | #1534 |

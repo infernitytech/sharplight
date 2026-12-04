@@ -1,8 +1,8 @@
-using System.IO.MemoryMappedFiles;
 using System.Text.Json;
 using Sharplight.Import.PyTorch;
+using Sharplight.Storage;
 
-namespace Sharplight.Import.HuggingFace;
+namespace Sharplight.Import.Safetensors;
 
 /// <summary>
 /// A memory-mapped, read-only safetensors file. Only the JSON header is parsed; tensor data is never
@@ -13,10 +13,7 @@ internal sealed unsafe class SafetensorsFile : IDisposable
     private const long MaxHeaderBytes = 256L << 20;
     private const int HeaderLengthBytes = sizeof(ulong);
 
-    private MemoryMappedFile? _mmf;
-    private MemoryMappedViewAccessor? _view;
-    private byte* _base;
-    private TorchCheckpointFile? _torch;
+    private readonly TorchCheckpointFile? _torch;
     private readonly Dictionary<string, SafetensorsTensor> _tensors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _metadata = new(StringComparer.Ordinal);
 
@@ -32,38 +29,23 @@ internal sealed unsafe class SafetensorsFile : IDisposable
     /// <summary>The <c>__metadata__</c> entries of the header (empty when there are none, and for PyTorch checkpoints).</summary>
     public IReadOnlyDictionary<string, string> Metadata => _metadata;
 
-    /// <summary>The start of the mapping; throws <see cref="ObjectDisposedException"/> after disposal.</summary>
-    internal byte* BasePointer
-    {
-        get
-        {
-            ObjectDisposedException.ThrowIf(_base == null, this);
-            return _base;
-        }
-    }
-
-    /// <summary>Bytes in the mapping (the whole file).</summary>
-    internal long MappedLength { get; }
+    /// <summary>The mapping of the whole file (of the PyTorch checkpoint for <see cref="OpenTorch"/>); its pointer throws <see cref="ObjectDisposedException"/> after disposal.</summary>
+    internal MappedFile Mapping { get; }
 
     private SafetensorsFile(string path)
     {
         Path = path;
-        long fileLength = FileLength(path);
-        MappedLength = fileLength;
+        long fileLength = MappedFile.LengthOf(path);
         if (fileLength < HeaderLengthBytes)
         {
             throw new InvalidDataException($"{path}: too small to be a safetensors file.");
         }
 
-        _mmf = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
+        Mapping = new MappedFile(path);
         try
         {
-            _view = _mmf.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
-            byte* pointer = null;
-            _view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
-            _base = pointer + _view.PointerOffset;
-
-            ulong headerLength = *(ulong*)_base; // little-endian on all supported platforms
+            byte* start = Mapping.Pointer;
+            ulong headerLength = *(ulong*)start; // little-endian on all supported platforms
             if (headerLength > (ulong)MaxHeaderBytes || HeaderLengthBytes + (long)headerLength > fileLength)
             {
                 throw new InvalidDataException($"{path}: invalid safetensors header length {headerLength}.");
@@ -72,7 +54,7 @@ internal sealed unsafe class SafetensorsFile : IDisposable
             DataOffset = HeaderLengthBytes + (long)headerLength;
             long dataLength = fileLength - DataOffset;
 
-            var header = new ReadOnlySpan<byte>(_base + HeaderLengthBytes, (int)headerLength).ToArray();
+            var header = new ReadOnlySpan<byte>(start + HeaderLengthBytes, (int)headerLength).ToArray();
             using var doc = JsonDocument.Parse(header);
             foreach (var property in doc.RootElement.EnumerateObject())
             {
@@ -101,15 +83,14 @@ internal sealed unsafe class SafetensorsFile : IDisposable
         _torch = torch;
         Path = torch.Path;
         DataOffset = 0;
-        _base = torch.BasePointer;
+        Mapping = torch.Mapping;
         foreach (var (name, entry) in torch.Tensors)
         {
-            string dtype = TorchDTypeName(entry.DType);
             _tensors[name] = new SafetensorsTensor
             {
                 Name = name,
-                DType = dtype,
-                Type = SafetensorsTensor.MapDType(dtype),
+                DType = TorchDTypeName(entry.DType),
+                Type = entry.DType.ToDataType(),
                 Shape = entry.Shape,
                 Offset = entry.FileOffset,
                 ByteLength = entry.ByteLength,
@@ -127,6 +108,12 @@ internal sealed unsafe class SafetensorsFile : IDisposable
     /// <returns>The opened file.</returns>
     /// <exception cref="UnsafePickleException">The pickle uses an opcode or global outside the tensor state-dict subset.</exception>
     public static SafetensorsFile OpenTorch(string path, TorchCheckpointOptions? options = null) => new(TorchCheckpointFile.Open(path, options));
+
+    /// <summary>Opens a safetensors file, or any other file as a PyTorch checkpoint (<see cref="OpenTorch"/>), by its extension (<see cref="CheckpointFiles.IsSafetensors"/>).</summary>
+    /// <param name="path">The checkpoint file.</param>
+    /// <param name="torch">Unpickler settings for a PyTorch file, or <see langword="null"/> for the defaults.</param>
+    /// <returns>The opened file.</returns>
+    public static SafetensorsFile OpenAny(string path, TorchCheckpointOptions? torch = null) => CheckpointFiles.IsSafetensors(path) ? Open(path) : OpenTorch(path, torch);
 
     private static string TorchDTypeName(TorchDType dtype) => dtype switch
     {
@@ -190,27 +177,9 @@ internal sealed unsafe class SafetensorsFile : IDisposable
         if (_torch != null)
         {
             _torch.Dispose();
-            _torch = null;
-            _base = null;
             return;
         }
 
-        if (_base != null)
-        {
-            _view?.SafeMemoryMappedViewHandle.ReleasePointer();
-        }
-
-        _base = null;
-        _view?.Dispose();
-        _view = null;
-        _mmf?.Dispose();
-        _mmf = null;
-    }
-
-    /// <summary>The size of the file <paramref name="path"/> names, following symbolic links (<see cref="FileInfo.Length"/> reports the link's own size).</summary>
-    private static long FileLength(string path)
-    {
-        using var handle = File.OpenHandle(path);
-        return RandomAccess.GetLength(handle);
+        Mapping.Dispose();
     }
 }

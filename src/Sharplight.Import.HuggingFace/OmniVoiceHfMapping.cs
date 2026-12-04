@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Vision;
 

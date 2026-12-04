@@ -9,5 +9,7 @@
     <InternalsVisibleTo Include="Sharplight.Import.Onnx.Conformance" />
     <!-- OnnxImporter.NodeParameters: CosyVoice maps the parameters of its ONNX speech tokenizer by the nodes that read them (#1089). -->
     <InternalsVisibleTo Include="Sharplight.Import.CosyVoice" />
+    <InternalsVisibleTo Include="Sharplight.Import.SileroVad" />
+    <InternalsVisibleTo Include="Sharplight.Import.Ultralytics" />
   </ItemGroup>
 </Project>

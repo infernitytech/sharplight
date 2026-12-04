@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Sharplight.Cpu;
 using Sharplight.Graph;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tensors;

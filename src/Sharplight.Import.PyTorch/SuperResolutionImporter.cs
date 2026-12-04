@@ -23,8 +23,7 @@ internal sealed partial class SuperResolutionImporter : IModelImporter
     /// <param name="torch">The configured pickle limits (<see cref="TorchCheckpointOptions"/> from the container), or <see langword="null"/> for the defaults.</param>
     public SuperResolutionImporter(TorchCheckpointOptions? torch = null)
     {
-        _options = TorchCheckpointOptions.CopyOf(torch);
-        _options.StateDictKey = null;
+        _options = TorchCheckpointOptions.With(torch, unwrapStateDict: false);
     }
 
     /// <inheritdoc/>
@@ -102,7 +101,7 @@ internal sealed partial class SuperResolutionImporter : IModelImporter
                     Name = name,
                     Type = DataType.F32,
                     Shape = new Shape(entry.Shape.Select(d => (Dim)d)),
-                    Source = new TorchTensorSource(file, entry.FileOffset, entry.ByteLength),
+                    Source = file.Source(entry),
                 };
             }
 
