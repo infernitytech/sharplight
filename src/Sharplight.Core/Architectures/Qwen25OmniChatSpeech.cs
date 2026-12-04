@@ -16,7 +16,7 @@ namespace Sharplight.Architectures;
 /// (<see cref="Qwen25OmniToken2Wav"/>) decodes in chunks while they are generated (<see cref="Qwen25OmniToken2WavStream"/>). The talker and token2wav are loaded on
 /// the first spoken answer (or voice list) and live as long as this object; answers are spoken one at a time.
 /// </summary>
-internal sealed class Qwen25OmniChatSpeech : IChatSpeechOutput, IDisposable
+internal sealed class Qwen25OmniChatSpeech : ISampledChatSpeechOutput, IDisposable
 {
     /// <summary>The system prompt the releases need for speech output (transformers warns without it, and the voice degrades).</summary>
     public const string SystemPrompt = "You are Qwen, a virtual human developed by the Qwen Team, Alibaba Group, capable of perceiving auditory and visual inputs, "
@@ -90,6 +90,24 @@ internal sealed class Qwen25OmniChatSpeech : IChatSpeechOutput, IDisposable
             ?? throw new ArgumentException($"The model has no voice '{name}'; it has {string.Join(", ", loaded.Decoder.Voices)}.", nameof(voice));
         return new ChatSpokenAnswer(resolved, loaded.Decoder.SampleRate, s_noContext, [], (rows, ct) => SpeakAsync(loaded, resolved, rows, sampling, ct),
             includesPrompt: true, systemPrompt: SystemPrompt);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Left at its defaults the release's sampling (<see cref="TalkerSampling"/>, else <see cref="Qwen25OmniTalker.DefaultSampling"/>), with the caller's seed.</remarks>
+    ValueTask<ChatSpokenAnswer> ISampledChatSpeechOutput.BeginAnswerAsync(string? voice, SamplingOptions requested, CancellationToken cancellationToken)
+        => BeginAnswerAsync(voice, ConversationSampling(requested), cancellationToken);
+
+    // The talker's sampling of a conversation: the requested one when set, else the release's (with the caller's seed).
+    private SamplingOptions? ConversationSampling(SamplingOptions requested)
+    {
+        if (requested with { Seed = null } != new SamplingOptions())
+        {
+            return requested;
+        }
+
+        return requested.Seed is { } seed
+            ? (TalkerSampling ?? new SamplingOptions { Temperature = 0.9f, TopK = 40, TopP = 0.8f, MinP = 0f, RepetitionPenalty = 1.05f }) with { Seed = seed }
+            : TalkerSampling;
     }
 
     /// <inheritdoc/>

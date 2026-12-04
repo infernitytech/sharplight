@@ -129,12 +129,14 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
 
     /// <summary>
     /// Whether the picker lists <paramref name="model"/>: a model of one of its kinds, or, for a picker of OCR models, a chat model that reads text from
-    /// images (<see cref="ModelCapabilities.TextRecognition"/>: GLM-OCR, GOT-OCR 2.0 keep their kind but serve a text recognizer too).
+    /// images (<see cref="ModelCapabilities.TextRecognition"/>: GLM-OCR, GOT-OCR 2.0 keep their kind but serve a text recognizer too), or, for a picker of
+    /// speech-to-speech models, a chat model that holds a spoken conversation (<see cref="ModelCapabilities.SpeechConversation"/>: Qwen2.5-Omni, #1193).
     /// </summary>
     /// <param name="model">A resident model.</param>
     public bool Offers(ILoadedModel model)
         => Kinds.Contains(model.Kind, StringComparer.OrdinalIgnoreCase)
-           || model.Capabilities.HasFlag(ModelCapabilities.TextRecognition) && Kinds.Contains(Sharplight.Models.ModelKinds.Ocr, StringComparer.OrdinalIgnoreCase);
+           || model.Capabilities.HasFlag(ModelCapabilities.TextRecognition) && Kinds.Contains(Sharplight.Models.ModelKinds.Ocr, StringComparer.OrdinalIgnoreCase)
+           || model.Capabilities.HasFlag(ModelCapabilities.SpeechConversation) && Kinds.Contains(Sharplight.Models.ModelKinds.SpeechToSpeech, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Chooses <paramref name="model"/> when it is resident and of the kind; otherwise keeps the choice.</summary>
     /// <param name="model">The model to choose, or null to only refresh the list.</param>
