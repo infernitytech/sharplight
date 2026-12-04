@@ -10,6 +10,7 @@ namespace Sharplight.Speech.Tests;
 /// the feature matrix, the Causal tower's embedding rows and the window padding are pooled, so what is left is small per-step bookkeeping
 /// (updates, run parameters, position tables). Frame live (Nemotron ASR streaming, cache-aware) and Causal live (Voxtral Realtime) on the tiny models.
 /// </summary>
+[Collection(AllocationCollection.Name)]
 public sealed class LiveStepAllocationTests
 {
     /// <summary>The tiny models.</summary>
