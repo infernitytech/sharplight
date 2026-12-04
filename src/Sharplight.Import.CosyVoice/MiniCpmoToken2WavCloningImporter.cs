@@ -43,34 +43,22 @@ internal sealed class MiniCpmoToken2WavCloningImporter : IModelImporter
     {
         string assets = Assets(path) ?? throw new InvalidDataException($"No {SpeechTokenizerFile} and {SpeakerEncoderFile} beside {path} or in a sibling '{AssetsFolder}' folder.");
         var source = _gguf.Open(path);
-        var owned = new List<IDisposable>(source.OwnedResources);
-        try
+        using var scope = new ImporterScope(source.OwnedResources);
+        var weights = new Dictionary<string, WeightInfo>(source.Weights, StringComparer.Ordinal);
+        CosyVoiceImporter.MapOnnx(Path.Combine(assets, SpeechTokenizerFile), "speech_tokenizer.", CosyVoiceImporter.SpeechTokenizerName, weights, scope.Resources);
+        CosyVoiceImporter.MapOnnx(Path.Combine(assets, SpeakerEncoderFile), "campplus.", static n => n, weights, scope.Resources);
+        var attachments = new Dictionary<string, IWeightSource>(source.Attachments, StringComparer.Ordinal);
+        AddFilters(attachments);
+        return new ModelSource
         {
-            var weights = new Dictionary<string, WeightInfo>(source.Weights, StringComparer.Ordinal);
-            CosyVoiceImporter.MapOnnx(Path.Combine(assets, SpeechTokenizerFile), "speech_tokenizer.", CosyVoiceImporter.SpeechTokenizerName, weights, owned);
-            CosyVoiceImporter.MapOnnx(Path.Combine(assets, SpeakerEncoderFile), "campplus.", static n => n, weights, owned);
-            var attachments = new Dictionary<string, IWeightSource>(source.Attachments, StringComparer.Ordinal);
-            AddFilters(attachments);
-            return new ModelSource
-            {
-                Format = source.Format,
-                Architecture = source.Architecture,
-                Metadata = source.Metadata,
-                Weights = weights,
-                Attachments = attachments,
-                OwnedResources = owned,
-                Path = source.Path,
-            };
-        }
-        catch
-        {
-            foreach (var resource in owned)
-            {
-                resource.Dispose();
-            }
-
-            throw;
-        }
+            Format = source.Format,
+            Architecture = source.Architecture,
+            Metadata = source.Metadata,
+            Weights = weights,
+            Attachments = attachments,
+            OwnedResources = scope.Complete(),
+            Path = source.Path,
+        };
     }
 
     // The front ends' filter banks: the S3 tokenizer's Whisper log-mel (128 Slaney bins at 16 kHz, n_fft 400) and the flow prompt's Matcha log-mel

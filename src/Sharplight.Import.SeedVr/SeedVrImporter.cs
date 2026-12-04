@@ -47,51 +47,31 @@ public sealed class SeedVrImporter : IModelImporter
     {
         var files = SeedVrFiles.TryLocate(path) ?? throw new InvalidDataException(
             $"'{path}' is not a SeedVR2 model: expected a seedvr2_*.pth / .safetensors DiT, an ema_vae*.pth / .safetensors VAE and pos_emb.pt in one folder.");
-        var owned = new List<IDisposable>();
-        try
+        using var scope = new ImporterScope();
+        var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        var torch = TorchCheckpointOptions.With(_torch, unwrapStateDict: false);
+        SeedVrWeights.MapTransformer(scope.Own(SafetensorsFile.OpenAny(files.Transformer, torch)).Tensors, weights);
+        SeedVrWeights.MapVae(scope.Own(SafetensorsFile.OpenAny(files.Vae, torch)).Tensors, weights);
+        SeedVrWeights.MapEmbedding(scope.Own(SafetensorsFile.OpenAny(files.PositiveEmbedding, torch)).Tensors, SeedVrWeights.PositiveEmbedding, weights);
+        if (files.NegativeEmbedding is not null)
         {
-            var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
-            SeedVrWeights.MapTransformer(OpenFile(_torch, files.Transformer, owned).Tensors, weights);
-            SeedVrWeights.MapVae(OpenFile(_torch, files.Vae, owned).Tensors, weights);
-            SeedVrWeights.MapEmbedding(OpenFile(_torch, files.PositiveEmbedding, owned).Tensors, SeedVrWeights.PositiveEmbedding, weights);
-            if (files.NegativeEmbedding is not null)
-            {
-                SeedVrWeights.MapEmbedding(OpenFile(_torch, files.NegativeEmbedding, owned).Tensors, SeedVrWeights.NegativeEmbedding, weights);
-            }
-
-            var metadata = new Dictionary<string, object>(StringComparer.Ordinal)
-            {
-                [CanonicalKeys.Architecture] = Architecture,
-                [CanonicalKeys.Name] = Path.GetFileNameWithoutExtension(files.Transformer),
-            };
-            SeedVrHyperParameters.Add(weights, metadata);
-            return new ModelSource
-            {
-                Format = "seedvr",
-                Architecture = Architecture,
-                Metadata = metadata,
-                Weights = weights,
-                OwnedResources = owned,
-                Path = path,
-            };
+            SeedVrWeights.MapEmbedding(scope.Own(SafetensorsFile.OpenAny(files.NegativeEmbedding, torch)).Tensors, SeedVrWeights.NegativeEmbedding, weights);
         }
-        catch
+
+        var metadata = new Dictionary<string, object>(StringComparer.Ordinal)
         {
-            foreach (var resource in owned)
-            {
-                resource.Dispose();
-            }
-
-            throw;
-        }
-    }
-
-    private static SafetensorsFile OpenFile(TorchCheckpointOptions? torch, string path, List<IDisposable> owned)
-    {
-        var noStateDict = TorchCheckpointOptions.CopyOf(torch);
-        noStateDict.StateDictKey = null;
-        var file = SafetensorsFile.OpenAny(path, noStateDict);
-        owned.Add(file);
-        return file;
+            [CanonicalKeys.Architecture] = Architecture,
+            [CanonicalKeys.Name] = Path.GetFileNameWithoutExtension(files.Transformer),
+        };
+        SeedVrHyperParameters.Add(weights, metadata);
+        return new ModelSource
+        {
+            Format = "seedvr",
+            Architecture = Architecture,
+            Metadata = metadata,
+            Weights = weights,
+            OwnedResources = scope.Complete(),
+            Path = path,
+        };
     }
 }

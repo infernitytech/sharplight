@@ -60,44 +60,30 @@ internal sealed class StableAudioImporter : IModelImporter
         var root = config.RootElement;
         var text = TextConfig(root) ?? throw new InvalidDataException($"'{path}' is not a Stable Audio 3 checkpoint: its conditioning has no t5gemma prompt conditioner.");
         string textDir = Path.Combine(path, TextFolder(text));
-        var owned = new List<IDisposable>();
-        try
+        using var scope = new ImporterScope();
+        using var textConfig = HfConfig.Load(textDir);
+        var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        var metadata = new Dictionary<string, object>(StringComparer.Ordinal);
+        var file = scope.Own(SafetensorsFile.Open(Path.Combine(path, WeightsFile)));
+        var textFile = scope.Own(SafetensorsFile.Open(Path.Combine(textDir, WeightsFile)));
+        var model = root.GetProperty("model");
+        var dit = model.GetProperty("diffusion").GetProperty("config");
+        bool differential = dit.TryGetProperty("attn_kwargs", out var attention) && attention.TryGetProperty("differential", out var d) && d.GetBoolean();
+        StableAudioWeights.Map(file.Tensors, weights);
+        StableAudioWeights.MapTextEncoder(textFile.Tensors, weights);
+        HfTokenizerTranslator.AddTo(metadata, textDir, textConfig);
+        StableAudioHyperParameters.Add(root, textConfig, differential, metadata);
+        metadata[CanonicalKeys.Architecture] = Architecture;
+        metadata[CanonicalKeys.Name] = ModelSource.NameFromPath(path);
+        return new ModelSource
         {
-            using var textConfig = HfConfig.Load(textDir);
-            var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
-            var metadata = new Dictionary<string, object>(StringComparer.Ordinal);
-            var file = SafetensorsFile.Open(Path.Combine(path, WeightsFile));
-            owned.Add(file);
-            var textFile = SafetensorsFile.Open(Path.Combine(textDir, WeightsFile));
-            owned.Add(textFile);
-            var model = root.GetProperty("model");
-            var dit = model.GetProperty("diffusion").GetProperty("config");
-            bool differential = dit.TryGetProperty("attn_kwargs", out var attention) && attention.TryGetProperty("differential", out var d) && d.GetBoolean();
-            StableAudioWeights.Map(file.Tensors, weights);
-            StableAudioWeights.MapTextEncoder(textFile.Tensors, weights);
-            HfTokenizerTranslator.AddTo(metadata, textDir, textConfig);
-            StableAudioHyperParameters.Add(root, textConfig, differential, metadata);
-            metadata[CanonicalKeys.Architecture] = Architecture;
-            metadata[CanonicalKeys.Name] = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar));
-            return new ModelSource
-            {
-                Format = "stable-audio",
-                Architecture = Architecture,
-                Metadata = metadata,
-                Weights = weights,
-                OwnedResources = owned,
-                Path = path,
-            };
-        }
-        catch
-        {
-            foreach (var resource in owned)
-            {
-                resource.Dispose();
-            }
-
-            throw;
-        }
+            Format = "stable-audio",
+            Architecture = Architecture,
+            Metadata = metadata,
+            Weights = weights,
+            OwnedResources = scope.Complete(),
+            Path = path,
+        };
     }
 
     // The t5gemma conditioner's configuration, or null when the checkpoint has none (not Stable Audio 3).
