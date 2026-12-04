@@ -15,6 +15,13 @@
 #   SHARPLIGHT_SMOKE_RERANK_MODEL=<model>            reranking, text classification and speech synthesis (SHARPLIGHT_SMOKE_TTS_PROJECTOR: its
 #   SHARPLIGHT_SMOKE_CLASSIFY_MODEL=<model>          projector, e.g. Qwen3-TTS's gen mmproj; SHARPLIGHT_SMOKE_TTS_VOICE: a voice name)
 #   SHARPLIGHT_SMOKE_TTS_MODEL=<model>
+#   SHARPLIGHT_SMOKE_COLBERT_MODEL=<model>           text and retrieval task models (#1490), same device: multi-vector ("multi-vector-embedding"),
+#   SHARPLIGHT_SMOKE_SPLADE_MODEL=<model>            sparse ("sparse-embedding"), zero-shot (an NLI model), token classification (NER),
+#   SHARPLIGHT_SMOKE_ZERO_SHOT_MODEL=<model>         entity extraction (GLiNER; SHARPLIGHT_SMOKE_GLINER_TINY=1 for random weights), span
+#   SHARPLIGHT_SMOKE_NER_MODEL=<model>               scoring (a decision model) and time series forecasting
+#   SHARPLIGHT_SMOKE_GLINER_MODEL=<model>
+#   SHARPLIGHT_SMOKE_DECISION_MODEL=<model>
+#   SHARPLIGHT_SMOKE_FORECAST_MODEL=<model>
 #   SHARPLIGHT_SMOKE_SMAPS=<prefix>                  Linux: /proc/self/smaps at each step, <prefix>-{before,prepared,...}.txt (#681);
 #                                                    macOS: footprint parts, malloc zones and dirty pages per VM region tag (#809)
 #   SHARPLIGHT_SMOKE_SETTLE_MS=<ms>                  measure the unloaded process again after that long (Metal frees GPU memory later)
@@ -111,7 +118,9 @@ model_args=()
 if [[ -n "${SHARPLIGHT_SMOKE_MODEL:-}" ]]; then model_args=("$(native_path "$(realpath "$SHARPLIGHT_SMOKE_MODEL")")"); fi
 # The host runs in another folder: absolute paths.
 for speech in SHARPLIGHT_SMOKE_SPEECH_MODEL SHARPLIGHT_SMOKE_SPEECH_WAV SHARPLIGHT_SMOKE_EMBED_MODEL SHARPLIGHT_SMOKE_RERANK_MODEL \
-    SHARPLIGHT_SMOKE_CLASSIFY_MODEL SHARPLIGHT_SMOKE_TTS_MODEL SHARPLIGHT_SMOKE_TTS_PROJECTOR; do
+    SHARPLIGHT_SMOKE_CLASSIFY_MODEL SHARPLIGHT_SMOKE_TTS_MODEL SHARPLIGHT_SMOKE_TTS_PROJECTOR SHARPLIGHT_SMOKE_COLBERT_MODEL \
+    SHARPLIGHT_SMOKE_SPLADE_MODEL SHARPLIGHT_SMOKE_ZERO_SHOT_MODEL SHARPLIGHT_SMOKE_NER_MODEL SHARPLIGHT_SMOKE_GLINER_MODEL \
+    SHARPLIGHT_SMOKE_DECISION_MODEL SHARPLIGHT_SMOKE_FORECAST_MODEL; do
     if [[ -n "${!speech:-}" ]]; then export "$speech=$(native_path "$(realpath "${!speech}")")"; fi
 done
 read -r -a devices <<< "${SHARPLIGHT_SMOKE_DEVICES:-${SHARPLIGHT_SMOKE_DEVICE:-}}"
@@ -174,6 +183,6 @@ case "$rid" in
             exports="$(objdump -p "$lib/$library" | grep -oE '\bsharplight_[a-z_]+$')"
         fi ;;
 esac
-diff <(grep -oE '\bsharplight_[a-z_]+\(' "$include/sharplight.h" | tr -d '(' | sort -u | grep -vE '^sharplight_(device_at|transcription_segment_at|classification_at|label_at)$') \
+diff <(grep -oE '\bsharplight_[a-z_]+\(' "$include/sharplight.h" | tr -d '(' | sort -u | grep -vE '^sharplight_(device_at|transcription_segment_at|classification_at|label_at|entities_at|entity_at|forecast_at)$') \
     <(echo "$exports" | grep '^sharplight_' | sort -u)
 echo "c-api-check: passed ($rid, $run run(s))"

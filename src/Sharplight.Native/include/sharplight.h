@@ -225,8 +225,11 @@ typedef struct sharplight_model_options {
     /* What the model does: NULL or "chat" = a chat model (sharplight_model_chat); "speech-recognition" = a speech recognizer
        (Whisper, Parakeet, Canary, ... GGUF; sharplight_model_transcribe, sharplight_live_transcription_start); "text-embedding"
        (sharplight_model_embed); "text-reranking" (sharplight_model_rerank); "text-classification" (sharplight_model_classify_text);
-       "speech-synthesis" (sharplight_model_synthesize_speech). Every other task kind of the engine (docs/c-api.md, "Tasks") loads,
-       plans and prepares too; its request functions follow. */
+       "speech-synthesis" (sharplight_model_synthesize_speech); "multi-vector-embedding" (sharplight_model_embed_multi_vector);
+       "sparse-embedding" (sharplight_model_embed_sparse); "zero-shot-classification" (sharplight_model_classify_zero_shot);
+       "token-classification" (sharplight_model_classify_tokens); "entity-extraction" (sharplight_model_extract_entities); "span-scoring"
+       (sharplight_model_score_spans); "time-series" (sharplight_model_forecast). Every other task kind of the engine (docs/c-api.md,
+       "Tasks") loads, plans and prepares too; its request functions follow. */
     const char *task;
     const char *device;     /* a device selection (see sharplight_engine_select_device); NULL = "auto" */
     const char *kv_type;    /* KV cache type: "f16", "bf16", "q8_0", ...; NULL = the model's default */
@@ -896,6 +899,347 @@ typedef struct sharplight_speech_result {
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_synthesize_speech(sharplight_model *model, const char *text,
                                                                                     const sharplight_speech_options *options,
                                                                                     sharplight_speech_result **result, char **error);
+
+/* ---- Multi-vector and sparse embeddings (docs/c-api.md, "Multi-vector and sparse embeddings") -------------------------- */
+
+/* Options of sharplight_model_embed_multi_vector(). Initialize with SHARPLIGHT_MULTI_VECTOR_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_multi_vector_options {
+    uint32_t struct_size; /* sizeof(sharplight_multi_vector_options) */
+    uint32_t flags;       /* SHARPLIGHT_EMBED_QUERY / _DOCUMENT (ColBERT's query / document markers and lengths), _NO_TRUNCATE */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+} sharplight_multi_vector_options;
+
+#define SHARPLIGHT_MULTI_VECTOR_OPTIONS_INIT { (uint32_t)sizeof(sharplight_multi_vector_options), 0, NULL }
+
+/* The result of sharplight_model_embed_multi_vector(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_multi_vector_result {
+    uint32_t struct_size;
+    uint32_t dimensions;         /* floats per vector */
+    size_t count;                /* texts, in order */
+    uint64_t total_tokens;
+    double total_ms;             /* the whole call */
+    /* count + 1 row offsets: the vectors of text i are rows offsets[i] .. offsets[i + 1] - 1 of `vectors`; offsets[count] rows in all */
+    const size_t *offsets;
+    const float *vectors;        /* offsets[count] * dimensions floats, row-major */
+    const int32_t *token_ids;    /* offsets[count]: the token id of each row, -1 where the model does not report it */
+    const int32_t *token_counts; /* count: tokens of each text (after truncation) */
+} sharplight_multi_vector_result;
+
+/*
+ * Embeds `count` texts (UTF-8) as one vector per token on a loaded late-interaction model (ColBERT; created with task
+ * "multi-vector-embedding"; SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of
+ * model). Score a query against a document with MaxSim: the sum over query rows of the best dot product with any document row. Any number
+ * of threads may call it at once. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_embed_multi_vector(sharplight_model *model, const char *const *texts,
+                                                                                     size_t count, const sharplight_multi_vector_options *options,
+                                                                                     sharplight_multi_vector_result **result, char **error);
+
+/* Options of sharplight_model_embed_sparse(). Initialize with SHARPLIGHT_SPARSE_EMBEDDING_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_sparse_embedding_options {
+    uint32_t struct_size; /* sizeof(sharplight_sparse_embedding_options) */
+    uint32_t flags;       /* SHARPLIGHT_EMBED_QUERY / _DOCUMENT, _NO_TRUNCATE */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    int32_t max_entries;  /* keep the n largest weights per text; 0 = every non-zero weight */
+    uint32_t reserved;    /* 0 */
+} sharplight_sparse_embedding_options;
+
+#define SHARPLIGHT_SPARSE_EMBEDDING_OPTIONS_INIT { (uint32_t)sizeof(sharplight_sparse_embedding_options), 0, NULL, 0, 0 }
+
+/* The result of sharplight_model_embed_sparse(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_sparse_embedding_result {
+    uint32_t struct_size;
+    uint32_t vocabulary_size;    /* the range of the indices */
+    size_t count;                /* texts, in order */
+    uint64_t total_tokens;
+    double total_ms;             /* the whole call */
+    /* count + 1 entry offsets: the entries of text i are offsets[i] .. offsets[i + 1] - 1 of `indices` / `weights` */
+    const size_t *offsets;
+    const int32_t *indices;      /* offsets[count] vocabulary ids, ascending within a text */
+    const float *weights;        /* offsets[count] non-zero weights */
+    const int32_t *token_counts; /* count: tokens of each text (after truncation) */
+} sharplight_sparse_embedding_result;
+
+/*
+ * Embeds `count` texts as sparse vocabulary-weight vectors on a loaded learned-sparse model (SPLADE; created with task "sparse-embedding";
+ * SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). Score with the dot
+ * product over shared indices. Any number of threads may call it at once. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_embed_sparse(sharplight_model *model, const char *const *texts, size_t count,
+                                                                               const sharplight_sparse_embedding_options *options,
+                                                                               sharplight_sparse_embedding_result **result, char **error);
+
+/* ---- Zero-shot classification (docs/c-api.md, "Zero-shot classification") ---------------------------------------------- */
+
+/* Flags of sharplight_zero_shot_options. */
+enum {
+    SHARPLIGHT_ZERO_SHOT_MULTI_LABEL = 1u, /* score each label on its own (entailment vs contradiction) instead of a softmax over the labels */
+    SHARPLIGHT_ZERO_SHOT_NO_TRUNCATE = 2u  /* a text longer than the model's sequence length is an error instead of being cut */
+};
+
+/* Options of sharplight_model_classify_zero_shot(). Initialize with SHARPLIGHT_ZERO_SHOT_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_zero_shot_options {
+    uint32_t struct_size;            /* sizeof(sharplight_zero_shot_options) */
+    uint32_t flags;                  /* SHARPLIGHT_ZERO_SHOT_* */
+    const char *hypothesis_template; /* the hypothesis of each label, "{}" standing for the label; NULL = "This example is {}." */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+} sharplight_zero_shot_options;
+
+#define SHARPLIGHT_ZERO_SHOT_OPTIONS_INIT { (uint32_t)sizeof(sharplight_zero_shot_options), 0, NULL, NULL }
+
+/*
+ * Classifies `count` texts into `label_count` candidate labels of the caller's choosing on a loaded NLI model (created with task
+ * "zero-shot-classification"; SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of
+ * model). The result is that of sharplight_model_classify_text(): per text every candidate label, best first, its `index` the label's
+ * position in `labels`. Any number of threads may call it at once. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_classify_zero_shot(sharplight_model *model, const char *const *texts, size_t count,
+                                                                                     const char *const *labels, size_t label_count,
+                                                                                     const sharplight_zero_shot_options *options,
+                                                                                     sharplight_classification_result **result, char **error);
+
+/* ---- Token classification and entity extraction (docs/c-api.md, "Entities") --------------------------------------------- */
+
+/* One labelled piece of an input text. Read only fields below struct_size. */
+typedef struct sharplight_entity {
+    uint32_t struct_size;
+    int32_t token_index; /* token classification: the position of the (first) token, special tokens not counted; -1 for entity extraction */
+    size_t start;        /* the first byte in the UTF-8 input text */
+    size_t end;          /* the byte after the last one: the entity is text[start .. end - 1] */
+    float score;         /* the label's probability */
+    uint32_t reserved;
+    const char *label;   /* entity extraction: the entity type as given; token classification: the type (PER), or the token's tag (B-PER)
+                            with SHARPLIGHT_AGGREGATION_NONE */
+    const char *text;    /* the covered text */
+} sharplight_entity;
+
+/* The entities of one text, in text order. Read only fields below struct_size. */
+typedef struct sharplight_text_entities {
+    uint32_t struct_size;
+    uint32_t entity_size; /* stride of `entities`: use sharplight_entity_at(), never plain indexing */
+    size_t entity_count;
+    const sharplight_entity *entities; /* NULL when there are none */
+    int32_t token_count;
+    uint32_t reserved;
+} sharplight_text_entities;
+
+/* The result of sharplight_model_classify_tokens() and sharplight_model_extract_entities(); one sharplight_free() releases it. */
+typedef struct sharplight_entity_result {
+    uint32_t struct_size;
+    uint32_t text_size; /* stride of `texts`: use sharplight_entities_at(), never plain indexing */
+    size_t text_count;  /* one per input text, in order */
+    double total_ms;    /* the whole call */
+    const sharplight_text_entities *texts;
+} sharplight_entity_result;
+
+static inline const sharplight_text_entities *sharplight_entities_at(const sharplight_entity_result *result, size_t index) {
+    return (const sharplight_text_entities *)((const char *)result->texts + index * result->text_size);
+}
+
+static inline const sharplight_entity *sharplight_entity_at(const sharplight_text_entities *text, size_t index) {
+    return (const sharplight_entity *)((const char *)text->entities + index * text->entity_size);
+}
+
+/* How token classification merges tokens into entities (sharplight_token_classification_options.aggregation). */
+typedef enum sharplight_aggregation {
+    SHARPLIGHT_AGGREGATION_DEFAULT = 0, /* SHARPLIGHT_AGGREGATION_SIMPLE */
+    SHARPLIGHT_AGGREGATION_NONE = 1,    /* one entry per token, labelled with its tag */
+    SHARPLIGHT_AGGREGATION_SIMPLE = 2,  /* adjacent tokens of one entity (B- then I- tags) merge; scores averaged */
+    SHARPLIGHT_AGGREGATION_FIRST = 3,   /* words take the label of their first token, then merge */
+    SHARPLIGHT_AGGREGATION_AVERAGE = 4, /* words take the label of their tokens' averaged scores, then merge */
+    SHARPLIGHT_AGGREGATION_MAX = 5      /* words take the label of their best-scoring token, then merge */
+} sharplight_aggregation;
+
+/* Options of sharplight_model_classify_tokens(). Initialize with SHARPLIGHT_TOKEN_CLASSIFICATION_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_token_classification_options {
+    uint32_t struct_size;       /* sizeof(sharplight_token_classification_options) */
+    uint32_t aggregation;       /* sharplight_aggregation */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    /* Labels (after aggregation) left out of the result. NULL = { "O" } (the outside tag); non-NULL with ignore_label_count 0 = none. */
+    const char *const *ignore_labels;
+    size_t ignore_label_count;
+} sharplight_token_classification_options;
+
+#define SHARPLIGHT_TOKEN_CLASSIFICATION_OPTIONS_INIT { (uint32_t)sizeof(sharplight_token_classification_options), 0, NULL, NULL, 0 }
+
+/*
+ * Tags the tokens of `count` texts on a loaded token classification model (NER, POS; created with task "token-classification";
+ * SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). Any number of
+ * threads may call it at once. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_classify_tokens(sharplight_model *model, const char *const *texts, size_t count,
+                                                                                  const sharplight_token_classification_options *options,
+                                                                                  sharplight_entity_result **result, char **error);
+
+/* Flags of sharplight_entity_options. */
+enum {
+    SHARPLIGHT_ENTITIES_NESTED = 1u,     /* a span may lie inside a kept one (never partly overlap it); default: no two kept spans overlap */
+    SHARPLIGHT_ENTITIES_MULTI_LABEL = 2u /* the same span may be kept with several types */
+};
+
+/* Options of sharplight_model_extract_entities(). Initialize with SHARPLIGHT_ENTITY_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_entity_options {
+    uint32_t struct_size; /* sizeof(sharplight_entity_options) */
+    uint32_t flags;       /* SHARPLIGHT_ENTITIES_* */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    float threshold;      /* spans whose probability is not above it are dropped, 0..1; 0 = 0.5 */
+    uint32_t reserved;    /* 0 */
+} sharplight_entity_options;
+
+#define SHARPLIGHT_ENTITY_OPTIONS_INIT { (uint32_t)sizeof(sharplight_entity_options), 0, NULL, 0.0f, 0 }
+
+/*
+ * Finds entities of `label_count` types of the caller's choosing (e.g. "person", "company") in `count` texts on a loaded open-type entity
+ * model (GLiNER; created with task "entity-extraction"; SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded,
+ * SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). Any number of threads may call it at once. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_extract_entities(sharplight_model *model, const char *const *texts, size_t count,
+                                                                                   const char *const *labels, size_t label_count,
+                                                                                   const sharplight_entity_options *options,
+                                                                                   sharplight_entity_result **result, char **error);
+
+/* ---- Span scoring (docs/c-api.md, "Span scoring") ---------------------------------------------------------------------- */
+
+/* What a prompt segment is (sharplight_prompt_segment.role). */
+typedef enum sharplight_segment_role {
+    SHARPLIGHT_SEGMENT_TEXT = 0,     /* context, instructions, markup */
+    SHARPLIGHT_SEGMENT_QUESTION = 1, /* a question span: its options are scored for it */
+    SHARPLIGHT_SEGMENT_OPTION = 2    /* an option span */
+} sharplight_segment_role;
+
+/* The kind of a question (sharplight_prompt_segment.kind, for question segments). */
+typedef enum sharplight_question_kind {
+    SHARPLIGHT_QUESTION_CHOICE = 0, /* pick one of several options */
+    SHARPLIGHT_QUESTION_BINARY = 1, /* yes / no */
+    SHARPLIGHT_QUESTION_SCORE = 2   /* a rating */
+} sharplight_question_kind;
+
+/* One piece of a span scoring prompt, in the model's prompt format; each is tokenized on its own. */
+typedef struct sharplight_prompt_segment {
+    const char *text;
+    uint32_t role; /* sharplight_segment_role */
+    uint32_t kind; /* sharplight_question_kind; question segments only */
+} sharplight_prompt_segment;
+
+/* Flags of sharplight_span_scoring_options. */
+enum {
+    SHARPLIGHT_SPANS_NO_SPECIAL_TOKENS = 1u /* special-token text in the segments stays plain text instead of becoming special tokens */
+};
+
+/* Options of sharplight_model_score_spans(). Initialize with SHARPLIGHT_SPAN_SCORING_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_span_scoring_options {
+    uint32_t struct_size; /* sizeof(sharplight_span_scoring_options) */
+    uint32_t flags;       /* SHARPLIGHT_SPANS_* */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+} sharplight_span_scoring_options;
+
+#define SHARPLIGHT_SPAN_SCORING_OPTIONS_INIT { (uint32_t)sizeof(sharplight_span_scoring_options), 0, NULL }
+
+/* The result of sharplight_model_score_spans(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_span_scoring_result {
+    uint32_t struct_size;
+    uint32_t question_count;
+    size_t option_count;               /* one entry per option segment, in prompt order */
+    double total_ms;                   /* the whole call */
+    const float *scores;               /* option_count raw scores (logits) */
+    const float *probabilities;        /* option_count: softmax of the scores over the options of each question */
+    const int32_t *option_questions;   /* option_count: the question (0-based, in prompt order) each option belongs to */
+    const int32_t *best_options;       /* question_count: the best option of each question (index into the option arrays) */
+    int32_t token_count;               /* tokens of the prompt */
+    uint32_t reserved;
+} sharplight_span_scoring_result;
+
+/*
+ * Scores the options of one prompt in one forward pass on a loaded decision model (created with task "span-scoring";
+ * SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). An option belongs to
+ * the last question before it, or to the first question after it when it comes before any question. A question or option segment must
+ * not be empty, and every question needs an option (else SHARPLIGHT_ERROR_INVALID_ARGUMENT). Calls of several threads are served one after
+ * the other. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_score_spans(sharplight_model *model, const sharplight_prompt_segment *segments,
+                                                                              size_t segment_count, const sharplight_span_scoring_options *options,
+                                                                              sharplight_span_scoring_result **result, char **error);
+
+/* ---- Time series forecasting (docs/c-api.md, "Time series") ------------------------------------------------------------- */
+
+/* One series: `length` values at a regular interval, oldest first; NAN = a missing value. */
+typedef struct sharplight_series {
+    const float *values;
+    size_t length;
+} sharplight_series;
+
+/* A covariate of a joint forecast (models that take covariates: Chronos-2, Moirai): a related series that is not forecast itself, with its
+   history and, for known-future covariates (a promotion calendar, a weather forecast), its values over the horizon. */
+typedef struct sharplight_covariate {
+    const char *name;        /* NULL = "covariate_<i>" */
+    const float *history;    /* as long as the series' histories and aligned with them; NAN = missing */
+    size_t history_length;
+    const float *future;     /* one value per forecast step (NAN = unknown); NULL for a past-only covariate */
+    size_t future_length;
+} sharplight_covariate;
+
+/* Flags of sharplight_forecast_options. */
+enum {
+    SHARPLIGHT_FORECAST_SEED = 1u,      /* `seed` is set: sampling models (Chronos T5) are reproducible */
+    SHARPLIGHT_FORECAST_AUTO_PATCH = 2u, /* models with several patch sizes (Moirai 1.x) pick the one of the lowest validation loss */
+    /* The series are the targets of one multivariate forecast (aligned, of one length) that see each other (models with joint forecasting:
+       Chronos-2, Moirai; SHARPLIGHT_ERROR_INVALID_ARGUMENT otherwise). Implied by covariates. Without it every series is forecast on its own. */
+    SHARPLIGHT_FORECAST_JOINT = 4u
+};
+
+/* Options of sharplight_model_forecast(). Initialize with SHARPLIGHT_FORECAST_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_forecast_options {
+    uint32_t struct_size;   /* sizeof(sharplight_forecast_options) */
+    uint32_t flags;         /* SHARPLIGHT_FORECAST_* */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    const float *quantile_levels;          /* levels in (0, 1); NULL = the model's own */
+    size_t quantile_level_count;
+    const sharplight_covariate *covariates; /* of the joint forecast; NULL = none */
+    size_t covariate_count;
+    uint64_t seed;          /* with SHARPLIGHT_FORECAST_SEED */
+    int32_t horizon;        /* steps to forecast; 0 = the model's default */
+    int32_t samples;        /* sample paths of sampling models; 0 = the model's default */
+    float temperature;      /* sampling temperature of sampling models (> 0); 0 = the model's default */
+    int32_t top_k;          /* sampling models: 0 = the model's default */
+    int32_t patch_size;     /* models with several patch sizes; 0 = the model's default (see SHARPLIGHT_FORECAST_AUTO_PATCH) */
+    uint32_t reserved;      /* 0 */
+} sharplight_forecast_options;
+
+#define SHARPLIGHT_FORECAST_OPTIONS_INIT \
+    { (uint32_t)sizeof(sharplight_forecast_options), 0, NULL, NULL, 0, NULL, 0, 0, 0, 0, 0.0f, 0, 0, 0 }
+
+/* The forecast of one series. Read only fields below struct_size. */
+typedef struct sharplight_forecast {
+    uint32_t struct_size;
+    uint32_t horizon;                /* forecast steps */
+    size_t quantile_count;
+    const float *quantile_levels;    /* quantile_count levels, ascending */
+    const float *quantiles;          /* quantile_count * horizon: level q's forecast starts at quantiles + q * horizon */
+    const float *mean;               /* horizon: the point forecast (the median for quantile models) */
+} sharplight_forecast;
+
+/* The result of sharplight_model_forecast(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_forecast_result {
+    uint32_t struct_size;
+    uint32_t forecast_size; /* stride of `forecasts`: use sharplight_forecast_at(), never plain indexing */
+    size_t count;           /* one per series, in order */
+    double total_ms;        /* the whole call */
+    const sharplight_forecast *forecasts;
+} sharplight_forecast_result;
+
+static inline const sharplight_forecast *sharplight_forecast_at(const sharplight_forecast_result *result, size_t index) {
+    return (const sharplight_forecast *)((const char *)result->forecasts + index * result->forecast_size);
+}
+
+/*
+ * Forecasts `count` series on a loaded time series model (Chronos, Chronos-Bolt, Chronos-2, TimesFM, Moirai; created with task
+ * "time-series"; SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). The
+ * series are independent and need not be aligned (batched per model pass where the model can), unless SHARPLIGHT_FORECAST_JOINT or covariates
+ * make them one multivariate forecast. Any number of threads may call it at once. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_forecast(sharplight_model *model, const sharplight_series *series, size_t count,
+                                                                           const sharplight_forecast_options *options,
+                                                                           sharplight_forecast_result **result, char **error);
 
 #ifdef __cplusplus
 }

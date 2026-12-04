@@ -688,7 +688,13 @@ GGUF and `.slm` only: models of other formats run once converted to `.slm` (`sha
 | `image-classification`, `image-embedding`, `object-detection`, `depth-estimation`, `image-segmentation`, `image-segmentation-semantic`, `ocr`, `image-upscaling` | `IImageClassifier`, `IImageEmbedder`, `IObjectDetector`, `IDepthEstimator`, `IPromptableSegmenter`, `ISemanticSegmenter`, `ITextRecognizer`, `IImageUpscaler` | loads | #1487 |
 | `image-generation`, `video-generation`, `video-enhancement`, `3d-generation` | `IImageGenerator`, `IVideoGenerator`, `IVideoEnhancer`, `IMeshGenerator` | loads | #1488 |
 | `voice-activity`, `audio-embedding`, `audio-separation`, `audio-codec`, `music-generation`, `audio-generation` | `IVoiceActivityDetector`, `IAudioEmbedder`, `IAudioSeparator`, `IAudioCodec`, `IMusicGenerator`, `IAudioGenerator` | loads | #1489 |
-| `multi-vector-embedding`, `sparse-embedding`, `zero-shot-classification`, `token-classification`, `entity-extraction`, `span-scoring`, `time-series` | `IMultiVectorEmbedder`, `ISparseEmbedder`, `IZeroShotTextClassifier`, `ITokenClassifier`, `IEntityExtractor`, `ISpanScorer`, `ITimeSeriesForecaster` | loads | #1490 |
+| `multi-vector-embedding` | `IMultiVectorEmbedder` | `sharplight_model_embed_multi_vector` | done |
+| `sparse-embedding` | `ISparseEmbedder` | `sharplight_model_embed_sparse` | done |
+| `zero-shot-classification` | `IZeroShotTextClassifier` | `sharplight_model_classify_zero_shot` | done |
+| `token-classification` | `ITokenClassifier` | `sharplight_model_classify_tokens` | done |
+| `entity-extraction` | `IEntityExtractor` | `sharplight_model_extract_entities` | done |
+| `span-scoring` | `ISpanScorer` | `sharplight_model_score_spans` | done; prompts with images, typed decisions: #1497 |
+| `time-series` | `ITimeSeriesForecaster` | `sharplight_model_forecast` | done |
 | `speech-to-speech` | `ISpeechConversation` | loads | #1492 |
 
 All task functions block until their result is complete, hold the model for the call (an unload waits `drain_ms` for it, then cuts
@@ -762,6 +768,119 @@ sharplight_free(result);
 Measured by the smoke test on the Mac mini (M6, CPU, 2026-12-04): Qwen3-0.6B Q8_0 as `text-embedding` embeds three sentences (22
 tokens, 1024 dimensions) in 25 ms (cosine of the two cat sentences 0.94, cat vs stocks 0.70); as `text-reranking` it scores two
 documents in 129 ms (0.999 vs 0.794); Qwen3-TTS 0.6B CustomVoice f32 speaks a 3 s sentence in 6.2 s (voice aiden), streamed in 2 pieces.
+
+## Multi-vector and sparse embeddings
+
+`task = "multi-vector-embedding"` (ColBERT: answerai-colbert-small, colbertv2.0, GTE-ModernColBERT as `.slm`) embeds each text as one
+vector per token (`IMultiVectorEmbedder`); `task = "sparse-embedding"` (SPLADE) as (vocabulary id, weight) pairs (`ISparseEmbedder`).
+Both take `SHARPLIGHT_EMBED_QUERY` / `SHARPLIGHT_EMBED_DOCUMENT` (ColBERT: query / document markers and lengths) and
+`SHARPLIGHT_EMBED_NO_TRUNCATE` in their own options struct; the sparse one also `max_entries` (the n largest weights per text). Both
+results put every text's rows into one array, with `count + 1` offsets:
+
+```c
+sharplight_multi_vector_result *mv;
+sharplight_model_embed_multi_vector(colbert, texts, 2, NULL, &mv, &error);
+for (size_t row = mv->offsets[1]; row < mv->offsets[2]; row++) {     /* the rows of text 1 */
+    const float *vector = mv->vectors + row * mv->dimensions;         /* token id: mv->token_ids[row] (-1 when unknown) */
+}
+sharplight_sparse_embedding_result *sp;
+sharplight_model_embed_sparse(splade, texts, 2, NULL, &sp, &error);
+for (size_t k = sp->offsets[0]; k < sp->offsets[1]; k++) {           /* text 0; indices ascending */
+    printf("%d %.3f\n", sp->indices[k], sp->weights[k]);
+}
+```
+
+Score a query against a document with MaxSim (ColBERT: per query row the best dot product with any document row, summed) or the dot
+product over shared indices (SPLADE).
+
+## Zero-shot classification
+
+`task = "zero-shot-classification"` (an NLI model: DeBERTa-v3 MNLI, BART-MNLI) classifies texts into labels of the caller's choosing
+(`IZeroShotTextClassifier`): `sharplight_model_classify_zero_shot(model, texts, count, labels, label_count, options, &result, &error)`.
+The result is a `sharplight_classification_result` as from `sharplight_model_classify_text`: per text every candidate label, best
+first, `index` its position in `labels`. Options: `hypothesis_template` (`"{}"` stands for the label; default `"This example is {}."`),
+`SHARPLIGHT_ZERO_SHOT_MULTI_LABEL` (each label on its own: entailment vs contradiction, instead of a softmax over the labels),
+`SHARPLIGHT_ZERO_SHOT_NO_TRUNCATE`.
+
+## Entities
+
+Token classification and entity extraction share one result: per text a list of `sharplight_entity` (label, score, covered `text`, and
+`start` / `end` as **UTF-8 byte offsets** into the input, so `memcmp(input + e->start, e->text, e->end - e->start) == 0`):
+
+```c
+for (size_t i = 0; i < result->text_count; i++) {
+    const sharplight_text_entities *text = sharplight_entities_at(result, i);
+    for (size_t j = 0; j < text->entity_count; j++) {
+        const sharplight_entity *e = sharplight_entity_at(text, j);
+        printf("%.*s %s %.2f\n", (int)(e->end - e->start), texts[i] + e->start, e->label, e->score);
+    }
+}
+```
+
+- **Token classification**: `task = "token-classification"` (NER / POS BERT-likes; `ITokenClassifier`):
+  `sharplight_model_classify_tokens(model, texts, count, options, &result, &error)`. `aggregation` merges tokens into entities as
+  transformers' pipeline does (`SHARPLIGHT_AGGREGATION_SIMPLE` by default; `_NONE` gives one entry per token with its tag and
+  `token_index`; `_FIRST` / `_AVERAGE` / `_MAX` decide per word). `ignore_labels` leaves labels out (NULL = `"O"`; non-NULL with
+  `ignore_label_count` 0 keeps everything).
+- **Entity extraction**: `task = "entity-extraction"` (GLiNER, uni- and bi-encoder; `IEntityExtractor`) finds entities of types the
+  caller names: `sharplight_model_extract_entities(model, texts, count, labels, label_count, options, &result, &error)`. `threshold`
+  (default 0.5), `SHARPLIGHT_ENTITIES_NESTED` (spans inside kept spans allowed), `SHARPLIGHT_ENTITIES_MULTI_LABEL`. `token_index` is -1
+  (spans are words). More types than the model takes at once is `INVALID_ARGUMENT`.
+
+## Span scoring
+
+`task = "span-scoring"` (decision models: Clef, vLLM Decision 2.0; `ISpanScorer`) scores the options of a prompt that holds questions
+and their options in one forward pass, like `POST /v1/score_spans`. The prompt is a list of `sharplight_prompt_segment`s in the model's
+prompt format, each tokenized on its own; `role` marks question and option spans (an option belongs to the last question before it, or
+to the first one after it when it comes first, as in Decision 2.0's format) and `kind` the question's kind (choice, binary, score):
+
+```c
+sharplight_prompt_segment prompt[] = {
+    {"Context:\nThe app crashes on start.\n\nQuestion:\nWhich team?\nOptions:", SHARPLIGHT_SEGMENT_TEXT, 0},
+    {"\n<option>\n", SHARPLIGHT_SEGMENT_TEXT, 0}, {"mobile\n</option>", SHARPLIGHT_SEGMENT_OPTION, 0},
+    {"\n<option>\n", SHARPLIGHT_SEGMENT_TEXT, 0}, {"billing\n</option>", SHARPLIGHT_SEGMENT_OPTION, 0},
+    {"\n\nDecision:", SHARPLIGHT_SEGMENT_QUESTION, SHARPLIGHT_QUESTION_CHOICE}};
+sharplight_span_scoring_result *result;
+sharplight_model_score_spans(model, prompt, 6, NULL, &result, &error);
+int best = result->best_options[0];          /* index into scores / probabilities / option_questions */
+```
+
+The result holds per option its raw `scores`, `probabilities` (softmax over the options of its question) and `option_questions`, per
+question `best_options`, and the prompt's `token_count`. `SHARPLIGHT_SPANS_NO_SPECIAL_TOKENS` keeps special-token text plain. Prompts
+with images (Clef-Flash with its vision tower) and the typed decision API (`DecisionApi`, `/v1/decide`) are not in the C API yet (#1497).
+
+## Time series
+
+`task = "time-series"` (Chronos, Chronos-Bolt, Chronos-2, TimesFM, Moirai as `.slm`; `ITimeSeriesForecaster`) forecasts series:
+`sharplight_model_forecast(model, series, count, options, &result, &error)`. A `sharplight_series` is `length` floats at a regular
+interval, oldest first (`NAN` = missing). The series are independent by default (they need not be aligned; batched per model pass where
+the model can, as `ForecastSeriesBatchAsync`); `SHARPLIGHT_FORECAST_JOINT` or `covariates` make them the targets of one multivariate
+forecast (aligned, models with joint forecasting such as Chronos-2 and Moirai, else `MODEL_UNSUPPORTED`).
+
+```c
+float history[96] = {...};
+sharplight_series series = {history, 96};
+sharplight_forecast_options options = SHARPLIGHT_FORECAST_OPTIONS_INIT;
+options.horizon = 24;                         /* 0 = the model's default */
+float levels[] = {0.1f, 0.5f, 0.9f};          /* NULL = the model's own */
+options.quantile_levels = levels;
+options.quantile_level_count = 3;
+sharplight_forecast_result *result;
+sharplight_model_forecast(model, &series, 1, &options, &result, &error);
+const sharplight_forecast *f = sharplight_forecast_at(result, 0);
+/* f->mean[t]; quantile q at step t: f->quantiles[q * f->horizon + t], its level f->quantile_levels[q] */
+```
+
+Other options: `samples` / `temperature` / `top_k` / `seed` with `SHARPLIGHT_FORECAST_SEED` (sampling models: Chronos T5),
+`patch_size` or `SHARPLIGHT_FORECAST_AUTO_PATCH` (Moirai 1.x), `covariates` (`sharplight_covariate`: a name, the history aligned with
+the targets and, for known-future covariates, one value per forecast step). The series carry no timestamps or frequency: the models
+read the values only.
+
+Measured by the smoke test on fedora-ws (Ryzen 9 7950X, CPU, 2026-12-04; `.slm` converted with `sharplight-convert`):
+answerai-colbert-small-v1 embeds three sentences (29 rows of 96) in 217 ms, MaxSim(query, answer) 8.74 vs 7.81 for an unrelated text;
+splade-ettin-encoder-17m 48 ms (dot 220 vs 149); DeBERTa-v3-base-mnli-fever-anli picks "sports" (0.997) and "economy" (0.891);
+wikineural-multilingual-ner and gliner_small-v2.1 find Angela Merkel, Emmanuel Macron and Paris at the right byte offsets after a
+multi-byte "Café" (69 / 33 ms); chronos-bolt-tiny forecasts two series (12 steps, 3 quantiles) in 41 ms.
 
 ## Adding to the API
 
