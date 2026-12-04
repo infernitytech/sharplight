@@ -763,7 +763,7 @@ GGUF and `.slm` only: models of other formats run once converted to `.slm` (`sha
 | `speech-synthesis` | `ISpeechSynthesizer` | `sharplight_model_synthesize_speech` | done; voice list query: #1494 |
 | `image-classification`, `image-embedding`, `object-detection`, `depth-estimation`, `image-segmentation`, `image-segmentation-semantic`, `ocr`, `image-upscaling` | `IImageClassifier`, `IImageEmbedder`, `IObjectDetector`, `IDepthEstimator`, `IPromptableSegmenter`, `ISemanticSegmenter`, `ITextRecognizer`, `IImageUpscaler` | loads | #1487 |
 | `image-generation`, `video-generation`, `video-enhancement`, `3d-generation` | `IImageGenerator`, `IVideoGenerator`, `IVideoEnhancer`, `IMeshGenerator` | `sharplight_model_generate_image`, `sharplight_model_generate_video`, `sharplight_model_enhance_video`, `sharplight_model_generate_mesh` (+ `_get_*_info`) | done (#1488) |
-| `voice-activity`, `audio-embedding`, `audio-separation`, `audio-codec`, `music-generation`, `audio-generation` | `IVoiceActivityDetector`, `IAudioEmbedder`, `IAudioSeparator`, `IAudioCodec`, `IMusicGenerator`, `IAudioGenerator` | loads | #1489 |
+| `voice-activity`, `audio-embedding`, `audio-separation`, `audio-codec`, `music-generation`, `audio-generation` | `IVoiceActivityDetector`, `IAudioEmbedder`, `IAudioSeparator`, `IAudioCodec`, `IMusicGenerator`, `IAudioGenerator` | `sharplight_model_detect_voice`, `_embed_audio`, `_embed_audio_text`, `_classify_audio`, `_separate_audio`, `_encode_audio`, `_decode_audio`, `_generate_music`, `_generate_audio` ("Audio tasks") | done; one request at a time per model |
 | `multi-vector-embedding` | `IMultiVectorEmbedder` | `sharplight_model_embed_multi_vector` | done |
 | `sparse-embedding` | `ISparseEmbedder` | `sharplight_model_embed_sparse` | done |
 | `zero-shot-classification` | `IZeroShotTextClassifier` | `sharplight_model_classify_zero_shot` | done |
@@ -1065,6 +1065,87 @@ answerai-colbert-small-v1 embeds three sentences (29 rows of 96) in 217 ms, MaxS
 splade-ettin-encoder-17m 48 ms (dot 220 vs 149); DeBERTa-v3-base-mnli-fever-anli picks "sports" (0.997) and "economy" (0.891);
 wikineural-multilingual-ner and gliner_small-v2.1 find Angela Merkel, Emmanuel Macron and Paris at the right byte offsets after a
 multi-byte "Café" (69 / 33 ms); chronos-bolt-tiny forecasts two series (12 steps, 3 quantiles) in 41 ms.
+
+## Audio tasks
+
+The audio task kinds (#1489) are models created with their task (`sharplight_model_options.task`) and loaded like any other; each answers
+only its own functions (`MODEL_UNSUPPORTED` otherwise). Audio input is a whole recording as for `sharplight_model_transcribe`:
+`frames` frames of `channels` interleaved floats at `sample_rate` Hz (1000..768000, 1..64 channels; copied, converted to the model's
+rate and channels; empty is `INVALID_ARGUMENT`). Audio output is a `sharplight_audio_result` (interleaved floats, `sample_rate`,
+`channels`, `frames`, `duration_ms`, `total_ms`, and for generation the `seed` used). Every result is one allocation, released with one
+`sharplight_free`; arrays of structs lie `*_size` bytes apart and are read through the `*_at` helpers. These clients run one request at a
+time per model: calls from several threads wait for each other (load the model twice for parallel work). `cancellation` stops a request
+between steps / segments with `CANCELLED` and no result. Progress (`sharplight_audio_progress`: `step` / `total_steps`, `fraction`,
+`elapsed_ms`) and preview audio (`sharplight_audio_chunk`, the speech synthesis callback type) come on the calling thread, one call at a
+time, never after the function returned; a callback may cancel.
+
+| Task | Models (as `.slm`) | Functions |
+| --- | --- | --- |
+| `voice-activity` | Silero VAD | `sharplight_model_detect_voice` |
+| `audio-embedding` | CLAP | `sharplight_model_embed_audio`, `sharplight_model_embed_audio_text`, `sharplight_model_classify_audio` |
+| `audio-separation` | Demucs (htdemucs, _ft, _6s) | `sharplight_model_separate_audio` (progress) |
+| `audio-codec` | EnCodec, DAC, Mimi, SNAC | `sharplight_model_encode_audio`, `sharplight_model_decode_audio` |
+| `music-generation` | MusicGen (incl. melody, stereo) | `sharplight_model_generate_music` (progress, preview audio) |
+| `audio-generation` | Stable Audio Open / 3, ACE-Step | `sharplight_model_generate_audio` (progress per step) |
+
+The native library registers only the GGUF and `.slm` importers: convert Hugging Face / ONNX checkpoints with `sharplight-convert convert`
+first (samples/Sharplight.Convert).
+
+```c
+/* Voice activity: segments plus the per-frame probabilities. */
+sharplight_vad_result *vad;
+sharplight_model_detect_voice(vad_model, samples, frames, 48000, 2, NULL, &vad, &error);
+for (size_t i = 0; i < vad->segment_count; i++) {
+    const sharplight_voice_segment *s = sharplight_voice_segment_at(vad, i);
+    printf("speech %.0f-%.0f ms (p %.2f)\n", s->start_ms, s->end_ms, s->probability);
+}
+sharplight_free(vad);
+
+/* Codec round trip: the encode result is also the decode input. */
+sharplight_audio_codes *codes;
+sharplight_model_encode_audio(codec, samples, frames, 24000, 1, NULL, &codes, &error);
+sharplight_audio_result *audio;
+sharplight_model_decode_audio(codec, codes, NULL, &audio, &error);
+sharplight_free(codes);
+sharplight_free(audio);
+
+/* Music with progress. */
+sharplight_music_options music = SHARPLIGHT_MUSIC_OPTIONS_INIT;
+music.duration_ms = 8000;
+music.on_progress = on_progress; /* (user_data, const sharplight_audio_progress *) */
+sharplight_model_generate_music(musicgen, "calm lo-fi piano", &music, &audio, &error);
+```
+
+- **Voice activity** (`IVoiceActivityDetector`): `sharplight_vad_options` maps `VoiceActivityDetectionOptions` (`threshold` 0.5,
+  `negative_threshold`, `min_speech_ms` 250, `max_speech_ms` unlimited, `min_silence_ms` 100, `speech_pad_ms` 30; 0 = default,
+  `SHARPLIGHT_VAD_NO_PAD` for no padding, `SHARPLIGHT_VAD_SPLIT_AT_LAST`). Segments carry `start_ms` / `end_ms`, `start_frame` /
+  `end_frame` in frames of the input and the mean `probability` of their frames; the result also holds every frame's probability
+  (`frame_ms` apart). The model analyzes the recording once. There is no streaming form yet (the .NET client has none).
+- **Audio embeddings** (`IAudioEmbedder`): `sharplight_model_embed_audio` returns a `sharplight_embedding_result` with one row (no
+  tokens); `sharplight_model_embed_audio_text` embeds captions into the same space (one row per text), so cosine similarity compares them.
+  `long_audio` picks what happens beyond the model's clip (`SHARPLIGHT_LONG_AUDIO_FIRST` / `_AVERAGE` / `_FUSION`);
+  `SHARPLIGHT_AUDIO_EMBED_NO_NORMALIZE` keeps the raw length. `sharplight_model_classify_audio` is zero-shot tagging against the call's
+  labels: `sharplight_audio_classification_result` with `sharplight_label_score`s best first (`index` = position in the call's labels,
+  `score` = softmax over them, `logit` = scaled similarity), `top_k` 0 = all.
+- **Separation** (`IAudioSeparator`): stems (`name`, audio at the model's rate and channels, as long as the mixture) in the model's
+  order; `on_progress` gets the `fraction` after every segment (`step` 0); `SHARPLIGHT_SEPARATION_OVERLAP` sets `overlap` (0..<1, default
+  0.25).
+- **Codecs** (`IAudioCodec`): `sharplight_audio_codes` holds the codes codebook-major (`codes[codebook * frames + frame]`), the per-chunk
+  `scales` of normalizing codecs (EnCodec 48 kHz) and the codec's shape (`sample_rate`, `channels`, `frame_rate`, `codebook_count`,
+  `codebook_size`). `codebooks` in the options sets the bit rate of an encode (0 = the codec's default). A decode takes the struct as the
+  encode returned it, or one the host filled (`struct_size`, `codebooks`, `frames`, `codes`, optionally `scales`); codes outside
+  `[0, codebook_size)` or more codebooks than the codec has are `INVALID_ARGUMENT`.
+- **Music generation** (`IMusicGenerator`): `duration_ms` (0 = 10 s or the model's longest when shorter; longer is `INVALID_ARGUMENT`), `guidance_scale`, `temperature`,
+  `top_k` (-1 = every code), `top_p`, `SHARPLIGHT_MUSIC_GREEDY`, `SHARPLIGHT_MUSIC_SEED`, and a reference melody (`melody_*`, melody models).
+  `on_progress` reports with each streamed update (`step` = code frames generated, a few reports per request); `on_audio` gets preview pieces decoded in windows while it runs (they differ slightly
+  from the result at the window borders; the result is decoded at once). With either callback the streaming call runs.
+- **Audio generation** (`IAudioGenerator`): `negative_prompt`, `lyrics` + `language` (models that sing), `duration_ms` (as for music), `steps`,
+  `guidance_scale`, `shift` and `SHARPLIGHT_AUDIO_GENERATION_SEED`; 0 / NULL = the model's default. `on_progress` reports every denoising
+  step. The latent diffusion models produce no previews.
+
+Measured by the smoke test on fedora-ws (Ryzen 9 7950X, CPU) on jfk.wav (11 s): Silero VAD 21 ms (5 segments, 344 frames of 32 ms),
+CLAP (htsat-unfused) audio embedding 0.43 s, htdemucs separation 2.5 s (4 stems), EnCodec 24 kHz encode 0.45 s (8 codebooks x 825 frames)
+and decode 0.28 s; MusicGen small 2 s of music in 17 s.
 
 ## Adding to the API
 

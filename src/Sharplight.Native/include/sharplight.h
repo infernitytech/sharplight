@@ -228,8 +228,9 @@ typedef struct sharplight_model_options {
        "speech-synthesis" (sharplight_model_synthesize_speech); "multi-vector-embedding" (sharplight_model_embed_multi_vector);
        "sparse-embedding" (sharplight_model_embed_sparse); "zero-shot-classification" (sharplight_model_classify_zero_shot);
        "token-classification" (sharplight_model_classify_tokens); "entity-extraction" (sharplight_model_extract_entities); "span-scoring"
-       (sharplight_model_score_spans); "time-series" (sharplight_model_forecast). Every other task kind of the engine (docs/c-api.md,
-       "Tasks") loads, plans and prepares too; its request functions follow. */
+       (sharplight_model_score_spans); "time-series" (sharplight_model_forecast); "voice-activity", "audio-embedding",
+       "audio-separation", "audio-codec", "music-generation", "audio-generation" (docs/c-api.md, "Audio tasks"). Every other task kind
+       of the engine (docs/c-api.md, "Tasks") loads, plans and prepares too; its request functions follow. */
     const char *task;
     const char *device;     /* a device selection (see sharplight_engine_select_device); NULL = "auto" */
     const char *kv_type;    /* KV cache type: "f16", "bf16", "q8_0", ...; NULL = the model's default */
@@ -1872,6 +1873,362 @@ static inline const sharplight_forecast *sharplight_forecast_at(const sharplight
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_forecast(sharplight_model *model, const sharplight_series *series, size_t count,
                                                                            const sharplight_forecast_options *options,
                                                                            sharplight_forecast_result **result, char **error);
+
+/* ---- Audio tasks (docs/c-api.md, "Audio tasks", #1489) --------------------------------------------------------------------- */
+
+/*
+ * Audio in: `frames` frames of `channels` interleaved float samples (-1..1) at `sample_rate` Hz, copied before the call works on them, as
+ * sharplight_model_transcribe() takes them; every model converts to its own rate and channels. Audio out: a sharplight_audio_result.
+ */
+
+/* Progress of a long audio request (separation, generation). Valid during the callback only. */
+typedef struct sharplight_audio_progress {
+    uint32_t struct_size;
+    uint32_t reserved;
+    uint64_t step;        /* units done: denoising steps, generated code frames, separated segments (0 when the task reports only a fraction) */
+    uint64_t total_steps; /* units of the request; 0 = unknown */
+    double fraction;      /* 0..1 */
+    double elapsed_ms;    /* since the call started */
+} sharplight_audio_progress;
+
+/*
+ * Receives the progress of a request. Called on the thread that called the request function, one call at a time, never after it returned.
+ * It may call sharplight_cancellation_cancel() and the functions callbacks may call (see the top of this header).
+ */
+typedef void(SHARPLIGHT_CALL *sharplight_audio_progress_callback)(void *user_data, const sharplight_audio_progress *progress);
+
+/* Audio a task produced; one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_audio_result {
+    uint32_t struct_size;
+    uint32_t channels;
+    size_t frames;          /* frames of `channels` interleaved float samples (-1..1) */
+    double duration_ms;     /* length of the audio */
+    double total_ms;        /* the whole call */
+    const float *samples;   /* NULL when there is no audio */
+    uint32_t sample_rate;
+    uint32_t reserved;
+    uint64_t seed;          /* generation: the seed the noise or sampling was drawn from (the requested one, or the one picked); else 0 */
+} sharplight_audio_result;
+
+/* -- Voice activity ("voice-activity": Silero VAD, ...) -- */
+
+/* Flags of sharplight_vad_options. */
+enum {
+    SHARPLIGHT_VAD_NO_PAD = 1u,       /* no padding around segments (speech_pad_ms 0 would mean the default) */
+    SHARPLIGHT_VAD_SPLIT_AT_LAST = 2u /* split an overlong segment at its last silence instead of its longest one */
+};
+
+/* Options of sharplight_model_detect_voice(). Initialize with SHARPLIGHT_VAD_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_vad_options {
+    uint32_t struct_size;   /* sizeof(sharplight_vad_options) */
+    uint32_t flags;         /* SHARPLIGHT_VAD_* */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    float threshold;          /* a frame is speech at this probability or more, 0..1; 0 = 0.5 */
+    float negative_threshold; /* inside speech, a frame below this is silence; 0 = max(threshold - 0.15, 0.01) */
+    uint32_t min_speech_ms;   /* shorter segments are dropped; 0 = 250 */
+    uint32_t max_speech_ms;   /* longer segments are split (at a silence when there is one); 0 = unlimited */
+    uint32_t min_silence_ms;  /* silence this long ends a segment; 0 = 100 */
+    uint32_t speech_pad_ms;   /* every segment grows by this on both sides; 0 = 30 (SHARPLIGHT_VAD_NO_PAD for none) */
+} sharplight_vad_options;
+
+#define SHARPLIGHT_VAD_OPTIONS_INIT { (uint32_t)sizeof(sharplight_vad_options), 0, NULL, 0.0f, 0.0f, 0, 0, 0, 0 }
+
+/* One stretch of speech. Read only fields below struct_size. */
+typedef struct sharplight_voice_segment {
+    uint32_t struct_size;
+    float probability;    /* the mean speech probability of the segment's frames */
+    double start_ms;
+    double end_ms;
+    uint64_t start_frame; /* the first frame of the segment, in frames of the input audio */
+    uint64_t end_frame;   /* the frame after its last one */
+} sharplight_voice_segment;
+
+/* The result of sharplight_model_detect_voice(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_vad_result {
+    uint32_t struct_size;
+    uint32_t segment_size;  /* stride of `segments`: use sharplight_voice_segment_at(), never plain indexing */
+    size_t segment_count;   /* in time order */
+    const sharplight_voice_segment *segments; /* NULL when there is no speech */
+    size_t probability_count;   /* the model's frames */
+    const float *probabilities; /* the speech probability of every frame; frame i covers [i * frame_ms, (i + 1) * frame_ms) */
+    double frame_ms;
+    double duration_ms;     /* length of the input audio */
+    double total_ms;        /* the whole call */
+} sharplight_vad_result;
+
+static inline const sharplight_voice_segment *sharplight_voice_segment_at(const sharplight_vad_result *result, size_t index) {
+    return (const sharplight_voice_segment *)((const char *)result->segments + index * result->segment_size);
+}
+
+/*
+ * Finds the speech in a recording on a loaded voice activity model (created with task "voice-activity"; SHARPLIGHT_ERROR_INVALID_STATE when
+ * it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). Blocks until the whole recording is analyzed. A detector
+ * runs one request at a time (calls of several threads wait for each other). `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_detect_voice(sharplight_model *model, const float *samples, size_t frames,
+                                                                               uint32_t sample_rate, uint32_t channels,
+                                                                               const sharplight_vad_options *options,
+                                                                               sharplight_vad_result **result, char **error);
+
+/* -- Audio embeddings and zero-shot audio classification ("audio-embedding": CLAP) -- */
+
+/* What a model of fixed-length clips (CLAP: 10 s) does with longer audio. */
+enum {
+    SHARPLIGHT_LONG_AUDIO_FIRST = 0,   /* only the first clip */
+    SHARPLIGHT_LONG_AUDIO_AVERAGE = 1, /* every clip, the embeddings averaged */
+    SHARPLIGHT_LONG_AUDIO_FUSION = 2   /* the whole recording through the model's feature fusion (fused CLAP models; others: the first clip) */
+};
+
+/* Flags of sharplight_audio_embedding_options. */
+enum {
+    SHARPLIGHT_AUDIO_EMBED_NO_NORMALIZE = 1u /* keep the embeddings' length (they are scaled to unit length by default) */
+};
+
+/* Options of sharplight_model_embed_audio() and sharplight_model_embed_audio_text(). Initialize with SHARPLIGHT_AUDIO_EMBEDDING_OPTIONS_INIT. */
+typedef struct sharplight_audio_embedding_options {
+    uint32_t struct_size;   /* sizeof(sharplight_audio_embedding_options) */
+    uint32_t flags;         /* SHARPLIGHT_AUDIO_EMBED_* */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    int32_t long_audio;     /* SHARPLIGHT_LONG_AUDIO_* (audio only) */
+    uint32_t reserved;      /* 0 */
+} sharplight_audio_embedding_options;
+
+#define SHARPLIGHT_AUDIO_EMBEDDING_OPTIONS_INIT { (uint32_t)sizeof(sharplight_audio_embedding_options), 0, NULL, 0, 0 }
+
+/*
+ * Embeds a recording on a loaded audio embedding model (created with task "audio-embedding"): a sharplight_embedding_result with count 1 and
+ * no tokens. Blocks until it is computed; calls of several threads wait for each other. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_embed_audio(sharplight_model *model, const float *samples, size_t frames,
+                                                                              uint32_t sample_rate, uint32_t channels,
+                                                                              const sharplight_audio_embedding_options *options,
+                                                                              sharplight_embedding_result **result, char **error);
+
+/*
+ * Embeds `count` texts (UTF-8 captions, "the sound of a dog barking") into the audio embedding space of a loaded audio embedding model, so
+ * they compare with sharplight_model_embed_audio()'s vectors: one embedding per text, in order. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_embed_audio_text(sharplight_model *model, const char *const *texts, size_t count,
+                                                                                   const sharplight_audio_embedding_options *options,
+                                                                                   sharplight_embedding_result **result, char **error);
+
+/* Options of sharplight_model_classify_audio(). Initialize with SHARPLIGHT_AUDIO_CLASSIFICATION_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_audio_classification_options {
+    uint32_t struct_size;   /* sizeof(sharplight_audio_classification_options) */
+    uint32_t flags;         /* 0 */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    int32_t top_k;          /* the best k labels; 0 = every label */
+    int32_t long_audio;     /* SHARPLIGHT_LONG_AUDIO_* */
+} sharplight_audio_classification_options;
+
+#define SHARPLIGHT_AUDIO_CLASSIFICATION_OPTIONS_INIT { (uint32_t)sizeof(sharplight_audio_classification_options), 0, NULL, 0, 0 }
+
+/* The result of sharplight_model_classify_audio(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_audio_classification_result {
+    uint32_t struct_size;
+    uint32_t label_size;    /* stride of `labels`: use sharplight_audio_label_at(), never plain indexing */
+    size_t label_count;
+    const sharplight_label_score *labels; /* best first; `index` is the label's position in the call's labels, `logit` the scaled similarity */
+    double total_ms;        /* the whole call */
+} sharplight_audio_classification_result;
+
+static inline const sharplight_label_score *sharplight_audio_label_at(const sharplight_audio_classification_result *result, size_t index) {
+    return (const sharplight_label_score *)((const char *)result->labels + index * result->label_size);
+}
+
+/*
+ * Scores a recording against `label_count` candidate labels (UTF-8 class prompts, e.g. "a dog barking") on a loaded audio embedding model
+ * (zero-shot audio tagging; scores are the softmax over the labels). `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_classify_audio(sharplight_model *model, const float *samples, size_t frames,
+                                                                                 uint32_t sample_rate, uint32_t channels,
+                                                                                 const char *const *labels, size_t label_count,
+                                                                                 const sharplight_audio_classification_options *options,
+                                                                                 sharplight_audio_classification_result **result, char **error);
+
+/* -- Source separation ("audio-separation": Demucs) -- */
+
+/* Flags of sharplight_separation_options. */
+enum {
+    SHARPLIGHT_SEPARATION_OVERLAP = 1u /* `overlap` is set (else 0.25) */
+};
+
+/* Options of sharplight_model_separate_audio(). Initialize with SHARPLIGHT_SEPARATION_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_separation_options {
+    uint32_t struct_size;   /* sizeof(sharplight_separation_options) */
+    uint32_t flags;         /* SHARPLIGHT_SEPARATION_* */
+    sharplight_cancellation *cancellation;          /* NULL = not cancellable */
+    sharplight_audio_progress_callback on_progress; /* NULL = no progress; `fraction` after every segment */
+    void *user_data;                                /* passed to on_progress */
+    float overlap;          /* with SHARPLIGHT_SEPARATION_OVERLAP: the fraction of a segment shared with the next, 0..<1 (cross-faded) */
+    uint32_t reserved;      /* 0 */
+} sharplight_separation_options;
+
+#define SHARPLIGHT_SEPARATION_OPTIONS_INIT { (uint32_t)sizeof(sharplight_separation_options), 0, NULL, NULL, NULL, 0.0f, 0 }
+
+/* One separated stem. Read only fields below struct_size. */
+typedef struct sharplight_audio_stem {
+    uint32_t struct_size;
+    uint32_t channels;
+    size_t frames;          /* frames of `channels` interleaved float samples, as long as the mixture */
+    const char *name;       /* "drums", "bass", "other", "vocals", ... */
+    const float *samples;   /* NULL when there is no audio */
+    uint32_t sample_rate;
+    uint32_t reserved;
+} sharplight_audio_stem;
+
+/* The result of sharplight_model_separate_audio(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_separation_result {
+    uint32_t struct_size;
+    uint32_t stem_size;     /* stride of `stems`: use sharplight_audio_stem_at(), never plain indexing */
+    size_t stem_count;      /* in the model's order */
+    const sharplight_audio_stem *stems;
+    double total_ms;        /* the whole call */
+} sharplight_separation_result;
+
+static inline const sharplight_audio_stem *sharplight_audio_stem_at(const sharplight_separation_result *result, size_t index) {
+    return (const sharplight_audio_stem *)((const char *)result->stems + index * result->stem_size);
+}
+
+/*
+ * Separates a mixture into its stems on a loaded separation model (created with task "audio-separation"); the stems are at the model's rate
+ * and channels. Blocks until every segment is separated; calls of several threads wait for each other. `options` may be NULL. Cancelling
+ * stops it between segments (SHARPLIGHT_ERROR_CANCELLED, no result).
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_separate_audio(sharplight_model *model, const float *samples, size_t frames,
+                                                                                 uint32_t sample_rate, uint32_t channels,
+                                                                                 const sharplight_separation_options *options,
+                                                                                 sharplight_separation_result **result, char **error);
+
+/* -- Neural audio codecs ("audio-codec": EnCodec, DAC, Mimi, SNAC, ...) -- */
+
+/* Options of sharplight_model_encode_audio() / sharplight_model_decode_audio(). Initialize with SHARPLIGHT_AUDIO_CODEC_OPTIONS_INIT. */
+typedef struct sharplight_audio_codec_options {
+    uint32_t struct_size;   /* sizeof(sharplight_audio_codec_options) */
+    uint32_t flags;         /* 0 */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    int32_t codebooks;      /* encode: how many codebooks to keep (the bit rate), clamped to the codec's; 0 = the codec's default. Decode: 0 */
+    uint32_t reserved;      /* 0 */
+} sharplight_audio_codec_options;
+
+#define SHARPLIGHT_AUDIO_CODEC_OPTIONS_INIT { (uint32_t)sizeof(sharplight_audio_codec_options), 0, NULL, 0, 0 }
+
+/*
+ * Discrete codes of a codec: one code per codebook per frame. sharplight_model_encode_audio() returns them (one sharplight_free() releases
+ * it); a host that has codes of its own fills one for sharplight_model_decode_audio() (struct_size = sizeof, the rest as below).
+ */
+typedef struct sharplight_audio_codes {
+    uint32_t struct_size;
+    uint32_t codebooks;     /* residual quantizer stages */
+    size_t frames;
+    const int32_t *codes;   /* codebooks * frames, codebook-major: codes[codebook * frames + frame], each in [0, codebook_size) */
+    size_t scale_count;     /* normalizing codecs (EnCodec 48 kHz): one scale per chunk of the audio; else 0 */
+    const float *scales;    /* NULL when scale_count is 0; decoding without them uses scale 1 */
+    /* The codec's shape (filled by encode; decode ignores them). */
+    double frame_rate;      /* frames per second */
+    double total_ms;        /* the whole call */
+    uint32_t sample_rate;   /* of the audio the codec takes and returns */
+    uint32_t channels;
+    uint32_t codebook_count; /* codebooks the codec has */
+    uint32_t codebook_size;  /* entries per codebook */
+} sharplight_audio_codes;
+
+/*
+ * Encodes a recording to codes on a loaded codec (created with task "audio-codec"); the audio is converted to the codec's rate and channels
+ * and padded to whole frames. Calls of several threads wait for each other. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_encode_audio(sharplight_model *model, const float *samples, size_t frames,
+                                                                               uint32_t sample_rate, uint32_t channels,
+                                                                               const sharplight_audio_codec_options *options,
+                                                                               sharplight_audio_codes **result, char **error);
+
+/*
+ * Decodes codes back to audio at the codec's rate and channels (fewer codebooks than the codec has: lower quality). `codes` is copied.
+ * `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_decode_audio(sharplight_model *model, const sharplight_audio_codes *codes,
+                                                                               const sharplight_audio_codec_options *options,
+                                                                               sharplight_audio_result **result, char **error);
+
+/* -- Music generation ("music-generation": MusicGen) -- */
+
+/* Flags of sharplight_music_options. */
+enum {
+    SHARPLIGHT_MUSIC_SEED = 1u,  /* `seed` is set: sampling is reproducible */
+    SHARPLIGHT_MUSIC_GREEDY = 2u /* greedy decoding (deterministic) instead of sampling */
+};
+
+/* Options of sharplight_model_generate_music(). Initialize with SHARPLIGHT_MUSIC_OPTIONS_INIT; 0 / NULL = the model's default. */
+typedef struct sharplight_music_options {
+    uint32_t struct_size;   /* sizeof(sharplight_music_options) */
+    uint32_t flags;         /* SHARPLIGHT_MUSIC_* */
+    sharplight_cancellation *cancellation;          /* NULL = not cancellable */
+    sharplight_audio_progress_callback on_progress; /* NULL = none; as generation goes (step = generated code frames) */
+    sharplight_audio_callback on_audio;             /* NULL = none; pieces of audio while it is generated (preview: they differ slightly
+                                                       from the result at the window borders) */
+    void *user_data;                                /* passed to on_progress and on_audio */
+    /* A reference melody (melody models; others refuse it): `melody_frames` frames of `melody_channels` interleaved float samples at
+       `melody_sample_rate` Hz (copied; the first 30 s are read). NULL = none. */
+    const float *melody_samples;
+    size_t melody_frames;
+    uint64_t seed;          /* with SHARPLIGHT_MUSIC_SEED */
+    uint32_t melody_sample_rate;
+    uint32_t melody_channels;
+    uint32_t duration_ms;   /* 0 = 10 s (or the model's longest when shorter); more than the model's longest is an error */
+    float guidance_scale;   /* classifier-free guidance (1 = off); 0 = the model's default */
+    float temperature;      /* 0 = the model's default */
+    int32_t top_k;          /* 0 = the model's default; -1 = every code */
+    float top_p;            /* 0 = the model's default; 1 = every code */
+    uint32_t reserved;      /* 0 */
+} sharplight_music_options;
+
+#define SHARPLIGHT_MUSIC_OPTIONS_INIT \
+    { (uint32_t)sizeof(sharplight_music_options), 0, NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0, 0, 0.0f, 0.0f, 0, 0.0f, 0 }
+
+/*
+ * Generates music for `prompt` (UTF-8: genre, instruments, mood) on a loaded music model (created with task "music-generation"); stereo
+ * models give two interleaved channels. Blocks until the audio is complete; one request at a time per model (calls of several threads wait).
+ * `options` may be NULL. Cancelling stops it between steps (SHARPLIGHT_ERROR_CANCELLED, no result).
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_generate_music(sharplight_model *model, const char *prompt,
+                                                                                 const sharplight_music_options *options,
+                                                                                 sharplight_audio_result **result, char **error);
+
+/* -- Audio generation ("audio-generation": latent diffusion, Stable Audio, ACE-Step) -- */
+
+/* Flags of sharplight_audio_generation_options. */
+enum {
+    SHARPLIGHT_AUDIO_GENERATION_SEED = 1u /* `seed` is set: the noise is reproducible */
+};
+
+/* Options of sharplight_model_generate_audio(). Initialize with SHARPLIGHT_AUDIO_GENERATION_OPTIONS_INIT; 0 / NULL = the model's default. */
+typedef struct sharplight_audio_generation_options {
+    uint32_t struct_size;   /* sizeof(sharplight_audio_generation_options) */
+    uint32_t flags;         /* SHARPLIGHT_AUDIO_GENERATION_* */
+    sharplight_cancellation *cancellation;          /* NULL = not cancellable */
+    sharplight_audio_progress_callback on_progress; /* NULL = none; after every denoising step */
+    void *user_data;                                /* passed to on_progress */
+    const char *negative_prompt; /* what the audio should not sound like (models that take one); NULL = none */
+    const char *lyrics;          /* song lyrics with the model's section tags ("[verse]"), models that sing; NULL = instrumental */
+    const char *language;        /* language of the lyrics ("en"); NULL = unknown */
+    uint64_t seed;          /* with SHARPLIGHT_AUDIO_GENERATION_SEED */
+    uint32_t duration_ms;   /* 0 = 10 s (or the model's longest when shorter); more than the model's longest is an error */
+    int32_t steps;          /* denoising steps; 0 = the model's default */
+    float guidance_scale;   /* classifier-free guidance (1 = off); 0 = the model's default */
+    float shift;            /* timestep schedule shift (models that take one); 0 = the model's default */
+} sharplight_audio_generation_options;
+
+#define SHARPLIGHT_AUDIO_GENERATION_OPTIONS_INIT \
+    { (uint32_t)sizeof(sharplight_audio_generation_options), 0, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0.0f, 0.0f }
+
+/*
+ * Generates music or sound for `prompt` (UTF-8) on a loaded audio generation model (created with task "audio-generation"). Blocks until the
+ * audio is complete; one request at a time per model (calls of several threads wait). `options` may be NULL. Cancelling stops it between
+ * steps (SHARPLIGHT_ERROR_CANCELLED, no result).
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_generate_audio(sharplight_model *model, const char *prompt,
+                                                                                 const sharplight_audio_generation_options *options,
+                                                                                 sharplight_audio_result **result, char **error);
 
 #ifdef __cplusplus
 }

@@ -35,6 +35,12 @@
 #   SHARPLIGHT_SMOKE_VIDEO_MODEL=<model>             generation (tiny FLUX / SD as .slm), video generation, video enhancement,
 #   SHARPLIGHT_SMOKE_ENHANCE_MODEL=<model>           3D generation (from a synthetic photo); each checks progress, previews and
 #   SHARPLIGHT_SMOKE_MESH_MODEL=<model>              cancellation
+#   SHARPLIGHT_SMOKE_VAD_MODEL=<model>               audio task models (#1489), same device: voice activity, audio embedding / zero-shot
+#   SHARPLIGHT_SMOKE_AUDIO_EMBED_MODEL=<model>       classification, source separation and codec encode / decode on
+#   SHARPLIGHT_SMOKE_SEPARATION_MODEL=<model>        SHARPLIGHT_SMOKE_AUDIO_WAV (else SHARPLIGHT_SMOKE_SPEECH_WAV, else a tone); music and
+#   SHARPLIGHT_SMOKE_CODEC_MODEL=<model>             audio generation with progress (and preview audio for music)
+#   SHARPLIGHT_SMOKE_MUSIC_MODEL=<model>
+#   SHARPLIGHT_SMOKE_AUDIO_GENERATION_MODEL=<model>
 #   SHARPLIGHT_SMOKE_SMAPS=<prefix>                  Linux: /proc/self/smaps at each step, <prefix>-{before,prepared,...}.txt (#681);
 #                                                    macOS: footprint parts, malloc zones and dirty pages per VM region tag (#809)
 #   SHARPLIGHT_SMOKE_SETTLE_MS=<ms>                  measure the unloaded process again after that long (Metal frees GPU memory later)
@@ -133,7 +139,9 @@ if [[ -n "${SHARPLIGHT_SMOKE_MODEL:-}" ]]; then model_args=("$(native_path "$(re
 for speech in SHARPLIGHT_SMOKE_SPEECH_MODEL SHARPLIGHT_SMOKE_SPEECH_WAV SHARPLIGHT_SMOKE_EMBED_MODEL SHARPLIGHT_SMOKE_RERANK_MODEL \
     SHARPLIGHT_SMOKE_CLASSIFY_MODEL SHARPLIGHT_SMOKE_TTS_MODEL SHARPLIGHT_SMOKE_TTS_PROJECTOR SHARPLIGHT_SMOKE_COLBERT_MODEL \
     SHARPLIGHT_SMOKE_SPLADE_MODEL SHARPLIGHT_SMOKE_ZERO_SHOT_MODEL SHARPLIGHT_SMOKE_NER_MODEL SHARPLIGHT_SMOKE_GLINER_MODEL \
-    SHARPLIGHT_SMOKE_DECISION_MODEL SHARPLIGHT_SMOKE_FORECAST_MODEL; do
+    SHARPLIGHT_SMOKE_DECISION_MODEL SHARPLIGHT_SMOKE_FORECAST_MODEL SHARPLIGHT_SMOKE_VAD_MODEL \
+    SHARPLIGHT_SMOKE_AUDIO_EMBED_MODEL SHARPLIGHT_SMOKE_SEPARATION_MODEL SHARPLIGHT_SMOKE_CODEC_MODEL SHARPLIGHT_SMOKE_MUSIC_MODEL \
+    SHARPLIGHT_SMOKE_AUDIO_GENERATION_MODEL SHARPLIGHT_SMOKE_AUDIO_WAV; do
     if [[ -n "${!speech:-}" ]]; then export "$speech=$(native_path "$(realpath "${!speech}")")"; fi
 done
 for generation in SHARPLIGHT_SMOKE_IMAGE_MODEL SHARPLIGHT_SMOKE_VIDEO_MODEL SHARPLIGHT_SMOKE_ENHANCE_MODEL SHARPLIGHT_SMOKE_MESH_MODEL; do
@@ -202,8 +210,8 @@ case "$rid" in
             exports="$(objdump -p "$lib/$library" | grep -oE '\bsharplight_[a-z_]+$')"
         fi ;;
 esac
-# Without the header's static inline helpers (sharplight_device_at, ...), which are not exported.
-inline_helpers="$(sed -nE 's/^static inline .*\b(sharplight_[a-z_]+)\(.*/\1/p' "$include/sharplight.h")"
+# Without the header's static inline helpers (sharplight_device_at, ...), which are not exported (no \b: BSD sed lacks it).
+inline_helpers="$(sed -nE 's/^static inline .*[^a-z_](sharplight_[a-z_]+)\(.*/\1/p' "$include/sharplight.h")"
 diff <(grep -oE '\bsharplight_[a-z_]+\(' "$include/sharplight.h" | tr -d '(' | sort -u | grep -vxF -e "$inline_helpers") \
     <(echo "$exports" | grep '^sharplight_' | sort -u)
 echo "c-api-check: passed ($rid, $run run(s))"
