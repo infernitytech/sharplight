@@ -13,6 +13,7 @@ tokenization and Unicode normalization give the same results as with ICU, docs/n
 | 4 (#665) | distribution: release archives and the `Sharplight.Native` NuGet package per runtime, CI on each runtime, samples | done |
 | 5 (#959) | speech recognition models (`task`), live transcription: push audio, partial / final text by callback | done |
 | 6 (#982) | whole-recording transcription (`sharplight_model_transcribe`), speech in CI and in the Rust sample | done |
+| 7 (#1485) | every task kind loads (`task`); embeddings, reranking, text classification, speech synthesis; task coverage table ("Tasks") | done |
 | ABI 2 (#1090) | 0.6: consistent names, no mid-struct `reserved`, flags instead of booleans, process-wide settings in the engine options ([migration.md](migration.md#c-api-abi-2)) | done |
 
 ## Build and files
@@ -318,7 +319,7 @@ A model is created from `sharplight_model_options` and loaded and unloaded expli
 | `batch_tokens` | automatic | prompt tokens per step |
 | `flags` | 0 | `SHARPLIGHT_MODEL_CPU_OFFLOAD`: layers that do not fit run on the CPU |
 | `projector` | found next to the model | vision projector (mmproj) |
-| `task` | `chat` | `speech-recognition`: a speech recognizer ("Transcription", "Live transcription"); another name is `INVALID_ARGUMENT` |
+| `task` | `chat` | any task kind of the engine ("Tasks"), e.g. `speech-recognition`, `text-embedding`, `speech-synthesis`; an unknown name is `INVALID_ARGUMENT` (the message lists the known ones) |
 
 The engine keeps 1 GiB of every device free for other applications (the reserve) and plans against the memory that is **free now**,
 not the installed memory (`FitMemoryMode.Available`, #642).
@@ -668,6 +669,100 @@ Measured by the smoke test on the Mac mini (M6, CPU): canary-180m-flash Q8_0 on 
 its first final text ("And so") 2 s into the recording, 8 of 10 final texts while the audio still runs and the last 120 ms after the
 finish; the transcript has the whole-file transcription's words (one comma less). Pushes took at most 2 ms.
 
+## Tasks
+
+What the engine does, and how a C host reaches it (#1485). `sharplight_model_options.task` takes every task kind of the engine
+(`TaskKindClients.ClientTypes`, the names of `ModelKinds`): a model of any kind is created, plan-fitted, prepared, loaded and unloaded
+like a chat model. A request function on a model of another task is `MODEL_UNSUPPORTED`; on a model that is not loaded, `INVALID_STATE`.
+Embedding kinds are hosted as embedding models and `text-reranking` as a reranker, as in the HTTP server. The native library imports
+GGUF and `.slm` only: models of other formats run once converted to `.slm` (`sharplight convert`).
+
+| Task (`task`) | .NET client | C API | State |
+| --- | --- | --- | --- |
+| `chat` (default) | `ModelService` | `sharplight_model_chat`, `sharplight_model_warm_up` | text only; images / audio in messages, tools, stop strings: #1492 |
+| `speech-recognition` | `ISpeechRecognizer` | `sharplight_model_transcribe`, `sharplight_live_transcription_*` | done |
+| `text-embedding` | `ITextEmbedder` | `sharplight_model_embed` | done |
+| `text-reranking` | `ITextReranker` | `sharplight_model_rerank` | done |
+| `text-classification` | `ITextClassifier` | `sharplight_model_classify_text` | done |
+| `speech-synthesis` | `ISpeechSynthesizer` | `sharplight_model_synthesize_speech` | done; voice list query: #1494 |
+| `image-classification`, `image-embedding`, `object-detection`, `depth-estimation`, `image-segmentation`, `image-segmentation-semantic`, `ocr`, `image-upscaling` | `IImageClassifier`, `IImageEmbedder`, `IObjectDetector`, `IDepthEstimator`, `IPromptableSegmenter`, `ISemanticSegmenter`, `ITextRecognizer`, `IImageUpscaler` | loads | #1487 |
+| `image-generation`, `video-generation`, `video-enhancement`, `3d-generation` | `IImageGenerator`, `IVideoGenerator`, `IVideoEnhancer`, `IMeshGenerator` | loads | #1488 |
+| `voice-activity`, `audio-embedding`, `audio-separation`, `audio-codec`, `music-generation`, `audio-generation` | `IVoiceActivityDetector`, `IAudioEmbedder`, `IAudioSeparator`, `IAudioCodec`, `IMusicGenerator`, `IAudioGenerator` | `sharplight_model_detect_voice`, `_embed_audio`, `_embed_audio_text`, `_classify_audio`, `_separate_audio`, `_encode_audio`, `_decode_audio`, `_generate_music`, `_generate_audio` ("Audio tasks") | done; one request at a time per model |
+| `multi-vector-embedding`, `sparse-embedding`, `zero-shot-classification`, `token-classification`, `entity-extraction`, `span-scoring`, `time-series` | `IMultiVectorEmbedder`, `ISparseEmbedder`, `IZeroShotTextClassifier`, `ITokenClassifier`, `IEntityExtractor`, `ISpanScorer`, `ITimeSeriesForecaster` | loads | #1490 |
+| `speech-to-speech` | `ISpeechConversation` | loads | #1492 |
+
+All task functions block until their result is complete, hold the model for the call (an unload waits `drain_ms` for it, then cuts
+it off with `INVALID_STATE`), may be called from any number of threads at once (as the HTTP server calls the clients), take a
+`cancellation` in their options (`CANCELLED`, no result) and return one allocation released with one `sharplight_free`. Arrays of
+structs lie `*_size` bytes apart: read them through the header's `_at()` helpers.
+
+## Embeddings
+
+A model created with `task = "text-embedding"` (BERT-likes, Qwen3-Embedding, EmbeddingGemma, ... as GGUF or `.slm`; a decoder GGUF
+embeds with last-token pooling) embeds texts (`ITextEmbedder.EmbedAsync`, the same as `POST /v1/embeddings`):
+
+```c
+const char *texts[] = {"The cat sat on the mat.", "Stock markets fell."};
+sharplight_embedding_options options = SHARPLIGHT_EMBEDDING_OPTIONS_INIT; /* or NULL */
+options.flags = SHARPLIGHT_EMBED_QUERY;                                    /* the model's "query" prompt, if it has one */
+sharplight_embedding_result *result;
+sharplight_model_embed(model, texts, 2, &options, &result, &error);
+const float *second = result->embeddings + 1 * result->dimensions;        /* row-major, one row per text */
+sharplight_free(result);
+```
+
+- **Options**: `SHARPLIGHT_EMBED_QUERY` / `SHARPLIGHT_EMBED_DOCUMENT` (the model's query / document prompt; not both), `prompt` (a
+  prompt name of the model, which wins over the flags), `dimensions` (Matryoshka truncation, re-normalized; more than the model has is
+  `INVALID_ARGUMENT`), `SHARPLIGHT_EMBED_NO_TRUNCATE` (a too-long text is an error instead of being cut).
+- **Result**: `count` × `dimensions` floats, `token_counts` per text, `total_tokens`, `total_ms`. The texts of one call are batched.
+
+## Reranking
+
+`task = "text-reranking"` (cross-encoders, Qwen3-Reranker; a decoder GGUF scores yes/no) scores documents against a query
+(`ITextReranker.RerankAsync`, `POST /v1/rerank`): `sharplight_model_rerank(model, query, documents, count, options, &result, &error)`.
+The result has one `scores` entry (0..1, after the model's sigmoid), `logits` entry and `token_counts` entry per document, in the
+documents' order (not sorted). Options: `instruction` (instruction-following rerankers), `SHARPLIGHT_RERANK_NO_TRUNCATE`.
+
+## Text classification
+
+`task = "text-classification"` (sentiment, topic, NLI, ... sequence classifiers) classifies texts (`ITextClassifier`):
+`sharplight_model_classify_text(model, texts, pairs, count, options, &result, &error)`. `pairs` (NULL or `count` strings) makes
+`texts[i]` and `pairs[i]` one input (sentence-pair models). Each text's labels come best first, `top_k` of them (0 = all):
+
+```c
+for (size_t i = 0; i < result->text_count; i++) {
+    const sharplight_text_classification *text = sharplight_classification_at(result, i);
+    const sharplight_label_score *top = sharplight_label_at(text, 0);
+    printf("%s %.3f\n", top->label, top->score);
+}
+```
+
+## Speech synthesis
+
+`task = "speech-synthesis"` (Qwen3-TTS GGUF with its gen projector as `projector`, or a `.slm` of any TTS family) speaks a text
+(`ISpeechSynthesizer`, `POST /v1/audio/speech`):
+
+```c
+sharplight_speech_options options = SHARPLIGHT_SPEECH_OPTIONS_INIT; /* or NULL */
+options.voice = "ryan";               /* NULL = the model's default voice */
+options.on_audio = play_piece;        /* optional: (user_data, const sharplight_audio_chunk *) as the audio is generated */
+sharplight_speech_result *result;
+sharplight_model_synthesize_speech(model, "Hello there.", &options, &result, &error);
+/* result->samples: result->frames frames of result->channels floats at result->sample_rate Hz */
+sharplight_free(result);
+```
+
+- **Options**: `voice` (a voice name of the model) or a reference recording to clone (`voice_samples` / `voice_frames` /
+  `voice_sample_rate` / `voice_channels`, optional `voice_text`: what is said in it; not both), `language`, `instructions` (models that
+  take them), `speed` (0.25..4, 0 = 1), `seed` with `SHARPLIGHT_SPEECH_SEED`.
+- **Streaming**: with `on_audio` the pieces come on the calling thread as they are generated (`SynthesizeStreamingAsync`), one call at a
+  time, never after the function returned; `start_ms` is each piece's offset. The result still holds the whole audio (the pieces
+  concatenated); its `voice` is NULL then.
+
+Measured by the smoke test on the Mac mini (M6, CPU, 2026-12-04): Qwen3-0.6B Q8_0 as `text-embedding` embeds three sentences (22
+tokens, 1024 dimensions) in 25 ms (cosine of the two cat sentences 0.94, cat vs stocks 0.70); as `text-reranking` it scores two
+documents in 129 ms (0.999 vs 0.794); Qwen3-TTS 0.6B CustomVoice f32 speaks a 3 s sentence in 6.2 s (voice aiden), streamed in 2 pieces.
+
 ## Audio tasks
 
 The audio task kinds (#1489) are models created with their task (`sharplight_model_options.task`) and loaded like any other; each answers
@@ -757,5 +852,8 @@ and decode 0.28 s; MusicGen small 2 s of music in 17 s.
    right after `struct_size` when every other field is 8 bytes wide (`sharplight_transcription_segment`); never between other fields.
 2. Add the managed struct (same order) and the export in `Exports`, with its body in `Guard`.
 3. Put shared logic into Core, Serving or Hosting; the native layer only translates.
-4. Extend `tools/c-api-check/smoke.c`. `run.sh` also compares the library's exports with the header.
-5. A change that breaks existing hosts raises `SHARPLIGHT_ABI_VERSION` and `NativeVersion.Abi` together.
+4. Extend `tools/c-api-check/smoke.c`. `run.sh` also compares the library's exports with the header (inline `_at()` helpers are
+   excluded there by name).
+5. A task request function: `NativeEngine.OnTask<TClient, T>` leases the model and finds its client; results go into one allocation
+   through `NativeBlock` (`Exports.Tasks.cs`, `NativeTaskResults`). Update the "Tasks" table.
+6. A change that breaks existing hosts raises `SHARPLIGHT_ABI_VERSION` and `NativeVersion.Abi` together.

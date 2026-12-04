@@ -82,6 +82,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `NativeModel.Live`; `Release` drains then aborts it). Check with `SHARPLIGHT_SMOKE_SPEECH_MODEL=~/models/speech-gguf/canary-180m-flash-Q8_0.gguf
   SHARPLIGHT_SMOKE_SPEECH_WAV=~/models/audio/jfk.wav [SHARPLIGHT_SMOKE_SPEECH_DEVICE=cpu SHARPLIGHT_SMOKE_SPEECH_PACE=1] tools/c-api-check/run.sh`;
   on fedora-blackwell set `VK_DRIVER_FILES=.../lvp_icd.x86_64.json` unless the session has the GPU (Vulkan sees it regardless of CUDA's mask).
+  Tasks (#1485, c-api.md "Tasks"): `task` accepts every `TaskKindClients.ClientTypes` kind (hosted kind from `TaskKindClients.HostedKind`);
+  request functions go through `NativeEngine.OnTask<TClient, T>` (lease + `ITaskClientModel.FindClient`, concurrent calls allowed) and write
+  results with `NativeBlock` (`Exports.Tasks.cs`, `NativeTaskResults`; `Exports` is partial: one `Exports.<Area>.cs` per task family). Smoke:
+  `SHARPLIGHT_SMOKE_EMBED_MODEL` / `_RERANK_MODEL` (Qwen3-0.6B GGUF works for both) / `_CLASSIFY_MODEL` / `_TTS_MODEL` + `_TTS_PROJECTOR`
+  (~/models/tts/qwen3-tts-gguf customvoice + its mmproj) on `SHARPLIGHT_SMOKE_TASK_DEVICE`. canary-* GGUFs need a language since #1462 and fail
+  the speech smoke step (it passes none); use whisper-tiny there (as CI does).
   No ICU (#646, docs/native-aot.md "Globalization (ICU)"): `string.Normalize` is a silent no-op under `InvariantGlobalization`; normalize
   model input with `Sharplight.Text.UnicodeNormalizer` (UAX #15, Unicode 15.1 tables from `tools/unicode/gen-normalization-data.py`) and
   use ordinal / invariant string APIs. CI step "Tokenizers without ICU" reruns the tokenizer tests with `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`.
