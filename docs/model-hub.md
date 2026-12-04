@@ -50,7 +50,7 @@ Model names are `owner/repo[:tag]` (a `hf.co/` or `huggingface.co/` prefix is ac
 
 - a GGUF quantization (`Q4_K_M`, `Q8_0`, `IQ4_XS`, `UD-Q4_K_XL`, `BF16`, ...) or a file name. Without a tag the puller
   takes Q4_K_M, then Q8_0, then a list of common fallbacks, then the smallest file. Split GGUFs (`-00001-of-00003`) are
-  downloaded completely; a vision projector (`mmproj-*.gguf`, F16 preferred) is included when the repository has one, and so is a chat audio tower (`audio/*.gguf`, as in `openbmb/MiniCPM-o-4_5-gguf`), which is converted into the package as its `audio` companion and is never offered as a variant.
+  downloaded completely; a vision projector (`mmproj-*.gguf`, F16 preferred) is included when the repository has one, and so is a chat audio tower (`audio/*.gguf`, as in `openbmb/MiniCPM-o-4_5-gguf`), which is converted into the package as its `audio` companion and is never offered as a variant. A complete speech set beside the model (MiniCPM-o 4.5: one `tts/*.gguf` that is not the `*projector*` file, quantization chosen like the projector's, plus all five files of `token2wav-gguf/`) is downloaded with it in the repository's layout, so the conversion pairs it (`GgufImporter.FindPairedModels`) and the stored model keeps its voice; those files are never variants either (#1520).
 - `safetensors` or `onnx` to force that format when a repository has several.
 
 Safetensors checkpoints download the root config/tokenizer/template files, the shards named in
@@ -80,7 +80,7 @@ suffix). An ambiguous name lists the candidates. `run` and `serve` also accept f
    retried with exponential backoff and honour `Retry-After`. The finished file is checked against the LFS SHA-256 (or the
    git blob sha1 for small files); a mismatch deletes the partial file and fails.
 4. Convert to `model.slm.pending` with graph optimization on and the source's paired models (`ConversionOptions.PairedModels`:
-   Qwen2.5-Omni's talker and token2wav as `model.slm.speech-generator.slm` / `.speech-decoder.slm`, #1511), reopen each with
+   Qwen2.5-Omni's talker and token2wav, MiniCPM-o 4.5's TTS GGUF and token2wav-gguf, as `model.slm.speech-generator.slm` / `.speech-decoder.slm`, #1511 / #1520), reopen each with
    `ModelPackage` to verify it, and
    precompile kernels (code and binary tiers) for the local GPU with `PackageTools.PrecompileAsync`, the code path of
    `sharplight-convert precompile` (`--no-precompile` skips; `--cpu`, `--device`, `--ctx`, `--batch` pick the target).
