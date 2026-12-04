@@ -72,4 +72,4 @@ One file per area. Each holds that area's rows and names the follow-up issue tha
 | Runtime, graph, models, packages, importers, providers | [buffers/runtime.md](buffers/runtime.md) |
 
 The scan covers public members of public types only. Internal views with the same problem are listed in prose in their area's file
-(`IBatchDecoder.Step` / `HiddenStates`, `PayloadReader.Bytes` / `Rest`).
+(`IBatchDecoder.Step` / `HiddenStates`; `PayloadReader.Bytes` / `Rest`, borrowed until the received frame is disposed since #1516).

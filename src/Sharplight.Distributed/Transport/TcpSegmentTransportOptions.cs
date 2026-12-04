@@ -25,4 +25,11 @@ public sealed class TcpSegmentTransportOptions
 
     /// <summary>Socket send and receive buffer size in bytes (0 keeps the system default). Default 4 MiB.</summary>
     public int SocketBufferBytes { get; set; } = 4 << 20;
+
+    /// <summary>
+    /// The pool the connections rent their received frame payloads and send buffers from (#1516); a frame's buffer goes back once the message
+    /// is consumed. Null (the default): <see cref="Sharplight.BufferPool.Shared"/>. Applies to the RDMA transport's frames too
+    /// (<see cref="RdmaSegmentTransportOptions.Bootstrap"/>).
+    /// </summary>
+    public BufferPool? BufferPool { get; set; }
 }
