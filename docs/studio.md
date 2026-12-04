@@ -750,6 +750,12 @@ The page says when the device cannot keep up: live, an update that arrives more 
 (`ConversePageViewModel.IsBehind`) shows a warning with the worst lag; a clip whose reply took longer to compute than it lasts does too (its run lists
 `behind`). Moshi needs about 17 GB of GPU memory (bf16) and runs ~24 ms per 80 ms frame on an RTX PRO 4500 (CUDA); on the CPU it is far from real time.
 
+Chat models that hear recordings and speak in their own voice (Qwen2.5-Omni with its talker; `ModelCapabilities.SpeechConversation`, known once the model
+is loaded) are listed too (#1193). Their conversation is turn-based (`ChatSpeechConversation`): live, the model answers after *Stop talking* (the status
+says it is answering), the lag is measured from the reply's first audio (the wait for the answer is the run's `answer after`, not lag), and a clip's
+reply is kept without the clip's leading silence. A *Voice* picker lists the model's voices (Chelsie, Ethan; *Model's default* first, listed once the
+model is loaded), and *Listen after* / *Frames per update* are hidden.
+
 **Transcribe and speakers.** A model that tells speakers apart (VibeVoice-ASR) returns segments with `TranscriptionSegment.Speaker`. The page then
 shows a coloured speaker badge on every segment (one colour per speaker, in the order they first speak), a line "2 speakers: Speaker 0, Speaker 1"
 under the transcript, and the exports carry the speakers: `.txt` has one line per turn (consecutive segments of the same speaker joined) that starts with

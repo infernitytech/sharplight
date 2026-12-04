@@ -14,6 +14,12 @@ public interface IChatSpeechOutput
     /// <summary>The voice used when a request names none.</summary>
     public string DefaultVoice { get; }
 
+    /// <summary>
+    /// The sample rate of the spoken answers (<see cref="ChatSpokenAnswer.ReadAudioAsync"/>; a spoken conversation, <see cref="ChatSpeechConversation"/>, reports it
+    /// before the first answer). Default 24 kHz, the rate of MiniCPM-o's and Qwen2.5-Omni's token2wav.
+    /// </summary>
+    public int SampleRate => 24000;
+
     /// <summary>The voices the model speaks with (MiniCPM-o: token2wav's prompt caches, <c>default</c> first); loads the speech models on first use.</summary>
     /// <param name="library">
     /// The caller's voice library (a tenant's): the built-in voices and that library's saved voices of <see cref="VoiceArchitecture"/>; <see langword="null"/> for
