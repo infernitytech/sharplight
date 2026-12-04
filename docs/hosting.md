@@ -222,14 +222,18 @@ Many clients send no sampling fields: Claude Code (`/v1/messages`) and Codex CLI
 hundred tokens, which garbles tool-call arguments (a wrong path, a tool call inside the thinking block). So the HTTP endpoints fill each
 field a request leaves out (#1407), first match wins:
 
-1. the request context's `SharplightRequestDefaults.Sampling` (per endpoint or model alias, `IModelEndpointResolver`), as a whole;
-2. `SharplightServerOptions.SamplingOverrides`, field by field (`sharplight serve --temp`, `--top-k`, `--top-p`, `--min-p`);
-3. `SharplightServerOptions.DefaultSampling` as a whole, when set (the same defaults for every model);
-4. the model's recommended sampling (`ModelService.RecommendedSampling`, from `LlmModel.RecommendedSampling`): the `generation_config.json`
+1. the request context's `SharplightRequestDefaults.SamplingOverrides` (per endpoint or model alias, `IModelEndpointResolver`), field by
+   field over everything below (#1409; the enterprise server's endpoint / model defaults go here, so an endpoint that only sets a
+   temperature keeps the model's top-k / top-p / min-p);
+2. the request context's `SharplightRequestDefaults.Sampling`, as a whole (fields it leaves at `SamplingOptions`' defaults sample the
+   whole vocabulary; prefer `SamplingOverrides`);
+3. `SharplightServerOptions.SamplingOverrides`, field by field (`sharplight serve --temp`, `--top-k`, `--top-p`, `--min-p`);
+4. `SharplightServerOptions.DefaultSampling` as a whole, when set (the same defaults for every model);
+5. the model's recommended sampling (`ModelService.RecommendedSampling`, from `LlmModel.RecommendedSampling`): the `generation_config.json`
    of a Hugging Face checkpoint (`temperature`, `top_k`, `top_p`, `min_p`, `repetition_penalty`; skipped with `do_sample: false`) or the
    `general.sampling.*` keys llama.cpp's converter writes into GGUF files (`temp`, `top_k`, `top_p`, `min_p`, `penalty_repeat`); packages
    keep them. `ModelServiceOptions.RecommendedSampling` replaces it;
-5. llama.cpp's defaults, `SamplingDefaults.Fallback`: temperature 0.8, top-k 40, top-p 0.95, min-p 0.05.
+6. llama.cpp's defaults, `SamplingDefaults.Fallback`: temperature 0.8, top-k 40, top-p 0.95, min-p 0.05.
 
 Qwen3, for example, recommends temperature 0.6, top-k 20, top-p 0.95, so a request without fields samples with those and min-p 0.05.
 A request that sets a field keeps it (`"top_k": 0` turns the cut off), and temperature 0 stays greedy. The library's own
