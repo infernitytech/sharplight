@@ -107,8 +107,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `TaskClientProvider.CreateAsync`. `ISpeechRecognizer`'s default (`SpeechRecognizerWarmUp`) transcribes one second of silence through the
   request path; a recognizer that compiles more per request shape (another window size, beam search) must make the warm-up reach it, and
   wrappers forward `PrepareAsync` (`VoiceActivityDetectingRecognizer`). Check with `RecognizerWarmUpTests` (load statistics unchanged by the
-  first transcription; fails with `SHARPLIGHT_TASK_WARMUP=0`). Other task clients (TTS, image generation, embeddings) still compile on
-  their first request.
+  first transcription; fails with `SHARPLIGHT_TASK_WARMUP=0`). #1468 (benchmarks/1468.md) extended it: `ISpeechSynthesizer`'s default
+  (`SpeechSynthesizerWarmUp`) speaks "Hello." with the default voice (models that need a voice from the request reject it before running
+  anything and compile on their first request; the warm-up swallows only those `ArgumentException` / `InvalidOperationException` /
+  `NotSupportedException` rejections), `IVoiceActivityDetector`'s default analyzes one second of silence, and the built-in embedder,
+  reranker, classifier, entity-extractor and span-scorer clients run one tiny input; `VoiceActivityDetectingRecognizer` prepares its
+  detector too. Checks: `SynthesizerWarmUpTests`, `VoiceActivityWarmUpTests`, Embeddings `WarmUpTests`. Image / video generators, vision
+  clients and the visual-document embedder still compile on their first request.
 
 - Graph log-mel front end (#752, model-support section 13 "Host"): `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES`; the default `Auto` is Graph on CUDA, #817, and Metal, #1170; exposed as hosting `audioFeatureExtraction`, CLI `--audio-features`, Studio *Audio features*, #819)
   gives the speech recognizers `GraphLogMelSpectrogram` (`AudioFeatureExtractors.CreateRecognizerFrontEnd`; recognizers dispose it); other

@@ -1727,7 +1727,7 @@ foreach (var set in store?.ArtifactSets ?? [])
   `SHARPLIGHT_EXPERT_CACHE_POLICY`, `.HostReserveBytes` `SHARPLIGHT_EXPERT_HOST_RESERVE_MIB`, `.SplitFromLayers` `SHARPLIGHT_SPLIT_EXPERTS`),
   `.SegmentReserveBytes` (`SHARPLIGHT_SEGMENT_RESERVE_MIB`), `.SegmentTiming` (`CompileOptions.SegmentTiming`, `SHARPLIGHT_SEGMENT_TIMING`),
   `.LoadTiming` (`SHARPLIGHT_LOAD_TIMING`, lines to `Log`), `.WeightWarmup` (`SHARPLIGHT_WEIGHT_WARMUP`), `.WarmUp` (task clients prepared at
-  load: compiled and run once on a second of silence, `ITaskClient.PrepareAsync`, `SHARPLIGHT_TASK_WARMUP`, #1463), `.FragmentationCheck`
+  load: compiled and run once on a short input, `ITaskClient.PrepareAsync`, `SHARPLIGHT_TASK_WARMUP`, #1463 / #1468), `.FragmentationCheck`
   (`SHARPLIGHT_FRAGMENTATION_CHECK`), `.Adapter.OptimizeGraphs` (`SHARPLIGHT_NO_GRAPH_OPT`), `.AudioFeatureExtraction` `Auto` / `Host` /
   `Graph` (speech recognizers' log-mel front end, `SHARPLIGHT_AUDIO_FEATURES=auto|host|graph`, #752; `Auto`, the default, is the graph on
   CUDA, #817, and Metal, #1170), next to `DeviceReserveBytes`,

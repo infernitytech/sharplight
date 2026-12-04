@@ -69,6 +69,11 @@ internal sealed class SpanScorerClient : ISpanScorer
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
 
+    /// <inheritdoc/>
+    /// <remarks>Scores a two-option prompt (#1468): the first run of the span scoring graph happens at load (the vision tower of <see cref="ScoreWithImagesAsync"/> still compiles on its first image request).</remarks>
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+        => ScoreAsync([new PromptSegment("Answer:", PromptSegmentRole.Question), new PromptSegment(" yes", PromptSegmentRole.Option), new PromptSegment(" no", PromptSegmentRole.Option)], null, cancellationToken);
+
     /// <summary>
     /// Tokenizes <paramref name="segments"/> one by one (BOS first when the tokenizer adds one) and marks the question and option segments as
     /// spans (see <see cref="ISpanScorer.ScoreAsync"/>).
