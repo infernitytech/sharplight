@@ -8,6 +8,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   cogvlm (+ mmproj). Regeneration commands and the recovered indexer seeds are in docs/model-support.md section 8.3.
   Their GPU cases pass on an RTX 4090 (#299; which suite on Vulkan / CUDA: section 8.3), so a failure there is a regression.
 
+- Tiny Stable Audio models (#1538): artifacts `models/tiny-random-stable-audio-issue-1538.tar.gz` and `models/tiny-random-stable-audio-3-issue-1538.tar.gz`
+  (extract into `~/models/audio-models` with `-x`). The generators (`tools/make-tiny-stable-audio*.py`) draw random weights that differ per torch version, so
+  never compare generated audio against in-source hashes: `SeedCompatibilityTests` rebuilds the 32-bit seeds' noise streams instead. Regenerating
+  `-3` needs the gated `google/t5gemma-b-b-ul2` tokenizer (or `--tokenizer <local folder>`).
+
 - Popularity sweeps (#24, docs/model-support.md sections 17, 19-21, 23, 33): rank with the Hub API, check with `bench/ModelSweep`
   (`HF_PYTHON=<python with transformers>` for the HF tokenizer check, `SWEEP_IDS=1` prints ids), compare with `bench/ParitySweep`
   + `tools/parity/`; verified models go into catalog/verified-models.json (`tools/catalog/Sharplight.CatalogTool resolve`, `docs`).
