@@ -52,7 +52,12 @@ internal sealed class LiveTranscriptionState
 
     private readonly LiveTranscriptionOptions _options;
     private readonly int _sampleRate;
-    private readonly List<float> _pending = [];
+
+    // The pending audio: _pendingCount samples from _pendingOffset in a sliding buffer (#1547). Cuts move the offset, appends compact or grow
+    // the buffer only when its tail is full, so a pass reads the pending audio in place (PendingMemory) instead of a copy.
+    private float[] _pending = [];
+    private int _pendingOffset;
+    private int _pendingCount;
 
     // The words of the last passes, stream-absolute times (aligned with the confirmed text again whenever they are compared).
     private readonly List<List<WordTiming>> _previous = [];
@@ -91,16 +96,40 @@ internal sealed class LiveTranscriptionState
     public string? Language { get; private set; }
 
     /// <summary>The pending audio (to transcribe in the next pass): a view valid until the next <see cref="Append"/> or <see cref="Accept"/>.</summary>
-    public ReadOnlySpan<float> PendingSamples => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_pending);
+    public ReadOnlySpan<float> PendingSamples => PendingMemory.Span;
+
+    /// <summary><see cref="PendingSamples"/> as memory (a pass's zero-copy audio), valid until the next <see cref="Append"/> or <see cref="Accept"/>.</summary>
+    public ReadOnlyMemory<float> PendingMemory => _pending.AsMemory(_pendingOffset, _pendingCount);
 
     /// <summary>The number of pending samples (<see cref="PendingSamples"/>).</summary>
-    public int PendingCount => _pending.Count;
+    public int PendingCount => _pendingCount;
 
     /// <summary>Appends received samples.</summary>
     /// <param name="samples">Mono samples at the stream's rate.</param>
     public void Append(ReadOnlySpan<float> samples)
     {
-        _pending.AddRange(samples);
+        int end = _pendingOffset + _pendingCount;
+        if (end + samples.Length > _pending.Length)
+        {
+            int needed = _pendingCount + samples.Length;
+            if (needed <= _pending.Length - (_pending.Length / 4))
+            {
+                // Room enough after moving the pending samples to the front (cuts freed the head).
+                _pending.AsSpan(_pendingOffset, _pendingCount).CopyTo(_pending);
+            }
+            else
+            {
+                var grown = new float[Math.Max(needed, _pending.Length * 2)];
+                _pending.AsSpan(_pendingOffset, _pendingCount).CopyTo(grown);
+                _pending = grown;
+            }
+
+            _pendingOffset = 0;
+            end = _pendingCount;
+        }
+
+        samples.CopyTo(_pending.AsSpan(end));
+        _pendingCount += samples.Length;
         Received += samples.Length;
     }
 
@@ -388,7 +417,7 @@ internal sealed class LiveTranscriptionState
             return (0, TimeSpan.Zero);
         }
 
-        int quietest = WaveformChunking.QuietestPoint(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_pending), from, to, window);
+        int quietest = WaveformChunking.QuietestPoint(PendingSamples, from, to, window);
         var cut = Time(Math.Min(quietest + (window / 2), to));
         int count = 0;
         while (count < confirmed && Relative(Center(words[count])) <= cut)
@@ -408,7 +437,7 @@ internal sealed class LiveTranscriptionState
             return true;
         }
 
-        var samples = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_pending)[..pendingSamples];
+        var samples = PendingSamples[..pendingSamples];
         int window = Samples(s_energyWindow);
         int start = Math.Clamp(Samples(from), 0, pendingSamples);
         int stop = Math.Clamp(Samples(to), start, pendingSamples);
@@ -435,7 +464,7 @@ internal sealed class LiveTranscriptionState
         int end = Math.Clamp(Samples(Relative(words[^1].End)), start, pendingSamples);
         if (end - start >= Samples(s_silenceKeep) / 4)
         {
-            _speechLevel = Rms(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_pending)[start..end]);
+            _speechLevel = Rms(PendingSamples[start..end]);
         }
     }
 
@@ -481,7 +510,13 @@ internal sealed class LiveTranscriptionState
     private bool Cut(TimeSpan cut, int pendingSamples)
     {
         int samples = Math.Clamp((int)Math.Round(cut.TotalSeconds * _sampleRate), 0, pendingSamples);
-        _pending.RemoveRange(0, samples);
+        _pendingOffset += samples;
+        _pendingCount -= samples;
+        if (_pendingCount == 0)
+        {
+            _pendingOffset = 0;
+        }
+
         _pendingStart += samples;
         return samples > 0;
     }

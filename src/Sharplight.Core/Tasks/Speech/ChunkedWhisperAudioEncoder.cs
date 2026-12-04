@@ -120,7 +120,7 @@ internal sealed class ChunkedWhisperAudioEncoder : IChatAudioEncoder
         var values = new List<float>();
         foreach (var (start, frames) in Windows(samples.Length))
         {
-            var features = Extract(samples, start, frames);
+            using var features = Extract(samples, start, frames);
             var chunks = _layout.Chunks(frames);
             int first = 0;
             for (int c = 0; c < chunks.Length; c += PassChunks)
@@ -146,7 +146,7 @@ internal sealed class ChunkedWhisperAudioEncoder : IChatAudioEncoder
         int mels = _layout.MelBins;
         foreach (var (start, frames) in Windows(samples.Length))
         {
-            var features = Extract(samples, start, frames);
+            using var features = Extract(samples, start, frames);
             for (int t = 0; t < frames; t++)
             {
                 for (int m = 0; m < mels; m++)

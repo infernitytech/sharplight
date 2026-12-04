@@ -150,7 +150,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
                 yield break;
             }
 
-            var features = await Task.Run(() => ExtractFeatures(network, samples.Span), cancellationToken).ConfigureAwait(false);
+            using var features = await Task.Run(() => ExtractFeatures(network, samples.Span), cancellationToken).ConfigureAwait(false);
             var state = new RecognitionState(options, samples.Length / _features.HopLength, PromptHistory(options));
             while (state.Seek < state.ContentFrames)
             {
@@ -199,7 +199,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
         TranscriptionSegment? pending = null;
         foreach (var (start, end) in chunking.Split(samples.Span))
         {
-            var features = await Task.Run(() => ExtractFeatures(network, samples.Span.Slice(start, end - start)), cancellationToken).ConfigureAwait(false);
+            using var features = await Task.Run(() => ExtractFeatures(network, samples.Span.Slice(start, end - start)), cancellationToken).ConfigureAwait(false);
             var state = new RecognitionState(options, (end - start) / _features.HopLength, history) { Language = language };
             var offset = TimeSpan.FromSeconds((double)start / SampleRate);
             var chunk = new List<TranscriptionSegment>();

@@ -23,8 +23,17 @@ right: pooled samples when something changed, otherwise a non-owning view of the
 Internal hot paths pooled in #1513: resampling (`AudioResampler`, span and pooled overloads), mono mixing, live-transcription pieces
 (one rented buffer per received piece, returned once appended; `LiveTranscriptionState.PendingSamples` is a span), the scratch and padded
 signals of the mel / fbank / chroma front ends, WAV decoding (straight into the rented samples) and native file decoding
-(`PooledBufferWriter<float>`). Still allocated per call: the `AudioFeatures` output (an exact-length array the encoder uploads) and
-Causal live's embedding rows, which the decoder keeps.
+(`PooledBufferWriter<float>`).
+
+Pooled in #1547: the `AudioFeatures` output of every front end (log-mel host and graph, Kaldi fbank, waveform) is an `IDisposable` owner
+of a buffer rented from the model's `BufferPool` (`TaskModel.BufferPool`, passed to the extractor by `AudioFeatureExtractors`); every
+consumer disposes it after the upload / copy. Causal live (Voxtral Realtime) hands its decoder one pooled block of embedding rows per tower
+pass, which the decoder returns once every row of it was fed (the rest when the window closes); window padding is appended as silence in
+place, and the one-shot encoder's padded signal, time-major map and rows are rented too. Re-decode passes (`LiveTranscription.RunAsync`)
+read the pending audio in place: `LiveTranscriptionState` keeps it in a sliding buffer (`PendingMemory`) instead of copying it per pass.
+Steady-state live step on the tiny models (`LiveStepAllocationTests`, bytes allocated on the step's thread, median): Frame live (Nemotron
+ASR streaming) 160 → 115 KB, Causal live 43 → 18 KB. Still allocated per step: updates, run parameters, position / span tables and the
+encoders' own row outputs.
 
 <!-- inventory:begin -->
 | Member | Type | Class | Note |
