@@ -3,6 +3,7 @@ using System.Text.Json;
 using Sharplight.Hub.Catalog;
 using Sharplight.ModelFeed;
 using Sharplight.ModelFeed.Client;
+using Sharplight.ModelFeed.Index;
 using Sharplight.ModelFeed.Publishing;
 using Sharplight.ModelFeed.Signing;
 
@@ -25,8 +26,10 @@ internal sealed class FeedCommands
     private readonly Option<int?> _keySetDays = new("--expires-days") { Description = "Days until the key set expires (none by default)." };
     private readonly Option<string> _out = new("--out") { Description = "Output path.", Required = true };
     private readonly Option<string?> _comment = new("--comment") { Description = "Comment stored in the key file." };
-    private readonly Option<string[]> _entries = new("--entry") { Description = "Catalog entry ids (with --variant: one entry).", Required = true, AllowMultipleArgumentsPerToken = true };
-    private readonly Option<string?> _variant = new("--variant") { Description = "Catalog variant id (default: the recommended variant)." };
+    private readonly Option<string?> _models = new("--models") { Description = "The feed definition (default: tools/model-feed/feed-models.json of the repository).", Recursive = true };
+    private readonly Option<string[]> _specs = new("--model") { Description = "Feed models to build: model (every variant), model:variant or the package id model.variant.", Required = true, AllowMultipleArgumentsPerToken = true };
+    private readonly Option<string[]> _listSpecs = new("--model") { Description = "Feed models to list: model, model:variant or model.variant (default: every variant).", AllowMultipleArgumentsPerToken = true };
+    private readonly Option<bool> _keepSource = new("--keep-source") { Description = "Keep the converted source of the last variant in the store for a later build of another variant from it (a later build without the option removes it)." };
     private readonly Option<string?> _store = new("--store") { Description = "Model store for downloads and conversion (default: <work-dir>/store, else <out>/.store)." };
     private readonly Option<string?> _buildOut = new("--out") { Description = "Staging root (default: <work-dir>/staging)." };
     private readonly Option<string?> _workDir = new("--work-dir") { Description = "Working directory on a volume with room for the sources plus one package: the store (downloads, conversion) and, by default, the staging root." };
@@ -47,6 +50,7 @@ internal sealed class FeedCommands
     private readonly Argument<string[]> _promoted = new("packages") { Description = "Versions as id@version, or id for the latest in --from.", Arity = ArgumentArity.OneOrMore };
     private readonly Argument<string> _id = new("id") { Description = "Package id." };
     private readonly Argument<string> _version = new("version") { Description = "Package version." };
+    private readonly Argument<string[]> _unlisted = new("packages") { Description = "Package ids (every version listed in the channel) or id@version.", Arity = ArgumentArity.OneOrMore };
     private readonly Argument<string[]> _folders = new("folders") { Description = "Staged package folders (from build).", Arity = ArgumentArity.OneOrMore };
 
     /// <summary>The root command.</summary>
@@ -55,16 +59,19 @@ internal sealed class FeedCommands
         var root = new RootCommand("Builds, signs, publishes and verifies Sharplight model feeds (static, signed, paged JSON plus immutable .slm packages).");
         root.Options.Add(_catalog);
         root.Options.Add(_overlay);
+        root.Options.Add(_models);
         root.Subcommands.Add(Command("keygen", "Generates an ECDSA P-384 signing key: <out>.key.json (private) and <out>.pub.json.", KeyGen, _out, _comment));
         root.Subcommands.Add(Command("keyset", "Writes the feed's key set (feed public keys) signed by the root key.", KeySet, _feedFolder, _rootKey, _feedKeys, _revoke, _keySetVersion, _keySetDays));
-        root.Subcommands.Add(Command("plan", "Lists catalog variants without a package for their pinned revision in the feed.", Plan, _buildFeed));
-        root.Subcommands.Add(Command("build", "Builds packages from catalog variants into staging folders (download, convert with companions, hash, manifest).", BuildAsync, _entries, _variant, _buildOut, _workDir, _store, _keepStore, _buildFeed, _feedUrl));
+        root.Subcommands.Add(Command("plan", "Lists feed variants without a package for their pinned source revision in the feed.", Plan, _buildFeed));
+        root.Subcommands.Add(Command("list", "Lists feed variants in build order: package id, model:variant, source (catalog entry/variant) and source bytes, tab separated.", List, _listSpecs));
+        root.Subcommands.Add(Command("build", "Builds feed variants into staging folders (download, convert with companions, quantize, hash, manifest).", BuildAsync, _specs, _buildOut, _workDir, _store, _keepStore, _keepSource, _buildFeed, _feedUrl));
         root.Subcommands.Add(Command("publish", "Adds staged packages to the feed folder (stored once for all channels), lists them in --channel, signs manifests and the channel's new index (sequence + 1).", PublishAsync, _folders, _feedFolder, _key, _channel, _name, _validityDays, _move));
         root.Subcommands.Add(Command("promote", "Lists published versions in another channel (default: unstable to stable) without copying files, and re-signs that channel's index.", PromoteAsync, _promoted, _feedFolder, _key, _to, _from, _name, _validityDays));
         root.Subcommands.Add(Command("reindex", "Rewrites a channel's listing (with the overlay's current ratings) and re-signs its index with the next sequence (refreshes the expiry).", ReindexAsync, _feedFolder, _key, _channel, _name, _validityDays));
         root.Subcommands.Add(StateCommand("yank", "Withdraws a version (not installable; installed copies are flagged).", true, false, false));
         root.Subcommands.Add(StateCommand("deprecate", "Deprecates a version (still installable, flagged).", false, true, false));
         root.Subcommands.Add(StateCommand("unlist", "Hides a version from listings.", false, false, true));
+        root.Subcommands.Add(Command("unlist-packages", "Hides packages from a channel's listings: every listed version of each id, or id@version; ids the channel does not list are skipped.", UnlistPackagesAsync, _unlisted, _feedFolder, _key, _channel, _name, _validityDays));
         root.Subcommands.Add(Command("verify", "Checks a feed channel the way a host does (key set, index, digests, signatures; --files: package hashes).", VerifyAsync, _feedLocation, _roots, _channel, _files, _allowExpired));
         root.Subcommands.Add(Command("mirror", "Copies a verified feed channel into a folder (offline bundle; run once per channel into the same folder).", MirrorAsync, _feedLocation, _roots, _channel, _out, _filter, _allowExpired));
         return root;
@@ -167,21 +174,16 @@ internal sealed class FeedCommands
 
     private int Plan(ParseResult result)
     {
-        var catalog = LoadCatalog(result);
         var feed = result.GetValue(_buildFeed);
         var missing = 0;
-        foreach (var entry in catalog.Entries.Where(entry => entry.IsInstallable))
+        foreach (var plan in LoadDefinition(result).Plans(LoadCatalog(result)))
         {
-            foreach (var variant in entry.Variants)
+            var latest = feed is null ? null : VersionPlanner.LatestManifest(feed, plan.PackageId);
+            var pinned = latest?.Provenance?.Sources.Any(source => source.Role == "primary" && source.Revision == plan.Variant.Revision) == true;
+            if (!pinned)
             {
-                var id = ManifestFactory.PackageId(entry, variant);
-                var latest = feed is null ? null : VersionPlanner.LatestManifest(feed, id);
-                var pinned = latest?.Provenance?.Sources.Any(source => source.Role == "primary" && source.Revision == variant.Revision) == true;
-                if (!pinned)
-                {
-                    missing++;
-                    Console.WriteLine($"{id}\t{(latest is null ? "new" : $"revision changed (feed has {latest.Version})")}\t{variant.TotalBytes / (1 << 20)} MiB");
-                }
+                missing++;
+                Console.WriteLine($"{plan.PackageId}\t{(latest is null ? "new" : $"revision changed (feed has {latest.Version})")}\t{plan.Source.TotalBytes / (1 << 20)} MiB");
             }
         }
 
@@ -189,37 +191,72 @@ internal sealed class FeedCommands
         return 0;
     }
 
+    private int List(ParseResult result)
+    {
+        var catalog = LoadCatalog(result);
+        var definition = LoadDefinition(result);
+        var specs = result.GetValue(_listSpecs) ?? [];
+        var plans = specs.Length == 0 ? definition.Select(catalog, definition.Models.Select(model => model.Id)) : definition.Select(catalog, specs);
+        foreach (var plan in plans)
+        {
+            Console.WriteLine($"{plan.PackageId}\t{plan.ModelId}:{plan.VariantId}\t{plan.SourceKey}\t{plan.Source.TotalBytes}");
+        }
+
+        return 0;
+    }
+
     private async Task<int> BuildAsync(ParseResult result, CancellationToken cancellationToken)
     {
         var catalog = LoadCatalog(result);
         var overlay = LoadOverlay(result);
+        var plans = LoadDefinition(result).Select(catalog, result.GetValue(_specs) ?? []);
         var workDir = result.GetValue(_workDir) is { } work ? Path.GetFullPath(work) : null;
         var output = result.GetValue(_buildOut) is { } staging ? Path.GetFullPath(staging)
             : workDir is not null ? Path.Combine(workDir, "staging")
             : throw new ArgumentException("build needs --out or --work-dir.");
         var store = result.GetValue(_store) ?? (workDir is not null ? Path.Combine(workDir, "store") : Path.Combine(output, ".store"));
         var builder = new PackageBuilder(store, Console.Error.WriteLine, result.GetValue(_keepStore));
-        var entries = result.GetValue(_entries) ?? [];
-        var variantId = result.GetValue(_variant);
-        if (variantId is not null && entries.Length != 1)
+        for (var i = 0; i < plans.Count; i++)
         {
-            throw new ArgumentException("--variant needs exactly one --entry.");
-        }
-
-        foreach (var entryId in entries)
-        {
-            var entry = catalog.Entries.FirstOrDefault(candidate => candidate.Id == entryId) ?? throw new ArgumentException($"The catalog has no entry '{entryId}'.");
-            if (!entry.IsInstallable)
-            {
-                throw new ArgumentException($"{entryId} is not installable (level {entry.Level}, {entry.Variants.Count} variant(s)).");
-            }
-
-            var variant = variantId is null ? entry.DefaultVariant! : entry.Variants.FirstOrDefault(candidate => candidate.Id == variantId)
-                ?? throw new ArgumentException($"{entryId} has no variant '{variantId}' ({string.Join(", ", entry.Variants.Select(candidate => candidate.Id))}).");
-            var folder = await builder.BuildAsync(CatalogInstallPlan.For(entry, variant), output, result.GetValue(_buildFeed), overlay, result.GetValue(_feedUrl), cancellationToken).ConfigureAwait(false);
+            // Keep the converted source while the next variant is built from it (and, with --keep-source, after the last one).
+            var keepSource = i + 1 < plans.Count ? plans[i + 1].SourceKey == plans[i].SourceKey : result.GetValue(_keepSource);
+            var folder = await builder.BuildAsync(plans[i], output, result.GetValue(_buildFeed), overlay, result.GetValue(_feedUrl), keepSource, cancellationToken).ConfigureAwait(false);
             Console.WriteLine(folder);
         }
 
+        return 0;
+    }
+
+    private async Task<int> UnlistPackagesAsync(ParseResult result, CancellationToken cancellationToken)
+    {
+        var feed = result.GetValue(_feedFolder)!;
+        var channel = result.GetValue(_channel);
+        using var key = FeedSigningKey.Load(result.GetValue(_key)!);
+        var options = PublishOptions(result, channel);
+        var publisher = new FeedPublisher();
+        var unlisted = 0;
+        foreach (var spec in result.GetValue(_unlisted) ?? [])
+        {
+            var at = spec.IndexOf('@', StringComparison.Ordinal);
+            var id = at < 0 ? spec : spec[..at];
+            var indexPath = Path.Combine(feed, FeedLayout.InChannel(channel, FeedLayout.PackageIndex(id)));
+            if (!File.Exists(indexPath))
+            {
+                Console.WriteLine($"not in {channel ?? "the feed"}: {id}");
+                continue;
+            }
+
+            var index = FeedJson.Read<FeedPackageIndex>(await File.ReadAllBytesAsync(indexPath, cancellationToken).ConfigureAwait(false), $"The package index of {id}");
+            var versions = at < 0 ? index.Versions.Where(version => version.State.Listed).Select(version => version.Version).ToList() : [spec[(at + 1)..]];
+            foreach (var version in versions)
+            {
+                await publisher.SetStateAsync(feed, id, version, state => state with { Listed = false }, key, options, cancellationToken).ConfigureAwait(false);
+                Console.WriteLine($"unlisted {id}@{version} in {channel ?? "the feed"}");
+                unlisted++;
+            }
+        }
+
+        Console.WriteLine($"{unlisted} version(s) unlisted.");
         return 0;
     }
 
@@ -319,6 +356,19 @@ internal sealed class FeedCommands
 
     private VerifiedCatalog LoadCatalog(ParseResult result) =>
         VerifiedCatalogSerializer.Parse(File.ReadAllText(result.GetValue(_catalog) ?? FeedToolPaths.InRepository(FeedToolPaths.Catalog)));
+
+    private FeedDefinition LoadDefinition(ParseResult result)
+    {
+        var path = result.GetValue(_models) ?? FeedToolPaths.InRepository(FeedToolPaths.Models);
+        try
+        {
+            return JsonSerializer.Deserialize(File.ReadAllBytes(path), FeedToolJsonContext.Default.FeedDefinition) ?? new FeedDefinition();
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException($"{path} is not a valid feed definition: {exception.Message}", exception);
+        }
+    }
 
     private FeedOverlay LoadOverlay(ParseResult result)
     {

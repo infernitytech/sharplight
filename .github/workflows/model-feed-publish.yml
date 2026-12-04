@@ -2,9 +2,10 @@
 # GitHub-hosted runner for the small entries (and the re-sign), then on the self-hosted feed runner for the large ones. Never triggered
 # on its own; model-feed.yml holds the triggers, the concurrency group and the checks of event and branch.
 #
-# Per entry: build (download, convert, hash), publish into the local feed folder (the package file is moved, not copied), upload the
+# Per feed variant: build (download, convert, quantize, hash; the converted source stays in the store while the next variant is built
+# from it), publish into the local feed folder (the package file is moved, not copied), upload the
 # package objects (immutable; the package file before its manifest), delete the local package file. Disk peak: one entry's sources
-# plus its package. After all entries: promotions, re-sign both channels, verify, then upload the listings (package indexes, catalog
+# plus its package (plus the converted source for a quantized variant). After all entries: unlistings, promotions, re-sign both channels, verify, then upload the listings (package indexes, catalog
 # pages, catalog index, index.json and index.sig last).
 name: model-feed-publish
 
@@ -16,7 +17,11 @@ on:
         type: string
         required: true
       entries:
-        description: 'Catalog entries to build (entry or entry:variant), space separated.'
+        description: 'Feed models to build (model, model:variant or model.variant), space separated.'
+        type: string
+        default: ''
+      unlist:
+        description: 'Packages to unlist in both channels (id or id@version), space separated.'
         type: string
         default: ''
       promote:
@@ -130,7 +135,7 @@ jobs:
       - name: Fetch the published listings
         if: steps.secrets.outputs.skip == 'false'
         env:
-          RESIGN_ONLY: ${{ inputs.entries == '' && inputs.promote == '' }}
+          RESIGN_ONLY: ${{ inputs.entries == '' && inputs.promote == '' && inputs.unlist == '' }}
         run: |
           if [ "$RESIGN_ONLY" = "true" ] && ! aws s3api head-object --bucket "$R2_BUCKET" --key "$FEED_PREFIX/unstable/index.json" --endpoint-url "$R2_ENDPOINT" > /dev/null 2>&1; then
             echo "::notice::No feed is published yet; a re-sign without entries or promotions has nothing to do."
@@ -156,11 +161,21 @@ jobs:
           tool=tools/model-feed/Sharplight.FeedTool/bin/Release/net11.0/feedtool.dll
           common=(--feed "$WORK/feed" --key "$RUNNER_TEMP/feed.key.pem" --name "$FEED_NAME" --validity-days "$VALIDITY")
           touch "$WORK/staged.txt"
-          for spec in $ENTRIES; do
-            entry="${spec%%:*}"
-            args=(--entry "$entry")
-            if [ "$spec" != "$entry" ]; then
-              args+=(--variant "${spec#*:}")
+          if [ -z "$ENTRIES" ]; then
+            exit 0
+          fi
+          # Variants in build order (those of one source next to each other): package id, model:variant, source, source bytes.
+          dotnet "$tool" list --model $ENTRIES > "$WORK/plans.tsv"
+          mapfile -t plans < "$WORK/plans.tsv"
+          for i in "${!plans[@]}"; do
+            IFS=$'\t' read -r _ spec source _ <<< "${plans[$i]}"
+            next_source=""
+            if [ $((i + 1)) -lt ${#plans[@]} ]; then
+              IFS=$'\t' read -r _ _ next_source _ <<< "${plans[$((i + 1))]}"
+            fi
+            args=(--model "$spec")
+            if [ "$next_source" = "$source" ]; then
+              args+=(--keep-source) # the next variant is built from the same converted source
             fi
             echo "::group::$spec"
             df -h "$WORK" | tail -1 | awk '{print "free before: " $4}'
@@ -182,10 +197,17 @@ jobs:
         env:
           VALIDITY: ${{ inputs.validity }}
           PROMOTE: ${{ inputs.promote }}
+          UNLIST: ${{ inputs.unlist }}
         run: |
           set -euo pipefail
           tool=tools/model-feed/Sharplight.FeedTool/bin/Release/net11.0/feedtool.dll
           common=(--feed "$WORK/feed" --key "$RUNNER_TEMP/feed.key.pem" --name "$FEED_NAME" --validity-days "$VALIDITY")
+          # Unlisted packages leave both channels' listings (published versions stay stored; installed copies keep working).
+          if [ -n "$UNLIST" ]; then
+            for channel in unstable stable; do
+              dotnet "$tool" unlist-packages $UNLIST --channel "$channel" "${common[@]}"
+            done
+          fi
           # Both channels are re-signed on every run, so every run refreshes both expiries.
           dotnet "$tool" reindex --channel unstable "${common[@]}"
           if [ -n "$PROMOTE" ]; then
