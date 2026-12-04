@@ -239,7 +239,8 @@ def no_results(result):
 
 
 def log_tail(log, suite, lines=15):
-    """The last lines of the suite's run in run.log (from its last `$ ... <suite> ...` command line on)."""
+    """The last lines of the suite's run in run.log: its own section, from its last `$ ... <suite> ...` command line up to the
+    next `$ ` command line (#1418: not the following suites' output), without xUnit's `[SKIP]` lines and their indented reasons."""
     try:
         text = Path(log).read_text(errors="replace").splitlines()
     except OSError:
@@ -247,7 +248,18 @@ def log_tail(log, suite, lines=15):
     start = max((i for i, line in enumerate(text) if line.startswith("$ ") and f" {suite} " in line), default=None)
     if start is None:
         return ""
-    return "\n".join(text[start + 1:][-lines:])
+    end = next((i for i in range(start + 1, len(text)) if text[i].startswith("$ ")), len(text))
+    kept, skip_indent = [], None
+    for line in text[start + 1:end]:
+        indent = len(line) - len(line.lstrip())
+        if skip_indent is not None and line.strip() and indent > skip_indent:
+            continue  # the reason lines of a [SKIP] line
+        skip_indent = None
+        if "[SKIP]" in line:
+            skip_indent = indent
+            continue
+        kept.append(line)
+    return "\n".join(kept[-lines:])
 
 
 def broken_suite_draft(machine_class, suite, result, head, log, env):
