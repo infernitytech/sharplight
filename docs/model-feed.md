@@ -93,14 +93,19 @@ packages from `--packages`, e.g. a `feedtool mirror`), uses the converted BF16 s
 package: perplexity on `--sequences` contexts of `--seq` tokens of the text (default 16 x 512, the second half of each scored, BOS first
 where the tokenizer adds one: llama-perplexity's scoring) and the KL divergence of the next-token distributions against the BF16 package
 (`PplBench --compare --seq --score-from`: mean, median, 99 %, top-1 agreement). With `--llama` it makes the same mixes with llama.cpp from
-the same checkpoint (`convert_hf_to_gguf.py --outtype bf16`, `llama-quantize`, `llama-perplexity --kl-divergence`); with `--hf-python`
+the same checkpoint (`convert_hf_to_gguf.py --outtype bf16`, `llama-quantize`, `llama-perplexity --kl-divergence`) and also runs
+llama.cpp's GGUFs through PplBench against the same BF16 dump (#1374; `--no-llama-in-sharplight` skips it); with `--hf-python`
 it compares the BF16 package with transformers (`tools/model-feed/quality/hf_logits.py`: the token ids of the text and the logits of
 the same rows). It prints a markdown table and writes `<work>/<model>.json`.
 
 A variant passes, and gets its `verified` note in `feed-models.json`, when
 
 - its PPL and mean KL agree with llama.cpp's for the same mix on the same checkpoint (PPL within 1 %, mean KL within 10 % or 0.002):
-  the requantizer is byte-identical to llama-quantize, so a larger gap is a conversion or quantization bug, not quantization noise;
+  the requantizer is byte-identical to llama-quantize, so a larger gap is a conversion or quantization bug, not quantization noise.
+  The comparison that decides is llama.cpp's file run by PplBench (same engine, same reference dump: only the weights differ).
+  `llama-perplexity`'s own figures add its engine's error: a CPU build quantizes activations to Q8_K for the K-quant dot products, which
+  for Gemma 4 E2B Q6_K gave KL 0.058 where the identical weights give 0.032 in Sharplight (#1374). Its KL mode can also misreport the
+  base: "Mean PPL(base)" 195.1 where its own BF16 run gives 221.69 (Gemma 4 E2B, b12774). Report those figures, don't judge by them;
 - the BF16 package agrees with transformers (identical token ids, top-1 agreement of at least 99 %, mean KL below 1e-3 against
   transformers in float32, or 5e-3 in bfloat16), which is also what moves a catalog `bf16-safetensors` variant from `partial` to
   `verified` (catalog `level`, then `tools/catalog/Sharplight.CatalogTool -- docs`).

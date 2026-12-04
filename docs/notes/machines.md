@@ -14,7 +14,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   when downloading public models there; `glslc` is at `~/.local/bin/glslc`. `$LLAMA_ROOT` (llama.cpp reference builds
   for the bench/ scripts) is `LLAMA_ROOT=~/.local/share/llama.cpp` with the b11177 `cuda12` and `vulkan` release builds (`LLAMA_CUDA_BUILD=cuda12`;
   the feed models are in `~/models/gguf/feed/`, #4 / benchmarks §137); a llama.cpp checkout at the pinned parity commit 8ca5a80 sits unbuilt in
-  `~/scratch/llama.cpp`. On fedora-blackwell the b11177 release builds sit in `~/llama-ref/{cuda12,vulkan}/llama-b11177` (CUDA 12.8 build
+  `~/scratch/llama.cpp`. A CPU build of b12774 (Gemma 4 conversion; no CUDA toolkit on fedora-ws) for the feed quality check is the git worktree
+  `~/scratch/llama.cpp-b12774` of `~/scratch/llama.cpp-up` (#1374); transformers 5.25 with CUDA torch is `~/venvs/diffusers-cuda`. On fedora-blackwell the b11177 release builds sit in `~/llama-ref/{cuda12,vulkan}/llama-b11177` (CUDA 12.8 build
   with its cudart libraries copied in; the CUDA 13.4 build needs a newer driver than 610.57; #97); run with `LD_LIBRARY_PATH` set to that folder.
   b12948 (reads the current NVFP4 GGUF layout) is in `~/llama-ref/b12948/runtime.llama-b12948-{cuda12,vulkan}` (`LLAMA_DIR=~/llama-ref/b12948`,
   #1293). The #1292 checkpoints are in `~/models/s1292`. fedora-blackwell has no `/usr/local/cuda`: vLLM's FlashInfer JIT uses the venv's

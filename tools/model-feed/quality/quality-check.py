@@ -45,9 +45,9 @@ def run(command, log=None, cwd=None, env=None):
 
 
 def dotnet_tool(project, assembly):
+    # Always build (incremental, seconds when current): a stale bin/Release from an older checkout has other options (#1374).
     path = os.path.join(ROOT, project, "bin", "Release", "net11.0", assembly)
-    if not os.path.exists(path):
-        run(["dotnet", "build", os.path.join(ROOT, project), "-c", "Release"])
+    run(["dotnet", "build", os.path.join(ROOT, project), "-c", "Release"])
     return ["dotnet", path]
 
 
@@ -108,6 +108,8 @@ def main():
     parser.add_argument("--hf", help="the HF checkpoint folder (default: downloaded at the pinned revision)")
     parser.add_argument("--llama", help="llama.cpp checkout with a build (build/bin/llama-quantize, llama-perplexity; convert_hf_to_gguf.py)")
     parser.add_argument("--llama-python", default=sys.executable, help="python with torch / numpy for convert_hf_to_gguf.py")
+    parser.add_argument("--no-llama-in-sharplight", action="store_true",
+                        help="skip running llama.cpp's GGUFs through PplBench (KL against the same BF16 dump as Sharplight's packages)")
     parser.add_argument("--hf-python", help="python with torch and transformers: compares the BF16 package with transformers")
     parser.add_argument("--hf-device", default=None)
     parser.add_argument("--hf-dtype", default="float32")
@@ -130,7 +132,7 @@ def main():
     score_from = args.seq // 2
     ppl = dotnet_tool("bench/PplBench", "PplBench.dll")
     figures = {"model": args.model, "source": f"{source['repository']}@{source['revision']}", "text": args.text, "seq": args.seq,
-               "sequences": args.sequences, "sharplight": {}, "llama": {}, "transformers": None}
+               "sequences": args.sequences, "sharplight": {}, "llama": {}, "llamaInSharplight": {}, "transformers": None}
 
     # 1. Packages.
     packages = {}
@@ -187,11 +189,21 @@ def main():
         chunks = str(args.sequences)
         common = ["-f", args.text, "-c", str(args.seq), "-b", str(args.seq), "--chunks", chunks, "--kl-divergence-base", os.path.join(work, "llama-bf16.kld")]
         figures["llama"]["bf16"] = llama_figures(run([os.path.join(bin_dir, "llama-perplexity"), "-m", base_gguf] + common, log=os.path.join(work, "llama-ppl-bf16.log")))
+        # llama.cpp's files through PplBench against the same BF16 dump (#1374): isolates the quantizer from the engine, and from
+        # llama-perplexity's KL mode (its stored base gave "Mean PPL(base)" 195.1 for Gemma 4 E2B where its own BF16 run gives 221.69).
+        if not args.no_llama_in_sharplight:
+            figures["llamaInSharplight"]["bf16"] = bench(base_gguf, "llama-bf16") | compare("bf16", "llama-bf16", vocab)
+            if not args.keep:
+                os.remove(os.path.join(work, "llama-bf16.f16"))
         for variant in quantized:
             gguf = os.path.join(work, f"llama-{variant['id']}.gguf")
             run([os.path.join(bin_dir, "llama-quantize"), base_gguf, gguf, variant["quantize"]], log=os.path.join(work, f"llama-quantize-{variant['id']}.log"))
             figures["llama"][variant["id"]] = llama_figures(run([os.path.join(bin_dir, "llama-perplexity"), "-m", gguf] + common + ["--kl-divergence"],
                                                                 log=os.path.join(work, f"llama-ppl-{variant['id']}.log")))
+            if not args.no_llama_in_sharplight:
+                figures["llamaInSharplight"][variant["id"]] = bench(gguf, f"llama-{variant['id']}") | compare("bf16", f"llama-{variant['id']}", vocab)
+                if not args.keep:
+                    os.remove(os.path.join(work, f"llama-{variant['id']}.f16"))
             if not args.keep:
                 os.remove(gguf)
 
@@ -217,6 +229,14 @@ def main():
         theirs = figures["llama"].get(name, {})
         print(f"| {name} | {number(mine['ppl'])} | {number(mine.get('kl'))} | {number(mine.get('klMedian'))} | {number(mine.get('kl99'))} | "
               f"{number(mine.get('top1'), 2)} | {number(theirs.get('ppl'))} | {number(theirs.get('kl'))} | {number(theirs.get('kl99'))} | {number(theirs.get('top1'), 2)} |")
+    if figures["llamaInSharplight"]:
+        print("\nllama.cpp's GGUFs run by PplBench against the same BF16 dump (same engine: the quantizers compared)\n")
+        print("| variant | PPL | KL mean | KL median | KL 99 % | top-1 % | Sharplight package PPL | Sharplight package KL mean |")
+        print("|---|---|---|---|---|---|---|---|")
+        for name, theirs in figures["llamaInSharplight"].items():
+            mine = figures["sharplight"].get(name, {})
+            print(f"| {name} | {number(theirs['ppl'])} | {number(theirs.get('kl'))} | {number(theirs.get('klMedian'))} | {number(theirs.get('kl99'))} | "
+                  f"{number(theirs.get('top1'), 2)} | {number(mine.get('ppl'))} | {number(mine.get('kl'))} |")
     if figures["transformers"]:
         t = figures["transformers"]
         print(f"\ntransformers ({t['dtype']}) vs the BF16 package: ids {'match' if t['ids'] else 'DIFFER'}, PPL {t['ppl']:.4f} vs {figures['sharplight']['bf16']['ppl']:.4f}, "

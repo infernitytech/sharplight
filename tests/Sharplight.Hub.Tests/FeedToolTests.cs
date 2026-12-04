@@ -53,11 +53,12 @@ public sealed class FeedToolTests
         });
         Assert.Contains(plans, plan => plan.PackageId == "gemma4-e4b.q4-k-m" && plan.Quantize?.Name == "Q4_K_M" && plan.Recommended);
 
-        // The publish request names only defined models and packages, and unlists none of them.
+        // The publish request names only defined models and packages (entries: model, model:variant or package id), and unlists none of them.
         using var request = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(s_root, "tools/model-feed/publish-request.json")));
         var ids = plans.Select(plan => plan.PackageId).ToHashSet(StringComparer.Ordinal);
         var models = plans.Select(plan => plan.ModelId).ToHashSet(StringComparer.Ordinal);
-        Assert.All(request.RootElement.GetProperty("entries").EnumerateArray(), entry => Assert.Contains(entry.GetString()!, models));
+        var names = models.Concat(ids).Concat(plans.Select(plan => $"{plan.ModelId}:{plan.VariantId}")).ToHashSet(StringComparer.Ordinal);
+        Assert.All(request.RootElement.GetProperty("entries").EnumerateArray(), entry => Assert.Contains(entry.GetString()!, names));
         Assert.All(request.RootElement.GetProperty("promote").EnumerateArray(), promoted => Assert.Contains(promoted.GetString()!.Split('@')[0], ids));
         Assert.All(request.RootElement.GetProperty("unlist").EnumerateArray(), unlisted => Assert.DoesNotContain(unlisted.GetString()!.Split('@')[0], ids));
     }
@@ -331,7 +332,7 @@ public sealed class FeedToolTests
     }
 
     [Fact]
-    public void Manifest_OfAQuantizedVariant_NamesTheMix_IsPartial_AndIsSizedFromItself()
+    public void Manifest_OfAQuantizedVariant_NamesTheMix_AndIsSizedFromItself()
     {
         var plan = Plan("gemma4-e4b.q4-k-m");
         var file = new PackageFile { Name = "gemma4-e4b.q4-k-m.1.0.0.slm", Role = PackageFileRoles.Package, Size = 5_000_000_000, Sha256 = new string('a', 64) };
@@ -349,7 +350,9 @@ public sealed class FeedToolTests
         Assert.True(manifest.Group.Recommended);
         Assert.Equal("Q4_K_M", manifest.Provenance!.Converter!.Options["quantize"]);
         Assert.Equal("gemma-4-e4b-it", manifest.Provenance.CatalogEntry);
-        Assert.Equal("partial", manifest.Verification!.Level);
+        // Its #1374 comparison note keeps the source's level (Manifest_OfAComparedQuantizedVariant_* covers both cases).
+        Assert.NotNull(plan.Verified);
+        Assert.Equal("verified", manifest.Verification!.Level);
         Assert.StartsWith("Quantized by Sharplight to Q4_K_M", manifest.Verification.Summary, StringComparison.Ordinal);
         // Without a decoder context the catalog's estimate of the BF16 source does not size the 4-bit package.
         Assert.Empty(manifest.Requirements!.Memory);
