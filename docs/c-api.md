@@ -708,7 +708,7 @@ GGUF and `.slm` only: models of other formats run once converted to `.slm` (`sha
 | `text-embedding` | `ITextEmbedder` | `sharplight_model_embed` | done |
 | `text-reranking` | `ITextReranker` | `sharplight_model_rerank` | done |
 | `text-classification` | `ITextClassifier` | `sharplight_model_classify_text` | done |
-| `speech-synthesis` | `ISpeechSynthesizer` | `sharplight_model_synthesize_speech` | done; voice list query: #1494 |
+| `speech-synthesis` | `ISpeechSynthesizer` | `sharplight_model_synthesize_speech` | done; voices / languages: `sharplight_model_get_task_info` (#1494) |
 | `image-classification`, `image-embedding`, `object-detection`, `depth-estimation`, `image-segmentation`, `image-segmentation-semantic`, `ocr`, `image-upscaling` | `IImageClassifier`, `IImageEmbedder`, `IObjectDetector`, `IDepthEstimator`, `IPromptableSegmenter`, `ISemanticSegmenter`, `ITextRecognizer`, `IImageUpscaler` | loads | #1487 |
 | `image-generation`, `video-generation`, `video-enhancement`, `3d-generation` | `IImageGenerator`, `IVideoGenerator`, `IVideoEnhancer`, `IMeshGenerator` | `sharplight_model_generate_image`, `sharplight_model_generate_video`, `sharplight_model_enhance_video`, `sharplight_model_generate_mesh` (+ `_get_*_info`) | done (#1488) |
 | `voice-activity`, `audio-embedding`, `audio-separation`, `audio-codec`, `music-generation`, `audio-generation` | `IVoiceActivityDetector`, `IAudioEmbedder`, `IAudioSeparator`, `IAudioCodec`, `IMusicGenerator`, `IAudioGenerator` | `sharplight_model_detect_voice`, `_embed_audio`, `_embed_audio_text`, `_classify_audio`, `_separate_audio`, `_encode_audio`, `_decode_audio`, `_generate_music`, `_generate_audio` ("Audio tasks") | done; one request at a time per model |
@@ -725,6 +725,26 @@ All task functions block until their result is complete, hold the model for the 
 it off with `INVALID_STATE`), may be called from any number of threads at once (as the HTTP server calls the clients), take a
 `cancellation` in their options (`CANCELLED`, no result) and return one allocation released with one `sharplight_free`. Arrays of
 structs lie `*_size` bytes apart: read them through the header's `_at()` helpers.
+
+### Task info
+
+`sharplight_model_get_task_info` (#1494) tells what a loaded model offers for its task, as the .NET clients' properties do, in one
+`sharplight_task_info` allocation: the task it was created with (`"chat"` for a chat model, which gives nothing else), the model's display
+name and architecture, and the fields that apply to the task (the others are 0 / NULL with count 0):
+
+| Field | Filled for (.NET property) |
+| --- | --- |
+| `voices` | speech synthesis (`ISpeechSynthesizer.Voices`: the names for `sharplight_speech_options.voice`), voiced audio codecs |
+| `languages` | speech synthesis (`SupportedLanguages`), speech recognition (`ISpeechRecognizer.SupportedLanguages`; flags `SHARPLIGHT_TASK_INFO_DETECTS_LANGUAGE` = `CanDetectLanguage`, `SHARPLIGHT_TASK_INFO_REQUIRES_LANGUAGE` = `RequiresLanguage`) |
+| `labels` | text / token / image classification and object detection (`Labels`), semantic segmentation (`ClassNames`), audio separation (`Stems`) |
+| `prompt_names`, `prompts` | text embedding (`ITextEmbedder.Prompts`: the names for `sharplight_embedding_options.prompt` and the text each prepends) |
+| `dimensions` | text / image / audio / multi-vector embedding (`Dimensions`), sparse embedding (`VocabularySize`) |
+| `max_sequence_length` | text tasks (`MaxSequenceLength`; multi-vector embedding: `DocumentLength`) |
+| `sample_rate`, `channels` | speech and audio tasks (`SampleRate`, `Channels`) |
+| `guidance_scales` | speech synthesis (`GuidanceScales`) |
+
+A model that is not loaded is `INVALID_STATE`. Whether a speech recognizer translates is not exposed by `ISpeechRecognizer` yet, so it is
+not in the info either.
 
 ## Generation progress
 

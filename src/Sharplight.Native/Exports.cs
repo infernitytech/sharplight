@@ -228,6 +228,18 @@ internal static unsafe partial class Exports
         return Guard(error, statistics, "statistics", () => OnModel(model, (e, m) => *statistics = (nint)NativeResults.LoadStatistics(e.LoadStatistics(m))));
     }
 
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_model_get_task_info", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ModelGetTaskInfo(nint model, nint* info, byte** error)
+    {
+        return Guard(error, info, "info", () => OnModel(model, (e, m) => *info = (nint)e.OnLoaded(m, clients =>
+        {
+            var task = m.Options.Task ?? "chat";
+            var client = clients is null ? null : NativeTaskInfo.Client(clients, task)
+                ?? throw new NativeApiException(NativeStatus.ModelUnsupported, $"The model has no {task} client.");
+            return (nint)NativeTaskInfo.Create(task, client);
+        })));
+    }
+
     [UnmanagedCallersOnly(EntryPoint = "sharplight_model_destroy", CallConvs = [typeof(CallConvCdecl)])]
     public static int ModelDestroy(nint model, byte** error)
     {
