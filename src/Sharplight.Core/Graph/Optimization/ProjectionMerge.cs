@@ -32,21 +32,24 @@ internal sealed class ProjectionMerge : IGraphPass
     /// <inheritdoc/>
     public ComputeGraph Run(ComputeGraph graph)
     {
+        var uses = new ValueUses(graph);
         var groups = new Dictionary<(Value X, DataType Type, long K, string Attributes), List<Node>>();
         foreach (var n in graph.Nodes)
         {
-            if (Candidate(n) is { } key)
+            // A product nobody reads (left behind by an earlier pass of this round) is no projection to merge.
+            if (Candidate(n) is not { } key || (uses.Readers(n.Output).Count == 0 && !graph.Outputs.Values.Contains(n.Output)))
             {
-                if (!groups.TryGetValue(key, out var list))
-                {
-                    groups[key] = list = [];
-                }
-
-                list.Add(n);
+                continue;
             }
+
+            if (!groups.TryGetValue(key, out var list))
+            {
+                groups[key] = list = [];
+            }
+
+            list.Add(n);
         }
 
-        var uses = new ValueUses(graph);
         var rewriter = new GraphRewriter(graph);
         foreach (var members in groups.Values)
         {
