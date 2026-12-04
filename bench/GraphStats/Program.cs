@@ -8,7 +8,7 @@ namespace Sharplight.Bench.GraphStats;
 /// <summary>
 /// Node counts by IR op and compiled CPU kernel counts per model, with the graph optimizer off (as imported) and on (#1526).
 /// <code>
-/// GraphStats --zoo [--group zoo,ref,plain,local,torch,diffusers] [--out prefix] [--top 8] [--max-compile-gb 2]
+/// GraphStats --zoo [--group zoo,ref,plain,local,torch,diffusers] [--out prefix] [--top 8] [--max-compile-gb 2] [--time 20]
 /// GraphStats model.onnx other_dir ...        (".onnx" files import with default options, other paths through the ModelLoader)
 /// GraphStats --merge before.json after.json  (markdown table of two runs)
 /// </code>
@@ -23,6 +23,7 @@ internal static class Program
         int top = 8;
         double maxGb = 2;
         int batch = 1;
+        int timedRuns = 0;
         var paths = new List<string>();
         string[]? merge = null;
         for (int i = 0; i < args.Length; i++)
@@ -46,6 +47,9 @@ internal static class Program
                     break;
                 case "--max-compile-gb":
                     maxGb = double.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
+                    break;
+                case "--time":
+                    timedRuns = int.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
                     break;
                 case "--merge":
                     merge = [args[++i], args[++i]];
@@ -87,14 +91,14 @@ internal static class Program
 
         if (specs.Count == 0)
         {
-            Console.Error.WriteLine("usage: GraphStats --zoo | <model path>... [--out prefix] [--group g,..] [--top n] [--batch n] [--max-compile-gb n] | --merge before.json after.json");
+            Console.Error.WriteLine("usage: GraphStats --zoo | <model path>... [--out prefix] [--group g,..] [--top n] [--batch n] [--max-compile-gb n] [--time runs] | --merge before.json after.json");
             return 2;
         }
 
         using var services = SharplightDefaults.CreateServiceProvider();
         var provider = new CpuProvider(new CpuProviderOptions(), new OnnxImageDecoder());
         using var cpu = provider.OpenDevice(provider.GetDevices()[0]);
-        var measurer = new GraphMeasurer(services.GetRequiredService<ModelLoader>(), cpu, batch, maxGb);
+        var measurer = new GraphMeasurer(services.GetRequiredService<ModelLoader>(), cpu, batch, maxGb, timedRuns);
         var rows = new List<ModelStats>();
         var missing = new List<string>();
         foreach (var (spec, path) in specs)

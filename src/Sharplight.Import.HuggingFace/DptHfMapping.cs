@@ -23,7 +23,7 @@ namespace Sharplight.Import.HuggingFace;
 /// <c>backbone.</c> (<c>backbone.type</c> "swinv2"), whose four stage maps go straight into <c>neck.convs</c> (transformers' DPTNeck has no reassemble stage for
 /// it). The graph runs on the processor's square, which must equal the backbone's <c>image_size</c> (windows are clamped by the configured grid).</item>
 /// </list>
-/// Batch norm in the fusion units is folded into their convolutions. The graph runs on the square input of the stored processor (384 px, or the
+/// Batch norm in the fusion units is stored as their convolutions' <c>.norm.scale</c> / <c>.norm.shift</c> (folded at load). The graph runs on the square input of the stored processor (384 px, or the
 /// backbone's 518 px for processors that do not resize: the DINOv2 heads pad the unresized image to a multiple of 14 in transformers).
 /// Not supported: the <c>add</c> readout and the semantic-segmentation head.
 /// </summary>
@@ -346,19 +346,16 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
 
             if (batchNorm && FusionNormName().Match(rawName) is { Success: true } norm)
             {
-                // Folded into the convolution it follows (below).
+                // Mapped with the convolution it follows (below).
                 continue;
             }
 
             if (batchNorm && FusionName().Match(rawName) is { Success: true, Groups: var g } && g[3].Success && g[5].Value == "weight")
             {
                 string unit = $"neck.fusion_stage.layers.{g[1].Value}.residual_layer{g[3].Value}.";
-                SafetensorsTensor N(string suffix) => tensors[$"{unit}batch_norm{g[4].Value}.{suffix}"];
                 string conv = $"neck.fusion.{g[1].Value}.res{g[3].Value}.conv{g[4].Value}";
-                var (w, bias) = HfBatchNormFolding.Fold(tensor.ToWeightInfo(), N("weight").ToWeightInfo(), N("bias").ToWeightInfo(), N("running_mean").ToWeightInfo(),
-                    N("running_var").ToWeightInfo(), 1e-5f, conv, tensors.TryGetValue(unit + $"convolution{g[4].Value}.bias", out var own) ? own.ToWeightInfo() : null);
-                collector.Add(w);
-                collector.Add(bias);
+                HfConvBatchNorm.Add(collector, conv, tensor.ToWeightInfo(), tensors.TryGetValue(unit + $"convolution{g[4].Value}.bias", out var own) ? own.ToWeightInfo() : null,
+                    p => tensors[$"{unit}batch_norm{g[4].Value}.{p}"].ToWeightInfo(), 1e-5f);
                 continue;
             }
 

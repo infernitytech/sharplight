@@ -21,6 +21,9 @@ internal sealed class PhaseStats
     /// <summary>Compiled steps by CPU op type.</summary>
     public Dictionary<string, int> KernelKinds { get; set; } = [];
 
+    /// <summary>Median CPU time of one inference in milliseconds over the measured graphs (<c>--time</c>), or null when not timed.</summary>
+    public double? CpuMs { get; set; }
+
     /// <summary>Why <see cref="Kernels"/> is null.</summary>
     public string? KernelNote { get; set; }
 }

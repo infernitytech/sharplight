@@ -51,21 +51,40 @@ internal static class Report
     public static List<ModelStats> FromJson(string path)
         => JsonSerializer.Deserialize<List<ModelStats>>(File.ReadAllText(path), Json.Options) ?? [];
 
-    /// <summary>Two runs side by side: nodes and kernels of the optimized graph, before and after.</summary>
+    /// <summary>
+    /// Two runs side by side: nodes, kernels and (with <c>--time</c>) CPU milliseconds of the optimized graph, before and after, and the ops
+    /// whose counts changed.
+    /// </summary>
     public static string Merge(IReadOnlyList<ModelStats> before, IReadOnlyList<ModelStats> after)
     {
         var sb = new StringBuilder();
-        sb.Append("| model | nodes import | nodes opt before | nodes opt after | kernels import | kernels opt before | kernels opt after | top ops after |\n|---|---|---|---|---|---|---|---|\n");
+        sb.Append("| model | importer | nodes import | nodes opt before | nodes opt after | kernels opt before | kernels opt after | CPU ms before | CPU ms after | ops that changed (opt before → after) |\n");
+        sb.Append("|---|---|--:|--:|--:|--:|--:|--:|--:|---|\n");
         var afterByName = after.ToDictionary(r => r.Name);
         foreach (var b in before.Where(r => r.Import is not null))
         {
             afterByName.TryGetValue(b.Name, out var a);
-            sb.Append("| ").AppendJoin(" | ", b.Name, N(b.Import!.Nodes), N(b.Optimized!.Nodes), a?.Optimized is { } ao ? N(ao.Nodes) : "-",
-                K(b.Import), K(b.Optimized), a?.Optimized is { } ak ? K(ak) : "-", a?.Optimized is { } at ? TopOps(at, 6) : "-").Append(" |\n");
+            var ao = a?.Optimized;
+            sb.Append("| ").AppendJoin(" | ", b.Name, b.Importer, N(b.Import!.Nodes), N(b.Optimized!.Nodes), ao is null ? "-" : N(ao.Nodes),
+                K(b.Optimized), ao is null ? "-" : K(ao), Ms(b.Optimized), Ms(ao), ao is null ? "-" : ChangedOps(b.Optimized, ao)).Append(" |\n");
         }
 
         return sb.ToString();
     }
+
+    /// <summary>The ops whose node counts differ between two phases, largest change first.</summary>
+    private static string ChangedOps(PhaseStats before, PhaseStats after)
+    {
+        var changes = before.Ops.Keys.Union(after.Ops.Keys)
+            .Select(op => (Op: op, Before: before.Ops.GetValueOrDefault(op), After: after.Ops.GetValueOrDefault(op)))
+            .Where(c => c.Before != c.After)
+            .OrderByDescending(c => Math.Abs(c.Before - c.After)).ThenBy(c => c.Op, StringComparer.Ordinal)
+            .Select(c => $"{c.Op} {c.Before} → {c.After}")
+            .ToList();
+        return changes.Count == 0 ? "—" : string.Join(", ", changes);
+    }
+
+    private static string Ms(PhaseStats? phase) => phase?.CpuMs is { } ms ? ms.ToString("F1", CultureInfo.InvariantCulture) : "-";
 
     private static string[] Cells(ModelStats row, int top) =>
     [
