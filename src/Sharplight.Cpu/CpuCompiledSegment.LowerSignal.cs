@@ -22,7 +22,7 @@ internal sealed unsafe partial class CpuCompiledSegment
         TRef? bias = n.Inputs.Length > 2 ? Dense(RefF32(n.Inputs[2])) : null;
         var y = NewDense(n.Output);
         AddStep(new Conv1dOp(x, w, bias, y, (int)a.Get("stride", 1L), (int)a.Get("pad_left", 0L), (int)a.Get("dilation", 1L), (int)a.Get("groups", 1L), a.Get("pad_mode", "zeros") == "reflect",
-            (int)a.Get("pad_right", 0L)),
+            (int)a.Get("pad_right", 0L), IsStatic(n.Inputs[1])),
             Touched(x, y, w, bias));
         _refs[n.Output] = y;
     }

@@ -2,7 +2,11 @@ using Sharplight.Graph;
 
 namespace Sharplight.Cpu.Tests;
 
-/// <summary>The Conv1d op over a symbolic time axis against a direct convolution (zero or reflect padding).</summary>
+/// <summary>
+/// The Conv1d op over a symbolic time axis against a direct convolution (zero or reflect padding). Ungrouped convolutions with at least 8 outputs take the im2col GEMM path
+/// (#1433): more than 256 input values per output position (several GEMM depth chunks), output counts off the tile width, several row blocks, one-row outputs; each case runs
+/// twice with different inputs (the repacked weight is reused).
+/// </summary>
 public class Conv1dTests
 {
     [Theory]
@@ -15,6 +19,10 @@ public class Conv1dTests
     [InlineData(3, 6, 8, 7, 1, 1, 3, 3, 1, true, true)]
     [InlineData(1, 6, 8, 7, 1, 1, 6, 0, 1, false, true)]
     [InlineData(2, 4, 4, 3, 1, 3, 3, 3, 4, true, true)]
+    [InlineData(1100, 300, 37, 7, 2, 3, 9, 9, 1, true, false)]
+    [InlineData(20, 6, 16, 7, 1, 1, 3, 3, 1, true, true)]
+    [InlineData(3, 64, 32, 3, 1, 1, 0, 0, 1, true, false)]
+    [InlineData(40, 33, 8, 1, 1, 1, 0, 0, 1, false, false)]
     public void Conv1d_MatchesDirectConvolution(int time, int channels, int outputs, int taps, int stride, int dilation, int padLeft, int padRight, int groups, bool bias, bool reflect)
     {
         var tg = new TestGraph();
@@ -32,8 +40,16 @@ public class Conv1dTests
             ("pad_mode", reflect ? "reflect" : "zeros"));
         var y = tg.B.Emit1("Conv1d", inputs, attributes);
         tg.B.Output("y", y);
-        using var m = Kit.Compile(tg.B.Build());
-        var input = Kit.Rand(time * channels, 5);
+        using var m = Kit.Compile(tg.B.Build(), maxTokens: 4096);
+        for (int seed = 5; seed < 7; seed++)
+        {
+            Check(m, x, Kit.Rand(time * channels, seed), weights, biases, time, channels, outputs, taps, stride, dilation, padLeft, padRight, groups, reflect);
+        }
+    }
+
+    private static void Check(Runtime.CompiledModel m, Value x, float[] input, float[] weights, float[] biases, int time, int channels, int outputs, int taps, int stride, int dilation,
+        int padLeft, int padRight, int groups, bool reflect)
+    {
         Kit.Set(m, x, input);
         var p = Kit.P(time);
         m.Run(p);
