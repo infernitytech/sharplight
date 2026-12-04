@@ -1,0 +1,6 @@
+== chunk 2048 tokens 32768 BF16_ROWS=1
+16 sequences of 2048 tokens (32768 tokens of text), steps of 2048 rows: 32752 predictions, mean NLL 2.13393, PPL 8.4480
+== chunk 2048 tokens 32768 BF16_ROWS=0
+16 sequences of 2048 tokens (32768 tokens of text), steps of 2048 rows: 32752 predictions, mean NLL 2.13405, PPL 8.4490
+== chunk 2048 tokens 32768 f32 rows, slot sum in reverse order (temporary hack, not committed)
+16 sequences of 2048 tokens (32768 tokens of text), steps of 2048 rows: 32752 predictions, mean NLL 2.13189, PPL 8.4308
