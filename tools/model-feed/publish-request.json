@@ -4,7 +4,12 @@
     "gemma4-e4b:q4-k-m",
     "gemma4-e4b:q6-k",
     "gemma4-e4b:q8-0",
-    "gemma4-e4b:bf16"
+    "gemma4-e4b:bf16",
+    "gemma4-12b",
+    "gemma4-26b-a4b",
+    "gemma4-31b",
+    "qwen3.8-27b",
+    "qwen3.6-35b-a3b"
   ],
   "channel": "stable",
   "unlist": [],
@@ -15,5 +20,5 @@
     "gemma4-e4b.q4-k-m"
   ],
   "validityDays": 30,
-  "reason": "#1374: Gemma 4 E2B / E4B quality check: the Q4_K_M / Q6_K / Q8_0 variants Sharplight quantizes match llama.cpp b12774's weights of the same mix (KL / PPL on wikitext-2, docs/benchmarks/1374.md) and carry a verified note; the gemma-4-e4b-it BF16 source is verified against transformers. Manifest-only PATCH versions where #1363's large pass published 1.0.0 first, else the first versions; repeats #1363's stable promotions of these packages."
+  "reason": "#1375: Gemma 4 12B / 26B-A4B / 31B, Qwen3.8 27B, Qwen3.6 35B-A3B quality check: the Q4_K_M / Q6_K / Q8_0 variants Sharplight quantizes match llama.cpp b12948's weights of the same mix (KL / PPL on wikitext-2, the Gemma models with the text as a chat reply; docs/benchmarks/1375.md) and carry a verified note; the BF16 sources of gemma-4-26b-a4b-it, gemma-4-31b-it, qwen3.8-27b and qwen3.6-35b-a3b are verified against transformers. Whole models: #1363's large pass has not published them (queued for the self-hosted runner, #1406), so their first versions come from here, or manifest-only PATCH versions if that pass runs first. Keeps #1374's entries and stable promotions (Gemma 4 E2B / E4B), whose pending run this one replaces in the workflow's concurrency group."
 }

@@ -116,6 +116,9 @@ def main():
     parser.add_argument("--provider", help="PplBench --provider (default: the first GPU provider)")
     parser.add_argument("--seq", type=int, default=512)
     parser.add_argument("--sequences", type=int, default=16, help="PPL and KL over this many contexts of --seq tokens (all three tools)")
+    parser.add_argument("--prefix", help="PplBench / hf_logits --prefix: every context starts with this chat turn (special tokens parsed) and the text "
+                        "is the model's reply (#1375: the large Gemma 4 instruction models are out of distribution on raw text); llama-perplexity "
+                        "cannot, so it is skipped and llama.cpp's files are judged in PplBench only")
     parser.add_argument("--keep", action="store_true", help="keep dumps, GGUFs and packages")
     args = parser.parse_args()
 
@@ -131,7 +134,7 @@ def main():
         quantized = [v for v in quantized if v["id"] in wanted]
     score_from = args.seq // 2
     ppl = dotnet_tool("bench/PplBench", "PplBench.dll")
-    figures = {"model": args.model, "source": f"{source['repository']}@{source['revision']}", "text": args.text, "seq": args.seq,
+    figures = {"model": args.model, "source": f"{source['repository']}@{source['revision']}", "text": args.text, "prefix": args.prefix, "seq": args.seq,
                "sequences": args.sequences, "sharplight": {}, "llama": {}, "llamaInSharplight": {}, "transformers": None}
 
     # 1. Packages.
@@ -160,7 +163,7 @@ def main():
     def bench(package, name, extra=()):
         output = run(ppl + [package, "--text", args.text, "--seq", str(args.seq), "--tokens", str(args.seq * args.sequences), "--score-from", str(score_from),
                             "--bos", "auto", "--dump", os.path.join(work, f"{name}.f16"), "--dump-seqs", str(args.sequences)]
-                     + (["--provider", args.provider] if args.provider else []) + list(extra), log=os.path.join(work, f"ppl-{name}.log"))
+                     + (["--provider", args.provider] if args.provider else []) + (["--prefix", args.prefix] if args.prefix is not None else []) + list(extra), log=os.path.join(work, f"ppl-{name}.log"))
         return ppl_figures(output)
 
     def compare(a, b, vocab):
@@ -188,7 +191,9 @@ def main():
                 log=os.path.join(work, "llama-convert.log"))
         chunks = str(args.sequences)
         common = ["-f", args.text, "-c", str(args.seq), "-b", str(args.seq), "--chunks", chunks, "--kl-divergence-base", os.path.join(work, "llama-bf16.kld")]
-        figures["llama"]["bf16"] = llama_figures(run([os.path.join(bin_dir, "llama-perplexity"), "-m", base_gguf] + common, log=os.path.join(work, "llama-ppl-bf16.log")))
+        llama_ppl = args.prefix is None
+        if llama_ppl:
+            figures["llama"]["bf16"] = llama_figures(run([os.path.join(bin_dir, "llama-perplexity"), "-m", base_gguf] + common, log=os.path.join(work, "llama-ppl-bf16.log")))
         # llama.cpp's files through PplBench against the same BF16 dump (#1374): isolates the quantizer from the engine, and from
         # llama-perplexity's KL mode (its stored base gave "Mean PPL(base)" 195.1 for Gemma 4 E2B where its own BF16 run gives 221.69).
         if not args.no_llama_in_sharplight:
@@ -198,7 +203,8 @@ def main():
         for variant in quantized:
             gguf = os.path.join(work, f"llama-{variant['id']}.gguf")
             run([os.path.join(bin_dir, "llama-quantize"), base_gguf, gguf, variant["quantize"]], log=os.path.join(work, f"llama-quantize-{variant['id']}.log"))
-            figures["llama"][variant["id"]] = llama_figures(run([os.path.join(bin_dir, "llama-perplexity"), "-m", gguf] + common + ["--kl-divergence"],
+            if llama_ppl:
+                figures["llama"][variant["id"]] = llama_figures(run([os.path.join(bin_dir, "llama-perplexity"), "-m", gguf] + common + ["--kl-divergence"],
                                                                 log=os.path.join(work, f"llama-ppl-{variant['id']}.log")))
             if not args.no_llama_in_sharplight:
                 figures["llamaInSharplight"][variant["id"]] = bench(gguf, f"llama-{variant['id']}") | compare("bf16", f"llama-{variant['id']}", vocab)
@@ -211,7 +217,7 @@ def main():
     if args.hf_python:
         command = [args.hf_python, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hf_logits.py"), hf, "--ids", os.path.join(work, "bf16.ids"),
                    "--text", args.text, "--seq", str(args.seq), "--dump-seqs", str(args.sequences), "--score-from", str(score_from),
-                   "--out", os.path.join(work, "hf.f16"), "--dtype", args.hf_dtype, "--bos", "auto"]
+                   "--out", os.path.join(work, "hf.f16"), "--dtype", args.hf_dtype, "--bos", "auto"] + (["--prefix", args.prefix] if args.prefix is not None else [])
         output = run(command + (["--device", args.hf_device] if args.hf_device else []), log=os.path.join(work, "hf.log"))
         hf_ppl = float(re.search(r"PPL ([0-9.]+); vocab", output).group(1))
         figures["transformers"] = {"ids": "ids: the first" in output and "MISMATCH" not in output, "ppl": hf_ppl, "dtype": args.hf_dtype} | compare("hf", "bf16", vocab)
