@@ -4064,7 +4064,9 @@ W + s · α / r · up · down, computed when the weight is read (quantized weigh
 
 Verification (tools/make-tiny-lora.py, `TinyLoraTests`): random rank-4 LoRAs (α 8, strength 0.8) on the tiny SD 1.5, SDXL and FLUX.1-dev
 pipelines against diffusers' `load_lora_weights` from the same noise: SD 1.5 kohya and PEFT (UNet attention / MLP, text encoder) 82 dB
-(CPU) / 76 dB (Vulkan); SDXL kohya (SGM names, both text encoders) and PEFT 44 / 41 dB; FLUX kohya (original names, fused q/k/v) and PEFT
+(CPU) / 76 dB (Vulkan); SDXL kohya (SGM names, both text encoders) and PEFT 82 dB (CPU; its LoRA has entries of std 0.15, not 0.3,
+since #1537: at 0.3 CFG 7.5 pushed the tiny UNet's latents to |x| ~ 43, where diffusers' own float32 image was only ~47 dB from its float64
+one, so the reference differed per machine, 37.7 dB on fedora-ws); FLUX kohya (original names, fused q/k/v) and PEFT
 81–85 / 75 dB; the unadapted image is 11–14 dB away.
 
 Krea 2 LoRAs (2026-11-17): diffusers / PEFT names (`transformer.transformer_blocks.{i}.attn.to_q`, `text_fusion.*`, as ComfyUI's Krea 2 style
