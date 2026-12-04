@@ -180,6 +180,12 @@ internal sealed partial class CanaryGgufMapping : IGgufArchitectureMapping
         metadata[SpeechKeys.LanguageIds] = languages.Select(code => Int(g, $"{Special}lang.{code}_id")).ToArray();
         metadata[SpeechKeys.DefaultLanguage] = languages.Contains("en") ? "en" : languages.FirstOrDefault() ?? "en";
         metadata[SpeechKeys.MaxTextTokens] = 512;
+        // No timestamp tokens: long recordings are cut into encoder windows at quiet points, with 1 s of shared audio on each side of a cut
+        // whose words align the two texts (#1461).
+        metadata[SpeechKeys.ChunkSeconds] = 30f;
+        metadata[SpeechKeys.ChunkSearchSeconds] = 5f;
+        metadata[SpeechKeys.ChunkOverlapSeconds] = 1f;
+        metadata[SpeechKeys.ChunkEnergyWindow] = 1600;
     }
 
     // The older canary prompt format (canary-1b) starts with the start-of-transcript token; canary2 with the start of context.
