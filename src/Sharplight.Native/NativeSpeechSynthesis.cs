@@ -26,7 +26,7 @@ internal static unsafe class NativeSpeechSynthesis
         var pieces = new List<AudioBuffer>();
         try
         {
-            return Stream(synthesizer, text, options, onAudio, userData, started, pieces, cancellationToken);
+            return Stream(synthesizer, text, options, onAudio, userData, started, output, pieces, cancellationToken);
         }
         finally
         {
@@ -38,7 +38,8 @@ internal static unsafe class NativeSpeechSynthesis
     }
 
     private static NativeSpeechResult* Stream(ISpeechSynthesizer synthesizer, string text, SpeechSynthesisOptions options,
-        delegate* unmanaged[Cdecl]<void*, NativeAudioChunk*, void> onAudio, void* userData, long started, List<AudioBuffer> pieces, CancellationToken cancellationToken)
+        delegate* unmanaged[Cdecl]<void*, NativeAudioChunk*, void> onAudio, void* userData, long started, NativeOutput output, List<AudioBuffer> pieces,
+        CancellationToken cancellationToken)
     {
         double startMs = 0;
         var stream = synthesizer.SynthesizeStreamingAsync(text, options, cancellationToken).GetAsyncEnumerator(cancellationToken);
