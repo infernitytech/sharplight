@@ -85,6 +85,9 @@ internal static class ModelSpecParser
                 case "audio-features":
                     model.AudioFeatureExtraction = Enum.Parse<Tasks.AudioFeatureExtraction>(value, ignoreCase: true);
                     break;
+                case "warm-up":
+                    model.WarmUp = bool.Parse(value);
+                    break;
                 case "expert-read-depth":
                     (model.Experts ??= new()).ReadDepth = int.Parse(value, CultureInfo.InvariantCulture);
                     break;

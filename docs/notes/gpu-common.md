@@ -174,6 +174,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (`GraphLowerer.SplitCopies.cs`, rows.slang `LN_SPLIT` 1 = also f32, 2 = split only once `ReadersUseCopy` holds; `SHARPLIGHT_NORM_SPLIT_COPY=0`
   off). `SplitReaderCode` mirrors `PlanMatMul`'s split-GEMM conditions: keep them in step when that plan changes. Rows of up to 512 values
   split by `split_rows_narrow` (`SHARPLIGHT_SPLIT_ROWS_NARROW=0` off). Split values must stay bit-identical to `split_rows` of the f32 rows.
+  Fused row norms (RmsNorm groups, wide plain norms) do the same for a pass-2 value (#1352: `AddRowNormSplitOutput`, `RowNormKernelSource.SplitOutput`,
+  through the shared `qrow` row, so not next to FP8 / q8_1 / FP4 copies; `SHARPLIGHT_ROW_NORM_SPLIT_COPY=0` off).
   Split-f16 GEMMs feeding another split-f16 GEMM (GELU MLPs, #429, benchmarks §303; CUDA C++, and Vulkan on `DeviceFeatures.MatrixMmaLayout`
   devices since #834, §398) write block-split rows (one scale per
   32 values, `ActivationCode.SplitF16Blocks`) from their store / split-K reduction (`Y_SPLIT`, straight from the mma accumulator registers), read with
@@ -186,6 +188,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   benchmarks/905.md; `ReducedScaledProducts` / `ScaledMatrixProducts`, `SHARPLIGHT_GEMM_REDUCED_SCALED=0` off). Before, it ran gemm_cm2 on f32
   weights converted on load: 3x slower per launch, with a `to_f16_ranged` and `f16_range_unscale` pass and no epilogue fusion. Matmul
   rules that ask "fast?" for the split form must ask `ScaledMatrixProducts`; conv / attention rules keep `FastMatrixProducts`.
+  Apple GPUs too (#1457): there reduced precision used to run gemm_sg over f32 weights converted to f16 on load, which loses weights
+  below f16's normal range (~1e-7: relative error 0.3). Now gemm_sg `GEMM_SPLIT` + `SPLIT_PARTS 1` on tensor operations (M5 / M6:
+  host-scaled hi parts, one matmul2d per K step) and fast precision's gemm_cm2 `GEMM_FRAG8` form without them. Never convert f32
+  weights to f16 on load without a row scale.
 
 - GPU concatenation slices (#424, benchmarks §226): 2-D conv outputs may be batch-strided slices of a channel concatenation, so every
   conv store kernel adds `n * Y_GAP` (conv_epilogue.slang) to its y index while residual / split-K workspace indices stay dense; a new
@@ -270,8 +276,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (8 kernels compared on macOS, with and without a versioned copy present), so stored code and cache keys stay valid. With spirv-opt (a
   versioned copy and the default level, Mac mini): compile time the same within noise (~0.8 s for the 8 kernels), output 159 -> 190 KB:
   `data.slang:gather` 4312 -> 2964 bytes, `quantize_q8_1` 4644 -> 3892, but `gemm_sk` 18440 -> 37520 and `mmvq` 16648 -> 24916 (unrolled).
-  Run-time effect: #1137; turning it on needs the optimization level in the kernel cache key
-  (`SlangCompiler` key / `CompilerId`), the versioned file name in every package, and the package exclusion removed.
+  Run-time effect measured in #1137 ([benchmarks/1137.md](../benchmarks/1137.md), RTX 4090 NVIDIA Vulkan and lavapipe): no step faster beyond
+  noise, Qwen3-8B Q4_K_M 4-row decode +13.5 % (the unrolled int-dot `mmvq` launches +7-37 %), cold-load pipeline creation ~3x, Slang time
+  +20-35 %; smoke tests pass. So it stays off. To re-measure (new Slang / driver): `bench/results/s1137/spirv-opt.patch` + `run.sh`.
+  Turning it on would need the optimization level in the kernel cache key (`SlangCompiler` key / `CompilerId`), the versioned file name in
+  every package, and the package exclusion removed.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).
   Speculative (MTP) output equals plain decoding only while row-invariant compiles reproduce the plain single-row
   arithmetic bit for bit. Driver contraction differs per kernel variant and per compiler (NVIDIA Vulkan, RADV and NVRTC

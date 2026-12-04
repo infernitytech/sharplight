@@ -35,15 +35,23 @@ public static class TranscribeApplication
                 ? named
                 : throw new SampleException($"The provider '{settings.ProviderName}' is not available: "
                     + string.Join("; ", runtime.Providers.Discover().Select(d => $"{d.Provider.Name}: {d.Availability.Reason}")), ExitCodes.InvalidInput);
+        var loading = Stopwatch.StartNew();
         using var device = provider.OpenDevice(SampleRuntime.GetDevice(provider, settings.DeviceIndex));
         using var model = await TaskModel.LoadAsync(runtime.Loader, new TaskLoadOptions
         {
             ModelPath = settings.ModelPath,
             Devices = [new DeviceSlot { Device = device }],
             AudioFeatureExtraction = settings.AudioFeatureExtraction,
+            WarmUp = settings.WarmUp,
             Log = settings.Verbose ? message => Console.Error.WriteLine(message) : null,
         }, cancellationToken);
-        using var recognizer = runtime.Services.GetRequiredService<TaskClientProvider>().Create<ISpeechRecognizer>(model);
+        var loaded = loading.Elapsed;
+        using var recognizer = await runtime.Services.GetRequiredService<TaskClientProvider>().CreateAsync<ISpeechRecognizer>(model, cancellationToken);
+        if (settings.Verbose || settings.Repeat > 1)
+        {
+            await Console.Error.WriteLineAsync($"Loaded in {loaded.TotalSeconds:F3} s, recognizer "
+                + (settings.WarmUp ? "prepared" : "created") + $" in {(loading.Elapsed - loaded).TotalSeconds:F3} s.");
+        }
 
         SpeechRecognitionResult transcription = null!;
         for (int run = 0; run < settings.Repeat; run++)

@@ -204,6 +204,23 @@ public sealed class LoadOptionsFeaturesTests
     }
 
     [Fact]
+    public async Task WarmUp_ReachesTheRequest_ForSpeechRecognizersOnly()
+    {
+        using var services = new TestServices();
+        var speech = await OpenAsync(services, Entry() with { Path = "/models/speech/whisper.slm", Kind = Sharplight.Models.ModelKinds.SpeechRecognition });
+        Assert.True(speech.WarmUp);
+        Assert.True(speech.ToRequest().Settings.WarmUp);
+
+        speech.WarmUp = false;
+        Assert.False(speech.ToRequest().Settings.WarmUp);
+
+        // Other models have nothing to warm up: the choice is hidden and sent as the default.
+        var llm = await OpenAsync(services);
+        llm.WarmUp = false;
+        Assert.True(llm.ToRequest().Settings.WarmUp);
+    }
+
+    [Fact]
     public async Task OwnVoice_IsOnByDefault_AndReachesTheRequest_ForLanguageModels()
     {
         using var services = new TestServices();

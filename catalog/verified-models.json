@@ -15801,7 +15801,7 @@
         "date": "2026-11-16",
         "tests": []
       },
-      "notes": "streaming chunked-attention settings read, but run with full context",
+      "notes": "offline with full attention; live transcription streams natively as trained (NeMo\u0027s buffered chunked_limited_with_rc streaming, #1465): the update interval picks the chunk (70 rows left context, chunk = right context of 1, 2, 7 or 13 rows), text equal to transcribe.cpp\u0027s buffered streaming on CPU",
       "licenseNotice": "NVIDIA Open Model License: commercially usable, derivative models are allowed, no claim on outputs. Use must follow NVIDIA\u0027s Trustworthy AI terms, bypassing the model\u0027s guardrails without a similar one ends your rights, and you must ship the licence and the Notice \u0022Licensed by NVIDIA Corporation under the NVIDIA Open Model License\u0022. NVIDIA may update the terms.",
       "doc": [
         {

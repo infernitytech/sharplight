@@ -24,7 +24,7 @@ internal static partial class GgufInspector
     };
 
     /// <summary>The <c>general.architecture</c> values of whisper.cpp / transcribe.cpp speech-recognition files.</summary>
-    private static readonly HashSet<string> s_speechArchitectures = new(StringComparer.Ordinal) { "whisper", "parakeet", "canary", "qwen3_asr" };
+    private static readonly HashSet<string> s_speechArchitectures = new(StringComparer.Ordinal) { "whisper", "parakeet", "canary", "qwen3_asr", "asr" };
 
     /// <summary>Inspects a GGUF file on disk, files read before a download, or an architecture name; null when the source holds no GGUF file.</summary>
     /// <param name="source">What to inspect.</param>

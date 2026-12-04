@@ -60,6 +60,13 @@ public sealed class TaskModelLoader(string? taskKind, TaskLoadOptions options, I
                 created.Add(TaskKindClients.Create(provider, model, kind));
             }
 
+            // Compile the clients' graphs and warm them up now (TaskLoadOptions.WarmUp, #1463), not in their first requests. One after the other:
+            // the later clients find the first one's kernels and pipelines compiled.
+            foreach (var client in created)
+            {
+                TaskClientProvider.PrepareAsync(client, model, linked.Token).GetAwaiter().GetResult();
+            }
+
             return new TaskModelInstance(model, created, bytes, Kind);
         }
         catch

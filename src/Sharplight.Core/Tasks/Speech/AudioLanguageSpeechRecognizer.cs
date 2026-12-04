@@ -69,6 +69,10 @@ internal sealed class AudioLanguageSpeechRecognizer : ISpeechRecognizer
     /// <inheritdoc/>
     public int SampleRate => _features.SampleRate;
 
+    /// <inheritdoc/>
+    /// <remarks>True for models whose output names the spoken language before the transcript (Qwen3-ASR's "language German&lt;asr_text&gt;").</remarks>
+    public bool CanDetectLanguage => _prompt.TranscriptMarker.Length > 0;
+
     /// <summary>Whether <paramref name="model"/> is an audio language model this recognizer runs.</summary>
     /// <param name="model">A loaded speech-recognition model.</param>
     public static bool Handles(TaskModel model)
@@ -96,6 +100,7 @@ internal sealed class AudioLanguageSpeechRecognizer : ISpeechRecognizer
     public async Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(audio);
+        options = SpeechLanguages.ResolveFor(this, options ?? new SpeechRecognitionOptions());
         var segments = new List<TranscriptionSegment>();
         await foreach (var segment in TranscribeStreamingAsync(audio, options, cancellationToken).ConfigureAwait(false))
         {
@@ -113,7 +118,7 @@ internal sealed class AudioLanguageSpeechRecognizer : ISpeechRecognizer
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= new SpeechRecognitionOptions();
+        options = SpeechLanguages.ResolveFor(this, options ?? new SpeechRecognitionOptions());
         if (options.Translate)
         {
             throw new NotSupportedException("This model transcribes only; it does not translate.");

@@ -34,6 +34,9 @@ internal static class ProcessOverrides
     /// <summary><c>SHARPLIGHT_WEIGHT_WARMUP=0|1</c>: whether memory-mapped weights are read ahead while a load compiles.</summary>
     public static bool? WeightWarmup => FeatureToggles.ReadBool("SHARPLIGHT_WEIGHT_WARMUP");
 
+    /// <summary><c>SHARPLIGHT_TASK_WARMUP=0|1</c>: whether hosts prepare the task clients of a load (compile and a silent warm-up run, #1463).</summary>
+    public static bool? TaskWarmUp => FeatureToggles.ReadBool("SHARPLIGHT_TASK_WARMUP");
+
     /// <summary><c>SHARPLIGHT_FRAGMENTATION_CHECK=0|1</c>: whether loads warn about fragmented model files.</summary>
     public static bool? FragmentationCheck => FeatureToggles.ReadBool("SHARPLIGHT_FRAGMENTATION_CHECK");
 

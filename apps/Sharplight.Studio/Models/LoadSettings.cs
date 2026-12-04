@@ -109,6 +109,12 @@ internal sealed record LoadSettings
     public Sharplight.Tasks.AudioFeatureExtraction AudioFeatureExtraction { get; init; } = Sharplight.Tasks.AudioFeatureExtraction.Auto;
 
     /// <summary>
+    /// Compile a speech recognizer's graphs and run a short silent request at load so the first transcription runs at warm speed
+    /// (<c>TaskLoadOptions.WarmUp</c>); other models ignore it.
+    /// </summary>
+    public bool WarmUp { get; init; } = true;
+
+    /// <summary>
     /// Speak a chat model's answers in its own voice when its speech models lie beside it (<c>ChatModelOptions.OwnVoice</c>: MiniCPM-o 4.5's TTS and token2wav,
     /// whose memory the load then counts); other models ignore it.
     /// </summary>
