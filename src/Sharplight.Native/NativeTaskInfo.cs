@@ -47,6 +47,9 @@ internal unsafe struct NativeTaskInfo
     /// <summary>Flag <c>SHARPLIGHT_TASK_INFO_REQUIRES_LANGUAGE</c>.</summary>
     public const uint RequiresLanguage = 2;
 
+    /// <summary>Flag <c>SHARPLIGHT_TASK_INFO_SCORES_IMAGES</c> (#1497).</summary>
+    public const uint ScoresImages = 8;
+
     /// <summary>
     /// The client of the model's task <paramref name="task"/> (<see cref="TaskKindClients.ClientTypes"/>), or <see langword="null"/> when the model
     /// has none. A switch over the kinds rather than reflection (the library is compiled ahead of time).
@@ -109,6 +112,10 @@ internal unsafe struct NativeTaskInfo
                 sampleRate = recognizer.SampleRate;
                 channels = 1;
                 flags = (recognizer.CanDetectLanguage ? DetectsLanguage : 0) | (recognizer.RequiresLanguage ? RequiresLanguage : 0);
+                break;
+            case ISpanScorer scorer:
+                maxSequenceLength = scorer.MaxPromptTokens;
+                flags = scorer.SupportsImages ? ScoresImages : 0;
                 break;
             case ISpeechConversation conversation:
                 sampleRate = conversation.SampleRate;

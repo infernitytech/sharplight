@@ -775,7 +775,7 @@ GGUF and `.slm` only: models of other formats run once converted to `.slm` (`sha
 | `zero-shot-classification` | `IZeroShotTextClassifier` | `sharplight_model_classify_zero_shot` | done |
 | `token-classification` | `ITokenClassifier` | `sharplight_model_classify_tokens` | done |
 | `entity-extraction` | `IEntityExtractor` | `sharplight_model_extract_entities` | done |
-| `span-scoring` | `ISpanScorer` | `sharplight_model_score_spans` | done; prompts with images, typed decisions: #1497 |
+| `span-scoring` | `ISpanScorer` | `sharplight_model_score_spans` (with images: #1497), `sharplight_model_decide` (typed decisions, #1497) | done |
 | `time-series` | `ITimeSeriesForecaster` | `sharplight_model_forecast` | done |
 | `speech-to-speech` | `ISpeechConversation` | `sharplight_speech_conversation_*` (also on speaking chat models) | done (#1500) |
 
@@ -797,7 +797,8 @@ name and architecture, and the fields that apply to the task (the others are 0 /
 | `labels` | text / token / image classification and object detection (`Labels`), semantic segmentation (`ClassNames`), audio separation (`Stems`) |
 | `prompt_names`, `prompts` | text embedding (`ITextEmbedder.Prompts`: the names for `sharplight_embedding_options.prompt` and the text each prepends) |
 | `dimensions` | text / image / audio / multi-vector embedding (`Dimensions`), sparse embedding (`VocabularySize`) |
-| `max_sequence_length` | text tasks (`MaxSequenceLength`; multi-vector embedding: `DocumentLength`) |
+| `max_sequence_length` | text tasks (`MaxSequenceLength`; multi-vector embedding: `DocumentLength`; span scoring: `MaxPromptTokens`) |
+| `flags` | `SHARPLIGHT_TASK_INFO_SCORES_IMAGES`: span scoring with images (`ISpanScorer.SupportsImages`, #1497) |
 | `sample_rate`, `channels` | speech and audio tasks (`SampleRate`, `Channels`) |
 | `guidance_scales` | speech synthesis (`GuidanceScales`) |
 
@@ -1056,8 +1057,58 @@ int best = result->best_options[0];          /* index into scores / probabilitie
 ```
 
 The result holds per option its raw `scores`, `probabilities` (softmax over the options of its question) and `option_questions`, per
-question `best_options`, and the prompt's `token_count`. `SHARPLIGHT_SPANS_NO_SPECIAL_TOKENS` keeps special-token text plain. Prompts
-with images (Clef-Flash with its vision tower) and the typed decision API (`DecisionApi`, `/v1/decide`) are not in the C API yet (#1497).
+question `best_options`, and the prompt's `token_count`. `SHARPLIGHT_SPANS_NO_SPECIAL_TOKENS` keeps special-token text plain.
+
+Prompts with images (#1497, `ScoreWithImagesAsync`): models whose task info has `SHARPLIGHT_TASK_INFO_SCORES_IMAGES` (Clef-Flash loaded
+with its vision tower) take `options.images` / `image_count` (`sharplight_image`, any pixel format, at most 8). A
+`SHARPLIGHT_SEGMENT_MEDIA` segment writes the model's image markers (Clef: `<|vision_start|><|image_pad|><|vision_end|>` per image; its
+special-token text is always parsed), and each image placeholder takes the next image; the image rows count in `token_count`. Placeholders
+and images must match in number (`INVALID_ARGUMENT`); images on a model without a tower are `MODEL_UNSUPPORTED`.
+
+```c
+sharplight_prompt_segment prompt[] = {
+    {"State: ", SHARPLIGHT_SEGMENT_TEXT, 0},
+    {"<|vision_start|><|image_pad|><|vision_end|>", SHARPLIGHT_SEGMENT_MEDIA, 0},
+    {"\nWhat is in the picture?", SHARPLIGHT_SEGMENT_QUESTION, SHARPLIGHT_QUESTION_CHOICE},
+    {" a cat", SHARPLIGHT_SEGMENT_OPTION, 0}, {" a dog", SHARPLIGHT_SEGMENT_OPTION, 0}};
+sharplight_span_scoring_options options = SHARPLIGHT_SPAN_SCORING_OPTIONS_INIT;
+options.images = &photo;                     /* a sharplight_image */
+options.image_count = 1;
+sharplight_model_score_spans(model, prompt, 5, &options, &result, &error);
+```
+
+### Typed decisions
+
+`sharplight_model_decide(model, state, questions, count, options, &result, &error)` (#1497; `SpanScorerDecisions.DecideAsync`, what the
+server serves at `POST /v1/systemone`) takes the questions as data and writes the prompts itself, in the model's format (from its span head
+type: Clef answers every question in one forward pass, Decision 2.0 one per question; `options.format` forces one), then calibrates the
+probabilities with the model's temperatures and score biases. A question has an `id`, a `kind` (`SHARPLIGHT_QUESTION_CHOICE`: options with
+unique keys; `_SCORE`: 2 to 10 levels, lowest first, keys ignored; `_BINARY`: optional descriptions of `"true"` / `"false"`), its
+`instructions` and the options' descriptions. Values are plain text, or JSON text (an object, an array, a `"string"`, as in a
+`/v1/systemone` request) with `SHARPLIGHT_DECISION_JSON`. Images of the state go in `options.images` (Clef with its tower only).
+
+```c
+sharplight_decision_option teams[] = {{"mobile", "The iOS and Android apps"}, {"billing", "Invoices and payments"}};
+sharplight_decision_option levels[] = {{NULL, "not urgent"}, {NULL, "soon"}, {NULL, "now"}};
+sharplight_decision_question questions[] = {
+    {"team", SHARPLIGHT_QUESTION_CHOICE, 0, "Which team owns the ticket?", teams, 2},
+    {"urgency", SHARPLIGHT_QUESTION_SCORE, 0, "How urgent is it?", levels, 3}};
+sharplight_decision_result *result;
+sharplight_model_decide(model, "Ticket: the app crashes on start.", questions, 2, NULL, &result, &error);
+const sharplight_decision_answer *team = sharplight_decision_answer_at(result, 0);   /* team->choice, team->confidence */
+const sharplight_decision_answer *urgency = sharplight_decision_answer_at(result, 1); /* urgency->score: the expected level */
+sharplight_free(result);
+```
+
+Each answer (in question order) has its `id` and `kind`, `option_keys` / `probabilities` in the model's option order (Clef sorts a choice
+by key; score keys are `"0"`, `"1"`, ...), and by kind: a choice its `choice` and `confidence`, a score the expected level `score` and
+`confidence`, a yes/no question `probability_true`; values that do not apply are `NAN` (`choice` NULL). `input_tokens` counts every prompt.
+An invalid request is `INVALID_ARGUMENT` with the question named (`questions.<id>: ...`, the server's rules); a model without a known
+decision format, or images the format or model cannot take, is `MODEL_UNSUPPORTED`.
+
+Smoke measurements (#1497, CPU, RTX 5090 container's EPYC 7543): the tiny Decision 2.0 GGUF answers three questions (three prompts,
+266 tokens) in 5 ms; tiny-random-clef-vl as `.slm` scores a prompt with one 64 x 48 image (45 tokens against 13 without the image) in 17 ms
+and answers three questions about two images in one 372-token pass in 10 ms.
 
 ## Time series
 

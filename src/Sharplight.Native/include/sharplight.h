@@ -437,7 +437,9 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_get_load_stati
 /* Flags of sharplight_task_info. */
 enum {
     SHARPLIGHT_TASK_INFO_DETECTS_LANGUAGE = 1u, /* speech recognition: detects the spoken language (sharplight_transcription_options.language may be NULL) */
-    SHARPLIGHT_TASK_INFO_REQUIRES_LANGUAGE = 2u /* speech recognition: a request must name one of `languages` */
+    SHARPLIGHT_TASK_INFO_REQUIRES_LANGUAGE = 2u, /* speech recognition: a request must name one of `languages` */
+    SHARPLIGHT_TASK_INFO_SCORES_IMAGES = 8u      /* span scoring: prompts may have images (sharplight_span_scoring_options.images,
+                                                    sharplight_decision_options.images; Clef-Flash with its vision tower) */
 };
 
 /*
@@ -1778,7 +1780,9 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_extract_entiti
 typedef enum sharplight_segment_role {
     SHARPLIGHT_SEGMENT_TEXT = 0,     /* context, instructions, markup */
     SHARPLIGHT_SEGMENT_QUESTION = 1, /* a question span: its options are scored for it */
-    SHARPLIGHT_SEGMENT_OPTION = 2    /* an option span */
+    SHARPLIGHT_SEGMENT_OPTION = 2,   /* an option span */
+    SHARPLIGHT_SEGMENT_MEDIA = 3     /* the model's image markers (Clef: "<|vision_start|><|image_pad|><|vision_end|>" per image): not a span;
+                                        special-token text is always parsed here, so each image placeholder takes the next of options.images */
 } sharplight_segment_role;
 
 /* The kind of a question (sharplight_prompt_segment.kind, for question segments). */
@@ -1805,9 +1809,12 @@ typedef struct sharplight_span_scoring_options {
     uint32_t struct_size; /* sizeof(sharplight_span_scoring_options) */
     uint32_t flags;       /* SHARPLIGHT_SPANS_* */
     sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    const sharplight_image *images; /* #1497: image_count images, in placeholder order (SHARPLIGHT_SEGMENT_MEDIA segments); only models whose
+                                       task info has SHARPLIGHT_TASK_INFO_SCORES_IMAGES (Clef-Flash with its vision tower) take any */
+    size_t image_count;             /* at most 8 */
 } sharplight_span_scoring_options;
 
-#define SHARPLIGHT_SPAN_SCORING_OPTIONS_INIT { (uint32_t)sizeof(sharplight_span_scoring_options), 0, NULL }
+#define SHARPLIGHT_SPAN_SCORING_OPTIONS_INIT { (uint32_t)sizeof(sharplight_span_scoring_options), 0, NULL, NULL, 0 }
 
 /* The result of sharplight_model_score_spans(); one sharplight_free() releases it. Read only fields below struct_size. */
 typedef struct sharplight_span_scoring_result {
@@ -1833,6 +1840,95 @@ typedef struct sharplight_span_scoring_result {
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_score_spans(sharplight_model *model, const sharplight_prompt_segment *segments,
                                                                               size_t segment_count, const sharplight_span_scoring_options *options,
                                                                               sharplight_span_scoring_result **result, char **error);
+
+/* ---- Typed decisions (docs/c-api.md, "Typed decisions"; the server's /v1/systemone) --------------------------------------------- */
+
+/* The prompt format of typed decisions (sharplight_decision_options.format). */
+typedef enum sharplight_decision_format {
+    SHARPLIGHT_DECISION_FORMAT_MODEL = 0,    /* the model's own, from its span head type (the default) */
+    SHARPLIGHT_DECISION_FORMAT_CLEF = 1,     /* Clef: every question in one prompt; takes images */
+    SHARPLIGHT_DECISION_FORMAT_DECISION2 = 2 /* vLLM Decision 2.0: one prompt per question; text only */
+} sharplight_decision_format;
+
+/* An option of a decision question. */
+typedef struct sharplight_decision_option {
+    const char *key;         /* choice: the option's key (unique); yes/no: "true" or "false"; score: ignored (level i has key "i") */
+    const char *description; /* NULL = none; JSON with SHARPLIGHT_DECISION_JSON */
+} sharplight_decision_option;
+
+/* A typed question about the state. */
+typedef struct sharplight_decision_question {
+    const char *id;           /* unique; names the answer */
+    uint32_t kind;            /* sharplight_question_kind */
+    uint32_t reserved;        /* 0 */
+    const char *instructions; /* required, not empty; JSON with SHARPLIGHT_DECISION_JSON */
+    const sharplight_decision_option *options; /* choice: the options; score: the levels, lowest first (2 to 10); yes/no: optional
+                                                  descriptions of "true" / "false" */
+    size_t option_count;      /* at most 255 */
+} sharplight_decision_question;
+
+/* Flags of sharplight_decision_options. */
+enum {
+    SHARPLIGHT_DECISION_JSON = 1u,              /* state, instructions and descriptions are JSON text (an object, an array, a "string", ...)
+                                                   instead of plain text, as in a /v1/systemone request */
+    SHARPLIGHT_DECISION_NO_SPECIAL_TOKENS = 2u  /* special-token text in the values stays plain text instead of becoming special tokens */
+};
+
+/* Options of sharplight_model_decide(). Initialize with SHARPLIGHT_DECISION_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_decision_options {
+    uint32_t struct_size; /* sizeof(sharplight_decision_options) */
+    uint32_t flags;       /* SHARPLIGHT_DECISION_* */
+    uint32_t format;      /* sharplight_decision_format */
+    uint32_t reserved;    /* 0 */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    const sharplight_image *images; /* images of the state (Clef with its vision tower: SHARPLIGHT_TASK_INFO_SCORES_IMAGES); NULL = none */
+    size_t image_count;             /* at most 8 */
+} sharplight_decision_options;
+
+#define SHARPLIGHT_DECISION_OPTIONS_INIT { (uint32_t)sizeof(sharplight_decision_options), 0, SHARPLIGHT_DECISION_FORMAT_MODEL, 0, NULL, NULL, 0 }
+
+/* The answer to one question. Values that do not apply to the question's kind are NAN. Read only fields below struct_size. */
+typedef struct sharplight_decision_answer {
+    uint32_t struct_size;
+    uint32_t kind;                   /* sharplight_question_kind */
+    const char *id;                  /* the question's id */
+    const char *choice;              /* choice: the most probable key; NULL for the other kinds */
+    double score;                    /* score: the expected level (0 = the first level) */
+    double confidence;               /* choice / score: 0 (no idea) to 1 */
+    double probability_true;         /* yes/no: the probability of "true" */
+    size_t option_count;
+    const char *const *option_keys;  /* option_count keys in the model's order (Clef sorts a choice by key; yes/no keys are "true" / "false";
+                                        score keys "0", "1", ...) */
+    const double *probabilities;     /* option_count calibrated probabilities (the model's temperatures and score biases), summing to 1 */
+} sharplight_decision_answer;
+
+/* The result of sharplight_model_decide(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_decision_result {
+    uint32_t struct_size;
+    uint32_t answer_size; /* stride of `answers`: use sharplight_decision_answer_at(), never plain indexing */
+    size_t answer_count;  /* one per question, in question order */
+    double total_ms;      /* the whole call */
+    const sharplight_decision_answer *answers;
+    int32_t input_tokens; /* tokens of all prompts (image rows included) */
+    uint32_t reserved;
+} sharplight_decision_result;
+
+static inline const sharplight_decision_answer *sharplight_decision_answer_at(const sharplight_decision_result *result, size_t index) {
+    return (const sharplight_decision_answer *)((const char *)result->answers + index * result->answer_size);
+}
+
+/*
+ * Answers typed questions about a state on a loaded decision model (task "span-scoring"): the library writes the prompts in the model's
+ * format (Clef: one forward pass for all questions; Decision 2.0: one per question), scores them and calibrates the probabilities with
+ * the model's temperatures and score biases, as the server's /v1/systemone does. `state` is required (plain text, or JSON with
+ * SHARPLIGHT_DECISION_JSON). SHARPLIGHT_ERROR_INVALID_ARGUMENT for an invalid request (the message names the question:
+ * "questions.<id>: ..."); SHARPLIGHT_ERROR_MODEL_UNSUPPORTED when the model has no known decision format, or images were given and the
+ * format or the model takes none. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_decide(sharplight_model *model, const char *state,
+                                                                         const sharplight_decision_question *questions, size_t question_count,
+                                                                         const sharplight_decision_options *options,
+                                                                         sharplight_decision_result **result, char **error);
 
 /* ---- Time series forecasting (docs/c-api.md, "Time series") ------------------------------------------------------------- */
 
