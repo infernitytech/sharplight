@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -41,6 +42,14 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         new("th", "Thai"), new("id", "Indonesian"),
     ];
 
+    private const string LanguageHint = "Detected from the audio when not set.";
+    private const string RequiredLanguageHint = "This model cannot detect the language: choose the one spoken (Translate to English works without).";
+
+    // The language codes of the chosen model (normalized, distinct; empty: the fixed list) and whether a request must name one; read once the model is resident.
+    private IReadOnlyList<string> _modelLanguages = [];
+    private bool _requiresLanguage;
+    private ILoadedModel? _languagesReadFrom;
+
     private AudioBuffer? _audio;
     private IRecording? _recording;
     private TranscriptFile? _result;
@@ -55,7 +64,17 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         : base(services, navigator, ModelKinds.SpeechRecognition, "transcribe", CreateParameters(services))
     {
         Player = new AudioPlayerViewModel(services);
+        Panel.Parameters.OfType<ChoiceParameterViewModel>().First(parameter => parameter.Key == "task").PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ChoiceParameterViewModel.Selected))
+            {
+                ApplyLanguages();
+            }
+        };
     }
+
+    /// <summary>Whether the chosen model cannot detect the spoken language, so the page offers no "Detect the language" choice unless it translates.</summary>
+    public bool RequiresLanguage => _requiresLanguage;
 
     /// <summary>The player of the chosen or recorded audio.</summary>
     public AudioPlayerViewModel Player { get; }
@@ -219,7 +238,95 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
     }
 
     /// <inheritdoc/>
-    protected override void OnModelChanged(ILoadedModel? model) => OnInputChanged();
+    protected override void OnModelChanged(ILoadedModel? model)
+    {
+        OnInputChanged();
+        _languagesReadFrom = model is { State: ResidentState.Ready or ResidentState.Busy } ? model : null;
+        _ = RefreshLanguagesAsync(model);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Reads the languages once the chosen model became resident (once per choice: reading leases the model).</remarks>
+    protected override void OnModelStateChanged(ILoadedModel model)
+    {
+        if (model.State is ResidentState.Ready or ResidentState.Busy && !ReferenceEquals(_languagesReadFrom, model))
+        {
+            _languagesReadFrom = model;
+            _ = RefreshLanguagesAsync(model);
+        }
+    }
+
+    /// <summary>
+    /// Reads the languages of the model when it is resident (asking a sleeping model would load it): the language list becomes the model's
+    /// <see cref="ISpeechRecognizer.SupportedLanguages"/>, and a model that <see cref="ISpeechRecognizer.RequiresLanguage"/> loses the
+    /// "Detect the language" choice (unless the task translates) and preselects a language.
+    /// </summary>
+    /// <param name="model">The chosen model.</param>
+    /// <returns>A task that completes when the language list is updated.</returns>
+    internal async Task RefreshLanguagesAsync(ILoadedModel? model)
+    {
+        IReadOnlyList<string> languages = [];
+        bool requires = false;
+        if (model is { State: ResidentState.Ready or ResidentState.Busy })
+        {
+            try
+            {
+                using var lease = await model.AcquireClientAsync<ISpeechRecognizer>(CancellationToken.None);
+                languages = lease.Client.SupportedLanguages.Select(SpeechLanguages.Normalize).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+                requires = lease.Client.RequiresLanguage;
+            }
+            catch (Exception error) when (error is NotSupportedException or InvalidOperationException)
+            {
+                languages = [];
+            }
+        }
+
+        // The model may have changed while the lease was awaited.
+        if (!ReferenceEquals(model, SelectedModel))
+        {
+            return;
+        }
+
+        _modelLanguages = languages;
+        _requiresLanguage = requires;
+        OnPropertyChanged(nameof(RequiresLanguage));
+        ApplyLanguages();
+    }
+
+    /// <summary>Lists the languages of the chosen model (or the fixed list) and, when it needs one and the task transcribes, drops "Detect the language" and preselects one.</summary>
+    private void ApplyLanguages()
+    {
+        var language = Panel.Parameters.OfType<ChoiceParameterViewModel>().First(parameter => parameter.Key == "language");
+        bool required = _requiresLanguage && Panel.GetChoice("task") != "translate";
+        IReadOnlyList<ParameterChoice> named = _modelLanguages.Count == 0
+            ? s_languages[1..]
+            : [.. _modelLanguages.Select(code => new ParameterChoice(code, SpeechLanguages.EnglishName(code))).OrderBy(choice => choice.Label, StringComparer.OrdinalIgnoreCase)];
+        if (required)
+        {
+            language.SetChoices(named, PreferredLanguage(named.Select(choice => choice.Value).ToArray()));
+            language.Hint = RequiredLanguageHint;
+        }
+        else
+        {
+            language.SetChoices([s_languages[0], .. named], "");
+            language.Hint = LanguageHint;
+        }
+    }
+
+    /// <summary>The language preselected for a model that cannot detect one: the UI culture's language when the model supports it, else English, else the first.</summary>
+    /// <param name="codes">The model's language codes.</param>
+    internal static string PreferredLanguage(IReadOnlyList<string> codes)
+    {
+        foreach (string? candidate in new[] { SpeechLanguages.Normalize(CultureInfo.CurrentUICulture.Name), "en" })
+        {
+            if (candidate is not null && SpeechLanguages.TryMatch(candidate, codes, out var code))
+            {
+                return code;
+            }
+        }
+
+        return codes.Count > 0 ? codes[0] : "";
+    }
 
     /// <inheritdoc/>
     protected override void OnBusyChanged()
@@ -661,7 +768,7 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
     {
         ParameterViewModel[] parameters =
         [
-            new ChoiceParameterViewModel("language", "Language", "Detected from the audio when not set.", s_languages),
+            new ChoiceParameterViewModel("language", "Language", LanguageHint, s_languages),
             new ChoiceParameterViewModel("task", "Task", "Translate writes English whatever the language spoken.",
                 [new("transcribe", "Transcribe"), new("translate", "Translate to English")]),
             new ChoiceParameterViewModel("timestamps", "Timestamps", "Segments carry start and end times, Words also time every word (subtitles); without them the model decodes one segment per 30 s window.",

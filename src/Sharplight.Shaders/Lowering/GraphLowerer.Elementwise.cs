@@ -262,7 +262,8 @@ internal sealed partial class GraphLowerer
         int valueOutputs = pass2Outputs.Count;
         var guards = new Dictionary<int, string>();
         var prefill = new List<Value>();
-        AddHalfCopyOutputs(pass2Values, pass2Outputs, guards, prefill);
+        var rangedCopies = new List<RangedNormCopy>();
+        AddHalfCopyOutputs(pass2Values, pass2Outputs, guards, prefill, rangedCopies);
         var fp8Copy = AddFp8CopyOutput(pass2Values, pass2Outputs, valueOutputs, prefill);
         int? fp8Output = fp8Copy?.Index;
         long fp8Group = fp8Copy?.Group ?? 1;
@@ -280,7 +281,9 @@ internal sealed partial class GraphLowerer
         bool fp4WideCoding = wideThreads > 0 && fp4MinRows <= wideMaxRows;
         int? fp4Output = fp8Output is null ? AddFp4CopyOutput(pass2Values, pass2Outputs, valueOutputs, prefill, fp4MinRows) : null;
         var q8Output = fp8Output is null && fp4Output is null ? AddQ8CopyOutput(pass2Values, pass2Outputs, valueOutputs) : null;
-        int subgroupRows = RowNormSubgroupRows(rowLength, fp8Output is not null, q8Output is not null || fp4Output is not null);
+        // The split rows of a split-f16 GEMM's x pass through the same shared row as the other quantized copies: only without them (#1352).
+        var splitOutput = fp8Output is null && fp4Output is null && q8Output is null ? AddRowNormSplitOutput(pass2Values, pass2Outputs, valueOutputs, prefill) : null;
+        int subgroupRows = RowNormSubgroupRows(rowLength, fp8Output is not null, q8Output is not null || fp4Output is not null || splitOutput is not null);
         int normalThreads = subgroupRows > 0 ? 32 * subgroupRows : RowNormThreadsFor(rowLength);
         // Both forms of rows that take the wide workgroups sum in the wide form's order (#1453), so a row's norm does not change with the step's rows.
         int reductionLanes = wideThreads > 0 && subgroupRows == 0 && _opt.Has(DeviceFeatures.SubgroupOps) && wideThreads % normalThreads == 0 && DiagnosticSwitches.RowNormInvariant
@@ -298,12 +301,14 @@ internal sealed partial class GraphLowerer
             PostStatements = postStmts,
             Pass2Outputs = pass2Outputs,
             Pass2Guards = pass2Guards,
+            RangedHalfOutputs = rangedCopies.ToDictionary(r => r.Half, r => (r.Source, r.Flags, r.Group)),
             Fp8Output = fp8Output is { } index ? (index, prefillRows * fp8Group, fp8Group) : null,
             Fp8DenseScaleCapacity = fp8Output is { } dense ? DenseScaleCapacityOf(pass2Outputs[dense].Ref) : 0,
             Q8Output = q8Output,
             Bf16Inputs = bf16Inputs ?? new Dictionary<int, long>(),
             Fp4Output = fp4Output is { } fp4Index ? (fp4Index, fp4MinRows) : null,
             Fp4QuadCoding = fp4WideCoding && threads == wideThreads,
+            SplitOutput = splitOutput is { } so ? (so.Index, RowNormSplitMinRows, so.Halves) : null,
             HasWeight = w is not null,
             Mode = mode,
             Epsilon = eps,
@@ -351,7 +356,13 @@ internal sealed partial class GraphLowerer
         }
 
         // The first step a norm-written copy serves: the FP4 rows start above the wide workgroups' steps.
-        long CopyMinRows(Value v) => _fp4Copies.TryGetValue(v, out var fp4) ? fp4.MinRows : prefillRows;
+        // The split rows from RowNormSplitMinRows; a value with another copy as well skips its f32 rows only where both are written.
+        long CopyMinRows(Value v)
+        {
+            long other = _fp4Copies.TryGetValue(v, out var fp4) ? fp4.MinRows : prefillRows;
+            return splitOutput is { } s && s.Value == v ? s.OtherCopy ? Math.Max(other, RowNormSplitMinRows) : RowNormSplitMinRows : other;
+        }
+
         var variants = Variants(guards, _ => true);
         if (prefill.Count > 0)
         {
@@ -381,9 +392,20 @@ internal sealed partial class GraphLowerer
         var weightOrFirstOutput = w ?? outputs[0].Ref;
         KernelArg[] headWeight = head is null ? [] : [Pointer(head.Weight ?? weightOrFirstOutput)];
         TensorRef[] reads = [.. inputs, .. w is null ? [] : new[] { w }, .. head?.Weight is { } hw ? new[] { hw } : []];
-        Emit(name, nodes, variants,
+        Node[] nodeArray = [.. nodes];
+        Emit(name, nodeArray, variants,
             [.. inputs.Select(r => (KernelArg)Pointer(r)), Pointer(weightOrFirstOutput), .. headWeight, .. outputs.Select(o => (KernelArg)Pointer(o.Ref)), rows],
             reads, outputs.Select(o => o.Ref));
+
+        // The ranged f16 copies: the flagged reader rows get their range scale, every row its scale word (#1147).
+        foreach (var copy in rangedCopies)
+        {
+            long group = copy.Group;
+            KernelArg readerRows = symbol is null ? new UIntArg((uint)(ElementwiseCodegen.ElementCount(shape) / rowLength / group)) : new SymbolArg(symbol, rowsPerSymbol / group);
+            var written = copy.Written;
+            EmitRangeFixup(name, nodeArray, pass2Outputs[copy.Source].Ref, copy.Copy, copy.FlagsRef, copy.ReaderK, b => rowCount(b) / group, readerRows,
+                b => written(rowCount(b) / group), fromHalf: true);
+        }
     }
 
     // loads: optional per-input load expressions replacing the elementwise load; a null expression means the input is only

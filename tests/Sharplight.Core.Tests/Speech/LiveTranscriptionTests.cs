@@ -17,6 +17,9 @@ public sealed class LiveTranscriptionTests
     private const int Rate = 16000;
     private const int Block = Rate / 2;
 
+    // 32 ms buffers, as a microphone delivers them.
+    private const int Piece = Rate * 32 / 1000;
+
     // How long the paced source waits for the recognizer's passes before the test fails (a hang guard: the pace itself is the pass count).
     private static readonly TimeSpan PaceTimeout = TimeSpan.FromSeconds(30);
 
@@ -120,6 +123,77 @@ public sealed class LiveTranscriptionTests
         Assert.Equal(Expected(script), Transcript(updates));
         var finals = updates.Where(u => u.Kind == SpeechRecognitionUpdateKind.Final).ToList();
         Assert.Contains(finals, f => f.Received < TimeSpan.FromSeconds(script.Length * 0.5));
+    }
+
+    /// <summary>
+    /// #1460: a recognizer that does not hear the first words of a pass starting inside speech (Parakeet on a short window) loses nothing — cuts keep confirmed
+    /// audio as context, so each pass starts before the confirmed end — whether the cuts fall in pauses or inside words (speech without pauses).
+    /// </summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task Words_at_seams_are_not_lost_when_a_pass_starting_mid_speech_drops_its_first_words(bool wordTimes, bool pauses)
+    {
+        var script = pauses ? Script(sentences: 12, words: 7) : [0, .. Enumerable.Range(1, 120)];
+        using var recognizer = new ScriptedRecognizer(wordTimes, quirks: Quirks.DropStartMidSpeech);
+        var updates = await Collect(((ISpeechRecognizer)recognizer).TranscribeLiveAsync(Chunks(script, Piece, recognizer), cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal(Expected(script), Transcript(updates));
+        Assert.True(recognizer.LongestPass <= TimeSpan.FromSeconds(24.5), $"longest pass {recognizer.LongestPass}");
+    }
+
+    /// <summary>#1460: a pass that comes back empty over speech does not make the speech count as silence (it used to be cut away).</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Empty_passes_over_speech_lose_nothing(bool wordTimes)
+    {
+        var script = Script(sentences: 10, words: 8);
+        using var recognizer = new ScriptedRecognizer(wordTimes, quirks: Quirks.EmptyEveryThirdPass);
+        var updates = await Collect(((ISpeechRecognizer)recognizer).TranscribeLiveAsync(Chunks(script, Piece, recognizer), cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal(Expected(script), Transcript(updates));
+    }
+
+    /// <summary>
+    /// #1460: long pauses are dropped as silence, and the pass after one starts with a word decoded as a capitalised sentence start without leading space
+    /// ("minorBugs"): the confirmed pieces are joined with a space and the continuation keeps lower case (the confirmed text did not end a sentence).
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Pieces_are_joined_with_a_separator_and_continuations_are_not_capitalised(bool wordTimes)
+    {
+        var script = new List<int> { 0 };
+        for (int s = 0, id = 1; s < 4; s++)
+        {
+            for (int w = 0; w < 5; w++)
+            {
+                script.Add(id++);
+            }
+
+            script.AddRange(new int[14]);
+        }
+
+        using var recognizer = new ScriptedRecognizer(wordTimes, quirks: Quirks.CapitalisedStart);
+        var updates = await Collect(((ISpeechRecognizer)recognizer).TranscribeLiveAsync(Chunks([.. script], Piece, recognizer), cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.True(recognizer.LongestPass < TimeSpan.FromSeconds(13), $"longest pass {recognizer.LongestPass}: the pauses were not cut");
+        Assert.Equal("W1" + Expected([.. script])[2..], Transcript(updates));
+    }
+
+    /// <summary>#1460: text of a script written without spaces (Chinese, Japanese) gets no separator between its confirmed pieces.</summary>
+    [Fact]
+    public async Task Unspaced_scripts_get_no_separator()
+    {
+        var script = Script(sentences: 6, words: 8);
+        using var recognizer = new ScriptedRecognizer(wordTimes: true, quirks: Quirks.Cjk);
+        var updates = await Collect(((ISpeechRecognizer)recognizer).TranscribeLiveAsync(Chunks(script, Piece, recognizer), cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.True(updates.Count(u => u.Kind == SpeechRecognitionUpdateKind.Final) > 3);
+        Assert.Equal(string.Concat(script.Where(v => v > 0).Select(v => (char)(0x4E00 + v))), Transcript(updates));
     }
 
     /// <summary>Failures of the audio source reach the consumer.</summary>
@@ -240,11 +314,35 @@ public sealed class LiveTranscriptionTests
         return list;
     }
 
-    /// <summary>Hears the scripted words: a whole block is <c>w{id}</c>, a block cut off by the end of the audio <c>x{id}</c>; silent blocks end segments.</summary>
+    /// <summary>Behaviours of real recognizers the scripted one can imitate.</summary>
+    [Flags]
+    private enum Quirks
+    {
+        None = 0,
+
+        /// <summary>A pass whose audio starts inside speech does not hear its first two words.</summary>
+        DropStartMidSpeech = 1,
+
+        /// <summary>Every third pass hears nothing.</summary>
+        EmptyEveryThirdPass = 2,
+
+        /// <summary>The first word of a pass is capitalised and has no leading space.</summary>
+        CapitalisedStart = 4,
+
+        /// <summary>Words are single ideographs without spaces.</summary>
+        Cjk = 8,
+    }
+
+    /// <summary>
+    /// Hears the scripted words: each run of one level is a word (<c>w{id}</c>, its id is the level), a run shorter than a block (cut off by the start or end of
+    /// the audio) is misheard as <c>x{id}</c>; silence ends segments. Runs, not blocks counted from the pass's start, so a pass may start anywhere (a cut inside a
+    /// word or a pause).
+    /// </summary>
     /// <remarks>
-    /// <c>hear</c> (word id, pass index from 0) can replace a whole word with other pieces (sharing its block's time evenly; none: the word is not heard).
+    /// <c>hear</c> (word id, pass index from 0) can replace a whole word with other pieces (sharing its time evenly; none: the word is not heard). <c>quirks</c>
+    /// imitate real recognizers on short windows (#1460).
     /// </remarks>
-    private sealed class ScriptedRecognizer(bool wordTimes, Func<int, int, string[]?>? hear = null) : ISpeechRecognizer
+    private sealed class ScriptedRecognizer(bool wordTimes, Func<int, int, string[]?>? hear = null, Quirks quirks = Quirks.None) : ISpeechRecognizer
     {
         public TimeSpan LongestPass { get; private set; }
 
@@ -269,23 +367,47 @@ public sealed class LiveTranscriptionTests
             var samples = audio.Samples.Span;
             var segments = new List<TranscriptionSegment>();
             var words = new List<WordTiming>();
-            for (int b = 0; b * Block < samples.Length; b++)
+            int pass = _passes;
+            bool midSpeech = samples.Length > 0 && samples[0] != 0;
+            int dropped = 0;
+            bool empty = quirks.HasFlag(Quirks.EmptyEveryThirdPass) && pass % 3 == 2;
+            for (int at = 0; at < samples.Length && !empty;)
             {
-                int length = Math.Min(Block, samples.Length - (b * Block));
-                int id = (int)Math.Round(samples[(b * Block) + (length / 2)] * 1000);
+                int end = at;
+                float level = samples[at];
+                while (end < samples.Length && samples[end] == level)
+                {
+                    end++;
+                }
+
+                int id = (int)Math.Round(level * 1000);
                 if (id == 0)
                 {
                     Flush();
-                    continue;
+                }
+                else if (midSpeech && quirks.HasFlag(Quirks.DropStartMidSpeech) && dropped < 2)
+                {
+                    // Like Parakeet on a window that starts inside speech: the first words are not heard.
+                    dropped++;
+                }
+                else
+                {
+                    var start = TimeSpan.FromSeconds((double)at / Rate);
+                    var span = TimeSpan.FromSeconds((double)(end - at) / Rate);
+                    var pieces = end - at == Block ? hear?.Invoke(id, pass) ?? [Text(id)] : [" x" + id];
+                    if (words.Count == 0 && segments.Count == 0 && quirks.HasFlag(Quirks.CapitalisedStart) && pieces.Length > 0)
+                    {
+                        // Like a decoder without left context: the first word of a pass is a capitalised sentence start, without leading space.
+                        pieces = [char.ToUpperInvariant(pieces[0].Trim()[0]) + pieces[0].Trim()[1..], .. pieces[1..]];
+                    }
+
+                    for (int p = 0; p < pieces.Length; p++)
+                    {
+                        words.Add(new WordTiming(pieces[p], start + (span * p / pieces.Length), start + (span * (p + 1) / pieces.Length)));
+                    }
                 }
 
-                var start = TimeSpan.FromSeconds(b * 0.5);
-                var span = TimeSpan.FromSeconds((double)length / Rate);
-                var pieces = length == Block ? hear?.Invoke(id, _passes) ?? [" w" + id] : [" x" + id];
-                for (int p = 0; p < pieces.Length; p++)
-                {
-                    words.Add(new WordTiming(pieces[p], start + (span * p / pieces.Length), start + (span * (p + 1) / pieces.Length)));
-                }
+                at = end;
             }
 
             Flush();
@@ -322,5 +444,8 @@ public sealed class LiveTranscriptionTests
         public void Dispose()
         {
         }
+
+        // A word as heard: " w{id}", or with Quirks.Cjk one ideograph per word without spaces.
+        private string Text(int id) => quirks.HasFlag(Quirks.Cjk) ? ((char)(0x4E00 + id)).ToString() : " w" + id;
     }
 }

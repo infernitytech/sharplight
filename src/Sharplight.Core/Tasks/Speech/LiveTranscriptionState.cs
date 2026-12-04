@@ -5,10 +5,11 @@ namespace Sharplight.Speech;
 /// <summary>
 /// The bookkeeping of a re-decoded live transcription (<see cref="LiveTranscription"/>): the pending audio (everything after the last cut), the hypotheses of
 /// the last passes and where the confirmed text ends. Each pass's transcription of the pending audio goes through <see cref="Accept"/>, which confirms the words
-/// the last <see cref="LiveTranscriptionOptions.AgreementPasses"/> hypotheses agree on (compared without case and punctuation) and cuts the pending audio at the
-/// end of fully confirmed segments (or confirmed words, where the recognizer gives word times) once it grows long, so passes stay short.
+/// the last <see cref="LiveTranscriptionOptions.AgreementPasses"/> hypotheses agree on (compared without case and punctuation) and cuts the pending audio once it
+/// grows long, so passes stay short: before the end of the confirmed text, at a quiet point that leaves a few seconds of confirmed speech as context, so the next
+/// pass never starts after the confirmed end or mid-speech (#1460: Parakeet drops the first words of such a window or hears nothing in it).
 /// <para>
-/// Pending audio still holds confirmed speech until it is cut, and a pass may hear that speech with another word count than the pass that confirmed it ("don't"
+/// Pending audio holds confirmed speech (until it is cut, and as context after it), and a pass may hear that speech with another word count than the pass that confirmed it ("don't"
 /// vs "do not", a split or merged token). So a hypothesis is aligned with the confirmed text by time, not by word index: its words centred at or before the end of
 /// the last confirmed word count as confirmed, and a few words just after it that repeat the tail of the confirmed text are dropped too (as whisper_streaming
 /// does). Agreement, partials and cuts only look at the unconfirmed rest.
@@ -29,6 +30,16 @@ internal sealed class LiveTranscriptionState
     // Audio without any recognized word is dropped beyond this much, keeping the newest seconds in case a word is starting.
     private static readonly TimeSpan s_silenceKeep = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan s_silenceLimit = TimeSpan.FromSeconds(5);
+
+    // A stretch of audio is silent when it stays below this share of the words' RMS (EnergyWindow stretches).
+    private const double SilenceShare = 0.25;
+
+    // The RMS windows of cut search and silence checks.
+    private static readonly TimeSpan s_energyWindow = TimeSpan.FromSeconds(0.1);
+
+    // Confirmed speech a pass keeps before the confirmed end after a cut (as context, so it does not start mid-speech).
+    private static readonly TimeSpan s_contextMin = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan s_contextMax = TimeSpan.FromSeconds(5);
 
     // Words this close to the end of the pending audio are not confirmed before the stream ends: the next pass may still change or extend them.
     private static readonly TimeSpan s_tailGuard = TimeSpan.FromSeconds(1);
@@ -51,7 +62,12 @@ internal sealed class LiveTranscriptionState
 
     // Stream-absolute end of the last confirmed word (null: nothing confirmed yet).
     private TimeSpan? _confirmedEnd;
-    private bool _anyFinal;
+
+    // The RMS of the audio of the last pass that heard words (0: none yet).
+    private double _speechLevel;
+
+    // Whether the last pass heard no word after the confirmed text.
+    private bool _quietBefore;
     private string _partial = "";
     private List<WordTiming> _lastWords = [];
     private string? _lastLanguage;
@@ -120,31 +136,49 @@ internal sealed class LiveTranscriptionState
             }
         }
 
+        if (last && words.Count == 0 && _lastWords.Count > 0)
+        {
+            // The last pass heard nothing at all where the one before heard words: a failed pass (models may come back empty on a short window), not
+            // silence — the earlier hypothesis stands.
+            Finish(updates);
+        }
+
         confirmed = Confirm(words, confirmed, confirmed + agreed, hypothesis.Language, updates);
 
-        // Cut the pending audio where confirmed text ends, once it is long.
+        // Cut the pending audio before the confirmed text ends, once it is long: the next pass keeps some confirmed speech as context (a pass that starts
+        // mid-speech may drop or mishear its first words, #1460) and alignment drops the repeated words.
         if (!last)
         {
             int cutWords = 0;
             var cut = TimeSpan.Zero;
-            if (words.Count == 0)
+            NoteSpeechLevel(words, pendingSamples);
+            bool quiet = confirmed == words.Count;
+            var heard = words.Count > 0 ? Relative(words[^1].End) : TimeSpan.Zero;
+            if (quiet && duration - heard > s_silenceLimit
+                && ((_quietBefore && Silent(heard, duration - s_silenceKeep, pendingSamples)) || duration > _options.MaxPendingAudio))
             {
-                if (duration > s_silenceLimit)
-                {
-                    cut = duration - s_silenceKeep;
-                }
+                // A long stretch after the last word that two passes in a row heard nothing in and that is quiet (or the pending audio is too long): drop it
+                // as silence, keeping the newest seconds in case a word is starting. Neither an empty pass nor the hypotheses alone are proof: a model may skip
+                // speech in one pass and hear it in the next, so audio as loud as the words is kept.
+                (cutWords, cut) = (words.Count, duration - s_silenceKeep);
             }
             else if (duration > _options.MaxPendingAudio * TrimShare)
             {
-                (cutWords, cut) = ConfirmedBoundary(words, confirmed, segmentEnds, timed, duration);
+                (cutWords, cut) = ContextBoundary(words, confirmed, pendingSamples);
                 if (cutWords == 0 && duration > _options.MaxPendingAudio)
                 {
                     // Too long without a confirmed boundary: confirm all but the last segment (or the words that end well before the end), as they stand.
-                    (cutWords, cut) = ForcedBoundary(words, segmentEnds, timed, duration);
-                    confirmed = Confirm(words, confirmed, cutWords, hypothesis.Language, updates);
+                    var forced = ForcedBoundary(words, segmentEnds, timed, duration);
+                    confirmed = Confirm(words, confirmed, forced.Words, hypothesis.Language, updates);
+                    (cutWords, cut) = ContextBoundary(words, confirmed, pendingSamples);
+                    if (cutWords == 0)
+                    {
+                        (cutWords, cut) = forced;
+                    }
                 }
             }
 
+            _quietBefore = quiet;
             if (Cut(cut, pendingSamples) && cutWords >= confirmed)
             {
                 // Nothing confirmed is left in the pending audio: later passes are aligned at the cut (estimated word times may reach past it).
@@ -169,8 +203,8 @@ internal sealed class LiveTranscriptionState
 
         if (_options.PartialResults)
         {
-            var rest = last ? [] : words.Skip(confirmed).ToList();
-            string text = Join(rest, !_anyFinal);
+            var rest = last ? [] : Continuation(words.Skip(confirmed).ToList(), confirmed);
+            string text = Join(rest);
             if (text != _partial || updates.Count > 0)
             {
                 _partial = text;
@@ -194,7 +228,7 @@ internal sealed class LiveTranscriptionState
     public List<SpeechRecognitionUpdate> Finish()
     {
         var updates = new List<SpeechRecognitionUpdate>();
-        Confirm(_lastWords, Align(_lastWords), _lastWords.Count, _lastLanguage, updates);
+        Finish(updates);
         if (_options.PartialResults && (_partial.Length > 0 || updates.Count > 0))
         {
             _partial = "";
@@ -212,6 +246,9 @@ internal sealed class LiveTranscriptionState
 
         return updates;
     }
+
+    // Confirms the rest of the last hypothesis as it stands.
+    private void Finish(List<SpeechRecognitionUpdate> updates) => Confirm(_lastWords, Align(_lastWords), _lastWords.Count, _lastLanguage, updates);
 
     // How many leading words of a hypothesis (stream-absolute times) are confirmed text already. By time, the words centred at or before the confirmed end; that
     // boundary is then moved to where the hypothesis ends with the tail of the confirmed text, longest match and nearest position first, if that is near
@@ -300,7 +337,7 @@ internal sealed class LiveTranscriptionState
             return from;
         }
 
-        var confirmed = words.GetRange(from, upTo - from);
+        var confirmed = Continuation(words.GetRange(from, upTo - from), from);
         _confirmedEnd = _confirmedEnd is { } end && end > confirmed[^1].End ? end : confirmed[^1].End;
         _confirmedKeys.AddRange(confirmed.Select(w => Key(w.Text)));
         if (_confirmedKeys.Count > MaxOverlapWords)
@@ -308,13 +345,12 @@ internal sealed class LiveTranscriptionState
             _confirmedKeys.RemoveRange(0, _confirmedKeys.Count - MaxOverlapWords);
         }
 
-        string text = Join(confirmed, !_anyFinal);
+        string text = Join(confirmed);
         if (text.Length == 0)
         {
             return upTo;
         }
 
-        _anyFinal = true;
         _confirmedText.Append(text);
         updates.Add(new SpeechRecognitionUpdate
         {
@@ -329,31 +365,89 @@ internal sealed class LiveTranscriptionState
         return upTo;
     }
 
-    // The last cut point at or before which every word is confirmed (the first `confirmed` words): the end of a fully confirmed segment that is followed by more
-    // audio, or with word times the gap after the last confirmed word. Returns the words before it and its time (pending-relative).
-    private (int Words, TimeSpan Time) ConfirmedBoundary(List<WordTiming> words, int confirmed, List<(int Words, TimeSpan End)> segmentEnds, bool timed, TimeSpan duration)
+    // Where to cut the pending audio so that the next pass still hears the end of the confirmed text (the first `confirmed` words): at the quietest point
+    // (lowest RMS over EnergyWindow, a pause if there is one) of the stretch that leaves ContextMin-ContextMax of confirmed audio after it. Word gaps don't
+    // show pauses (transducers give contiguous word times, segment-only times are estimated), the audio does; a pass that starts mid-speech may drop its
+    // first words or come back empty (#1460). Returns the words before the cut (centred before it, all confirmed) and its time (pending-relative), or no cut.
+    private (int Words, TimeSpan Time) ContextBoundary(List<WordTiming> words, int confirmed, int pendingSamples)
     {
-        if (confirmed == 0)
+        if (confirmed < 2)
         {
             return (0, TimeSpan.Zero);
         }
 
-        if (timed && confirmed < words.Count)
+        var end = Relative(words[confirmed - 1].End);
+        int window = Samples(s_energyWindow);
+        int from = Math.Max(window, Samples(end - s_contextMax));
+        int to = Math.Min(pendingSamples, Samples(end - s_contextMin));
+        if (to - from < window)
         {
-            return (confirmed, Relative(Midpoint(words[confirmed - 1].End, words[confirmed].Start)));
+            return (0, TimeSpan.Zero);
         }
 
-        for (int s = segmentEnds.Count - 1; s >= 0; s--)
+        int quietest = WaveformChunking.QuietestPoint(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_pending), from, to, window);
+        var cut = Time(Math.Min(quietest + (window / 2), to));
+        int count = 0;
+        while (count < confirmed && Relative(Center(words[count])) <= cut)
         {
-            var (count, end) = segmentEnds[s];
-            if (count <= confirmed && count > 0 && Relative(end) < duration - s_tailGuard)
+            count++;
+        }
+
+        return count > 0 ? (count, cut) : (0, TimeSpan.Zero);
+    }
+
+    // Whether pending audio [from, to) holds no speech: none of its EnergyWindow stretches reaches SilenceShare of the level of the speech heard so far (before
+    // any word was heard, whatever it holds counts as silence, as the passes heard nothing).
+    private bool Silent(TimeSpan from, TimeSpan to, int pendingSamples)
+    {
+        if (_speechLevel <= 0)
+        {
+            return true;
+        }
+
+        var samples = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_pending)[..pendingSamples];
+        int window = Samples(s_energyWindow);
+        int start = Math.Clamp(Samples(from), 0, pendingSamples);
+        int stop = Math.Clamp(Samples(to), start, pendingSamples);
+        for (int at = start; at + window <= stop; at += window)
+        {
+            if (Rms(samples.Slice(at, window)) >= _speechLevel * SilenceShare)
             {
-                return (count, Relative(end));
+                return false;
             }
         }
 
-        return (0, TimeSpan.Zero);
+        return true;
     }
+
+    // Notes the RMS of the audio a pass heard words in (from its first to its last word), the reference for Silent.
+    private void NoteSpeechLevel(List<WordTiming> words, int pendingSamples)
+    {
+        if (words.Count == 0)
+        {
+            return;
+        }
+
+        int start = Math.Clamp(Samples(Relative(words[0].Start)), 0, pendingSamples);
+        int end = Math.Clamp(Samples(Relative(words[^1].End)), start, pendingSamples);
+        if (end - start >= Samples(s_silenceKeep) / 4)
+        {
+            _speechLevel = Rms(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_pending)[start..end]);
+        }
+    }
+
+    private static double Rms(ReadOnlySpan<float> samples)
+    {
+        double sum = 0;
+        foreach (float sample in samples)
+        {
+            sum += (double)sample * sample;
+        }
+
+        return samples.Length > 0 ? Math.Sqrt(sum / samples.Length) : 0;
+    }
+
+    private int Samples(TimeSpan time) => (int)Math.Round(time.TotalSeconds * _sampleRate);
 
     private (int Words, TimeSpan Time) ForcedBoundary(List<WordTiming> words, List<(int Words, TimeSpan End)> segmentEnds, bool timed, TimeSpan duration)
     {
@@ -429,10 +523,100 @@ internal sealed class LiveTranscriptionState
 
     private static TimeSpan Midpoint(TimeSpan a, TimeSpan b) => b > a ? a + ((b - a) / 2) : a;
 
-    private static string Join(List<WordTiming> words, bool first)
+    // The text of words that follow the confirmed text: the recognizer's spacing, with the language's separator where two words (or the confirmed text and the
+    // first word) would touch without one — a word without leading space after a cut glued them ("minorBugs", #1460). The first text of the stream has no
+    // leading space.
+    private string Join(List<WordTiming> words)
     {
-        string text = string.Concat(words.Select(w => w.Text));
-        return first ? text.TrimStart() : text;
+        var text = new StringBuilder();
+        char previous = _confirmedText.Length > 0 ? _confirmedText[^1] : ' ';
+        foreach (var word in words)
+        {
+            string piece = word.Text;
+            if (piece.Length == 0)
+            {
+                continue;
+            }
+
+            if (NeedsSeparator(previous, piece[0]))
+            {
+                text.Append(' ');
+            }
+
+            text.Append(piece);
+            previous = piece[^1];
+        }
+
+        return _confirmedText.Length == 0 ? text.ToString().TrimStart() : text.ToString();
+    }
+
+    // Whether a space goes between two characters that meet at a word boundary: not next to whitespace, not before closing punctuation, and not between
+    // characters of scripts written without spaces (Chinese, Japanese, Thai, Lao, Khmer, Myanmar, ...).
+    private static bool NeedsSeparator(char before, char after)
+        => !char.IsWhiteSpace(before) && !char.IsWhiteSpace(after) && !IsClosingPunctuation(after) && !Unspaced(before) && !Unspaced(after);
+
+    private static bool IsClosingPunctuation(char c)
+        => char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.ClosePunctuation or System.Globalization.UnicodeCategory.FinalQuotePunctuation
+            || (char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.OtherPunctuation && c is not '"' and not '\'' and not '#' and not '%' and not '&' and not '*' and not '@' and not '¡' and not '¿');
+
+    private static bool Unspaced(char c)
+        => c is (>= '\u0E00' and <= '\u0EFF') // Thai, Lao
+            or (>= '\u1000' and <= '\u109F') // Myanmar
+            or (>= '\u1780' and <= '\u17FF') // Khmer
+            or (>= '\u2E80' and <= '\u9FFF') // CJK radicals, punctuation, kana, ideographs
+            or (>= '\uF900' and <= '\uFAFF') // CJK compatibility ideographs
+            or (>= '\uFF00' and <= '\uFFEF'); // full-width forms
+
+    // Words that continue the confirmed text: a pass that starts at a cut decodes its first word (index 0 of the pass) without left context and capitalises it
+    // as a sentence start ("Measure and improve" after "so that", #1460). Its decoder casing is kept only when the confirmed text ended a sentence; otherwise the
+    // first letter is lowered — unless the word is written in capitals throughout ("NASA") or is a one-letter word ("I", "I'm").
+    private List<WordTiming> Continuation(List<WordTiming> words, int index)
+    {
+        if (index != 0 || words.Count == 0 || _confirmedText.Length == 0 || EndsSentence(_confirmedText))
+        {
+            return words;
+        }
+
+        string text = words[0].Text;
+        int first = 0;
+        while (first < text.Length && !char.IsLetter(text[first]))
+        {
+            first++;
+        }
+
+        int letters = 0;
+        bool otherUpper = false;
+        for (int i = first; i < text.Length && (char.IsLetterOrDigit(text[i]) || text[i] == '-'); i++)
+        {
+            letters += char.IsLetterOrDigit(text[i]) ? 1 : 0;
+            otherUpper |= i > first && char.IsUpper(text[i]);
+        }
+
+        if (first == text.Length || !char.IsUpper(text[first]) || letters < 2 || otherUpper)
+        {
+            return words;
+        }
+
+        var lowered = new List<WordTiming>(words);
+        lowered[0] = words[0] with { Text = string.Concat(text.AsSpan(0, first), char.ToLowerInvariant(text[first]).ToString(), text.AsSpan(first + 1)) };
+        return lowered;
+    }
+
+    // Whether text ends a sentence (its last non-space character, before closing quotes and brackets, is a sentence end).
+    private static bool EndsSentence(StringBuilder text)
+    {
+        for (int i = text.Length - 1; i >= 0; i--)
+        {
+            char c = text[i];
+            if (char.IsWhiteSpace(c) || char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.ClosePunctuation or System.Globalization.UnicodeCategory.FinalQuotePunctuation || c is '"' or '\'')
+            {
+                continue;
+            }
+
+            return c is '.' or '!' or '?' or '…' or '。' or '！' or '？' or '؟' or '।' or '։' or '።';
+        }
+
+        return true;
     }
 
     private static TimeSpan Center(WordTiming word) => word.Start + ((word.End - word.Start) / 2);

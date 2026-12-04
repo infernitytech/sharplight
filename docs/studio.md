@@ -414,6 +414,8 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     (`TaskLoadOptions.Adapter.PackageGraphs`, docs/model-format.md "Rebuilding packages"); other files send the default.
   - **Audio features** (only for speech recognition models, #819): *Automatic* (default; the GPU on CUDA devices, the CPU elsewhere),
     *CPU* or *Model's device* (`TaskLoadOptions.AudioFeatureExtraction`); other kinds send the default.
+  - **Warm up at load** (only for speech recognition models): on by default; compiles the recognizer and runs a second of silence through it
+    while loading, so the first transcription is as fast as later ones (`TaskLoadOptions.WarmUp`); other kinds send the default.
   - **Own voice** (only for language models, #1187): on by default; a model whose own speech models lie beside it (MiniCPM-o 4.5's
     `tts/` and `token2wav-gguf/`) speaks its answers with them, loaded on the first spoken answer and counted in its memory
     (`ChatModelOptions.OwnVoice`); off leaves them unloaded.

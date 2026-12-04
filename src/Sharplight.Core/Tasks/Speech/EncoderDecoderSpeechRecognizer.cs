@@ -26,7 +26,6 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     private readonly IAudioFeatureExtractor _features;
     private readonly SpeechTokenProtocol _protocol;
     private readonly ITokenizer _tokenizer;
-    private readonly WaveformChunking? _chunking;
     private readonly IServiceProvider? _services;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private SpeechEncoderDecoder? _network;
@@ -42,7 +41,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
         _features = AudioFeatureExtractors.CreateRecognizerFrontEnd(model);
         var metadata = model.Metadata(ModelComponentRoles.Decoder);
         _protocol = SpeechTokenProtocol.From(metadata);
-        _chunking = WaveformChunking.From(metadata, _features.SampleRate);
+        Chunking = WaveformChunking.From(metadata, _features.SampleRate);
         _tokenizer = model.CreateTokenizer(ModelComponentRoles.Tokenizer);
         Metadata = TaskClientMetadata.For(model.Definition);
     }
@@ -50,8 +49,21 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     /// <inheritdoc/>
     public TaskClientMetadata Metadata { get; }
 
+    /// <summary>
+    /// The chunking of long recordings: the metadata's (<see cref="SpeechKeys.ChunkSeconds"/>), or null for encoder windows (models without timestamp
+    /// tokens then chunk at the encoder's window, <see cref="WaveformChunking.ForWindow"/>). Settable for tests.
+    /// </summary>
+    internal WaveformChunking? Chunking { get; init; }
+
     /// <inheritdoc/>
     public int SampleRate => _features.SampleRate;
+
+    /// <inheritdoc/>
+    public IReadOnlyList<string> SupportedLanguages => _protocol.Languages;
+
+    /// <inheritdoc/>
+    /// <remarks>Multilingual models without a default language (<see cref="SpeechKeys.DefaultLanguage"/>) detect it from the first window (Whisper).</remarks>
+    public bool CanDetectLanguage => _protocol.IsMultilingual && _protocol.DefaultLanguage is null;
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
@@ -69,6 +81,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     public async Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(audio);
+        options = SpeechLanguages.ResolveFor(this, options ?? new SpeechRecognitionOptions());
         var segments = new List<TranscriptionSegment>();
         await foreach (var segment in TranscribeStreamingAsync(audio, options, cancellationToken).ConfigureAwait(false))
         {
@@ -94,7 +107,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= new SpeechRecognitionOptions();
+        options = SpeechLanguages.ResolveFor(this, options ?? new SpeechRecognitionOptions());
         if (options.VoiceActivity is not null)
         {
             await foreach (var segment in VoiceActivityPresegmentation.TranscribeAsync(this, _services, audio, options, cancellationToken).ConfigureAwait(false))
@@ -117,9 +130,13 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
 
             long requestStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             var samples = audio.ConvertTo(SampleRate, 1).Samples;
-            if (_chunking is not null)
+            // Without timestamp tokens a window cannot continue where its text ended, so long recordings are cut at quiet points (#1461).
+            double windowSeconds = (double)network.FeatureFrames * _features.HopLength / SampleRate;
+            var chunking = Chunking ?? (_protocol.HasTimestamps || samples.Length <= windowSeconds * SampleRate ? null
+                : WaveformChunking.ForWindow(_model.Metadata(ModelComponentRoles.Decoder), windowSeconds, SampleRate));
+            if (chunking is not null)
             {
-                await foreach (var segment in TranscribeChunksAsync(network, samples.AsArray(), _chunking, options, cancellationToken).ConfigureAwait(false))
+                await foreach (var segment in TranscribeChunksAsync(network, samples.AsArray(), chunking, options, cancellationToken).ConfigureAwait(false))
                 {
                     yield return segment;
                 }
@@ -163,7 +180,9 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
 
     /// <summary>
     /// Recognizes a recording chunk by chunk (<see cref="WaveformChunking"/>): each chunk gets its own features and windows, its segments move to
-    /// the chunk's place in the recording, and the texts of later chunks start with the language's separator.
+    /// the chunk's place in the recording, and the texts of later chunks start with the language's separator. Overlapping chunks
+    /// (<see cref="WaveformChunking.OverlapSamples"/>) become one segment each, held back until the next chunk's text is aligned with it
+    /// (<see cref="OverlapTextMerge"/>): each segment ends at its cut and keeps the words up to the middle of the aligned words.
     /// </summary>
     private async IAsyncEnumerable<TranscriptionSegment> TranscribeChunksAsync(SpeechEncoderDecoder network, float[] samples, WaveformChunking chunking,
         SpeechRecognitionOptions options, [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -171,31 +190,152 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
         var history = PromptHistory(options);
         int? language = null;
         bool first = true;
+        bool overlapping = chunking.OverlapSamples > 0;
+        TranscriptionSegment? pending = null;
         foreach (var (start, end) in chunking.Split(samples))
         {
             var features = await Task.Run(() => ExtractFeatures(network, samples.AsSpan(start, end - start)), cancellationToken).ConfigureAwait(false);
             var state = new RecognitionState(options, (end - start) / _features.HopLength, history) { Language = language };
             var offset = TimeSpan.FromSeconds((double)start / SampleRate);
+            var chunk = new List<TranscriptionSegment>();
             while (state.Seek < state.ContentFrames)
             {
                 var segments = await Task.Run(() => RecognizeWindow(network, features, state, cancellationToken), cancellationToken).ConfigureAwait(false);
                 foreach (var segment in segments)
                 {
-                    string text = segment.Text.Trim();
-                    yield return segment with
+                    var placed = segment with
                     {
                         Start = segment.Start + offset,
                         End = segment.End + offset,
-                        Text = first ? text : chunking.Separator(segment.Language) + text,
                         Words = [.. segment.Words.Select(w => w with { Start = w.Start + offset, End = w.End + offset })],
                     };
+                    if (overlapping)
+                    {
+                        chunk.Add(placed);
+                        continue;
+                    }
+
+                    string text = segment.Text.Trim();
+                    yield return placed with { Text = first ? text : chunking.Separator(segment.Language) + text };
                     first = false;
                 }
             }
 
             language = state.Language;
+            if (!overlapping)
+            {
+                continue;
+            }
+
+            var whole = Combine(chunk, offset, TimeSpan.FromSeconds((double)end / SampleRate));
+            if (pending is null || whole is null)
+            {
+                if (pending is not null)
+                {
+                    yield return Emit(pending, chunking, ref first);
+                }
+
+                pending = whole;
+                continue;
+            }
+
+            // The cut lies in the audio both chunks heard; its middle stands for it.
+            var cut = (pending.End + whole.Start) / 2;
+            var (done, rest) = JoinOverlap(pending, whole, cut, Math.Max(0, (pending.End - whole.Start).TotalSeconds), chunking);
+            if (done is not null)
+            {
+                yield return Emit(done, chunking, ref first);
+            }
+
+            pending = rest;
+        }
+
+        if (pending is not null)
+        {
+            yield return Emit(pending, chunking, ref first);
         }
     }
+
+    /// <summary>A segment with its text trimmed, and after the first one led by the language's separator.</summary>
+    private static TranscriptionSegment Emit(TranscriptionSegment segment, WaveformChunking chunking, ref bool first)
+    {
+        string text = segment.Text.Trim();
+        var emitted = segment with { Text = first ? text : chunking.Separator(segment.Language) + text };
+        first = false;
+        return emitted;
+    }
+
+    /// <summary>The segments of one chunk as one segment over the chunk's audio (null: the chunk has no text).</summary>
+    private static TranscriptionSegment? Combine(List<TranscriptionSegment> segments, TimeSpan start, TimeSpan end)
+    {
+        if (segments.Count == 0)
+        {
+            return null;
+        }
+
+        return segments[0] with
+        {
+            Start = start,
+            End = end,
+            Text = string.Join(" ", segments.Select(s => s.Text.Trim()).Where(t => t.Length > 0)),
+            Tokens = [.. segments.SelectMany(s => s.Tokens)],
+            Words = [.. segments.SelectMany(s => s.Words)],
+        };
+    }
+
+    /// <summary>
+    /// The held-back text of the earlier chunk up to the aligned switch point (ending at the <paramref name="cut"/>) and the later chunk's text
+    /// after it (starting there), either null when it has no words left (<see cref="OverlapTextMerge"/>). Word timings survive where the
+    /// segment has one per word; the tokens of a shortened segment are its text encoded again.
+    /// </summary>
+    private (TranscriptionSegment? Done, TranscriptionSegment? Later) JoinOverlap(TranscriptionSegment earlier, TranscriptionSegment later, TimeSpan cut,
+        double sharedSeconds, WaveformChunking chunking)
+    {
+        bool unspaced = chunking.IsUnspaced(later.Language ?? earlier.Language);
+        var a = OverlapTextMerge.Words(earlier.Text, unspaced);
+        var b = OverlapTextMerge.Words(later.Text, unspaced);
+        var (keep, skip, matches) = OverlapTextMerge.Align(a, (earlier.End - earlier.Start).TotalSeconds, b, (later.End - later.Start).TotalSeconds,
+            sharedSeconds);
+        var done = Slice(earlier, a, 0, keep, unspaced, earlier.Start, cut > earlier.Start ? cut : earlier.End);
+        var rest = Slice(later, b, skip, b.Count - skip, unspaced, cut < later.End ? cut : later.Start, later.End);
+        if (matches == 0 && done is not null && rest is not null && !unspaced)
+        {
+            // Joined whole: a capitalized sentence start of the later chunk continues the earlier chunk's sentence in lower case.
+            string text = OverlapTextMerge.Continue(done.Text, rest.Text);
+            if (!ReferenceEquals(text, rest.Text))
+            {
+                rest = rest with { Text = text, Tokens = Encode(text) };
+            }
+        }
+
+        return (done, rest);
+    }
+
+    /// <summary>The segment with only the words [<paramref name="from"/>, <paramref name="from"/> + <paramref name="count"/>) of its text.</summary>
+    private TranscriptionSegment? Slice(TranscriptionSegment segment, List<string> words, int from, int count, bool unspaced, TimeSpan start, TimeSpan end)
+    {
+        if (count <= 0)
+        {
+            return null;
+        }
+
+        if (from == 0 && count == words.Count)
+        {
+            return segment with { Start = start, End = end };
+        }
+
+        string text = OverlapTextMerge.Join(words.Skip(from).Take(count), unspaced);
+        return segment with
+        {
+            Start = start,
+            End = end,
+            Text = text,
+            Tokens = Encode(text),
+            Words = segment.Words.Count == words.Count ? [.. segment.Words.Skip(from).Take(count)] : [],
+        };
+    }
+
+    private int[] Encode(string text) => [.. _tokenizer.Encode(text, addSpecial: false, parseSpecial: false)];
 
     /// <summary>Writes the request's stage report to stderr when <c>SHARPLIGHT_SPEECH_TIMING=1</c> (<see cref="SpeechStageTiming"/>).</summary>
     private static async Task WriteTimingAsync(SpeechEncoderDecoder network, long requestStarted)
@@ -418,8 +558,8 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     }
 
     /// <summary>
-    /// The requested language's token, the model's default language for models that cannot detect it, the detected one on other multilingual
-    /// models, or null for single-language models.
+    /// The requested language's token (resolved by <see cref="SpeechLanguages.Resolve"/>, which fails requests without one on models that
+    /// cannot detect it), the detected one on other multilingual models, or null for single-language models.
     /// </summary>
     private int? DetectLanguage(SpeechEncoderDecoder network, SpeechRecognitionOptions options)
     {
@@ -433,9 +573,9 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
             return _protocol.LanguageToken(code);
         }
 
-        if (_protocol.DefaultLanguage is { } fallback)
+        if (!CanDetectLanguage)
         {
-            return _protocol.LanguageToken(fallback);
+            throw new InvalidOperationException("The request reached the decoder without a language on a model that cannot detect it.");
         }
 
         var logits = network.Decode([_protocol.StartId]);

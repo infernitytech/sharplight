@@ -1,0 +1,6 @@
+qwen27b-q4_k_m	llama-vulkan	lmstudio-community/Qwen3.8-27B-GGUF	Qwen3.8-27B-Q4_K_M.gguf
+qwen27b-q4_k_m	sharplight-vulkan	lmstudio-community/Qwen3.8-27B-GGUF	Qwen3.8-27B-Q4_K_M.gguf
+qwen27b-q8_0	llama-vulkan	lmstudio-community/Qwen3.8-27B-GGUF	Qwen3.8-27B-Q8_0.gguf
+qwen27b-q8_0	sharplight-vulkan	lmstudio-community/Qwen3.8-27B-GGUF	Qwen3.8-27B-Q8_0.gguf
+qwen27b-nvfp4-gguf	llama-vulkan	williamliao/Qwen3.8-27B-NVFP4-GGUF	Qwen3.8-27B-Nvidia-NVFP4.gguf
+qwen27b-nvfp4-gguf	sharplight-vulkan	williamliao/Qwen3.8-27B-NVFP4-GGUF	Qwen3.8-27B-Nvidia-NVFP4.gguf

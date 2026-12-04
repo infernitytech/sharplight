@@ -376,7 +376,12 @@ probability and no-speech probability. `TemperatureFallback` (`TemperatureFallba
 
 The same recognizer serves the other prompted encoder-decoders: Moonshine (raw-waveform encoder over variable-length windows, start token
 only, no timestamps) and Canary (FastConformer encoder, a prompt template with source and target language; `Translate` targets English,
-requests without `Language` are English). A second built-in implementation, registered by `AddSharplightTasks()` as well, serves models
+requests without `Language` fail unless they translate, since Canary cannot detect the language). Languages (#1462): every recognizer
+maps `Language` through `SpeechLanguages` — BCP-47 tags ("de-DE", "de_DE", "DE"), bare codes and English names ("German") select the
+model's own code, "auto" means none — and lists what it takes as `ISpeechRecognizer.SupportedLanguages` (empty: the model takes no language).
+`CanDetectLanguage` says whether a request may leave the language out; `RequiresLanguage` (cannot detect, several languages: Canary, Cohere
+Transcribe) means a request without one throws `ArgumentException` instead of assuming English. Canary's prompt has no language detection; for audio
+of unknown language, detect it first with a recognizer that can (a multilingual Whisper: `result.Language`) and pass that on. A second built-in implementation, registered by `AddSharplightTasks()` as well, serves models
 whose decoder component configures a frame-aligned decoding (`decoding` "ctc", "rnnt" or "tdt"; Parakeet): per window (up to 30 s, no
 padding) the encoder, then on the host CTC greedy or prefix beam search (`BeamSize`) or greedy RNN-T / TDT over the `predict` and `joint`
 graphs. Both answer through the same `ISpeechRecognizer` with the same options, segments and streaming; the frame-aligned one fills
@@ -395,7 +400,7 @@ foreach (var segment in result.Segments)
 }
 ```
 
-The sample `samples/Sharplight.Transcribe` (`sharplight-transcribe model audio.wav [--language en] [--translate] [--beam-size 5] [--format srt] [--audio-features auto|host|graph]`) is this
+The sample `samples/Sharplight.Transcribe` (`sharplight-transcribe model audio.wav [--language en] [--translate] [--beam-size 5] [--format srt] [--audio-features auto|host|graph] [--warm-up on|off]`) is this
 in a command-line tool. Models of other speech families (audio LLMs) plug in as their own `ITaskClientFactory` for the
 same kind; the feature extraction sits behind a small internal interface so a graph-based front end can replace the host one.
 
@@ -1726,7 +1731,8 @@ foreach (var set in store?.ArtifactSets ?? [])
   `.PredictionLayers` 0 / 1 / 2 `SHARPLIGHT_EXPERT_PREDICT` / `_PREDICT_AHEAD`, `.Reader` `SHARPLIGHT_EXPERT_READER`, `.CachePolicy`
   `SHARPLIGHT_EXPERT_CACHE_POLICY`, `.HostReserveBytes` `SHARPLIGHT_EXPERT_HOST_RESERVE_MIB`, `.SplitFromLayers` `SHARPLIGHT_SPLIT_EXPERTS`),
   `.SegmentReserveBytes` (`SHARPLIGHT_SEGMENT_RESERVE_MIB`), `.SegmentTiming` (`CompileOptions.SegmentTiming`, `SHARPLIGHT_SEGMENT_TIMING`),
-  `.LoadTiming` (`SHARPLIGHT_LOAD_TIMING`, lines to `Log`), `.WeightWarmup` (`SHARPLIGHT_WEIGHT_WARMUP`), `.FragmentationCheck`
+  `.LoadTiming` (`SHARPLIGHT_LOAD_TIMING`, lines to `Log`), `.WeightWarmup` (`SHARPLIGHT_WEIGHT_WARMUP`), `.WarmUp` (task clients prepared at
+  load: compiled and run once on a short input, `ITaskClient.PrepareAsync`, `SHARPLIGHT_TASK_WARMUP`, #1463 / #1468), `.FragmentationCheck`
   (`SHARPLIGHT_FRAGMENTATION_CHECK`), `.Adapter.OptimizeGraphs` (`SHARPLIGHT_NO_GRAPH_OPT`), `.AudioFeatureExtraction` `Auto` / `Host` /
   `Graph` (speech recognizers' log-mel front end, `SHARPLIGHT_AUDIO_FEATURES=auto|host|graph`, #752; `Auto`, the default, is the graph on
   CUDA, #817, and Metal, #1170), next to `DeviceReserveBytes`,
@@ -1736,11 +1742,11 @@ foreach (var set in store?.ArtifactSets ?? [])
   its settings or `CompiledModel.Compile` runs, never in option initializers.
   Where loads are configured (#497, #1081): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full` /
   `reduced`), `batchInvariant` (`LlmLoadOptions.BatchInvariant`, #1453), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserve`, `splitFromLayers`, `reproducibleDecode`, ...),
-  `audioFeatureExtraction` (`auto` / `host` / `graph`, #819), `ownVoice` (`ChatModelOptions.OwnVoice`, #1187) and the host-wide
+  `audioFeatureExtraction` (`auto` / `host` / `graph`, #819), `warmUp` (`TaskLoadOptions.WarmUp`, #1463), `ownVoice` (`ChatModelOptions.OwnVoice`, #1187) and the host-wide
   `cpuThreads`; the CLIs' `--matrix-precision`, `--batch-invariant on|off`, `--expert-read-depth`,
-  `--expert-predict 0|1|2`, `--threads`, `--segment-timing`, `--audio-features` (also `sharplight-transcribe`; `serve --model` keys `precision`,
-  `expert-read-depth`, `expert-predict`, `audio-features`, `own-voice`);
-  Studio's load options (*Matrix precision*, *Experts on disk* depth / prediction, *Audio features* for speech recognizers, *Own voice* for language models) and *Settings > Engine > CPU threads*.
+  `--expert-predict 0|1|2`, `--threads`, `--segment-timing`, `--audio-features`, `--warm-up on|off` (both also `sharplight-transcribe`; `serve --model` keys `precision`,
+  `expert-read-depth`, `expert-predict`, `audio-features`, `warm-up`, `own-voice`);
+  Studio's load options (*Matrix precision*, *Experts on disk* depth / prediction, *Audio features* and *Warm up at load* for speech recognizers, *Own voice* for language models) and *Settings > Engine > CPU threads*.
   Other ways in (#494): `--toggle NAME=VALUE` of the `sharplight` CLI and the bench tools (`FeatureToggles.ParseAssignment`), Studio's *Settings > Engine >
   Engine toggles*; segment workers get the coordinator's toggles ([multinode.md](multinode.md#feature-toggles)).
 - No provider assumes a memory topology or size: memory types, staging sizes and blocks adapt to the device, and

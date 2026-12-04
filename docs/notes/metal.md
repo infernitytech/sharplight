@@ -266,3 +266,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   4 heads per workgroup, up to 16 rows); larger launches keep the whole group with 512-key ranges. Both forms share the scratch and the
   fused-combine counters; a form whose width is over the fused limit gets its own combine launch, restricted to its rows. An attention
   launch far above its cache bytes / 145 GB/s in the profile usually means too many short key ranges (each pays the lane / SIMD-group merge).
+  The few-row form's split target is one wave of resident workgroups, GPU cores x 8 (#1405, benchmarks/1405.md; `MetalDeviceProperties.GpuCores`
+  from the IORegistry's `gpu-core-count`, capability / profile property `gpu_cores`; 0 = unknown keeps 1024): one range more than fits the
+  wave costs ~10 % of a decode step at depth 8,192. Profiles of known families have no core count, so their lowering keeps 1024.
+  `SHARPLIGHT_PROFILE_TOP=n` lists more than 30 profile lines (attention of short contexts falls below the top 30).

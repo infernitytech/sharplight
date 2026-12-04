@@ -98,6 +98,13 @@ public class HostedModelTuning
     public Tasks.AudioFeatureExtraction? AudioFeatureExtraction { get; set; }
 
     /// <summary>
+    /// Prepare a task model's clients as part of its load (built-in default <c>true</c>): compile the graphs a request runs and run one short
+    /// silent request (speech recognizers), so the first request after loading runs at warm speed; <c>false</c> leaves that to the first
+    /// request; see <see cref="Tasks.TaskLoadOptions.WarmUp"/>. Chat models ignore it. The toggle <c>SHARPLIGHT_TASK_WARMUP</c> overrides it.
+    /// </summary>
+    public bool? WarmUp { get; set; }
+
+    /// <summary>
     /// Speak a chat model's answers in its own voice when its speech models lie beside it (built-in default on; MiniCPM-o 4.5's TTS GGUF and
     /// token2wav set): their memory is admitted with the model and they load on the first spoken answer. <c>false</c>: they are not looked for
     /// and take no memory. See <see cref="Llm.Serving.Hosting.ChatModelOptions.OwnVoice"/>. Other models ignore it.

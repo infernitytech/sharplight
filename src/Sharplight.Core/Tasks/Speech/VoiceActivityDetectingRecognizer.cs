@@ -17,6 +17,12 @@ internal sealed class VoiceActivityDetectingRecognizer(ISpeechRecognizer inner, 
     /// <inheritdoc />
     public int SampleRate => inner.SampleRate;
 
+    /// <inheritdoc/>
+    public IReadOnlyList<string> SupportedLanguages => inner.SupportedLanguages;
+
+    /// <inheritdoc/>
+    public bool CanDetectLanguage => inner.CanDetectLanguage;
+
     /// <inheritdoc />
     public object? GetService(Type serviceType, object? serviceKey = null)
     {
@@ -39,7 +45,7 @@ internal sealed class VoiceActivityDetectingRecognizer(ISpeechRecognizer inner, 
             segments.Add(segment);
         }
 
-        return new SpeechRecognitionResult(string.Concat(segments.Select(s => s.Text)).Trim(), options.Language ?? segments.FirstOrDefault(s => s.Language is not null)?.Language,
+        return new SpeechRecognitionResult(string.Concat(segments.Select(s => s.Text)).Trim(), segments.FirstOrDefault(s => s.Language is not null)?.Language ?? options.Language,
             segments, audio.Duration);
     }
 
@@ -61,6 +67,14 @@ internal sealed class VoiceActivityDetectingRecognizer(ISpeechRecognizer inner, 
     public IAsyncEnumerable<SpeechRecognitionUpdate> TranscribeLiveAsync(IAsyncEnumerable<AudioBuffer> audio, SpeechRecognitionOptions? options = null,
         CancellationToken cancellationToken = default)
         => inner.TranscribeLiveAsync(audio, options, cancellationToken);
+
+    /// <inheritdoc />
+    /// <remarks>Prepares the inner recognizer, then the detector (its requests run through both; #1468).</remarks>
+    public async Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        await inner.PrepareAsync(cancellationToken).ConfigureAwait(false);
+        await detector.PrepareAsync(cancellationToken).ConfigureAwait(false);
+    }
 
     /// <inheritdoc />
     public void Dispose() => inner.Dispose();

@@ -194,6 +194,42 @@
       ]
     },
     {
+      "id": "qwen3-0.6b",
+      "entry": "qwen3-0.6b",
+      "source": "bf16-safetensors",
+      "variants": [
+        {
+          "id": "q8-0",
+          "quantize": "Q8_0",
+          "recommended": true,
+          "verified": "wikitext-2-raw-v1 test, 16 x 512 tokens (second half of each scored, 4,080 predictions), CPU: PPL 24.861 vs 24.917 (BF16), mean KL 0.0026, top-1 96.6 %; llama.cpp b12948's Q8_0 of the same checkpoint in Sharplight: identical logits (PPL 24.861, mean KL 0.0026) (llama-perplexity, CPU: PPL 24.853, KL 0.0026). #1459."
+        },
+        {
+          "id": "q4-k-m",
+          "quantize": "Q4_K_M",
+          "verified": "wikitext-2-raw-v1 test, 16 x 512 tokens (second half of each scored, 4,080 predictions), CPU: PPL 27.118 vs 24.917 (BF16), mean KL 0.1062, top-1 82.7 %; llama.cpp b12948's Q4_K_M of the same checkpoint in Sharplight: PPL 27.173, mean KL 0.1088 (llama-perplexity, CPU: PPL 27.344, KL 0.1151). #1459."
+        }
+      ]
+    },
+    {
+      "id": "qwen3-1.7b",
+      "entry": "qwen3-1.7b",
+      "source": "bf16-safetensors",
+      "variants": [
+        {
+          "id": "q8-0",
+          "quantize": "Q8_0",
+          "recommended": true,
+          "verified": "wikitext-2-raw-v1 test, 16 x 512 tokens (second half of each scored, 4,080 predictions), CPU: PPL 18.939 vs 18.957 (BF16), mean KL 0.0033, top-1 97.1 %; llama.cpp b12948's Q8_0 of the same checkpoint in Sharplight: identical logits (PPL 18.939, mean KL 0.0033) (llama-perplexity, CPU: PPL 18.964, KL 0.0038). #1459."
+        },
+        {
+          "id": "q4-k-m",
+          "quantize": "Q4_K_M",
+          "verified": "wikitext-2-raw-v1 test, 16 x 512 tokens (second half of each scored, 4,080 predictions), CPU: PPL 20.850 vs 18.957 (BF16), mean KL 0.0980, top-1 87.3 %; llama.cpp b12948's Q4_K_M of the same checkpoint in Sharplight: PPL 20.781, mean KL 0.0989 (llama-perplexity, CPU: PPL 20.597, KL 0.1038). #1459."
+        }
+      ]
+    },
+    {
       "id": "ministral3-3b",
       "entry": "ministral-3-3b-instruct",
       "reference": "BF16",

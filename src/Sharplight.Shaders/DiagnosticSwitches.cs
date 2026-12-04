@@ -157,7 +157,8 @@ namespace Sharplight.Shaders;
 /// flash attention, split-key decode attention, and flash attention for multi-sequence batches.</item>
 /// <item><c>SHARPLIGHT_ATTN_DECODE=0</c>: disable split-K flash decoding (GQA-grouped decode attention with a run-time split
 /// count); decode then uses the per-head split kernel. <c>SHARPLIGHT_ATTN_DECODE_CFG=wg,keys,splits[,rows]</c>: workgroups the split
-/// count aims for, minimum keys per split, maximum splits (default 1024,128,64), and optionally key rows per lane group and batch.</item>
+/// count aims for, minimum keys per split, maximum splits (default 1024,128,64), and optionally key rows per lane group and batch.
+/// Set, its target applies to every form, also to Metal's few-row form, which otherwise aims for one wave (GPU cores x 8, #1405).</item>
 /// <item><c>SHARPLIGHT_ATTN_DECODE_FUSED=0</c>: merge the partials of split-K decoding in a separate <c>decode_combine</c> launch instead of in the last workgroup of each row.</item>
 /// <item><c>SHARPLIGHT_ATTN_MQA=0</c>: disable the tensor-core attention for many query heads on one key row whose values are a
 /// row prefix (absorbed multi-head latent attention, <c>fa_mqa</c>); prefill and decode then use the generic kernels.</item>
@@ -725,6 +726,13 @@ internal static class DiagnosticSwitches
     /// <c>SHARPLIGHT_NORM_SPLIT_COPY=0</c> disables it.
     /// </summary>
     public static bool NormSplitCopy { get; } = IsNotZero("SHARPLIGHT_NORM_SPLIT_COPY");
+
+    /// <summary>
+    /// Let the fused row norms (RmsNorm / L2 norm groups) write the split activation rows of a pass-2 value that a split-f16 GEMM reads as x,
+    /// next to its f32 rows (no <c>split_rows</c> launch; #1352: Gemma 4's per-layer-embedding gate input);
+    /// <c>SHARPLIGHT_ROW_NORM_SPLIT_COPY=0</c> disables it.
+    /// </summary>
+    public static bool RowNormSplitCopy { get; } = IsNotZero("SHARPLIGHT_ROW_NORM_SPLIT_COPY");
 
     /// <summary>
     /// Let the split pass of short rows (up to 1024 values) take a subgroup's lanes per row (<c>split_rows_narrow</c>) instead of a
@@ -1325,8 +1333,9 @@ internal static class DiagnosticSwitches
     public static bool ConvValueBf16 { get; } = IsNotZero("SHARPLIGHT_CONV_V_BF16");
 
     /// <summary>
-    /// Whether a row norm writes the E4M3 rows of fp8 GEMMs that read several of its rows as one row of theirs through a reshape (#1117:
-    /// the per-head gated RmsNorm of a gated DeltaNet layer before its output projection; <c>SHARPLIGHT_NORM_GROUPED_COPY=0</c> disables).
+    /// Whether a row norm writes the E4M3 rows of fp8 GEMMs (#1117) or the row-ranged f16 copy of f16 tensor-core GEMMs (#1147) that read
+    /// several of its rows as one row of theirs through a reshape (the per-head gated RmsNorm of a gated DeltaNet layer before its output
+    /// projection; <c>SHARPLIGHT_NORM_GROUPED_COPY=0</c> disables).
     /// </summary>
     public static bool NormGroupedCopy { get; } = IsNotZero("SHARPLIGHT_NORM_GROUPED_COPY");
 
@@ -1375,6 +1384,12 @@ internal static class DiagnosticSwitches
     /// 0 = never, unset = the lowering's default).
     /// </summary>
     public static long? Conv1dGemmMinRows { get; } = ReadLong("SHARPLIGHT_CONV1D_GEMM_MIN_ROWS");
+
+    /// <summary>
+    /// Whether a pointwise SequenceConv2d (1×1, stride 1, one group) runs as transposes around the matmul kernels instead of the direct
+    /// per-output kernel (#1420; <c>SHARPLIGHT_SEQCONV2D_GEMM=0</c> keeps the direct kernel).
+    /// </summary>
+    public static bool SequenceConv2dGemm { get; } = IsNotZero("SHARPLIGHT_SEQCONV2D_GEMM");
 
     /// <summary>Tokens per thread of the token-parallel causal conv1d.</summary>
     public static int Conv1dTokens { get; } = ReadInt("SHARPLIGHT_CONV1D_TOKENS") ?? 8;
@@ -1570,6 +1585,12 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_NATIVE_MOE_BLOCKS=1</c>: the short tiles of the grouped MXFP4 GEMM keep one block per SM, or null for the default.</summary>
     public static int? NativeMoeBlocks { get; } = ReadInt("SHARPLIGHT_NATIVE_MOE_BLOCKS");
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_NATIVE_MOE_Q4Z=0</c>) keeps Q4Z_G128 experts (GPTQ / AWQ int4) off the hand-written grouped GEMM
+    /// (<c>gemm_moe_native.cu</c>, #1447): their batches run on the expert-grouped skinny GEMM and gemm_cm2 as before.
+    /// </summary>
+    public static bool NativeMoeQ4z { get; } = IsNotZero("SHARPLIGHT_NATIVE_MOE_Q4Z");
 
     /// <summary><c>SHARPLIGHT_NATIVE_MOE_TABLE=1</c>: the short dual tiles of the grouped MXFP4 GEMM keep the E8M0 factor table (three stages), or null for the default.</summary>
     public static int? NativeMoeTable { get; } = ReadInt("SHARPLIGHT_NATIVE_MOE_TABLE");

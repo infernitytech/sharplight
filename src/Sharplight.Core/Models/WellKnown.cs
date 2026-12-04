@@ -352,6 +352,12 @@ public static class WellKnown
     /// features from caches of earlier rows, with the outputs of <see cref="EncodeGraph"/> for those rows (see <c>ConformerEncoder.BuildStream</c>).
     /// </summary>
     public const string EncodeStreamGraph = "encode_stream";
+    /// <summary>
+    /// Name of the window form of a speech encoder whose attention was trained with limited context (Parakeet Unified, <c>conformer_asr</c>): the
+    /// <see cref="EncodeGraph"/> with an <see cref="InputRole.RowSpans"/> input [rows, 2] that limits every row's attention (first key, key count). Live
+    /// transcription runs it over a sliding window of audio (NeMo's buffered streaming).
+    /// </summary>
+    public const string EncodeWindowGraph = "encode_window";
     /// <summary>Name of the output of <see cref="EncodeGraph"/> (the encoded source sequence, one row per source token).</summary>
     public const string EncoderOutput = "encoder_output";
 

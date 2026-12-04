@@ -97,6 +97,7 @@ internal sealed partial class CausalAudioSpeechRecognizer : ISpeechRecognizer
     public async Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(audio);
+        options = SpeechLanguages.ResolveFor(this, options ?? new SpeechRecognitionOptions());
         var segments = new List<TranscriptionSegment>();
         await foreach (var segment in TranscribeStreamingAsync(audio, options, cancellationToken).ConfigureAwait(false))
         {
@@ -113,7 +114,7 @@ internal sealed partial class CausalAudioSpeechRecognizer : ISpeechRecognizer
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= new SpeechRecognitionOptions();
+        options = SpeechLanguages.ResolveFor(this, options ?? new SpeechRecognitionOptions());
         if (options.Translate)
         {
             throw new NotSupportedException("This model transcribes only; it does not translate.");

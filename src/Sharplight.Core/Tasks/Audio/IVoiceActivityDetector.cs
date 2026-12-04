@@ -24,4 +24,12 @@ public interface IVoiceActivityDetector : ITaskClient
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Stops the analysis between frames.</param>
     public Task<IReadOnlyList<SpeechSegment>> DetectAsync(AudioBuffer audio, VoiceActivityDetectionOptions? options = null, CancellationToken cancellationToken = default);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The default analyzes one second of silence (#1468), so the first runs of the detector's graph and host code happen at load (Silero on the
+    /// CPU: the first request on jfk.wav took 520 ms, a warm one 160 ms).
+    /// </remarks>
+    Task ITaskClient.PrepareAsync(CancellationToken cancellationToken)
+        => GetProbabilitiesAsync(new AudioBuffer(new float[SampleRate], SampleRate, 1), cancellationToken);
 }

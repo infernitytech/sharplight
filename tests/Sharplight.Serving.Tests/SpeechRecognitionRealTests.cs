@@ -24,7 +24,7 @@ public sealed class SpeechRecognitionRealTests
     {
         string model = Path.Combine(s_models, "hf", "cohere-transcribe-03-2026");
         string jfk = Path.Combine(s_models, "audio", "jfk.wav");
-        Assert.SkipUnless(Directory.Exists(model) && File.Exists(jfk), "cohere-transcribe-03-2026 and jfk.wav not found");
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.HasWeights(model) && File.Exists(jfk), "cohere-transcribe-03-2026 (weights) and jfk.wav not found");
         var ct = TestContext.Current.CancellationToken;
         var cpu = new CpuProvider();
         using var device = cpu.OpenDevice(cpu.GetDevices()[0]);
