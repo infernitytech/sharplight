@@ -30,6 +30,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
     private readonly FrameDecodingSettings _settings;
     private readonly ITokenizer _tokenizer;
     private readonly IServiceProvider? _services;
+    private readonly SpeechLanguagePrompt _languagePrompt;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private SpeechEncoder? _encoder;
     private TransducerNetwork? _transducer;
@@ -45,6 +46,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
         _features = AudioFeatureExtractors.CreateRecognizerFrontEnd(model);
         _settings = FrameDecodingSettings.From(model.Description.Component(ModelComponentRoles.Decoder));
         _tokenizer = model.CreateTokenizer(ModelComponentRoles.Tokenizer);
+        _languagePrompt = SpeechLanguagePrompt.From(model.Description.Component(ModelComponentRoles.Encoder));
         Metadata = TaskClientMetadata.For(model.Definition);
     }
 
@@ -56,6 +58,24 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
 
     /// <inheritdoc/>
     public int SampleRate => _features.SampleRate;
+
+    /// <inheritdoc/>
+    /// <remarks>The tags of the encoder's language prompt (Nemotron ASR streaming, GigaAM-Multilingual-v2); empty for models without one.</remarks>
+    public IReadOnlyList<string> SupportedLanguages => _languagePrompt.Languages;
+
+    /// <inheritdoc/>
+    /// <remarks>True when the encoder's language prompt defaults to its "auto" slot.</remarks>
+    public bool CanDetectLanguage => _languagePrompt.CanDetectLanguage;
+
+    /// <summary>
+    /// <paramref name="options"/> with the language resolved (<see cref="SpeechLanguages.ResolveFor"/>), except a language mixture of a
+    /// mixing prompt ("ru-en"), which the encoder takes as it is.
+    /// </summary>
+    private SpeechRecognitionOptions ResolveLanguage(SpeechRecognitionOptions? options)
+    {
+        options ??= new SpeechRecognitionOptions();
+        return _languagePrompt.IsMixture(options.Language) ? options : SpeechLanguages.ResolveFor(this, options);
+    }
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
@@ -73,6 +93,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
     public async Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(audio);
+        options = ResolveLanguage(options);
         var segments = new List<TranscriptionSegment>();
         await foreach (var segment in TranscribeStreamingAsync(audio, options, cancellationToken).ConfigureAwait(false))
         {
@@ -89,7 +110,7 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= new SpeechRecognitionOptions();
+        options = ResolveLanguage(options);
         if (options.VoiceActivity is not null)
         {
             await foreach (var segment in VoiceActivityPresegmentation.TranscribeAsync(this, _services, audio, options, cancellationToken).ConfigureAwait(false))

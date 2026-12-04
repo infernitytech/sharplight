@@ -17,6 +17,12 @@ internal sealed class VoiceActivityDetectingRecognizer(ISpeechRecognizer inner, 
     /// <inheritdoc />
     public int SampleRate => inner.SampleRate;
 
+    /// <inheritdoc/>
+    public IReadOnlyList<string> SupportedLanguages => inner.SupportedLanguages;
+
+    /// <inheritdoc/>
+    public bool CanDetectLanguage => inner.CanDetectLanguage;
+
     /// <inheritdoc />
     public object? GetService(Type serviceType, object? serviceKey = null)
     {
@@ -39,7 +45,7 @@ internal sealed class VoiceActivityDetectingRecognizer(ISpeechRecognizer inner, 
             segments.Add(segment);
         }
 
-        return new SpeechRecognitionResult(string.Concat(segments.Select(s => s.Text)).Trim(), options.Language ?? segments.FirstOrDefault(s => s.Language is not null)?.Language,
+        return new SpeechRecognitionResult(string.Concat(segments.Select(s => s.Text)).Trim(), segments.FirstOrDefault(s => s.Language is not null)?.Language ?? options.Language,
             segments, audio.Duration);
     }
 

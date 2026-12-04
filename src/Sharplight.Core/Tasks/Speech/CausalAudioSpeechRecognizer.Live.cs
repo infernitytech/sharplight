@@ -56,7 +56,7 @@ internal sealed partial class CausalAudioSpeechRecognizer
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= new SpeechRecognitionOptions();
+        options = SpeechLanguages.ResolveFor(this, options ?? new SpeechRecognitionOptions());
         if (options.Translate)
         {
             throw new NotSupportedException("This model transcribes only; it does not translate.");
