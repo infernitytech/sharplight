@@ -504,8 +504,9 @@ internal static class OpenAiApi
 
         using var lease = await ctx.AcquireAsync(http, b.Str("model"));   // held until the response is complete
         var chat = SharplightServerContext.ChatOf(lease);
+        req = req with { Sampling = ParseSampling(b, ctx.DefaultSampling(http, chat)) };   // the fields the request leaves out from the model's recommended sampling
         using var speaker = audio is null ? null : await ChatAudioOutput.AcquireAsync(http, ctx, audio, chat);
-        var run = chat.Submit(ChatAudioOutput.Attach(req, speaker), http.RequestAborted);
+        var run = chat.Submit(ctx.Submit(ChatAudioOutput.Attach(req, speaker)), http.RequestAborted);
         string id = "chatcmpl-" + Guid.NewGuid().ToString("N")[..24];
         long created = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
@@ -769,7 +770,9 @@ internal static class OpenAiApi
         bool echo = (b.Bool("echo") ?? false) && prompt is not null;
         bool includeUsage = b.Obj("stream_options")?.Bool("include_usage") ?? false;
         using var lease = await ctx.AcquireAsync(http, b.Str("model"));
-        var run = SharplightServerContext.ChatOf(lease).Submit(req, http.RequestAborted);
+        var service = SharplightServerContext.ChatOf(lease);
+        req = req with { Sampling = ParseSampling(b, ctx.DefaultSampling(http, service)) };
+        var run = service.Submit(ctx.Submit(req), http.RequestAborted);
         string id = "cmpl-" + Guid.NewGuid().ToString("N")[..24];
         long created = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         string model = SharplightServerContext.ResponseName(http, lease);
