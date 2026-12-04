@@ -134,7 +134,8 @@ namespace Sharplight.Shaders;
 /// 1 f32 queries from device memory, 2 their f16 copy; a tile that does not fit falls back to the lowering's choice);
 /// <c>SHARPLIGHT_ATTN_FM_TM_PF=0</c>: its K / V tiles without register prefetch; <c>SHARPLIGHT_ATTN_FM_TM_KVDEV=0</c>: f16 caches staged as
 /// well instead of read from the cache by the products, <c>SHARPLIGHT_ATTN_FM_TM_KVCONV=0</c>: quantized caches staged per tile instead of
-/// converted into an f16 scratch by a pass of their own (#910).</item>
+/// converted into an f16 scratch by a pass of their own (#910). <c>SHARPLIGHT_ATTN_FM_TM_QKS=n</c> (#1217): slices of the score product's
+/// reduction over the SIMD-groups at head sizes above 256 (1, 2, 4 or 8; 1 = one product of all 8 SIMD-groups).</item>
 /// <item><c>SHARPLIGHT_MV_ROWS=n</c>: output rows per workgroup of the single-row split-K matvec (default 2 for single matrices
 /// with at least 1024 rows, else 1; 1 restores one row per workgroup). <c>SHARPLIGHT_MV_INVARIANT_ROWS=single[,dual]</c>: the same
 /// for the row-invariant 2-8-row buckets (SPIR-V default 8 for single matrices and 2 for dual pairs from 1024 rows, else the single-row count).</item>
@@ -1056,6 +1057,12 @@ internal static class DiagnosticSwitches
     /// instead of converting the pass's cache rows into an f16 scratch first and reading that in its products (#910).
     /// </summary>
     public static bool AttentionFrag8FlashTensorConvertKv { get; } = Read("SHARPLIGHT_ATTN_FM_TM_KVCONV") != "0";
+
+    /// <summary>
+    /// Slices of the reduction of <c>fm</c>'s score product (<c>SHARPLIGHT_ATTN_FM_TM_QKS=n</c>, 1 / 2 / 4 / 8, #1217) where the lowering splits it
+    /// (head sizes above 256, f16 query copy, K from device memory), or null for its default.
+    /// </summary>
+    public static int? AttentionFrag8FlashTensorScoreSlices { get; } = ReadInt("SHARPLIGHT_ATTN_FM_TM_QKS");
 
     /// <summary>False keeps bidirectional attention on devices without the tensor-core flash kernels off the f32 encoder flash kernel (fes).</summary>
     public static bool AttentionSimtFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_FES");

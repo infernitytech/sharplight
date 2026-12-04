@@ -21,5 +21,6 @@ internal enum CuDeviceAttribute
     MaxSharedMemoryPerMultiprocessor = 81,
     MaxSharedMemoryPerBlockOptin = 97,
     ReservedSharedMemoryPerBlock = 111,
+    ReadOnlyHostRegisterSupported = 113,
     ClusterLaunch = 120,
 }
