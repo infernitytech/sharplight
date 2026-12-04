@@ -160,7 +160,7 @@ internal sealed partial class CodingToolsSettingsViewModel : ObservableObject
                 await _services.Server.StartAsync(server, CancellationToken.None);
             }
 
-            _services.CodingTools.Connect(row.Id, new CodingToolEndpoint(CodingToolEndpoint.ClientBaseUrl(server), server.ApiKey, model));
+            _services.CodingTools.Connect(row.Id, new CodingToolEndpoint(CodingToolEndpoint.ClientBaseUrl(server), server.ApiKey, model, choice.ContextLength));
             Message = $"{row.Title} now uses {model} through Studio's server. Start a new {row.Title} session to pick it up."
                 + (ResetOnExit ? " Its own settings come back when Studio closes." : "");
         }

@@ -40,4 +40,7 @@ internal abstract class CodingTool
 
     /// <summary>A token for tools that need one even when the server requires no key.</summary>
     protected static string Token(CodingToolEndpoint endpoint) => endpoint.ApiKey.Length > 0 ? endpoint.ApiKey : "sharplight";
+
+    /// <summary>A number as the settings files write it.</summary>
+    protected static string Invariant(int value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 }

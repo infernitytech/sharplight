@@ -1120,6 +1120,18 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH</c>: largest merged width (heads per workgroup x DV) of the fused decode combine, or null for the default.</summary>
     public static long? AttentionDecodeFusedWidth { get; } = ReadLong("SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_DECODE_HPW=n</c>: most query heads of a GQA group that one workgroup of the split-K decode attention takes
+    /// (<c>HPW</c>; the largest divisor of the group size up to n), or null for the default (8).
+    /// </summary>
+    public static int? AttentionDecodeHeadsPerGroup { get; } = ReadInt("SHARPLIGHT_ATTN_DECODE_HPW");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_DECODE_FEW=0</c>: no few-row form of the split-K decode attention on Metal (fewer query heads per workgroup for
+    /// launches of up to 16 rows where a GQA group has more than 4 heads; #1005).
+    /// </summary>
+    public static bool AttentionDecodeFewRows { get; } = IsNotZero("SHARPLIGHT_ATTN_DECODE_FEW");
+
     /// <summary>Split-K decode tuning: target workgroups, minimum keys per split, maximum splits, [rows per lane group and batch].</summary>
     public static int[] AttentionDecodeConfig { get; } = (Read("SHARPLIGHT_ATTN_DECODE_CFG") ?? "1024,128,64").Split(',').Select(int.Parse).ToArray();
 
