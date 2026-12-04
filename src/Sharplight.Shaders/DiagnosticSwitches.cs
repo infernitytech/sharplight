@@ -632,6 +632,12 @@ internal static class DiagnosticSwitches
     /// <summary>False keeps gemm_cm2 at 128-token tiles for every batch.</summary>
     public static bool Gemm2Skinny { get; } = IsNotZero("SHARPLIGHT_GEMM2_SKINNY");
 
+    /// <summary>
+    /// False runs a batch's part-filled last 128-row token tile on the plain gemm_cm2 kernel instead of the one that skips its fragments
+    /// and activation rows past the batch (<c>GEMM_SKIP</c>, #791; <c>SHARPLIGHT_GEMM_SKIP=0</c>). Outputs are the same either way.
+    /// </summary>
+    public static bool Gemm2SkipPartTiles { get; } = IsNotZero("SHARPLIGHT_GEMM_SKIP");
+
     /// <summary>Forced layout of the 32-token gemm_cm2 tile, or null.</summary>
     public static int[]? Gemm2Layout32 { get; } = Read("SHARPLIGHT_GEMM2_CFG32")?.Split(',').Select(int.Parse).ToArray();
 
