@@ -966,6 +966,19 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
+    /// An older Xcode's compiler (the GitHub macos-15 runner's, #1385) does not know <c>-std=metal4.0</c>: that error is told apart from a
+    /// kernel's own, so the toolchain stops trying the tensor-operations kernels after the first.
+    /// </summary>
+    [Fact]
+    public void AnUnknownLanguageVersionIsToldApartFromKernelErrors()
+    {
+        const string Unknown = "error: invalid value 'metal4.0' in '-std=metal4.0'\nnote: use 'ios-metal1.0' for 'Metal 1.0 (iOS)' standard";
+        Assert.True(MetalToolchain.RejectsLanguageVersion(Unknown, "-std=metal4.0"));
+        Assert.False(MetalToolchain.RejectsLanguageVersion(Unknown, "-std=metal3.2"));
+        Assert.False(MetalToolchain.RejectsLanguageVersion("program_source:3:5: error: use of undeclared identifier 'x'", "-std=metal4.0"));
+    }
+
+    /// <summary>
     /// MSL 3.2's cross-threadgroup accesses (#934's <c>SL_METAL_COHERENT</c>: <c>coherent(device)</c> pointers, device-scope fences) are
     /// rejected at the macOS 13 deployment target's default language version, so such kernels compile with <c>-std=metal3.2</c> at macOS 15
     /// (#1233), tensor-operations kernels at 4.0 / macOS 26, every other kernel at <see cref="MetalToolchain.DeploymentTarget"/>.
@@ -1207,6 +1220,7 @@ public sealed class MetalCodeTests
         Assert.NotNull(folder);
         var info = provider.GetDevices()[0];
         string directory = Path.Combine(Path.GetTempPath(), $"sharplight-archive-{Guid.NewGuid():N}");
+        var present = WorkDirectoryNames(folder);
         try
         {
             MetalDevice device;
@@ -1224,6 +1238,12 @@ public sealed class MetalCodeTests
             TestContext.Current.SendDiagnosticMessage(
                 $"{archives} archives written, {log.Deleted.Count} work directories deleted, {log.Unattributed} not attributed, {log.Undeleted} not deleted ({folder})");
             Assert.Equal(0, log.Undeleted);
+            // Metal of macOS 27 creates one work directory per written archive; the GitHub macos-15 runner's (paravirtual device) created
+            // none in 9 runs (#1385). Nothing found and nothing new left in the folder means this Metal makes none: nothing to delete.
+            // A directory Metal made that the tracker missed stays in the folder, so that case still fails below.
+            Assert.SkipWhen(
+                log.Deleted.Count + log.Unattributed == 0 && WorkDirectoryNames(folder).IsSubsetOf(present),
+                $"This Metal created no gpuarchiver work directory for the {archives} archives written ({Environment.OSVersion}).");
             // Another process creating one in the same moment leaves an archive's directory unattributed (rare); most are found.
             Assert.Equal(archives, log.Deleted.Count + log.Unattributed);
             Assert.True(log.Deleted.Count > 0, "no work directory was found");
@@ -1239,6 +1259,11 @@ public sealed class MetalCodeTests
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    private static HashSet<string> WorkDirectoryNames(string folder) =>
+        Directory.Exists(folder)
+            ? [.. Directory.EnumerateDirectories(folder, "gpuarchiver-*").Select(Path.GetFileName).OfType<string>()]
+            : [];
 
     [Fact]
     public void ADamagedStoredArchiveIsRejectedAndReplaced()

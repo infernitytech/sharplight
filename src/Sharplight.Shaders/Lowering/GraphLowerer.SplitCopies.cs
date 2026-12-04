@@ -191,12 +191,12 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The variants of a LayerNorm launch that may write split rows (<paramref name="split"/>, see <see cref="ProducerSplitCopy"/>):
     /// the kernel <paramref name="compile"/> builds from its macros, with LN_YS set (every variant takes the split rows' pointer) and,
-    /// where <paramref name="writes"/> holds, LN_SPLIT 1 (f32 and split rows) or, once every reader of the output is known to take
-    /// the split rows for those steps, 2 (split rows only).
+    /// where <paramref name="writes"/> holds, LN_SPLIT 1 (f32 and split rows) or, at the steps (of <paramref name="rows"/> rows) from
+    /// which every reader of the output is known to take the split rows (<see cref="ReadersUseCopyFrom"/>), 2 (split rows only).
     /// </summary>
     private List<KernelVariant> LayerNormSplitVariants(Value output, (TensorRef Copy, ActivationCode Code)? split, Dictionary<string, string> macros,
         Func<Dictionary<string, string>, CompiledKernel> compile, Func<Bindings, bool> when, Func<Bindings, Grid> grid, Func<Bindings, bool> writes,
-        long fromRows, long toRows)
+        Func<Bindings, long> rows, long fromRows, long toRows)
     {
         if (split is not { } s)
         {
@@ -219,13 +219,13 @@ internal sealed partial class GraphLowerer
             return m;
         }
 
-        bool skip = false;
-        _deferredCopyChecks.Add(() => skip = ReadersUseCopy(output, fromRows, toRows));
+        long skipFrom = long.MaxValue;
+        _deferredCopyChecks.Add(() => skipFrom = ReadersUseCopyFrom(output, fromRows, toRows));
         return
         [
             new KernelVariant(b => when(b) && !writes(b), compile(With(0)), grid),
-            new KernelVariant(b => when(b) && writes(b) && !skip, compile(With(1)), grid),
-            new KernelVariant(b => when(b) && writes(b) && skip, compile(With(2)), grid),
+            new KernelVariant(b => when(b) && writes(b) && rows(b) < skipFrom, compile(With(1)), grid),
+            new KernelVariant(b => when(b) && writes(b) && rows(b) >= skipFrom, compile(With(2)), grid),
         ];
     }
 }

@@ -389,6 +389,16 @@ the next step then is an A/B of `SHARPLIGHT_VK_PIPELINE_CACHE=store` against `me
     for slow runners (2.5-4x, run 46233111362). No cold-cache time of the split parts exists yet.
   - **Headroom:** the row-invariance part is the one near the limit (4800). Before it grows past about 5500 pipelines ("vulkan-pipelines"
     notice), split it by test method.
+- **Past the limit (#1385), run [47224133760](https://github.com/infernitytech/sharplight/actions/runs/47224133760)** (e93426c2): every
+  complete macos.yml run on 2026-12-03 was red. `vulkan-core-rowinv-tests` (now 7 methods, `DualMatMul` alone 15-18 min) ran into its
+  45-minute box, and in one run the GPU hung in `SharedInputMatMul(f32, 5120, "4096,1024,1024")` with 5301 pipelines on the device,
+  in the 4800-6000 band read above. `vulkan-other-tests` ran past its 70-minute box (`AndroidProfileTests.KernelsLowerWithinTheClassLimits`
+  10-17 min) or lost the device after ~40 min (`CompressedKvTests`, `KQuantDecodeGemmTests`).
+- **Changes (#1385):** `RowInvarianceTests` moved out of the core job into a job of their own, `macos-vulkan-rowinv` (three processes by
+  method: `DualMatMul`; `MatMul` + `IntDotMatMul`; the rest; own kernel cache `macos-kernels-rowinv-`, seeded from core's). The remaining
+  classes of `macos-vulkan` run in three processes, every third class of the sorted `-list classes` output each (`vulkan-other-tests-1..3`,
+  40 min each), so a new class lands in one of them. The MMQ / quantized boxes shrank to 25 / 30 min (8 / 10 min used) to keep the job
+  under 240. If a part still hangs, its "xunit-trace" loss line gives the pipeline count; split that part further.
 
 ## Disk space on the fleet Mac (#1048)
 

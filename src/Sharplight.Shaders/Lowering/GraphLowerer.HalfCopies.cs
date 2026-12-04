@@ -575,6 +575,30 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// The smallest step row count from <paramref name="fromRows"/> on (up to <paramref name="toRows"/>) from which every reader of
+    /// <paramref name="value"/> takes its norm-written copy (<see cref="ReadersUseCopy"/> for those steps), else <see cref="long.MaxValue"/>:
+    /// a reader may take the copy only from its own first row count on and read the f32 rows below (e.g. the split-f16 GEMM above the
+    /// two-tile <c>matvec_mma</c>, #1384), so the norm skips its f32 rows from there.
+    /// </summary>
+    private long ReadersUseCopyFrom(Value value, long fromRows, long toRows = long.MaxValue)
+    {
+        if (!_copyReaders.TryGetValue(value, out var readers))
+        {
+            return long.MaxValue;
+        }
+
+        foreach (long from in readers.Select(r => r.MinRows).Append(fromRows).Where(m => m >= fromRows && m <= toRows).Distinct().Order())
+        {
+            if (ReadersUseCopy(value, from, toRows))
+            {
+                return from;
+            }
+        }
+
+        return long.MaxValue;
+    }
+
+    /// <summary>
     /// The norm-written f16 copy of <paramref name="root"/> (as f16 rows of <paramref name="k"/> values) and the largest step
     /// the norm writes it for, when it serves a conversion of x (the root's own dense rows) for steps from
     /// <paramref name="minRows"/> rows; else null.

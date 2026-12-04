@@ -10,13 +10,17 @@ namespace Sharplight.Vulkan.Tests;
 /// workgroup-per-row LayerNorm (wide rows) and the channel-strided one (ConvNeXt's channels-last view, rows kept in registers up to
 /// 384 values, walked twice above), against the CPU at row counts on the matvec and GEMM paths, with the norm output read by an
 /// elementwise op too (the norm keeps its f32 rows) or a graph output (outside the arena: the GEMM splits it itself), and read by a
-/// second, narrower matmul (SIMT GEMM at small row counts).
+/// second, narrower matmul (SIMT GEMM at small row counts). At 9-16 rows the strict f32 matmuls on Apple GPU family 10 run the
+/// two-tile matvec_mma on the f32 rows and the tensor-operation split GEMM only above (#1318): the norm keeps its f32 rows there (#1384).
 /// </summary>
 public sealed class NormSplitCopyTests
 {
     [Theory]
     [InlineData(4, false, false, MatrixPrecision.Strict)]
     [InlineData(9, false, false, MatrixPrecision.Strict)]
+    [InlineData(12, false, false, MatrixPrecision.Strict)]
+    [InlineData(16, false, false, MatrixPrecision.Strict)]
+    [InlineData(17, false, false, MatrixPrecision.Strict)]
     [InlineData(197, false, false, MatrixPrecision.Strict)]
     [InlineData(300, true, false, MatrixPrecision.Strict)]
     [InlineData(300, false, true, MatrixPrecision.Strict)]

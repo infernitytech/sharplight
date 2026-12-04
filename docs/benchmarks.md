@@ -39036,7 +39036,7 @@ Values in tok/s (ppN = prefill of N tokens, tgN = decode at depth N); (x.xx×) =
 | backend | engine | checkpoint | pp 512 | pp 4K | pp 16K | pp 32K | tg 512 | tg 4K | tg 16K | tg 32K | note |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | CUDA | Sharplight | q4_k_m | 3,861 ± 27 (1.22×) | 3,988 ± 13 (1.20×) | 3,726 ± 27 (1.19×) | 3,474 ± 9 (1.20×) | 78.6 ± 0.1 (1.14×) | 76.3 ± 0.1 (1.11×) | 72.5 ± 0.0 (1.10×) | 68.9 ± 0.1 (1.09×) |  |
-| CUDA | Sharplight | w4a16 | 3,365 ± 22 (0.80×) | 3,655 ± 3 (0.85×) | 3,459 ± 32 (0.86×) | 3,226 ± 41 (0.86×) | 74.2 ± 0.1 (1.02×) | 73.0 ± 0.1 (1.02×) | 69.8 ± 0.1 (1.04×) | 66.2 ± 0.1 (1.00×) |  |
+| CUDA | Sharplight | w4a16 | 4,080 ± 130 (0.97×) | 4,164 ± 230 (0.96×) | 3,893 ± 106 (0.97×) | 3,642 ± 57 (0.98×) | 74.5 ± 0.5 (1.02×) | 72.5 ± 2.8 (1.02×) | 69.3 ± 2.0 (1.03×) | 63.8 ± 4.4 (0.96×) |  |
 | CUDA | llama.cpp | q4_k_m | 3,168 ± 21 | 3,319 ± 4 | 3,139 ± 7 | 2,894 ± 10 | 69.0 ± 0.2 | 68.6 ± 0.1 | 66.2 ± 0.1 | 63.1 ± 0.2 |  |
 | CUDA | vLLM | w4a16 | 4,206 | 4,318 | 4,024 | 3,734 | 72.8 | 71.4 | 67.4 | 66.3 |  |
 | Vulkan | Sharplight | q4_k_m | 2,965 ± 23 (1.07×) | 3,166 ± 6 (1.03×) | 2,918 ± 11 (1.00×) | 2,652 ± 2 (0.99×) | 75.3 ± 0.1 (1.14×) | 74.3 ± 0.1 (1.14×) | 70.5 ± 0.1 (1.13×) | 67.5 ± 0.1 (1.13×) |  |
@@ -39081,7 +39081,7 @@ Checkpoints: `nvfp4`: unsloth/Qwen3.8-27B-NVFP4; `nvfp4-gguf`: williamliao/Qwen3
 | backend | engine | checkpoint | pp 512 | pp 4K | pp 16K | pp 32K | tg 512 | tg 4K | tg 16K | tg 32K | note |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | CUDA | Sharplight | q4_k_m | 29,492 ± 4,508 (1.39×) | 37,404 ± 690 (1.45×) | 33,566 ± 139 (1.40×) | 29,603 ± 92 (1.40×) | 285 ± 3 (1.22×) | 277 ± 4 (1.21×) | 258 ± 2 (1.21×) | 239 ± 2 (1.20×) |  |
-| CUDA | Sharplight | w4a16 | 26,758 ± 3,870 (1.25×) | 34,863 ± 548 (1.54×) | 31,693 ± 107 (1.79×) | 28,220 ± 83 (1.98×) | 247 ± 2 (1.25×) | 240 ± 2 (1.23×) | 225 ± 2 (1.34×) | 211 ± 2 (1.15×) |  |
+| CUDA | Sharplight | w4a16 | 30,085 ± 5,197 (1.41×) | 39,585 ± 1,304 (1.75×) | 33,988 ± 926 (1.92×) | 27,124 ± 149 (1.90×) | 254 ± 15 (1.29×) | 252 ± 6 (1.30×) | 232 ± 11 (1.38×) | 187 ± 1 (1.02×) |  |
 | CUDA | llama.cpp | q4_k_m | 21,281 ± 1,161 | 25,762 ± 131 | 23,966 ± 29 | 21,197 ± 34 | 234 ± 0 | 228 ± 1 | 212 ± 2 | 199 ± 1 |  |
 | CUDA | vLLM | w4a16 | 21,393 | 22,608 | 17,673 | 14,265 | 197 | 195 | 168 | 183 |  |
 | Vulkan | Sharplight | q4_k_m | 26,422 ± 25 (1.33×) | 30,772 ± 1,122 (1.35×) | 26,449 ± 320 (1.28×) | 22,706 ± 165 (1.31×) | 263 ± 1 (1.20×) | 255 ± 1 (1.20×) | 228 ± 0 (1.14×) | 213 ± 0 (1.14×) |  |
@@ -39137,7 +39137,8 @@ Checkpoints: `nvfp4`: unsloth/gemma-4-E4B-it-NVFP4; `nvfp4-gguf`: FreedomAISVR/G
 
 * **Qwen3.8-27B on CUDA.** Against llama.cpp on the same GGUF, Sharplight leads every cell. Prefill: Q4_K_M 1.19-1.22x, Q8_0 1.16-1.20x,
   NVFP4 GGUF 1.40-1.48x. Decode: Q4_K_M 1.09-1.14x, Q8_0 1.03-1.05x, NVFP4 GGUF 0.99-1.03x. Against vLLM: FP8 is at parity (prefill
-  1.02-1.08x, decode 0.98-1.01x). W4A16 prefill is behind (0.80-0.86x, vLLM's Marlin; decode 1.00-1.04x), see #1330. NVFP4 prefill is behind
+  1.02-1.08x, decode 0.98-1.01x). W4A16 prefill was behind (0.80-0.86x, vLLM's Marlin; decode 1.00-1.04x); after #1330 (#1351 re-run at 3ae1f5eab) it is
+  0.96-0.98x (0.93-1.07x against a same-hour vLLM run), Sharplight's fastest 4-bit Qwen file, [benchmarks/1351.md](benchmarks/1351.md). NVFP4 prefill is behind
   from 4K up (0.92-0.95x, decode 0.96-1.00x), where §364 on the RTX 5090 was 4-6 % ahead, see #1329.
 * **Qwen3.8-27B on Vulkan.** Against llama.cpp Vulkan: prefill Q4_K_M 0.99-1.07x, Q8_0 1.00-1.09x, NVFP4 GGUF 1.08-1.14x; decode 1.11-1.14x
   and 1.42-1.45x on NVFP4 (llama.cpp's Vulkan NVFP4 decode is slow). Sharplight also runs the safetensors checkpoints on Vulkan, which vLLM
@@ -39177,13 +39178,13 @@ b12948. Metal uses FreedomAISVR's old-layout file, which b12774 still reads.
 
 | model | family | backend | pp 512 | pp 4K | pp 16K | pp 32K | tg 512 | tg 4K | tg 16K | tg 32K |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Qwen3.8-27B | 4-bit | CUDA | 0.92× vLLM | 0.92× vLLM | 0.93× vLLM | 0.93× vLLM | 1.08× vLLM | 1.07× vLLM | 1.08× vLLM | 1.04× vLLM |
+| Qwen3.8-27B | 4-bit | CUDA | 0.97× vLLM | 0.96× vLLM | 0.97× vLLM | 0.98× vLLM | 1.08× vLLM | 1.07× vLLM | 1.08× vLLM | 1.04× vLLM |
 | | 4-bit | Vulkan | 1.19× llama.cpp | 1.14× llama.cpp | 1.10× llama.cpp | 1.06× llama.cpp | 1.14× llama.cpp | 1.14× llama.cpp | 1.13× llama.cpp | 1.13× llama.cpp |
 | | 8-bit | CUDA | 1.08× vLLM | 1.02× vLLM | 1.03× vLLM | 1.03× vLLM | 1.05× llama.cpp | 1.04× llama.cpp | 1.03× llama.cpp | 1.03× llama.cpp |
 | | 8-bit | Vulkan | 1.55× llama.cpp | 1.47× llama.cpp | 1.38× llama.cpp | 1.32× llama.cpp | 1.12× llama.cpp | 1.12× llama.cpp | 1.11× llama.cpp | 1.11× llama.cpp |
 | | NVFP4 | CUDA | 1.00× vLLM | 0.92× vLLM | 0.93× vLLM | 0.95× vLLM | 1.03× llama.cpp | 1.01× llama.cpp | 1.00× llama.cpp | 0.99× llama.cpp |
 | | NVFP4 | Vulkan | 1.29× llama.cpp | 1.26× llama.cpp | 1.11× llama.cpp | 1.08× llama.cpp | 1.45× llama.cpp | 1.44× llama.cpp | 1.43× llama.cpp | 1.42× llama.cpp |
-| Gemma 4 E4B | 4-bit | CUDA | 1.38× vLLM | 1.45× llama.cpp | 1.40× llama.cpp | 1.40× llama.cpp | 1.22× llama.cpp | 1.21× llama.cpp | 1.21× llama.cpp | 1.20× llama.cpp |
+| Gemma 4 E4B | 4-bit | CUDA | 1.41× vLLM | 1.54× llama.cpp | 1.42× llama.cpp | 1.40× llama.cpp | 1.22× llama.cpp | 1.21× llama.cpp | 1.21× llama.cpp | 1.20× llama.cpp |
 | | 4-bit | Vulkan | 1.36× llama.cpp | 1.45× llama.cpp | 1.38× llama.cpp | 1.40× llama.cpp | 1.20× llama.cpp | 1.20× llama.cpp | 1.14× llama.cpp | 1.14× llama.cpp |
 | | 4-bit | Metal | 1.22× vLLM | 1.07× vLLM | 1.14× vLLM | 1.12× vLLM | 1.05× llama.cpp | 1.06× llama.cpp | 1.06× llama.cpp | 1.07× llama.cpp |
 | | 8-bit | CUDA | 1.39× vLLM | 1.75× vLLM | 2.00× llama.cpp | 1.90× llama.cpp | 1.17× llama.cpp | 1.16× llama.cpp | 1.16× llama.cpp | 1.15× llama.cpp |
@@ -39201,12 +39202,18 @@ after #1310, #1311, #1314, #1317, #1318 and #1344; #1294's were measured before 
 fc0b3a231 (2026-12-04), after #1325; the #1293 files it replaces are in `bench/results/s1292/fedora-blackwell/pre-1325/`. No other cell
 used that path (every other row runs an f16 KV cache).
 
+**CUDA W4A16 re-run (#1351, [benchmarks/1351.md](benchmarks/1351.md)).** The Sharplight CUDA `w4a16` rows of both models are #1351's re-run
+at 3ae1f5eab (2026-12-04), after #1330 moved int4 group-32 / group-128 prompt GEMMs onto `gemm_mmq_native`; the files they replace are in
+`bench/results/s1292/fedora-blackwell/pre-1330/`. Qwen prefill 1.13-1.21x, E4B 1.07-1.14x up to 16K; the vLLM row is #1293's.
+
 **Conclusions.**
 
 * **CUDA (RTX PRO 6000).** Sharplight is the fastest engine in 40 of 48 summary cells. Gemma 4 E4B: prefill 1.30-2.00x, decode 1.12-1.22x
-  the best reference at every bit width. Qwen3.8-27B 8-bit: at or above the best reference everywhere. Its two gaps are 4-bit prefill (0.92-0.93x vLLM's Marlin
-  W4A16; Sharplight's Q4_K_M at 3.5-4.0K tok/s is its fastest 4-bit prompt path, **#1330**) and NVFP4 prefill from 4K (0.92-0.95x vLLM;
-  **#1329**). NVFP4 decode is at parity with llama.cpp (0.99-1.03x).
+  the best reference at every bit width. Qwen3.8-27B 8-bit: at or above the best reference everywhere. Its two gaps are 4-bit prefill and
+  NVFP4 prefill from 4K (0.92-0.95x vLLM; **#1329**, #1340 / #1341). 4-bit prefill after #1330 (#1351 re-run): 0.96-0.98x vLLM's Marlin
+  W4A16 (was 0.92-0.93x), with the AWQ-INT4 file now Sharplight's fastest 4-bit prompt path at 3.6-4.2K tok/s; a same-hour vLLM run puts it
+  at 1.07 / 0.99 / 0.95 / 0.93x. In profiled GPU time Sharplight's int4 GEMMs beat Marlin (414 against 469 ms per 2,048-row step); sustained
+  at the 300 W cap they do not, the same energy gap as FP4 / FP8 (**#1387**). NVFP4 decode is at parity with llama.cpp (0.99-1.03x).
 * **Vulkan (RTX PRO 6000).** Sharplight leads llama.cpp Vulkan in every cell (prefill 1.06-1.75x, decode 1.08-1.45x). The 8-bit and NVFP4
   leads include Sharplight's safetensors paths (FP8 on Vulkan has no equivalent in either reference). The Qwen GGUF lead shrinks with
   context (Q4_K_M 1.07x → 0.99x same-file, **#1332**). The NVFP4 safetensors row with an FP8 KV cache no longer collapses with context
@@ -39224,8 +39231,8 @@ used that path (every other row runs an f16 KV cache).
 
 **Issues filed for Sharplight gaps:** #1310 (Metal prompt GEMMs, done), #1311 (Metal NVFP4 matvecs), #1314 (Metal safetensors W4A16 / FP8),
 #1317 (Gemma 4 KV-shared row pruning, done), #1325 (Vulkan FP8-KV prompt attention, done), #1329 (Qwen NVFP4 CUDA prefill / PPL, §393),
-#1330 (CUDA W4A16 prompt GEMMs), #1332 (Vulkan Qwen prefill vs context), #1369 (Metal NVFP4 prefill vs vllm-metal from 4K, after #1342; done);
-re-measures #1342 (Metal, done above) and #1343 (Vulkan NVFP4, done above).
+#1330 (CUDA W4A16 prompt GEMMs, done; re-measured by #1351), #1387 (W4A16 prompt GEMMs at the power cap, #1351), #1332 (Vulkan Qwen prefill vs context), #1369 (Metal NVFP4 prefill vs vllm-metal from 4K, after #1342; done);
+re-measures #1342 (Metal, done above), #1343 (Vulkan NVFP4, done above) and #1351 (CUDA W4A16, done above).
 
 ## 393. Qwen3.8-27B-NVFP4 quality and prefill against vLLM on the RTX PRO 6000 (#1329, #1293 finding, after §364 / §367 / §386): the bf16 planes cost nothing measurable — the 4-sequence PPL moves ±1 % with any rounding change; over the whole wikitext-2 test Sharplight is +0.57 ± 0.20 % above vLLM's PPL, which the block-scaled FP8 MMA's power-of-two weight requantization explains; prefill 0.91-0.94x vLLM is the FP4 and FP8 GEMMs at the 300 W cap (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
 
@@ -39864,7 +39871,7 @@ since the measurement and the issue that owns the remainder. Ratios are Sharplig
 
 | gap (as measured) | where | closed by | expected now | re-measure |
 |---|---|---|---|---|
-| Qwen3.8-27B 4-bit CUDA prefill 0.92-0.93x vLLM (AWQ-INT4 same-file 0.80-0.86x) | §392.8, RTX PRO 6000 | #1330 (§399: W4A16 on `gemm_mmq_native`) | 1.48-1.70x the old Sharplight number on the RTX 5090, i.e. above vLLM's Marlin if it carries over to the 300 W PRO 6000 | **#1351** |
+| Qwen3.8-27B 4-bit CUDA prefill 0.92-0.93x vLLM (AWQ-INT4 same-file 0.80-0.86x) | §392.8, RTX PRO 6000 | #1330 (§399: W4A16 on `gemm_mmq_native`) | 1.48-1.70x the old Sharplight number on the RTX 5090, i.e. above vLLM's Marlin if it carries over to the 300 W PRO 6000 | [#1351](benchmarks/1351.md) (§392.8): 1.13-1.21x, 0.96-0.98x vLLM (same hour 0.93-1.07x); the rest is #1387 |
 | Gemma 4 E4B Metal prefill 0.38-0.62x (all bit widths) | §392.8, Apple M6 | #1310 (§381), #1317 (§385) | ~2.2x: Q4_K_M 1.17-1.39x llama.cpp, ~1.1x vllm-metal | #1342 (§392.8): 1.9-2.3x; 4-bit 1.07-1.22x and 8-bit 1.02-1.22x the best reference, NVFP4 0.89-0.97x vllm-metal from 4K (#1369: 0.98-1.11x) |
 | Gemma 4 E4B Metal NVFP4 decode 0.73-0.79x llama.cpp | §392.8 | #1311 (§396) | 1.00-1.06x | #1342 (§392.8): 1.00-1.05x |
 | Gemma 4 E4B Metal W4A16 / FP8-dynamic decode below their GGUF twins (0.84x / 0.94x) | §378 | #1314 (§401) | 1.07x Q4_K_M / 1.05x Q8_0 | #1342 (§392.8): 1.08x / 1.04x at 512 tokens |
@@ -39877,6 +39884,7 @@ since the measurement and the issue that owns the remainder. Ratios are Sharplig
 |---|---|---|
 | Qwen3.8-27B-NVFP4 CUDA prefill 0.91-0.94x vLLM from 4K: FP4 gate / up 946 vs 798 µs, down 467 vs 391 µs at 2,048 rows on the 300 W card | §393 | **#1340** |
 | same model, FP8 (block-scaled) q / k / v and in-projection GEMMs 1.17x vLLM's `cutlass_scaled_mm` time | §393 | **#1341** |
+| Qwen3.8-27B AWQ-INT4 CUDA prefill 0.96-0.98x vLLM's Marlin after #1330 (same hour 0.93-1.07x): faster per profiled step (414 vs 469 ms of int4 GEMMs), slower sustained at the 300 W cap | [#1351](benchmarks/1351.md) | **#1387** |
 | Qwen3.8-27B-NVFP4 PPL +0.47-0.57 % above vLLM (UE8M0 weight requantization) | §393 | #1339 (§403: level with the f32-scale path, +0.82 % → −0.10 ± 0.14 % on the RTX 5090) |
 | Qwen3.8-27B GGUF Vulkan prefill lead shrinks with context (Q4_K_M 1.07x → 0.99x, Q8_0 1.09x → 1.00x at 32K, same file) | §364.8 / §392 | **#1332** |
 | Qwen3.8-27B-FP8 CUDA prefill 0.97-0.98x vLLM at 8K, serving 0.96x at 64 streams | §395 / §397 | #1149 (residual stream), #1148 (output gate), #1347 |

@@ -35,6 +35,7 @@ resident memory (with its child processes, so the test host under `dotnet run` c
 Metal's "[mtl] fallback N, segment S: ... pipeline of KERNEL:ENTRY ..." lines (MetalDevice.Compile: a pipeline Metal would not build,
 the segment compiled again on the portable SIMT kernels, so every test still passes) are repeated as one ::warning (title
 "mtl-fallback NAME") with their count and the first lines, whatever the exit code (#893: gemm_sg's new tiles on the M1 VM).
+Failures a test injects on purpose (MetalDevice.InvalidSourceFor) print "[mtl] injected fallback N, ..." and are not repeated (#1389).
 
 usage: xunit-run.py [--timeout MINUTES] NAME COMMAND [ARG ...]
 """
