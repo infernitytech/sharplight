@@ -2072,6 +2072,20 @@ groupshared float sgC[SG_THREADS / 32 * 64];
 #if DUAL && (GEMM_TM != 2 || GEMM_SPLITK != 1)
 #error "dual gemm_sg needs GEMM_TM 2 without K splits"
 #endif
+// SPLITK_FUSED (with SPLITK == GEMM_SPLITK > 1; #1436): the partial slices go out with scalar XWG_STORE (per accumulator element on
+// GEMM_TM 2, staged through sgC on the simdgroup form; Metal has no XWG_STORE_MATRIX) and the last workgroup of each tile reduces them
+// (splitk.slang SPLITK_FINISH: same slice order as splitk_reduce, bit-identical) into p.yout, undoing a row-ranged copy's row scales.
+#if SPLITK_FUSED
+#if !defined(SPLITK) || SPLITK != GEMM_SPLITK || GEMM_SPLITK < 2 || GEMM_TM == 1 || DUAL || SG_SPLIT || MULTI > 1
+#error "fused split-K gemm_sg needs SPLITK == GEMM_SPLITK > 1, GEMM_TM 0 or 2, no DUAL / split-f16 / multi-output form"
+#endif
+#define SPLITK_STORE(p, s, t, n) { p.yout[uint64_t(t) * Y_STRIDE + (n)] = MM_STORE(s, t, n); }
+#ifdef X_RS
+#define SPLITK_ROW_SCALE(p, t) f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(t) * 4))
+#else
+#define SPLITK_ROW_SCALE(p, t) 1.0
+#endif
+#endif
 #if GEMM_TM
 // GEMM_TM (DeviceFeatures.MatrixTensorOps: Metal 4 mpp::tensor_ops::matmul2d on the M5 / M6 neural accelerators): 64 x 128 tiles of
 // 8 SIMD-groups staged row-major in one buffer, split-K as above; each K step's product runs as one matmul2d over the staged threadgroup
@@ -2604,13 +2618,25 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         yb[uint64_t(t) * yStride + n] = MM_STORE(tacc[i] * xr * (1.0 / p.ws[n]), t, n);
 #endif
     }
+#elif GEMM_TM == 2 && SPLITK_FUSED
+    // Coherent scalar stores of the partial slice (the tensor store is a plain device access), then the tile's reduction.
+    [ForceUnroll]
+    for (int i = 0; i < SGT_CAP; i++)
+    {
+        int at = sg_tm2_at(xt, i);
+        if (at < 0) continue;
+        uint t = t0 + uint(at) / SBN, n = n0 + uint(at) % SBN;
+        if (t < p.T && n < N) XWG_STORE(yb + uint64_t(t) * yStride + n, tacc[i]);
+    }
+    SPLITK_FINISH(p, tid, SG_THREADS, SBM, SBN, gid.y * ((N + SBN - 1) / SBN) + gid.x, t0, n0)
 #elif GEMM_TM == 2
     sg_tm2_store2(xt, tacc, yb + uint64_t(t0) * yStride + n0, int(min(uint(SBM), p.T - t0)), int(min(uint(SBN), uint(N) - n0)), int(yStride));
 #elif GEMM_TM
     // The tensor store clips the tile to its extents (partial token / row tiles).
     sg_tm_store(tacc, yb + uint64_t(t0) * yStride + n0, int(min(uint(SBM), p.T - t0)), int(min(uint(SBN), uint(N) - n0)), int(yStride));
 #else
-    if (t0 + SBM <= p.T && (N % SBN == 0 || n0 + SBN <= N))
+    // Fused split-K: every tile takes the staged path below (coherent scalar stores) and reaches the reduction.
+    if (!SPLITK_FUSED && t0 + SBM <= p.T && (N % SBN == 0 || n0 + SBN <= N))
     {
         float* y = yb + uint64_t(t0 + wm) * yStride + n0 + wn;
         [ForceUnroll] for (int i = 0; i < SG_FM; i++) [ForceUnroll] for (int j = 0; j < SG_FN; j++) acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(y + uint64_t(i * 8) * yStride + j * 8, 0u, yStride);
@@ -2631,11 +2657,18 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
                 uint idx = lane + e * 32;
                 uint t = t0 + wm + i * 8 + idx / 8;
                 uint n = n0 + wn + j * 8 + idx % 8;
+#if SPLITK_FUSED
+                if (t < p.T && n < N) XWG_STORE(yb + uint64_t(t) * yStride + n, sgC[sg * 64 + idx]);
+#else
                 if (t < p.T && n < N) yb[uint64_t(t) * yStride + n] = sgC[sg * 64 + idx];
+#endif
             }
             GroupMemoryBarrierWithGroupSync();
         }
     }
+#if SPLITK_FUSED
+    SPLITK_FINISH(p, tid, SG_THREADS, SBM, SBN, gid.y * ((N + SBN - 1) / SBN) + gid.x, t0, n0)
+#endif
 #endif
 }
 #endif
