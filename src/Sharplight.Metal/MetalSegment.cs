@@ -112,7 +112,7 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
                     banks ??= StreamedExpertBanks.Of(segment);
                     // Constants baked into the graph (InitialData) have no WeightInfo.
                     if (b.Weight is { } streamed && banks.TryGetValue(streamed, out int experts) && b.Repack == WeightRepack.None && b.InitialData is null
-                        && streamed.Source.TryGetPointer() != 0 && b.Bytes == streamed.ByteSize && b.Bytes % experts == 0)
+                        && b.Bytes == streamed.ByteSize && b.Bytes % experts == 0 && Models.WeightSourceMemory.HasPartPointers(streamed.Source, experts))
                     {
                         _streamedBanks[b] = experts;
                     }
@@ -430,7 +430,7 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
 
                 if (run > 0)
                 {
-                    CopyWeightRange(buffer, _alloc[buffer], e * expertBytes, run * expertBytes);
+                    CopyExperts(buffer, experts, e, run);
                     total += run * expertBytes;
                     e += run;
                 }
@@ -441,6 +441,27 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
         {
             string selected = usedExperts is null ? "" : $", {usedExperts.Count(u => u)} experts of {usedExperts.Length} selected";
             timingLog($"[stream] segment {Segment.Index}: {total / 1e9:F2} GB in {timer.Elapsed.TotalMilliseconds:F1} ms{selected}");
+        }
+    }
+
+    /// <summary>
+    /// Copies experts [<paramref name="first"/>, + <paramref name="count"/>) of a streamed expert bank of <paramref name="experts"/> experts
+    /// to their places in its buffer: one range of a mapped bank, or each expert's rows of a piece of rows of every expert of a split bank
+    /// (#768, #1009: <see cref="Models.WeightSourceMemory.PartPointer"/>) from where they lie in the mapped bank.
+    /// </summary>
+    private void CopyExperts(BufferDecl buffer, int experts, int first, int count)
+    {
+        long expertBytes = buffer.Bytes / experts;
+        var source = buffer.Weight!.Source;
+        if (source.TryGetPointer() != 0)
+        {
+            CopyWeightRange(buffer, _alloc[buffer], first * expertBytes, count * expertBytes);
+            return;
+        }
+
+        for (int e = first; e < first + count; e++)
+        {
+            WeightCopier.CopyParallel((byte*)Models.WeightSourceMemory.PartPointer(source, e, experts), _alloc[buffer].Contents + e * expertBytes, expertBytes);
         }
     }
 

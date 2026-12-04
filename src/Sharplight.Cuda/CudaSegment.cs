@@ -45,18 +45,26 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     /// <summary>With <see cref="CompileOptions.StreamWeights"/>: the weight buffers, copied in at every execution (see <see cref="StreamWeights"/>).</summary>
     private readonly List<BufferDecl> _streamedWeights = [];
     private IReadOnlyDictionary<BufferDecl, (int Rank, long Bytes)>? _streamRanks;
-    /// <summary>Streamed weights read from page-locked mapped memory: the buffer, its source and the registered (page-aligned) byte range.</summary>
-    private readonly List<(BufferDecl Buffer, nint Source, long Offset, long Bytes)> _registeredWeights = [];
     /// <summary>
-    /// The device's staged copier when a mapped weight of this segment could not be page-locked (its <see cref="_registeredWeights"/> entry
-    /// has an empty range): copies from pageable memory go through it instead of taking the calling thread (#1427).
+    /// Streamed weights read from page-locked mapped memory: the buffer and the registered (page-aligned) host range it reads from — its own
+    /// mapped source, or for a piece of rows of every expert of a split bank (#768) the mapped bank it was cut from, registered once for all
+    /// its pieces (<see cref="WeightSourceMemory.TryGetHostRange"/>; the device counts the holders).
+    /// </summary>
+    private readonly List<(BufferDecl Buffer, nint Start, long Bytes)> _registeredWeights = [];
+    /// <summary>
+    /// The device's staged copier when an expert bank of this sparse segment could not be page-locked and staged expert copies are on
+    /// (<see cref="CudaDevice.StagedExpertCopies"/>; its <see cref="_registeredWeights"/> entry is empty): the bank's copies go through it
+    /// instead of taking the calling thread (#1427).
     /// </summary>
     private CudaStagedCopier? _copier;
     /// <summary>
     /// With <see cref="CompileOptions.SparseExpertSlots"/>: the expert-indexed weight banks, each holding that many experts (shared with the
-    /// model's other sparse segments on the device), their mapped source and the bytes of one expert.
+    /// model's other sparse segments on the device), the host address of each expert's bytes (<see cref="WeightSourceMemory.PartPointer"/>:
+    /// a contiguous mapped bank or a stack of per-expert row slices) and the bytes of one expert.
     /// </summary>
-    private readonly List<(BufferDecl Buffer, nint Source, long ExpertBytes)> _sparseWeights = [];
+    private readonly List<(BufferDecl Buffer, nint[] Parts, long ExpertBytes)> _sparseWeights = [];
+    /// <summary>The host address of each expert of the streamed expert banks of <see cref="_streamedBanks"/> (<see cref="WeightSourceMemory.PartPointer"/>).</summary>
+    private readonly Dictionary<BufferDecl, nint[]> _bankParts = [];
     /// <summary>
     /// Per whole expert bank of a streamed compilation whose experts are on disk (<see cref="IComputeDevice.StreamsFromExpertCache"/>): the weight
     /// in the expert cache. <see cref="CopyDiskExperts"/> fills the bank's selected experts from the cache's slots, a chunk at a time.
@@ -511,15 +519,16 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             return b.Bytes;
         }
 
-        nint source = b.Repack == WeightRepack.None && b.InitialData is null ? b.Weight.Source.TryGetPointer() : 0;
-        if (source == 0 || b.Bytes % experts != 0 || b.Bytes != b.Weight.ByteSize)
+        // A piece of rows of every expert of a split bank (#768) has no pointer of its own, but each expert's rows do (#1009).
+        if (b.Repack != WeightRepack.None || b.InitialData is not null || b.Bytes % experts != 0 || b.Bytes != b.Weight.ByteSize
+            || !WeightSourceMemory.HasPartPointers(b.Weight.Source, experts))
         {
             throw new NotSupportedException($"Sparse expert streaming: {b.Name} is repacked or not memory-mapped.");
         }
 
         long expertBytes = b.Bytes / experts;
         string key = "sparse:" + _sparseWeights.Count;
-        _sparseWeights.Add((b, source, expertBytes));
+        _sparseWeights.Add((b, PartPointers(b.Weight.Source, experts), expertBytes));
         return ShareArena(scope, key, b, tables.Contains(b.Weight) ? b.Bytes : _options.SparseExpertSlots * expertBytes);
     }
 
@@ -542,75 +551,97 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             }
         }
 
-        const long Page = 4096;
-        foreach (var (b, source, _) in _sparseWeights)
+        foreach (var (b, _, _) in _sparseWeights)
         {
-            long start = ((source + Page - 1) & ~(Page - 1)) - source;
-            long end = ((source + b.Bytes) & ~(Page - 1)) - source;
-            AddRegistered(b, source, start, end, staged: true);
+            RegisterHostRange(b, staged: true);
         }
     }
 
-    /// <summary>
-    /// Page-locks the whole pages [<paramref name="start"/>, <paramref name="end"/>) of a weight's mapped <paramref name="source"/> for direct
-    /// copies. When the budget or the driver refuses (drivers without read-only registration, #1427), a sparse compilation
-    /// (<paramref name="staged"/>) with <c>SHARPLIGHT_CUDA_STAGED_COPIES=1</c> still lists the weight, with an empty locked range, and copies
-    /// it through the device's staged copier, asynchronously all the same; otherwise the compilation is dropped (see
-    /// <see cref="CopiesAsynchronously"/>). Streamed segments keep the staging uploader on the calling thread, which measured faster for
-    /// their prompt passes than the copier (Qwen3.6-35B-A3B with 22 streamed layers on the RTX 4090: ~530 against ~430 prompt tok/s;
-    /// docs/benchmarks/1427.md).
-    /// </summary>
-    private void AddRegistered(BufferDecl b, nint source, long start, long end, bool staged)
+    /// <summary>The host address of each of the <paramref name="experts"/> experts of a bank (<see cref="WeightSourceMemory.PartPointer"/>).</summary>
+    private static nint[] PartPointers(IWeightSource source, int experts)
     {
-        if (end - start >= 4096 && _dev.TryRegisterHost((byte*)source + start, end - start))
+        var parts = new nint[experts];
+        for (int e = 0; e < experts; e++)
         {
-            _registeredWeights.Add((b, source, start, end - start));
+            parts[e] = WeightSourceMemory.PartPointer(source, e, experts);
+        }
+
+        return parts;
+    }
+
+    /// <summary>
+    /// Page-locks the whole pages of the host range a weight stored as is reads from (<see cref="WeightSourceMemory.TryGetHostRange"/>: its
+    /// mapped source, or the mapped bank a piece of rows of every expert was cut from, one registration with a holder per piece) and adds it to
+    /// <see cref="_registeredWeights"/>; a range the budget or the driver refuses is copied from pageable memory. On a driver without read-only
+    /// registration (#1427) a sparse compilation (<paramref name="staged"/>) with <see cref="CudaDevice.StagedExpertCopies"/> still lists the
+    /// weight, with an empty range, and copies it through the device's staged copier, asynchronously all the same; otherwise the compilation
+    /// is dropped (see <see cref="CopiesAsynchronously"/>). Streamed segments keep the staging uploader on the calling thread, which measured
+    /// faster for their prompt passes than the copier (Qwen3.6-35B-A3B with 22 streamed layers on the RTX 4090: ~530 against ~430 prompt
+    /// tok/s; docs/benchmarks/1427.md).
+    /// </summary>
+    private void RegisterHostRange(BufferDecl b, bool staged = false)
+    {
+        const long Page = 4096;
+        if (b.Weight?.Source is not { } weightSource || !WeightSourceMemory.TryGetHostRange(weightSource, out nint source, out long bytes))
+        {
+            return;
+        }
+
+        if (weightSource.TryGetPointer() != 0)
+        {
+            bytes = b.Bytes;
+        }
+
+        nint start = (source + (nint)(Page - 1)) & ~(nint)(Page - 1);
+        nint end = (source + (nint)bytes) & ~(nint)(Page - 1);
+        if (end - start >= Page && _dev.TryRegisterHost((byte*)start, end - start))
+        {
+            _registeredWeights.Add((b, start, end - start));
             return;
         }
 
         _dev.ExplainNoReadOnlyRegister(DiagnosticSwitches.TimingLog(_options));
         if (staged && _dev.StagedExpertCopies && (_copier ??= _dev.StagedCopier()) is not null)
         {
-            _registeredWeights.Add((b, source, 0, 0));
+            _registeredWeights.Add((b, 0, 0));
         }
+    }
+
+    /// <summary>The page-locked host range of a weight (<see cref="_registeredWeights"/>), empty (0, 0) when it has none.</summary>
+    private (nint Start, nint End) LockedRange(BufferDecl b)
+    {
+        foreach (var (buffer, start, bytes) in _registeredWeights)
+        {
+            if (buffer == b)
+            {
+                return (start, start + (nint)bytes);
+            }
+        }
+
+        return (0, 0);
     }
 
     /// <summary>Queues the copies of the selected experts (<see cref="SparseExpertSelection.Selected"/>) of every bank into their slots on the upload stream.</summary>
     private void QueueSparseCopies()
     {
         _sparseCopies.Clear();
-        foreach (var (b, source, expertBytes) in _sparseWeights)
+        foreach (var (b, parts, expertBytes) in _sparseWeights)
         {
             ulong destination = _alloc[b].Pointer;
             // A copy must not span page-locked and pageable memory: the partial pages around the registered range go apart.
-            var registered = _registeredWeights.FirstOrDefault(r => r.Buffer == b);
-            long lockedStart = registered.Buffer is null ? 0 : registered.Offset;
-            long lockedEnd = registered.Buffer is null ? 0 : registered.Offset + registered.Bytes;
+            var (lockedStart, lockedEnd) = LockedRange(b);
             var selected = _sparseSelection!.Selected;
             for (int slot = 0; slot < selected.Count; slot++)
             {
-                // Runs of consecutive experts go in one copy.
+                // Runs of consecutive experts adjacent in host memory go in one copy (the rows of a split bank's experts are not).
                 int run = 1;
-                while (slot + run < selected.Count && selected[slot + run] == selected[slot] + run)
+                while (slot + run < selected.Count && selected[slot + run] == selected[slot] + run
+                       && parts[selected[slot + run]] == parts[selected[slot]] + (nint)(run * expertBytes))
                 {
                     run++;
                 }
 
-                long from = selected[slot] * expertBytes;
-                long to = from + run * expertBytes;
-                ulong target = destination + (ulong)(slot * expertBytes);
-                foreach (long cut in (ReadOnlySpan<long>)[lockedStart, lockedEnd, to])
-                {
-                    if (cut > from && from < to)
-                    {
-                        long end = Math.Min(cut, to);
-                        bool locked = from >= lockedStart && end <= lockedEnd;
-                        _sparseCopies.Add((target, (ulong)((byte*)source + from), (nuint)(end - from), locked));
-                        target += (ulong)(end - from);
-                        from = end;
-                    }
-                }
-
+                AddHostCopies(destination + (ulong)(slot * expertBytes), parts[selected[slot]], run * expertBytes, lockedStart, lockedEnd);
                 slot += run - 1;
             }
         }
@@ -678,14 +709,14 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
 
     /// <summary>
     /// Page-locks the mapped source of every streamed weight stored as is (no repack), the whole pages inside it, so that
-    /// <see cref="BeginStreaming()"/> copies it asynchronously; weights the budget or the driver refuses go through staging memory.
+    /// <see cref="BeginStreaming()"/> copies it asynchronously; weights the budget or the driver refuses go through staging memory. A piece
+    /// of rows of every expert of a split bank (#768) locks the bank it was cut from and copies each expert's rows from there (#1009).
     /// </summary>
     private void RegisterStreamedSources()
     {
         nint done;
         CudaApi.Check(CudaApi.cuEventCreate(&done, CudaApi.EventDisableTiming), "cuEventCreate");
         _streamDone = done;
-        const long Page = 4096;
         var banks = StreamedExpertBanks.Of(Segment);
         if (_streamedDisk.Count > 0)
         {
@@ -698,20 +729,25 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
 
         foreach (var b in _streamedWeights)
         {
-            nint source = b.Repack == WeightRepack.None && b.InitialData is null && _streamedDisk.All(d => d.Buffer != b) ? b.Weight?.Source.TryGetPointer() ?? 0 : 0;
-            if (source == 0)
+            if (b.Repack != WeightRepack.None || b.InitialData is not null || b.Weight?.Source is not { } source || _streamedDisk.Any(d => d.Buffer == b))
             {
                 continue;
             }
 
-            if (banks.TryGetValue(b.Weight!, out int experts) && b.Bytes == b.Weight!.ByteSize && b.Bytes % experts == 0)
+            // A piece of rows of every expert of a split bank (#768) has no pointer of its own; each expert's rows lie in the mapped bank (#1009).
+            bool bank = banks.TryGetValue(b.Weight, out int experts) && b.Bytes == b.Weight.ByteSize && b.Bytes % experts == 0
+                && WeightSourceMemory.HasPartPointers(source, experts);
+            if (bank)
             {
                 _streamedBanks[b] = experts;
+                _bankParts[b] = PartPointers(source, experts);
+            }
+            else if (source.TryGetPointer() == 0)
+            {
+                continue;
             }
 
-            long start = ((source + Page - 1) & ~(Page - 1)) - source;
-            long end = ((source + b.Bytes) & ~(Page - 1)) - source;
-            AddRegistered(b, source, start, end, staged: false);
+            RegisterHostRange(b);
         }
     }
 
@@ -798,17 +834,20 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             }
 
             _sparseCopies.Clear();
-            foreach (var (buffer, source, offset, bytes) in _registeredWeights)
+            foreach (var (buffer, start, bytes) in _registeredWeights)
             {
-                if (selected && _streamedBanks.TryGetValue(buffer, out int experts))
+                nint source = buffer.Weight!.Source.TryGetPointer();
+                if (_streamedBanks.TryGetValue(buffer, out int experts) && (selected || source == 0))
                 {
-                    usedExperts = MarkUsedExperts(expertIds, experts);
-                    selectedBytes += QueueSelectedExperts(buffer, source, offset, offset + bytes, buffer.Bytes / experts);
+                    // A piece of rows of every expert of a split bank has no one range: all its experts are copied apart.
+                    int used = MarkUsedExperts(expertIds, experts, all: !selected);
+                    usedExperts = selected ? used : usedExperts;
+                    selectedBytes += QueueSelectedExperts(buffer, start, start + (nint)bytes, buffer.Bytes / experts);
                     continue;
                 }
 
                 // The partial pages around the registered range are copied from pageable memory, still on the upload stream.
-                AddCopies(_alloc[buffer].Pointer, source, 0, buffer.Bytes, offset, offset + bytes);
+                AddHostCopies(_alloc[buffer].Pointer, source, buffer.Bytes, start, start + (nint)bytes);
                 selectedBytes += buffer.Bytes;
             }
 
@@ -901,7 +940,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     }
 
     /// <summary>Sets <see cref="_usedExperts"/> to the experts of a bank of <paramref name="experts"/> that <paramref name="expertIds"/> names; returns their count.</summary>
-    private int MarkUsedExperts(ReadOnlySpan<int> expertIds, int experts)
+    private int MarkUsedExperts(ReadOnlySpan<int> expertIds, int experts, bool all = false)
     {
         if (_usedExperts.Length < experts)
         {
@@ -909,6 +948,12 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         }
 
         var used = _usedExperts.AsSpan(0, experts);
+        if (all)
+        {
+            used.Fill(true);
+            return experts;
+        }
+
         used.Clear();
         int count = 0;
         foreach (int id in expertIds)
@@ -927,9 +972,10 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     /// Adds the copies of the experts <see cref="MarkUsedExperts"/> marked of a bank to <see cref="_sparseCopies"/>, at their places in the
     /// bank's memory; returns the bytes.
     /// </summary>
-    private long QueueSelectedExperts(BufferDecl bank, nint source, long lockedStart, long lockedEnd, long expertBytes)
+    private long QueueSelectedExperts(BufferDecl bank, nint lockedStart, nint lockedEnd, long expertBytes)
     {
-        int experts = (int)(bank.Bytes / expertBytes);
+        var parts = _bankParts[bank];
+        int experts = parts.Length;
         long bytes = 0;
         for (int e = 0; e < experts; e++)
         {
@@ -938,13 +984,14 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
                 continue;
             }
 
+            // Runs of experts adjacent in host memory go in one copy (the rows of a split bank's experts are not).
             int run = 1;
-            while (e + run < experts && _usedExperts[e + run])
+            while (e + run < experts && _usedExperts[e + run] && parts[e + run] == parts[e] + (nint)(run * expertBytes))
             {
                 run++;
             }
 
-            AddCopies(_alloc[bank].Pointer, source, e * expertBytes, (e + run) * expertBytes, lockedStart, lockedEnd);
+            AddHostCopies(_alloc[bank].Pointer + (ulong)(e * expertBytes), parts[e], run * expertBytes, lockedStart, lockedEnd);
             bytes += run * expertBytes;
             e += run - 1;
         }
@@ -977,19 +1024,21 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     }
 
     /// <summary>
-    /// Adds the copies of bytes [<paramref name="from"/>, <paramref name="to"/>) of a weight from <paramref name="source"/> to the same offsets
-    /// at <paramref name="destination"/> to <see cref="_sparseCopies"/>: a copy must not span page-locked and pageable memory, so the range is
-    /// cut at the registered range [<paramref name="lockedStart"/>, <paramref name="lockedEnd"/>).
+    /// Adds the copies of <paramref name="bytes"/> bytes from host address <paramref name="source"/> to <paramref name="destination"/> to
+    /// <see cref="_sparseCopies"/>: a copy must not span page-locked and pageable memory, so the range is cut at the registered range
+    /// [<paramref name="lockedStart"/>, <paramref name="lockedEnd"/>) (empty when both are 0).
     /// </summary>
-    private void AddCopies(ulong destination, nint source, long from, long to, long lockedStart, long lockedEnd)
+    private void AddHostCopies(ulong destination, nint source, long bytes, nint lockedStart, nint lockedEnd)
     {
-        foreach (long cut in (ReadOnlySpan<long>)[lockedStart, lockedEnd, to])
+        nint from = source;
+        nint to = source + (nint)bytes;
+        foreach (nint cut in (ReadOnlySpan<nint>)[lockedStart, lockedEnd, to])
         {
             if (cut > from && from < to)
             {
-                long end = Math.Min(cut, to);
+                nint end = cut < to ? cut : to;
                 bool locked = from >= lockedStart && end <= lockedEnd;
-                _sparseCopies.Add((destination + (ulong)from, (ulong)((byte*)source + from), (nuint)(end - from), locked));
+                _sparseCopies.Add((destination + (ulong)(from - source), (ulong)from, (nuint)(end - from), locked));
                 from = end;
             }
         }
@@ -2524,9 +2573,9 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             CudaApi.cuEventDestroy(_diskCopyDone);
         }
 
-        foreach (var (_, source, offset, _) in _registeredWeights.Where(r => r.Bytes > 0))
+        foreach (var (_, start, _) in _registeredWeights.Where(r => r.Bytes > 0))
         {
-            _dev.UnregisterHost((byte*)source + offset);
+            _dev.UnregisterHost((byte*)start);
         }
 
         _recorded.Clear();

@@ -1,0 +1,9 @@
+w_qkv yhash 801d065ef113ad4b energy 198.8 mJ/launch avg 311 W sustained 640.1 us T=2048 best 542.8 us 470 TFLOPS sustained 
+w16_qkv yhash dcc2d18ec868faa6 energy 181.3 mJ/launch avg 290 W sustained 625.8 us T=2048 best 536.6 us 480 TFLOPS sustained 
+vllm cutlass_scaled_mm qkv T=2048: best 542.8 us, sustained 615.3 us, energy 180.6 mJ/launch, avg 293 W, rel err 3.748e-02
+w_qkv yhash 801d065ef113ad4b energy 201.2 mJ/launch avg 311 W sustained 646.3 us T=2048 best 544.8 us 465 TFLOPS sustained 
+w16_qkv yhash dcc2d18ec868faa6 energy 203.3 mJ/launch avg 327 W sustained 621.4 us T=2048 best 540.7 us 484 TFLOPS sustained 
+vllm cutlass_scaled_mm qkv T=2048: best 546.9 us, sustained 612.7 us, energy 195.1 mJ/launch, avg 318 W, rel err 3.748e-02
+w_qkv yhash 801d065ef113ad4b energy 204.2 mJ/launch avg 322 W sustained 634.2 us T=2048 best 548.9 us 474 TFLOPS sustained 
+w16_qkv yhash dcc2d18ec868faa6 energy 203.6 mJ/launch avg 326 W sustained 625.0 us T=2048 best 539.9 us 481 TFLOPS sustained 
+vllm cutlass_scaled_mm qkv T=2048: best 548.9 us, sustained 615.9 us, energy 182.6 mJ/launch, avg 297 W, rel err 3.748e-02
