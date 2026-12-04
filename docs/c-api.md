@@ -182,10 +182,64 @@ streamed answer cancelled from its callback), built against a package as in `sam
 - The library copies its arguments. Nothing the host passes has to outlive the call, except the callbacks and their `user_data`, which
   live until `sharplight_engine_destroy` returns.
 - Every result (error messages, lists, structs) is **one** allocation, released with one `sharplight_free`. The strings and arrays in it
-  belong to it. Results do not depend on the engine and may outlive it. Engines are released with `sharplight_engine_destroy`.
+  belong to it, except the large arrays a host placed with an output allocator ("Output buffers" below), which are the host's. Results do
+  not depend on the engine and may outlive it. Engines are released with `sharplight_engine_destroy`.
+- Ownership of every out parameter is stated in `sharplight.h` above its type: owned results say "one sharplight_free() releases it",
+  handles name their `_destroy` / `_finish` function. What a callback receives (text pieces, audio chunks, progress, previews, transcript
+  updates) is borrowed: valid during that call only; copy what you keep. `tools/c-api-check/check-ownership.py` (run by `run.sh`) fails on an
+  out-parameter type whose comment says neither (#1518).
 - The results of `sharplight_version` and `sharplight_status_name` are static: never free them.
 - Handles (engines, models, cancellations) are opaque numbers that are never reused, also across kinds: a stale or foreign handle fails
   with an invalid argument, it does not crash.
+
+## Output buffers
+
+Functions with large results take an optional `const sharplight_output_allocator *output` in their options (#1518): with it, the large
+arrays of the result go into memory the host provides instead of the result's own allocation, so a host can synthesize straight into its
+audio ring, decode pixels into its texture staging memory or embed into its tensor / numpy / `Vec` storage without another copy.
+
+```c
+typedef void *(*sharplight_allocate_callback)(void *user_data, size_t size, size_t alignment);
+typedef struct sharplight_output_allocator {
+    uint32_t struct_size;                  /* sizeof(sharplight_output_allocator) */
+    uint32_t reserved;                     /* 0 */
+    sharplight_allocate_callback allocate; /* not NULL */
+    void *user_data;
+} sharplight_output_allocator;
+```
+
+| Options | Arrays placed with the allocator |
+| --- | --- |
+| `sharplight_speech_options` | `sharplight_speech_result.samples` |
+| `sharplight_music_options`, `sharplight_audio_generation_options`, `sharplight_audio_codec_options` (decode) | `sharplight_audio_result.samples` |
+| `sharplight_separation_options` | each stem's `samples` |
+| `sharplight_image_generation_options` | each image's `pixels` |
+| `sharplight_video_generation_options`, `sharplight_video_enhancement_options` | each frame's `pixels`, `audio_samples` |
+| `sharplight_embedding_options`, `sharplight_audio_embedding_options` | `sharplight_embedding_result.embeddings` |
+| `sharplight_multi_vector_options` | `sharplight_multi_vector_result` vectors |
+| `sharplight_vision_options` | image embeddings; depth `values`; segmentation and detection mask `pixels`; semantic `classes`, `logits`, `alpha`; the upscaled image's `pixels` |
+
+- `allocate` is called during the call (on the calling thread or one of the engine's), once per array, after the model has run and
+  before the result is written; never for an empty array (its pointer is NULL). It returns `size` bytes aligned to `alignment` (1, 4 or 8;
+  the library fills every byte), or NULL: the call then fails with `SHARPLIGHT_ERROR_OUT_OF_MEMORY` and has no result. A misaligned pointer is
+  `SHARPLIGHT_ERROR_INVALID_ARGUMENT`. Like every callback it must not call the API (except the functions callbacks may call) and must not
+  unwind.
+- The placed arrays belong to the host: `sharplight_free` of the result releases the struct, its strings and small arrays (token counts,
+  offsets, label lists), not them. Release them the way `allocate` allocated them. When a call fails after `allocate` was called, nothing
+  points to that memory any more: the host releases it too (an arena per call or a pool makes that trivial).
+- An allocator with `allocate` NULL, `reserved` not 0 or a wrong `struct_size` is `SHARPLIGHT_ERROR_INVALID_ARGUMENT`, checked before the
+  model runs. NULL `output` keeps the one-allocation result.
+
+Why an allocator and not `..._into(buffer, capacity, *written)` functions with a size query: most large results have a size known only
+after the model has run (speech and music length, the number of masks, stems or frames), so a too-small buffer would mean running the model
+again. The allocator is asked once the size is known, works the same for every result kind and keeps one function per task.
+
+Inside the library (#1518) the result writers copy straight from the engine's results into the result or the host's memory
+(`NativeBlock.ReserveOutput`): streamed speech is written piece by piece instead of being concatenated into a managed array first (a 10 s
+answer at 24 kHz: 872 B of managed allocations per call instead of more than 960 KB), masks are written as gray pixels without a byte
+array per mask, and the recordings of one-shot calls (`sharplight_model_transcribe`, voice activity, audio embedding / classification,
+separation, codec encode) are copied into pooled buffers returned when the call is done. Recordings pushed to live transcriptions and
+conversations stay plain copies: the engine keeps them after the call.
 
 ## Errors
 
@@ -1323,5 +1377,7 @@ facebook/sam2.1-hiera-tiny, same picture): `sharplight_model_encode_image` 1.2 s
 4. Extend `tools/c-api-check/smoke.c`. `run.sh` also compares the library's exports with the header (its one-line `static inline`
    helpers, the `_at()` functions, are left out of the comparison automatically).
 5. A task request function: `NativeEngine.OnTask<TClient, T>` leases the model and finds its client; results go into one allocation
-   through `NativeBlock` (`Exports.Tasks.cs`, `NativeTaskResults`). Update the "Tasks" table.
+   through `NativeBlock` (`Exports.Tasks.cs`, `NativeTaskResults`). Update the "Tasks" table. A large result (audio, pixels, embedding
+   values, maps) reserves its arrays with `ReserveOutput` and its options end with `const sharplight_output_allocator *output`
+   (`NativeOutput.Read`; "Output buffers"). Its result type's comment says who releases it (`check-ownership.py`).
 6. A change that breaks existing hosts raises `SHARPLIGHT_ABI_VERSION` and `NativeVersion.Abi` together.

@@ -8,7 +8,7 @@ namespace Sharplight.Native;
 internal static unsafe class NativeTaskResults
 {
     /// <summary>A <c>sharplight_embedding_result</c>: the embeddings as one row-major matrix.</summary>
-    public static NativeEmbeddingResult* Embedding(TextEmbeddingResult embeddings, TimeSpan total)
+    public static NativeEmbeddingResult* Embedding(TextEmbeddingResult embeddings, TimeSpan total, NativeOutput output)
     {
         int count = embeddings.Embeddings.Count;
         int dimensions = count > 0 ? embeddings.Embeddings[0].Length : 0;
@@ -17,9 +17,9 @@ internal static unsafe class NativeTaskResults
             throw new InvalidOperationException("The model returned embeddings of different lengths in one call.");
         }
 
-        var block = new NativeBlock();
+        var block = new NativeBlock(output);
         int header = block.Reserve<NativeEmbeddingResult>(1);
-        int values = block.Reserve<float>(checked(count * dimensions));
+        int values = block.ReserveOutput<float>(checked(count * dimensions));
         int tokens = block.Reserve<int>(count);
         block.Allocate();
         var floats = block.At<float>(values);
@@ -135,27 +135,49 @@ internal static unsafe class NativeTaskResults
         return result;
     }
 
-    /// <summary>A <c>sharplight_speech_result</c> of <paramref name="audio"/>.</summary>
-    public static NativeSpeechResult* Speech(AudioBuffer audio, string? voice, TimeSpan total)
+    /// <summary>
+    /// A <c>sharplight_speech_result</c> of <paramref name="pieces"/> one after the other, each already in <paramref name="sampleRate"/> Hz and
+    /// <paramref name="channels"/> channels: copied straight into the result (or the host's output buffer, #1518), no concatenated array.
+    /// </summary>
+    public static NativeSpeechResult* Speech(IReadOnlyList<AudioBuffer> pieces, int sampleRate, int channels, string? voice, TimeSpan total,
+        NativeOutput output)
     {
-        var block = new NativeBlock();
+        long length = 0;
+        foreach (var piece in pieces)
+        {
+            if (piece.SampleRate != sampleRate || piece.Channels != channels)
+            {
+                throw new InvalidOperationException($"A piece of {piece.SampleRate} Hz / {piece.Channels} channels in a {sampleRate} Hz / {channels} channel result.");
+            }
+
+            length += piece.Samples.Length;
+        }
+
+        var block = new NativeBlock(output);
         int header = block.Reserve<NativeSpeechResult>(1);
-        int samples = block.Reserve<float>(audio.Samples.Length);
+        int samples = block.ReserveOutput<float>(checked((int)length));
         int name = block.Reserve(voice);
         block.Allocate();
         var values = block.At<float>(samples);
-        audio.Samples.Span.CopyTo(new Span<float>(values, audio.Samples.Length));
+        long at = 0;
+        foreach (var piece in pieces)
+        {
+            piece.Samples.Span.CopyTo(new Span<float>(values + at, piece.Samples.Length));
+            at += piece.Samples.Length;
+        }
+
+        long frames = length / channels;
         var result = block.At<NativeSpeechResult>(header);
         *result = new NativeSpeechResult
         {
             StructSize = (uint)sizeof(NativeSpeechResult),
-            Channels = (uint)audio.Channels,
-            Frames = (nuint)audio.FrameCount,
-            DurationMs = audio.Duration.TotalMilliseconds,
+            Channels = (uint)channels,
+            Frames = (nuint)frames,
+            DurationMs = 1000.0 * frames / sampleRate,
             TotalMs = total.TotalMilliseconds,
             Voice = block.Put(name, voice),
             Samples = values,
-            SampleRate = (uint)audio.SampleRate,
+            SampleRate = (uint)sampleRate,
         };
         return result;
     }

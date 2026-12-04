@@ -19,4 +19,7 @@ internal unsafe struct NativeVisionOptions
     public int TileSize;
     public int TilePadding;
     public uint Reserved;
+
+    /// <summary><c>const sharplight_output_allocator *output</c> (#1518): NULL = the large arrays stay in the result's allocation.</summary>
+    public NativeOutputAllocator* Output;
 }
