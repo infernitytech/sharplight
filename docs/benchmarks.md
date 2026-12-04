@@ -39122,7 +39122,7 @@ Checkpoints: `q8_0`: unsloth/gemma-4-E4B-it-GGUF / gemma-4-E4B-it-Q8_0.gguf; `fp
 | CUDA | Sharplight | nvfp4-gguf | 32,914 ± 5,603 (1.36×) | 45,197 ± 1,790 (1.42×) | 39,625 ± 121 (1.34×) | 34,350 ± 72 (1.35×) | 251 ± 1 (1.16×) | 245 ± 1 (1.16×) | 229 ± 1 (1.16×) | 209 ± 8 (1.12×) |  |
 | CUDA | llama.cpp | nvfp4-gguf | 24,270 ± 1,786 | 31,721 ± 10 | 29,500 ± 49 | 25,423 ± 72 | 216 ± 0 | 211 ± 2 | 197 ± 1 | 186 ± 1 |  |
 | CUDA | vLLM | nvfp4 | 33,974 | 48,622 | 36,875 | 28,012 | 200 | 200 | 192 | 185 |  |
-| Vulkan | Sharplight | nvfp4 | 22,656 ± 166 | 11,504 ± 154 | 3,207 ± 26 | 1,651 ± 2 | 213 ± 0 | 207 ± 0 | 193 ± 1 | 183 ± 0 |  |
+| Vulkan | Sharplight | nvfp4 | 29,025 ± 65 | 37,564 ± 1,283 | 31,277 ± 380 | 26,339 ± 159 | 232 ± 0 | 227 ± 0 | 213 ± 0 | 201 ± 3 |  |
 | Vulkan | Sharplight | nvfp4-gguf | 25,361 ± 38 (1.42×) | 30,436 ± 1,210 (1.42×) | 26,222 ± 300 (1.35×) | 22,704 ± 141 (1.37×) | 224 ± 1 (1.28×) | 218 ± 0 (1.28×) | 198 ± 0 (1.21×) | 187 ± 0 (1.21×) |  |
 | Vulkan | llama.cpp | nvfp4-gguf | 17,917 ± 41 | 21,491 ± 169 | 19,437 ± 23 | 16,524 ± 19 | 175 ± 2 | 170 ± 1 | 164 ± 1 | 155 ± 2 |  |
 | Vulkan | vLLM | nvfp4 |  |  |  |  |  |  |  |  | n/a: vLLM has no Vulkan backend |
@@ -39147,9 +39147,11 @@ Checkpoints: `nvfp4`: unsloth/gemma-4-E4B-it-NVFP4; `nvfp4-gguf`: FreedomAISVR/G
   on Vulkan (`pre-1317/`). Now, against llama.cpp: prefill CUDA Q4_K_M 1.39-1.45x, Q8_0 1.12-1.14x, NVFP4 GGUF 1.34-1.42x; Vulkan
   1.21-1.42x; decode 1.08-1.28x. Against vLLM: prefill W4A16 1.25-1.98x, FP8 1.39-2.31x, NVFP4 1.30-1.51x; decode 1.08-1.34x. vLLM's E4B
   prefill falls off with context faster than both GGUF engines, e.g. FP8 34.3K at 4K → 18.2K tok/s at 32K.
-* **Gap: Vulkan with an FP8 KV cache on Gemma 4** (#1325). On the unsloth NVFP4 checkpoint, which declares FP8 KV, Sharplight Vulkan prefill
-  falls from 22.7K tok/s at 512 tokens to 1.65K at 32K. With f16 KV (the FP8-dynamic and GGUF rows) it stays at 22.7-27.8K. CUDA and
-  decode are unaffected.
+* **Vulkan with an FP8 KV cache on Gemma 4** (#1325, closed; re-measured by #1343). On the unsloth NVFP4 checkpoint, which declares FP8 KV,
+  Sharplight Vulkan prefill fell from 22.7K tok/s at 512 tokens to 1.65K at 32K in #1293. After #1325's `fe` prompt attention over
+  f8e4m3_b32 KV it runs 29.0K / 37.6K / 31.3K / 26.3K tok/s at 512 / 4K / 16K / 32K (16x at 32K), and decodes at 232-201 tok/s, 9-10 %
+  above the #1293 row. It is now Sharplight's fastest E4B NVFP4 file on Vulkan, ahead of the NVFP4 GGUF (1.14-1.23x prefill, 1.04-1.08x
+  decode); [benchmarks/1343.md](benchmarks/1343.md). CUDA was never affected.
 * **Loading.** Every engine loaded every checkpoint it is meant to run; the only gaps are the vLLM Vulkan cells (`n/a`, no Vulkan
   backend). The NVFP4 GGUF rows needed the replacement files described above.
 
@@ -39188,12 +39190,16 @@ b12948. Metal uses FreedomAISVR's old-layout file, which b12774 still reads.
 | | 8-bit | Vulkan | 1.59× llama.cpp | 1.73× llama.cpp | 1.61× llama.cpp | 1.60× llama.cpp | 1.12× llama.cpp | 1.13× llama.cpp | 1.08× llama.cpp | 1.08× llama.cpp |
 | | 8-bit | Metal | 1.13× vLLM | 1.02× vLLM | 1.08× vLLM | 1.22× llama.cpp | 1.07× llama.cpp | 1.08× llama.cpp | 1.07× llama.cpp | 1.10× llama.cpp |
 | | NVFP4 | CUDA | 1.30× vLLM | 1.39× vLLM | 1.45× vLLM | 1.51× vLLM | 1.16× llama.cpp | 1.16× llama.cpp | 1.16× llama.cpp | 1.12× llama.cpp |
-| | NVFP4 | Vulkan | 1.42× llama.cpp | 1.42× llama.cpp | 1.35× llama.cpp | 1.37× llama.cpp | 1.28× llama.cpp | 1.28× llama.cpp | 1.21× llama.cpp | 1.21× llama.cpp |
+| | NVFP4 | Vulkan | 1.62× llama.cpp | 1.75× llama.cpp | 1.61× llama.cpp | 1.59× llama.cpp | 1.33× llama.cpp | 1.33× llama.cpp | 1.30× llama.cpp | 1.30× llama.cpp |
 | | NVFP4 | Metal | 1.11× vLLM | 0.98× vLLM | 1.01× vLLM | 1.09× vLLM | 1.02× llama.cpp | 1.03× llama.cpp | 1.03× llama.cpp | 1.05× llama.cpp |
 
 **Metal re-run (#1342, [benchmarks/1342.md](benchmarks/1342.md)).** The Sharplight Metal rows are #1342's re-run at a4ae857e1 (2026-12-04),
 after #1310, #1311, #1314, #1317, #1318 and #1344; #1294's were measured before all of them. The two NVFP4 rows are #1369's re-run at
 4c7054504 (NVFP4 prompt GEMM tiles staged 16 values at a time, [benchmarks/1369.md](benchmarks/1369.md)). The llama.cpp b12774 and vllm-metal rows are #1294's.
+
+**Vulkan re-run (#1343, [benchmarks/1343.md](benchmarks/1343.md)).** The Sharplight Vulkan `nvfp4` row of Gemma 4 E4B is #1343's re-run at
+fc0b3a231 (2026-12-04), after #1325; the #1293 files it replaces are in `bench/results/s1292/fedora-blackwell/pre-1325/`. No other cell
+used that path (every other row runs an f16 KV cache).
 
 **Conclusions.**
 
@@ -39201,10 +39207,11 @@ after #1310, #1311, #1314, #1317, #1318 and #1344; #1294's were measured before 
   the best reference at every bit width. Qwen3.8-27B 8-bit: at or above the best reference everywhere. Its two gaps are 4-bit prefill (0.92-0.93x vLLM's Marlin
   W4A16; Sharplight's Q4_K_M at 3.5-4.0K tok/s is its fastest 4-bit prompt path, **#1330**) and NVFP4 prefill from 4K (0.92-0.95x vLLM;
   **#1329**). NVFP4 decode is at parity with llama.cpp (0.99-1.03x).
-* **Vulkan (RTX PRO 6000).** Sharplight leads llama.cpp Vulkan in every cell (prefill 1.06-1.73x, decode 1.08-1.45x). The 8-bit and NVFP4
+* **Vulkan (RTX PRO 6000).** Sharplight leads llama.cpp Vulkan in every cell (prefill 1.06-1.75x, decode 1.08-1.45x). The 8-bit and NVFP4
   leads include Sharplight's safetensors paths (FP8 on Vulkan has no equivalent in either reference). The Qwen GGUF lead shrinks with
-  context (Q4_K_M 1.07x → 0.99x same-file, **#1332**). The NVFP4 safetensors row with an FP8 KV cache collapses with context, fixed since by
-  **#1325** (§387; re-measure **#1343**).
+  context (Q4_K_M 1.07x → 0.99x same-file, **#1332**). The NVFP4 safetensors row with an FP8 KV cache no longer collapses with context
+  (#1325; #1343 re-run at fc0b3a231: 26.3K instead of 1.65K tok/s at 32K), which lifts Gemma 4 E4B NVFP4 on Vulkan to 1.59-1.75x prefill and
+  1.30-1.33x decode against llama.cpp Vulkan.
 * **Metal (Mac mini M6, #1342 re-run).** Prefill: Sharplight now leads llama.cpp Metal on every GGUF (same file: Q4_K_M 1.23-1.41x,
   Q8_0 1.20-1.32x, NVFP4 1.25-1.41x). Against the best reference it leads 4-bit (1.07-1.22x, vllm-metal MLX 4-bit, where Sharplight's
   fastest file is now the W4A16 checkpoint) and 8-bit (1.02-1.22x). NVFP4 prefill (after #1369): 1.11 / 0.98 / 1.01 / 1.09x vllm-metal's MLX
@@ -39218,7 +39225,7 @@ after #1310, #1311, #1314, #1317, #1318 and #1344; #1294's were measured before 
 **Issues filed for Sharplight gaps:** #1310 (Metal prompt GEMMs, done), #1311 (Metal NVFP4 matvecs), #1314 (Metal safetensors W4A16 / FP8),
 #1317 (Gemma 4 KV-shared row pruning, done), #1325 (Vulkan FP8-KV prompt attention, done), #1329 (Qwen NVFP4 CUDA prefill / PPL, §393),
 #1330 (CUDA W4A16 prompt GEMMs), #1332 (Vulkan Qwen prefill vs context), #1369 (Metal NVFP4 prefill vs vllm-metal from 4K, after #1342; done);
-re-measures #1342 (Metal, done above) and #1343 (Vulkan NVFP4).
+re-measures #1342 (Metal, done above) and #1343 (Vulkan NVFP4, done above).
 
 ## 393. Qwen3.8-27B-NVFP4 quality and prefill against vLLM on the RTX PRO 6000 (#1329, #1293 finding, after §364 / §367 / §386): the bf16 planes cost nothing measurable — the 4-sequence PPL moves ±1 % with any rounding change; over the whole wikitext-2 test Sharplight is +0.57 ± 0.20 % above vLLM's PPL, which the block-scaled FP8 MMA's power-of-two weight requantization explains; prefill 0.91-0.94x vLLM is the FP4 and FP8 GEMMs at the 300 W cap (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-03)
 
@@ -39861,7 +39868,7 @@ since the measurement and the issue that owns the remainder. Ratios are Sharplig
 | Gemma 4 E4B Metal prefill 0.38-0.62x (all bit widths) | §392.8, Apple M6 | #1310 (§381), #1317 (§385) | ~2.2x: Q4_K_M 1.17-1.39x llama.cpp, ~1.1x vllm-metal | #1342 (§392.8): 1.9-2.3x; 4-bit 1.07-1.22x and 8-bit 1.02-1.22x the best reference, NVFP4 0.89-0.97x vllm-metal from 4K (#1369: 0.98-1.11x) |
 | Gemma 4 E4B Metal NVFP4 decode 0.73-0.79x llama.cpp | §392.8 | #1311 (§396) | 1.00-1.06x | #1342 (§392.8): 1.00-1.05x |
 | Gemma 4 E4B Metal W4A16 / FP8-dynamic decode below their GGUF twins (0.84x / 0.94x) | §378 | #1314 (§401) | 1.07x Q4_K_M / 1.05x Q8_0 | #1342 (§392.8): 1.08x / 1.04x at 512 tokens |
-| Gemma 4 E4B Vulkan NVFP4 + FP8 KV prefill collapse (1,651 tok/s at 32K) | §392.8 | #1325 (§387, Vulkan) | 0.98x of the f16-KV run, 12.8x at 32K on the RTX 4090 | **#1343** |
+| Gemma 4 E4B Vulkan NVFP4 + FP8 KV prefill collapse (1,651 tok/s at 32K) | §392.8 | #1325 (§387, Vulkan) | 0.98x of the f16-KV run, 12.8x at 32K on the RTX 4090 | [#1343](benchmarks/1343.md) (§392.8): 29.0K / 37.6K / 31.3K / 26.3K tok/s at 512 / 4K / 16K / 32K, 16x at 32K; 1.59-1.75x llama.cpp Vulkan |
 | Qwen3.8-27B UD-IQ3_XXS Metal decode 0.90-0.92x llama.cpp | §387 (Metal) | #1299 (§390) | step 90-92 → 83-86 ms, back to §364.7's 1.01-1.06x | next Metal matrix run |
 
 **Open gaps (kernel work still to do):**
