@@ -75,6 +75,9 @@ public sealed class GemmThroughputTests(ITestOutputHelper output)
         { "iq2_xxs", 6144, 5120, false },  // q / gate-sized attention projections
         { "iq3_xxs", 6144, 5120, false },
         { "iq2_xxs", 1024, 5120, false },  // k / v (small N: one workgroup per row)
+        { "iq2_xxs", 12288, 4096, true },  // Qwen3-8B UD-IQ2_XXS dual gate / up
+        { "iq2_xxs", 5120, 4096, false },  // its q + k + v width
+        { "iq2_xxs", 4096, 12288, false }, // its ffn_down
         { "iq2_xxs", 2048, 2048, false },  // small models
         { "iq3_xxs", 2048, 2048, false },
     };

@@ -1,0 +1,10 @@
+before decode_best 41.37 decode_median 41.04 gpu_best 23.96 gpu_median 24.08
+after decode_best 46.79 decode_median 46.40 gpu_best 21.18 gpu_median 21.29
+after decode_best 46.88 decode_median 46.56 gpu_best 21.13 gpu_median 21.20
+before decode_best 41.29 decode_median 41.06 gpu_best 23.99 gpu_median 24.07
+before decode_best 41.25 decode_median 40.98 gpu_best 24.02 gpu_median 24.12
+after decode_best 46.82 decode_median 46.54 gpu_best 21.15 gpu_median 21.22
+after decode_best 46.75 decode_median 46.52 gpu_best 21.15 gpu_median 21.22
+before decode_best 41.27 decode_median 40.45 gpu_best 24.00 gpu_median 24.42
+before decode_best 41.15 decode_median 40.01 gpu_best 24.01 gpu_median 24.69
+after decode_best 46.84 decode_median 46.48 gpu_best 21.12 gpu_median 21.24
