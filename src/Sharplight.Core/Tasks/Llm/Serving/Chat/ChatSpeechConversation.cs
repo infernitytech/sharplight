@@ -103,7 +103,7 @@ public sealed class ChatSpeechConversation : ISpeechConversation
     /// The input is gathered whole before the model answers (the reply starts when it ends). The text and the audio are read at the same time (#1372): a voice
     /// that speaks while the text is generated (Qwen2.5-Omni's talker) yields its first chunk before the text ends. Each chunk carries the words that arrived
     /// since the previous one, timed at the chunk (words ahead of the first chunk come with it, at the input's end); words after the last chunk come in a final
-    /// update without audio. The chunks' times continue from the input's end. A failed answer throws its failure.
+    /// update without audio. A voice that speaks after the whole text gets all the words with its first chunk (#1417). The chunks' times continue from the input's end. A failed answer throws its failure.
     /// </remarks>
     public async IAsyncEnumerable<SpeechConversationUpdate> RespondStreamingAsync(IAsyncEnumerable<AudioBuffer> input, SpeechConversationOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -135,6 +135,13 @@ public sealed class ChatSpeechConversation : ISpeechConversation
             var audio = answer.ReadAudioAsync(stop.Token).GetAsyncEnumerator(stop.Token);
             try
             {
+                if (!answer.Streams)
+                {
+                    // A voice that speaks after the whole text (#1417): the text is complete before the first chunk, but its events reach the reader on
+                    // their own path, so the first chunk could overtake them and the words would come one chunk late. Read the whole text first.
+                    await text.ConfigureAwait(false);
+                }
+
                 while (true)
                 {
                     bool more;
