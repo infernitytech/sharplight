@@ -91,7 +91,9 @@ public sealed class NemotronAsrParityTests
         TestContext.Current.TestOutputHelper?.WriteLine($"{clip} {device}: {result.Text}");
         int[] ids = [.. expected.GetProperty("ids").EnumerateArray().Select(e => e.GetInt32()).Where(id => id != Blank)];
         Assert.Equal(ids, result.Segments.SelectMany(s => s.Tokens).ToArray());
-        Assert.Equal(expected.GetProperty("text").GetString()!.Trim(), result.Text.Trim());
+        // transformers keeps the space marker before each sentence's language tag (<en-US>) next to the following word's: "you.  Ask" (#1464).
+        string text = string.Join(" ", expected.GetProperty("text").GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        Assert.Equal(text, result.Text);
     }
 
     private static float[] TimeMajor(AudioFeatures features, int frames)

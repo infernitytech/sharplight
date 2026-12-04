@@ -89,15 +89,26 @@ public class Qwen25OmniStreamedTalkerTests
 
     /// <summary>
     /// The chat path in both modes (same thinker answer, same talker seed) on a long answer (more answer rows than the 72 codes of token2wav's first window):
-    /// the first two audio chunks are the same, and following the thinker the first audio comes before the text is complete; the times to the first audio are
-    /// reported. Speaking stops after those chunks (CPU token2wav is far slower than real time).
+    /// the first two audio chunks are the same; following the thinker, the talker has token2wav's first window of codes before the text is complete and the
+    /// first audio comes earlier than after the whole text. The times are reported. Speaking stops after those chunks (CPU token2wav is far slower than real
+    /// time).
     /// </summary>
-    /// <remarks>3B only: the tiny random talker's codes fall outside token2wav's codebook.</remarks>
+    /// <remarks>
+    /// <para>3B only: the tiny random talker's codes fall outside token2wav's codebook.</para>
+    /// <para>
+    /// Whether the first audio also comes before the text is complete is not asserted (#1454): it needs token2wav's first window (DiT + BigVGAN on CPU, on
+    /// cores shared with the thinker) to finish while the thinker still writes the answer's last ~115 rows, a ratio of CPU speeds that holds on a Ryzen 9
+    /// 9950X (#1194: 31.7 s vs 33.8 s) but not on an Apple M6, where the talker has its 72nd code at 8 s and token2wav's first window then takes 23 s
+    /// (17.6 s alone) against a text done at 27.5 s (docs/benchmarks/1454.md). The streaming itself is what is checked: the talker's 72nd code before the
+    /// text is done, and the first audio earlier than after the whole text.
+    /// </para>
+    /// </remarks>
     [Fact]
     public async Task Streamed_chat_answer_speaks_the_same_audio_earlier()
     {
         const string model = "3b";
         const int Chunks = 2;
+        const int FirstWindowCodes = 72;   // token2wav's first window: (ChunkBlocks + AheadBlocks) blocks of 24 frames, 2 frames per code
         TtsModels.Require(Path.Combine(Folder(model), "config.json"), Path.Combine(Folder(model), "spk_dict.pt"));
         var ct = TestContext.Current.CancellationToken;
         var slot = TtsModels.Open(false);
@@ -108,14 +119,23 @@ public class Qwen25OmniStreamedTalkerTests
         const string Question = "Tell me a story about a cat who learns to fly, in about 150 words.";
         // A text-only answer first, so neither timed run pays for the thinker's first steps.
         await new ModelService(engine).Submit(new ChatRequest { Messages = [new ChatTurn("user", Question)], MaxTokens = 4 }, ct).CompleteAsync(ct);
-        var results = new List<(string Text, int Tokens, float[] Audio, TimeSpan FirstAudio, TimeSpan TextDone)>();
+        var results = new List<(string Text, int Tokens, float[] Audio, TimeSpan FirstAudio, TimeSpan TextDone, TimeSpan WindowCodes)>();
         foreach (bool streaming in (bool[])[false, true])
         {
+            var clock = new Stopwatch();
+            var codeTimes = new List<TimeSpan>();
             using var speech = new Qwen25OmniChatSpeech(thinker.Definition, _ => (TtsModels.Load(slot, paired[Vision.AuxiliaryRoles.SpeechGenerator]),
                 TtsModels.Load(slot, paired[Vision.AuxiliaryRoles.SpeechDecoder])), CancellationToken.None)
             {
                 TalkerSampling = s_talker,
                 Streaming = streaming,
+                CodeProduced = _ =>
+                {
+                    lock (codeTimes)
+                    {
+                        codeTimes.Add(clock.Elapsed);
+                    }
+                },
             };
             var service = new ModelService(engine, new ModelServiceOptions { SpeechOutput = speech });
             await speech.GetVoicesAsync(cancellationToken: ct);   // loads the talker and token2wav outside the timing
@@ -124,7 +144,7 @@ public class Qwen25OmniStreamedTalkerTests
             {
                 Messages = [new ChatTurn("user", Question)], MaxTokens = 192, Sampling = SamplingOptions.Greedy, Speech = answer,
             };
-            var clock = Stopwatch.StartNew();
+            clock.Start();
             var first = TimeSpan.Zero;
             var reading = Task.Run(async () =>
             {
@@ -150,19 +170,29 @@ public class Qwen25OmniStreamedTalkerTests
             var result = await service.Submit(request, ct).CompleteAsync(ct);
             var textDone = clock.Elapsed;
             var audio = await reading.WaitAsync(TimeSpan.FromMinutes(10), ct);
-            results.Add((result.Choices[0].Text, result.Usage.CompletionTokens, audio, first, textDone));
+            TimeSpan windowCodes;
+            lock (codeTimes)
+            {
+                windowCodes = codeTimes.Count >= FirstWindowCodes ? codeTimes[FirstWindowCodes - 1] : TimeSpan.MaxValue;
+            }
+
+            results.Add((result.Choices[0].Text, result.Usage.CompletionTokens, audio, first, textDone, windowCodes));
         }
 
         var (wholeRun, streamedRun) = (results[0], results[1]);
         ParityReport.Write($"Qwen2.5-Omni {model} chat answer cpu (#1194), {streamedRun.Tokens} tokens, first {Chunks} audio chunks ({streamedRun.Audio.Length / 24000.0:F2} s): "
-            + $"after the text {wholeRun.FirstAudio.TotalSeconds:F2} s to the first audio (text {wholeRun.TextDone.TotalSeconds:F2} s); following the thinker "
-            + $"{streamedRun.FirstAudio.TotalSeconds:F2} s (text {streamedRun.TextDone.TotalSeconds:F2} s); same audio: {wholeRun.Audio.AsSpan().SequenceEqual(streamedRun.Audio)}");
+            + $"after the text {wholeRun.FirstAudio.TotalSeconds:F2} s to the first audio (text {wholeRun.TextDone.TotalSeconds:F2} s, code {FirstWindowCodes} "
+            + $"{wholeRun.WindowCodes.TotalSeconds:F2} s); following the thinker {streamedRun.FirstAudio.TotalSeconds:F2} s (text {streamedRun.TextDone.TotalSeconds:F2} s, "
+            + $"code {FirstWindowCodes} {streamedRun.WindowCodes.TotalSeconds:F2} s); same audio: {wholeRun.Audio.AsSpan().SequenceEqual(streamedRun.Audio)}");
         Assert.Equal(wholeRun.Text, streamedRun.Text);
-        Assert.True(streamedRun.Tokens > 72, $"{streamedRun.Tokens} answer tokens");
+        Assert.True(streamedRun.Tokens > FirstWindowCodes, $"{streamedRun.Tokens} answer tokens");
         Assert.NotEmpty(streamedRun.Audio);
         Assert.Equal(wholeRun.Audio, streamedRun.Audio);
         Assert.True(wholeRun.FirstAudio >= wholeRun.TextDone, "the whole-answer path speaks after the text");
-        Assert.True(streamedRun.FirstAudio < streamedRun.TextDone, $"first audio {streamedRun.FirstAudio} following the thinker, text done {streamedRun.TextDone}");
+        Assert.True(wholeRun.WindowCodes >= wholeRun.TextDone, "the whole-answer talker starts after the text");
+        Assert.True(streamedRun.WindowCodes < streamedRun.TextDone,
+            $"code {FirstWindowCodes} at {streamedRun.WindowCodes} following the thinker, text done {streamedRun.TextDone}: the talker does not keep up with the thinker");
+        Assert.True(streamedRun.FirstAudio < wholeRun.FirstAudio, $"first audio {streamedRun.FirstAudio} following the thinker, {wholeRun.FirstAudio} after the text");
     }
 
     private static async Task<ChatAnswerRows> ThinkerRows(TaskModel thinker, string model, CancellationToken ct)

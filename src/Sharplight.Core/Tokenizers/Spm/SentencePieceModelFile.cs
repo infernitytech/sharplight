@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Sharplight.Import.HuggingFace;
+namespace Sharplight.Tokenizers.Spm;
 
 /// <summary>Minimal reader of a SentencePiece <c>tokenizer.model</c> (protobuf ModelProto): pieces, scores, types and the dummy-prefix flag.</summary>
 internal sealed class SentencePieceModelFile
@@ -38,9 +38,11 @@ internal sealed class SentencePieceModelFile
     public bool AddDummyPrefix { get; init; } = true;
 
     /// <summary>Reads the model file at <paramref name="path"/>.</summary>
-    public static SentencePieceModelFile Read(string path)
+    public static SentencePieceModelFile Read(string path) => Parse(File.ReadAllBytes(path));
+
+    /// <summary>Parses a serialized model (the bytes of a <c>tokenizer.model</c>, e.g. embedded in another file).</summary>
+    public static SentencePieceModelFile Parse(byte[] data)
     {
-        var data = File.ReadAllBytes(path);
         var pieces = new List<string>();
         var scores = new List<float>();
         var types = new List<int>();

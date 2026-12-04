@@ -64,8 +64,11 @@ format: a **model** (`gemma4-e4b`, `qwen3.8-27b`, `whisper-large-v3-turbo`) is t
   the verification summary says "Quantized by Sharplight to Q4_K_M (llama-quantize's rules, importance matrix from <text>, 128 x 512
   tokens)" instead of "no importance matrix". The pass runs where `feedtool build --calibration-device` says: `auto` (default: the first
   CUDA device when there is one, else the CPU), `cpu:0`, `cuda:0`, `vulkan:0`; `--calibration-text` and `--calibration-chunks` override
-  the text and the chunk limit. It loads the whole source on that device: the CPU pass of the 0.6B model took about 3 minutes on 12 cores,
-  so time a large model on the feed runner before turning it on. Turning `calibrate` on (or changing the text) changes the package bytes
+  the text and the chunk limit. It loads the whole source on that device: the pass of Qwen3-0.6B takes 163-228 s on the Apple M6's 12 CPU
+  cores (~300-400 tokens/s) and 6.4 s on its GPU (`metal:0`), so a 27-31B dense model needs hours on a CPU and RAM for its whole BF16 source
+  ([benchmarks/1378.md](benchmarks/1378.md)); time a large model on the feed runner before turning it on. The importance matrix, and
+  so the package bytes, depend on the device's rounding: a CPU rebuild reproduces a CPU build, a `metal:0` build differs in bytes (same
+  quality), which is why the manifest records `imatrix.device`. Turning `calibrate` on (or changing the text) changes the package bytes
   with the same pins, so the next build is a MINOR version; re-run the quality check (the llama.cpp side with `llama-imatrix` on the same
   text) before keeping or adding the `verified` note.
 - `verified` (with `quantize` only): the note of a passed quality check of the quantized weights against their source, e.g.
@@ -96,7 +99,8 @@ packages from `--packages`, e.g. a `feedtool mirror`), uses the converted BF16 s
 package: perplexity on `--sequences` contexts of `--seq` tokens of the text (default 16 x 512, the second half of each scored, BOS first
 where the tokenizer adds one: llama-perplexity's scoring) and the KL divergence of the next-token distributions against the BF16 package
 (`PplBench --compare --seq --score-from`: mean, median, 99 %, top-1 agreement). With `--llama` it makes the same mixes with llama.cpp from
-the same checkpoint (`convert_hf_to_gguf.py --outtype bf16`, `llama-quantize`, `llama-perplexity --kl-divergence`) and also runs
+the same checkpoint (`convert_hf_to_gguf.py --outtype bf16`, `llama-quantize`, `llama-perplexity --kl-divergence`; variants with `calibrate` with `llama-imatrix -f <calibration text> -c 512 --chunks 128` and
+`llama-quantize --imatrix`, `--calibration-text` / `--calibration-chunks` change both sides, #1378) and also runs
 llama.cpp's GGUFs through PplBench against the same BF16 dump (#1374; `--no-llama-in-sharplight` skips it); with `--hf-python`
 it compares the BF16 package with transformers (`tools/model-feed/quality/hf_logits.py`: the token ids of the text and the logits of
 the same rows). It prints a markdown table and writes `<work>/<model>.json`.
@@ -614,6 +618,10 @@ workflow's large pass runs on a self-hosted runner with the labels `self-hosted`
 - Time: the download (the Hub link), conversion at a few seconds per GB, two SHA-256 passes over the package (build and publish) and
   the upload to R2 (the uplink; multipart with 128 MB parts, 8 in parallel). A 111 GB package takes tens of minutes on a fast link and
   some hours on a slow uplink; the large pass has a 24-hour job timeout.
+- Calibration (`"calibrate"`, #1376 / #1378): the importance-matrix pass runs the whole BF16 source on the CPU here (no GPU, below),
+  so it needs memory for the whole source (resident or page cache, else every chunk re-reads it from disk; 62 GB for Gemma 4 31B, 54 GB for Qwen3.8 27B) and, extrapolated from Qwen3-0.6B's 163 s on 12 Apple
+  M6 cores, hours per large dense model ([benchmarks/1378.md](benchmarks/1378.md)). No feed variant calibrates yet: #1470 times
+  Gemma 4 31B / Qwen3.8 27B and decides.
 - No GPU: the build converts and opens the package with the package reader only (no weights are loaded, `verification.packageCheck`
   is `{ "loaded": true }` from that check), and the job hides GPUs (`CUDA_VISIBLE_DEVICES` empty), so a GPU shared with other work is
   not touched. A load check on a device is not part of the feed build.

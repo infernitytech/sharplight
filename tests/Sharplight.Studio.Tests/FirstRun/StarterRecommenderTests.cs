@@ -123,10 +123,12 @@ public sealed class StarterRecommenderTests
     }
 
     [Fact]
-    public void WithdrawnAndDeprecatedPackages_AreNotRecommended()
+    public void WithdrawnDeprecatedAndUnlistedPackages_AreNotRecommended()
     {
         var packages = new[]
         {
+            // Unlisted (#1456): the feed of #1363 kept its earlier packages in the catalog as listed: false; an unpinned install finds no version.
+            StarterCatalog.Chat("qwen3-14b", "Qwen3", 10.0, 9.0, state: new PackageState { Listed = false }),
             StarterCatalog.Chat("qwen3-8b", "Qwen3", 5.8, 5, state: new PackageState { Yanked = new PackageYank { Reason = "bad" } }),
             StarterCatalog.Chat("qwen3-4b", "Qwen3", 3.0, 2.5, state: new PackageState { Deprecated = new PackageDeprecation { Reason = "old" } }),
             StarterCatalog.Chat("qwen3-1.7b", "Qwen3", 2.2, 1.8),

@@ -61,6 +61,13 @@ public static class SpeechKeys
     /// quietest <see cref="ChunkEnergyWindow"/> (lowest RMS) in this stretch. Absent or 0: chunks end at <see cref="ChunkSeconds"/>.
     /// </summary>
     public const string ChunkSearchSeconds = "speech.chunk_search_seconds";
+    /// <summary>
+    /// The audio each chunk hears past its cut and the next chunk before it, in seconds (float, with <see cref="ChunkSeconds"/>; Canary: 1), for
+    /// recognizers without timestamp tokens: both chunks hear a word at the cut whole, and their texts are joined by aligning the words of the
+    /// shared audio (#1461). Absent or 0: chunks meet at the cut. Recognizers without timestamp tokens and without <see cref="ChunkSeconds"/>
+    /// chunk at their encoder's window with a 1 s overlap.
+    /// </summary>
+    public const string ChunkOverlapSeconds = "speech.chunk_overlap_seconds";
     /// <summary>The samples of the RMS windows the chunk cut is searched with (int, with <see cref="ChunkSearchSeconds"/>; default 1600, 0.1 s at 16 kHz).</summary>
     public const string ChunkEnergyWindow = "speech.chunk_energy_window";
     /// <summary>Languages (ISO 639-1, string[]) whose chunk texts join without a space (Cohere Transcribe: "ja", "zh"); other languages join with one.</summary>

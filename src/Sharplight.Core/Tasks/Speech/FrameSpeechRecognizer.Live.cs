@@ -26,7 +26,7 @@ internal sealed partial class FrameSpeechRecognizer
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        options ??= new SpeechRecognitionOptions();
+        options = ResolveLanguage(options);
         if (!StreamsNatively)
         {
             return LiveTranscription.ReDecodeAsync(this, audio, options, cancellationToken);
@@ -267,7 +267,7 @@ internal sealed partial class FrameSpeechRecognizer
             var from = at;
             if (_pending.Count > 0)
             {
-                partial = _owner._tokenizer.Decode([.. _pending.Select(t => t.Token)], skipSpecial: true).Trim();
+                partial = SingleSpaced(_owner._tokenizer.Decode([.. _pending.Select(t => t.Token)], skipSpecial: true)).Trim();
                 from = TimeSpan.FromSeconds(Math.Min(at.TotalSeconds, Math.Max(_pending[0].Row * rowSeconds, _wordsEnd)));
                 if (partial.Length > 0 && _anyFinal)
                 {
