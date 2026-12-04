@@ -7,7 +7,8 @@
 #      temporary archive-*.metallib files of the Sharplight cache, Sharplight test temp files / dirs in $TMPDIR
 #      and /tmp, and issue scratch dirs (/tmp/i123, ~/scratch/i123, ...) older than DISK_GUARD_SCRATCH_AGE_H (24 h);
 #   2. below DISK_GUARD_MIN_FREE_GB (40) free: bin/obj older than a day in workspace slots without a running
-#      process, scratch dirs older than DISK_GUARD_LOW_SCRATCH_AGE_H (6 h), then whole model entries (a folder or
+#      process, download cache entries older than a day (NuGet http-cache, pip, uv, npm, Homebrew; the restored
+#      ~/.nuget/packages stay), scratch dirs older than DISK_GUARD_LOW_SCRATCH_AGE_H (6 h), then whole model entries (a folder or
 #      file one level below a category dir of ~/models, or a models--* repo of the HF hub cache), least recently
 #      used first, never one named in the keep list, never one used in the last DISK_GUARD_MODEL_IDLE_DAYS (3) days;
 #   3. below DISK_GUARD_WARN_GB (15) free: writes a warning to stderr and to $STATE/warning (removed again once
@@ -23,6 +24,8 @@
 #   DISK_GUARD_MODEL_DIRS   colon-separated model roots (default ~/models)
 #   DISK_GUARD_HF_CACHE     HF hub cache (default ${HF_HOME:-~/.cache/huggingface}/hub)
 #   DISK_GUARD_SCRATCH_DIRS colon-separated scratch roots (default ~/scratch:/tmp)
+#   DISK_GUARD_DOWNLOAD_CACHES colon-separated download caches whose top-level entries may go (default NuGet
+#                           http-cache, pip, uv, npm _cacache and Homebrew caches; see below)
 #   DISK_GUARD_KEEP         keep list: one path or shell glob per line, # comments (default ~/.config/sharplight/disk-guard-keep.txt)
 #   DISK_GUARD_STATE        state / log dir (default ~/Library/Logs/sharplight-disk-guard, ~/.local/state/sharplight-disk-guard on Linux)
 #   DISK_GUARD_NOTIFY_CMD   command run with the warning text below DISK_GUARD_WARN_GB
@@ -35,7 +38,7 @@ DRY_RUN=${DISK_GUARD_DRY_RUN:-0}
 for arg in "$@"; do
     case "$arg" in
         --dry-run) DRY_RUN=1 ;;
-        -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
         *) echo "disk-guard: unknown argument $arg" >&2; exit 2 ;;
     esac
 done
@@ -50,6 +53,10 @@ WORKSPACES=${DISK_GUARD_WORKSPACES:-$HOME/.multiclaude/workspaces:$HOME/scratch/
 MODEL_DIRS=${DISK_GUARD_MODEL_DIRS:-$HOME/models}
 HF_CACHE=${DISK_GUARD_HF_CACHE:-${HF_HOME:-$HOME/.cache/huggingface}/hub}
 SCRATCH_DIRS=${DISK_GUARD_SCRATCH_DIRS:-$HOME/scratch:/tmp}
+# Re-downloadable only: never ~/.nuget/packages (builds read it) or the HF hub cache (models, handled below).
+DEFAULT_DOWNLOAD_CACHES=$HOME/.local/share/NuGet/http-cache:$HOME/.local/share/NuGet/v3-cache:$HOME/.npm/_cacache:$HOME/.cache/uv:$HOME/.cache/pip
+[ "$(uname -s)" = Darwin ] && DEFAULT_DOWNLOAD_CACHES=$DEFAULT_DOWNLOAD_CACHES:$HOME/Library/Caches/pip:$HOME/Library/Caches/Homebrew
+DOWNLOAD_CACHES=${DISK_GUARD_DOWNLOAD_CACHES:-$DEFAULT_DOWNLOAD_CACHES}
 KEEP_FILE=${DISK_GUARD_KEEP:-$HOME/.config/sharplight/disk-guard-keep.txt}
 if [ "$(uname -s)" = Darwin ]; then
     STATE=${DISK_GUARD_STATE:-$HOME/Library/Logs/sharplight-disk-guard}
@@ -199,6 +206,14 @@ if below_target; then
                 -not -path '*/node_modules/*' -not -path '*/.git/*' -print0 2>/dev/null)
         done < "$WORK/slots"
     done
+    if below_target; then
+        # Download caches (#1560: NuGet's http-cache alone held 1.5 GB): top-level entries untouched for a day.
+        IFS=: read -r -a cache_roots <<< "$DOWNLOAD_CACHES"
+        for c in "${cache_roots[@]}"; do
+            [ -d "$c" ] || continue
+            remove_all download-cache < <(find "$c" -mindepth 1 -maxdepth 1 -user "$(id -u)" -mtime +1 -print0 2>/dev/null)
+        done
+    fi
     if below_target; then
         for s in "${scratch_roots[@]}"; do remove_all scratch-low < <(scratch_entries "$s" "$LOW_SCRATCH_AGE_H"); done
     fi
