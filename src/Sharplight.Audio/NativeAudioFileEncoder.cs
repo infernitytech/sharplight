@@ -72,6 +72,17 @@ internal sealed unsafe class NativeAudioFileEncoder(BufferPool? pool = null) : I
     {
         NativeAudioLibrary.ThrowIfUnavailable();
         ArgumentNullException.ThrowIfNull(audio);
+        if (options?.Format == AudioEncodingFormat.OggOpus && audio.Channels <= 2 && audio.SampleRate is not (8000 or 12000 or 16000 or 24000 or 48000))
+        {
+            using AudioBuffer resampled = audio.Resample(48000);
+            return Open(resampled, options);
+        }
+
+        return Open(audio, options);
+    }
+
+    private static NativeEncoderHandle Open(AudioBuffer audio, AudioEncodeOptions? options)
+    {
         AudioEncodingFormat format = options?.Format ?? AudioEncodingFormat.WavPcm16;
         if (!Enum.IsDefined(format))
         {
@@ -83,11 +94,6 @@ internal sealed unsafe class NativeAudioFileEncoder(BufferPool? pool = null) : I
             if (audio.Channels > 2)
             {
                 throw new NotSupportedException("Opus encoding supports mono and stereo audio.");
-            }
-
-            if (audio.SampleRate is not (8000 or 12000 or 16000 or 24000 or 48000))
-            {
-                audio = audio.Resample(48000);
             }
         }
 

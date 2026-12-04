@@ -34,14 +34,14 @@ public interface IAudioGenerator : ITaskClient
     /// <param name="request">What to generate.</param>
     /// <param name="options">Steps, guidance and seed, or <see langword="null"/> for the model's defaults.</param>
     /// <param name="cancellationToken">Stops generation between steps.</param>
-    /// <returns>The audio and the seed it was drawn from.</returns>
+    /// <returns>The audio and the seed it was drawn from; an owner of pooled memory, the caller disposes it.</returns>
     public Task<AudioGenerationResult> GenerateAsync(AudioGenerationRequest request, AudioGenerationOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>Generates the audio, reporting each denoising step; the last update carries the finished audio.</summary>
     /// <param name="request">What to generate.</param>
     /// <param name="options">Steps, guidance and seed, or <see langword="null"/> for the model's defaults.</param>
     /// <param name="cancellationToken">Stops generation between steps.</param>
-    /// <returns>An update per step, then one with the result.</returns>
+    /// <returns>An update per step, then one with the result; each update owns its audio (<see cref="AudioGenerationUpdate"/> is disposable), the consumer disposes it.</returns>
     public IAsyncEnumerable<AudioGenerationUpdate> GenerateStreamingAsync(AudioGenerationRequest request, AudioGenerationOptions? options = null,
         CancellationToken cancellationToken = default);
 }

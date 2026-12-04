@@ -301,9 +301,19 @@ internal sealed class AudioGeneratorClient : IAudioGenerator, IAudioLatentGenera
 
     private AudioBuffer Decode(AudioLatents latents, CancellationToken cancellationToken)
     {
-        var samples = AudioLatentDecoder.Decode(_decode, latents.Values.Span, latents.Frames, latents.Frames, _latentChannels, _samplesPerFrame, Channels, _decodeFrames, _decodeOverlap,
-            cancellationToken);
-        AudioLatentDecoder.LimitPeak(samples);
+        var samples = AudioBuffer.RentSamples(_model.BufferPool, latents.Frames * _samplesPerFrame, Channels);
+        try
+        {
+            AudioLatentDecoder.Decode(_decode, latents.Values.Span, latents.Frames, latents.Frames, _latentChannels, _samplesPerFrame, Channels, _decodeFrames, _decodeOverlap,
+                samples.Span, cancellationToken);
+            AudioLatentDecoder.LimitPeak(samples.Span);
+        }
+        catch
+        {
+            samples.Dispose();
+            throw;
+        }
+
         return new AudioBuffer(samples, SampleRate, Channels);
     }
 }
