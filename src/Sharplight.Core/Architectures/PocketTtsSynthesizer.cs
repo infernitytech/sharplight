@@ -154,7 +154,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         string normalized = options.NormalizedText(text);
         var audio = await BackgroundCompute.RunAsync(_gate, () =>
         {
-            var samples = new List<float>();
+            using var parts = new AudioParts();
             var noise = NoiseFor(options);
             var voice = VoiceFor(options?.Voice, cancellationToken);
             foreach (string chunk in Text.Split(normalized, _maxChunkTokens))
@@ -165,10 +165,10 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
                     latents.Add(latent);
                 }
 
-                samples.AddRange(Decode(latents, cancellationToken).Samples.Span);
+                parts.Add(Decode(latents, cancellationToken));
             }
 
-            return new AudioBuffer(samples.ToArray(), SampleRate);
+            return parts.ToBuffer(SampleRate, _model.BufferPool);
         }, cancellationToken).ConfigureAwait(false);
         return new SpeechSynthesisResult(audio, options?.Voice?.ToString() ?? DefaultVoice);
     }
@@ -211,7 +211,8 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
                 + "(kyutai/pocket-tts-without-voice-cloning ships them zeroed; the gated kyutai/pocket-tts has them).");
         }
 
-        var mono = recording.ConvertTo(SampleRate, 1).Samples.Span;
+        using var monoAudio = recording.ConvertTo(SampleRate, 1);
+        var mono = monoAudio.Samples.Span;
         if (mono.Length > MaxCloneSeconds * SampleRate)
         {
             mono = mono[..(MaxCloneSeconds * SampleRate)];
@@ -473,14 +474,14 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public AudioBuffer Decode(IReadOnlyList<float[]> latents, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(latents);
-        var samples = new List<float>(latents.Count * _frameSamples);
+        using var slices = new AudioParts();
         for (int start = 0; start < latents.Count; start += PocketTtsAdapter.CodecChunkFrames)
         {
             int end = Math.Min(latents.Count, start + PocketTtsAdapter.CodecChunkFrames);
-            samples.AddRange(DecodeSlice(latents, start, end, cancellationToken).Samples.Span);
+            slices.Add(DecodeSlice(latents, start, end, cancellationToken));
         }
 
-        return new AudioBuffer(samples.ToArray(), SampleRate);
+        return slices.ToBuffer(SampleRate, _model.BufferPool);
     }
 
     // Decodes latents [first, end) of a chunk with up to CodecContextFrames frames of context before them (their audio is dropped); the chunk's first samples fade in.
@@ -535,7 +536,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             }
         }
 
-        return new AudioBuffer(audio, SampleRate);
+        return AudioBuffer.CopyOf(audio, SampleRate, 1, _model.BufferPool);
     }
 
     // Runs rows through the step graph from cache row `position` (the voice's rows first when given) and returns the last row's hidden state and end-of-speech logit.

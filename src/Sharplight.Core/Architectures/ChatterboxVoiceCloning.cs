@@ -55,7 +55,8 @@ internal sealed class ChatterboxVoiceCloning : IDisposable
     public ChatterboxVoice Clone(AudioBuffer recording, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(recording);
-        var mono = recording.ToMono().Samples;
+        using var monoAudio = recording.ToMono();
+        var mono = monoAudio.Samples;
         var ref24 = AudioResampler.Resample(mono.Span, 1, recording.SampleRate, Rate24);
         var ref16 = AudioResampler.Resample(ref24, 1, Rate24, Rate16);
         cancellationToken.ThrowIfCancellationRequested();

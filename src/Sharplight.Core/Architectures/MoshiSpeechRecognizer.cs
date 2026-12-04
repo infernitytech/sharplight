@@ -154,7 +154,8 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var samples = audio.ConvertTo(SampleRate, 1).Samples;
+            using var converted = audio.ConvertTo(SampleRate, 1);
+            var samples = converted.Samples;
             var session = await Task.Run(Session, cancellationToken).ConfigureAwait(false);
             int window = (session.ContextLength - _prefixFrames - _delayFrames) * FrameSamples;
             if (window <= 0)

@@ -535,7 +535,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
         }
 
         var mel = Mel(speech, voice, cancellationToken: cancellationToken);
-        return new AudioBuffer(Vocode(mel, cancellationToken: cancellationToken).Samples, SampleRate);
+        return AudioBuffer.CopyOf(Vocode(mel, cancellationToken: cancellationToken).Samples, SampleRate, 1, _model.BufferPool);
     }
 
     private IAsyncEnumerable<AudioBuffer> StreamCoreAsync(string text, SpeechSynthesisOptions? options, CancellationToken cancellationToken)
@@ -605,7 +605,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
             int emitCount = final ? chunk.Length : Math.Max(0, Math.Min(chunk.Length, to - from));
             tail = final ? null : chunk[emitCount..];
-            emit(new AudioBuffer(chunk[..emitCount], SampleRate));
+            emit(AudioBuffer.CopyOf(chunk.AsSpan(0, emitCount), SampleRate, 1, _model.BufferPool));
             emitted = end;
         }
 
@@ -623,7 +623,7 @@ internal sealed class ChatterboxSynthesizer : ISpeechSynthesizer, IVoiceCloner
         }
         else if (tail is { Length: > 0 })
         {
-            emit(new AudioBuffer(tail, SampleRate));
+            emit(AudioBuffer.CopyOf(tail, SampleRate, 1, _model.BufferPool));
         }
     }
 
