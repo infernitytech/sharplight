@@ -164,6 +164,62 @@ public sealed class Fp4GemmTests
     }
 
     /// <summary>
+    /// Prompt batches on the FP4 GEMM's 256-row tensor-copy tile (#1340: two activation groups per tile, a producer warpgroup). 1,100 rows
+    /// over 24 weight tiles (single [1280 → 3072], dual [1280 → 1536] x 2, q / k / v 2048 + 512 + 512) take one round of 256-row tiles
+    /// (5 x 24 = 120 blocks) against two of 128-row tiles (9 x 24 = 216) on 170 or 188 SMs, so the lowering picks the 256-row tile; its last
+    /// tile ends 76 rows into its first group and its second group lies past the activation buffer. Exact activations, so every output matches
+    /// the oracle. "mlp": the dual form storing the down projection's FP4 rows (<c>F4_QOUT</c>) on the same tile, against the oracle as
+    /// <see cref="StoredFp4Rows"/>.
+    /// </summary>
+    [Theory]
+    [InlineData("nvfp4", "single")]
+    [InlineData("nvfp4_gs", "single")]
+    [InlineData("nvfp4_gs", "dual")]
+    [InlineData("nvfp4", "multi")]
+    [InlineData("nvfp4_gs", "mlp")]
+    public void WideTiles(string fmt, string form)
+    {
+        const int T = 1100;
+        const int K = 1280;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        var type = DataType.Get(fmt);
+        double scale = 1;
+        switch (form)
+        {
+            case "single":
+                tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", type, 1f, 3072, K)));
+                break;
+            case "dual":
+                var gate = tg.B.MatMul(x, tg.RandW("wg", type, 0.2f, 1536, K));
+                var up = tg.B.MatMul(x, tg.RandW("wu", type, 0.2f, 1536, K));
+                tg.B.Output("y", tg.B.Mul(tg.B.Silu(gate), up));
+                scale = 6;
+                break;
+            case "mlp":
+                Gpu.Require();
+                var g = tg.B.MatMul(x, tg.RandW("wg", type, 0.2f, 1536, K));
+                var u = tg.B.MatMul(x, tg.RandW("wu", type, 0.2f, 1536, K));
+                tg.B.Output("y", tg.B.MatMul(tg.B.Mul(tg.B.Silu(g), u), tg.RandW("wd", type, 0.2f, K, 1536)));
+                var graph = tg.B.Build();
+                Step[] steps = [new Step(T, 0, (x, Rnd.F((long)T * K, 29)))];
+                var gpu = Diff.RunVulkan(graph, steps, maxTokens: T)[0];
+                var cpu = Diff.RunCpu(graph, steps, maxTokens: T)[0];
+                double relative = RelativeL2(gpu, cpu, T * K);
+                Assert.True(relative < 0.2, $"{fmt}, T={T}: {relative:E2} (relative L2) away from the oracle");
+                return;
+            default:
+                tg.B.Output("q", tg.B.MatMul(x, tg.RandW("wq", type, 1f, 2048, K)));
+                tg.B.Output("k", tg.B.MatMul(x, tg.RandW("wk", type, 1f, 512, K)));
+                tg.B.Output("v", tg.B.MatMul(x, tg.RandW("wv", type, 1f, 512, K)));
+                break;
+        }
+
+        Diff.Check($"Fp4Gemm.wide.{form}.{fmt}", tg.B.Build(), new Step(T, 0, (x, ExactFp4(T, K, 19))), atol: Atol(fmt) * scale, rtol: Rtol(fmt),
+            maxTokens: T, what: $"{form}, T={T}", rmsTol: form == "dual" ? OtherPathsRmsTol() : 0);
+    }
+
+    /// <summary>
     /// Random activations: the FP4 GEMM quantizes them to E2M1 with an E4M3 scale per 16 values (about 9 % relative error per value,
     /// the W4A4 mode), so the products are about 9 % (relative L2) away from the oracle's; the other paths quantize activations to
     /// 8 bits or none. A wrong scale or layout gives errors of order 1.

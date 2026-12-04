@@ -44,6 +44,10 @@
 // mw_1, mw_2) over each weight matrix with unswizzled boxes of 96 bytes x F4_BOUT rows (DUAL: the B tile holds F4_BOUT rows of w, then
 // those of w2); rows past a matrix's end are filled with zeros and never stored. The products and the order of every sum are those of
 // the cp.async form: the same results bit for bit.
+// #1340 (docs/benchmarks/1340.md): F4_WG makes the copy warp the first of a producer warpgroup that hands its registers to the computing
+// warps (setmaxnreg), and the 256 x 128 tile (F4_BM = 256: one box of two activation groups, one scale copy per group) needs them for its
+// 128 accumulators per thread. At the power cap of the RTX PRO 6000 Max-Q the GEMM's largest energy cost is the tensor copies from L2,
+// and the 256-row tile copies 3/4 of the 128-row tile's bytes per output; the order of every sum stays the same.
 //
 // F4_WP (#1188, benchmarks.md section 361; with F4_MOE #1267): W in the planar 128-row groups of WeightRepack.Nvfp4Planar / Nvfp4GsPlanar
 // (groups 128 * F4_WRB bytes apart, the source blocks' bytes, each [128 rows of K / 2 code bytes][a 1 KB block of the rows' 8 UE4M3 scales
@@ -155,9 +159,25 @@ typedef unsigned long long f4n_u64;
 #if F4_TMA && !F4_PERSIST
 #error "gemm_fp4_native: F4_TMA without F4_PERSIST"
 #endif
-// Warps computing the tile; F4_TMA adds a copy warp.
+// F4_WG (F4_TMA, computing warps a multiple of 4): the copy warp is the first of a whole producer warpgroup, which gives its registers to
+// the computing warps (setmaxnreg: 40 / F4_WG_REGS per thread). Registers are allocated per SM sub-partition (16 K each, a CTA's warps
+// round-robin over the four): with one copy warp, nine warps put three on one sub-partition and ptxas caps every thread at 168, which
+// the 256 x 128 tile (128 accumulators per thread) exceeds; #1340.
+#ifndef F4_WG
+#define F4_WG 0
+#endif
+#if F4_WG && (!F4_TMA || F4_WM * F4_WN % 4 != 0)
+#error "gemm_fp4_native: F4_WG needs F4_TMA and whole warpgroups of computing warps"
+#endif
+#ifndef F4_WG_REGS
+#define F4_WG_REGS 232
+#endif
+#ifndef F4_WG_PREGS
+#define F4_WG_PREGS 40
+#endif
+// Warps computing the tile; F4_TMA adds a copy warp (F4_WG: a producer warpgroup whose first warp copies).
 #define F4_CWARPS (F4_WM * F4_WN)
-#define F4_THREADS ((F4_CWARPS + F4_TMA) * 32)
+#define F4_THREADS ((F4_CWARPS + (F4_WG ? 4 : F4_TMA)) * 32)
 #define F4_TM (F4_BM / F4_WM)
 #define F4_TN (F4_BN / F4_WN)
 #define F4_FM (F4_TM / 16)
@@ -824,6 +844,21 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
         asm volatile("fence.mbarrier_init.release.cluster;\n" ::: "memory");
     }
     __syncthreads();
+#if F4_WG
+    // The producer warpgroup keeps 40 registers per thread and only its first warp copies; the computing warps take the rest.
+    if (warp >= F4_CWARPS)
+    {
+        asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(F4_WG_PREGS) : "memory");
+        if (warp != F4_CWARPS)
+        {
+            return;
+        }
+    }
+    else
+    {
+        asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(F4_WG_REGS) : "memory");
+    }
+#endif
     if (warp == F4_CWARPS)
     {
         auto issueW = [&](f4n_u32 s, f4n_u32 kb, const F4nTile& t) {
@@ -932,7 +967,18 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
         auto issueX = [&](f4n_u32 s, f4n_u32 kb, const F4nTile& t) {
             const f4n_u32 dst = ring + s * F4_STAGE_BYTES, bar = full + s * 8;
             f4n_tma3(dst, &p.mx, kb * F4_XCODES, t.t0 % F4_XG, t.t0 / F4_XG, bar);
+#if F4_BM > F4_XG
+            // A tile of several activation groups (one box of F4_BM / 128 groups; groups past the buffer's last are filled with zeros):
+            // each group's part of the step's scale block, a group past the last one from the last (its rows are past T, never stored).
+#pragma unroll
+            for (f4n_u32 gi = 0; gi < F4_BM / F4_XG; gi++)
+            {
+                const f4n_u32 r = min(t.t0 + gi * F4_XG, (p.T - 1) / F4_XG * F4_XG);
+                f4n_bulk(dst + F4_BM * F4_XCODES + gi * (F4_XG * 8), f4n_xscales(p.x, r, kb), F4_XG * 8, bar);
+            }
+#else
             f4n_bulk(dst + F4_BM * F4_XCODES, f4n_xscales(p.x, t.t0, kb), F4_BM * 8, bar);
+#endif
         };
         const f4n_u32 first = min(total, (f4n_u32)F4_STAGES);
         if (lane == 0)

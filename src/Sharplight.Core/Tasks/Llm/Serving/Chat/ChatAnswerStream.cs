@@ -19,6 +19,12 @@ internal sealed class ChatAnswerStream
     private bool _failed;
     private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    /// <summary>
+    /// The prompt's layout when the stream carries its rows ahead of the answer's (<see cref="ChatSpokenAnswer.IncludesPrompt"/>, #1194; positions then count
+    /// from the prompt's first row), else <see cref="ChatAnswerPrompt.None"/>. Set before the first row.
+    /// </summary>
+    public ChatAnswerPrompt Prompt { get; set; } = ChatAnswerPrompt.None;
+
     /// <summary>The width of the hidden states (0 before the first row).</summary>
     public int Width
     {

@@ -76,9 +76,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Causal prompt attention on `fe` at long contexts (#1332, docs/benchmarks/1332.md): grids of few waves lose their last one when every block
   reads nearly the same keys (head size 256: 255 registers + 48.6 KB shared = 2 workgroups per SM; Qwen3.8-27B's 2,048-row pass is 768
   workgroups on 376 slots of the RTX PRO 6000). `FE_KCHUNK` (`CausalKeyRanges`) splits a block's keys into ranges of ~4,096 from n_past on
-  the device (at most 4; `SHARPLIGHT_ATTN_FE_KCHUNK=0` off), and `combine` with `FE_KCHUNK` merges only the split blocks' rows. Single
-  sequences only: the batch decoder's runs and mixed steps keep one workgroup per block (#1362), so past 4,096 keys a prompt's rows round
-  slightly differently in the session and the batch decoder. Check occupancy with `SHARPLIGHT_VK_PIPELINE_STATS=1` before reading a
+  the device (at most 4; `SHARPLIGHT_ATTN_FE_KCHUNK=0` off), and `combine` with `FE_KCHUNK` merges only the split blocks' rows. Since
+  #1362 the batch decoder's runs (contiguous or paged caches; grid z = runs x ranges) and the `fe` half of mixed steps (`MIX_RUN`) split
+  alike; their `combine` finds each row's block in the seq / runs tables (the mixed form skips rows of runs shorter than `MIX_RUN`), so a
+  prompt's rows sum alike in the session, prompt-only and mixed steps. The partial scratch is ranges x step rows x heads x (DV + 2) f32. Check occupancy with `SHARPLIGHT_VK_PIPELINE_STATS=1` before reading a
   long-context gap as a kernel-speed gap: llama.cpp's FA (`GGML_VK_PERF_LOGGER=1`) was slower than `fe` at depth 0.
 
 - NVIDIA Vulkan (610.57): after a refused host-memory import the next large `vkAllocateMemory` calls fail although memory is free, until a small one

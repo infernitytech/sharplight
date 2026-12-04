@@ -49,4 +49,11 @@ internal enum ModelCapabilities
     /// model such as Qwen's and a video decoder, the bundled FFmpeg), so video files can be attached to chat messages.
     /// </summary>
     VideoInput = 512,
+
+    /// <summary>
+    /// Holds a spoken conversation (#1193): hears recordings and speaks in its own voice (<see cref="AudioInput"/> and <see cref="SpeechOutput"/>: Qwen2.5-Omni), so
+    /// it serves a turn-based <see cref="Sharplight.Speech.ISpeechConversation"/> (<see cref="Sharplight.Llm.Serving.Chat.ChatSpeechConversation"/>) and the Converse
+    /// page offers it beside the speech-to-speech models.
+    /// </summary>
+    SpeechConversation = 1024,
 }

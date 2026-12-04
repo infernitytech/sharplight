@@ -25,6 +25,8 @@ internal sealed class FakeChatSpeechOutput : IChatSpeechOutput
 
     public string DefaultVoice => "default";
 
+    public int SampleRate => Rate;
+
     public List<(int[] Tokens, float[] Hidden, string Voice)> Spoken { get; } = [];
 
     public List<ChatAnswerRows> Rows { get; } = [];

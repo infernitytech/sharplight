@@ -9,6 +9,9 @@ internal static class FeedToolPaths
     /// <summary>The feed overlay, relative to the repository root.</summary>
     public const string Overlay = "tools/model-feed/feed-overlay.json";
 
+    /// <summary>The feed definition (what the official feed publishes), relative to the repository root.</summary>
+    public const string Models = "tools/model-feed/feed-models.json";
+
     /// <summary>The official feed's public key, relative to the repository root.</summary>
     public const string OfficialFeedKey = "tools/model-feed/keys/sharplight-feed.pub.pem";
 
