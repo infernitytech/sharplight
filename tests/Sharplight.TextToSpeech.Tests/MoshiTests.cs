@@ -117,8 +117,8 @@ public class MoshiTests
     }
 
     /// <summary>
-    /// The streaming Mimi graphs past the transformers' 250-row window and across a reset: the clip encoded three times in a row as one stream gives the whole-window graph's codes
-    /// of the same three clips, and a second stream after <see cref="MoshiConversation.EncodeStream"/>'s reset starts again from the reference codes.
+    /// The streaming Mimi graphs past the transformers' 250-row window and across a reset: the clip encoded four times in a row as one stream gives the whole-window graph's codes
+    /// of the same four clips, and a second stream after <see cref="MoshiConversation.EncodeStream"/>'s reset starts again from the reference codes.
     /// </summary>
     [Theory]
     [InlineData(false)]
