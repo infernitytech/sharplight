@@ -23,7 +23,7 @@ public class SnacImporterTests
             Assert.Equal(new Sharplight.Tensors.Shape(4096, 8), source.Weights["quantizer.quantizers.2.codebook.weight"].Shape);
             Assert.Equal(new Sharplight.Tensors.Shape(1024, 768, 1), source.Weights["decoder.model.1.weight"].Shape);
             Assert.Equal(new Sharplight.Tensors.Shape(1024), source.Weights["decoder.model.2.block.0.alpha"].Shape);
-            var folded = source.Weights["decoder.model.7.weight"].ReadAll();
+            var folded = source.Weights["decoder.model.7.weight"].ReadArray();
             Assert.Equal(64 * 7 * sizeof(float), folded.Length);
         }
         finally

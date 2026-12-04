@@ -45,11 +45,11 @@ internal sealed record EngramOptions(int[] Layers, int Order, int HeadsPerOrder,
         int order = source.Arch<int>("engram.order");
         int headsPerOrder = source.Arch<int>("engram.heads_per_order");
         var multipliers = source.Weight("engram.hash_multipliers") is { } multiplierWeight
-            ? MemoryMarshal.Cast<byte, long>(multiplierWeight.ReadAll()).ToArray() : source.Arch<long[]>("engram.multipliers");
+            ? ReadValues<long>(multiplierWeight) : source.Arch<long[]>("engram.multipliers");
         var sizes = source.Arch<long[]>("engram.head_sizes");
         var offsets = source.Arch<long[]>("engram.head_offsets");
         var map = source.Weight("engram.token_ids") is { } mapWeight
-            ? MemoryMarshal.Cast<byte, int>(mapWeight.ReadAll()).ToArray() : source.Arch<int[]>("engram.token_map");
+            ? ReadValues<int>(mapWeight) : source.Arch<int[]>("engram.token_map");
         long padToken = source.Arch<long>("engram.pad_token");
         long mediaToken = source.Arch("engram.media_token", -1L);
         int heads = (order - 1) * headsPerOrder;
@@ -64,5 +64,13 @@ internal sealed record EngramOptions(int[] Layers, int Order, int HeadsPerOrder,
         float eps = source.Arch("engram.norm_eps", 0f);
         return new EngramOptions(layers, order, headsPerOrder, multipliers, sizes, offsets, map, map[padToken], eps > 0f ? eps : null,
             mediaToken >= 0 ? map[mediaToken] : null);
+    }
+
+    /// <summary>The values of an integer table weight.</summary>
+    private static T[] ReadValues<T>(WeightInfo weight)
+        where T : unmanaged
+    {
+        using var buffer = weight.ReadPooled();
+        return MemoryMarshal.Cast<byte, T>(buffer.Span).ToArray();
     }
 }

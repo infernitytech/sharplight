@@ -112,7 +112,9 @@ public class OnnxParserTests : IDisposable
         var w = src.Weights["w"];
         Assert.NotEqual(0, w.Source.TryGetPointer());
         Assert.Equal(64, w.Source.ByteLength);
-        Assert.Equal(data, w.ReadAll().Select((_, i) => i).Where(i => i % 4 == 0).Select(i => BitConverter.ToSingle(w.ReadAll(), i)).ToArray());
+        var bytes = new byte[w.ByteSize];
+        w.Read(bytes);
+        Assert.Equal(data, System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(bytes).ToArray());
 
         var bad = new TestModel().InitRaw(Ext("../evil.bin", 0, 64)).Input("x", 4, 4).Output("y", 4, 4).Node("Add", ["x", "w"], ["y"]).ToBytes();
         File.WriteAllBytes(Path.Combine(_dir, "bad.onnx"), bad);
