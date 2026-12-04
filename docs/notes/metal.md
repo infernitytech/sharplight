@@ -67,7 +67,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   average of ~20, two A/B arms that compiled to the same kernel differed by 10 % in GPU step minima. Use `bench/results/s949/ab.sh` (N rotated arms,
   `QUIET_LOAD=n` waits for a 1-minute load average below n before each run, `BB=<dll>` runs one arm on another BatchBench build, e.g. main's) and
   `summary.py`. `matvec_mma`'s per-block form per format and row range: `SHARPLIGHT_MV_MACROS=MM_BLK_ONE=n,MM_BLK_TWO=n` (bits 1 Q4_0, 2 Q8_0,
-  4 Q4_K, 8 Q6_K; matmul.slang `MM_BLK`).
+  4 Q4_K, 8 Q6_K, 16 Q8_0R (repacked Q8_0, #1256); matmul.slang `MM_BLK`).
 
 - Largest buffer (#758 / #766, docs/macos.md "Weight splitting under a largest buffer"): weights, the activation arena and Metal's wrapped mapped-file
   runs are each one buffer of at most `IComputeDevice.LargestWeightBuffer`; weights split at placement, automatic rows per pass shrink to fit the arena
