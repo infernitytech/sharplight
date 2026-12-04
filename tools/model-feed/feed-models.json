@@ -1,0 +1,446 @@
+{
+  "schemaVersion": 1,
+  "models": [
+    {
+      "id": "gemma4-e2b",
+      "entry": "gemma-4-e2b-it",
+      "source": "bf16-safetensors",
+      "variants": [
+        {
+          "id": "q4-k-m",
+          "quantize": "Q4_K_M",
+          "recommended": true
+        },
+        {
+          "id": "q6-k",
+          "quantize": "Q6_K"
+        },
+        {
+          "id": "q8-0",
+          "quantize": "Q8_0"
+        },
+        {
+          "id": "bf16"
+        }
+      ]
+    },
+    {
+      "id": "gemma4-e4b",
+      "entry": "gemma-4-e4b-it",
+      "source": "bf16-safetensors",
+      "variants": [
+        {
+          "id": "q4-k-m",
+          "quantize": "Q4_K_M",
+          "recommended": true
+        },
+        {
+          "id": "q6-k",
+          "quantize": "Q6_K"
+        },
+        {
+          "id": "q8-0",
+          "quantize": "Q8_0"
+        },
+        {
+          "id": "bf16"
+        },
+        {
+          "id": "qat-q4-0",
+          "entry": "gemma-4-e4b-it-qat",
+          "source": "q4-0-gguf",
+          "label": "Q4_0 QAT",
+          "quality": "good",
+          "qualityNote": "Google's quantization-aware-trained 4-bit release: close to BF16 at a quarter of the size."
+        }
+      ]
+    },
+    {
+      "id": "gemma4-12b",
+      "entry": "gemma-4-12b-it",
+      "source": "bf16-safetensors",
+      "variants": [
+        {
+          "id": "q4-k-m",
+          "quantize": "Q4_K_M",
+          "recommended": true
+        },
+        {
+          "id": "q6-k",
+          "quantize": "Q6_K"
+        },
+        {
+          "id": "q8-0",
+          "quantize": "Q8_0"
+        },
+        {
+          "id": "bf16"
+        },
+        {
+          "id": "qat-q4-0",
+          "entry": "gemma-4-12b-it-qat",
+          "source": "q4-0-gguf",
+          "label": "Q4_0 QAT",
+          "quality": "good",
+          "qualityNote": "Google's quantization-aware-trained 4-bit release: close to BF16 at a quarter of the size."
+        }
+      ]
+    },
+    {
+      "id": "gemma4-26b-a4b",
+      "entry": "gemma-4-26b-a4b-it",
+      "source": "bf16-safetensors",
+      "variants": [
+        {
+          "id": "q4-k-m",
+          "quantize": "Q4_K_M",
+          "recommended": true
+        },
+        {
+          "id": "q6-k",
+          "quantize": "Q6_K"
+        },
+        {
+          "id": "q8-0",
+          "quantize": "Q8_0"
+        }
+      ]
+    },
+    {
+      "id": "gemma4-31b",
+      "entry": "gemma-4-31b-it",
+      "source": "bf16-safetensors",
+      "variants": [
+        {
+          "id": "q4-k-m",
+          "quantize": "Q4_K_M",
+          "recommended": true
+        },
+        {
+          "id": "q6-k",
+          "quantize": "Q6_K"
+        },
+        {
+          "id": "q8-0",
+          "quantize": "Q8_0"
+        }
+      ]
+    },
+    {
+      "id": "qwen3.8-27b",
+      "entry": "qwen3.8-27b",
+      "source": "bf16-safetensors",
+      "variants": [
+        {
+          "id": "q4-k-m",
+          "quantize": "Q4_K_M",
+          "recommended": true
+        },
+        {
+          "id": "q6-k",
+          "quantize": "Q6_K"
+        },
+        {
+          "id": "q8-0",
+          "quantize": "Q8_0"
+        },
+        {
+          "id": "fp8",
+          "source": "fp8-safetensors",
+          "label": "FP8"
+        }
+      ]
+    },
+    {
+      "id": "qwen3.6-35b-a3b",
+      "entry": "qwen3.6-35b-a3b",
+      "source": "bf16-safetensors",
+      "reference": "BF16",
+      "variants": [
+        {
+          "id": "q4-k-m",
+          "quantize": "Q4_K_M",
+          "recommended": true
+        },
+        {
+          "id": "q6-k",
+          "quantize": "Q6_K"
+        },
+        {
+          "id": "q8-0",
+          "quantize": "Q8_0"
+        }
+      ]
+    },
+    {
+      "id": "ministral3-3b",
+      "entry": "ministral-3-3b-instruct",
+      "reference": "BF16",
+      "variants": [
+        {
+          "id": "q4-k-m",
+          "source": "q4-k-m-gguf",
+          "recommended": true
+        },
+        {
+          "id": "q8-0",
+          "source": "q8-0-gguf",
+          "quality": "near-lossless",
+          "qualityNote": "Mistral's 8-bit file."
+        }
+      ]
+    },
+    {
+      "id": "ministral3-8b",
+      "entry": "ministral-3-8b-instruct",
+      "variants": [
+        {
+          "id": "q4-k-m",
+          "source": "q4-k-m-gguf",
+          "recommended": true
+        },
+        {
+          "id": "q8-0",
+          "source": "q8-0-gguf"
+        }
+      ]
+    },
+    {
+      "id": "ministral3-14b",
+      "entry": "ministral-3-14b-instruct",
+      "variants": [
+        {
+          "id": "q4-k-m",
+          "source": "q4-k-m-gguf",
+          "recommended": true
+        },
+        {
+          "id": "q8-0",
+          "source": "q8-0-gguf"
+        }
+      ]
+    },
+    {
+      "id": "whisper-tiny",
+      "entry": "whisper-tiny",
+      "reference": "F32",
+      "variants": [
+        {
+          "id": "f16",
+          "source": "f16-whispercpp",
+          "recommended": true,
+          "quality": "near-lossless",
+          "qualityNote": "whisper.cpp's conversion of OpenAI's checkpoint in F16."
+        },
+        {
+          "id": "q5-1",
+          "source": "q5-1-whispercpp",
+          "quality": "high",
+          "qualityNote": "whisper.cpp's conversion of OpenAI's checkpoint in Q5_1."
+        },
+        {
+          "id": "f32",
+          "source": "f32-safetensors",
+          "quality": "reference",
+          "qualityNote": "OpenAI's original weights."
+        }
+      ]
+    },
+    {
+      "id": "whisper-tiny-en",
+      "entry": "whisper-tiny.en",
+      "reference": "F32",
+      "variants": [
+        {
+          "id": "f16",
+          "source": "f16-whispercpp",
+          "recommended": true,
+          "quality": "near-lossless",
+          "qualityNote": "whisper.cpp's conversion of OpenAI's checkpoint in F16."
+        },
+        {
+          "id": "q5-1",
+          "source": "q5-1-whispercpp",
+          "quality": "high",
+          "qualityNote": "whisper.cpp's conversion of OpenAI's checkpoint in Q5_1."
+        },
+        {
+          "id": "f32",
+          "source": "f32-safetensors",
+          "quality": "reference",
+          "qualityNote": "OpenAI's original weights."
+        }
+      ]
+    },
+    {
+      "id": "whisper-base",
+      "entry": "whisper-base",
+      "reference": "F32",
+      "variants": [
+        {
+          "id": "f16",
+          "source": "f16-whispercpp",
+          "recommended": true,
+          "quality": "near-lossless",
+          "qualityNote": "whisper.cpp's conversion of OpenAI's checkpoint in F16."
+        },
+        {
+          "id": "q5-1",
+          "source": "q5-1-whispercpp",
+          "quality": "high",
+          "qualityNote": "whisper.cpp's conversion of OpenAI's checkpoint in Q5_1."
+        },
+        {
+          "id": "f32",
+          "source": "f32-safetensors",
+          "quality": "reference",
+          "qualityNote": "OpenAI's original weights."
+        }
+      ]
+    },
+    {
+      "id": "whisper-base-en",
+      "entry": "whisper-base.en",
+      "reference": "F32",
+      "variants": [
+        {
+          "id": "f16",
+          "source": "f16-whispercpp",
+          "recommended": true,
+          "quality": "near-lossless",
+          "qualityNote": "whisper.cpp's conversion of OpenAI's checkpoint in F16."
+        },
+        {
+          "id": "q5-1",
+          "source": "q5-1-whispercpp",
+          "quality": "high",
+          "qualityNote": "whisper.cpp's conversion of OpenAI's checkpoint in Q5_1."
+        },
+        {
+          "id": "f32",
+          "source": "f32-safetensors",
+          "quality": "reference",
+          "qualityNote": "OpenAI's original weights."
+        }
+      ]
+    },
+    {
+      "id": "whisper-small",
+      "entry": "whisper-small",
+      "reference": "F32",
+      "variants": [
+        {
+          "id": "f16",
+          "source": "f16-whispercpp",
+          "recommended": true,
+          "quality": "near-lossless",
+          "qualityNote": "whisper.cpp's conversion of OpenAI's checkpoint in F16."
+        },
+        {
+          "id": "q5-1",
+          "source": "q5-1-whispercpp",
+          "quality": "high",
+          "qualityNote": "whisper.cpp's conversion of OpenAI's checkpoint in Q5_1."
+        },
+        {
+          "id": "f32",
+          "source": "f32-safetensors",
+          "quality": "reference",
+          "qualityNote": "OpenAI's original weights."
+        }
+      ]
+    },
+    {
+      "id": "whisper-small-en",
+      "entry": "whisper-small.en",
+      "reference": "F32",
+      "variants": [
+        {
+          "id": "f16",
+          "source": "f16-whispercpp",
+          "recommended": true,
+          "quality": "near-lossless",
+          "qualityNote": "whisper.cpp's conversion of OpenAI's checkpoint in F16."
+        },
+        {
+          "id": "q5-1",
+          "source": "q5-1-whispercpp",
+          "quality": "high",
+          "qualityNote": "whisper.cpp's conversion of OpenAI's checkpoint in Q5_1."
+        },
+        {
+          "id": "f32",
+          "source": "f32-safetensors",
+          "quality": "reference",
+          "qualityNote": "OpenAI's original weights."
+        }
+      ]
+    },
+    {
+      "id": "whisper-large-v3-turbo",
+      "entry": "whisper-large-v3-turbo",
+      "reference": "F16",
+      "variants": [
+        {
+          "id": "q8-0",
+          "source": "q8-0-whispercpp",
+          "recommended": true,
+          "quality": "near-lossless",
+          "qualityNote": "whisper.cpp's conversion of OpenAI's checkpoint in Q8_0."
+        },
+        {
+          "id": "q5-0",
+          "source": "q5-0-whispercpp",
+          "quality": "high",
+          "qualityNote": "whisper.cpp's conversion of OpenAI's checkpoint in Q5_0."
+        },
+        {
+          "id": "f16",
+          "source": "f16-safetensors",
+          "quality": "reference",
+          "qualityNote": "OpenAI's original weights."
+        }
+      ]
+    },
+    {
+      "id": "whisper-large-v3",
+      "entry": "whisper-large-v3",
+      "reference": "F16",
+      "variants": [
+        {
+          "id": "f16",
+          "source": "f16-safetensors",
+          "recommended": true,
+          "quality": "reference",
+          "qualityNote": "OpenAI's original weights."
+        }
+      ]
+    },
+    {
+      "id": "distil-whisper-large-v3.5",
+      "entry": "distil-whisper-large-v3.5",
+      "reference": "F32",
+      "variants": [
+        {
+          "id": "f32",
+          "source": "f32-safetensors",
+          "recommended": true,
+          "quality": "reference",
+          "qualityNote": "Distil-Whisper's original weights."
+        }
+      ]
+    },
+    {
+      "id": "silero-vad-v5",
+      "entry": "silero-vad-v5",
+      "variants": [
+        {
+          "id": "f32",
+          "source": "onnx",
+          "recommended": true,
+          "label": "F32"
+        }
+      ]
+    }
+  ]
+}

@@ -19,9 +19,15 @@
               </StackPanel>
               <TextBlock Classes="h2" Text="Conversation" VerticalAlignment="Center" />
             </DockPanel>
+            <!-- The voice of a turn-based chat model (Qwen2.5-Omni) -->
+            <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsTurnBased}">
+              <TextBlock Text="Voice" VerticalAlignment="Center" />
+              <ComboBox x:Name="VoicePicker" ItemsSource="{Binding Voices}" SelectedItem="{Binding SelectedVoice}" MinWidth="180" IsEnabled="{Binding !IsBusy}" ToolTip.Tip="The voice the model answers in" />
+            </StackPanel>
             <!-- Live -->
             <StackPanel Spacing="8" IsVisible="{Binding IsLiveMode}">
-              <TextBlock Classes="muted" TextWrapping="Wrap" Text="Start, then talk: the model listens and speaks at the same time, and its words appear below. Stop talking ends your side; the model keeps listening for its reply. Use headphones, or the model hears itself." />
+              <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding !IsTurnBased}" Text="Start, then talk: the model listens and speaks at the same time, and its words appear below. Stop talking ends your side; the model keeps listening for its reply. Use headphones, or the model hears itself." />
+              <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding IsTurnBased}" Text="Start, then talk. This model answers in turns: press Stop talking when you are done, and it answers what you said in its voice while its words appear below." />
               <TextBlock Classes="caption" Text="{Binding RecordHint}" IsVisible="{Binding !CanRecord}" TextWrapping="Wrap" />
             </StackPanel>
             <!-- Recording -->

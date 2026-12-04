@@ -43,6 +43,7 @@ internal abstract partial class InferencePageViewModel : PageViewModel
         PageId = pageId;
         Parameters = parameters;
         Picker = new Inference.ModelPickerViewModel(services, kinds);
+        Loader = new LibraryLoaderViewModel(services, Picker, navigator.OpenLoadPanel);
         License = new LicenseNoticeViewModel(services);
         License.PropertyChanged += (_, _) =>
         {
@@ -91,6 +92,9 @@ internal abstract partial class InferencePageViewModel : PageViewModel
 
     /// <summary>The model picker (resident models of the page's kind).</summary>
     public ModelPickerViewModel Picker { get; }
+
+    /// <summary>*Load from library*: the page's library models that are not resident, loaded in one click (#1364).</summary>
+    public LibraryLoaderViewModel Loader { get; }
 
     /// <summary>The parameters of the page's task options, with presets.</summary>
     public ParameterPanelViewModel Parameters { get; }
@@ -147,6 +151,7 @@ internal abstract partial class InferencePageViewModel : PageViewModel
     public override Task ActivateAsync()
     {
         Picker.Refresh();
+        _ = Loader.RefreshAsync();
         if (!ReferenceEquals(_notifiedModel, SelectedModel))
         {
             // Chosen while the page was being built (the picker keeps its options now, so a refresh does not choose again).

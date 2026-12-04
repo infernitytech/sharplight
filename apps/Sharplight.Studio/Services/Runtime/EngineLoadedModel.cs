@@ -3,6 +3,7 @@ using Sharplight.Audio;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
+using Sharplight.Speech;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Threading;
 using Sharplight.Tasks;
@@ -142,10 +143,19 @@ internal sealed class EngineLoadedModel : IEngineModel
     /// each recognition is a greedy chat request with the image and the task's prompt on the model's batching engine (<see cref="EngineChatTextRecognizer"/>),
     /// so it needs no session or vision encoder beside the engine's.
     /// </summary>
-    /// <exception cref="NotSupportedException">Any other client type, or a model without recognition tasks or vision tower.</exception>
+    /// <remarks>
+    /// A chat model that hears recordings and speaks in its own voice (<see cref="ModelCapabilities.SpeechConversation"/>: Qwen2.5-Omni, #1193) hands out its
+    /// turn-based <see cref="ISpeechConversation"/> (<see cref="ChatSpeechConversation"/>) over the same engine: one per loaded instance, so conversations take turns.
+    /// </remarks>
+    /// <exception cref="NotSupportedException">Any other client type, or a model without recognition tasks or vision tower, or without audio input and a voice of its own.</exception>
     public async Task<TaskClientLease<TClient>> AcquireClientAsync<TClient>(CancellationToken cancellationToken)
         where TClient : class, ITaskClient
     {
+        if (typeof(TClient) == typeof(ISpeechConversation))
+        {
+            return await AcquireConversationAsync<TClient>(cancellationToken).ConfigureAwait(false);
+        }
+
         if (typeof(TClient) != typeof(ITextRecognizer) || _countTokens is not null && !Capabilities.HasFlag(ModelCapabilities.TextRecognition))
         {
             throw new NotSupportedException($"{Id} (a chat model) has no {typeof(TClient).Name}.");
@@ -164,6 +174,29 @@ internal sealed class EngineLoadedModel : IEngineModel
 
             ITextRecognizer recognizer = new EngineChatTextRecognizer(instance.Service, tasks, TaskClientMetadata.For(definition));
             return new TaskClientLease<TClient>((TClient)recognizer, lease);
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+    }
+
+    private async Task<TaskClientLease<TClient>> AcquireConversationAsync<TClient>(CancellationToken cancellationToken)
+        where TClient : class, ITaskClient
+    {
+        if (_countTokens is not null && !Capabilities.HasFlag(ModelCapabilities.SpeechConversation))
+        {
+            throw new NotSupportedException($"{Id} cannot hold a spoken conversation: it needs audio input and a voice of its own.");
+        }
+
+        var lease = await _host.AcquireAsync(Id, HostedModelKind.Chat, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var instance = lease.As<IChatModel>();
+            var metadata = instance.Model?.Definition is { } definition ? TaskClientMetadata.For(definition) : null;
+            ISpeechConversation conversation = ChatSpeechConversation.For(instance.Service, metadata);
+            return new TaskClientLease<TClient>((TClient)conversation, lease);
         }
         catch
         {
@@ -268,6 +301,11 @@ internal sealed class EngineLoadedModel : IEngineModel
         if (instance.Service.Options.SpeechOutput is not null)
         {
             capabilities |= ModelCapabilities.SpeechOutput;
+        }
+
+        if (ChatSpeechConversation.Supports(instance.Service))
+        {
+            capabilities |= ModelCapabilities.SpeechConversation;
         }
 
         if (instance.Model is { HasDraftHead: true })

@@ -1084,6 +1084,205 @@
               "sha256": "ac0e2c1189e055faa36eff361580e79c5bd6f8e76bffb4ce547f167d53e31a61"
             }
           ]
+        },
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": false,
+          "memoryBytes": 83091996476,
+          "companions": [],
+          "level": "partial",
+          "verification": "The publisher\u0027s own checkpoint, imported by the same Hugging Face importer as the verified variants of this model; this checkpoint\u0027s output was not compared with a reference itself (#1363, the model feed\u0027s source).",
+          "quality": "reference",
+          "qualityNote": "Qwen\u0027s original weights.",
+          "repository": "Qwen/Qwen3.6-35B-A3B",
+          "revision": "345d467b117d1fd5eda9b879a5988de9ae5f47a7",
+          "include": [],
+          "primary": "",
+          "files": [
+            {
+              "path": "chat_template.jinja",
+              "size": 7816,
+              "gitOid": "9f90096466ed430d886acc098258a558c2e4a5ed"
+            },
+            {
+              "path": "config.json",
+              "size": 3686,
+              "gitOid": "9c2aacf8e27267fadb4f6bf8209e7f3c26f5dd66"
+            },
+            {
+              "path": "configuration.json",
+              "size": 58,
+              "gitOid": "d24dba949ee1fe70cc810e4c4709a0bddf4e06ba"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 202,
+              "gitOid": "023756cfadf88e5bf69eefeee3e172f38c448d64"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 98383,
+              "gitOid": "bcdd53f055581197d686394d21f43251d800b7ab"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 390,
+              "gitOid": "2ea84a437d448ff71b08df68fdd949d5cc4ebb64"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 12807982,
+              "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 9983,
+              "gitOid": "189a6d97a891b48ec3008ad6e02b50836373b285"
+            },
+            {
+              "path": "video_preprocessor_config.json",
+              "size": 385,
+              "gitOid": "3ba673a5ad7d4d13f54155ecd38b2a94a6dac8fe"
+            },
+            {
+              "path": "vocab.json",
+              "size": 6722759,
+              "gitOid": "0aa0ce0658d60ac4a5d609f4eadb0e8e43514176"
+            },
+            {
+              "path": "model-00001-of-00026.safetensors",
+              "size": 3996199712,
+              "sha256": "adee7bcb930aed22e0677e58d4873b48dadb1ed8001cb5c6a0487286eadb3478"
+            },
+            {
+              "path": "model-00002-of-00026.safetensors",
+              "size": 1284907696,
+              "sha256": "88f2dfd2b9e73e4b70be533dbf61bcfa3c9a0003758900fcbc9d9b96f5751d4b"
+            },
+            {
+              "path": "model-00003-of-00026.safetensors",
+              "size": 3357898360,
+              "sha256": "8f7d72178d3f4431864978e5bcfa4c6cb1c204bc00590644d90bb19d6d522eeb"
+            },
+            {
+              "path": "model-00004-of-00026.safetensors",
+              "size": 3370808712,
+              "sha256": "12d7db38689ba3c8af74b23ef8523eca41e0cd95db870583d0663a3ee8a6bd60"
+            },
+            {
+              "path": "model-00005-of-00026.safetensors",
+              "size": 3357898360,
+              "sha256": "a836047305d0f7a7b50f0815d09d5c03ec03d59ec2c763fcdc4bf7e9936bf902"
+            },
+            {
+              "path": "model-00006-of-00026.safetensors",
+              "size": 3959424904,
+              "sha256": "c9080d718e9c5f9e337443225aa417d4c24d00ae7995d76ee3f1cc296b557d15"
+            },
+            {
+              "path": "model-00007-of-00026.safetensors",
+              "size": 1096788232,
+              "sha256": "e8c05e23131b1dd45a455ec38cfac7db14667358268623c3938d00cf3e959a68"
+            },
+            {
+              "path": "model-00008-of-00026.safetensors",
+              "size": 3946842008,
+              "sha256": "4b6a6d495053089f4a80e7cbc82e848fba44e2c0c60122233d8fdff79fa7b296"
+            },
+            {
+              "path": "model-00009-of-00026.safetensors",
+              "size": 1096460848,
+              "sha256": "a31a954bb72d1c714e751bf0aabf2ff533f5a509693ebf7dd22ad6e90be46f67"
+            },
+            {
+              "path": "model-00010-of-00026.safetensors",
+              "size": 3946841992,
+              "sha256": "246560e66570fe746653b8443e245dc334c9b8b831ea43d2d9f1b7d98623994e"
+            },
+            {
+              "path": "model-00011-of-00026.safetensors",
+              "size": 1096460752,
+              "sha256": "7180392817fe3ecb3a27a1da43b7ff22c1a94806bac49975f9f122c3126df675"
+            },
+            {
+              "path": "model-00012-of-00026.safetensors",
+              "size": 3409971080,
+              "sha256": "043fb525f6625c2f2acb75e65a9959ee3fa7b6e3fdd2034b5cfe1859b01d3cfb"
+            },
+            {
+              "path": "model-00013-of-00026.safetensors",
+              "size": 1633331664,
+              "sha256": "33a20fb20a21379bf43c84a43105f9c0cc35bd50d740b1c302dcbe4b700f5425"
+            },
+            {
+              "path": "model-00014-of-00026.safetensors",
+              "size": 3422553872,
+              "sha256": "be823e33c5cb6120ad3769d081f34a2449dc2358041fca7c29d636c1ba19130d"
+            },
+            {
+              "path": "model-00015-of-00026.safetensors",
+              "size": 1633659224,
+              "sha256": "a89d547c6f9d0b535ee5ea2f2478f163089539f3f0dd330cb23d278a19d76123"
+            },
+            {
+              "path": "model-00016-of-00026.safetensors",
+              "size": 3946842136,
+              "sha256": "69fc3ae0316482288afdcdd0b9eb7d626703ae26f7567e89aa3fc8d1ffd4ff5b"
+            },
+            {
+              "path": "model-00017-of-00026.safetensors",
+              "size": 1096460608,
+              "sha256": "e356e3943cf3852b76bb8992e674f3256013e27d54b78e8250514151cdc29637"
+            },
+            {
+              "path": "model-00018-of-00026.safetensors",
+              "size": 3946841992,
+              "sha256": "9e5e63fd1cc7d6848330c1fa363dfcb661bbc2ac87e672d0e28b71c9cb7f3c7f"
+            },
+            {
+              "path": "model-00019-of-00026.safetensors",
+              "size": 1096460808,
+              "sha256": "708644ad34f1de727bf484f396944d8ec628645d52c183e9a992e65671685e21"
+            },
+            {
+              "path": "model-00020-of-00026.safetensors",
+              "size": 3409971072,
+              "sha256": "ca083a1d1aa64f8e8a785998f543a43374f13436dc85d396eee4e72c7a84e1ae"
+            },
+            {
+              "path": "model-00021-of-00026.safetensors",
+              "size": 1633331744,
+              "sha256": "ada4ae48f3d48fe01b4c53f2f82bce25e798a9631fd33959c881156fef2ccbce"
+            },
+            {
+              "path": "model-00022-of-00026.safetensors",
+              "size": 3370808752,
+              "sha256": "def207fb42d7db31efb512755557763c23233c6e4d4c433027cb5102a7bce2f7"
+            },
+            {
+              "path": "model-00023-of-00026.safetensors",
+              "size": 3357898392,
+              "sha256": "864d52ca7768a36f514069222e8de8626264ae124097ba8fcce5b5da2c6e2ed7"
+            },
+            {
+              "path": "model-00024-of-00026.safetensors",
+              "size": 3370808752,
+              "sha256": "391acd27420cdce5935ff18152423c70620d19dac3c39a5ef1a81d369f82d737"
+            },
+            {
+              "path": "model-00025-of-00026.safetensors",
+              "size": 3832888256,
+              "sha256": "778e7f76602f05042b69ba7f3ec91f1fdffef390540b16074041c258fb81d154"
+            },
+            {
+              "path": "model-00026-of-00026.safetensors",
+              "size": 2231416848,
+              "sha256": "1a97404220077ed3d4182e10385b152004cab608377f50cec9f54a6b8d28b613"
+            }
+          ]
         }
       ],
       "companions": [],
@@ -3076,6 +3275,90 @@
       ]
     },
     {
+      "id": "gemma-4-e4b-it",
+      "name": "Gemma 4 E4B-it",
+      "kind": "text-generation",
+      "family": "Gemma 4",
+      "architecture": "gemma4",
+      "level": "partial",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Google",
+        "countryOfOrigin": "US",
+        "url": "https://ai.google.dev"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 18794138450,
+          "companions": [],
+          "quality": "reference",
+          "qualityNote": "Google\u0027s original weights.",
+          "repository": "google/gemma-4-E4B-it",
+          "revision": "4ecc2ba63bcac23ba4a767fc87025b1450f84c9c",
+          "include": [],
+          "primary": "",
+          "files": [
+            {
+              "path": "chat_template.jinja",
+              "size": 18569,
+              "gitOid": "fbe3b59b625cd1b8850ea592d4203df6ec04684b"
+            },
+            {
+              "path": "config.json",
+              "size": 5145,
+              "gitOid": "d68960fdcce766f2bfe41436325a8a483a74d125"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 208,
+              "gitOid": "e605bb4523b1462ea9d9a3810b9e3ecf7ab7b1f6"
+            },
+            {
+              "path": "processor_config.json",
+              "size": 1689,
+              "gitOid": "5465974d23e1eca2c46c2809b26c997946ce0d90"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 32156428,
+              "sha256": "91d9cf86906f78e197021fda88214d448e5c120665d0243a8e776e046986c6bc"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 3082,
+              "gitOid": "6068e357379d36f823c377e30efb101fa2c67fe4"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 15992595884,
+              "sha256": "cfbd3d2f1cd71bd471c37fe2bf8546d5028d41e5736f64e1ca6c6b8893125503"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "referencePrecision": "BF16",
+      "verification": {
+        "reference": "llama.cpp, transformers",
+        "summary": "Not compared on this checkpoint: the Gemma 4 architecture and importer are verified on the E2B and 12B checkpoints (ids identical to transformers) and on this model\u0027s QAT Q4_0 GGUF (gemma-4-e4b-it-qat)",
+        "providers": [
+          "CPU",
+          "Vulkan"
+        ],
+        "date": "2026-12-04",
+        "tests": []
+      },
+      "notes": "Official BF16 checkpoint of Gemma 4 E4B (#1363, the model feed\u0027s source); partial until its output is compared with transformers.",
+      "doc": []
+    },
+    {
       "id": "gemma-4-e4b-it-qat",
       "name": "Gemma 4 E4B-it (QAT q4_0)",
       "kind": "text-generation",
@@ -3232,6 +3515,70 @@
               "path": "gemma-4-26B-A4B-it-UD-Q4_K_XL.gguf",
               "size": 17010980576,
               "sha256": "ef728c8e0c337fd1067b947af006e38a9ef2419e56feced4fd29b4bf0636e30c"
+            }
+          ]
+        },
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": false,
+          "memoryBytes": 59756464587,
+          "companions": [],
+          "level": "partial",
+          "verification": "The publisher\u0027s own checkpoint, imported by the same Hugging Face importer as the verified variants of this model; this checkpoint\u0027s output was not compared with a reference itself (#1363, the model feed\u0027s source).",
+          "quality": "reference",
+          "qualityNote": "Google\u0027s original weights.",
+          "repository": "google/gemma-4-26B-A4B-it",
+          "revision": "4d7ae4984b7db7de8f8457170b3f1a419ee76d52",
+          "include": [],
+          "primary": "",
+          "files": [
+            {
+              "path": "chat_template.jinja",
+              "size": 18683,
+              "gitOid": "4741bf6e4132ba23a5537f9d6e74e9a6d613d7cd"
+            },
+            {
+              "path": "config.json",
+              "size": 3815,
+              "gitOid": "f42adcca257bb0865c506947671e7d0af52ac9c4"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 208,
+              "gitOid": "e605bb4523b1462ea9d9a3810b9e3ecf7ab7b1f6"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 103196,
+              "gitOid": "889ab10e12aca96c43c9804a041fb1780de1e5ca"
+            },
+            {
+              "path": "processor_config.json",
+              "size": 1689,
+              "gitOid": "5465974d23e1eca2c46c2809b26c997946ce0d90"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 32169626,
+              "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 3082,
+              "gitOid": "6068e357379d36f823c377e30efb101fa2c67fe4"
+            },
+            {
+              "path": "model-00001-of-00002.safetensors",
+              "size": 49907246508,
+              "sha256": "1127684971bbca40465435a5cad69d67ad603bf5e61c6dfd5561fae4a3bcfdb3"
+            },
+            {
+              "path": "model-00002-of-00002.safetensors",
+              "size": 1704763408,
+              "sha256": "aab47033e1e8a492ef8e581efae1cf36478d0433567e7729b3c1728bc8970db7"
             }
           ]
         }
@@ -9521,6 +9868,160 @@
               "sha256": "ddff1d6665a2b39f2612fce0ef955e2436724c565bfbcbc127c7ffd078b698ff"
             }
           ]
+        },
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": false,
+          "memoryBytes": 64300110976,
+          "companions": [],
+          "level": "partial",
+          "verification": "The publisher\u0027s own checkpoint, imported by the same Hugging Face importer as the verified variants of this model; this checkpoint\u0027s output was not compared with a reference itself (#1363, the model feed\u0027s source).",
+          "quality": "reference",
+          "qualityNote": "Qwen\u0027s original weights.",
+          "repository": "Qwen/Qwen3.8-27B",
+          "revision": "37561816e66b5b9153b1b64c10968c18c1e6f4a0",
+          "include": [],
+          "primary": "",
+          "files": [
+            {
+              "path": "chat_template.jinja",
+              "size": 9004,
+              "gitOid": "9bd39df8984ba783a0b32cf2ebcd2117136e79ff"
+            },
+            {
+              "path": "config.json",
+              "size": 4312,
+              "gitOid": "706cebd746c4b6f2b1d1f892630867acfdfd3df8"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 202,
+              "gitOid": "023756cfadf88e5bf69eefeee3e172f38c448d64"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 112216,
+              "gitOid": "da35e3c564457dface7d138f0b6cac284ff8958c"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 390,
+              "gitOid": "2ea84a437d448ff71b08df68fdd949d5cc4ebb64"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 12809320,
+              "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 9984,
+              "gitOid": "35b5ec3afea617e41060511a1e5b49946e0a2a76"
+            },
+            {
+              "path": "video_preprocessor_config.json",
+              "size": 385,
+              "gitOid": "3ba673a5ad7d4d13f54155ecd38b2a94a6dac8fe"
+            },
+            {
+              "path": "vocab.json",
+              "size": 6722759,
+              "gitOid": "0aa0ce0658d60ac4a5d609f4eadb0e8e43514176"
+            },
+            {
+              "path": "model-00001-of-00018.safetensors",
+              "size": 3966730552,
+              "sha256": "ba0ce20aae489ad196733da5064bcdf159a1fe84f53336648196e1ebb7751b1c"
+            },
+            {
+              "path": "model-00002-of-00018.safetensors",
+              "size": 3043080328,
+              "sha256": "06a148c01bfbe3faa14a5f184a7ff29a706f7ae1c8b2705d2058e26d17a001fb"
+            },
+            {
+              "path": "model-00003-of-00018.safetensors",
+              "size": 2542796952,
+              "sha256": "2e1bf62cbcd406eaa64b60d10353e1f0ef4039d0976e56f05cabe953454f9968"
+            },
+            {
+              "path": "model-00004-of-00018.safetensors",
+              "size": 3988973152,
+              "sha256": "511e34063187882659753c4d93f3859f93c019fd438d8813071921c81d9a3f1a"
+            },
+            {
+              "path": "model-00005-of-00018.safetensors",
+              "size": 2099339864,
+              "sha256": "635cb53446dc74f219740fc59e18b774f877b803b9722e289ca62575a6efa701"
+            },
+            {
+              "path": "model-00006-of-00018.safetensors",
+              "size": 3979553696,
+              "sha256": "0bc5214fac607f0e6cc92eec3789d4b8559410ef9fce66621ba8158e8410dae0"
+            },
+            {
+              "path": "model-00007-of-00018.safetensors",
+              "size": 2108759344,
+              "sha256": "80b0c49033e9a0d5762562aa12f4acdb7f54da586f3d0110f28c48d91cf07892"
+            },
+            {
+              "path": "model-00008-of-00018.safetensors",
+              "size": 3979553696,
+              "sha256": "7192c5b66185d3592927daabee1cc19e6f6e0ce75988ee20e824b624765fda79"
+            },
+            {
+              "path": "model-00009-of-00018.safetensors",
+              "size": 2108759344,
+              "sha256": "af3c48cc37af44f3db6ae0579baf019180d48d9c527caa0a1f03ff85813a56d8"
+            },
+            {
+              "path": "model-00010-of-00018.safetensors",
+              "size": 3979553696,
+              "sha256": "163490a76f3bea3a40855b7efc04ce6d27afaf1a34f0bbde495b9491f76457c9"
+            },
+            {
+              "path": "model-00011-of-00018.safetensors",
+              "size": 2108759344,
+              "sha256": "5f3ae1b948aeee39da77aec558e8236cd65fe4d7cb7686a76bb007acc563c6d8"
+            },
+            {
+              "path": "model-00012-of-00018.safetensors",
+              "size": 3979553696,
+              "sha256": "a3de1c7114677a8f5ac5c4892c90e8238ea5c1e2038c80e757dfc87c3902ca55"
+            },
+            {
+              "path": "model-00013-of-00018.safetensors",
+              "size": 2108759344,
+              "sha256": "06ab79a41f74c9c5cb734816feb0c7fc364104b227165ee7391231e1155aa02a"
+            },
+            {
+              "path": "model-00014-of-00018.safetensors",
+              "size": 3979553696,
+              "sha256": "4138ed94603065ba884bbcadedb04d7718bb40117e85e6f5c6fc5b9c05b7a85b"
+            },
+            {
+              "path": "model-00015-of-00018.safetensors",
+              "size": 2108759344,
+              "sha256": "69224e27b9de4e7dbf6fc936c6eaae08447bda3b80a6c31a871ab451173afd22"
+            },
+            {
+              "path": "model-00016-of-00018.safetensors",
+              "size": 3979564040,
+              "sha256": "73cb9a1089fb6155cb648609478d6633be8a5c7d9ca5a05bc8925ce8a553cefe"
+            },
+            {
+              "path": "model-00017-of-00018.safetensors",
+              "size": 2108759344,
+              "sha256": "beb51f01056142ac4984bd800507b0dd0fd18de57f8e9ef6ea41d1a3598983a8"
+            },
+            {
+              "path": "model-00018-of-00018.safetensors",
+              "size": 3392197344,
+              "sha256": "1d3479509e21494658f9b64d317f5ea8e55c4025d28c702d6c4d0b356ce8ea06"
+            }
+          ]
         }
       ],
       "companions": [],
@@ -10672,6 +11173,34 @@
               "sha256": "8c2b72eb5861304fcfd5e82f1eddd6efa4115737f4239fd216a028a8852413ef"
             }
           ]
+        },
+        {
+          "id": "q4-k-m-gguf",
+          "label": "Q4_K_M GGUF",
+          "format": "gguf",
+          "quantization": "Q4_K_M",
+          "recommended": false,
+          "memoryBytes": 3839456777,
+          "companions": [
+            "mmproj"
+          ],
+          "level": "partial",
+          "verification": "Mistral\u0027s own GGUF of the verified Q8_0\u0027s model, same importer and projector; this file was not compared with llama.cpp itself (#1363).",
+          "quality": "good",
+          "qualityNote": "Mistral\u0027s 4-bit file.",
+          "repository": "mistralai/Ministral-3-3B-Instruct-2512-GGUF",
+          "revision": "eb599d408350ea2bb60452cb86be7c7b2fc28227",
+          "include": [
+            "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf"
+          ],
+          "primary": "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
+          "files": [
+            {
+              "path": "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
+              "size": 2147023008,
+              "sha256": "9ed150d4367e68df0ac8e1540f6ddc65b42d0ee26378329d1ecbca60f93fc5f8"
+            }
+          ]
         }
       ],
       "companions": [
@@ -10719,6 +11248,222 @@
           }
         }
       ]
+    },
+    {
+      "id": "ministral-3-8b-instruct",
+      "name": "Ministral 3 8B Instruct",
+      "kind": "text-generation",
+      "family": "Mistral",
+      "architecture": "mistral3",
+      "level": "partial",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Mistral AI",
+        "countryOfOrigin": "FR",
+        "url": "https://mistral.ai"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "q4-k-m-gguf",
+          "label": "Q4_K_M GGUF",
+          "format": "gguf",
+          "quantization": "Q4_K_M",
+          "recommended": true,
+          "memoryBytes": 7368427516,
+          "companions": [
+            "mmproj"
+          ],
+          "quality": "good",
+          "qualityNote": "Mistral\u0027s 4-bit file.",
+          "repository": "mistralai/Ministral-3-8B-Instruct-2512-GGUF",
+          "revision": "0102285ad796bd99af90f58de616092e5630e970",
+          "include": [
+            "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf"
+          ],
+          "primary": "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf",
+          "files": [
+            {
+              "path": "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf",
+              "size": 5198911904,
+              "sha256": "33e7a72cf5e6e2cfc2f2847075acc013d68bba023e35310cef86b5cf8fdca761"
+            }
+          ]
+        },
+        {
+          "id": "q8-0-gguf",
+          "label": "Q8_0 GGUF",
+          "format": "gguf",
+          "quantization": "Q8_0",
+          "recommended": false,
+          "memoryBytes": 11773480547,
+          "companions": [
+            "mmproj"
+          ],
+          "quality": "near-lossless",
+          "qualityNote": "Mistral\u0027s 8-bit file.",
+          "repository": "mistralai/Ministral-3-8B-Instruct-2512-GGUF",
+          "revision": "0102285ad796bd99af90f58de616092e5630e970",
+          "include": [
+            "Ministral-3-8B-Instruct-2512-Q8_0.gguf"
+          ],
+          "primary": "Ministral-3-8B-Instruct-2512-Q8_0.gguf",
+          "files": [
+            {
+              "path": "Ministral-3-8B-Instruct-2512-Q8_0.gguf",
+              "size": 9029392800,
+              "sha256": "bd0ca58473b64618df4d08c1410cc25c910ca84e647833ebaf099e0fc0523b45"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "Vision projector (BF16)",
+          "repository": "mistralai/Ministral-3-8B-Instruct-2512-GGUF",
+          "revision": "0102285ad796bd99af90f58de616092e5630e970",
+          "include": [
+            "Ministral-3-8B-Instruct-2512-BF16-mmproj.gguf"
+          ],
+          "primary": "Ministral-3-8B-Instruct-2512-BF16-mmproj.gguf",
+          "files": [
+            {
+              "path": "Ministral-3-8B-Instruct-2512-BF16-mmproj.gguf",
+              "size": 858283168,
+              "sha256": "e799380f596d152ff4026a72d409ecc89c96cd437676804bc3f2ab3bd6b486ec"
+            }
+          ]
+        }
+      ],
+      "referencePrecision": "BF16",
+      "verification": {
+        "reference": "llama.cpp, transformers",
+        "summary": "Not compared on this size: the Ministral 3 architecture, importer and pixtral projector are verified on Ministral 3 3B Instruct (Mistral\u0027s GGUF, 64 greedy tokens identical to llama-mtmd-cli)",
+        "providers": [
+          "CPU",
+          "Vulkan"
+        ],
+        "date": "2026-12-04",
+        "tests": []
+      },
+      "notes": "Mistral\u0027s official GGUF files of Ministral 3 8B (#1363, the model feed\u0027s source); partial until compared with llama.cpp.",
+      "doc": []
+    },
+    {
+      "id": "ministral-3-14b-instruct",
+      "name": "Ministral 3 14B Instruct",
+      "kind": "text-generation",
+      "family": "Mistral",
+      "architecture": "mistral3",
+      "level": "partial",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Mistral AI",
+        "countryOfOrigin": "FR",
+        "url": "https://mistral.ai"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "q4-k-m-gguf",
+          "label": "Q4_K_M GGUF",
+          "format": "gguf",
+          "quantization": "Q4_K_M",
+          "recommended": true,
+          "memoryBytes": 10889332763,
+          "companions": [
+            "mmproj"
+          ],
+          "quality": "good",
+          "qualityNote": "Mistral\u0027s 4-bit file.",
+          "repository": "mistralai/Ministral-3-14B-Instruct-2512-GGUF",
+          "revision": "74fac473c43357d7fb2671713608183cc72496d0",
+          "include": [
+            "Ministral-3-14B-Instruct-2512-Q4_K_M.gguf"
+          ],
+          "primary": "Ministral-3-14B-Instruct-2512-Q4_K_M.gguf",
+          "files": [
+            {
+              "path": "Ministral-3-14B-Instruct-2512-Q4_K_M.gguf",
+              "size": 8239593024,
+              "sha256": "824e0f3373e69b84f2cae46fdcb9bd1ebc6ab3bfc7acc125d818b7b8178cc613"
+            }
+          ]
+        },
+        {
+          "id": "q8-0-gguf",
+          "label": "Q8_0 GGUF",
+          "format": "gguf",
+          "quantization": "Q8_0",
+          "recommended": false,
+          "memoryBytes": 17927612443,
+          "companions": [
+            "mmproj"
+          ],
+          "quality": "near-lossless",
+          "qualityNote": "Mistral\u0027s 8-bit file.",
+          "repository": "mistralai/Ministral-3-14B-Instruct-2512-GGUF",
+          "revision": "74fac473c43357d7fb2671713608183cc72496d0",
+          "include": [
+            "Ministral-3-14B-Instruct-2512-Q8_0.gguf"
+          ],
+          "primary": "Ministral-3-14B-Instruct-2512-Q8_0.gguf",
+          "files": [
+            {
+              "path": "Ministral-3-14B-Instruct-2512-Q8_0.gguf",
+              "size": 14359836224,
+              "sha256": "8122acc8df446039d41dd9650dabb024d3c6b8dae6eff336d28ac2bddd3bbc13"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "mmproj",
+          "role": "mmproj",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "Vision projector (BF16)",
+          "repository": "mistralai/Ministral-3-14B-Instruct-2512-GGUF",
+          "revision": "74fac473c43357d7fb2671713608183cc72496d0",
+          "include": [
+            "Ministral-3-14B-Instruct-2512-BF16-mmproj.gguf"
+          ],
+          "primary": "Ministral-3-14B-Instruct-2512-BF16-mmproj.gguf",
+          "files": [
+            {
+              "path": "Ministral-3-14B-Instruct-2512-BF16-mmproj.gguf",
+              "size": 879258784,
+              "sha256": "ab7616148b7081030fd38e410c9213ce8346a8b0588291c8ca279058e78cfae7"
+            }
+          ]
+        }
+      ],
+      "referencePrecision": "BF16",
+      "verification": {
+        "reference": "llama.cpp, transformers",
+        "summary": "Not compared on this size: the Ministral 3 architecture, importer and pixtral projector are verified on Ministral 3 3B Instruct (Mistral\u0027s GGUF, 64 greedy tokens identical to llama-mtmd-cli)",
+        "providers": [
+          "CPU",
+          "Vulkan"
+        ],
+        "date": "2026-12-04",
+        "tests": []
+      },
+      "notes": "Mistral\u0027s official GGUF files of Ministral 3 14B (#1363, the model feed\u0027s source); partial until compared with llama.cpp.",
+      "doc": []
     },
     {
       "id": "pixtral-12b",
@@ -33467,6 +34212,70 @@
               "path": "gemma-4-31B-it-Q8_0.gguf",
               "size": 32635677632,
               "sha256": "d5808e5874e660a85ab45b2da00c9e3b4a003621249a333772232d1a703e4d67"
+            }
+          ]
+        },
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": false,
+          "memoryBytes": 72330942169,
+          "companions": [],
+          "level": "partial",
+          "verification": "The publisher\u0027s own checkpoint, imported by the same Hugging Face importer as the verified variants of this model; this checkpoint\u0027s output was not compared with a reference itself (#1363, the model feed\u0027s source).",
+          "quality": "reference",
+          "qualityNote": "Google\u0027s original weights.",
+          "repository": "google/gemma-4-31B-it",
+          "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475",
+          "include": [],
+          "primary": "",
+          "files": [
+            {
+              "path": "chat_template.jinja",
+              "size": 18683,
+              "gitOid": "4741bf6e4132ba23a5537f9d6e74e9a6d613d7cd"
+            },
+            {
+              "path": "config.json",
+              "size": 4621,
+              "gitOid": "5f291aa9973fbb38982f9bade924989edc7b895d"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 208,
+              "gitOid": "e605bb4523b1462ea9d9a3810b9e3ecf7ab7b1f6"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 120246,
+              "gitOid": "17fcef4a0ceb639c8ad4e2f7719f70aaff7de63b"
+            },
+            {
+              "path": "processor_config.json",
+              "size": 1689,
+              "gitOid": "5465974d23e1eca2c46c2809b26c997946ce0d90"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 32169626,
+              "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 3082,
+              "gitOid": "6068e357379d36f823c377e30efb101fa2c67fe4"
+            },
+            {
+              "path": "model-00001-of-00002.safetensors",
+              "size": 49784788364,
+              "sha256": "eeef8791537bc04f110967c513149e037d2a9ae97d49add7291ebfa62806bbfa"
+            },
+            {
+              "path": "model-00002-of-00002.safetensors",
+              "size": 12761549884,
+              "sha256": "018912220f559f7025d60333e0996183cd538aa77ad6f4988a89ce47be681f10"
             }
           ]
         }

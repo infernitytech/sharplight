@@ -13,11 +13,89 @@ installable form:
 | Verified catalog (source) | Feed (product) |
 |---|---|
 | upstream files (GGUF, safetensors, ...) at a pinned commit | the converted `.slm`; hosts never convert |
-| entry + variant + companions | one self-contained package per variant; companions (projector, encoders, VAE, vocoder) merged into the `.slm` exactly as `ModelPuller.PullAsync(CatalogInstallPlan)` does |
+| entry + variant + companions | one self-contained package per feed variant (`tools/model-feed/feed-models.json`, "Feed models" below); companions (projector, encoders, VAE, vocoder) merged into the `.slm` exactly as `ModelPuller.PullAsync(CatalogInstallPlan)` does, optionally re-quantized by Sharplight |
 | `updated` date | a semantic version per package; published versions are immutable |
 | no signatures | signed manifests and a signed index |
 
-Only entries with level `verified` or `partial` and at least one variant become packages.
+Only variants of entries with level `verified` or `partial` can be sources, and only what the feed definition lists is published.
+
+## Feed models
+
+`tools/model-feed/feed-models.json` (#1363) says what the official feed publishes. Ids are logical and never name the upstream file
+format: a **model** (`gemma4-e4b`, `qwen3.8-27b`, `whisper-large-v3-turbo`) is the package group, a **variant** is the quantization
+(`q4-k-m`, `q8-0`, `bf16`, `qat-q4-0`), and the package id is `<model>.<variant>` (`gemma4-e4b.q4-k-m`).
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "models": [
+    {
+      "id": "gemma4-e4b",                  // [a-z0-9.-], no format name (gguf, safetensors, whispercpp, onnx, ... are rejected)
+      "entry": "gemma-4-e4b-it",           // catalog entry: license, publisher, name, verification
+      "source": "bf16-safetensors",        // catalog variant the variants are built from (the publisher's own checkpoint)
+      "reference": "BF16",                 // optional: what quality tiers refer to (default: the entry's referencePrecision, else the source's)
+      "variants": [
+        { "id": "q4-k-m", "quantize": "Q4_K_M", "recommended": true },   // converted, then re-quantized by Sharplight
+        { "id": "q8-0", "quantize": "Q8_0" },
+        { "id": "bf16" },                                                // the source's own weights
+        { "id": "qat-q4-0", "entry": "gemma-4-e4b-it-qat", "source": "q4-0-gguf", "label": "Q4_0 QAT" }   // another catalog source
+      ]
+    }
+  ]
+}
+```
+
+- Sources are the publishers' official checkpoints (google/, Qwen/, mistralai/, openai/; whisper.cpp's ggml conversions for
+  Whisper), and the publisher's own quantizations where it ships them (Google's QAT Q4_0, Qwen's FP8, Mistral's GGUFs).
+- `quantize` names a llama-quantize mix (`QuantizationMix`: `Q4_K_M`, `Q5_K_M`, `Q6_K`, `Q8_0`, ...): after conversion the package is
+  re-quantized with `PackageTools.Quantize` and the CPU requantizer (byte-identical to `llama-quantize` with the same rules,
+  docs/model-format.md `quantize`), without an importance matrix, so mixes that need one (IQ1 / IQ2, `Q2_K_S`) are rejected. The
+  manifest records the mix in `provenance.converter.options.quantize`; the variant's label and quantization are the mix name, its
+  quality tier follows the mix (8 bit near-lossless, 5-6 bit high, 4 bit good, 3 bit reduced), its memory figures come from the
+  package (the catalog's estimate is for the source), and its verification level is at most `partial`: the summary starts with
+  "Quantized by Sharplight to ..." and says that the quantized weights were not compared with the reference, until the variant's
+  `verified` note records a passed comparison ("Quality checks" below).
+- `verified` (with `quantize` only): the note of a passed quality check of the quantized weights against their source, e.g.
+  `"verified": "wikitext-2 test, 16 x 512 tokens: PPL 12.71 vs 12.52 (BF16), mean KL 0.031, top-1 92.4 %; llama.cpp b12774 Q4_K_M: PPL
+  12.73, KL 0.032."`. The manifest then keeps the source's verification level (`verified` when the catalog source is verified, otherwise
+  still `partial`) and its summary says "... compared with the source: <note>". Adding it changes only the manifest, so publishing it is a
+  PATCH version that reuses the package file.
+- Exactly one variant per model is `recommended`; `label`, `quality` and `qualityNote` override the derived values.
+- `feedtool build --model <model>` builds every variant of a model, `<model>:<variant>` (or the package id) one. Variants of one source
+  are built one after the other: the converted source stays in the store until the last of them (`--keep-source`, which the
+  workflow passes when the next variant has the same source), and the unquantized variant, which takes the store's copy, comes last.
+- The overlay (`feed-overlay.json`) is keyed by feed model and package ids.
+
+The feed of 2026-12-04 (#1363) replaced every earlier package (catalog-entry ids such as `qwen3-0.6b.q8-0-gguf`, all unlisted in both
+channels; installed copies keep working) with Gemma 4 E2B / E4B / 12B / 26B-A4B / 31B, Qwen3.8 27B, Qwen3.6 35B-A3B, Ministral 3
+3B / 8B / 14B, Whisper tiny / base / small (and their English-only models), large-v3, large-v3-turbo, Distil-Whisper large-v3.5, and
+Silero VAD (Whisper's dependency). Mistral Small 4, DeepSeek-V4.1-Flash and DeepSeek-V4.1 are not in it: their packages (240-510 GB)
+exceed the feed runner's disk, and DeepSeek-V4.1 is not public on the Hub.
+
+## Quality checks
+
+`tools/model-feed/quality/quality-check.py <model> --work <dir> --text wikitext2_test.txt [--llama <llama.cpp>] [--hf-python <python>]`
+(#1368) checks the variants Sharplight quantizes for one feed model: it builds them with `feedtool build --keep-source` (or takes
+packages from `--packages`, e.g. a `feedtool mirror`), uses the converted BF16 source as the reference and runs `bench/PplBench` on every
+package: perplexity on `--sequences` contexts of `--seq` tokens of the text (default 16 x 512, the second half of each scored, BOS first
+where the tokenizer adds one: llama-perplexity's scoring) and the KL divergence of the next-token distributions against the BF16 package
+(`PplBench --compare --seq --score-from`: mean, median, 99 %, top-1 agreement). With `--llama` it makes the same mixes with llama.cpp from
+the same checkpoint (`convert_hf_to_gguf.py --outtype bf16`, `llama-quantize`, `llama-perplexity --kl-divergence`); with `--hf-python`
+it compares the BF16 package with transformers (`tools/model-feed/quality/hf_logits.py`: the token ids of the text and the logits of
+the same rows). It prints a markdown table and writes `<work>/<model>.json`.
+
+A variant passes, and gets its `verified` note in `feed-models.json`, when
+
+- its PPL and mean KL agree with llama.cpp's for the same mix on the same checkpoint (PPL within 1 %, mean KL within 10 % or 0.002):
+  the requantizer is byte-identical to llama-quantize, so a larger gap is a conversion or quantization bug, not quantization noise;
+- the BF16 package agrees with transformers (identical token ids, top-1 agreement of at least 99 %, mean KL below 1e-3 against
+  transformers in float32, or 5e-3 in bfloat16), which is also what moves a catalog `bf16-safetensors` variant from `partial` to
+  `verified` (catalog `level`, then `tools/catalog/Sharplight.CatalogTool -- docs`).
+
+The note gives the text, the numbers and the llama.cpp build; the results go to `docs/benchmarks/<issue>.md`. Sharplight's tied
+embedding / output table is one table at the output head's type, where llama.cpp's converter writes a separate `output.weight` at
+that type plus a `token_embd` at the mix's base type: llama.cpp's file of a tied model is larger (two tables), and Sharplight's
+embedding lookup is a little closer to BF16 (Q6_K instead of Q4_K in Q4_K_M). The first check (Qwen3-0.6B, [benchmarks/1368.md](benchmarks/1368.md)) matched llama.cpp to the third digit.
 
 ## Package
 
@@ -156,13 +234,12 @@ atomic from a reader's view: package objects first, package indexes and pages ne
 
 ## Model groups and variants
 
-A model is usually published in several variants (quantizations and formats): `qwen3.5-122b-a10b.ud-iq2-xxs-gguf`,
-`qwen3.5-122b-a10b.ud-q4-k-xl-gguf`, `qwen3.5-122b-a10b.fp8-safetensors`, ... Each variant is its own package (own versions,
+A model is usually published in several variants (quantizations): `qwen3.8-27b.q4-k-m`, `qwen3.8-27b.q8-0`, `qwen3.8-27b.fp8`, ... Each variant is its own package (own versions,
 own `.slm`); the **model group** ties them together so a host lists the model once and compares its variants against its hardware.
 The contract (additive to schema version 1; readers that do not know these fields ignore them):
 
-**Identity.** The group id is the verified-catalog entry id; the variant id is the catalog variant id; the package id is
-`<group.id>.<group.variant>`. `feedtool publish` rejects a manifest whose `group` does not name its package id that way, an unknown
+**Identity.** The group id is the feed model id; the variant id is the feed variant id ("Feed models"); the package id is
+`<group.id>.<group.variant>`. (Packages published before #1363 used the catalog entry and variant ids.) `feedtool publish` rejects a manifest whose `group` does not name its package id that way, an unknown
 `quality` tier, or `bitsPerWeight` outside (0, 64]. A package without `group` (published before groups existed) is grouped by its
 `provenance.catalogEntry` / `catalogVariant` when the package id is `<entry>.<variant>` (`PackageManifest.EffectiveGroup`); otherwise it
 is a model of its own whose group id is the package id.
@@ -171,12 +248,12 @@ is a model of its own whose group id is the package id.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `id` | string, required | model group id = catalog entry id (`[a-z0-9.-]`) |
+| `id` | string, required | model group id = feed model id (`[a-z0-9.-]`) |
 | `name` | string | model name, the same for every variant |
-| `variant` | string, required | variant id within the group = catalog variant id |
+| `variant` | string, required | variant id within the group = feed variant id |
 | `label` | string | what a user picks (`UD-Q4_K_XL GGUF + mmproj`) |
 | `format` | string | upstream format the package was converted from: `gguf`, `safetensors`, `onnx`, ... (the `.slm` itself is always the same format) |
-| `quantization` | string | upstream quantization name (`Q4_K_M`, `UD-IQ2_XXS`, `FP8`, `MXFP4`, `NVFP4`, `GPTQ-Int4`, `BF16`) |
+| `quantization` | string | quantization name (`Q4_K_M`, `UD-IQ2_XXS`, `FP8`, `MXFP4`, `NVFP4`, `GPTQ-Int4`, `BF16`): the mix Sharplight applied, else the upstream one |
 | `bitsPerWeight` | number | measured on the package: weight bytes x 8 / weight elements, 2 decimals (includes scales and the tensors kept in higher precision) |
 | `recommended` | bool | the variant a host offers first; at most one per group in a channel (`feedtool verify` reports more) |
 | `quality` | string | tier relative to `reference`, best first: `reference`, `near-lossless` (8-bit, FP8), `high` (5-6 bit), `good` (4 bit), `reduced` (3 bit), `low` (1-2 bit) |
@@ -340,11 +417,13 @@ foreach (var package in plan.Packages)
 feedtool keygen   --out keys/root                                     # root.key.json (offline) + root.pub.json
 feedtool keygen   --out keys/feed
 feedtool keyset   --feed out/ --root-key keys/root.key.json --feed-key keys/feed.pub.json [--revoke <kid>] [--version 2]
-feedtool plan     [--feed out/]                                       # variants without a package for their pinned revision
-feedtool build    --entry qwen3-0.6b [--variant q8-0-gguf] (--out staging/ | --work-dir work/) [--feed out/] [--store <model store>] [--keep-store]
+feedtool plan     [--feed out/]                                       # feed variants without a package for their pinned source revision
+feedtool list     [--model <model>[:<variant>] ...]                   # package id, model:variant, source, source bytes (build order)
+feedtool build    --model gemma4-e4b[:q4-k-m] ... (--out staging/ | --work-dir work/) [--feed out/] [--store <model store>] [--keep-store] [--keep-source]
 feedtool publish  staging/<id>-<version> ... --feed out/ --key keys/feed.key.json --channel unstable [--validity-days 30] [--move]
 feedtool promote  <id>[@<version>] ... --feed out/ --key keys/feed.key.json [--to stable] [--from unstable]   # no file copies
 feedtool yank|deprecate|unlist <id> <version> --feed out/ --key keys/feed.key.json --channel <channel> --reason ...
+feedtool unlist-packages <id>[@<version>] ... --feed out/ --key keys/feed.key.json --channel <channel>   # every listed version of an id
 feedtool reindex  --feed out/ --key keys/feed.key.json --channel <channel>   # new sequence and expiry, the overlay's current ratings
 feedtool verify   --feed <url|folder> --channel stable [--root keys/root.pub.json] [--files]   # default root: the official key
 feedtool mirror   --feed <url|folder> --channel stable [--root ...] --out bundle/ [--filter <id prefix>]   # once per channel
@@ -352,10 +431,12 @@ feedtool mirror   --feed <url|folder> --channel stable [--root ...] --out bundle
 
 (`dotnet run --project tools/model-feed/Sharplight.FeedTool -- <command>`.)
 
-- `build` downloads exactly the pinned files of the variant and its companions (checksums verified), converts them with companions
-  merged, opens the result, hashes and chunks it and writes `manifest.json` from the catalog entry (license, publisher, verification,
+All commands take `--catalog`, `--overlay` and `--models` (the feed definition) to use other files than the repository's.
+
+- `build` downloads exactly the pinned files of the variant's catalog source and its companions (checksums verified), converts them with
+  companions merged, re-quantizes when the variant names a mix, opens the result, hashes and chunks it and writes `manifest.json` from the catalog entry (license, publisher, verification,
   provenance) and the overlay `tools/model-feed/feed-overlay.json` (feed-only data: dependencies, summaries, languages, ratings, minimum host
-  version, listing state; `models` holds defaults for every variant of a catalog entry, `packages` per-package entries that override
+  version, listing state; `models` holds defaults for every variant of a feed model, `packages` per-package entries that override
   them field by field).
 - Versions are chosen by the tool against the stored versions of the feed (all channels): first build 1.0.0; another pinned revision `MAJOR`+1; the same pins rebuilt
   `MINOR`+1; the same package file with a different manifest (compared without version, file name, build time, converter and
@@ -365,7 +446,9 @@ feedtool mirror   --feed <url|folder> --channel stable [--root ...] --out bundle
   not built again. `promote <id>` then promotes the new latest version.
 - `build --work-dir` keeps the store (`<work-dir>/store`) and the staging root (`<work-dir>/staging`) on one volume. Unless
   `--keep-store` is given (or the model was in the store before), the converted package is moved, not copied, into the staging folder
-  and the model's store folder is removed after each entry, so a build needs disk for one entry's sources plus its package. When the
+  and the model's store folder is removed after each entry, so a build needs disk for one entry's sources plus its package (plus the
+  converted source while a quantized variant is written). `--keep-source` keeps a store copy the builder created (marked
+  `.feedtool-owned`) for the next variant of the same source, also in a later process; the next build without it removes it. When the
   feed already stores the exact package, the staging folder holds only the stored manifest: publishing it lists the version in a
   channel that misses it (a run interrupted after the package objects were stored) and reports it unchanged otherwise.
 - `publish` signs each manifest and the new index; published versions are immutable (publishing other content under an existing
@@ -384,23 +467,25 @@ same R2 secrets as `studio.yml`):
 
 ```json
 {
-  "entries": ["qwen3-0.6b:q8-0-gguf", "silero-vad-v5:onnx"],
+  "entries": ["gemma4-e4b", "whisper-tiny:f16"],
   "channel": "stable",
-  "promote": ["qwen3-0.6b.q8-0-gguf@1.0.0", "silero-vad-v5.onnx"],
+  "unlist": ["qwen3-0.6b.q8-0-gguf", "silero-vad-v5.onnx@1.0.0"],
+  "promote": ["gemma4-e4b.q4-k-m@1.0.0", "whisper-tiny.f16"],
   "validityDays": 30,
   "reason": "why this publication"
 }
 ```
 
-`entries` are `entry` or `entry:variant` ids of the verified catalog (default variant: the recommended one); they are built and
-published to `unstable`. `promote` lists package versions (`id@version`, or `id` for its latest version in unstable) to add to
+`entries` are feed models of `tools/model-feed/feed-models.json`: `model` (every variant), `model:variant` or the package id; they are
+built and published to `unstable`. `unlist` hides packages from both channels' listings (`id`: every listed version, `id@version`: one;
+in the small pass, before promotions): the versions stay stored and installable by exact version, so installed copies keep working. `promote` lists package versions (`id@version`, or `id` for its latest version in unstable) to add to
 `channel`, which is `stable` (promotions go from unstable to stable). With neither, the run only re-signs. Manual dispatch (inputs
 `entries`, `promote`, `validity_days`) and the schedule work once the workflow is on the default branch. A run:
 
 A run has three jobs, one publication at a time (concurrency group `model-feed`, never cancelled halfway):
 
 1. **plan** (ubuntu-latest, no secrets): reads the request, and `tools/model-feed/split-request.py` splits the entries by the size of
-   their pinned files in the catalog (variant plus companions): above the repository variable `MODEL_FEED_LARGE_BYTES` (default
+   their source's pinned files in the catalog (variant plus companions; a model is expanded to its variants): above the repository variable `MODEL_FEED_LARGE_BYTES` (default
    6 GB: the hosted runner has about 14 GB free and a build needs the sources plus the package, about twice that) or listed in
    `MODEL_FEED_LARGE_ENTRIES` (entry, entry:variant or package ids), an entry is large. Promotions of packages that the large pass
    builds go with it.
@@ -408,14 +493,14 @@ A run has three jobs, one publication at a time (concurrency group `model-feed`,
    `.github/workflows/model-feed-publish.yml` in the `studio-release` environment (the only place the signing key and R2 secrets
    come from). Each pass:
    1. fetches the published listings (no package files), writes a key set if the bucket has none;
-   2. per entry: builds it (`entry` or `entry:variant`; versions are chosen against the published feed, an identical package is not
+   2. per feed variant (in `feedtool list` order, keeping the converted source for the next variant of the same source): builds it (versions are chosen against the published feed, an identical package is not
       built again, a changed catalog kind, license or description republishes as the next patch version), publishes it into
       `unstable` in the local feed folder (the file is moved), uploads its objects to `models/packages/<id>/<version>/` (the package
       file first, then `manifest.json` and `manifest.sig`; `Cache-Control: public, max-age=31536000, immutable`;
       `tools/model-feed/upload-package.sh`) and deletes the local package file. An object that exists with the same content (package
       files carry their SHA-256 as object metadata `sha256`) is kept, so a rerun after an interruption resumes; one with other content
       fails the run (published objects are never replaced). A multipart upload becomes an object only when complete;
-   3. promotes the listed versions into `stable`, re-signs both channels' indexes (so every run refreshes both expiries) and verifies
+   3. unlists the `unlist` packages in both channels (small pass), promotes the listed versions into `stable`, re-signs both channels' indexes (so every run refreshes both expiries) and verifies
       both channels against the official public key;
    4. uploads per channel (`models/unstable/`, then `models/stable/`) the package indexes, catalog pages, `catalog/index.json`, `catalog/models.json`,
       `index.json` and `index.sig` (`no-cache`). Nothing is ever deleted.
@@ -427,8 +512,9 @@ A run has three jobs, one publication at a time (concurrency group `model-feed`,
    skipped with a warning and the small ones publish as usual. Without the token, an enabled but offline runner leaves the large pass
    queued (GitHub cancels it after 24 hours); the small pass is published before it either way.
 
-The first publication (`tools/model-feed/publish-request.json` as committed) builds the five first-feed packages into unstable and
-promotes all of them, so both channels list the same five packages.
+The first publication built five packages into unstable and promoted them. The request of #1363 builds the new feed (every model of
+`feed-models.json`), unlists the 57 earlier packages in both channels and promotes the variants up to about 6 GB (Whisper, Silero VAD,
+Ministral 3 3B, Gemma 4 E2B and E4B's 4-bit variants) to stable; the larger ones stay in unstable.
 
 Without the secret `MODEL_FEED_SIGNING_KEY` (or with incomplete R2 secrets) the workflow builds nothing and says so in a warning.
 

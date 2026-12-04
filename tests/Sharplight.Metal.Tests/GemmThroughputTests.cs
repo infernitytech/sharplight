@@ -30,6 +30,10 @@ public sealed class GemmThroughputTests(ITestOutputHelper output)
         { "q8_0", 10240, 2560, 2048 },
         { "q4_k", 2048, 2560, 2048 },   // E4B q
         { "q4_k", 2560, 2048, 2048 },   // E4B attn_out (#1317)
+        { "nvfp4", 10240, 2560, 2048 }, // E4B NVFP4 GGUF gate / up (#1369)
+        { "nvfp4", 2560, 10240, 2048 }, // E4B NVFP4 ffn_down
+        { "nvfp4", 2048, 2560, 2048 },
+        { "nvfp4_gs", 10240, 2560, 2048 }, // E4B NVFP4 safetensors (global scale per row) gate / up
         { "f16", 10240, 2560, 2048 },   // E4B gate / up shape without dequantization (#1317)
         { "f32", 256, 2560, 2048 },     // E4B per-layer-embedding gate (f32 weights, strict precision: split-f16 on tensor operations, #1318)
         { "f32", 2560, 256, 2048 },     // E4B per-layer-embedding projection
@@ -51,7 +55,7 @@ public sealed class GemmThroughputTests(ITestOutputHelper output)
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
         var provider = new MetalProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
-        var type = format switch { "q4_k" => DataType.Q4_K, "q6_k" => DataType.Q6_K, "q8_0" => DataType.Q8_0, "q4_0" => DataType.Q4_0, "f32" => DataType.F32, _ => DataType.F16 };
+        var type = format switch { "q4_k" => DataType.Q4_K, "q6_k" => DataType.Q6_K, "q8_0" => DataType.Q8_0, "q4_0" => DataType.Q4_0, "nvfp4" => DataType.NVFP4, "nvfp4_gs" => DataType.NVFP4_GS, "f32" => DataType.F32, _ => DataType.F16 };
         using var device = provider.OpenDevice(provider.GetDevices()[0]);
         var tg = new TG("gemm-bench");
         var x = tg.InF("x", TG.T, k);

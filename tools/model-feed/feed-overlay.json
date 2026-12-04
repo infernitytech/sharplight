@@ -1,89 +1,30 @@
 {
-  // Feed-only data by package id (docs/model-feed.md "Building a feed"): dependencies between packages, summaries, minimum server
-  // versions, languages, ratings and listing state. Everything else comes from catalog/verified-models.json.
+  // Feed-only data (docs/model-feed.md "Building a feed"): dependencies between packages, summaries, minimum server versions,
+  // languages, ratings and listing state. Keys are feed model ids and package ids of tools/model-feed/feed-models.json; everything else
+  // comes from catalog/verified-models.json.
   "schemaVersion": 1,
-  // Defaults for every variant package of a model, by catalog entry id; a package entry below overrides them field by field.
+  // Defaults for every variant package of a model, by feed model id; a package entry below overrides them field by field.
   "models": {
-    "qwen3-coder-next": {
-      "ratings": { "quality": 82, "speed": 3 },
-      "summary": "Coding agent model from Qwen (80B mixture of experts, 3B active) with tool calls and long context.",
-      "languages": ["en", "zh"]
-    },
-    "qwen3.8-flash-next": {
-      "ratings": { "quality": 95, "speed": 2 },
-      "summary": "Qwen's large sparse mixture-of-experts flagship with thinking and non-thinking modes and tool calls.",
-      "languages": ["en", "zh", "de", "fr", "es", "it", "pt", "ja", "ko", "ru"]
-    },
-    "qwen3.5-122b-a10b": {
-      "ratings": { "quality": 86, "speed": 2 },
-      "summary": "Qwen3.5 mixture of experts (122B, 10B active) with hybrid linear attention, reasoning, tool calls and image input.",
-      "languages": ["en", "zh", "de", "fr", "es", "it", "pt", "ja", "ko", "ru"]
-    },
-    "qwen3.8-27b": {
-      "ratings": { "quality": 80, "speed": 2 },
-      "summary": "Dense 27B Qwen model with hybrid linear attention, thinking and non-thinking modes and tool calls.",
-      "languages": ["en", "zh", "de", "fr", "es", "it", "pt", "ja", "ko", "ru"]
-    },
-    "gemma-4-31b-it": {
-      "ratings": { "quality": 78, "speed": 2 },
-      "summary": "Google's dense 31B Gemma 4 instruction model with image input (vision projector included).",
-      "languages": ["en", "de", "fr", "es", "it", "pt", "ja", "ko", "zh"]
-    },
-    "gpt-oss-120b": {
-      "ratings": { "quality": 80, "speed": 3 },
-      "summary": "OpenAI's open-weight 117B mixture of experts (5.1B active) with configurable reasoning effort and tool calls.",
-      "languages": ["en"]
-    },
-    "nvidia-nemotron-3.5-super-vl-120b-a12b-nvfp4": { "ratings": { "quality": 85, "speed": 2 } },
-    "nvidia-nemotron-3.5-bolt-74b-a9b-24gb": { "ratings": { "quality": 78, "speed": 3 } },
-    "nvidia-nemotron-3.5-bolt-e4b": { "ratings": { "quality": 50, "speed": 4 } },
-    "inkling-2-mini": { "ratings": { "quality": 72, "speed": 3 } },
-    "aion-1.0-instruct-2.3b": { "ratings": { "quality": 35, "speed": 4 } },
-    "embeddinggemma-2": { "ratings": { "quality": 65, "speed": 5 } },
-    "hs-rerank-1": { "ratings": { "quality": 60, "speed": 5 } },
-    "multilingual-reranker-small": { "ratings": { "quality": 60, "speed": 5 } },
-    "oruk-fourier-2b": { "ratings": { "quality": 90, "speed": 4 } },
-    "parakeet-ultra": { "ratings": { "quality": 85, "speed": 5 } },
-    "rumble-2-flash": { "ratings": { "quality": 75, "speed": 5 } },
-    "qwen3-tts-12hz-0.6b-base": { "ratings": { "quality": 75, "speed": 4 } },
-    "qwen3-tts-12hz-1.7b-base": { "ratings": { "quality": 85, "speed": 3 } },
-    "qwen3-tts-12hz-1.7b-voicedesign": { "ratings": { "quality": 85, "speed": 3 } },
-    "stable-diffusion-1.5": { "ratings": { "quality": 30, "speed": 4 } },
-    "sdxl-base-1.0": { "ratings": { "quality": 50, "speed": 3 } },
-    "sd-1.5-controlnet-canny": { "ratings": { "quality": 30, "speed": 4 } },
-    "sdxl-controlnet-canny-1.0": { "ratings": { "quality": 50, "speed": 3 } },
-    "seedvr2-3b": { "ratings": { "quality": 80, "speed": 2 } },
-    "seedvr2-7b": { "ratings": { "quality": 88, "speed": 1 } }
+    "gemma4-e2b": {"ratings": {"quality": 35, "speed": 5}, "summary": "Google's smallest Gemma 4 (effective 2B, per-layer embeddings) with image input, for phones and small GPUs.", "languages": ["en", "de", "fr", "es", "it", "pt", "ja", "ko", "zh"]},
+    "gemma4-e4b": {"ratings": {"quality": 48, "speed": 4}, "summary": "Google's Gemma 4 E4B (effective 4B) with image input; a strong small chat model for 8 GB GPUs.", "languages": ["en", "de", "fr", "es", "it", "pt", "ja", "ko", "zh"]},
+    "gemma4-12b": {"ratings": {"quality": 62, "speed": 3}, "summary": "Google's dense 12B Gemma 4 instruction model with image input.", "languages": ["en", "de", "fr", "es", "it", "pt", "ja", "ko", "zh"]},
+    "gemma4-26b-a4b": {"ratings": {"quality": 72, "speed": 4}, "summary": "Google's Gemma 4 mixture of experts (26B, 4B active) with image input: large-model quality at small-model speed.", "languages": ["en", "de", "fr", "es", "it", "pt", "ja", "ko", "zh"]},
+    "gemma4-31b": {"ratings": {"quality": 78, "speed": 2}, "summary": "Google's dense 31B Gemma 4 instruction model with image input.", "languages": ["en", "de", "fr", "es", "it", "pt", "ja", "ko", "zh"]},
+    "qwen3.8-27b": {"ratings": {"quality": 80, "speed": 2}, "summary": "Dense 27B Qwen model with hybrid linear attention, thinking and non-thinking modes and tool calls.", "languages": ["en", "zh", "de", "fr", "es", "it", "pt", "ja", "ko", "ru"]},
+    "qwen3.6-35b-a3b": {"ratings": {"quality": 74, "speed": 4}, "summary": "Qwen3.6 mixture of experts (35B, 3B active) with hybrid linear attention, thinking modes and tool calls.", "languages": ["en", "zh", "de", "fr", "es", "it", "pt", "ja", "ko", "ru"]},
+    "ministral3-3b": {"ratings": {"quality": 38, "speed": 5}, "summary": "Mistral's smallest Ministral 3 with image input, for edge devices.", "languages": ["en", "fr", "de", "es", "it", "pt", "nl", "zh", "ja", "ko", "ar"]},
+    "ministral3-8b": {"ratings": {"quality": 52, "speed": 4}, "summary": "Mistral's Ministral 3 8B with image input.", "languages": ["en", "fr", "de", "es", "it", "pt", "nl", "zh", "ja", "ko", "ar"]},
+    "ministral3-14b": {"ratings": {"quality": 62, "speed": 3}, "summary": "Mistral's Ministral 3 14B with image input.", "languages": ["en", "fr", "de", "es", "it", "pt", "nl", "zh", "ja", "ko", "ar"]},
+    "whisper-tiny": {"ratings": {"quality": 30, "speed": 5}, "summary": "Smallest multilingual Whisper speech recognition; long recordings are pre-segmented with the voice activity detector.", "dependencies": [{"id": "silero-vad-v5.f32", "range": "[1.0.0,2.0.0)", "kind": "required", "role": "voice-activity"}]},
+    "whisper-tiny-en": {"ratings": {"quality": 32, "speed": 5}, "summary": "Smallest English-only Whisper speech recognition; long recordings are pre-segmented with the voice activity detector.", "languages": ["en"], "dependencies": [{"id": "silero-vad-v5.f32", "range": "[1.0.0,2.0.0)", "kind": "required", "role": "voice-activity"}]},
+    "whisper-base": {"ratings": {"quality": 40, "speed": 5}, "summary": "Multilingual Whisper base speech recognition; long recordings are pre-segmented with the voice activity detector.", "dependencies": [{"id": "silero-vad-v5.f32", "range": "[1.0.0,2.0.0)", "kind": "required", "role": "voice-activity"}]},
+    "whisper-base-en": {"ratings": {"quality": 42, "speed": 5}, "summary": "English-only Whisper base speech recognition; long recordings are pre-segmented with the voice activity detector.", "languages": ["en"], "dependencies": [{"id": "silero-vad-v5.f32", "range": "[1.0.0,2.0.0)", "kind": "required", "role": "voice-activity"}]},
+    "whisper-small": {"ratings": {"quality": 55, "speed": 4}, "summary": "Multilingual Whisper small speech recognition; long recordings are pre-segmented with the voice activity detector.", "dependencies": [{"id": "silero-vad-v5.f32", "range": "[1.0.0,2.0.0)", "kind": "required", "role": "voice-activity"}]},
+    "whisper-small-en": {"ratings": {"quality": 57, "speed": 4}, "summary": "English-only Whisper small speech recognition; long recordings are pre-segmented with the voice activity detector.", "languages": ["en"], "dependencies": [{"id": "silero-vad-v5.f32", "range": "[1.0.0,2.0.0)", "kind": "required", "role": "voice-activity"}]},
+    "whisper-large-v3-turbo": {"ratings": {"quality": 78, "speed": 4}, "summary": "Whisper large-v3 turbo (4 decoder layers): near large-v3 accuracy, much faster speech recognition; long recordings are pre-segmented with the voice activity detector.", "dependencies": [{"id": "silero-vad-v5.f32", "range": "[1.0.0,2.0.0)", "kind": "required", "role": "voice-activity"}]},
+    "whisper-large-v3": {"ratings": {"quality": 80, "speed": 2}, "summary": "OpenAI's most accurate multilingual Whisper speech recognition; long recordings are pre-segmented with the voice activity detector.", "dependencies": [{"id": "silero-vad-v5.f32", "range": "[1.0.0,2.0.0)", "kind": "required", "role": "voice-activity"}]},
+    "distil-whisper-large-v3.5": {"ratings": {"quality": 74, "speed": 4}, "summary": "Distilled English Whisper large-v3.5: fast long-form transcription speech recognition; long recordings are pre-segmented with the voice activity detector.", "languages": ["en"], "dependencies": [{"id": "silero-vad-v5.f32", "range": "[1.0.0,2.0.0)", "kind": "required", "role": "voice-activity"}]},
+    "silero-vad-v5": {"ratings": {"quality": 85, "speed": 5}, "summary": "Voice activity detector (16 kHz) used to segment speech before recognition."}
   },
-  "packages": {
-    "qwen3-0.6b.q8-0-gguf": {
-      "ratings": { "quality": 20, "speed": 5 },
-      "summary": "Small multilingual chat model with thinking and non-thinking modes and tool calls.",
-      "languages": ["en", "zh", "de", "fr", "es", "it", "pt", "ja", "ko", "ru"]
-    },
-    "all-minilm-l6-v2.f32-safetensors": {
-      "ratings": { "quality": 35, "speed": 5 },
-      "summary": "Compact English sentence embedding model (384 dimensions) for semantic search and clustering.",
-      "languages": ["en"],
-      "dependencies": [
-        { "id": "ms-marco-minilm-l6-v2.f32-safetensors", "range": "[1.0.0,2.0.0)", "kind": "optional", "role": "pairing" }
-      ]
-    },
-    "ms-marco-minilm-l6-v2.f32-safetensors": {
-      "ratings": { "quality": 40, "speed": 5 },
-      "summary": "English cross-encoder reranker trained on MS MARCO passage ranking.",
-      "languages": ["en"]
-    },
-    "whisper-tiny.q5-1-whispercpp": {
-      "ratings": { "quality": 30, "speed": 5 },
-      "summary": "Smallest multilingual Whisper speech recognition model (whisper.cpp q5_1); long recordings are pre-segmented with the voice activity detector.",
-      "dependencies": [
-        { "id": "silero-vad-v5.onnx", "range": "[1.0.0,2.0.0)", "kind": "required", "role": "voice-activity" }
-      ]
-    },
-    "silero-vad-v5.onnx": {
-      "ratings": { "quality": 85, "speed": 5 },
-      "summary": "Voice activity detector (16 kHz) used to segment speech before recognition."
-    }
-  }
+  "packages": {}
 }

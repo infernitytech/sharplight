@@ -1,14 +1,17 @@
 // PplBench <model> --text file.txt [--provider cuda|vulkan|cpu] [--seq 2048] [--chunk 2048] [--tokens 8192] [--dump out.f16 [--dump-seqs 1]]
 //          [--ids out.ids] [--kv-type f16|q8_0|f8e4m3_b32|...] [--exact-q8 0|1] [--score-from N] [--bos 0|1|auto]
-// PplBench --compare a.f16 b.f16
+// PplBench --compare a.f16 b.f16 [--vocab V] [--seq S --score-from N]
 // Perplexity of a model on a fixed text through the prompt path: the text's tokens (no special tokens) are cut into sequences of --seq
 // tokens (up to --tokens in all), each a fresh context, fed in steps of --chunk rows with logits for every row (SequenceInput.LogitsRows),
 // so every row is computed as a prompt row (the prompt-sized GEMMs). Prints the perplexity over all predicted tokens (each sequence's
 // tokens 2..seq), the mean negative log-likelihood, and per sequence. --dump stores the f16 logits of every row of the first
 // --dump-seqs sequences; --compare reads two such dumps and prints the mean and max KL(a || b) of the softmaxes, the top-1 agreement
-// and the largest logit difference (docs/benchmarks.md section 86). --ids writes the token ids (one line, comma separated), so other
+// and the largest logit difference (docs/benchmarks.md section 86); with --seq / --score-from only the rows the PPL scores (#1368), plus the
+// median and 99th percentile KL (llama-perplexity --kl-divergence's figures). --ids writes the token ids (one line, comma separated), so other
 // engines (vLLM's prompt_logprobs) can score the same tokens. --kv-type sets the KV cache element type (default: the model's, f16); with
-// --chunk of a few rows the steps read the cache through the decode kernels instead of the prompt kernels.
+// --chunk of a few rows the steps read the cache through the decode kernels instead of the prompt kernels. The wall time of the steps
+// (by depth, mean over the sequences after the first, which warms up) is printed after the PPL. --prefill-only: the last row's logits only
+// (steps of --chunk rows where all rows' logits would not fit), so only the step times count (the prompt path's prefill, no PPL).
 // --exact-q8 1|0: single-row Q8_0 products (--chunk 1) on the f32 / the int-dot matvec (LlmLoadOptions.ExactSingleRowActivations; default: the
 // backend's choice, int-dot on Vulkan, f32 on CUDA).
 // --score-from N counts only the predictions from position N on (the logits of rows N..seq-2), as llama-perplexity does with N = seq / 2
@@ -44,6 +47,7 @@ int seq = int.Parse(Opt("--seq", "2048")!);
 int chunk = int.Parse(Opt("--chunk", seq.ToString())!);
 int maxTokens = int.Parse(Opt("--tokens", "8192")!);
 int scoreFrom = int.Parse(Opt("--score-from", "0")!);
+bool prefillOnly = argv.Contains("--prefill-only");
 using var services = SharplightDefaults.CreateServiceProvider(s => s.AddCudaProvider());
 var loader = services.GetRequiredService<ModelLoader>();
 string? providerName = Opt("--provider");
@@ -58,10 +62,10 @@ using var model = new LlmModel(TaskModel.Load(loader, new LlmLoadOptions
     ExactSingleRowActivations = Opt("--exact-q8") is { } exact ? exact == "1" : null,
 }));
 // Two slots: a single slot gets the session decoder, which returns the last row's logits only.
-using var dec = model.CreateBatchDecoder(2, seq, maxLogitsRows: chunk, kvCacheTokens: 0);
+using var dec = model.CreateBatchDecoder(2, seq, maxLogitsRows: prefillOnly ? 1 : chunk, kvCacheTokens: 0);
 // The decoder may take fewer rows per step than asked: when the decoder with --chunk rows (logits for every row: 248,320 floats per row of a
 // Qwen3.8 vocabulary) does not fit the device, the load halves its rows until it does (LlmModel.FitDecoder). Steps then use its limit (#1297).
-int stepRows = Math.Min(chunk, Math.Min(dec.MaxBatchTokens, dec.MaxLogitsRows));
+int stepRows = Math.Min(chunk, prefillOnly ? dec.MaxBatchTokens : Math.Min(dec.MaxBatchTokens, dec.MaxLogitsRows));
 if (stepRows < chunk)
 {
     Console.Error.WriteLine($"--chunk {chunk}: the decoder takes at most {dec.MaxBatchTokens} rows per step ({dec.MaxLogitsRows} logits rows) on this device; "
@@ -88,6 +92,8 @@ var row16 = new Half[vocab];
 double nllAll = 0;
 long countAll = 0;
 var argmax = new List<int>();
+// Wall time of the decoder steps (logits download included, scoring excluded) per step index: the prompt path's time at each depth.
+var stepMs = new double[(seq + chunk - 1) / chunk];
 for (int s = 0; s < sequences; s++)
 {
     var ids = all.AsSpan(s * seq, seq).ToArray();
@@ -102,7 +108,18 @@ for (int s = 0; s < sequences; s++)
     for (int at = 0; at < seq; at += chunk)
     {
         int n = Math.Min(chunk, seq - at);
-        var logits = dec.Step([new SequenceInput(0, ids.AsMemory(at, n), true, LogitsRows: n)])[0].Span;
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        var logits = dec.Step([new SequenceInput(0, ids.AsMemory(at, n), true, LogitsRows: prefillOnly ? 1 : n)])[0].Span;
+        if (s > 0 || sequences == 1)
+        {
+            stepMs[at / chunk] += System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds / Math.Max(1, sequences - 1);
+        }
+
+        if (prefillOnly)
+        {
+            continue;
+        }
+
         for (int r = 0; r < n; r++)
         {
             var row = logits.Slice(r * vocab, vocab);
@@ -150,6 +167,8 @@ for (int s = 0; s < sequences; s++)
 
 Console.WriteLine($"{sequences} sequences of {seq} tokens ({all.Length} tokens of text), steps of {chunk} rows: {countAll} predictions, "
     + $"mean NLL {nllAll / countAll:F5}, PPL {Math.Exp(nllAll / countAll):F4}");
+Console.WriteLine($"step ms (mean over sequences 2..{sequences}, by depth): {string.Join(" ", stepMs.Select(x => x.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)))}; "
+    + $"sum {stepMs.Sum():F1} ms");
 Console.WriteLine("argmax hash " + argmax.Aggregate(17L, (h, x) => h * 31 + x).ToString("x"));
 
 void Compare(string a, string b)
@@ -160,12 +179,22 @@ void Compare(string a, string b)
     var hb = MemoryMarshal.Cast<byte, Half>(fb);
     int v = int.Parse(Opt("--vocab", "151936")!);
     int rows = Math.Min(ha.Length, hb.Length) / v;
+    // --seq S --score-from N: only the rows PPL scores (positions N..S-2 of each sequence of S rows), as llama-perplexity's KL does (#1368).
+    int compareSeq = int.Parse(Opt("--seq", "0")!);
+    int compareFrom = int.Parse(Opt("--score-from", "0")!);
     double klSum = 0, klMax = 0, diffMax = 0;
-    int same = 0;
+    int same = 0, scored = 0;
+    var kls = new List<double>();
     var pa = new double[v];
     var pb = new double[v];
     for (int r = 0; r < rows; r++)
     {
+        if (compareSeq > 0 && (r % compareSeq < compareFrom || r % compareSeq + 1 >= compareSeq))
+        {
+            continue;
+        }
+
+        scored++;
         var ra = ha.Slice(r * v, v);
         var rb = hb.Slice(r * v, v);
         int ia = Softmax(ra, pa), ib = Softmax(rb, pb);
@@ -183,9 +212,13 @@ void Compare(string a, string b)
 
         klSum += kl;
         klMax = Math.Max(klMax, kl);
+        kls.Add(kl);
     }
 
-    Console.WriteLine($"{rows} rows: KL mean {klSum / rows:E3} max {klMax:E3}, top-1 agreement {same}/{rows} ({100.0 * same / rows:F2} %), max |logit diff| {diffMax:F4}");
+    kls.Sort();
+    double Percentile(double q) => kls.Count == 0 ? 0 : kls[Math.Min(kls.Count - 1, (int)(q * kls.Count))];
+    Console.WriteLine($"{scored} rows: KL mean {klSum / scored:E3} median {Percentile(0.5):E3} 99% {Percentile(0.99):E3} max {klMax:E3}, "
+        + $"top-1 agreement {same}/{scored} ({100.0 * same / scored:F2} %), max |logit diff| {diffMax:F4}");
 }
 
 static int Softmax(ReadOnlySpan<Half> row, double[] p)

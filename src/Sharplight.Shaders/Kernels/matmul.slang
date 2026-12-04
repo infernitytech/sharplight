@@ -1693,11 +1693,48 @@ void gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
 }
 #endif
 
+// 2 of the 4 E2M1 codes in u (bytes 0,1 or 2,3) -> half2 of value * s1 * s2 (gemm_cm2 / gemm_sk's load16h, gemm_sg's NVFP4 staging).
+uint fp4_h2(uint u, bool hi, half2 s1, half2 s2)
+{
+    uint v = hi ? (((u >> 16) & 0xFFu) | ((u >> 8) & 0xFF0000u)) : ((u & 0xFFu) | ((u << 8) & 0xFF0000u));
+    return bit_cast<uint>(bit_cast<half2>(((v & 0x00070007u) << 9) | ((v & 0x00080008u) << 12)) * s1 * s2);
+}
+
+// 16 consecutive weights of an NVFP4 / NVFP4_GS / NVFP4P / NVFP4P_GS row from K offset 16 g16 as packed halves (lo: first 8): one
+// 16-value sub-block, 8 code bytes (value i in the low nibble of byte i, i + 8 in the high one) and its UE4M3 scale, NVFP4_GS times
+// the block's f32 global scale (NVFP4P: the planar 128-row groups of common.slang). Shared by gemm_cm2 / gemm_sk (load16h) and the
+// tensor-operation staging of gemm_sg (sg_load_w, #1369).
+#if defined(WFMT) && (WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS || WFMT == FMT_NVFP4P || WFMT == FMT_NVFP4P_GS)
+void nvfp4_load16h(uint8_t* w, uint64_t rowBytes, uint row, uint g16, out uint4 lo, out uint4 hi)
+{
+#if WFMT == FMT_NVFP4
+    uint64_t at = uint64_t(rowStart(w, rowBytes, row)) + uint64_t(g16 >> 2) * 36;
+    float sc = ue4m3_half(uint(*(uint8_t*)(at + (g16 & 3)))) * 32768.0;
+    uint64_t codes = at + 4 + 8 * (g16 & 3);
+#elif WFMT == FMT_NVFP4_GS
+    uint64_t at = uint64_t(rowStart(w, rowBytes, row)) + uint64_t(g16 >> 2) * 40;
+    float sc = ue4m3_half(uint(*(uint8_t*)(at + 4 + (g16 & 3)))) * asfloat(*(uint*)at) * 32768.0;
+    uint64_t codes = at + 8 + 8 * (g16 & 3);
+#else
+    uint64_t codes = nvfp4p_codes(w, rowBytes, row) + uint64_t(g16) * 8;
+    float sc = ue4m3_half(uint(*(uint8_t*)nvfp4p_scale_at(w, rowBytes, row, g16))) * nvfp4p_g(w, rowBytes, row) * 32768.0;
+#endif
+    // Doubled E2M1 codes through half bits as MXFP4 (load16h), the block scale split in two factors when it leaves half's range.
+    uint c0 = *(uint*)codes;
+    uint c1 = *(uint*)(codes + 4);
+    uint4 q = uint4(c0 & 0x0F0F0F0Fu, c1 & 0x0F0F0F0Fu, (c0 >> 4) & 0x0F0F0F0Fu, (c1 >> 4) & 0x0F0F0F0Fu);
+    half2 s1 = half2(half(min(sc, 32768.0)));
+    half2 s2 = half2(half(max(sc / 32768.0, 1.0)));
+    lo = uint4(fp4_h2(q.x, false, s1, s2), fp4_h2(q.x, true, s1, s2), fp4_h2(q.y, false, s1, s2), fp4_h2(q.y, true, s1, s2));
+    hi = uint4(fp4_h2(q.z, false, s1, s2), fp4_h2(q.z, true, s1, s2), fp4_h2(q.w, false, s1, s2), fp4_h2(q.w, true, s1, s2));
+}
+#endif
+
 #ifdef KERNEL_GEMM_SG
 // ---------------------------------------------------------------------------------------------
 // GEMM on 8x8 subgroup matrices (DeviceFeatures.MatrixF16Small: Metal simdgroup_matrix, f16 x f16 + f32). A workgroup computes
 // SG_TBM tokens x SG_TBN rows; each SIMD-group owns a 32x32 block = 4x4 accumulators (SG_TBM / 32 x SG_TBN / 32 SIMD-groups). x (f32)
-// and W (any WFMT, dequantized via load8) are staged into shared memory as f16 per K step of 32. Requires K % 32 == 0; partial N / T
+// and W (any WFMT, dequantized via load8; see SG_W16) are staged into shared memory as f16 per K step of 32. Requires K % 32 == 0; partial N / T
 // tiles are handled (zero-filled loads, staged stores). GEMM_SPLITK > 1: workgroup z sums only its share of K into partials
 // [GEMM_SPLITK][T][N] (see splitk_reduce). X_F16: x is an f16 copy (dense rows of X_STRIDE halves), as a rule the row-ranged one
 // (common.slang, f16_range_scale) whose row scales f16_range_unscale (or splitk_reduce with X_RS) undoes after this kernel: converting
@@ -2075,8 +2112,46 @@ void sg_load_stage(Params p, uint t0, uint n0, uint k0, uint tid)
 }
 
 // GEMM_TM 2: stages only W (the tensor operation reads x from device memory).
+// SG_W16 (NVFP4 formats, #1369): W is staged 16 values per item from packed halves (nvfp4_load16h, a whole sub-block per call with the
+// half-bit E2M1 decode) instead of load8's 8 f32 values converted one by one.
+#if defined(WFMT) && (WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS || WFMT == FMT_NVFP4P || WFMT == FMT_NVFP4P_GS) && (SBN * SBK / 16) % SG_THREADS == 0
+#define SG_W16 1
+#else
+#define SG_W16 0
+#endif
+// Stores 16 packed halves (lo: first 8) at sgB[base ..] (8-value runs contiguous in both staging layouts).
+void sg_store16h(uint base, uint4 lo, uint4 hi)
+{
+    uint wv[8] = { lo.x, lo.y, lo.z, lo.w, hi.x, hi.y, hi.z, hi.w };
+    [ForceUnroll]
+    for (uint e = 0; e < 8; e++)
+    {
+        half2 h = bit_cast<half2>(wv[e]);
+        uint at = base + (e < 4 ? 2 * e : SG_AIDX(0, 8) - SG_AIDX(0, 0) + 2 * (e - 4));
+        sgB[at] = h.x;
+        sgB[at + 1] = h.y;
+    }
+}
+
 void sg_load_w(Params p, uint n0, uint k0, uint tid)
 {
+#if SG_W16
+    [ForceUnroll]
+    for (uint it = 0; it < SBN * SBK / 16 / SG_THREADS; it++)
+    {
+        uint g = tid + it * SG_THREADS;
+        uint rr = g / (SBK / 16), qq = g % (SBK / 16);
+        uint4 lo = 0, hi = 0;
+        if (N % SBN == 0 || n0 + rr < N) nvfp4_load16h(p.w, ROW_BYTES, n0 + rr, k0 / 16 + qq, lo, hi);
+        sg_store16h(SG_AIDX(rr, qq * 16), lo, hi);
+#if DUAL
+        lo = 0;
+        hi = 0;
+        if (N % SBN == 0 || n0 + rr < N) nvfp4_load16h(p.w2, ROW_BYTES, n0 + rr, k0 / 16 + qq, lo, hi);
+        sg_store16h(SG_BSIZE + SG_AIDX(rr, qq * 16), lo, hi);
+#endif
+    }
+#else
     [ForceUnroll]
     for (uint it = 0; it < SG_WG; it++)
     {
@@ -2091,6 +2166,7 @@ void sg_load_w(Params p, uint n0, uint k0, uint tid)
         [ForceUnroll] for (int i = 0; i < 8; i++) sgB[SG_BSIZE + SG_AIDX(rr, qq * 8 + i)] = half(w[i]);
 #endif
     }
+#endif
 }
 
 #if SG_SPLIT
@@ -2521,13 +2597,6 @@ uint q8x4_h2(uint u, half2 d, bool hi)
     return bit_cast<uint>((bit_cast<half2>(v | 0x64006400u) - half2(1152.0h, 1152.0h)) * d);
 }
 
-// 2 of the 4 E2M1 codes in u (bytes 0,1 or 2,3) -> half2 of value * s1 * s2.
-uint fp4_h2(uint u, bool hi, half2 s1, half2 s2)
-{
-    uint v = hi ? (((u >> 16) & 0xFFu) | ((u >> 8) & 0xFF0000u)) : ((u & 0xFFu) | ((u << 8) & 0xFF0000u));
-    return bit_cast<uint>(bit_cast<half2>(((v & 0x00070007u) << 9) | ((v & 0x00080008u) << 12)) * s1 * s2);
-}
-
 // 8 consecutive weights of row `row` from K offset 8g as packed halves.
 uint4 load8h(uint8_t* w, uint row, uint g);
 
@@ -2621,37 +2690,8 @@ void load16h(uint8_t* w, uint row, uint g16, out uint4 lo, out uint4 hi)
     half2 z = half2(0.0h, 0.0h);
     lo = uint4(codes_h2(q.x, false, offset, d, z), codes_h2(q.x, true, offset, d, z), codes_h2(q.y, false, offset, d, z), codes_h2(q.y, true, offset, d, z));
     hi = uint4(codes_h2(q.z, false, offset, d, z), codes_h2(q.z, true, offset, d, z), codes_h2(q.w, false, offset, d, z), codes_h2(q.w, true, offset, d, z));
-#elif WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS
-    // One 16-value sub-block: 8 code bytes (value i in the low nibble of byte i, i + 8 in the high one) and its UE4M3 scale,
-    // NVFP4_GS times the block's f32 global scale. Doubled E2M1 codes through half bits as MXFP4 below, the block scale
-    // split in two factors when it leaves half's range.
-#if WFMT == FMT_NVFP4
-    uint64_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(g16 >> 2) * 36;
-    float sc = ue4m3_half(uint(*(uint8_t*)(at + (g16 & 3)))) * 32768.0;
-    uint64_t codes = at + 4 + 8 * (g16 & 3);
-#else
-    uint64_t at = uint64_t(rowStart(w, ROW_BYTES, row)) + uint64_t(g16 >> 2) * 40;
-    float sc = ue4m3_half(uint(*(uint8_t*)(at + 4 + (g16 & 3)))) * asfloat(*(uint*)at) * 32768.0;
-    uint64_t codes = at + 8 + 8 * (g16 & 3);
-#endif
-    uint c0 = *(uint*)codes;
-    uint c1 = *(uint*)(codes + 4);
-    uint4 q = uint4(c0 & 0x0F0F0F0Fu, c1 & 0x0F0F0F0Fu, (c0 >> 4) & 0x0F0F0F0Fu, (c1 >> 4) & 0x0F0F0F0Fu);
-    half2 s1 = half2(half(min(sc, 32768.0)));
-    half2 s2 = half2(half(max(sc / 32768.0, 1.0)));
-    lo = uint4(fp4_h2(q.x, false, s1, s2), fp4_h2(q.x, true, s1, s2), fp4_h2(q.y, false, s1, s2), fp4_h2(q.y, true, s1, s2));
-    hi = uint4(fp4_h2(q.z, false, s1, s2), fp4_h2(q.z, true, s1, s2), fp4_h2(q.w, false, s1, s2), fp4_h2(q.w, true, s1, s2));
-#elif WFMT == FMT_NVFP4P || WFMT == FMT_NVFP4P_GS
-    // As NVFP4 above, from the planar 128-row groups (common.slang).
-    uint64_t codes = nvfp4p_codes(w, ROW_BYTES, row) + uint64_t(g16) * 8;
-    float sc = ue4m3_half(uint(*(uint8_t*)nvfp4p_scale_at(w, ROW_BYTES, row, g16))) * nvfp4p_g(w, ROW_BYTES, row) * 32768.0;
-    uint c0 = *(uint*)codes;
-    uint c1 = *(uint*)(codes + 4);
-    uint4 q = uint4(c0 & 0x0F0F0F0Fu, c1 & 0x0F0F0F0Fu, (c0 >> 4) & 0x0F0F0F0Fu, (c1 >> 4) & 0x0F0F0F0Fu);
-    half2 s1 = half2(half(min(sc, 32768.0)));
-    half2 s2 = half2(half(max(sc / 32768.0, 1.0)));
-    lo = uint4(fp4_h2(q.x, false, s1, s2), fp4_h2(q.x, true, s1, s2), fp4_h2(q.y, false, s1, s2), fp4_h2(q.y, true, s1, s2));
-    hi = uint4(fp4_h2(q.z, false, s1, s2), fp4_h2(q.z, true, s1, s2), fp4_h2(q.w, false, s1, s2), fp4_h2(q.w, true, s1, s2));
+#elif WFMT == FMT_NVFP4 || WFMT == FMT_NVFP4_GS || WFMT == FMT_NVFP4P || WFMT == FMT_NVFP4P_GS
+    nvfp4_load16h(w, ROW_BYTES, row, g16, lo, hi);
 #elif WFMT == FMT_MXFP4R
     // As MXFP4 below, from the aligned split layout (common.slang): one aligned 16-byte load holds both nibble halves of the block.
     uint4 q = (LOAD16A(mxfp4r_codes(w, ROW_BYTES, row) + uint64_t(g16 >> 1) * 16) >> (4 * (g16 & 1))) & 0x0F0F0F0Fu;

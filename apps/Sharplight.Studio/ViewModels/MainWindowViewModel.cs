@@ -287,6 +287,14 @@ internal sealed partial class MainWindowViewModel : ObservableObject, INavigator
     }
 
     /// <inheritdoc/>
+    public void OpenLoadPanel(Sharplight.Studio.Services.Library.LibraryEntry entry)
+    {
+        Models.Library.SelectKind(entry.Kind);
+        OpenLibrary();
+        _ = Models.Library.OpenLoadPanelAsync(entry.Path);
+    }
+
+    /// <inheritdoc/>
     public void OpenDiscover(Sharplight.Hub.ModelTask task)
     {
         Models.Discover.Filters.Apply(Models.Discover.Filters.Current with { Task = task });

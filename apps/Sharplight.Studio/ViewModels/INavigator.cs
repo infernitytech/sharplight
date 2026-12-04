@@ -42,4 +42,8 @@ internal interface INavigator
     /// <summary>Shows the model library filtered to one model kind.</summary>
     /// <param name="kind">The kind (<see cref="Sharplight.Models.ModelKinds"/>).</param>
     public void OpenLibrary(string kind);
+
+    /// <summary>Shows the model library with the load panel of <paramref name="entry"/> open (a task page's *Load from library* &gt; *Options*).</summary>
+    /// <param name="entry">The library model to load.</param>
+    public void OpenLoadPanel(Sharplight.Studio.Services.Library.LibraryEntry entry);
 }

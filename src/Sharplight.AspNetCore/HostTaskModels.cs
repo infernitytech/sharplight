@@ -1,7 +1,9 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Hosting.Loaders;
+using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
+using Sharplight.Speech;
 using Sharplight.Tasks;
 
 namespace Sharplight.AspNetCore;
@@ -42,8 +44,32 @@ internal static class HostTaskModels
         => TryAcquireCoreAsync(http, requested, "voice-cloning", task => task.FindClients<ITaskClient>()
             .Select(c => c.GetService(typeof(Speech.IVoiceCloner)) as Speech.IVoiceCloner).FirstOrDefault(c => c is not null));
 
-    private static async Task<(T Client, IDisposable Lease)?> TryAcquireCoreAsync<T>(HttpContext http, string? requested, string what, Func<ITaskClientModel, T?> find, bool admit = true)
-        where T : class
+    /// <summary>
+    /// Leases the host's chat model <paramref name="requested"/> when it can hold a spoken conversation (<see cref="ChatSpeechConversation.Supports"/>: audio input and
+    /// a voice of its own, Qwen2.5-Omni; #1193) and returns its <see cref="ChatSpeechConversation"/>; <see langword="null"/> when the host serves no chat model of that name.
+    /// </summary>
+    /// <exception cref="ApiException">The chat model cannot hold a spoken conversation.</exception>
+    public static async Task<(ISpeechConversation Client, IDisposable Lease)?> TryAcquireChatConversationAsync(HttpContext http, string? requested)
+    {
+        if (Target(http, requested, HostedModelKind.Chat) is not { } ctx)
+        {
+            return null;
+        }
+
+        var lease = await ctx.AcquireAsync(http, requested, HostedModelKind.Chat);
+        if (lease.As<LoadedModel>() is IChatModel chat && ChatSpeechConversation.Supports(chat.Service))
+        {
+            var metadata = chat.Model?.Definition is { } definition ? TaskClientMetadata.For(definition) : null;
+            return (ChatSpeechConversation.For(chat.Service, metadata), lease);
+        }
+
+        lease.Dispose();
+        throw ApiException.ModelNotFound($"The model '{requested}' is a chat model that cannot hold a spoken conversation (it needs audio input and a voice of its own).",
+            ApiErrors.IsAnthropic(http));
+    }
+
+    // The server context when the host serves a model of the kind under the requested name (an alias of the request's context, or the host name); else null.
+    private static SharplightServerContext? Target(HttpContext http, string? requested, HostedModelKind kind)
     {
         var ctx = http.RequestServices.GetService<SharplightServerContext>();
         if (ctx is null || !ctx.Options.ServeHostModels || string.IsNullOrEmpty(requested))
@@ -58,7 +84,13 @@ internal static class HostTaskModels
             return null;
         }
 
-        if (!ctx.Host.Contains(target) || !ctx.IsServed(target) || ctx.Host.Get(target)?.Kind != HostedModelKind.TaskModel)
+        return ctx.Host.Contains(target) && ctx.IsServed(target) && ctx.Host.Get(target)?.Kind == kind ? ctx : null;
+    }
+
+    private static async Task<(T Client, IDisposable Lease)?> TryAcquireCoreAsync<T>(HttpContext http, string? requested, string what, Func<ITaskClientModel, T?> find, bool admit = true)
+        where T : class
+    {
+        if (Target(http, requested, HostedModelKind.TaskModel) is not { } ctx)
         {
             return null;
         }

@@ -28,6 +28,7 @@ internal sealed partial class ChatPageViewModel : PageViewModel
         _navigator = navigator;
         Media = new ChatMediaViewModel(services);
         Picker = new ModelPickerViewModel(services, ModelKinds.TextGeneration);
+        Loader = new LibraryLoaderViewModel(services, Picker, navigator.OpenLoadPanel);
         License = new LicenseNoticeViewModel(services);
         Picker.PropertyChanged += (_, args) =>
         {
@@ -54,6 +55,9 @@ internal sealed partial class ChatPageViewModel : PageViewModel
 
     /// <summary>Dictation, reading aloud and pictures, with the models they use.</summary>
     public ChatMediaViewModel Media { get; }
+
+    /// <summary>*Load from library*: the library's chat models that are not resident, loaded in one click (#1364).</summary>
+    public LibraryLoaderViewModel Loader { get; }
 
     /// <summary>The model picker, the same component every inference page uses (resident text-generation models).</summary>
     public ModelPickerViewModel Picker { get; }
@@ -111,6 +115,7 @@ internal sealed partial class ChatPageViewModel : PageViewModel
     /// <inheritdoc/>
     public override async Task ActivateAsync()
     {
+        _ = Loader.RefreshAsync();
         if (_loaded)
         {
             return;

@@ -6,7 +6,8 @@ namespace Sharplight.Import.Gguf.Tests;
 
 /// <summary>
 /// <see cref="GgufImporter.FindPairedModels"/> (#1058): a text GGUF with openbmb's MiniCPM-o 4.5 layout beside it (<c>tts/</c> with the TTS GGUF and the projector,
-/// <c>token2wav-gguf/</c>) gets its speech generator and decoder; they never become companions of the text model.
+/// <c>token2wav-gguf/</c>) gets its speech generator and decoder; they never become companions of the text model. MiniCPM-o 2.6's <c>tts/</c> folder (#1162) is
+/// the generator alone.
 /// </summary>
 public sealed class GgufPairedModelsTests : IDisposable
 {
@@ -79,5 +80,38 @@ public sealed class GgufPairedModelsTests : IDisposable
         WriteGguf(Path.Combine(_folder.FullName, "tts", "other.gguf"), "llama", "token_embd.weight");
         Assert.Empty(new GgufImporter().FindPairedModels(Text));
         Assert.Empty(new GgufImporter().FindPairedModels(Path.Combine(_folder.FullName, "missing.gguf")));
+    }
+
+    private string Tts26 => Path.Combine(_folder.FullName, "tts");
+
+    private void Layout26(string ttsModelType = "conditional_chattts", bool vocos = true)
+    {
+        WriteGguf(Text, "qwen2", "token_embd.weight");
+        Directory.CreateDirectory(Path.Combine(Tts26, "assets", "chattts_tokenizer"));
+        File.WriteAllText(Path.Combine(Tts26, "config.json"), $$$"""{"architectures": ["MiniCPMO"], "tts_config": {"model_type": "{{{ttsModelType}}}"}}""");
+        File.WriteAllText(Path.Combine(Tts26, "assets", "chattts_tokenizer", "tokenizer.json"), "{}");
+        if (vocos)
+        {
+            File.WriteAllBytes(Path.Combine(Tts26, "assets", "Vocos.pt"), [0]);
+        }
+    }
+
+    [Fact]
+    public void Text_gguf_with_a_minicpmo26_tts_folder_pairs_the_folder_as_generator_alone()
+    {
+        Layout26();
+        var paired = new GgufImporter().FindPairedModels(Text);
+        Assert.Single(paired);
+        Assert.Equal(Tts26, paired[AuxiliaryRoles.SpeechGenerator]);
+        Assert.DoesNotContain(AuxiliaryRoles.SpeechGenerator, new GgufImporter().FindCompanions(Text).Keys);
+    }
+
+    [Theory]
+    [InlineData("minicpmtts", true)]
+    [InlineData("conditional_chattts", false)]
+    public void A_tts_folder_without_the_chattts_config_or_vocos_is_not_minicpmo26s(string ttsModelType, bool vocos)
+    {
+        Layout26(ttsModelType, vocos);
+        Assert.Empty(new GgufImporter().FindPairedModels(Text));
     }
 }

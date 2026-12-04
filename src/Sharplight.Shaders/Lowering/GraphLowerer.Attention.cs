@@ -438,10 +438,11 @@ internal sealed partial class GraphLowerer
         if (keySplits > 1)
         {
             // Only after the flash variant: the decode and mixed variants come first in the launch, and their rows leave other partials.
+            // The mixed flash variant takes the same key ranges (see MixedAttention), merged by a combine that skips the decode rows.
             var flashWhen = FlashWhen(plan);
             var mixedWhen = mixed?.Decode.When;
             EmitFlashCombine(plan, part, keySplits,
-                b => flashWhen(b) && (decode is null || !decode.When(b)) && (mixedWhen is null || !mixedWhen(b)));
+                b => flashWhen(b) && (decode is null || !decode.When(b)) && (mixedWhen is null || !mixedWhen(b)), mixedWhen);
             if (split)
             {
                 EmitAttentionCombine(plan, part, splitMacros);
@@ -876,7 +877,7 @@ internal sealed partial class GraphLowerer
             return new KernelVariant(FlashWhen(plan), kernel, b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), blockRows), (uint)keySplits));
         }
 
-        return new KernelVariant(FlashWhen(plan), kernel, b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), blockRows), (uint)Rows(b, runs)));
+        return new KernelVariant(FlashWhen(plan), kernel, b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), blockRows), (uint)(Rows(b, runs) * keySplits)));
     }
 
     /// <summary>
@@ -1426,14 +1427,16 @@ internal sealed partial class GraphLowerer
     /// one workgroup per block. At long contexts the blocks of a pass read nearly the same keys, so a grid of few waves loses its last
     /// one (RTX PRO 6000, Qwen3.8-27B at 2,048 rows: 24 heads x 32 blocks on 2 x 188 workgroup slots, 2.04 waves run as 3); the kernel
     /// splits each block's keys into ranges of about <see cref="DiagnosticSwitches.AttentionCausalKeyChunk"/> keys from its n_past (blocks
-    /// of one range write their output directly, and the combine skips their rows), so short contexts keep the unsplit form. Single
-    /// sequences on the generated kernel only (not the hand-written CUDA kernel, which has its own tail split; no runs, pages, windows or
-    /// sinks), up to as many ranges as the compiled context needs, at most <see cref="DiagnosticSwitches.AttentionCausalKeyRanges"/> (#1332).
+    /// of one range write their output directly, and the combine skips their rows), so short contexts keep the unsplit form. On the
+    /// generated kernel only (not the hand-written CUDA kernel, which has its own tail split; no windows or sinks), up to as many ranges as
+    /// the compiled context needs, at most <see cref="DiagnosticSwitches.AttentionCausalKeyRanges"/> (#1332). Multi-sequence steps (contiguous
+    /// or paged caches) split each run's blocks alike, in prompt-only and mixed steps (<see cref="MixedAttention"/>), so a prompt's rows
+    /// sum alike in the session and the batch decoder (#1362).
     /// </summary>
     private int CausalKeyRanges(AttentionPlan plan)
     {
         long chunk = DiagnosticSwitches.AttentionCausalKeyChunk;
-        bool form = chunk > 0 && !plan.Full && plan.Runs is null && plan.Seq is null && plan.Pages is null && plan.Sinks is null
+        bool form = chunk > 0 && !plan.Full && (plan.Seq is null || plan.Runs is not null) && plan.Sinks is null
                     && plan.Node.Attributes.Get("window", 0) == 0 && !plan.Macros.ContainsKey("LOOKAHEAD");
         if (!form || !CanUseFlashAttention(plan) || !CausalFlash(plan) || Frag8Flash(plan) || NativeFlashAttention(plan) || WorkgroupMatrixFlash(plan))
         {
@@ -1452,7 +1455,13 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>Merges the key-range partials of split flash attention into the output.</summary>
-    private void EmitFlashCombine(AttentionPlan plan, TensorRef part, int keySplits, Func<Bindings, bool> when)
+    /// <param name="plan">The attention.</param>
+    /// <param name="part">The partials' scratch.</param>
+    /// <param name="keySplits">Key ranges per block (the most of them with adaptive key ranges).</param>
+    /// <param name="when">Steps whose flash variant wrote partials.</param>
+    /// <param name="mixedWhen">Steps of the mixed form (<see cref="MixedAttention"/>), whose flash variant wrote partials of the long runs'
+    /// rows only (adaptive key ranges), or null.</param>
+    private void EmitFlashCombine(AttentionPlan plan, TensorRef part, int keySplits, Func<Bindings, bool> when, Func<Bindings, bool>? mixedWhen = null)
     {
         var q = plan.Q;
         var o = plan.Output;
@@ -1463,10 +1472,20 @@ internal sealed partial class GraphLowerer
             AddCausalKeyRangeMacros(plan, macros);
         }
 
-        Emit($"attention {plan.Node.Output.Name} combine", [plan.Node],
-            [new KernelVariant(when, Lib("attention.slang", "combine", macros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
-            [Pointer(part), Pointer(o), Pointer(o), .. causal ? (KernelArg[])[new PointerArg(_runtime, 0)] : [], TokenArg(q)],
-            [part], [o]);
+        // Adaptive key ranges of a multi-sequence step: the combine finds each row's block in the runs table.
+        var seq = causal && plan.Runs is not null ? plan.Seq : null;
+        var runs = seq is not null ? plan.Runs : null;
+        KernelArg[] args = [Pointer(part), Pointer(o), Pointer(o), .. causal ? (KernelArg[])[new PointerArg(_runtime, 0)] : [], .. SeqArgs(seq, runs), TokenArg(q)];
+        var variants = new List<KernelVariant>();
+        if (causal && runs is not null && mixedWhen is not null)
+        {
+            var mixedMacros = new Dictionary<string, string>(macros) { ["MIX_RUN"] = MixedFlashMinRunRows.ToString(CultureInfo.InvariantCulture) };
+            // No blocks where the flash half has none (no run can be long, see SkipWithoutLongRuns).
+            variants.Add(SkipWithoutLongRuns(new KernelVariant(mixedWhen, Lib("attention.slang", "combine", mixedMacros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q))), q, runs));
+        }
+
+        variants.Add(new KernelVariant(when, Lib("attention.slang", "combine", macros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q))));
+        Emit($"attention {plan.Node.Output.Name} combine", [plan.Node], variants, args, [part, .. PresentTables(seq, runs)], [o]);
     }
 
     /// <summary>
@@ -1863,12 +1882,19 @@ internal sealed partial class GraphLowerer
         }
 
         bool causal = CausalFlash(plan);
+        int keyRanges = causal ? CausalKeyRanges(plan) : 1;
         if (causal)
         {
-            // The same kernel as the flash variant, so a prompt's rows sum alike in mixed and prompt-only steps.
+            // The same kernel as the flash variant (with its adaptive key ranges, merged by the flash combine), so a prompt's rows sum
+            // alike in mixed and prompt-only steps.
             flashMacros["FA_SPLIT"] = SplitFlash(plan) ? "1" : "0";
-            flashMacros["FA_KSPLIT"] = "1";
+            flashMacros["FA_KSPLIT"] = keyRanges.ToString(CultureInfo.InvariantCulture);
             flashMacros["FE_CAUSAL"] = "1";
+            if (keyRanges > 1)
+            {
+                AddCausalKeyRangeMacros(plan, flashMacros);
+            }
+
             if (RegisterSoftmax(plan))
             {
                 flashMacros["FE_REG"] = "1";
@@ -1904,7 +1930,8 @@ internal sealed partial class GraphLowerer
         }
 
         return (decodeVariant, SkipWithoutLongRuns(
-            new KernelVariant(when, Lib("attention.slang", causal ? "fe" : "fa", flashMacros), b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), causal ? FeBlockRows(plan) : 32), (uint)Rows(b, runs))),
+            new KernelVariant(when, Lib("attention.slang", causal ? "fe" : "fa", flashMacros),
+                b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), causal ? FeBlockRows(plan) : 32), (uint)(Rows(b, runs) * keyRanges))),
             q, runs));
     }
 

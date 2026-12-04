@@ -17,20 +17,98 @@ public sealed class FeedToolTests
 
     private static VerifiedCatalog Catalog() => VerifiedCatalogSerializer.Parse(File.ReadAllText(Path.Combine(s_root, CatalogPaths.Catalog)));
 
+    private static FeedDefinition Definition() =>
+        JsonSerializer.Deserialize(File.ReadAllBytes(Path.Combine(s_root, FeedToolPaths.Models)), FeedToolJsonContext.Default.FeedDefinition)!;
+
+    private static FeedBuildPlan Plan(string packageId) => Definition().Plans(Catalog()).Single(plan => plan.PackageId == packageId);
+
     private static FeedOverlay Overlay() =>
         JsonSerializer.Deserialize(File.ReadAllBytes(Path.Combine(s_root, FeedToolPaths.Overlay)), FeedToolJsonContext.Default.FeedOverlay)!;
 
     [Fact]
-    public void Overlay_NamesOnlyCatalogPackages()
+    public void Overlay_NamesOnlyFeedPackages()
     {
-        var catalog = Catalog();
-        var ids = catalog.Entries.Where(entry => entry.IsInstallable)
-            .SelectMany(entry => entry.Variants.Select(variant => ManifestFactory.PackageId(entry, variant))).ToHashSet(StringComparer.Ordinal);
+        var definition = Definition();
+        var ids = definition.Plans(Catalog()).Select(plan => plan.PackageId).ToHashSet(StringComparer.Ordinal);
         var overlay = Overlay();
         Assert.All(overlay.Packages.Keys, id => Assert.Contains(id, ids));
-        Assert.All(overlay.Packages.Values.SelectMany(package => package.Dependencies), dependency => Assert.Contains(dependency.Id, ids));
-        var entries = catalog.Entries.Where(entry => entry.IsInstallable).Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal);
-        Assert.All(overlay.Models.Keys, id => Assert.Contains(id, entries));
+        Assert.All(overlay.Packages.Values.Concat(overlay.Models.Values).SelectMany(package => package.Dependencies), dependency => Assert.Contains(dependency.Id, ids));
+        var models = definition.Models.Select(model => model.Id).ToHashSet(StringComparer.Ordinal);
+        Assert.All(overlay.Models.Keys, id => Assert.Contains(id, models));
+    }
+
+    [Fact]
+    public void Definition_IsValid_AndItsIdsNameNoFileFormat()
+    {
+        var plans = Definition().Plans(Catalog());
+        Assert.NotEmpty(plans);
+        Assert.Equal(plans.Count, plans.Select(plan => plan.PackageId).Distinct(StringComparer.Ordinal).Count());
+        Assert.All(plans, plan =>
+        {
+            Assert.DoesNotContain("gguf", plan.PackageId, StringComparison.Ordinal);
+            Assert.DoesNotContain("safetensors", plan.PackageId, StringComparison.Ordinal);
+            Assert.DoesNotContain("whispercpp", plan.PackageId, StringComparison.Ordinal);
+            Assert.Equal($"{plan.ModelId}.{plan.VariantId}", plan.PackageId);
+        });
+        Assert.Contains(plans, plan => plan.PackageId == "gemma4-e4b.q4-k-m" && plan.Quantize?.Name == "Q4_K_M" && plan.Recommended);
+
+        // The publish request names only defined models and packages, and unlists none of them.
+        using var request = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(s_root, "tools/model-feed/publish-request.json")));
+        var ids = plans.Select(plan => plan.PackageId).ToHashSet(StringComparer.Ordinal);
+        var models = plans.Select(plan => plan.ModelId).ToHashSet(StringComparer.Ordinal);
+        Assert.All(request.RootElement.GetProperty("entries").EnumerateArray(), entry => Assert.Contains(entry.GetString()!, models));
+        Assert.All(request.RootElement.GetProperty("promote").EnumerateArray(), promoted => Assert.Contains(promoted.GetString()!.Split('@')[0], ids));
+        Assert.All(request.RootElement.GetProperty("unlist").EnumerateArray(), unlisted => Assert.DoesNotContain(unlisted.GetString()!.Split('@')[0], ids));
+    }
+
+    [Fact]
+    public void Definition_RejectsFormatsInIds_UnknownSources_AndImportanceMixes()
+    {
+        var catalog = Catalog();
+        FeedDefinition One(string model, FeedVariantDefinition variant) => new()
+        {
+            Models = [new FeedModelDefinition { Id = model, Entry = "gemma-4-e2b-it", Source = "bf16-safetensors", Variants = [variant with { Recommended = true }] }],
+        };
+
+        Assert.Empty(One("gemma4-e2b", new FeedVariantDefinition { Id = "q4-k-m", Quantize = "Q4_K_M" }).Validate(catalog));
+        Assert.Contains(One("gemma4-e2b", new FeedVariantDefinition { Id = "q4-k-m-gguf" }).Validate(catalog), problem => problem.Contains("file format", StringComparison.Ordinal));
+        Assert.Contains(One("gemma4-e2b.safetensors", new FeedVariantDefinition { Id = "bf16" }).Validate(catalog), problem => problem.Contains("file format", StringComparison.Ordinal));
+        Assert.Contains(One("gemma4-e2b", new FeedVariantDefinition { Id = "x", Source = "nope" }).Validate(catalog), problem => problem.Contains("no variant 'nope'", StringComparison.Ordinal));
+        Assert.Contains(One("gemma4-e2b", new FeedVariantDefinition { Id = "iq2", Quantize = "IQ2_XXS" }).Validate(catalog), problem => problem.Contains("importance matrix", StringComparison.Ordinal));
+        Assert.Contains(One("gemma4-e2b", new FeedVariantDefinition { Id = "q9", Quantize = "Q9_X" }).Validate(catalog), problem => problem.Contains("not a quantization mix", StringComparison.Ordinal));
+        // A comparison note is for weights Sharplight quantized (a source's own verification is the catalog's), and it must say something.
+        Assert.Empty(One("gemma4-e2b", new FeedVariantDefinition { Id = "q4-k-m", Quantize = "Q4_K_M", Verified = "KL 0.02." }).Validate(catalog));
+        Assert.Contains(One("gemma4-e2b", new FeedVariantDefinition { Id = "bf16", Verified = "KL 0." }).Validate(catalog), problem => problem.Contains("only for variants Sharplight quantizes", StringComparison.Ordinal));
+        Assert.Contains(One("gemma4-e2b", new FeedVariantDefinition { Id = "q4-k-m", Quantize = "Q4_K_M", Verified = " " }).Validate(catalog), problem => problem.Contains("needs a note", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Manifest_OfAComparedQuantizedVariant_KeepsTheSourceLevel_AndCarriesTheNote()
+    {
+        const string Note = "PPL 12.6 vs 12.4 (BF16), mean KL 0.021 on 8,192 tokens; llama.cpp's Q4_K_M: PPL 12.6, KL 0.021.";
+        var catalog = Catalog();
+        FeedBuildPlan PlanOf(FeedVariantDefinition variant) => new FeedDefinition
+        {
+            Models = [new FeedModelDefinition { Id = "gemma4-e2b", Entry = "gemma-4-e2b-it", Source = "bf16-safetensors", Variants = [variant with { Recommended = true }] }],
+        }.Plans(catalog).Single();
+
+        var compared = ManifestFactory.Verification(PlanOf(new FeedVariantDefinition { Id = "q4-k-m", Quantize = "Q4_K_M", Verified = Note }));
+        Assert.Equal("verified", compared.Level);
+        Assert.StartsWith("Quantized by Sharplight to Q4_K_M", compared.Summary, StringComparison.Ordinal);
+        Assert.Contains($"compared with the source: {Note} Source: ", compared.Summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("not compared", compared.Summary, StringComparison.Ordinal);
+
+        var uncompared = ManifestFactory.Verification(PlanOf(new FeedVariantDefinition { Id = "q4-k-m", Quantize = "Q4_K_M" }));
+        Assert.Equal("partial", uncompared.Level);
+        Assert.Contains("not compared with the reference", uncompared.Summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Select_ExpandsModels_AndKeepsVariantsOfOneSourceTogether_WithTheUnquantizedOneLast()
+    {
+        var plans = Definition().Select(Catalog(), ["gemma4-e4b.qat-q4-0", "gemma4-e4b", "whisper-tiny:f16"]);
+        Assert.Equal(["gemma4-e4b.qat-q4-0", "gemma4-e4b.q4-k-m", "gemma4-e4b.q6-k", "gemma4-e4b.q8-0", "gemma4-e4b.bf16", "whisper-tiny.f16"], plans.Select(plan => plan.PackageId));
+        Assert.Throws<ArgumentException>(() => Definition().Select(Catalog(), ["no-such-model"]));
     }
 
     [Fact]
@@ -84,37 +162,37 @@ public sealed class FeedToolTests
     public void Overlay_RatesPublishedPackages_ByGroupAndId()
     {
         var overlay = Overlay();
-        PackageManifest Published(string entry, string variant) => new()
+        PackageManifest Published(string model, string variant) => new()
         {
-            Id = $"{entry}.{variant}",
+            Id = $"{model}.{variant}",
             Version = "1.0.0",
-            Provenance = new PackageProvenance { CatalogEntry = entry, CatalogVariant = variant },
+            Group = new PackageGroup { Id = model, Variant = variant },
         };
 
-        var rated = Published("gpt-oss-120b", "mxfp4-gguf");
+        var rated = Published("qwen3.8-27b", "q4-k-m");
         Assert.Equal(80, overlay.RatingsOf(rated)?.Quality);
-        Assert.Equal(PackageSpeedRatings.VeryFast, overlay.RatingsOf(Published("whisper-tiny", "q5-1-whispercpp"))?.Speed);
+        Assert.Equal(PackageSpeedRatings.VeryFast, overlay.RatingsOf(Published("whisper-tiny", "q5-1"))?.Speed);
         Assert.Null(overlay.RatingsOf(Published("not-in-the-overlay", "q4")));
 
         // Ratings alone are no reason for a new version: listings take them from the overlay.
         Assert.True(VersionPlanner.SameMetadata(rated, rated with { Ratings = overlay.RatingsOf(rated) }));
 
-        // Every model of the overlay is a catalog entry (a typo would leave it unrated).
-        var entries = Catalog().Entries.Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal);
-        Assert.All(overlay.Models.Keys, id => Assert.Contains(id, entries));
+        // Every model of the overlay is a feed model (a typo would leave it unrated).
+        var models = Definition().Models.Select(model => model.Id).ToHashSet(StringComparer.Ordinal);
+        Assert.All(overlay.Models.Keys, id => Assert.Contains(id, models));
     }
 
     [Fact]
     public void Manifest_ComesFromCatalogEntryAndOverlay()
     {
-        var entry = Catalog().Entries.Single(candidate => candidate.Id == "whisper-tiny");
-        var variant = entry.Variants.Single(candidate => candidate.Id == "q5-1-whispercpp");
-        var plan = CatalogInstallPlan.For(entry, variant);
-        var file = new PackageFile { Name = "whisper-tiny.q5-1-whispercpp.1.0.0.slm", Role = PackageFileRoles.Package, Size = 1000, Sha256 = new string('a', 64) };
+        var plan = Plan("whisper-tiny.q5-1");
+        var variant = plan.Variant;
+        var file = new PackageFile { Name = "whisper-tiny.q5-1.1.0.0.slm", Role = PackageFileRoles.Package, Size = 1000, Sha256 = new string('a', 64) };
         var inspection = new PackageInspection("Whisper tiny", "speech-recognition", "whisper", 448, 39_000_000, 30_000_000, 3, false);
-        var manifest = ManifestFactory.Create(plan, inspection, file, "1.0.0", Overlay().Packages["whisper-tiny.q5-1-whispercpp"], "0.4.2-alpha", null, DateTimeOffset.UnixEpoch);
+        var manifest = ManifestFactory.Create(plan, inspection, file, "1.0.0", Overlay().For("whisper-tiny", "whisper-tiny.q5-1"), "0.4.2-alpha", null, DateTimeOffset.UnixEpoch);
 
-        Assert.Equal("whisper-tiny.q5-1-whispercpp", manifest.Id);
+        Assert.Equal("whisper-tiny.q5-1", manifest.Id);
+        Assert.Equal("q5-1-whispercpp", manifest.Provenance!.CatalogVariant);
         Assert.Equal([PackageTasks.Transcription], manifest.Model!.Tasks);
         Assert.Equal("OpenAI", manifest.Publisher?.Name);
         Assert.Equal("US", manifest.Publisher?.CountryOfOrigin);
@@ -124,7 +202,7 @@ public sealed class FeedToolTests
         Assert.Equal(variant.Revision, manifest.Provenance!.Sources[0].Revision);
         Assert.Equal(variant.Files[0].Sha256, manifest.Provenance.Sources[0].Files[0].Sha256);
         var dependency = Assert.Single(manifest.Dependencies);
-        Assert.Equal("silero-vad-v5.onnx", dependency.Id);
+        Assert.Equal("silero-vad-v5.f32", dependency.Id);
         Assert.True(dependency.IsRequired);
         Assert.Equal("verified", manifest.Verification!.Level);
         Assert.Equal(PackageSpeedRatings.VeryFast, manifest.Ratings?.Speed);
@@ -141,8 +219,11 @@ public sealed class FeedToolTests
     {
         var entry = Catalog().Entries.Single(candidate => candidate.Id == "qwen3.8-27b");
         var variant = entry.Variants.Single(candidate => candidate.Id == "ud-iq3-xxs-gguf");
-        var plan = CatalogInstallPlan.For(entry, variant);
-        var file = new PackageFile { Name = "qwen3.8-27b.ud-iq3-xxs-gguf.1.0.0.slm", Role = PackageFileRoles.Package, Size = 17_000_000_000, Sha256 = new string('a', 64) };
+        var plan = new FeedDefinition
+        {
+            Models = [new FeedModelDefinition { Id = "qwen3.8-27b", Entry = "qwen3.8-27b", Variants = [new FeedVariantDefinition { Id = "ud-iq3-xxs", Source = "ud-iq3-xxs-gguf" }, new FeedVariantDefinition { Id = "q4-k-m", Source = "q4-k-m-gguf", Recommended = true }] }],
+        }.Plans(Catalog())[0];
+        var file = new PackageFile { Name = "qwen3.8-27b.ud-iq3-xxs.1.0.0.slm", Role = PackageFileRoles.Package, Size = 17_000_000_000, Sha256 = new string('a', 64) };
         var context = new ContextMemory(65_536, 150_000_000, 4096, 418_435_456, 262_144, 17_329_717_248, 900_000_000);
         var inspection = new PackageInspection("Qwen3.8 27B", "text-generation", "qwen3_5", 262_144, 27_000_000_000, 16_500_000_000, 3, true)
         {
@@ -153,7 +234,7 @@ public sealed class FeedToolTests
 
         var group = manifest.Group!;
         Assert.Equal("qwen3.8-27b", group.Id);
-        Assert.Equal("ud-iq3-xxs-gguf", group.Variant);
+        Assert.Equal("ud-iq3-xxs", group.Variant);
         Assert.Equal($"{group.Id}.{group.Variant}", manifest.Id);
         Assert.Equal("UD-IQ3_XXS", group.Quantization);
         Assert.Equal("gguf", group.Format);
@@ -179,11 +260,35 @@ public sealed class FeedToolTests
     }
 
     [Fact]
+    public void Manifest_OfAQuantizedVariant_NamesTheMix_IsPartial_AndIsSizedFromItself()
+    {
+        var plan = Plan("gemma4-e4b.q4-k-m");
+        var file = new PackageFile { Name = "gemma4-e4b.q4-k-m.1.0.0.slm", Role = PackageFileRoles.Package, Size = 5_000_000_000, Sha256 = new string('a', 64) };
+        var inspection = new PackageInspection("Gemma 4 E4B", "text-generation", "gemma4", 131_072, 8_000_000_000, 4_900_000_000, 3, true);
+        var manifest = ManifestFactory.Create(plan, inspection, file, "1.0.0", Overlay().For(plan.ModelId, plan.PackageId), "0.6.1-alpha", null, DateTimeOffset.UnixEpoch);
+
+        Assert.Equal("gemma4-e4b.q4-k-m", manifest.Id);
+        Assert.Equal("gemma4-e4b", manifest.Group!.Id);
+        Assert.Equal("q4-k-m", manifest.Group.Variant);
+        Assert.Equal("Q4_K_M", manifest.Group.Quantization);
+        Assert.Equal("Q4_K_M", manifest.Model!.Quantization);
+        Assert.Equal("good", manifest.Group.Quality);
+        Assert.Equal("BF16", manifest.Group.Reference);
+        Assert.Equal("safetensors", manifest.Group.Format);
+        Assert.True(manifest.Group.Recommended);
+        Assert.Equal("Q4_K_M", manifest.Provenance!.Converter!.Options["quantize"]);
+        Assert.Equal("gemma-4-e4b-it", manifest.Provenance.CatalogEntry);
+        Assert.Equal("partial", manifest.Verification!.Level);
+        Assert.StartsWith("Quantized by Sharplight to Q4_K_M", manifest.Verification.Summary, StringComparison.Ordinal);
+        // Without a decoder context the catalog's estimate of the BF16 source does not size the 4-bit package.
+        Assert.Empty(manifest.Requirements!.Memory);
+        Assert.Equal(48, manifest.Ratings?.Quality);
+    }
+
+    [Fact]
     public void Manifest_ListsTheRoutedExpertsOfAMixtureOfExpertsModel()
     {
-        var entry = Catalog().Entries.Single(candidate => candidate.Id == "qwen3.8-27b");
-        var variant = entry.Variants.Single(candidate => candidate.Id == "ud-iq3-xxs-gguf");
-        var plan = CatalogInstallPlan.For(entry, variant);
+        var plan = Plan("qwen3.6-35b-a3b.q4-k-m");
         var file = new PackageFile { Name = "moe.slm", Role = PackageFileRoles.Package, Size = 17_000_000_000, Sha256 = new string('a', 64) };
         var inspection = new PackageInspection("MoE", "text-generation", "qwen3moe", 32_768, 30_000_000_000, 16_500_000_000, 3, true)
         {
@@ -247,7 +352,7 @@ public sealed class FeedToolTests
     [Fact]
     public void Inspector_SizesTheDecoderStateOfARealPackage()
     {
-        // A built package from the local store when present (feedtool build --entry qwen3-0.6b); skipped otherwise.
+        // A built package from the local store when present (feedtool build of a Qwen3 0.6B Q8_0 package); skipped otherwise.
         var path = Environment.GetEnvironmentVariable("SHARPLIGHT_FEED_TEST_PACKAGE");
         if (path is null || !File.Exists(path))
         {
