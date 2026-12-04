@@ -2651,7 +2651,11 @@ public sealed class InferenceEngine : IDisposable
                 _observeTokens[j] = p < slot.Tokens.Count ? slot.Tokens[p] : NextInputToken(s);
             }
 
-            _speculator!.Observe(slot.Index, start, _observeTokens.AsSpan(0, kept), _decoder.HiddenStates(i, kept).Span);
+            var successors = _observeTokens.AsSpan(0, kept);
+            if (!_speculator!.TryObserveOnDevice(slot.Index, start, successors, _decoder, i))
+            {
+                _speculator.Observe(slot.Index, start, successors, _decoder.HiddenStates(i, kept).Span);
+            }
         }
     }
 

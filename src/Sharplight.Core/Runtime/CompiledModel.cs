@@ -1339,6 +1339,47 @@ public sealed class CompiledModel : IDisposable
         => SetInput(input, MemoryMarshal.AsBytes(data));
 
     /// <summary>
+    /// Supplies the first <paramref name="bytes"/> bytes of <paramref name="input"/> for the next <see cref="Run"/> from <paramref name="source"/>'s
+    /// output <paramref name="output"/> (from <paramref name="outputByteOffset"/>, dense logical layout, as its last run left it), device to device
+    /// (<see cref="IDeviceInputCopySegment"/>), as <see cref="SetInput(Value, ReadOnlySpan{byte})"/> would with those bytes read back.
+    /// </summary>
+    /// <returns>
+    /// False when some segment that takes the input cannot copy from the output's producer (another device or provider, a streamed or sparse
+    /// segment); the caller then reads the bytes back and sets them. A false return may leave the input partly written.
+    /// </returns>
+    internal bool TrySetInputFrom(Value input, CompiledModel source, string output, long outputByteOffset, long bytes)
+    {
+        if (!source.Graph.Outputs.TryGetValue(output, out var v) || v.Type != input.Type)
+        {
+            return false;
+        }
+
+        var producer = source._segments.LastOrDefault(s => s.Segment.Outputs.Contains(v));
+        if (producer is null || !producer.CanExecute || _streamed.Concat(_sparse).Any(s => s is not null && s.Segment.Inputs.Contains(input)))
+        {
+            return false;
+        }
+
+        bool any = false;
+        foreach (var s in _segments)
+        {
+            if (!s.CanExecute || !s.Segment.Inputs.Contains(input))
+            {
+                continue;
+            }
+
+            if (s is not IDeviceInputCopySegment copy || !copy.TryCopyInputFrom(input, 0, producer, v, outputByteOffset, bytes))
+            {
+                return false;
+            }
+
+            any = true;
+        }
+
+        return any;
+    }
+
+    /// <summary>
     /// Supplies a string graph input (<see cref="Tensors.DataType.Str"/>) for the next <see cref="Run"/>, in row-major order. The strings are
     /// added to <see cref="RunParameters.Strings"/> when the run starts.
     /// </summary>
