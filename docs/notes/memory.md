@@ -84,7 +84,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   makes it equal; deterministic, #1422).
 
 - Mapped weights (#472, §266; Linux, `MappedMemory` = madvise): `TableReadAhead` queues the rows gathered from a mapped table ≥ 64 MiB
-  (a fault reads around itself: 25 GB for 2.5 MB of n-gram rows on btrfs; `SHARPLIGHT_TABLE_READ_AHEAD=0`), `MappedWeightWarmup` reads the CPU segments'
+  (a fault reads around itself: 25 GB for 2.5 MB of n-gram rows on btrfs; `SHARPLIGHT_TABLE_READ_AHEAD=0`); each gather first queues its rows
+  again that left the page cache (`mincore`, up to 3 rounds; a cgroup's reclaim between the read-ahead and the gathers doubled cold prompts,
+  #912, docs/benchmarks/912.md; `SHARPLIGHT_TABLE_REQUEUE=0`, trace `SHARPLIGHT_TABLE_READ_AHEAD_TRACE=1`; `MADV_POPULATE_READ` instead
+  made it worse), `MappedWeightWarmup` reads the CPU segments'
   mapped weights in the background from the start of the compilation when they fit (`SHARPLIGHT_WEIGHT_WARMUP=0`; on macOS through 8 MiB file reads + touches,
   `MappedFileReads`, shared with Metal's `MappedFilePrefault` as linked source, #937). To time cold runs, drop the files
   (`dd oflag=nocache conv=notrunc,fdatasync count=0`) and check with `fincore`.

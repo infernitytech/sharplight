@@ -24,6 +24,8 @@ namespace Sharplight.Cpu;
 /// <item><c>SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1</c> / <c>SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB=n</c>: Winograd tasks in one range per participant instead of per last-level cache / a task scratch bound of n KiB instead of the tier's (#318, #333).</item>
 /// <item><c>SHARPLIGHT_CPU_CODEBOOK_WARM=auto|1|0</c>: decode-sized AQLM products (<see cref="CodebookMatMulOp"/>) first read the codebooks once per last-level cache and split their rows per cache (auto: with more than two last-level caches, #530).</item>
 /// <item><c>SHARPLIGHT_CPU_CODEBOOK_GEMM_MIN_ROWS=n</c>: rows from which AQLM products run the dense GEMM on decoded weight panels (0: never, #519).</item>
+/// <item><c>SHARPLIGHT_TABLE_READ_AHEAD=0</c> / <c>SHARPLIGHT_TABLE_REQUEUE=0</c> / <c>SHARPLIGHT_TABLE_REQUEUE_ROUNDS=n</c> / <c>SHARPLIGHT_TABLE_READ_AHEAD_TRACE=1</c>:
+/// read in <see cref="TableReadAhead"/> (the rows gathered from a large mapped table: read-ahead, queueing missing rows again before each gather, its rounds, a stderr trace; #472, #912).</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
