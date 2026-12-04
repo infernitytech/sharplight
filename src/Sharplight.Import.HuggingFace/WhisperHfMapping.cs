@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Audio;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -89,16 +90,16 @@ internal sealed partial class WhisperHfMapping : IHfArchitectureMapping
                     collector.Add(info.As("output.weight"));
                     continue;
                 case "encoder.embed_positions.weight" or "decoder.embed_positions.weight":
-                    collector.Add(HfTransforms.ToF32(info, name[..name.IndexOf('.', StringComparison.Ordinal)] + ".position_embedding.weight"));
+                    collector.Add(WeightValues.ToF32(info, name[..name.IndexOf('.', StringComparison.Ordinal)] + ".position_embedding.weight"));
                     continue;
                 case "encoder.layer_norm.weight" or "encoder.layer_norm.bias" or "decoder.layer_norm.weight" or "decoder.layer_norm.bias":
-                    collector.Add(HfTransforms.Plain(info, name.Replace("layer_norm", "output_norm", StringComparison.Ordinal)));
+                    collector.Add(WeightTransforms.Plain(info, name.Replace("layer_norm", "output_norm", StringComparison.Ordinal)));
                     continue;
                 case "encoder.conv1.weight" or "encoder.conv2.weight":
                     collector.Add(info.As(ConvName(name)));
                     continue;
                 case "encoder.conv1.bias" or "encoder.conv2.bias":
-                    collector.Add(HfTransforms.Plain(info, ConvName(name)));
+                    collector.Add(WeightTransforms.Plain(info, ConvName(name)));
                     continue;
             }
 
@@ -109,7 +110,7 @@ internal sealed partial class WhisperHfMapping : IHfArchitectureMapping
             }
 
             string canonical = $"{m.Groups[1].Value}.layers.{m.Groups[2].Value}.{module}.{m.Groups[4].Value}";
-            collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical));
+            collector.Add(info.Shape.Rank == 1 ? WeightTransforms.Plain(info, canonical) : info.As(canonical));
         }
 
         return collector.Weights;

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -145,7 +146,7 @@ internal sealed partial class RtDetrHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical));
+            collector.Add(info.Shape.Rank == 1 ? WeightTransforms.Plain(info, canonical) : info.As(canonical));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);

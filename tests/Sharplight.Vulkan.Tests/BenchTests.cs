@@ -587,7 +587,8 @@ public sealed class BenchTests
 
     /// <summary>
     /// Dense Conv1d shapes of the speech / audio models (#951): GPU time of the whole layer. The im2col + GEMM form runs from
-    /// <c>Conv1dGemmDefaultMinRows</c> output rows; run once more with <c>SHARPLIGHT_CONV1D_GEMM_MIN_ROWS=0</c> for the direct kernel.
+    /// <c>Conv1dGemmDefaultMinRows</c> output rows (fewer for wide weights, #985 / #1045: the threshold-region rows); run once more with
+    /// <c>SHARPLIGHT_CONV1D_GEMM_MIN_ROWS=0</c> for the direct kernel.
     /// </summary>
     [Theory]
     [InlineData("whisper-large conv0", 128, 1280, 3, 1, 1, 3000, "f16")]
@@ -618,6 +619,58 @@ public sealed class BenchTests
     [InlineData("32->32 k3, 16 rows", 32, 32, 3, 1, 1, 16, "f32")]
     [InlineData("32->32 k3, 256 rows", 32, 32, 3, 1, 1, 256, "f32")]
     [InlineData("512->1024 k1, 100 rows", 512, 1024, 1, 1, 1, 100, "f32")]
+    [InlineData("32->64 k3, 2 rows", 32, 64, 3, 1, 1, 2, "f32")]
+    [InlineData("32->64 k3, 4 rows", 32, 64, 3, 1, 1, 4, "f32")]
+    [InlineData("32->64 k3, 8 rows", 32, 64, 3, 1, 1, 8, "f32")]
+    [InlineData("32->64 k3, 12 rows", 32, 64, 3, 1, 1, 12, "f32")]
+    [InlineData("64->64 k3, 2 rows", 64, 64, 3, 1, 1, 2, "f32")]
+    [InlineData("64->64 k3, 4 rows", 64, 64, 3, 1, 1, 4, "f32")]
+    [InlineData("64->64 k3, 8 rows", 64, 64, 3, 1, 1, 8, "f32")]
+    [InlineData("64->64 k3, 12 rows", 64, 64, 3, 1, 1, 12, "f32")]
+    [InlineData("64->128 k3, 2 rows", 64, 128, 3, 1, 1, 2, "f32")]
+    [InlineData("64->128 k3, 4 rows", 64, 128, 3, 1, 1, 4, "f32")]
+    [InlineData("64->128 k3, 8 rows", 64, 128, 3, 1, 1, 8, "f32")]
+    [InlineData("64->128 k3, 12 rows", 64, 128, 3, 1, 1, 12, "f32")]
+    [InlineData("64->64 k7, 2 rows", 64, 64, 7, 1, 1, 2, "f32")]
+    [InlineData("128->128 k3, 2 rows", 128, 128, 3, 1, 1, 2, "f32")]
+    [InlineData("64->64 k7, 1 rows", 64, 64, 7, 1, 1, 1, "f32")]
+    [InlineData("64->64 k7, 4 rows", 64, 64, 7, 1, 1, 4, "f32")]
+    [InlineData("64->64 k7, 8 rows", 64, 64, 7, 1, 1, 8, "f32")]
+    [InlineData("64->64 k7, 12 rows", 64, 64, 7, 1, 1, 12, "f32")]
+    [InlineData("64->64 k7, 16 rows", 64, 64, 7, 1, 1, 16, "f32")]
+    [InlineData("96->96 k7, 1 rows", 96, 96, 7, 1, 1, 1, "f32")]
+    [InlineData("96->96 k7, 4 rows", 96, 96, 7, 1, 1, 4, "f32")]
+    [InlineData("96->96 k7, 8 rows", 96, 96, 7, 1, 1, 8, "f32")]
+    [InlineData("96->96 k7, 12 rows", 96, 96, 7, 1, 1, 12, "f32")]
+    [InlineData("96->96 k7, 16 rows", 96, 96, 7, 1, 1, 16, "f32")]
+    [InlineData("128->128 k3, 1 rows", 128, 128, 3, 1, 1, 1, "f32")]
+    [InlineData("128->128 k3, 4 rows", 128, 128, 3, 1, 1, 4, "f32")]
+    [InlineData("128->128 k3, 8 rows", 128, 128, 3, 1, 1, 8, "f32")]
+    [InlineData("128->128 k3, 12 rows", 128, 128, 3, 1, 1, 12, "f32")]
+    [InlineData("128->128 k3, 16 rows", 128, 128, 3, 1, 1, 16, "f32")]
+    [InlineData("128->128 k4, 1 rows", 128, 128, 4, 1, 1, 2, "f32")]
+    [InlineData("128->128 k4, 4 rows", 128, 128, 4, 1, 1, 5, "f32")]
+    [InlineData("128->128 k4, 8 rows", 128, 128, 4, 1, 1, 9, "f32")]
+    [InlineData("128->128 k4, 12 rows", 128, 128, 4, 1, 1, 13, "f32")]
+    [InlineData("128->128 k4, 16 rows", 128, 128, 4, 1, 1, 17, "f32")]
+    [InlineData("128->256 k4, 1 rows", 128, 256, 4, 1, 1, 2, "f32")]
+    [InlineData("128->256 k4, 4 rows", 128, 256, 4, 1, 1, 5, "f32")]
+    [InlineData("128->256 k4, 8 rows", 128, 256, 4, 1, 1, 9, "f32")]
+    [InlineData("128->256 k4, 12 rows", 128, 256, 4, 1, 1, 13, "f32")]
+    [InlineData("128->256 k4, 16 rows", 128, 256, 4, 1, 1, 17, "f32")]
+    [InlineData("256->256 k3, 1 rows", 256, 256, 3, 1, 1, 1, "f32")]
+    [InlineData("256->256 k3, 4 rows", 256, 256, 3, 1, 1, 4, "f32")]
+    [InlineData("256->256 k3, 8 rows", 256, 256, 3, 1, 1, 8, "f32")]
+    [InlineData("256->256 k3, 12 rows", 256, 256, 3, 1, 1, 12, "f32")]
+    [InlineData("256->256 k3, 16 rows", 256, 256, 3, 1, 1, 16, "f32")]
+    [InlineData("512->512 k3, 1 rows", 512, 512, 3, 1, 1, 1, "f32")]
+    [InlineData("512->512 k3, 4 rows", 512, 512, 3, 1, 1, 4, "f32")]
+    [InlineData("512->512 k3, 8 rows", 512, 512, 3, 1, 1, 8, "f32")]
+    [InlineData("512->512 k3, 12 rows", 512, 512, 3, 1, 1, 12, "f32")]
+    [InlineData("512->512 k3, 16 rows", 512, 512, 3, 1, 1, 16, "f32")]
+    [InlineData("1280ch k3, 1 rows f16", 1280, 1280, 3, 1, 1, 1, "f16")]
+    [InlineData("1280ch k3, 12 rows f16", 1280, 1280, 3, 1, 1, 12, "f16")]
+    [InlineData("1280ch k3, 12 rows", 1280, 1280, 3, 1, 1, 12, "f32")]
     public void Conv1dForms(string label, int channels, int outputs, int taps, int stride, int dilation, int rows, string wtype)
     {
         RequireBenchVulkanOrCuda();
@@ -983,5 +1036,49 @@ public sealed class BenchTests
             Console.WriteLine($"BENCH delta_chunk {TestSwitches.Provider} parts={(reduced ? 1 : 2)} heads={hv} {runs} x {runRows}: state {Us("delta_chunk_state")}{Us("delta_chunk_rows")} us, "
                 + $"prep {Us("delta_chunk_prep")} us, qk {Us("delta_chunk_qk")} us\n{report}");
         }
+    }
+
+    /// <summary>
+    /// NeighborhoodAttention2D (#1280, #1152) at OneFormer DiNAT-L's shapes for a 640 px input (head dim 32, kernel 11): stage 0 (160², 6 heads, dilation 1,
+    /// and dilation 20 on the grid padded to 220²), stage 1 (80², 12 heads; dilation 10 padded to 110²), stage 2 (40², 24 heads, dilation 3), stage 3 (20², 48 heads).
+    /// GPU time per launch (minimum over runs) and the bytes of q, k, v and the output it must move at least.
+    /// </summary>
+    [Theory]
+    [InlineData(160, 160, 6, 1)]
+    [InlineData(220, 220, 6, 20)]
+    [InlineData(80, 80, 12, 1)]
+    [InlineData(110, 110, 12, 10)]
+    [InlineData(40, 40, 24, 1)]
+    [InlineData(40, 40, 24, 3)]
+    [InlineData(20, 20, 48, 1)]
+    public void NeighborhoodAttention(int height, int width, int heads, int dilation)
+    {
+        Gpu.Require();
+        Assert.SkipUnless(TestSwitches.BenchmarksEnabled, "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        const int Kernel = 11;
+        const int Dim = 32;
+        int n = height * width;
+        int c = heads * Dim;
+        int side = (2 * Kernel) - 1;
+        var tg = new TG();
+        var q = tg.InF("q", n, c);
+        var k = tg.InF("k", n, c);
+        var v = tg.InF("v", n, c);
+        var rpb = tg.RandW("rpb", DataType.F32, 0.1f, heads, side, side);
+        tg.B.Output("y", tg.B.Emit1("NeighborhoodAttention2D", [q, k, v, rpb], Attributes.From(("height", (long)height), ("width", (long)width),
+            ("kernel", (long)Kernel), ("dilation", (long)dilation), ("heads", (long)heads))));
+        using var m = Compile(tg.B.Build());
+        Feed(m, q, (long)n * c);
+        Feed(m, k, (long)n * c);
+        Feed(m, v, (long)n * c);
+        var seg = (IProfiledSegment)m.Segments[0];
+        var p = new RunParameters();
+        m.Run(p);
+        var best = MinPerRun(seg, () => m.Run(p), 30);
+        double ms = best.Where(e => e.Key.StartsWith("natten", StringComparison.Ordinal)).Sum(e => e.Value);
+        double gb = 4.0 * n * c * sizeof(float) * 1e-9;
+        double gflop = 4.0 * n * c * Kernel * Kernel * 1e-9;
+        Console.WriteLine($"BENCH natten {TestSwitches.Provider} {height}x{width} heads {heads}x{Dim} k{Kernel} d{dilation}: {ms * 1000,8:F1} us, "
+            + $"{gb / (ms * 1e-3),6:F0} GB/s q/k/v/out, {gflop / ms,6:F2} TFLOP/s\n{seg.ProfileReport(4)}");
     }
 }

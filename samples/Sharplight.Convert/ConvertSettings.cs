@@ -11,6 +11,7 @@ namespace Sharplight.Convert;
 /// <param name="MmprojPath">Vision projector (GGUF mmproj) to build into the package, or null.</param>
 /// <param name="InputShapes">Shapes of ONNX inputs with dynamic dimensions.</param>
 /// <param name="KeepArtifacts">Store the artifact sets of an <c>.slm</c> source with the result.</param>
+/// <param name="PairedModels">Also write the source's paired models (its own voice) as packages beside the destination.</param>
 internal sealed record ConvertSettings(
     string SourcePath,
     string DestinationPath,
@@ -19,4 +20,5 @@ internal sealed record ConvertSettings(
     int ContextLength,
     string? MmprojPath,
     IReadOnlyDictionary<string, long[]> InputShapes,
-    bool KeepArtifacts);
+    bool KeepArtifacts,
+    bool PairedModels);

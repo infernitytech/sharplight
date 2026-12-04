@@ -214,12 +214,12 @@ internal sealed class Krea2TransformerGraphBuilder
     {
         var q = _weights(p + "norm_q.weight");
         var k = _weights(p + "norm_k.weight");
-        if (q is null || k is null || !WeightConversions.IsFloat(q.Type) || !WeightConversions.IsFloat(k.Type))
+        if (q is null || k is null || !WeightValues.IsFloat(q.Type) || !WeightValues.IsFloat(k.Type))
         {
             return true;
         }
 
-        return WeightConversions.ReadFloats(q).Max(MathF.Abs) * WeightConversions.ReadFloats(k).Max(MathF.Abs) <= F16ProductBound;
+        return WeightValues.ReadFloats(q).Max(MathF.Abs) * WeightValues.ReadFloats(k).Max(MathF.Abs) <= F16ProductBound;
     }
 
     /// <summary>x · (1 + scale) + shift.</summary>

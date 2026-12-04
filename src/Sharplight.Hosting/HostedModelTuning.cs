@@ -77,6 +77,13 @@ public class HostedModelTuning
     public Runtime.MatrixPrecision? MatrixPrecision { get; set; }
 
     /// <summary>
+    /// Batch-invariant serving (<see cref="Llm.LlmLoadOptions.BatchInvariant"/>, #1453): a serving step chooses its attention form per sequence
+    /// instead of per step (CUDA), so a sequence's logits depend less on the requests beside it; matmul forms are not covered yet. Default false.
+    /// The toggle <c>SHARPLIGHT_BATCH_INVARIANT=0|1</c> overrides it.
+    /// </summary>
+    public bool? BatchInvariant { get; set; }
+
+    /// <summary>
     /// What loading an <c>.slm</c> package does with its stored graphs: <c>auto</c> (built-in default; rebuilt from the package's weights and metadata
     /// when the load options or a newer builder call for it and it can be), <c>stored</c> (always the stored graphs) or <c>rebuild</c> (always rebuilt;
     /// fails when the package cannot be); see <see cref="Models.AdapterOptions.PackageGraphs"/>. Other model files ignore it.
@@ -89,6 +96,13 @@ public class HostedModelTuning
     /// <see cref="Tasks.TaskLoadOptions.AudioFeatureExtraction"/>. Other models ignore it. The toggle <c>SHARPLIGHT_AUDIO_FEATURES</c> overrides it.
     /// </summary>
     public Tasks.AudioFeatureExtraction? AudioFeatureExtraction { get; set; }
+
+    /// <summary>
+    /// Prepare a task model's clients as part of its load (built-in default <c>true</c>): compile the graphs a request runs and run one short
+    /// silent request (speech recognizers), so the first request after loading runs at warm speed; <c>false</c> leaves that to the first
+    /// request; see <see cref="Tasks.TaskLoadOptions.WarmUp"/>. Chat models ignore it. The toggle <c>SHARPLIGHT_TASK_WARMUP</c> overrides it.
+    /// </summary>
+    public bool? WarmUp { get; set; }
 
     /// <summary>
     /// Speak a chat model's answers in its own voice when its speech models lie beside it (built-in default on; MiniCPM-o 4.5's TTS GGUF and

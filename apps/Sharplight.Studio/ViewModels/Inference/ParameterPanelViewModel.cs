@@ -35,8 +35,8 @@ internal partial class ParameterPanelViewModel : ObservableObject
         {
             parameter.PropertyChanged += (_, args) =>
             {
-                // Showing or hiding a parameter or replacing its options (for the chosen model) does not change its value.
-                if (!_applying && args.PropertyName is not (nameof(ParameterViewModel.IsVisibleNow) or nameof(ChoiceParameterViewModel.Choices)))
+                // Showing or hiding a parameter or replacing its options or hint (for the chosen model) does not change its value.
+                if (!_applying && args.PropertyName is not (nameof(ParameterViewModel.IsVisibleNow) or nameof(ChoiceParameterViewModel.Choices) or nameof(ParameterViewModel.Hint)))
                 {
                     IsModified = true;
                 }

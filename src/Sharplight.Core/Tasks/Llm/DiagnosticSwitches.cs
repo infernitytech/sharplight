@@ -36,6 +36,14 @@ namespace Sharplight.Llm;
 /// (Gemma 4's KV-shared layers; by default they compute only the output rows, #1317). Read whenever a model's graphs are built.</item>
 /// <item><c>SHARPLIGHT_MOSHI_WINDOWED_CODEC=1</c>: Moshi conversations encode and decode with the windowed Mimi graphs (up to 128 frames of encoder context per
 /// chunk) instead of the streaming ones (#955), for A/B measurements. Read when a conversation starts.</item>
+/// <item><c>SHARPLIGHT_SPEECH_TIMING=1</c>: encoder-decoder speech recognizers (Whisper and its derivatives) write one report per request to
+/// stderr: wall and device time of the features, the encoder, the decoder's first pass per window, its single-token steps and other passes,
+/// and with <c>SHARPLIGHT_MTL_PROFILE=1</c> / <c>SHARPLIGHT_VK_PROFILE=1</c> the encoder's and decoder's GPU time per launch kind
+/// (<see cref="Speech.SpeechStageTiming"/>, #1260). Reading device times waits for each run. Read when a recognizer compiles its graphs.</item>
+/// <item><c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS=&lt;n&gt;</c> (#1424, default 1000): the longest the serving scheduler skips its steps while every running request
+/// is an answer whose voice works on its first audio (<see cref="Serving.IHiddenStateSink.HoldsGeneration"/>); 0 never holds. Read when an answer is created.</item>
+/// <item><c>SHARPLIGHT_TASK_WARMUP=0|1</c>: overrides <see cref="Tasks.TaskLoadOptions.WarmUp"/> (whether hosts prepare a load's task clients: compile
+/// their graphs and run a short silent request, #1463). Read when a host creates the clients of a load.</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
@@ -58,6 +66,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>False when device sampling is disabled for the process.</summary>
     public static bool DeviceSampling { get; } = FeatureToggles.ReadBool("SHARPLIGHT_DEVICE_SAMPLING") is not false;
+
+    /// <summary>The longest hold for a spoken answer's first audio in ms (<c>SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS</c>, default 1000; 0 = none).</summary>
+    public static int SpokenFirstAudioHoldMs => Math.Max(0, FeatureToggles.ReadInt("SHARPLIGHT_SPOKEN_FIRST_AUDIO_HOLD_MS") ?? 1000);
 
     /// <summary>True when the serving scheduler traces its steps.</summary>
     public static bool SchedulerTrace { get; } = FeatureToggles.ReadBool("SHARPLIGHT_SCHED_TRACE") is true;

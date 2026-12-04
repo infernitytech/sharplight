@@ -22,14 +22,14 @@ internal static class HfBatchNormFolding
         long outputs = conv.Shape[0].Fixed;
         float[] Scale()
         {
-            var g = HfTransforms.DecodeF32(gamma);
-            var v = HfTransforms.DecodeF32(variance);
+            var g = WeightValues.ReadFloats(gamma);
+            var v = WeightValues.ReadFloats(variance);
             return [.. g.Select((value, i) => value / MathF.Sqrt(v[i] + epsilon))];
         }
 
         var weight = WeightInfo.Derived(name + ".weight", DataType.F32, conv.Shape, () =>
         {
-            var w = HfTransforms.DecodeF32(conv);
+            var w = WeightValues.ReadFloats(conv);
             var scale = Scale();
             long per = w.Length / outputs;
             for (long o = 0; o < outputs; o++)
@@ -40,15 +40,15 @@ internal static class HfBatchNormFolding
                 }
             }
 
-            return HfTransforms.EncodeF32(w);
+            return WeightValues.ToBytes(w);
         });
         var bias = WeightInfo.Derived(name + ".bias", DataType.F32, new Shape(outputs), () =>
         {
             var scale = Scale();
-            var b = HfTransforms.DecodeF32(beta);
-            var m = HfTransforms.DecodeF32(mean);
-            var own = convBias is null ? null : HfTransforms.DecodeF32(convBias);
-            return HfTransforms.EncodeF32([.. b.Select((value, i) => value - ((m[i] - (own?[i] ?? 0f)) * scale[i]))]);
+            var b = WeightValues.ReadFloats(beta);
+            var m = WeightValues.ReadFloats(mean);
+            var own = convBias is null ? null : WeightValues.ReadFloats(convBias);
+            return WeightValues.ToBytes([.. b.Select((value, i) => value - ((m[i] - (own?[i] ?? 0f)) * scale[i]))]);
         });
         return (weight, bias);
     }

@@ -29,6 +29,17 @@ public sealed class FeedLiveTests
         }
     }
 
+    /// <summary>The smallest package of a kind the feed offers (listed and installable here).</summary>
+    /// <param name="catalog">The loaded catalog.</param>
+    /// <param name="kind">The model kind.</param>
+    internal static FeedPackageViewModel SmallestListed(FeedCatalogViewModel catalog, string kind)
+    {
+        var package = catalog.AllPackages.Where(candidate => candidate.Kind == kind && candidate.IsInstallable)
+            .OrderBy(candidate => candidate.Summary.Size).ThenBy(candidate => candidate.Id, StringComparer.Ordinal).FirstOrDefault();
+        Assert.True(package is not null, $"The feed lists no installable {kind} package.");
+        return package;
+    }
+
     [Fact]
     public async Task OfficialFeed_ListsAndInstallsSignedPackages_ThatLoadWithoutConversion()
     {
@@ -50,8 +61,9 @@ public sealed class FeedLiveTests
         Assert.Null(catalog.Failure);
         Assert.False(catalog.IsOffline);
         Assert.True(catalog.IsListingVerified);
-        var vad = catalog.AllPackages.Single(package => package.Id.StartsWith("silero-vad", StringComparison.Ordinal));
-        var whisper = catalog.AllPackages.Single(package => package.Id.StartsWith("whisper-tiny", StringComparison.Ordinal));
+        // The smallest listed package of each kind: ids change when the feed is republished (#1363 unlisted every earlier package, #1456).
+        var vad = SmallestListed(catalog, ModelKinds.VoiceActivity);
+        var whisper = SmallestListed(catalog, ModelKinds.SpeechRecognition);
         foreach (var package in new[] { vad, whisper })
         {
             var install = catalog.Install(package);

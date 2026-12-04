@@ -1,0 +1,6 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 1973 MiB, 76.51 W, 2550 MHz, 10501 MHz, 63, P0
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 22790 MiB, 61.54 W, 2550 MHz, 10251 MHz, 50, P2
+515924, kwin_wayland, 59 MiB
+517162, chrome
+515924, kwin_wayland, 14 MiB
+1136923, VLLM::EngineCore, 22738 MiB

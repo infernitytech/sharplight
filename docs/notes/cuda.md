@@ -78,7 +78,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   waits), no stores; the FP4 GEMM at 2,048 rows had loads ≈ compute per stage, with only two 40 KB stages fitting in 99 KB.
 - Fused FP4 activation quantization (#1126, benchmarks §352): a row norm whose every reader is the FP4 GEMM writes the FP4 rows itself above the
   wide (1024-thread) norm steps, i.e. rows > SM count (`RowNormKernelSource.Fp4Output`, `fp4_group` in e4m3.slang: quantize_fp4's arithmetic in software; the f32 rows are
-  skipped when every reader takes the copy), and the dual gate / up FP4 GEMM stores its down projection's FP4 rows from 65 rows (`F4_QOUT`, then
+  skipped when every reader takes the copy), and the dual gate / up FP4 GEMM can store its down projection's FP4 rows from 65 rows (off since #1110; `F4_QOUT`, then
   `fp4_rescale.cu`; `_fp4Copies`, `SHARPLIGHT_NORM_FP4_COPY=0` / `SHARPLIGHT_FP4_QSTORE_MIN_ROWS=0`). The row maximum spans the GEMM's tiles, so
   each group is coded against its exact scale and the rescale sets gx = max scale / 448: keep the row maximum exact — power-of-two row scales
   with codes against the rounded scales cost 0.6 % PPL. **The CUDA provider loads a `.cu` source's first `.entry` only** (`CudaPtx.Parse`):
@@ -88,6 +88,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   shuffles, stores) — F4_QOUT 591 → 570 µs. FP4 PPL moves ±0.1-0.2 % with tie-breaking alone (the same criterion summed in another order),
   so compare bit-exact replicas when a change should not alter numerics. Wide (1024-thread) decode norms can code FP4 four threads per group
   (`Fp4QuadCoding`, `SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS`; opt-in: no decode gain measured).
+- NVFP4 batch invariance (#1110, docs/benchmarks/1110.md): dense NVFP4 matmuls run the FP4 GEMM from one row (`NativeFp4TakesAllRows`
+  keeps them off the int8 matvec, the dual matvec and the biased single-row matvec), and the dual gate / up's `F4_QOUT` store is off by
+  default (its codes differ from `quantize_fp4`'s). Every FP4 GEMM tile, `quantize_fp4` and the norm-written FP4 rows compute a row bit for
+  bit alike, so a request's products don't depend on the batch; keep it so (`Fp4BatchInvarianceTests`, CUDA). Batch-invariance checks of a
+  server need `--provider cuda`: the CLI's default provider is Vulkan. What still depends on the step (attention forms, the 1024- vs
+  256-thread norms): #1453.
 - FP4 decode GEMM tiles (#1176, benchmarks §360): the 9-64-row tiles are bound by **blocks per SM** more than by instructions: #1106's 144-byte
   activation rows let the dual 16-row tile (64 weight rows, 4 stages, 50,176 B) fit two blocks per SM (sm_120: 100 KB per SM, 1 KB reserved
   per block), which cost 2 µs per [4096 → 12288] x 2 layer, while compiling out the persistent scaffolding (1,496 → 872 SASS instructions)
@@ -96,6 +102,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   = 2 blocks per SM = 340 slots on 170 SMs = two waves). The dense 17-64-row tiles (`NativeFp4DecodeTile`) therefore pick the deepest ring
   (2-4 stages) with the fewest waves from the SM count and shared memory; sweeps: `bench/results/s1237/harness` (planar weights, q / k / v,
   a ring past L2). Rows past T are not copied: a clamped last row read by every block is an L2 hot spot.
+- Q4Z_G128 MoE experts (#1447, benchmarks/1447.md) run `gemm_moe_native.cu` with `NM_FMT` 62 (4-byte `cp.async` copies of the raw
+  68-byte blocks, d / z words in a two-slot per-group ring, so `NM_STAGES` ≤ 4). Tile choice differs from MXFP4R (`Q4zMoe`): no
+  skinny GEMM below 1 item per expert, 128 weight rows per tile, and 64-row tiles instead of 128 above the decode tiles — the 128 x 256 dual tile takes 255
+  registers (one block of 8 warps per SM) and lost to two 64-row blocks at every size on the RTX 4090. Measure tile choices with a
+  synthetic block in the profiler (expert shapes, uniform routing) and then on the model: repeating one layer keeps part of the
+  experts in the 4090's 72 MB L2, so small-batch times there are optimistic.
 - NVFP4 MoE experts (#1107, benchmarks §346): every expert product above the matvec range runs `gemm_fp4_native.cu`'s `F4_MOE` form. Its
   single-product epilogue (router weights, expert bias rows) is the `NM_EPI1` / `NM_EPI_FIELDS` CUDA source of `gemm_moe_native.cu`
   (`ExpertSumEpilogueSource(cuda: true)`, `BiasEpilogueCudaSource`), so a new epilogue needs only that one CUDA form. Routing tiles: 16 / 32 / 128
@@ -139,6 +151,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - CUDA-only fusions (`_compiler.CompilesCuda`: `rope_qkv` = query rope + key / value cache writes, `GroupLayerRopes`) make a CUDA-only wrong result
   that Vulkan does not show; `SHARPLIGHT_NO_ROPE_QKV=1` turns that one off. `Schedule` orders a unit only after producers listed *before* it, so a
   merged unit must stand where the last of its members stood (#981: Moonshine projects k before v and q; `FusionTests.KeysWrittenBeforeValuesAndQueries`).
+  f8e4m3_b32 caches merge too (#1076, warp form only: `RopeWritesCache`); their absorbed key rope falls back to rope + `cache_write_q`
+  (`LowerRopeIntoCache`) wherever the merged launch is not taken. The merged bytes equal `cache_write_q`'s: `FusionTests.Fp8CacheFromRopeQkvMatchesCacheWriteQ`
+  compares the attention output bit for bit against a graph whose key rows have a second reader (which keeps the launches separate).
 
 - CUDA device loss (#668, #690): sticky results (`CudaApi.LeavesContextUnusable`) throw `DeviceLostException`; on the RTX PRO 6000 (driver 610.57)
   they poison the GPU for the whole process (no retain / `cuCtxCreate` succeeds again, also after `cuDevicePrimaryCtxReset`), so `CudaDevice`'s
@@ -296,3 +311,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   otherwise every compilation after a model's first sees less available memory and a placement at the edge moves a layer to the
   fallback (Mistral Small 4 119B Q4_K_M: first decoder 53 GPU groups, later ones 52, logits differ). Unmeasured: events, page-locked
   staging mappings (~8 MiB stayed on that model). Debugging a "first run differs" report: compare `Plan.Describe()` of the decoders first.
+
+- Residual add in the GEMM's store (#1149, docs/benchmarks/1149.md, `GraphLowerer.ResidualGemm.cs`): a `fused[Add]+RmsNorm` whose Add sums a
+  weight matmul's product (read nowhere else) and the f32 residual stream takes the matmul as its `MatMulHead` (`FoldResidualMatMuls`, after
+  `FoldMatMulEpilogues`; f16 / bf16 weights with `native_gemm_f16`, block-scaled E4M3 with `native_gemm_fp8`). `LowerMatMul(..., residualNorm: true)`
+  gives the Add only to the prompt GEMMs (`H_RES` of `gemm_f16_native.cu` from `LibraryGemmMinRows`, `F8N_RES` of the FP8 prompt tiles
+  above 64 rows incl. `gemm_fp8_tma.cu` and stream-K; not the decode forms nor the generic skinny / split-K epilogues: at decode sizes the
+  residual read cost the GEMM 2-3 µs and the norm saved nothing) and returns the steps none applied it; the norm stays **one** launch with a stored form (`RowNormStoredForm`: reads the Add's output, loads neither operand, skips its
+  pass-1 store) for the other steps — never emit a second row-norm launch for the same norm output: its copies (`_fp8Copies`, `_halfCopies`, ...)
+  are registered by the first `EmitRowNormKernel` only. Bit-identical (`__fadd_rn`, the same f32 add; `ResidualGemmTests.SwitchChangesNoBit`).
+  In-place (y may be res): load a fragment row's residuals before any of its stores, or every load waits behind the previous store (+3x the
+  cost); an L2 prefetch of the tile's residual at tile start did not help (f16) or hurt (FP8). `SHARPLIGHT_RESIDUAL_GEMM=0` off.

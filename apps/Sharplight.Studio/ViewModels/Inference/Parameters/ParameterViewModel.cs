@@ -25,8 +25,12 @@ internal abstract class ParameterViewModel : ObservableObject
     /// <summary>Shown next to the control.</summary>
     public string Label { get; }
 
-    /// <summary>One line of explanation, or empty.</summary>
-    public string Hint { get; }
+    /// <summary>One line of explanation, or empty (a page may replace it for the chosen model).</summary>
+    public string Hint
+    {
+        get;
+        set => SetProperty(ref field, value);
+    }
 
     /// <summary>Whether the parameter is shown (a page hides parameters the chosen model does not use).</summary>
     public bool IsVisibleNow

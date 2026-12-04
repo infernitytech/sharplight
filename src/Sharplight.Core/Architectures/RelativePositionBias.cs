@@ -34,7 +34,7 @@ internal sealed record RelativePositionBias(float[] Table, int Range)
 
         int buckets = (int)weight.Shape[0].Fixed;
         int heads = (int)weight.Shape[1].Fixed;
-        var values = WeightConversions.ReadFloats(weight);
+        var values = WeightValues.ReadFloats(weight);
         int width = 2 * maxDistance + 1;
         var table = new float[heads * width];
         for (int d = -maxDistance; d <= maxDistance; d++)

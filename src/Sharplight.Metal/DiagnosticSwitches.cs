@@ -15,6 +15,9 @@ namespace Sharplight.Metal;
 /// returns once its command buffers are committed (the host's work until the next access of the graph's buffers overlaps the GPU's), and a
 /// step's first 64 launches are committed before the rest is encoded (as llama.cpp's Metal backend does). On the Mac mini (M6) both modes
 /// decode at the same speed (the host gap is 0.2-0.4 ms per step there); asynchronous submission hides that gap where the CPU is slower.</item>
+/// <item><c>SHARPLIGHT_MTL_QUEUE_PER_MODEL=1</c> (#1424): give each model its own command queue (<see cref="MetalDevice.AcquireQueue"/>) instead of
+/// the device's one queue, so the command buffers of models sharing the GPU (a language model and its speech models) run at the same time
+/// instead of in commit order. Off by default (measurements in docs/benchmarks/1424.md).</item>
 /// <item><c>SHARPLIGHT_MTL_SINGLE_COMMAND_BUFFER=1</c>: with asynchronous submission, encode a step into one command buffer (up to 8192
 /// launches) instead of committing its first 64 launches early.</item>
 /// <item><c>SHARPLIGHT_MTL_NO_COPY=0</c>: copy the weights into Metal buffers instead of wrapping each mapped model file once with
@@ -36,7 +39,7 @@ namespace Sharplight.Metal;
 /// <item>Single-row matvecs (decode, #1051; defaults per GPU family in <see cref="MetalMatvecTuning"/>): <c>SHARPLIGHT_MTL_MV_NR=q4_0[,q6_k,..]|all|0</c>
 /// (rows-per-SIMD-group <c>matvec_nr</c>, llama.cpp's mul_mv layout; Apple7's default is <c>all</c>, <c>0</c> turns it off), <c>SHARPLIGHT_MTL_MV_NR_R0=n</c> / <c>_NR_SG=n</c> (its rows per SIMD-group /
 /// SIMD-groups per threadgroup), <c>SHARPLIGHT_MTL_MV_SK_SG=1|2|4|8</c> (SIMD-groups per row of the split-K <c>matvec_sk</c>, 0: the shape rule),
-/// <c>SHARPLIGHT_MTL_MV_Q4_HALF=1|0</c> (Q4_0 half-block steps), <c>SHARPLIGHT_MTL_MV_FP4_SUB=1|0</c> (NVFP4 sub-block steps, #1311), <c>SHARPLIGHT_MTL_MV_MACROS=NAME=v,...</c>, <c>SHARPLIGHT_MTL_MV_FAMILY=n</c>
+/// <c>SHARPLIGHT_MTL_MV_Q4_HALF=1|0</c> (Q4_0 half-block steps), <c>SHARPLIGHT_MTL_MV_FP4_SUB=1|0</c> (NVFP4 sub-block steps, #1311), <c>SHARPLIGHT_MTL_MV_IQ_SUB=1|0</c> (IQ2 / IQ3 sub-block steps, #1298), <c>SHARPLIGHT_MTL_MV_MACROS=NAME=v,...</c>, <c>SHARPLIGHT_MTL_MV_FAMILY=n</c>
 /// (the defaults of Apple GPU family n instead of the device's). Any of them set prints the resulting choice once per process.</item>
 /// <item><c>SHARPLIGHT_LOAD_TIMING=1</c>, <c>SHARPLIGHT_SUBMISSION_BUDGET_MS</c>, <c>SHARPLIGHT_CONCURRENT_WORKGROUPS</c>,
 /// <c>SHARPLIGHT_DEVICE_FORWARDING=0</c>: as for the Vulkan provider.</item>
@@ -63,6 +66,8 @@ internal static class DiagnosticSwitches
     public static bool Profile { get; } = IsSet("SHARPLIGHT_MTL_PROFILE");
 
     public static bool Asynchronous { get; } = ReadBool("SHARPLIGHT_MTL_ASYNC") is not false;
+
+    public static bool QueuePerModel { get; } = ReadBool("SHARPLIGHT_MTL_QUEUE_PER_MODEL") is true;
 
     public static bool SingleCommandBuffer { get; } = IsSet("SHARPLIGHT_MTL_SINGLE_COMMAND_BUFFER");
 
@@ -106,6 +111,9 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_MTL_MV_FP4_SUB</c>: NVFP4 steps of one 16-value sub-block in the split-K matvecs (1 / 0), or null.</summary>
     public static bool? MatvecFp4SubBlockSteps { get; } = ReadBool("SHARPLIGHT_MTL_MV_FP4_SUB");
 
+    /// <summary><c>SHARPLIGHT_MTL_MV_IQ_SUB</c>: IQ2 / IQ3 grid-format steps of one 32-value sub-block in the split-K matvecs (1 / 0), or null.</summary>
+    public static bool? MatvecGridSubBlockSteps { get; } = ReadBool("SHARPLIGHT_MTL_MV_IQ_SUB");
+
     /// <summary><c>SHARPLIGHT_MTL_MV_MACROS=NAME=value,...</c>: extra macros of the single-row matvecs.</summary>
     public static IReadOnlyDictionary<string, string> MatvecExtraMacros { get; } = (Read("SHARPLIGHT_MTL_MV_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
@@ -116,7 +124,7 @@ internal static class DiagnosticSwitches
     /// <summary>True when any <c>SHARPLIGHT_MTL_MV_*</c> switch is set.</summary>
     public static bool MatvecSwitched => MatvecRowsPerSimdgroup is not null || MatvecNrRows is not null || MatvecNrSimdgroups is not null
                                          || MatvecSplitKSimdgroups is not null || MatvecQ4HalfSteps is not null
-                                         || MatvecFp4SubBlockSteps is not null || MatvecExtraMacros.Count > 0 || MatvecFamily is not null;
+                                         || MatvecFp4SubBlockSteps is not null || MatvecGridSubBlockSteps is not null || MatvecExtraMacros.Count > 0 || MatvecFamily is not null;
 
     private static string? Read(string name) => FeatureToggles.Read(name);
     private static bool? ReadBool(string name) => FeatureToggles.ReadBool(name);

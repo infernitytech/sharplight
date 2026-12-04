@@ -113,8 +113,10 @@ internal static class HostingOptionsBuilder
         defaults.Lazy = On(settings.Lazy, defaults.Lazy);
         defaults.IdleTimeout = settings.IdleTimeoutSeconds is { } idle ? TimeSpan.FromSeconds(idle) : defaults.IdleTimeout;
         defaults.MatrixPrecision = runtime.MatrixPrecision ?? defaults.MatrixPrecision;
+        defaults.BatchInvariant = runtime.BatchInvariant ?? defaults.BatchInvariant;
         defaults.PackageGraphs = runtime.PackageGraphs ?? defaults.PackageGraphs;
         defaults.AudioFeatureExtraction = runtime.AudioFeatureExtraction ?? defaults.AudioFeatureExtraction;
+        defaults.WarmUp = runtime.WarmUp ?? defaults.WarmUp;
         ApplyExperts(defaults.Experts ??= new(), runtime);
         defaults.StepTokens = settings.StepTokens ?? defaults.StepTokens;
         defaults.MinStepTokens = settings.MinStepTokens ?? defaults.MinStepTokens;

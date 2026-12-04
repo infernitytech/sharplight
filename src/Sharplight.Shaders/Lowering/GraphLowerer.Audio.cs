@@ -72,16 +72,32 @@ internal sealed partial class GraphLowerer
         }
     }
 
-    /// <summary>Output rows of a dense (one group) Conv1d below which the direct kernel stays (#939), for products under <see cref="Conv1dFewRowMinProduct"/>.</summary>
+    /// <summary>Output rows of a dense (one group) Conv1d below which the direct kernel stays (#939), for products under <see cref="Conv1dMidRowMinProduct"/>.</summary>
     private const long Conv1dGemmDefaultMinRows = 16;
 
     /// <summary>
     /// Weight elements (outputs · channels · taps) from which a dense Conv1d takes the im2col form at every row count (#985): below 16 rows
     /// its product runs on the matvec kernels (up to 8 rows) or the split-K GEMM, which read the weight once for all rows, while the direct
-    /// kernel reads it once per row (NVIDIA, #951: 1280 → 1280 k3 at 4-8 rows 436-459 µs direct, 144-164 µs on the unsplit GEMM; 256 → 256 k3
-    /// 88 µs vs 32-37 µs). Narrow products (32 → 32 k3: 3072 elements, 6.6 µs direct vs 9.8 µs) stay on the direct kernel below 16 rows.
+    /// kernel reads it once per row. RTX 5090, CUDA (#1045, docs/benchmarks/1045.md): from 2^16 the im2col form wins at 1 row too
+    /// (128 → 128 k4 15-16 vs 8-10 µs, 1280 → 1280 k3 118 vs 11 µs), below it a single row stays faster on the direct kernel
+    /// (64 → 64 k7 5.0 vs 9-11 µs, 96 → 96 k7 6.8-7.1 vs 8.7-9.0 µs).
     /// </summary>
     private const long Conv1dFewRowMinProduct = 1L << 16;
+
+    /// <summary>
+    /// Weight elements from which a dense Conv1d below <see cref="Conv1dFewRowMinProduct"/> takes the im2col form from
+    /// <see cref="Conv1dMidRowMinRows"/> output rows instead of <see cref="Conv1dGemmDefaultMinRows"/> (#1045, RTX 5090, CUDA): at 4-12 rows
+    /// the direct kernel is 1.4-3.6x slower from 64 → 64 k3 (12,288 elements: 17.9 vs 10.7 µs at 4 rows) up to 96 → 96 k7, while
+    /// 32 → 64 k3 (6,144) and 32 → 32 k3 (3,072) stay faster direct (10.4 vs 12.8 µs at 4 rows).
+    /// </summary>
+    private const long Conv1dMidRowMinProduct = 1L << 13;
+
+    /// <summary>
+    /// The fewest output rows of the im2col form for products in [<see cref="Conv1dMidRowMinProduct"/>, <see cref="Conv1dFewRowMinProduct"/>):
+    /// a single row stays on the direct kernel, from 2 rows im2col wins on every such shape (direct vs im2col at 2 rows: 128 → 128 k3
+    /// 26.9 vs 7.4 µs, 64 → 128 k3 15.0 vs 6.8, 64 → 64 k3 9.0 vs 6.6, 64 → 64 k7 8.9 vs 7.6).
+    /// </summary>
+    private const long Conv1dMidRowMinRows = 2;
 
     /// <summary>
     /// The fewest output rows from which dense Conv1d <paramref name="y"/> ([T, <paramref name="outputs"/>], reduction
@@ -90,7 +106,9 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private long? Conv1dGemmRows(TensorRef y, long outputs, long reduction, DataType weightType)
     {
-        long first = DiagnosticSwitches.Conv1dGemmMinRows ?? (outputs * reduction >= Conv1dFewRowMinProduct ? 1 : Conv1dGemmDefaultMinRows);
+        long product = outputs * reduction;
+        long first = DiagnosticSwitches.Conv1dGemmMinRows
+            ?? (product >= Conv1dFewRowMinProduct ? 1 : product >= Conv1dMidRowMinProduct ? Conv1dMidRowMinRows : Conv1dGemmDefaultMinRows);
         if (first <= 0 || outputs < 32 || reduction < 64 || reduction % 32 != 0 || WeightFormat(weightType) is null)
         {
             return null;
@@ -164,6 +182,12 @@ internal sealed partial class GraphLowerer
         var strides = a.Get("strides", new long[] { 1, 1 });
         var pads = a.Get("pads", new long[] { 0, 0, 0, 0 });
         long groups = a.Get("groups", 1L);
+        if (PointwiseSequenceConv2dGemm(n, w, strides, pads, groups))
+        {
+            LowerPointwiseSequenceConv2d(n, x, w, bias, y);
+            return;
+        }
+
         long channels = x.Shape[1];
         long width = x.Shape[2];
         long outputs = w.Shape[0];
@@ -196,7 +220,42 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// RelativeAttention (see <c>StandardOps.RelativeAttention</c>): the tiled kernel where it applies (<see cref="RelativeAttentionTiled"/>),
+    /// True when SequenceConv2d <paramref name="n"/> is a pointwise (1×1, stride 1, no padding, one group) convolution of a constant kernel
+    /// the matmul kernels can read (#1420): output channels for a GEMM tile, input channels in 32-value blocks. <c>SHARPLIGHT_SEQCONV2D_GEMM=0</c>
+    /// keeps the direct kernel.
+    /// </summary>
+    private static bool PointwiseSequenceConv2dGemm(Node n, TensorRef w, long[] strides, long[] pads, long groups)
+        => DiagnosticSwitches.SequenceConv2dGemm && groups == 1 && w.Shape[2] == 1 && w.Shape[3] == 1 && strides.All(s => s == 1) && pads.All(p => p == 0)
+           && n.Inputs[1].Kind is ValueKind.Weight or ValueKind.Constant && w.Shape[0] >= 32 && w.Shape[1] >= 64 && w.Shape[1] % 32 == 0
+           && WeightFormat(w.Type) is not null;
+
+    /// <summary>
+    /// Pointwise SequenceConv2d <paramref name="n"/> (<see cref="PointwiseSequenceConv2dGemm"/>) as one GEMM over every (time step, feature
+    /// position) (#1420): y[t, o, u] = Σ_c w[o, c] · x[t, c, u] + b[o]. One launch transposes x [T, C, W] to rows [T, W, C], the matmul kernels
+    /// of the weight's type multiply them with the [O, C] view of the kernel into [T, W, O], and one launch transposes that back to [T, O, W]
+    /// with the bias. FastConformer's second subsampling convolution (256 → 256 over [735, 256, 32], 3.1 GFLOP) took 9.5 ms of the M6's
+    /// encoder on the direct kernel.
+    /// </summary>
+    private void LowerPointwiseSequenceConv2d(Node n, TensorRef x, TensorRef w, TensorRef? bias, TensorRef y)
+    {
+        long channels = x.Shape[1];
+        long width = x.Shape[2];
+        long outputs = w.Shape[0];
+        var rows = Temp(DataType.F32, [x.Shape[0], width, channels], x.Symbol);
+        EmitGen($"seqconv2d-rows {n.Output.Name}", [n], rows.Shape, rows.Symbol, [x], [rows],
+            $"p.out0[idx] = p.in0[(d0 * {channels}u + d2) * {width}u + d1];");
+        var product = Temp(DataType.F32, [y.Shape[0], width, outputs], y.Symbol);
+        var weight = w with { Shape = [outputs, channels], Strides = [channels, 1] };
+        var plan = WithDenseOutput(PlanMatMul(n, rows, weight, gemmOnly: width > MatvecMaxRows), product);
+        EmitMatMulLaunches(plan, half: null);
+        string biasTerm = bias is null ? "" : " + p.in1[d1]";
+        TensorRef[] inputs = bias is null ? [product] : [product, bias];
+        EmitGen($"seqconv2d-cols {n.Output.Name}", [n], y.Shape, y.Symbol, inputs, [y],
+            $"p.out0[idx] = p.in0[(d0 * {width}u + d2) * {outputs}u + d1]{biasTerm};");
+    }
+
+    /// <summary>
+    /// RelativeAttention (see <c>StandardOps.RelativeAttention</c>): the 8x8 f32 simdgroup-matrix kernel on Metal (<see cref="RelativeAttentionFragments"/>), else the tiled kernel where it applies (<see cref="RelativeAttentionTiled"/>),
     /// otherwise one workgroup per (query row, head). The scores are computed twice
     /// (once for the softmax maximum and sum, once per tile of keys whose weights the threads then apply to their output dimensions), so
     /// nothing scales with the row count but the loop trip counts.
@@ -211,6 +270,12 @@ internal sealed partial class GraphLowerer
         var pos = AsDenseF32(Ref(n.Inputs[4]), "relattn-p");
         var spans = n.Inputs.Length > 5 ? DenseInput(n.Inputs[5], "relattn-spans") : null;
         var y = Produce(n.Output);
+        if (RelativeAttentionFragments(v.Shape[2]))
+        {
+            LowerFragmentRelativeAttention(n, qc, qp, k, v, pos, spans, y);
+            return;
+        }
+
         if (RelativeAttentionTiled(v.Shape[2]))
         {
             LowerTiledRelativeAttention(n, qc, qp, k, v, pos, spans, y);

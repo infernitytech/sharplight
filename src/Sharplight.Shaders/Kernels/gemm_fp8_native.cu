@@ -29,8 +29,11 @@
 // half of its bytes, element e as 16-bit word e (Y_STRIDE == N), for the fused row norm that loads it so (RowNormKernelSource.Bf16Inputs).
 // Y16_ALL: at every step (the lowering launches it only for steps from Y16_MIN rows on, so the kernel has no f32 store path).
 //
+// F8N_RES (#1149; single-matrix f32 form only): the store adds res[t, n] (rows of Y_STRIDE, the residual stream a following row norm
+// reads): y = res + product, one round-to-nearest f32 add (no contraction), the Add the row norm's group computed before; y may be res.
+//
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, XCAP, F8N_BM (default 128), F8N_BN, DUAL, F8N_EPI2 (DUAL), MULTI, MULTI_O1,
-// MULTI_O2, Y16_MIN. Requires K % 512 == 0 (16-byte aligned rows of K + K / 32 bytes), N % 128 == 0, XCAP % 128 == 0 and an even Y_STRIDE. Grid:
+// MULTI_O2, Y16_MIN, F8N_RES. Requires K % 512 == 0 (16-byte aligned rows of K + K / 32 bytes), N % 128 == 0, XCAP % 128 == 0 and an even Y_STRIDE. Grid:
 // x = token tiles, y = weight tiles.
 #ifndef DUAL
 #define DUAL 0
@@ -56,6 +59,12 @@
 #endif
 #if Y16_MIN && (MULTI || DUAL)
 #error "gemm_fp8_native: Y16_MIN with MULTI or DUAL"
+#endif
+#ifndef F8N_RES
+#define F8N_RES 0
+#endif
+#if F8N_RES && (MULTI || DUAL || Y16_MIN)
+#error "gemm_fp8_native: F8N_RES with MULTI, DUAL or Y16_MIN"
 #endif
 // Weight rows per block: 128, or 64 for decode batches (twice the blocks for the same weights, so the last wave is shorter).
 #ifndef F8N_BN
@@ -95,6 +104,9 @@ struct F8nParams
     const f8n_u8* w2;
 #endif
     float* y;
+#if F8N_RES
+    const float* res;
+#endif
 #if MULTI
     const f8n_u8* w_1;
 #if MULTI > 2
@@ -455,6 +467,21 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
 #pragma unroll
     for (int i = 0; i < F8N_FM; i++)
     {
+#if F8N_RES
+        // The fragment's residual pairs, loaded before any of its stores (y may be res: a load after a store waits to be issued).
+        float2 rv[2][F8N_FN];
+#pragma unroll
+        for (int h = 0; h < 2; h++)
+        {
+            const float* rr = p.res + (f8n_u64)min(t0 + wm * F8N_TM + i * 16 + g + h * 8, p.T - 1) * ys;
+#pragma unroll
+            for (int j = 0; j < F8N_FN; j++)
+            {
+                const f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 2;
+                rv[h][j] = n + 1 < nb ? *(const float2*)(rr + n) : make_float2(rr[min(n, nb - 1)], 0.0f);
+            }
+        }
+#endif
 #pragma unroll
         for (int h = 0; h < 2; h++)
         {
@@ -478,6 +505,10 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_native(F8n
             {
                 f8n_u32 n = n0 + wn * F8N_TN + j * 8 + c4 * 2;
                 float v0 = acc[i][j][h * 2], v1 = acc[i][j][h * 2 + 1];
+#if F8N_RES
+                v0 = __fadd_rn(rv[h][j].x, v0);
+                v1 = __fadd_rn(rv[h][j].y, v1);
+#endif
 #endif
                 if (n + 1 < nb)
                 {

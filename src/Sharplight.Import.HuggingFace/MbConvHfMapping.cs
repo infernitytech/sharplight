@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Imaging;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 using Sharplight.Vision;
@@ -117,12 +118,12 @@ internal sealed partial class MbConvHfMapping : IHfArchitectureMapping
             }
             else if (rawName is "conv_head.bias")
             {
-                collector.Add(HfTransforms.ToF32(tensor.ToWeightInfo(), "head.conv.bias"));
+                collector.Add(WeightValues.ToF32(tensor.ToWeightInfo(), "head.conv.bias"));
                 continue;
             }
             else if (rawName.StartsWith("classifier.", StringComparison.Ordinal))
             {
-                collector.Add(HfTransforms.ToF32(tensor.ToWeightInfo(), rawName));
+                collector.Add(WeightValues.ToF32(tensor.ToWeightInfo(), rawName));
                 continue;
             }
             else if (Block().Match(rawName) is { Success: true } m)
@@ -134,7 +135,7 @@ internal sealed partial class MbConvHfMapping : IHfArchitectureMapping
                 if (part.StartsWith("se.", StringComparison.Ordinal))
                 {
                     var info = tensor.ToWeightInfo();
-                    var se = HfTransforms.ToF32(info, index + "se." + (part.EndsWith("reduce", StringComparison.Ordinal) ? "reduce" : "expand") + "." + leaf,
+                    var se = WeightValues.ToF32(info, index + "se." + (part.EndsWith("reduce", StringComparison.Ordinal) ? "reduce" : "expand") + "." + leaf,
                         leaf == "weight" ? new Shape(info.Shape[0].Fixed, info.Shape[1].Fixed) : null);
                     collector.Add(se);
                     continue;
@@ -168,7 +169,7 @@ internal sealed partial class MbConvHfMapping : IHfArchitectureMapping
 
             if (bn is null)
             {
-                collector.Add(HfTransforms.ToF32(tensor.ToWeightInfo(), canonical + ".weight"));
+                collector.Add(WeightValues.ToF32(tensor.ToWeightInfo(), canonical + ".weight"));
                 continue;
             }
 

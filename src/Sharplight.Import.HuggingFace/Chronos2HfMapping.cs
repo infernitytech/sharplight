@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -93,7 +94,7 @@ internal sealed partial class Chronos2HfMapping : IHfArchitectureMapping
             var info = tensor.ToWeightInfo();
             if (name.StartsWith("input_patch_embedding.", StringComparison.Ordinal) || name.StartsWith("output_patch_embedding.", StringComparison.Ordinal))
             {
-                collector.Add(HfTransforms.Plain(info, name));
+                collector.Add(WeightTransforms.Plain(info, name));
                 continue;
             }
 
@@ -103,7 +104,7 @@ internal sealed partial class Chronos2HfMapping : IHfArchitectureMapping
                     collector.Add(info.As("token_embedding.weight"));
                     continue;
                 case "encoder.final_layer_norm.weight":
-                    collector.Add(HfTransforms.Plain(info, "output_norm.weight"));
+                    collector.Add(WeightTransforms.Plain(info, "output_norm.weight"));
                     continue;
             }
 
@@ -125,7 +126,7 @@ internal sealed partial class Chronos2HfMapping : IHfArchitectureMapping
             }
 
             string canonical = $"layers.{m.Groups[1].Value}.{module}";
-            collector.Add(module.EndsWith("norm.weight", StringComparison.Ordinal) ? HfTransforms.Plain(info, canonical) : info.As(canonical));
+            collector.Add(module.EndsWith("norm.weight", StringComparison.Ordinal) ? WeightTransforms.Plain(info, canonical) : info.As(canonical));
         }
 
         return collector.Weights;

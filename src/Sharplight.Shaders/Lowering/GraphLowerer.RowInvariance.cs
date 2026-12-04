@@ -1,3 +1,4 @@
+using Sharplight.Graph;
 using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
@@ -13,6 +14,97 @@ internal sealed partial class GraphLowerer
     /// splits) round differently, so speculative verification rows would not reproduce the tokens of plain decoding.
     /// </summary>
     private long InvariantRows => _plainRows ? 0 : Math.Clamp(DiagnosticSwitches.RowInvariantRows ?? _opt.Compile.RowInvariantRows, 0, MatvecMaxRows);
+
+    /// <summary>
+    /// True when <paramref name="plan"/>'s causal multi-sequence attention takes its form per run (batch-invariant serving,
+    /// <see cref="Runtime.CompileOptions.BatchInvariant"/>, #1453): split-K decoding for runs shorter than <see cref="MixedFlashMinRunRows"/>
+    /// rows with key ranges that follow each row's keys alone, flash attention for the longer runs, at every step (see
+    /// <see cref="DecodeAttentionPlan.PerRun"/>). Without it a step's form follows its rows and runs (<see cref="FlashWhen"/>,
+    /// <see cref="MixedAttention"/>) and the decode splits follow its rows, so a sequence's logits change with what else the step holds.
+    /// Only where the hand-written flash kernel serves the long runs (<see cref="NativeFlashAttention"/>, CUDA) without causal key ranges:
+    /// the decode rows' split partials then have the attention scratch to themselves (the generated flash kernels' key ranges would share it).
+    /// </summary>
+    private bool PerRunAttention(AttentionPlan plan)
+        => _opt.Compile.BatchInvariant && plan.Runs is not null && !plan.Full && !plan.Cross && DiagnosticSwitches.AttentionMixed
+           && NativeFlashAttention(plan) && CausalKeyRanges(plan) <= 1;
+
+    /// <summary>
+    /// True when the dense matmul <paramref name="n"/> computes every activation row with one arithmetic at every row count (batch-invariant
+    /// serving, <see cref="Runtime.CompileOptions.BatchInvariant"/>, #1471): its weights (16-bit, Q8_0, K-quants and the other formats gemm_cm2
+    /// decodes) take gemm_cm2 on the f16 copy of the activations from one row on, with one K split for every row count
+    /// (<see cref="BatchInvariantSplitRows"/>; partials reduced in split order), instead of the f32 matvec for 1-8 rows,
+    /// the integer-dot matvec on q8_1 activations, the skinny GEMM, the int8 GEMM, the hand-written f16 / K-quant GEMMs, the vendor library
+    /// or a q / k / v group's multi-output kernels, whose arithmetic changes with the step's rows. gemm_cm2 sums every output in the same order
+    /// whatever its token tile (one K block of 64 values, the MMAs of a block chained in K order, row scales of the ranged f16 copy per row),
+    /// so a row comes out bit-identical alone and next to others. Without it the Q8_0 / bf16 output head of Qwen3-8B-FP4 moved logits by 2-4e-3
+    /// with the step's logits rows (Q8_0: 0.2), Qwen3.5-0.8B (bf16) by 6-8e-3. Gate / up pairs run as two products and their elementwise group.
+    /// CUDA only (where the batch-invariant attention runs); NVFP4 (row-invariant since #1110) and FP8 products
+    /// (#1472) keep their GEMMs, f32 weights and the split-f16 form (strict precision) their paths. <c>SHARPLIGHT_BATCH_INVARIANT_GEMM=0</c>
+    /// keeps the row-count forms under the option (measurements).
+    /// </summary>
+    private bool BatchInvariantMatMul(Node n)
+    {
+        if (!_opt.Compile.BatchInvariant || !DiagnosticSwitches.BatchInvariantGemm || !_compiler.CompilesCuda(_opt.Target) || n.Op.Name != "MatMul"
+            || n.Inputs.Length < 2 || !DiagnosticSwitches.Gemm2 || !DiagnosticSwitches.GemmHalfActivations)
+        {
+            return false;
+        }
+
+        var w = n.Inputs[1];
+        if (w.Kind is not (ValueKind.Weight or ValueKind.Constant) || w.Shape.Rank != 2 || w.Shape[0].IsSymbolic || w.Shape[1].IsSymbolic
+            || w.Type == DataType.F32 || WeightFormat(w.Type) is null)
+        {
+            return false;
+        }
+
+        long k = w.Shape[1].Fixed;
+        // FP8 weights the hand-written FP8 GEMM takes keep it from one row (BatchInvariantFp8); others decode on gemm_cm2.
+        var stored = Ref(w).Type;
+        return k % 64 == 0 && CoopUsable(n, w.Type, k) && !SplitHalfGemmUsable(n, w.Type, k) && !UsesNativeFp4(w.Weight, w.Type)
+               && !(UseFp8Gemm(w.Weight, stored, k) && BatchInvariantFp8(stored, w.Shape[0].Fixed, k));
+    }
+
+    /// <summary>
+    /// True when batch-invariant compiles (<see cref="Runtime.CompileOptions.BatchInvariant"/>, CUDA) replace the matmul forms chosen by
+    /// the row count with one form per format (#1471, #1472); <c>SHARPLIGHT_BATCH_INVARIANT_GEMM=0</c> keeps the row-count forms.
+    /// </summary>
+    private bool BatchInvariantGemmForms => _opt.Compile.BatchInvariant && DiagnosticSwitches.BatchInvariantGemm && _compiler.CompilesCuda(_opt.Target);
+
+    /// <summary>
+    /// True when the block-scaled E4M3 matmul of [<paramref name="n"/>, <paramref name="k"/>] <paramref name="type"/> weights computes every
+    /// activation row with one arithmetic at every row count (batch-invariant serving, #1472): the hand-written FP8 GEMM on the E4M3 rows of
+    /// quantize_fp8 from one row on (<see cref="Fp8GemmMinRows"/> 1), single products, gate / up pairs on its dual form
+    /// (<see cref="EmitDualFp8Gemm"/>), instead of the f32 matvec / skinny GEMM on f32 / f16 activations below 9 rows, the register-streaming
+    /// <c>gemm_fp8_decode.cu</c> (K split across warps, <see cref="UseFp8DecodeKernel"/>), the generated gemm_fp8 with split-K, stream-K
+    /// (<see cref="NativeFp8StreamK"/>), the block-scaled MMA (<see cref="Fp8BlockScaled"/>), the dual pair's E4M3 output store
+    /// (<see cref="Fp8StoreMinRows"/>) and bf16 output stores from a row count on (<see cref="GemmOutputBf16MinRows"/>), whose arithmetic or
+    /// rounding changes with the step's rows. Every tile form of <c>gemm_fp8_native.cu</c> (32 / 64 / 128 token rows, 64 / 128 weight rows,
+    /// dual, multi-output) and the plain 128-row tiles of <c>gemm_fp8_tma.cu</c> sum an output's K blocks alike: the four m16n8k32 MMAs of a
+    /// 128-value block in K order into a fresh accumulator, then one fused multiply-add by the block's two scales; so a row comes out
+    /// bit-identical alone and in a batch.
+    /// Without it Qwen3-8B-FP8 logits moved by 0.3-0.5 (prompt rows) and up to 1.3 (decode rows) with the step's composition. Weights
+    /// the hand-written GEMM does not take (not 128-row grouped, K % 512 != 0) decode on gemm_cm2 instead (<see cref="BatchInvariantMatMul"/>).
+    /// </summary>
+    private bool BatchInvariantFp8(DataType type, long n, long k) => BatchInvariantGemmForms && UseNativeFp8Gemm(type, n, k);
+
+    /// <summary>
+    /// Rows whose K split a batch-invariant matmul (<see cref="BatchInvariantMatMul"/>) takes at every row count: the split of gemm_cm2's
+    /// smallest (32-row) tile, which fills the GPU for decode batches; prompt batches then sum the same partials through the split scratch.
+    /// A trade-off (benchmarks/1471.md, RTX 5090, Qwen3.5-0.8B bf16 against 1.33 / 16.3 ms without the option): unsplit, its 1,024-wide
+    /// projections run 8 tiles at decode (1-row step 3.10 ms, 2,048-row prompt step 18.1 ms); with this split 1.64 / 27.9 ms; at most 2 ways
+    /// 2.00 / 22.3 ms. Wide products (the output head) do not split either way. <c>SHARPLIGHT_BATCH_INVARIANT_GEMM_SPLIT=n</c> caps the split.
+    /// Prompt steps would keep the decode split's arithmetic without its scratch if gemm_cm2 summed the K slices in registers (follow-up).
+    /// </summary>
+    private const long BatchInvariantSplitRows = 32;
+
+    /// <summary>
+    /// Scratch the split partials of batch-invariant decode attention may take (<see cref="PerRunAttention"/>): every row of a step may split
+    /// as a single row does, so the split count (the same for every step, as the split rule must be) is capped where the partials of all rows
+    /// would need more. The decoder's memory fit does not count this scratch; it comes out of the device reserve (1 GiB by default, of which
+    /// unplanned allocations take 60-570 MiB): 256 MiB ran a 64-slot, 4,096-token BatchBench decoder out of memory on the RTX 5090. Qwen3-8B at
+    /// 2,048 rows per step: 3 key ranges per row at most, at 512 rows 15.
+    /// </summary>
+    private const long PerRunDecodeScratchBytes = 128L << 20;
 
     /// <summary>While set, <see cref="InvariantRows"/> is 0: rules evaluated as a compile without row-invariant rows makes them (<see cref="Plain{T}"/>).</summary>
     private bool _plainRows;

@@ -1,3 +1,5 @@
+using Sharplight.Import.Safetensors;
+using Sharplight.Models;
 using Sharplight.Tensors;
 using Xunit;
 
@@ -43,11 +45,11 @@ public sealed class E8m0ScaleImportTests : IDisposable
 
         var attention = resolved["layers.0.attn.wq.weight"].ToWeightInfo();
         Assert.Equal(DataType.F8E4M3_B128, attention.Type);
-        float[] attentionValues = HfTransforms.DecodeF32(attention);
+        float[] attentionValues = WeightValues.ReadFloats(attention);
         for (int i = 0; i < Rows * Columns; i++)
         {
             int block = i / Columns / 128 * 2 + i % Columns / 128;
-            Assert.Equal(HfFp8Codec.E4m3(fp8[i]) * MathF.ScaleB(1f, fp8Scales[block] - 127), attentionValues[i]);
+            Assert.Equal(Fp8Codec.E4m3(fp8[i]) * MathF.ScaleB(1f, fp8Scales[block] - 127), attentionValues[i]);
         }
 
         var expert = resolved["layers.0.ffn.experts.0.w1.weight"].ToWeightInfo();

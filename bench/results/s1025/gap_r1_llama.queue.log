@@ -1,0 +1,7 @@
+12:35:41 gap gap_r1 sharplight llama-3.1-8b-bf16 try 1
+rc=0
+foreign mean max secs: 0.0 0 24
+12:36:53 gap gap_r1 vllm llama-3.1-8b-bf16 try 1
+rc=0
+foreign mean max secs: 0.0 0 48
+ALLDONE

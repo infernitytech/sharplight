@@ -39,4 +39,11 @@ public interface ISpeechSynthesizer : ITaskClient
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Stops synthesis between decoding steps.</param>
     public IAsyncEnumerable<AudioBuffer> SynthesizeStreamingAsync(string text, SpeechSynthesisOptions? options = null, CancellationToken cancellationToken = default);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The default synthesizes a short word with the default voice (<see cref="SpeechSynthesizerWarmUp"/>), which compiles every graph a request
+    /// runs and runs the host code paths once; models that need a voice from the request compile on their first request instead.
+    /// </remarks>
+    Task ITaskClient.PrepareAsync(CancellationToken cancellationToken) => SpeechSynthesizerWarmUp.RunAsync(this, cancellationToken);
 }

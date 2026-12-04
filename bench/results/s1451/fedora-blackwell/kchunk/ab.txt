@@ -1,0 +1,4 @@
+q4_k_m N=32768 round=1 kchunk=0: per run: prefill 2672.7 ± 32.0
+q4_k_m N=32768 round=1 kchunk=default: per run: prefill 2691.6 ± 4.9
+q4_k_m N=32768 round=2 kchunk=0: per run: prefill 2658.7 ± 5.2
+q4_k_m N=32768 round=2 kchunk=default: per run: prefill 2669.1 ± 41.4

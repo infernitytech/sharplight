@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -105,7 +106,7 @@ internal sealed class CsmHfMapping : IHfArchitectureMapping
         {
             if (name == "embed_text_tokens.weight")
             {
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), a + "text_embedding.weight"));
+                collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), a + "text_embedding.weight"));
             }
             else if (name == "lm_head.weight")
             {
@@ -117,11 +118,11 @@ internal sealed class CsmHfMapping : IHfArchitectureMapping
             }
             else if (name == Depth + "inputs_embeds_projector.weight")
             {
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), a + "depth.projector.weight"));
+                collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), a + "depth.projector.weight"));
             }
             else if (name == "depth_decoder.codebooks_head.weight")
             {
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), a + "depth.heads.weight"));
+                collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), a + "depth.heads.weight"));
             }
             else if (name.StartsWith(Backbone, StringComparison.Ordinal))
             {
@@ -141,7 +142,7 @@ internal sealed class CsmHfMapping : IHfArchitectureMapping
             }
         }
 
-        collector.Add(HfTransforms.Plain((audioEmbedding ?? throw new InvalidDataException("csm: the codebook embedding table is missing.")).ToWeightInfo(), a + "audio_embedding.weight"));
+        collector.Add(WeightTransforms.Plain((audioEmbedding ?? throw new InvalidDataException("csm: the codebook embedding table is missing.")).ToWeightInfo(), a + "audio_embedding.weight"));
 
         // The decoders take embedding rows only; the first-codebook head stands in for the vocabulary of each (the host applies the heads).
         backbone["model.embed_tokens.weight"] = backbone["lm_head.weight"];
@@ -209,7 +210,7 @@ internal sealed class CsmHfMapping : IHfArchitectureMapping
                 }
             }
 
-            return HfTransforms.EncodeF32(values);
+            return WeightValues.ToBytes(values);
         });
 
     private static HfConfig BackboneConfig(HfConfig c)

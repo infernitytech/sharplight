@@ -1,0 +1,16 @@
+Graph optimization (sharplight-ir/1): decode 868 -> 868 nodes, decode_embeddings 867 -> 867 nodes, embed 796 -> 796 nodes, classify 796 -> 796 nodes [38 ms]
+Loaded Qwen3-8B-FP8 (decoder, text-generation, components decoder): 399 tensors, 9.07 GB [466 ms]
+Rows per forward pass: 2048 (automatic, 22648 MiB available).
+[load] lower segment 0: 812 ms (2641 launches, 488 buffers)
+Compiling 202 / 202, 184 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 9.07 / 9.07 GB (NVIDIA GeForce RTX 4090)
+[load] upload segment 0: 5577 ms, 9.07 GB; Runtime 0.0 MiB, Activations 825.5 MiB, Input 0.1 MiB, State 4608.0 MiB, Output 69.1 MiB
+[load] kernels segment 0: waited 0 ms for 202 kernels; slang CompileStatistics { Compiled = 14, CompileTime = 00:00:10.2674242 }; nvrtc 18 kernels 9888 ms; 202 linked, 0 cubins cached, 7852 ms summed
+[load] NVIDIA GeForce RTX 4090 after compiling 'decode': 9210 MiB available, 14153 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+Compiled 'decode' for 64 sequences x 512 tokens, paged KV cache of 32768 tokens in 6836 ms
+slot 0 NVIDIA GeForce RTX 4090: 38 groups, 12.95 GiB weights+state
+1 segment(s): [0@0: 869 nodes]
+Ready (decode)
+Model 'Qwen3-8B-FP8' loaded in 8517 ms (estimated 14409 MiB, resident 14152 MiB).
+Serving 'Qwen3-8B-FP8' (both API, VRAM reserve per device) on http://127.0.0.1:18080
+  Qwen3-8B-FP8 [Chat] Loaded 13.8 GiB

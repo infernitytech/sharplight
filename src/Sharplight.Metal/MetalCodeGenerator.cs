@@ -20,9 +20,12 @@ internal sealed class MetalCodeGenerator
     /// <summary>Threads per SIMD-group of every Apple GPU, the subgroup size the kernels are specialized for.</summary>
     public const int SimdWidth = 32;
 
-    /// <summary>Code generation settings; <paramref name="appleFamily"/> is the GPU's <c>MTLGPUFamilyApple*</c> generation (0: unknown), which picks the matvec layout (<see cref="MetalMatvecTuning"/>).</summary>
+    /// <summary>
+    /// Code generation settings; <paramref name="appleFamily"/> is the GPU's <c>MTLGPUFamilyApple*</c> generation (0: unknown), which picks the
+    /// matvec layout (<see cref="MetalMatvecTuning"/>), <paramref name="gpuCores"/> its core count (0: unknown, see <see cref="LoweringOptions.GpuCores"/>).
+    /// </summary>
     public MetalCodeGenerator(long maxSharedMemory, IReadOnlySet<string> enabledFeatures, double submissionBudgetMs, int concurrentWorkgroups, int computeUnits,
-        int appleFamily, StorageLayout? storage = null)
+        int appleFamily, int gpuCores, StorageLayout? storage = null)
     {
         Matvec = MetalMatvecTuning.For(appleFamily);
         MaxSharedMemory = maxSharedMemory;
@@ -30,6 +33,7 @@ internal sealed class MetalCodeGenerator
         SubmissionBudgetMs = submissionBudgetMs;
         ConcurrentWorkgroups = concurrentWorkgroups;
         ComputeUnits = computeUnits;
+        GpuCores = gpuCores;
         Compiler = new SlangCompiler(null, storage);
     }
 
@@ -48,6 +52,9 @@ internal sealed class MetalCodeGenerator
     public int ConcurrentWorkgroups { get; }
 
     public int ComputeUnits { get; }
+
+    /// <summary>GPU cores, 0 when unknown (<see cref="LoweringOptions.GpuCores"/>).</summary>
+    public int GpuCores { get; }
 
     public SlangCompiler Compiler { get; }
 
@@ -89,6 +96,7 @@ internal sealed class MetalCodeGenerator
             SubmissionBudgetMs = SubmissionBudgetMs,
             ConcurrentWorkgroups = ConcurrentWorkgroups,
             ComputeUnits = ComputeUnits,
+            GpuCores = GpuCores,
             CrossWorkgroupFences = false,
             Matvec = Matvec,
             SymmetricZeroBlocks = DiagnosticSwitches.SymmetricZeroBlocks,

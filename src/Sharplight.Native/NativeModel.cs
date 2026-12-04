@@ -32,11 +32,19 @@ internal sealed class NativeModel(nint engine, string name, HostedModelOptions o
     /// <summary>The live transcription running on it (#959), set and cleared by <see cref="NativeLiveTranscription"/> only.</summary>
     public NativeLiveTranscription? Live;
 
+    /// <summary>The speech conversation running on it (#1500), set and cleared by <see cref="NativeSpeechConversation"/> only.</summary>
+    public NativeSpeechConversation? Conversation;
+
     /// <summary>
     /// Held by whoever runs the model's speech recognizer (a recognizer runs one request at a time): a live transcription for its whole run,
     /// a whole-recording transcription (#982) for its call.
     /// </summary>
     public SemaphoreSlim Recognizer { get; } = new(1, 1);
+
+    /// <summary>
+    /// The encoded images of its promptable segmenter (#1499), guarded by <see cref="Gate"/>; <see cref="NativeEngine.Release"/> invalidates them.
+    /// </summary>
+    public HashSet<NativeSegmentationImage> SegmentationImages { get; } = [];
 
     /// <summary>Where it was loaded last.</summary>
     public string? LastDevice { get; set; }

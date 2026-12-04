@@ -4,6 +4,7 @@
     <Project Path="src/Sharplight/Sharplight.csproj" />
     <Project Path="src/Sharplight.Import.Gguf/Sharplight.Import.Gguf.csproj" />
     <Project Path="src/Sharplight.Import.PyTorch/Sharplight.Import.PyTorch.csproj" />
+    <Project Path="src/Sharplight.Import.Safetensors/Sharplight.Import.Safetensors.csproj" />
     <Project Path="src/Sharplight.Import.HuggingFace/Sharplight.Import.HuggingFace.csproj" />
     <Project Path="src/Sharplight.Shaders/Sharplight.Shaders.csproj" />
     <Project Path="src/Sharplight.Metal/Sharplight.Metal.csproj" />
@@ -92,6 +93,7 @@
     <Project Path="tests/Sharplight.Studio.Tests/Sharplight.Studio.Tests.csproj" />
     <Project Path="tests/Sharplight.TextToSpeech.Tests/Sharplight.TextToSpeech.Tests.csproj" />
     <Project Path="tests/Sharplight.AudioModels.Tests/Sharplight.AudioModels.Tests.csproj" />
+    <Project Path="tests/Sharplight.Native.Tests/Sharplight.Native.Tests.csproj" />
     <Project Path="tests/Sharplight.TimeSeries.Tests/Sharplight.TimeSeries.Tests.csproj" />
     <Project Path="tests/Sharplight.Metal.Tests/Sharplight.Metal.Tests.csproj" />
     <Project Path="tests/Sharplight.Cuda.Tests/Sharplight.Cuda.Tests.csproj" />

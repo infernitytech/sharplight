@@ -88,7 +88,13 @@ public sealed class WhisperTransformersParityTests
         TestContext.Current.TestOutputHelper?.WriteLine($"{name} {device}: encoder max abs error {error:G3} of max abs {scale:G3}");
         // Half-precision checkpoints (distil-small.en) run f16 matrix products on the GPU; transformers upcasts them to f32.
         bool halfWeights = model.Definition.Weights.Values.Any(w => w.Type == DataType.F16);
-        double tolerance = halfWeights && device != "cpu" ? 2e-3 : 2e-5;
+        // whisper-tiny's encoder amplifies f32 rounding (#1479): in a float64 transformers run, relative noise of 2.4e-7 (a few f32 ulps)
+        // on layer 0's intermediates alone moves the output by up to 8.9e-4 (max |value| 17.4), concentrated in a few rows (672, 1202). Every
+        // f32 implementation lands there: transformers' own f32 encoder is 1.0e-4 off float64 on the sampled values (9.5e-4 over all of them),
+        // the arm64 CPU kernels 2.0e-4, so 2e-5 of the largest value is its noise floor rather than a bound. The other checkpoints stay at
+        // 2e-5 (their f32 errors are 2e-6 to 4e-6 of it).
+        double f32Tolerance = name == "whisper-tiny" ? 5e-5 : 2e-5;
+        double tolerance = halfWeights && device != "cpu" ? 2e-3 : f32Tolerance;
         Assert.True(error < tolerance * scale, $"encoder max abs error {error:G3} of max |value| {scale:G3} on {device}");
     }
 

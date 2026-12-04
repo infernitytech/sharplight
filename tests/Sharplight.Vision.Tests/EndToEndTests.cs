@@ -183,7 +183,7 @@ public class EndToEndTests
         var images = new[] { vision.Preprocess(Env.Shapes()) };
         var mm = vision.Multimodal!.Assemble(new MultimodalContext(vision.Definition, t => Single(model, t)), tokens, images, 0);
         Assert.Equal(rows, mm.Length);
-        var logits = session.Process(mm, images.Select(vision.Encode).ToList());
+        var logits = session.Process(mm, images.Select(vision.EncodeToArray).ToList());
         var top = Enumerable.Range(0, logits.Length).OrderByDescending(i => logits[i]).Take(5).ToArray();
         Console.Error.WriteLine($"  top {string.Join(", ", top.Select(i => $"{i}:{logits[i]:F4}"))}");
         Assert.Equal(expectedTop, top);

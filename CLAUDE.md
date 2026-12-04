@@ -74,7 +74,7 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   (CollectionPerAssembly) whatever `-maxThreads` says. `tests/Shared/xunit.runner.json` (4 tests at once) is linked by the Vulkan, Cuda, Metal,
   Families and Vision suites; Families at 4 threads instead of 32: 32.4 -> 20.6 GB peak RSS, same time. Test weights: `tests/Shared/MemSource.cs`
   (pinned object heap; never pin with a GCHandle nobody frees).
-- Model availability in tests: check for what the test loads (`ModelFiles.HasWeights` / `IsHfCheckpoint` in `tests/Shared/ModelFiles.cs`), not `Directory.Exists`: some `~/models/hf` folders hold only tokenizer files (tiny-random-GPTNeoXForCausalLM, Qwen3-0.6B, Qwen3.5-0.8B, gliner/gliner-bi-edge-v2.0, gliner/deberta-*), kept as tokenizer sources for `tests/Sharplight.Families.Tests/tools/mk_tiny_*.py` and tokenizer tests — don't delete them.
+- Model availability in tests: check for what the test loads (`ModelFiles.HasWeights` / `IsHfCheckpoint` in `tests/Shared/ModelFiles.cs`), not `Directory.Exists`: some `~/models/hf` folders hold only tokenizer files (tiny-random-GPTNeoXForCausalLM, Qwen3-0.6B, Qwen3.5-0.8B, gliner/gliner-bi-edge-v2.0, gliner/deberta-*), kept as tokenizer sources for `tests/Sharplight.Families.Tests/tools/mk_tiny_*.py` and tokenizer tests — don't delete them. Speech tests gate through `SpeechEnvironment.Available` (uses `HasWeights`), so a half-downloaded / gated folder skips (#1469).
 - Scratch space (#1049): `SHARPLIGHT_SCRATCH` is the machine's scratch root (default `/tmp/sharplight`, `%TEMP%\sharplight` on Windows;
   point it at a disk-backed volume where `/tmp` is a small tmpfs, as on fedora-ws). Every test process compiles in `tests/Shared/TestScratch.cs`
   (Directory.Build.targets), which points its temp folder (`Path.GetTempPath()`, `Directory.CreateTempSubdirectory`, child processes) at
@@ -94,12 +94,33 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
 - docs/code-style.md is binding: one type per file, braces always, no single-line scopes, C# 14 extension blocks,
   file-scoped namespaces, XML docs on public members. The mechanical rules are build errors; before committing run
   `python3 tools/check-one-type-per-file.py && python3 tools/check-single-line-scopes.py` (CI runs them too).
+- Buffer ownership (#1505, docs/api/buffers.md): a public method that allocates its result returns an owner (`PooledBuffer<T>` rented from
+  `TaskModel.BufferPool` / a registered `BufferPool`, or an `IDisposable` result), hot paths add `Span<T>` / `IBufferWriter<T>` overloads, and
+  `ReadOnlyMemory` / `Span` returns are documented borrowed views. Every public member exposing an array / `Memory` / `Span` needs a classified
+  row in docs/api/buffers/<area>.md: `python3 tools/check-buffer-ownership.py` (CI; `--update` adds new members as `?`).
 - NativeAOT (#628): every `src/` library is `IsAotCompatible`; IL2xxx / IL3xxx are build errors. Rules for AOT, the C API and
   ICU-free text (`string.Normalize` is a no-op; use `Sharplight.Text.UnicodeNormalizer`): docs/notes/native-aot.md.
 - Layering: the core stays format-agnostic (format names only in `Sharplight.Import.*`); importers stay outside `Sharplight.Core`;
   architectures (adapters, graph builders, their task client factories) live in `Sharplight.Core/Architectures` (namespace
   `Sharplight.Architectures`, registered by `AddSharplightArchitectures()`; no separate architecture packages, #1338); every model kind is storable in `.slm`
   (docs/model-format.md); task clients follow the one DI pattern (`services.AddSharplight()`, `Add<Client>`).
+  Graph-pattern fusions (attention, GELU, LayerNorm, projections, ...) are passes of the shared Core optimizer
+  (`src/Sharplight.Core/Graph/Optimization`, #1526), never importer-specific code; backend-specific fusions stay in the backends' lowering.
+- Where shared import code lives (#1528, docs/import-sharing.md; "we do not want duplicate code"): before writing a helper in an importer,
+  reuse or move it. Format-neutral pieces are internal Core types every importer sees through InternalsVisibleTo: decode a weight to
+  floats / lazy f32 conversion `Sharplight.Models.WeightValues`, weight transforms `WeightTransforms`, weight_norm folds `WeightNormFolding`,
+  FP8 and block-type decoders `Sharplight.Tensors.Fp8Codec` / `BlockDecoder`, GPT-2 byte table `Sharplight.Tokenizers.Bpe.ByteEncoding`.
+  Mapped files: `Sharplight.Storage.MappedFile` (the one mmap wrapper) and `MappedWeightSource` (a mapped byte range as a weight).
+  Format-bound code stays in the project owning the format (tokenizer.json / config.json: Import.HuggingFace; torch pickles: Import.PyTorch,
+  incl. `TorchCheckpointFile.Source` / `ToWeightInfo`, `TorchDType.ToDataType()`; GGUF: Import.Gguf). Safetensors reading (`SafetensorsFile` /
+  `SafetensorsTensor` / `SafetensorsCheckpoint`, `OpenTorch` / `OpenAny`, `CheckpointFiles.IsSafetensors` / `IsTorch`) is its own small project
+  `Sharplight.Import.Safetensors` (#1532): not Import.PyTorch, because the safetensors view already depends on the pickle reader (`OpenTorch`)
+  and a PyTorch-only importer must not carry a safetensors reader; small importers reference it instead of Import.HuggingFace. An importer
+  never references another importer only to borrow a helper — move the helper (a new importer gets its Core / Import.Safetensors
+  InternalsVisibleTo entry). Importer plumbing (#1533): `ImporterScope` (dispose-on-failure, `scope.Complete()` into `OwnedResources`),
+  `ModelSource.NameFromPath`, `WeightNormFolding.Pairs` / `AddFolded` (both weight_norm spellings), `TorchCheckpointOptions.With(...)`,
+  `TorchCheckpointFile.ReadLogical`, DI `services.AddTorchModelImporter(torch => new X(torch))`, `HfTokenizerTranslator.AddWithoutConfig` /
+  `HasTokenizer`, `OnnxProbe.TryProbe`. Open sharing work: #1534-#1536.
 - `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, Classification, Embeddings, ImageGeneration, Llm, Scoring,
   Speech, ThreeD, TimeSeries, VideoEnhancement, VideoGeneration, Vision; a new task area goes there too; `Llm` is text generation only); the root holds only shared parts (Graph, Runtime, Models,
   Tokenizers, Imaging, Video, ...). Namespaces are public API and have no `Tasks` segment (`Tasks/Llm` is `Sharplight.Llm`).
@@ -182,6 +203,7 @@ Details: docs/notes/machines.md. GPU sessions get their GPU(s) assigned; Vulkan 
   (docs/notes/serving.md); llama.cpp HEAD CPU build in `~/scratch/llama.cpp-up` (docs/notes/llm-families.md).
   `~/sharplight-nightly` and `~/scratch/nightly` belong to the vulkan nightly timer (#1365, docs/nightly-tests.md) — leave them alone.
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet`; NVIDIA Vulkan does not initialize, so GPU work runs on CUDA.
+- 9031898e6dc8 (RTX 5090 container): same — `~/.dotnet/dotnet`, NVIDIA Vulkan does not initialize (ICD lacks `vkCreateInstance`), Vulkan cases skip; Vulkan benchmarks go to fedora-blackwell.
 - Mac mini (Apple M6, `requires: macos, gpu`): Metal work and macOS CI notes in docs/notes/metal.md.
   Its 228 GB disk is shared by all slots: delete your own scratch / temp / model copies before finishing, check `df -h` before big downloads;
   `tools/infra/disk-guard.sh` cleans up every 20 min (models in `~/models`, keep list, details: docs/notes/metal.md "Mac mini disk", #1048).

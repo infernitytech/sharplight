@@ -1,0 +1,7 @@
+13:50:33 gap gap_r2 sharplight qwen3-30b-a3b-gptq-int4 try 1
+rc=0
+foreign mean max secs: 0.0 0 7
+13:55:01 gap gap_r2 vllm qwen3-30b-a3b-gptq-int4 try 1
+rc=0
+foreign mean max secs: 0.0 0 20
+ALLDONE

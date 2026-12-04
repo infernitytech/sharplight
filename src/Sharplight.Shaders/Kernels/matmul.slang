@@ -837,10 +837,148 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
 #else
 #define MV_FP4_STEPS 0
 #endif
+// ggml's grid formats IQ2_XXS / IQ2_XS / IQ2_S / IQ3_XXS / IQ3_S (MV_IQ_SUB; MatvecTuning.GridSubBlockSteps, Metal Apple10, #1298): a step
+// is one whole 32-value sub-block (4 groups), so the super-block scale, the sub-block's scale / sign word and its index bytes are loaded
+// once for all four groups, and the sub-block scale multiplies each group's sum (mv_step_add) instead of every weight. The blocks (66 / 74
+// / 82 / 98 / 110 bytes) are only 2-byte aligned, so load8 assembles every group from 16-bit loads: on the M6 those loads, not the grid
+// lookups or the DRAM bytes, bounded the 1-group steps (IQ2_XXS dual [5120→17408]: 481 µs = 95 GB/s; the same loads without the decode
+// 523 µs, no weight loads at all 210 µs). The 7-bit sign indices decode by parity (mv_iq_signs) instead of the table.
+#if defined(WFMT) && (WFMT == FMT_IQ2_XXS || WFMT == FMT_IQ2_XS || WFMT == FMT_IQ2_S || WFMT == FMT_IQ3_XXS || WFMT == FMT_IQ3_S) && defined(MV_IQ_SUB) && MV_IQ_SUB
+#define MV_IQ_STEPS 4
+#else
+#define MV_IQ_STEPS 0
+#endif
 #if defined(WFMT) && WFMT == FMT_Q4_0 && MV_Q4_HALF || MV_FP4_STEPS
 #define MV_STEP_GROUPS 2
+#elif MV_IQ_STEPS
+#define MV_STEP_GROUPS MV_IQ_STEPS
 #else
 #define MV_STEP_GROUPS 1
+#endif
+
+#if MV_IQ_STEPS
+// Grid values of one 8-value group: IQ2 (one 8-byte entry idx) or IQ3 (two 4-byte entries i1, i2), sign bit j negating value j; load8's
+// values before the scale.
+#if WFMT == FMT_IQ3_XXS || WFMT == FMT_IQ3_S
+void mv_iq_group(uint i1, uint i2, uint signs, out float v[8])
+{
+    uint g1 = g_grid[i1];
+    uint g2 = g_grid[i2];
+    [ForceUnroll]
+    for (int j = 0; j < 4; j++)
+    {
+        float x1 = float((g1 >> (8 * j)) & 255);
+        float x2 = float((g2 >> (8 * j)) & 255);
+        v[j] = ((signs >> j) & 1) != 0 ? -x1 : x1;
+        v[j + 4] = ((signs >> (j + 4)) & 1) != 0 ? -x2 : x2;
+    }
+}
+#else
+void mv_iq_group(uint idx, uint signs, out float v[8])
+{
+    [ForceUnroll]
+    for (int j = 0; j < 8; j++)
+    {
+        float x = IQ2_GRID_BYTE(idx, j);
+        v[j] = ((signs >> j) & 1) != 0 ? -x : x;
+    }
+}
+#endif
+
+#if WFMT == FMT_IQ2_XXS || WFMT == FMT_IQ2_XS || WFMT == FMT_IQ3_XXS
+// The sign byte of 7-bit index i (iq_sign_byte's table: the eighth sign is the parity of the other seven), computed instead of looked up.
+uint mv_iq_signs(uint i) { return i | ((countbits(i) & 1u) << 7); }
+#endif
+
+// Sub-block u of a row (groups 4u .. 4u + 3), each group's values unscaled in w[i] and its scale in ws[i]; byte runs (at even offsets)
+// come as 16-bit loads.
+void load_iq_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[MV_STEP_GROUPS][8], out float ws[MV_STEP_GROUPS])
+{
+    uint g0 = u * MV_IQ_STEPS;
+    uint gg0 = g0 & 31;
+    uint ib = gg0 >> 2;
+#if WFMT == FMT_IQ2_XXS
+    uint8_t* blk = base + rowBytes * row + uint64_t(g0 >> 5) * 66;
+    float d = h2f(*(uint16_t*)blk);
+    uint w0 = rd32(blk, 2 + 8 * ib);
+    uint w1 = rd32(blk, 6 + 8 * ib);
+    float db = d * (0.5 + float(w1 >> 28)) * 0.25;
+    [ForceUnroll]
+    for (uint i = 0; i < MV_IQ_STEPS; i++)
+    {
+        uint l = i;
+        mv_iq_group((w0 >> (8 * l)) & 255, mv_iq_signs((w1 >> (7 * l)) & 127), w[i]);
+        ws[i] = db;
+    }
+#elif WFMT == FMT_IQ2_XS
+    uint8_t* blk = base + rowBytes * row + uint64_t(g0 >> 5) * 74;
+    float d = h2f(*(uint16_t*)blk);
+    uint sc = uint(blk[66 + ib]);
+    [ForceUnroll]
+    for (uint i = 0; i < MV_IQ_STEPS; i++)
+    {
+        uint l = i;
+        uint q = rd16(blk, 2 + 2 * (gg0 + i));
+        float db = d * (0.5 + float(l < 2 ? (sc & 15) : (sc >> 4))) * 0.25;
+        mv_iq_group(q & 511, mv_iq_signs(q >> 9), w[i]);
+        ws[i] = db;
+    }
+#elif WFMT == FMT_IQ2_S
+    uint8_t* blk = base + rowBytes * row + uint64_t(g0 >> 5) * 82;
+    float d = h2f(*(uint16_t*)blk);
+    uint sc = uint(blk[74 + ib]);
+    uint qh = uint(blk[66 + ib]);
+    uint qs[MV_IQ_STEPS / 2];
+    uint sg[MV_IQ_STEPS / 2];
+    [ForceUnroll]
+    for (uint h = 0; h < MV_IQ_STEPS / 2; h++)
+    {
+        qs[h] = rd16(blk, 2 + gg0 + 2 * h);
+        sg[h] = rd16(blk, 34 + gg0 + 2 * h);
+    }
+    [ForceUnroll]
+    for (uint i = 0; i < MV_IQ_STEPS; i++)
+    {
+        uint l = i;
+        float db = d * (0.5 + float(l < 2 ? (sc & 15) : (sc >> 4))) * 0.25;
+        uint idx = ((qs[i >> 1] >> (8 * (i & 1))) & 255) | ((qh << (8 - 2 * l)) & 0x300);
+        mv_iq_group(idx, (sg[i >> 1] >> (8 * (i & 1))) & 255, w[i]);
+        ws[i] = db;
+    }
+#elif WFMT == FMT_IQ3_XXS
+    uint8_t* blk = base + rowBytes * row + uint64_t(g0 >> 5) * 98;
+    float d = h2f(*(uint16_t*)blk);
+    uint word = rd32(blk, 66 + 4 * ib);
+    float db = d * (0.5 + float(word >> 28)) * 0.5;
+    [ForceUnroll]
+    for (uint i = 0; i < MV_IQ_STEPS; i++)
+    {
+        uint l = i;
+        uint q = rd16(blk, 2 + 8 * ib + 2 * l);
+        mv_iq_group(q & 255, q >> 8, mv_iq_signs((word >> (7 * l)) & 127), w[i]);
+        ws[i] = db;
+    }
+#else
+    uint8_t* blk = base + rowBytes * row + uint64_t(g0 >> 5) * 110;
+    float d = h2f(*(uint16_t*)blk);
+    float db = d * float(1 + 2 * ((uint(blk[106 + (ib >> 1)]) >> (4 * (ib & 1))) & 15));
+    uint qh = uint(blk[66 + ib]);
+    uint sg[MV_IQ_STEPS / 2];
+    [ForceUnroll]
+    for (uint h = 0; h < MV_IQ_STEPS / 2; h++)
+    {
+        sg[h] = rd16(blk, 74 + 4 * ib + 2 * h);
+    }
+    [ForceUnroll]
+    for (uint i = 0; i < MV_IQ_STEPS; i++)
+    {
+        uint l = i;
+        uint q = rd16(blk, 2 + 8 * ib + 2 * l);
+        mv_iq_group((q & 255) | ((qh << (8 - 2 * l)) & 256), (q >> 8) | ((qh << (7 - 2 * l)) & 256), (sg[i >> 1] >> (8 * (i & 1))) & 255, w[i]);
+        ws[i] = db;
+    }
+#endif
+}
 #endif
 
 #if MV_FP4_STEPS
@@ -865,9 +1003,12 @@ void mv_fp4_word(uint c, float ds, inout float lo[8], inout float hi[8], int at)
 }
 #endif
 
-// The weights of step u of a row: groups [MV_STEP_GROUPS][8].
-void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[MV_STEP_GROUPS][8])
+// The weights of step u of a row: groups [MV_STEP_GROUPS][8], each group's products times ws (mv_step_add; 1 but for MV_IQ_STEPS).
+void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[MV_STEP_GROUPS][8], out float ws[MV_STEP_GROUPS])
 {
+#if !MV_IQ_STEPS
+    [ForceUnroll] for (int i = 0; i < MV_STEP_GROUPS; i++) ws[i] = 1.0;
+#endif
 #if MV_FP4_STEPS
     // Sub-block u: its scale (times the global scale of the _GS formats) and its 8 code bytes (4-byte aligned in every layout).
 #if WFMT == FMT_NVFP4
@@ -886,6 +1027,8 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
     float ds = d * 32768.0;   // ue4m3_half pairs with the doubled codes (fp4_value): 2 * 2^14
     mv_fp4_word(c0, ds, w[0], w[1], 0);
     mv_fp4_word(c1, ds, w[0], w[1], 4);
+#elif MV_IQ_STEPS
+    load_iq_step(base, rowBytes, row, u, w, ws);
 #elif MV_STEP_GROUPS == 2
     uint8_t* blk = base + rowBytes * row + uint64_t(u >> 1) * 18;
     float d = h2f(*(uint16_t*)blk);
@@ -905,11 +1048,22 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
 #endif
 }
 
+// acc + a group's sum of products d: with MV_IQ_STEPS as one fma by the group's scale ws (the grid steps leave the sub-block scale out of the
+// weights, one multiply per group instead of one per weight), else a plain add (ws is 1).
+float mv_step_add(float acc, float ws, float d)
+{
+#if MV_IQ_STEPS
+    return fma(ws, d, acc);
+#else
+    return acc + d;
+#endif
+}
+
 // Index (in values) of group i of step u along K.
 uint step_x(uint u, int i)
 {
-#if MV_FP4_STEPS
-    return u * 16 + uint(i) * 8;
+#if MV_FP4_STEPS || MV_IQ_STEPS
+    return u * (8 * MV_STEP_GROUPS) + uint(i) * 8;
 #elif MV_STEP_GROUPS == 2
     return (u >> 1) * 32 + (u & 1) * 8 + uint(i) * 16;
 #else
@@ -1034,17 +1188,19 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
     for (uint u = tid; u < K / (8 * MV_STEP_GROUPS); u += SG * MV_SK_SG)
     {
         float w[MV_SK_ROWS][MV_STEP_GROUPS][8];
+        float ws[MV_SK_ROWS][MV_STEP_GROUPS];
 #if DUAL
         float w2[MV_SK_ROWS][MV_STEP_GROUPS][8];
+        float ws2[MV_SK_ROWS][MV_STEP_GROUPS];
 #endif
         [ForceUnroll]
         for (int r = 0; r < MV_SK_ROWS; r++)
         {
             // Rows past N (N % MV_SK_ROWS != 0) read the last row; their sums are not stored.
             uint row = MV_SK_ROWS == 1 || N % MV_SK_ROWS == 0 ? row0 + r : min(row0 + r, uint(N) - 1);
-            load_step(p.w, ROW_BYTES, row, u, w[r]);
+            load_step(p.w, ROW_BYTES, row, u, w[r], ws[r]);
 #if DUAL
-            load_step(p.w2, ROW_BYTES, row, u, w2[r]);
+            load_step(p.w2, ROW_BYTES, row, u, w2[r], ws2[r]);
 #endif
         }
         [ForceUnroll]
@@ -1060,9 +1216,9 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
                     [ForceUnroll]
                     for (int r = 0; r < MV_SK_ROWS; r++)
                     {
-                        acc[r][c] += dot8(w[r][i], a, b);
+                        acc[r][c] = mv_step_add(acc[r][c], ws[r][i], dot8(w[r][i], a, b));
 #if DUAL
-                        acc2[r][c] += dot8(w2[r][i], a, b);
+                        acc2[r][c] = mv_step_add(acc2[r][c], ws2[r][i], dot8(w2[r][i], a, b));
 #endif
                     }
                 }
@@ -1824,15 +1980,34 @@ using namespace linalg;
 #define SBK 32
 #endif
 #define SGS (SBK + 8)
-#define SG_COLS (SBN / 32)
+// Block of one SIMD-group in the simdgroup form (GEMM_TM 0): SG_SGM tokens x SG_SGN rows, 32 x 32 (4 x 4 accumulators) by default.
+// 16 makes the block smaller with more SIMD-groups per tile (#1260: e.g. SG_TBM=32,SG_TBN=64,SG_SGM=16 is ggml's kernel_mul_mm block,
+// 64 weight rows x 32 tokens on 4 SIMD-groups of 32 rows x 16 tokens, 8 accumulators each), for GPUs without dynamic register
+// allocation (M1 / M2), where 16 accumulators per thread may cost occupancy. The tensor-operation forms keep 32 x 32.
+#if GEMM_TM
+#undef SG_SGM
+#undef SG_SGN
+#endif
+#ifndef SG_SGM
+#define SG_SGM 32
+#endif
+#ifndef SG_SGN
+#define SG_SGN 32
+#endif
+#define SG_FM (SG_SGM / 8)
+#define SG_FN (SG_SGN / 8)
+#define SG_COLS (SBN / SG_SGN)
 #ifndef SG_THREADS
-#define SG_THREADS (SBM * SBN / 32)
+#define SG_THREADS (SBM / SG_SGM * SG_COLS * 32)
 #endif
 // 8-value groups of x and of W per thread and K step (g = tid + i * SG_THREADS: tile row g / 4, K group g % 4).
 #define SG_XG (SBM * SBK / 8 / SG_THREADS)
 #define SG_WG (SBN * SBK / 8 / SG_THREADS)
 #if SBM % 32 != 0 || SBN % 32 != 0 || 128 % SBM != 0 || 128 % SBN != 0 || SG_THREADS > 512 || (SG_LAYOUT != 0 && SG_LAYOUT != 2)
 #error gemm_sg tile: SG_TBM and SG_TBN must divide 128 into multiples of 32 (each thread stages whole groups), at most 512 threads
+#endif
+#if (SG_SGM != 32 && SG_SGM != 16) || (SG_SGN != 32 && SG_SGN != 16) || (SBM * SBK / 8) % SG_THREADS != 0 || (SBN * SBK / 8) % SG_THREADS != 0
+#error gemm_sg SIMD-group block: SG_SGM / SG_SGN are 16 or 32, and each thread must stage whole groups of x and of W (SG_XG, SG_WG >= 1)
 #endif
 typealias SgA = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixA>;
 typealias SgB = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixB>;
@@ -1858,18 +2033,30 @@ typealias SgC = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.Matr
 // splits). Relative error against float64 at or below the f32 SIMT GEMM's (SplitHalfTensorOpsGemmTests); about 2x its speed on the M6.
 // With SPLIT_W16 (f16 / bf16 weights under MatrixPrecision.Full or marked F32Activations; #999) only x is split: W is staged whole
 // by sg_load_w (bf16 becomes f16 there, as in gemm_cm2's SPLIT_W16) and each K step runs lo·w, hi·w; the store undoes x's row scale.
+// With SPLIT_PARTS 1 (f32 weights under reduced precision, #1457: gemm_cm2's single scaled product) x is split_rows' SPLIT_PARTS 1
+// rows (K hi halves, then the inverse row scale; 2K + 16 bytes), W the host's row-scaled hi parts (K halves per row, p.ws the row
+// scales), and each K step runs one matmul2d hi·hi. Unlike f32 weights converted to f16 on load, the row scales keep weights far
+// below f16's normal range (1e-7) out of its subnormals.
 #if GEMM_SPLIT
-#if GEMM_TM != 2 || DUAL || (defined(SPLIT_PARTS) && SPLIT_PARTS != 3) || X_BLOCKS || Y_SPLIT || MOE
-#error "gemm_sg GEMM_SPLIT is the split-f16 form on GEMM_TM 2 (three products, two with SPLIT_W16; no dual, SPLIT_PARTS, X_BLOCKS, Y_SPLIT, MOE)"
+#if !defined(SPLIT_PARTS)
+#define SPLIT_PARTS 3
+#endif
+#if GEMM_TM != 2 || DUAL || (SPLIT_PARTS != 3 && SPLIT_PARTS != 1) || (SPLIT_PARTS == 1 && SPLIT_W16) || X_BLOCKS || Y_SPLIT || MOE
+#error "gemm_sg GEMM_SPLIT is the split-f16 form on GEMM_TM 2 (three products, two with SPLIT_W16, one with SPLIT_PARTS 1; no dual, X_BLOCKS, Y_SPLIT, MOE)"
 #endif
 #define SG_SPLIT 1
-#if SPLIT_W16
+#if SPLIT_W16 || SPLIT_PARTS == 1
 #define SG_SPLIT_WLO 0
 #else
 #define SG_SPLIT_WLO 1
 #endif
-// Bytes of one split x row.
-#define SG_SPLIT_ROW (4 * uint64_t(K) + 16)
+// Halves per value of a split x row (hi and lo, or hi only with SPLIT_PARTS 1) and the bytes of one row.
+#if SPLIT_PARTS == 1
+#define SG_SPLIT_XH 1
+#else
+#define SG_SPLIT_XH 2
+#endif
+#define SG_SPLIT_ROW (2 * SG_SPLIT_XH * uint64_t(K) + 16)
 #else
 #define SG_SPLIT 0
 #define SG_SPLIT_WLO 0
@@ -1884,6 +2071,20 @@ groupshared float sgC[SG_THREADS / 32 * 64];
 
 #if DUAL && (GEMM_TM != 2 || GEMM_SPLITK != 1)
 #error "dual gemm_sg needs GEMM_TM 2 without K splits"
+#endif
+// SPLITK_FUSED (with SPLITK == GEMM_SPLITK > 1; #1436): the partial slices go out with scalar XWG_STORE (per accumulator element on
+// GEMM_TM 2, staged through sgC on the simdgroup form; Metal has no XWG_STORE_MATRIX) and the last workgroup of each tile reduces them
+// (splitk.slang SPLITK_FINISH: same slice order as splitk_reduce, bit-identical) into p.yout, undoing a row-ranged copy's row scales.
+#if SPLITK_FUSED
+#if !defined(SPLITK) || SPLITK != GEMM_SPLITK || GEMM_SPLITK < 2 || GEMM_TM == 1 || DUAL || SG_SPLIT || MULTI > 1
+#error "fused split-K gemm_sg needs SPLITK == GEMM_SPLITK > 1, GEMM_TM 0 or 2, no DUAL / split-f16 / multi-output form"
+#endif
+#define SPLITK_STORE(p, s, t, n) { p.yout[uint64_t(t) * Y_STRIDE + (n)] = MM_STORE(s, t, n); }
+#ifdef X_RS
+#define SPLITK_ROW_SCALE(p, t) f16_range_inverse(*(uint*)(uint64_t(p.x) + X_RS + uint64_t(t) * 4))
+#else
+#define SPLITK_ROW_SCALE(p, t) 1.0
+#endif
 #endif
 #if GEMM_TM
 // GEMM_TM (DeviceFeatures.MatrixTensorOps: Metal 4 mpp::tensor_ops::matmul2d on the M5 / M6 neural accelerators): 64 x 128 tiles of
@@ -2192,8 +2393,9 @@ void sg_load_w(Params p, uint n0, uint k0, uint tid)
 #endif
 }
 
-#if SG_SPLIT_WLO
-// GEMM_SPLIT: stages the hi parts of W (sgB) and the lo parts (sgB + SG_BSIZE) of the K step.
+#if SG_SPLIT && !SPLIT_W16
+// GEMM_SPLIT: stages the hi parts of W (sgB) and the lo parts (sgB + SG_BSIZE) of the K step; SPLIT_PARTS 1: the hi parts only
+// (rows of K halves).
 void sg_load_w_split(Params p, uint n0, uint k0, uint tid)
 {
     [ForceUnroll]
@@ -2204,9 +2406,11 @@ void sg_load_w_split(Params p, uint n0, uint k0, uint tid)
         uint4 hi = 0, lo = 0;
         if (N % SBN == 0 || n0 + rr < N)
         {
-            uint64_t a = uint64_t(p.w) + (uint64_t(n0 + rr) * 2 * K + k0 + qq * 8) * 2;
+            uint64_t a = uint64_t(p.w) + (uint64_t(n0 + rr) * (SG_SPLIT_WLO + 1) * K + k0 + qq * 8) * 2;
             hi = *(uint4*)a;
+#if SG_SPLIT_WLO
             lo = *(uint4*)(a + 2 * uint64_t(K));
+#endif
         }
         uint hw[4] = { hi.x, hi.y, hi.z, hi.w };
         uint lw[4] = { lo.x, lo.y, lo.z, lo.w };
@@ -2217,8 +2421,10 @@ void sg_load_w_split(Params p, uint n0, uint k0, uint tid)
             half2 l = bit_cast<half2>(lw[e]);
             sgB[SG_AIDX(rr, qq * 8 + 2 * e)] = h.x;
             sgB[SG_AIDX(rr, qq * 8 + 2 * e + 1)] = h.y;
+#if SG_SPLIT_WLO
             sgB[SG_BSIZE + SG_AIDX(rr, qq * 8 + 2 * e)] = l.x;
             sgB[SG_BSIZE + SG_AIDX(rr, qq * 8 + 2 * e + 1)] = l.y;
+#endif
         }
     }
 }
@@ -2247,8 +2453,8 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     uint n0 = gid.x * SBN;
     uint t0 = gid.y * SBM;
 #endif
-    uint wm = (sg / SG_COLS) * 32;
-    uint wn = (sg % SG_COLS) * 32;
+    uint wm = (sg / SG_COLS) * SG_SGM;
+    uint wn = (sg % SG_COLS) * SG_SGN;
 
 #if GEMM_TM
     float tacc[SGT_CAP];
@@ -2258,8 +2464,8 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     [ForceUnroll] for (int i = 0; i < SGT_CAP; i++) tacc2[i] = 0;
 #endif
 #else
-    SgC acc[4][4];
-    [ForceUnroll] for (int i = 0; i < 4; i++) [ForceUnroll] for (int j = 0; j < 4; j++) acc[i][j] = SgC(0.0);
+    SgC acc[SG_FM][SG_FN];
+    [ForceUnroll] for (int i = 0; i < SG_FM; i++) [ForceUnroll] for (int j = 0; j < SG_FN; j++) acc[i][j] = SgC(0.0);
 #endif
 
 #if GEMM_SPLITK > 1
@@ -2288,11 +2494,11 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         [ForceUnroll]
         for (uint kk = 0; kk < SBK; kk += 8)
         {
-            SgA a[4];
-            SgB b[4];
-            [ForceUnroll] for (int i = 0; i < 4; i++) a[i] = SgA.Load<CoopMatMatrixLayout.RowMajor>(sgA, cur * SG_ASIZE + SG_FRAG(wm + i * 8, kk), SG_FSTRIDE);
-            [ForceUnroll] for (int j = 0; j < 4; j++) b[j] = SgB.Load<CoopMatMatrixLayout.ColumnMajor>(sgB, cur * SG_BSIZE + SG_FRAG(wn + j * 8, kk), SG_FSTRIDE);
-            [ForceUnroll] for (int i = 0; i < 4; i++) [ForceUnroll] for (int j = 0; j < 4; j++) acc[i][j] = coopMatMulAdd<float, false>(a[i], b[j], acc[i][j]);
+            SgA a[SG_FM];
+            SgB b[SG_FN];
+            [ForceUnroll] for (int i = 0; i < SG_FM; i++) a[i] = SgA.Load<CoopMatMatrixLayout.RowMajor>(sgA, cur * SG_ASIZE + SG_FRAG(wm + i * 8, kk), SG_FSTRIDE);
+            [ForceUnroll] for (int j = 0; j < SG_FN; j++) b[j] = SgB.Load<CoopMatMatrixLayout.ColumnMajor>(sgB, cur * SG_BSIZE + SG_FRAG(wn + j * 8, kk), SG_FSTRIDE);
+            [ForceUnroll] for (int i = 0; i < SG_FM; i++) [ForceUnroll] for (int j = 0; j < SG_FN; j++) acc[i][j] = coopMatMulAdd<float, false>(a[i], b[j], acc[i][j]);
         }
         if (more) sg_stage(tid, f, 1 - cur);
         GroupMemoryBarrierWithGroupSync();
@@ -2308,6 +2514,15 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         GroupMemoryBarrierWithGroupSync();
         // lo·w, then hi·w: an f16 weight is exact in f16, so two products keep f32 accuracy.
         sg_tm2_step(xt + K + k0, tokens, int(SG_SPLIT_ROW / 2), sgB, 0, tacc);
+        sg_tm2_step(xt + k0, tokens, int(SG_SPLIT_ROW / 2), sgB, 0, tacc);
+        GroupMemoryBarrierWithGroupSync();
+    }
+#elif SPLIT_PARTS == 1
+    for (uint k0 = kBegin; k0 < kEnd; k0 += SBK)
+    {
+        sg_load_w_split(p, n0, k0, tid);
+        GroupMemoryBarrierWithGroupSync();
+        // hi·hi: one product of the row-scaled inputs per multiply-add.
         sg_tm2_step(xt + k0, tokens, int(SG_SPLIT_ROW / 2), sgB, 0, tacc);
         GroupMemoryBarrierWithGroupSync();
     }
@@ -2349,11 +2564,11 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         [ForceUnroll]
         for (uint kk = 0; kk < SBK; kk += 8)
         {
-            SgA a[4];
-            SgB b[4];
-            [ForceUnroll] for (int i = 0; i < 4; i++) a[i] = SgA.Load<CoopMatMatrixLayout.RowMajor>(sgA, SG_FRAG(wm + i * 8, kk), SG_FSTRIDE);
-            [ForceUnroll] for (int j = 0; j < 4; j++) b[j] = SgB.Load<CoopMatMatrixLayout.ColumnMajor>(sgB, SG_FRAG(wn + j * 8, kk), SG_FSTRIDE);
-            [ForceUnroll] for (int i = 0; i < 4; i++) [ForceUnroll] for (int j = 0; j < 4; j++) acc[i][j] = coopMatMulAdd<float, false>(a[i], b[j], acc[i][j]);
+            SgA a[SG_FM];
+            SgB b[SG_FN];
+            [ForceUnroll] for (int i = 0; i < SG_FM; i++) a[i] = SgA.Load<CoopMatMatrixLayout.RowMajor>(sgA, SG_FRAG(wm + i * 8, kk), SG_FSTRIDE);
+            [ForceUnroll] for (int j = 0; j < SG_FN; j++) b[j] = SgB.Load<CoopMatMatrixLayout.ColumnMajor>(sgB, SG_FRAG(wn + j * 8, kk), SG_FSTRIDE);
+            [ForceUnroll] for (int i = 0; i < SG_FM; i++) [ForceUnroll] for (int j = 0; j < SG_FN; j++) acc[i][j] = coopMatMulAdd<float, false>(a[i], b[j], acc[i][j]);
         }
 #endif
         GroupMemoryBarrierWithGroupSync();
@@ -2396,31 +2611,43 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         if (at < 0) continue;
         uint t = t0 + uint(at) / SBN, n = n0 + uint(at) % SBN;
         if (t >= p.T || n >= N) continue;
-        float xr = *(float*)(uint64_t(p.x) + uint64_t(t) * SG_SPLIT_ROW + 4 * uint64_t(K));
+        float xr = *(float*)(uint64_t(p.x) + uint64_t(t) * SG_SPLIT_ROW + 2 * SG_SPLIT_XH * uint64_t(K));
 #if SPLIT_W16
         yb[uint64_t(t) * yStride + n] = MM_STORE(tacc[i] * xr, t, n);
 #else
         yb[uint64_t(t) * yStride + n] = MM_STORE(tacc[i] * xr * (1.0 / p.ws[n]), t, n);
 #endif
     }
+#elif GEMM_TM == 2 && SPLITK_FUSED
+    // Coherent scalar stores of the partial slice (the tensor store is a plain device access), then the tile's reduction.
+    [ForceUnroll]
+    for (int i = 0; i < SGT_CAP; i++)
+    {
+        int at = sg_tm2_at(xt, i);
+        if (at < 0) continue;
+        uint t = t0 + uint(at) / SBN, n = n0 + uint(at) % SBN;
+        if (t < p.T && n < N) XWG_STORE(yb + uint64_t(t) * yStride + n, tacc[i]);
+    }
+    SPLITK_FINISH(p, tid, SG_THREADS, SBM, SBN, gid.y * ((N + SBN - 1) / SBN) + gid.x, t0, n0)
 #elif GEMM_TM == 2
     sg_tm2_store2(xt, tacc, yb + uint64_t(t0) * yStride + n0, int(min(uint(SBM), p.T - t0)), int(min(uint(SBN), uint(N) - n0)), int(yStride));
 #elif GEMM_TM
     // The tensor store clips the tile to its extents (partial token / row tiles).
     sg_tm_store(tacc, yb + uint64_t(t0) * yStride + n0, int(min(uint(SBM), p.T - t0)), int(min(uint(SBN), uint(N) - n0)), int(yStride));
 #else
-    if (t0 + SBM <= p.T && (N % SBN == 0 || n0 + SBN <= N))
+    // Fused split-K: every tile takes the staged path below (coherent scalar stores) and reaches the reduction.
+    if (!SPLITK_FUSED && t0 + SBM <= p.T && (N % SBN == 0 || n0 + SBN <= N))
     {
         float* y = yb + uint64_t(t0 + wm) * yStride + n0 + wn;
-        [ForceUnroll] for (int i = 0; i < 4; i++) [ForceUnroll] for (int j = 0; j < 4; j++) acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(y + uint64_t(i * 8) * yStride + j * 8, 0u, yStride);
+        [ForceUnroll] for (int i = 0; i < SG_FM; i++) [ForceUnroll] for (int j = 0; j < SG_FN; j++) acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(y + uint64_t(i * 8) * yStride + j * 8, 0u, yStride);
         return;
     }
     // Partial tile: stage each accumulator through the subgroup's shared slice and store guarded (two values per lane).
     [ForceUnroll]
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < SG_FM; i++)
     {
         [ForceUnroll]
-        for (int j = 0; j < 4; j++)
+        for (int j = 0; j < SG_FN; j++)
         {
             acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(sgC, sg * 64, 8u);
             GroupMemoryBarrierWithGroupSync();
@@ -2430,11 +2657,18 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
                 uint idx = lane + e * 32;
                 uint t = t0 + wm + i * 8 + idx / 8;
                 uint n = n0 + wn + j * 8 + idx % 8;
+#if SPLITK_FUSED
+                if (t < p.T && n < N) XWG_STORE(yb + uint64_t(t) * yStride + n, sgC[sg * 64 + idx]);
+#else
                 if (t < p.T && n < N) yb[uint64_t(t) * yStride + n] = sgC[sg * 64 + idx];
+#endif
             }
             GroupMemoryBarrierWithGroupSync();
         }
     }
+#if SPLITK_FUSED
+    SPLITK_FINISH(p, tid, SG_THREADS, SBM, SBN, gid.y * ((N + SBN - 1) / SBN) + gid.x, t0, n0)
+#endif
 #endif
 }
 #endif

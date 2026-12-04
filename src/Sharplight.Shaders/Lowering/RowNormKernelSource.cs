@@ -16,6 +16,18 @@ internal sealed class RowNormKernelSource
     /// <summary>Threads per workgroup (one workgroup per row): 256, or up to 1024 for long rows.</summary>
     public int Threads { get; init; } = 256;
 
+    /// <summary>
+    /// Lanes of the reduction order (0: <see cref="Threads"/>): the sums of squares are formed as by a workgroup of this many threads (one
+    /// partial per lane over the values lane + j * lanes, in order of j; subgroup sums of 32 lanes; the subgroup sums added in order), whatever
+    /// the threads. A multiple of <see cref="Threads"/>; each thread keeps lanes / threads partials. The 256-thread norm of rows that also
+    /// take 1024-thread workgroups (decode steps) sums in the wide form's order, so a row's norm does not depend on the step's rows (#1453:
+    /// the two forms differed in the last bit). Needs subgroup operations and one workgroup per row.
+    /// </summary>
+    public int ReductionLanes { get; init; }
+
+    /// <summary>Partial sums per thread (<see cref="ReductionLanes"/> / <see cref="Threads"/>, at least 1).</summary>
+    private int Parts => ReductionLanes > Threads ? ReductionLanes / Threads : 1;
+
     /// <summary>Unrolling (all loads issued first) is used up to this many elements per thread.</summary>
     private const long MaxUnrolledIterations = 32;
 
@@ -51,6 +63,12 @@ internal sealed class RowNormKernelSource
     /// </summary>
     public IReadOnlyDictionary<int, long> Bf16Inputs { get; init; } = new Dictionary<int, long>();
 
+    /// <summary>
+    /// Load expressions of inputs (by index) replacing the elementwise load (#1148: views of bf16 planes, see
+    /// <c>GraphLowerer.ElementwiseBf16Loads</c>, with their step condition on <c>p.rows</c>).
+    /// </summary>
+    public IReadOnlyDictionary<int, string> CustomLoads { get; init; } = new Dictionary<int, string>();
+
     /// <summary>Statements evaluated in both passes before the norm.</summary>
     public required List<string> PreStatements { get; init; }
 
@@ -59,6 +77,9 @@ internal sealed class RowNormKernelSource
 
     /// <summary>Outputs written in pass 1.</summary>
     public required List<(TensorRef Ref, string Expr)> Pass1Outputs { get; init; }
+
+    /// <summary>True when the kernel leaves out the pass-1 stores (another launch stored those values, <see cref="RowNormStoredForm"/>).</summary>
+    public bool SkipPass1Stores { get; init; }
 
     /// <summary>Statements evaluated in pass 2 after <c>nrm</c> is known.</summary>
     public required List<string> PostStatements { get; init; }
@@ -71,6 +92,16 @@ internal sealed class RowNormKernelSource
     /// others are always written. f16 outputs store the value rounded as <c>f32tof16</c> does.
     /// </summary>
     public IReadOnlyDictionary<int, string> Pass2Guards { get; init; } = new Dictionary<int, string>();
+
+    /// <summary>
+    /// Pass-2 f16 outputs (by index) that are row-ranged copies (common.slang, <c>f16_range_scale</c>) of an unbounded value (#1147: a gated
+    /// norm's product norm · silu(z)): the norm stores the value unscaled (as a plain f16 output, under its guard), raises the reader row's
+    /// flag (output <c>Flags</c>, u32 per reader row of <c>Group</c> norm rows: atomic max of the bits of the magnitudes from 2^15 on) and
+    /// stores the f32 value into output <c>Source</c> wherever its f16 value reaches 2^15 (even where that output's own guard leaves the f32
+    /// rows out), so that <c>f16_range_fixup</c> (<c>FIXUP_FROM_HALF</c>) completes the flagged rows after the launch. The flags output gets no
+    /// store of its own.
+    /// </summary>
+    public IReadOnlyDictionary<int, (int Source, int Flags, long Group)> RangedHalfOutputs { get; init; } = new Dictionary<int, (int, int, long)>();
 
     /// <summary>
     /// A pass-2 output (by index) that receives the value as E4M3 activation rows of the fp8 GEMM (per row: the codes, then one
@@ -114,6 +145,16 @@ internal sealed class RowNormKernelSource
     /// </summary>
     public bool Fp4QuadCoding { get; init; }
 
+    /// <summary>
+    /// A pass-2 output (by index, as 32-bit words) that receives the value as the split-f16 GEMM's activation rows (<c>split_rows</c>' layout,
+    /// data.slang: per row K hi halves, K lo halves (<c>Halves</c> 1: none) and the f32 1 / split_scale of the row's largest magnitude) for
+    /// steps of <c>MinRows</c> rows or more (#1352). The row's values pass through shared memory; the row maximum is reduced across the
+    /// workgroup, then each thread splits eight values as split_rows does (<c>split8_scaled</c>), so the rows are bit-identical to its.
+    /// Requires subgroup operations and a row length that is a multiple of 32. Not with <see cref="Fp8Output"/>, <see cref="Q8Output"/> or
+    /// <see cref="Fp4Output"/>.
+    /// </summary>
+    public (int Index, long MinRows, int Halves)? SplitOutput { get; init; }
+
     /// <summary>True when a per-column f32 weight scales the normalized value.</summary>
     public required bool HasWeight { get; init; }
 
@@ -132,8 +173,15 @@ internal sealed class RowNormKernelSource
     /// <summary>The head norm's epsilon.</summary>
     public float HeadEpsilon { get; init; }
 
-    /// <summary>0 for RMS norm (mean of squares), 1 for L2 norm (sum of squares).</summary>
+    /// <summary>
+    /// 0 for RMS norm (mean of squares), 1 for L2 norm (sum of squares), <see cref="NoNorm"/> for none: no first pass and no
+    /// <c>nrm</c>, only the post statements and the pass-2 outputs (#1148: an elementwise group in the row form, so that it writes its
+    /// GEMM readers' quantized rows).
+    /// </summary>
     public required int Mode { get; init; }
+
+    /// <summary><see cref="Mode"/> of a row kernel without a norm.</summary>
+    public const int NoNorm = 2;
 
     /// <summary>Epsilon added before the reciprocal square root.</summary>
     public required float Epsilon { get; init; }
@@ -163,18 +211,34 @@ internal sealed class RowNormKernelSource
         _iterations = SubgroupRows > 0 ? _rowLength / 32 : (_rowLength + Threads - 1) / Threads;
         _unroll = SubgroupRows > 0 || _iterations <= MaxUnrolledIterations;
         if (SubgroupRows > 0 && (Threads != 32 * SubgroupRows || !UseSubgroupOps || _rowLength % (Fp8Output is null ? 32 : 128) != 0
-            || _rowLength > MaxSubgroupRowLength || Q8Output is not null || Fp4Output is not null))
+            || _rowLength > MaxSubgroupRowLength || Q8Output is not null || Fp4Output is not null || SplitOutput is not null))
         {
             throw new InvalidOperationException($"Row norm: no subgroup-row layout for {_rowLength}-value rows on {Threads} threads.");
+        }
+
+        if (SplitOutput is not null && (!UseSubgroupOps || _rowLength % 32 != 0 || Fp8Output is not null || Q8Output is not null || Fp4Output is not null))
+        {
+            throw new InvalidOperationException($"Row norm: no split rows for {_rowLength}-value rows next to other quantized rows or without subgroup operations.");
+        }
+
+        if (Parts > 1 && (ReductionLanes % Threads != 0 || SubgroupRows > 0 || !UseSubgroupOps))
+        {
+            throw new InvalidOperationException($"Row norm: no {ReductionLanes}-lane reduction order on {Threads} threads.");
+        }
+
+        if (Mode == NoNorm && HeadNormExpression is not null)
+        {
+            throw new InvalidOperationException("Row norm: a head norm needs a norm after it.");
         }
 
         AppendParams();
         if (SubgroupRows == 0)
         {
-            _sb.AppendLine($"groupshared float red[{(UseSubgroupOps && CompactReduction ? Math.Max(1, Threads / 4) : Threads)}];");
+            // One entry per subgroup of the reduction order's lanes at least (32 of 1024 with 256 threads).
+            _sb.AppendLine($"groupshared float red[{Math.Max(UseSubgroupOps && CompactReduction ? Math.Max(1, Threads / 4) : Threads, ReductionLanes / 4)}];");
         }
 
-        if (SubgroupRows == 0 && (Fp8Output is not null || Q8Output is not null || Fp4Output is not null))
+        if (SubgroupRows == 0 && (Fp8Output is not null || Q8Output is not null || Fp4Output is not null || SplitOutput is not null))
         {
             // One padding word per 32 values: the quantization's lanes read four consecutive values each (a stride of four words),
             // which without it fall into the same banks four ways.
@@ -194,7 +258,7 @@ internal sealed class RowNormKernelSource
 
         if (HeadNormExpression is not null)
         {
-            _sb.AppendLine("  float ssh = 0;");
+            _sb.AppendLine(PartialDeclaration("ssh"));
             AppendHeadPass();
             AppendReduction("ssh", "toth");
             _sb.AppendLine(HeadMode == 0
@@ -206,12 +270,16 @@ internal sealed class RowNormKernelSource
             }
         }
 
-        _sb.AppendLine("  float ss = 0;");
-        AppendPass(second: false);
-        AppendReduction("ss", "tot");
-        _sb.AppendLine(Mode == 0
-            ? $"  float scale = rsqrt(tot / {GraphLowerer.F((float)_rowLength)} + {GraphLowerer.F(Epsilon)});"
-            : $"  float scale = rsqrt(tot + {GraphLowerer.F(Epsilon)});");
+        if (Mode != NoNorm)
+        {
+            _sb.AppendLine(PartialDeclaration("ss"));
+            AppendPass(second: false);
+            AppendReduction("ss", "tot");
+            _sb.AppendLine(Mode == 0
+                ? $"  float scale = rsqrt(tot / {GraphLowerer.F((float)_rowLength)} + {GraphLowerer.F(Epsilon)});"
+                : $"  float scale = rsqrt(tot + {GraphLowerer.F(Epsilon)});");
+        }
+
         if (SubgroupRows > 0 && Fp8Output is not null)
         {
             _sb.AppendLine($"  float qv[{_iterations}];");
@@ -221,6 +289,7 @@ internal sealed class RowNormKernelSource
         AppendFp8Quantization();
         AppendQ8Quantization();
         AppendFp4Quantization();
+        AppendSplitRows();
         _sb.AppendLine("}");
         return _sb.ToString();
     }
@@ -419,9 +488,54 @@ internal sealed class RowNormKernelSource
         _sb.AppendLine("  }");
     }
 
+    /// <summary>The split rows of <see cref="SplitOutput"/> from the values pass 2 left in <c>qrow</c>, as <c>split_rows</c> computes them.</summary>
+    private void AppendSplitRows()
+    {
+        if (SplitOutput is not { } split)
+        {
+            return;
+        }
+
+        long k = _rowLength;
+        long rowWords = (2 * split.Halves * k + 16) / 4;
+        int output = Pass1Outputs.Count + split.Index;
+        _sb.AppendLine($"  if (p.rows >= {split.MinRows}u) {{");
+        _sb.AppendLine("    GroupMemoryBarrierWithGroupSync();");
+        _sb.AppendLine("    float fm = 0;");
+        _sb.AppendLine($"    for (uint i = lt.x; i < {k}u; i += {Threads}u) fm = max(fm, abs(qrow[i + (i >> 5)]));");
+        // The norm's reduction read red before pass 2's barrier above, so it is free again.
+        _sb.AppendLine("    fm = WaveActiveMax(fm);");
+        _sb.AppendLine("    uint sgLanes = WaveGetLaneCount();");
+        _sb.AppendLine("    if (WaveIsFirstLane()) red[lt.x / sgLanes] = fm;");
+        _sb.AppendLine("    GroupMemoryBarrierWithGroupSync();");
+        _sb.AppendLine($"    float m = 0; for (uint w = 0; w < {Threads}u / sgLanes; w++) m = max(m, red[w]);");
+        _sb.AppendLine("    float s = split_scale(m);");
+        _sb.AppendLine($"    uint* sr = (uint*)p.out{output} + uint64_t(row) * {rowWords}u;");
+        _sb.AppendLine($"    for (uint c = lt.x; c < {k / 8}u; c += {Threads}u) {{");
+        // Eight consecutive values never cross a padding word (32-value blocks).
+        _sb.AppendLine("      uint o = c * 8u + (c >> 2);");
+        _sb.AppendLine("      float v[8] = { qrow[o], qrow[o + 1u], qrow[o + 2u], qrow[o + 3u], qrow[o + 4u], qrow[o + 5u], qrow[o + 6u], qrow[o + 7u] };");
+        _sb.AppendLine("      uint4 lo;");
+        _sb.AppendLine("      uint4 hi = split8_scaled(v, s, lo);");
+        _sb.AppendLine("      *(uint4*)(sr + c * 4u) = hi;");
+        if (split.Halves == 2)
+        {
+            _sb.AppendLine($"      *(uint4*)(sr + {k / 2}u + c * 4u) = lo;");
+        }
+
+        _sb.AppendLine("    }");
+        _sb.AppendLine($"    if (lt.x == 0) sr[{split.Halves * k / 2}u] = asuint(1.0 / s);");
+        _sb.AppendLine("  }");
+    }
+
     /// <summary>The load expression of input <paramref name="i"/> (see <see cref="Bf16Inputs"/>).</summary>
     private string LoadInput(int i)
     {
+        if (CustomLoads.TryGetValue(i, out var custom))
+        {
+            return custom;
+        }
+
         string load = ElementwiseCodegen.Load(Inputs[i], i, Shape);
         return Bf16Inputs.TryGetValue(i, out long minRows)
             ? $"(p.rows >= {minRows}u ? bf2f(((uint16_t*)p.in{i})[{ElementwiseCodegen.Offset(Inputs[i], Shape)}]) : {load})"
@@ -461,6 +575,21 @@ internal sealed class RowNormKernelSource
             return;
         }
 
+        if (Parts > 1)
+        {
+            // In the order of ReductionLanes threads: thread t's partial k is lane t + k * Threads's, in its subgroup (t + k * Threads) / 32.
+            _sb.AppendLine($"  uint lanes_{partial} = WaveGetLaneCount();");
+            for (int k = 0; k < Parts; k++)
+            {
+                _sb.AppendLine($"  float ws_{partial}{k} = WaveActiveSum({partial}[{k}]);");
+                _sb.AppendLine($"  if (WaveIsFirstLane()) red[(lt.x + {k * Threads}u) / lanes_{partial}] = ws_{partial}{k};");
+            }
+
+            _sb.AppendLine("  GroupMemoryBarrierWithGroupSync();");
+            _sb.AppendLine($"  float {total} = 0; for (uint k = 0; k < {ReductionLanes}u / lanes_{partial}; k++) {total} += red[k];");
+            return;
+        }
+
         if (UseSubgroupOps)
         {
             // Subgroup sums, then one barrier and a short serial sum over the subgroups.
@@ -488,16 +617,16 @@ internal sealed class RowNormKernelSource
             body.AppendLine(_unroll ? $"    float a{i} = ar{i}[j];" : $"    float a{i} = {LoadInput(i)};");
         }
 
-        body.AppendLine($"    ssh += ({HeadNormExpression}) * ({HeadNormExpression});");
+        body.AppendLine(SquareSum($"ssh{PartIndex}", $"({HeadNormExpression})"));
         if (_unroll)
         {
             AppendUnrolledLoop(body.ToString());
             return;
         }
 
-        _sb.AppendLine($"  for (uint i = lt.x; i < {_rowLength}u; i += {Threads}u) {{");
+        AppendLoopHead(accumulates: true);
         _sb.Append(body);
-        _sb.AppendLine("  }");
+        AppendLoopTail(accumulates: true);
     }
 
     private void AppendPass(bool second)
@@ -508,7 +637,7 @@ internal sealed class RowNormKernelSource
             return;
         }
 
-        _sb.AppendLine($"  for (uint i = lt.x; i < {_rowLength}u; i += {Threads}u) {{");
+        AppendLoopHead(accumulates: !second);
         AppendIndices("    ");
         for (int i = 0; i < Inputs.Count; i++)
         {
@@ -516,8 +645,46 @@ internal sealed class RowNormKernelSource
         }
 
         AppendPassBody(second, weightExpression: "p.w[i]", headWeightExpression: "p.wh[i]");
-        _sb.AppendLine("  }");
+        AppendLoopTail(accumulates: !second);
     }
+
+    /// <summary>
+    /// The statement adding the square of <paramref name="value"/> to the partial sum <paramref name="sum"/>. With <see cref="ReductionLanes"/>
+    /// an explicit fused multiply-add (#1472): NVRTC contracts <c>s += v * v</c> as it likes, and the 1024-thread form of a 4096-value row
+    /// summed <c>fma(v0, v0, v1 * v1)</c> where the 256-thread form summed <c>fma(v1, v1, v0 * v0)</c>, so the two forms' norms still
+    /// differed in the last bit (Qwen3-8B-FP8 prompt logits 0.44 apart between a step below and above the SM count).
+    /// </summary>
+    private string SquareSum(string sum, string value)
+        => ReductionLanes > 0 ? $"    {sum} = fma({value}, {value}, {sum});" : $"    {sum} += {value} * {value};";
+
+    /// <summary>The declaration of the partial sum <paramref name="name"/>: one per thread, or <see cref="Parts"/> of them.</summary>
+    private string PartialDeclaration(string name)
+        => Parts > 1 ? $"  float {name}[{Parts}]; [ForceUnroll] for (uint k = 0; k < {Parts}u; k++) {name}[k] = 0;" : $"  float {name} = 0;";
+
+    /// <summary>
+    /// The index of the partial sum a value accumulates into (empty for one partial per thread): unrolled, iteration j's value lt.x + j *
+    /// Threads is lane lt.x + (j % Parts) * Threads's; in the loop of <see cref="AppendLoopHead"/> the inner index k.
+    /// </summary>
+    private string PartIndex => Parts == 1 ? "" : _unroll ? $"[j % {Parts}u]" : "[k]";
+
+    /// <summary>
+    /// Opens the loop over a thread's values of the row (<c>i</c>); a pass that accumulates with several partials per thread takes them in
+    /// groups of <see cref="Parts"/> (inner index k, value i0 + k * Threads), so each partial adds its values in order.
+    /// </summary>
+    private void AppendLoopHead(bool accumulates)
+    {
+        if (accumulates && Parts > 1)
+        {
+            _sb.AppendLine($"  for (uint i0 = lt.x; i0 < {_rowLength}u; i0 += {(long)Threads * Parts}u) {{");
+            _sb.AppendLine($"  [ForceUnroll] for (uint k = 0; k < {Parts}u; k++) {{ uint i = i0 + k * {Threads}u; if (i < {_rowLength}u) {{");
+            return;
+        }
+
+        _sb.AppendLine($"  for (uint i = lt.x; i < {_rowLength}u; i += {Threads}u) {{");
+    }
+
+    /// <summary>Closes the loop of <see cref="AppendLoopHead"/>.</summary>
+    private void AppendLoopTail(bool accumulates) => _sb.AppendLine(accumulates && Parts > 1 ? "  } } }" : "  }");
 
     /// <summary>The row (and weights) loaded into registers before the first pass; the passes reuse them.</summary>
     private void AppendUnrolledLoads()
@@ -613,16 +780,20 @@ internal sealed class RowNormKernelSource
 
         if (!second)
         {
-            for (int i = 0; i < Pass1Outputs.Count; i++)
+            for (int i = 0; i < Pass1Outputs.Count && !SkipPass1Stores; i++)
             {
                 sb.AppendLine($"    p.out{i}[{ElementwiseCodegen.Offset(Pass1Outputs[i].Ref, Shape)}] = {Pass1Outputs[i].Expr};");
             }
 
-            sb.AppendLine($"    ss += {NormExpression} * {NormExpression};");
+            sb.AppendLine(SquareSum($"ss{PartIndex}", NormExpression));
             return;
         }
 
-        sb.AppendLine($"    float nrm = {NormExpression} * scale{(HasWeight ? " * " + weightExpression : "")};");
+        if (Mode != NoNorm)
+        {
+            sb.AppendLine($"    float nrm = {NormExpression} * scale{(HasWeight ? " * " + weightExpression : "")};");
+        }
+
         foreach (var statement in PostStatements)
         {
             sb.AppendLine("    " + statement);
@@ -643,13 +814,37 @@ internal sealed class RowNormKernelSource
                 continue;
             }
 
+            if (SplitOutput is { } split && split.Index == i)
+            {
+                sb.AppendLine($"    if (p.rows >= {split.MinRows}u) qrow[i + (i >> 5)] = {expression};");
+                continue;
+            }
+
             if (Q8Output is { } q8 && q8.Index == i)
             {
                 sb.AppendLine($"    if ({q8.Guard}) qrow[i + (i >> 5)] = {expression};");
                 continue;
             }
 
+            if (RangedHalfOutputs.Values.Any(r => r.Flags == i))
+            {
+                continue;   // written by the ranged copy's stores below
+            }
+
             string guard = Pass2Guards.TryGetValue(i, out var condition) ? $"if ({condition}) " : "";
+            if (RangedHalfOutputs.TryGetValue(i, out var ranged))
+            {
+                int first = Pass1Outputs.Count;
+                string offset = ElementwiseCodegen.Offset(output, Shape);
+                sb.AppendLine($"    {guard}{{");
+                sb.AppendLine($"      float rv = {expression}; uint16_t rh = f2h(rv);");
+                sb.AppendLine($"      p.out{first + i}[{offset}] = rh;");
+                sb.AppendLine($"      if (abs(f16tof32(uint(rh))) >= 32768.0) p.out{first + ranged.Source}[{ElementwiseCodegen.Offset(Pass2Outputs[ranged.Source].Ref, Shape)}] = rv;");
+                sb.AppendLine($"      if (abs(rv) >= 32768.0) InterlockedMax(p.out{first + ranged.Flags}[row / {ranged.Group}u], asuint(abs(rv)));");
+                sb.AppendLine("    }");
+                continue;
+            }
+
             sb.AppendLine($"    {guard}p.out{Pass1Outputs.Count + i}[{ElementwiseCodegen.Offset(output, Shape)}] = {ElementwiseCodegen.Store(output.Type, expression)};");
         }
     }

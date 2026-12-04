@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Sharplight.Architectures;
 using Sharplight.Audio;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -183,7 +184,7 @@ internal sealed class Qwen25OmniHfMapping : IHfArchitectureMapping
         {
             var info = tensor.ToWeightInfo();
             // Norms and biases f32 (as the other audio towers), matrices and convolutions as stored.
-            var w = info.Shape.Rank == 1 ? HfTransforms.ToF32(info, name) : HfTransforms.Plain(info, name);
+            var w = info.Shape.Rank == 1 ? WeightValues.ToF32(info, name) : WeightTransforms.Plain(info, name);
             weights[w.Name] = w;
         }
 
@@ -240,7 +241,7 @@ internal sealed class Qwen25OmniHfMapping : IHfArchitectureMapping
                 }
             }
 
-            return HfTransforms.EncodeF32(values);
+            return WeightValues.ToBytes(values);
         });
     }
 

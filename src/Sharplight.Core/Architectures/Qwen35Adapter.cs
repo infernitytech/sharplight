@@ -413,12 +413,12 @@ internal sealed class Qwen35Adapter : IModelAdapter
             {
                 if (mixed)
                 {
-                    // Rows are token embeddings or media embeddings: x = tok·(1-mask) + emb·mask.
+                    // Rows are token embeddings or media embeddings: x = mask ? emb : tok.
                     tokens = b.Input("tokens", InputRole.TokenIds, DataType.I32, new Shape(T));
                     var emb = b.Input("embeddings", InputRole.Embeddings, DataType.F32, new Shape(T, hp.NEmbd));
                     var mask = b.Input("embedding_mask", InputRole.EmbeddingMask, DataType.F32, new Shape(T, 1));
                     var tok = b.Gather(b.Weight("token_embedding.weight"), tokens, "tok_embd");
-                    x = b.Add(b.Mul(tok, b.Scale(mask, -1f, 1f)), b.Mul(emb, mask), "inp_embd");
+                    x = MediaRows.Replace(b, tok, emb, mask, "inp_embd");
                 }
                 else if (embeddingsInput)
                 {

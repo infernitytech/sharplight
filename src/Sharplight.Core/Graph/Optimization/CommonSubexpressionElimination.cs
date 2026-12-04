@@ -11,7 +11,7 @@ namespace Sharplight.Graph.Optimization;
 internal sealed class CommonSubexpressionElimination : IGraphPass
 {
     /// <inheritdoc/>
-    public string Name => "common-subexpressions";
+    public string Name => GraphPasses.CommonSubexpressions;
 
     /// <inheritdoc/>
     public bool RepeatUntilStable => true;

@@ -42,7 +42,8 @@ internal static class DepthColormap
     /// <param name="invert">Whether the near and far ends are swapped.</param>
     public static RgbImage Render(DepthMap depth, string map, bool invert = false)
     {
-        var gray = depth.ToGrayscale();
+        using var grayBuffer = depth.ToGrayscale();
+        ReadOnlySpan<byte> gray = grayBuffer.Span;
         var ramp = map switch
         {
             Turbo => s_turbo,

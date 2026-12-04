@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 using Sharplight.Vision;
@@ -338,7 +339,7 @@ internal static partial class QwenVisionHfMapping
 
     /// <summary>Norm weights and biases (vectors) are held as f32; matrices stay in their stored type.</summary>
     private static WeightInfo PlainVision(WeightInfo w, string name)
-        => w.Shape.Rank == 1 ? HfTransforms.ToF32(w, name) : HfTransforms.Plain(w, name);
+        => w.Shape.Rank == 1 ? WeightValues.ToF32(w, name) : WeightTransforms.Plain(w, name);
 
     /// <summary>Maps one <c>model.visual.*</c> tensor; null when it has no canonical counterpart.</summary>
     public static WeightInfo? MapVisionTensor(HfConfig c, string rawName, SafetensorsTensor t)
@@ -362,7 +363,7 @@ internal static partial class QwenVisionHfMapping
         {
             // The patch-embedding convolution kernel is flattened to [hidden, rest], the canonical 2-D form.
             var flat = new Shape(w.Shape[0].Fixed, w.Shape.Elements() / w.Shape[0].Fixed);
-            return HfTransforms.Plain(w, "vision.patch_embed.weight").As("vision.patch_embed.weight", flat);
+            return WeightTransforms.Plain(w, "vision.patch_embed.weight").As("vision.patch_embed.weight", flat);
         }
 
         if (s_visionGlobal.TryGetValue(name, out var globalName))

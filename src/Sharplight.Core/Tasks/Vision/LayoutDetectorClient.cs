@@ -65,7 +65,7 @@ internal sealed class LayoutDetectorClient : IObjectDetector
         var settings = options ?? new ObjectDetectionOptions();
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var processed = _processor.Process(image);
+            using var processed = _processor.Process(image, _model.BufferPool);
             _compiled.SetInput<float>(_pixels, processed.Planes.Span);
             _compiled.Run(new RunParameters());
             var logits = new float[_queries * _classes];
@@ -162,7 +162,9 @@ internal sealed class LayoutDetectorClient : IObjectDetector
             }
         }
 
-        var pixels = new bool[image.Width * image.Height];
+        var mask = _model.BufferPool.Rent<bool>(image.Width * image.Height);
+        var pixels = mask.Span;
+        pixels.Clear();
         int x0 = Math.Max(0, (int)MathF.Floor(box.X1));
         int x1 = Math.Min(image.Width, (int)MathF.Ceiling(box.X2));
         int y0 = Math.Max(0, (int)MathF.Floor(box.Y1));
@@ -176,6 +178,6 @@ internal sealed class LayoutDetectorClient : IObjectDetector
             }
         }
 
-        return new SegmentMask(image.Width, image.Height, pixels, score);
+        return new SegmentMask(image.Width, image.Height, mask, score);
     }
 }

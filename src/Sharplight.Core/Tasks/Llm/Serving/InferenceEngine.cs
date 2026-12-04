@@ -71,6 +71,8 @@ public sealed class InferenceEngine : IDisposable
     private const int ParallelSamplingThreshold = 4;
 
     private readonly IBatchDecoder _decoder;
+    // Debug-only guard of the decoder's borrowed step views (logits, hidden states): valid until the next Step (#1512).
+    private readonly StepViewGuard _stepViews = new();
     /// <summary>The scheduler lanes (this engine first); only the first lane's list holds the others.</summary>
     private readonly InferenceEngine[] _lanes;
     /// <summary>The engine the caller holds (the first lane): it numbers the requests of all lanes.</summary>
@@ -111,6 +113,8 @@ public sealed class InferenceEngine : IDisposable
     /// <summary>Sequences with deferred tokens (<see cref="EngineSequence.PendingEmits"/>).</summary>
     private readonly List<EngineSequence> _emitPending = [];
     private readonly int _prefillChunk;
+    /// <summary>Fewest rows of a prompt chunk (<see cref="IBatchDecoder.MinPromptRunRows"/>; 0: any), see <see cref="WholeRunChunk"/>.</summary>
+    private readonly int _minPromptRun;
     private long _nextId, _tick;
     private int _rr, _transit;
     private bool _stop, _draining;
@@ -333,6 +337,10 @@ public sealed class InferenceEngine : IDisposable
         _budget = Math.Max(1, _opt.MaxBatchTokens > 0 ? Math.Min(_opt.MaxBatchTokens, decoder.MaxBatchTokens) : decoder.MaxBatchTokens);
         _minBudget = _opt.MinBatchTokens > 0 ? Math.Min(_opt.MinBatchTokens, _budget) : _budget;
         _prefillChunk = _opt.PrefillChunk > 0 ? _opt.PrefillChunk : _budget;
+        // Two runs' worth of rows per step and chunk let every prompt split into runs of at least that many rows (WholeRunChunk); below
+        // that the rule could stall a prompt, so the engine chunks as usual.
+        int minRun = decoder.MinPromptRunRows;
+        _minPromptRun = minRun > 1 && _prefillChunk >= 2 * minRun && _budget >= 2 * minRun ? minRun : 0;
         _cost = _opt.StepCost ?? new StepCostModel();
         _kvAdmission = DiagnosticSwitches.KvAdmission ?? _opt.KvAdmission;
         _tiles = (DiagnosticSwitches.TileAwarePrompts ?? _opt.TileAwarePrompts) && _opt.BatchTokensGranule > 1 ? new TileStepCost(_opt.BatchTokensGranule) : null;
@@ -565,6 +573,7 @@ public sealed class InferenceEngine : IDisposable
         EngineSequence? seq = null;
         var handle = new GenerationHandle(Interlocked.Increment(ref _root._nextId), ch, () => RequestCancel(seq!));
         seq = new EngineSequence(handle.Id, request, ch.Writer, maxTokens, now, layout) { SteeringScale = steering };
+        seq.Content = WithAttentionForm(seq.Content, seq.Prompt.Length);
         if ((request.Timeout ?? _opt.DefaultTimeout) is { } to)
         {
             seq.DeadlineTicks = now + (long)(to.TotalSeconds * Stopwatch.Frequency);
@@ -883,6 +892,13 @@ public sealed class InferenceEngine : IDisposable
                     _profiler.AdmitMs += Stopwatch.GetElapsedTime(admitStart).TotalMilliseconds;
                 }
 
+                if (_active.Count > 0 && HoldsAll())
+                {
+                    Hold();
+                    continue;
+                }
+
+                EndHold();
                 if (_active.Count > 0)
                 {
                     StepOnce();
@@ -902,6 +918,75 @@ public sealed class InferenceEngine : IDisposable
         {
             _idle.TrySetResult();
         }
+    }
+
+    /// <summary>How long a held scheduler waits before it asks the requests again (<see cref="IHiddenStateSink.HoldsGeneration"/>).</summary>
+    private const int HoldPollMs = 1;
+
+    /// <summary>When the current hold began (a stopwatch timestamp; 0 = no hold).</summary>
+    private long _holdStart;
+
+    /// <summary>Whether every running request holds its generation (<see cref="IHiddenStateSink.HoldsGeneration"/>, #1424).</summary>
+    private bool HoldsAll()
+    {
+        foreach (var s in _active)
+        {
+            if (s.Finished != 0 || s.Request.HiddenStates is not { } sink)
+            {
+                return false;
+            }
+
+            bool holds;
+            try
+            {
+                holds = sink.HoldsGeneration;
+            }
+            catch
+            {
+                holds = false;   // observers must not break the scheduler
+            }
+
+            if (!holds)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Skips a step for the held requests: streams the tokens deferred so far and waits a moment (a submit wakes it at once).</summary>
+    private void Hold()
+    {
+        if (_holdStart == 0)
+        {
+            _holdStart = Stopwatch.GetTimestamp();
+            FlushEmits();
+        }
+
+        lock (_gate)
+        {
+            if (_queue.Count == 0 && !_stop)
+            {
+                Monitor.Wait(_gate, HoldPollMs);
+            }
+        }
+    }
+
+    /// <summary>Ends a hold (<see cref="Hold"/>), tracing its length.</summary>
+    private void EndHold()
+    {
+        if (_holdStart == 0)
+        {
+            return;
+        }
+
+        if (DiagnosticSwitches.SchedulerTrace)
+        {
+            Console.Error.WriteLine($"[sched] held {Stopwatch.GetElapsedTime(_holdStart).TotalMilliseconds:F1} ms for {_active.Count} request(s) (#1424)");
+        }
+
+        _holdStart = 0;
     }
 
     /// <summary>
@@ -1229,13 +1314,15 @@ public sealed class InferenceEngine : IDisposable
         {
             common++;
         }
-        // One prompt token must always be (re)computed to obtain the logits of the last prompt position.
+        // One prompt token must always be (re)computed to obtain the logits of the last prompt position; a batch-invariant decoder
+        // recomputes a whole run (WholeRunChunk).
+        int last = ComputedPromptRows(prompt.Length);
         if (_decoder.CanTruncate)
         {
-            return Math.Min(common, prompt.Length - 1);
+            return Math.Min(common, prompt.Length - last);
         }
 
-        return common == slot.Tokens.Count && common < prompt.Length ? common : 0;
+        return common == slot.Tokens.Count && common <= prompt.Length - last ? common : 0;
     }
 
     private void AssignSlot(EngineSequence seq)
@@ -1288,13 +1375,15 @@ public sealed class InferenceEngine : IDisposable
             if (!seq.Request.BypassPrefixCache)
             {
                 // Cached blocks reaching further than the slot's own context replace it.
-                if (_decoder.FindKvBlocks(CollectionsMarshal.AsSpan(hashes), out _) * _decoder.KvBlockSize > keep)
+                int attachable = Math.Min(_decoder.FindKvBlocks(CollectionsMarshal.AsSpan(hashes), out _) * _decoder.KvBlockSize,
+                    seq.Prompt.Length - ComputedPromptRows(seq.Prompt.Length));
+                if (attachable / _decoder.KvBlockSize * _decoder.KvBlockSize > keep)
                 {
                     TruncateSlot(slot, 0);
                     keep = 0;
                 }
 
-                keep += AttachCached(seq, slot, seq.Prompt, hashes, keep);
+                keep += AttachCached(seq, slot, seq.Prompt, hashes, keep, prompt: true);
             }
 
             RegisterComputing(seq, keep);
@@ -1467,6 +1556,7 @@ public sealed class InferenceEngine : IDisposable
         foreach (var f in followers)
         {
             f.Leader = null;
+            f.ForkLogits?.Dispose();
             f.ForkLogits = null;
             if (CachesBlocks && f.PromptHashes is not null)
             {
@@ -1494,7 +1584,7 @@ public sealed class InferenceEngine : IDisposable
             foreach (var f in followers)
             {
                 f.Leader = null;
-                var logits = f.ForkLogits;
+                using var logits = f.ForkLogits;
                 f.ForkLogits = null;
                 if (f.Finished != 0)
                 {
@@ -1520,8 +1610,8 @@ public sealed class InferenceEngine : IDisposable
                 Metrics.Forked();
                 try
                 {
-                    int tok = SampleToken(f, logits);
-                    if (Emit(f, tok, logits, slot.Tokens.Count) is { } e)
+                    int tok = SampleToken(f, logits.Span);
+                    if (Emit(f, tok, logits.Span, slot.Tokens.Count) is { } e)
                     {
                         Complete(f, e.Reason, null, e.StopSequence, flush: e.Flush);
                     }
@@ -1571,11 +1661,12 @@ public sealed class InferenceEngine : IDisposable
     /// <summary>
     /// Attaches the cached blocks that continue a slot holding exactly the first <paramref name="pos"/> tokens of <paramref name="tokens"/>
     /// (a whole number of blocks; <paramref name="hashes"/>: the hashes of the blocks of <paramref name="tokens"/>) and returns the tokens added.
+    /// A <paramref name="prompt"/> keeps its last <see cref="ComputedPromptRows"/> rows to compute; a replayed context may attach all its blocks.
     /// Nothing is attached when that would take more than <paramref name="freeBudget"/> free (cached) blocks, or when fewer than one slot's
     /// window blocks (<see cref="IBatchDecoder.KvWindowSlotBlocks"/>, the most the attached window can take) are left of
     /// <paramref name="windowBudget"/>.
     /// </summary>
-    private int AttachCached(EngineSequence seq, EngineSlot slot, IReadOnlyList<int> tokens, List<UInt128> hashes, int pos, int freeBudget = int.MaxValue,
+    private int AttachCached(EngineSequence seq, EngineSlot slot, IReadOnlyList<int> tokens, List<UInt128> hashes, int pos, bool prompt, int freeBudget = int.MaxValue,
         int windowBudget = int.MaxValue)
     {
         int bs = _decoder.KvBlockSize;
@@ -1591,7 +1682,15 @@ public sealed class InferenceEngine : IDisposable
             return 0;
         }
 
-        if (freeBudget != int.MaxValue && _decoder.FindKvBlocks(CollectionsMarshal.AsSpan(hashes)[first..], out int inUse) - inUse > freeBudget)
+        // A prompt keeps its last rows to compute (ComputedPromptRows: on a batch-invariant decoder a whole run, WholeRunChunk).
+        int blocks = (prompt ? Math.Min(hashes.Count, (tokens.Count - ComputedPromptRows(tokens.Count)) / bs) : hashes.Count) - first;
+        if (blocks <= 0)
+        {
+            return 0;
+        }
+
+        var attach = CollectionsMarshal.AsSpan(hashes).Slice(first, blocks);
+        if (freeBudget != int.MaxValue && _decoder.FindKvBlocks(attach, out int inUse) - inUse > freeBudget)
         {
             return 0;
         }
@@ -1601,7 +1700,7 @@ public sealed class InferenceEngine : IDisposable
             return 0;
         }
 
-        int added = _decoder.AttachKvBlocks(slot.Index, CollectionsMarshal.AsSpan(hashes)[first..]);
+        int added = _decoder.AttachKvBlocks(slot.Index, attach);
         for (int i = 0; i < added; i++)
         {
             slot.Tokens.Add(tokens[pos + i]);
@@ -2274,7 +2373,8 @@ public sealed class InferenceEngine : IDisposable
             return tokens;
         }
 
-        int floor = Math.Min(tokens, decodeRows + LatencyFloorPromptRows);
+        // Batch-invariant decoders: two whole runs, so a prompt's last rows fit one chunk (WholeRunChunk).
+        int floor = Math.Min(tokens, decodeRows + Math.Max(LatencyFloorPromptRows, 2 * _minPromptRun));
         int lo = floor, hi = tokens;
         while (lo < hi)
         {
@@ -2425,9 +2525,10 @@ public sealed class InferenceEngine : IDisposable
         }
 
         long t0 = Stopwatch.GetTimestamp();
-        var results = PrepareDeviceSampling()
+        _stepViews.Advance();
+        var results = _stepViews.Guard(PrepareDeviceSampling()
             ? _deviceSampler!.Step(_inputs, _deviceRows, _sampledTokens, _sampledLogprobs)
-            : _decoder.Step(_inputs);
+            : _decoder.Step(_inputs));
         var elapsed = (_decoder as ISimulatedStepTime)?.LastStepTime ?? Stopwatch.GetElapsedTime(t0);
         Metrics.Step(stepTokens - budget.Tokens, _inputs.Count, elapsed);
         if (_tiles is not null)
@@ -2654,7 +2755,7 @@ public sealed class InferenceEngine : IDisposable
             var successors = _observeTokens.AsSpan(0, kept);
             if (!_speculator!.TryObserveOnDevice(slot.Index, start, successors, _decoder, i))
             {
-                _speculator.Observe(slot.Index, start, successors, _decoder.HiddenStates(i, kept).Span);
+                _speculator.Observe(slot.Index, start, successors, _stepViews.Guard(_decoder.HiddenStates(i, kept)).Span);
             }
         }
     }
@@ -2702,7 +2803,7 @@ public sealed class InferenceEngine : IDisposable
                 continue;
             }
 
-            var hidden = _decoder.HiddenStates(i, tokens.Length).Span;
+            var hidden = _stepViews.Guard(_decoder.HiddenStates(i, tokens.Length)).Span;
             try
             {
                 sink.Rows(start + skip - (sink.IncludesPrompt ? 0 : s.Prompt.Length), tokens[skip..], hidden[(skip * width)..]);
@@ -2764,7 +2865,7 @@ public sealed class InferenceEngine : IDisposable
             {
                 // Blocks of the preempted context that are still cached come back without recomputation (taking cached free blocks).
                 int free = _decoder.KvBlocksFree, windowFree = _decoder.KvWindowBlocksFree;
-                s.ReplayPos += AttachCached(s, s.Slot!, replay, rh, s.ReplayPos, budget.KvBlocks, budget.WindowBlocks);
+                s.ReplayPos += AttachCached(s, s.Slot!, replay, rh, s.ReplayPos, prompt: false, budget.KvBlocks, budget.WindowBlocks);
                 budget.KvBlocks -= free - _decoder.KvBlocksFree;
                 budget.WindowBlocks -= windowFree - _decoder.KvWindowBlocksFree;
                 if (s.ReplayPos == replay.Length)
@@ -2809,7 +2910,7 @@ public sealed class InferenceEngine : IDisposable
             {
                 // Blocks published since admission (another prompt computed them meanwhile) are attached mid-prompt.
                 int free = _decoder.KvBlocksFree, windowFree = _decoder.KvWindowBlocksFree;
-                int added = AttachCached(s, s.Slot!, s.Prompt, hashes, s.PromptPos, budget.KvBlocks, budget.WindowBlocks);
+                int added = AttachCached(s, s.Slot!, s.Prompt, hashes, s.PromptPos, prompt: true, budget.KvBlocks, budget.WindowBlocks);
                 budget.KvBlocks -= free - _decoder.KvBlocksFree;
                 budget.WindowBlocks -= windowFree - _decoder.KvWindowBlocksFree;
                 if (added > 0)
@@ -2832,7 +2933,8 @@ public sealed class InferenceEngine : IDisposable
                 s.TraceClip += " whole";
             }
 
-            chunk = ClipToWholeMedia(s, s.PromptPos, ClipToEncodedMedia(s, s.PromptPos, chunk), Math.Min(budget.Tokens, room));
+            chunk = WholeRunChunk(s, ClipToEncodedMedia(s, s.PromptPos, chunk), budget.LogitsRows > 0);
+            chunk = ClipToWholeMedia(s, s.PromptPos, chunk, Math.Min(budget.Tokens, room));
             if (chunk <= 0)
             {
                 continue;
@@ -2864,6 +2966,63 @@ public sealed class InferenceEngine : IDisposable
         // The rows held back stay unused (the step's row count is the budget it spent).
         budget.Tokens += held;
     }
+
+    /// <summary>
+    /// Batch-invariant decoders (<see cref="IBatchDecoder.MinPromptRunRows"/>, #1473): a prompt chunk of <paramref name="chunk"/> rows becomes
+    /// one of at least <see cref="_minPromptRun"/> rows that also leaves at least that many (or none) for later steps, or 0 (the prompt waits
+    /// for a step with room) — unless the rest of the prompt is shorter, which runs on the short-run attention form however it is cut. A
+    /// final chunk without a logits row (<paramref name="logitsRow"/> false) stops a whole run short instead of one token. So each prompt row
+    /// takes the attention form it takes when the prompt is computed alone in one run, whatever other requests fill the step's budget.
+    /// </summary>
+    private int WholeRunChunk(EngineSequence s, int chunk, bool logitsRow)
+    {
+        int rest = s.Prompt.Length - s.PromptPos;
+        if (_minPromptRun == 0 || chunk <= 0 || rest < _minPromptRun || (chunk >= rest && logitsRow))
+        {
+            return chunk;
+        }
+
+        int whole = Math.Min(chunk, rest - _minPromptRun);
+        if (whole < _minPromptRun)
+        {
+            s.TraceClip += " run-wait";
+            return 0;
+        }
+
+        if (whole < chunk)
+        {
+            s.TraceClip += " run";
+        }
+
+        return whole;
+    }
+
+    /// <summary>Hash of the <see cref="WithAttentionForm"/> key: the rows it covers were computed on split-K decoding.</summary>
+    private static readonly UInt128 SplitKRowsKey = new(0x5348_4C49_5452_4F57, 0x5350_4C49_544B_0473);
+
+    /// <summary>
+    /// Batch-invariant decoders (<see cref="WholeRunChunk"/>): a context row's KV depends on the attention form that computed it (flash
+    /// attention for the rows of a prompt of at least <see cref="_minPromptRun"/> tokens, split-K decoding for a shorter prompt's rows and
+    /// every decode row), so a cached or reused row may only serve a prompt that computes it in the same form alone. A prefix-cache key
+    /// over the split-K rows (from the prompt's end on, or from row 0 for a short prompt) keeps them apart: in the block hashes
+    /// (<see cref="KvBlockHash"/>) and in a slot's reusable context (<see cref="SameContentUntil"/>). Without the rule the content is unchanged.
+    /// </summary>
+    private IReadOnlyList<PromptContentKey> WithAttentionForm(IReadOnlyList<PromptContentKey> content, int promptLength)
+    {
+        if (_minPromptRun == 0)
+        {
+            return content;
+        }
+
+        int start = promptLength >= _minPromptRun ? promptLength : 0;
+        return [.. content, new PromptContentKey(start, (1 << 30) - start, SplitKRowsKey)];
+    }
+
+    /// <summary>
+    /// Rows at the end of a prompt of <paramref name="length"/> tokens that are computed even when a slot's context or cached blocks hold
+    /// them: the last row (its logits), and on a batch-invariant decoder a whole run (<see cref="WholeRunChunk"/>).
+    /// </summary>
+    private int ComputedPromptRows(int length) => _minPromptRun > 0 && length >= _minPromptRun ? _minPromptRun : 1;
 
     /// <summary>Rows of the inputs scheduled so far in this step, and whether one of them is a decode row.</summary>
     private (int Rows, bool Decodes) ScheduledRows()
@@ -3170,7 +3329,9 @@ public sealed class InferenceEngine : IDisposable
                 // The leader's first token: its followers sample theirs from the same row (before this sequence masks it).
                 foreach (var f in followers)
                 {
-                    f.ForkLogits = logits.Span[..vocab].ToArray();
+                    // The step's logits are borrowed (valid until the next step); the copy is rented and returned at the fork.
+                    f.ForkLogits?.Dispose();
+                    f.ForkLogits = BufferPool.Shared.RentCopy<float>(logits.Span[..vocab]);
                 }
             }
 

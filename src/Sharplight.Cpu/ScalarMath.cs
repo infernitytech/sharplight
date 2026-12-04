@@ -97,8 +97,35 @@ internal static unsafe class ScalarMath
     public static Vector256<float> ErfV(Vector256<float> x) =>
         Vector256.Narrow(ErfD(Vector256.WidenLower(x)), ErfD(Vector256.WidenUpper(x)));
 
+    /// <summary>The 128-bit form of <see cref="ErfD(Vector256{double})"/> (same operations per lane, same results).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<double> ErfD(Vector128<double> x)
+    {
+        x = Vector128.Min(Vector128.Max(x, Vector128.Create((double)-ErfClamp)), Vector128.Create((double)ErfClamp));
+        var x2 = x * x;
+        var p = Vector128.Create((double)A13);
+        p = Vector128.FusedMultiplyAdd(p, x2, Vector128.Create((double)A11));
+        p = Vector128.FusedMultiplyAdd(p, x2, Vector128.Create((double)A9));
+        p = Vector128.FusedMultiplyAdd(p, x2, Vector128.Create((double)A7));
+        p = Vector128.FusedMultiplyAdd(p, x2, Vector128.Create((double)A5));
+        p = Vector128.FusedMultiplyAdd(p, x2, Vector128.Create((double)A3));
+        p = Vector128.FusedMultiplyAdd(p, x2, Vector128.Create((double)A1));
+        p *= x;
+        var q = Vector128.Create((double)B8);
+        q = Vector128.FusedMultiplyAdd(q, x2, Vector128.Create((double)B6));
+        q = Vector128.FusedMultiplyAdd(q, x2, Vector128.Create((double)B4));
+        q = Vector128.FusedMultiplyAdd(q, x2, Vector128.Create((double)B2));
+        q = Vector128.FusedMultiplyAdd(q, x2, Vector128.Create((double)B0));
+        return p / q;
+    }
+
+    /// <summary>The 128-bit (NEON) form of <see cref="ErfV(Vector256{float})"/>: the rational in double per lane, same results (#1446).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector128<float> ErfV(Vector128<float> x) =>
+        Vector128.Narrow(ErfD(Vector128.WidenLower(x)), ErfD(Vector128.WidenUpper(x)));
+
     /// <summary>
-    /// The rational erf evaluated in f32 (FMA Horner, one f32 divide): absolute error ≤ 3e-7 against 1e-7 for <see cref="ErfV"/>,
+    /// The rational erf evaluated in f32 (FMA Horner, one f32 divide): absolute error ≤ 3e-7 against 1e-7 for <see cref="ErfV(Vector256{float})"/>,
     /// about 4x its throughput. Used where the result feeds a product that hides the difference (GELU).
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -116,6 +143,25 @@ internal static unsafe class ScalarMath
         q = Vector256.FusedMultiplyAdd(q, x2, Vector256.Create((float)B4));
         q = Vector256.FusedMultiplyAdd(q, x2, Vector256.Create((float)B2));
         q = Vector256.FusedMultiplyAdd(q, x2, Vector256.Create((float)B0));
+        return p * x / q;
+    }
+
+    /// <summary>The 128-bit (NEON) form of <see cref="ErfFastV(Vector256{float})"/> (same operations per lane, same results; #1446).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector128<float> ErfFastV(Vector128<float> x)
+    {
+        x = Vector128.Min(Vector128.Max(x, Vector128.Create(-ErfClamp)), Vector128.Create(ErfClamp));
+        var x2 = x * x;
+        var p = Vector128.FusedMultiplyAdd(Vector128.Create((float)A13), x2, Vector128.Create((float)A11));
+        p = Vector128.FusedMultiplyAdd(p, x2, Vector128.Create((float)A9));
+        p = Vector128.FusedMultiplyAdd(p, x2, Vector128.Create((float)A7));
+        p = Vector128.FusedMultiplyAdd(p, x2, Vector128.Create((float)A5));
+        p = Vector128.FusedMultiplyAdd(p, x2, Vector128.Create((float)A3));
+        p = Vector128.FusedMultiplyAdd(p, x2, Vector128.Create((float)A1));
+        var q = Vector128.FusedMultiplyAdd(Vector128.Create((float)B8), x2, Vector128.Create((float)B6));
+        q = Vector128.FusedMultiplyAdd(q, x2, Vector128.Create((float)B4));
+        q = Vector128.FusedMultiplyAdd(q, x2, Vector128.Create((float)B2));
+        q = Vector128.FusedMultiplyAdd(q, x2, Vector128.Create((float)B0));
         return p * x / q;
     }
 

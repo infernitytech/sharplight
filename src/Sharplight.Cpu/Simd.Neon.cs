@@ -6,9 +6,12 @@ namespace Sharplight.Cpu;
 
 // Arm64 NEON tiers of the SIMD helpers (CpuIsa.UseNeon): 128-bit vectors with enough independent accumulators to cover
 // the four-cycle FMA latency of the wide Arm cores. Each helper processes whole vectors from *i on and leaves *i at the
-// first element of the scalar tail, which the caller finishes as on every other tier.
+// first element of the scalar tail, which the caller finishes as on every other tier. The loop helpers are AggressiveOptimization
+// (#1443): the JIT does not always inline them into their callers (ExpShifted, Dot, Dot4, ... after the wider tiers' loops), and a
+// separate method without it starts at tier 0, where every Vector128 operation and VectorExp.Exp is a call.
 internal static unsafe partial class Simd
 {
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static float DotNeon(float* a, float* b, long n, ref long i)
     {
         var s0 = Vector128<float>.Zero;
@@ -31,6 +34,7 @@ internal static unsafe partial class Simd
         return Vector128.Sum((s0 + s1) + (s2 + s3));
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void Dot4Neon(float* x, float* w0, float* w1, float* w2, float* w3, long n, ref long i, float* res)
     {
         var a0 = Vector128<float>.Zero;
@@ -70,6 +74,7 @@ internal static unsafe partial class Simd
         res[3] = Vector128.Sum(a3 + b3);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void Dot4x2Neon(float* x0, float* x1, float* w0, float* w1, float* w2, float* w3, long n, ref long i, float* res)
     {
         var a0 = Vector128<float>.Zero;
@@ -149,6 +154,7 @@ internal static unsafe partial class Simd
         res[7] = Vector128.Sum(c3 + d3);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static float SumSqNeon(float* a, long n, ref long i)
     {
         var s0 = Vector128<float>.Zero;
@@ -170,6 +176,7 @@ internal static unsafe partial class Simd
         return Vector128.Sum(s0 + s1);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static float SumNeon(float* a, long n, ref long i)
     {
         var s0 = Vector128<float>.Zero;
@@ -188,6 +195,7 @@ internal static unsafe partial class Simd
         return Vector128.Sum(s0 + s1);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static float MaxNeon(float* a, long n, ref long i)
     {
         var s = Vector128.Create(float.NegativeInfinity);
@@ -199,6 +207,7 @@ internal static unsafe partial class Simd
         return AdvSimd.Arm64.MaxAcross(s).ToScalar();
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static float ExpShiftedNeon(float* x, long n, float shift, ref long i)
     {
         var sv = Vector128.Create(shift);
@@ -213,6 +222,7 @@ internal static unsafe partial class Simd
         return Vector128.Sum(acc);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void ScaleNeon(float* src, float* dst, float s, long n, ref long i)
     {
         var sv = Vector128.Create(s);
@@ -222,6 +232,7 @@ internal static unsafe partial class Simd
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void ScaleMulNeon(float* src, float* w, float* dst, float s, long n, ref long i)
     {
         var sv = Vector128.Create(s);
@@ -231,6 +242,7 @@ internal static unsafe partial class Simd
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void AxpyNeon(float* acc, float* v, float p, long n, ref long i)
     {
         var pv = Vector128.Create(p);
@@ -240,6 +252,7 @@ internal static unsafe partial class Simd
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void Axpy4Neon(float* acc, float* v0, float* v1, float* v2, float* v3, float* p, long n, ref long i)
     {
         var p0 = Vector128.Create(p[0]);
@@ -274,6 +287,7 @@ internal static unsafe partial class Simd
         return (HalfBitsToSingle(lo), HalfBitsToSingle(hi));
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void HalfToFloatNeon(ushort* src, float* dst, long n, ref long i)
     {
         for (; i + 8 <= n; i += 8)
@@ -284,6 +298,7 @@ internal static unsafe partial class Simd
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void BFloatToFloatNeon(ushort* src, float* dst, long n, ref long i)
     {
         for (; i + 8 <= n; i += 8)
@@ -294,6 +309,7 @@ internal static unsafe partial class Simd
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static float DotHalfNeon(float* a, ushort* h, long n, ref long i)
     {
         var s0 = Vector128<float>.Zero;
@@ -320,6 +336,7 @@ internal static unsafe partial class Simd
         return Vector128.Sum((s0 + s1) + (s2 + s3));
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void AxpyHalfNeon(float* acc, ushort* h, float p, long n, ref long i)
     {
         var pv = Vector128.Create(p);

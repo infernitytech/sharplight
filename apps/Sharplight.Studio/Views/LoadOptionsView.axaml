@@ -215,6 +215,8 @@
                         ToolTip.Tip="On (default): the routed experts of the first layers go to the CPU while attention stays on the GPU. Off: whole layers move." />
           <ToggleSwitch x:Name="ReproducibleDecodeToggle" Content="Reproducible decode with experts on the CPU" IsChecked="{Binding ReproducibleDecode}"
                         ToolTip.Tip="On: decode steps give the GPU a fixed half of the experts they split between the CPU and the GPU, so the same prompt gives the same greedy text every run. Off (default): the share follows the measured step times (fastest; the logits move slightly with the timing)." />
+          <ToggleSwitch x:Name="BatchInvariantToggle" Content="Batch-invariant serving" IsChecked="{Binding BatchInvariant}"
+                        ToolTip.Tip="On: serving steps choose their attention kernel per request instead of per step (CUDA), so an answer depends less on what runs beside it; single-row decoding at long contexts is a few percent slower. Off (default): the step's kernels follow the whole batch." />
           <StackPanel x:Name="LowPrecision" Spacing="2">
             <ToggleSwitch x:Name="BlockScaledFp8Toggle" Content="FP8 block-scaled tensor cores" IsChecked="{Binding BlockScaledFp8}" IsEnabled="{Binding CanUseBlockScaledFp8}"
                           ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding BlockScaledFp8Hint}" />
@@ -307,6 +309,9 @@
             </ComboBox>
             <TextBlock Classes="caption" TextWrapping="Wrap"
                        Text="Advanced: Automatic uses the GPU on CUDA devices and the CPU elsewhere; transcripts stay within the same accuracy either way." />
+            <CheckBox x:Name="WarmUpCheck" Content="Warm up at load" IsChecked="{Binding WarmUp}" Margin="0,6,0,0" />
+            <TextBlock Classes="caption" TextWrapping="Wrap"
+                       Text="Compiles the recognizer and runs a second of silence through it while loading, so the first transcription is as fast as later ones." />
           </StackPanel>
           <StackPanel Spacing="2" IsVisible="{Binding IsLanguageModel}">
             <ToggleSwitch x:Name="OwnVoiceToggle" Content="Own voice" IsChecked="{Binding OwnVoice}" Margin="0,6,0,0"

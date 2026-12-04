@@ -62,6 +62,12 @@ public class TaskLoadOptions
     /// </summary>
     public ExpertOptions Experts { get; set; } = new();
 
+    /// <summary>
+    /// The pool the model's clients rent the buffers of their <see cref="PooledBuffer{T}"/> results from (docs/api/buffers.md), or null (default)
+    /// for <see cref="Sharplight.BufferPool.Shared"/>. An object, not a setting: it is configured in code only (no hosting JSON / CLI / Studio switch).
+    /// </summary>
+    public BufferPool? BufferPool { get; set; }
+
     /// <summary>Bytes kept free on each device for activations and scratch when placing a graph (null: 1 GiB).</summary>
     public long? DeviceReserveBytes { get; set; }
 
@@ -277,6 +283,19 @@ public class TaskLoadOptions
     /// <c>SHARPLIGHT_WEIGHT_WARMUP=0|1</c> overrides it.
     /// </summary>
     public bool WeightWarmup { get; set; } = true;
+
+    /// <summary>
+    /// Prepare the clients created over the model as part of the load (default true; #1463, #1468): compile the graphs a request runs and run one
+    /// short request through them (<see cref="ITaskClient.PrepareAsync"/>: a second of silence, a short text, one tiny input; image and video generators only compile their graphs at the native size, #1474), so the first request after loading runs at warm speed
+    /// instead of compiling (a speech recognizer's first request on Metal took seconds, a warm one tens of milliseconds). Hosts apply it
+    /// where they create clients: the hosted task-model loader (hosting, Studio, the C API) and <see cref="TaskClientProvider.CreateAsync{TClient}"/>;
+    /// <see cref="TaskClientProvider.Create{TClient}"/> never prepares. False leaves the work to the first request (the load returns
+    /// sooner). The feature toggle <c>SHARPLIGHT_TASK_WARMUP=0|1</c> overrides it.
+    /// </summary>
+    public bool WarmUp { get; set; } = true;
+
+    /// <summary>Whether hosts prepare this load's clients: <see cref="WarmUp"/> unless <c>SHARPLIGHT_TASK_WARMUP</c> overrides it.</summary>
+    internal bool EffectiveWarmUp() => ProcessOverrides.TaskWarmUp ?? WarmUp;
 
     /// <summary>
     /// Check the model files for fragmentation on a background thread and warn through <see cref="Log"/> about files that lie in many small

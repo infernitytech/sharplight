@@ -52,11 +52,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device)`; with `DeviceFeatures.CoherentDeviceMemory` (macOS 15+,
   also in known-family profiles from driver 15) the lowering sets `SL_METAL_COHERENT`, and common.slang's `XWG_LOAD` / `XWG_STORE` / `XWG_FENCE`
   become those. Split-K `decode` uses them on Metal (the last key range of a row merges the partials, no `decode_combine` launch). splitk.slang's
-  `splitk_arrive` and gemm_kq.slang hand off with `XWG_FENCE` too (#1232, same code on SPIR-V / CUDA), but none of their users runs on Metal:
-  fused split-K / multi-GEMM are gemm_cm2 (`MatrixF16`, 16x16 fragments), FP8 split-K is gemm_fp8 (`MatrixFp8`), gemm_kq needs `MatrixMmaLayout`,
-  so their gates still require `CrossWorkgroupFences`. Metal's split-K GEMMs are the SIMT `gemm_sg` + a `splitk_reduce` launch (Llama-3.2-3B
-  Q4_K_M at 64 rows: 140 reduce launches, 1.7 of 170 ms profiled; benchmarks/1232.md); a fused form would include splitk.slang's
-  `SPLITK_FINISH` (Metal has no `XWG_STORE_MATRIX`, scalar `XWG_STORE` only). A Swift stress test of the pattern (512 rows x 16 groups, 300 launches) passed with the coherent
+  `splitk_arrive` and gemm_kq.slang hand off with `XWG_FENCE` too (#1232, same code on SPIR-V / CUDA). Their cooperative-matrix users don't
+  run on Metal (fused split-K / multi-GEMM are gemm_cm2 with `MatrixF16` 16x16 fragments, FP8 split-K is gemm_fp8 with `MatrixFp8`, gemm_kq
+  needs `MatrixMmaLayout`), so those gates still require `CrossWorkgroupFences`. The SIMT `gemm_sg` has a fused split-K form (#1436,
+  `SmallMatrixSplitKFusedUsable`: `SPLITK_FINISH` with scalar `XWG_STORE` partials, Metal has no `XWG_STORE_MATRIX`; bit-identical to
+  `splitk_reduce`), on by default only on the simdgroup-matrix form (M6 with `SHARPLIGHT_GEMM_TM=0`: 0.2-1.7 % faster steps); the
+  tensor-operation form keeps the `splitk_reduce` launch (fused 0.2-4 % slower: coherent scalar stores replace the tensor store, 128 x 64
+  tiles; benchmarks/1436.md). A/B: `SHARPLIGHT_GEMM_SG_SPLITK_FUSED=1|0`. A Swift stress test of the pattern (512 rows x 16 groups, 300 launches) passed with the coherent
   form; `coherent(device)` stores fenced only by `threadgroup_barrier` failed massively, so never mix the two. A/B: `SHARPLIGHT_DISABLE_FEATURES=coherent_device_memory`.
 
 - Profiles vs steps (#908, benchmarks §344): a Metal segment encodes its launches in a concurrent compute encoder with barriers only where
@@ -136,7 +138,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   so a thread's element i is the same (row, column) in both; the epilogue stores call the generated matmul.slang sources (`MOE_EPI` /
   `MOE_EPI1`, footer swapped to moe.slang by `MoeLibrarySource`) at the coordinates of `sl_moe_tm_coord`. The prelude defines every helper
   in every tensor-op kernel, so tests look for calls (`sl_moe_tm_step2<`), not names. The store scatters the destination cooperative tensor by element coordinates
-  (`is_valid_element` / `get_multidimensional_index`; there is no `get_mask` despite the MPP header comment). MSL compile errors of a rejected
+  (`is_valid_element` / `get_multidimensional_index`; there is no `get_mask` despite the MPP header comment). #1423 (benchmarks/1423.md): the dual store
+  writes the down projection's expert-sorted f16 rows itself (`MOE_Y16`, `MoeSortedStore`; ranged rows via `moe_range_fixup`;
+  `SHARPLIGHT_MOE_SORTED_STORE_CM=0`). It only switches on when the down projection reads the same routing serial. `moe_route` orders
+  items within an expert by atomics, so a second routing gives other sorted positions, and a launch condition built per product (the
+  int-dot matvec range) made every down projection route again: build shared conditions once (`AboveExpertMatvec`). The A operand from device
+  memory (`MOE_TMX`, as gemm_sg form 2) and 128-item tiles gained nothing end to end (patch in `bench/results/1423/`). MSL compile errors of a rejected
   kernel are cut to their first line in the fallback notice: compile the `SHARPLIGHT_DUMP_KERNELS` `.metal` file with a few lines of Swift
   (`MTLDevice.makeLibrary(source:options:)`, language 4.0) to see them all; the CommandLineTools have no `metal` compiler.
   `conv_cm` on tensor operations (#1139, `CONV_TM`, benchmarks/1139.md, `SHARPLIGHT_CONV_TM=0`): `CONV_FRAG8`'s tiles (64 x 64 / 64 x 128 on 4
@@ -155,7 +162,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   #910 (benchmarks §348): `FMT_KVDEV` reads K / V from device memory (f16 caches; quantized ones through `fm_kv16`'s f16 copy by key position;
   #1218: a region of `FM_SLOT_ROWS` rows per run, found by counting the converted runs before it in the runs table (`fmt_conv_slot`; the mixed
   form counts only runs of `MIX_RUN` rows), so the converted `fm` variants, the pass and `Frag8ConvertWhen` / `Frag8MixedConvertWhen` must agree on
-  which runs convert; paged f16 caches in blocks smaller than a tile are copied too, but not in window layers, where the copy lost), `FM_TQD=2` an f16 query copy at head size
+  which runs convert; paged f16 caches in blocks smaller than a tile are copied too; in window layers (#1431) only in steps of at least window / 4 query rows per run, `Frag8WindowCopyWhen`, since the copy repeats each run's window), `FM_TQD=2` an f16 query copy at head size
   512. Pitfalls met: without the K / V staging loop the staged queries need a barrier of their own before the first product; a 32-key score
   product with both operands in device memory ran 1.4x slower than two 16-key ones (`sl_fmt_qk_dd` splits it), while splitting P·V into
   16-key halves was slower; a whole SIMD-group per score row made 32-key tiles slow (`FMT_LPR` is at most 16).
@@ -173,7 +180,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `gemm_sg`'s simdgroup form (#788, benchmarks §310; what M1-M4 run, `SHARPLIGHT_GEMM_TM=0` on the M6): 128 x 32 tiles (64 x 64 where they pad
   fewer rows, `SmallMatrixTileFor`), contiguous 8x8 staging, double-buffered; tile / layout / buffering only reorder work, never sums, so outputs
   stay bit-identical across them. Kernel experiments: `SHARPLIGHT_GEMM_SG_MACROS` (e.g. `SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0` = the old form) and
-  `bench/results/s310/gemm.sh` (`GemmThroughputTests`, explicit). Run benchmarks with `-parallel none` (the bench filters stderr: a pipeline
+  `bench/results/s310/gemm.sh` (`GemmThroughputTests`, explicit). `SG_SGM` / `SG_SGN` (16 or 32, simdgroup form only, #1260) shrink a
+  SIMD-group's 32 x 32 block for GPUs without dynamic register allocation (M1 / M2): `SG_TBM=32,SG_TBN=64,SG_SGM=16` is ggml's `mul_mm`
+  block; every thread must stage whole x / W groups (`(SG_TBM·32/8) % threads == 0`, same for `SG_TBN`), else the compile fails and falls
+  back. 1-3 % slower on the M6, bit-identical. Run benchmarks with `-parallel none` (the bench filters stderr: a pipeline
   that fails to build falls back to the SIMT kernels with an `[mtl] fallback` line, seen as other checksums at ~2.9 TFLOPS).
   The single-buffer K loop (`GEMM_TM`, `SG_DB=0`) loads and stores each group in turn (`sg_load_stage`): fetching the whole step into registers
   first (`sg_fetch` + `sg_stage`, the double-buffered form's order) cost the M6's `GEMM_TM` launches ~20 % (#909, benchmarks §322).
@@ -245,7 +255,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   and the clone keeps every extent; tests fake the measurement through `IFragmentationProbe`.
 - Single decode rows on Metal follow the GPU family (#1051, benchmarks §332): `MetalMatvecTuning` (Sharplight.Metal) → `LoweringOptions.Matvec` (`MatvecTuning`,
   internal); Apple10 = Q4_0 half-block steps + NVFP4 sub-block steps (#1311, `MV_FP4_SUB`, §396: a lane decodes a whole 16-value sub-block,
-  codes through half bits; byte-wise `load8_nvfp4` ran the dual gate / up at 2/3 of Q4_K's bandwidth) + `matvec_sk` 8 SIMD-groups from K = 2048, Apple7 = `matvec_nr` (llama.cpp's mul_mv layout)
+  codes through half bits; byte-wise `load8_nvfp4` ran the dual gate / up at 2/3 of Q4_K's bandwidth) + IQ2 / IQ3 grid-format sub-block steps
+  (#1298, `MV_IQ_SUB`, benchmarks/1298.md: a lane takes a whole 32-value sub-block, the scale applied per 8-value group, sign bytes by parity;
+  the 2-byte aligned blocks made `load8`'s 16-bit loads per 8 weights the bound, not the grid lookups — check such a bound by compiling the
+  decode out, not by moving tables to threadgroup memory, which cost more in the one-row workgroups) + `matvec_sk` 8 SIMD-groups from K = 2048, Apple7 = `matvec_nr` (llama.cpp's mul_mv layout)
   for every format (#1104, §332.1, measured on a customer's M1 Pro), Apple8-9 the old layout until measured.
   Every split-K matvec of a compile must take the same step macros (`AddMatvecTuningMacros`: single rows, buckets, multi, fused bias) or
   row invariance breaks. Where `matvec_nr` serves a format (`RowsPerSubgroupBucket`), it serves the single rows and the row-invariant buckets
@@ -260,3 +273,16 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   4 heads per workgroup, up to 16 rows); larger launches keep the whole group with 512-key ranges. Both forms share the scratch and the
   fused-combine counters; a form whose width is over the fused limit gets its own combine launch, restricted to its rows. An attention
   launch far above its cache bytes / 145 GB/s in the profile usually means too many short key ranges (each pays the lane / SIMD-group merge).
+  The few-row form's split target is one wave of resident workgroups, GPU cores x 8 (#1405, benchmarks/1405.md; `MetalDeviceProperties.GpuCores`
+  from the IORegistry's `gpu-core-count`, capability / profile property `gpu_cores`; 0 = unknown keeps 1024): one range more than fits the
+  wave costs ~10 % of a decode step at depth 8,192. Profiles of known families have no core count, so their lowering keeps 1024.
+  `SHARPLIGHT_PROFILE_TOP=n` lists more than 30 profile lines (attention of short contexts falls below the top 30).
+
+## Command queues (#1424)
+
+One `MTLCommandQueue` per device (`MetalDevice.Queue`) serves every model: the GPU starts a command buffer only after the ones committed before it,
+so a speech model's step committed behind a language model's decode step waits for the whole step. `SHARPLIGHT_MTL_QUEUE_PER_MODEL=1` gives each
+model its own queue (`AcquireQueue`, keyed by `CompileOptions.SharedWeights`, one per `TaskModel`; the residency set is attached to each). It is off
+by default: it slows the language model while speech runs beside it, and CPU loads right after hit memory shortfalls (docs/benchmarks/1424.md).
+Spoken answers get their first audio early through the scheduler's hold (docs/notes/speech.md) instead.
+

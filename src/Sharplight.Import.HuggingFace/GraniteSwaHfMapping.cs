@@ -94,8 +94,8 @@ internal sealed class GraniteSwaHfMapping : HfDecoderFamilyMapping
         }
 
         long shared = w.Shape[0].Fixed / 2;
-        collector.Add(HfTransforms.Plain(w.RowSlice("", 0, shared), layerPrefix + "mlp.shared.gate.weight"));
-        collector.Add(HfTransforms.Plain(w.RowSlice("", shared, shared), layerPrefix + "mlp.shared.up.weight"));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", 0, shared), layerPrefix + "mlp.shared.gate.weight"));
+        collector.Add(WeightTransforms.Plain(w.RowSlice("", shared, shared), layerPrefix + "mlp.shared.up.weight"));
         return true;
     }
 }

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -104,7 +105,7 @@ internal sealed partial class CanaryHfMapping : IHfArchitectureMapping
         int hidden = Int(decoder, "hidden_size", 1024);
         int positions = Int(decoder, "max_position_embeddings", 1024);
         collector.Add(WeightInfo.Derived("decoder.position_embedding.weight", DataType.F32, new Shape(positions, hidden),
-            () => HfTransforms.EncodeF32(PositionTable(positions, hidden))));
+            () => WeightValues.ToBytes(PositionTable(positions, hidden))));
         foreach (var (rawName, tensor) in tensors)
         {
             var info = tensor.ToWeightInfo();
@@ -120,13 +121,13 @@ internal sealed partial class CanaryHfMapping : IHfArchitectureMapping
                     collector.Add(info.As("token_embedding.weight"));
                     continue;
                 case "proj_out.weight" or "proj_out.bias":
-                    collector.Add(HfTransforms.Plain(info, "output." + name[(name.LastIndexOf('.') + 1)..]));
+                    collector.Add(WeightTransforms.Plain(info, "output." + name[(name.LastIndexOf('.') + 1)..]));
                     continue;
                 case "decoder.embedding_layernorm.weight" or "decoder.embedding_layernorm.bias":
-                    collector.Add(HfTransforms.Plain(info, "decoder.embedding_norm." + name[(name.LastIndexOf('.') + 1)..]));
+                    collector.Add(WeightTransforms.Plain(info, "decoder.embedding_norm." + name[(name.LastIndexOf('.') + 1)..]));
                     continue;
                 case "decoder.norm.weight" or "decoder.norm.bias":
-                    collector.Add(HfTransforms.Plain(info, "decoder.output_norm." + name[(name.LastIndexOf('.') + 1)..]));
+                    collector.Add(WeightTransforms.Plain(info, "decoder.output_norm." + name[(name.LastIndexOf('.') + 1)..]));
                     continue;
             }
 
@@ -136,7 +137,7 @@ internal sealed partial class CanaryHfMapping : IHfArchitectureMapping
                 throw new NotSupportedException($"canary: tensor '{rawName}' has no canonical mapping.");
             }
 
-            collector.Add(HfTransforms.Plain(info, $"decoder.layers.{m.Groups[1].Value}.{module}.{m.Groups[3].Value}"));
+            collector.Add(WeightTransforms.Plain(info, $"decoder.layers.{m.Groups[1].Value}.{module}.{m.Groups[3].Value}"));
         }
 
         return collector.Weights;
@@ -175,6 +176,12 @@ internal sealed partial class CanaryHfMapping : IHfArchitectureMapping
         metadata[SpeechKeys.LanguageIds] = languages.Select(e => e.Value).ToArray();
         metadata[SpeechKeys.DefaultLanguage] = "en";
         metadata[SpeechKeys.MaxTextTokens] = 512;
+        // No timestamp tokens: long recordings are cut into encoder windows at quiet points, with 1 s of shared audio on each side of a cut
+        // whose words align the two texts (#1461).
+        metadata[SpeechKeys.ChunkSeconds] = 30f;
+        metadata[SpeechKeys.ChunkSearchSeconds] = 5f;
+        metadata[SpeechKeys.ChunkOverlapSeconds] = 1f;
+        metadata[SpeechKeys.ChunkEnergyWindow] = 1600;
     }
 
     private static int Int(JsonElement element, string key, int fallback)

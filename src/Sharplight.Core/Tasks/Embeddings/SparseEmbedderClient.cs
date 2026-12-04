@@ -64,7 +64,7 @@ internal sealed class SparseEmbedderClient : ISparseEmbedder
         VocabularySize = _topK > 0 ? VocabularyOf(def) : _runner.OutputWidth;
         if (def.Weights.TryGetValue(WellKnown.SparseQueryWeight, out var query))
         {
-            _queryWeights = Architectures.WeightConversions.ReadFloats(query);
+            _queryWeights = WeightValues.ReadFloats(query);
         }
 
         if (def.Weights.TryGetValue(WellKnown.SparseFoldIndexWeight, out var fold))
@@ -103,11 +103,16 @@ internal sealed class SparseEmbedderClient : ISparseEmbedder
             return MemoryMarshal.Cast<byte, int>(bytes).ToArray();
         }
 
-        return [.. Architectures.WeightConversions.ReadFloats(w).Select(v => (int)v)];
+        return [.. WeightValues.ReadFloats(w).Select(v => (int)v)];
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
+
+    /// <inheritdoc/>
+    /// <remarks>Embeds one short text (#1468): the first run of the graph happens at load.</remarks>
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+        => EmbedAsync(["warm-up"], null, cancellationToken);
 
     public ITokenizer Tokenizer => _tokenizer;
 

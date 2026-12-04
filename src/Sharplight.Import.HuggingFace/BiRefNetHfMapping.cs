@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Sharplight.Imaging;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Vision;
 
@@ -142,7 +143,7 @@ internal sealed class BiRefNetHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(HfTransforms.ToF32(tensor.ToWeightInfo(), name));
+            collector.Add(WeightValues.ToF32(tensor.ToWeightInfo(), name));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);

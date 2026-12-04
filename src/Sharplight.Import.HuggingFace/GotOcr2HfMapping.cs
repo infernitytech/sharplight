@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -150,7 +151,7 @@ internal sealed class GotOcr2HfMapping : IHfArchitectureMapping
         var weights = new Dictionary<string, WeightInfo>(s_text.MapWeights(text, textTensors, options), StringComparer.Ordinal);
         if (!weights.ContainsKey("lm_head.weight") && textTensors.TryGetValue("lm_head.weight", out var head))
         {
-            weights["lm_head.weight"] = HfTransforms.Plain(head.ToWeightInfo(), "lm_head.weight");
+            weights["lm_head.weight"] = WeightTransforms.Plain(head.ToWeightInfo(), "lm_head.weight");
         }
 
         foreach (var (name, w) in vision)

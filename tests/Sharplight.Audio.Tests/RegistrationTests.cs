@@ -37,7 +37,8 @@ public sealed class RegistrationTests
         var audio = new AudioBuffer(new float[] { 0f, 0.5f, -0.5f, 0.25f }, 8000, 1);
         IAudioFileEncoder encoder = provider.GetRequiredService<IAudioFileEncoder>();
         Assert.False(encoder.SupportsFormat(AudioEncodingFormat.OggOpus));
-        AudioBuffer decoded = provider.GetRequiredService<IAudioFileDecoder>().Decode(encoder.Encode(audio, new AudioEncodeOptions { Format = AudioEncodingFormat.WavFloat32 }));
+        using var encoded = encoder.Encode(audio, new AudioEncodeOptions { Format = AudioEncodingFormat.WavFloat32 });
+        AudioBuffer decoded = provider.GetRequiredService<IAudioFileDecoder>().Decode(encoded.Memory);
         Assert.Equal(audio.Samples, decoded.Samples);
         Assert.Throws<NotSupportedException>(() => encoder.Encode(audio, new AudioEncodeOptions { Format = AudioEncodingFormat.OggOpus }));
     }

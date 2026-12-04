@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -101,7 +102,7 @@ internal sealed class SegformerHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), name));
+            collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), name));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);

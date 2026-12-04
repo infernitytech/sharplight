@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Imaging;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Vision;
 
@@ -84,7 +85,7 @@ internal sealed partial class ResNetHfMapping : IHfArchitectureMapping
 
             if (rawName is "classifier.1.weight" or "classifier.1.bias")
             {
-                collector.Add(HfTransforms.ToF32(tensor.ToWeightInfo(), "classifier." + rawName[(rawName.LastIndexOf('.') + 1)..]));
+                collector.Add(WeightValues.ToF32(tensor.ToWeightInfo(), "classifier." + rawName[(rawName.LastIndexOf('.') + 1)..]));
                 continue;
             }
 

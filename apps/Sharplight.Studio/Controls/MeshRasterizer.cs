@@ -31,7 +31,7 @@ internal sealed class MeshRasterizer
     public MeshRasterizer(Mesh3D mesh)
     {
         _mesh = mesh;
-        _normals = !mesh.Normals.IsEmpty ? mesh.Normals : (mesh.TriangleCount > 0 ? mesh.ComputeNormals() : ReadOnlyMemory<float>.Empty);
+        _normals = !mesh.Normals.IsEmpty ? mesh.Normals : (mesh.TriangleCount > 0 ? Normals(mesh) : ReadOnlyMemory<float>.Empty);
         var (min, max) = mesh.GetBounds();
         _center = (min + max) / 2;
         _radius = 0;
@@ -243,5 +243,13 @@ internal sealed class MeshRasterizer
         uint g = (uint)Math.Clamp(rgb.Y, 0, 255);
         uint b = (uint)Math.Clamp(rgb.Z, 0, 255);
         return 0xFF000000u | (r << 16) | (g << 8) | b;
+    }
+
+    // The rasterizer keeps the normals as long as it lives, so they go into its own array rather than a pooled buffer.
+    private static float[] Normals(Mesh3D mesh)
+    {
+        var normals = new float[mesh.Positions.Length];
+        mesh.ComputeNormals(normals);
+        return normals;
     }
 }

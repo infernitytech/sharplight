@@ -19,6 +19,9 @@ internal static class ProcessOverrides
         _ => null,
     };
 
+    /// <summary><c>SHARPLIGHT_BATCH_INVARIANT=0|1</c>: whether multi-sequence steps compute every sequence as a step of it alone would (#1453).</summary>
+    public static bool? BatchInvariant => FeatureToggles.ReadBool("SHARPLIGHT_BATCH_INVARIANT");
+
     /// <summary><c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c>: bytes kept free per extra device segment.</summary>
     public static long? SegmentReserveBytes => Mebibytes("SHARPLIGHT_SEGMENT_RESERVE_MIB");
 
@@ -33,6 +36,9 @@ internal static class ProcessOverrides
 
     /// <summary><c>SHARPLIGHT_WEIGHT_WARMUP=0|1</c>: whether memory-mapped weights are read ahead while a load compiles.</summary>
     public static bool? WeightWarmup => FeatureToggles.ReadBool("SHARPLIGHT_WEIGHT_WARMUP");
+
+    /// <summary><c>SHARPLIGHT_TASK_WARMUP=0|1</c>: whether hosts prepare the task clients of a load (compile and a silent warm-up run, #1463).</summary>
+    public static bool? TaskWarmUp => FeatureToggles.ReadBool("SHARPLIGHT_TASK_WARMUP");
 
     /// <summary><c>SHARPLIGHT_FRAGMENTATION_CHECK=0|1</c>: whether loads warn about fragmented model files.</summary>
     public static bool? FragmentationCheck => FeatureToggles.ReadBool("SHARPLIGHT_FRAGMENTATION_CHECK");

@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Sharplight.Import.Safetensors;
 using Xunit;
 
 namespace Sharplight.Import.HuggingFace.Tests;

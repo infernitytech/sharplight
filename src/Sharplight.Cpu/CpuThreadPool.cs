@@ -8,7 +8,8 @@ namespace Sharplight.Cpu;
 /// waking thread-pool tasks costs more than the work; these workers spin for a short time after each job (like llama.cpp's
 /// threadpool) so the next op starts within microseconds, and block on a monitor once idle. One job runs at a time: the
 /// caller claims work items through the job's counter together with the workers and returns when all items are done.
-/// Every job has its own <see cref="CpuThreadJob"/>, so a worker still leaving a finished job cannot claim items of the next.
+/// Jobs are reused (#1525): a loop takes a <see cref="CpuThreadJob"/> that is not the published one and that no worker has entered
+/// (<see cref="CpuThreadJob.TryEnter"/>), so a worker still leaving a finished job cannot claim items of the next or see a job half reset.
 /// </summary>
 internal sealed class CpuThreadPool
 {
@@ -19,6 +20,7 @@ internal sealed class CpuThreadPool
     private readonly int _workers;
     private CpuThreadJob? _job;
     private long _generation;
+    private readonly CpuThreadJob[] _jobs = [new(), new(), new(), new()]; // reused by Run (the only caller at a time)
 
     /// <summary>Starts <paramref name="workers"/> background threads that spin <paramref name="spinMicroseconds"/> after each job.</summary>
     public CpuThreadPool(int workers, int spinMicroseconds)
@@ -48,7 +50,8 @@ internal sealed class CpuThreadPool
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public void Run(int count, int helpers, Action<int> body, int caches = 1)
     {
-        var job = new CpuThreadJob(body, count, Math.Min(helpers, _workers), caches);
+        var job = IdleJob();
+        job.Reset(body, count, Math.Min(helpers, _workers), caches);
         lock (_gate)
         {
             Volatile.Write(ref _job, job);
@@ -63,7 +66,24 @@ internal sealed class CpuThreadPool
             spinner.SpinOnce(sleep1Threshold: -1);
         }
 
-        job.Error?.Throw();
+        var error = job.Error;
+        job.Clear();
+        error?.Throw();
+    }
+
+    /// <summary>A job of <see cref="_jobs"/> that is not published and that no worker is inside; a new one when all are busy (a descheduled late worker).</summary>
+    private CpuThreadJob IdleJob()
+    {
+        var current = Volatile.Read(ref _job);
+        foreach (var job in _jobs)
+        {
+            if (!ReferenceEquals(job, current) && job.Users == 0)
+            {
+                return job;
+            }
+        }
+
+        return new CpuThreadJob();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -75,9 +95,19 @@ internal sealed class CpuThreadPool
         {
             seen = WaitForJob(seen);
             var job = Volatile.Read(ref _job);
-            if (job is not null && id < job.Participants)
+            if (job is not null && job.TryEnter(ref _job))
             {
-                job.Work(id + 1);
+                try
+                {
+                    if (id < job.Participants)
+                    {
+                        job.Work(id + 1);
+                    }
+                }
+                finally
+                {
+                    job.Leave();
+                }
             }
         }
     }

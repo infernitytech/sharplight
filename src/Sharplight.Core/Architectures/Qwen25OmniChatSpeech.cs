@@ -76,6 +76,9 @@ internal sealed class Qwen25OmniChatSpeech : ISampledChatSpeechOutput, IDisposab
     /// </summary>
     public bool Streaming { get; init; } = true;
 
+    /// <summary>Called on the talker's thread with each code it chooses, in both modes (tests time the talker against the thinker, #1454).</summary>
+    internal Action<int>? CodeProduced { get; init; }
+
     /// <inheritdoc/>
     /// <remarks>The release's voices (<c>spk_dict.pt</c>); the model takes no voices from recordings, so <paramref name="library"/> is not read.</remarks>
     public async ValueTask<IReadOnlyList<string>> GetVoicesAsync(VoiceLibrary? library = null, CancellationToken cancellationToken = default)
@@ -262,7 +265,7 @@ internal sealed class Qwen25OmniChatSpeech : ISampledChatSpeechOutput, IDisposab
                     {
                         if (!embeddings.TryGetValue(next[0], out var embedding))
                         {
-                            embedding = WeightConversions.ReadFloats(_embeddings, (long)next[0] * e, e);
+                            embedding = WeightValues.ReadFloats(_embeddings, (long)next[0] * e, e);
                             embeddings[next[0]] = embedding;
                         }
 
@@ -307,12 +310,18 @@ internal sealed class Qwen25OmniChatSpeech : ISampledChatSpeechOutput, IDisposab
             }
             else
             {
-                WeightConversions.ReadFloats(table, (long)tokens[i] * width, width).CopyTo(target);
+                WeightValues.ReadFloats(table, (long)tokens[i] * width, width).CopyTo(target);
                 first[tokens[i]] = i;
             }
         }
 
         return embeddings;
+    }
+
+    private void Produced(Channel<int> codes, int code)
+    {
+        codes.Writer.TryWrite(code);
+        CodeProduced?.Invoke(code);
     }
 
     /// <summary>The audio of an answer: the talker's codes stream into token2wav through a channel as they are chosen.</summary>
@@ -329,7 +338,7 @@ internal sealed class Qwen25OmniChatSpeech : ISampledChatSpeechOutput, IDisposab
                 try
                 {
                     var (input, positions, axes) = TalkerInput(talker, rows, voice);
-                    talker.Codes(input, positions, axes, sampling ?? talker.DefaultSampling, cancellationToken: cancellationToken, produced: c => codes.Writer.TryWrite(c));
+                    talker.Codes(input, positions, axes, talker.DecodableOnly(sampling ?? talker.DefaultSampling, loaded.Decoder.CodebookSize), cancellationToken: cancellationToken, produced: c => Produced(codes, c));
                     codes.Writer.TryComplete();
                 }
                 catch (Exception e)
@@ -370,8 +379,8 @@ internal sealed class Qwen25OmniChatSpeech : ISampledChatSpeechOutput, IDisposab
                 {
                     if (StreamedTalkerInput(talker, stream, voice, cancellationToken) is var (prompt, reply, positions, axes))
                     {
-                        talker.Codes(prompt, reply, positions, axes, sampling ?? talker.DefaultSampling, cancellationToken: cancellationToken,
-                            produced: c => codes.Writer.TryWrite(c));
+                        talker.Codes(prompt, reply, positions, axes, talker.DecodableOnly(sampling ?? talker.DefaultSampling, loaded.Decoder.CodebookSize), cancellationToken: cancellationToken,
+                            produced: c => Produced(codes, c));
                     }
 
                     codes.Writer.TryComplete();

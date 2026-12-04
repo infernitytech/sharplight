@@ -235,6 +235,9 @@ void to_f16_ranged(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifor
 // flags[t] to the bits of the largest magnitude it saw from 2^15 on (atomic max; 0 otherwise). Rows with a flag are converted
 // again from the f32 rows x (row stride K) with f16_range_scale, and every row gets its scale word (at byte offset Y_RS of y).
 // The flags are left zero for the next launch. One workgroup per row.
+// FIXUP_FROM_HALF (a row norm's ranged copy, #1147: the norm may leave its f32 rows out): only the values whose unscaled f16 reaches
+// 2^15 are read from x (the norm stores those); the others are scaled from their f16 value, which is the conversion's result except
+// where the scaled value is an f16 subnormal (rounded twice there, at most one subnormal step apart).
 struct F16RangeFixupParams
 {
     float* x;
@@ -265,7 +268,15 @@ void f16_range_fixup(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
     uint64_t yr = uint64_t(p.y) + uint64_t(row) * K * 2;
     for (uint c = tid * 8; c < K; c += 2048)
     {
+#ifdef FIXUP_FROM_HALF
+        uint4 h = *(uint4*)(yr + uint64_t(c) * 2);
+        float v[8] = { f16tof32(h.x & 0xFFFFu), f16tof32(h.x >> 16), f16tof32(h.y & 0xFFFFu), f16tof32(h.y >> 16),
+                       f16tof32(h.z & 0xFFFFu), f16tof32(h.z >> 16), f16tof32(h.w & 0xFFFFu), f16tof32(h.w >> 16) };
+        [ForceUnroll] for (uint e = 0; e < 8; e++) if (abs(v[e]) >= 32768.0) v[e] = xr[c + e];
+        float4 a = float4(v[0], v[1], v[2], v[3]) * s, b = float4(v[4], v[5], v[6], v[7]) * s;
+#else
         float4 a = ((float4*)(xr + c))[0] * s, b = ((float4*)(xr + c))[1] * s;
+#endif
         *(uint4*)(yr + uint64_t(c) * 2) = uint4(f32tof16(a.x) | (f32tof16(a.y) << 16), f32tof16(a.z) | (f32tof16(a.w) << 16),
                                                 f32tof16(b.x) | (f32tof16(b.y) << 16), f32tof16(b.z) | (f32tof16(b.w) << 16));
     }

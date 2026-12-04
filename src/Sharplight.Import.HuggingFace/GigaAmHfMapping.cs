@@ -3,8 +3,10 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Audio;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Tokenizers.Spm;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -291,15 +293,15 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
                     throw new NotSupportedException($"gigaam: tensor '{name}' has no canonical mapping.");
                 }
 
-                weights.Add(HfTransforms.Plain(w, $"encoder.layers.{Layer(layer)}.{module}.{layer.Groups[4].Value}"));
+                weights.Add(WeightTransforms.Plain(w, $"encoder.layers.{Layer(layer)}.{module}.{layer.Groups[4].Value}"));
             }
             else if (MeanWeightsName().Match(name) is { Success: true } mean)
             {
-                weights.Add(HfTransforms.Plain(w, $"encoder.layers.{Layer(mean)}.conv.mean_weights"));
+                weights.Add(WeightTransforms.Plain(w, $"encoder.layers.{Layer(mean)}.conv.mean_weights"));
             }
             else if (StackName().Match(name) is { Success: true } stack)
             {
-                weights.Add(HfTransforms.Plain(w, $"encoder.stacks.{stack.Groups[1].Value}.{stack.Groups[2].Value}"));
+                weights.Add(WeightTransforms.Plain(w, $"encoder.stacks.{stack.Groups[1].Value}.{stack.Groups[2].Value}"));
             }
             else if (RopeName().Match(name) is { Success: true } rope)
             {
@@ -311,32 +313,32 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
                 string target = $"encoder.frontend.{part}.{frontend.Groups[2].Value}";
                 weights.Add(w.Shape.Rank == 4 && w.Shape[2].Fixed == 1 && w.Shape[3].Fixed == 1
                     ? w.As(target, new Shape(w.Shape[0], w.Shape[1]))
-                    : HfTransforms.Plain(w, target));
+                    : WeightTransforms.Plain(w, target));
             }
             else if (FilmName().Match(name) is { Success: true } film)
             {
-                weights.Add(HfTransforms.Plain(w, $"encoder.layers.{film.Groups[1].Value}.film.{film.Groups[2].Value}"));
+                weights.Add(WeightTransforms.Plain(w, $"encoder.layers.{film.Groups[1].Value}.film.{film.Groups[2].Value}"));
             }
             else if (LstmName().Match(name) is { Success: true } lstm)
             {
                 string gate = lstm.Groups[2].Value == "ih" ? "input" : "hidden";
-                weights.Add(HfTransforms.Plain(w, $"decoder.lstm.{lstm.Groups[3].Value}.{gate}.{lstm.Groups[1].Value}"));
+                weights.Add(WeightTransforms.Plain(w, $"decoder.lstm.{lstm.Groups[3].Value}.{gate}.{lstm.Groups[1].Value}"));
             }
             else
             {
                 weights.Add(name switch
                 {
                     "model.encoder.encoder.out_norm.scale" or "model.encoder.encoder.out_norm.eps" => w.As("encoder.out_norm." + Suffix(name), new Shape(1)),
-                    "model.language_embedding.weight" => HfTransforms.Plain(w, "encoder.language.embedding"),
-                    "model.language_fusion.kernel.0.weight" or "model.language_fusion.kernel.0.bias" => HfTransforms.Plain(w, "encoder.language.fusion.up." + Suffix(name)),
-                    "model.language_fusion.kernel.3.weight" or "model.language_fusion.kernel.3.bias" => HfTransforms.Plain(w, "encoder.language.fusion.down." + Suffix(name)),
-                    "model.heads.e2e.decoder.embed.weight" => HfTransforms.Plain(w, "decoder.embedding.weight"),
-                    "model.heads.e2e.joint.enc.weight" or "model.heads.e2e.joint.enc.bias" => HfTransforms.Plain(w, "joint.encoder." + Suffix(name)),
-                    "model.heads.e2e.joint.pred.weight" or "model.heads.e2e.joint.pred.bias" => HfTransforms.Plain(w, "decoder.projection." + Suffix(name)),
-                    "model.heads.e2e.joint.joint_net.1.weight" or "model.heads.e2e.joint.joint_net.1.bias" => HfTransforms.Plain(w, "joint.output." + Suffix(name)),
+                    "model.language_embedding.weight" => WeightTransforms.Plain(w, "encoder.language.embedding"),
+                    "model.language_fusion.kernel.0.weight" or "model.language_fusion.kernel.0.bias" => WeightTransforms.Plain(w, "encoder.language.fusion.up." + Suffix(name)),
+                    "model.language_fusion.kernel.3.weight" or "model.language_fusion.kernel.3.bias" => WeightTransforms.Plain(w, "encoder.language.fusion.down." + Suffix(name)),
+                    "model.heads.e2e.decoder.embed.weight" => WeightTransforms.Plain(w, "decoder.embedding.weight"),
+                    "model.heads.e2e.joint.enc.weight" or "model.heads.e2e.joint.enc.bias" => WeightTransforms.Plain(w, "joint.encoder." + Suffix(name)),
+                    "model.heads.e2e.joint.pred.weight" or "model.heads.e2e.joint.pred.bias" => WeightTransforms.Plain(w, "decoder.projection." + Suffix(name)),
+                    "model.heads.e2e.joint.joint_net.1.weight" or "model.heads.e2e.joint.joint_net.1.bias" => WeightTransforms.Plain(w, "joint.output." + Suffix(name)),
                     // The CTC head is a kernel-1 Conv1d [classes, E, 1].
                     "model.heads.e2e.decoder_layers.0.weight" => w.As("ctc.weight", new Shape(w.Shape[0], w.Shape[1])),
-                    "model.heads.e2e.decoder_layers.0.bias" => HfTransforms.Plain(w, "ctc.bias"),
+                    "model.heads.e2e.decoder_layers.0.bias" => WeightTransforms.Plain(w, "ctc.bias"),
                     _ => throw new NotSupportedException($"gigaam: tensor '{name}' has no canonical mapping."),
                 });
             }

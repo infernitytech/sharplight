@@ -168,7 +168,7 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
     private static IAsyncEnumerable<AudioBuffer> SpeakAsync(
         Loaded loaded, MiniCpmoToken2WavVoice voice, int lead, int[] tokens, float[] hidden, CancellationToken cancellationToken)
         => DecodeAsync(loaded, voice, lead, (produced, ct) => loaded.Generator.SpeechTokens(loaded.Generator.Condition(tokens, hidden), loaded.Generator.DefaultSampling,
-            cancellationToken: ct, produced: produced), cancellationToken);
+            cancellationToken: ct, produced: produced), null, cancellationToken);
 
     /// <summary>
     /// The audio of an answer in the streaming mode: the answer's final rows go to the TTS model in text chunks as the language model produces them (the thread
@@ -177,7 +177,7 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
     private static IAsyncEnumerable<AudioBuffer> SpeakStreamingAsync(
         Loaded loaded, MiniCpmoToken2WavVoice voice, int lead, ChatAnswerStream stream, CancellationToken cancellationToken)
         => DecodeAsync(loaded, voice, lead, (produced, ct) => loaded.Generator.StreamSpeechTokens(TextChunks(stream, ct), loaded.Generator.DefaultSampling,
-            cancellationToken: ct, produced: produced), cancellationToken);
+            cancellationToken: ct, produced: produced), stream.HoldGeneration, cancellationToken);
 
     private static IEnumerable<(int[] Tokens, float[] Hidden, bool Last)> TextChunks(ChatAnswerStream stream, CancellationToken cancellationToken)
     {
@@ -193,10 +193,11 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
 
     /// <summary>
     /// Runs <paramref name="generate"/> (which reports each speech token) on a worker thread and decodes its tokens, after the silence prefix, as they come. With a
-    /// <paramref name="lead"/> the worker waits while that many tokens wait for token2wav (which takes them between its chunks).
+    /// <paramref name="lead"/> the worker waits while that many tokens wait for token2wav (which takes them between its chunks). <paramref name="firstChunkReady"/>
+    /// runs once token2wav's first chunk has its tokens (the streaming mode's hold of the language model's steps, #1424).
     /// </summary>
     private static async IAsyncEnumerable<AudioBuffer> DecodeAsync(Loaded loaded, MiniCpmoToken2WavVoice voice, int lead, Action<Action<int>, CancellationToken> generate,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        Action? firstChunkReady, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var tts = loaded.Generator;
         var prefix = tts.WithSilence([]);
@@ -208,8 +209,15 @@ internal sealed class MiniCpmoChatSpeech : IChatSpeechOutput, IDisposable
         // A thread of its own: in the streaming mode it waits for the language model's text between chunks, and for token2wav with a lead.
         var producer = Task.Factory.StartNew(() =>
         {
+            int firstChunk = MiniCpmoToken2Wav.ChunkTokens + loaded.Decoder.LookaheadTokens;
+            int written = 0;
             void Write(int code)
             {
+                if (++written == firstChunk)
+                {
+                    firstChunkReady?.Invoke();
+                }
+
                 if (!codes.Writer.TryWrite(code))
                 {
                     codes.Writer.WriteAsync(code, token).AsTask().GetAwaiter().GetResult();

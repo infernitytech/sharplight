@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -154,7 +155,7 @@ internal sealed class Florence2HfMapping : IHfArchitectureMapping
     private static WeightInfo Plain(SafetensorsTensor tensor, string name)
     {
         var info = tensor.ToWeightInfo();
-        return info.Shape.Rank == 4 ? HfTransforms.ToF32(info, name) : info.Shape.Rank == 1 ? HfTransforms.Plain(info, name) : info.As(name);
+        return info.Shape.Rank == 4 ? WeightValues.ToF32(info, name) : info.Shape.Rank == 1 ? WeightTransforms.Plain(info, name) : info.As(name);
     }
 
     // The nested configuration as a standalone configuration of its model type.

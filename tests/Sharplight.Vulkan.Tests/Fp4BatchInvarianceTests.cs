@@ -1,0 +1,84 @@
+using Sharplight.Runtime;
+using Sharplight.Tensors;
+
+namespace Sharplight.Vulkan.Tests;
+
+/// <summary>
+/// Batch invariance of dense NVFP4 products where the device has the FP4 GEMM (#1110; CUDA with <c>block_scaled_fp4</c>): a decoder layer's
+/// matmuls — q / k / v sharing a normed x, the gate / up pair with SiLU · mul and the down projection reading its product — compute every
+/// row of a step bit for bit as a step of that row alone, at every row count, as serving needs (one request's rows batched with others'
+/// must give its single-request text). Until #1110 single rows to 8 rows ran the integer-dot matvec with 8-bit activations (W4A8) and
+/// 9 rows on the FP4 GEMM with FP4 activations (W4A4), and from 65 rows the dual gate / up GEMM stored the down projection's FP4 rows
+/// itself (<c>F4_QOUT</c>), coded differently from <c>quantize_fp4</c>: Qwen3-8B-FP4 served 0 of 16 batched greedy texts as the
+/// single-request ones. Row counts cover the FP4 GEMM's decode tiles (16, 32, 64 rows), its prompt tiles (128 and, past 256 rows, the
+/// wide 256-row tile) and the norm-written FP4 rows (above the SM count). K = 4096 puts the norms of steps up to the SM count on their
+/// 1024-thread form and larger steps on the 256-thread one, whose sums differed in the last bit until #1453 (every weight format; the row's
+/// FP4 global scale then moved by an ulp); the 256-thread form now sums in the wide form's order.
+/// </summary>
+public sealed class Fp4BatchInvarianceTests
+{
+    [Theory]
+    [InlineData("nvfp4_gs", 1024)]
+    [InlineData("nvfp4", 1024)]
+    [InlineData("nvfp4_gs", 4096)]
+    public void LayerRowsMatchSingleRows(string fmt, int k)
+    {
+        Gpu.RequireCuda();
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp4),
+            "No FP4 GEMM on this device (other paths take 1-8 rows with 8-bit activations).");
+        const int Rows = 300;
+        const int Inner = 1024;
+        var tg = new TG();
+        var type = DataType.Get(fmt);
+        var x = tg.InF("x", TG.T, k);
+        var h = tg.B.RmsNorm(tg.B.Add(x, x), tg.WF("g1", Rnd.F(k, 21, 0.5f), k), 1e-6f);
+        tg.B.Output("q", tg.B.MatMul(h, tg.RandW("wq", type, 1f, 1024, k)));
+        tg.B.Output("k", tg.B.MatMul(h, tg.RandW("wk", type, 1f, 256, k)));
+        tg.B.Output("v", tg.B.MatMul(h, tg.RandW("wv", type, 1f, 256, k)));
+        var h2 = tg.B.RmsNorm(tg.B.Add(h, x), tg.WF("g2", Rnd.F(k, 22, 0.5f), k), 1e-6f);
+        var gate = tg.B.MatMul(h2, tg.RandW("wg", type, 0.2f, Inner, k));
+        var up = tg.B.MatMul(h2, tg.RandW("wu", type, 0.2f, Inner, k));
+        tg.B.Output("y", tg.B.MatMul(tg.B.Mul(tg.B.Silu(gate), up), tg.RandW("wd", type, 0.2f, k, Inner)));
+        var graph = tg.B.Build();
+        var data = Rnd.F((long)Rows * k, 11);
+        int[] counts = [2, 8, 9, 16, 17, 33, 64, 65, 129, 200, Rows];
+        var steps = new List<Step>();
+        for (int r = 0; r < Rows; r++)
+        {
+            steps.Add(new Step(1, 0, (x, data[(r * k)..((r + 1) * k)])));
+        }
+
+        foreach (int t in counts)
+        {
+            steps.Add(new Step(t, 0, (x, data[..(t * k)])));
+        }
+
+        var outputs = Diff.RunVulkan(graph, steps, maxTokens: Rows);
+        int[] widths = [1024, 256, 256, k];
+        for (int s = 0; s < counts.Length; s++)
+        {
+            int t = counts[s];
+            var batched = outputs[Rows + s];
+            int batchedBase = 0, singleBase = 0;
+            for (int o = 0; o < widths.Length; o++)
+            {
+                int width = widths[o];
+                for (int r = 0; r < t; r++)
+                {
+                    var single = outputs[r];
+                    for (int i = 0; i < width; i++)
+                    {
+                        float b = batched[batchedBase + r * width + i], one = single[singleBase + i];
+                        if (BitConverter.SingleToInt32Bits(b) != BitConverter.SingleToInt32Bits(one))
+                        {
+                            Assert.Fail($"{fmt}, K={k}: {t}-row step, output {o}, row {r}, column {i}: {b:R} vs {one:R} in a single-row step");
+                        }
+                    }
+                }
+
+                batchedBase += t * width;
+                singleBase += width;
+            }
+        }
+    }
+}

@@ -1,3 +1,4 @@
+using Sharplight.Import.Safetensors;
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>Builds the tensor table a quantization reader hands on: the unconsumed originals plus the converted tensors.</summary>

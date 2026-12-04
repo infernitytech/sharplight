@@ -102,8 +102,11 @@ internal static class SpeechEnvironment
         return error;
     }
 
-    /// <summary>True when the model and the audio exist and the device is available; otherwise the test is skipped by the caller.</summary>
+    /// <summary>
+    /// True when the model's weights and the audio exist and the device is available; otherwise the test is skipped by the caller. A model
+    /// folder without weight files (an interrupted or gated download holding only README / tokenizer / mlx files) counts as missing (#1469).
+    /// </summary>
     /// <param name="model">The model path.</param>
     /// <param name="device">The device name.</param>
-    public static bool Available(string model, string device) => (File.Exists(model) || Directory.Exists(model)) && File.Exists(Jfk) && Device(device) is not null;
+    public static bool Available(string model, string device) => Sharplight.Tests.ModelFiles.HasWeights(model) && File.Exists(Jfk) && Device(device) is not null;
 }

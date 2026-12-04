@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -84,7 +85,7 @@ internal static unsafe class HfBitsAndBytesWeights
         consumed.UnionWith([stateBlob.Name, absmax.Name, quantMap.Name]);
         long[] shape = [.. root.GetProperty("shape").EnumerateArray().Select(d => d.GetInt64())];
         int blocksize = root.GetProperty("blocksize").GetInt32();
-        float[] codeBook = HfTransforms.DecodeF32(quantMap.ToWeightInfo());
+        float[] codeBook = WeightValues.ReadFloats(quantMap.ToWeightInfo());
         float[] scales;
         if (absmax.DType == "U8")
         {
@@ -93,8 +94,8 @@ internal static unsafe class HfBitsAndBytesWeights
             consumed.UnionWith([nestedAbsmax.Name, nestedMap.Name]);
             int nestedBlock = root.TryGetProperty("nested_blocksize", out var nb) ? nb.GetInt32() : 256;
             float offset = root.TryGetProperty("nested_offset", out var o) ? o.GetSingle() : 0f;
-            float[] second = HfTransforms.DecodeF32(nestedAbsmax.ToWeightInfo());
-            float[] secondMap = HfTransforms.DecodeF32(nestedMap.ToWeightInfo());
+            float[] second = WeightValues.ReadFloats(nestedAbsmax.ToWeightInfo());
+            float[] secondMap = WeightValues.ReadFloats(nestedMap.ToWeightInfo());
             scales = new float[absmax.ByteLength];
             for (long i = 0; i < scales.Length; i++)
             {
@@ -103,7 +104,7 @@ internal static unsafe class HfBitsAndBytesWeights
         }
         else
         {
-            scales = HfTransforms.DecodeF32(absmax.ToWeightInfo());
+            scales = WeightValues.ReadFloats(absmax.ToWeightInfo());
         }
 
         long columns = shape[^1];
@@ -144,7 +145,7 @@ internal static unsafe class HfBitsAndBytesWeights
         {
             for (long k = 0; k < columns; k++)
             {
-                BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], HfFp8Codec.ToBFloat16(Value(row * columns + k)));
+                BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], Fp8Codec.ToBFloat16(Value(row * columns + k)));
             }
         });
     }
@@ -171,7 +172,7 @@ internal static unsafe class HfBitsAndBytesWeights
     {
         long rows = codes.Shape[0];
         long columns = codes.Shape[1];
-        float[] scb = HfTransforms.DecodeF32(rowScales.ToWeightInfo());
+        float[] scb = WeightValues.ReadFloats(rowScales.ToWeightInfo());
         nint values = (nint)codes.Pointer;
         if (columns % 32 == 0)
         {
@@ -193,7 +194,7 @@ internal static unsafe class HfBitsAndBytesWeights
             for (long k = 0; k < columns; k++)
             {
                 float value = source[k] * scb[row] * 7.874015718698502e-3f;
-                BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], HfFp8Codec.ToBFloat16(value));
+                BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], Fp8Codec.ToBFloat16(value));
             }
         });
     }

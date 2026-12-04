@@ -27,7 +27,7 @@ internal sealed class TokenTrie
         int nodes = 1;
         for (int id = 0; id < VocabSize; id++)
         {
-            byte[] bytes = tokenizer.TokenBytes(id);
+            var bytes = tokenizer.TokenBytes(id);
             if (bytes.Length == 0 || tokenizer.IsEndOfGeneration(id))
             {
                 continue;

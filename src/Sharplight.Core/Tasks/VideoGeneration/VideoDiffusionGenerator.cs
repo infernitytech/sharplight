@@ -187,6 +187,34 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Compile-only (#1474): compiles the text encoders and the (first) denoiser at the model's default size and frame count and runs
+    /// nothing through them: a denoising run is far too long for a load. The VAE decoders (whole-video, causal or tiled, chosen per
+    /// request), the image encoders of image-to-video, the second expert of two-expert models and graphs for other sizes or frame counts
+    /// still compile on the request that needs them. Models that hold one stage at a time (they barely fit the device) compile only the
+    /// text encoders, the first stage of a request.
+    /// </remarks>
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return BackgroundCompute.RunAsync(() =>
+        {
+            Compiled(ModelComponentRoles.TextEncoder, VideoDiffusionGraphs.TextEncode, null, cancellationToken);
+            if (_secondTokenizer is not null)
+            {
+                Compiled(DiffusionGraphs.SecondTextEncoderRole, DiffusionGraphs.TextEncode2, null, cancellationToken);
+            }
+
+            if (!_holdOneStage)
+            {
+                Compiled(ModelComponentRoles.Transformer, VideoDiffusionGraphs.Denoise, null, cancellationToken);
+            }
+
+            return true;
+        }, cancellationToken);
+    }
+
+    /// <inheritdoc/>
     public async Task<VideoGenerationResult> GenerateAsync(VideoGenerationRequest request, VideoGenerationOptions? options = null,
         CancellationToken cancellationToken = default)
     {
@@ -299,7 +327,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
                 cancellationToken.ThrowIfCancellationRequested();
                 int current = latentFrame;
                 int count = latentFrame == 0 ? firstChunk : chunk;
-                var decoded = await Task.Run(() => stream.DecodeImages(Decoder(run, current, cancellationToken), LatentFrames(latents, current, count, run), run.Width, run.Height),
+                var decoded = await Task.Run(() => stream.DecodeImages(Decoder(run, current, cancellationToken), LatentFrames(latents, current, count, run), run.Width, run.Height, _model.BufferPool),
                     cancellationToken).ConfigureAwait(false);
                 frames.AddRange(decoded);
                 if (latentFrame == 0)
@@ -629,7 +657,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         var frames = new List<RgbImage>(count);
         for (int f = 0; f < count; f++)
         {
-            frames.Add(RgbImage.FromPlanar(pixels.AsSpan(f * frameValues, frameValues), run.Width, run.Height, 0f, 1f));
+            frames.Add(RgbImage.FromPlanar(pixels.AsSpan(f * frameValues, frameValues), run.Width, run.Height, 0f, 1f, _model.BufferPool));
         }
 
         return frames;
@@ -788,7 +816,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         var frames = new List<RgbImage>(pixels.Length / frameValues);
         for (int f = 0; f < pixels.Length / frameValues; f++)
         {
-            frames.Add(RgbImage.FromPlanar(pixels.AsSpan(f * frameValues, frameValues), run.Width, run.Height, 0f, 1f));
+            frames.Add(RgbImage.FromPlanar(pixels.AsSpan(f * frameValues, frameValues), run.Width, run.Height, 0f, 1f, _model.BufferPool));
         }
 
         return frames;
@@ -1060,7 +1088,12 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         var states = new List<float>();
         foreach (var input in lastImage is null ? [image] : new[] { image, lastImage })
         {
-            encoder.SetInput<float>(Input(encoder, VideoDiffusionGraphs.Image), processor.Process(input).Patchify(patch));
+            using (var processed = processor.Process(input, _model.BufferPool))
+            {
+                using var patches = processed.Patchify(patch, _model.BufferPool);
+                encoder.SetInput<float>(Input(encoder, VideoDiffusionGraphs.Image), patches.Span);
+            }
+
             var parameters = new RunParameters();
             encoder.Run(parameters);
             var hidden = new float[encoder.OutputShape(VideoDiffusionGraphs.ImageHidden, parameters).Aggregate(1L, (a, b) => a * b)];

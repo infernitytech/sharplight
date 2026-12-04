@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Text.Json;
 using Sharplight.Audio;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -118,7 +119,7 @@ internal sealed partial class GigaAmHfMapping
         var bytes = new byte[values.Length * sizeof(float)];
         for (int i = 0; i < values.Length; i++)
         {
-            float rounded = BitConverter.UInt32BitsToSingle((uint)HfFp8Codec.ToBFloat16(values[i]) << 16);
+            float rounded = BitConverter.UInt32BitsToSingle((uint)Fp8Codec.ToBFloat16(values[i]) << 16);
             BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(i * sizeof(float)), rounded);
         }
 
@@ -229,30 +230,30 @@ internal sealed partial class GigaAmHfMapping
                 // The pointwise convolutions are kernel-1 Conv1d [O, C, 1].
                 weights.Add(w.Shape.Rank == 3 && module.StartsWith("conv.pointwise", StringComparison.Ordinal)
                     ? w.As(target, new Shape(w.Shape[0], w.Shape[1]))
-                    : HfTransforms.Plain(w, target));
+                    : WeightTransforms.Plain(w, target));
             }
             else if (ConformerSubsamplingName().Match(name) is { Success: true } subsampling)
             {
                 // nn.Sequential(conv, ReLU, conv, ReLU, ...): convolution i is module 2 · i.
                 int index = int.Parse(subsampling.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) / 2;
-                weights.Add(HfTransforms.Plain(w, $"encoder.subsampling.{index}.{subsampling.Groups[2].Value}"));
+                weights.Add(WeightTransforms.Plain(w, $"encoder.subsampling.{index}.{subsampling.Groups[2].Value}"));
             }
             else if (ConformerLstmName().Match(name) is { Success: true } lstm)
             {
                 string gate = lstm.Groups[2].Value == "ih" ? "input" : "hidden";
-                weights.Add(HfTransforms.Plain(w, $"decoder.lstm.{lstm.Groups[3].Value}.{gate}.{lstm.Groups[1].Value}"));
+                weights.Add(WeightTransforms.Plain(w, $"decoder.lstm.{lstm.Groups[3].Value}.{gate}.{lstm.Groups[1].Value}"));
             }
             else
             {
                 weights.Add(name switch
                 {
-                    "model.head.decoder.embed.weight" => HfTransforms.Plain(w, "decoder.embedding.weight"),
-                    "model.head.joint.enc.weight" or "model.head.joint.enc.bias" => HfTransforms.Plain(w, "joint.encoder." + Suffix(name)),
-                    "model.head.joint.pred.weight" or "model.head.joint.pred.bias" => HfTransforms.Plain(w, "decoder.projection." + Suffix(name)),
-                    "model.head.joint.joint_net.1.weight" or "model.head.joint.joint_net.1.bias" => HfTransforms.Plain(w, "joint.output." + Suffix(name)),
+                    "model.head.decoder.embed.weight" => WeightTransforms.Plain(w, "decoder.embedding.weight"),
+                    "model.head.joint.enc.weight" or "model.head.joint.enc.bias" => WeightTransforms.Plain(w, "joint.encoder." + Suffix(name)),
+                    "model.head.joint.pred.weight" or "model.head.joint.pred.bias" => WeightTransforms.Plain(w, "decoder.projection." + Suffix(name)),
+                    "model.head.joint.joint_net.1.weight" or "model.head.joint.joint_net.1.bias" => WeightTransforms.Plain(w, "joint.output." + Suffix(name)),
                     // The CTC head is a kernel-1 Conv1d [classes, E, 1].
                     "model.head.decoder_layers.0.weight" => w.As("ctc.weight", new Shape(w.Shape[0], w.Shape[1])),
-                    "model.head.decoder_layers.0.bias" => HfTransforms.Plain(w, "ctc.bias"),
+                    "model.head.decoder_layers.0.bias" => WeightTransforms.Plain(w, "ctc.bias"),
                     _ => throw new NotSupportedException($"gigaam: tensor '{name}' has no canonical mapping."),
                 });
             }

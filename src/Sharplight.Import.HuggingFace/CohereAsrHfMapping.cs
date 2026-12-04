@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -187,7 +188,7 @@ internal sealed partial class CohereAsrHfMapping : IHfArchitectureMapping
             switch (name)
             {
                 case "encoder_decoder_proj.weight" or "encoder_decoder_proj.bias":
-                    collector.Add(HfTransforms.Plain(info, "encoder.projection." + suffix));
+                    collector.Add(WeightTransforms.Plain(info, "encoder.projection." + suffix));
                     continue;
                 case "transf_decoder._embedding.token_embedding.weight":
                     collector.Add(info.As("token_embedding.weight"));
@@ -196,14 +197,14 @@ internal sealed partial class CohereAsrHfMapping : IHfArchitectureMapping
                     collector.Add(info.As("decoder.position_embedding.weight"));
                     continue;
                 case "transf_decoder._embedding.layer_norm.weight" or "transf_decoder._embedding.layer_norm.bias":
-                    collector.Add(HfTransforms.Plain(info, "decoder.embedding_norm." + suffix));
+                    collector.Add(WeightTransforms.Plain(info, "decoder.embedding_norm." + suffix));
                     continue;
                 case "transf_decoder._decoder.final_layer_norm.weight" or "transf_decoder._decoder.final_layer_norm.bias":
-                    collector.Add(HfTransforms.Plain(info, "decoder.output_norm." + suffix));
+                    collector.Add(WeightTransforms.Plain(info, "decoder.output_norm." + suffix));
                     continue;
                 case "log_softmax.mlp.layer0.weight" or "log_softmax.mlp.layer0.bias":
                     // The head ends in a log-softmax, which does not change the order of the logits.
-                    collector.Add(HfTransforms.Plain(info, "output." + suffix));
+                    collector.Add(WeightTransforms.Plain(info, "output." + suffix));
                     continue;
             }
 
@@ -213,7 +214,7 @@ internal sealed partial class CohereAsrHfMapping : IHfArchitectureMapping
                 throw new NotSupportedException($"cohere_asr: tensor '{rawName}' has no canonical mapping.");
             }
 
-            collector.Add(HfTransforms.Plain(info, $"decoder.layers.{layer.Groups[1].Value}.{module}.{layer.Groups[3].Value}"));
+            collector.Add(WeightTransforms.Plain(info, $"decoder.layers.{layer.Groups[1].Value}.{module}.{layer.Groups[3].Value}"));
         }
 
         return collector.Weights;
@@ -238,8 +239,9 @@ internal sealed partial class CohereAsrHfMapping : IHfArchitectureMapping
         metadata[SpeechKeys.EndId] = Token("<|endoftext|>");
         metadata[SpeechKeys.PromptTemplateIds] = (int[])[start, .. s_template.Select(piece => piece switch
         {
-            "{source}" => -1,
-            "{target}" => -2,
+            // The model transcribes only (no translation): the target language is always the source language, so both slots take the
+            // source's token and the template has no target slot, which makes the recognizer report CanTranslate = false (#1504).
+            "{source}" or "{target}" => -1,
             _ => Token(piece),
         })];
         string[] languages = config.Root.TryGetProperty("supported_languages", out var supported) && supported.ValueKind == JsonValueKind.Array

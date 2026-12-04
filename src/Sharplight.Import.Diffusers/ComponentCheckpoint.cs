@@ -2,6 +2,7 @@ using Sharplight.Import.PyTorch;
 using System.Globalization;
 using System.Text.Json;
 using Sharplight.Import.HuggingFace;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.Diffusers;

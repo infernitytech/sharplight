@@ -8,7 +8,8 @@ For a model of tools/model-feed/feed-models.json it
      compares the dumps (mean / median / 99 % KL of the next-token distributions, top-1 agreement), as llama-perplexity scores them
      (contexts of --seq tokens, second half scored, BOS first where the tokenizer adds one),
   3. with --llama: the same mixes made by llama.cpp from the same checkpoint (convert_hf_to_gguf.py BF16, llama-quantize, llama-perplexity
-     --kl-divergence), which should give the same numbers (the requantizer is byte-identical to llama-quantize),
+     --kl-divergence), which should give the same numbers (the requantizer is byte-identical to llama-quantize); variants with "calibrate"
+     are quantized with `llama-quantize --imatrix` from `llama-imatrix` over the same calibration text and chunks as feedtool's (#1378),
   4. with --hf-python: the BF16 package against transformers (hf_logits.py: token ids and logits),
 and prints a markdown table plus a JSON summary (<work>/<model>.json).
 
@@ -116,10 +117,17 @@ def main():
     parser.add_argument("--provider", help="PplBench --provider (default: the first GPU provider)")
     parser.add_argument("--seq", type=int, default=512)
     parser.add_argument("--sequences", type=int, default=16, help="PPL and KL over this many contexts of --seq tokens (all three tools)")
+    parser.add_argument("--prefix", help="PplBench / hf_logits --prefix: every context starts with this chat turn (special tokens parsed) and the text "
+                        "is the model's reply (#1375: the large Gemma 4 instruction models are out of distribution on raw text); llama-perplexity "
+                        "cannot, so it is skipped and llama.cpp's files are judged in PplBench only")
+    parser.add_argument("--calibration-text", default=os.path.join(ROOT, "tools", "model-feed", "calibration", "wikitext-2-train-600k.txt"),
+                        help="calibration text of variants with \"calibrate\" (feedtool build --calibration-text and llama-imatrix -f)")
+    parser.add_argument("--calibration-chunks", type=int, default=128, help="at most this many 512-token chunks of it (both sides)")
+    parser.add_argument("--calibration-device", help="feedtool build --calibration-device (default: its auto)")
     parser.add_argument("--keep", action="store_true", help="keep dumps, GGUFs and packages")
     args = parser.parse_args()
 
-    for name in ("work", "text", "models", "overlay", "packages", "reference", "hf", "llama"):
+    for name in ("work", "text", "models", "overlay", "packages", "reference", "hf", "llama", "calibration_text"):
         if getattr(args, name):
             setattr(args, name, os.path.abspath(os.path.expanduser(getattr(args, name))))
     work = args.work
@@ -131,7 +139,7 @@ def main():
         quantized = [v for v in quantized if v["id"] in wanted]
     score_from = args.seq // 2
     ppl = dotnet_tool("bench/PplBench", "PplBench.dll")
-    figures = {"model": args.model, "source": f"{source['repository']}@{source['revision']}", "text": args.text, "seq": args.seq,
+    figures = {"model": args.model, "source": f"{source['repository']}@{source['revision']}", "text": args.text, "prefix": args.prefix, "seq": args.seq,
                "sequences": args.sequences, "sharplight": {}, "llama": {}, "llamaInSharplight": {}, "transformers": None}
 
     # 1. Packages.
@@ -149,6 +157,10 @@ def main():
             command = feedtool + ["build", "--models", args.models, "--model", f"{args.model}:{variant['id']}", "--work-dir", work, "--keep-source"]
             if args.overlay:
                 command += ["--overlay", args.overlay]
+            if variant.get("calibrate"):
+                command += ["--calibration-text", args.calibration_text, "--calibration-chunks", str(args.calibration_chunks)]
+                if args.calibration_device:
+                    command += ["--calibration-device", args.calibration_device]
             run(command, log=os.path.join(work, f"build-{variant['id']}.log"), cwd=ROOT)
             packages[variant["id"]] = max(glob.glob(os.path.join(work, "staging", f"{args.model}.{variant['id']}-*", "*.slm")), key=os.path.getmtime)
         stored = glob.glob(os.path.join(work, "store", *source["repository"].split("/"), "*", "model.slm"))
@@ -160,7 +172,7 @@ def main():
     def bench(package, name, extra=()):
         output = run(ppl + [package, "--text", args.text, "--seq", str(args.seq), "--tokens", str(args.seq * args.sequences), "--score-from", str(score_from),
                             "--bos", "auto", "--dump", os.path.join(work, f"{name}.f16"), "--dump-seqs", str(args.sequences)]
-                     + (["--provider", args.provider] if args.provider else []) + list(extra), log=os.path.join(work, f"ppl-{name}.log"))
+                     + (["--provider", args.provider] if args.provider else []) + (["--prefix", args.prefix] if args.prefix is not None else []) + list(extra), log=os.path.join(work, f"ppl-{name}.log"))
         return ppl_figures(output)
 
     def compare(a, b, vocab):
@@ -188,17 +200,28 @@ def main():
                 log=os.path.join(work, "llama-convert.log"))
         chunks = str(args.sequences)
         common = ["-f", args.text, "-c", str(args.seq), "-b", str(args.seq), "--chunks", chunks, "--kl-divergence-base", os.path.join(work, "llama-bf16.kld")]
-        figures["llama"]["bf16"] = llama_figures(run([os.path.join(bin_dir, "llama-perplexity"), "-m", base_gguf] + common, log=os.path.join(work, "llama-ppl-bf16.log")))
+        llama_ppl = args.prefix is None
+        if llama_ppl:
+            figures["llama"]["bf16"] = llama_figures(run([os.path.join(bin_dir, "llama-perplexity"), "-m", base_gguf] + common, log=os.path.join(work, "llama-ppl-bf16.log")))
         # llama.cpp's files through PplBench against the same BF16 dump (#1374): isolates the quantizer from the engine, and from
         # llama-perplexity's KL mode (its stored base gave "Mean PPL(base)" 195.1 for Gemma 4 E2B where its own BF16 run gives 221.69).
         if not args.no_llama_in_sharplight:
             figures["llamaInSharplight"]["bf16"] = bench(base_gguf, "llama-bf16") | compare("bf16", "llama-bf16", vocab)
             if not args.keep:
                 os.remove(os.path.join(work, "llama-bf16.f16"))
+        imatrix = None
+        if any(v.get("calibrate") for v in quantized):
+            # The same text, chunk size and chunk count as feedtool's calibration (FeedCalibration: 512-token chunks, BOS first where the
+            # tokenizer adds one, as llama-imatrix cuts them); written once and used by every calibrated variant.
+            imatrix = os.path.join(work, "llama-imatrix.gguf")
+            run([os.path.join(bin_dir, "llama-imatrix"), "-m", base_gguf, "-f", args.calibration_text, "-c", "512", "--chunks", str(args.calibration_chunks),
+                 "-o", imatrix], log=os.path.join(work, "llama-imatrix.log"))
         for variant in quantized:
             gguf = os.path.join(work, f"llama-{variant['id']}.gguf")
-            run([os.path.join(bin_dir, "llama-quantize"), base_gguf, gguf, variant["quantize"]], log=os.path.join(work, f"llama-quantize-{variant['id']}.log"))
-            figures["llama"][variant["id"]] = llama_figures(run([os.path.join(bin_dir, "llama-perplexity"), "-m", gguf] + common + ["--kl-divergence"],
+            run([os.path.join(bin_dir, "llama-quantize")] + (["--imatrix", imatrix] if variant.get("calibrate") else []) + [base_gguf, gguf, variant["quantize"]],
+                log=os.path.join(work, f"llama-quantize-{variant['id']}.log"))
+            if llama_ppl:
+                figures["llama"][variant["id"]] = llama_figures(run([os.path.join(bin_dir, "llama-perplexity"), "-m", gguf] + common + ["--kl-divergence"],
                                                                 log=os.path.join(work, f"llama-ppl-{variant['id']}.log")))
             if not args.no_llama_in_sharplight:
                 figures["llamaInSharplight"][variant["id"]] = bench(gguf, f"llama-{variant['id']}") | compare("bf16", f"llama-{variant['id']}", vocab)
@@ -211,7 +234,7 @@ def main():
     if args.hf_python:
         command = [args.hf_python, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hf_logits.py"), hf, "--ids", os.path.join(work, "bf16.ids"),
                    "--text", args.text, "--seq", str(args.seq), "--dump-seqs", str(args.sequences), "--score-from", str(score_from),
-                   "--out", os.path.join(work, "hf.f16"), "--dtype", args.hf_dtype, "--bos", "auto"]
+                   "--out", os.path.join(work, "hf.f16"), "--dtype", args.hf_dtype, "--bos", "auto"] + (["--prefix", args.prefix] if args.prefix is not None else [])
         output = run(command + (["--device", args.hf_device] if args.hf_device else []), log=os.path.join(work, "hf.log"))
         hf_ppl = float(re.search(r"PPL ([0-9.]+); vocab", output).group(1))
         figures["transformers"] = {"ids": "ids: the first" in output and "MISMATCH" not in output, "ppl": hf_ppl, "dtype": args.hf_dtype} | compare("hf", "bf16", vocab)

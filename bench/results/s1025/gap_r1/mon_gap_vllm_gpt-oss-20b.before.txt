@@ -1,0 +1,12 @@
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command 
+# Idx           #    C/G      %      %      %      %      %      %    name 
+    1     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    1     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    1     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    1     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    1     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    1     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    1     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    1     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    1     515924   C+G      -      -      -      -      -      -    kwin_wayland   
+    1     515924   C+G      -      -      -      -      -      -    kwin_wayland   

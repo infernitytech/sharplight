@@ -182,8 +182,21 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
 
     /// <summary>Declares the inputs and emits the encoder; returns its output rows [rows, H].</summary>
     /// <param name="b">The graph builder (the derived weights must be resolvable through it).</param>
-    public Value Build(GraphBuilder b)
+    public Value Build(GraphBuilder b) => Build(b, limited: false);
+
+    /// <summary>Declares the inputs and emits the encoder; returns its output rows [rows, H].</summary>
+    /// <param name="b">The graph builder (the derived weights must be resolvable through it).</param>
+    /// <param name="limited">
+    /// Whether the attention takes an <see cref="InputRole.RowSpans"/> input [rows, 2] (<see cref="RowSpansInput"/>) also when the model's own attention is
+    /// not chunked (<see cref="WellKnown.EncodeWindowGraph"/>: the buffered streaming of models trained with limited context).
+    /// </param>
+    public Value Build(GraphBuilder b, bool limited)
     {
+        if (limited && _rotary)
+        {
+            throw new NotSupportedException($"{_src.Architecture}: limited attention needs relative positions.");
+        }
+
         Value x;
         Value distances;
         Value? spans = null;
@@ -193,7 +206,7 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
             x = Subsampling(b, features);
             var rows = x.Shape[0];
             distances = b.Input("positions", InputRole.Positions, DataType.I32, _rotary ? new Shape(rows, 1) : new Shape(rows + rows - 1, 1));
-            if (_chunked)
+            if (_chunked || limited)
             {
                 spans = b.Input(RowSpansInput, InputRole.RowSpans, DataType.I32, new Shape(rows, 2));
             }
@@ -419,7 +432,7 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
             Attributes.From(("eps", _eps)), name);
 
     private static WeightInfo ToF32(WeightInfo w, string name, Shape? shape = null)
-        => w.Type == DataType.F32 ? w.As(name, shape ?? w.Shape) : WeightConversions.ToF32(w, name, shape ?? w.Shape);
+        => w.Type == DataType.F32 ? w.As(name, shape ?? w.Shape) : WeightValues.ToF32(w, name, shape ?? w.Shape);
 
     // Batch norm with running statistics as one scale and shift per channel: y = x · w / √(var + eps) + (b − mean · w / √(var + eps)).
     private static void AddFoldedNorm(ModelSource src, IDictionary<string, WeightInfo> weights, string module, float eps)
@@ -432,8 +445,8 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
         var shape = weight.Shape;
         float[] Scale()
         {
-            var w = WeightConversions.ReadFloats(weight);
-            var v = WeightConversions.ReadFloats(variance);
+            var w = WeightValues.ReadFloats(weight);
+            var v = WeightValues.ReadFloats(variance);
             var result = new float[w.Length];
             for (int c = 0; c < w.Length; c++)
             {
@@ -447,8 +460,8 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
         weights[module + ".shift"] = WeightInfo.Derived(module + ".shift", DataType.F32, shape, () =>
         {
             var scale = Scale();
-            var b = WeightConversions.ReadFloats(bias);
-            var m = WeightConversions.ReadFloats(mean);
+            var b = WeightValues.ReadFloats(bias);
+            var m = WeightValues.ReadFloats(mean);
             var result = new float[scale.Length];
             for (int c = 0; c < scale.Length; c++)
             {

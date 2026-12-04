@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -22,6 +23,7 @@ internal sealed partial class UnigramTokenizer : ITokenizer
     private readonly string[] _tokens;
     private readonly float[] _scores;
     private readonly TokenType[] _types;
+    private readonly byte[]?[] _rendered;   // TokenBytes of each token, computed on first use (a benign race computes equal arrays)
     private readonly Dictionary<string, int> _toId = new(StringComparer.Ordinal);
     private readonly UnigramTrieNode _root = new();
     private readonly SpecialTokens _specials;
@@ -60,6 +62,7 @@ internal sealed partial class UnigramTokenizer : ITokenizer
         int n = _tokens.Length;
         _scores = data.Scores is { } sc && sc.Length >= n ? sc : throw new InvalidDataException("Unigram tokenizer needs a score per token (tokenizer.scores).");
         _types = TokenizerSetup.ResolveTypes(data);
+        _rendered = new byte[_tokens.Length][];
         float min = float.MaxValue;
         for (int i = 0; i < n; i++)
         {
@@ -126,11 +129,19 @@ internal sealed partial class UnigramTokenizer : ITokenizer
     public int? TokenId(string piece) => _toId.TryGetValue(piece, out int id) ? id : null;
 
     /// <inheritdoc/>
-    public byte[] TokenBytes(int id)
-        => (uint)id >= (uint)_tokens.Length ? [] : Encoding.UTF8.GetBytes(_types[id] == TokenType.Normal ? _tokens[id].Replace(Space, ' ') : _tokens[id]);
+    public ReadOnlySpan<byte> TokenBytes(int id)
+        => (uint)id >= (uint)_tokens.Length ? default
+            : _rendered[id] ??= Encoding.UTF8.GetBytes(_types[id] == TokenType.Normal ? _tokens[id].Replace(Space, ' ') : _tokens[id]);
 
     /// <inheritdoc/>
     public byte[] DecodeBytes(ReadOnlySpan<int> ids, bool skipSpecial = false) => Encoding.UTF8.GetBytes(Decode(ids, skipSpecial));
+
+    /// <inheritdoc/>
+    public int DecodeBytes(ReadOnlySpan<int> ids, IBufferWriter<byte> destination, bool skipSpecial = false)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        return (int)Encoding.UTF8.GetBytes(Decode(ids, skipSpecial), destination);
+    }
 
     /// <inheritdoc/>
     public string Decode(ReadOnlySpan<int> ids, bool skipSpecial = false)

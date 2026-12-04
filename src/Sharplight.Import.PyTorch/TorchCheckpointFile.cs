@@ -1,4 +1,7 @@
-using System.IO.MemoryMappedFiles;
+using System.Runtime.InteropServices;
+using Sharplight.Models;
+using Sharplight.Storage;
+using Sharplight.Tensors;
 
 namespace Sharplight.Import.PyTorch;
 
@@ -9,28 +12,14 @@ namespace Sharplight.Import.PyTorch;
 /// </summary>
 internal sealed unsafe class TorchCheckpointFile : IDisposable
 {
-    private MemoryMappedFile? _mmf;
-    private MemoryMappedViewAccessor? _view;
-    private byte* _base;
-
     private TorchCheckpointFile(string path, TorchCheckpointOptions options)
     {
         Path = path;
-        Length = FileLength(path);
-        if (Length == 0)
-        {
-            throw new InvalidDataException($"{path}: the file is empty.");
-        }
-
-        _mmf = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
+        Mapping = new MappedFile(path);
         try
         {
-            _view = _mmf.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
-            byte* pointer = null;
-            _view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
-            _base = pointer + _view.PointerOffset;
             var integers = new Dictionary<string, long>(StringComparer.Ordinal);
-            Tensors = TorchCheckpointReader.Read(new FileView(_base, Length), options, integers);
+            Tensors = TorchCheckpointReader.Read(new FileView(Mapping.Pointer, Length), options, integers);
             Integers = integers;
         }
         catch
@@ -44,7 +33,10 @@ internal sealed unsafe class TorchCheckpointFile : IDisposable
     public string Path { get; }
 
     /// <summary>Size of the file in bytes.</summary>
-    public long Length { get; }
+    public long Length => Mapping.Length;
+
+    /// <summary>The file mapping the tensors are addressed in.</summary>
+    internal MappedFile Mapping { get; }
 
     /// <summary>The tensors by state-dict key, in file order.</summary>
     public IReadOnlyDictionary<string, TorchTensorEntry> Tensors { get; } = new Dictionary<string, TorchTensorEntry>();
@@ -56,14 +48,50 @@ internal sealed unsafe class TorchCheckpointFile : IDisposable
     public IReadOnlyDictionary<string, long> Integers { get; } = new Dictionary<string, long>();
 
     /// <summary>The start of the file mapping; throws <see cref="ObjectDisposedException"/> after disposal.</summary>
-    internal byte* BasePointer
+    internal byte* BasePointer => Mapping.Pointer;
+
+    /// <summary>A zero-copy view of <paramref name="entry"/>'s stored bytes (storage order for a permuted tensor); reads fail once the file is disposed.</summary>
+    /// <param name="entry">One of <see cref="Tensors"/>.</param>
+    public IWeightSource Source(TorchTensorEntry entry) => new MappedWeightSource(Mapping, entry.FileOffset, entry.ByteLength);
+
+    /// <summary>
+    /// A copy of <paramref name="entry"/>'s bytes in row-major logical order: a tensor saved as a permuted view (<see cref="TorchTensorEntry.Permutation"/>)
+    /// is reordered with <see cref="TorchPermutation.ToLogical{T}"/>, a contiguous one is copied as stored.
+    /// </summary>
+    /// <param name="entry">One of <see cref="Tensors"/>.</param>
+    internal byte[] ReadLogical(TorchTensorEntry entry)
     {
-        get
+        ArgumentNullException.ThrowIfNull(entry);
+        var bytes = new byte[entry.ByteLength];
+        Source(entry).Read(0, bytes);
+        if (entry.Permutation is not { } permutation)
         {
-            ObjectDisposedException.ThrowIf(_base == null, this);
-            return _base;
+            return bytes;
         }
+
+        return entry.DType.ElementSize switch
+        {
+            8 => Logical<long>(bytes, entry.Shape, permutation),
+            4 => Logical<int>(bytes, entry.Shape, permutation),
+            2 => Logical<short>(bytes, entry.Shape, permutation),
+            _ => TorchPermutation.ToLogical<byte>(bytes, entry.Shape, permutation),
+        };
+
+        static byte[] Logical<T>(byte[] storage, long[] shape, int[] permutation)
+            where T : unmanaged
+            => MemoryMarshal.AsBytes(TorchPermutation.ToLogical(MemoryMarshal.Cast<byte, T>(storage), shape, permutation).AsSpan()).ToArray();
     }
+
+    /// <summary>A zero-copy weight view of <paramref name="entry"/> in its stored type and shape.</summary>
+    /// <param name="entry">One of <see cref="Tensors"/>.</param>
+    /// <param name="name">The weight name.</param>
+    public WeightInfo ToWeightInfo(TorchTensorEntry entry, string name) => new()
+    {
+        Name = name,
+        Type = entry.DType.ToDataType(),
+        Shape = new Shape(entry.Shape.Select(d => (Dim)d)),
+        Source = Source(entry),
+    };
 
     /// <summary>Maps <paramref name="path"/> and indexes its tensors.</summary>
     /// <param name="path">The checkpoint file.</param>
@@ -74,24 +102,5 @@ internal sealed unsafe class TorchCheckpointFile : IDisposable
     public static TorchCheckpointFile Open(string path, TorchCheckpointOptions? options = null) => new(path, options ?? new TorchCheckpointOptions());
 
     /// <summary>Unmaps the file. Safe to call more than once.</summary>
-    public void Dispose()
-    {
-        if (_base != null)
-        {
-            _view?.SafeMemoryMappedViewHandle.ReleasePointer();
-        }
-
-        _base = null;
-        _view?.Dispose();
-        _view = null;
-        _mmf?.Dispose();
-        _mmf = null;
-    }
-
-    /// <summary>The size of the file <paramref name="path"/> names, following symbolic links (<see cref="FileInfo.Length"/> reports the link's own size).</summary>
-    private static long FileLength(string path)
-    {
-        using var handle = File.OpenHandle(path);
-        return RandomAccess.GetLength(handle);
-    }
+    public void Dispose() => Mapping.Dispose();
 }

@@ -62,6 +62,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
                 Auxiliary = settings.AudioTowerPath is { } tower ? new Dictionary<string, string> { [Vision.AuxiliaryRoles.Audio] = tower } : null,
             });
             options.Defaults.MatrixPrecision = runtime.MatrixPrecision ?? options.Defaults.MatrixPrecision;
+            options.Defaults.BatchInvariant = runtime.BatchInvariant ?? options.Defaults.BatchInvariant;
             options.Defaults.PackageGraphs = runtime.PackageGraphs ?? options.Defaults.PackageGraphs;
             options.Defaults.AudioFeatureExtraction = runtime.AudioFeatureExtraction ?? options.Defaults.AudioFeatureExtraction;
             HostingOptionsBuilder.ApplyExperts(options.Defaults.Experts ??= new(), runtime);

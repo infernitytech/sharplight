@@ -1,0 +1,61 @@
+13:29  up 20:39, 1 user, load averages: 3.10 4.12 5.65
+r1 base jfk.wav warm_median_s=0.666 encoder_ms=582.43 windows=1 step_ms=2.14 step_device_ms=1.95 step_host_ms=0.19 steps=28
+r1 sgm16 jfk.wav warm_median_s=0.679 encoder_ms=595.67 windows=1 step_ms=2.17 step_device_ms=1.98 step_host_ms=0.18 steps=28
+r1 sgm16w jfk.wav warm_median_s=0.688 encoder_ms=603.78 windows=1 step_ms=2.14 step_device_ms=1.95 step_host_ms=0.19 steps=28
+r1 sgn16 jfk.wav warm_median_s=0.676 encoder_ms=591.38 windows=1 step_ms=2.15 step_device_ms=1.98 step_host_ms=0.18 steps=28
+r1 t6464 jfk.wav warm_median_s=0.673 encoder_ms=589.61 windows=1 step_ms=2.13 step_device_ms=1.95 step_host_ms=0.19 steps=28
+r1 db1 jfk.wav warm_median_s=0.666 encoder_ms=581.80 windows=1 step_ms=2.15 step_device_ms=1.97 step_host_ms=0.18 steps=28
+r1 nosplit jfk.wav warm_median_s=0.690 encoder_ms=582.39 windows=1 step_ms=2.96 step_device_ms=2.78 step_host_ms=0.18 steps=28
+r1 mvfam10 jfk.wav warm_median_s=0.665 encoder_ms=582.98 windows=1 step_ms=2.09 step_device_ms=1.91 step_host_ms=0.18 steps=28
+r1 hostmel jfk.wav warm_median_s=0.683 encoder_ms=583.09 windows=1 step_ms=2.13 step_device_ms=1.95 step_host_ms=0.17 steps=28
+r1 transcribe.cpp jfk.wav realtime:   15x (741.1 ms for 11.0 s) timings: load=2053.03 ms  mel=4.60 ms  encode=665.77 ms  decode=70.74 ms
+r1 base jfk30.wav warm_median_s=1.377 encoder_ms=583.12 windows=2 step_ms=2.15 step_device_ms=1.96 step_host_ms=0.18 steps=76
+r1 sgm16 jfk30.wav warm_median_s=1.405 encoder_ms=596.07 windows=2 step_ms=2.14 step_device_ms=1.96 step_host_ms=0.18 steps=76
+r1 sgm16w jfk30.wav warm_median_s=1.419 encoder_ms=603.11 windows=2 step_ms=2.15 step_device_ms=1.97 step_host_ms=0.18 steps=76
+r1 sgn16 jfk30.wav warm_median_s=1.396 encoder_ms=591.55 windows=2 step_ms=2.17 step_device_ms=1.99 step_host_ms=0.18 steps=76
+r1 t6464 jfk30.wav warm_median_s=1.391 encoder_ms=589.15 windows=2 step_ms=2.15 step_device_ms=1.96 step_host_ms=0.19 steps=76
+r1 db1 jfk30.wav warm_median_s=1.376 encoder_ms=581.92 windows=2 step_ms=2.15 step_device_ms=1.97 step_host_ms=0.18 steps=76
+r1 nosplit jfk30.wav warm_median_s=1.440 encoder_ms=582.97 windows=2 step_ms=2.92 step_device_ms=2.74 step_host_ms=0.18 steps=76
+r1 mvfam10 jfk30.wav warm_median_s=1.374 encoder_ms=583.02 windows=2 step_ms=2.19 step_device_ms=1.94 step_host_ms=0.24 steps=76
+r1 hostmel jfk30.wav warm_median_s=1.398 encoder_ms=582.80 windows=2 step_ms=2.16 step_device_ms=1.98 step_host_ms=0.18 steps=76
+r1 transcribe.cpp jfk30.wav realtime:   20x (1513.5 ms for 30.0 s) timings: load=69.57 ms  mel=4.62 ms  encode=664.92 ms  decode=844.01 ms
+r2 base jfk.wav warm_median_s=0.666 encoder_ms=582.97 windows=1 step_ms=2.14 step_device_ms=1.96 step_host_ms=0.17 steps=28
+r2 sgm16 jfk.wav warm_median_s=0.681 encoder_ms=596.41 windows=1 step_ms=2.16 step_device_ms=1.97 step_host_ms=0.19 steps=28
+r2 sgm16w jfk.wav warm_median_s=0.688 encoder_ms=603.63 windows=1 step_ms=2.15 step_device_ms=1.97 step_host_ms=0.18 steps=28
+r2 sgn16 jfk.wav warm_median_s=0.676 encoder_ms=591.37 windows=1 step_ms=2.15 step_device_ms=1.97 step_host_ms=0.18 steps=28
+r2 t6464 jfk.wav warm_median_s=0.674 encoder_ms=589.46 windows=1 step_ms=2.16 step_device_ms=1.97 step_host_ms=0.19 steps=28
+r2 db1 jfk.wav warm_median_s=0.666 encoder_ms=582.10 windows=1 step_ms=2.15 step_device_ms=1.97 step_host_ms=0.18 steps=28
+r2 nosplit jfk.wav warm_median_s=0.690 encoder_ms=582.89 windows=1 step_ms=2.93 step_device_ms=2.75 step_host_ms=0.18 steps=28
+r2 mvfam10 jfk.wav warm_median_s=0.665 encoder_ms=582.81 windows=1 step_ms=2.10 step_device_ms=1.92 step_host_ms=0.18 steps=28
+r2 hostmel jfk.wav warm_median_s=0.683 encoder_ms=583.04 windows=1 step_ms=2.15 step_device_ms=1.97 step_host_ms=0.18 steps=28
+r2 transcribe.cpp jfk.wav realtime:   15x (741.7 ms for 11.0 s) timings: load=70.00 ms  mel=4.63 ms  encode=666.15 ms  decode=70.94 ms
+r2 base jfk30.wav warm_median_s=1.378 encoder_ms=582.97 windows=2 step_ms=2.15 step_device_ms=1.98 step_host_ms=0.17 steps=76
+r2 sgm16 jfk30.wav warm_median_s=1.407 encoder_ms=596.83 windows=2 step_ms=2.15 step_device_ms=1.97 step_host_ms=0.17 steps=76
+r2 sgm16w jfk30.wav warm_median_s=1.421 encoder_ms=603.75 windows=2 step_ms=2.15 step_device_ms=1.98 step_host_ms=0.17 steps=76
+r2 sgn16 jfk30.wav warm_median_s=1.397 encoder_ms=591.50 windows=2 step_ms=2.19 step_device_ms=2.01 step_host_ms=0.18 steps=76
+r2 t6464 jfk30.wav warm_median_s=1.393 encoder_ms=589.36 windows=2 step_ms=2.17 step_device_ms=1.99 step_host_ms=0.18 steps=76
+r2 db1 jfk30.wav warm_median_s=1.378 encoder_ms=582.15 windows=2 step_ms=2.17 step_device_ms=1.99 step_host_ms=0.18 steps=76
+r2 nosplit jfk30.wav warm_median_s=1.441 encoder_ms=583.10 windows=2 step_ms=2.95 step_device_ms=2.77 step_host_ms=0.18 steps=76
+r2 mvfam10 jfk30.wav warm_median_s=1.376 encoder_ms=582.92 windows=2 step_ms=2.12 step_device_ms=1.94 step_host_ms=0.18 steps=76
+r2 hostmel jfk30.wav warm_median_s=1.401 encoder_ms=582.98 windows=2 step_ms=2.18 step_device_ms=2.00 step_host_ms=0.18 steps=76
+r2 transcribe.cpp jfk30.wav realtime:   20x (1514.7 ms for 30.0 s) timings: load=70.34 ms  mel=4.62 ms  encode=665.21 ms  decode=844.87 ms
+--- best round per cell (warm median s)
+base jfk.wav 0.666
+db1 jfk.wav 0.666
+hostmel jfk.wav 0.683
+mvfam10 jfk.wav 0.665
+nosplit jfk.wav 0.690
+sgm16 jfk.wav 0.679
+sgm16w jfk.wav 0.688
+sgn16 jfk.wav 0.676
+t6464 jfk.wav 0.673
+base jfk30.wav 1.377
+db1 jfk30.wav 1.376
+hostmel jfk30.wav 1.398
+mvfam10 jfk30.wav 1.374
+nosplit jfk30.wav 1.440
+sgm16 jfk30.wav 1.405
+sgm16w jfk30.wav 1.419
+sgn16 jfk30.wav 1.396
+t6464 jfk30.wav 1.391
+13:32  up 20:42, 1 user, load averages: 0.73 2.58 4.67

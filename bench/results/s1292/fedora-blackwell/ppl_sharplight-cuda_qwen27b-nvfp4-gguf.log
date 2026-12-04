@@ -4,4 +4,5 @@ sequence 1: 1023 tokens, mean NLL 2.01353, PPL 7.4897
 sequence 2: 1023 tokens, mean NLL 1.92220, PPL 6.8360
 sequence 3: 1023 tokens, mean NLL 1.83502, PPL 6.2652
 4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 4092 predictions, mean NLL 1.85700, PPL 6.4045
+step ms (mean over sequences 2..4, by depth): 435.3; sum 435.3 ms
 argmax hash ed35d2ed95f2f440

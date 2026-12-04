@@ -99,6 +99,9 @@ public sealed class RuntimeOptionSet
     /// <summary><c>--audio-features</c>.</summary>
     public Option<string> AudioFeatures { get; } = OptionFactory.AudioFeatures();
 
+    /// <summary><c>--warm-up</c>.</summary>
+    public Option<string> WarmUp { get; } = OptionFactory.WarmUp();
+
     /// <summary><c>--expert-read-depth</c>.</summary>
     public Option<int?> ExpertReadDepth { get; } = OptionFactory.OptionalInteger("--expert-read-depth",
         "With --experts-on-disk: reads of experts in flight at most (default: the reader's own, 32 with io_uring or 8 threads, widened up to 64 "
@@ -125,6 +128,12 @@ public sealed class RuntimeOptionSet
         "With --cpu-offload on CUDA: decode steps give the GPU a fixed half of the routed experts they split between the CPU and the GPU, so greedy "
         + "output is the same from run to run (on), or the share follows the measured step times (off, default; fastest, but the logits move with "
         + "the timing).", "on", "off");
+
+    /// <summary><c>--batch-invariant</c>.</summary>
+    public Option<string> BatchInvariant { get; } = CreateChoice("--batch-invariant", "on|off",
+        "on: a serving step chooses its attention kernel per sequence instead of per step (CUDA), so a sequence's logits depend less on the "
+        + "requests beside it (matmul forms are not covered yet; single-row decode at long contexts is a few percent slower); off (default): "
+        + "the step's kernels follow the whole batch.", "on", "off");
 
     /// <summary><c>--split-experts</c>.</summary>
     public Option<string> SplitExperts { get; } = CreateChoice("--split-experts", "on|off",
@@ -182,10 +191,12 @@ public sealed class RuntimeOptionSet
         command.Options.Add(ExpertHostReserve);
         command.Options.Add(SplitExperts);
         command.Options.Add(ReproducibleDecode);
+        command.Options.Add(BatchInvariant);
         command.Options.Add(LoadTiming);
         command.Options.Add(WeightWarmup);
         command.Options.Add(FragmentationCheck);
         command.Options.Add(AudioFeatures);
+        command.Options.Add(WarmUp);
         command.Options.Add(SegmentTiming);
         command.Options.Add(Toggles);
     }
@@ -249,7 +260,9 @@ public sealed class RuntimeOptionSet
             OnOff(parseResult.GetValue(WeightWarmup)),
             OnOff(parseResult.GetValue(FragmentationCheck)),
             OptionFactory.ParseAudioFeatures(parseResult.GetValue(AudioFeatures)),
-            OnOff(parseResult.GetValue(ReproducibleDecode)));
+            OnOff(parseResult.GetValue(ReproducibleDecode)),
+            OnOff(parseResult.GetValue(WarmUp)),
+            OnOff(parseResult.GetValue(BatchInvariant)));
     }
 
     private static bool? OnOff(string? value)

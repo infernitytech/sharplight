@@ -21,12 +21,19 @@
 // DCR_COR16=0 sums them in f32 (two parts at 8 x 256: 338 instead of 269 us on the RTX 4090). The lowering sets DCR_COR16=1 only on devices
 // with half-rate f32 accumulation (half_rate_f32_accumulation, GeForce): on the RTX PRO 6000 the f32 sums are faster (246 -> 231 us,
 // 1 x 2048: 412 -> 350 us; benchmarks section 358). SHARPLIGHT_DELTA_CHUNK_MACROS=DCR_COR16=0|1 overrides.
+// Per chunk (#1156, docs/benchmarks/1156.md): exp(G), exp(G_last - G) and exp(G_last) are computed once per block at staging time into
+// shared memory (DCR_EXPT, default 1; the ~100 expf per lane and chunk were on every warp's critical path: two parts 1 x 2048 389 -> 338
+// us on the RTX 4090). DCR_FUSED_SQ (default with two parts): S K^T and S Q^T in one pass over S's k blocks, splitting S once for both
+// and with twice the independent MMAs per warp (8 x 256 -4 %, 16 value heads -8 %; one part is 2-4 % slower so). DCR_EARLY (default
+// with one part): the next chunk's Q, Tb and P are staged behind a barrier after the P product, during the state update, and only K and
+// G at the end of the chunk (one part -3 ... -9 %; two parts +1 ... +3 %, the extra barrier costs more than the 64 KB of copies save).
 // STATE_FMT: a 16-bit state is widened on load and rounded to its format after every chunk (as delta_chunk_state). SNAPSHOT: the state
 // after the run's row k is also stored into state row `row` (the run's first chunk is shortened so that a chunk ends there).
 // Not served (they stay on delta_chunk_state): SSD, NO_DELTA, KV_REP / KV_SHARED, SEGS, DK other than 64 / 128.
 // Macros: HK HV DK DV VS0 VS1 SCALE PARTS SROWS CHUNK_MIN MULTI_SEQ SNAPSHOT STATE_FMT GROUPED_HEADS, DCR_WARPS (warps per block, 16 value
-// rows each), DCR_COR16. Grid: x = value heads, y = DV / (16 * DCR_WARPS), z = runs. Dynamic shared memory
-// (GraphLowerer.DeltaChunkRowsSharedBytes): PARTS planes of K and Q (64 x DK halves), of Tb and P (64 x 64), and G (64 floats).
+// rows each), DCR_COR16, DCR_EXPT, DCR_FUSED_SQ, DCR_EARLY. Grid: x = value heads, y = DV / (16 * DCR_WARPS), z = runs. Dynamic shared
+// memory (GraphLowerer.DeltaChunkRowsSharedBytes): PARTS planes of K and Q (64 x DK halves), of Tb and P (64 x 64), and 3 x 64 floats
+// (G, or with DCR_EXPT exp(G), exp(G_last - G) and exp(G_last)).
 #ifndef PARTS
 #define PARTS 1
 #endif
@@ -68,6 +75,12 @@
 #define DCR_THREADS (DCR_WARPS * 32)
 #define DCR_CH 64
 #define DCR_KB (DK / 16)
+#ifndef DCR_FUSED_SQ
+#define DCR_FUSED_SQ (PARTS == 2)
+#endif
+#ifndef DCR_EARLY
+#define DCR_EARLY (PARTS == 1)
+#endif
 #ifndef DCR_COR16
 #define DCR_COR16 1
 #endif
@@ -130,6 +143,9 @@ struct DcrParams
 #define DCR_OFF_T (2 * PARTS * DCR_KQ_PLANE)
 #define DCR_OFF_P (DCR_OFF_T + PARTS * DCR_TP_PLANE)
 #define DCR_OFF_G (DCR_OFF_P + PARTS * DCR_TP_PLANE)
+#ifndef DCR_EXPT
+#define DCR_EXPT 1
+#endif
 
 // f16 / bf16 conversions in PTX (NVRTC compiles these kernels without the fp16 headers); f32 -> 16 bits rounds to nearest even.
 __device__ __forceinline__ float dcr_h2f(unsigned short x)
@@ -351,21 +367,47 @@ __device__ __forceinline__ void dcr_stage(dcr_u32 plane, const unsigned short* s
 }
 
 // Stages chunk rows [row0, row0 + 64) of the head's K, Q, Tb and P planes and G (rows past nv repeat the last row's G).
-__device__ __forceinline__ void dcr_stage_chunk(const DcrParams& p, dcr_u32 sbase, float* sG, dcr_u32 h, dcr_u32 hk, dcr_u32 row0, dcr_u32 nv, dcr_u32 tid)
+// The Q, Tb and P planes of chunk rows [row0, row0 + 64).
+__device__ __forceinline__ void dcr_stage_qtp(const DcrParams& p, dcr_u32 sbase, dcr_u32 h, dcr_u32 hk, dcr_u32 row0, dcr_u32 tid)
 {
 #pragma unroll
     for (dcr_u32 part = 0; part < PARTS; part++)
     {
         // qk_off(part, which, row, hk) = ((part * 2 + which) * SROWS + row) * HK + hk) * DK; tp_off likewise with HV and 64.
-        dcr_stage(sbase + part * DCR_KQ_PLANE, p.qk + (((dcr_u64)(part * 2 + 1) * SROWS + row0) * HK + hk) * DK, (dcr_u64)HK * DK, DK, tid);
         dcr_stage(sbase + DCR_OFF_Q + part * DCR_KQ_PLANE, p.qk + (((dcr_u64)(part * 2) * SROWS + row0) * HK + hk) * DK, (dcr_u64)HK * DK, DK, tid);
         dcr_stage(sbase + DCR_OFF_T + part * DCR_TP_PLANE, p.tp + (((dcr_u64)(part * 2) * SROWS + row0) * HV + h) * DCR_CH, (dcr_u64)HV * DCR_CH, DCR_CH, tid);
         dcr_stage(sbase + DCR_OFF_P + part * DCR_TP_PLANE, p.tp + (((dcr_u64)(part * 2 + 1) * SROWS + row0) * HV + h) * DCR_CH, (dcr_u64)HV * DCR_CH, DCR_CH, tid);
     }
+}
+
+// Stages chunk rows [row0, row0 + 64) of the head's K planes and G (rows past nv repeat the last row's G), and with `qtp` its Q, Tb and P planes.
+__device__ __forceinline__ void dcr_stage_chunk(const DcrParams& p, dcr_u32 sbase, float* sG, dcr_u32 h, dcr_u32 hk, dcr_u32 row0, dcr_u32 nv, dcr_u32 tid, bool qtp = true)
+{
+#pragma unroll
+    for (dcr_u32 part = 0; part < PARTS; part++)
+    {
+        dcr_stage(sbase + part * DCR_KQ_PLANE, p.qk + (((dcr_u64)(part * 2 + 1) * SROWS + row0) * HK + hk) * DK, (dcr_u64)HK * DK, DK, tid);
+    }
+    if (qtp)
+    {
+        dcr_stage_qtp(p, sbase, h, hk, row0, tid);
+    }
     asm volatile("cp.async.commit_group;\n" ::);
     if (tid < DCR_CH)
     {
-        sG[tid] = p.gc[(dcr_u64)(row0 + min(tid, nv - 1)) * HV + h];
+        const float gt = p.gc[(dcr_u64)(row0 + min(tid, nv - 1)) * HV + h];
+#if DCR_EXPT
+        // exp(G) and exp(G_last - G) once per chunk for the whole block.
+        const float gl = p.gc[(dcr_u64)(row0 + nv - 1) * HV + h];
+        sG[tid] = expf(gt);
+        sG[DCR_CH + tid] = expf(gl - gt);
+        if (tid == 0)
+        {
+            sG[2 * DCR_CH] = expf(gl);
+        }
+#else
+        sG[tid] = gt;
+#endif
     }
 }
 
@@ -398,6 +440,46 @@ __device__ __forceinline__ void dcr_state_product(const float (&S)[DK / 8][4], c
             dcr_u32 bl[4];
             dcr_ldsm(DCR_KQ(sa, plane + DCR_KQ_PLANE, nb, kb), bl);
             dcr_cross(acc[2 * nb], acc[2 * nb + 1], ah, al, bh, bl);
+#endif
+        }
+    }
+}
+
+// accK[8] = S K^T and accQ[8] = S Q^T in one pass over S's k blocks (DCR_FUSED_SQ): S is split once per k block for both, and the
+// two products' MMAs are independent, so a warp has twice the MMA chains in flight.
+__device__ __forceinline__ void dcr_state_product2(const float (&S)[DK / 8][4], const DcrAddr& sa, float (&accK)[8][4], float (&accQ)[8][4])
+{
+#pragma unroll
+    for (int i = 0; i < 8; i++)
+    {
+#pragma unroll
+        for (int e = 0; e < 4; e++)
+        {
+            accK[i][e] = 0.0f;
+            accQ[i][e] = 0.0f;
+        }
+    }
+#pragma unroll
+    for (int kb = 0; kb < DCR_KB; kb++)
+    {
+        dcr_u32 ah[4], al[4];
+        dcr_afrag(S[2 * kb], S[2 * kb + 1], ah, al);
+#pragma unroll
+        for (int nb = 0; nb < 4; nb++)
+        {
+            dcr_u32 kh[4], qh[4];
+            dcr_ldsm(DCR_KQ(sa, 0, nb, kb), kh);
+            dcr_ldsm(DCR_KQ(sa, DCR_OFF_Q, nb, kb), qh);
+            dcr_mma(accK[2 * nb], ah, kh[0], kh[1]);
+            dcr_mma(accQ[2 * nb], ah, qh[0], qh[1]);
+            dcr_mma(accK[2 * nb + 1], ah, kh[2], kh[3]);
+            dcr_mma(accQ[2 * nb + 1], ah, qh[2], qh[3]);
+#if PARTS > 1
+            dcr_u32 kl[4], ql[4];
+            dcr_ldsm(DCR_KQ(sa, DCR_KQ_PLANE, nb, kb), kl);
+            dcr_ldsm(DCR_KQ(sa, DCR_OFF_Q + DCR_KQ_PLANE, nb, kb), ql);
+            dcr_cross(accK[2 * nb], accK[2 * nb + 1], ah, al, kh, kl);
+            dcr_cross(accQ[2 * nb], accQ[2 * nb + 1], ah, al, qh, ql);
 #endif
         }
     }
@@ -537,12 +619,28 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
             }
         }
 
+#if DCR_EXPT
+#define DCR_EXPG(t) sG[(t)]
+#define DCR_EXPLG(t) sG[DCR_CH + (t)]
+#define DCR_DECAY sG[2 * DCR_CH]
+#else
         const float gLast = sG[DCR_CH - 1];
+#define DCR_EXPG(t) expf(sG[(t)])
+#define DCR_EXPLG(t) expf(gLast - sG[(t)])
+#define DCR_DECAY expf(gLast)
+#endif
         // R^T = V^T - (S K^T) diag(exp(G)), zero past the chunk end; its A fragments.
         dcr_u32 ah[4][4], al[4][4];
+#if DCR_FUSED_SQ
+        float O[8][4];
+#endif
         {
             float acc[8][4];
+#if DCR_FUSED_SQ
+            dcr_state_product2(S, sa, acc, O);
+#else
             dcr_state_product(S, sa, 0, acc);
+#endif
 #pragma unroll
             for (int n8 = 0; n8 < 8; n8++)
             {
@@ -550,7 +648,7 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
                 for (int e = 0; e < 4; e++)
                 {
                     dcr_u32 t = n8 * 8 + 2 * c + (e & 1);
-                    W[n8][e] = t < nv ? W[n8][e] - expf(sG[t]) * acc[n8][e] : 0.0f;
+                    W[n8][e] = t < nv ? W[n8][e] - DCR_EXPG(t) * acc[n8][e] : 0.0f;
                 }
             }
 #pragma unroll
@@ -587,15 +685,17 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
 
         // O^T = SCALE (S Q^T) diag(exp(G)) + U^T P^T.
         {
+#if !DCR_FUSED_SQ
             float O[8][4];
             dcr_state_product(S, sa, DCR_OFF_Q, O);
+#endif
 #pragma unroll
             for (int n8 = 0; n8 < 8; n8++)
             {
 #pragma unroll
                 for (int e = 0; e < 4; e++)
                 {
-                    O[n8][e] *= (float)(SCALE) * expf(sG[n8 * 8 + 2 * c + (e & 1)]);
+                    O[n8][e] *= (float)(SCALE) * DCR_EXPG(n8 * 8 + 2 * c + (e & 1));
                 }
             }
 #pragma unroll
@@ -604,6 +704,14 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
                 dcr_afrag(U[2 * kb], U[2 * kb + 1], ah[kb], al[kb]);
             }
             dcr_tri_product(ah, al, sa, DCR_OFF_P, O);
+#if DCR_EARLY
+            // Q, Tb and P are free once every warp is past this point: the next chunk's copies run during the state update.
+            __syncthreads();
+            if (more)
+            {
+                dcr_stage_qtp(p, sbase, h, hk, first + c1, tid);
+            }
+#endif
 #if O16_MIN
             if (O16_ALL || p.T >= O16_MIN)
             {
@@ -654,12 +762,12 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
 #pragma unroll
             for (int e = 0; e < 4; e++)
             {
-                u0[e] = U[2 * kb][e] * expf(gLast - sG[2 * kb * 8 + 2 * c + (e & 1)]);
-                u1[e] = U[2 * kb + 1][e] * expf(gLast - sG[(2 * kb + 1) * 8 + 2 * c + (e & 1)]);
+                u0[e] = U[2 * kb][e] * DCR_EXPLG(2 * kb * 8 + 2 * c + (e & 1));
+                u1[e] = U[2 * kb + 1][e] * DCR_EXPLG((2 * kb + 1) * 8 + 2 * c + (e & 1));
             }
             dcr_afrag(u0, u1, ah[kb], al[kb]);
         }
-        const float decay = expf(gLast);
+        const float decay = DCR_DECAY;
 #pragma unroll
         for (int nb = 0; nb < DCR_KB; nb++)
         {
@@ -695,7 +803,7 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
         __syncthreads();
         if (more)
         {
-            dcr_stage_chunk(p, sbase, sG, h, hk, first + c1, min(n, c1 + DCR_CH) - c1, tid);
+            dcr_stage_chunk(p, sbase, sG, h, hk, first + c1, min(n, c1 + DCR_CH) - c1, tid, !DCR_EARLY);
         }
 #if SNAPSHOT
         if (c1 == snapK)

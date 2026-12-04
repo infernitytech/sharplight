@@ -1,4 +1,3 @@
-using Sharplight.Imaging;
 using Sharplight.Vision;
 
 namespace Sharplight.Studio.Services.Imaging;
@@ -51,7 +50,7 @@ internal static class SemanticOverlay
                 alpha[i] = (byte)Math.Clamp((matte[i] * 255f) + 0.5f, 0, 255);
             }
 
-            return PngCodec.EncodeRgba(image, alpha, System.IO.Compression.CompressionLevel.Fastest);
+            return ImageFiles.ToPng(image, alpha);
         }
 
         var rgb = image.Rgb.ToArray();

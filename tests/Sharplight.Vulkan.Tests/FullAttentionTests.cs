@@ -153,6 +153,33 @@ public sealed class FullAttentionTests
     }
 
     /// <summary>
+    /// Cross attention over f16 K / V (an encoder-decoder's cached cross-attention states, #1419) reads the f16 rows in place, without an f32
+    /// copy: the split-key decode form for few rows and the flash kernels for more, every row count in one compiled graph.
+    /// </summary>
+    [Theory]
+    [InlineData(368, 8, 128, false)]
+    [InlineData(1500, 20, 64, false)]
+    [InlineData(37, 4, 64, true)]
+    public void CrossAttentionOverF16Rows(int keys, int heads, int d, bool reduced)
+    {
+        var tg = new TG();
+        var q = tg.InF("q", TG.T, heads, d);
+        var k = tg.RandW("k", DataType.F16, 2f, keys, heads, d);
+        var v = tg.RandW("v", DataType.F16, 1f, keys, heads, d);
+        tg.B.Output("o", tg.B.Emit1("Attention", [q, k, v], Attributes.From(("scale", 1f / MathF.Sqrt(d)), ("causal", false))));
+        var steps = new[] { 1, 3, 4, 5, 9, 40 }.Select((t, i) => new Step(t, 0, (q, Rnd.F((long)t * heads * d, 30 + i, 2f)))).ToList();
+        double tol = reduced ? 2e-2 : 5e-3;
+        ICompiledSegment? segment = null;
+        Diff.Check("Attention.cross.f16", tg.B.Build(), steps, atol: tol, rtol: tol, allowReducedPrecision: reduced,
+            what: $"keys={keys} H={heads} D={d} reduced={reduced}", inspect: m => segment = m.Segments[0]);
+        if (segment is not null && ConvChannelsLastTests.LaunchLabels(segment) is { } labels)
+        {
+            var copies = labels.Where(l => l.Contains("dense_f32:attn-", StringComparison.Ordinal)).ToList();
+            Assert.True(copies.Count == 0, $"f32 copies of the f16 K / V: {string.Join("; ", copies)}");
+        }
+    }
+
+    /// <summary>
     /// An Attention graph over <paramref name="batch"/> sequences of <paramref name="rows"/> queries and <paramref name="keys"/> keys;
     /// mask 1 = one bias per key row (every third key masked), 2 = a per-query [rows, keys] mask (batch 1); <paramref name="positionBiasRange"/> &gt; 0 adds a
     /// relative position bias over the distances ±range (self-attention, batch 1).

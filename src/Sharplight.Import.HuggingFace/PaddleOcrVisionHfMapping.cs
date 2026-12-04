@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -122,7 +123,7 @@ internal static partial class PaddleOcrVisionHfMapping
         {
             // The patch convolution kernel [hidden, C, p, p] flattened to the canonical [hidden, C·p·p].
             var flat = new Shape(w.Shape[0].Fixed, w.Shape.Elements() / w.Shape[0].Fixed);
-            return HfTransforms.Plain(w, "vision.patch_embed.weight").As("vision.patch_embed.weight", flat);
+            return WeightTransforms.Plain(w, "vision.patch_embed.weight").As("vision.patch_embed.weight", flat);
         }
 
         if (s_global.TryGetValue(name, out var globalName))
@@ -135,5 +136,5 @@ internal static partial class PaddleOcrVisionHfMapping
     }
 
     /// <summary>Norm weights and biases (vectors) are held as f32; matrices stay in their stored type.</summary>
-    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? HfTransforms.ToF32(w, name) : HfTransforms.Plain(w, name);
+    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? WeightValues.ToF32(w, name) : WeightTransforms.Plain(w, name);
 }

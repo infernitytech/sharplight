@@ -12,6 +12,12 @@ internal sealed class FakeRecognizer : ISpeechRecognizer
 
     public int SampleRate => 16000;
 
+    /// <summary>The languages the fake reports (empty: none listed, as by default).</summary>
+    public IReadOnlyList<string> SupportedLanguages { get; set; } = [];
+
+    /// <summary>Whether the fake reports that it detects the language (with several <see cref="SupportedLanguages"/> and false it requires one, like Canary).</summary>
+    public bool CanDetectLanguage { get; set; }
+
     /// <summary>The segments every request streams.</summary>
     public List<TranscriptionSegment> Script { get; } =
     [

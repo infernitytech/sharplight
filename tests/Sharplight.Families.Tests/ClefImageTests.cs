@@ -130,7 +130,7 @@ public class ClefImageTests
         var text = scorer.Encode(segments, parseSpecial: false);
         using var vision = Sharplight.Embeddings.VisualDocumentEmbedderClient.CompileVision(model);
         var preprocessed = images.Select(vision.Preprocess).ToList();
-        var assembled = scorer.Assemble(text, preprocessed, i => vision.Encode(preprocessed[i]), vision.EmbeddingSize);
+        var assembled = scorer.Assemble(text, preprocessed, i => vision.EncodeToArray(preprocessed[i]), vision.EmbeddingSize);
         int imageRows = preprocessed.Sum(p => p.TokenCount);
         Assert.Equal(text.Tokens.Length - 2 + imageRows, assembled.Tokens.Length);
         Assert.Equal(imageRows, (int)assembled.Media!.Mask.Sum());

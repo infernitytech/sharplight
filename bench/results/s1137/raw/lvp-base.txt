@@ -1,0 +1,13 @@
+decoder: MultiSequenceDecoder, slots 4, vocab 128256, device sampling: False, KV paged 256 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 5 steps after 2 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | logits |
+|---|---|---|---|
+| 1 | 1034.9 | 197 / 164 | 501.38 / 601.34, 495.44; mean 599.94 ± 63.38 |
+| 4 | 4135.7 | 229 / 164 | 704.81 / 787.57, 693.72; mean 801.36 ± 75.74 |
+
+--- load lines
+glslang ld lines: 0
+device: vulkan:2 llvmpipe (LLVM 22.1.8, 256 bits) (Cpu, 64005 MiB)
+[load] lower segment 0: 1549 ms (646 launches, 194 buffers)
+[load] upload segment 0: 4693 ms, 1.31 GB
+[load] kernels and pipelines segment 0: waited 2160 ms for 83 kernels; slang CompileStatistics { Compiled = 83, CompileTime = 00:01:06.0735967 }; 83 pipelines, 3275 ms summed (0 from kernel binaries, 0 stored device code rejected)

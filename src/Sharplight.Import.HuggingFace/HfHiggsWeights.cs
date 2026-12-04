@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -98,18 +99,14 @@ internal static class HfHiggsWeights
             throw new NotSupportedException($"{name}: HIGGS tensors of shapes weight [{string.Join(", ", codes.Shape)}], scales [{string.Join(", ", scales.Shape)}], tables2 [{string.Join(", ", grid.Shape)}] are not a known layout.");
         }
 
-        var type = scales.DType switch
-        {
-            "F16" => DataType.F16,
-            "BF16" => DataType.BF16,
-            _ => throw new NotSupportedException($"{name}: HIGGS scales of dtype {scales.DType} are not supported (F16 or BF16)."),
-        };
+        var type = scales.Type is { } stored && (stored == DataType.F16 || stored == DataType.BF16) ? stored
+            : throw new NotSupportedException($"{name}: HIGGS scales of dtype {scales.DType} are not supported (F16 or BF16).");
         if (grid.DType != scales.DType)
         {
             throw new NotSupportedException($"{name}: HIGGS grid dtype {grid.DType} differs from the scales' {scales.DType}.");
         }
 
-        var values = HfTransforms.DecodeF32(grid.ToWeightInfo());
+        var values = WeightValues.ReadFloats(grid.ToWeightInfo());
         var decoder = new Decoder(codes, scales, values, type, tileP, hadamard, columns, columns / scales.Shape[1]);
         var converted = new WeightInfo
         {

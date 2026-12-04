@@ -18,5 +18,5 @@ internal sealed class FullDelta(WeightInfo difference) : LoraDelta
     public override string Kind => "full";
 
     /// <inheritdoc/>
-    public override float[] Compute() => DiffusionLoraPatch.Decode(difference);
+    public override float[] Compute() => WeightValues.ReadFloats(difference);
 }

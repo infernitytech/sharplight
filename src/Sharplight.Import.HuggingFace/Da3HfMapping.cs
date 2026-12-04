@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Sharplight.Imaging;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Vision;
 
@@ -114,17 +115,17 @@ internal sealed class Da3HfMapping : IHfArchitectureMapping
             switch (name)
             {
                 case "backbone.pretrained.cls_token":
-                    collector.Add(HfTransforms.ToF32(info, "backbone.cls_token", new Tensors.Shape(1, hidden)));
+                    collector.Add(WeightValues.ToF32(info, "backbone.cls_token", new Tensors.Shape(1, hidden)));
                     continue;
                 case "backbone.pretrained.camera_token":
                     // [1, 2, hidden]: the reference view's token (row 0) replaces the class token; the second is for the other views.
-                    collector.Add(HfTransforms.ToF32(info.As("backbone.camera_token", new Tensors.Shape(2, hidden)).RowSlice("backbone.camera_token", 0, 1), "backbone.camera_token"));
+                    collector.Add(WeightValues.ToF32(info.As("backbone.camera_token", new Tensors.Shape(2, hidden)).RowSlice("backbone.camera_token", 0, 1), "backbone.camera_token"));
                     continue;
                 case "backbone.pretrained.pos_embed":
                     collector.Add(PositionEmbedding(info, hidden, grid));
                     continue;
                 case "backbone.pretrained.patch_embed.proj.weight":
-                    collector.Add(HfTransforms.Plain(info, "backbone.patch_embed.weight").As("backbone.patch_embed.weight", new Tensors.Shape(info.Shape[0].Fixed, info.Shape.Elements() / info.Shape[0].Fixed)));
+                    collector.Add(WeightTransforms.Plain(info, "backbone.patch_embed.weight").As("backbone.patch_embed.weight", new Tensors.Shape(info.Shape[0].Fixed, info.Shape.Elements() / info.Shape[0].Fixed)));
                     continue;
             }
 
@@ -137,7 +138,7 @@ internal sealed class Da3HfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical));
+            collector.Add(info.Shape.Rank == 1 ? WeightTransforms.Plain(info, canonical) : info.As(canonical));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);
@@ -155,7 +156,7 @@ internal sealed class Da3HfMapping : IHfArchitectureMapping
 
         return WeightInfo.Derived("backbone.position_embedding.weight", Tensors.DataType.F32, new Tensors.Shape(1 + ((long)grid * grid), hidden), () =>
         {
-            var values = HfTransforms.DecodeF32(info);
+            var values = WeightValues.ReadFloats(info);
             double sourcePerTarget = TrainedGrid / (grid + 0.1);   // DINOv2 passes scale_factor = (grid + 0.1) / 37 to interpolate
             var patches = grid == TrainedGrid
                 ? values.AsSpan(hidden).ToArray()
@@ -163,7 +164,7 @@ internal sealed class Da3HfMapping : IHfArchitectureMapping
             var all = new float[hidden + patches.Length];
             values.AsSpan(0, hidden).CopyTo(all);
             patches.CopyTo(all.AsSpan(hidden));
-            return HfTransforms.EncodeF32(all);
+            return WeightValues.ToBytes(all);
         });
     }
 }

@@ -14,6 +14,31 @@ public interface ISpeechRecognizer : ITaskClient
     /// <summary>The sample rate the model consumes (e.g. 16000); audio at other rates is resampled.</summary>
     public int SampleRate { get; }
 
+    /// <summary>
+    /// The languages a request can name (<see cref="SpeechRecognitionOptions.Language"/>), as the model's own codes or locales; BCP-47 variants
+    /// and English names of them are accepted too (<see cref="SpeechLanguages.TryMatch"/>). Empty when the model takes no language (a request's
+    /// language is then only reported back).
+    /// </summary>
+    public IReadOnlyList<string> SupportedLanguages => [];
+
+    /// <summary>
+    /// Whether the model detects the spoken language when a request names none. A model that cannot, but supports several languages
+    /// (<see cref="RequiresLanguage"/>: Canary, Cohere Transcribe), fails such a request instead of assuming one.
+    /// </summary>
+    public bool CanDetectLanguage => false;
+
+    /// <summary>
+    /// Whether a request must name its language (<see cref="SpeechRecognitionOptions.Language"/>) unless it translates into English: the model
+    /// cannot detect it and supports more than one (<see cref="SpeechLanguages.Resolve"/>).
+    /// </summary>
+    public bool RequiresLanguage => !CanDetectLanguage && SupportedLanguages.Count > 1;
+
+    /// <summary>
+    /// Whether the model translates into English (<see cref="SpeechRecognitionOptions.Translate"/>): Whisper-style models with a translate task
+    /// token, Canary. A request that asks a model without it to translate fails with <see cref="NotSupportedException"/>.
+    /// </summary>
+    public bool CanTranslate => false;
+
     /// <summary>Recognizes a whole recording.</summary>
     /// <param name="audio">The audio, any rate and channel count.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
@@ -41,4 +66,11 @@ public interface ISpeechRecognizer : ITaskClient
     public IAsyncEnumerable<SpeechRecognitionUpdate> TranscribeLiveAsync(IAsyncEnumerable<AudioBuffer> audio, SpeechRecognitionOptions? options = null,
         CancellationToken cancellationToken = default)
         => LiveTranscription.ReDecodeAsync(this, audio, options, cancellationToken);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The default transcribes one second of silence with the default options (<see cref="SpeechRecognizerWarmUp"/>), which compiles every
+    /// graph a request runs (front end, encoder, decoder) and runs the host code paths once.
+    /// </remarks>
+    Task ITaskClient.PrepareAsync(CancellationToken cancellationToken) => SpeechRecognizerWarmUp.RunAsync(this, cancellationToken);
 }

@@ -17,8 +17,9 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The row-ranged f16 activation copies (<c>f16_range_scale</c> in common.slang) handed to the GEMMs, with the byte offset of
     /// their per-row scale words (the GEMMs' <c>X_RS</c> macro). A norm's output is bounded (at most √K times its largest
-    /// weight), so the norm-written copies are plain f16 rows; every other value can exceed f16's range (a gated FFN's product,
-    /// e.g. 1.5e5 in Qwen3-TTS's code predictor), and its copy scales the rows that reach 2^15 by a power of two.
+    /// weight), so the norm-written copies of it are plain f16 rows; every other value can exceed f16's range (a gated FFN's product,
+    /// e.g. 1.5e5 in Qwen3-TTS's code predictor; a gated norm's norm · silu(z), #1147), and its copy scales the rows that reach 2^15
+    /// by a power of two.
     /// </summary>
     private readonly Dictionary<TensorRef, long> _rangeScales = new(ReferenceEqualityComparer.Instance);
 
@@ -202,9 +203,18 @@ internal sealed partial class GraphLowerer
     /// <see cref="NormCopyPrefillMinRows"/> rows where every reader is an f16 tensor-core GEMM, or one of them and the rest fp8 GEMMs
     /// (<see cref="MixedPrefillReaders"/>; <paramref name="prefill"/> gets
     /// those values). Needs f16 tensor-core matrices; <c>SHARPLIGHT_NORM_HALF_COPY=0</c> disables it.
+    /// <para>
+    /// #1147: the readers may take <c>group</c> consecutive norm rows as one row of theirs through reshapes (the per-head gated norm before
+    /// a gated DeltaNet layer's output projection, <c>SHARPLIGHT_NORM_GROUPED_COPY</c>): the copy is then laid out in the readers' rows
+    /// (the same bytes) and written from the prefill rows on only. A value the norm does not bound (an output of elementwise work after
+    /// the norm, e.g. the gated product norm · silu(z)) gets a row-ranged copy (<c>SHARPLIGHT_F16_RANGE</c>), also from the prefill rows on
+    /// only: the norm writes it unscaled and flags the reader rows reaching 2^15 (<see cref="RowNormKernelSource.RangedHalfOutputs"/>),
+    /// and the fixup after the norm (<paramref name="ranged"/>, see <see cref="EmitRangeFixup(string, Node[], TensorRef, TensorRef, TensorRef, long, Func{Bindings, long}, KernelArg, Func{Bindings, bool}, bool)"/>)
+    /// completes those rows. Its flags are an output of the norm (<c>Flags</c>, an index of <paramref name="pass2Outputs"/>).
+    /// </para>
     /// </summary>
     private void AddHalfCopyOutputs(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs,
-        Dictionary<int, string> guards, List<Value> prefill)
+        Dictionary<int, string> guards, List<Value> prefill, List<RangedNormCopy> ranged)
     {
         if (values is null || !DiagnosticSwitches.NormHalfCopy || !NormCopyDevice)
         {
@@ -226,19 +236,35 @@ internal sealed partial class GraphLowerer
                 continue;
             }
 
-            bool small = minRows <= maxRows;
+            long elements = y.Shape.Aggregate(1L, (a, d) => a * d);
             var prefillCode = PrefillCopyCode(value, k);
             bool large = prefillCode?.Code == ActivationCode.F16 || MixedPrefillReaders(value, k);
             long prefillMax = prefillCode is { Code: ActivationCode.F16 } single ? single.MaxRows : long.MaxValue;
-            if (!small && !large)
+            long readerK = k;
+            if (!large && DiagnosticSwitches.NormGroupedCopy && PrefillCopyCode(value, k, throughReshapes: true) is { Code: ActivationCode.F16 } grouped
+                && grouped.ReaderK != k && y.Shape.Length > 0 && (elements / y.Shape[0]) % grouped.ReaderK == 0)
+            {
+                // Whole reader rows per leading index, so that the fixup's row count follows the step's.
+                large = true;
+                readerK = grouped.ReaderK;
+                prefillMax = grouped.MaxRows;
+            }
+
+            long group = readerK / k;
+            // Only the norm's own value is bounded (at most √K times its largest weight); outputs of elementwise work after it are not.
+            bool unbounded = DiagnosticSwitches.F16RangeGuard && pass2Outputs[i].Expr.Trim() != "nrm";
+            bool small = minRows <= maxRows && group == 1 && !unbounded;
+            // The ranged copies share one flags buffer (RangeFlags), which each fixup clears: at most one per norm launch.
+            if ((!small && !large) || (unbounded && ranged.Count > 0))
             {
                 continue;
             }
 
+            long readerRows = elements / readerK;
+            long[] shape = unbounded ? [readerRows + RangeScaleRows(readerRows, readerK), readerK] : [readerRows, readerK];
             var allocation = new object();
-            long elements = y.Shape.Aggregate(1L, (a, d) => a * d);
-            long offset = _alloc.Allocate(allocation, DataType.F16.ByteSize(elements));
-            var half = new TensorRef(_arena, offset, DataType.F16, y.Shape, TensorRef.DenseStrides(y.Shape), y.Symbol);
+            long offset = _alloc.Allocate(allocation, DataType.F16.ByteSize(shape[0] * shape[1]));
+            var half = new TensorRef(_arena, offset, DataType.F16, shape, TensorRef.DenseStrides(shape), y.Symbol);
             if (!_rootScratch.TryGetValue(value, out var list))
             {
                 _rootScratch[value] = list = [];
@@ -246,16 +272,36 @@ internal sealed partial class GraphLowerer
 
             list.Add(allocation);
             bool Written(long rows) => (small && rows >= minRows && rows <= maxRows) || (large && rows >= prefillRows && rows <= prefillMax);
-            _halfCopies[value] = (half, minRows, maxRows, large ? Written : null, null);
+            long? scales = unbounded ? readerRows * readerK * 2 : null;
+            _halfCopies[value] = (half, minRows, maxRows, large ? Written : null, scales);
+            if (scales is { } scaleOffset)
+            {
+                _rangeScales[half] = scaleOffset;
+            }
+
+            if (group > 1)
+            {
+                _copyRowGroups[value] = group;
+            }
+
+            // The guards count norm rows (group of them per reader row).
             string smallGuard = $"(p.rows >= {minRows}u && p.rows <= {maxRows}u)";
-            string largeGuard = prefillMax == long.MaxValue ? $"p.rows >= {prefillRows}u" : $"(p.rows >= {prefillRows}u && p.rows <= {prefillMax}u)";
+            string largeGuard = prefillMax == long.MaxValue ? $"p.rows >= {prefillRows * group}u" : $"(p.rows >= {prefillRows * group}u && p.rows <= {prefillMax * group}u)";
             guards[pass2Outputs.Count] = !large ? smallGuard : small ? $"{smallGuard} || {largeGuard}" : largeGuard;
             if (large && prefillMax != long.MaxValue)
             {
                 _prefillCopyMaxRows[value] = prefillMax;
             }
 
-            pass2Outputs.Add((half, pass2Outputs[i].Expr));
+            // The norm stores the copy in its own shape (the same dense bytes as the readers' rows).
+            pass2Outputs.Add((new TensorRef(_arena, offset, DataType.F16, y.Shape, TensorRef.DenseStrides(y.Shape), y.Symbol), pass2Outputs[i].Expr));
+            if (unbounded)
+            {
+                var flags = RangeFlags(readerRows);
+                ranged.Add(new RangedNormCopy(pass2Outputs.Count - 1, i, pass2Outputs.Count, group, readerK, half, flags, Written));
+                pass2Outputs.Add((flags, "0"));
+            }
+
             if (large)
             {
                 prefill.Add(value);
@@ -270,7 +316,9 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private (int Index, long Group)? AddFp8CopyOutput(IReadOnlyList<Value>? values, List<(TensorRef Ref, string Expr)> pass2Outputs, int count, List<Value> prefill)
     {
-        if (values is null || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32)
+        // Batch-invariant serving (#1472): the E4M3 rows come from quantize_fp8 at every row count, not from the norm's own coding
+        // from NormCopyPrefillMinRows rows.
+        if (values is null || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32 || BatchInvariantGemmForms)
         {
             return null;
         }
@@ -672,7 +720,7 @@ internal sealed partial class GraphLowerer
         return macros;
     }
 
-    /// <summary>Zero-initialized per-row flags of the producers of row-ranged copies (see <see cref="EmitRangeFixup"/>); every fixup leaves them zero.</summary>
+    /// <summary>Zero-initialized per-row flags of the producers of row-ranged copies (see <see cref="EmitRangeFixup(string, Node[], TensorRef, TensorRef, TensorRef, long, TensorRef, long, Func{Bindings, bool})"/>); every fixup leaves them zero.</summary>
     private BufferDecl? _rangeFlags;
 
     /// <summary>
@@ -698,12 +746,27 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private void EmitRangeFixup(string label, Node[] nodes, TensorRef y, TensorRef half, TensorRef flags, long k, TensorRef x, long rowsPerLead,
         Func<Bindings, bool> when)
+        => EmitRangeFixup(label, nodes, y, half, flags, k, b => Rows(b, x) * rowsPerLead, TokenArg(x, rowsPerLead), when, fromHalf: false);
+
+    /// <summary>
+    /// <see cref="EmitRangeFixup(string, Node[], TensorRef, TensorRef, TensorRef, long, TensorRef, long, Func{Bindings, bool})"/> for
+    /// <paramref name="rows"/> rows (kernel argument <paramref name="rowArg"/>); with <paramref name="fromHalf"/> the flagged rows are
+    /// scaled from their f16 values except those reaching 2^15, which come from y (a row norm's ranged copy, whose f32 rows may be left
+    /// out, see <see cref="RowNormKernelSource.RangedHalfOutputs"/>).
+    /// </summary>
+    private void EmitRangeFixup(string label, Node[] nodes, TensorRef y, TensorRef half, TensorRef flags, long k, Func<Bindings, long> rows, KernelArg rowArg,
+        Func<Bindings, bool> when, bool fromHalf)
     {
-        Func<Bindings, long> rows = b => Rows(b, x) * rowsPerLead;
-        var kernel = Lib("data.slang", "f16_range_fixup", Macros(("K", k), ("Y_RS", _rangeScales[half] + "ull")));
+        var macros = Macros(("K", k), ("Y_RS", _rangeScales[half] + "ull"));
+        if (fromHalf)
+        {
+            macros["FIXUP_FROM_HALF"] = "1";
+        }
+
+        var kernel = Lib("data.slang", "f16_range_fixup", macros);
         Emit($"{label} f16 range", nodes,
             [new KernelVariant(when, kernel, b => new Grid((uint)rows(b)))],
-            [Pointer(y), Pointer(half), Pointer(flags), TokenArg(x, rowsPerLead)],
+            [Pointer(y), Pointer(half), Pointer(flags), rowArg],
             [y, half, flags], [half, flags]);
     }
 

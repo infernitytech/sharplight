@@ -191,7 +191,7 @@ internal sealed class GrammarMatcher : IConstraintMatcher
 
     public bool Accept(int token)
     {
-        byte[] bytes = _constraint.Tokenizer.TokenBytes(token);
+        var bytes = _constraint.Tokenizer.TokenBytes(token);
         if (_state is not { } state)
         {
             _history.Add((null, _tail));
@@ -211,7 +211,7 @@ internal sealed class GrammarMatcher : IConstraintMatcher
     }
 
     /// <summary>Free phase: looks for the trigger across the token boundary and starts the grammar after it.</summary>
-    private void AcceptFree(byte[] bytes)
+    private void AcceptFree(ReadOnlySpan<byte> bytes)
     {
         var trigger = _trigger!;
         byte[] text = [.. _tail, .. bytes];

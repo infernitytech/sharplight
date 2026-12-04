@@ -214,8 +214,9 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
-    /// NeighborhoodAttention2D (#1280) compiles to MSL on the compile-only device: one kernel per (grid, kernel, dilation, head size), the window table a
-    /// buffer, nothing gathered (DiNAT's 11 x 11 window with dilation 1 and 3 on a 40 x 40 grid, heads of 32).
+    /// NeighborhoodAttention2D (#1280) compiles to MSL on the compile-only device: one kernel per (grid, kernel, dilation, head size), the window and tile
+    /// table a buffer, nothing gathered; the tiled form (#1152) stages its windows' keys and values in threadgroup memory (DiNAT's 11 x 11 window with
+    /// dilation 1 and 3 on a 40 x 40 grid, heads of 32).
     /// </summary>
     [Fact]
     public async Task ProfileDeviceCompilesNeighborhoodAttention()
@@ -225,7 +226,7 @@ public sealed class MetalCodeTests
 
         var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
             .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
-        Assert.Equal(2, sources.Count(source => source.Contains("exp(", StringComparison.Ordinal) && source.Contains("1600U", StringComparison.Ordinal)));
+        Assert.Equal(2, sources.Count(source => source.Contains("exp(", StringComparison.Ordinal) && source.Contains("threadgroup", StringComparison.Ordinal)));
     }
 
     private static void NeighborhoodWorkload(IComputeDevice device, CompilationArtifacts artifacts, CancellationToken cancellationToken)
@@ -289,6 +290,67 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
+    /// The fused split-K <c>gemm_sg</c> (#1436, splitk.slang <c>SPLITK_FINISH</c>: coherent partial stores, the last workgroup of each
+    /// tile reduces) against the partial launch + <c>splitk_reduce</c> it replaces (taken without <see cref="DeviceFeatures.CoherentDeviceMemory"/>):
+    /// bit-identical over repeated runs (same slice order), on the tensor-operation and the simdgroup-matrix forms, partial token and
+    /// column tiles included. The tensor-operation form fuses only with <c>SHARPLIGHT_GEMM_SG_SPLITK_FUSED=1</c> (slower there, so off by
+    /// default; the switch is read once per process), so its cases skip without it.
+    /// </summary>
+    [Theory]
+    [InlineData(70, true)]
+    [InlineData(70, false)]
+    [InlineData(100, true)]
+    [InlineData(100, false)]
+    public void FusedSplitKSmallMatrixGemmIsBitIdenticalToTheReductionLaunch(int rows, bool tensorOps)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.CoherentDeviceMemory), "The device has no coherent device memory (macOS 15+).");
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.MatrixF16Small), "The device has no simdgroup matrices.");
+        Assert.SkipWhen(tensorOps && !info.Features.Contains(DeviceFeatures.MatrixTensorOps), "The device has no Metal 4 tensor operations on matrix units.");
+        Assert.SkipWhen(tensorOps && Sharplight.Shaders.DiagnosticSwitches.SmallMatrixSplitKFused is not true,
+            "The tensor-operation gemm_sg fuses its split-K reduction only with SHARPLIGHT_GEMM_SG_SPLITK_FUSED=1.");
+        Assert.SkipWhen(Sharplight.Shaders.DiagnosticSwitches.SmallMatrixSplitKFused is false, "SHARPLIGHT_GEMM_SG_SPLITK_FUSED=0 keeps the reduction launch.");
+
+        DeviceOptions Options(bool coherent)
+        {
+            var options = new DeviceOptions();
+            if (!tensorOps)
+            {
+                options.DisabledFeatures.Add(DeviceFeatures.MatrixTensorOps);
+            }
+
+            if (!coherent)
+            {
+                options.DisabledFeatures.Add(DeviceFeatures.CoherentDeviceMemory);
+            }
+
+            return options;
+        }
+
+        var expected = RunMatMuls(provider.OpenDevice(info, Options(false)), rows, 4096, out var expectedSources);
+        Assert.Contains(expectedSources, source => source.Contains("splitk_reduce", StringComparison.Ordinal));
+        for (int run = 0; run < 3; run++)
+        {
+            var actual = RunMatMuls(provider.OpenDevice(info, Options(true)), rows, 4096, out var actualSources);
+            Assert.DoesNotContain(actualSources, source => source.Contains("splitk_reduce", StringComparison.Ordinal));
+            Assert.Contains(actualSources, source => source.Contains("gemm_sg", StringComparison.Ordinal) && source.Contains("coherent(device)", StringComparison.Ordinal));
+            foreach (var name in expected.Keys)
+            {
+                float[] e = expected[name], a = actual[name];
+                Assert.Equal(e.Length, a.Length);
+                for (int i = 0; i < e.Length; i++)
+                {
+                    Assert.True(BitConverter.SingleToInt32Bits(e[i]) == BitConverter.SingleToInt32Bits(a[i]),
+                        $"run {run}, {name}[{i}] (row {i / (e.Length / rows)}): {a[i]} vs {e[i]}");
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// The grouped expert GEMM's tensor-op form (<c>moe_gemm_cm</c> <c>MOE_TM</c>, #855): matmul2d products and a store that scatters
     /// each element to its item row by its tile coordinates, against the 8x8 simdgroup-matrix form, on both item tiles (32 and 64), for
     /// expert widths that are and are not multiples of the 128-row tile and partial item tiles.
@@ -324,7 +386,8 @@ public sealed class MetalCodeTests
     /// <summary>
     /// A routed-expert block on the grouped expert GEMM's tensor-op form (#1141): gate and up (separate matrices, or the two halves of one
     /// fused matrix) run as one dual <c>moe_gemm_cm</c> launch that stores SiLU(gate)·up, and the down projection stores its product times
-    /// the router weight; against the simdgroup-matrix form, which runs gate and up as two GEMMs and the activation on its own. 300 tokens
+    /// the router weight; against the simdgroup-matrix form, which runs gate and up as two GEMMs and the activation on its own. The dual
+    /// launch stores SiLU(gate)·up as the down projection's expert-sorted f16 rows (#1423), so the down projection skips its gather. 300 tokens
     /// (600 items over 8 experts) take the 64-item tiles, 60 tokens the 32-item ones; the 160-wide gate / up experts end in a partial 64-column tile of the dual form.
     /// </summary>
     [Theory]
@@ -352,6 +415,9 @@ public sealed class MetalCodeTests
         // The down projection's epilogue store (by tile coordinates) without the dual step.
         Assert.Contains(actualSources, source => source.Contains("moe_gemm_cm", StringComparison.Ordinal) && Calls(source, "sl_moe_tm_coord")
                                                  && !Calls(source, "sl_moe_tm_step2"));
+        // The dual launch's sorted f16 store (MOE_Y16, #1423): the down projection reads the expert-sorted rows it writes.
+        Assert.Contains(actualSources, source => source.Contains("moe_gemm_cm", StringComparison.Ordinal) && Calls(source, "sl_moe_tm_step2")
+                                                 && source.Contains("y16", StringComparison.Ordinal));
         Assert.Equal(expected.Length, actual.Length);
         double scale = Math.Sqrt(expected.Average(v => (double)v * v));
         Assert.True(scale > 0.01, $"rms {scale}");
@@ -963,7 +1029,7 @@ public sealed class MetalCodeTests
 
     /// <summary>
     /// The single-row matvec layout is chosen per Apple GPU family (#1051, #1104, <see cref="MetalMatvecTuning"/>): family 10 (M5 / M6, measured
-    /// on the M6) takes Q4_0 half-block steps, NVFP4 sub-block steps (#1311) and 8 SIMD-groups per row from K = 2048, family 7 (M1, measured
+    /// on the M6) takes Q4_0 half-block steps, NVFP4 sub-block steps (#1311), IQ2 / IQ3 sub-block steps (#1298) and 8 SIMD-groups per row from K = 2048, family 7 (M1, measured
     /// on an M1 Pro) llama.cpp's rows-per-SIMD-group <c>matvec_nr</c> for every format, families 8-9 keep the layout of before until measured. So the known profiles'
     /// single-row matvec kernels of a Q4_0 [3840 → 2048] matmul differ between apple7, apple9 and apple10, and only apple7 compiles
     /// <c>matvec_nr</c>, in plain and row-invariant compiles alike.
@@ -980,10 +1046,12 @@ public sealed class MetalCodeTests
         Assert.Equal(2, m1.RowsPerSubgroupSubgroups);
         Assert.False(m1.Q4HalfSteps);
         Assert.False(m1.Fp4SubBlockSteps);
+        Assert.False(m1.GridSubBlockSteps);
         Assert.Null(m1.SplitKSubgroups);
         var m6 = MetalMatvecTuning.FamilyDefault(10);
         Assert.True(m6.Q4HalfSteps);
         Assert.True(m6.Fp4SubBlockSteps);
+        Assert.True(m6.GridSubBlockSteps);
         Assert.Equal(8, m6.SplitKSubgroups);
         Assert.Equal(2048, m6.SplitKSubgroupsMinK);
         Assert.Empty(m6.RowsPerSubgroupFormats);
@@ -1843,6 +1911,41 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>The profile of an Apple GPU as the provider reports it.</summary>
+    /// <summary>
+    /// #1147: on tensor-operation devices (M5 / M6) the per-head gated RmsNorm before a bf16 output projection writes the GEMM's row-ranged
+    /// f16 copy at prefill sizes (an atomic max on the reader row's flag) and <c>f16_range_fixup</c> (<c>FIXUP_FROM_HALF</c>) follows it: both
+    /// compile to MSL.
+    /// </summary>
+    [Fact]
+    public async Task ProfileDeviceCompilesTheGatedNormRangedCopy()
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(true, tensorOps: true), GatedNormWorkload), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal))
+            .Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
+        Assert.Contains(sources, source => source.Contains("f16_range_fixup", StringComparison.Ordinal));
+        Assert.Contains(sources, source => source.Contains("atomic_fetch_max", StringComparison.Ordinal));
+    }
+
+    private static void GatedNormWorkload(IComputeDevice device, CompilationArtifacts artifacts, CancellationToken cancellationToken)
+    {
+        const int Heads = 4, HeadDim = 128;
+        var tg = new TG("metal-gated-norm");
+        var b = tg.B;
+        var x = tg.InF("x", TG.T, Heads * HeadDim);
+        var z = tg.InF("z", TG.T, Heads * HeadDim);
+        var normed = b.RmsNorm(b.Reshape(x, 0, Heads, HeadDim), tg.RandW("nw", DataType.F32, 1f, HeadDim), 1e-6f);
+        var gated = b.Mul(normed, b.Silu(b.Reshape(z, 0, Heads, HeadDim)));
+        b.Output("y", b.MatMul(b.Reshape(gated, 0, (long)Heads * HeadDim), tg.RandW("wo", DataType.BF16, 0.05f, 256, Heads * HeadDim)));
+        using var model = CompiledModel.Compile(b.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 256, ContextLength = 256, CacheFor = artifacts.For, MatrixPrecision = MatrixPrecision.Reduced },
+            DeviceReserveBytes = 0,
+        });
+    }
+
     private static DeviceProfile Profile(bool simdgroupMatrix, bool tensorOps = false, bool coherentDeviceMemory = false) => new()
     {
         Provider = "metal",

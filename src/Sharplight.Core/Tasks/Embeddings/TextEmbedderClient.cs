@@ -96,6 +96,13 @@ internal sealed class TextEmbedderClient : ITextEmbedder
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
 
+    /// <inheritdoc/>
+    /// <remarks>Embeds one short text (#1468): the first run of the embed graph (CPU weight pages, host code paths, GPU pipelines) happens at load.</remarks>
+    public async Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        using var warmUp = await EmbedAsync(["warm-up"], null, cancellationToken).ConfigureAwait(false);
+    }
+
     public ITokenizer Tokenizer => _tokenizer;
 
     /// <summary>
@@ -161,7 +168,35 @@ internal sealed class TextEmbedderClient : ITextEmbedder
         ArgumentNullException.ThrowIfNull(texts);
         cancellationToken.ThrowIfCancellationRequested();
         options ??= new TextEmbeddingOptions();
-        return BackgroundCompute.RunAsync(_gate, () => EmbedSequences([.. texts.Select(t => Tokenize(t, options))], options), cancellationToken);
+        var seqs = TokenizeAll(texts, options);
+        return BackgroundCompute.RunAsync(_gate, () => EmbedSequences(seqs, options), cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Each forward pass reads its output rows straight into <paramref name="destination"/> (a <see cref="TextEmbeddingOptions.Dimensions"/> cut goes through one pooled scratch block).</remarks>
+    public Task<IReadOnlyList<int>> EmbedIntoAsync(IReadOnlyList<string> texts, Memory<float> destination, TextEmbeddingOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(texts);
+        cancellationToken.ThrowIfCancellationRequested();
+        options ??= new TextEmbeddingOptions();
+        int dims = OutputDimensions(options);
+        if (_pooling == "none")
+        {
+            throw new NotSupportedException("The model emits one vector per token (pooling \"none\"); use EmbedAsync.");
+        }
+
+        if (destination.Length != (long)texts.Count * dims)
+        {
+            throw new ArgumentException($"The destination holds {destination.Length} floats; {texts.Count} vectors of {dims} take {(long)texts.Count * dims}.", nameof(destination));
+        }
+
+        var seqs = TokenizeAll(texts, options);
+        return BackgroundCompute.RunAsync<IReadOnlyList<int>>(_gate, () =>
+        {
+            EmbedSequencesInto(seqs, dims, destination.Span);
+            return TokenCounts(seqs);
+        }, cancellationToken);
     }
 
     public Task<TextEmbeddingResult> EmbedTokensAsync(IReadOnlyList<IReadOnlyList<int>> tokens, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
@@ -169,7 +204,7 @@ internal sealed class TextEmbedderClient : ITextEmbedder
         ArgumentNullException.ThrowIfNull(tokens);
         cancellationToken.ThrowIfCancellationRequested();
         options ??= new TextEmbeddingOptions();
-        var seqs = new int[tokens.Count][];
+        var seqs = new PackedSequence[tokens.Count];
         for (int i = 0; i < tokens.Count; i++)
         {
             var t = tokens[i].ToArray();
@@ -195,44 +230,114 @@ internal sealed class TextEmbedderClient : ITextEmbedder
                 }
             }
 
-            seqs[i] = t;
+            seqs[i] = new PackedSequence(t);
         }
         return BackgroundCompute.RunAsync(_gate, () => EmbedSequences(seqs, options), cancellationToken);
     }
 
-    private TextEmbeddingResult EmbedSequences(int[][] seqs, TextEmbeddingOptions options)
+    /// <summary>Tokenizes and embeds on the calling thread (no gate; the caller serializes): the body of <see cref="EmbedAsync"/>, for allocation tests.</summary>
+    internal TextEmbeddingResult Embed(IReadOnlyList<string> texts, TextEmbeddingOptions? options = null)
     {
-        if (seqs.Any(s => s.Length == 0))
+        options ??= new TextEmbeddingOptions();
+        return EmbedSequences(TokenizeAll(texts, options), options);
+    }
+
+    private PackedSequence[] TokenizeAll(IReadOnlyList<string> texts, TextEmbeddingOptions options)
+    {
+        var seqs = new PackedSequence[texts.Count];
+        for (int i = 0; i < seqs.Length; i++)
         {
-            throw new ArgumentException("An input has no tokens.");
+            seqs[i] = new PackedSequence(Tokenize(texts[i], options));
         }
 
-        var vectors = _runner.Run([.. seqs.Select(s => new PackedSequence(s))]);
+        return seqs;
+    }
 
-        if (options.Dimensions is int dims)
+    private static int[] TokenCounts(PackedSequence[] seqs)
+    {
+        var counts = new int[seqs.Length];
+        for (int i = 0; i < seqs.Length; i++)
         {
-            if (dims <= 0 || dims > Dimensions)
-            {
-                throw new ArgumentOutOfRangeException(nameof(options), $"dimensions must be between 1 and {Dimensions}.");
-            }
+            counts[i] = seqs[i].Tokens.Length;
+        }
 
-            if (_pooling == "none")
-            {
-                throw new NotSupportedException("Dimension truncation needs pooled embeddings.");
-            }
+        return counts;
+    }
 
-            for (int i = 0; i < vectors.Length; i++)
-            {
-                var v = vectors[i].AsSpan(0, dims).ToArray();
-                if (_normalized)
-                {
-                    VectorMath.L2Normalize(v);
-                }
+    // The length of the vectors a request gets: its Dimensions cut, else the model's.
+    private int OutputDimensions(TextEmbeddingOptions options)
+    {
+        if (options.Dimensions is not int dims)
+        {
+            return Dimensions;
+        }
 
-                vectors[i] = v;
+        if (dims <= 0 || dims > Dimensions)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), $"dimensions must be between 1 and {Dimensions}.");
+        }
+
+        if (_pooling == "none" && dims != Dimensions)
+        {
+            throw new NotSupportedException("Dimension truncation needs pooled embeddings.");
+        }
+
+        return dims;
+    }
+
+    private TextEmbeddingResult EmbedSequences(PackedSequence[] seqs, TextEmbeddingOptions options)
+    {
+        int dims = OutputDimensions(options);
+        var counts = TokenCounts(seqs);
+        var lengths = new int[seqs.Length];
+        PooledBuffer<float> block;
+        if (dims == Dimensions)
+        {
+            block = _runner.Run(seqs, _model.BufferPool);
+            for (int i = 0; i < seqs.Length; i++)
+            {
+                lengths[i] = _runner.OutputLength(seqs[i]);
             }
         }
-        return new TextEmbeddingResult([.. vectors.Select(v => new ReadOnlyMemory<float>(v))], [.. seqs.Select(s => s.Length)]);
+        else
+        {
+            block = _model.BufferPool.Rent<float>(checked(seqs.Length * dims));
+            try
+            {
+                EmbedSequencesInto(seqs, dims, block.Span);
+            }
+            catch
+            {
+                block.Dispose();
+                throw;
+            }
+
+            Array.Fill(lengths, dims);
+        }
+
+        return new TextEmbeddingResult(block, lengths, counts);
+    }
+
+    // Pooled models: one dims-float vector per sequence, back to back in destination.
+    private void EmbedSequencesInto(PackedSequence[] seqs, int dims, Span<float> destination)
+    {
+        if (dims == Dimensions)
+        {
+            _runner.Run(seqs, destination);
+            return;
+        }
+
+        using var full = _runner.Run(seqs, _model.BufferPool);
+        var src = full.Span;
+        for (int i = 0; i < seqs.Length; i++)
+        {
+            var v = destination.Slice(i * dims, dims);
+            src.Slice(i * Dimensions, dims).CopyTo(v);
+            if (_normalized)
+            {
+                VectorMath.L2Normalize(v);
+            }
+        }
     }
 
     public void Dispose()

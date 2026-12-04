@@ -49,41 +49,44 @@ public sealed class StudioModelsPageRealTests
         await catalog.LoadAsync();
         Assert.Null(catalog.Failure);
 
-        // Install one package of every kind the feed offers that is small: a chat model, an embedder, a reranker, speech and voice activity.
-        (string Prefix, string Kind)[] wanted =
-        [
-            ("qwen3-0.6b", ModelKinds.TextGeneration),
-            ("all-minilm-l6-v2", ModelKindCatalog.Embeddings),
-            ("ms-marco-minilm-l6-v2", ModelKindCatalog.Reranker),
-            ("whisper-tiny", ModelKinds.SpeechRecognition),
-            ("silero-vad", ModelKinds.VoiceActivity),
-        ];
-        foreach (var (prefix, _) in wanted)
+        // Install the smallest listed package of every kind below: a chat model, an embedder, a reranker, speech and voice activity. Ids follow the
+        // feed (#1363 replaced every earlier package, #1456); a kind the feed does not offer at the moment (embeddings and rerankers after #1363) is
+        // left out, but the chat model and speech recognition are required.
+        string[] kinds = [ModelKinds.TextGeneration, ModelKindCatalog.Embeddings, ModelKindCatalog.Reranker, ModelKinds.SpeechRecognition, ModelKinds.VoiceActivity];
+        var wanted = kinds
+            .Select(kind => catalog.AllPackages.Where(candidate => candidate.Kind == kind && candidate.IsInstallable)
+                .OrderBy(candidate => candidate.Summary.Size).ThenBy(candidate => candidate.Id, StringComparer.Ordinal).FirstOrDefault())
+            .OfType<FeedPackageViewModel>()
+            .ToList();
+        Assert.Contains(wanted, package => package.Kind == ModelKinds.TextGeneration);
+        Assert.Contains(wanted, package => package.Kind == ModelKinds.SpeechRecognition);
+        foreach (var package in wanted)
         {
-            var package = catalog.AllPackages.FirstOrDefault(candidate => candidate.Id.StartsWith(prefix, StringComparison.Ordinal));
-            Assert.SkipWhen(package is null, $"{prefix} is not in the feed");
-            var install = catalog.Install(package!);
+            var install = catalog.Install(package);
             await install.Completion.WaitAsync(TimeSpan.FromMinutes(10), ct);
             Assert.True(install.IsDone, install.Error);
         }
 
         // The library lists each with the kind it was published for: the chat package is a chat model, the cross-encoder a reranker.
         await page.Library.RefreshAsync();
-        Assert.Equal(wanted.Length, page.Library.Entries.Count);
-        foreach (var (prefix, kind) in wanted)
+        Assert.Equal(wanted.Count, page.Library.Entries.Count);
+        foreach (var package in wanted)
         {
-            var entry = page.Library.Entries.Single(candidate => candidate.Entry.Manifest?.FeedPackage?.StartsWith(prefix, StringComparison.Ordinal) == true);
-            Assert.Equal(kind, entry.Entry.Kind);
-            Assert.Equal(ModelKindCatalog.For(kind).Title, entry.KindTitle);
+            var entry = page.Library.Entries.Single(candidate => candidate.Entry.Manifest?.FeedPackage == package.Id);
+            Assert.Equal(package.Kind, entry.Entry.Kind);
+            Assert.Equal(ModelKindCatalog.For(package.Kind).Title, entry.KindTitle);
             Assert.True(entry.IsFromFeed);
             Assert.True(entry.IsPackage);
         }
 
-        Assert.Equal(wanted.Length + 1, page.Library.KindFilters.Count);
-        Assert.NotEqual(ModelKindCatalog.For(ModelKindCatalog.Reranker).Title, page.Library.Entries.Single(entry => entry.Id.StartsWith("qwen3-0.6b", StringComparison.Ordinal)).KindTitle);
-        page.Library.SelectedKindFilter = page.Library.KindFilters.Single(filter => filter.Kind == ModelKindCatalog.Reranker);
-        Assert.Equal(["ms-marco-minilm-l6-v2.f32-safetensors"], page.Library.VisibleEntries.Select(entry => entry.Entry.Manifest!.FeedPackage));
-        page.Library.SelectedKindFilter = page.Library.KindFilters[0];
+        Assert.Equal(wanted.Count + 1, page.Library.KindFilters.Count);
+        Assert.NotEqual(ModelKindCatalog.For(ModelKindCatalog.Reranker).Title, page.Library.Entries.Single(entry => entry.Entry.Kind == ModelKinds.TextGeneration).KindTitle);
+        if (wanted.FirstOrDefault(package => package.Kind == ModelKindCatalog.Reranker) is { } reranker)
+        {
+            page.Library.SelectedKindFilter = page.Library.KindFilters.Single(filter => filter.Kind == ModelKindCatalog.Reranker);
+            Assert.Equal([reranker.Id], page.Library.VisibleEntries.Select(entry => entry.Entry.Manifest!.FeedPackage));
+            page.Library.SelectedKindFilter = page.Library.KindFilters[0];
+        }
 
         // Load from the library's panel; the residency tab lists the model, then unloading empties it.
         var chat = page.Library.Entries.Single(entry => entry.Entry.Kind == ModelKinds.TextGeneration);

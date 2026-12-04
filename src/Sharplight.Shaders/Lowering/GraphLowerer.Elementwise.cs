@@ -28,7 +28,15 @@ internal sealed partial class GraphLowerer
     /// Lowers a fused elementwise group (optionally with a row norm of one of its outputs after it, or of one of its
     /// inputs before it) into one generated kernel.
     /// </summary>
-    private void LowerElementwise(List<Node> group, List<Value> outputs, Node? normTail = null, Node? normHead = null)
+    /// <param name="group">The group's nodes.</param>
+    /// <param name="outputs">The group's values stored by the kernel.</param>
+    /// <param name="normTail">The row norm after the group.</param>
+    /// <param name="normHead">The row norm before the group.</param>
+    /// <param name="storedBy">
+    /// For a group of one Add with <paramref name="normTail"/> (#1149, <see cref="LowerResidualMatMul"/>): the batches whose Add output the
+    /// producing GEMM already stored; those run the norm's stored form (<see cref="RowNormStoredForm"/>) over that output.
+    /// </param>
+    private void LowerElementwise(List<Node> group, List<Value> outputs, Node? normTail = null, Node? normHead = null, Func<Bindings, bool>? storedBy = null)
     {
         var shapeValue = group[0].Output.Shape;
         var inputs = new List<TensorRef>();
@@ -138,10 +146,27 @@ internal sealed partial class GraphLowerer
                 : new RowNormHead(headInput!, normHead.Inputs.Length > 1 ? Ref(normHead.Inputs[1]) : null, normHead.Op.Name == "RmsNorm" ? 0 : 1,
                     normHead.Attributes.Get<float>("eps"));
             string prefix = normHead is null ? "" : normHead.Op.Name + "+";
+            RowNormStoredForm? stored = null;
+            if (storedBy is not null)
+            {
+                if (group is not [{ Op.Name: "Add" } add] || normHead is not null || slotSum is not null || loads.Count > 0)
+                {
+                    throw new InvalidOperationException("The stored form of a fused row norm is for a group of one Add.");
+                }
+
+                // The Add's output as one more input: read in the stored batches (its operands are not), not read in the others.
+                int storedInput = inputs.Count;
+                inputs.Add(Ref(add.Output));
+                var operandLoads = Enumerable.Range(0, storedInput).ToDictionary(i => i, _ => "0.0");
+                stored = new RowNormStoredForm([$"float {names[add.Output]} = a{storedInput};"], operandLoads,
+                    new Dictionary<int, string> { [storedInput] = "0.0" }, storedBy);
+            }
+
             EmitRowNormKernel($"{prefix}fused[{label}]+{normTail.Op.Name}", [.. normHead is null ? [] : new[] { normHead }, .. group, normTail], shape,
                 shapeValue.Symbol, inputs, preStmts: statements, normExpr: names[normTail.Inputs[0]], pass1Outputs: outs, postStmts: [],
                 pass2Outputs: [(Produce(normTail.Output), "nrm")], weight, normTail.Op.Name == "RmsNorm" ? 0 : 1, normTail.Attributes.Get<float>("eps"), [normTail.Output],
-                head, SlotSumAlternatives(slotSum, statements, plainStatement, slotSumStatement, bf16SlotSumStatement), Bf16NormInputs(inputIndex, inputs, shape));
+                head, SlotSumAlternatives(slotSum, statements, plainStatement, slotSumStatement, bf16SlotSumStatement), Bf16NormInputs(inputIndex, inputs, shape),
+                stored: stored);
             return;
         }
 
@@ -155,6 +180,15 @@ internal sealed partial class GraphLowerer
             return;
         }
 
+        // #1148: a group whose output quantized GEMMs read at prefill sizes writes their activations itself, in the row form.
+        if (loads.Count == 0 && intLocals.Count == 0 && ElementwiseRowCopies(outputs, outs, shape))
+        {
+            var rowLoads = ElementwiseBf16Loads(group, inputs, inputIndex, shape, shape[^1]).ToDictionary(l => l.Key, l => l.Value!);
+            EmitRowNormKernel($"fused[{label}]", group, shape, shapeValue.Symbol, inputs, preStmts: [], normExpr: "0", pass1Outputs: [],
+                postStmts: statements, pass2Outputs: outs, w: null, RowNormKernelSource.NoNorm, 0f, [.. outputs], customLoads: rowLoads);
+            return;
+        }
+
         // Inputs a matmul stores as bf16 planes at prefill sizes (#1373): their own loads, in a launch of its own (p.n tells the step).
         var bf16Loads = ElementwiseBf16Loads(group, inputs, inputIndex, shape);
         foreach (var (i, load) in bf16Loads)
@@ -163,6 +197,61 @@ internal sealed partial class GraphLowerer
         }
 
         EmitElementwiseKernel($"fused[{label}]", group, shape, shapeValue.Symbol, inputs, outs, statements, loads, batchable: bf16Loads.Count == 0);
+    }
+
+    /// <summary>
+    /// Whether a fused elementwise group without a row norm (<paramref name="outputs"/>, stored to <paramref name="refs"/>, over
+    /// <paramref name="shape"/>) takes the row form of <see cref="EmitRowNormKernel"/> without a norm (<see cref="RowNormKernelSource.NoNorm"/>),
+    /// so that it writes the activations of the GEMMs reading an output at prefill sizes as a row norm does (#1148): the E4M3 rows of fp8
+    /// GEMMs (<see cref="AddFp8CopyOutput"/>, a 128-value block maximum per scale, hence one workgroup or subgroup per row) or the
+    /// row-ranged f16 copy of f16 tensor-core GEMMs (<see cref="AddHalfCopyOutputs"/>; the group's value is unbounded), also through
+    /// reshapes that join several rows into one of the GEMM's (a gated attention layer's [T, heads, D] attn · sigmoid(gate) before its output
+    /// projection). The row form then leaves out the f32 rows where every reader takes the copy. Other groups keep the one-value-per-thread form.
+    /// <c>SHARPLIGHT_ELEMENTWISE_COPY=0</c> disables it.
+    /// </summary>
+    private bool ElementwiseRowCopies(List<Value> outputs, List<(TensorRef Ref, string Expr)> refs, long[] shape)
+    {
+        // Only a launch of its own at every step: a matmul's separate epilogue (_launchCondition) runs only for the steps its GEMM
+        // does not serve, so the copy would be missing at the others.
+        if (!DiagnosticSwitches.ElementwiseCopy || !DiagnosticSwitches.NormPrefillCopy || _launchCondition is not null || shape.Length < 2 || shape[^1] == 0)
+        {
+            return false;
+        }
+
+        long k = shape[^1];
+        bool fp8Device = _opt.Has(DeviceFeatures.SubgroupOps) && _opt.SubgroupSize == 32 && k % 128 == 0 && k * 4 + 1024 <= _opt.MaxSharedMemory;
+        bool f16Device = DiagnosticSwitches.NormHalfCopy && DiagnosticSwitches.F16RangeGuard && k % 8 == 0;
+        for (int i = 0; i < outputs.Count; i++)
+        {
+            var value = outputs[i];
+            var y = refs[i].Ref;
+            if (value.Type != DataType.F32 || y.Type != DataType.F32 || !y.IsDense || y.Buffer != _arena || RootOf(value) != value)
+            {
+                continue;
+            }
+
+            if (PrefillCopyCode(value, k) is { } direct)
+            {
+                if ((direct.Code == ActivationCode.Fp8 || MixedPrefillReaders(value, k)) ? fp8Device : direct.Code == ActivationCode.F16 && f16Device && HalfMatMulRoots().Contains(value))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (DiagnosticSwitches.NormGroupedCopy && PrefillCopyCode(value, k, throughReshapes: true) is { } grouped && grouped.ReaderK != k)
+            {
+                long perLead = y.Shape.Skip(1).Aggregate(1L, (a, d) => a * d);
+                if ((grouped.Code == ActivationCode.Fp8 && fp8Device && grouped.ReaderK % 128 == 0)
+                    || (grouped.Code == ActivationCode.F16 && f16Device && HalfMatMulRoots().Contains(value) && perLead % grouped.ReaderK == 0))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -256,13 +345,15 @@ internal sealed partial class GraphLowerer
     private void EmitRowNormKernel(string name, IEnumerable<Node> nodes, long[] shape, string? symbol, List<TensorRef> inputs,
         List<string> preStmts, string normExpr, List<(TensorRef Ref, string Expr)> pass1Outputs, List<string> postStmts,
         List<(TensorRef Ref, string Expr)> pass2Outputs, TensorRef? w, int mode, float eps, IReadOnlyList<Value>? pass2Values = null, RowNormHead? head = null,
-        List<(List<string> PreStatements, Func<Bindings, bool> Serves)>? alternatives = null, IReadOnlyDictionary<int, long>? bf16Inputs = null)
+        List<(List<string> PreStatements, Func<Bindings, bool> Serves)>? alternatives = null, IReadOnlyDictionary<int, long>? bf16Inputs = null,
+        IReadOnlyDictionary<int, string>? customLoads = null, RowNormStoredForm? stored = null)
     {
         pass2Outputs = [.. pass2Outputs];
         int valueOutputs = pass2Outputs.Count;
         var guards = new Dictionary<int, string>();
         var prefill = new List<Value>();
-        AddHalfCopyOutputs(pass2Values, pass2Outputs, guards, prefill);
+        var rangedCopies = new List<RangedNormCopy>();
+        AddHalfCopyOutputs(pass2Values, pass2Outputs, guards, prefill, rangedCopies);
         var fp8Copy = AddFp8CopyOutput(pass2Values, pass2Outputs, valueOutputs, prefill);
         int? fp8Output = fp8Copy?.Index;
         long fp8Group = fp8Copy?.Group ?? 1;
@@ -280,11 +371,18 @@ internal sealed partial class GraphLowerer
         bool fp4WideCoding = wideThreads > 0 && fp4MinRows <= wideMaxRows;
         int? fp4Output = fp8Output is null ? AddFp4CopyOutput(pass2Values, pass2Outputs, valueOutputs, prefill, fp4MinRows) : null;
         var q8Output = fp8Output is null && fp4Output is null ? AddQ8CopyOutput(pass2Values, pass2Outputs, valueOutputs) : null;
-        int subgroupRows = RowNormSubgroupRows(rowLength, fp8Output is not null, q8Output is not null || fp4Output is not null);
+        // The split rows of a split-f16 GEMM's x pass through the same shared row as the other quantized copies: only without them (#1352).
+        var splitOutput = fp8Output is null && fp4Output is null && q8Output is null ? AddRowNormSplitOutput(pass2Values, pass2Outputs, valueOutputs, prefill) : null;
+        int subgroupRows = RowNormSubgroupRows(rowLength, fp8Output is not null, q8Output is not null || fp4Output is not null || splitOutput is not null);
         int normalThreads = subgroupRows > 0 ? 32 * subgroupRows : RowNormThreadsFor(rowLength);
-        RowNormKernelSource Source(IReadOnlyDictionary<int, string> pass2Guards, int threads, List<string> statements) => new()
+        // Both forms of rows that take the wide workgroups sum in the wide form's order (#1453), so a row's norm does not change with the step's rows.
+        int reductionLanes = wideThreads > 0 && subgroupRows == 0 && _opt.Has(DeviceFeatures.SubgroupOps) && wideThreads % normalThreads == 0 && DiagnosticSwitches.RowNormInvariant
+            ? wideThreads : 0;
+        RowNormKernelSource Source(IReadOnlyDictionary<int, string> pass2Guards, int threads, List<string> statements, IReadOnlyDictionary<int, string>? formLoads,
+            bool skipPass1) => new()
         {
             Threads = threads,
+            ReductionLanes = reductionLanes,
             SubgroupRows = threads == normalThreads ? subgroupRows : 0,
             Shape = shape,
             Inputs = inputs,
@@ -294,12 +392,17 @@ internal sealed partial class GraphLowerer
             PostStatements = postStmts,
             Pass2Outputs = pass2Outputs,
             Pass2Guards = pass2Guards,
+            RangedHalfOutputs = rangedCopies.ToDictionary(r => r.Half, r => (r.Source, r.Flags, r.Group)),
             Fp8Output = fp8Output is { } index ? (index, prefillRows * fp8Group, fp8Group) : null,
             Fp8DenseScaleCapacity = fp8Output is { } dense ? DenseScaleCapacityOf(pass2Outputs[dense].Ref) : 0,
             Q8Output = q8Output,
             Bf16Inputs = bf16Inputs ?? new Dictionary<int, long>(),
+            CustomLoads = formLoads is null ? customLoads ?? new Dictionary<int, string>()
+                : new Dictionary<int, string>((customLoads ?? new Dictionary<int, string>()).Concat(formLoads.Where(l => customLoads?.ContainsKey(l.Key) != true))),
+            SkipPass1Stores = skipPass1,
             Fp4Output = fp4Output is { } fp4Index ? (fp4Index, fp4MinRows) : null,
             Fp4QuadCoding = fp4WideCoding && threads == wideThreads,
+            SplitOutput = splitOutput is { } so ? (so.Index, RowNormSplitMinRows, so.Halves) : null,
             HasWeight = w is not null,
             Mode = mode,
             Epsilon = eps,
@@ -319,35 +422,48 @@ internal sealed partial class GraphLowerer
         Func<Bindings, bool> wide = b => wideThreads > 0 && rowCount(b) <= wideMaxRows;
         List<KernelVariant> Variants(IReadOnlyDictionary<int, string> pass2Guards, Func<Bindings, bool> when)
         {
-            // Each alternative serves its batches that no earlier one takes; the rest run the plain statements.
+            // The stored form (#1149) first, then each alternative serves its batches that no earlier one takes; the rest run the plain statements.
             var all = new List<KernelVariant>();
             Func<Bindings, bool> taken = _ => false;
+            if (stored is not null)
+            {
+                all.AddRange(VariantsOf(pass2Guards, b => when(b) && stored.Serves(b), stored.PreStatements, stored.Loads, skipPass1: true));
+                taken = stored.Serves;
+            }
+
             foreach (var (statements, serves) in alternatives ?? [])
             {
                 var before = taken;
-                all.AddRange(VariantsOf(pass2Guards, b => when(b) && !before(b) && serves(b), statements));
+                all.AddRange(VariantsOf(pass2Guards, b => when(b) && !before(b) && serves(b), statements, stored?.PlainLoads));
                 taken = b => before(b) || serves(b);
             }
 
             var anyTaken = taken;
-            all.AddRange(VariantsOf(pass2Guards, b => when(b) && !anyTaken(b), preStmts));
+            all.AddRange(VariantsOf(pass2Guards, b => when(b) && !anyTaken(b), preStmts, stored?.PlainLoads));
             return all;
         }
 
-        List<KernelVariant> VariantsOf(IReadOnlyDictionary<int, string> pass2Guards, Func<Bindings, bool> when, List<string> statements)
+        List<KernelVariant> VariantsOf(IReadOnlyDictionary<int, string> pass2Guards, Func<Bindings, bool> when, List<string> statements,
+            IReadOnlyDictionary<int, string>? formLoads = null, bool skipPass1 = false)
         {
-            var normal = _compiler.Compile("elementwise.slang", Source(pass2Guards, normalThreads, statements).Build(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
+            var normal = _compiler.Compile("elementwise.slang", Source(pass2Guards, normalThreads, statements, formLoads, skipPass1).Build(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
             if (wideThreads == 0)
             {
                 return [new KernelVariant(when, normal, grid)];
             }
 
-            var wideKernel = _compiler.Compile("elementwise.slang", Source(pass2Guards, wideThreads, statements).Build(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
+            var wideKernel = _compiler.Compile("elementwise.slang", Source(pass2Guards, wideThreads, statements, formLoads, skipPass1).Build(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
             return [new KernelVariant(b => when(b) && wide(b), wideKernel, grid), new KernelVariant(b => when(b) && !wide(b), normal, grid)];
         }
 
         // The first step a norm-written copy serves: the FP4 rows start above the wide workgroups' steps.
-        long CopyMinRows(Value v) => _fp4Copies.TryGetValue(v, out var fp4) ? fp4.MinRows : prefillRows;
+        // The split rows from RowNormSplitMinRows; a value with another copy as well skips its f32 rows only where both are written.
+        long CopyMinRows(Value v)
+        {
+            long other = _fp4Copies.TryGetValue(v, out var fp4) ? fp4.MinRows : prefillRows;
+            return splitOutput is { } s && s.Value == v ? s.OtherCopy ? Math.Max(other, RowNormSplitMinRows) : RowNormSplitMinRows : other;
+        }
+
         var variants = Variants(guards, _ => true);
         if (prefill.Count > 0)
         {
@@ -377,9 +493,20 @@ internal sealed partial class GraphLowerer
         var weightOrFirstOutput = w ?? outputs[0].Ref;
         KernelArg[] headWeight = head is null ? [] : [Pointer(head.Weight ?? weightOrFirstOutput)];
         TensorRef[] reads = [.. inputs, .. w is null ? [] : new[] { w }, .. head?.Weight is { } hw ? new[] { hw } : []];
-        Emit(name, nodes, variants,
+        Node[] nodeArray = [.. nodes];
+        Emit(name, nodeArray, variants,
             [.. inputs.Select(r => (KernelArg)Pointer(r)), Pointer(weightOrFirstOutput), .. headWeight, .. outputs.Select(o => (KernelArg)Pointer(o.Ref)), rows],
             reads, outputs.Select(o => o.Ref));
+
+        // The ranged f16 copies: the flagged reader rows get their range scale, every row its scale word (#1147).
+        foreach (var copy in rangedCopies)
+        {
+            long group = copy.Group;
+            KernelArg readerRows = symbol is null ? new UIntArg((uint)(ElementwiseCodegen.ElementCount(shape) / rowLength / group)) : new SymbolArg(symbol, rowsPerSymbol / group);
+            var written = copy.Written;
+            EmitRangeFixup(name, nodeArray, pass2Outputs[copy.Source].Ref, copy.Copy, copy.FlagsRef, copy.ReaderK, b => rowCount(b) / group, readerRows,
+                b => written(rowCount(b) / group), fromHalf: true);
+        }
     }
 
     // loads: optional per-input load expressions replacing the elementwise load; a null expression means the input is only

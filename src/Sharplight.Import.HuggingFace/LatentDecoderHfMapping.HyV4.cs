@@ -56,7 +56,7 @@ internal sealed partial class LatentDecoderHfMapping
     {
         if (suffix == "self_attn.learnable_sink_param")
         {
-            collector.Add(HfTransforms.ToF32(w, prefix + "attention.sinks"));
+            collector.Add(WeightValues.ToF32(w, prefix + "attention.sinks"));
             return true;
         }
 
@@ -65,7 +65,7 @@ internal sealed partial class LatentDecoderHfMapping
             return false;
         }
 
-        collector.Add(renamed!.Contains("_hc.", StringComparison.Ordinal) ? HfTransforms.ToF32(w, prefix + renamed) : HfTransforms.Plain(w, prefix + renamed));
+        collector.Add(renamed!.Contains("_hc.", StringComparison.Ordinal) ? WeightValues.ToF32(w, prefix + renamed) : WeightTransforms.Plain(w, prefix + renamed));
         return true;
     }
 
@@ -90,7 +90,7 @@ internal sealed partial class LatentDecoderHfMapping
             return false;
         }
 
-        collector.Add(HfTransforms.ToF32(w, canonical));
+        collector.Add(WeightValues.ToF32(w, canonical));
         return true;
     }
 }

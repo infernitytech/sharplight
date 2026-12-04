@@ -41,10 +41,30 @@ public sealed class SharplightEmbeddingGenerator : IEmbeddingGenerator<string, E
         }
 
         var o = ToEmbedOptions(options);
-        var result = await _model.EmbedAsync(texts, o, cancellationToken).ConfigureAwait(false);
+        using var result = await _model.EmbedAsync(texts, o, cancellationToken).ConfigureAwait(false);
         var created = DateTimeOffset.UtcNow;
         string model = options?.ModelId ?? _metadata.DefaultModelId!;
-        var list = new GeneratedEmbeddings<Embedding<float>>(result.Embeddings.Select(v => new Embedding<float>(v) { ModelId = model, CreatedAt = created }))
+
+        // MEAI's Embedding<float> keeps its vector beyond this call, so the rows are copied out of the engine's pooled block (returned to
+        // the pool by the using above) into one GC array that the embeddings share.
+        long total = 0;
+        foreach (var row in result.Embeddings)
+        {
+            total += row.Length;
+        }
+
+        var block = new float[total];
+        var embeddings = new List<Embedding<float>>(result.Embeddings.Count);
+        int offset = 0;
+        foreach (var row in result.Embeddings)
+        {
+            var vector = block.AsMemory(offset, row.Length);
+            row.CopyTo(vector);
+            offset += row.Length;
+            embeddings.Add(new Embedding<float>(vector) { ModelId = model, CreatedAt = created });
+        }
+
+        var list = new GeneratedEmbeddings<Embedding<float>>(embeddings)
         {
             Usage = new UsageDetails { InputTokenCount = result.TotalTokens, TotalTokenCount = result.TotalTokens },
         };

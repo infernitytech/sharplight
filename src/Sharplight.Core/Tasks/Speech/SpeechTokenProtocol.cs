@@ -43,6 +43,7 @@ internal sealed class SpeechTokenProtocol
         }
 
         LanguageIds = languageIds;
+        Languages = languages;
         PromptTemplate = TokenizerMetadataReader.GetIntArray(metadata, SpeechKeys.PromptTemplateIds);
         DefaultLanguage = metadata.TryGetValue(SpeechKeys.DefaultLanguage, out var language) ? language as string : null;
     }
@@ -95,11 +96,26 @@ internal sealed class SpeechTokenProtocol
     /// <summary>Token ids of the languages; empty for single-language models.</summary>
     public int[] LanguageIds { get; }
 
+    /// <summary>Language codes of the model, parallel to <see cref="LanguageIds"/>; empty for single-language models.</summary>
+    public string[] Languages { get; }
+
     /// <summary>The prompt template (-1: source language, -2: target language, -3: task token), or null for the start / language / task prompt.</summary>
     public int[]? PromptTemplate { get; }
 
-    /// <summary>The language used when a request names none, for models that cannot detect it; null when the model detects languages.</summary>
+    /// <summary>
+    /// Set (to the language prompted when translating without a source language) on models that cannot detect the language; null when the
+    /// model detects languages. Requests without a language fail on such models (<see cref="SpeechLanguages.Resolve"/>).
+    /// </summary>
     public string? DefaultLanguage { get; }
+
+    /// <summary>
+    /// True when the model translates into English: a start / language / task prompt or a template task slot (-3) with <see cref="TranslateId"/>
+    /// (Whisper, canary-1b), or a template without a task slot whose target-language slot (-2) can name English (canary-1b-v2, canary-1b-flash).
+    /// A template without either (Cohere Transcribe) only transcribes.
+    /// </summary>
+    public bool CanTranslate => PromptTemplate is { } template
+        ? template.Contains(-3) ? TranslateId is not null : template.Contains(-2) && _languageIds.ContainsKey("en")
+        : TranslateId is not null;
 
     /// <summary>True when the prompt carries a language token.</summary>
     public bool IsMultilingual => LanguageIds.Length > 0;
@@ -114,13 +130,13 @@ internal sealed class SpeechTokenProtocol
     /// <exception cref="InvalidDataException">A required key is missing.</exception>
     public static SpeechTokenProtocol From(IReadOnlyDictionary<string, object> metadata) => new(metadata);
 
-    /// <summary>The token of a language code (ISO 639-1, case-insensitive).</summary>
-    /// <param name="code">The language code.</param>
+    /// <summary>The token of a language (an ISO 639-1 code, a BCP-47 locale such as "de-DE" or an English name; <see cref="SpeechLanguages.TryMatch"/>).</summary>
+    /// <param name="code">The language.</param>
     /// <exception cref="ArgumentException">The model does not know the language.</exception>
     public int LanguageToken(string code)
-        => _languageIds.TryGetValue(code, out int id)
+        => _languageIds.TryGetValue(code, out int id) || (SpeechLanguages.TryMatch(code, Languages, out string? match) && _languageIds.TryGetValue(match, out id))
             ? id
-            : throw new ArgumentException($"The model does not support the language '{code}' (supported: {string.Join(", ", _languageIds.Keys)}).");
+            : throw new ArgumentException($"The model does not support the language '{code}' (supported: {string.Join(", ", Languages)}).");
 
     /// <summary>The code of a language token, or null.</summary>
     /// <param name="token">A token id.</param>
@@ -133,6 +149,11 @@ internal sealed class SpeechTokenProtocol
     /// <exception cref="NotSupportedException">Translation was asked of a model without a translate token.</exception>
     public List<int> StartSequence(int? language, bool translate, bool timestamps)
     {
+        if (translate && !CanTranslate)
+        {
+            throw new NotSupportedException("The model cannot translate (it has no translate task token).");
+        }
+
         if (PromptTemplate is { } template)
         {
             int source = language ?? throw new InvalidOperationException("The speech prompt needs a language.");

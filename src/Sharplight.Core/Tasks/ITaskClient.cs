@@ -31,4 +31,14 @@ public interface ITaskClient : IDisposable
     /// <param name="serviceType">The requested type.</param>
     /// <param name="serviceKey">An optional key; implementations without keyed services return <see langword="null"/> for any key.</param>
     public object? GetService(Type serviceType, object? serviceKey = null);
+
+    /// <summary>
+    /// Does ahead the work the first request would otherwise do that does not depend on the request: compiling the client's graphs
+    /// (kernels, pipelines, buffers) and a short warm-up run through them, so the first real request runs at warm speed. Hosts call it
+    /// right after creating a client when <see cref="TaskLoadOptions.WarmUp"/> is set (<see cref="TaskClientProvider.CreateAsync{TClient}"/>,
+    /// the hosted task-model loader). The default does nothing; clients that compile lazily override it. Call it through the interface
+    /// type (a default interface method). Wrappers of a client forward it.
+    /// </summary>
+    /// <param name="cancellationToken">Stops the preparation; the client stays usable and compiles on its first request instead.</param>
+    public Task PrepareAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 }

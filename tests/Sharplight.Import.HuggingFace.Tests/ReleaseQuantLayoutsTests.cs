@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 using Xunit;
@@ -37,10 +38,10 @@ public sealed class ReleaseQuantLayoutsTests : IDisposable
         using var model = SafetensorsCheckpoint.Open(_directory);
         var weight = HfQuantizedWeights.Resolve(config, model.Tensors)["model.layers.0.self_attn.q_proj.weight"].ToWeightInfo();
         Assert.Equal(DataType.F8E4M3_B32, weight.Type);
-        float[] values = HfTransforms.DecodeF32(weight);
+        float[] values = WeightValues.ReadFloats(weight);
         for (int i = 0; i < Rows * Columns; i++)
         {
-            Assert.Equal(HfFp8Codec.E4m3(codes[i]) * MathF.ScaleB(1f, scales[i / 32] - 127), values[i]);
+            Assert.Equal(Fp8Codec.E4m3(codes[i]) * MathF.ScaleB(1f, scales[i / 32] - 127), values[i]);
         }
 
         Assert.Equal(SupportLevel.Supported, HfSupport.GetQuantizationSupport(File.ReadAllText(Path.Combine(_directory, "config.json"))).Level);

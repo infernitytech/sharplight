@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -174,7 +175,7 @@ internal static partial class Lfm2VlVisionHfMapping
         if (name == "embeddings.position_embedding.weight")
         {
             // The antialiased resample is a dense product with the table, which the tower graph runs as an f32 activation.
-            return HfTransforms.ToF32(w, "vision.position_embedding.weight");
+            return WeightValues.ToF32(w, "vision.position_embedding.weight");
         }
 
         if (s_global.TryGetValue(name, out var globalName))
@@ -216,5 +217,5 @@ internal static partial class Lfm2VlVisionHfMapping
     }
 
     /// <summary>Norm weights and biases (vectors) are held as f32; matrices stay in their stored type.</summary>
-    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? HfTransforms.ToF32(w, name) : HfTransforms.Plain(w, name);
+    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? WeightValues.ToF32(w, name) : WeightTransforms.Plain(w, name);
 }

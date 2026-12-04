@@ -43,6 +43,10 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
     private readonly int _embeddingWidth;
     private float[] _embBuf = [], _maskBuf = [], _mediaBuf = [];
     private int _embRowsDirty;   // rows of _embBuf / _maskBuf / _mediaBuf at the start that may be non-zero
+    // The graphs read embedding rows only where the mask is 1 (MaskedEmbeddingRows, #1336): a step uploads the embedding rows up to its last
+    // media row (_embRowsUsed) instead of all of them, and _embBuf needs no clearing.
+    private readonly bool _gatedEmbeddings;
+    private int _embRowsUsed;
     private readonly KvBlockCache? _pool;          // paged: block tables, pool, content index, recurrent-state snapshots
     private readonly string[] _recurrentStates = [];   // states with a slot row (copied for snapshots)
     private readonly string[] _kvStates = [];          // paged KV caches with one row per token (copied for copy-on-write)
@@ -88,6 +92,8 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
     public bool BatchesSequences => true;
     /// <inheritdoc/>
     public bool CanTruncate { get; }
+    /// <inheritdoc/>
+    public int MinPromptRunRows => _compiled.Options.BatchInvariant ? CompileOptions.BatchInvariantFlashRunRows : 0;
     /// <inheritdoc/>
     public int MaxSpeculativeRows { get; }
     /// <inheritdoc/>
@@ -380,6 +386,9 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
         }
 
         _embeddingWidth = _embeddings is null ? 0 : (int)_embeddings.Shape[-1].Fixed;
+        _gatedEmbeddings = _embeddings is not null && MaskedEmbeddingRows.AreGated(g, _embeddings, _embeddingMask!)
+            && (context is null || !_contextInputs.TryGetValue(_embeddings, out var contextEmbeddings)
+                || (_contextInputs.TryGetValue(_embeddingMask!, out var contextMask) && MaskedEmbeddingRows.AreGated(context.Graph, contextEmbeddings, contextMask)));
         _posAxes = _positions is null ? 0 : _positions.Rank == 1 ? 1 : (int)_positions.Shape[-1].Fixed;
         _textPositionAxes = textPositionAxes;
         SlotCount = slots;
@@ -512,6 +521,7 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
             TimingLog = c.TimingLog,
             WeightWarmup = c.WeightWarmup,
             RowInvariantRows = Math.Max(c.RowInvariantRows, invariantRows),
+            BatchInvariant = c.BatchInvariant,
             ExactSingleRowActivations = c.ExactSingleRowActivations,
             MatMulKernels = c.MatMulKernels,
             CacheFor = c.CacheFor,
@@ -843,6 +853,7 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
             run.Symbols[WellKnown.PrunedLookaheadSymbol] = 1;
             run.Symbols[WellKnown.RowInvariantStepSymbol] = 0;
             run.Symbols[WellKnown.EmptyRunsStepSymbol] = 0;
+            run.Symbols[WellKnown.ShortRunsStepSymbol] = 1;
             _compiled.Prepare(run);
         }
 
@@ -1023,6 +1034,8 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
         // A bucketed step's runs table is filled with empty runs up to the slot count (#1057: kernel choices that assume every run has
         // rows must not apply to it).
         _run.Symbols[WellKnown.EmptyRunsStepSymbol] = bucketed ? 1 : 0;
+        // Batch-invariant compiles skip the split-K decoding of short runs in steps of long runs only (#1453; pad rows never lengthen a short run).
+        _run.Symbols[WellKnown.ShortRunsStepSymbol] = AnyShortRun(inputs) ? 1 : 0;
         // Speculative steps take the row-invariant kernels of a target decoder's compile, all others (prompt chunks, plain decode rows) the
         // plain ones, so a prompt chunk of 2 .. k + 1 rows computes what a session's does (#794).
         _run.Symbols[WellKnown.RowInvariantStepSymbol] = AnySpeculative(inputs) ? 1 : 0;
@@ -1193,12 +1206,18 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
         _anyLookahead = false;
         if (_embRowsDirty > 0)
         {
-            // Rows a previous step filled: token rows of this step read zeros there.
-            _embBuf.AsSpan(0, _embRowsDirty * _embeddingWidth).Clear();
+            // Rows a previous step filled: token rows of this step read zeros there (gated graphs never read their embedding rows).
+            if (!_gatedEmbeddings)
+            {
+                _embBuf.AsSpan(0, _embRowsDirty * _embeddingWidth).Clear();
+            }
+
             _maskBuf.AsSpan(0, _embRowsDirty).Clear();
             _mediaBuf.AsSpan(0, Math.Min(_mediaBuf.Length, _embRowsDirty)).Clear();
             _embRowsDirty = 0;
         }
+
+        _embRowsUsed = 0;
 
         Span<bool> seen = stackalloc bool[SlotCount];
         for (int u = 0; u < count; u++)
@@ -1369,6 +1388,7 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
 
             run.Values.Span.CopyTo(_embBuf.AsSpan((first + run.Row) * _embeddingWidth));
             _maskBuf.AsSpan(first + run.Row, rows).Fill(1);
+            _embRowsUsed = Math.Max(_embRowsUsed, first + run.Row + rows);
             _mediaBuf.AsSpan(first + run.Row, rows).Fill(run.MediaWeights ? 1 : 0);
         }
 
@@ -1399,11 +1419,15 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
         }
     }
 
-    /// <summary>Uploads the embedding rows, row mask and media weight mask of a step of <paramref name="rows"/> rows (zero for token rows).</summary>
+    /// <summary>
+    /// Uploads the embedding rows, row mask and media weight mask of a step of <paramref name="rows"/> rows (zero for token rows). A gated graph
+    /// takes the embedding rows up to the step's last media row only: none in a text-only step, where the whole upload was rows × width f32
+    /// zeros (21 MB at 2,048 rows of Gemma 4 E4B, #1336).
+    /// </summary>
     private void UploadEmbeddings(int rows)
     {
         EnsureEmbeddingBuffers();
-        SetStepInput<float>(_embeddings!, _embBuf.AsSpan(0, rows * _embeddingWidth));
+        SetStepInput<float>(_embeddings!, _embBuf.AsSpan(0, (_gatedEmbeddings ? Math.Min(_embRowsUsed, rows) : rows) * _embeddingWidth));
         SetStepInput<float>(_embeddingMask!, _maskBuf.AsSpan(0, rows));
         if (_mediaWeightMask is not null)
         {
@@ -1513,6 +1537,12 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
             return 0;
         }
 
+        if (_compiled.Options.BatchInvariant && last.Tokens.Length < CompileOptions.BatchInvariantFlashRunRows)
+        {
+            // Batch-invariant steps take a run's attention form from its rows: pad rows would move a short run onto flash attention.
+            return 0;
+        }
+
         if (ShapePrice is { } price && !price.Pays(pad))
         {
             // The pad rows would cost more than the recording of a new shape they may save (a device whose rows are expensive).
@@ -1528,6 +1558,20 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
         }
 
         return need <= pool.Free && windowNeed <= pool.WindowFree ? pad : 0;
+    }
+
+    /// <summary>Whether some input of a step has fewer rows than a batch-invariant step's flash attention takes (<see cref="WellKnown.ShortRunsStepSymbol"/>).</summary>
+    private static bool AnyShortRun(IReadOnlyList<SequenceInput> inputs)
+    {
+        for (int i = 0; i < inputs.Count; i++)
+        {
+            if (inputs[i].Tokens.Length < CompileOptions.BatchInvariantFlashRunRows)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Whether some input of a step is a prompt chunk: several rows that are not a token and its drafts.</summary>

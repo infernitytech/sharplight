@@ -49,14 +49,36 @@ internal sealed class SymbolicFactor
     }
 
     /// <summary>Evaluates the factor; <paramref name="atom"/> supplies atomic symbol values.</summary>
-    public long Evaluate(Func<string, long> atom) => Kind switch
+    public long Evaluate(Func<string, long> atom) => Evaluate(static (s, a) => a(s), atom);
+
+    /// <summary>Evaluates the factor; <paramref name="atom"/>(symbol, <paramref name="state"/>) supplies atomic symbol values.</summary>
+    public long Evaluate<TState>(Func<string, TState, long> atom, TState state) => Kind switch
     {
-        SymbolicFactorKind.Symbol => atom(Symbol!),
-        SymbolicFactorKind.FloorDiv => Math.DivRem(Operands[0].Evaluate(atom), Divisor) is var (q, r) && r < 0 ? q - 1 : q,
-        SymbolicFactorKind.CeilDiv => Math.DivRem(Operands[0].Evaluate(atom), Divisor) is var (q, r) && r > 0 ? q + 1 : q,
-        SymbolicFactorKind.Min => Math.Min(Operands[0].Evaluate(atom), Operands[1].Evaluate(atom)),
-        _ => Math.Max(Operands[0].Evaluate(atom), Operands[1].Evaluate(atom)),
+        SymbolicFactorKind.Symbol => atom(Symbol!, state),
+        SymbolicFactorKind.FloorDiv => Math.DivRem(Operands[0].Evaluate(atom, state), Divisor) is var (q, r) && r < 0 ? q - 1 : q,
+        SymbolicFactorKind.CeilDiv => Math.DivRem(Operands[0].Evaluate(atom, state), Divisor) is var (q, r) && r > 0 ? q + 1 : q,
+        SymbolicFactorKind.Min => Math.Min(Operands[0].Evaluate(atom, state), Operands[1].Evaluate(atom, state)),
+        _ => Math.Max(Operands[0].Evaluate(atom, state), Operands[1].Evaluate(atom, state)),
     };
+
+    /// <summary>Whether <paramref name="bindings"/> binds every atomic symbol of the factor.</summary>
+    public bool IsBound(IReadOnlyDictionary<string, long> bindings)
+    {
+        if (Kind == SymbolicFactorKind.Symbol)
+        {
+            return bindings.ContainsKey(Symbol!);
+        }
+
+        foreach (var operand in Operands)
+        {
+            if (!operand.IsBound(bindings))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>Upper bound of the factor given upper bounds of the atoms (every factor kind is monotone).</summary>
     public long UpperBound(Func<string, long> atomBound) => Kind switch

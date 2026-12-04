@@ -34610,6 +34610,10 @@ to the serving runs, so the follow-ups can run it on other checkpoints, with oth
 | Qwen3.8-27B-FP8 (hybrid, delta rule) | 0.83 / 0.72 (Vulkan, §22.2) | | **0.69 / 0.77** (1 / 4 streams 0.81 / 0.82) | §28.6, 2026-11-14 |
 | saturation 128-256 streams, Qwen3-8B-FP8 / Llama / gpt-oss | | | 0.97-1.05 fixed load, 1.04-1.22 length mix | §105.2 |
 | gpt-oss-20b 4 x 128K decode | | 0.95 | | §78, §58.8 |
+| **Ada, RTX 4090 (sm_89), vLLM 0.34** ([#1025](benchmarks/1025.md), 2026-12-04): Qwen3-8B-FP8 (vLLM: Marlin W8A16) | 1.82 / 1.71 / 1.54 | 1.10-1.13 | 1.05 / 1.28 | #1025 |
+| Llama-3.1-8B bf16, RTX 4090 | 0.98 / 1.00 / 0.98 | 1.01 | 1.01 / 0.99 | #1025 |
+| gpt-oss-20b, RTX 4090 | 1.07 / 1.12 / 1.11 | 1.19-1.22 | 1.05 / **0.94** (#1449) | #1025 |
+| Qwen3-30B-A3B-GPTQ-Int4 (MoE), RTX 4090 | **0.60 / 0.82 / 0.81** (#1447) | 1.34-1.35 | **0.74 / 0.57** (#1447, #1448) | #1025 |
 
 **Re-measured in §333 (#1021, 2026-12-03, current main):** serving at 16 / 64 streams Qwen3-8B-FP8 0.92 / 0.99, Llama-3.1-8B bf16 1.05 / 0.98,
 gpt-oss-20b 1.00 / 0.98, Qwen3-8B NVFP4 ModelOpt 1.27 / **0.89** and RedHat 1.34 / 0.98, Qwen3-30B-A3B NVFP4 1.17 / **0.91**, Qwen3.8-27B-FP8
@@ -34650,7 +34654,7 @@ p50 0.59-0.92x), and the new `--max-itl-ms 20` brings the p99 to 0.43-0.79x of v
 | #1021 | re-baseline the stale points on current main (NVFP4 dense / MoE, hybrid 27B FP8, 8B serving after #270), per-kernel split of every point below 0.95x | gpu, blackwell |
 | #1023 | done (§334): a checkpoint's FP8 KV setting gives `f8e4m3_b32`; served against `--kv-cache-dtype fp8`. Follow-ups #1056 (Studio "auto" KV type), #1057 (garbage in bucketed steps, fixed), #1076 (quantizing `rope_qkv` cache write) | gpu, blackwell |
 | #1024 | done (§349): closed-loop tail = vLLM's whole prompt waves (`--min-step-tokens 0 --batch 8192` reaches it); new latency-bounded steps `--max-itl-ms` for chat streaming | gpu, blackwell |
-| #1025 | vLLM baseline on Ada (RTX 4090, fedora-ws): §234's tables plus Qwen3-30B-A3B | gpu, ada |
+| #1025 | done ([benchmarks/1025.md](benchmarks/1025.md)): vLLM baseline on Ada (RTX 4090, fedora-ws): §234's tables plus Qwen3-30B-A3B (GPTQ-Int4). Follow-ups #1447 (GPTQ / AWQ MoE expert GEMMs), #1448 (GPTQ decode GEMMs, 64-row attention), #1449 (gpt-oss-20b at 64 streams), #1450 (textcheck) | gpu, ada |
 | #1106 | (from #1021) NVFP4 dense prompt GEMM `gemm_fp4_native`: 49.2 vs 31.9 ms per 2,048-row Qwen3-8B step | gpu, blackwell |
 | #1107 | (from #1021) NVFP4 MoE expert GEMMs: down projection on the dequantizing `gemm_cm2`; 155.6 vs 94.8 µs per layer at 64 rows | gpu, blackwell |
 | #1108 | (from #1021) chunked gated delta rule: 29.9 vs 7.2 ms per 2,048-row Qwen3.8-27B prompt step | gpu, cuda |

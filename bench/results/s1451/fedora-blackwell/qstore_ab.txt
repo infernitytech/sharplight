@@ -1,0 +1,8 @@
+N=4096 round=1 qstore=0: per run: prefill 9445.8 ± 54.3
+N=4096 round=1 qstore=65: per run: prefill 9706.2 ± 47.7
+N=4096 round=2 qstore=0: per run: prefill 9512.0 ± 28.1
+N=4096 round=2 qstore=65: per run: prefill 9817.9 ± 181.9
+N=32768 round=1 qstore=0: per run: prefill 6970.3 ± 64.4
+N=32768 round=1 qstore=65: per run: prefill 7027.4 ± 66.5
+N=32768 round=2 qstore=0: per run: prefill 6900.4 ± 65.5
+N=32768 round=2 qstore=65: per run: prefill 7020.5 ± 63.8

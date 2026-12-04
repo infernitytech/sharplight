@@ -76,6 +76,14 @@ internal static class ModelSpecParser
                 case "precision":
                     model.MatrixPrecision = Enum.Parse<Runtime.MatrixPrecision>(value, ignoreCase: true);
                     break;
+                case "batch-invariant":
+                    model.BatchInvariant = value.ToLowerInvariant() switch
+                    {
+                        "on" or "true" => true,
+                        "off" or "false" => false,
+                        _ => throw new FormatException(value),
+                    };
+                    break;
                 case "package-graphs":
                     model.PackageGraphs = Enum.Parse<Models.PackageGraphs>(value, ignoreCase: true);
                     break;
@@ -84,6 +92,9 @@ internal static class ModelSpecParser
                     break;
                 case "audio-features":
                     model.AudioFeatureExtraction = Enum.Parse<Tasks.AudioFeatureExtraction>(value, ignoreCase: true);
+                    break;
+                case "warm-up":
+                    model.WarmUp = bool.Parse(value);
                     break;
                 case "expert-read-depth":
                     (model.Experts ??= new()).ReadDepth = int.Parse(value, CultureInfo.InvariantCulture);

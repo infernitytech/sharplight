@@ -157,7 +157,7 @@ internal sealed partial class GraphLowerer
     /// weights on the 128-row tensor-copy tiles runs stream-K (gemm_fp8_tma.cu <c>F8N_SK</c>, <see cref="UseStreamK"/>).
     /// </summary>
     private bool NativeFp8StreamK(long rows, long n, long k)
-        => UseStreamK(Grid.Div(rows, NativeFp8Tile) * Grid.Div(n, NativeFp8Tile), Grid.Div(rows, NativeFp8Tile), k / NativeFp8Tile, s_fp8StreamKCost,
+        => !BatchInvariantGemmForms && UseStreamK(Grid.Div(rows, NativeFp8Tile) * Grid.Div(n, NativeFp8Tile), Grid.Div(rows, NativeFp8Tile), k / NativeFp8Tile, s_fp8StreamKCost,
             NativeFp8FewerStreamKBlocks);
 
     /// <summary>
@@ -190,10 +190,18 @@ internal sealed partial class GraphLowerer
     /// <paramref name="dualEpilogue"/>) reading activation rows whose dense scale copy has <paramref name="xcap"/> rows, for batches of
     /// <paramref name="minRows"/> to <paramref name="maxRows"/> rows: one per token tile height (<see cref="NativeFp8TileRows"/>).
     /// </summary>
+    /// <paramref name="residual"/> (#1149): the prompt tiles add the residual rows (the argument after y) in their store (<c>F8N_RES</c>); only
+    /// for launches above the decode forms' rows.
     private KernelVariant[] NativeFp8Variants(long n, long k, string? dualEpilogue, long xcap, long minRows, long maxRows, Func<Bindings, long> rows,
-        bool uniformScales = false, bool? streamK = null, long y16Min = 0)
+        bool uniformScales = false, bool? streamK = null, long y16Min = 0, bool residual = false)
     {
         bool dual = dualEpilogue is not null;
+        if (residual && (dual || y16Min > 0 || minRows <= NativeFp8DecodeFormMaxRows))
+        {
+            throw new InvalidOperationException("The FP8 GEMMs add residual rows only in the single-matrix f32 form of their prompt tiles.");
+        }
+
+        Dictionary<string, string>? tileRes = residual ? new() { ["F8N_RES"] = "1" } : null;
         int decodeColumns = NativeFp8DecodeColumns;
         bool decodeForm = decodeColumns != NativeFp8Tile && minRows <= NativeFp8DecodeFormMaxRows;
         bool Decode(long r) => decodeForm && r <= NativeFp8DecodeFormMaxRows;
@@ -213,7 +221,7 @@ internal sealed partial class GraphLowerer
             {
                 return streamK is true && !NativeFp8StreamKUsed(n, k, minRows, maxRows)
                     ? [] : NativeFp8TmaVariants(n, k, dualEpilogue, xcap, Serves, rows, uniformScales: uniformScales, streamK: streamK,
-                        y16Min: y16Min > 0 ? [TmaY16Min(y16Min, tileMin)] : null);
+                        y16Min: y16Min > 0 ? [TmaY16Min(y16Min, tileMin)] : null, residual: residual);
             }
 
             if (streamK is true)
@@ -221,7 +229,7 @@ internal sealed partial class GraphLowerer
                 return [];
             }
 
-            return [NativeFp8Variant(n, k, dualEpilogue, xcap, tileRows, NativeFp8Tile, Serves, rows, y16Min: y16Min, y16All: y16Min > 0 && y16Min <= tileMin)];
+            return [NativeFp8Variant(n, k, dualEpilogue, xcap, tileRows, NativeFp8Tile, Serves, rows, tileRes, y16Min: y16Min, y16All: y16Min > 0 && y16Min <= tileMin)];
         }).ToList();
         if (decodeForm && streamK is not true)
         {
@@ -356,7 +364,7 @@ internal sealed partial class GraphLowerer
     /// 85 → 66, Qwen3.8-27B [5120 → 2 x 17408] 135 → 114; benchmarks.md §345). <c>SHARPLIGHT_FP8_DECODE_KERNEL=0</c> keeps
     /// <c>gemm_fp8_native.cu</c>.
     /// </summary>
-    private static bool UseFp8DecodeKernel(long n, long k) => (DiagnosticSwitches.Fp8DecodeKernel ?? true) && n % 128 == 0 && k % 512 == 0;
+    private bool UseFp8DecodeKernel(long n, long k) => !BatchInvariantGemmForms && (DiagnosticSwitches.Fp8DecodeKernel ?? true) && n % 128 == 0 && k % 512 == 0;
 
     /// <summary>
     /// The configuration of <c>gemm_fp8_decode.cu</c> for [<paramref name="n"/>, <paramref name="k"/>] weights (<paramref name="dual"/>:
@@ -475,7 +483,8 @@ internal sealed partial class GraphLowerer
     private long Fp8StoreMinRows(Value? output, TensorRef y, long n, string? cudaEpilogue)
     {
         long min = DiagnosticSwitches.Fp8StoreMinRows ?? DefaultFp8StoreMinRows;
-        if (min <= 0 || !(Fp8BlockScaled || NativeFp8CopyWarpgroup) || output is null || cudaEpilogue is null || n % 128 != 0 || y.Type != DataType.F32 || !y.IsDense
+        // Batch-invariant serving (#1472): quantize_fp8 writes the readers' E4M3 rows at every row count.
+        if (min <= 0 || BatchInvariantGemmForms || !(Fp8BlockScaled || NativeFp8CopyWarpgroup) || output is null || cudaEpilogue is null || n % 128 != 0 || y.Type != DataType.F32 || !y.IsDense
             || y.Buffer != _arena || RootOf(output) != output || _fp8Copies.ContainsKey(output) || _seg.Outputs.Any(o => RootOf(o) == output)
             || PrefillCopyCode(output, n)?.Code != ActivationCode.Fp8)
         {
@@ -496,7 +505,7 @@ internal sealed partial class GraphLowerer
     /// the GEMM reads (<see cref="NativeFp8GroupedWeight"/>); segments without such weights compile as before. Turned off per load by
     /// disabling the feature (<c>TaskLoadOptions.BlockScaledFp8</c> = false) or for the process by <c>SHARPLIGHT_FP8_BLOCK_SCALED=0</c>.
     /// </summary>
-    private bool Fp8BlockScaled => (DiagnosticSwitches.Fp8BlockScaled ?? true) && NativeGemmFp8 && NativeFp8TensorCopies
+    private bool Fp8BlockScaled => (DiagnosticSwitches.Fp8BlockScaled ?? true) && NativeGemmFp8 && NativeFp8TensorCopies && !BatchInvariantGemmForms
         && _opt.Has(DeviceFeatures.BlockScaledFp8) && HasGroupedFp8Weights;
 
     /// <summary>True when some matmul of the segment reads a weight in the FP8 GEMM's 128-row groups (<see cref="NativeFp8GroupedWeight"/>).</summary>
@@ -516,7 +525,7 @@ internal sealed partial class GraphLowerer
     /// which it stores its output as bf16 (<c>Y16_MIN</c>, <c>Y16_MIN_1</c>, <c>Y16_MIN_2</c>, #1300; 0: never, 1: at every step, see
     /// <see cref="TmaY16Min"/>); such kernels go into <see cref="_bf16StoreKernels"/>.
     private KernelVariant[] NativeFp8TmaVariants(long n, long k, string? dualEpilogue, long xcap, Func<Bindings, bool> serves, Func<Bindings, long> rows, long qcap = 0,
-        bool uniformScales = false, long[]? multiWidths = null, bool? streamK = null, long[]? y16Min = null)
+        bool uniformScales = false, long[]? multiWidths = null, bool? streamK = null, long[]? y16Min = null, bool residual = false)
     {
         if (y16Min is not null && (dualEpilogue is not null || qcap > 0 || y16Min.Length != (multiWidths?.Length ?? 1)))
         {
@@ -541,22 +550,24 @@ internal sealed partial class GraphLowerer
         {
             var all = serves;
             wide = NativeFp8TmaVariant(n, k, dualEpilogue, xcap, b => all(b) && NativeFp8WideRows(rows(b), n), rows, qcap, uniformScales, multiWidths,
-                partial: false, streamK: false, y16Min, wide: true);
+                partial: false, streamK: false, y16Min, wide: true, residual: residual);
             serves = b => all(b) && !NativeFp8WideRows(rows(b), n);
         }
 
         KernelVariant[] Plus(params KernelVariant[] narrow) => wide is null ? narrow : [wide, .. narrow];
         if (DiagnosticSwitches.NativeFp8Partial is false)
         {
-            return Plus(NativeFp8TmaVariant(n, k, dualEpilogue, xcap, serves, rows, qcap, uniformScales, multiWidths, partial: false, streamK is true, y16Min));
+            return Plus(NativeFp8TmaVariant(n, k, dualEpilogue, xcap, serves, rows, qcap, uniformScales, multiWidths, partial: false, streamK is true, y16Min,
+                residual: residual));
         }
 
         // A batch whose last token tile holds at most 96 rows runs the form whose consumer warps multiply only their fragments with rows
         // (F8N_PARTIAL); every other batch keeps the form without it, whose main loop fits the registers without spilling.
         bool Tail(Bindings b) => rows(b) % NativeFp8Tile is > 0 and <= NativeFp8PartialMaxTailRows;
         return Plus(
-            NativeFp8TmaVariant(n, k, dualEpilogue, xcap, b => serves(b) && Tail(b), rows, qcap, uniformScales, multiWidths, partial: true, streamK is true, y16Min),
-            NativeFp8TmaVariant(n, k, dualEpilogue, xcap, serves, rows, qcap, uniformScales, multiWidths, partial: false, streamK is true, y16Min));
+            NativeFp8TmaVariant(n, k, dualEpilogue, xcap, b => serves(b) && Tail(b), rows, qcap, uniformScales, multiWidths, partial: true, streamK is true, y16Min,
+                residual: residual),
+            NativeFp8TmaVariant(n, k, dualEpilogue, xcap, serves, rows, qcap, uniformScales, multiWidths, partial: false, streamK is true, y16Min, residual: residual));
     }
 
     /// <summary>
@@ -620,7 +631,7 @@ internal sealed partial class GraphLowerer
 
     /// <summary>One form of <see cref="NativeFp8TmaVariants"/>: with <paramref name="partial"/>, the consumer loop's forms for warps with fewer rows (<c>F8N_PARTIAL</c>).</summary>
     private KernelVariant NativeFp8TmaVariant(long n, long k, string? dualEpilogue, long xcap, Func<Bindings, bool> serves, Func<Bindings, long> rows, long qcap,
-        bool uniformScales, long[]? multiWidths, bool partial, bool streamK, long[]? y16Min = null, bool wide = false)
+        bool uniformScales, long[]? multiWidths, bool partial, bool streamK, long[]? y16Min = null, bool wide = false, bool residual = false)
     {
         bool dual = dualEpilogue is not null;
         long rowBytes = k + k / 32;
@@ -633,6 +644,12 @@ internal sealed partial class GraphLowerer
         }
 
         var macros = Macros(("K", k), ("N", n), ("Y_STRIDE", multiWidths?[0] ?? n), ("XCAP", xcap), ("DUAL", dual ? 1 : 0));
+        if (residual)
+        {
+            // The residual rows are the argument after y (pointer 3); the maps cover pointers 0 and 1 only (no MULTI).
+            macros["F8N_RES"] = "1";
+        }
+
         if (multiWidths is not null)
         {
             // Arguments x, w, y, w_1 (, w_2), y_1 (, y_2): the members' maps over pointers 3 and 4.
@@ -802,11 +819,12 @@ internal sealed partial class GraphLowerer
     /// <paramref name="allowed"/> limits the configurations (the multi-output form's member boundaries on whole column tiles), and
     /// <paramref name="extra"/> adds macros (the multi-output form's).
     /// </summary>
+    /// <paramref name="residual"/>: the store adds the residual rows passed after y (<c>H_RES</c>, #1149).
     /// <paramref name="streamK"/>: null for a launch without stream-K variants; false for the tile-by-tile variants of a launch whose
     /// stream-K variants (true: a launch of their own, see <see cref="EmitNativeF16"/>) serve the batches <see cref="UseStreamK"/> selects.
     private KernelVariant[] NativeF16Variants(long n, long k, long maxRows, string? dualEpilogue, Func<Bindings, long> rows, long minRows,
         bool bias = false, long? rangeScales = null, Func<int, bool>? allowed = null, IReadOnlyDictionary<string, string>? extra = null,
-        bool? streamK = null, long[]? weightRows = null)
+        bool? streamK = null, long[]? weightRows = null, bool residual = false)
     {
         bool dual = dualEpilogue is not null;
         long streamKSteps = streamK is null ? 0 : k / 64;
@@ -853,6 +871,12 @@ internal sealed partial class GraphLowerer
             if (bias)
             {
                 macros["H_BIAS"] = "1";
+            }
+
+            if (residual)
+            {
+                // #1149: the residual rows (the argument after y) added in the store.
+                macros["H_RES"] = "1";
             }
 
             if (rangeScales is { } scales)
@@ -1086,20 +1110,37 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when the expert products of <paramref name="w"/> ([E, <paramref name="n"/>, <paramref name="k"/>]) can run on the hand-written
-    /// grouped MXFP4 GEMM (<see cref="DeviceFeatures.NativeGemmMoe"/>, <c>gemm_moe_native.cu</c>): MXFP4 experts in the 16-row groups of
-    /// <see cref="WeightRepack.Mxfp4Split"/>, K a multiple of 64, on a target that takes CUDA C++ with room for three stages.
+    /// grouped GEMM (<see cref="DeviceFeatures.NativeGemmMoe"/>, <c>gemm_moe_native.cu</c>): MXFP4 experts in the 16-row groups of
+    /// <see cref="WeightRepack.Mxfp4Split"/> with K a multiple of 64, or Q4Z_G128 experts (GPTQ / AWQ int4, #1447) with K a multiple of
+    /// 128, on a target that takes CUDA C++ with room for three stages. <c>SHARPLIGHT_NATIVE_MOE_Q4Z=0</c> keeps Q4Z_G128 experts on
+    /// the generated GEMMs.
     /// </summary>
     private bool UseNativeMoeGemm(TensorRef w, long k, long n)
-        => _opt.Has(DeviceFeatures.NativeGemmMoe) && _compiler.CompilesCuda(_opt.Target) && w.Type == ShaderTypes.MXFP4R && k % 64 == 0 && n % 32 == 0
-           && DiagnosticSwitches.MoeSortedHalfActivations && _opt.MaxSharedMemory >= NativeMoeStageBytes(256, true) * 3 + NativeMoeStaticShared;
+        => _opt.Has(DeviceFeatures.NativeGemmMoe) && _compiler.CompilesCuda(_opt.Target) && n % 32 == 0
+           && (w.Type == ShaderTypes.MXFP4R ? k % 64 == 0 : w.Type == DataType.Q4Z_G128 && k % 128 == 0 && DiagnosticSwitches.NativeMoeQ4z)
+           && DiagnosticSwitches.MoeSortedHalfActivations
+           && _opt.MaxSharedMemory >= NativeMoeStageBytes(256, true, Q4zMoe(w.Type)) * 3 + NativeMoeExtraShared(256, Q4zMoe(w.Type), true);
+
+    /// <summary>True for the expert weight type <c>gemm_moe_native.cu</c> runs as Q4Z_G128 (<c>NM_FMT</c> 62), false for MXFP4R.</summary>
+    private static bool Q4zMoe(DataType type) => type == DataType.Q4Z_G128;
+
+    /// <summary>
+    /// Shared memory of <c>gemm_moe_native.cu</c> besides its stages for tiles of <paramref name="columns"/> weight rows: MXFP4R's E8M0
+    /// factor table (static, when <paramref name="table"/>), Q4Z_G128's two-slot ring of d / z words (dynamic, after the stages).
+    /// </summary>
+    private static int NativeMoeExtraShared(int columns, bool q4z, bool table) => q4z ? 2 * columns * 4 : table ? NativeMoeStaticShared : 0;
 
     /// <summary>
     /// Routed items (token, slot) from which the hand-written grouped MXFP4 GEMM serves a step of <paramref name="experts"/> experts:
     /// <see cref="NativeMoeDecodeMinItemsPerExpert"/> rows per expert on average (the expert-grouped skinny GEMM serves fewer), or <c>SHARPLIGHT_NATIVE_MOE_MIN_ROWS</c> per
     /// expert. RTX PRO 4500, gpt-oss-20b mixed serving steps (64 decode rows plus a prompt, GPU ms): 171 rows 33.7 → 25.8, 256 rows
     /// 40.2 → 29.6, 512 rows 58.2 → 45.6, 2048 rows 172.2 → 147.0 against gemm_cm2.
+    /// Q4Z_G128 experts (<paramref name="q4z"/>, #1447) take every step above the per-item matvec range: RTX 4090, Qwen3-30B-A3B expert
+    /// shapes (128 experts, 8 slots, uniform routing; gate / up + down, µs): 8 tokens 145 + 61 (skinny) → 103 + 66, 12 tokens 177 + 75
+    /// → 127 + 73.
     /// </summary>
-    private static long NativeMoeMinItems(long experts) => (DiagnosticSwitches.NativeMoeMinRows ?? NativeMoeDecodeMinItemsPerExpert) * experts;
+    private static long NativeMoeMinItems(long experts, bool q4z)
+        => (DiagnosticSwitches.NativeMoeMinRows ?? (q4z ? 0 : NativeMoeDecodeMinItemsPerExpert)) * experts;
 
     /// <summary>
     /// Routed items per expert from which the hand-written grouped MXFP4 GEMM takes a step over from the expert-grouped skinny GEMM
@@ -1111,13 +1152,16 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private const long NativeMoeDecodeMinItemsPerExpert = 1;
 
-    /// <summary>Bytes of one stage of <c>gemm_moe_native.cu</c>: activation rows, codes and scales of its weight rows.</summary>
-    private static int NativeMoeStageBytes(int columns, bool dual, int tileRows = NativeMoeTileRows)
-        => tileRows * 128 + 2 * columns * 16 + 2 * (dual ? 2 : 1) * (dual ? columns / 2 : columns) / 16 * 16;
+    /// <summary>
+    /// Bytes of one stage of <c>gemm_moe_native.cu</c>: activation rows, codes and scales of its weight rows (<paramref name="q4z"/>:
+    /// Q4Z_G128's 32 code bytes per row; its d / z words are in <see cref="NativeMoeExtraShared"/>).
+    /// </summary>
+    private static int NativeMoeStageBytes(int columns, bool dual, bool q4z, int tileRows = NativeMoeTileRows)
+        => tileRows * 128 + 2 * columns * 16 + (q4z ? 0 : 2 * (dual ? 2 : 1) * (dual ? columns / 2 : columns) / 16 * 16);
 
     /// <summary>The stages of <c>gemm_moe_native.cu</c> that fit the device's shared memory (<see cref="NativeMoeStages"/> or 3).</summary>
-    private int NativeMoeStagesFor(int columns, bool dual, int tileRows = NativeMoeTileRows)
-        => _opt.MaxSharedMemory >= NativeMoeStageBytes(columns, dual, tileRows) * NativeMoeStages + NativeMoeStaticShared ? NativeMoeStages : 3;
+    private int NativeMoeStagesFor(int columns, bool dual, bool q4z, int tileRows = NativeMoeTileRows)
+        => _opt.MaxSharedMemory >= NativeMoeStageBytes(columns, dual, q4z, tileRows) * NativeMoeStages + NativeMoeExtraShared(columns, q4z, true) ? NativeMoeStages : 3;
 
     /// <summary>
     /// Routed items per expert up to which the hand-written grouped MXFP4 GEMM runs <see cref="NativeMoeShortTileRows"/>-row routing
@@ -1140,26 +1184,38 @@ internal sealed partial class GraphLowerer
     /// <summary>Token rows of the decode routing tiles of <c>gemm_moe_native.cu</c> (see <see cref="NativeMoeDecodeItemsPerExpert"/>).</summary>
     private const int NativeMoeDecodeTileRows = 32;
 
-    /// <summary>The routing tile rows the hand-written grouped MXFP4 GEMM is compiled for: the decode and short tiles when they are on, and the full one.</summary>
-    private static int[] NativeMoeTiles
-        => (DiagnosticSwitches.NativeMoeShortItems ?? NativeMoeShortItemsPerExpert) > 0
-            ? [NativeMoeDecodeTileRows, NativeMoeShortTileRows, NativeMoeTileRows]
-            : [NativeMoeTileRows];
+    /// <summary>
+    /// The routing tile rows the hand-written grouped GEMM is compiled for: the decode and short tiles when they are on, and the full one
+    /// where steps reach it (Q4Z_G128, <paramref name="q4z"/>: not by default, see <see cref="NativeMoeShortItems"/>).
+    /// </summary>
+    private static int[] NativeMoeTiles(bool q4z)
+        => NativeMoeShortItems(q4z) is var shortItems && shortItems <= 0 ? [NativeMoeTileRows]
+            : shortItems == long.MaxValue ? [NativeMoeDecodeTileRows, NativeMoeShortTileRows]
+            : [NativeMoeDecodeTileRows, NativeMoeShortTileRows, NativeMoeTileRows];
+
+    /// <summary>
+    /// Routed items per expert up to which the hand-written grouped GEMM runs short tiles (<see cref="NativeMoeShortItemsPerExpert"/>,
+    /// <c>SHARPLIGHT_NATIVE_MOE_SHORT</c>). Q4Z_G128 experts (<paramref name="q4z"/>) keep them at every size (<see cref="long.MaxValue"/>):
+    /// the 128-row dual tile needs 255 registers per thread, so it runs one block (8 warps) per SM, where the 64-row tile runs two.
+    /// RTX 4090, Qwen3-30B-A3B expert shapes (uniform routing, gate / up + down, µs): 512 tokens 398 + 223 → 339 + 224, 1,024 tokens
+    /// 592 + 329 → 518 + 354, 2,048 tokens 1,024 + 573 → 856 + 601.
+    /// </summary>
+    private static long NativeMoeShortItems(bool q4z) => DiagnosticSwitches.NativeMoeShortItems ?? (q4z ? long.MaxValue : NativeMoeShortItemsPerExpert);
 
     /// <summary>
     /// Routing tile rows of the hand-written grouped MXFP4 GEMM for a step of <paramref name="items"/> routed items over
     /// <paramref name="experts"/> experts: <see cref="NativeMoeDecodeTileRows"/> up to <see cref="NativeMoeDecodeItemsPerExpert"/> items per
-    /// expert, <see cref="NativeMoeShortTileRows"/> up to <see cref="NativeMoeShortItemsPerExpert"/>, else <see cref="NativeMoeTileRows"/>.
+    /// expert, <see cref="NativeMoeShortTileRows"/> up to <see cref="NativeMoeShortItems"/>, else <see cref="NativeMoeTileRows"/>.
     /// </summary>
-    private static int NativeMoeTileRowsFor(long items, long experts)
+    private static int NativeMoeTileRowsFor(long items, long experts, bool q4z)
     {
-        long shortItems = DiagnosticSwitches.NativeMoeShortItems ?? NativeMoeShortItemsPerExpert;
+        long shortItems = NativeMoeShortItems(q4z);
         if (shortItems > 0 && items <= Math.Min(shortItems, NativeMoeDecodeItemsPerExpert) * experts)
         {
             return NativeMoeDecodeTileRows;
         }
 
-        return items <= shortItems * experts ? NativeMoeShortTileRows : NativeMoeTileRows;
+        return shortItems == long.MaxValue || items <= shortItems * experts ? NativeMoeShortTileRows : NativeMoeTileRows;
     }
 
     /// <summary>
@@ -1171,11 +1227,15 @@ internal sealed partial class GraphLowerer
     /// fixes the width, <c>SHARPLIGHT_NATIVE_MOE_BLOCKS=1</c> keeps one block. RTX PRO 4500, gpt-oss-20b shapes (bench/s56_moe, 171
     /// tokens, skewed routing): gate / up 0.510 → 0.492 ms (64 rows, 128-row dual tiles, two blocks), down 0.307 → 0.266 ms.
     /// </summary>
-    private (int Columns, int Stages, int MinBlocks, bool Table) NativeMoeConfig(long n, bool dual, int tileRows)
+    private (int Columns, int Stages, int MinBlocks, bool Table) NativeMoeConfig(long n, bool dual, int tileRows, bool q4z)
     {
-        int columns = DiagnosticSwitches.NativeMoeColumns ?? NativeMoeTileColumns(n, dual);
+        // Q4Z_G128: 128 weight rows (its dual tiles take them anyway where two blocks fit). RTX 4090, Qwen3-30B-A3B-GPTQ-Int4 (#1447):
+        // down projection 256 → 128 rows, decode steps at 16 / 32 / 64 sequences 11.56 / 15.83 / 20.33 → 11.32 / 15.42 / 19.88 ms,
+        // prefill 2,048 / 8,192 tokens 18,040 / 14,180 → 18,930 / 14,700 tok/s.
+        int columns = DiagnosticSwitches.NativeMoeColumns ?? (q4z ? 128 : NativeMoeTileColumns(n, dual));
         bool TwoFit(int width, int stages = 3, int staticShared = NativeMoeStaticShared)
-            => 2 * (NativeMoeStageBytes(width, dual, tileRows) * (long)stages + staticShared + 1024) <= _opt.MaxSharedMemory + 1024;
+            => 2 * (NativeMoeStageBytes(width, dual, q4z, tileRows) * (long)stages + (q4z ? NativeMoeExtraShared(width, true, false) : staticShared) + 1024)
+               <= _opt.MaxSharedMemory + 1024;
         if (tileRows < NativeMoeTileRows && DiagnosticSwitches.NativeMoeBlocks != 1)
         {
             // Decode tiles: dual tiles of 128 weight rows (twice the blocks: the step reads few weights per expert) and a fourth stage.
@@ -1191,15 +1251,15 @@ internal sealed partial class GraphLowerer
                 // 32-256 tokens): 0.381-0.463 → 0.369-0.457 ms.
                 if (TwoFit(columns, 4) && (tileRows == NativeMoeDecodeTileRows || dual))
                 {
-                    return (columns, 4, 2, true);
+                    return (columns, 4, 2, !q4z);
                 }
 
                 bool tableFree = dual && DiagnosticSwitches.NativeMoeTable != 1 && TwoFit(columns, 4, 0);
-                return (columns, tableFree ? 4 : 3, 2, !tableFree);
+                return (columns, tableFree ? 4 : 3, 2, !tableFree && !q4z);
             }
         }
 
-        return (columns, NativeMoeStagesFor(columns, dual, tileRows), 1, true);
+        return (columns, NativeMoeStagesFor(columns, dual, q4z, tileRows), 1, true);
     }
 
     /// <summary>

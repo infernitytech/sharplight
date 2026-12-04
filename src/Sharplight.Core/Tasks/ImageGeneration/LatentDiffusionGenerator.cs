@@ -229,6 +229,47 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Compile-only (#1474): compiles the graphs of a plain text-to-image request at the model's native size (the text encoders, the
+    /// denoiser and the VAE decoder, whose activation range is measured on the way) and runs nothing through them: a denoising run is far
+    /// too long for a load. A request at another size, with an input image, control images, reference images or the tiny autoencoder still
+    /// compiles the graphs it needs for that (once per size). Models that do not keep the text encoders resident during denoising (they
+    /// barely fit the device) compile only the text encoders, the first stage of a request.
+    /// </remarks>
+    public Task PrepareAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return BackgroundCompute.RunAsync(_gate, () =>
+        {
+            Prepare(cancellationToken);
+            return true;
+        }, cancellationToken);
+    }
+
+    /// <summary>Compiles the graphs of a text-to-image request at the native size (<see cref="PrepareAsync"/>).</summary>
+    private void Prepare(CancellationToken cancellationToken)
+    {
+        Compiled(ModelComponentRoles.TextEncoder, DiffusionGraphs.TextEncode, null, cancellationToken);
+        if (_secondEncoderRole is not null)
+        {
+            Compiled(_secondEncoderRole, DiffusionGraphs.TextEncode2, null, cancellationToken);
+        }
+
+        if (_thirdTokenizer is not null)
+        {
+            Compiled(DiffusionGraphs.ThirdTextEncoderRole, DiffusionGraphs.TextEncode3, null, cancellationToken);
+        }
+
+        if (_releaseTextEncoders)
+        {
+            return;
+        }
+
+        Compiled(ModelComponentRoles.Denoiser, DiffusionGraphs.Denoise, null, cancellationToken);
+        Compiled(ModelComponentRoles.Vae, DiffusionGraphs.VaeDecode, null, cancellationToken);
+    }
+
+    /// <inheritdoc/>
     public async Task<ImageGenerationResult> GenerateAsync(ImageGenerationRequest request, ImageGenerationOptions? options = null,
         CancellationToken cancellationToken = default)
     {
@@ -745,7 +786,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             var condition = RgbImage.FromPlanar(PlanarResize.Resize(planes, 3, image.Height, image.Width, height, width, lanczos: true), width, height, 0f, 1f);
             var pre = encoder.Preprocess(condition);
             preprocessed.Add(pre);
-            embeddings.Add(encoder.Encode(pre));
+            embeddings.Add(encoder.EncodeToArray(pre));
         }
 
         return new ImagePrompt(preprocessed, embeddings);
@@ -1250,9 +1291,9 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         var parameters = new RunParameters();
         parameters.Symbols[DiffusionGraphs.BatchSymbol] = 1;
         decoder.Run(parameters);
-        var pixels = new float[3 * run.Width * run.Height];
-        decoder.GetOutput<float>(DiffusionGraphs.Image, pixels);
-        return RgbImage.FromPlanar(pixels, run.Width, run.Height, 0f, 1f);
+        using var pixels = _model.BufferPool.Rent<float>(3 * run.Width * run.Height);
+        decoder.GetOutput<float>(DiffusionGraphs.Image, pixels.Span);
+        return RgbImage.FromPlanar(pixels.Span, run.Width, run.Height, 0f, 1f, _model.BufferPool);
     }
 
     /// <summary>The control image as the ControlNet takes it: resized to the output size (Lanczos, as diffusers' image processor), [3, H, W] in [0, 1].</summary>

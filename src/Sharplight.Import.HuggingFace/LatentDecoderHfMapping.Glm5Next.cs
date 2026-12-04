@@ -49,7 +49,7 @@ internal sealed partial class LatentDecoderHfMapping
             return false;
         }
 
-        collector.Add(HfTransforms.ToF32(w, prefix + canonical));
+        collector.Add(WeightValues.ToF32(w, prefix + canonical));
         return true;
     }
 }

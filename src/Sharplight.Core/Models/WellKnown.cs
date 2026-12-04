@@ -148,6 +148,13 @@ public static class WellKnown
     public const string EmptyRunsStepSymbol = "empty_runs";
 
     /// <summary>
+    /// Symbol of whether a multi-sequence step has a run shorter than <see cref="Runtime.CompileOptions.BatchInvariantFlashRunRows"/> rows (#1453):
+    /// 0 when every run is at least that long (prompt chunks only), 1 otherwise. Batch-invariant compiles (<see cref="Runtime.CompileOptions.BatchInvariant"/>)
+    /// run split-K decoding for the short runs at every step and skip its launches at 0. Unbound, it counts as 1 (bound 1).
+    /// </summary>
+    public const string ShortRunsStepSymbol = "short_runs";
+
+    /// <summary>
     /// Packed-sequence graph that turns a batch of sequences into one vector each (embedding models): inputs token ids [T],
     /// positions [T, 1] (each sequence starting at 0), optional token types [T], <see cref="InputRole.RowSpans"/> and
     /// <see cref="InputRole.SequenceSpans"/> [B, 2]; output <see cref="EmbeddingsOutput"/> [B, H] (pooled as the model's
@@ -345,6 +352,12 @@ public static class WellKnown
     /// features from caches of earlier rows, with the outputs of <see cref="EncodeGraph"/> for those rows (see <c>ConformerEncoder.BuildStream</c>).
     /// </summary>
     public const string EncodeStreamGraph = "encode_stream";
+    /// <summary>
+    /// Name of the window form of a speech encoder whose attention was trained with limited context (Parakeet Unified, <c>conformer_asr</c>): the
+    /// <see cref="EncodeGraph"/> with an <see cref="InputRole.RowSpans"/> input [rows, 2] that limits every row's attention (first key, key count). Live
+    /// transcription runs it over a sliding window of audio (NeMo's buffered streaming).
+    /// </summary>
+    public const string EncodeWindowGraph = "encode_window";
     /// <summary>Name of the output of <see cref="EncodeGraph"/> (the encoded source sequence, one row per source token).</summary>
     public const string EncoderOutput = "encoder_output";
 

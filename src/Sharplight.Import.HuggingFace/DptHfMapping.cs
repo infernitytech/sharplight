@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -318,7 +319,7 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
             {
                 if (RenameSwinv2(name) is { } canonical)
                 {
-                    collector.Add(HfTransforms.ToF32(tensor.ToWeightInfo(), canonical));
+                    collector.Add(WeightValues.ToF32(tensor.ToWeightInfo(), canonical));
                 }
                 else
                 {
@@ -432,7 +433,7 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
             "lambda_2" => "layer_scale_2.weight",
             _ => "attention.relative_bias_table",
         };
-        collector.Add(HfTransforms.ToF32(tensor.ToWeightInfo(), $"backbone.layers.{m.Groups[1].Value}.{canonical}"));
+        collector.Add(WeightValues.ToF32(tensor.ToWeightInfo(), $"backbone.layers.{m.Groups[1].Value}.{canonical}"));
         return true;
     }
 
@@ -468,13 +469,13 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
             }
 
             var info = tensor.ToWeightInfo();
-            collector.Add(info.Shape.Rank == 4 ? Standardized(info, canonical) : HfTransforms.ToF32(info, canonical));
+            collector.Add(info.Shape.Rank == 4 ? Standardized(info, canonical) : WeightValues.ToF32(info, canonical));
         }
     }
 
     private static WeightInfo Standardized(WeightInfo conv, string name) => WeightInfo.Derived(name, DataType.F32, conv.Shape, () =>
     {
-        var w = HfTransforms.DecodeF32(conv);
+        var w = WeightValues.ReadFloats(conv);
         long outputs = conv.Shape[0].Fixed;
         long per = w.Length / outputs;
         for (long o = 0; o < outputs; o++)
@@ -500,7 +501,7 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
             }
         }
 
-        return HfTransforms.EncodeF32(w);
+        return WeightValues.ToBytes(w);
     });
 
     // The ViT settings as a plain ViT configuration: the checkpoint's own (DPT-Large, hybrid) or its DINOv2 backbone_config (Dinov2Config defaults for

@@ -1,3 +1,4 @@
+using Sharplight.Import.Safetensors;
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>

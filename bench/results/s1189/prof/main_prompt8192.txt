@@ -1,0 +1,23 @@
+device: cuda:0 NVIDIA GeForce RTX 5090 (DiscreteGpu, 32110 MiB)
+decoder: MultiSequenceDecoder, slots 1, vocab 151936, device sampling: True, KV paged 528 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 4 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+8192x1: 247.9 ms; recorded True replayed False record 4.2 submit 0.0 wait 232.1 gpu 236.9
+[run 2] 0+8192x1: 249.2 ms; recorded False replayed True record 0.0 submit 11.9 wait 235.2 gpu 235.4
+[run 3] 0+8192x1: 243.1 ms; recorded False replayed True record 0.0 submit 0.1 wait 240.6 gpu 240.7
+[run 4] 0+8192x1: 243.1 ms; recorded False replayed True record 0.0 submit 0.1 wait 241.3 gpu 241.4
+| 0 | 8192 (1) | 247.9 | 400 / 0 | 241.43 / 241.50, 241.06; mean 241.70 ± 0.45 |  |
+--- profile mixed 0+8192x1 (greedy)
+GPU time 2421.96 ms
+  1040.184 ms  42.9%    360x  min   2826.4 us  attention attn_prefill_native T=8192,U=1,R=1,empty_runs=0|2,3
+   484.288 ms  20.0%    360x  min   1263.7 us  matmul2 [4096→12288]x2 nvfp4p_gs fused[Silu,Mul] fp4 gemm_fp4_native T=8192,U=1,R=1,empty_runs=0|2,3
+   238.458 ms   9.8%    360x  min    622.4 us  matmul [12288→4096] nvfp4p_gs fp4 gemm_fp4_native T=8192,U=1,R=1,empty_runs=0|2,3
+   188.300 ms   7.8%    720x  min    239.4 us  fused[Add]+RmsNorm main T=8192,U=1,R=1,empty_runs=0|2,3
+   138.747 ms   5.7%    360x  min    368.2 us  matmul [12288→4096] nvfp4p_gs x→fp4 quantize_fp4 T=8192,U=1,R=1,empty_runs=0|2,3
+   126.767 ms   5.2%    360x  min    336.0 us  matmul [4096→4096+1024+1024] nvfp4p_gs fp4 gemm_fp4_native T=8192,U=1,R=1,empty_runs=0|2,3
+    85.732 ms   3.5%    360x  min    230.5 us  matmul [4096→4096] nvfp4p_gs fp4 gemm_fp4_native T=8192,U=1,R=1,empty_runs=0|2,3
+    85.688 ms   3.5%    360x  min    236.2 us  rope+qkv+cache_write rope_qkv T=8192,U=1,R=1,empty_runs=0|2,3
+

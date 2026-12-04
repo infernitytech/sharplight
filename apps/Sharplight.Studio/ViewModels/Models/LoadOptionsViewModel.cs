@@ -119,9 +119,11 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         ExpertHostReserveGiB = defaults.ExpertHostReserveGiB ?? 0;
         SplitExperts = defaults.SplitExperts;
         ReproducibleDecode = defaults.ReproducibleDecode;
+        BatchInvariant = defaults.BatchInvariant;
         MatrixPrecision = MatrixPrecisionChoice.All.FirstOrDefault(choice => choice.Value == defaults.MatrixPrecision) ?? MatrixPrecisionChoice.All[0];
         PackageGraphs = PackageGraphsChoice.All.FirstOrDefault(choice => choice.Value == defaults.PackageGraphs) ?? PackageGraphsChoice.All[0];
         AudioFeatures = AudioFeaturesChoice.All.FirstOrDefault(choice => choice.Value == defaults.AudioFeatureExtraction) ?? AudioFeaturesChoice.All[0];
+        WarmUp = defaults.WarmUp;
         OwnVoice = defaults.OwnVoice;
         NgramDraftTokens = defaults.NgramDraftTokens;
         MtpDraftTokens = defaults.MtpDraftTokens;
@@ -265,6 +267,10 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool ReproducibleDecode { get; set; }
 
+    /// <summary>Serving steps choose their attention kernel per request instead of per step (CUDA; <c>LlmLoadOptions.BatchInvariant</c>).</summary>
+    [ObservableProperty]
+    public partial bool BatchInvariant { get; set; }
+
     /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention; Reduced also speeds other kernels up at f16 precision.</summary>
     [ObservableProperty]
     public partial MatrixPrecisionChoice MatrixPrecision { get; set; }
@@ -291,6 +297,10 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
 
     /// <summary>The audio feature choices.</summary>
     public IReadOnlyList<AudioFeaturesChoice> AudioFeaturesChoices => AudioFeaturesChoice.All;
+
+    /// <summary>Compile the speech recognizer and run a short silent request while loading, so the first transcription is fast (only for <see cref="IsSpeechRecognizer"/>).</summary>
+    [ObservableProperty]
+    public partial bool WarmUp { get; set; }
 
     /// <summary>
     /// Speak answers in the model's own voice when its speech models lie beside it (MiniCPM-o 4.5's TTS and token2wav; only for <see cref="IsLanguageModel"/>).
@@ -460,9 +470,11 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
             ExpertHostReserveGiB = ExpertHostReserveGiB > 0 ? ExpertHostReserveGiB : null,
             SplitExperts = SplitExperts,
             ReproducibleDecode = ReproducibleDecode,
+            BatchInvariant = BatchInvariant,
             MatrixPrecision = MatrixPrecision.Value,
             PackageGraphs = IsPackage ? PackageGraphs.Value : default,
             AudioFeatureExtraction = IsSpeechRecognizer ? AudioFeatures.Value : Sharplight.Tasks.AudioFeatureExtraction.Auto,
+            WarmUp = IsSpeechRecognizer ? WarmUp : true,
             OwnVoice = !IsLanguageModel || OwnVoice,
             NgramDraftTokens = Math.Max(0, (int)NgramDraftTokens),
             MtpDraftTokens = Math.Max(0, (int)MtpDraftTokens),
