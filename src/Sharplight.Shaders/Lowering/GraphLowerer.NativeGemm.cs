@@ -577,8 +577,11 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private const double NativeFp8WideRoundCost = 1.8;
 
-    /// <summary>Dynamic shared memory of <c>gemm_fp8_tma.cu</c> with <c>F8N_WIDE</c>: two stages of 384 rows of 128 codes, four barriers.</summary>
-    private const int NativeFp8TmaWideSharedBytes = 2 * 384 * 128 + 32;
+    /// <summary>
+    /// Dynamic shared memory of <c>gemm_fp8_tma.cu</c> with <c>F8N_WIDE</c> (its <c>F8N_SHARED</c>): two stages of 384 rows of 128 codes, six
+    /// barriers (full[2], empty[2] and the two scale barriers the kernel still initializes).
+    /// </summary>
+    private const int NativeFp8TmaWideSharedBytes = 2 * 384 * 128 + 48;
 
     /// <summary>
     /// True when a batch of <paramref name="rows"/> rows of an FP8 GEMM with <paramref name="n"/> outputs runs on the 256-row tiles
