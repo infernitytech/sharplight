@@ -1,5 +1,6 @@
 using System.Collections;
 using Sharplight.Import.Gguf;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 using Xunit;
@@ -203,7 +204,7 @@ public sealed class DeepseekV4DsparkDrafterImportTests : IDisposable
         {
             var h = hf.Weights[name];
             Assert.Equal(g.Shape.ToString(), h.Shape.ToString());
-            Assert.True(HfTransforms.DecodeF32(g).AsSpan().SequenceEqual(HfTransforms.DecodeF32(h)), $"{name} differs");
+            Assert.True(WeightValues.ReadFloats(g).AsSpan().SequenceEqual(WeightValues.ReadFloats(h)), $"{name} differs");
         }
     }
 

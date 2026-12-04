@@ -15,9 +15,10 @@ internal static class JpegColorConverter
 
     /// <summary>Converts full-size Y, Cb and Cr planes to interleaved RGB.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public static byte[] YCbCrToRgb(byte[] luma, byte[] blue, byte[] red)
+    public static PooledBuffer<byte> YCbCrToRgb(byte[] luma, byte[] blue, byte[] red)
     {
-        var rgb = new byte[luma.Length * 3];
+        var buffer = BufferPool.Shared.Rent<byte>(luma.Length * 3);
+        var rgb = buffer.Span;
         for (int i = 0; i < luma.Length; i++)
         {
             int y = luma[i];
@@ -28,7 +29,7 @@ internal static class JpegColorConverter
             rgb[(3 * i) + 2] = Clamp(y + CbToBlue[cb]);
         }
 
-        return rgb;
+        return buffer;
     }
 
     /// <summary>Tabulates <paramref name="entry"/> for every sample value, centered at 128 as libjpeg does.</summary>

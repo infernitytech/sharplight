@@ -30,7 +30,7 @@ internal sealed class VideoEnhancementRunner(EnhanceVideoSettings settings)
         }, cancellationToken);
         using var enhancer = runtime.Services.GetRequiredService<TaskClientProvider>().Create<IVideoEnhancer>(model);
         Console.WriteLine($"Loaded {enhancer.Metadata.ModelName} ({enhancer.Metadata.Architecture}) on {device.Info.Name} in {stopwatch.Elapsed.TotalSeconds:F1} s");
-        var result = await EnhanceAsync(enhancer, request, cancellationToken);
+        using var result = await EnhanceAsync(enhancer, request, cancellationToken);
         await WriteAsync(runtime.Services.GetRequiredService<VideoEncoderCatalog>(), result, cancellationToken);
         return ExitCodes.Success;
     }

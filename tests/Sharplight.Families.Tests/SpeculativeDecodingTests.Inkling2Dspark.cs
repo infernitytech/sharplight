@@ -140,6 +140,6 @@ public partial class SpeculativeDecodingTests
     private static float[] Floats(WeightInfo w)
     {
         Assert.Equal(DataType.F32, w.Type);
-        return MemoryMarshal.Cast<byte, float>(w.ReadAll()).ToArray();
+        return MemoryMarshal.Cast<byte, float>(w.ReadArray()).ToArray();
     }
 }

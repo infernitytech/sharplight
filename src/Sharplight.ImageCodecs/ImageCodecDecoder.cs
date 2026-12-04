@@ -23,6 +23,6 @@ public sealed class ImageCodecDecoder : IImageDecoder
             _ => throw new NotSupportedException($"Image pixel format '{pixelFormat}' (rgb, bgr or grayscale)."),
         };
         var image = ImageCodec.DecodeSamples(encoded, format, maxPixels);
-        return new ImageDecodeResult(image.Width, image.Height, image.Channels, image.Pixels);
+        return new ImageDecodeResult(image.Width, image.Height, image.Channels, image.TakePixels());
     }
 }

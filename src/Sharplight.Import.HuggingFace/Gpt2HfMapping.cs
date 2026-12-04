@@ -105,9 +105,9 @@ internal sealed partial class Gpt2HfMapping : HfDecoderFamilyMapping
         {
             string kind = suffix.EndsWith(".bias", StringComparison.Ordinal) ? "bias" : "weight";
             var fused = kind == "weight" && IsConv1D(c) ? Transpose(w, layerPrefix + "attn.qkv.weight") : w;
-            collector.Add(HfTransforms.Plain(fused.RowSlice("", 0, hidden), $"{layerPrefix}attention.q.{kind}"));
-            collector.Add(HfTransforms.Plain(fused.RowSlice("", hidden, kvRows), $"{layerPrefix}attention.k.{kind}"));
-            collector.Add(HfTransforms.Plain(fused.RowSlice("", hidden + kvRows, kvRows), $"{layerPrefix}attention.v.{kind}"));
+            collector.Add(WeightTransforms.Plain(fused.RowSlice("", 0, hidden), $"{layerPrefix}attention.q.{kind}"));
+            collector.Add(WeightTransforms.Plain(fused.RowSlice("", hidden, kvRows), $"{layerPrefix}attention.k.{kind}"));
+            collector.Add(WeightTransforms.Plain(fused.RowSlice("", hidden + kvRows, kvRows), $"{layerPrefix}attention.v.{kind}"));
             return true;
         }
 
@@ -123,19 +123,20 @@ internal sealed partial class Gpt2HfMapping : HfDecoderFamilyMapping
     /// <summary>The lazily transposed copy of a rank-2 weight stored as [in, out] (block-quantized weights are decoded to BF16 first).</summary>
     private static WeightInfo Transpose(WeightInfo w, string name)
     {
-        w = HfTransforms.Elementwise(w);
+        w = WeightTransforms.Elementwise(w);
         long rows = w.Shape[0].Fixed;
         long columns = w.Shape[1].Fixed;
         int elementBytes = checked((int)w.Type.ByteSize(1));
         return WeightInfo.Derived(name, w.Type, new Sharplight.Tensors.Shape(columns, rows), () =>
         {
-            var source = w.ReadAll();
+            using var pooled = w.ReadPooled();
+            ReadOnlySpan<byte> source = pooled.Span;
             var result = new byte[source.Length];
             for (long r = 0; r < rows; r++)
             {
                 for (long col = 0; col < columns; col++)
                 {
-                    Buffer.BlockCopy(source, checked((int)((r * columns + col) * elementBytes)), result, checked((int)((col * rows + r) * elementBytes)), elementBytes);
+                    source.Slice(checked((int)((r * columns + col) * elementBytes)), elementBytes).CopyTo(result.AsSpan(checked((int)((col * rows + r) * elementBytes)), elementBytes));
                 }
             }
 

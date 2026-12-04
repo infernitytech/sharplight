@@ -37,12 +37,12 @@ def save_ref(folder, name, tensor, index):
     index[name] = list(array.shape)
 
 
-def random_lora(module_shapes, generator):
-    """module name -> (down [r, in], up [out, r]) random LoRA matrices (up not zero, unlike a fresh adapter)."""
+def random_lora(module_shapes, generator, std=0.3):
+    """module name -> (down [r, in], up [out, r]) random LoRA matrices (up not zero, unlike a fresh adapter), entries N(0, std²)."""
     out = {}
     for name, (rows, columns) in module_shapes.items():
-        down = torch.randn(RANK, columns, generator=generator) * 0.3
-        up = torch.randn(rows, RANK, generator=generator) * 0.3
+        down = torch.randn(RANK, columns, generator=generator) * std
+        up = torch.randn(rows, RANK, generator=generator) * std
         out[name] = (down, up)
     return out
 
@@ -96,11 +96,16 @@ def run_sd(root, family, out):
     pipe = (StableDiffusionXLPipeline if xl else StableDiffusionPipeline).from_pretrained(os.path.join(root, "diffusers"), torch_dtype=torch.float32)
     pipe.set_progress_bar_config(disable=True)
     g = torch.Generator().manual_seed(11)
+    # SDXL: std 0.15, not 0.3. With 0.3 on the UNet and both text encoders, CFG 7.5 drives the tiny UNet's latents to |x| ~ 43
+    # (vs ~13 without the LoRA) where every step amplifies rounding ~100x: diffusers' own float32 image is then only ~47-50 dB from
+    # its float64 one, so the reference is not reproducible across machines (#1537: 37.7 dB on fedora-ws, 61.6 on the Mac mini).
+    # With 0.15 float32 and float64 agree to ~122 dB and the LoRA still moves the image to 16 dB from the unadapted one.
+    std = 0.15 if xl else 0.3
     attention = r"attentions\.\d+\.transformer_blocks\.\d+\.(attn1|attn2)\.(to_q|to_k|to_v|to_out\.0)$|attentions\.\d+\.transformer_blocks\.\d+\.ff\.net\.2$"
-    unet = random_lora(linear_shapes(pipe.unet, attention), g)
-    text = random_lora(linear_shapes(pipe.text_encoder, r"self_attn\.(q_proj|k_proj|v_proj|out_proj)$|mlp\.fc1$"), g)
+    unet = random_lora(linear_shapes(pipe.unet, attention), g, std)
+    text = random_lora(linear_shapes(pipe.text_encoder, r"self_attn\.(q_proj|k_proj|v_proj|out_proj)$|mlp\.fc1$"), g, std)
     # diffusers recognizes a kohya text-encoder LoRA by its out_proj modules: the second encoder gets all four projections.
-    text2 = random_lora(linear_shapes(pipe.text_encoder_2, r"self_attn\.(q_proj|k_proj|v_proj|out_proj)$"), g) if xl else {}
+    text2 = random_lora(linear_shapes(pipe.text_encoder_2, r"self_attn\.(q_proj|k_proj|v_proj|out_proj)$"), g, std) if xl else {}
     folder = os.path.join(out, family)
     os.makedirs(folder, exist_ok=True)
     peft = {**peft_state("unet", scale_lora(unet)), **peft_state("text_encoder", scale_lora(text))}

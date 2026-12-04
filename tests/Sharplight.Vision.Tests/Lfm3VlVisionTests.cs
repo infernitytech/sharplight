@@ -36,7 +36,7 @@ public class Lfm3VlVisionTests
         Assert.Equal(20 * 15, pre.TokenCount);
         using var doc = JsonDocument.Parse(File.ReadAllBytes(RefPath));
         var expected = doc.RootElement.GetProperty("embeddings").EnumerateArray().Select(e => e.GetSingle()).ToArray();
-        var (maxAbs, _, rms) = Env.Compare(vision.Encode(pre), expected);
+        var (maxAbs, _, rms) = Env.Compare(vision.EncodeToArray(pre), expected);
         Console.Error.WriteLine($"LFM3-VL-2B tower ({(gpu ? "Vulkan" : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
         Assert.True(rms < (gpu ? 5e-3 : 1e-3), $"embeddings relative rms {rms}");
     }
@@ -70,7 +70,7 @@ public class Lfm3VlVisionTests
             promptIds, [pre], 0);
         Assert.Equal(expanded.Length, mm.Length);
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
-        var logits = session.Process(mm, [vision.Encode(pre)]);
+        var logits = session.Process(mm, [vision.EncodeToArray(pre)]);
         var greedy = r.GetProperty("greedy").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var steps = r.GetProperty("steps").EnumerateArray().ToArray();
         float worst = 0;

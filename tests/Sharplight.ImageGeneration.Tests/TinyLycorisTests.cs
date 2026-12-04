@@ -58,7 +58,7 @@ public sealed class TinyLycorisTests
             string canonical = check.Value.GetString()!;
             var weight = model.Definition.Weights[canonical];
             Assert.Equal(Tensors.DataType.F32, weight.Type);
-            var merged = MemoryMarshal.Cast<byte, float>(weight.ReadAll()).ToArray();
+            var merged = MemoryMarshal.Cast<byte, float>(weight.ReadArray()).ToArray();
             var (max, rms) = Env.Compare(merged, Tensor($"{reference}_{canonical}"));
             TestContext.Current.SendDiagnosticMessage($"{variant} {canonical}: max {max:E2}, relative RMS {rms:E2}");
             Assert.True(rms < 1e-5, $"{variant} {canonical}: max {max}, relative RMS {rms}");

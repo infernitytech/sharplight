@@ -47,8 +47,8 @@ internal static class LtxFolder
         var resources = new List<IDisposable>();
         try
         {
-            var transformerConfig = ReadJson(Path.Combine(path, "transformer", "config.json"));
-            var vaeConfig = ReadJson(Path.Combine(path, "vae", "config.json"));
+            var transformerConfig = ComponentFolder.ReadConfig(path, "transformer");
+            var vaeConfig = ComponentFolder.ReadConfig(path, "vae");
             if (vaeConfig.Bool("decoder_causal", false))
             {
                 throw new NotSupportedException("Not supported yet: LTX-Video VAEs with a causal decoder; the non-causal decoders of LTX-Video 0.9.0 and 0.9.5 and later are supported.");
@@ -164,7 +164,7 @@ internal static class LtxFolder
     {
         string s = Prefix + "scheduler.";
         string file = Path.Combine(path, "scheduler", "scheduler_config.json");
-        var config = File.Exists(file) ? ReadJson(file) : default;
+        var config = File.Exists(file) ? JsonValues.ReadFile(file) : default;
         bool present = File.Exists(file);
         metadata[s + "sampler"] = Samplers.Euler;
         metadata[s + "train_steps"] = present ? config.Int("num_train_timesteps", 1000) : 1000;
@@ -223,10 +223,4 @@ internal static class LtxFolder
 
     private static bool HasWeights(string path, string component)
         => Directory.Exists(Path.Combine(path, component)) && Directory.EnumerateFiles(Path.Combine(path, component), "*.safetensors").Any();
-
-    private static JsonElement ReadJson(string file)
-    {
-        using var document = JsonDocument.Parse(File.ReadAllBytes(file));
-        return document.RootElement.Clone();
-    }
 }

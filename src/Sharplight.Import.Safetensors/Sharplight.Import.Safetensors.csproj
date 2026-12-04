@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Zero-copy reader for safetensors checkpoints (single files, sharded checkpoints with their index, Mistral's consolidated export) shared by the Sharplight importers; PyTorch checkpoints are presented through the same tensor view.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Sharplight.Core/Sharplight.Core.csproj" />
+    <ProjectReference Include="../Sharplight.Import.PyTorch/Sharplight.Import.PyTorch.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Sharplight.Import.AceStep" />
+    <InternalsVisibleTo Include="Sharplight.Import.Chatterbox" />
+    <InternalsVisibleTo Include="Sharplight.Import.CosyVoice" />
+    <InternalsVisibleTo Include="Sharplight.Import.Diffusers" />
+    <InternalsVisibleTo Include="Sharplight.Import.F5Tts" />
+    <InternalsVisibleTo Include="Sharplight.Import.HuggingFace" />
+    <InternalsVisibleTo Include="Sharplight.Import.SeedVr" />
+    <InternalsVisibleTo Include="Sharplight.Import.StableAudio" />
+    <InternalsVisibleTo Include="Sharplight.Import.VoxCpm" />
+    <InternalsVisibleTo Include="Sharplight.Import.Xtts" />
+    <InternalsVisibleTo Include="Sharplight.Import.HuggingFace.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Vision.Tests" />
+  </ItemGroup>
+</Project>

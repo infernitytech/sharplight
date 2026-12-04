@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using Sharplight.Import.Gguf;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -113,23 +112,38 @@ internal static partial class OpenClipNames
         int element = (int)type.ByteSize(1);
         return WeightInfo.Derived(name, type, new Shape(columns, rows), () =>
         {
-            var source = weight.Type.IsQuantized ? ToBytes(GgmlBlockDecoder.Decode(weight.Type, weight.ReadAll())) : weight.ReadAll();
-            var result = new byte[source.Length];
-            for (long r = 0; r < rows; r++)
+            if (weight.Type.IsQuantized)
             {
-                for (long c = 0; c < columns; c++)
-                {
-                    Buffer.BlockCopy(source, (int)((r * columns + c) * element), result, (int)((c * rows + r) * element), element);
-                }
+                using var quantized = weight.ReadPooled();
+                return TransposeElements(ToBytes(BlockDecoder.Decode(weight.Type, quantized.Span)), rows, columns, element);
             }
 
-            return result;
+            using var pooled = weight.ReadPooled();
+            return TransposeElements(pooled.Span, rows, columns, element);
         });
+    }
+
+    private static byte[] TransposeElements(ReadOnlySpan<byte> source, long rows, long columns, int element)
+    {
+        var result = new byte[source.Length];
+        for (long r = 0; r < rows; r++)
+        {
+            for (long c = 0; c < columns; c++)
+            {
+                source.Slice((int)((r * columns + c) * element), element).CopyTo(result.AsSpan((int)((c * rows + r) * element), element));
+            }
+        }
+
+        return result;
     }
 
     /// <summary>A block-quantized weight decoded to f32 on first read.</summary>
     private static WeightInfo Decoded(WeightInfo weight)
-        => WeightInfo.Derived(weight.Name, DataType.F32, weight.Shape, () => ToBytes(GgmlBlockDecoder.Decode(weight.Type, weight.ReadAll())));
+        => WeightInfo.Derived(weight.Name, DataType.F32, weight.Shape, () =>
+        {
+            using var pooled = weight.ReadPooled();
+            return ToBytes(BlockDecoder.Decode(weight.Type, pooled.Span));
+        });
 
     private static byte[] ToBytes(float[] values)
     {

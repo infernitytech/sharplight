@@ -106,8 +106,8 @@ public sealed class ChromaHdTests
         if (output.Length > 0)
         {
             Directory.CreateDirectory(output);
-            File.WriteAllBytes(Path.Combine(output, $"chroma1-hd-{size}-sharplight.png"), PngCodec.Encode(result.Images[0]));
-            File.WriteAllBytes(Path.Combine(output, $"chroma1-hd-{size}-diffusers.png"), PngCodec.Encode(expected));
+            File.WriteAllBytes(Path.Combine(output, $"chroma1-hd-{size}-sharplight.png"), PngCodec.Encode(result.Images[0]).ToArray());
+            File.WriteAllBytes(Path.Combine(output, $"chroma1-hd-{size}-diffusers.png"), PngCodec.Encode(expected).ToArray());
         }
 
         double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());

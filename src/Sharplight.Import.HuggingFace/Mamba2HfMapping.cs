@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -58,15 +59,15 @@ internal sealed partial class Mamba2HfMapping : IHfArchitectureMapping
         switch (name)
         {
             case "backbone.embeddings.weight":
-                collector.Add(HfTransforms.Plain(w, "token_embedding.weight"));
+                collector.Add(WeightTransforms.Plain(w, "token_embedding.weight"));
                 return true;
             case "backbone.norm_f.weight":
-                collector.Add(HfTransforms.Plain(w, "output_norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, "output_norm.weight"));
                 return true;
             case "lm_head.weight":
                 if (!(c.GetBool("tie_word_embeddings") ?? false))
                 {
-                    collector.Add(HfTransforms.Plain(w, "lm_head.weight"));
+                    collector.Add(WeightTransforms.Plain(w, "lm_head.weight"));
                 }
 
                 return true;
@@ -79,7 +80,7 @@ internal sealed partial class Mamba2HfMapping : IHfArchitectureMapping
     {
         if (suffix == "norm.weight")
         {
-            collector.Add(HfTransforms.Plain(w, prefix + "input_norm.weight"));
+            collector.Add(WeightTransforms.Plain(w, prefix + "input_norm.weight"));
             return true;
         }
 

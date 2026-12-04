@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -113,7 +114,7 @@ internal sealed partial class MoonshineHfMapping : IHfArchitectureMapping
         foreach (var (rawName, tensor) in tensors)
         {
             var info = tensor.ToWeightInfo();
-            string name = rawName.StartsWith("model.", StringComparison.Ordinal) ? rawName["model.".Length..] : rawName;
+            string name = HfNames.StripPrefix(rawName);
             switch (name)
             {
                 case "decoder.embed_tokens.weight":
@@ -123,16 +124,16 @@ internal sealed partial class MoonshineHfMapping : IHfArchitectureMapping
                     collector.Add(info.As("output.weight"));
                     continue;
                 case "encoder.layer_norm.weight" or "decoder.norm.weight":
-                    collector.Add(HfTransforms.Plain(info, name[..name.IndexOf('.', StringComparison.Ordinal)] + ".output_norm.weight"));
+                    collector.Add(WeightTransforms.Plain(info, name[..name.IndexOf('.', StringComparison.Ordinal)] + ".output_norm.weight"));
                     continue;
                 case "encoder.conv1.weight" or "encoder.conv2.weight" or "encoder.conv3.weight":
                     collector.Add(info.As($"encoder.conv.{name["encoder.conv".Length] - '1'}.weight"));
                     continue;
                 case "encoder.conv2.bias" or "encoder.conv3.bias":
-                    collector.Add(HfTransforms.Plain(info, $"encoder.conv.{name["encoder.conv".Length] - '1'}.bias"));
+                    collector.Add(WeightTransforms.Plain(info, $"encoder.conv.{name["encoder.conv".Length] - '1'}.bias"));
                     continue;
                 case "encoder.groupnorm.weight" or "encoder.groupnorm.bias":
-                    collector.Add(HfTransforms.Plain(info, "encoder.conv.0.norm." + name[(name.LastIndexOf('.') + 1)..]));
+                    collector.Add(WeightTransforms.Plain(info, "encoder.conv.0.norm." + name[(name.LastIndexOf('.') + 1)..]));
                     continue;
             }
 
@@ -149,8 +150,8 @@ internal sealed partial class MoonshineHfMapping : IHfArchitectureMapping
             if (module == "mlp.fc1" && stack == "decoder")
             {
                 // SwiGLU: the first half of fc1 is the value, the second half the gate (act(gate) · value).
-                collector.Add(HfTransforms.Plain(info.RowSlice("", 0, intermediate), prefix + "mlp.up." + kind));
-                collector.Add(HfTransforms.Plain(info.RowSlice("", intermediate, intermediate), prefix + "mlp.gate." + kind));
+                collector.Add(WeightTransforms.Plain(info.RowSlice("", 0, intermediate), prefix + "mlp.up." + kind));
+                collector.Add(WeightTransforms.Plain(info.RowSlice("", intermediate, intermediate), prefix + "mlp.gate." + kind));
                 continue;
             }
 
@@ -167,7 +168,7 @@ internal sealed partial class MoonshineHfMapping : IHfArchitectureMapping
                 throw new NotSupportedException($"moonshine: tensor '{rawName}' has no canonical mapping.");
             }
 
-            collector.Add(HfTransforms.Plain(info, prefix + canonical + "." + kind));
+            collector.Add(WeightTransforms.Plain(info, prefix + canonical + "." + kind));
         }
 
         return collector.Weights;

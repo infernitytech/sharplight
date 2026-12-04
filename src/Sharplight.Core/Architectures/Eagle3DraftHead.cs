@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Tensors;
@@ -81,13 +82,14 @@ internal static class Eagle3DraftHead
             return null;
         }
 
-        var bytes = map.ReadAll();
+        using var buffer = map.ReadPooled();
+        ReadOnlySpan<byte> bytes = buffer.Span;
         int n = (int)map.Shape.Elements();
         var ids = new int[n];
         for (int i = 0; i < n; i++)
         {
-            ids[i] = map.Type == DataType.I64 ? checked((int)BitConverter.ToInt64(bytes, i * 8))
-                : map.Type == DataType.I32 ? BitConverter.ToInt32(bytes, i * 4)
+            ids[i] = map.Type == DataType.I64 ? checked((int)BinaryPrimitives.ReadInt64LittleEndian(bytes[(i * 8)..]))
+                : map.Type == DataType.I32 ? BinaryPrimitives.ReadInt32LittleEndian(bytes[(i * 4)..])
                 : throw new InvalidDataException($"eagle3: draft_to_target must be i32 or i64, not {map.Type}.");
         }
 

@@ -1,0 +1,23 @@
+1 x execute_context_1(8192)_generation_0(0) (first 0 left out): GPU time per step 224.75 ms (annotated range), kernel sum 216.82 ms
+ 110.773 ms  51.1%   36.0x     3077.0 us/call  void flashinfer::BatchPrefillWithPagedKVCacheKernel<true, flashinfer::KernelTraits<(flashinfer::MaskMode)1, 128u, 2u, 2u, 8u, 8u, 4u, 1u, (flashinfer:
+  76.812 ms  35.4%  144.0x      533.4 us/call  _ZN7cutlass13device_kernelINS_4gemm6kernel13GemmUniversalIN4cute5tupleIJiiiiEEENS1_10collective13CollectiveMmaINS1_42MainloopSm120TmaWarpSpecializedBl
+   9.931 ms   4.6%   36.0x      275.9 us/call  void vllm::silu_mul_cvt_fp16_to_fp4<__nv_bfloat16, false>(int, int, int, int, int, __nv_bfloat16 const*, float const*, unsigned int*, unsigned int*)
+   6.696 ms   3.1%   35.0x      191.3 us/call  triton_red_fused_fused_add_rms_norm_scaled_fp4_quant_1
+   3.614 ms   1.7%  108.0x       33.5 us/call  void vllm::cvt_fp16_to_fp4<__nv_bfloat16, false, false>(int, int, int, int, __nv_bfloat16 const*, float const*, unsigned int*, unsigned int*)
+   3.498 ms   1.6%   36.0x       97.2 us/call  triton_red_fused_fused_add_rms_norm_scaled_fp4_quant_0
+   2.449 ms   1.1%   36.0x       68.0 us/call  triton_per_fused_add_cat_index_select_mul_rms_norm_split_split_with_sizes_sub_unsqueeze_view_2
+   1.837 ms   0.8%   36.0x       51.0 us/call  void vllm::reshape_and_cache_flash_kernel<__nv_bfloat16, unsigned char, (vllm::Fp8KVCacheDataType)1>(__nv_bfloat16 const*, __nv_bfloat16 const*, unsig
+   0.839 ms   0.4%   35.0x       24.0 us/call  triton_per_fused_add_cat_index_select_mul_rms_norm_split_split_with_sizes_sub_unsqueeze_view_3
+   0.137 ms   0.1%    1.0x      137.2 us/call  triton_red_fused_fused_add_rms_norm_1
+   0.120 ms   0.1%    1.0x      119.6 us/call  triton_red_fused__to_copy_embedding_rms_norm_scaled_fp4_quant_0
+   0.080 ms   0.0%    1.0x       79.9 us/call  triton_per_fused_add_cat_index_select_mul_rms_norm_split_split_with_sizes_sub_unsqueeze_view_1
+   0.010 ms   0.0%    4.0x        2.6 us/call  _apply_write_kernel
+   0.009 ms   0.0%    1.0x        9.1 us/call  _compute_slot_mappings_kernel
+   0.008 ms   0.0%    1.0x        8.0 us/call  _prepare_prefill_inputs_kernel
+   0.002 ms   0.0%    1.0x        2.3 us/call  _gather_block_tables_kernel
+   0.002 ms   0.0%    1.0x        1.6 us/call  _prepare_pos_seq_lens_kernel
+   0.001 ms   0.0%    1.0x        1.5 us/call  _combine_sampled_and_draft_tokens_kernel
+   0.001 ms   0.0%    1.0x        1.1 us/call  _copy_page_indices_kernel
+   0.001 ms   0.0%    1.0x        0.7 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<int>, std::array<char*, 1ul>, false>(int, at::native::FillFunctor<int>, std:
+   0.001 ms   0.0%    1.0x        0.7 us/call  void at::native::vectorized_elementwise_kernel<4, at::native::FillFunctor<bool>, std::array<char*, 1ul>, false>(int, at::native::FillFunctor<bool>, st
+   0.001 ms   0.0%    1.0x        0.7 us/call  void (anonymous namespace)::elementwise_kernel_with_index<int, at::native::arange_cuda_out(c10::Scalar const&, c10::Scalar const&, c10::Scalar const&,

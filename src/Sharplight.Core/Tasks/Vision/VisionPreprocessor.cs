@@ -1342,17 +1342,33 @@ internal sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? l
     /// </remarks>
     internal static byte[] Resize(byte[] src, int sw, int sh, int dw, int dh, ImageResampleFilter filter, bool pillowOrder = false)
     {
+        var dst = new byte[(long)dw * dh * 3];
+        ResizeInto(src, sw, sh, dw, dh, filter, dst, pillowOrder);
+        return dst;
+    }
+
+    /// <summary>
+    /// <see cref="Resize"/> into <paramref name="dst"/> (at least <c>3 · dw · dh</c> bytes; <paramref name="src"/> needs at least <c>3 · sw · sh</c>, so
+    /// rented arrays that are longer work). The intermediate pass runs in a pooled buffer.
+    /// </summary>
+    internal static void ResizeInto(byte[] src, int sw, int sh, int dw, int dh, ImageResampleFilter filter, byte[] dst, bool pillowOrder = false)
+    {
         if (pillowOrder && sh - dh > 0 && sh - dh > 2 * (sw - dw) && sw != dw)
         {
             // The vertical pass first: the first call's horizontal pass is the identity.
-            return Resize(Resize(src, sw, sh, sw, dh, filter), sw, dh, dw, dh, filter);
+            using var vertical = BufferPool.Shared.Rent<byte>(checked(sw * dh * 3));
+            var array = MemoryArrays.Indexable<byte>(vertical.Memory);
+            ResizeInto(src, sw, sh, sw, dh, filter, array);
+            ResizeInto(array, sw, dh, dw, dh, filter, dst);
+            return;
         }
 
         var (hs, hc, hw, hm) = ImageResampling.Coefficients(sw, dw, filter);
         var (vs, vc, vw, vm) = ImageResampling.Coefficients(sh, dh, filter);
         // Both passes round and clamp to 8 bits, as PIL (and torchvision's antialiased resize of uint8 images) does; the intermediate clamp
         // matters next to sharp edges, where the kernel overshoots.
-        var tmp = new float[(long)sh * dw * 3];
+        using var tmpBuffer = BufferPool.Shared.Rent<float>(checked(sh * dw * 3));
+        var tmp = MemoryArrays.Indexable<float>(tmpBuffer.Memory);
         Parallel.For(0, sh, y =>
         {
             for (int x = 0; x < dw; x++)
@@ -1374,7 +1390,6 @@ internal sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? l
                 tmp[o + 2] = Clamp8(b);
             }
         });
-        var dst = new byte[(long)dw * dh * 3];
         Parallel.For(0, dh, y =>
         {
             for (int x = 0; x < dw; x++)
@@ -1396,7 +1411,6 @@ internal sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? l
                 dst[o + 2] = Clamp8(b);
             }
         });
-        return dst;
     }
 
     private static byte Clamp8(float v) => (byte)Math.Clamp((int)MathF.Round(v, MidpointRounding.AwayFromZero), 0, 255);

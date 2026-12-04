@@ -52,7 +52,7 @@ public class UniversalSegmenterTests
         var fused = Mask2FormerPostProcessing.Panoptic(outputs, 4, 4, new PanopticSegmentationOptions { FuseClasses = [0] }, ["a", "b"]);
         Assert.Equal([(1, 0, true), (2, 1, false), (1, 0, true)], fused.Segments.Select(s => (s.Id, s.ClassIndex, s.WasFused)));
         Assert.Equal(8, fused.Segments[0].Area);
-        Assert.Equal(255, fused.Mask(1)[0]);
+        Assert.Equal(255, fused.Mask(1).Span[0]);
     }
 
     [Theory]

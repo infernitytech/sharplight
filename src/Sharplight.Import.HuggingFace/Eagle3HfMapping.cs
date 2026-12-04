@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -84,11 +86,11 @@ internal sealed class Eagle3HfMapping : IHfArchitectureMapping
         var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
         foreach (var (name, tensor) in tensors)
         {
-            string local = name.StartsWith("model.", StringComparison.Ordinal) ? name["model.".Length..] : name;
+            string local = HfNames.StripPrefix(name);
             string? canonical = null;
             foreach (var prefix in (string[])["midlayer.", "layers.0."])
             {
-                if (local.StartsWith(prefix, StringComparison.Ordinal) && s_layer.TryGetValue(local[prefix.Length..], out var layer))
+                if (HfNames.TryStripPrefix(local, prefix, out string rest) && s_layer.TryGetValue(rest, out var layer))
                 {
                     canonical = "layers.0." + layer;
                 }
@@ -125,11 +127,12 @@ internal sealed class Eagle3HfMapping : IHfArchitectureMapping
         int n = (int)offsets.Shape.Elements();
         return WeightInfo.Derived("draft_to_target", DataType.I32, new Shape(n), () =>
         {
-            var raw = offsets.ReadAll();
+            using var pooled = offsets.ReadPooled();
+            ReadOnlySpan<byte> raw = pooled.Span;
             var bytes = new byte[n * 4];
             for (int i = 0; i < n; i++)
             {
-                long offset = offsets.Type == DataType.I64 ? BitConverter.ToInt64(raw, i * 8) : BitConverter.ToInt32(raw, i * 4);
+                long offset = offsets.Type == DataType.I64 ? BinaryPrimitives.ReadInt64LittleEndian(raw[(i * 8)..]) : BinaryPrimitives.ReadInt32LittleEndian(raw[(i * 4)..]);
                 BitConverter.TryWriteBytes(bytes.AsSpan(i * 4, 4), checked((int)(i + offset)));
             }
 

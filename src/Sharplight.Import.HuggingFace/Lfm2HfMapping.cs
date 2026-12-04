@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -128,15 +129,15 @@ internal sealed partial class Lfm2HfMapping : IHfArchitectureMapping
         switch (name)
         {
             case "model.embed_tokens.weight":
-                collector.Add(HfTransforms.Plain(w, "token_embedding.weight"));
+                collector.Add(WeightTransforms.Plain(w, "token_embedding.weight"));
                 return true;
             case "model.embedding_norm.weight":
-                collector.Add(HfTransforms.Plain(w, "output_norm.weight"));   // applied to the final hidden states despite its name
+                collector.Add(WeightTransforms.Plain(w, "output_norm.weight"));   // applied to the final hidden states despite its name
                 return true;
             case "lm_head.weight":
                 if (!(c.GetBool("tie_word_embeddings", "tie_embedding") ?? false))
                 {
-                    collector.Add(HfTransforms.Plain(w, "lm_head.weight"));
+                    collector.Add(WeightTransforms.Plain(w, "lm_head.weight"));
                 }
 
                 return true;
@@ -149,7 +150,7 @@ internal sealed partial class Lfm2HfMapping : IHfArchitectureMapping
     {
         if (s_layer.TryGetValue(suffix, out var renamed))
         {
-            collector.Add(HfTransforms.Plain(w, prefix + renamed));
+            collector.Add(WeightTransforms.Plain(w, prefix + renamed));
             return true;
         }
 
@@ -162,10 +163,10 @@ internal sealed partial class Lfm2HfMapping : IHfArchitectureMapping
         switch (suffix)
         {
             case "feed_forward.gate.weight":
-                collector.Add(HfTransforms.Plain(w, prefix + "mlp.router.weight"));
+                collector.Add(WeightTransforms.Plain(w, prefix + "mlp.router.weight"));
                 return true;
             case "feed_forward.expert_bias":
-                collector.Add(HfTransforms.ToF32(w, prefix + "mlp.router_bias"));
+                collector.Add(WeightValues.ToF32(w, prefix + "mlp.router_bias"));
                 return true;
         }
 
@@ -174,7 +175,7 @@ internal sealed partial class Lfm2HfMapping : IHfArchitectureMapping
             return false;
         }
 
-        collector.Add(HfTransforms.ToF32(w, prefix + "shortconv.conv.weight", new Shape(w.Shape[0].Fixed, w.Shape[w.Shape.Rank - 1].Fixed)));
+        collector.Add(WeightValues.ToF32(w, prefix + "shortconv.conv.weight", new Shape(w.Shape[0].Fixed, w.Shape[w.Shape.Rank - 1].Fixed)));
         return true;
     }
 }

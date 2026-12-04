@@ -52,9 +52,11 @@ public sealed class LlmLoadOptions : TaskLoadOptions
     /// Qwen3-8B-FP4 step (its Q8_0 head); a whole bf16 model pays more (Qwen3.5-0.8B decode +23 % at 1 row, +3-8 % at 16-64, 2,048-row prompt
     /// steps +70 %; docs/benchmarks/1471.md). Block-scaled FP8 products take the hand-written FP8 GEMM from one row in the forms that sum K
     /// alike, without the block-scaled MMA (#1472): Qwen3-8B-FP8 decode +85 % at 1 row, +28 % at 16, +7 % at 64, prompt steps +36-46 %
-    /// (docs/benchmarks/1472.md). Dense NVFP4 is row-invariant since #1110. Not covered yet, so greedy text can still part from the
-    /// single-request text: run lengths that prompt chunking or prefix-cache hits change (#1473). <c>SHARPLIGHT_BATCH_INVARIANT=0|1</c>
-    /// overrides it for measurements.
+    /// (docs/benchmarks/1472.md). Dense NVFP4 is row-invariant since #1110. The serving engine keeps every prompt run at least 16 rows long
+    /// unless the whole prompt is shorter (#1473): it never cuts a prompt into a shorter chunk under the step budget, and a prompt that a
+    /// slot's context or the prefix cache holds recomputes its last 16 rows or more and reuses only rows computed in the attention form it
+    /// computes them in alone (not a longer prompt's rows for a short prompt, not an earlier answer's decoded rows for the next chat turn's
+    /// prompt), so prompt rows take the same attention arithmetic as when the prompt runs alone (docs/benchmarks/1473.md). <c>SHARPLIGHT_BATCH_INVARIANT=0|1</c> overrides it for measurements.
     /// </summary>
     public bool BatchInvariant { get; set; }
 }

@@ -88,8 +88,8 @@ public sealed class Sd15Tests
         if (output.Length > 0)
         {
             Directory.CreateDirectory(output);
-            File.WriteAllBytes(Path.Combine(output, $"sd15-{sampler}-sharplight.png"), PngCodec.Encode(result.Images[0]));
-            File.WriteAllBytes(Path.Combine(output, $"sd15-{sampler}-diffusers.png"), PngCodec.Encode(expected));
+            File.WriteAllBytes(Path.Combine(output, $"sd15-{sampler}-sharplight.png"), PngCodec.Encode(result.Images[0]).ToArray());
+            File.WriteAllBytes(Path.Combine(output, $"sd15-{sampler}-diffusers.png"), PngCodec.Encode(expected).ToArray());
         }
 
         double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());

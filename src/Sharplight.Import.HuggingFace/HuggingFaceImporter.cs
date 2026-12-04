@@ -1,4 +1,5 @@
 using Sharplight.Import.PyTorch;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;

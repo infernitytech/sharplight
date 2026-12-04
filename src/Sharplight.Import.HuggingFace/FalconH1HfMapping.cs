@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -76,15 +77,15 @@ internal sealed partial class FalconH1HfMapping : IHfArchitectureMapping
         switch (name)
         {
             case "model.embed_tokens.weight":
-                collector.Add(HfTransforms.Plain(w, "token_embedding.weight"));
+                collector.Add(WeightTransforms.Plain(w, "token_embedding.weight"));
                 return true;
             case "model.final_layernorm.weight":
-                collector.Add(HfTransforms.Plain(w, "output_norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, "output_norm.weight"));
                 return true;
             case "lm_head.weight":
                 if (!(c.GetBool("tie_word_embeddings") ?? false))
                 {
-                    collector.Add(HfTransforms.Plain(w, "lm_head.weight"));
+                    collector.Add(WeightTransforms.Plain(w, "lm_head.weight"));
                 }
 
                 return true;
@@ -100,10 +101,10 @@ internal sealed partial class FalconH1HfMapping : IHfArchitectureMapping
         switch (suffix)
         {
             case "input_layernorm.weight":
-                collector.Add(HfTransforms.Plain(w, prefix + "input_norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, prefix + "input_norm.weight"));
                 return true;
             case "pre_ff_layernorm.weight":
-                collector.Add(HfTransforms.Plain(w, prefix + "post_attention_norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, prefix + "post_attention_norm.weight"));
                 return true;
             case "self_attn.q_proj.weight" or "self_attn.v_proj.weight":
                 collector.Add(HybridHfTensors.Scaled(w, prefix + (suffix.Contains("q_proj") ? "attention.q.weight" : "attention.v.weight"), attentionIn));
@@ -118,7 +119,7 @@ internal sealed partial class FalconH1HfMapping : IHfArchitectureMapping
                 collector.Add(HybridHfTensors.Scaled(w, prefix + "mlp.gate.weight", mlp[0]));
                 return true;
             case "feed_forward.up_proj.weight":
-                collector.Add(HfTransforms.Plain(w, prefix + "mlp.up.weight"));
+                collector.Add(WeightTransforms.Plain(w, prefix + "mlp.up.weight"));
                 return true;
             case "feed_forward.down_proj.weight":
                 collector.Add(HybridHfTensors.Scaled(w, prefix + "mlp.down.weight", mlp[1]));

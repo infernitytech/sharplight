@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -44,7 +45,7 @@ internal static unsafe class HfMlxWeights
             }
 
             var module = settings.TryGetProperty(stem, out var own) && own.ValueKind == JsonValueKind.Object ? own : settings;
-            string mode = HfPackedBits.String(module, "mode") ?? HfPackedBits.String(settings, "mode") ?? "affine";
+            string mode = module.StringOrNull("mode") ?? settings.StringOrNull("mode") ?? "affine";
             if (mode != "affine")
             {
                 consumed.Add(scales.Name);
@@ -57,7 +58,7 @@ internal static unsafe class HfMlxWeights
                 continue;
             }
 
-            int group = HfPackedBits.Int(module, "group_size", HfPackedBits.Int(settings, "group_size", 64));
+            int group = module.Int("group_size", settings.Int("group_size", 64));
             converted[name] = Convert(tensor, scales, biases, group);
             consumed.Add(scales.Name);
             consumed.Add(biases.Name);
@@ -154,7 +155,7 @@ internal static unsafe class HfMlxWeights
                 {
                     long g = row * groups + k / group;
                     float value = HfPackedBits.Float(scales, g) * HfPackedBits.Code(source, 1, k * bits, bits) + HfPackedBits.Float(biases, g);
-                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], HfFp8Codec.ToBFloat16(value));
+                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], Fp8Codec.ToBFloat16(value));
                 }
             };
 

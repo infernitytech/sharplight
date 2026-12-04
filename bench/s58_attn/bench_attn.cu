@@ -4,13 +4,18 @@
 //   -DKFILE='"../../src/Sharplight.Shaders/Kernels/attn_prefill_native.cu"' bench_attn.cu -o b && ./b
 // PAST=<n> in the environment overrides NPAST at run time (one build for a sweep of depths).
 // Tail split of the hand-written kernel: add -DFN_TAIL=1 -DFN_SLOTS=<SM count> (one block per SM at head size 128).
+// f16-accumulated P · V (#1548): -DFN_PV16=<16-key steps per chunk>.
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
+#include <cstring>
 #include <vector>
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
 
+#ifndef MS
+#define MS 0
+#endif
 #ifndef TQ
 #define TQ 2048
 #endif
@@ -26,6 +31,14 @@
 #define QS1 D
 #define QS0 (HQ * D)
 #define RT_N_PAST 0
+// MS=1: the multi-sequence paged form serving's prompt steps run (one run of TQ rows, pages of 16 rows in order).
+#if MS
+#define MULTI_SEQ 1
+#define PAGED 1
+#define PAGE_BS 16
+#define PAGE_MB ((NPAST + TQ + 15) / 16)
+#define SLOT_CTX (NPAST + TQ)
+#endif
 #include KFILE
 
 #define CK(x) do { cudaError_t e_ = (x); if (e_ != cudaSuccess) { printf("%s:%d %s\n", __FILE__, __LINE__, cudaGetErrorString(e_)); exit(1); } } while (0)
@@ -103,6 +116,22 @@ int main()
     int shared = FN_STAGES * FN_STAGE * 2 + (FN_DS == 2 ? FN_XCH * 4 : 0);
     CK(cudaFuncSetAttribute(attn_prefill_native, cudaFuncAttributeMaxDynamicSharedMemorySize, shared));
     dim3 grid(HQ, (T + FN_BR - 1) / FN_BR, 1);
+#if MS
+    {
+        int run[4] = {0, 0, (int)T, (int)nPast};
+        std::vector<int> pages(PAGE_MB);
+        for (int i = 0; i < PAGE_MB; i++) pages[i] = i;
+        int *druns, *dpages;
+        CK(cudaMalloc(&druns, 16));
+        CK(cudaMalloc(&dpages, PAGE_MB * 4));
+        CK(cudaMemcpy(druns, run, 16, cudaMemcpyHostToDevice));
+        CK(cudaMemcpy(dpages, pages.data(), PAGE_MB * 4, cudaMemcpyHostToDevice));
+        p.runs = druns;
+        p.seq = druns;
+        p.pages = dpages;
+        grid.y += 1;
+    }
+#endif
 #if FN_TAIL
     // Tail split (FN_TAIL=1 -DFN_SLOTS=<SMs>): ceil(tiles / 2) extra grid rows, partial slots for up to twice that many pieces per head.
     {
@@ -129,13 +158,28 @@ int main()
     std::vector<float> a((size_t)T * HQ * DV), b(a.size());
     CK(cudaMemcpy(a.data(), o, a.size() * 4, cudaMemcpyDeviceToHost));
     CK(cudaMemcpy(b.data(), oref, b.size() * 4, cudaMemcpyDeviceToHost));
-    double maxErr = 0, sumErr = 0;
+    double maxErr = 0, sumErr = 0, maxBf = 0, sumBf = 0, maxH = 0, sumH = 0;
     for (size_t i = 0; checked && i < a.size(); i++)
     {
         double e = fabs(a[i] - b[i]);
         if (!(e <= 1e9)) e = 1e9;
         maxErr = fmax(maxErr, e);
         sumErr += e;
+        // For scale: the reference rounded to bf16 (FlashInfer's / vLLM's output type) and to f16.
+        unsigned u;
+        memcpy(&u, &b[i], 4);
+        u = (u + 0x7FFFu + ((u >> 16) & 1u)) & 0xFFFF0000u;
+        float bf;
+        memcpy(&bf, &u, 4);
+        maxBf = fmax(maxBf, fabs(bf - b[i]));
+        sumBf += fabs(bf - b[i]);
+        float h = __half2float(__float2half(b[i]));
+        maxH = fmax(maxH, fabs(h - b[i]));
+        sumH += fabs(h - b[i]);
+    }
+    if (checked)
+    {
+        printf("reference rounded to bf16: max %.3g mean %.3g; to f16: max %.3g mean %.3g\n", maxBf, sumBf / a.size(), maxH, sumH / a.size());
     }
 
     void* flush;
@@ -156,6 +200,21 @@ int main()
         cudaEventElapsedTime(&ms, e0, e1);
         best = fminf(best, ms);
     }
+    // SUS=<n>: also the mean of n back-to-back launches (sustained clocks, as inside a model step).
+    if (getenv("SUS"))
+    {
+        int n = atoi(getenv("SUS"));
+        cudaEventRecord(e0);
+        for (int r = 0; r < n; r++)
+        {
+            attn_prefill_native<<<grid, FN_THREADS, shared>>>(p);
+        }
+        cudaEventRecord(e1);
+        cudaEventSynchronize(e1);
+        float ms;
+        cudaEventElapsedTime(&ms, e0, e1);
+        printf("sustained: %.3f ms per launch over %d launches\n", ms / n, n);
+    }
     // FLOPs of the visible scores (Q·Kᵀ and P·V).
     double pairs = 0;
     for (unsigned t = 0; t < T; t++)
@@ -167,7 +226,7 @@ int main()
         pairs += end - beg;
     }
     double flops = pairs * HQ * 2.0 * (D + DV);
-    printf("HQ %d HKV %d D %d T %u nPast %u window %d warps %d mr %d stages %d tail %d: max err %.3g mean %.3g | %.3f ms %.1f TFLOPS\n", HQ, HKV, D, T, nPast, WINDOW,
-           FN_WARPS, FN_MR, FN_STAGES, FN_TAIL, maxErr, sumErr / a.size(), best, flops / best / 1e9);
+    printf("HQ %d HKV %d D %d T %u nPast %u window %d warps %d mr %d stages %d tail %d pv16 %d: max err %.3g mean %.3g | %.3f ms %.1f TFLOPS\n", HQ, HKV, D, T, nPast, WINDOW,
+           FN_WARPS, FN_MR, FN_STAGES, FN_TAIL, FN_PV16, maxErr, sumErr / a.size(), best, flops / best / 1e9);
     return 0;
 }

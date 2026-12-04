@@ -15,7 +15,7 @@ public class BonsaiHadamardTests
     private static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "gguf", "Ternary-Bonsai-2-2B");
     private static readonly string[] Files = ["Ternary-Bonsai-2-2B-Q2_0.gguf", "Ternary-Bonsai-2-2B-PQ2_0.gguf", "Ternary-Bonsai-2-2B-PTQ1_0.gguf"];
 
-    private static byte[] Read(WeightInfo w) => w.ReadAll();
+    private static byte[] Read(WeightInfo w) => w.ReadArray();
 
     [Fact]
     public void Packings_Import_To_Identical_Dense_Weights()

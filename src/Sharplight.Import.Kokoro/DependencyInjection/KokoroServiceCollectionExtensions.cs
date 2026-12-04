@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Options;
 using Sharplight.Import.PyTorch;
 using Sharplight.Import.Kokoro;
 
@@ -15,10 +14,6 @@ public static class KokoroServiceCollectionExtensions
         /// </summary>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddKokoroImporter()
-        {
-            ArgumentNullException.ThrowIfNull(services);
-            services.AddOptions<TorchCheckpointOptions>();
-            return services.AddModelImporter(provider => new KokoroImporter(provider.GetRequiredService<IOptions<TorchCheckpointOptions>>().Value));
-        }
+            => services.AddTorchModelImporter(torch => new KokoroImporter(torch));
     }
 }

@@ -23,7 +23,7 @@ public sealed class ImageCodecDecoderTests
     public void DecodeRgbMatchesImageCodec_AndHonorsTheLimit()
     {
         var gray = new RgbImage(3, 2, Enumerable.Range(0, 6).SelectMany(i => new[] { (byte)(i * 40), (byte)(i * 40), (byte)(i * 40) }).ToArray());
-        byte[] png = PngCodec.Encode(gray);
+        byte[] png = PngCodec.Encode(gray).ToArray();
         var decoded = new ImageCodecDecoder().DecodeRgb(png);
         Assert.Equal(ImageCodec.Decode(png).Rgb.ToArray(), decoded.Rgb.ToArray());
         Assert.Equal((3, 2), (decoded.Width, decoded.Height));

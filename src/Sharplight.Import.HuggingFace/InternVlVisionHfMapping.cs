@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -82,10 +84,8 @@ internal static partial class InternVlVisionHfMapping
 
         string a = architecture + ".vision.";
         int Int(string k) => vc.TryGetProperty(k, out var v) ? FirstInt(v) : throw new InvalidDataException($"config.json vision_config.{k} is missing.");
-        bool Bool(string k) => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
-        string? Str(string k) => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-        if (Str("hidden_act") is { } act && act != "gelu")
+        if (vc.StringOrNull("hidden_act") is { } act && act != "gelu")
         {
             throw new NotSupportedException($"internvl: vision_config.hidden_act '{act}' is not supported (only gelu).");
         }
@@ -120,7 +120,7 @@ internal static partial class InternVlVisionHfMapping
 
         int patch = Int("patch_size");
         int imageSize = Int("image_size");
-        string normType = Str("norm_type") ?? "layer_norm";
+        string normType = vc.StringOrNull("norm_type") ?? "layer_norm";
         md[a + "layer_count"] = Int("num_hidden_layers");
         md[a + "hidden_size"] = Int("hidden_size");
         md[a + "ffn_hidden_size"] = Int("intermediate_size");
@@ -143,16 +143,15 @@ internal static partial class InternVlVisionHfMapping
         md[a + "min_pixels"] = 0L;
         md[a + "max_pixels"] = 0L;
         md[a + "merger.activation"] = "gelu";
-        if (Bool("use_qk_norm"))
+        if (vc.IsTrue("use_qk_norm"))
         {
             md[a + "attention.qk_norm"] = true;
         }
 
         // GotOcr2ImageProcessor's settings (preprocessor_config.json), else the processor's defaults.
         using var pre = ReadJson(Path.Combine(c.Directory, "preprocessor_config.json"));
+        var settings = pre?.RootElement ?? default;
         JsonElement? Setting(string k) => pre is not null && pre.RootElement.TryGetProperty(k, out var v) && v.ValueKind != JsonValueKind.Null ? v : null;
-        int SettingInt(string k, int d) => Setting(k) is { ValueKind: JsonValueKind.Number } v ? v.GetInt32() : d;
-        float[]? SettingFloats(string k) => Setting(k) is { ValueKind: JsonValueKind.Array } v ? v.EnumerateArray().Select(x => (float)x.GetDouble()).ToArray() : null;
         int tile = imageSize;
         if (Setting("size") is { ValueKind: JsonValueKind.Object } size)
         {
@@ -172,16 +171,16 @@ internal static partial class InternVlVisionHfMapping
             throw new NotSupportedException($"internvl: the processor's tile size {tile} differs from vision_config.image_size {imageSize}.");
         }
 
-        if (SettingInt("resample", 3) != 3)
+        if (settings.Int("resample", 3) != 3)
         {
-            throw new NotSupportedException($"internvl: resample {SettingInt("resample", 3)} is not supported (only 3, bicubic).");
+            throw new NotSupportedException($"internvl: resample {settings.Int("resample", 3)} is not supported (only 3, bicubic).");
         }
 
         md[a + "tile_size"] = tile;
-        md[a + "tile.min_tiles"] = SettingInt("min_patches", 1);
-        md[a + "tile.max_tiles"] = SettingInt("max_patches", 12);
-        md[a + "image_mean"] = SettingFloats("image_mean") ?? [0.485f, 0.456f, 0.406f];
-        md[a + "image_std"] = SettingFloats("image_std") ?? [0.229f, 0.224f, 0.225f];
+        md[a + "tile.min_tiles"] = settings.Int("min_patches", 1);
+        md[a + "tile.max_tiles"] = settings.Int("max_patches", 12);
+        md[a + "image_mean"] = settings.FloatsOrNull("image_mean") ?? ImageNormalization.ImageNetMean;
+        md[a + "image_std"] = settings.FloatsOrNull("image_std") ?? ImageNormalization.ImageNetStd;
 
         // The GGUF internvl mmproj's fixed keys (ClipGgufMapping): a class row per view, the projector LayerNorm, InternVL's tiling with Pillow's
         // pass order and InternVLProcessor's prompt (<img>, one <IMG_CONTEXT> per row, </img>).
@@ -221,7 +220,7 @@ internal static partial class InternVlVisionHfMapping
         switch (name)
         {
             case "embeddings.cls_token":
-                return [HfTransforms.ToF32(w, "vision.class_embedding", new Shape(w.Shape.Elements()))];
+                return [WeightValues.ToF32(w, "vision.class_embedding", new Shape(w.Shape.Elements()))];
             case "embeddings.patch_embeddings.projection.weight":
                 // The convolution kernel [hidden, C, p, p] is the canonical kernel [hidden, C·p·p] in (channel, row, column) order.
                 long hidden = w.Shape[0].Fixed;
@@ -234,19 +233,19 @@ internal static partial class InternVlVisionHfMapping
                 var table = w.As(w.Name, new Shape(rows, width));
                 return
                 [
-                    HfTransforms.ToF32(table.RowSlice("vision.class_position_embedding", 0, 1), "vision.class_position_embedding", new Shape(width)),
-                    HfTransforms.ToF32(table.RowSlice("vision.position_embedding.weight", 1, rows - 1), "vision.position_embedding.weight"),
+                    WeightValues.ToF32(table.RowSlice("vision.class_position_embedding", 0, 1), "vision.class_position_embedding", new Shape(width)),
+                    WeightValues.ToF32(table.RowSlice("vision.position_embedding.weight", 1, rows - 1), "vision.position_embedding.weight"),
                 ];
             }
         }
 
         if (s_global.TryGetValue(name, out var globalName))
         {
-            return [HfTransforms.Plain(w, globalName)];
+            return [WeightTransforms.Plain(w, globalName)];
         }
 
         var m = EncoderLayer().Match(name);
-        return m.Success && s_layer.TryGetValue(m.Groups[2].Value, out var layerName) ? [HfTransforms.Plain(w, $"vision.layers.{m.Groups[1].Value}.{layerName}")] : null;
+        return m.Success && s_layer.TryGetValue(m.Groups[2].Value, out var layerName) ? [WeightTransforms.Plain(w, $"vision.layers.{m.Groups[1].Value}.{layerName}")] : null;
     }
 
     // vision_config.image_size / patch_size are [height, width] lists in transformers 5 (square in every release), plain ints in older configs.

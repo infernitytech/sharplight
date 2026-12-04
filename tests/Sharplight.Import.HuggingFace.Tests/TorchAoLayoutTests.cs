@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using Sharplight.Import.Safetensors;
+using Sharplight.Models;
 using Sharplight.Tensors;
 using Xunit;
 
@@ -57,7 +59,7 @@ public sealed class TorchAoLayoutTests : IDisposable
     {
         // Bias zero - 8 * scale = 2^-12 - 2, which f16 rounds to -2: every q4_1 block holds d = 0.25, m = -2.
         var tensors = Open(TileWeight("layer", "layer", Tile, new byte[8 * 32 * 4 * 4], 0.000244140625f));
-        byte[] blocks = HfIntegerWeights.Resolve(Config(), tensors)["layer.weight"].ToWeightInfo().ReadAll();
+        byte[] blocks = HfIntegerWeights.Resolve(Config(), tensors)["layer.weight"].ToWeightInfo().ReadArray();
         Assert.Equal(5 * 256 / 32 * 20, blocks.Length);
         for (int b = 0; b < blocks.Length; b += 20)
         {
@@ -73,7 +75,7 @@ public sealed class TorchAoLayoutTests : IDisposable
             .AddBF16("layer._weight_act_pre_scale", [256], [.. Enumerable.Range(0, 256).Select(k => k == 3 ? 4f : 1f)]));
         var resolved = HfIntegerWeights.Resolve(Config(), tensors);
         Assert.Equal("layer.weight", Assert.Single(resolved).Key);
-        float[] values = HfTransforms.DecodeF32(resolved["layer.weight"].ToWeightInfo());
+        float[] values = WeightValues.ReadFloats(resolved["layer.weight"].ToWeightInfo());
         Assert.Equal((-1.5f, -6f), (values[2], values[3]));   // (0 - 8) * 0.25 + 0.5, times 1 and 4
     }
 

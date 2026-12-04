@@ -432,7 +432,7 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
             Attributes.From(("eps", _eps)), name);
 
     private static WeightInfo ToF32(WeightInfo w, string name, Shape? shape = null)
-        => w.Type == DataType.F32 ? w.As(name, shape ?? w.Shape) : WeightConversions.ToF32(w, name, shape ?? w.Shape);
+        => w.Type == DataType.F32 ? w.As(name, shape ?? w.Shape) : WeightValues.ToF32(w, name, shape ?? w.Shape);
 
     // Batch norm with running statistics as one scale and shift per channel: y = x · w / √(var + eps) + (b − mean · w / √(var + eps)).
     private static void AddFoldedNorm(ModelSource src, IDictionary<string, WeightInfo> weights, string module, float eps)
@@ -445,8 +445,8 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
         var shape = weight.Shape;
         float[] Scale()
         {
-            var w = WeightConversions.ReadFloats(weight);
-            var v = WeightConversions.ReadFloats(variance);
+            var w = WeightValues.ReadFloats(weight);
+            var v = WeightValues.ReadFloats(variance);
             var result = new float[w.Length];
             for (int c = 0; c < w.Length; c++)
             {
@@ -460,8 +460,8 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
         weights[module + ".shift"] = WeightInfo.Derived(module + ".shift", DataType.F32, shape, () =>
         {
             var scale = Scale();
-            var b = WeightConversions.ReadFloats(bias);
-            var m = WeightConversions.ReadFloats(mean);
+            var b = WeightValues.ReadFloats(bias);
+            var m = WeightValues.ReadFloats(mean);
             var result = new float[scale.Length];
             for (int c = 0; c < scale.Length; c++)
             {

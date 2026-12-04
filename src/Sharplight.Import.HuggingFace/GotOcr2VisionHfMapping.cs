@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -57,7 +58,7 @@ internal static partial class GotOcr2VisionHfMapping
         var w = t.ToWeightInfo();
         if (s_global.TryGetValue(name, out var canonical))
         {
-            return HfTransforms.Plain(w, canonical);
+            return WeightTransforms.Plain(w, canonical);
         }
 
         if (name == "vision_tower.pos_embed")
@@ -68,7 +69,7 @@ internal static partial class GotOcr2VisionHfMapping
 
         var m = Layer().Match(name);
         return m.Success && s_layer.TryGetValue(m.Groups[2].Value, out var layerName)
-            ? HfTransforms.Plain(w, $"vision.sam.layers.{m.Groups[1].Value}.{layerName}")
+            ? WeightTransforms.Plain(w, $"vision.sam.layers.{m.Groups[1].Value}.{layerName}")
             : null;
     }
 }

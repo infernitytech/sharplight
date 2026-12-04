@@ -40,7 +40,7 @@ if (argv.Count > 1 && argv[0] == "--echo")
             {
                 while (true)
                 {
-                    var frame = connection.Receive();
+                    using var frame = connection.Receive();
                     connection.Send(frame.Kind, frame.RequestId, frame.Payload.Span);
                 }
             }
@@ -65,7 +65,7 @@ if (argv.Count > 1 && argv[0] == "--pingpong")
         {
             long t = Stopwatch.GetTimestamp();
             connection.Send(FrameKind.Execute, (uint)i, payload);
-            connection.Receive();
+            connection.Receive().Dispose();
             if (i >= 20)
             {
                 times.Add(Stopwatch.GetElapsedTime(t).TotalMilliseconds);

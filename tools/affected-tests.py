@@ -62,6 +62,7 @@ SUITE_MINUTES = {
     "Sharplight.Import.PyTorch.Tests": 0.1,
     "Sharplight.Metal.Tests": 1.5,
     "Sharplight.ModelFeed.Tests": 0.1,
+    "Sharplight.Native.Tests": 0.1,
     "Sharplight.Package.Tests": 0.2,
     "Sharplight.Serving.Tests": 1.2,
     "Sharplight.Speech.Tests": 2.8,

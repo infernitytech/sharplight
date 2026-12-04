@@ -786,7 +786,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             var condition = RgbImage.FromPlanar(PlanarResize.Resize(planes, 3, image.Height, image.Width, height, width, lanczos: true), width, height, 0f, 1f);
             var pre = encoder.Preprocess(condition);
             preprocessed.Add(pre);
-            embeddings.Add(encoder.Encode(pre));
+            embeddings.Add(encoder.EncodeToArray(pre));
         }
 
         return new ImagePrompt(preprocessed, embeddings);
@@ -1291,9 +1291,9 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         var parameters = new RunParameters();
         parameters.Symbols[DiffusionGraphs.BatchSymbol] = 1;
         decoder.Run(parameters);
-        var pixels = new float[3 * run.Width * run.Height];
-        decoder.GetOutput<float>(DiffusionGraphs.Image, pixels);
-        return RgbImage.FromPlanar(pixels, run.Width, run.Height, 0f, 1f);
+        using var pixels = _model.BufferPool.Rent<float>(3 * run.Width * run.Height);
+        decoder.GetOutput<float>(DiffusionGraphs.Image, pixels.Span);
+        return RgbImage.FromPlanar(pixels.Span, run.Width, run.Height, 0f, 1f, _model.BufferPool);
     }
 
     /// <summary>The control image as the ControlNet takes it: resized to the output size (Lanczos, as diffusers' image processor), [3, H, W] in [0, 1].</summary>

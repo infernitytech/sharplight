@@ -110,19 +110,22 @@ internal static unsafe class NativeImages
 
     /// <summary>Reserves the pixels of a <paramref name="width"/> x <paramref name="height"/> image of <paramref name="format"/> in a result.</summary>
     public static int Reserve(NativeBlock block, int width, int height, int format)
-        => block.Reserve<byte>(checked(width * height * BytesPerPixel(format)));
+        => block.ReserveOutput<byte>(checked(width * height * BytesPerPixel(format)));
 
-    /// <summary>Copies <paramref name="pixels"/> (tightly packed rows) into the room reserved at <paramref name="offset"/>; returns the image struct.</summary>
-    public static NativeImage Put(NativeBlock block, int offset, int width, int height, int format, ReadOnlySpan<byte> pixels)
+    /// <summary>
+    /// Copies <paramref name="pixels"/> (tightly packed rows) into the room reserved at <paramref name="offset"/>; returns the image struct. With
+    /// <paramref name="fill"/> false the caller writes the pixels itself (through <see cref="NativeImage.Pixels"/>) and <paramref name="pixels"/> is empty.
+    /// </summary>
+    public static NativeImage Put(NativeBlock block, int offset, int width, int height, int format, ReadOnlySpan<byte> pixels, bool fill = true)
     {
         int size = checked(width * height * BytesPerPixel(format));
-        if (pixels.Length != size)
+        if (fill && pixels.Length != size)
         {
             throw new InvalidOperationException($"The image has {pixels.Length} bytes, not {size} ({width} x {height}, format {format}).");
         }
 
         var target = block.At<byte>(offset);
-        if (target != null)
+        if (target != null && fill)
         {
             pixels.CopyTo(new Span<byte>(target, size));
         }

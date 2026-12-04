@@ -3,9 +3,10 @@ using Sharplight.Graph;
 namespace Sharplight.Architectures;
 
 /// <summary>
-/// ResNet-family backbones over a feature map [1, C, H, W] with batch normalization folded into the convolutions (every convolution has a weight and a
-/// bias): <c>{Prefix}stem.{i}.{weight,bias}</c> (one 7x7 or three 3x3 convolutions, then a 3x3 max pool), and per stage s and block b
-/// <c>{Prefix}stages.{s}.{b}.conv{k}.{weight,bias}</c> plus <c>{Prefix}stages.{s}.{b}.short.{weight,bias}</c> where the identity does not fit.
+/// ResNet-family backbones over a feature map [1, C, H, W]; every convolution is followed by its batch normalization (<see cref="ConvNormalization"/>:
+/// <c>{name}.weight</c>, <c>{name}.norm.{scale,shift}</c>, or a folded <c>{name}.weight</c> + <c>{name}.bias</c> in older packages):
+/// <c>{Prefix}stem.{i}</c> (one 7x7 or three 3x3 convolutions, then a 3x3 max pool), and per stage s and block b <c>{Prefix}stages.{s}.{b}.conv{k}</c>
+/// plus <c>{Prefix}stages.{s}.{b}.short</c> where the identity does not fit.
 /// </summary>
 internal static class ResNetBackbone
 {
@@ -73,11 +74,13 @@ internal static class ResNetBackbone
         return outputs;
     }
 
-    /// <summary>One convolution with folded bias and optional ReLU; <paramref name="pad"/> is the symmetric padding.</summary>
+    /// <summary>
+    /// One convolution with its optional bias and batch normalization (<see cref="ConvNormalization"/>) and optional ReLU; <paramref name="pad"/> is
+    /// the symmetric padding.
+    /// </summary>
     public static Value Conv(GraphBuilder b, Value x, string name, int stride, int pad, bool relu)
     {
-        var y = b.Emit1("Conv", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")],
-            Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad })));
+        var y = ConvNormalization.Conv(b, x, name, Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad })));
         return relu ? b.Unary("Relu", y) : y;
     }
 }

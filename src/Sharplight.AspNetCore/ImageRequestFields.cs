@@ -125,10 +125,11 @@ internal sealed class ImageRequestFields : IDisposable
 
             foreach (var file in _form.Files.GetFiles(name))
             {
+                // One exact array per upload (the image decoders take arrays), no growing MemoryStream and copy (#1517).
                 await using var stream = file.OpenReadStream();
-                var buffer = new MemoryStream();
-                await stream.CopyToAsync(buffer, cancellationToken);
-                images.Add(buffer.ToArray());
+                var bytes = new byte[file.Length];
+                await stream.ReadExactlyAsync(bytes, cancellationToken);
+                images.Add(bytes);
             }
 
             foreach (string? text in _form[name])

@@ -69,3 +69,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (`PlanConvInputActivations`): an epilogue-kind unary that only this Conv1d reads and whose own input has other readers or is a Concat (so no producer epilogue
   can take it). Each row block's input rows are activated once into an op-owned scratch before packing. Mimi's graphs put the Elu after the streaming
   state window (`MimiGraph.Conv(..., elu: true)`) so the streaming and windowed forms both fuse.
+
+## Per-run allocations (#1525)
+
+A warm `CompiledModel.Run` on the CPU allocates ~0 B on the calling thread; `EmbeddingBufferOwnershipTests.Batch_embed_allocates_no_vectors`
+(engine floor < 16 KB) and `Serving.Tests/CpuDecodeAllocationTests` (< 4 KB per decode step) guard it. Keep the run path free of LINQ,
+capturing lambdas (`CpuParallel.For` bodies built per run allocate a closure + delegate each), `foreach` over `IReadOnlyList<T>` (boxes the
+enumerator) and `new long[]` shape arrays. `CpuThreadPool` reuses its jobs: a job may only be `Reset` while it is unpublished and
+`Users == 0` (workers `TryEnter` / `Leave`). To find new allocations: an `EventListener` on `Microsoft-Windows-DotNETRuntime` keyword 0x1
+(GC) at Verbose aggregates `GCAllocationTick_V4` payloads by `TypeName` over a few hundred warm runs.
+

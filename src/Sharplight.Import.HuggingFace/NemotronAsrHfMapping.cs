@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -33,8 +34,8 @@ internal sealed partial class NemotronAsrHfMapping : IHfArchitectureMapping
         result[a + "encoder.causal"] = true;
         result[a + "encoder.conv.norm"] = "layer";
         result[a + "encoder.attention.chunked"] = true;
-        result[a + "encoder.attention.left_context"] = Int(encoder, "sliding_window", 57) - 1;
-        result[a + "encoder.attention.lookahead"] = Int(encoder, "default_num_lookahead_tokens", 3);
+        result[a + "encoder.attention.left_context"] = encoder.Int("sliding_window", 57) - 1;
+        result[a + "encoder.attention.lookahead"] = encoder.Int("default_num_lookahead_tokens", 3);
         result[a + "audio.mel_normalize"] = "none";
         result[a + "decoder.type"] = "rnnt";
         result[a + "decoder.blank_id"] = c.Int("blank_token_id");
@@ -57,7 +58,7 @@ internal sealed partial class NemotronAsrHfMapping : IHfArchitectureMapping
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig c, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
     {
         var collector = new HfWeightCollector();
-        int hidden = Int(c.Root.GetProperty("encoder_config"), "hidden_size", 1024);
+        int hidden = c.Root.GetProperty("encoder_config").Int("hidden_size", 1024);
         foreach (var (name, tensor) in tensors)
         {
             var info = tensor.ToWeightInfo();
@@ -67,7 +68,7 @@ internal sealed partial class NemotronAsrHfMapping : IHfArchitectureMapping
                 // conv_in is module 0; layer i holds its depthwise (2i + 1) and pointwise (2i + 2) convolutions.
                 int index = subsampling.Groups[1].Value == "conv_in" ? 0
                     : (2 * int.Parse(subsampling.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture)) + (subsampling.Groups[3].Value == "depthwise_conv" ? 1 : 2);
-                collector.Add(HfTransforms.Plain(info, $"encoder.subsampling.{index}.{subsampling.Groups[4].Value}"));
+                collector.Add(WeightTransforms.Plain(info, $"encoder.subsampling.{index}.{subsampling.Groups[4].Value}"));
                 continue;
             }
 
@@ -79,22 +80,22 @@ internal sealed partial class NemotronAsrHfMapping : IHfArchitectureMapping
             switch (name)
             {
                 case "encoder_projector.weight" or "encoder_projector.bias":
-                    collector.Add(HfTransforms.Plain(info, "joint.encoder." + Suffix(name)));
+                    collector.Add(WeightTransforms.Plain(info, "joint.encoder." + Suffix(name)));
                     continue;
                 case "joint.head.weight" or "joint.head.bias":
-                    collector.Add(HfTransforms.Plain(info, "joint.output." + Suffix(name)));
+                    collector.Add(WeightTransforms.Plain(info, "joint.output." + Suffix(name)));
                     continue;
                 case "decoder.embedding.weight":
                     collector.Add(info.As("decoder.embedding.weight"));
                     continue;
                 case "decoder.decoder_projector.weight" or "decoder.decoder_projector.bias":
-                    collector.Add(HfTransforms.Plain(info, "decoder.projection." + Suffix(name)));
+                    collector.Add(WeightTransforms.Plain(info, "decoder.projection." + Suffix(name)));
                     continue;
                 case "prompt_projector.linear_1.bias":
-                    collector.Add(HfTransforms.Plain(info, "prompt.linear_1.hidden.bias"));
+                    collector.Add(WeightTransforms.Plain(info, "prompt.linear_1.hidden.bias"));
                     continue;
                 case "prompt_projector.linear_2.weight" or "prompt_projector.linear_2.bias":
-                    collector.Add(HfTransforms.Plain(info, "prompt.linear_2." + Suffix(name)));
+                    collector.Add(WeightTransforms.Plain(info, "prompt.linear_2." + Suffix(name)));
                     continue;
                 case "prompt_projector.linear_1.weight":
                     AddSplit(collector, info, hidden);
@@ -105,7 +106,7 @@ internal sealed partial class NemotronAsrHfMapping : IHfArchitectureMapping
             if (lstm.Success)
             {
                 string gate = lstm.Groups[2].Value == "ih" ? "input" : "hidden";
-                collector.Add(HfTransforms.Plain(info, $"decoder.lstm.{lstm.Groups[3].Value}.{gate}.{lstm.Groups[1].Value}"));
+                collector.Add(WeightTransforms.Plain(info, $"decoder.lstm.{lstm.Groups[3].Value}.{gate}.{lstm.Groups[1].Value}"));
                 continue;
             }
 
@@ -126,14 +127,14 @@ internal sealed partial class NemotronAsrHfMapping : IHfArchitectureMapping
         long prompts = width - hidden;
         byte[] Columns(long from, long count)
         {
-            var values = HfTransforms.DecodeF32(info);
+            var values = WeightValues.ReadFloats(info);
             var part = new float[rows * count];
             for (long r = 0; r < rows; r++)
             {
                 Array.Copy(values, (r * width) + from, part, r * count, count);
             }
 
-            return HfTransforms.EncodeF32(part);
+            return WeightValues.ToBytes(part);
         }
 
         collector.Add(WeightInfo.Derived("prompt.linear_1.hidden.weight", DataType.F32, new Shape(rows, hidden), () => Columns(0, hidden)));
@@ -159,7 +160,4 @@ internal sealed partial class NemotronAsrHfMapping : IHfArchitectureMapping
     }
 
     private static string Suffix(string name) => name[(name.LastIndexOf('.') + 1)..];
-
-    private static int Int(JsonElement element, string key, int fallback)
-        => element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : fallback;
 }

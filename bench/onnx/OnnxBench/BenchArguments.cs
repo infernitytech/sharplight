@@ -27,7 +27,7 @@ internal sealed class BenchArguments
     /// <summary>f32 matmuls may run on the split-f16 tensor-core GEMM (CompileOptions.SplitHalfMatMul, default; --no-split-f16 keeps the SIMT GEMM).</summary>
     public bool SplitHalf { get; init; }
 
-    /// <summary>Keeps sibling projections separate (OnnxImportOptions.FuseProjections = false).</summary>
+    /// <summary>Keeps sibling projections separate (the graph optimizer without GraphPasses.ProjectionMerge).</summary>
     public bool NoProjectionFusion { get; init; }
 
     /// <summary>

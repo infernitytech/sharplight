@@ -9,7 +9,7 @@ namespace Sharplight.Architectures;
 
 /// <summary>
 /// Mask2Former universal segmentation (canonical arch <c>mask2former</c>) as a semantic segmenter: a Swin (<see cref="SwinBackbone"/>), ResNet
-/// (<see cref="ResNetBackbone"/>, batch norms folded; <c>backbone.type</c> <c>resnet</c>, #790) or DiNAT backbone (<see cref="DinatBackbone"/>, <c>dinat</c>, #971), the pixel decoder
+/// (<see cref="ResNetBackbone"/>; <c>backbone.type</c> <c>resnet</c>, #790) or DiNAT backbone (<see cref="DinatBackbone"/>, <c>dinat</c>, #971), the pixel decoder
 /// (1x1 projections with group norm of the three coarsest stages, a multi-scale deformable-attention encoder with sine positions and level embeddings, one FPN
 /// level that adds the upsampled stride-8 map to the stride-4 stage, and the mask projection), and the masked-attention transformer decoder (learned queries;
 /// each layer cross-attends to one level in turn, restricted to the pixels where the previous layer's mask is above 0.5, then self-attends and runs its MLP;

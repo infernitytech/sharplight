@@ -32,30 +32,7 @@ public sealed partial class UltralyticsImporter : IModelImporter
     public int Priority => 100;
 
     /// <inheritdoc/>
-    public bool CanOpen(string path)
-    {
-        if (!File.Exists(path) || !path.EndsWith(".onnx", StringComparison.OrdinalIgnoreCase) || new FileInfo(path).Length > MaxFileLength)
-        {
-            return false;
-        }
-
-        try
-        {
-            var source = OnnxImporter.Open(path);
-            try
-            {
-                return IsUltralytics(source.Weights.Keys);
-            }
-            finally
-            {
-                Dispose(source);
-            }
-        }
-        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException)
-        {
-            return false;
-        }
-    }
+    public bool CanOpen(string path) => OnnxProbe.TryProbe(path, MaxFileLength, static source => IsUltralytics(source.Weights.Keys));
 
     /// <summary>Opens an Ultralytics ONNX export.</summary>
     /// <param name="path">The file.</param>
@@ -98,7 +75,7 @@ public sealed partial class UltralyticsImporter : IModelImporter
         }
         catch
         {
-            Dispose(onnx);
+            onnx.DisposeResources();
             throw;
         }
     }
@@ -140,14 +117,6 @@ public sealed partial class UltralyticsImporter : IModelImporter
         }
 
         return first && head;
-    }
-
-    private static void Dispose(ModelSource source)
-    {
-        foreach (var resource in source.OwnedResources)
-        {
-            resource.Dispose();
-        }
     }
 
     [GeneratedRegex(@"(\d+)\s*:\s*(?:'((?:[^'\\]|\\.)*)'|""((?:[^""\\]|\\.)*)"")")]

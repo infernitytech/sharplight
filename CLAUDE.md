@@ -104,6 +104,28 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   architectures (adapters, graph builders, their task client factories) live in `Sharplight.Core/Architectures` (namespace
   `Sharplight.Architectures`, registered by `AddSharplightArchitectures()`; no separate architecture packages, #1338); every model kind is storable in `.slm`
   (docs/model-format.md); task clients follow the one DI pattern (`services.AddSharplight()`, `Add<Client>`).
+  Graph-pattern fusions (attention, GELU, LayerNorm, projections, ...) are passes of the shared Core optimizer
+  (`src/Sharplight.Core/Graph/Optimization`, #1526), never importer-specific code; backend-specific fusions stay in the backends' lowering.
+  Inference BatchNorm (#1527): importers emit it as a per-channel `· scale + shift` after the conv (arithmetic `Sharplight.Models.BatchNormValues`,
+  graph side `Architectures/ConvNormalization`, weights `<conv>.norm.scale` / `.shift`) and `BatchNormFolding` folds it — never fold it into weights in an importer.
+- Where shared import code lives (#1528, docs/import-sharing.md; "we do not want duplicate code"): before writing a helper in an importer,
+  reuse or move it. Format-neutral pieces are internal Core types every importer sees through InternalsVisibleTo: decode a weight to
+  floats / lazy f32 conversion `Sharplight.Models.WeightValues`, weight transforms `WeightTransforms`, weight_norm folds `WeightNormFolding`,
+  FP8 and block-type decoders `Sharplight.Tensors.Fp8Codec` / `BlockDecoder`, GPT-2 byte table `Sharplight.Tokenizers.Bpe.ByteEncoding`.
+  Lenient JSON config reads (`config.Int("k", 4)`, `IntOrNull`, `Float`, `Double`, `Bool`, `StringOrNull`, `FloatsOrNull`, ...) are the `JsonElement`
+  extension block of `Sharplight.Models.JsonValues` (+ `JsonValues.ReadFile`), image mean / std defaults `Sharplight.Vision.ImageNormalization`;
+  HF name prefixes `HfNames`, diffusers component configs `ComponentFolder.ReadConfig` (#1535) — no private `Int(JsonElement, ...)` helpers.
+  Mapped files: `Sharplight.Storage.MappedFile` (the one mmap wrapper) and `MappedWeightSource` (a mapped byte range as a weight).
+  Format-bound code stays in the project owning the format (tokenizer.json / config.json: Import.HuggingFace; torch pickles: Import.PyTorch,
+  incl. `TorchCheckpointFile.Source` / `ToWeightInfo`, `TorchDType.ToDataType()`; GGUF: Import.Gguf). Safetensors reading (`SafetensorsFile` /
+  `SafetensorsTensor` / `SafetensorsCheckpoint`, `OpenTorch` / `OpenAny`, `CheckpointFiles.IsSafetensors` / `IsTorch`) is its own small project
+  `Sharplight.Import.Safetensors` (#1532): not Import.PyTorch, because the safetensors view already depends on the pickle reader (`OpenTorch`)
+  and a PyTorch-only importer must not carry a safetensors reader; small importers reference it instead of Import.HuggingFace. An importer
+  never references another importer only to borrow a helper — move the helper (a new importer gets its Core / Import.Safetensors
+  InternalsVisibleTo entry). Importer plumbing (#1533): `ImporterScope` (dispose-on-failure, `scope.Complete()` into `OwnedResources`),
+  `ModelSource.NameFromPath`, `WeightNormFolding.Pairs` / `AddFolded` (both weight_norm spellings), `TorchCheckpointOptions.With(...)`,
+  `TorchCheckpointFile.ReadLogical`, DI `services.AddTorchModelImporter(torch => new X(torch))`, `HfTokenizerTranslator.AddWithoutConfig` /
+  `HasTokenizer`, `OnnxProbe.TryProbe`. Open sharing work: #1534, #1536.
 - `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, Classification, Embeddings, ImageGeneration, Llm, Scoring,
   Speech, ThreeD, TimeSeries, VideoEnhancement, VideoGeneration, Vision; a new task area goes there too; `Llm` is text generation only); the root holds only shared parts (Graph, Runtime, Models,
   Tokenizers, Imaging, Video, ...). Namespaces are public API and have no `Tasks` segment (`Tasks/Llm` is `Sharplight.Llm`).

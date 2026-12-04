@@ -40,7 +40,7 @@ internal static unsafe class NativeVisionResults
     }
 
     /// <summary>A <c>sharplight_embedding_result</c> of image or text embeddings (no tokens counted).</summary>
-    public static NativeEmbeddingResult* Embeddings(IReadOnlyList<ReadOnlyMemory<float>> rows, TimeSpan total)
+    public static NativeEmbeddingResult* Embeddings(IReadOnlyList<ReadOnlyMemory<float>> rows, TimeSpan total, NativeOutput output)
     {
         int count = rows.Count;
         int dimensions = count > 0 ? rows[0].Length : 0;
@@ -49,9 +49,9 @@ internal static unsafe class NativeVisionResults
             throw new InvalidOperationException("The model returned embeddings of different lengths in one call.");
         }
 
-        var block = new NativeBlock();
+        var block = new NativeBlock(output);
         int header = block.Reserve<NativeEmbeddingResult>(1);
-        int values = block.Reserve<float>(checked(count * dimensions));
+        int values = block.ReserveOutput<float>(checked(count * dimensions));
         int tokens = block.Reserve<int>(count);
         block.Allocate();
         var floats = block.At<float>(values);
@@ -74,10 +74,10 @@ internal static unsafe class NativeVisionResults
     }
 
     /// <summary>A <c>sharplight_detection_result</c>: boxes as left / top / width / height, masks as gray images.</summary>
-    public static NativeDetectionResult* Detection(ObjectDetectionResult detection, TimeSpan total)
+    public static NativeDetectionResult* Detection(ObjectDetectionResult detection, TimeSpan total, NativeOutput output)
     {
         var objects = detection.Objects;
-        var block = new NativeBlock();
+        var block = new NativeBlock(output);
         int header = block.Reserve<NativeDetectionResult>(1);
         int entries = block.Reserve<NativeDetectedObject>(objects.Count);
         var masks = objects.Select(o => o.Mask is { } mask ? NativeImages.Reserve(block, mask.Width, mask.Height, NativeImages.Gray8) : -1).ToArray();
@@ -115,11 +115,11 @@ internal static unsafe class NativeVisionResults
     }
 
     /// <summary>A <c>sharplight_depth_result</c>.</summary>
-    public static NativeDepthResult* Depth(DepthMap depth, TimeSpan total)
+    public static NativeDepthResult* Depth(DepthMap depth, TimeSpan total, NativeOutput output)
     {
-        var block = new NativeBlock();
+        var block = new NativeBlock(output);
         int header = block.Reserve<NativeDepthResult>(1);
-        int values = block.Reserve<float>(depth.Values.Length);
+        int values = block.ReserveOutput<float>(depth.Values.Length);
         block.Allocate();
         var floats = block.At<float>(values);
         depth.Values.Span.CopyTo(new Span<float>(floats, depth.Values.Length));
@@ -138,10 +138,10 @@ internal static unsafe class NativeVisionResults
     }
 
     /// <summary>A <c>sharplight_segmentation_result</c>: the candidate masks best first.</summary>
-    public static NativeSegmentationResult* Segmentation(ImageSegmentationResult segmentation, TimeSpan total)
+    public static NativeSegmentationResult* Segmentation(ImageSegmentationResult segmentation, TimeSpan total, NativeOutput output)
     {
         var masks = segmentation.Masks.OrderByDescending(mask => mask.Score).ToArray();
-        var block = new NativeBlock();
+        var block = new NativeBlock(output);
         int header = block.Reserve<NativeSegmentationResult>(1);
         int entries = block.Reserve<NativeSegmentMask>(masks.Length);
         var pixels = masks.Select(mask => NativeImages.Reserve(block, mask.Width, mask.Height, NativeImages.Gray8)).ToArray();
@@ -172,14 +172,14 @@ internal static unsafe class NativeVisionResults
     }
 
     /// <summary>A <c>sharplight_semantic_result</c>: the class map, the class names, logits and alpha when the model gave them.</summary>
-    public static NativeSemanticResult* Semantic(SemanticSegmentationResult segmentation, TimeSpan total)
+    public static NativeSemanticResult* Semantic(SemanticSegmentationResult segmentation, TimeSpan total, NativeOutput output)
     {
         int classCount = Math.Max(segmentation.ClassCount, segmentation.ClassNames.Count);
-        var block = new NativeBlock();
+        var block = new NativeBlock(output);
         int header = block.Reserve<NativeSemanticResult>(1);
-        int classes = block.Reserve<int>(segmentation.Labels.Length);
-        int logits = block.Reserve<float>(segmentation.Logits.Length);
-        int alpha = block.Reserve<float>(segmentation.Alpha.Length);
+        int classes = block.ReserveOutput<int>(segmentation.Labels.Length);
+        int logits = block.ReserveOutput<float>(segmentation.Logits.Length);
+        int alpha = block.ReserveOutput<float>(segmentation.Alpha.Length);
         int namePointers = segmentation.ClassNames.Count > 0 ? block.Reserve<nint>(classCount) : -1;
         var names = segmentation.ClassNames.Select(name => block.Reserve(name)).ToArray();
         block.Allocate();
@@ -255,9 +255,9 @@ internal static unsafe class NativeVisionResults
     }
 
     /// <summary>A <c>sharplight_upscale_result</c>.</summary>
-    public static NativeUpscaleResult* Upscale(RgbImage image, int scale, TimeSpan total)
+    public static NativeUpscaleResult* Upscale(RgbImage image, int scale, TimeSpan total, NativeOutput output)
     {
-        var block = new NativeBlock();
+        var block = new NativeBlock(output);
         int header = block.Reserve<NativeUpscaleResult>(1);
         int pixels = NativeImages.Reserve(block, image);
         block.Allocate();
@@ -275,13 +275,15 @@ internal static unsafe class NativeVisionResults
     /// <summary>A mask as a gray image: 255 inside, 0 outside.</summary>
     private static NativeImage Mask(NativeBlock block, int offset, SegmentMask mask)
     {
+        // Written straight into the result (#1518): no intermediate byte array.
         var inside = mask.Pixels.Span;
-        var bytes = new byte[inside.Length];
-        for (int i = 0; i < bytes.Length; i++)
+        var image = NativeImages.Put(block, offset, mask.Width, mask.Height, NativeImages.Gray8, ReadOnlySpan<byte>.Empty, fill: false);
+        var target = new Span<byte>(image.Pixels, inside.Length);
+        for (int i = 0; i < inside.Length; i++)
         {
-            bytes[i] = inside[i] ? (byte)255 : (byte)0;
+            target[i] = inside[i] ? (byte)255 : (byte)0;
         }
 
-        return NativeImages.Put(block, offset, mask.Width, mask.Height, NativeImages.Gray8, bytes);
+        return image;
     }
 }

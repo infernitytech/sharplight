@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
+using Sharplight.Import.Safetensors;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -63,14 +63,4 @@ internal static unsafe class HfPackedBits
         new ReadOnlySpan<byte>(tensor.Pointer, checked((int)(count * 4))).CopyTo(System.Runtime.InteropServices.MemoryMarshal.AsBytes(values.AsSpan()));
         return values;
     }
-
-    /// <summary>An integer property of a JSON object, or <paramref name="fallback"/>.</summary>
-    public static int Int(JsonElement element, string name, int fallback)
-        => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
-            ? value.GetInt32() : fallback;
-
-    /// <summary>A string property of a JSON object, or null.</summary>
-    public static string? String(JsonElement element, string name)
-        => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString() : null;
 }

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Sharplight.Imaging;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Vision;
 
@@ -9,8 +10,8 @@ namespace Sharplight.Import.HuggingFace;
 /// <summary>
 /// BiRefNet and its derivatives (<c>ZhengPeng7/BiRefNet</c>, <c>briaai/RMBG-2.0</c>: remote-code checkpoints whose <c>config.json</c> only names the class <c>BiRefNet</c>) → canonical
 /// <c>birefnet</c> (documented on <c>BiRefNetAdapter</c>). The network's hyper-parameters are not in the configuration: they are the constants of the checkpoint's own
-/// <c>birefnet.py</c>, which is read as text (never run) for the backbone (Swin tiny, small, base or large) and checked for the supported decoder setup. Batch norms are folded into their
-/// convolutions. The processor is the checkpoint's <c>preprocessor_config.json</c>, else a 1024 px square resize with ImageNet statistics.
+/// <c>birefnet.py</c>, which is read as text (never run) for the backbone (Swin tiny, small, base or large) and checked for the supported decoder setup. Batch norms are stored as their
+/// convolutions' <c>.norm.scale</c> / <c>.norm.shift</c> (folded at load). The processor is the checkpoint's <c>preprocessor_config.json</c>, else a 1024 px square resize with ImageNet statistics.
 /// </summary>
 internal sealed class BiRefNetHfMapping : IHfArchitectureMapping
 {
@@ -87,8 +88,8 @@ internal sealed class BiRefNetHfMapping : IHfArchitectureMapping
             Width = 1024,
             Height = 1024,
             Filter = ImageResampleFilter.Bilinear,
-            Mean = [0.485f, 0.456f, 0.406f],
-            Std = [0.229f, 0.224f, 0.225f],
+            Mean = ImageNormalization.ImageNetMean,
+            Std = ImageNormalization.ImageNetStd,
         };
         string a = Architecture + ".";
         return new Dictionary<string, object>(StringComparer.Ordinal)
@@ -128,11 +129,8 @@ internal sealed class BiRefNetHfMapping : IHfArchitectureMapping
             if (rawName.EndsWith(".weight", StringComparison.Ordinal) && NormOf(rawName[..^".weight".Length], normPrefixes) is { } norm)
             {
                 string convBias = rawName[..^".weight".Length] + ".bias";
-                SafetensorsTensor T(string suffix) => tensors[norm + suffix];
-                var (w, b) = HfBatchNormFolding.Fold(tensor.ToWeightInfo(), T(".weight").ToWeightInfo(), T(".bias").ToWeightInfo(), T(".running_mean").ToWeightInfo(),
-                    T(".running_var").ToWeightInfo(), 1e-5f, name[..^".weight".Length], tensors.TryGetValue(convBias, out var own) ? own.ToWeightInfo() : null);
-                collector.Add(w);
-                collector.Add(b);
+                HfConvBatchNorm.Add(collector, name[..^".weight".Length], tensor.ToWeightInfo(), tensors.TryGetValue(convBias, out var own) ? own.ToWeightInfo() : null,
+                    p => tensors[norm + "." + p].ToWeightInfo(), 1e-5f);
                 consumedBiases.Add(convBias);
                 continue;
             }
@@ -142,7 +140,7 @@ internal sealed class BiRefNetHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            collector.Add(HfTransforms.ToF32(tensor.ToWeightInfo(), name));
+            collector.Add(WeightValues.ToF32(tensor.ToWeightInfo(), name));
         }
 
         collector.ThrowIfUnmapped(c.ModelType);

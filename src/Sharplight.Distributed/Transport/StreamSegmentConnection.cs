@@ -1,5 +1,3 @@
-using System.Buffers;
-
 namespace Sharplight.Distributed.Transport;
 
 /// <summary>A frame connection over a byte stream (a TCP socket's network stream, or a TLS stream over it).</summary>
@@ -19,8 +17,10 @@ internal sealed class StreamSegmentConnection : ISegmentConnection
     /// <param name="owner">Disposed with the stream (the socket), or null.</param>
     /// <param name="remoteName">The other end, for messages.</param>
     /// <param name="maxFrameBytes">Largest payload accepted.</param>
-    public StreamSegmentConnection(Stream stream, IDisposable? owner, string remoteName, int maxFrameBytes)
+    /// <param name="pool">The pool of the received payloads, or null for <see cref="BufferPool.Shared"/>.</param>
+    public StreamSegmentConnection(Stream stream, IDisposable? owner, string remoteName, int maxFrameBytes, BufferPool? pool = null)
     {
+        Pool = pool ?? BufferPool.Shared;
         _stream = stream;
         _owner = owner;
         _maxFrameBytes = maxFrameBytes;
@@ -28,6 +28,8 @@ internal sealed class StreamSegmentConnection : ISegmentConnection
     }
 
     public string RemoteName { get; }
+
+    public BufferPool Pool { get; }
 
     public void Send(FrameKind kind, uint requestId, ReadOnlySpan<byte> payload)
     {
@@ -39,7 +41,8 @@ internal sealed class StreamSegmentConnection : ISegmentConnection
                 if (payload.Length <= CoalesceBytes)
                 {
                     int total = FrameHeader.Size + payload.Length;
-                    var buffer = ArrayPool<byte>.Shared.Rent(total);
+                    // The array straight from the pool (no owner object per send): it never leaves this call.
+                    var buffer = Pool.RentArray<byte>(total);
                     try
                     {
                         FrameHeader.Write(buffer, kind, requestId, payload.Length);
@@ -48,7 +51,7 @@ internal sealed class StreamSegmentConnection : ISegmentConnection
                     }
                     finally
                     {
-                        ArrayPool<byte>.Shared.Return(buffer);
+                        Pool.ReturnArray(buffer);
                     }
                 }
                 else
@@ -74,10 +77,24 @@ internal sealed class StreamSegmentConnection : ISegmentConnection
         {
             _stream.ReadExactly(_receiveHeader);
             var (kind, requestId, length) = FrameHeader.Read(_receiveHeader, _maxFrameBytes);
-            // Not zeroed: every byte is read into it.
-            var payload = length == 0 ? [] : GC.AllocateUninitializedArray<byte>(length);
-            _stream.ReadExactly(payload);
-            return new Frame(kind, requestId, payload);
+            if (length == 0)
+            {
+                return new Frame(kind, requestId, ReadOnlyMemory<byte>.Empty);
+            }
+
+            // Rented, not zeroed: every byte is read into it. The frame owns it (#1516).
+            var payload = Pool.Rent<byte>(length);
+            try
+            {
+                _stream.ReadExactly(payload.Span);
+            }
+            catch
+            {
+                payload.Dispose();
+                throw;
+            }
+
+            return new Frame(kind, requestId, payload.Memory, payload);
         }
         catch (EndOfStreamException e)
         {

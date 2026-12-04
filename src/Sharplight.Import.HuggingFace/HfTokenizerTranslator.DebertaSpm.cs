@@ -1,5 +1,5 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
+using Sharplight.Models;
 using Sharplight.Tokenizers.Spm;
 
 namespace Sharplight.Import.HuggingFace;
@@ -19,8 +19,7 @@ internal static partial class HfTokenizerTranslator
            && (config.ModelType == "deberta-v2" || TokenizerClass(dir) is "DebertaV2Tokenizer" or "DebertaV2TokenizerFast");
 
     private static string? TokenizerClass(string dir)
-        => ReadTokenizerConfig(dir) is { ValueKind: JsonValueKind.Object } c && c.TryGetProperty("tokenizer_class", out var tc) && tc.ValueKind == JsonValueKind.String
-            ? tc.GetString() : null;
+        => ReadTokenizerConfig(dir)?.StringOrNull("tokenizer_class");
 
     /// <summary>
     /// Builds the tokenizer.json that transformers 5's <c>DebertaV2Tokenizer</c> makes from <c>spm.model</c> and
@@ -34,9 +33,9 @@ internal static partial class HfTokenizerTranslator
     {
         var model = SentencePieceModelFile.Read(Path.Combine(dir, DebertaSpmFile));
         var tokenizerConfig = ReadTokenizerConfig(dir);
-        bool lowercase = ConfigFlag(tokenizerConfig, "do_lower_case", false);
-        bool splitByPunctuation = ConfigFlag(tokenizerConfig, "split_by_punct", false);
-        bool addPrefixSpace = ConfigFlag(tokenizerConfig, "add_prefix_space", true);
+        bool lowercase = tokenizerConfig?.BoolOrNull("do_lower_case") ?? false;
+        bool splitByPunctuation = tokenizerConfig?.BoolOrNull("split_by_punct") ?? false;
+        bool addPrefixSpace = tokenizerConfig?.BoolOrNull("add_prefix_space") ?? true;
         var index = new Dictionary<string, int>(StringComparer.Ordinal);
         for (int i = 0; i < model.Pieces.Length; i++)
         {
@@ -113,8 +112,4 @@ internal static partial class HfTokenizerTranslator
         };
         return System.Text.Encoding.UTF8.GetBytes(root.ToJsonString());
     }
-
-    private static bool ConfigFlag(JsonElement? tokenizerConfig, string key, bool fallback)
-        => tokenizerConfig is { ValueKind: JsonValueKind.Object } c && c.TryGetProperty(key, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False
-            ? v.ValueKind == JsonValueKind.True : fallback;
 }

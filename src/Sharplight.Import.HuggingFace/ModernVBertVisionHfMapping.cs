@@ -1,5 +1,7 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -40,15 +42,15 @@ internal static class ModernVBertVisionHfMapping
             yield break;
         }
 
-        string? type = Text(vc, "model_type");
+        string? type = vc.StringOrNull("model_type");
         if (type is not (null or "siglip_vision_model"))
         {
             yield return $"modernvbert: vision model type '{type}' is not supported (siglip_vision_model).";
         }
 
-        if (Text(vc, "hidden_act") is not (null or "gelu" or "gelu_pytorch_tanh"))
+        if (vc.StringOrNull("hidden_act") is not (null or "gelu" or "gelu_pytorch_tanh"))
         {
-            yield return $"modernvbert: vision_config.hidden_act '{Text(vc, "hidden_act")}' is not supported (gelu, gelu_pytorch_tanh).";
+            yield return $"modernvbert: vision_config.hidden_act '{vc.StringOrNull("hidden_act")}' is not supported (gelu, gelu_pytorch_tanh).";
         }
 
         using var pre = Preprocessor(c.Directory);
@@ -63,7 +65,7 @@ internal static class ModernVBertVisionHfMapping
         }
 
         // The tower's position table covers exactly one tile.
-        int side = Int(vc, "image_size", 224);
+        int side = vc.Int("image_size", 224);
         if (TileSize(root, side) != side)
         {
             yield return $"modernvbert: tiles of {TileSize(root, side)} pixels (max_image_size) do not fit the vision tower's image_size {side}.";
@@ -80,18 +82,18 @@ internal static class ModernVBertVisionHfMapping
         var vc = QwenVisionHfMapping.VisionConfig(c) ?? throw new NotSupportedException("modernvbert: config.json has no vision_config.");
         string a = architecture + ".vision.";
         // SiglipVisionConfig's and ModernVBertConfig's defaults.
-        int side = Int(vc, "image_size", 224);
-        int patch = Int(vc, "patch_size", 16);
-        md[a + "layer_count"] = Int(vc, "num_hidden_layers", 12);
-        md[a + "hidden_size"] = Int(vc, "hidden_size", 768);
-        md[a + "ffn_hidden_size"] = Int(vc, "intermediate_size", 3072);
-        md[a + "head_count"] = Int(vc, "num_attention_heads", 12);
+        int side = vc.Int("image_size", 224);
+        int patch = vc.Int("patch_size", 16);
+        md[a + "layer_count"] = vc.Int("num_hidden_layers", 12);
+        md[a + "hidden_size"] = vc.Int("hidden_size", 768);
+        md[a + "ffn_hidden_size"] = vc.Int("intermediate_size", 3072);
+        md[a + "head_count"] = vc.Int("num_attention_heads", 12);
         md[a + "norm_eps"] = vc.TryGetProperty("layer_norm_eps", out var eps) && eps.ValueKind == JsonValueKind.Number ? (float)eps.GetDouble() : 1e-6f;
-        md[a + "activation"] = Text(vc, "hidden_act") == "gelu" ? "gelu" : "gelu_tanh";
+        md[a + "activation"] = vc.StringOrNull("hidden_act") == "gelu" ? "gelu" : "gelu_tanh";
         md[a + "patch_size"] = patch;
         md[a + "temporal_patch_size"] = 1;
-        md[a + "in_channels"] = Int(vc, "num_channels", 3);
-        md[a + "spatial_merge_size"] = Int(c.Root, "pixel_shuffle_factor", 4);
+        md[a + "in_channels"] = vc.Int("num_channels", 3);
+        md[a + "spatial_merge_size"] = c.Root.Int("pixel_shuffle_factor", 4);
         md[a + "position_embedding_count"] = side / patch * (side / patch);
         md[a + "rope.base"] = 0f;
         md[a + "out_hidden_size"] = textHiddenSize;
@@ -108,15 +110,15 @@ internal static class ModernVBertVisionHfMapping
         md[a + "tile_size"] = TileSize(root, side);
         md[a + "resize.longest_edge"] = LongestEdge(root, "size") ?? 4 * side;
         // PIL resampling constants (Idefics3ImageProcessor's default is Lanczos).
-        md[a + "resize.filter"] = Int(root, "resample", 1) switch
+        md[a + "resize.filter"] = root.Int("resample", 1) switch
         {
             1 => "lanczos",
             2 => "bilinear",
             3 => "bicubic",
             var other => throw new NotSupportedException($"modernvbert: resample {other} is not supported."),
         };
-        md[a + "image_mean"] = Floats(root, "image_mean");
-        md[a + "image_std"] = Floats(root, "image_std");
+        md[a + "image_mean"] = (root.FloatsOrNull("image_mean") ?? ImageNormalization.Half);
+        md[a + "image_std"] = (root.FloatsOrNull("image_std") ?? ImageNormalization.Half);
     }
 
     // The same SigLIP tower and projector as PaliGemma's, under its names.
@@ -128,7 +130,7 @@ internal static class ModernVBertVisionHfMapping
         }
 
         string tower = name[TowerPrefix.Length..];
-        return "vision_tower." + (tower.StartsWith(TowerPrefix, StringComparison.Ordinal) ? tower[TowerPrefix.Length..] : tower);
+        return "vision_tower." + HfNames.StripPrefix(tower, TowerPrefix);
     }
 
     private static JsonDocument? Preprocessor(string directory)
@@ -142,15 +144,4 @@ internal static class ModernVBertVisionHfMapping
     private static int? LongestEdge(JsonElement root, string key)
         => root.ValueKind == JsonValueKind.Object && root.TryGetProperty(key, out var size) && size.ValueKind == JsonValueKind.Object
            && size.TryGetProperty("longest_edge", out var edge) && edge.ValueKind == JsonValueKind.Number ? edge.GetInt32() : null;
-
-    private static int Int(JsonElement root, string key, int fallback)
-        => root.ValueKind == JsonValueKind.Object && root.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
-
-    private static string? Text(JsonElement root, string key)
-        => root.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-
-    private static float[] Floats(JsonElement root, string key)
-        => root.ValueKind == JsonValueKind.Object && root.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array
-            ? [.. v.EnumerateArray().Select(x => (float)x.GetDouble())]
-            : [0.5f, 0.5f, 0.5f];
 }

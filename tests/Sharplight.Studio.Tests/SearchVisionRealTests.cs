@@ -18,7 +18,7 @@ public sealed class SearchVisionRealTests
         var device = session.Runtime.Devices[^1];
         var settings = new LoadSettings { DeviceId = device.Id, ContextLength = 2048, BatchTokens = 128, Slots = 1 };
         var model = await session.Runtime.LoadAsync(new ModelLoadRequest("internvl", folder, settings, []), null, ct);
-        var image = new ImageContent(PngCodec.Encode(new RgbImage(64, 32, new byte[64 * 32 * 3])), "image/png");
+        var image = new ImageContent(PngCodec.Encode(new RgbImage(64, 32, new byte[64 * 32 * 3])).ToArray(), "image/png");
         int tokens = Assert.NotNull(await model.CountImageTokensAsync(image, ct));
         Assert.Equal(tokens, await PromptTokensAsync([image]) - await PromptTokensAsync([]));
 

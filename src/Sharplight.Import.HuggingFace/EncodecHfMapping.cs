@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -103,7 +104,7 @@ internal sealed class EncodecHfMapping : IHfArchitectureMapping
                 if (norm.Groups[2].Value == "g")
                 {
                     string stem = norm.Groups[1].Value;
-                    collector.Add(HfWeightNormFolding.Fold(tensor.ToWeightInfo(), tensors[stem + ".conv.weight_v"].ToWeightInfo(), stem + ".weight"));
+                    collector.Add(WeightNormFolding.Fold(tensor.ToWeightInfo(), tensors[stem + ".conv.weight_v"].ToWeightInfo(), stem + ".weight"));
                 }
 
                 continue;
@@ -111,16 +112,16 @@ internal sealed class EncodecHfMapping : IHfArchitectureMapping
 
             if (name.EndsWith(".conv.bias", StringComparison.Ordinal) || name.EndsWith(".conv.weight", StringComparison.Ordinal))
             {
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), name.Replace(".conv.", ".", StringComparison.Ordinal)));
+                collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), name.Replace(".conv.", ".", StringComparison.Ordinal)));
             }
             else if (name.EndsWith(".norm.weight", StringComparison.Ordinal) || name.EndsWith(".norm.bias", StringComparison.Ordinal))
             {
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), name));
+                collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), name));
             }
             else if (Regex.Match(name, @"^(.+\.lstm)\.bias_ih_l(\d+)$") is { Success: true } lstm)
             {
                 string n = lstm.Groups[2].Value;
-                collector.Add(HfWeightNormFolding.Sum(tensor.ToWeightInfo(), tensors[$"{lstm.Groups[1].Value}.bias_hh_l{n}"].ToWeightInfo(), $"{lstm.Groups[1].Value}.bias_l{n}"));
+                collector.Add(WeightNormFolding.Sum(tensor.ToWeightInfo(), tensors[$"{lstm.Groups[1].Value}.bias_hh_l{n}"].ToWeightInfo(), $"{lstm.Groups[1].Value}.bias_l{n}"));
             }
             else if (name.Contains(".lstm.bias_hh_l", StringComparison.Ordinal))
             {
@@ -128,13 +129,13 @@ internal sealed class EncodecHfMapping : IHfArchitectureMapping
             }
             else if (name.Contains(".lstm.weight_", StringComparison.Ordinal))
             {
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), name));
+                collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), name));
             }
             else if (Regex.IsMatch(name, @"^quantizer\.layers\.\d+\.codebook\.embed$"))
             {
                 if (int.Parse(name.Split('.')[2], System.Globalization.CultureInfo.InvariantCulture) < count)
                 {
-                    collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), name));
+                    collector.Add(WeightTransforms.Plain(tensor.ToWeightInfo(), name));
                 }
             }
             else

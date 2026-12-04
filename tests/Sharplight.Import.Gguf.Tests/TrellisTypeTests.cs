@@ -43,7 +43,7 @@ public class TrellisTypeTests
                 expected[j] = reader.ReadSingle();
             }
 
-            Assert.Equal(expected, GgmlBlockDecoder.Decode(type, blocks));
+            Assert.Equal(expected, BlockDecoder.Decode(type, blocks));
         }
     }
 }

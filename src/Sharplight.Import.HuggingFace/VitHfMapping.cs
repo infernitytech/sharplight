@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 using Sharplight.Vision;
@@ -146,10 +147,10 @@ internal sealed partial class VitHfMapping : IHfArchitectureMapping
             switch (name)
             {
                 case "embeddings.cls_token":
-                    collector.Add(HfTransforms.ToF32(info, "class_embedding", new Shape(hidden)));
+                    collector.Add(WeightValues.ToF32(info, "class_embedding", new Shape(hidden)));
                     continue;
                 case "embeddings.register_tokens":
-                    collector.Add(HfTransforms.ToF32(info, "register_embedding.weight", new Shape(info.Shape.Elements() / hidden, hidden)));
+                    collector.Add(WeightValues.ToF32(info, "register_embedding.weight", new Shape(info.Shape.Elements() / hidden, hidden)));
                     continue;
                 case "embeddings.mask_token" or "pooler.dense.weight" or "pooler.dense.bias":
                     continue;
@@ -157,16 +158,16 @@ internal sealed partial class VitHfMapping : IHfArchitectureMapping
                     collector.Add(info.As("patch_embed.weight", new Shape(hidden, info.Shape.Elements() / hidden)));
                     continue;
                 case "embeddings.patch_embeddings.projection.bias" or "embeddings.patch_embeddings.bias":
-                    collector.Add(HfTransforms.Plain(info, "patch_embed.bias"));
+                    collector.Add(WeightTransforms.Plain(info, "patch_embed.bias"));
                     continue;
                 case "embeddings.position_embeddings":
                     collector.Add(PositionEmbedding(info, hidden, imageSize / patch, c.GetBool("interpolate_antialias") == true));
                     continue;
                 case "layernorm.weight" or "layernorm.bias" or "norm.weight" or "norm.bias":
-                    collector.Add(HfTransforms.Plain(info, "output_norm." + name[(name.IndexOf('.', StringComparison.Ordinal) + 1)..]));
+                    collector.Add(WeightTransforms.Plain(info, "output_norm." + name[(name.IndexOf('.', StringComparison.Ordinal) + 1)..]));
                     continue;
                 case "classifier.weight" or "classifier.bias":
-                    collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, "classifier.out.bias") : info.As("classifier.out.weight"));
+                    collector.Add(info.Shape.Rank == 1 ? WeightTransforms.Plain(info, "classifier.out.bias") : info.As("classifier.out.weight"));
                     continue;
             }
 
@@ -174,7 +175,7 @@ internal sealed partial class VitHfMapping : IHfArchitectureMapping
             if (m.Success && m.Groups[2].Value.EndsWith(".lambda1", StringComparison.Ordinal))
             {
                 string scale = m.Groups[2].Value.StartsWith("layer_scale1", StringComparison.Ordinal) ? "layer_scale_1" : "layer_scale_2";
-                collector.Add(HfTransforms.ToF32(info, $"layers.{m.Groups[1].Value}.{scale}.weight"));
+                collector.Add(WeightValues.ToF32(info, $"layers.{m.Groups[1].Value}.{scale}.weight"));
                 continue;
             }
 
@@ -185,7 +186,7 @@ internal sealed partial class VitHfMapping : IHfArchitectureMapping
                 if (dot > 0 && s_layerModules.TryGetValue(rest[..dot], out var module))
                 {
                     string canonical = $"layers.{m.Groups[1].Value}.{module}.{rest[(dot + 1)..]}";
-                    collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, canonical) : info.As(canonical));
+                    collector.Add(info.Shape.Rank == 1 ? WeightTransforms.Plain(info, canonical) : info.As(canonical));
                     continue;
                 }
             }
@@ -204,17 +205,17 @@ internal sealed partial class VitHfMapping : IHfArchitectureMapping
         int sourceGrid = (int)Math.Round(Math.Sqrt(rows - 1));
         if (sourceGrid == grid)
         {
-            return HfTransforms.ToF32(info, "position_embedding.weight", new Shape(rows, hidden));
+            return WeightValues.ToF32(info, "position_embedding.weight", new Shape(rows, hidden));
         }
 
         return WeightInfo.Derived("position_embedding.weight", DataType.F32, new Shape(1 + (long)grid * grid, hidden), () =>
         {
-            var values = HfTransforms.DecodeF32(info);
+            var values = WeightValues.ReadFloats(info);
             var patches = PositionGridResampling.ResizeGrid(values.AsSpan(hidden, values.Length - hidden), sourceGrid, grid, hidden, antialias);
             var all = new float[hidden + patches.Length];
             values.AsSpan(0, hidden).CopyTo(all);
             patches.CopyTo(all.AsSpan(hidden));
-            return HfTransforms.EncodeF32(all);
+            return WeightValues.ToBytes(all);
         });
     }
 }

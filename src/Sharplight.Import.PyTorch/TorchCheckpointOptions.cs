@@ -52,4 +52,39 @@ public sealed class TorchCheckpointOptions
         AllowPermuted = source.AllowPermuted,
         LegacyInitialWindowBytes = source.LegacyInitialWindowBytes,
     };
+
+    /// <summary>
+    /// A copy of <paramref name="source"/> (<see cref="CopyOf"/>) with an importer's per-file settings applied; the pickle limits stay the configured ones.
+    /// </summary>
+    /// <param name="source">The configured options, or null for the defaults.</param>
+    /// <param name="allowPermuted">Sets <see cref="AllowPermuted"/> when true; false keeps the configured value.</param>
+    /// <param name="unwrapStateDict">False clears <see cref="StateDictKey"/> (the file's top-level dictionary is the state dict).</param>
+    /// <param name="stateDictKey">Replaces <see cref="StateDictKey"/> when not null.</param>
+    /// <param name="inertModulePrefixes">Added to the configured <see cref="InertModulePrefixes"/> (duplicates dropped).</param>
+    /// <returns>An independent copy.</returns>
+    internal static TorchCheckpointOptions With(TorchCheckpointOptions? source, bool allowPermuted = false, bool unwrapStateDict = true, string? stateDictKey = null,
+        IEnumerable<string>? inertModulePrefixes = null)
+    {
+        var options = CopyOf(source);
+        if (allowPermuted)
+        {
+            options.AllowPermuted = true;
+        }
+
+        if (!unwrapStateDict)
+        {
+            options.StateDictKey = null;
+        }
+        else if (stateDictKey is not null)
+        {
+            options.StateDictKey = stateDictKey;
+        }
+
+        if (inertModulePrefixes is not null)
+        {
+            options.InertModulePrefixes = [.. options.InertModulePrefixes.Union(inertModulePrefixes, StringComparer.Ordinal)];
+        }
+
+        return options;
+    }
 }

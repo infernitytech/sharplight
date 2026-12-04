@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
+using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -24,20 +26,20 @@ internal static unsafe class HfAwqLayouts
 
     /// <summary>The packing version of an AWQ configuration (lower case; <c>gemm</c> when it names none).</summary>
     /// <param name="settings">The <c>quantization_config</c>.</param>
-    public static string Version(JsonElement settings) => (HfPackedBits.String(settings, "version") ?? "gemm").ToLowerInvariant();
+    public static string Version(JsonElement settings) => (settings.StringOrNull("version") ?? "gemm").ToLowerInvariant();
 
     /// <summary>The layouts of the AWQ modules among <paramref name="tensors"/>; their tensors are added to <paramref name="consumed"/>.</summary>
     /// <exception cref="NotSupportedException">The packing version or bit width is not read.</exception>
     public static List<HfIntegerLayout> Find(JsonElement settings, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HashSet<string> consumed)
     {
-        int bits = HfPackedBits.Int(settings, "bits", HfPackedBits.Int(settings, "w_bit", 4));
-        string version = (HfPackedBits.String(settings, "version") ?? "gemm").ToLowerInvariant();
+        int bits = settings.Int("bits", settings.Int("w_bit", 4));
+        string version = (settings.StringOrNull("version") ?? "gemm").ToLowerInvariant();
         if (bits != 4 || version is not ("gemm" or "gemv" or "exllama"))
         {
             throw new NotSupportedException($"AWQ {version} with {bits}-bit codes is not supported (gemm, gemv and exllama, 4-bit).");
         }
 
-        int groupSize = HfPackedBits.Int(settings, "group_size", HfPackedBits.Int(settings, "q_group_size", 128));
+        int groupSize = settings.Int("group_size", settings.Int("q_group_size", 128));
         var layouts = new List<HfIntegerLayout>();
         foreach (var (name, qweight) in tensors)
         {

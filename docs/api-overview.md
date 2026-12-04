@@ -50,6 +50,7 @@ they need no extra `using`):
 | `Sharplight.Import.SileroVad` | `AddSileroVadImporter()` | Silero VAD checkpoints (voice activity detection) |
 | `Sharplight.Import.Ultralytics` | `AddUltralyticsImporter()` | Ultralytics YOLO checkpoints and their graph adapter (AGPL-3.0 weights: see the model's license) |
 | `Sharplight.Import.PyTorch` | `AddSuperResolutionImporter()`, `AddTripoSrImporter()` | the RRDBNet `.pth` and TripoSR formats. The restricted-unpickler limits (`TorchCheckpointOptions`) of every importer that reads pickle checkpoints (Hugging Face `pytorch_model*.bin` shards, Kokoro, XTTS, Chatterbox, ...) are configured once with `services.Configure<TorchCheckpointOptions>(o => ...)` |
+| `Sharplight.Import.Safetensors` | (none; a reader, no importer) | the zero-copy safetensors reader (single files, sharded checkpoints with their index, Mistral's consolidated export) that the Hugging Face, diffusers and text-to-speech importers share; it also presents PyTorch checkpoints through the same tensor view |
 | `Sharplight.Core` (`Sharplight.Package`) | `AddPackageImporter()` | the `.slm` importer |
 | `Sharplight.Cpu`, `Sharplight.Vulkan`, `Sharplight.Metal`, `Sharplight.Cuda` | `AddCpuProvider()`, `AddVulkanProvider(o => ...)`, `AddMetalProvider(o => ...)`, `AddCudaProvider(o => ...)` | the provider (register GPUs first: discovery keeps the order; `AddSharplightProviders()` registers Metal, Vulkan, CPU, so Apple silicon prefers Metal (Vulkan there only with the opt-in `Sharplight.Vulkan.MoltenVK`, else unavailable with the reason); the CUDA provider is a package of its own (`Sharplight.Cuda`, not part of `Sharplight`), opt-in and registered after Vulkan, which stays the default on NVIDIA GPUs) |
 | `Sharplight.Audio` | `AddSharplightAudio(o => ...)` | native audio (own C library over miniaudio, libopus, libogg, opusfile, libvorbis): `IAudioFileDecoder` (WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus), `IAudioFileEncoder` (WAV, Ogg Opus), `IAudioDeviceProvider` (playback and capture streams); replaces the WAV-only `AddWavAudioCodecs()` services of the core, which stay the fallback when the native library cannot be loaded |
@@ -1366,10 +1367,12 @@ services.AddTextEmbedder(o => { o.ModelPath = "bge-small-en-v1.5"; o.Devices = [
 services.AddTextReranker(o => { o.ModelPath = "bge-reranker-v2-m3"; o.Devices = [slot]; });
 var embedder = provider.GetRequiredService<ITextEmbedder>();
 
-TextEmbeddingResult result = await embedder.EmbedAsync(["first text", "second text"]);
-ReadOnlyMemory<float> vector = result.Embeddings[0];         // embedder.Dimensions long, L2-normalized when the model says so
-var query = await embedder.EmbedAsync(["what is a vector?"], new TextEmbeddingOptions { InputType = EmbeddingInputType.Query });   // the model's "query" prompt
-var small = await embedder.EmbedAsync(["text"], new TextEmbeddingOptions { Dimensions = 256 });                // Matryoshka cut
+using TextEmbeddingResult result = await embedder.EmbedAsync(["first text", "second text"]);   // owns a pooled block: dispose it (#1515)
+ReadOnlyMemory<float> vector = result.Embeddings[0];         // embedder.Dimensions long, L2-normalized when the model says so; a view, valid until Dispose
+using var query = await embedder.EmbedAsync(["what is a vector?"], new TextEmbeddingOptions { InputType = EmbeddingInputType.Query });   // the model's "query" prompt
+using var small = await embedder.EmbedAsync(["text"], new TextEmbeddingOptions { Dimensions = 256 });          // Matryoshka cut
+var block = new float[texts.Count * embedder.Dimensions];
+await embedder.EmbedIntoAsync(texts, block);                  // straight into your own buffer (vector-DB ingestion), nothing to dispose
 ```
 
 `ITextReranker` scores documents against a query with a cross-encoder or a yes/no decoder reranker:
@@ -1443,8 +1446,9 @@ services.AddMultiVectorEmbedder(o => { o.ModelPath = "colbertv2.0"; o.Devices = 
 services.AddSparseEmbedder(o => { o.ModelPath = "splade-cocondenser-ensembledistil"; o.Devices = [slot]; });
 
 var colbert = provider.GetRequiredService<IMultiVectorEmbedder>();
-var docs = await colbert.EmbedAsync(["Paris is the capital of France.", "Berlin is the capital of Germany."]);
-var q = (await colbert.EmbedAsync(["capital of France"], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query })).Embeddings[0];
+using var docs = await colbert.EmbedAsync(["Paris is the capital of France.", "Berlin is the capital of Germany."]);   // pooled token vectors: dispose
+using var query = await colbert.EmbedAsync(["capital of France"], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query });
+var q = query.Embeddings[0];
 float best = docs.Embeddings.Max(d => LateInteraction.MaxSim(q, d));
 
 var splade = provider.GetRequiredService<ISparseEmbedder>();

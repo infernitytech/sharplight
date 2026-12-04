@@ -68,7 +68,7 @@ internal sealed class HfActivationSchemes
             return FromGroups(groups);
         }
 
-        string method = HfPackedBits.String(settings, "quant_method") ?? "";
+        string method = settings.StringOrNull("quant_method") ?? "";
         if (method.StartsWith("modelopt", StringComparison.OrdinalIgnoreCase))
         {
             return FromModelOpt(settings);
@@ -136,12 +136,12 @@ internal sealed class HfActivationSchemes
             {
                 if (layer.Value.ValueKind == JsonValueKind.Object)
                 {
-                    modules.Add((layer.Name, Algorithm(HfPackedBits.String(layer.Value, "quant_algo"))));
+                    modules.Add((layer.Name, Algorithm(layer.Value.StringOrNull("quant_algo"))));
                 }
             }
         }
 
-        return new HfActivationSchemes(Algorithm(HfPackedBits.String(quantization, "quant_algo")), modules);
+        return new HfActivationSchemes(Algorithm(quantization.StringOrNull("quant_algo")), modules);
     }
 
     /// <summary>compressed-tensors schemes: per group, quantized activations when it declares <c>input_activations</c>.</summary>
@@ -160,7 +160,7 @@ internal sealed class HfActivationSchemes
                 ? g.TryGetProperty("input_activations", out var input) && input.ValueKind == JsonValueKind.Object
                     ? ActivationScheme.Quantized
                     : ActivationScheme.Unquantized
-                : Algorithm(HfPackedBits.String(g, "quant_algo"));
+                : Algorithm(g.StringOrNull("quant_algo"));
             if (g.TryGetProperty("targets", out var targets) && targets.ValueKind == JsonValueKind.Array)
             {
                 schemes.Add((targets, scheme));

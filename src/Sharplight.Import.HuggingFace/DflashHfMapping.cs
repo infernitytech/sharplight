@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Sharplight.Architectures;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -39,7 +40,7 @@ internal sealed class DflashHfMapping : IHfArchitectureMapping
     /// <summary>Whether <paramref name="c"/> describes a DFlash drafter (its class name, or a <c>dflash_config</c> block).</summary>
     internal static bool IsDrafter(HfConfig c)
         => c.Architectures.Any(a => a is "DFlashDraftModel" or "DFlash2DraftModel") || IsDspark(c)
-            || (c.Root.TryGetProperty("dflash_config", out var d) && d.ValueKind == JsonValueKind.Object);
+            || c.Root.Property("dflash_config") is { ValueKind: JsonValueKind.Object };
 
     /// <summary>Whether <paramref name="c"/> is a DSpark drafter on the plain (Qwen3-style) backbone (llama.cpp's <c>DSparkModel</c> classes).</summary>
     internal static bool IsDspark(HfConfig c)
@@ -48,16 +49,15 @@ internal sealed class DflashHfMapping : IHfArchitectureMapping
 
     /// <summary>The DSpark pending row is a prediction slot: the config's <c>sample_from_anchor</c>, else true except for speculators / EAGLE-3-style exports.</summary>
     private static bool SampleFromAnchor(HfConfig c)
-        => c.Root.TryGetProperty("sample_from_anchor", out var s) && s.ValueKind is JsonValueKind.True or JsonValueKind.False
-            ? s.ValueKind == JsonValueKind.True
-            : !c.Root.TryGetProperty("transformer_layer_config", out _) && !c.Root.TryGetProperty("aux_hidden_state_layer_ids", out _);
+        => c.Root.BoolOrNull("sample_from_anchor")
+            ?? (!c.Root.TryGetProperty("transformer_layer_config", out _) && !c.Root.TryGetProperty("aux_hidden_state_layer_ids", out _));
 
     // A reduced draft vocabulary: draft_vocab_size below vocab_size.
     private static bool ReducedVocabulary(HfConfig c)
         => c.GetInt("draft_vocab_size") is { } draft && c.GetInt("vocab_size") is { } vocab && draft < vocab;
 
     private static JsonElement? DflashConfig(HfConfig c)
-        => c.Root.TryGetProperty("dflash_config", out var d) && d.ValueKind == JsonValueKind.Object ? d : null;
+        => c.Root.Property("dflash_config") is { ValueKind: JsonValueKind.Object } d ? d : null;
 
     /// <inheritdoc/>
     public IEnumerable<string> Validate(HfConfig c)
@@ -175,7 +175,7 @@ internal sealed class DflashHfMapping : IHfArchitectureMapping
         {
             md[a + "selector.top_k"] = (int)topK;
             md[a + "selector.rank"] = (int)HfMappingHelpers.NumberOr(d, "selector_rank", 0);
-            if (d is { } cfg && cfg.TryGetProperty("selector_softcap_mode", out var mode) && mode.GetString() == "after_correction")
+            if (d?.StringOrNull("selector_softcap_mode") == "after_correction")
             {
                 md[a + "selector.softcap_after_correction"] = true;
             }
@@ -250,7 +250,7 @@ internal sealed class DflashHfMapping : IHfArchitectureMapping
         bool dspark = IsDspark(c);
         foreach (var (name, tensor) in tensors)
         {
-            string local = name.StartsWith("model.", StringComparison.Ordinal) ? name["model.".Length..] : name;
+            string local = HfNames.StripPrefix(name);
             if (dspark && local == "d2t")
             {
                 weights["draft_to_target"] = Eagle3HfMapping.AbsoluteTargetIds(tensor.ToWeightInfo());
@@ -280,7 +280,7 @@ internal sealed class DflashHfMapping : IHfArchitectureMapping
             // Norms, sinks and the convolution base kernels are element-wise operands: f32, as llama.cpp's converter writes them.
             var info = tensor.ToWeightInfo();
             weights[canonical] = info.Shape.Rank <= 1 || canonical.EndsWith(".conv.base", StringComparison.Ordinal)
-                ? HfTransforms.ToF32(info, canonical) : info.As(canonical);
+                ? WeightValues.ToF32(info, canonical) : info.As(canonical);
         }
 
         if (weights.GetValueOrDefault("markov.w1.weight") is { } w1 && weights.GetValueOrDefault("draft_to_target") is { } map)

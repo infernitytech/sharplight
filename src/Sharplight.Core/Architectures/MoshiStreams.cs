@@ -143,8 +143,8 @@ internal static class MoshiStreams
 
         public int Hidden { get; }
 
-        public float[] TextRow(int token) => WeightConversions.ReadFloats(_text, (long)token * Hidden, Hidden);
+        public float[] TextRow(int token) => WeightValues.ReadFloats(_text, (long)token * Hidden, Hidden);
 
-        public float[] AudioRow(int stream, int token) => WeightConversions.ReadFloats(_audio[stream], (long)token * Hidden, Hidden);
+        public float[] AudioRow(int stream, int token) => WeightValues.ReadFloats(_audio[stream], (long)token * Hidden, Hidden);
     }
 }

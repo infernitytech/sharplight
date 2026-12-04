@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -111,7 +112,6 @@ internal static partial class Mistral3VisionHfMapping
 
         using var processor = ReadImageProcessor(c.Directory, out var ip);
         JsonElement? Setting(string k) => ip is { } e && e.TryGetProperty(k, out var v) && v.ValueKind != JsonValueKind.Null ? v : null;
-        float[]? Floats(string k) => Setting(k) is { ValueKind: JsonValueKind.Array } v ? v.EnumerateArray().Select(x => (float)x.GetDouble()).ToArray() : null;
         int longestEdge = Setting("size") is { ValueKind: JsonValueKind.Object } size && size.TryGetProperty("longest_edge", out var le) && le.ValueKind == JsonValueKind.Number
             ? le.GetInt32() : defaultLongestEdge;
         int unit = patch * merge;
@@ -128,8 +128,8 @@ internal static partial class Mistral3VisionHfMapping
             3 => "bicubic",
             int other => throw new NotSupportedException($"mistral3: resample {other} is not supported."),
         };
-        md[a + "image_mean"] = Floats("image_mean") ?? [0.48145466f, 0.4578275f, 0.40821073f];
-        md[a + "image_std"] = Floats("image_std") ?? [0.26862954f, 0.26130258f, 0.27577711f];
+        md[a + "image_mean"] = ip?.FloatsOrNull("image_mean") ?? ImageNormalization.ClipMean;
+        md[a + "image_std"] = ip?.FloatsOrNull("image_std") ?? ImageNormalization.ClipStd;
 
         string ProcessorToken(string k, string d)
             => processor?.RootElement.TryGetProperty(k, out var v) == true && v.ValueKind == JsonValueKind.String ? v.GetString()! : d;
@@ -196,7 +196,7 @@ internal static partial class Mistral3VisionHfMapping
         long id = breakTokenId ?? c.GetInt("image_break_token_index") ?? TokenId(c.Directory, ImageBreakToken)
             ?? throw new InvalidDataException($"mistral3: tokenizer.json has no {ImageBreakToken} token.");
         long width = tokenEmbedding.Shape[1].Fixed;
-        return HfTransforms.ToF32(tokenEmbedding.RowSlice("vision.merger.row_separator", id, 1), "vision.merger.row_separator", new Shape(width));
+        return WeightValues.ToF32(tokenEmbedding.RowSlice("vision.merger.row_separator", id, 1), "vision.merger.row_separator", new Shape(width));
     }
 
     /// <summary>
@@ -223,17 +223,17 @@ internal static partial class Mistral3VisionHfMapping
     {
         foreach (string prefix in (string[])["model.vision_tower.", "vision_tower."])
         {
-            if (name.StartsWith(prefix, StringComparison.Ordinal))
+            if (HfNames.TryStripPrefix(name, prefix, out string rest))
             {
-                return name[prefix.Length..];
+                return rest;
             }
         }
 
         foreach (string prefix in (string[])["model.multi_modal_projector.", "multi_modal_projector."])
         {
-            if (name.StartsWith(prefix, StringComparison.Ordinal))
+            if (HfNames.TryStripPrefix(name, prefix, out string rest))
             {
-                return "projector." + name[prefix.Length..];
+                return "projector." + rest;
             }
         }
 
@@ -301,8 +301,7 @@ internal static partial class Mistral3VisionHfMapping
     };
 
     private static int VisionInt(JsonElement vc, string key)
-        => vc.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32()
-            : s_visionDefaults.TryGetValue(key, out int d) ? d : throw new InvalidDataException($"config.json vision_config.{key} is missing.");
+        => vc.IntOrNull(key) ?? (s_visionDefaults.TryGetValue(key, out int d) ? d : throw new InvalidDataException($"config.json vision_config.{key} is missing."));
 
     private static double RopeTheta(JsonElement vc)
     {
@@ -375,5 +374,5 @@ internal static partial class Mistral3VisionHfMapping
     }
 
     /// <summary>Norm weights and biases (vectors) are held as f32; matrices stay in their stored type.</summary>
-    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? HfTransforms.ToF32(w, name) : HfTransforms.Plain(w, name);
+    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? WeightValues.ToF32(w, name) : WeightTransforms.Plain(w, name);
 }

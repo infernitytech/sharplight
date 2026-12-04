@@ -23,15 +23,19 @@ internal sealed class RemoteCompiledSegment : ICompiledSegment, IDeviceForwardin
     private readonly uint _handle;
     private readonly Dictionary<Value, int> _inputIndex = [];
     private readonly Dictionary<Value, int> _outputIndex = [];
-    private readonly byte[]?[] _inputs;
+    private readonly PooledBuffer<byte>?[] _inputs;
     private readonly int[] _inputLengths;
     private readonly bool[] _dirty;
-    private readonly PayloadWriter _writer = new(4096);
+    private readonly PayloadWriter _writer;
+    private readonly Dictionary<string, long> _replySymbols = new(StringComparer.Ordinal);
     private readonly Queue<Task<WorkerReply>> _earlier = new();
     private readonly IReadOnlyList<string> _producedSymbols;
     private Task<WorkerReply>? _last;
     private RunParameters? _lastParameters;
-    private Dictionary<int, ReadOnlyMemory<byte>>? _outputs;
+    /// <summary>The last execution's outputs: borrowed views of <see cref="_outputsFrame"/>'s payload, valid while it is not disposed.</summary>
+    private readonly Dictionary<int, ReadOnlyMemory<byte>> _outputs = [];
+    private bool _haveOutputs;
+    private Frame _outputsFrame;
     private int _disposed;
 
     public RemoteCompiledSegment(RemoteComputeDevice device, WorkerConnection connection, RemotePipeline pipeline, GraphSegment segment, uint handle,
@@ -55,7 +59,8 @@ internal sealed class RemoteCompiledSegment : ICompiledSegment, IDeviceForwardin
             _outputIndex[segment.Outputs[i]] = i;
         }
 
-        _inputs = new byte[segment.Inputs.Count][];
+        _inputs = new PooledBuffer<byte>?[segment.Inputs.Count];
+        _writer = new PayloadWriter(4096, connection.Pool);
         _inputLengths = new int[segment.Inputs.Count];
         _dirty = new bool[segment.Inputs.Count];
     }
@@ -94,10 +99,11 @@ internal sealed class RemoteCompiledSegment : ICompiledSegment, IDeviceForwardin
         int length = BoundaryCodec.EncodedLength(data.Length, precision);
         if (_inputs[i] is not { } buffer || buffer.Length < length)
         {
-            _inputs[i] = buffer = new byte[length];
+            _inputs[i]?.Dispose();
+            _inputs[i] = buffer = _connection.Pool.Rent<byte>(length);
         }
 
-        BoundaryCodec.Encode(data, buffer, precision);
+        BoundaryCodec.Encode(data, buffer.Span, precision);
         _inputLengths[i] = length;
         _dirty[i] = true;
     }
@@ -137,7 +143,7 @@ internal sealed class RemoteCompiledSegment : ICompiledSegment, IDeviceForwardin
         {
             if (_dirty[i])
             {
-                w.Int32(i).Bytes(_inputs[i].AsSpan(0, _inputLengths[i]));
+                w.Int32(i).Bytes(_inputs[i]!.Span[.._inputLengths[i]]);
                 _dirty[i] = false;
             }
         }
@@ -155,7 +161,7 @@ internal sealed class RemoteCompiledSegment : ICompiledSegment, IDeviceForwardin
         }
 
         _lastParameters = parameters;
-        _outputs = null;
+        ReleaseOutputs();
         if (!ExecutesAsynchronously)
         {
             WaitForOutputs();
@@ -165,20 +171,20 @@ internal sealed class RemoteCompiledSegment : ICompiledSegment, IDeviceForwardin
     public void Prepare(RunParameters parameters, IReadOnlySet<Value> skipDownloads)
     {
         ThrowIfFailed();
-        var w = new PayloadWriter().UInt32(_handle).Map(parameters.Symbols);
+        using var w = new PayloadWriter(pool: _connection.Pool).UInt32(_handle).Map(parameters.Symbols);
         w.Int32(skipDownloads.Count);
         foreach (var v in skipDownloads)
         {
             w.Int32(_outputIndex[v]);
         }
 
-        Call(FrameKind.Prepare, w);
+        Call(FrameKind.Prepare, w).Dispose();
     }
 
     public void GetOutput(Value value, Span<byte> destination)
     {
         WaitForOutputs();
-        if (!_outputs!.TryGetValue(_outputIndex[value], out var bytes))
+        if (!_outputs.TryGetValue(_outputIndex[value], out var bytes))
         {
             throw new InvalidOperationException($"Output {value} of remote segment {Segment.Index} was not downloaded in the last execution.");
         }
@@ -196,7 +202,8 @@ internal sealed class RemoteCompiledSegment : ICompiledSegment, IDeviceForwardin
     public void ResetState()
     {
         ThrowIfFailed();
-        Call(FrameKind.ResetState, new PayloadWriter().UInt32(_handle));
+        using var w = new PayloadWriter(pool: _connection.Pool).UInt32(_handle);
+        Call(FrameKind.ResetState, w).Dispose();
     }
 
     public void CopyStateRows(IReadOnlyCollection<string> states, int from, int to, int count)
@@ -207,7 +214,8 @@ internal sealed class RemoteCompiledSegment : ICompiledSegment, IDeviceForwardin
         }
 
         ThrowIfFailed();
-        Call(FrameKind.CopyStateRows, new PayloadWriter().UInt32(_handle).Strings(states).Int32(from).Int32(to).Int32(count));
+        using var w = new PayloadWriter(pool: _connection.Pool).UInt32(_handle).Strings(states).Int32(from).Int32(to).Int32(count);
+        Call(FrameKind.CopyStateRows, w).Dispose();
     }
 
     /// <summary>
@@ -222,16 +230,22 @@ internal sealed class RemoteCompiledSegment : ICompiledSegment, IDeviceForwardin
         }
 
         int index = _inputIndex[input];
-        var reply = Call(FrameKind.AddForwardedInput, new PayloadWriter().UInt32(_handle).Int32(index));
-        long tag = new PayloadReader(reply.Payload).Int64();
+        long tag;
+        using (var request = new PayloadWriter(pool: _connection.Pool).UInt32(_handle).Int32(index))
+        {
+            using var reply = Call(FrameKind.AddForwardedInput, request);
+            tag = new PayloadReader(reply.Payload).Int64();
+        }
+
         string destination = remote.Connection.Info.InstanceId == _connection.Info.InstanceId ? "" : _connection.PeerEndpoint.ToString();
-        remote.Call(FrameKind.AddForward, new PayloadWriter().UInt32(remote.Handle).Int32(remote.OutputIndex(input)).String(destination).Int64(tag));
+        using var forward = new PayloadWriter(pool: remote.Connection.Pool).UInt32(remote.Handle).Int32(remote.OutputIndex(input)).String(destination).Int64(tag);
+        remote.Call(FrameKind.AddForward, forward).Dispose();
         return true;
     }
 
     private BoundaryPrecision Narrowed(bool[] flags, int index) => index < flags.Length && flags[index] ? Precision : BoundaryPrecision.Float32;
 
-    /// <summary>Sends a request about this segment and waits for its reply; a failure fails the pipeline.</summary>
+    /// <summary>Sends a request about this segment and waits for its reply (the caller disposes it); a failure fails the pipeline.</summary>
     internal Frame Call(FrameKind kind, PayloadWriter payload)
     {
         try
@@ -252,7 +266,7 @@ internal sealed class RemoteCompiledSegment : ICompiledSegment, IDeviceForwardin
     /// <summary>Waits for the reply of the last execution (and the earlier ones) and keeps its outputs.</summary>
     private void WaitForOutputs()
     {
-        if (_outputs is not null)
+        if (_haveOutputs)
         {
             return;
         }
@@ -264,12 +278,28 @@ internal sealed class RemoteCompiledSegment : ICompiledSegment, IDeviceForwardin
         }
 
         var last = _last ?? throw new InvalidOperationException("GetOutput called before Execute.");
-        _outputs = Complete(last, _lastParameters);
         _last = null;
+        _outputsFrame = Complete(last, _lastParameters, _outputs);
+        _haveOutputs = true;
     }
 
-    /// <summary>Reads an execution's reply: records the timing, applies the symbols its ops produced, returns its outputs.</summary>
-    private Dictionary<int, ReadOnlyMemory<byte>> Complete(Task<WorkerReply> reply, RunParameters? parameters)
+    /// <summary>Returns the last execution's reply buffer to the pool; its output views are invalid afterwards.</summary>
+    private void ReleaseOutputs()
+    {
+        _outputs.Clear();
+        _haveOutputs = false;
+        _outputsFrame.Dispose();
+        _outputsFrame = default;
+    }
+
+    /// <summary>Reads and releases an execution's reply whose outputs nobody reads: applies nothing, surfaces its failure.</summary>
+    private void Complete(Task<WorkerReply> reply, RunParameters? parameters) => Complete(reply, parameters, outputs: null).Dispose();
+
+    /// <summary>
+    /// Reads an execution's reply: applies the symbols its ops produced and fills <paramref name="outputs"/> with views of its payload. Returns
+    /// the reply's frame, which the caller disposes once it no longer reads the views (#1516).
+    /// </summary>
+    private Frame Complete(Task<WorkerReply> reply, RunParameters? parameters, Dictionary<int, ReadOnlyMemory<byte>>? outputs)
     {
         WorkerReply arrived;
         try
@@ -286,28 +316,45 @@ internal sealed class RemoteCompiledSegment : ICompiledSegment, IDeviceForwardin
             throw;
         }
 
-        var r = new PayloadReader(arrived.Frame.Payload);
-        r.Double();
-        r.Double();
-        var symbols = new Dictionary<string, long>(StringComparer.Ordinal);
-        r.Map(symbols);
-        if (parameters is not null)
+        var frame = arrived.Frame;
+        if (outputs is null && parameters is null)
         {
-            foreach (var (name, value) in symbols)
+            return frame;
+        }
+
+        try
+        {
+            var r = new PayloadReader(frame.Payload);
+            r.Double();
+            r.Double();
+            var symbols = _replySymbols;
+            symbols.Clear();
+            r.Map(symbols);
+            if (parameters is not null)
             {
-                parameters.Symbols[name] = value;
+                foreach (var (name, value) in symbols)
+                {
+                    parameters.Symbols[name] = value;
+                }
             }
-        }
 
-        int count = r.Count();
-        var outputs = new Dictionary<int, ReadOnlyMemory<byte>>(count);
-        for (int i = 0; i < count; i++)
+            if (outputs is not null)
+            {
+                int count = r.Count();
+                for (int i = 0; i < count; i++)
+                {
+                    int index = r.Int32();
+                    outputs[index] = r.Bytes();
+                }
+            }
+
+            return frame;
+        }
+        catch
         {
-            int index = r.Int32();
-            outputs[index] = r.Bytes();
+            frame.Dispose();
+            throw;
         }
-
-        return outputs;
     }
 
     /// <summary>Adds an execution's times to the device's statistics when its reply arrives.</summary>
@@ -315,10 +362,7 @@ internal sealed class RemoteCompiledSegment : ICompiledSegment, IDeviceForwardin
     {
         var (device, sent) = ((RemoteComputeDevice, long))state!;
         var arrived = reply.Result;
-        var r = new PayloadReader(arrived.Frame.Payload);
-        double workerMs = r.Double();
-        double waitMs = r.Double();
-        device.Record(Stopwatch.GetElapsedTime(sent, arrived.ArrivedAt).TotalMilliseconds, workerMs, waitMs);
+        device.Record(Stopwatch.GetElapsedTime(sent, arrived.ArrivedAt).TotalMilliseconds, arrived.WorkerMs, arrived.WaitMs);
     };
 
     /// <summary>Surfaces a failure of an execution whose reply nobody waits for (one whose outputs all went to a neighbour).</summary>
@@ -348,6 +392,38 @@ internal sealed class RemoteCompiledSegment : ICompiledSegment, IDeviceForwardin
             return;
         }
 
-        _connection.Post(FrameKind.Release, new PayloadWriter().UInt32(_handle).WrittenSpan);
+        using (var w = new PayloadWriter(pool: _connection.Pool).UInt32(_handle))
+        {
+            _connection.Post(FrameKind.Release, w.WrittenSpan);
+        }
+
+        // Back to the pool: the reply buffers that arrived and were not read, the last outputs, the input and request buffers.
+        if (_last is not null)
+        {
+            _earlier.Enqueue(_last);
+            _last = null;
+        }
+
+        while (_earlier.TryDequeue(out var earlier))
+        {
+            if (earlier.IsCompletedSuccessfully)
+            {
+                earlier.Result.Frame.Dispose();
+            }
+            else
+            {
+                // Arrives later (or never): the reader's frame is collected.
+                _ = earlier.ContinueWith(static t => t.Result.Frame.Dispose(), CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
+        }
+
+        ReleaseOutputs();
+        foreach (var input in _inputs)
+        {
+            input?.Dispose();
+        }
+
+        _writer.Dispose();
     }
 }

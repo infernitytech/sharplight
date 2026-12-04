@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -126,11 +127,11 @@ internal sealed class MoiraiHfMapping : IHfArchitectureMapping
             var info = tensor.ToWeightInfo();
             if (name.StartsWith("encoder.", StringComparison.Ordinal))
             {
-                collector.Add(HfTransforms.Plain(info, name));
+                collector.Add(WeightTransforms.Plain(info, name));
             }
             else if (name == "mask_encoding.weight")
             {
-                collector.Add(HfTransforms.ToF32(info, name));
+                collector.Add(WeightValues.ToF32(info, name));
             }
             else if (name == "in_proj.weight")
             {
@@ -175,17 +176,17 @@ internal sealed class MoiraiHfMapping : IHfArchitectureMapping
             int width = inputs(p);
             collector.Add(WeightInfo.Derived($"{name}.p{p}.weight", DataType.F32, new Shape(hidden, width), () =>
             {
-                var w = HfTransforms.DecodeF32(weight);   // [sizes, hidden, maxIn]
+                var w = WeightValues.ReadFloats(weight);   // [sizes, hidden, maxIn]
                 var dst = new float[hidden * width];
                 for (int o = 0; o < hidden; o++)
                 {
                     Array.Copy(w, ((long)index * hidden * maxIn) + ((long)o * maxIn), dst, o * width, width);
                 }
 
-                return HfTransforms.EncodeF32(dst);
+                return WeightValues.ToBytes(dst);
             }));
             collector.Add(WeightInfo.Derived($"{name}.p{p}.bias", DataType.F32, new Shape(hidden), () =>
-                HfTransforms.EncodeF32(HfTransforms.DecodeF32(bias)[(index * hidden)..((index + 1) * hidden)])));
+                WeightValues.ToBytes(WeightValues.ReadFloats(bias)[(index * hidden)..((index + 1) * hidden)])));
         }
     }
 
@@ -229,7 +230,7 @@ internal sealed class MoiraiHfMapping : IHfArchitectureMapping
         int column = 0;
         foreach (var (weight, b, width) in leaves)
         {
-            var src = HfTransforms.DecodeF32(bias ? b : weight);   // [sizes, width · maxSize (, hidden)]
+            var src = WeightValues.ReadFloats(bias ? b : weight);   // [sizes, width · maxSize (, hidden)]
             long rows = (long)width * maxSize;
             for (int c = 0; c < width; c++)
             {
@@ -251,7 +252,7 @@ internal sealed class MoiraiHfMapping : IHfArchitectureMapping
             column += width;
         }
 
-        return HfTransforms.EncodeF32(dst);
+        return WeightValues.ToBytes(dst);
     }
 
     internal static int[] PatchSizes(HfConfig c)

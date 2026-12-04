@@ -93,6 +93,8 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
     /// <inheritdoc/>
     public bool CanTruncate { get; }
     /// <inheritdoc/>
+    public int MinPromptRunRows => _compiled.Options.BatchInvariant ? CompileOptions.BatchInvariantFlashRunRows : 0;
+    /// <inheritdoc/>
     public int MaxSpeculativeRows { get; }
     /// <inheritdoc/>
     public int HiddenSize => _hiddenSize;

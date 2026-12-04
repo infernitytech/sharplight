@@ -22,7 +22,7 @@ internal sealed class ImagePrompts : IMediaEncoder, IDisposable
     private readonly bool _ownsEncoder;
     // The last split video slice encoded (its parts may be encoded in separate prompt chunks); only the engine calls Encode.
     private PreprocessedImage? _lastImage;
-    private float[]? _lastRows;
+    private PooledBuffer<float>? _lastRows;   // rented from the encoder's pool, disposed once its last part is copied out
 
     /// <summary>Creates the prompt builder over a model's vision encoder.</summary>
     /// <param name="encoder">The vision encoder (<see cref="LlmModel.CreateVisionEncoder"/>).</param>
@@ -170,31 +170,40 @@ internal sealed class ImagePrompts : IMediaEncoder, IDisposable
 
             if (image.Whole)
             {
-                rows[i] = _encoder.Encode(image.Image);
+                // The engine keeps the rows (its media cache), so they are a fresh array rather than a pooled buffer and a copy.
+                rows[i] = _encoder.EncodeToArray(image.Image);
                 continue;
             }
 
             // A part of a split video slice: the slice is encoded once for its parts (they may come in separate prompt chunks).
             if (!ReferenceEquals(_lastImage, image.Image))
             {
+                ReleaseLastRows();
                 _lastRows = _encoder.Encode(image.Image);
                 _lastImage = image.Image;
             }
 
-            rows[i] = _lastRows.AsSpan(image.FirstRow * width, image.Rows * width).ToArray();
+            rows[i] = _lastRows!.Span.Slice(image.FirstRow * width, image.Rows * width).ToArray();
             if (image.FirstRow + image.Rows == image.Image.TokenCount)
             {
-                _lastImage = null;
-                _lastRows = null;
+                ReleaseLastRows();
             }
         }
 
         return rows;
     }
 
-    /// <summary>Disposes the vision encoder when owned.</summary>
+    private void ReleaseLastRows()
+    {
+        _lastRows?.Dispose();
+        _lastRows = null;
+        _lastImage = null;
+    }
+
+    /// <summary>Returns the rows of a split slice still held and disposes the vision encoder when owned.</summary>
     public void Dispose()
     {
+        ReleaseLastRows();
         if (_ownsEncoder)
         {
             _encoder.Dispose();
@@ -203,8 +212,8 @@ internal sealed class ImagePrompts : IMediaEncoder, IDisposable
 
     private int? LookupToken(string text)
     {
-        var ids = _tokenizer.Encode(text, addSpecial: false, parseSpecial: true);
-        return ids.Length == 1 ? ids[0] : null;
+        using var ids = new PooledBufferWriter<int>(initialCapacity: 8);
+        return _tokenizer.Encode(text, ids, addSpecial: false, parseSpecial: true) == 1 ? ids.WrittenSpan[0] : null;
     }
 
     /// <summary>The content hash of rows <paramref name="first"/> … of an image (the hash of a split video slice's part).</summary>

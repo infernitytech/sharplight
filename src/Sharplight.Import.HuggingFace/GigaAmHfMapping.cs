@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Audio;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 using Sharplight.Tokenizers.Spm;
@@ -106,7 +107,7 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
             yield return $"gigaam: unknown head {Target(head)}.";
         }
 
-        if (head.TryGetProperty("decoder", out var decoder) && Int(decoder, "pred_rnn_layers", 1) != 1)
+        if (head.TryGetProperty("decoder", out var decoder) && decoder.Int("pred_rnn_layers", 1) != 1)
         {
             yield return "gigaam: only one prediction LSTM layer is supported.";
         }
@@ -114,24 +115,24 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
         if (Conditioning(cfg) is { } language)
         {
             if (!language.TryGetProperty("languages", out var languages) || languages.ValueKind != JsonValueKind.Array
-                || Int(language, "num_slots", 0) <= languages.GetArrayLength() || Int(language, "embedding_dim", 0) <= 0)
+                || language.Int("num_slots", 0) <= languages.GetArrayLength() || language.Int("embedding_dim", 0) <= 0)
             {
                 yield return "gigaam: language_conditioning needs languages, num_slots (more than the languages) and embedding_dim.";
             }
 
-            if (Enabled(language, "film") && Str(language.GetProperty("film"), "placement", "every_n") is not ("every_n" or "all" or "custom"))
+            if (Enabled(language, "film") && language.GetProperty("film").String("placement", "every_n") is not ("every_n" or "all" or "custom"))
             {
-                yield return $"gigaam: unknown FiLM placement '{Str(language.GetProperty("film"), "placement", "")}'.";
+                yield return $"gigaam: unknown FiLM placement '{language.GetProperty("film").String("placement", "")}'.";
             }
 
-            if (Enabled(language, "film") && Str(language.GetProperty("film"), "placement", "every_n") == "custom"
+            if (Enabled(language, "film") && language.GetProperty("film").String("placement", "every_n") == "custom"
                 && (!language.GetProperty("film").TryGetProperty("layers", out var filmLayers) || filmLayers.ValueKind != JsonValueKind.Array))
             {
                 yield return "gigaam: a custom FiLM placement needs a list of layers.";
             }
 
-            if (Enabled(language, "late_fusion") && (Str(language.GetProperty("late_fusion"), "fusion", "mlp") != "mlp"
-                || Str(language.GetProperty("late_fusion"), "activation", "relu") != "relu"))
+            if (Enabled(language, "late_fusion") && (language.GetProperty("late_fusion").String("fusion", "mlp") != "mlp"
+                || language.GetProperty("late_fusion").String("activation", "relu") != "relu"))
             {
                 yield return "gigaam: only the ReLU MLP late fusion is supported.";
             }
@@ -143,7 +144,7 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
             }
         }
 
-        if (Bool(encoder, "causal") && !Bool(encoder, "dual_mode"))
+        if (encoder.IsTrue("causal") && !encoder.IsTrue("dual_mode"))
         {
             yield return "gigaam: streaming-only (causal, not dual-mode) Zapformer encoders are not supported.";
         }
@@ -174,10 +175,10 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
             : dims.Zip(heads, (d, h) => d / h).ToArray();
         long[] layers = Tuple(enc, "num_encoder_layers", "6,8,14,8", count);
         int hidden = enc.TryGetProperty("embed_dim", out var embed) && embed.ValueKind == JsonValueKind.Number ? embed.GetInt32() : (int)dims[0];
-        string activation = Str(enc, "activation", "swish").Equals("silu", StringComparison.OrdinalIgnoreCase) ? "silu" : "swish";
+        string activation = enc.String("activation", "swish").Equals("silu", StringComparison.OrdinalIgnoreCase) ? "silu" : "swish";
         var head = cfg.GetProperty("heads").GetProperty(Head);
         bool ctc = Target(head).EndsWith("CTCHead", StringComparison.Ordinal);
-        int classes = ctc ? Int(head, "num_classes", 0) : Int(head.GetProperty("joint"), "num_classes", 0);
+        int classes = ctc ? head.Int("num_classes", 0) : head.GetProperty("joint").Int("num_classes", 0);
         var hp = new Dictionary<string, object>(StringComparer.Ordinal)
         {
             [p + "encoder.type"] = "zapformer",
@@ -190,7 +191,7 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
             [p + "encoder.stacks.query_head_dim"] = queryDims,
             [p + "encoder.stacks.value_head_dim"] = Tuple(enc, "value_head_dim", "96,96,96,96", count),
             [p + "encoder.stacks.kernels"] = Tuple(enc, "conv_params", "31,31,15,31", count),
-            [p + "encoder.frontend.causal"] = Bool(enc, "causal_frontend"),
+            [p + "encoder.frontend.causal"] = enc.IsTrue("causal_frontend"),
             [p + "encoder.mlp.activation"] = activation,
             [p + "encoder.norm_eps"] = 1e-6f,
             [p + "decoder.type"] = ctc ? "ctc" : "rnnt",
@@ -205,7 +206,7 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
             string defaultTag = language.TryGetProperty("default_tag", out var tag) && tag.ValueKind == JsonValueKind.String
                 ? tag.GetString()!.Trim().ToLowerInvariant()
                 : "auto";
-            hp[p + "prompt.count"] = Int(language, "num_slots", 0);
+            hp[p + "prompt.count"] = language.Int("num_slots", 0);
             hp[p + "prompt.default_id"] = slots.First(s => s.Tag == defaultTag).Slot;
             hp[p + "prompt.dictionary"] = string.Join(",", slots.Select(s => $"{s.Tag}={s.Slot}"));
             hp[p + "prompt.mix"] = true;
@@ -213,8 +214,8 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
             {
                 var film = language.GetProperty("film");
                 int total = (int)layers.Sum();
-                int every = Int(film, "every_n", 4);
-                hp[p + "encoder.language.film_layers"] = Str(film, "placement", "every_n") switch
+                int every = film.Int("every_n", 4);
+                hp[p + "encoder.language.film_layers"] = film.String("placement", "every_n") switch
                 {
                     "all" => Enumerable.Range(0, total).Select(i => (long)i).ToArray(),
                     "custom" => film.GetProperty("layers").EnumerateArray().Select(e => e.GetInt64()).ToArray(),
@@ -227,7 +228,7 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
         {
             hp[p + "decoder.layer_count"] = 1;
             hp[p + "decoder.max_symbols_per_step"] = cfg.TryGetProperty("decodings", out var decodings) && decodings.TryGetProperty(Head, out var decoding)
-                ? Int(decoding, "max_symbols_per_step", 10)
+                ? decoding.Int("max_symbols_per_step", 10)
                 : 10;
             hp[p + "joint.activation"] = "relu";
         }
@@ -292,15 +293,15 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
                     throw new NotSupportedException($"gigaam: tensor '{name}' has no canonical mapping.");
                 }
 
-                weights.Add(HfTransforms.Plain(w, $"encoder.layers.{Layer(layer)}.{module}.{layer.Groups[4].Value}"));
+                weights.Add(WeightTransforms.Plain(w, $"encoder.layers.{Layer(layer)}.{module}.{layer.Groups[4].Value}"));
             }
             else if (MeanWeightsName().Match(name) is { Success: true } mean)
             {
-                weights.Add(HfTransforms.Plain(w, $"encoder.layers.{Layer(mean)}.conv.mean_weights"));
+                weights.Add(WeightTransforms.Plain(w, $"encoder.layers.{Layer(mean)}.conv.mean_weights"));
             }
             else if (StackName().Match(name) is { Success: true } stack)
             {
-                weights.Add(HfTransforms.Plain(w, $"encoder.stacks.{stack.Groups[1].Value}.{stack.Groups[2].Value}"));
+                weights.Add(WeightTransforms.Plain(w, $"encoder.stacks.{stack.Groups[1].Value}.{stack.Groups[2].Value}"));
             }
             else if (RopeName().Match(name) is { Success: true } rope)
             {
@@ -312,32 +313,32 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
                 string target = $"encoder.frontend.{part}.{frontend.Groups[2].Value}";
                 weights.Add(w.Shape.Rank == 4 && w.Shape[2].Fixed == 1 && w.Shape[3].Fixed == 1
                     ? w.As(target, new Shape(w.Shape[0], w.Shape[1]))
-                    : HfTransforms.Plain(w, target));
+                    : WeightTransforms.Plain(w, target));
             }
             else if (FilmName().Match(name) is { Success: true } film)
             {
-                weights.Add(HfTransforms.Plain(w, $"encoder.layers.{film.Groups[1].Value}.film.{film.Groups[2].Value}"));
+                weights.Add(WeightTransforms.Plain(w, $"encoder.layers.{film.Groups[1].Value}.film.{film.Groups[2].Value}"));
             }
             else if (LstmName().Match(name) is { Success: true } lstm)
             {
                 string gate = lstm.Groups[2].Value == "ih" ? "input" : "hidden";
-                weights.Add(HfTransforms.Plain(w, $"decoder.lstm.{lstm.Groups[3].Value}.{gate}.{lstm.Groups[1].Value}"));
+                weights.Add(WeightTransforms.Plain(w, $"decoder.lstm.{lstm.Groups[3].Value}.{gate}.{lstm.Groups[1].Value}"));
             }
             else
             {
                 weights.Add(name switch
                 {
                     "model.encoder.encoder.out_norm.scale" or "model.encoder.encoder.out_norm.eps" => w.As("encoder.out_norm." + Suffix(name), new Shape(1)),
-                    "model.language_embedding.weight" => HfTransforms.Plain(w, "encoder.language.embedding"),
-                    "model.language_fusion.kernel.0.weight" or "model.language_fusion.kernel.0.bias" => HfTransforms.Plain(w, "encoder.language.fusion.up." + Suffix(name)),
-                    "model.language_fusion.kernel.3.weight" or "model.language_fusion.kernel.3.bias" => HfTransforms.Plain(w, "encoder.language.fusion.down." + Suffix(name)),
-                    "model.heads.e2e.decoder.embed.weight" => HfTransforms.Plain(w, "decoder.embedding.weight"),
-                    "model.heads.e2e.joint.enc.weight" or "model.heads.e2e.joint.enc.bias" => HfTransforms.Plain(w, "joint.encoder." + Suffix(name)),
-                    "model.heads.e2e.joint.pred.weight" or "model.heads.e2e.joint.pred.bias" => HfTransforms.Plain(w, "decoder.projection." + Suffix(name)),
-                    "model.heads.e2e.joint.joint_net.1.weight" or "model.heads.e2e.joint.joint_net.1.bias" => HfTransforms.Plain(w, "joint.output." + Suffix(name)),
+                    "model.language_embedding.weight" => WeightTransforms.Plain(w, "encoder.language.embedding"),
+                    "model.language_fusion.kernel.0.weight" or "model.language_fusion.kernel.0.bias" => WeightTransforms.Plain(w, "encoder.language.fusion.up." + Suffix(name)),
+                    "model.language_fusion.kernel.3.weight" or "model.language_fusion.kernel.3.bias" => WeightTransforms.Plain(w, "encoder.language.fusion.down." + Suffix(name)),
+                    "model.heads.e2e.decoder.embed.weight" => WeightTransforms.Plain(w, "decoder.embedding.weight"),
+                    "model.heads.e2e.joint.enc.weight" or "model.heads.e2e.joint.enc.bias" => WeightTransforms.Plain(w, "joint.encoder." + Suffix(name)),
+                    "model.heads.e2e.joint.pred.weight" or "model.heads.e2e.joint.pred.bias" => WeightTransforms.Plain(w, "decoder.projection." + Suffix(name)),
+                    "model.heads.e2e.joint.joint_net.1.weight" or "model.heads.e2e.joint.joint_net.1.bias" => WeightTransforms.Plain(w, "joint.output." + Suffix(name)),
                     // The CTC head is a kernel-1 Conv1d [classes, E, 1].
                     "model.heads.e2e.decoder_layers.0.weight" => w.As("ctc.weight", new Shape(w.Shape[0], w.Shape[1])),
-                    "model.heads.e2e.decoder_layers.0.bias" => HfTransforms.Plain(w, "ctc.bias"),
+                    "model.heads.e2e.decoder_layers.0.bias" => WeightTransforms.Plain(w, "ctc.bias"),
                     _ => throw new NotSupportedException($"gigaam: tensor '{name}' has no canonical mapping."),
                 });
             }
@@ -350,14 +351,14 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
     public IReadOnlyDictionary<string, IWeightSource> MapAttachments(HfConfig config, string directory)
     {
         var pre = Cfg(config).GetProperty("preprocessor");
-        int rate = Int(pre, "sample_rate", 16000);
-        int fft = Int(pre, "n_fft", rate / 40);
-        int mels = Int(pre, "features", 64);
+        int rate = pre.Int("sample_rate", 16000);
+        int fft = pre.Int("n_fft", rate / 40);
+        int mels = pre.Int("features", 64);
         double low = pre.TryGetProperty("lowfreq", out var lf) && lf.ValueKind == JsonValueKind.Number ? lf.GetDouble() : 0.0;
         double? high = pre.TryGetProperty("highfreq", out var hf) && hf.ValueKind == JsonValueKind.Number ? hf.GetDouble() : null;
         if (IsConformer(Cfg(config)))
         {
-            return ConformerAttachments(mels, fft, rate, low, high, Int(pre, "win_length", rate / 40));
+            return ConformerAttachments(mels, fft, rate, low, high, pre.Int("win_length", rate / 40));
         }
 
         return new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
@@ -413,22 +414,22 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
 
     /// <summary>torchaudio's uncentered HTK log-mel front end without filter normalization (GigaAM's FeatureExtractor).</summary>
     private static bool SupportedFrontEnd(JsonElement pre)
-        => !Bool(pre, "center", true) && Str(pre, "mel_scale", "htk") == "htk"
+        => !pre.Bool("center", true) && pre.String("mel_scale", "htk") == "htk"
            && (!pre.TryGetProperty("mel_norm", out var melNorm) || melNorm.ValueKind == JsonValueKind.Null);
 
     /// <summary>The front end's hyper-parameters: torchaudio's log-mel spectrogram, ln(max(mel, 1e-9)), windows of up to <see cref="WindowSeconds"/>.</summary>
     private void AddFrontEnd(Dictionary<string, object> hp, JsonElement pre)
     {
         string p = Architecture + ".";
-        int rate = Int(pre, "sample_rate", 16000);
-        int hop = Int(pre, "hop_length", rate / 100);
+        int rate = pre.Int("sample_rate", 16000);
+        int hop = pre.Int("hop_length", rate / 100);
         hp[p + "audio.features"] = "log-mel";
         hp[p + "audio.sample_rate"] = rate;
-        hp[p + "audio.fft_size"] = Int(pre, "n_fft", rate / 40);
-        hp[p + "audio.window_size"] = Int(pre, "win_length", rate / 40);
+        hp[p + "audio.fft_size"] = pre.Int("n_fft", rate / 40);
+        hp[p + "audio.window_size"] = pre.Int("win_length", rate / 40);
         hp[p + "audio.periodic_window"] = true;
         hp[p + "audio.hop_length"] = hop;
-        hp[p + "audio.mel_bins"] = Int(pre, "features", 64);
+        hp[p + "audio.mel_bins"] = pre.Int("features", 64);
         hp[p + "audio.center"] = false;
         hp[p + "audio.drop_last_frame"] = false;
         hp[p + "audio.pad_mode"] = "constant";
@@ -471,18 +472,9 @@ internal sealed partial class GigaAmHfMapping : IHfArchitectureMapping
     }
 
     private static bool Enabled(JsonElement language, string part)
-        => language.TryGetProperty(part, out var v) && v.ValueKind == JsonValueKind.Object && Bool(v, "enabled");
+        => language.TryGetProperty(part, out var v) && v.ValueKind == JsonValueKind.Object && v.IsTrue("enabled");
 
     private static string Suffix(string name) => name[(name.LastIndexOf('.') + 1)..];
-
-    private static int Int(JsonElement element, string key, int fallback)
-        => element.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
-
-    private static bool Bool(JsonElement element, string key, bool fallback = false)
-        => element.TryGetProperty(key, out var v) ? v.ValueKind == JsonValueKind.True || (v.ValueKind != JsonValueKind.False && fallback) : fallback;
-
-    private static string Str(JsonElement element, string key, string fallback)
-        => element.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : fallback;
 
     /// <summary>A Hydra tuple: "a,b,c", a list or one number (repeated <paramref name="count"/> times when given).</summary>
     private static long[] Tuple(JsonElement element, string key, string fallback, int count = 0)

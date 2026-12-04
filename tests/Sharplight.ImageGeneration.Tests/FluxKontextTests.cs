@@ -89,9 +89,9 @@ public sealed class FluxKontextTests
         if (output.Length > 0)
         {
             Directory.CreateDirectory(output);
-            File.WriteAllBytes(Path.Combine(output, $"kontext-{size}-input.png"), PngCodec.Encode(input));
-            File.WriteAllBytes(Path.Combine(output, $"kontext-{size}-sharplight.png"), PngCodec.Encode(result.Images[0]));
-            File.WriteAllBytes(Path.Combine(output, $"kontext-{size}-diffusers.png"), PngCodec.Encode(expected));
+            File.WriteAllBytes(Path.Combine(output, $"kontext-{size}-input.png"), PngCodec.Encode(input).ToArray());
+            File.WriteAllBytes(Path.Combine(output, $"kontext-{size}-sharplight.png"), PngCodec.Encode(result.Images[0]).ToArray());
+            File.WriteAllBytes(Path.Combine(output, $"kontext-{size}-diffusers.png"), PngCodec.Encode(expected).ToArray());
         }
 
         double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());

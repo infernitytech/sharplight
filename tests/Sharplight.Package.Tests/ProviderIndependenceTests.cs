@@ -141,7 +141,7 @@ public class ProviderIndependenceTests
         var source = new ModelPackageImporter().Open(p);
         try
         {
-            Assert.Equal(PackageTests.SmallDefinition().Weights["w"].ReadAll(), source.Weights["w"].ReadAll());
+            Assert.Equal(PackageTests.SmallDefinition().Weights["w"].ReadArray(), source.Weights["w"].ReadArray());
             Assert.True(source.Definition!.Graphs.ContainsKey("decode"));
             // Readable sets are offered to devices as they are; the undecodable ones are skipped.
             Assert.Equal(4, source.Artifacts!.ArtifactSets.Count);

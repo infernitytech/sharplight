@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -99,16 +101,15 @@ internal static partial class Inkling2VisionHfMapping
         {
             foreach (var k in keys)
             {
-                if (vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number)
+                if (vc.IntOrNull(k) is { } v)
                 {
-                    return v.GetInt32();
+                    return v;
                 }
             }
 
             return null;
         }
 
-        double? DoubleOf(string k) => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
         if (vc.TryGetProperty("hidden_act", out var act) && act.GetString() is { } activation && activation != "gelu")
         {
             throw new NotSupportedException($"inkling2: vision_config.hidden_act '{activation}' is not supported (only gelu).");
@@ -134,9 +135,9 @@ internal static partial class Inkling2VisionHfMapping
 
         md[a + "layer_count"] = IntOf("num_hidden_layers") ?? 23;
         md[a + "hidden_size"] = hidden;
-        md[a + "ffn_hidden_size"] = IntOf("intermediate_size") ?? (int)(hidden * (DoubleOf("mlp_ratio") ?? 4.0));
+        md[a + "ffn_hidden_size"] = IntOf("intermediate_size") ?? (int)(hidden * (vc.DoubleOrNull("mlp_ratio") ?? 4.0));
         md[a + "head_count"] = IntOf("num_attention_heads") ?? 16;
-        md[a + "norm_eps"] = (float)(DoubleOf("layer_norm_eps") ?? 1e-5);
+        md[a + "norm_eps"] = (float)(vc.DoubleOrNull("layer_norm_eps") ?? 1e-5);
         md[a + "activation"] = "gelu";
         md[a + "class_token"] = true;
         md[a + "patch_size"] = patch;
@@ -160,11 +161,8 @@ internal static partial class Inkling2VisionHfMapping
         using var preprocessor = ReadJson(Path.Combine(c.Directory, "preprocessor_config.json"));
         JsonElement? imageProcessor = processor is not null && processor.RootElement.TryGetProperty("image_processor", out var ip) && ip.ValueKind == JsonValueKind.Object ? ip
             : preprocessor?.RootElement;
-        float[]? Floats(string k) => imageProcessor is { } p && p.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Array
-            ? [.. v.EnumerateArray().Select(x => (float)x.GetDouble())]
-            : null;
-        md[a + "image_mean"] = Floats("image_mean") ?? [0.5f, 0.5f, 0.5f];
-        md[a + "image_std"] = Floats("image_std") ?? [0.5f, 0.5f, 0.5f];
+        md[a + "image_mean"] = imageProcessor?.FloatsOrNull("image_mean") ?? ImageNormalization.Half;
+        md[a + "image_std"] = imageProcessor?.FloatsOrNull("image_std") ?? ImageNormalization.Half;
         md[a + "image_token"] = processor is not null && processor.RootElement.TryGetProperty("image_token", out var token) && token.GetString() is { } text
             ? text
             : "<|unused_200054|>";
@@ -187,7 +185,7 @@ internal static partial class Inkling2VisionHfMapping
 
         if (name is "backbone.embeddings.position_embedding" or "embeddings.position_embedding.weight" or "embeddings.position_embedding")
         {
-            return HfTransforms.ToF32(w, "vision.position_embedding.weight");
+            return WeightValues.ToF32(w, "vision.position_embedding.weight");
         }
 
         if (s_global.TryGetValue(name, out var globalName))
@@ -195,16 +193,13 @@ internal static partial class Inkling2VisionHfMapping
             return Plain(w, globalName);
         }
 
-        if (name.StartsWith("backbone.", StringComparison.Ordinal))
-        {
-            name = name["backbone.".Length..];
-        }
+        name = HfNames.StripPrefix(name, "backbone.");
 
         var m = Layer().Match(name);
         return m.Success && s_layer.TryGetValue(m.Groups[2].Value, out var layerName) ? Plain(w, $"vision.layers.{m.Groups[1].Value}.{layerName}") : null;
     }
 
-    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? HfTransforms.ToF32(w, name) : HfTransforms.Plain(w, name);
+    private static WeightInfo Plain(WeightInfo w, string name) => w.Shape.Rank == 1 ? WeightValues.ToF32(w, name) : WeightTransforms.Plain(w, name);
 
     private static JsonDocument? ReadJson(string path) => File.Exists(path) ? JsonDocument.Parse(File.ReadAllBytes(path)) : null;
 }

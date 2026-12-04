@@ -7,7 +7,7 @@ namespace Sharplight.Graph.Optimization;
 internal sealed class DeadNodeElimination : IGraphPass
 {
     /// <inheritdoc/>
-    public string Name => "dead-nodes";
+    public string Name => GraphPasses.DeadNodes;
 
     /// <inheritdoc/>
     public bool RepeatUntilStable => false;

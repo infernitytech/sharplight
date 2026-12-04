@@ -182,10 +182,15 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
         var result = new ReconstructedView[views.Length];
         Parallel.For(0, views.Length, v =>
         {
-            var depth = new float[pixels];
-            var depthConfidence = new float[pixels];
-            var world = new float[3 * pixels];
-            var pointConfidence = new float[pixels];
+            var pool = _model.BufferPool;
+            var depthBuffer = pool.Rent<float>(pixels);
+            var depthConfidenceBuffer = pool.Rent<float>(pixels);
+            var worldBuffer = pool.Rent<float>(3 * pixels);
+            var pointConfidenceBuffer = pool.Rent<float>(pixels);
+            var depth = depthBuffer.Span;
+            var depthConfidence = depthConfidenceBuffer.Span;
+            var world = worldBuffer.Span;
+            var pointConfidence = pointConfidenceBuffer.Span;
             long d0 = 2L * v * pixels;
             long p0 = 4L * v * pixels;
             for (int i = 0; i < pixels; i++)
@@ -201,8 +206,8 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
                 pointConfidence[i] = 1f + MathF.Exp(pointsRaw[p0 + (3L * pixels) + i]);
             }
 
-            result[v] = new ReconstructedView(width, height, views[v], depth, depthConfidence, world, pointConfidence,
-                DecodeCamera(pose.AsSpan(9 * v, 9), width, height));
+            result[v] = new ReconstructedView(width, height, views[v], depthBuffer.Memory, depthConfidenceBuffer.Memory, worldBuffer.Memory, pointConfidenceBuffer.Memory,
+                DecodeCamera(pose.AsSpan(9 * v, 9), width, height)).Adopt(depthBuffer, depthConfidenceBuffer, worldBuffer, pointConfidenceBuffer);
         });
         IReadOnlyList<TrackedPoints>? tracks = null;
         if (tracking)
@@ -210,7 +215,7 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
             tracks = Track(trackFeatures!, views.Length, height / 2, width / 2, queries!, frames, cancellationToken);
         }
 
-        return new SceneReconstructionResult(result, PointCloud(result, source, percentile)) { Tracks = tracks };
+        return new SceneReconstructionResult(result, PointCloud(result, source, percentile, _model.BufferPool)) { Tracks = tracks };
     }
 
     // The tracker over the track feature maps; positions in prepared pixels, mapped back into each view's input image through its frame.
@@ -291,7 +296,7 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
 
     // The coloured cloud of every view's pixels whose confidence reaches the percentile over all views (and exceeds 1e-5, as VGGT's demo filters), turned from
     // OpenCV axes to +Y up.
-    private static Mesh3D PointCloud(ReconstructedView[] views, ReconstructionPointSource source, float percentile)
+    private static Mesh3D PointCloud(ReconstructedView[] views, ReconstructionPointSource source, float percentile, BufferPool pool)
     {
         float Confidence(ReconstructedView view, int i) => source == ReconstructionPointSource.PointMap ? view.PointConfidence.Span[i] : view.DepthConfidence.Span[i];
         int pixels = views[0].Width * views[0].Height;
@@ -339,7 +344,9 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
             }
         }
 
-        return new Mesh3D(positions.ToArray(), ReadOnlyMemory<int>.Empty, colors.ToArray());
+        var positionBuffer = pool.RentCopy<float>(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(positions));
+        var colorBuffer = pool.RentCopy<byte>(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(colors));
+        return new Mesh3D(positionBuffer, pool.Rent<int>(0), colorBuffer);
     }
 
     // numpy.percentile with linear interpolation; sorts the array in place.

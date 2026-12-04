@@ -2,7 +2,8 @@ namespace Sharplight.Distributed.Worker;
 
 /// <summary>
 /// The boundary values neighbouring workers sent to this worker, by tag (one tag per forwarded segment input) and execution number. An
-/// execution takes the value of its own number; values of earlier numbers (left over from an aborted execution) are dropped.
+/// execution takes the value of its own number; values of earlier numbers (left over from an aborted execution) are dropped. The mailbox owns
+/// the pooled buffers of the queued values (#1516): a dropped value goes back to its pool at once, a taken one when its consumer disposes it.
 /// </summary>
 internal sealed class PeerMailbox
 {
@@ -24,29 +25,39 @@ internal sealed class PeerMailbox
     /// <summary>Forgets a tag and the values queued under it.</summary>
     public void Unregister(long tag)
     {
+        Slot? slot;
         lock (_lock)
         {
-            _slots.Remove(tag);
+            _slots.Remove(tag, out slot);
+            if (slot is not null)
+            {
+                while (slot.Values.TryDequeue(out var entry))
+                {
+                    entry.Owner?.Dispose();
+                }
+            }
         }
     }
 
-    /// <summary>Queues a value (or a producer's failure, <paramref name="data"/> null) for execution <paramref name="sequence"/>.</summary>
+    /// <summary>Queues a value (or a producer's failure, <paramref name="error"/> set) for execution <paramref name="sequence"/>.</summary>
     /// <param name="tag">The tag the consumer registered.</param>
     /// <param name="sequence">The producer's execution number.</param>
-    /// <param name="data">The value, or null when the producer failed.</param>
-    /// <param name="error">Why the producer failed.</param>
+    /// <param name="data">The value (a view of <paramref name="owner"/>); ignored when the producer failed.</param>
+    /// <param name="owner">The buffer behind <paramref name="data"/>; the mailbox takes it over (and disposes it when the value is dropped).</param>
+    /// <param name="error">Why the producer failed, or null.</param>
     /// <param name="source">The link the value came over (null: this worker).</param>
-    public void Post(long tag, long sequence, byte[]? data, string? error, object? source)
+    public void Post(long tag, long sequence, ReadOnlyMemory<byte> data, IDisposable? owner, string? error, object? source)
     {
         lock (_lock)
         {
             if (!_slots.TryGetValue(tag, out var slot))
             {
+                owner?.Dispose();
                 return;
             }
 
             slot.Source = source;
-            slot.Values.Enqueue(new Entry(sequence, data, error));
+            slot.Values.Enqueue(new Entry(sequence, data, owner, error));
         }
 
         PulseWaiters(tag);
@@ -71,10 +82,10 @@ internal sealed class PeerMailbox
         }
     }
 
-    /// <summary>Waits for the value of execution <paramref name="sequence"/> under <paramref name="tag"/>.</summary>
+    /// <summary>Waits for the value of execution <paramref name="sequence"/> under <paramref name="tag"/>; the caller disposes it.</summary>
     /// <exception cref="IOException">The producer failed, its link closed, a value is missing, or the wait timed out.</exception>
     /// <exception cref="OperationCanceledException">The coordinator aborted the execution.</exception>
-    public byte[] Take(long tag, long sequence, TimeSpan timeout, CancellationToken cancellationToken)
+    public MailboxValue Take(long tag, long sequence, TimeSpan timeout, CancellationToken cancellationToken)
     {
         Slot slot;
         lock (_lock)
@@ -94,7 +105,7 @@ internal sealed class PeerMailbox
                 {
                     while (slot.Values.TryPeek(out var head) && head.Sequence < sequence)
                     {
-                        slot.Values.Dequeue();
+                        slot.Values.Dequeue().Owner?.Dispose();
                     }
 
                     if (slot.Values.TryPeek(out var next))
@@ -118,7 +129,13 @@ internal sealed class PeerMailbox
                         throw new IOException($"The neighbour sent the input of execution {found.Sequence}; execution {sequence} is waiting for its own.");
                     }
 
-                    return found.Data ?? throw new IOException($"The neighbour producing this segment's input failed: {found.Error}");
+                    if (found.Error is not null)
+                    {
+                        found.Owner?.Dispose();
+                        throw new IOException($"The neighbour producing this segment's input failed: {found.Error}");
+                    }
+
+                    return new MailboxValue(found.Data, found.Owner);
                 }
 
                 var remaining = deadline - DateTime.UtcNow;
@@ -149,7 +166,7 @@ internal sealed class PeerMailbox
         }
     }
 
-    private readonly record struct Entry(long Sequence, byte[]? Data, string? Error);
+    private readonly record struct Entry(long Sequence, ReadOnlyMemory<byte> Data, IDisposable? Owner, string? Error);
 
     private sealed class Slot
     {

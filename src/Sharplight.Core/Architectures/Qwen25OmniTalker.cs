@@ -446,9 +446,9 @@ internal sealed class Qwen25OmniTalker : ITaskClient
             string p = Qwen25OmniTalkerAdapter.Prefix;
             _width = width;
             _inputs = inputs;
-            _weight = WeightConversions.ReadFloats(w[p + "projection.weight"]);
-            _bias = WeightConversions.ReadFloats(w[p + "projection.bias"]);
-            _text = WeightConversions.ReadFloats(w[p + "text_rows.weight"]);
+            _weight = WeightValues.ReadFloats(w[p + "projection.weight"]);
+            _bias = WeightValues.ReadFloats(w[p + "projection.bias"]);
+            _text = WeightValues.ReadFloats(w[p + "text_rows.weight"]);
             _codec = w[p + "codec_embedding.weight"];
             if (_weight.Length != width * inputs || _bias.Length != width || _text.Length != textRows.Length * inputs || _codec.Shape[1].Fixed != inputs)
             {
@@ -464,7 +464,7 @@ internal sealed class Qwen25OmniTalker : ITaskClient
             {
                 if (!_codecRows.TryGetValue(code, out var row))
                 {
-                    row = WeightConversions.ReadFloats(_codec, (long)code * _inputs, _inputs);
+                    row = WeightValues.ReadFloats(_codec, (long)code * _inputs, _inputs);
                     _codecRows[code] = row;
                 }
 

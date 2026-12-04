@@ -31,7 +31,7 @@ internal static class WhisperAudioTowerGraph
                 throw new NotSupportedException($"'{name}' has shape {w.Shape}; an [out, in, kernel] kernel was expected.");
             }
 
-            yield return w.Type == DataType.F32 ? w.As(KernelName(i), w.Shape) : WeightConversions.ToF32(w, KernelName(i), w.Shape);
+            yield return w.Type == DataType.F32 ? w.As(KernelName(i), w.Shape) : WeightValues.ToF32(w, KernelName(i), w.Shape);
         }
     }
 

@@ -120,4 +120,24 @@ public class NarrowProductMergingTests
 
         Assert.Same(a.Weight!.Source, b.Weight!.Source);
     }
+
+    [Fact]
+    public void AnotherCopyOfTheModelResolvesTheMergedWeightByName()
+    {
+        // A segment worker reads the coordinator's merged products by name (#1524): it resolves the members in its own copy and gets the
+        // same merged weight (same name, type, shape and source) the merge gives.
+        var (g, _) = Build();
+        var mergedWeight = NarrowProductMerging.Merge(g).Weights.Single(v => v.Shape[0].Fixed == 32).Weight!;
+        var own = g.Weights.Select(v => v.Weight!).ToDictionary(w => w.Name, StringComparer.Ordinal);
+
+        var resolved = NarrowProductMerging.Resolve(mergedWeight.Name, own.GetValueOrDefault);
+
+        Assert.NotNull(resolved);
+        Assert.Equal("beta+alpha", resolved.Name);
+        Assert.Equal(mergedWeight.Shape, resolved.Shape);
+        Assert.Same(mergedWeight.Source, resolved.Source);
+        Assert.Null(NarrowProductMerging.Resolve("beta", own.GetValueOrDefault));
+        Assert.Null(NarrowProductMerging.Resolve("beta+missing", own.GetValueOrDefault));
+        Assert.Null(NarrowProductMerging.Resolve("beta+half", own.GetValueOrDefault));
+    }
 }

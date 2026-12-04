@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 using Sharplight.Vision;
@@ -110,9 +111,9 @@ internal sealed class DiaHfMapping : IHfArchitectureMapping
             using var g = JsonDocument.Parse(File.ReadAllText(generation));
             foreach (var (key, name) in new[] { ("guidance_scale", "guidance_scale"), ("temperature", "temperature"), ("top_k", "top_k"), ("top_p", "top_p") })
             {
-                if (g.RootElement.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number)
+                if (g.RootElement.DoubleOrNull(key) is { } v)
                 {
-                    md[a + "sampling." + name] = (float)v.GetDouble();
+                    md[a + "sampling." + name] = (float)v;
                 }
             }
         }
@@ -159,7 +160,7 @@ internal sealed class DiaHfMapping : IHfArchitectureMapping
             };
             if (mapped is not null)
             {
-                collector.Add(HfTransforms.Plain(w, mapped));
+                collector.Add(WeightTransforms.Plain(w, mapped));
                 continue;
             }
 
@@ -178,30 +179,30 @@ internal sealed class DiaHfMapping : IHfArchitectureMapping
             switch (rest)
             {
                 case "pre_sa_norm.weight":
-                    collector.Add(HfTransforms.Plain(w, prefix + "attention_norm.weight"));
+                    collector.Add(WeightTransforms.Plain(w, prefix + "attention_norm.weight"));
                     break;
                 case "post_sa_norm.weight" or "pre_mlp_norm.weight":
-                    collector.Add(HfTransforms.Plain(w, prefix + "mlp_norm.weight"));
+                    collector.Add(WeightTransforms.Plain(w, prefix + "mlp_norm.weight"));
                     break;
                 case "pre_ca_norm.weight":
-                    collector.Add(HfTransforms.Plain(w, prefix + "cross_attention_norm.weight"));
+                    collector.Add(WeightTransforms.Plain(w, prefix + "cross_attention_norm.weight"));
                     break;
                 case "mlp.gate_up_proj.weight":
                     int intermediate = encoder ? encoderIntermediate : decoderIntermediate;
-                    collector.Add(HfTransforms.Plain(w.RowSlice("", 0, intermediate), prefix + "mlp.gate.weight"));
-                    collector.Add(HfTransforms.Plain(w.RowSlice("", intermediate, intermediate), prefix + "mlp.up.weight"));
+                    collector.Add(WeightTransforms.Plain(w.RowSlice("", 0, intermediate), prefix + "mlp.gate.weight"));
+                    collector.Add(WeightTransforms.Plain(w.RowSlice("", intermediate, intermediate), prefix + "mlp.up.weight"));
                     break;
                 case "mlp.down_proj.weight":
-                    collector.Add(HfTransforms.Plain(w, prefix + "mlp.down.weight"));
+                    collector.Add(WeightTransforms.Plain(w, prefix + "mlp.down.weight"));
                     break;
                 default:
                     if (rest.StartsWith("self_attention.", StringComparison.Ordinal) && rest.EndsWith("_proj.weight", StringComparison.Ordinal))
                     {
-                        collector.Add(HfTransforms.Plain(w, prefix + "attention." + rest["self_attention.".Length] + ".weight"));
+                        collector.Add(WeightTransforms.Plain(w, prefix + "attention." + rest["self_attention.".Length] + ".weight"));
                     }
                     else if (rest.StartsWith("cross_attention.", StringComparison.Ordinal) && rest.EndsWith("_proj.weight", StringComparison.Ordinal))
                     {
-                        collector.Add(HfTransforms.Plain(w, prefix + "cross_attention." + rest["cross_attention.".Length] + ".weight"));
+                        collector.Add(WeightTransforms.Plain(w, prefix + "cross_attention." + rest["cross_attention.".Length] + ".weight"));
                     }
                     else
                     {
@@ -228,15 +229,15 @@ internal sealed class DiaHfMapping : IHfArchitectureMapping
             string[] parts = name.Split('.');
             if (name == "encoder.embedding.weight")
             {
-                collector.Add(HfTransforms.Plain(w, "encoder.token_embedding.weight"));
+                collector.Add(WeightTransforms.Plain(w, "encoder.token_embedding.weight"));
             }
             else if (name == "encoder.norm.weight")
             {
-                collector.Add(HfTransforms.Plain(w, "encoder.output_norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, "encoder.output_norm.weight"));
             }
             else if (name == "decoder.norm.weight")
             {
-                collector.Add(HfTransforms.Plain(w, "decoder.output_norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, "decoder.output_norm.weight"));
             }
             else if (name == "decoder.logits_dense.weight")
             {
@@ -272,13 +273,13 @@ internal sealed class DiaHfMapping : IHfArchitectureMapping
         switch (rest)
         {
             case "pre_sa_norm.weight":
-                collector.Add(HfTransforms.Plain(w, prefix + "attention_norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, prefix + "attention_norm.weight"));
                 break;
             case "post_sa_norm.weight" or "pre_mlp_norm.weight":
-                collector.Add(HfTransforms.Plain(w, prefix + "mlp_norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, prefix + "mlp_norm.weight"));
                 break;
             case "pre_ca_norm.weight":
-                collector.Add(HfTransforms.Plain(w, prefix + "cross_attention_norm.weight"));
+                collector.Add(WeightTransforms.Plain(w, prefix + "cross_attention_norm.weight"));
                 break;
             case "mlp.wi_fused.weight":
             {
@@ -323,7 +324,7 @@ internal sealed class DiaHfMapping : IHfArchitectureMapping
     private static WeightInfo Transposed(WeightInfo source, string name, long rows, long totalColumns, long firstColumn, long columns)
         => WeightInfo.Derived(name, DataType.F32, new Shape(columns, rows), () =>
         {
-            var values = HfTransforms.DecodeF32(source);
+            var values = WeightValues.ReadFloats(source);
             var result = new float[columns * rows];
             for (long r = 0; r < rows; r++)
             {
@@ -333,7 +334,7 @@ internal sealed class DiaHfMapping : IHfArchitectureMapping
                 }
             }
 
-            return HfTransforms.EncodeF32(result);
+            return WeightValues.ToBytes(result);
         });
 
     private static long[] Longs(JsonElement array) => [.. array.EnumerateArray().Select(v => v.GetInt64())];

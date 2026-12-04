@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Sharplight.Architectures;
 using Sharplight.Audio;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -49,8 +50,8 @@ internal sealed class Qwen25OmniHfMapping : IHfArchitectureMapping
             string v = Architecture + ".vision.";
             md[v + "image_token"] = "<|IMAGE|>";
             md[v + "video.token"] = "<|VIDEO|>";
-            md[v + "video.positions_per_second"] = Float(thinker, "position_id_per_seconds", 25f);
-            md[v + "video.audio.chunk_seconds"] = Float(thinker, "seconds_per_chunk", 2f);
+            md[v + "video.positions_per_second"] = (float)thinker.Double("position_id_per_seconds", 25f);
+            md[v + "video.audio.chunk_seconds"] = (float)thinker.Double("seconds_per_chunk", 2f);
             md[v + "video.audio.begin_token"] = AudioBegin;
             md[v + "video.audio.end_token"] = AudioEnd;
             md[v + "video.audio.row_token"] = AudioRow;
@@ -59,7 +60,7 @@ internal sealed class Qwen25OmniHfMapping : IHfArchitectureMapping
         var audio = AudioConfig(config);
         var features = FeatureSettings.Read(config.Directory);
         string a = Architecture + ".audio.";
-        string act = String(audio, "activation_function", "gelu");
+        string act = audio.String("activation_function", "gelu");
         if (act != "gelu")
         {
             throw new NotSupportedException($"qwen2_5_omni: audio_config.activation_function '{act}' is not supported (gelu).");
@@ -71,12 +72,12 @@ internal sealed class Qwen25OmniHfMapping : IHfArchitectureMapping
         }
 
         md[a + "tower"] = AudioTowerParameters.ChunkedWhisper;
-        md[a + "layer_count"] = Int(audio, "encoder_layers", 32);
-        md[a + "hidden_size"] = Int(audio, "d_model", 1280);
-        md[a + "head_count"] = Int(audio, "encoder_attention_heads", 20);
+        md[a + "layer_count"] = audio.Int("encoder_layers", 32);
+        md[a + "hidden_size"] = audio.Int("d_model", 1280);
+        md[a + "head_count"] = audio.Int("encoder_attention_heads", 20);
         md[a + "activation"] = "gelu";
-        md[a + "mel_bins"] = Int(audio, "num_mel_bins", 128);
-        md[a + "chunk_frames"] = 2 * Int(audio, "n_window", 100);
+        md[a + "mel_bins"] = audio.Int("num_mel_bins", 128);
+        md[a + "chunk_frames"] = 2 * audio.Int("n_window", 100);
         md[a + "window_frames"] = features.ChunkSamples / features.HopLength;
         md[a + "pool_step"] = 2;
         md[a + "sample_rate"] = features.SampleRate;
@@ -120,22 +121,8 @@ internal sealed class Qwen25OmniHfMapping : IHfArchitectureMapping
 
     // Whether the shard index (when there is one) has tensors with every prefix (a thinker-only export has no talker / token2wav).
     private static bool IndexLists(string directory, params string[] prefixes)
-    {
-        string index = Path.Combine(directory, "model.safetensors.index.json");
-        if (!File.Exists(index))
-        {
-            return true;
-        }
-
-        using var doc = JsonDocument.Parse(File.ReadAllText(index));
-        if (!doc.RootElement.TryGetProperty("weight_map", out var map) || map.ValueKind != JsonValueKind.Object)
-        {
-            return true;
-        }
-
-        var names = map.EnumerateObject().Select(p => p.Name).ToList();
-        return prefixes.All(prefix => names.Exists(n => n.StartsWith(prefix, StringComparison.Ordinal)));
-    }
+        => SafetensorsCheckpoint.IndexedTensorNames(directory) is not { } names
+            || prefixes.All(prefix => names.Any(n => n.StartsWith(prefix, StringComparison.Ordinal)));
 
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig config, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
@@ -183,7 +170,7 @@ internal sealed class Qwen25OmniHfMapping : IHfArchitectureMapping
         {
             var info = tensor.ToWeightInfo();
             // Norms and biases f32 (as the other audio towers), matrices and convolutions as stored.
-            var w = info.Shape.Rank == 1 ? HfTransforms.ToF32(info, name) : HfTransforms.Plain(info, name);
+            var w = info.Shape.Rank == 1 ? WeightValues.ToF32(info, name) : WeightTransforms.Plain(info, name);
             weights[w.Name] = w;
         }
 
@@ -195,8 +182,8 @@ internal sealed class Qwen25OmniHfMapping : IHfArchitectureMapping
             }
         }
 
-        int width = Int(AudioConfig(config), "d_model", 1280);
-        int positions = Int(AudioConfig(config), "max_source_positions", 1500);
+        int width = AudioConfig(config).Int("d_model", 1280);
+        int positions = AudioConfig(config).Int("max_source_positions", 1500);
         weights["audio.position_embedding.weight"] = SinusoidTable("audio.position_embedding.weight", positions, width);
         return weights;
     }
@@ -204,7 +191,7 @@ internal sealed class Qwen25OmniHfMapping : IHfArchitectureMapping
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, IWeightSource> MapAttachments(HfConfig config, string directory)
     {
-        int mels = Int(AudioConfig(config), "num_mel_bins", 128);
+        int mels = AudioConfig(config).Int("num_mel_bins", 128);
         var features = FeatureSettings.Read(directory);
         return new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
         {
@@ -240,7 +227,7 @@ internal sealed class Qwen25OmniHfMapping : IHfArchitectureMapping
                 }
             }
 
-            return HfTransforms.EncodeF32(values);
+            return WeightValues.ToBytes(values);
         });
     }
 
@@ -295,15 +282,6 @@ internal sealed class Qwen25OmniHfMapping : IHfArchitectureMapping
             : throw new NotSupportedException("qwen2_5_omni: config.json has no thinker_config.audio_config.");
     }
 
-    private static int Int(JsonElement e, string key, int fallback)
-        => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
-
-    private static float Float(JsonElement e, string key, float fallback)
-        => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? (float)v.GetDouble() : fallback;
-
-    private static string String(JsonElement e, string key, string fallback)
-        => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? fallback : fallback;
-
     /// <summary>The log-mel settings of <c>preprocessor_config.json</c> (Qwen2.5-Omni: 16 kHz, n_fft 400, hop 160, n_samples 4,800,000 = 300 s).</summary>
     private readonly record struct FeatureSettings(int SampleRate, int FftSize, int HopLength, int ChunkSamples)
     {
@@ -317,14 +295,14 @@ internal sealed class Qwen25OmniHfMapping : IHfArchitectureMapping
 
             using var doc = JsonDocument.Parse(File.ReadAllText(path));
             var s = doc.RootElement;
-            int rate = Int(s, "sampling_rate", 16000);
-            int samples = Int(s, "n_samples", 0);
+            int rate = s.Int("sampling_rate", 16000);
+            int samples = s.Int("n_samples", 0);
             if (samples == 0)
             {
-                samples = Int(s, "chunk_length", 300) * rate;
+                samples = s.Int("chunk_length", 300) * rate;
             }
 
-            return new FeatureSettings(rate, Int(s, "n_fft", 400), Int(s, "hop_length", 160), samples);
+            return new FeatureSettings(rate, s.Int("n_fft", 400), s.Int("hop_length", 160), samples);
         }
     }
 }
