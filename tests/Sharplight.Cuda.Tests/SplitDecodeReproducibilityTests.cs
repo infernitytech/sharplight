@@ -55,6 +55,8 @@ public sealed class SplitDecodeReproducibilityTests
         var options = new DeviceOptions { UseCompilationCache = false };
         options.MemoryLimits.DeviceMemory = 300L << 20;
         using var device = (CudaDevice)provider.OpenDevice(provider.GetDevices()[0], options);
+        // A driver that cannot page-lock the weights read-only (#1427) splits only with the selected experts copied through staging.
+        device.StagedExpertCopies |= !device.ReadOnlyHostRegister;
         var cpuProvider = new CpuProvider();
         using var cpu = cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]);
         var graph = BuildGraph(out var x);

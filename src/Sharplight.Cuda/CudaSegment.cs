@@ -48,6 +48,11 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
     /// <summary>Streamed weights read from page-locked mapped memory: the buffer, its source and the registered (page-aligned) byte range.</summary>
     private readonly List<(BufferDecl Buffer, nint Source, long Offset, long Bytes)> _registeredWeights = [];
     /// <summary>
+    /// The device's staged copier when a mapped weight of this segment could not be page-locked (its <see cref="_registeredWeights"/> entry
+    /// has an empty range): copies from pageable memory go through it instead of taking the calling thread (#1427).
+    /// </summary>
+    private CudaStagedCopier? _copier;
+    /// <summary>
     /// With <see cref="CompileOptions.SparseExpertSlots"/>: the expert-indexed weight banks, each holding that many experts (shared with the
     /// model's other sparse segments on the device), their mapped source and the bytes of one expert.
     /// </summary>
@@ -542,10 +547,31 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         {
             long start = ((source + Page - 1) & ~(Page - 1)) - source;
             long end = ((source + b.Bytes) & ~(Page - 1)) - source;
-            if (end - start >= Page && _dev.TryRegisterHost((byte*)source + start, end - start))
-            {
-                _registeredWeights.Add((b, source, start, end - start));
-            }
+            AddRegistered(b, source, start, end, staged: true);
+        }
+    }
+
+    /// <summary>
+    /// Page-locks the whole pages [<paramref name="start"/>, <paramref name="end"/>) of a weight's mapped <paramref name="source"/> for direct
+    /// copies. When the budget or the driver refuses (drivers without read-only registration, #1427), a sparse compilation
+    /// (<paramref name="staged"/>) with <c>SHARPLIGHT_CUDA_STAGED_COPIES=1</c> still lists the weight, with an empty locked range, and copies
+    /// it through the device's staged copier, asynchronously all the same; otherwise the compilation is dropped (see
+    /// <see cref="CopiesAsynchronously"/>). Streamed segments keep the staging uploader on the calling thread, which measured faster for
+    /// their prompt passes than the copier (Qwen3.6-35B-A3B with 22 streamed layers on the RTX 4090: ~530 against ~430 prompt tok/s;
+    /// docs/benchmarks/1427.md).
+    /// </summary>
+    private void AddRegistered(BufferDecl b, nint source, long start, long end, bool staged)
+    {
+        if (end - start >= 4096 && _dev.TryRegisterHost((byte*)source + start, end - start))
+        {
+            _registeredWeights.Add((b, source, start, end - start));
+            return;
+        }
+
+        _dev.ExplainNoReadOnlyRegister(DiagnosticSwitches.TimingLog(_options));
+        if (staged && _dev.StagedExpertCopies && (_copier ??= _dev.StagedCopier()) is not null)
+        {
+            _registeredWeights.Add((b, source, 0, 0));
         }
     }
 
@@ -604,6 +630,12 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         Span<nuint> sizes = stackalloc nuint[MaxBatchedCopies];
         foreach (var (destination, source, bytes, locked) in _sparseCopies)
         {
+            if (!locked && _copier is { } copier)
+            {
+                copier.Add(destination, (nint)source, (long)bytes);
+                continue;
+            }
+
             if (!locked || !_dev.BatchesCopies || batched == MaxBatchedCopies)
             {
                 CudaApi.Check(CudaApi.cuMemcpyHtoDAsync(destination, (void*)source, bytes, _dev.Stream), "cuMemcpyHtoDAsync");
@@ -616,6 +648,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             batched++;
         }
 
+        _copier?.Flush();
         if (batched == 0)
         {
             return;
@@ -678,10 +711,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
 
             long start = ((source + Page - 1) & ~(Page - 1)) - source;
             long end = ((source + b.Bytes) & ~(Page - 1)) - source;
-            if (end - start >= Page && _dev.TryRegisterHost((byte*)source + start, end - start))
-            {
-                _registeredWeights.Add((b, source, start, end - start));
-            }
+            AddRegistered(b, source, start, end, staged: false);
         }
     }
 
@@ -988,8 +1018,8 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
 
     /// <inheritdoc />
     /// <remarks>
-    /// A sparse compilation copies asynchronously when the mapped sources of all its expert banks are page-locked (copies from pageable
-    /// memory return only after the driver staged them); the small per-expert tables may stay pageable.
+    /// A sparse compilation copies asynchronously when the mapped sources of all its expert banks are page-locked or go through the device's
+    /// staged copier (copies from pageable memory return only after the driver staged them); the small per-expert tables may stay pageable.
     /// </remarks>
     public bool CopiesAsynchronously => _sparse is not { } sparse
         || _sparseWeights.All(w => sparse.Tables.Contains(w.Buffer.Weight!) || _registeredWeights.Any(r => r.Buffer == w.Buffer));
@@ -2494,7 +2524,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             CudaApi.cuEventDestroy(_diskCopyDone);
         }
 
-        foreach (var (_, source, offset, _) in _registeredWeights)
+        foreach (var (_, source, offset, _) in _registeredWeights.Where(r => r.Bytes > 0))
         {
             _dev.UnregisterHost((byte*)source + offset);
         }
