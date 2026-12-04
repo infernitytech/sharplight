@@ -135,6 +135,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `conv_cm` on tensor operations (#1139, `CONV_TM`, benchmarks/1139.md, `SHARPLIGHT_CONV_TM=0`): `CONV_FRAG8`'s tiles (64 x 64 / 64 x 128 on 4
   SIMD-groups, 128-row tiles on 8), coordinates of each accumulator element from `conv_tm_at` (row * TBN + column). The split form's
   128-pixel tiles fit once the store needs no staging but ran 2-3x slower (registers). Scaled channels-last stores (`YS`) keep the simdgroup form.
+  `fa` on tensor operations (#1140, `FA_TM`, benchmarks/1140.md, `SHARPLIGHT_ATTN_FA_TM=0`): the 32 x 32 tiles of `FA_FRAG8` on 4 SIMD-groups,
+  output accumulators carried (capacity BQ * roundup(N, 64) / 128 for 4 SIMD-groups, measured as capacity.swift); its V tile is staged
+  FA_KVD wide because the product spans KS - 8 columns. Prelude sizes from 1-D array types (`array<T, 32 * KS>`). Without the `faO` staging
+  `CanUseFlashAttention` counts 128 bytes of row factors, which lets the split-f16 form (strict f32) fit at head size 64 only.
   `fm` on tensor operations (#854, docs/macos.md "Causal flash attention on tensor operations", benchmarks §315): `FM_TM` (8 SIMD-groups,
   16-key tiles, scores / softmax in threadgroup memory, above head size 256 f32 queries from device memory, `FM_TQD`); `SHARPLIGHT_ATTN_FM_TM=0`,
   `_CFG=bq,bk[,qdev]`. Prelude templates deduce sizes from Slang's emitted array types (`array<array<T, B>, A>`; Slang spells a `T[A][B]`

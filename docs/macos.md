@@ -909,8 +909,8 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   `=1` offers it on any Metal 4 GPU (llama.cpp measured no gain on Apple7-9; unmeasured here), `SHARPLIGHT_GEMM_TM=0` keeps the simdgroup
   products. Prefill on the M6 (benchmarks.md §305): Gemma 4 12B QAT q4_0 pp512 188 → 568 tok/s (llama.cpp with its tensor kernels 587),
   Llama-3.1-8B Q4_K_M 287 → 775 (840), Qwen3-0.6B Q8_0 3.9k → 9.1k (9.5k). The grouped MoE GEMM moved in #855 (below), attention in #854
-  (next item), the implicit-GEMM convolution in #1139; `fa`'s `FA_FRAG8` form and the 8x8 forms in matmul.slang still run on simdgroup
-  matrices.
+  (next item), the implicit-GEMM convolution in #1139, `fa` (bidirectional / encoder attention) in #1140; the 8x8 forms in matmul.slang
+  still run on simdgroup matrices.
 - **Grouped MoE GEMM on tensor operations (`moe_gemm_cm` `MOE_TM`, #855).** With `matrix_tensor_ops` the expert GEMM's 8x8 form multiplies
   each K step's staged item x weight-row tiles with one `matmul2d` (same double-buffered f16 staging, expert-sorted row-ranged f16 rows and
   routing as `MOE_FRAG8`; prelude `MTM_PRELUDE` in moe.slang). The store needs no shared staging: each element of the destination cooperative
@@ -927,6 +927,16 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   also write the scaled channels-last input of a following `conv_cl` keep the simdgroup form. On the M6 (benchmarks/1139.md) large convs run
   2x faster with f16 products (~7 TFLOPS) and 2.8x in the split form (~3.3 TFLOPS); the Flux / Z-Image VAE decode at 512 x 512 takes
   881 → 507 ms, at 1024 x 1024 4.69 → 3.16 s. `SHARPLIGHT_CONV_TM=0` keeps the simdgroup matrices.
+- **Encoder flash attention on tensor operations (`fa` `FA_TM`, #1140).** With `matrix_tensor_ops` `fa`'s 8x8 form (bidirectional
+  attention of vision towers, speech / embedding encoders and diffusion transformers, cross attention, packed spans, masks, biases, and the
+  prompt attention `fm` does not take) runs S = Q·Kᵀ and O += P·V as `matmul2d` of its 4 SIMD-groups over the same 32 x 32 tiles (prelude
+  `FAT_PRELUDE` in attention.slang): the scores go to threadgroup memory as f32, the softmax is unchanged, and the output accumulators stay in
+  a thread array between key tiles, rescaled per row before each product, so the P·V staging (8 KiB) is gone. The split-f16 form of f32
+  attention under strict precision runs its three products per tile the same way (the V tile's scale folded into the rescale); without the
+  staging it fits 32 KiB at head size 64, so strict encoders with 64-wide heads move from the f32 SIMT kernel `fes` to it. On the M6
+  (benchmarks/1140.md) the attention launches run 1.65-1.86x faster with f16 products (vision towers, Whisper, SD3 / Flux DiT shapes; ~5.8
+  TFLOPS) and 3.5-4x under strict precision at head size 64; whisper-small transcribes an 11 s clip in 375 → 290 ms (warm).
+  `SHARPLIGHT_ATTN_FA_TM=0` keeps the simdgroup matrices (and `fes` for strict 64-wide heads).
 - **Causal flash attention on tensor operations (`fm` `FM_TM`, #854).** With `matrix_tensor_ops` `fm` runs S = Q·Kᵀ and O += P·V as
   `matmul2d` over threadgroup tiles executed by 8 SIMD-groups (the shape of llama.cpp's `fa_tensor`): per tile of 16 keys K is staged as f16
   (any KV format, paged caches, windows, multi-sequence runs, sinks and lookahead as before), the scores go to threadgroup memory as f32, the
