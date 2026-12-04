@@ -39,36 +39,6 @@ internal sealed partial class OnnxTranslator
         throw new NotSupportedException($"only 1-D and 2-D spatial operators are supported (input rank {x.Rank})");
     }
 
-    private OnnxNode? FusableBatchNorm(OnnxNode conv)
-    {
-        var o = conv.Outputs[0];
-        if (_graphOutputs.Contains(o) || !_consumers.TryGetValue(o, out var cs) || cs.Count != 1)
-        {
-            return null;
-        }
-
-        var bn = cs[0];
-        if (bn.OpType != "BatchNormalization" || bn.Inputs[0] != o || bn.Inputs.Count < 5)
-        {
-            return null;
-        }
-
-        if (bn.Outputs.Count > 1 && bn.Outputs.Skip(1).Any(x => x != "" && (_usedNames.Contains(x) || _graphOutputs.Contains(x))))
-        {
-            return null;
-        }
-
-        for (int i = 1; i < 5; i++)
-        {
-            if (!_env.TryGetValue(bn.Inputs[i], out var t) || !t.IsConst)
-            {
-                return null;
-            }
-        }
-
-        return bn;
-    }
-
     private (float[] S, float[] T) BatchNormParams(OnnxNode bn)
     {
         var scale = Get(bn.Inputs[1]).C!.F32();
@@ -281,19 +251,10 @@ internal sealed partial class OnnxTranslator
         long[] kernel = [weightDims[2], weightDims[3]];
         var pads = ResolvePads(n, x, kernel, strides, dilations, oneD);
 
-        // Fold a directly following BatchNormalization into the weights.
-        OnnxNode? batchNorm = FusableBatchNorm(n);
+        // A following BatchNormalization becomes a per-channel Mul / Add, which the Core optimizer folds into the weights (BatchNormFolding).
         var weight = weightIn.Reshaped(weightDims);
         var bias = biasIn;
         string outName = Nm(n);
-        if (batchNorm is not null)
-        {
-            string baseName = weightIn.Name != "" ? weightIn.Name : outName;
-            (weight, bias) = FoldBatchNorm(batchNorm, weight, biasIn, baseName, outName);
-            _skip.Add(batchNorm);
-            outName = batchNorm.Outputs[0];
-        }
-
         var w = WeightValue(weight, keepHalf: false, outName + ".weight");
         var inputs = new List<Value> { x, w };
         if (bias is not null)
@@ -310,40 +271,7 @@ internal sealed partial class OnnxTranslator
             y = Rs(y, 0, y.Shape[1].Fixed, y.Shape[3].Fixed);
         }
 
-        _env[batchNorm is not null ? batchNorm.Outputs[0] : n.Outputs[0]] = TranslatedTensor.Dyn(y);
-    }
-
-    /// <summary>Scales the convolution weights per output channel and merges the shift into the bias (lazily evaluated).</summary>
-    private (OnnxConst Weight, OnnxConst Bias) FoldBatchNorm(OnnxNode batchNorm, OnnxConst weight, OnnxConst? bias, string baseName, string outName)
-    {
-        var (scale, shift) = BatchNormParams(batchNorm);
-        long outChannels = weight.Dims[0];
-        long perChannel = weight.Count / outChannels;
-        var foldedWeight = OnnxConst.Lazy(OnnxType.Float, weight.Dims, () =>
-        {
-            var f = weight.F32();
-            for (long o = 0; o < outChannels; o++)
-            {
-                for (long i = 0; i < perChannel; i++)
-                {
-                    f[o * perChannel + i] *= scale[o];
-                }
-            }
-
-            return ToBytes(f);
-        }, baseName + ".bnfold");
-        var foldedBias = OnnxConst.Lazy(OnnxType.Float, [outChannels], () =>
-        {
-            var b = bias?.F32();
-            var result = new float[outChannels];
-            for (int o = 0; o < outChannels; o++)
-            {
-                result[o] = (b is null ? 0 : b[o] * scale[o]) + shift[o];
-            }
-
-            return ToBytes(result);
-        }, outName + ".bnfold_bias");
-        return (foldedWeight, foldedBias);
+        _env[n.Outputs[0]] = TranslatedTensor.Dyn(y);
     }
 
     private void GridSample(OnnxNode n, TranslatedTensor?[] ins)
