@@ -896,7 +896,8 @@ internal sealed partial class GraphLowerer
         }
 
         // Rope of an RmsNorm-ed row computes the norm itself; a rope whose only consumer is a cache write stores into the cache
-        // (f16 / f32 caches; quantized caches are written by the quantizing cache_write_q).
+        // (f16 / f32 caches; f8e4m3_b32 caches where rope_qkv's warp form can merge the layer, see RopeWritesCache; other quantized caches
+        // are written by the quantizing cache_write_q).
         var unitOfNode = units.Where(u => u.Node is not null).ToDictionary(u => u.Node!);
         foreach (var unit in units)
         {
@@ -913,7 +914,7 @@ internal sealed partial class GraphLowerer
         foreach (var unit in units)
         {
             if (unit.Node is { Op.Name: "CacheWrite" } cacheWrite && cacheWrite.Inputs[1] is var cv && cv.Producer is { Op.Name: "Rope" } rope
-                && SingleUse(cv) && unitOfNode.TryGetValue(rope, out var ropeUnit) && !IsQuantizedKv(cacheWrite.Inputs[0].Type)
+                && SingleUse(cv) && unitOfNode.TryGetValue(rope, out var ropeUnit) && RopeWritesCache(cacheWrite.Inputs[0].Type)
                 && cacheWrite.Attributes.Get("compression", 1L) == 1
                 && cacheWrite.Inputs[0].Shape.Rank == 3 && cv.Shape.Rank == 3
                 && cacheWrite.Inputs[0].Shape[1].Equals(cv.Shape[1]) && cacheWrite.Inputs[0].Shape[2].Equals(cv.Shape[2]))
@@ -927,6 +928,14 @@ internal sealed partial class GraphLowerer
         GroupLayerRopes(units, absorbed);
         units.RemoveAll(u => u.Node is not null && absorbed.Contains(u.Node));
     }
+
+    /// <summary>
+    /// True when a rope absorbed into a cache write of type <paramref name="cache"/> can store into it: f16 / f32 caches (rope_row's
+    /// CACHE_OUT, rope_qkv), and f8e4m3_b32 caches where rope_qkv's warp form quantizes them (#1076, CUDA; when the layer does not merge,
+    /// <see cref="LowerCacheWrite"/> runs the rope and cache_write_q as before).
+    /// </summary>
+    private bool RopeWritesCache(DataType cache)
+        => !IsQuantizedKv(cache) || (cache == DataType.F8E4M3_B32 && !DiagnosticSwitches.NoRopeQkv && _compiler.CompilesCuda(_opt.Target) && RopeQkvWarp);
 
     /// <summary>
     /// The query rope, the key cache write (with its rope) and the value cache write of each cached attention: one unit of the key
@@ -985,7 +994,8 @@ internal sealed partial class GraphLowerer
             var keyWrite = keyUnit.Node!;
             var valueWrite = valueUnit.Node!;
             if (!_absorbedRope.TryGetValue(keyWrite.Inputs[1], out var keyRope) || _absorbedRope.ContainsKey(valueWrite.Inputs[1])
-                || IsQuantizedKv(valueWrite.Inputs[0].Type) || valueWrite.Attributes.Get("compression", 1L) != 1
+                || !RopeWritesCache(valueWrite.Inputs[0].Type) || valueWrite.Inputs[0].Type != keyWrite.Inputs[0].Type
+                || valueWrite.Attributes.Get("compression", 1L) != 1
                 || keyRope.Inputs.Length != queryRope.Inputs.Length || !keyRope.Inputs.Skip(1).SequenceEqual(queryRope.Inputs.Skip(1))
                 || keyWrite.Inputs.Length != valueWrite.Inputs.Length || !keyWrite.Inputs.Skip(2).SequenceEqual(valueWrite.Inputs.Skip(2)))
             {
