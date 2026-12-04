@@ -60,7 +60,7 @@ internal sealed class BenchmarkRunner
         => int.TryParse(Environment.GetEnvironmentVariable(DecodeRunsVariable), out int runs) && runs >= 1 ? runs : DefaultDecodeRuns;
 
     /// <summary>
-    /// How long the warm-up keeps a Vulkan device busy with untimed decode steps (<c>SHARPLIGHT_BENCH_WARMUP_MS</c>, default 1000, 0 = none).
+    /// How long the warm-up keeps a Vulkan or CUDA device busy with untimed decode steps (<c>SHARPLIGHT_BENCH_WARMUP_MS</c>, default 1000, 0 = none).
     /// </summary>
     private static int WarmUpMilliseconds
         => int.TryParse(Environment.GetEnvironmentVariable(WarmUpVariable), out int milliseconds) && milliseconds >= 0
@@ -174,12 +174,15 @@ internal sealed class BenchmarkRunner
     /// <summary>
     /// Decodes untimed until the device had time to reach its clocks (#629): an NVIDIA GPU that idled for a few seconds, as during a
     /// compile, runs at a low memory clock under Vulkan and needs about 0.2 s of load to leave it, longer than a small model's prefills
-    /// and first decode steps take. CUDA keeps the clocks up from the creation of its context. Not with experts on disk: the steps would
-    /// change which experts are resident when the measurement starts.
+    /// and first decode steps take. CUDA too (#1316): its context lifts the GPU to P2 at once, but the SM clock boosts in steps only after
+    /// a few hundred ms of load (RTX 4090: 2,550 → ~2,800 MHz). Without the warm-up, Qwen3-0.6B Q8_0's 512-token prefills took 6.2 ms
+    /// of GPU time for the first 20-27 repeats and 5.67 ms after that, so the median of 5 flipped between 79k and 85k tok/s from process
+    /// to process. Not with experts on disk: the steps would change which experts are resident when the measurement starts.
     /// </summary>
     private void RaiseDeviceClocks()
     {
-        if (_diskExperts is not null || !ProfiledSegments.Any(segment => ProviderOf(segment) == VulkanProvider.ProviderName))
+        if (_diskExperts is not null
+            || !ProfiledSegments.Any(segment => ProviderOf(segment) is VulkanProvider.ProviderName or CudaProvider.ProviderName))
         {
             return;
         }
@@ -203,11 +206,21 @@ internal sealed class BenchmarkRunner
     private List<double> MeasurePrefills(double firstSeconds, CancellationToken cancellationToken)
     {
         var seconds = new List<double>(PrefillRepeats + 1) { firstSeconds };
+        var gpuMilliseconds = new List<double>(PrefillRepeats);
         for (int repeat = 0; repeat < PrefillRepeats; repeat++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             _session.Reset();
             seconds.Add(TimeSeconds(() => _session.Process(_promptTokens)));
+            gpuMilliseconds.Add(ProfiledSegments.Sum(segment => segment.LastGpuMs));
+        }
+
+        if (Environment.GetEnvironmentVariable(StepsVariable) == "1")
+        {
+            // In run order, wall time and the last pass's GPU time of each repeat (#1316): a GPU time that steps down from run to run
+            // is the device's clock ramp, a gap between the two the host's share.
+            _log.WriteLine("prefill ms per repeat (wall/GPU): " + string.Join(" ", seconds.Skip(1).Zip(gpuMilliseconds,
+                (wall, gpu) => $"{wall * 1000:F2}/{gpu:F2}")));
         }
 
         seconds.Sort();
