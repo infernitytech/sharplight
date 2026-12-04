@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -132,26 +134,26 @@ internal static partial class DeepseekOcrVisionHfMapping
             // transformers' layout.
             var ec = vc.GetProperty("encoder_config");
             samWidth = Int(sc, "hidden_size");
-            samPatch = IntOr(sc, "patch_size", 16);
-            samImage = IntOr(sc, "image_size", 1024);
+            samPatch = sc.Int("patch_size", 16);
+            samImage = sc.Int("image_size", 1024);
             md[s + "layer_count"] = Int(sc, "num_hidden_layers");
             md[s + "head_count"] = Int(sc, "num_attention_heads");
-            md[s + "ffn_hidden_size"] = IntOr(sc, "mlp_dim", 4 * samWidth);
-            md[s + "norm_eps"] = FloatOr(sc, "layer_norm_eps", 1e-6f);
-            md[s + "window"] = IntOr(sc, "window_size", 14);
+            md[s + "ffn_hidden_size"] = sc.Int("mlp_dim", 4 * samWidth);
+            md[s + "norm_eps"] = (float)sc.Double("layer_norm_eps", 1e-6f);
+            md[s + "window"] = sc.Int("window_size", 14);
             md[s + "global_layers"] = Ints(sc, "global_attn_indexes");
-            md[s + "neck_channels"] = IntOr(sc, "output_channels", 256);
+            md[s + "neck_channels"] = sc.Int("output_channels", 256);
             md[s + "downsample_channels"] = Ints(sc, "downsample_channels");
             if (queries)
             {
                 int heads = Int(ec, "num_attention_heads");
                 QueryHyperParameters(md, a, Int(ec, "hidden_size"), Int(ec, "intermediate_size"), Int(ec, "num_hidden_layers"), heads,
-                    IntOr(ec, "num_key_value_heads", heads), FloatOr(ec, "rms_norm_eps", 1e-6f), RopeTheta(ec, 1e6f));
+                    ec.Int("num_key_value_heads", heads), (float)ec.Double("rms_norm_eps", 1e-6f), RopeTheta(ec, 1e6f));
             }
             else
             {
-                ClipHyperParameters(md, a, Int(ec, "hidden_size"), IntOr(ec, "intermediate_size", 4 * Int(ec, "hidden_size")), Int(ec, "num_hidden_layers"),
-                    Int(ec, "num_attention_heads"), IntOr(ec, "image_size", 224), IntOr(ec, "patch_size", 14), FloatOr(ec, "layer_norm_eps", 1e-5f),
+                ClipHyperParameters(md, a, Int(ec, "hidden_size"), ec.Int("intermediate_size", 4 * Int(ec, "hidden_size")), Int(ec, "num_hidden_layers"),
+                    Int(ec, "num_attention_heads"), ec.Int("image_size", 224), ec.Int("patch_size", 14), (float)ec.Double("layer_norm_eps", 1e-5f),
                     ec.TryGetProperty("hidden_act", out var act) ? act.GetString() ?? "quick_gelu" : "quick_gelu");
             }
         }
@@ -161,28 +163,28 @@ internal static partial class DeepseekOcrVisionHfMapping
             var width = vc.GetProperty("width");
             var sam = width.GetProperty("sam_vit_b");
             samWidth = Int(sam, "width");
-            samImage = IntOr(vc, "image_size", 1024);
+            samImage = vc.Int("image_size", 1024);
             md[s + "layer_count"] = Int(sam, "layers");
             md[s + "head_count"] = Int(sam, "heads");
-            md[s + "ffn_hidden_size"] = IntOr(sam, "mlp_dim", 4 * samWidth);
+            md[s + "ffn_hidden_size"] = sam.Int("mlp_dim", 4 * samWidth);
             md[s + "norm_eps"] = 1e-6f;
-            md[s + "window"] = IntOr(sam, "window_size", 14);
+            md[s + "window"] = sam.Int("window_size", 14);
             md[s + "global_layers"] = Ints(sam, "global_attn_indexes");
-            md[s + "neck_channels"] = IntOr(sam, "output_channels", 256);
+            md[s + "neck_channels"] = sam.Int("output_channels", 256);
             md[s + "downsample_channels"] = sam.TryGetProperty("downsample_channels", out _) ? Ints(sam, "downsample_channels") : new[] { 512, 1024 };
             if (queries)
             {
                 // The remote code builds the Qwen2 encoder from fixed sizes; the config gives its width (a tiny checkpoint may give the rest).
                 var q = width.GetProperty("qwen2-0-5b");
-                QueryHyperParameters(md, a, Int(q, "dim"), IntOr(q, "intermediate_size", 4864), IntOr(q, "layers", 24), IntOr(q, "heads", 14),
-                    IntOr(q, "kv_heads", 2), FloatOr(q, "rms_norm_eps", 1e-6f), FloatOr(q, "rope_theta", 1e6f));
+                QueryHyperParameters(md, a, Int(q, "dim"), q.Int("intermediate_size", 4864), q.Int("layers", 24), q.Int("heads", 14),
+                    q.Int("kv_heads", 2), (float)q.Double("rms_norm_eps", 1e-6f), (float)q.Double("rope_theta", 1e6f));
             }
             else
             {
                 var clip = width.GetProperty("clip-l-14-224");
                 int clipWidth = Int(clip, "width");
-                ClipHyperParameters(md, a, clipWidth, IntOr(clip, "intermediate_size", 4 * clipWidth), Int(clip, "layers"), Int(clip, "heads"),
-                    IntOr(clip, "image_size", 224), IntOr(clip, "patch_size", 14), 1e-5f, "quick_gelu");
+                ClipHyperParameters(md, a, clipWidth, clip.Int("intermediate_size", 4 * clipWidth), Int(clip, "layers"), Int(clip, "heads"),
+                    clip.Int("image_size", 224), clip.Int("patch_size", 14), 1e-5f, "quick_gelu");
             }
         }
 
@@ -191,8 +193,8 @@ internal static partial class DeepseekOcrVisionHfMapping
         md[a + "patch_size"] = samPatch;
         md[a + "out_hidden_size"] = textHiddenSize;
         md[a + "image_token"] = "<image>";
-        md[a + "image_mean"] = new[] { 0.5f, 0.5f, 0.5f };
-        md[a + "image_std"] = new[] { 0.5f, 0.5f, 0.5f };
+        md[a + "image_mean"] = ImageNormalization.Half;
+        md[a + "image_std"] = ImageNormalization.Half;
         bool unlimited = c.ModelType == "unlimited_ocr";
         md[s + "global_size"] = 1024;
         md[s + "tile_size"] = queries ? 768 : 640;
@@ -277,7 +279,7 @@ internal static partial class DeepseekOcrVisionHfMapping
     }
 
     private static float RopeTheta(JsonElement e, float d)
-        => e.TryGetProperty("rope_parameters", out var r) && r.ValueKind == JsonValueKind.Object ? FloatOr(r, "rope_theta", d) : FloatOr(e, "rope_theta", d);
+        => e.TryGetProperty("rope_parameters", out var r) && r.ValueKind == JsonValueKind.Object ? (float)r.Double("rope_theta", d) : (float)e.Double("rope_theta", d);
 
     private static void ClipHyperParameters(IDictionary<string, object> md, string a, int width, int ffn, int layers, int heads, int image, int patch, float eps, string act)
     {
@@ -335,20 +337,14 @@ internal static partial class DeepseekOcrVisionHfMapping
 
         foreach (var key in new[] { "image_mean", "image_std" })
         {
-            if (r.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array)
+            if (r.FloatsOrNull(key) is { } values)
             {
-                md[a + key] = v.EnumerateArray().Select(x => (float)x.GetDouble()).ToArray();
+                md[a + key] = values;
             }
         }
     }
 
-    private static int Int(JsonElement e, string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32()
-        : throw new InvalidDataException($"config.json vision_config: '{k}' is missing.");
+    private static int Int(JsonElement e, string k) => e.IntOrNull(k) ?? throw new InvalidDataException($"config.json vision_config: '{k}' is missing.");
 
-    private static int IntOr(JsonElement e, string k, int d) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : d;
-
-    private static float FloatOr(JsonElement e, string k, float d) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? (float)v.GetDouble() : d;
-
-    private static int[] Ints(JsonElement e, string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Array
-        ? [.. v.EnumerateArray().Select(x => x.GetInt32())] : [];
+    private static int[] Ints(JsonElement e, string k) => [.. e.ArrayOrEmpty(k).Select(x => x.GetInt32())];
 }

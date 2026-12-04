@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -34,8 +35,8 @@ internal sealed class ChronosBoltHfMapping : IHfArchitectureMapping
             yield break;
         }
 
-        int size = Int(chronos, "input_patch_size", 16);
-        if (Int(chronos, "input_patch_stride", size) != size)
+        int size = chronos.Int("input_patch_size", 16);
+        if (chronos.Int("input_patch_stride", size) != size)
         {
             yield return "chronos_bolt: overlapping patches (input_patch_stride != input_patch_size) are not supported.";
         }
@@ -60,9 +61,9 @@ internal sealed class ChronosBoltHfMapping : IHfArchitectureMapping
         float[] quantiles = chronos.TryGetProperty("quantiles", out var q) && q.ValueKind == JsonValueKind.Array
             ? [.. q.EnumerateArray().Select(x => (float)x.GetDouble())]
             : [0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f];
-        result[a + "context_length"] = Int(chronos, "context_length", 2048);
-        result[a + "prediction_length"] = Int(chronos, "prediction_length", 64);
-        result[a + "patch_size"] = Int(chronos, "input_patch_size", 16);
+        result[a + "context_length"] = chronos.Int("context_length", 2048);
+        result[a + "prediction_length"] = chronos.Int("prediction_length", 64);
+        result[a + "patch_size"] = chronos.Int("input_patch_size", 16);
         result[a + "quantiles"] = string.Join(',', quantiles.Select(x => x.ToString(CultureInfo.InvariantCulture)));
         result[a + "register_token"] = !chronos.TryGetProperty("use_reg_token", out var reg) || reg.ValueKind != JsonValueKind.False;
         result[a + "patch.activation"] = (c.GetString("dense_act_fn") ?? "relu") switch
@@ -102,7 +103,4 @@ internal sealed class ChronosBoltHfMapping : IHfArchitectureMapping
     }
 
     private static JsonElement? Chronos(HfConfig c) => c.Get("chronos_config") is { ValueKind: JsonValueKind.Object } v ? v : null;
-
-    private static int Int(JsonElement e, string key, int fallback)
-        => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
 }

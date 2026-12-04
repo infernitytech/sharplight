@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -108,11 +110,12 @@ internal sealed class Gemma4AssistantHfMapping : IHfArchitectureMapping
         int perCentroid = vocab / centroids;
         return WeightInfo.Derived("centroid_of_token", DataType.I32, new Shape(vocab), () =>
         {
-            var raw = ordering.ReadAll();
+            using var pooled = ordering.ReadPooled();
+            ReadOnlySpan<byte> raw = pooled.Span;
             var bytes = new byte[vocab * 4];
             for (int i = 0; i < vocab; i++)
             {
-                long token = ordering.Type == DataType.I64 ? BitConverter.ToInt64(raw, i * 8) : BitConverter.ToInt32(raw, i * 4);
+                long token = ordering.Type == DataType.I64 ? BinaryPrimitives.ReadInt64LittleEndian(raw[(i * 8)..]) : BinaryPrimitives.ReadInt32LittleEndian(raw[(i * 4)..]);
                 BitConverter.TryWriteBytes(bytes.AsSpan(checked((int)token) * 4, 4), i / perCentroid);
             }
 

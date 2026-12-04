@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -34,8 +35,8 @@ internal sealed partial class Chronos2HfMapping : IHfArchitectureMapping
             yield break;
         }
 
-        int size = Int(chronos, "input_patch_size", 16);
-        if (Int(chronos, "input_patch_stride", size) != size || Int(chronos, "output_patch_size", size) != size)
+        int size = chronos.Int("input_patch_size", 16);
+        if (chronos.Int("input_patch_stride", size) != size || chronos.Int("output_patch_size", size) != size)
         {
             yield return "chronos2: overlapping patches or an output patch size other than the input patch size are not supported.";
         }
@@ -52,7 +53,7 @@ internal sealed partial class Chronos2HfMapping : IHfArchitectureMapping
         var chronos = Chronos(c) ?? throw new NotSupportedException("chronos2: config.json has no chronos_config.");
         string a = Architecture + ".";
         int hidden = c.GetInt("d_model") ?? 512;
-        int context = Int(chronos, "context_length", 8192);
+        int context = chronos.Int("context_length", 8192);
         float[] quantiles = chronos.TryGetProperty("quantiles", out var q) && q.ValueKind == JsonValueKind.Array
             ? [.. q.EnumerateArray().Select(x => (float)x.GetDouble())]
             : throw new NotSupportedException("chronos2: chronos_config has no quantiles.");
@@ -75,12 +76,12 @@ internal sealed partial class Chronos2HfMapping : IHfArchitectureMapping
             [a + "rope.base"] = (float)(c.GetDouble("rope_theta") ?? 10000.0),
             [a + "mlp.activation"] = activation,
             [a + "context_length"] = context,
-            [a + "patch_size"] = Int(chronos, "input_patch_size", 16),
-            [a + "max_output_patches"] = Int(chronos, "max_output_patches", 1),
+            [a + "patch_size"] = chronos.Int("input_patch_size", 16),
+            [a + "max_output_patches"] = chronos.Int("max_output_patches", 1),
             [a + "quantiles"] = string.Join(',', quantiles.Select(x => x.ToString(CultureInfo.InvariantCulture))),
-            [a + "register_token"] = Bool(chronos, "use_reg_token", false),
-            [a + "time_encoding_scale"] = Int(chronos, "time_encoding_scale", context),
-            [a + "arcsinh"] = Bool(chronos, "use_arcsinh", false),
+            [a + "register_token"] = chronos.Bool("use_reg_token", false),
+            [a + "time_encoding_scale"] = chronos.Int("time_encoding_scale", context),
+            [a + "arcsinh"] = chronos.Bool("use_arcsinh", false),
         };
     }
 
@@ -138,10 +139,4 @@ internal sealed partial class Chronos2HfMapping : IHfArchitectureMapping
     private static partial Regex Projection();
 
     private static JsonElement? Chronos(HfConfig c) => c.Get("chronos_config") is { ValueKind: JsonValueKind.Object } v ? v : null;
-
-    private static int Int(JsonElement e, string key, int fallback)
-        => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
-
-    private static bool Bool(JsonElement e, string key, bool fallback)
-        => e.TryGetProperty(key, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.ValueKind == JsonValueKind.True : fallback;
 }

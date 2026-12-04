@@ -159,7 +159,7 @@ internal sealed class OuteTtsSynthesizer : ISpeechSynthesizer
         var frames = new float[valid.Length * _nFft];
         _codec.GetOutput<float>(WavTokenizerGraph.FramesOutput, frames);
         var samples = OverlapAdd.Synthesize(frames, valid.Length, _nFft, _hop, Window.Hann(_nFft), (_nFft - _hop) / 2);
-        return new AudioBuffer(samples, SampleRate);
+        return AudioBuffer.CopyOf(samples, SampleRate, 1, _model.BufferPool);
     }
 
     private OuteTtsVoice LoadVoice(string name)

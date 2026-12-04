@@ -48,8 +48,7 @@ internal static partial class Sd3ControlNetCheckpoint
         JsonElement? config = null;
         if (File.Exists(configPath))
         {
-            using var document = JsonDocument.Parse(File.ReadAllBytes(configPath));
-            config = document.RootElement.Clone();
+            config = JsonValues.ReadFile(configPath);
         }
 
         var transformer = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);

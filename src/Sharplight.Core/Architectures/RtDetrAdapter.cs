@@ -18,7 +18,7 @@ namespace Sharplight.Architectures;
 /// <c>aifi.mlp.activation</c>, <c>decoder.layer_count</c>, <c>decoder.ffn_hidden_size</c>, <c>decoder.mlp.activation</c>, <c>decoder.point_count</c>,
 /// <c>mlp.activation</c> (convolution blocks), <c>query_count</c>, <c>image_size</c>, <c>level_count</c> (3), <c>strides</c> ("8,16,32"),
 /// <c>backbone.depths</c>, <c>hybrid.block_count</c> (3), <c>norm_eps</c>. Weights are listed on <c>RtDetrHfMapping</c> (the names it produces);
-/// every convolution carries a folded batch norm.
+/// every convolution carries its batch norm (<see cref="ConvNormalization"/>).
 /// </remarks>
 internal sealed class RtDetrAdapter : IModelAdapter
 {

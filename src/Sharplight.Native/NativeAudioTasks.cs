@@ -72,28 +72,54 @@ internal static unsafe class NativeAudioTasks
             while (stream.MoveNextAsync().AsTask().GetAwaiter().GetResult())
             {
                 var update = stream.Current;
-                if (update.Preview is { FrameCount: > 0 } preview && onAudio != null)
+                bool kept = false;
+                try
                 {
-                    SendAudio(onAudio, userData, preview, previewMs);
-                    previewMs += preview.Duration.TotalMilliseconds;
-                }
+                    if (update.Preview is { FrameCount: > 0 } preview && onAudio != null)
+                    {
+                        SendAudio(onAudio, userData, preview, previewMs);
+                        previewMs += preview.Duration.TotalMilliseconds;
+                    }
 
-                if (onProgress != null)
+                    if (onProgress != null)
+                    {
+                        double fraction = update.TotalSteps > 0 ? Math.Clamp((double)update.Step / update.TotalSteps, 0, 1) : 0;
+                        SendProgress(onProgress, userData, update.Step, update.TotalSteps, fraction, started);
+                    }
+
+                    if (update.Result is { } final)
+                    {
+                        // The result goes to the caller (who disposes it); the rest of the update is ours.
+                        result?.Dispose();
+                        result = final;
+                        kept = true;
+                    }
+                }
+                finally
                 {
-                    double fraction = update.TotalSteps > 0 ? Math.Clamp((double)update.Step / update.TotalSteps, 0, 1) : 0;
-                    SendProgress(onProgress, userData, update.Step, update.TotalSteps, fraction, started);
+                    if (kept)
+                    {
+                        update.Preview?.Dispose();
+                    }
+                    else
+                    {
+                        update.Dispose();
+                    }
                 }
-
-                result = update.Result ?? result;
             }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            return result ?? throw new InvalidOperationException("The generation ended without a result.");
+        }
+        catch
+        {
+            result?.Dispose();
+            throw;
         }
         finally
         {
             stream.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        return result ?? throw new InvalidOperationException("The generation ended without a result.");
     }
 
     private static void SendProgress(delegate* unmanaged[Cdecl]<void*, NativeAudioProgress*, void> onProgress, void* userData, long step, long total,

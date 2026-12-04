@@ -73,10 +73,10 @@ internal static class Sd3Folder
             var t5 = FluxSource.AddT5Folder(Path.Combine(path, "text_encoder_3"), Path.Combine(path, "tokenizer_3"), weights, resources, torch, Sd3Source.T5Prefix);
             string schedulerPath = Path.Combine(path, "scheduler", "scheduler_config.json");
             var config = Sd3Config.FromWeights(weights.Weights)
-                .WithDiffusers(File.Exists(schedulerPath) ? File.ReadAllText(schedulerPath) : null, ReadJson(path, "transformer"));
-            var vae = VaeConfig.FromDiffusers(ReadJson(path, "vae"), []);
-            var clip = ClipTextConfig.FromTransformers(ReadJson(path, "text_encoder"));
-            var clip2 = ClipTextConfig.FromTransformers(ReadJson(path, "text_encoder_2"));
+                .WithDiffusers(File.Exists(schedulerPath) ? File.ReadAllText(schedulerPath) : null, ComponentFolder.ReadConfig(path, "transformer"));
+            var vae = VaeConfig.FromDiffusers(ComponentFolder.ReadConfig(path, "vae"), []);
+            var clip = ClipTextConfig.FromTransformers(ComponentFolder.ReadConfig(path, "text_encoder"));
+            var clip2 = ClipTextConfig.FromTransformers(ComponentFolder.ReadConfig(path, "text_encoder_2"));
             var vocabulary = ClipVocabulary.FromFolder(Path.Combine(path, "tokenizer"));
             string displayName = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
             string secondTokenizer = Path.Combine(path, "tokenizer_2");
@@ -93,11 +93,5 @@ internal static class Sd3Folder
 
             throw;
         }
-    }
-
-    private static JsonElement ReadJson(string root, string component)
-    {
-        using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, component, "config.json")));
-        return document.RootElement.Clone();
     }
 }

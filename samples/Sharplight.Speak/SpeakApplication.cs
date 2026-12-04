@@ -60,12 +60,14 @@ internal static class SpeakApplication
         };
         stopwatch.Restart();
         AudioBuffer audio;
+        SpeechSynthesisResult? whole = null;
         if (settings.Stream)
         {
             var segments = new List<float>();
             TimeSpan? first = null;
             await foreach (var segment in synthesizer.SynthesizeStreamingAsync(settings.Text, options, cancellationToken))
             {
+                using var owned = segment;
                 first ??= stopwatch.Elapsed;
                 segments.AddRange(segment.Samples.Span);
             }
@@ -75,9 +77,11 @@ internal static class SpeakApplication
         }
         else
         {
-            audio = (await synthesizer.SynthesizeAsync(settings.Text, options, cancellationToken)).Audio;
+            whole = await synthesizer.SynthesizeAsync(settings.Text, options, cancellationToken);
+            audio = whole.Audio;
         }
 
+        using var result = whole;
         double seconds = stopwatch.Elapsed.TotalSeconds;
         container.GetRequiredService<IAudioFileEncoder>().Save(audio, settings.OutputPath);
         Console.WriteLine($"Wrote {settings.OutputPath}: {audio.Duration.TotalSeconds:F2} s of audio in {seconds:F2} s (real-time factor {seconds / Math.Max(1e-9, audio.Duration.TotalSeconds):F2}).");

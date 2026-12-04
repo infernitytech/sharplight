@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Options;
 using Sharplight.Import.PyTorch;
 using Sharplight.Import.Chatterbox;
 
@@ -15,10 +14,6 @@ public static class ChatterboxServiceCollectionExtensions
         /// </summary>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddChatterboxImporter()
-        {
-            ArgumentNullException.ThrowIfNull(services);
-            services.AddOptions<TorchCheckpointOptions>();
-            return services.AddModelImporter(provider => new ChatterboxImporter(provider.GetRequiredService<IOptions<TorchCheckpointOptions>>().Value));
-        }
+            => services.AddTorchModelImporter(torch => new ChatterboxImporter(torch));
     }
 }

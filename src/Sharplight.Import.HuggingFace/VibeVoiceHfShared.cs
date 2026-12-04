@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -179,7 +180,7 @@ internal static partial class VibeVoiceHfShared
     /// <param name="name">The tensor's name.</param>
     public static string? CanonicalName(string name)
     {
-        string n = name.StartsWith("model.", StringComparison.Ordinal) ? name["model.".Length..] : name;
+        string n = HfNames.StripPrefix(name);
         if (n == "speech_scaling_factor" || n == "latent_scaling_factor")
         {
             return "vibevoice.latent_scale";
@@ -225,7 +226,7 @@ internal static partial class VibeVoiceHfShared
     /// <param name="name">The tensor's name.</param>
     public static string? LanguageName(string name)
     {
-        string n = name.StartsWith("model.", StringComparison.Ordinal) ? name["model.".Length..] : name;
+        string n = HfNames.StripPrefix(name);
         if (n == "lm_head.weight")
         {
             return "lm_head.weight";

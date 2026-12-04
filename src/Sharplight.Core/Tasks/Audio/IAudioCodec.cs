@@ -37,6 +37,7 @@ public interface IAudioCodec : ITaskClient
     /// <param name="audio">The audio.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Stops encoding between segments.</param>
+    /// <returns>The codes; they own pooled memory, the caller disposes them.</returns>
     public Task<CodecCodes> EncodeAsync(AudioBuffer audio, AudioCodecOptions? options = null, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -45,5 +46,6 @@ public interface IAudioCodec : ITaskClient
     /// </summary>
     /// <param name="codes">The codes.</param>
     /// <param name="cancellationToken">Stops decoding between segments.</param>
+    /// <returns>The audio; it owns pooled memory, the caller disposes it. The codes are not disposed.</returns>
     public Task<AudioBuffer> DecodeAsync(CodecCodes codes, CancellationToken cancellationToken = default);
 }

@@ -18,12 +18,29 @@ internal static unsafe class NativeSpeechSynthesis
     {
         if (onAudio == null)
         {
-            var whole = synthesizer.SynthesizeAsync(text, options, cancellationToken).GetAwaiter().GetResult();
+            using var whole = synthesizer.SynthesizeAsync(text, options, cancellationToken).GetAwaiter().GetResult();
             return NativeTaskResults.Speech([whole.Audio], whole.Audio.SampleRate, whole.Audio.Channels, whole.Voice, Stopwatch.GetElapsedTime(started),
                 output);
         }
 
         var pieces = new List<AudioBuffer>();
+        try
+        {
+            return Stream(synthesizer, text, options, onAudio, userData, started, output, pieces, cancellationToken);
+        }
+        finally
+        {
+            foreach (var piece in pieces)
+            {
+                piece.Dispose();
+            }
+        }
+    }
+
+    private static NativeSpeechResult* Stream(ISpeechSynthesizer synthesizer, string text, SpeechSynthesisOptions options,
+        delegate* unmanaged[Cdecl]<void*, NativeAudioChunk*, void> onAudio, void* userData, long started, NativeOutput output, List<AudioBuffer> pieces,
+        CancellationToken cancellationToken)
+    {
         double startMs = 0;
         var stream = synthesizer.SynthesizeStreamingAsync(text, options, cancellationToken).GetAsyncEnumerator(cancellationToken);
         try
@@ -33,15 +50,26 @@ internal static unsafe class NativeSpeechSynthesis
                 var piece = stream.Current;
                 if (piece.FrameCount == 0)
                 {
+                    piece.Dispose();
                     continue;
                 }
 
                 // The result is in the rate and channels of the first piece; a later piece that differs is converted (rare).
-                pieces.Add(pieces.Count == 0 || (piece.SampleRate == pieces[0].SampleRate && piece.Channels == pieces[0].Channels)
-                    ? piece
-                    : piece.ConvertTo(pieces[0].SampleRate, pieces[0].Channels));
-                Send(onAudio, userData, piece, startMs);
-                startMs += piece.Duration.TotalMilliseconds;
+                bool keep = pieces.Count == 0 || (piece.SampleRate == pieces[0].SampleRate && piece.Channels == pieces[0].Channels);
+                try
+                {
+                    pieces.Add(keep ? piece : piece.ConvertTo(pieces[0].SampleRate, pieces[0].Channels));
+                    Send(onAudio, userData, piece, startMs);
+                    startMs += piece.Duration.TotalMilliseconds;
+                }
+                finally
+                {
+                    // A converted piece is kept as its copy; the original goes back to the pool once the host has seen it.
+                    if (!keep)
+                    {
+                        piece.Dispose();
+                    }
+                }
             }
         }
         finally

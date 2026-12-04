@@ -486,13 +486,15 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
             {
                 var chunk = buffer.GetRange(0, ChunkTokens + _lookahead).ToArray();
                 buffer.RemoveRange(0, ChunkTokens);
-                yield return new AudioBuffer(await RunChunkAsync(stream, chunk, false, cancellationToken).ConfigureAwait(false), SampleRate);
+                var audio = await RunChunkAsync(stream, chunk, false, cancellationToken).ConfigureAwait(false);
+                yield return AudioBuffer.CopyOf(audio, SampleRate, 1, _model.BufferPool);
             }
         }
 
         if (buffer.Count > 0)
         {
-            yield return new AudioBuffer(await RunChunkAsync(stream, [.. buffer], true, cancellationToken).ConfigureAwait(false), SampleRate);
+            var audio = await RunChunkAsync(stream, [.. buffer], true, cancellationToken).ConfigureAwait(false);
+            yield return AudioBuffer.CopyOf(audio, SampleRate, 1, _model.BufferPool);
         }
     }
 
@@ -509,7 +511,7 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudi
             return new AudioBuffer(Array.Empty<float>(), SampleRate);
         }
 
-        return new AudioBuffer(DecodeChunk(OpenStream(voice), tokens, true, cancellationToken: cancellationToken), SampleRate);
+        return AudioBuffer.CopyOf(DecodeChunk(OpenStream(voice), tokens, true, cancellationToken: cancellationToken), SampleRate, 1, _model.BufferPool);
     }
 
     /// <summary>Starts a stream at a voice's prompt cache (<see cref="DecodeChunk"/>).</summary>

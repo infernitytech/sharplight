@@ -1,3 +1,4 @@
+using System.Buffers;
 using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Runtime;
@@ -80,10 +81,37 @@ internal sealed class GraphLogMelSpectrogram : IAudioFeatureExtractor, IDisposab
     }
 
     /// <inheritdoc/>
+    /// <remarks>The padded signal is rented from <see cref="ArrayPool{T}.Shared"/> and returned before it returns.</remarks>
     public AudioFeatures Extract(ReadOnlySpan<float> samples)
     {
-        double[] signal = _settings.PaddedSignal(samples);
-        int frames = _settings.FrameCount(signal.Length);
+        int length = _settings.PaddedLength(samples.Length);
+        double[] signal = ArrayPool<double>.Shared.Rent(length);
+        try
+        {
+            _settings.PadSignal(samples, signal.AsSpan(0, length));
+            return ExtractPadded(signal, length);
+        }
+        finally
+        {
+            ArrayPool<double>.Shared.Return(signal);
+        }
+    }
+
+    /// <summary>Releases the compiled graph.</summary>
+    public void Dispose()
+    {
+        lock (_lock)
+        {
+            _disposed = true;
+            _compiled?.Dispose();
+            _compiled = null;
+        }
+    }
+
+    // The features of a padded signal (the first length values of the rented signal), in graph passes of FramesPerPass frames.
+    private AudioFeatures ExtractPadded(double[] signal, int length)
+    {
+        int frames = _settings.FrameCount(length);
         int channels = Channels;
         int hop = HopLength;
         var values = new float[channels * frames];
@@ -97,7 +125,7 @@ internal sealed class GraphLogMelSpectrogram : IAudioFeatureExtractor, IDisposab
             for (int first = 0; first < frames; first += FramesPerPass)
             {
                 long start = (long)first * hop;
-                int available = (int)Math.Clamp(signal.Length - start, 0, _input.Length);
+                int available = (int)Math.Clamp(length - start, 0, _input.Length);
                 for (int i = 0; i < available; i++)
                 {
                     _input[i] = (float)signal[start + i];
@@ -123,16 +151,6 @@ internal sealed class GraphLogMelSpectrogram : IAudioFeatureExtractor, IDisposab
         return new AudioFeatures(values, channels, frames);
     }
 
-    /// <summary>Releases the compiled graph.</summary>
-    public void Dispose()
-    {
-        lock (_lock)
-        {
-            _disposed = true;
-            _compiled?.Dispose();
-            _compiled = null;
-        }
-    }
 
     /// <summary>
     /// The graph of one pass: input <c>signal</c> f32 [<see cref="FramesPerPass"/> + k − 1, hop], output <c>mel</c> f32

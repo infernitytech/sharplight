@@ -17,8 +17,6 @@ internal sealed partial class OnnxTranslator
     private readonly Dictionary<string, TranslatedTensor> _env = new(StringComparer.Ordinal);
     private Dictionary<(OnnxConst, string), Value> _constValues = new();
     private readonly HashSet<string> _usedNames = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<OnnxNode>> _consumers = new(StringComparer.Ordinal);
-    private readonly HashSet<OnnxNode> _skip = [];
     private readonly Dictionary<OnnxNode, IReadOnlyList<string>> _reads = [];
     private readonly HashSet<string> _graphOutputs;
     private readonly Dictionary<string, OnnxOutputLayout> _outputLayouts = new(StringComparer.Ordinal);
@@ -65,10 +63,7 @@ internal sealed partial class OnnxTranslator
 
         foreach (var node in live)
         {
-            if (!_skip.Contains(node))
-            {
-                TranslateNode(node);
-            }
+            TranslateNode(node);
         }
 
         foreach (var output in _graph.Outputs)
@@ -98,7 +93,7 @@ internal sealed partial class OnnxTranslator
         return names;
     }
 
-    /// <summary>Records which live nodes read each value (used for pattern fusions such as Conv + BatchNormalization and to detect unsupported optional outputs).</summary>
+    /// <summary>Records which values live nodes read (to detect unsupported optional outputs).</summary>
     private void IndexConsumers(List<OnnxNode> live)
     {
         foreach (var node in live)
@@ -111,13 +106,6 @@ internal sealed partial class OnnxTranslator
                 }
 
                 _usedNames.Add(input);
-                if (!_consumers.TryGetValue(input, out var consumers))
-                {
-                    consumers = [];
-                    _consumers[input] = consumers;
-                }
-
-                consumers.Add(node);
             }
         }
     }

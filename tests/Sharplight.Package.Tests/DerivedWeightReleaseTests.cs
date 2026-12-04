@@ -59,7 +59,7 @@ public class DerivedWeightReleaseTests
             using var file = new PackageFile(path);
             foreach (var (name, size) in new[] { ("w", 128), ("s", 256) })
             {
-                Assert.Equal(Enumerable.Range(0, size).Select(i => (byte)(i % 128)), file.Definition.Weights[name].ReadAll());
+                Assert.Equal(Enumerable.Range(0, size).Select(i => (byte)(i % 128)), file.Definition.Weights[name].ReadArray());
             }
         }
         finally

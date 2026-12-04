@@ -89,7 +89,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (~/models/tts/qwen3-tts-gguf customvoice + its mmproj) on `SHARPLIGHT_SMOKE_TASK_DEVICE`. canary-* GGUFs need a language since #1462 and fail
   the speech smoke step (it passes none); use whisper-tiny there (as CI does).
   Buffers (#1518, c-api.md "Output buffers"): large result arrays are reserved with `NativeBlock.ReserveOutput` (the host's
-  `sharplight_output_allocator` when the options carry one, else the block); per-call recording copies come from `NativeBuffers.Pool`
+  `sharplight_output_allocator` when the options carry one, else the block); a writer that lets the engine fill a reserved part
+  (`NativeTaskResults.EmbeddingInto`, #1531) wraps it in `NativeMemoryManager<T>` and calls `NativeBlock.Free` when the engine throws; per-call recording copies come from `NativeBuffers.Pool`
   (`NativeRecording`, disposed by the export). In-process tests of writers and exports: `tests/Sharplight.Native.Tests` (exports are callable
   through `&Exports.X` function pointers; a stale model handle fails after the arguments are read).
   Text / retrieval tasks (#1490): `Exports.TextTasks.cs` + `NativeTextTaskResults` (entity offsets are converted from UTF-16 to UTF-8 byte

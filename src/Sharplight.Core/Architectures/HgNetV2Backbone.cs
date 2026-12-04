@@ -3,7 +3,7 @@ using Sharplight.Graph;
 namespace Sharplight.Architectures;
 
 /// <summary>
-/// HGNetV2 backbones over [1, C, H, W] with batch normalization folded into every convolution (<c>.weight</c> and <c>.bias</c>): the stem
+/// HGNetV2 backbones over [1, C, H, W] with batch normalization after every convolution (<see cref="ConvNormalization"/>): the stem
 /// <c>{prefix}stem.{stem1,stem2a,stem2b,stem3,stem4}</c> (2x2 convolutions on bottom/right padded maps, a 2x2 stride-1 max pool of the first, channel concatenation),
 /// and per stage s, block b: <c>{prefix}stages.{s}.down</c> (depthwise stride 2, no activation), <c>{prefix}stages.{s}.{b}.layers.{l}</c> (a convolution, or for light layers
 /// <c>.conv1</c> 1x1 without activation and <c>.conv2</c> depthwise) and <c>{prefix}stages.{s}.{b}.agg.{0,1}</c> (1x1 squeeze and excitation of the concatenated layer outputs,
@@ -87,11 +87,11 @@ internal static class HgNetV2Backbone
     private static Value PadEnd(GraphBuilder b, Value x)
         => b.Emit1("Pad", [x], Attributes.From(("pads", new long[] { 0, 0, 0, 0, 0, 0, 1, 1 }), ("mode", "constant"), ("value", 0f)));
 
-    // A convolution with a folded bias; the padding is (kernel - 1) / 2 as in the reference.
+    // A convolution with its batch normalization (ConvNormalization); the padding is (kernel - 1) / 2 as in the reference.
     private static Value Conv(GraphBuilder b, Value x, string name, (int H, int W) stride, int kernel, int groups, bool relu)
     {
         int pad = (kernel - 1) / 2;
-        var y = b.Emit1("Conv", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")],
+        var y = ConvNormalization.Conv(b, x, name,
             Attributes.From(("strides", new long[] { stride.H, stride.W }), ("pads", new long[] { pad, pad, pad, pad }), ("groups", (long)groups)));
         return relu ? b.Unary("Relu", y) : y;
     }

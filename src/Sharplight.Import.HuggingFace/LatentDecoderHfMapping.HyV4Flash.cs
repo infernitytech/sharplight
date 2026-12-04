@@ -330,7 +330,8 @@ internal sealed partial class LatentDecoderHfMapping
     // vocabulary size (its largest id + 1).
     private static (int[] Map, long Compressed) EngramTokenMap(WeightInfo lookup, int vocab)
     {
-        var bytes = lookup.ReadAll();
+        using var pooled = lookup.ReadPooled();
+        var bytes = pooled.Span;
         long[] table = lookup.Type == DataType.I64 ? MemoryMarshal.Cast<byte, long>(bytes).ToArray()
             : lookup.Type == DataType.I32 ? [.. MemoryMarshal.Cast<byte, int>(bytes).ToArray().Select(v => (long)v)]
             : throw new InvalidDataException($"hy_v4_flash: engram lookup_table has type {lookup.Type} (i64 or i32).");

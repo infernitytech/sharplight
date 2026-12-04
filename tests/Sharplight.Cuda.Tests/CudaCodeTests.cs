@@ -1269,6 +1269,37 @@ public sealed class CudaCodeTests
     }
 
     [Theory]
+    [InlineData(64, 0, true)]
+    [InlineData(128, 0, false)]
+    [InlineData(256, 100, true)]
+    [InlineData(512, 0, false)]
+    [InlineData(128, 0, false, "f8e4m3_b32")]
+    public void NativeAttentionHalfPvSumsMatchF32Sums(int headSize, int window, bool sinks, string kvType = "f16")
+    {
+        var kv = DataType.Get(kvType);
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeAttention), "The GPU has no hand-written flash attention (compute capability below 8.0).");
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.HalfRateF32Accumulation), "The GPU runs f32-accumulating MMAs at full rate (no FN_PV16).");
+
+        // On GeForce cards attn_prefill_native.cu sums P · V in f16 chunks of 32 keys (FN_PV16, #1548); without the feature in f32. The two
+        // differ by the chunks' f16 rounding only: the f16-output class (docs/benchmarks/1548.md), far inside NativeAttentionMatchesTheCpu's bound.
+        var actual = RunCachedAttention(provider.OpenDevice(info), headSize, window, sinks, kv: kv);
+        var f32 = new DeviceOptions();
+        f32.DisabledFeatures.Add(DeviceFeatures.HalfRateF32Accumulation);
+        var reference = RunCachedAttention(provider.OpenDevice(info, f32), headSize, window, sinks, kv: kv);
+        int differ = 0;
+        for (int i = 0; i < reference.Length; i++)
+        {
+            Assert.True(Math.Abs(reference[i] - actual[i]) <= 2e-3 + 2e-3 * Math.Abs(reference[i]), $"o[{i}]: {actual[i]} vs the f32 sums' {reference[i]}");
+            differ += actual[i] != reference[i] ? 1 : 0;
+        }
+
+        Assert.True(differ > 0, "The f16 chunks changed no output: FN_PV16 did not run.");
+    }
+
+    [Theory]
     [InlineData(false, 32, 2048)]
     [InlineData(true, 32, 2048)]
     [InlineData(false, 40, 2048)]

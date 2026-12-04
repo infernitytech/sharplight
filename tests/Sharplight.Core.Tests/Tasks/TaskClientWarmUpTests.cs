@@ -156,7 +156,8 @@ public class TaskClientWarmUpTests
 
         public Task<SpeechRecognitionResult> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
         {
-            Requests.Add(audio);
+            // The warm-up's silence is pooled and disposed after the call (#1513): keep a copy.
+            Requests.Add(audio.Detach());
             return Task.FromResult(new SpeechRecognitionResult("", null, [], audio.Duration));
         }
 

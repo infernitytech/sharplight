@@ -86,30 +86,25 @@ internal static unsafe class NativeGenerationResults
     }
 
     /// <summary>A <c>sharplight_mesh_result</c>, with the mesh as binary glTF when <paramref name="glb"/>.</summary>
-    public static NativeMeshResult* Mesh(Mesh3D mesh, long seed, bool glb, TimeSpan total)
+    public static NativeMeshResult* Mesh(Mesh3D mesh, long seed, bool glb, TimeSpan total, NativeOutput output)
     {
-        // The GLB is copied out of the stream's own buffer (#1518: no ToArray copy).
-        using var stream = glb ? new MemoryStream() : null;
-        ArraySegment<byte> file = default;
-        if (stream is not null)
-        {
-            MeshFiles.WriteGlb(mesh, stream);
-            stream.TryGetBuffer(out file);
-        }
-
-        var block = new NativeBlock();
+        // The GLB is laid out first (its size is known before it is written) and then written straight into the result or the host's memory
+        // (#1531: no MemoryStream, no intermediate arrays).
+        var file = glb ? MeshFiles.GlbLayout.Of(mesh) : null;
+        int glbSize = file?.Size ?? 0;
+        var block = new NativeBlock(output);
         int header = block.Reserve<NativeMeshResult>(1);
-        int positions = block.Reserve<float>(mesh.Positions.Length);
-        int normals = block.Reserve<float>(mesh.Normals.Length);
-        int indices = block.Reserve<int>(mesh.Indices.Length);
-        int colors = block.Reserve<byte>(mesh.Colors.Length);
-        int glbBytes = block.Reserve<byte>(file.Count);
+        int positions = block.ReserveOutput<float>(mesh.Positions.Length);
+        int normals = block.ReserveOutput<float>(mesh.Normals.Length);
+        int indices = block.ReserveOutput<int>(mesh.Indices.Length);
+        int colors = block.ReserveOutput<byte>(mesh.Colors.Length);
+        int glbBytes = block.ReserveOutput<byte>(glbSize);
         block.Allocate();
         Copy(mesh.Positions.Span, block.At<float>(positions));
         Copy(mesh.Normals.Span, block.At<float>(normals));
         Copy(mesh.Indices.Span, block.At<int>(indices));
         Copy(mesh.Colors.Span, block.At<byte>(colors));
-        Copy<byte>(file.AsSpan(), block.At<byte>(glbBytes));
+        file?.Write(new Span<byte>(block.At<byte>(glbBytes), glbSize));
         var result = block.At<NativeMeshResult>(header);
         *result = new NativeMeshResult
         {
@@ -124,7 +119,7 @@ internal static unsafe class NativeGenerationResults
             Colors = block.At<byte>(colors),
             Indices = block.At<int>(indices),
             Glb = block.At<byte>(glbBytes),
-            GlbSize = (nuint)file.Count,
+            GlbSize = (nuint)glbSize,
         };
         return result;
     }

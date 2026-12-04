@@ -18,7 +18,7 @@ namespace Sharplight.Shaders.Lowering;
 /// <param name="Fp8">True for a member on the hand-written FP8 GEMM's 128-row tiles (<c>gemm_fp8_tma.cu</c>): E4M3 activation rows and
 /// a grouped E4M3 weight instead of f16 ones.</param>
 /// <param name="UniformScales">FP8: the weight's 128-row groups share each block's scale.</param>
-/// <param name="Y16Min">FP8: the step rows from which the member stores its output as bf16 (#1300, <c>GemmOutputBf16MinRows</c>; 0: never).</param>
+/// <param name="Y16Min">The step rows from which the member stores its output as bf16 (FP8: #1300; f16: #1301; <c>GemmOutputBf16MinRows</c>; 0: never).</param>
 internal sealed record MultiGemmTallPart(TensorRef Activations, TensorRef Weight, TensorRef Output, TensorRef? Bias, long? RangeScales,
     Func<Bindings, long> Rows, long MinRows, long MaxRows, Func<Bindings, bool> Serves, KernelArg Tokens, bool Fp8 = false, bool UniformScales = false,
     long Y16Min = 0);

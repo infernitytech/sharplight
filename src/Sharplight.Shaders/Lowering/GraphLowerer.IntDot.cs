@@ -223,7 +223,8 @@ internal sealed partial class GraphLowerer
     /// (<see cref="NoteIntDotMultiPart"/>), and skips the bindings that launch serves.
     /// </summary>
     private void EmitIntDotMatvec(string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead, TensorRef[] weights, TensorRef y,
-        long n, long k, Func<Dictionary<string, string>, CompiledKernel> compile, TensorRef[]? epilogueArgs = null, long? yStride = null, Node? member = null)
+        long n, long k, Func<Dictionary<string, string>, CompiledKernel> compile, TensorRef[]? epilogueArgs = null, long? yStride = null, Node? member = null,
+        Value? output = null)
     {
         epilogueArgs ??= [];
         var group = member is not null && weights.Length == 1 && epilogueArgs.Length == 0 && rowsPerLead == 1 && _multiGemmOf.TryGetValue(member, out var g)
@@ -238,6 +239,8 @@ internal sealed partial class GraphLowerer
 
         int format = WeightFormat(w.Type)!.Value;
         long chunks = k / IntDotChunkValues(w.Type);
+        var (y8, y8Arrivals) = output is null ? (null, null) : IntDotQ8Copy(output, y, rowsPerLead, n, chunks, w.Type, weights.Length > 1,
+            minRows, epilogueArgs.Length == 0 && (yStride ?? n) == n);
         var variants = new List<KernelVariant>();
         foreach (int columns in s_intDotColumnBuckets)
         {
@@ -260,6 +263,16 @@ internal sealed partial class GraphLowerer
             if (IntDotMinRows(w.Type) == 1 && _opt.Target == ShaderTarget.SpirV)
             {
                 macros["MQ_FMA_CHAIN"] = "1";
+            }
+
+            if (y8 is not null)
+            {
+                // The single-row variant writes the q8_1 row of y; the others take the same parameters.
+                macros[columns == 1 ? "MQ_Y8" : "MQ_Y8_ARG"] = "1";
+                if (columns == 1)
+                {
+                    AddCrossWorkgroupMacros(macros);
+                }
             }
 
             AlignIntDotLoads(macros);
@@ -290,8 +303,75 @@ internal sealed partial class GraphLowerer
         }
 
         Emit($"{label} int-dot", nodes, variants,
-            [Pointer(quantized), .. weights.Select(Pointer), Pointer(y), .. epilogueArgs.Select(Pointer), TokenArg(x, rowsPerLead)],
-            [quantized, .. weights, .. epilogueArgs], [y]);
+            y8 is null
+                ? [Pointer(quantized), .. weights.Select(Pointer), Pointer(y), .. epilogueArgs.Select(Pointer), TokenArg(x, rowsPerLead)]
+                : [Pointer(quantized), .. weights.Select(Pointer), Pointer(y), Pointer(y8), Pointer(y8Arrivals!), .. epilogueArgs.Select(Pointer), TokenArg(x, rowsPerLead)],
+            [quantized, .. weights, .. epilogueArgs], y8 is null ? [y] : [y, y8, y8Arrivals!]);
+    }
+
+    /// <summary>
+    /// The q8_1 row of <paramref name="output"/> (its f32 rows <paramref name="y"/>, [.., <paramref name="n"/>]) for the int-dot matvec
+    /// about to be emitted to write at single rows (<c>MQ_Y8</c>, #1173), and the block arrival counters it uses; nulls when it does not
+    /// apply. It applies where an int-dot matvec reads the output as x at one row (it quantizes the other row counts into the same rows,
+    /// <see cref="ProducerQ8Copy"/>), the single-row variant makes one output value per workgroup (<paramref name="plainStore"/>: dense y,
+    /// no store epilogue) and workgroups can hand data to each other. Saves the reader's quantize_q8_1 launch and its barrier per
+    /// step: on Vulkan the down projection's input after the dual gate / up matvec.
+    /// </summary>
+    private (TensorRef? Copy, TensorRef? Arrivals) IntDotQ8Copy(Value output, TensorRef y, long rowsPerLead, long n, long chunks, DataType type,
+        bool dual, long minRows, bool plainStore)
+    {
+        if (!DiagnosticSwitches.IntDotQ8Copy || !_opt.CrossWorkgroupFences || !plainStore || rowsPerLead != 1 || minRows != 1 || n % 32 != 0
+            || !y.IsDense || y.Shape[^1] != n || !IntDotSingleRowReader(output, n))
+        {
+            return (null, null);
+        }
+
+        var layout = IntDotLayout(1, n, chunks, type, dual);
+        if (layout.Rows != 1 || layout.LanesPerRow != _opt.SubgroupSize)
+        {
+            return (null, null);
+        }
+
+        if (ProducerQ8Copy(output, y, rows => rows == 1) is not { } copy)
+        {
+            return (null, null);
+        }
+
+        long bytes = Math.Max(16, n / 32 * 4);
+        if (_mmvqY8Arrivals is null || _mmvqY8Arrivals.Bytes < bytes)
+        {
+            _mmvqY8Arrivals = NewBuffer(BufferKind.Weight, "const:mmvq-y8-arrivals", bytes, init: new byte[bytes]);
+        }
+
+        return (copy, new TensorRef(_mmvqY8Arrivals, 0, DataType.U32, [bytes / 4], [1], null));
+    }
+
+    /// <summary>
+    /// Arrival counters of the int-dot matvecs writing q8_1 rows (<see cref="IntDotQ8Copy"/>): zero when created, and every launch leaves
+    /// them zero. One buffer for all of them: the launches list it as an output, so they run one after another.
+    /// </summary>
+    private BufferDecl? _mmvqY8Arrivals;
+
+    /// <summary>True when a matmul of the segment reads <paramref name="value"/> (rows of <paramref name="k"/> values) as x on the int-dot matvec at one row.</summary>
+    private bool IntDotSingleRowReader(Value value, long k)
+    {
+        foreach (var node in _seg.Nodes)
+        {
+            if (node.Op.Name != "MatMul" || node.Inputs.Length < 2 || RootOf(node.Inputs[0]) != value || node.Inputs[1].Shape.Rank != 2
+                || node.Inputs[0].Shape[-1].IsSymbolic || node.Inputs[0].Shape[-1].Fixed != k)
+            {
+                continue;
+            }
+
+            var w = node.Inputs[1];
+            var type = _refs.TryGetValue(w, out var stored) ? stored.Type : w.Type;
+            if (type != DataType.F32 && UseIntDotMatvec(node, type, k) && IntDotFirstRow(type) == 1 && IntDotMaxRows(type, k, w.Shape.Dims[0].Fixed) >= 1)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
+using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -44,7 +46,7 @@ internal static unsafe class HfQuarkLayouts
                 continue;
             }
 
-            string dtype = HfPackedBits.String(spec, "dtype") ?? "";
+            string dtype = spec.StringOrNull("dtype") ?? "";
             if (dtype is not ("int4" or "uint4" or "int8" or "uint8"))
             {
                 continue;
@@ -57,7 +59,7 @@ internal static unsafe class HfQuarkLayouts
                 continue;
             }
 
-            string scheme = HfPackedBits.String(spec, "qscheme") ?? "per_tensor";
+            string scheme = spec.StringOrNull("qscheme") ?? "per_tensor";
             tensors.TryGetValue(stem + ".weight_zero_point", out var zeroPoint);
             consumed.UnionWith([name, scale.Name, .. zeroPoint is null ? Array.Empty<string>() : [zeroPoint.Name]]);
             layouts.Add(Build(stem, weight, scale, zeroPoint, scheme, bits, signed, nibble));

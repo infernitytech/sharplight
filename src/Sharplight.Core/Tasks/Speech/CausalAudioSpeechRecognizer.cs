@@ -135,7 +135,8 @@ internal sealed partial class CausalAudioSpeechRecognizer : ISpeechRecognizer
         {
             _encoder ??= await Task.Run(() => _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(false);
             _session ??= await Task.Run(() => _llm.CreateSession(WellKnown.DecodeMultimodalGraph), cancellationToken).ConfigureAwait(false);
-            var samples = audio.ConvertTo(SampleRate, 1).Samples;
+            using var mono = audio.ConvertTo(SampleRate, 1, _model.BufferPool);
+            var samples = mono.Samples;
             int step = _framesPerToken * _features.HopLength;
             int padding = (_leftPad + _rightPad) * step;
             int window = (_maxFrames * _features.HopLength) - padding;
@@ -144,7 +145,7 @@ internal sealed partial class CausalAudioSpeechRecognizer : ISpeechRecognizer
             {
                 int first = start;
                 int length = Math.Min(window, samples.Length - first);
-                var segment = await Task.Run(() => RecognizeWindow(samples.Span.Slice(first, length).ToArray(), first, options, cancellationToken), cancellationToken).ConfigureAwait(false);
+                var segment = await Task.Run(() => RecognizeWindow(samples.Slice(first, length), first, options, cancellationToken), cancellationToken).ConfigureAwait(false);
                 if (segment is not null)
                 {
                     yield return segment;
@@ -250,9 +251,9 @@ internal sealed partial class CausalAudioSpeechRecognizer : ISpeechRecognizer
         return embeddings;
     }
 
-    private TranscriptionSegment? RecognizeWindow(float[] samples, int firstSample, SpeechRecognitionOptions options, CancellationToken cancellationToken)
+    private TranscriptionSegment? RecognizeWindow(ReadOnlyMemory<float> samples, int firstSample, SpeechRecognitionOptions options, CancellationToken cancellationToken)
     {
-        var embeddings = Encode(samples, cancellationToken);
+        var embeddings = Encode(samples.Span, cancellationToken);
         int width = _model.Definition.Property(WellKnown.EmbeddingLength, 0);
         var decoder = new WindowDecoder(this, _session!, options.Sampling);
         for (int row = 0; row < embeddings.Length / width; row++)

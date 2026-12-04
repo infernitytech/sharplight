@@ -85,13 +85,13 @@ internal sealed class KokoroSynthesizer : ISpeechSynthesizer
     /// <inheritdoc/>
     public async Task<SpeechSynthesisResult> SynthesizeAsync(string text, SpeechSynthesisOptions? options = null, CancellationToken cancellationToken = default)
     {
-        var parts = new List<float>();
+        using var parts = new AudioParts();
         await foreach (var buffer in SynthesizeStreamingAsync(text, options, cancellationToken).ConfigureAwait(false))
         {
-            parts.AddRange(buffer.Samples.Span);
+            parts.Add(buffer);
         }
 
-        return new SpeechSynthesisResult(new AudioBuffer(parts.ToArray(), SampleRate), options?.Voice?.Name);
+        return new SpeechSynthesisResult(parts.ToBuffer(SampleRate, _model.BufferPool), options?.Voice?.Name);
     }
 
     /// <inheritdoc/>
@@ -139,7 +139,7 @@ internal sealed class KokoroSynthesizer : ISpeechSynthesizer
     public AudioBuffer SynthesizePhonemes(string phonemes, string? voice, float speed = 1f, int seed = 0, CancellationToken cancellationToken = default)
     {
         var run = Run(phonemes, voice, speed, seed, cancellationToken);
-        return new AudioBuffer(run.Samples, SampleRate);
+        return AudioBuffer.CopyOf(run.Samples, SampleRate, 1, _model.BufferPool);
     }
 
     /// <summary>One synthesis with its intermediate results (the symbols, rounded durations, F0 curve and samples).</summary>

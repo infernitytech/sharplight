@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -28,7 +29,7 @@ internal static unsafe class HfQuarkFloatWeights
     /// <exception cref="InvalidDataException">A weight's shape does not match its element format.</exception>
     public static IReadOnlyDictionary<string, SafetensorsTensor> Resolve(HfConfig config, IReadOnlyDictionary<string, SafetensorsTensor> tensors)
     {
-        if (!config.TryGetQuantization("quantization_config", out var settings) || HfPackedBits.String(settings, "quant_method") != "quark")
+        if (!config.TryGetQuantization("quantization_config", out var settings) || settings.StringOrNull("quant_method") != "quark")
         {
             return tensors;
         }
@@ -44,8 +45,8 @@ internal static unsafe class HfQuarkFloatWeights
             }
 
             string stem = name[..^".weight".Length];
-            string dtype = HfPackedBits.String(spec, "dtype") ?? "";
-            string element = dtype == "mx" ? HfPackedBits.String(spec, "mx_element_dtype") ?? "" : dtype;
+            string dtype = spec.StringOrNull("dtype") ?? "";
+            string element = dtype == "mx" ? spec.StringOrNull("mx_element_dtype") ?? "" : dtype;
             int mantissaBits = element switch { "fp6_e3m2" => 2, "fp6_e2m3" => 3, _ => 0 };
             bool embedded = dtype == "mx";
             if (!(mantissaBits != 0 || (embedded && element == "fp4")))

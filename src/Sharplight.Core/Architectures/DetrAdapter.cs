@@ -8,7 +8,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Architectures;
 
 /// <summary>
-/// DETR-style set-prediction object detectors (canonical arch <c>detr</c>): a ResNet backbone (<see cref="ResNetBackbone"/>, batch norm folded), a 1x1
+/// DETR-style set-prediction object detectors (canonical arch <c>detr</c>): a ResNet backbone (<see cref="ResNetBackbone"/>), a 1x1
 /// input projection, a transformer encoder (post-norm; pre-norm with final norms for Table Transformer, <c>pre_norm</c>) over the flattened last stage with sine position embeddings, a decoder with learned object queries,
 /// a class head and a three-layer box head. Builds <see cref="WellKnown.DetectGraph"/> for a fixed square input and describes the model as an
 /// <see cref="ModelKinds.ObjectDetection"/> model (softmax with a no-object class) for the Core detector client.

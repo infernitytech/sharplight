@@ -52,7 +52,7 @@ internal static class WanFolder
                 }
             }
 
-            var imageEncoder = HasWeights(path, "image_encoder") ? ReadJson(Path.Combine(path, "image_encoder", "config.json")) : (JsonElement?)null;
+            var imageEncoder = HasWeights(path, "image_encoder") ? ComponentFolder.ReadConfig(path, "image_encoder") : (JsonElement?)null;
             // Wan conditions on the penultimate hidden states: the layers before the last one.
             int imageLayers = imageEncoder is { } clip ? clip.Int("num_hidden_layers", 32) - 1 : 0;
             var weights = new CanonicalWeights();
@@ -84,8 +84,8 @@ internal static class WanFolder
                 : new Dictionary<string, object>();
             string schedulerPath = Path.Combine(path, "scheduler", "scheduler_config.json");
             string indexPath = Path.Combine(path, "model_index.json");
-            var config = WanConfig.FromDiffusers(ReadJson(Path.Combine(path, "transformer", "config.json")), ReadJson(Path.Combine(path, "vae", "config.json")),
-                File.Exists(schedulerPath) ? File.ReadAllText(schedulerPath) : null, File.Exists(indexPath) ? ReadJson(indexPath) : null);
+            var config = WanConfig.FromDiffusers(ComponentFolder.ReadConfig(path, "transformer"), ComponentFolder.ReadConfig(path, "vae"),
+                File.Exists(schedulerPath) ? File.ReadAllText(schedulerPath) : null, File.Exists(indexPath) ? JsonValues.ReadFile(indexPath) : null);
             var metadata = new Dictionary<string, object>(config.Metadata, StringComparer.Ordinal)
             {
                 [CanonicalKeys.Name] = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path))),
@@ -151,10 +151,4 @@ internal static class WanFolder
 
     private static bool HasWeights(string path, string component)
         => Directory.Exists(Path.Combine(path, component)) && Directory.EnumerateFiles(Path.Combine(path, component), "*.safetensors").Any();
-
-    private static JsonElement ReadJson(string file)
-    {
-        using var document = JsonDocument.Parse(File.ReadAllBytes(file));
-        return document.RootElement.Clone();
-    }
 }

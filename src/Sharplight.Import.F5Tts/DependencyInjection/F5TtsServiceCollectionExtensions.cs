@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Options;
 using Sharplight.Import.PyTorch;
 using Sharplight.Import.F5Tts;
 
@@ -17,9 +16,8 @@ public static class F5TtsServiceCollectionExtensions
         public IServiceCollection AddF5TtsImporter()
         {
             ArgumentNullException.ThrowIfNull(services);
-            services.AddOptions<TorchCheckpointOptions>();
             services.AddModelImporter<F5TtsImporter>();
-            return services.AddModelImporter(provider => new VocosImporter(provider.GetRequiredService<IOptions<TorchCheckpointOptions>>().Value));
+            return services.AddTorchModelImporter(torch => new VocosImporter(torch));
         }
     }
 }

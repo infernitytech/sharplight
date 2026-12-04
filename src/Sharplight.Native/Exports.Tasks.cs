@@ -70,6 +70,14 @@ internal static unsafe partial class Exports
                     throw NativeApiException.InvalidArgument($"options.dimensions {embedding.Dimensions} is more than the model's {embedder.Dimensions}.");
                 }
 
+                // Pooled models (one vector per text, its length known before the call) write straight into the result or the host's memory
+                // (#1531); per-token models (pooling "none") return rows of their own lengths and are copied.
+                if (embedder is TextEmbedderClient { OneVectorPerText: true } && inputs.Length > 0)
+                {
+                    return (nint)NativeTaskResults.EmbeddingInto(inputs.Length, embedding.Dimensions ?? embedder.Dimensions,
+                        memory => embedder.EmbedIntoAsync(inputs, memory, embedding, token).GetAwaiter().GetResult(), started, output);
+                }
+
                 using var embeddings = embedder.EmbedAsync(inputs, embedding, token).GetAwaiter().GetResult();
                 return (nint)NativeTaskResults.Embedding(embeddings, Stopwatch.GetElapsedTime(started), output);
             }));

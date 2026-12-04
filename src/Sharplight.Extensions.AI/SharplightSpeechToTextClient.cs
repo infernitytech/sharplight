@@ -32,7 +32,7 @@ public sealed class SharplightSpeechToTextClient : ISpeechToTextClient
     /// <inheritdoc/>
     public async Task<SpeechToTextResponse> GetTextAsync(Stream audioSpeechStream, SpeechToTextOptions? options = null, CancellationToken cancellationToken = default)
     {
-        var audio = ReadAudio(audioSpeechStream);
+        using var audio = ReadAudio(audioSpeechStream);
         var transcription = await _recognizer.TranscribeAsync(audio, ToRecognitionOptions(options), cancellationToken).ConfigureAwait(false);
         return new SpeechToTextResponse(transcription.Text)
         {
@@ -47,7 +47,7 @@ public sealed class SharplightSpeechToTextClient : ISpeechToTextClient
     public async IAsyncEnumerable<SpeechToTextResponseUpdate> GetStreamingTextAsync(Stream audioSpeechStream, SpeechToTextOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var audio = ReadAudio(audioSpeechStream);
+        using var audio = ReadAudio(audioSpeechStream);
         string? model = options?.ModelId ?? _metadata.DefaultModelId;
         await foreach (var segment in _recognizer.TranscribeStreamingAsync(audio, ToRecognitionOptions(options), cancellationToken).ConfigureAwait(false))
         {

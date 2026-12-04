@@ -20,12 +20,12 @@ internal static class AudioLatentDecoder
     /// <param name="audioChannels">The audio channels.</param>
     /// <param name="windowFrames">The frames one decoder run covers.</param>
     /// <param name="overlap">The frames of context on either side of a window.</param>
+    /// <param name="samples">Receives the interleaved samples, <c>frames · samplesPerFrame · audioChannels</c> values.</param>
     /// <param name="cancellationToken">Stops between windows.</param>
-    /// <returns>Interleaved samples, <c>frames · samplesPerFrame · audioChannels</c> values.</returns>
-    public static float[] Decode(CompiledModel decode, ReadOnlySpan<float> latents, int totalFrames, int frames, int latentChannels, int samplesPerFrame, int audioChannels, int windowFrames,
-        int overlap, CancellationToken cancellationToken)
+    public static void Decode(CompiledModel decode, ReadOnlySpan<float> latents, int totalFrames, int frames, int latentChannels, int samplesPerFrame, int audioChannels, int windowFrames,
+        int overlap, Span<float> samples, CancellationToken cancellationToken)
     {
-        var samples = new float[frames * samplesPerFrame * audioChannels];
+        samples.Clear();
         var input = decode.Graph.Inputs.First(v => v.Input!.Name == AudioGenerationGraphs.LatentInput);
         for (int start = 0; start < frames; start += windowFrames)
         {
@@ -40,10 +40,8 @@ internal static class AudioLatentDecoder
             var window = new float[(to - from) * samplesPerFrame * audioChannels];
             decode.GetOutput<float>(AudioGenerationGraphs.AudioOutput, window);
             window.AsSpan((start - from) * samplesPerFrame * audioChannels, (end - start) * samplesPerFrame * audioChannels)
-                .CopyTo(samples.AsSpan(start * samplesPerFrame * audioChannels));
+                .CopyTo(samples.Slice(start * samplesPerFrame * audioChannels));
         }
-
-        return samples;
     }
 
     /// <summary>Scales the samples down so that the peak is at most 1 (nothing changes when it already is).</summary>

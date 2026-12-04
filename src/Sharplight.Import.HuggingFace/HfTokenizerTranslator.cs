@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -21,6 +22,30 @@ internal static partial class HfTokenizerTranslator
 
     /// <summary>Score of tokens that have no meaningful probability (padding and added tokens).</summary>
     private const float PlaceholderScore = -1000f;
+
+    /// <summary>Whether <paramref name="dir"/> holds a <c>tokenizer.json</c>.</summary>
+    /// <param name="dir">The folder.</param>
+    public static bool HasTokenizer(string dir) => File.Exists(Path.Combine(dir, "tokenizer.json"));
+
+    /// <summary>
+    /// Adds the canonical <c>tokenizer.*</c> keys of a tokenizer folder that has no <c>config.json</c> of its own (a TTS model's text tokenizer):
+    /// <see cref="AddTo(IDictionary{string, object}, string, HfConfig)"/> with an empty config, so only the tokenizer files supply ids and sizes.
+    /// </summary>
+    /// <param name="md">The canonical metadata being built.</param>
+    /// <param name="dir">The folder holding <c>tokenizer.json</c> and optional companions.</param>
+    /// <param name="tokenizerPath">The <c>tokenizer.json</c> when it is not <c>dir/tokenizer.json</c>.</param>
+    public static void AddWithoutConfig(IDictionary<string, object> md, string dir, string? tokenizerPath = null)
+    {
+        using var config = HfConfig.Parse("{}", dir);
+        if (tokenizerPath is null)
+        {
+            AddTo(md, dir, config);
+        }
+        else
+        {
+            AddFromFile(md, tokenizerPath, dir, config);
+        }
+    }
 
     /// <summary>Adds the canonical <c>tokenizer.*</c> keys of the checkpoint in <paramref name="dir"/> to <paramref name="md"/>.</summary>
     /// <param name="md">The canonical metadata being built.</param>

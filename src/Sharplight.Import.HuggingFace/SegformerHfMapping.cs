@@ -1,12 +1,13 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
 /// Hugging Face SegFormer (<c>segformer</c>: SegformerForSemanticSegmentation, NVIDIA's mix-transformer b0-b5 on ADE20K / Cityscapes) → canonical <c>segformer</c> (documented on
-/// <c>SegformerAdapter</c>). The decoder's batch norm is folded into the fusion convolution. The processor (a fixed square resize, mean and std) and the class names
+/// <c>SegformerAdapter</c>). The decoder's batch norm is stored as the fusion convolution's <c>.norm.scale</c> / <c>.norm.shift</c> (folded at load). The processor (a fixed square resize, mean and std) and the class names
 /// (<c>id2label</c>) are stored as canonical metadata; checkpoints with <c>reduce_labels</c> (ADE20K) already have the background class dropped from the 150 classes.
 /// </summary>
 internal sealed class SegformerHfMapping : IHfArchitectureMapping
@@ -93,11 +94,7 @@ internal sealed class SegformerHfMapping : IHfArchitectureMapping
 
             if (rawName == "decode_head.linear_fuse.weight")
             {
-                SafetensorsTensor T(string suffix) => tensors["decode_head.batch_norm" + suffix];
-                var (w, b) = HfBatchNormFolding.Fold(tensor.ToWeightInfo(), T(".weight").ToWeightInfo(), T(".bias").ToWeightInfo(),
-                    T(".running_mean").ToWeightInfo(), T(".running_var").ToWeightInfo(), 1e-5f, "decode.fuse");
-                collector.Add(w);
-                collector.Add(b);
+                HfConvBatchNorm.Add(collector, "decode.fuse", tensor.ToWeightInfo(), null, p => tensors["decode_head.batch_norm." + p].ToWeightInfo(), 1e-5f);
                 continue;
             }
 

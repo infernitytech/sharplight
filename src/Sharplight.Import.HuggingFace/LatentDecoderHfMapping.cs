@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -158,7 +159,7 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
     private static bool TryMapIndexer(string prefix, string suffix, WeightInfo w, HfWeightCollector collector)
     {
         const string Indexer = "self_attn.indexer.";
-        if (!suffix.StartsWith(Indexer, StringComparison.Ordinal))
+        if (!HfNames.TryStripPrefix(suffix, Indexer, out string indexerName))
         {
             return false;
         }
@@ -168,7 +169,7 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
             return true;
         }
 
-        if (!s_indexerTensors.TryGetValue(suffix[Indexer.Length..], out var canonical))
+        if (!s_indexerTensors.TryGetValue(indexerName, out var canonical))
         {
             return false;
         }
@@ -202,8 +203,7 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
         => c.RopeParameters is { } rp && (TypeOf(rp) == "yarn") ? rp : null;
 
     private static string? TypeOf(JsonElement rope)
-        => rope.TryGetProperty("rope_type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString()
-         : rope.TryGetProperty("type", out var t2) && t2.ValueKind == JsonValueKind.String ? t2.GetString() : null;
+        => rope.StringOrNull("rope_type") ?? rope.StringOrNull("type");
 
     /// <summary>YaRN frequency factors and the cos/sin magnitude mscale(factor, mscale) / mscale(factor, mscale_all_dim).</summary>
     private static RopeScaling.Result? Yarn(HfConfig c)

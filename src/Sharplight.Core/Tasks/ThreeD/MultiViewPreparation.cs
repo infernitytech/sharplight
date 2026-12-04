@@ -9,8 +9,8 @@ namespace Sharplight.ThreeD;
 /// </summary>
 internal static class MultiViewPreparation
 {
-    private static readonly float[] s_mean = [0.485f, 0.456f, 0.406f];
-    private static readonly float[] s_std = [0.229f, 0.224f, 0.225f];
+    private static readonly float[] s_mean = ImageNormalization.ImageNetMean;
+    private static readonly float[] s_std = ImageNormalization.ImageNetStd;
 
     /// <summary>The prepared views (8-bit RGB) and their common size.</summary>
     /// <param name="views">The input views.</param>

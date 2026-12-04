@@ -39,12 +39,11 @@ internal static class KokoroWeights
                 continue;
             }
 
-            if (name.EndsWith(".weight_g", StringComparison.Ordinal))
+            if (WeightNormFolding.IsGain(name, out string module, out string direction))
             {
-                string stem = name[..^"_g".Length];
-                weights[stem] = TorchWeightNorm.Fold(file, stem, entry, tensors[stem + "_v"]);
+                weights[module + ".weight"] = TorchWeightNorm.Fold(file, module + ".weight", entry, tensors[direction]);
             }
-            else if (name.EndsWith(".weight_v", StringComparison.Ordinal))
+            else if (WeightNormFolding.IsDirection(name))
             {
                 continue;
             }

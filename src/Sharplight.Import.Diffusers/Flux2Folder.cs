@@ -55,11 +55,11 @@ internal static class Flux2Folder
             Flux2Names.AddDiffusers(transformer, weights);
             textEncoder = HuggingFaceImporter.Open(Path.Combine(path, "text_encoder"));
             string schedulerPath = Path.Combine(path, "scheduler", "scheduler_config.json");
-            JsonElement? index = File.Exists(Path.Combine(path, "model_index.json")) ? ReadJson(path, "", "model_index.json") : null;
+            JsonElement? index = File.Exists(Path.Combine(path, "model_index.json")) ? ComponentFolder.ReadConfig(path, "", "model_index.json") : null;
             var config = Flux2Config.FromWeights(weights.Weights)
-                .WithDiffusers(File.Exists(schedulerPath) ? File.ReadAllText(schedulerPath) : null, ReadJson(path, "transformer"), index);
+                .WithDiffusers(File.Exists(schedulerPath) ? File.ReadAllText(schedulerPath) : null, ComponentFolder.ReadConfig(path, "transformer"), index);
             var vae = new Dictionary<string, object>(StringComparer.Ordinal);
-            VaeConfig.FromDiffusers(ReadJson(path, "vae"), []).WriteTo(vae, Flux2Config.Prefix);
+            VaeConfig.FromDiffusers(ComponentFolder.ReadConfig(path, "vae"), []).WriteTo(vae, Flux2Config.Prefix);
             string displayName = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
             return QwenImageSource.Create("diffusers", displayName, path, weights, Flux2Config.Architecture, config.WriteTo, tensors.Resources, vae, textEncoder);
         }
@@ -73,11 +73,5 @@ internal static class Flux2Folder
 
             throw;
         }
-    }
-
-    private static JsonElement ReadJson(string root, string component, string file = "config.json")
-    {
-        using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, component, file)));
-        return document.RootElement.Clone();
     }
 }

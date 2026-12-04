@@ -1,13 +1,14 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
 /// Hugging Face PP-DocLayoutV3 (<c>pp_doclayout_v3</c>: PPDocLayoutV3ForObjectDetection with an HGNetV2 backbone) → canonical <c>pp_doclayout_v3</c> (documented on
-/// <c>PpDocLayoutAdapter</c>). Every convolution with a batch norm is stored folded as <c>name.weight</c> and <c>name.bias</c>; the encoder, decoder and head
+/// <c>PpDocLayoutAdapter</c>). Every convolution with a batch norm is stored as <c>name.weight</c> and <c>name.norm.scale</c> / <c>name.norm.shift</c> (folded at load); the encoder, decoder and head
 /// tensors keep the RT-DETR names (<see cref="RtDetrHfMapping"/>). The decoder's class and box refinement heads are tied to <c>enc_score_head</c> and <c>enc_bbox_head</c>
 /// (the checkpoint stores only those). The graph runs on a fixed square input (the processor's size, 800 px).
 /// </summary>
@@ -144,11 +145,7 @@ internal sealed partial class PpDocLayoutHfMapping : IHfArchitectureMapping
                     continue;
                 }
 
-                SafetensorsTensor Norm(string suffix) => tensors[conv.Norm + suffix];
-                var (w, b) = HfBatchNormFolding.Fold(info, Norm(".weight").ToWeightInfo(), Norm(".bias").ToWeightInfo(),
-                    Norm(".running_mean").ToWeightInfo(), Norm(".running_var").ToWeightInfo(), eps, conv.Canonical);
-                collector.Add(w);
-                collector.Add(b);
+                HfConvBatchNorm.Add(collector, conv.Canonical, info, null, p => tensors[conv.Norm + "." + p].ToWeightInfo(), eps);
                 continue;
             }
 
@@ -170,11 +167,11 @@ internal sealed partial class PpDocLayoutHfMapping : IHfArchitectureMapping
         return collector.Weights;
     }
 
-    // Batch norm tensors (consumed by the folding): every ".normalization." / ".norm." sibling of a convolution and the norms of the projection sequences.
+    // Batch norm tensors (mapped with their convolution): every ".normalization." / ".norm." sibling of a convolution and the norms of the projection sequences.
     private static bool IsBatchNorm(string name)
         => name.Contains(".normalization.", StringComparison.Ordinal) || BatchNormInSequence().IsMatch(name) || EncoderNorm().IsMatch(name);
 
-    // A convolution weight, the name of its batch norm and the canonical name of the folded convolution.
+    // A convolution weight, the name of its batch norm and the canonical name of the convolution.
     private static (string Norm, string Canonical)? ConvName(string name)
     {
         string norm = name.Replace(".convolution.weight", ".normalization", StringComparison.Ordinal);

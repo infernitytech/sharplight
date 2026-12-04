@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -113,7 +114,7 @@ internal sealed partial class MoonshineHfMapping : IHfArchitectureMapping
         foreach (var (rawName, tensor) in tensors)
         {
             var info = tensor.ToWeightInfo();
-            string name = rawName.StartsWith("model.", StringComparison.Ordinal) ? rawName["model.".Length..] : rawName;
+            string name = HfNames.StripPrefix(rawName);
             switch (name)
             {
                 case "decoder.embed_tokens.weight":

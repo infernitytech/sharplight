@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Imaging;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 using Sharplight.Vision;
@@ -220,10 +221,9 @@ internal sealed partial class ConvNextHfMapping : IHfArchitectureMapping
         }
 
         double cropPct = document is not null && root.TryGetProperty("crop_pct", out var cp) && cp.ValueKind == JsonValueKind.Number ? cp.GetDouble() : 224.0 / 256.0;
-        float[] Floats(string key, float[] fallback) => document is not null && root.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array ? [.. v.EnumerateArray().Select(x => x.GetSingle())] : fallback;
         var filter = document is not null && root.TryGetProperty("resample", out var r) && r.ValueKind == JsonValueKind.Number && r.GetInt32() is 2 or 4 or 5 ? ImageResampleFilter.Bilinear : ImageResampleFilter.Bicubic;
-        var mean = Floats("image_mean", [0.485f, 0.456f, 0.406f]);
-        var std = Floats("image_std", [0.229f, 0.224f, 0.225f]);
+        var mean = root.FloatsOrNull("image_mean") ?? ImageNormalization.ImageNetMean;
+        var std = root.FloatsOrNull("image_std") ?? ImageNormalization.ImageNetStd;
         if (size >= 384)
         {
             return new ImageProcessorConfig { ResizeMode = ImageResizeMode.Exact, Width = size, Height = size, Filter = filter, Mean = mean, Std = std };
@@ -237,8 +237,8 @@ internal sealed partial class ConvNextHfMapping : IHfArchitectureMapping
         int size = 224;
         double cropPct = 0.875;
         var filter = ImageResampleFilter.Bicubic;
-        float[] mean = [0.485f, 0.456f, 0.406f];
-        float[] std = [0.229f, 0.224f, 0.225f];
+        float[] mean = ImageNormalization.ImageNetMean;
+        float[] std = ImageNormalization.ImageNetStd;
         if (c.Get("pretrained_cfg") is { ValueKind: JsonValueKind.Object } p)
         {
             size = p.TryGetProperty("input_size", out var inputSize) && inputSize.GetArrayLength() == 3 ? inputSize[1].GetInt32() : size;

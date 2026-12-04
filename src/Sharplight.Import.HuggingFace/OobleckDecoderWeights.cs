@@ -1,3 +1,4 @@
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -10,28 +11,24 @@ namespace Sharplight.Import.HuggingFace;
 /// </summary>
 internal static class OobleckDecoderWeights
 {
-    private const string Gain = ".weight_g";
-    private const string Direction = ".weight_v";
-
     /// <summary>Adds the decoder's tensors (<c>decoder.*</c>) under <paramref name="prefix"/> (<c>vae.</c> gives <c>vae.decoder.*</c>).</summary>
     /// <param name="tensors">The tensors of the autoencoder's safetensors file.</param>
     /// <param name="prefix">The canonical prefix.</param>
     /// <param name="add">Receives each canonical weight.</param>
     public static void Map(IReadOnlyDictionary<string, SafetensorsTensor> tensors, string prefix, Action<WeightInfo> add)
     {
-        foreach (var (name, tensor) in tensors)
+        foreach (var (name, tensor, direction) in WeightNormFolding.Pairs(tensors))
         {
-            if (!name.StartsWith("decoder.", StringComparison.Ordinal) || name.EndsWith(Direction, StringComparison.Ordinal) || tensor.Type is null)
+            if (!name.StartsWith("decoder.", StringComparison.Ordinal) || tensor.Type is null)
             {
                 continue;
             }
 
             string canonical = prefix + name;
             var info = tensor.ToWeightInfo();
-            if (name.EndsWith(Gain, StringComparison.Ordinal))
+            if (direction is not null)
             {
-                string module = name[..^Gain.Length];
-                add(WeightNormFolding.Fold(info, tensors[module + Direction].ToWeightInfo(), prefix + module + ".weight"));
+                add(WeightNormFolding.Fold(info, direction.ToWeightInfo(), canonical));
             }
             else if (name.EndsWith(".alpha", StringComparison.Ordinal) || name.EndsWith(".beta", StringComparison.Ordinal))
             {

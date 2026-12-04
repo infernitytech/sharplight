@@ -1,5 +1,7 @@
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -46,10 +48,9 @@ internal static class Glm4vVisionHfMapping
         }
 
         string a = architecture + ".vision.";
-        int Int(string k) => vc.TryGetProperty(k, out var v) ? v.GetInt32() : throw new InvalidDataException($"config.json vision_config.{k} is missing.");
-        int IntOr(string k, int d) => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : d;
+        int Int(string k) => vc.IntOrNull(k) ?? throw new InvalidDataException($"config.json vision_config.{k} is missing.");
         int patch = Int("patch_size");
-        int side = IntOr("image_size", 336) / patch;
+        int side = vc.Int("image_size", 336) / patch;
         bool hasPositions = !IsOcr(vc);
         string act = vc.TryGetProperty("hidden_act", out var ha) ? ha.GetString() ?? "silu" : "silu";
         string activation = act switch
@@ -74,9 +75,9 @@ internal static class Glm4vVisionHfMapping
         md[a + "norm.type"] = "rms";
         md[a + "activation"] = activation;
         md[a + "patch_size"] = patch;
-        md[a + "temporal_patch_size"] = IntOr("temporal_patch_size", 2);
-        md[a + "in_channels"] = IntOr("in_channels", 3);
-        md[a + "spatial_merge_size"] = IntOr("spatial_merge_size", 2);
+        md[a + "temporal_patch_size"] = vc.Int("temporal_patch_size", 2);
+        md[a + "in_channels"] = vc.Int("in_channels", 3);
+        md[a + "spatial_merge_size"] = vc.Int("spatial_merge_size", 2);
         if (hasPositions)
         {
             md[a + "position_embedding_count"] = side * side;
@@ -94,8 +95,8 @@ internal static class Glm4vVisionHfMapping
 
         md[a + "rope.base"] = theta;
         md[a + "image_token"] = "<|image|>";
-        md[a + "image_mean"] = new[] { 0.48145466f, 0.4578275f, 0.40821073f };
-        md[a + "image_std"] = new[] { 0.26862954f, 0.26130258f, 0.27577711f };
+        md[a + "image_mean"] = ImageNormalization.ClipMean;
+        md[a + "image_std"] = ImageNormalization.ClipStd;
         md[a + "min_pixels"] = 112L * 112;
         md[a + "max_pixels"] = 28L * 28 * 15000;
         QwenVisionHfMapping.AddPreprocessorConfig(c, md, a);
@@ -104,7 +105,7 @@ internal static class Glm4vVisionHfMapping
     /// <summary>Maps one <c>model.visual.*</c> tensor; null when it has no canonical counterpart.</summary>
     public static WeightInfo? MapVisionTensor(HfConfig c, string rawName, SafetensorsTensor t)
     {
-        string name = rawName.StartsWith("model.", StringComparison.Ordinal) ? rawName["model.".Length..] : rawName;
+        string name = HfNames.StripPrefix(rawName);
         var w = t.ToWeightInfo();
         if (name == "visual.downsample.weight")
         {

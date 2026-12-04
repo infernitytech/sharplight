@@ -56,7 +56,7 @@ public sealed class WeightValuesTests
         var w = WeightValues.ToF32(Weight(DataType.F16, [.. Halves(1f), .. Halves(2f), .. Halves(3f), .. Halves(4f)], 4), "x", new Shape(2, 2));
         Assert.Equal(DataType.F32, w.Type);
         Assert.Equal(new Shape(2, 2), w.Shape);
-        Assert.Equal([1f, 2f, 3f, 4f], MemoryMarshal.Cast<byte, float>(w.ReadAll()).ToArray());
+        Assert.Equal([1f, 2f, 3f, 4f], MemoryMarshal.Cast<byte, float>(w.ReadArray()).ToArray());
         Assert.Throws<ArgumentException>(() => WeightValues.ToF32(w, "y", new Shape(3)));
     }
 
@@ -67,10 +67,10 @@ public sealed class WeightValuesTests
         var gain = Weight(DataType.F32, Bytes([10f, 1f]), 2);
         var direction = new WeightInfo { Name = "v", Type = DataType.F32, Shape = new Shape(2, 2), Source = new MemoryWeightSource(Bytes([3f, 4f, 0f, 2f])) };
         var folded = WeightNormFolding.Fold(gain, direction, "w");
-        Assert.Equal([6f, 8f, 0f, 1f], MemoryMarshal.Cast<byte, float>(folded.ReadAll()).ToArray());
+        Assert.Equal([6f, 8f, 0f, 1f], MemoryMarshal.Cast<byte, float>(folded.ReadArray()).ToArray());
 
         var sum = WeightNormFolding.Sum(gain, Weight(DataType.F16, [.. Halves(1f), .. Halves(2f)], 2), "b");
-        Assert.Equal([11f, 3f], MemoryMarshal.Cast<byte, float>(sum.ReadAll()).ToArray());
+        Assert.Equal([11f, 3f], MemoryMarshal.Cast<byte, float>(sum.ReadArray()).ToArray());
     }
 
     private static WeightInfo Weight(DataType type, byte[] bytes, long elements)

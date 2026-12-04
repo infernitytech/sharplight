@@ -192,7 +192,7 @@ internal sealed unsafe class CodebookWeightSource : IWeightSource
             var copy = Volatile.Read(ref _copy);
             if (copy is null)
             {
-                copy = weight.ReadAll();
+                copy = weight.ReadArray();
                 Volatile.Write(ref _copy, copy);
             }
 

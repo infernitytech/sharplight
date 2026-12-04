@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 using Xunit;
@@ -223,7 +224,7 @@ public sealed class Exl3TableTests : IDisposable
         {
             foreach (var (name, tensor) in cut.Tensors.Where(t => t.Key.StartsWith("layers.0.", StringComparison.Ordinal)))
             {
-                var bytes = tensor.ToWeightInfo().ReadAll();
+                var bytes = tensor.ToWeightInfo().ReadArray();
                 foreach (int layer in new[] { 1, 2 })
                 {
                     extra.Add($"layers.{layer}." + name["layers.0.".Length..], tensor.DType, tensor.Shape, bytes);

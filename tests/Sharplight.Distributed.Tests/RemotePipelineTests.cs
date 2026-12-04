@@ -230,6 +230,61 @@ public class RemotePipelineTests
     }
 
     [Fact]
+    public void WorkersResolveTheCoordinatorsSplitWeights()
+    {
+        // A coordinator device with a largest weight buffer (Vulkan without sparse binding) splits every larger weight into row ranges before
+        // placement (WeightSplitting, #747), the remote stages' included: SmolLM2's gate / up / down [1536, 576] Q8_0 (940 KB) into two pieces,
+        // the tied embedding table into ~50. The workers read the pieces by name from their own copy of the model (#1529).
+        string path = TestModels.Require(TestModels.SmolLm);
+        float[][] reference;
+        int[] expected;
+        using (var cpu = TestModels.Cpu())
+        using (var single = TestModels.Load(path, [cpu]))
+        using (var decoder = single.CreateBatchDecoder(1, 256))
+        {
+            (expected, reference) = TestModels.Greedy(decoder, single, Prompt, 8);
+        }
+
+        using var w1 = TestModels.StartWorker(path);
+        using var w2 = TestModels.StartWorker(path);
+        using var provider = new RemoteProvider(TestModels.Options(w1, w2));
+        var remote = provider.OpenAll();
+        try
+        {
+            using var local = new LargestBufferDevice(TestModels.Cpu(), 600_000);
+            using var split = TestModels.Load(path, [local, .. remote]);
+            using var decoder = split.CreateBatchDecoder(1, 256);
+            var (tokens, logits) = TestModels.Greedy(decoder, split, Prompt, 8);
+            Assert.Equal(expected, tokens);
+            Assert.True(TestModels.MaxDifference(reference, logits) < 1e-3f, $"logits differ by {TestModels.MaxDifference(reference, logits)}");
+            Assert.All(remote, d => Assert.True(d.Statistics.Executions > 0));
+        }
+        finally
+        {
+            foreach (var device in remote)
+            {
+                device.Dispose();
+            }
+        }
+    }
+
+    /// <summary>A device whose weight buffers hold at most <paramref name="largest"/> bytes (otherwise the wrapped one).</summary>
+    private sealed class LargestBufferDevice(IComputeDevice inner, long largest) : IComputeDevice
+    {
+        public DeviceInfo Info => inner.Info;
+
+        public long AvailableMemory => inner.AvailableMemory;
+
+        public long LargestWeightBuffer => largest;
+
+        public OpSupport Supports(Graph.Node node) => inner.Supports(node);
+
+        public ICompiledSegment Compile(GraphSegment segment, CompileOptions options) => inner.Compile(segment, options);
+
+        public void Dispose() => inner.Dispose();
+    }
+
+    [Fact]
     public void WorkerWithAnotherModelIsRefused()
     {
         string path = TestModels.Require(TestModels.SmolLm);
@@ -264,7 +319,7 @@ public class RemotePipelineTests
         // The same model with one stored weight of the last layer altered (a different revision or a damaged copy). Weights the importer
         // derives (permuted q/k projections) are checked by metadata only unless WeightVerification.Full.
         var victim = definition.Weights["layers.29.mlp.down.weight"];
-        var data = victim.ReadAll();
+        var data = victim.ReadArray();
         data[0] ^= 0xFF;
         var weights = new Dictionary<string, WeightInfo>(definition.Weights)
         {
