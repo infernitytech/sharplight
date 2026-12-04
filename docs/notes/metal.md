@@ -12,6 +12,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   their own scratch, .slm / GGUF copies and temp files before finishing, check `df -h` before large downloads / conversions (skip them below 20 GB free), and
   name scratch dirs after the issue so the guard can tell them apart. Deletions are logged in `~/Library/Logs/sharplight-disk-guard/deleted.log`. The nightly metal run (#1366, docs/nightly-tests.md) keeps its own clone in `~/sharplight-nightly/repo` and its worktree plus builds in
   `~/scratch/nightly/metal`; the guard treats `~/scratch/nightly` like a workspace root (old `bin/` / `obj/` go below 40 GB free).
+  Manual sweep (#1397, 2026-12-04, 18.2 → 21.8 GB free): `du` overstates what deleting build outputs frees, because .NET copies into `bin/` as APFS clones
+  of `obj/` (two idle slots' `bin/` / `obj/`: `du` 37 GB, `df` +1.8 GB). Space goes to `~/models` (~116 GB; every folder there is referenced by tests, bench scripts or
+  open issues, so delete models only via the guard's LRU / keep list), kernel caches `~/Library/Caches/sharplight` (~2 GB, live), `~/.nuget/packages` (~5 GB),
+  venvs (`~/venvs`, `~/.venvs`, ~6 GB) and reference sources `~/src` (llama.cpp b12774, transcribe.cpp, slang). The uv / pip download caches are safe to delete
+  (uv venvs here are clones, Pythons live in `~/.local/share/uv`).
 - macOS / Arm64 (docs/macos.md): the fleet's Mac mini (Apple M6, `requires: macos, gpu`) runs Metal work directly; CI (`.github/workflows/macos.yml`) runs on GitHub's `macos-15` and
   `ubuntu-24.04-arm` runners for main pushes touching `src/Sharplight.{Metal,Vulkan.MoltenVK,Cpu}` and weekly (#31). MoltenVK is opt-in (#661):
   `Sharplight.Vulkan` does not reference it; an executable gets `libMoltenVK.dylib` only with `SharplightBundleMoltenVK=true`
