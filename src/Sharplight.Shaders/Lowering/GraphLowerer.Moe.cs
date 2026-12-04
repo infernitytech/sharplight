@@ -1036,7 +1036,8 @@ internal sealed partial class GraphLowerer
                     long nativeN = isDual ? dualN : N;
                     foreach (int nativeTile in NativeMoeTiles)
                     {
-                        var (bn, stages, minBlocks, table) = NativeMoeConfig(nativeN, isDual, nativeTile);
+                        bool q4z = Q4zMoe(w.Type);
+                        var (bn, stages, minBlocks, table) = NativeMoeConfig(nativeN, isDual, nativeTile, q4z);
                         var nativeMacros = new Dictionary<string, string>
                         {
                             ["K"] = K.ToString(CultureInfo.InvariantCulture),
@@ -1053,6 +1054,7 @@ internal sealed partial class GraphLowerer
                             ["NM_MINB"] = minBlocks.ToString(CultureInfo.InvariantCulture),
                             ["NM_TABLE"] = table ? "1" : "0",
                             ["DUAL"] = isDual ? "1" : "0",
+                            ["NM_FMT"] = q4z ? "62" : "0",
                         };
                         if (groupedMacros.TryGetValue("X_RS", out var xrs))
                         {
@@ -1089,7 +1091,7 @@ internal sealed partial class GraphLowerer
                                 }
 
                                 var kernel = _compiler.CompileCuda("gemm_moe_native.cu", nativeEpilogue!, "gemm_moe_native", NativeMoeWarps * 32,
-                                    NativeMoeStageBytes(bn, isDual, nativeTile) * stages, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
+                                    NativeMoeStageBytes(bn, isDual, q4z, nativeTile) * stages, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
                                 bool tokenForm = token, sortedForm = sorted;
                                 var input = token ? tokenCopy! : gemmX;
                                 KernelArg[] args = sorted

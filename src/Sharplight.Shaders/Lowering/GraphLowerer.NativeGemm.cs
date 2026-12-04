@@ -1086,12 +1086,22 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when the expert products of <paramref name="w"/> ([E, <paramref name="n"/>, <paramref name="k"/>]) can run on the hand-written
-    /// grouped MXFP4 GEMM (<see cref="DeviceFeatures.NativeGemmMoe"/>, <c>gemm_moe_native.cu</c>): MXFP4 experts in the 16-row groups of
-    /// <see cref="WeightRepack.Mxfp4Split"/>, K a multiple of 64, on a target that takes CUDA C++ with room for three stages.
+    /// grouped GEMM (<see cref="DeviceFeatures.NativeGemmMoe"/>, <c>gemm_moe_native.cu</c>): MXFP4 experts in the 16-row groups of
+    /// <see cref="WeightRepack.Mxfp4Split"/> with K a multiple of 64, or Q4Z_G128 experts (GPTQ / AWQ int4, #1447) with K a multiple of
+    /// 128, on a target that takes CUDA C++ with room for three stages. <c>SHARPLIGHT_NATIVE_MOE_Q4Z=0</c> keeps Q4Z_G128 experts on
+    /// the generated GEMMs.
     /// </summary>
     private bool UseNativeMoeGemm(TensorRef w, long k, long n)
-        => _opt.Has(DeviceFeatures.NativeGemmMoe) && _compiler.CompilesCuda(_opt.Target) && w.Type == ShaderTypes.MXFP4R && k % 64 == 0 && n % 32 == 0
-           && DiagnosticSwitches.MoeSortedHalfActivations && _opt.MaxSharedMemory >= NativeMoeStageBytes(256, true) * 3 + NativeMoeStaticShared;
+        => _opt.Has(DeviceFeatures.NativeGemmMoe) && _compiler.CompilesCuda(_opt.Target) && n % 32 == 0
+           && (w.Type == ShaderTypes.MXFP4R ? k % 64 == 0 : w.Type == DataType.Q4Z_G128 && k % 128 == 0 && DiagnosticSwitches.NativeMoeQ4z)
+           && DiagnosticSwitches.MoeSortedHalfActivations
+           && _opt.MaxSharedMemory >= NativeMoeStageBytes(256, true, Q4zMoe(w.Type)) * 3 + NativeMoeStaticSharedFor(Q4zMoe(w.Type));
+
+    /// <summary>True for the expert weight type <c>gemm_moe_native.cu</c> runs as Q4Z_G128 (<c>NM_FMT</c> 62), false for MXFP4R.</summary>
+    private static bool Q4zMoe(DataType type) => type == DataType.Q4Z_G128;
+
+    /// <summary>Static shared memory of <c>gemm_moe_native.cu</c>: MXFP4R's E8M0 factor table, none for Q4Z_G128.</summary>
+    private static int NativeMoeStaticSharedFor(bool q4z) => q4z ? 0 : NativeMoeStaticShared;
 
     /// <summary>
     /// Routed items (token, slot) from which the hand-written grouped MXFP4 GEMM serves a step of <paramref name="experts"/> experts:
@@ -1111,13 +1121,16 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private const long NativeMoeDecodeMinItemsPerExpert = 1;
 
-    /// <summary>Bytes of one stage of <c>gemm_moe_native.cu</c>: activation rows, codes and scales of its weight rows.</summary>
-    private static int NativeMoeStageBytes(int columns, bool dual, int tileRows = NativeMoeTileRows)
-        => tileRows * 128 + 2 * columns * 16 + 2 * (dual ? 2 : 1) * (dual ? columns / 2 : columns) / 16 * 16;
+    /// <summary>
+    /// Bytes of one stage of <c>gemm_moe_native.cu</c>: activation rows, codes and scales of its weight rows (<paramref name="q4z"/>:
+    /// Q4Z_G128's 32 code bytes and d / z word per row).
+    /// </summary>
+    private static int NativeMoeStageBytes(int columns, bool dual, bool q4z, int tileRows = NativeMoeTileRows)
+        => tileRows * 128 + 2 * columns * 16 + (q4z ? columns * 4 : 2 * (dual ? 2 : 1) * (dual ? columns / 2 : columns) / 16 * 16);
 
     /// <summary>The stages of <c>gemm_moe_native.cu</c> that fit the device's shared memory (<see cref="NativeMoeStages"/> or 3).</summary>
-    private int NativeMoeStagesFor(int columns, bool dual, int tileRows = NativeMoeTileRows)
-        => _opt.MaxSharedMemory >= NativeMoeStageBytes(columns, dual, tileRows) * NativeMoeStages + NativeMoeStaticShared ? NativeMoeStages : 3;
+    private int NativeMoeStagesFor(int columns, bool dual, bool q4z, int tileRows = NativeMoeTileRows)
+        => _opt.MaxSharedMemory >= NativeMoeStageBytes(columns, dual, q4z, tileRows) * NativeMoeStages + NativeMoeStaticSharedFor(q4z) ? NativeMoeStages : 3;
 
     /// <summary>
     /// Routed items per expert up to which the hand-written grouped MXFP4 GEMM runs <see cref="NativeMoeShortTileRows"/>-row routing
@@ -1171,11 +1184,11 @@ internal sealed partial class GraphLowerer
     /// fixes the width, <c>SHARPLIGHT_NATIVE_MOE_BLOCKS=1</c> keeps one block. RTX PRO 4500, gpt-oss-20b shapes (bench/s56_moe, 171
     /// tokens, skewed routing): gate / up 0.510 → 0.492 ms (64 rows, 128-row dual tiles, two blocks), down 0.307 → 0.266 ms.
     /// </summary>
-    private (int Columns, int Stages, int MinBlocks, bool Table) NativeMoeConfig(long n, bool dual, int tileRows)
+    private (int Columns, int Stages, int MinBlocks, bool Table) NativeMoeConfig(long n, bool dual, int tileRows, bool q4z)
     {
         int columns = DiagnosticSwitches.NativeMoeColumns ?? NativeMoeTileColumns(n, dual);
         bool TwoFit(int width, int stages = 3, int staticShared = NativeMoeStaticShared)
-            => 2 * (NativeMoeStageBytes(width, dual, tileRows) * (long)stages + staticShared + 1024) <= _opt.MaxSharedMemory + 1024;
+            => 2 * (NativeMoeStageBytes(width, dual, q4z, tileRows) * (long)stages + (q4z ? 0 : staticShared) + 1024) <= _opt.MaxSharedMemory + 1024;
         if (tileRows < NativeMoeTileRows && DiagnosticSwitches.NativeMoeBlocks != 1)
         {
             // Decode tiles: dual tiles of 128 weight rows (twice the blocks: the step reads few weights per expert) and a fourth stage.
@@ -1191,15 +1204,15 @@ internal sealed partial class GraphLowerer
                 // 32-256 tokens): 0.381-0.463 → 0.369-0.457 ms.
                 if (TwoFit(columns, 4) && (tileRows == NativeMoeDecodeTileRows || dual))
                 {
-                    return (columns, 4, 2, true);
+                    return (columns, 4, 2, !q4z);
                 }
 
                 bool tableFree = dual && DiagnosticSwitches.NativeMoeTable != 1 && TwoFit(columns, 4, 0);
-                return (columns, tableFree ? 4 : 3, 2, !tableFree);
+                return (columns, tableFree ? 4 : 3, 2, !tableFree && !q4z);
             }
         }
 
-        return (columns, NativeMoeStagesFor(columns, dual, tileRows), 1, true);
+        return (columns, NativeMoeStagesFor(columns, dual, q4z, tileRows), 1, true);
     }
 
     /// <summary>

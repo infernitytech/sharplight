@@ -650,6 +650,46 @@ public sealed class CudaCodeTests
         }
     }
 
+    /// <summary>
+    /// <see cref="NativeMoeGemmMatchesTheCpu"/> on Q4Z_G128 experts (GPTQ / AWQ int4 with zero points, #1447): the fused gate / up halves
+    /// with bias rows and the biased down product (K = 640 and 384: five and three 128-value groups, the 640 outputs of the down product
+    /// a partial column tile), and the separate gate / up matrices of Qwen3-MoE checkpoints without biases. The generated grouped GEMMs
+    /// (gemm_cm2, the skinny GEMM up to 12 items per expert) decode the same halves.
+    /// </summary>
+    [Theory]
+    [InlineData(16, false)]
+    [InlineData(40, false)]
+    [InlineData(150, false)]
+    [InlineData(700, false)]
+    [InlineData(16, true)]
+    [InlineData(150, true)]
+    [InlineData(700, true)]
+    public void NativeQ4zMoeGemmMatchesTheCpu(int tokens, bool separate)
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmMoe), "The GPU has no hand-written grouped GEMM (compute capability below 8.0).");
+        var cpuProvider = new Cpu.CpuProvider();
+
+        var expected = RunExpertBlock(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), tokens, DataType.Q4Z_G128, separate);
+        var actual = RunExpertBlock(provider.OpenDevice(info), tokens, DataType.Q4Z_G128, separate);
+        double scale = expected.Max(MathF.Abs);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Assert.True(Math.Abs(expected[i] - actual[i]) <= 2e-2 * scale, $"y[{i}]: {actual[i]} vs {expected[i]}");
+        }
+
+        var generated = new DeviceOptions();
+        generated.DisabledFeatures.Add(DeviceFeatures.NativeGemmMoe);
+        var reference = RunExpertBlock(provider.OpenDevice(info, generated), tokens, DataType.Q4Z_G128, separate);
+        double tolerance = tokens * 4 <= 12 * 8 ? 2e-3 : 1e-5;
+        for (int i = 0; i < reference.Length; i++)
+        {
+            Assert.True(Math.Abs(reference[i] - actual[i]) <= tolerance * scale, $"y[{i}]: {actual[i]} vs the generated GEMM's {reference[i]}");
+        }
+    }
+
     [Theory]
     [InlineData(16)]
     [InlineData(32)]
@@ -1330,11 +1370,14 @@ public sealed class CudaCodeTests
     /// <summary>
     /// The routed-expert block of <see cref="NativeMoeGemmMatchesTheCpu"/> on <paramref name="tokens"/> tokens (8 MXFP4 experts, 4 slots,
     /// hidden size 576, expert size 192): silu(gate + b) · (up + b) of the fused gate / up product, then the down product plus its
-    /// bias times the router weight, summed over the slots.
+    /// bias times the router weight, summed over the slots. Q4Z_G128 experts (<paramref name="type"/>): hidden size 640, expert size 384;
+    /// <paramref name="separate"/>: silu(gate) · up of two expert matrices and the down product without biases (Qwen3-MoE).
     /// </summary>
-    private static float[] RunExpertBlock(IComputeDevice device, int tokens)
+    private static float[] RunExpertBlock(IComputeDevice device, int tokens, DataType? type = null, bool separate = false)
     {
-        const int E = 8, S = 4, K = 576, H = 192;
+        var wt = type ?? DataType.MXFP4;
+        const int E = 8, S = 4;
+        int K = wt == DataType.MXFP4 ? 576 : 640, H = wt == DataType.MXFP4 ? 192 : 384;
         using (device)
         {
             var tg = new TG("cuda-native-moe");
@@ -1342,9 +1385,20 @@ public sealed class CudaCodeTests
             var ids = tg.In("ids", DataType.I32, TG.T, S);
             var weights = tg.InF("weights", TG.T, S, 1);
             Value Bias(string name, int n) => tg.B.Emit1("GatherAxis", [tg.RandW(name, DataType.F32, 0.5f, E, n), ids], Attributes.From(("axis", 0L)));
-            var gateUp = tg.B.Add(tg.B.Emit1("MatMulId", [x, tg.RandW("gate_up", DataType.MXFP4, 0.1f, E, 2 * H, K), ids]), Bias("gate_up_b", 2 * H));
-            var act = tg.B.Mul(tg.B.Silu(tg.B.Slice(gateUp, 2, 0, H)), tg.B.Slice(gateUp, 2, H, H));
-            var down = tg.B.Add(tg.B.Emit1("MatMulId", [act, tg.RandW("down", DataType.MXFP4, 0.1f, E, K, H), ids]), Bias("down_b", K));
+            Value down;
+            if (separate)
+            {
+                var gate = tg.B.Emit1("MatMulId", [x, tg.RandW("gate", wt, 0.1f, E, H, K), ids]);
+                var up = tg.B.Emit1("MatMulId", [x, tg.RandW("up", wt, 0.1f, E, H, K), ids]);
+                down = tg.B.Emit1("MatMulId", [tg.B.Mul(tg.B.Silu(gate), up), tg.RandW("down", wt, 0.1f, E, K, H), ids]);
+            }
+            else
+            {
+                var gateUp = tg.B.Add(tg.B.Emit1("MatMulId", [x, tg.RandW("gate_up", wt, 0.1f, E, 2 * H, K), ids]), Bias("gate_up_b", 2 * H));
+                var act = tg.B.Mul(tg.B.Silu(tg.B.Slice(gateUp, 2, 0, H)), tg.B.Slice(gateUp, 2, H, H));
+                down = tg.B.Add(tg.B.Emit1("MatMulId", [act, tg.RandW("down", wt, 0.1f, E, K, H), ids]), Bias("down_b", K));
+            }
+
             tg.B.Output("y", tg.B.Emit1("ReduceSum", [tg.B.Permute(tg.B.Mul(down, weights), 0, 2, 1)]));
             var graph = tg.B.Build();
             using var model = CompiledModel.Compile(graph, new PlacementOptions

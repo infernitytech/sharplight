@@ -1563,6 +1563,12 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_NATIVE_MOE_BLOCKS=1</c>: the short tiles of the grouped MXFP4 GEMM keep one block per SM, or null for the default.</summary>
     public static int? NativeMoeBlocks { get; } = ReadInt("SHARPLIGHT_NATIVE_MOE_BLOCKS");
 
+    /// <summary>
+    /// False (<c>SHARPLIGHT_NATIVE_MOE_Q4Z=0</c>) keeps Q4Z_G128 experts (GPTQ / AWQ int4) off the hand-written grouped GEMM
+    /// (<c>gemm_moe_native.cu</c>, #1447): their batches run on the expert-grouped skinny GEMM and gemm_cm2 as before.
+    /// </summary>
+    public static bool NativeMoeQ4z { get; } = IsNotZero("SHARPLIGHT_NATIVE_MOE_Q4Z");
+
     /// <summary><c>SHARPLIGHT_NATIVE_MOE_TABLE=1</c>: the short dual tiles of the grouped MXFP4 GEMM keep the E8M0 factor table (three stages), or null for the default.</summary>
     public static int? NativeMoeTable { get; } = ReadInt("SHARPLIGHT_NATIVE_MOE_TABLE");
 
