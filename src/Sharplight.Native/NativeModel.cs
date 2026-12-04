@@ -41,6 +41,11 @@ internal sealed class NativeModel(nint engine, string name, HostedModelOptions o
     /// </summary>
     public SemaphoreSlim Recognizer { get; } = new(1, 1);
 
+    /// <summary>
+    /// The encoded images of its promptable segmenter (#1499), guarded by <see cref="Gate"/>; <see cref="NativeEngine.Release"/> invalidates them.
+    /// </summary>
+    public HashSet<NativeSegmentationImage> SegmentationImages { get; } = [];
+
     /// <summary>Where it was loaded last.</summary>
     public string? LastDevice { get; set; }
 }
