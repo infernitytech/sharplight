@@ -274,7 +274,8 @@ public class MoshiTtsTests
     /// <summary>
     /// The codec's cost per streamed frame (#1429): the reference's frames (teacher forced) decoded in <see cref="MoshiSpeechSynthesizer.StreamFrames"/> chunks as
     /// <c>SynthesizeStreamingAsync</c> does, with the windowed decode (<c>SHARPLIGHT_MOSHI_WINDOWED_CODEC=1</c>: up to 128 frames of context per chunk) and with the streaming
-    /// decoder (one frame per run, from the audio delay on, as the package decodes). Both against the package's audio; the streaming one is the package's decode.
+    /// decoder (from the audio delay on, as the package decodes: one frame per run, and up to <see cref="MoshiSpeechSynthesizer.StreamFrames"/> frames per run, #1435, whose
+    /// first and last chunks are partial runs). All against the package's audio; the streaming ones are the package's decode, and equal each other.
     /// </summary>
     [Theory]
     [InlineData(false)]
@@ -299,9 +300,10 @@ public class MoshiTtsTests
         int frames = generation.AudioFrames;
         Assert.Equal(expected.Length, frames * synthesizer.FrameSamples);
 
-        (double PerFrame, float[] Audio) Decode(bool windowed)
+        (double PerFrame, float[] Audio) Decode(bool windowed, int stepFrames = MoshiSpeechSynthesizer.StreamFrames)
         {
             synthesizer.WindowedCodec = windowed;
+            synthesizer.DecodeStepFrames = stepFrames;
             try
             {
                 // Compiles the graphs.
@@ -318,18 +320,26 @@ public class MoshiTtsTests
             finally
             {
                 synthesizer.WindowedCodec = null;
+                synthesizer.DecodeStepFrames = MoshiSpeechSynthesizer.StreamFrames;
             }
         }
 
         var windowed = Decode(windowed: true);
+        var single = Decode(windowed: false, stepFrames: 1);
         var streamed = Decode(windowed: false);
         double windowedRms = RelativeRms(windowed.Audio, expected);
+        double singleRms = RelativeRms(single.Audio, expected);
         double streamedRms = RelativeRms(streamed.Audio, expected);
+        double stepRms = RelativeRms(streamed.Audio, single.Audio);
         ParityReport.Write($"Kyutai TTS streamed decode {(gpu ? "gpu" : "cpu")}, {frames} frames in chunks of {MoshiSpeechSynthesizer.StreamFrames}: windowed "
-            + $"{windowed.PerFrame:F2} ms per frame (relative RMS {windowedRms:E2}), streaming {streamed.PerFrame:F2} ms per frame (relative RMS {streamedRms:E2})");
+            + $"{windowed.PerFrame:F2} ms per frame (relative RMS {windowedRms:E2}), streaming one frame per run {single.PerFrame:F2} ms per frame (relative RMS {singleRms:E2}), "
+            + $"streaming up to {MoshiSpeechSynthesizer.StreamFrames} frames per run {streamed.PerFrame:F2} ms per frame (relative RMS {streamedRms:E2}, {stepRms:E2} vs one frame per run)");
         Assert.Equal(expected.Length, streamed.Audio.Length);
+        Assert.Equal(expected.Length, single.Audio.Length);
         Assert.True(windowedRms < (gpu ? 5e-2 : 1e-2), $"windowed audio relative RMS {windowedRms:E2}");
+        Assert.True(singleRms < (gpu ? 5e-2 : 1e-2), $"one-frame streamed audio relative RMS {singleRms:E2}");
         Assert.True(streamedRms < (gpu ? 5e-2 : 1e-2), $"streamed audio relative RMS {streamedRms:E2}");
+        Assert.True(stepRms < (gpu ? 5e-2 : 1e-3), $"multi-frame vs one-frame streamed audio relative RMS {stepRms:E2}");
     }
 
     /// <summary>

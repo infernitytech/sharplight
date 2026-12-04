@@ -418,7 +418,7 @@ public sealed class FrameWindowingTests
         => (await recognizer.TranscribeAsync(new AudioBuffer(samples, 16000, 1), null, cancellationToken)).Text;
 
     // Lower-case words without punctuation (apostrophes stay).
-    private static string[] Words(string text)
+    internal static string[] Words(string text)
     {
         var cleaned = new StringBuilder(text.Length);
         foreach (char c in text.ToLowerInvariant())
@@ -436,7 +436,7 @@ public sealed class FrameWindowingTests
     private static int Doubled(string[] words) => Enumerable.Range(1, Math.Max(0, words.Length - 1)).Count(i => words[i] == words[i - 1]);
 
     // The word-level Levenshtein distance.
-    private static int Errors(string[] reference, string[] hypothesis)
+    internal static int Errors(string[] reference, string[] hypothesis)
     {
         var previous = new int[hypothesis.Length + 1];
         var current = new int[hypothesis.Length + 1];
