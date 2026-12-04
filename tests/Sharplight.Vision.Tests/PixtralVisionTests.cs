@@ -44,7 +44,7 @@ public class PixtralVisionTests
         string reference = Path.Combine(Dir, "reference-moon-512x384.bin");
         if (File.Exists(reference))
         {
-            var embeddings = vision.Encode(pre);
+            var embeddings = vision.EncodeToArray(pre);
             var expected = Read(reference, pre.TokenCount, vision.EmbeddingSize);
             var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
             Console.Error.WriteLine($"Pixtral 12B ({(gpu ? "Vulkan" : "CPU")}) vs libmtmd: max |diff| {maxAbs:E2} of range {expected.Max(MathF.Abs):F2}, relative rms {rms:E2}");

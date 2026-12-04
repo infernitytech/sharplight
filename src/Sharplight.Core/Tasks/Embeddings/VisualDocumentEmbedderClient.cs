@@ -76,7 +76,7 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
         model.Architectures.TryFindMultimodal(model.Definition.Architecture, out var multimodal);
         var o = model.Options;
         return VisionEncoder.Create(model.Definition, [.. o.Devices], o.Fallback, null, o.CompileDisabledFeatures(), model.Artifacts.For, multimodal, o.CompileMatrixPrecision(),
-            model.CancellationToken);
+            model.CancellationToken, model.BufferPool);
     }
 
     public TaskClientMetadata Metadata { get; }
@@ -170,7 +170,7 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
                 tokens[r] = prompt.ImageIndex[r] >= 0 ? _imageToken : prompt.Tokens[r];
             }
 
-            batch.Add(new PackedSequence(tokens, Positions: prompt.Positions, Media: new PackedMedia(_vision.Encode(preprocessed), prompt.ImageRow)));
+            batch.Add(new PackedSequence(tokens, Positions: prompt.Positions, Media: new PackedMedia(_vision.EncodeToArray(preprocessed), prompt.ImageRow)));
             rows += tokens.Length;
         }
 

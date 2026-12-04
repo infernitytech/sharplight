@@ -745,7 +745,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             var condition = RgbImage.FromPlanar(PlanarResize.Resize(planes, 3, image.Height, image.Width, height, width, lanczos: true), width, height, 0f, 1f);
             var pre = encoder.Preprocess(condition);
             preprocessed.Add(pre);
-            embeddings.Add(encoder.Encode(pre));
+            embeddings.Add(encoder.EncodeToArray(pre));
         }
 
         return new ImagePrompt(preprocessed, embeddings);

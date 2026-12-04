@@ -181,7 +181,7 @@ public class InternVlReleaseTests
         using var vision = model.CreateVisionEncoder();
         var image = vision.Preprocess(PngCodec.Read(png));
         Assert.Equal(root.GetProperty("image_tokens").GetInt32(), image.TokenCount);
-        var embeddings = vision.Encode(image);
+        var embeddings = vision.EncodeToArray(image);
         var expected = root.GetProperty("embeddings").EnumerateArray().Select(e => e.GetSingle()).ToArray();
         var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
         Console.Error.WriteLine($"{release} {size}: embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");

@@ -64,7 +64,7 @@ public class ClefImageReferenceTests
             var preprocessed = images.Select(vision.Preprocess).ToList();
             var grids = p.GetProperty("image_grid_thw").EnumerateArray().Select(g => g.EnumerateArray().Select(e => e.GetInt32()).ToArray()).ToList();
             Assert.Equal(grids.Select(g => g[1] * g[2] / 4), preprocessed.Select(x => x.TokenCount));
-            var assembled = scorer.Assemble(text, preprocessed, i => vision.Encode(preprocessed[i]), vision.EmbeddingSize);
+            var assembled = scorer.Assemble(text, preprocessed, i => vision.EncodeToArray(preprocessed[i]), vision.EmbeddingSize);
             var inputIds = p.GetProperty("input_ids").EnumerateArray().Select(e => e.GetInt32()).ToArray();
             Assert.Equal(inputIds.Length, assembled.Tokens.Length);
             for (int t = 0; t < inputIds.Length; t++)

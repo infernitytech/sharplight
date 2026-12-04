@@ -71,6 +71,8 @@ public sealed class InferenceEngine : IDisposable
     private const int ParallelSamplingThreshold = 4;
 
     private readonly IBatchDecoder _decoder;
+    // Debug-only guard of the decoder's borrowed step views (logits, hidden states): valid until the next Step (#1512).
+    private readonly StepViewGuard _stepViews = new();
     /// <summary>The scheduler lanes (this engine first); only the first lane's list holds the others.</summary>
     private readonly InferenceEngine[] _lanes;
     /// <summary>The engine the caller holds (the first lane): it numbers the requests of all lanes.</summary>
@@ -1543,6 +1545,7 @@ public sealed class InferenceEngine : IDisposable
         foreach (var f in followers)
         {
             f.Leader = null;
+            f.ForkLogits?.Dispose();
             f.ForkLogits = null;
             if (CachesBlocks && f.PromptHashes is not null)
             {
@@ -1570,7 +1573,7 @@ public sealed class InferenceEngine : IDisposable
             foreach (var f in followers)
             {
                 f.Leader = null;
-                var logits = f.ForkLogits;
+                using var logits = f.ForkLogits;
                 f.ForkLogits = null;
                 if (f.Finished != 0)
                 {
@@ -1596,8 +1599,8 @@ public sealed class InferenceEngine : IDisposable
                 Metrics.Forked();
                 try
                 {
-                    int tok = SampleToken(f, logits);
-                    if (Emit(f, tok, logits, slot.Tokens.Count) is { } e)
+                    int tok = SampleToken(f, logits.Span);
+                    if (Emit(f, tok, logits.Span, slot.Tokens.Count) is { } e)
                     {
                         Complete(f, e.Reason, null, e.StopSequence, flush: e.Flush);
                     }
@@ -2501,9 +2504,10 @@ public sealed class InferenceEngine : IDisposable
         }
 
         long t0 = Stopwatch.GetTimestamp();
-        var results = PrepareDeviceSampling()
+        _stepViews.Advance();
+        var results = _stepViews.Guard(PrepareDeviceSampling()
             ? _deviceSampler!.Step(_inputs, _deviceRows, _sampledTokens, _sampledLogprobs)
-            : _decoder.Step(_inputs);
+            : _decoder.Step(_inputs));
         var elapsed = (_decoder as ISimulatedStepTime)?.LastStepTime ?? Stopwatch.GetElapsedTime(t0);
         Metrics.Step(stepTokens - budget.Tokens, _inputs.Count, elapsed);
         if (_tiles is not null)
@@ -2730,7 +2734,7 @@ public sealed class InferenceEngine : IDisposable
             var successors = _observeTokens.AsSpan(0, kept);
             if (!_speculator!.TryObserveOnDevice(slot.Index, start, successors, _decoder, i))
             {
-                _speculator.Observe(slot.Index, start, successors, _decoder.HiddenStates(i, kept).Span);
+                _speculator.Observe(slot.Index, start, successors, _stepViews.Guard(_decoder.HiddenStates(i, kept)).Span);
             }
         }
     }
@@ -2778,7 +2782,7 @@ public sealed class InferenceEngine : IDisposable
                 continue;
             }
 
-            var hidden = _decoder.HiddenStates(i, tokens.Length).Span;
+            var hidden = _stepViews.Guard(_decoder.HiddenStates(i, tokens.Length)).Span;
             try
             {
                 sink.Rows(start + skip - (sink.IncludesPrompt ? 0 : s.Prompt.Length), tokens[skip..], hidden[(skip * width)..]);
@@ -3246,7 +3250,9 @@ public sealed class InferenceEngine : IDisposable
                 // The leader's first token: its followers sample theirs from the same row (before this sequence masks it).
                 foreach (var f in followers)
                 {
-                    f.ForkLogits = logits.Span[..vocab].ToArray();
+                    // The step's logits are borrowed (valid until the next step); the copy is rented and returned at the fork.
+                    f.ForkLogits?.Dispose();
+                    f.ForkLogits = BufferPool.Shared.RentCopy<float>(logits.Span[..vocab]);
                 }
             }
 

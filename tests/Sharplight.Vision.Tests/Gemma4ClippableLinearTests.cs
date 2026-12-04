@@ -134,7 +134,7 @@ public sealed class Gemma4ClippableLinearTests : IDisposable
             Graphs = new Dictionary<string, Graph.ComputeGraph> { [WellKnown.VisionEncodeGraph] = VisionTowerGraph.Build(p, src.Weight) },
         };
         using var vision = VisionEncoder.Create(def, [Env.Cpu()], cancellationToken: TestContext.Current.CancellationToken);
-        return vision.Encode(vision.Preprocess(image));
+        return vision.EncodeToArray(vision.Preprocess(image));
     }
 
     /// <summary>A one-block gemma4v mmproj with the same random weights every time, the given clamp scalars and a few tensors of a gemma4a audio half.</summary>
