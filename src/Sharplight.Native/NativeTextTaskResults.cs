@@ -238,6 +238,65 @@ internal static unsafe class NativeTextTaskResults
         return result;
     }
 
+    /// <summary>A <c>sharplight_decision_result</c>: one answer per question, values that do not apply to its kind NaN.</summary>
+    public static NativeDecisionResult* Decisions(DecisionResult decided, TimeSpan total)
+    {
+        var answers = decided.Answers;
+        var block = new NativeBlock();
+        int header = block.Reserve<NativeDecisionResult>(1);
+        int entries = block.Reserve<NativeDecisionAnswer>(answers.Count);
+        var parts = answers.Select(answer => (
+            Id: block.Reserve(answer.Id),
+            Choice: block.Reserve(answer.Choice),
+            Keys: block.Reserve<nint>(answer.Probabilities.Count),
+            Probabilities: block.Reserve<double>(answer.Probabilities.Count),
+            KeyTexts: answer.Probabilities.Select(p => block.Reserve(p.Key)).ToArray())).ToArray();
+        block.Allocate();
+        var first = block.At<NativeDecisionAnswer>(entries);
+        for (int i = 0; i < answers.Count; i++)
+        {
+            var answer = answers[i];
+            var keys = block.At<nint>(parts[i].Keys);
+            var probabilities = block.At<double>(parts[i].Probabilities);
+            for (int k = 0; k < answer.Probabilities.Count; k++)
+            {
+                keys[k] = (nint)block.Put(parts[i].KeyTexts[k], answer.Probabilities[k].Key);
+                probabilities[k] = answer.Probabilities[k].Value;
+            }
+
+            first[i] = new NativeDecisionAnswer
+            {
+                StructSize = (uint)sizeof(NativeDecisionAnswer),
+                Kind = answer.Kind switch
+                {
+                    QuestionKind.Binary => 1u,
+                    QuestionKind.Score => 2u,
+                    _ => 0u,
+                },
+                Id = block.Put(parts[i].Id, answer.Id),
+                Choice = block.Put(parts[i].Choice, answer.Choice),
+                Score = answer.Score ?? double.NaN,
+                Confidence = answer.Confidence ?? double.NaN,
+                ProbabilityTrue = answer.ProbabilityTrue ?? double.NaN,
+                OptionCount = (nuint)answer.Probabilities.Count,
+                OptionKeys = (byte**)keys,
+                Probabilities = probabilities,
+            };
+        }
+
+        var result = block.At<NativeDecisionResult>(header);
+        *result = new NativeDecisionResult
+        {
+            StructSize = (uint)sizeof(NativeDecisionResult),
+            AnswerSize = (uint)sizeof(NativeDecisionAnswer),
+            AnswerCount = (nuint)answers.Count,
+            TotalMs = total.TotalMilliseconds,
+            Answers = first,
+            TokenCount = decided.InputTokens,
+        };
+        return result;
+    }
+
     /// <summary>A <c>sharplight_forecast_result</c>: one forecast per series.</summary>
     public static NativeForecastResult* Forecasts(IReadOnlyList<TimeSeriesForecast> forecasts, TimeSpan total)
     {

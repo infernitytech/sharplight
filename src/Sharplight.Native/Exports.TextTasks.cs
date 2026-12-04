@@ -1,17 +1,20 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Sharplight.Classification;
 using Sharplight.Embeddings;
 using Sharplight.Models;
 using Sharplight.Scoring;
 using Sharplight.TimeSeries;
+using Sharplight.Vision;
 
 namespace Sharplight.Native;
 
 /// <summary>
 /// The text and retrieval task functions of <c>include/sharplight.h</c> (#1490): multi-vector and sparse embeddings, zero-shot classification,
-/// token classification, entity extraction, span scoring and time series forecasting.
+/// token classification, entity extraction, span scoring (with images and typed decisions, #1497) and time series forecasting.
 /// </summary>
 internal static unsafe partial class Exports
 {
@@ -25,6 +28,10 @@ internal static unsafe partial class Exports
 
     /// <summary>Flag <c>SHARPLIGHT_SPANS_NO_SPECIAL_TOKENS</c>.</summary>
     private const uint SpansNoSpecialTokens = 1;
+
+    /// <summary>Flags <c>SHARPLIGHT_DECISION_*</c>.</summary>
+    private const uint DecisionJson = 1;
+    private const uint DecisionNoSpecialTokens = 2;
 
     /// <summary>Flags <c>SHARPLIGHT_FORECAST_*</c>.</summary>
     private const uint ForecastSeed = 1;
@@ -251,6 +258,7 @@ internal static unsafe partial class Exports
                     0 => PromptSegmentRole.Text,
                     1 => PromptSegmentRole.Question,
                     2 => PromptSegmentRole.Option,
+                    3 => PromptSegmentRole.Media,
                     _ => throw NativeApiException.InvalidArgument($"segments[{i}].role {segments[i].Role} is not a sharplight_segment_role."),
                 };
                 var kind = segments[i].Kind switch
@@ -260,7 +268,7 @@ internal static unsafe partial class Exports
                     2 => QuestionKind.Score,
                     _ => throw NativeApiException.InvalidArgument($"segments[{i}].kind {segments[i].Kind} is not a sharplight_question_kind."),
                 };
-                if (role != PromptSegmentRole.Text && text.Length == 0)
+                if (role is PromptSegmentRole.Question or PromptSegmentRole.Option && text.Length == 0)
                 {
                     throw NativeApiException.InvalidArgument($"segments[{i}] is an empty {(role == PromptSegmentRole.Question ? "question" : "option")}.");
                 }
@@ -274,15 +282,160 @@ internal static unsafe partial class Exports
                 throw NativeApiException.InvalidArgument($"options.flags 0x{read.Flags:x} has unknown flags.");
             }
 
+            var images = ReadDecisionImages(read.Images, read.ImageCount, "options.images");
             var scoring = new SpanScoringOptions { ParseSpecialTokens = (read.Flags & SpansNoSpecialTokens) == 0 };
             int questions = prompt.Count(segment => segment.Role == PromptSegmentRole.Question);
             var cancellation = Cancellation(read.Cancellation);
             OnModel(model, (e, m) => *result = e.OnTask<ISpanScorer, nint>(m, ModelKinds.SpanScoring, cancellation, (scorer, token) =>
             {
-                var scored = scorer.ScoreAsync(prompt, scoring, token).GetAwaiter().GetResult();
+                var scored = images.Length > 0
+                    ? scorer.ScoreWithImagesAsync(prompt, images, scoring, token).GetAwaiter().GetResult()
+                    : scorer.ScoreAsync(prompt, scoring, token).GetAwaiter().GetResult();
                 return (nint)NativeTextTaskResults.Spans(scored, questions, Stopwatch.GetElapsedTime(started));
             }));
         });
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_model_decide", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ModelDecide(nint model, byte* state, NativeDecisionQuestion* questions, nuint questionCount, void* options, nint* result, byte** error)
+    {
+        return Guard(error, result, "result", () =>
+        {
+            var started = Stopwatch.GetTimestamp();
+            var read = options == null ? default : ReadSized<NativeDecisionOptions>(options, *(uint*)options, "sharplight_decision_options");
+            if (read.Reserved != 0)
+            {
+                throw NativeApiException.InvalidArgument("options.reserved is not 0.");
+            }
+
+            if ((read.Flags & ~(DecisionJson | DecisionNoSpecialTokens)) != 0)
+            {
+                throw NativeApiException.InvalidArgument($"options.flags 0x{read.Flags:x} has unknown flags.");
+            }
+
+            DecisionPromptFormat? format = read.Format switch
+            {
+                0 => null,
+                1 => DecisionPromptFormat.Clef,
+                2 => DecisionPromptFormat.VllmDecision2,
+                _ => throw NativeApiException.InvalidArgument($"options.format {read.Format} is not a sharplight_decision_format."),
+            };
+            bool json = (read.Flags & DecisionJson) != 0;
+            var request = new DecisionRequest(
+                DecisionValue(state, json, "state") ?? throw NativeApiException.InvalidArgument("state is NULL."),
+                ReadDecisionQuestions(questions, questionCount, json),
+                ReadDecisionImages(read.Images, read.ImageCount, "options.images") is { Length: > 0 } images ? images : null);
+            var scoring = new SpanScoringOptions { ParseSpecialTokens = (read.Flags & DecisionNoSpecialTokens) == 0 };
+            var cancellation = Cancellation(read.Cancellation);
+            OnModel(model, (e, m) => *result = e.OnTask<ISpanScorer, nint>(m, ModelKinds.SpanScoring, cancellation, (scorer, token) =>
+            {
+                var decided = scorer.DecideAsync(request, format, scoring, token).GetAwaiter().GetResult();
+                return (nint)NativeTextTaskResults.Decisions(decided, Stopwatch.GetElapsedTime(started));
+            }));
+        });
+    }
+
+    /// <summary>The images of a span scoring prompt or a decision request: none for a count of 0, at most <see cref="DecisionPrompts.MaxImages"/>.</summary>
+    private static RgbImage[] ReadDecisionImages(void* images, nuint count, string name)
+    {
+        if (count == 0)
+        {
+            return [];
+        }
+
+        if (count > DecisionPrompts.MaxImages)
+        {
+            throw NativeApiException.InvalidArgument($"{name}: {count} images are more than {DecisionPrompts.MaxImages} in one prompt.");
+        }
+
+        return ReadImages(images, count, name);
+    }
+
+    /// <summary>The questions of <c>sharplight_model_decide</c>.</summary>
+    private static DecisionQuestion[] ReadDecisionQuestions(NativeDecisionQuestion* questions, nuint count, bool json)
+    {
+        if (count == 0)
+        {
+            throw NativeApiException.InvalidArgument("question_count is 0: there are no questions.");
+        }
+
+        if (count > MaxTexts)
+        {
+            throw NativeApiException.InvalidArgument($"question_count {count} is more than {MaxTexts} questions in one call.");
+        }
+
+        if (questions == null)
+        {
+            throw NativeApiException.InvalidArgument("questions is NULL.");
+        }
+
+        var result = new DecisionQuestion[(int)count];
+        for (int i = 0; i < result.Length; i++)
+        {
+            var q = questions[i];
+            string name = $"questions[{i}]";
+            var id = Utf8.Read(q.Id, $"{name}.id") ?? throw NativeApiException.InvalidArgument($"{name}.id is NULL.");
+            if (q.Reserved != 0)
+            {
+                throw NativeApiException.InvalidArgument($"{name}.reserved is not 0.");
+            }
+
+            var kind = q.Kind switch
+            {
+                0 => QuestionKind.Choice,
+                1 => QuestionKind.Binary,
+                2 => QuestionKind.Score,
+                _ => throw NativeApiException.InvalidArgument($"{name}.kind {q.Kind} is not a sharplight_question_kind."),
+            };
+            var instructions = DecisionValue(q.Instructions, json, $"{name}.instructions")
+                ?? throw NativeApiException.InvalidArgument($"{name}.instructions is NULL.");
+            if (q.OptionCount > DecisionPrompts.MaxOptionsPerQuestion)
+            {
+                throw NativeApiException.InvalidArgument($"{name}.option_count {q.OptionCount} is more than {DecisionPrompts.MaxOptionsPerQuestion}.");
+            }
+
+            if (q.OptionCount > 0 && q.Options == null)
+            {
+                throw NativeApiException.InvalidArgument($"{name}.options is NULL but option_count is not 0.");
+            }
+
+            var options = new DecisionOption[(int)q.OptionCount];
+            for (int j = 0; j < options.Length; j++)
+            {
+                string option = $"{name}.options[{j}]";
+                var key = kind == QuestionKind.Score ? j.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    : Utf8.Read(q.Options[j].Key, $"{option}.key") ?? throw NativeApiException.InvalidArgument($"{option}.key is NULL.");
+                options[j] = new DecisionOption(key, DecisionValue(q.Options[j].Description, json, $"{option}.description"));
+            }
+
+            result[i] = new DecisionQuestion(id, kind, instructions, options);
+        }
+
+        return result;
+    }
+
+    /// <summary>A value of a decision request: plain text, or JSON with <c>SHARPLIGHT_DECISION_JSON</c>; null for NULL (and for JSON <c>null</c>).</summary>
+    private static JsonNode? DecisionValue(byte* value, bool json, string name)
+    {
+        var text = Utf8.Read(value, name);
+        if (text is null)
+        {
+            return null;
+        }
+
+        if (!json)
+        {
+            return JsonValue.Create(text);
+        }
+
+        try
+        {
+            return JsonNode.Parse(text);
+        }
+        catch (JsonException ex)
+        {
+            throw NativeApiException.InvalidArgument($"{name} is not valid JSON: {ex.Message}");
+        }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "sharplight_model_forecast", CallConvs = [typeof(CallConvCdecl)])]
