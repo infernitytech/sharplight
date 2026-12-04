@@ -35,6 +35,9 @@ internal sealed class FeedCommands
     private readonly Option<string?> _workDir = new("--work-dir") { Description = "Working directory on a volume with room for the sources plus one package: the store (downloads, conversion) and, by default, the staging root." };
     private readonly Option<bool> _keepStore = new("--keep-store") { Description = "Keep the store's copy of each model (by default the package is moved into staging and the model's store folder removed after each entry)." };
     private readonly Option<bool> _move = new("--move") { Description = "Move package files from the staging folders into the feed folder instead of copying them (one copy on disk)." };
+    private readonly Option<string?> _calibrationText = new("--calibration-text") { Description = "Calibration text of variants with \"calibrate\" (default: tools/model-feed/calibration/wikitext-2-train-600k.txt of the repository)." };
+    private readonly Option<int> _calibrationChunks = new("--calibration-chunks") { Description = "At most this many 512-token chunks of the calibration text.", DefaultValueFactory = _ => 128 };
+    private readonly Option<string> _calibrationDevice = new("--calibration-device") { Description = "Device of the calibration pass: provider:index (cpu:0, cuda:0) or auto (the first CUDA device, else the CPU).", DefaultValueFactory = _ => FeedCalibration.AutoDevice };
     private readonly Option<string?> _feedUrl = new("--feed-url") { Description = "Public feed URL written into manifests." };
     private readonly Option<string> _name = new("--name") { Description = "Feed name.", DefaultValueFactory = _ => "Sharplight verified models" };
     private readonly Option<int> _validityDays = new("--validity-days") { Description = "Days until the index expires (republish before).", DefaultValueFactory = _ => 30 };
@@ -64,7 +67,7 @@ internal sealed class FeedCommands
         root.Subcommands.Add(Command("keyset", "Writes the feed's key set (feed public keys) signed by the root key.", KeySet, _feedFolder, _rootKey, _feedKeys, _revoke, _keySetVersion, _keySetDays));
         root.Subcommands.Add(Command("plan", "Lists feed variants without a package for their pinned source revision in the feed.", Plan, _buildFeed));
         root.Subcommands.Add(Command("list", "Lists feed variants in build order: package id, model:variant, source (catalog entry/variant) and source bytes, tab separated.", List, _listSpecs));
-        root.Subcommands.Add(Command("build", "Builds feed variants into staging folders (download, convert with companions, quantize, hash, manifest).", BuildAsync, _specs, _buildOut, _workDir, _store, _keepStore, _keepSource, _buildFeed, _feedUrl));
+        root.Subcommands.Add(Command("build", "Builds feed variants into staging folders (download, convert with companions, quantize, hash, manifest).", BuildAsync, _specs, _buildOut, _workDir, _store, _keepStore, _keepSource, _buildFeed, _feedUrl, _calibrationText, _calibrationChunks, _calibrationDevice));
         root.Subcommands.Add(Command("publish", "Adds staged packages to the feed folder (stored once for all channels), lists them in --channel, signs manifests and the channel's new index (sequence + 1).", PublishAsync, _folders, _feedFolder, _key, _channel, _name, _validityDays, _move));
         root.Subcommands.Add(Command("promote", "Lists published versions in another channel (default: unstable to stable) without copying files, and re-signs that channel's index.", PromoteAsync, _promoted, _feedFolder, _key, _to, _from, _name, _validityDays));
         root.Subcommands.Add(Command("reindex", "Rewrites a channel's listing (with the overlay's current ratings) and re-signs its index with the next sequence (refreshes the expiry).", ReindexAsync, _feedFolder, _key, _channel, _name, _validityDays));
@@ -215,7 +218,15 @@ internal sealed class FeedCommands
             : workDir is not null ? Path.Combine(workDir, "staging")
             : throw new ArgumentException("build needs --out or --work-dir.");
         var store = result.GetValue(_store) ?? (workDir is not null ? Path.Combine(workDir, "store") : Path.Combine(output, ".store"));
-        var builder = new PackageBuilder(store, Console.Error.WriteLine, result.GetValue(_keepStore));
+        var calibration = plans.Any(plan => plan.Calibrate)
+            ? new FeedCalibration
+            {
+                TextPath = Path.GetFullPath(result.GetValue(_calibrationText) ?? FeedToolPaths.InRepository(FeedToolPaths.CalibrationText)),
+                MaxChunks = result.GetValue(_calibrationChunks),
+                Device = result.GetValue(_calibrationDevice)!,
+            }
+            : null;
+        var builder = new PackageBuilder(store, Console.Error.WriteLine, result.GetValue(_keepStore), calibration);
         for (var i = 0; i < plans.Count; i++)
         {
             // Keep the converted source while the next variant is built from it (and, with --keep-source, after the last one).

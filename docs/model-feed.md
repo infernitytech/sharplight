@@ -49,12 +49,25 @@ format: a **model** (`gemma4-e4b`, `qwen3.8-27b`, `whisper-large-v3-turbo`) is t
   Whisper), and the publisher's own quantizations where it ships them (Google's QAT Q4_0, Qwen's FP8, Mistral's GGUFs).
 - `quantize` names a llama-quantize mix (`QuantizationMix`: `Q4_K_M`, `Q5_K_M`, `Q6_K`, `Q8_0`, ...): after conversion the package is
   re-quantized with `PackageTools.Quantize` and the CPU requantizer (byte-identical to `llama-quantize` with the same rules,
-  docs/model-format.md `quantize`), without an importance matrix, so mixes that need one (IQ1 / IQ2, `Q2_K_S`) are rejected. The
-  manifest records the mix in `provenance.converter.options.quantize`; the variant's label and quantization are the mix name, its
+  docs/model-format.md `quantize`), without an importance matrix unless the variant sets `calibrate`; mixes that need one (IQ1 / IQ2,
+  `Q2_K_S`) are rejected without it. The manifest records the mix in `provenance.converter.options.quantize`; the variant's label and quantization are the mix name, its
   quality tier follows the mix (8 bit near-lossless, 5-6 bit high, 4 bit good, 3 bit reduced), its memory figures come from the
   package (the catalog's estimate is for the source), and its verification level is at most `partial`: the summary starts with
   "Quantized by Sharplight to ..." and says that the quantized weights were not compared with the reference, until the variant's
   `verified` note records a passed comparison ("Quality checks" below).
+- `calibrate` (with `quantize` only, `true`; #1376): before quantizing, `feedtool build` computes an importance matrix on the converted
+  source, llama-imatrix's statistics as `sharplight-convert quantize --calibrate` collects them, from the committed calibration text
+  `tools/model-feed/calibration/wikitext-2-train-600k.txt` (wikitext-2 **train**, so the test text the quality check scores stays unseen;
+  at most 128 chunks of 512 tokens, fewer when the tokenizer makes fewer), and quantizes with ggml's importance-weighted quantizers. #1368
+  measured Qwen3-0.6B Q4_K_M with such a matrix: mean KL vs BF16 0.102 → 0.061, PPL 23.69 → 22.68 (BF16 21.63). The manifest records it in
+  `provenance.converter.options` (`imatrix`: the text's file name, `imatrix.sha256`, `imatrix.chunks`: `128x512`, `imatrix.device`) and
+  the verification summary says "Quantized by Sharplight to Q4_K_M (llama-quantize's rules, importance matrix from <text>, 128 x 512
+  tokens)" instead of "no importance matrix". The pass runs where `feedtool build --calibration-device` says: `auto` (default: the first
+  CUDA device when there is one, else the CPU), `cpu:0`, `cuda:0`, `vulkan:0`; `--calibration-text` and `--calibration-chunks` override
+  the text and the chunk limit. It loads the whole source on that device: the CPU pass of the 0.6B model took about 3 minutes on 12 cores,
+  so time a large model on the feed runner before turning it on. Turning `calibrate` on (or changing the text) changes the package bytes
+  with the same pins, so the next build is a MINOR version; re-run the quality check (the llama.cpp side with `llama-imatrix` on the same
+  text) before keeping or adding the `verified` note.
 - `verified` (with `quantize` only): the note of a passed quality check of the quantized weights against their source, e.g.
   `"verified": "wikitext-2 test, 16 x 512 tokens: PPL 12.71 vs 12.52 (BF16), mean KL 0.031, top-1 92.4 %; llama.cpp b12774 Q4_K_M: PPL
   12.73, KL 0.032."`. The manifest then keeps the source's verification level (`verified` when the catalog source is verified, otherwise

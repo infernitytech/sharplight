@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Sharplight.CatalogTool;
 using Sharplight.FeedTool;
 using Sharplight.Graph;
@@ -75,6 +76,10 @@ public sealed class FeedToolTests
         Assert.Contains(One("gemma4-e2b.safetensors", new FeedVariantDefinition { Id = "bf16" }).Validate(catalog), problem => problem.Contains("file format", StringComparison.Ordinal));
         Assert.Contains(One("gemma4-e2b", new FeedVariantDefinition { Id = "x", Source = "nope" }).Validate(catalog), problem => problem.Contains("no variant 'nope'", StringComparison.Ordinal));
         Assert.Contains(One("gemma4-e2b", new FeedVariantDefinition { Id = "iq2", Quantize = "IQ2_XXS" }).Validate(catalog), problem => problem.Contains("importance matrix", StringComparison.Ordinal));
+        // Calibration: opt-in for quantized variants; it lets mixes that need an importance matrix through.
+        Assert.Empty(One("gemma4-e2b", new FeedVariantDefinition { Id = "iq2", Quantize = "IQ2_XXS", Calibrate = true }).Validate(catalog));
+        Assert.Empty(One("gemma4-e2b", new FeedVariantDefinition { Id = "q4-k-m", Quantize = "Q4_K_M", Calibrate = true }).Validate(catalog));
+        Assert.Contains(One("gemma4-e2b", new FeedVariantDefinition { Id = "bf16", Calibrate = true }).Validate(catalog), problem => problem.Contains("'calibrate' is only for variants Sharplight quantizes", StringComparison.Ordinal));
         Assert.Contains(One("gemma4-e2b", new FeedVariantDefinition { Id = "q9", Quantize = "Q9_X" }).Validate(catalog), problem => problem.Contains("not a quantization mix", StringComparison.Ordinal));
         // A comparison note is for weights Sharplight quantized (a source's own verification is the catalog's), and it must say something.
         Assert.Empty(One("gemma4-e2b", new FeedVariantDefinition { Id = "q4-k-m", Quantize = "Q4_K_M", Verified = "KL 0.02." }).Validate(catalog));
@@ -101,6 +106,72 @@ public sealed class FeedToolTests
         var uncompared = ManifestFactory.Verification(PlanOf(new FeedVariantDefinition { Id = "q4-k-m", Quantize = "Q4_K_M" }));
         Assert.Equal("partial", uncompared.Level);
         Assert.Contains("not compared with the reference", uncompared.Summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CalibratedVariant_RecordsTheImportanceMatrix_InProvenanceAndSummary()
+    {
+        var catalog = Catalog();
+        FeedBuildPlan PlanOf(FeedVariantDefinition variant) => new FeedDefinition
+        {
+            Models = [new FeedModelDefinition { Id = "gemma4-e2b", Entry = "gemma-4-e2b-it", Source = "bf16-safetensors", Variants = [variant with { Recommended = true }] }],
+        }.Plans(catalog).Single();
+
+        var plain = PlanOf(new FeedVariantDefinition { Id = "q4-k-m", Quantize = "Q4_K_M" });
+        var calibrated = PlanOf(new FeedVariantDefinition { Id = "q4-k-m", Quantize = "Q4_K_M", Calibrate = true });
+        Assert.False(plain.Calibrate);
+        Assert.True(calibrated.Calibrate);
+        Assert.Null(plain.QuantizeOptions().Importance);
+        Assert.Throws<InvalidOperationException>(() => calibrated.QuantizeOptions());
+        var importance = new ImportanceCalibrationResult
+        {
+            Text = "wikitext-2-train-600k.txt",
+            Sha256 = new string('c', 64),
+            Chunks = 128,
+            Chunk = 512,
+            Device = "cpu:0",
+            Importance = new Dictionary<string, float[]> { ["layers.0.mlp.down_proj.weight"] = [1f, 2f] },
+        };
+        Assert.Same(importance.Importance, calibrated.QuantizeOptions(importance.Importance).Importance);
+
+        Assert.Contains("no importance matrix", ManifestFactory.Verification(plain).Summary, StringComparison.Ordinal);
+        var summary = ManifestFactory.Verification(calibrated, importance).Summary;
+        Assert.StartsWith("Quantized by Sharplight to Q4_K_M (llama-quantize's rules, importance matrix from wikitext-2-train-600k.txt, 128 x 512 tokens)", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("no importance matrix", summary, StringComparison.Ordinal);
+
+        var inspection = new PackageInspection("Gemma 4 E2B", "text-generation", "gemma4", 131_072, 5_000_000_000, 3_000_000_000, 3, true);
+        var file = new PackageFile { Name = "gemma4-e2b.q4-k-m.1.0.0.slm", Role = PackageFileRoles.Package, Size = 1000, Sha256 = new string('a', 64) };
+        var options = ManifestFactory.Create(calibrated, inspection, file, "1.0.0", null, "0.6.1-alpha", null, DateTimeOffset.UnixEpoch, importance).Provenance!.Converter!.Options;
+        Assert.Equal("Q4_K_M", options["quantize"]);
+        Assert.Equal("wikitext-2-train-600k.txt", options["imatrix"]);
+        Assert.Equal(new string('c', 64), options["imatrix.sha256"]);
+        Assert.Equal("128x512", options["imatrix.chunks"]);
+        Assert.Equal("cpu:0", options["imatrix.device"]);
+        Assert.DoesNotContain("imatrix", ManifestFactory.Create(plain, inspection, file, "1.0.0", null, "0.6.1-alpha", null, DateTimeOffset.UnixEpoch).Provenance!.Converter!.Options.Keys);
+    }
+
+    [Fact]
+    public void CalibrationText_IsCommitted_AndNotTheQualityCheckText()
+    {
+        var text = File.ReadAllText(Path.Combine(s_root, FeedToolPaths.CalibrationText));
+        Assert.True(text.Length > 500_000);
+        Assert.StartsWith(" = Valkyria Chronicles III = ", text, StringComparison.Ordinal);
+        // The wikitext-2 test split, which the quality check scores, starts with this article.
+        Assert.DoesNotContain(" = Robert Boulter = ", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CalibrationDevice_AutoPicksTheCpuWithoutCuda_AndRejectsMalformedSpecs()
+    {
+        using var services = SharplightDefaults.CreateServiceProvider(collection => collection.AddCudaProvider());
+        var providers = services.GetRequiredService<Sharplight.Runtime.ExecutionProviderCatalog>();
+        var (provider, index) = FeedCalibration.ResolveDevice(providers, FeedCalibration.AutoDevice);
+        Assert.Equal(0, index);
+        Assert.Contains(provider.Name, new[] { "cpu", "cuda" });
+        var cpu = FeedCalibration.ResolveDevice(providers, "cpu:0");
+        Assert.Equal(("cpu", 0), (cpu.Provider.Name, cpu.Index));
+        Assert.Throws<InvalidOperationException>(() => FeedCalibration.ResolveDevice(providers, "cpu"));
+        Assert.Throws<InvalidOperationException>(() => FeedCalibration.ResolveDevice(providers, "nope:0"));
     }
 
     [Fact]
@@ -350,6 +421,28 @@ public sealed class FeedToolTests
     }
 
     [Fact]
+    public void Calibration_CollectsAnImportanceMatrixOnARealPackage()
+    {
+        // The same package as the inspector test (or any small LLM the loader opens); skipped otherwise. Two short chunks on two CPU threads.
+        var path = Environment.GetEnvironmentVariable("SHARPLIGHT_FEED_TEST_PACKAGE");
+        if (path is null || !File.Exists(path))
+        {
+            Assert.Skip("SHARPLIGHT_FEED_TEST_PACKAGE (a built qwen3-0.6b .slm) is not set.");
+        }
+
+        var calibration = new FeedCalibration { TextPath = Path.Combine(s_root, FeedToolPaths.CalibrationText), Chunk = 64, MaxChunks = 2, Device = "cpu:0", Threads = 2 };
+        using var services = SharplightDefaults.CreateServiceProvider();
+        var lines = new List<string>();
+        var result = calibration.Collect(services, path, lines.Add, TestContext.Current.CancellationToken);
+        Assert.Equal(("wikitext-2-train-600k.txt", 2, 64, "cpu:0"), (result.Text, result.Chunks, result.Chunk, result.Device));
+        Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(calibration.TextPath))), result.Sha256);
+        Assert.Contains(result.Importance.Keys, name => name.StartsWith("layers.0.", StringComparison.Ordinal));
+        Assert.All(result.Importance.Keys, name => Assert.StartsWith("layers.", name, StringComparison.Ordinal));
+        Assert.All(result.Importance.Values, values => Assert.True(values.Length > 0 && values.All(float.IsFinite) && values.Any(value => value > 0)));
+        Assert.Contains(lines, line => line.Contains("chunk 2/2", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Inspector_SizesTheDecoderStateOfARealPackage()
     {
         // A built package from the local store when present (feedtool build of a Qwen3 0.6B Q8_0 package); skipped otherwise.
@@ -465,6 +558,11 @@ public sealed class FeedToolTests
         Assert.Equal("1.1.0", VersionPlanner.Plan(feed, Draft("embeddings", new string('b', 64), Pins()))!.Version);
         Assert.Null(VersionPlanner.Plan(feed, Draft("embeddings", new string('b', 64), Pins()))!.ReusesPayloadOf);
         Assert.Equal("2.0.0", VersionPlanner.Plan(feed, Draft("embeddings", new string('b', 64), Pins("2")))!.Version);
+        // A rebuild with other bytes from the same pins (e.g. quantized with an importance matrix now, #1376) is a MINOR version, whatever the
+        // converter options say.
+        var calibrated = Draft("embeddings", new string('d', 64), Pins());
+        calibrated = calibrated with { Provenance = calibrated.Provenance! with { Converter = new ConverterInfo { Engine = "0.6.1", Tool = "feedtool 0.6.1", Options = new Dictionary<string, string> { ["quantize"] = "Q4_K_M", ["imatrix"] = "wikitext-2-train-600k.txt" } } } };
+        Assert.Equal("1.1.0", VersionPlanner.Plan(feed, calibrated)!.Version);
     }
 
     [Fact]
