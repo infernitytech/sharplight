@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Sharplight.Graph;
 using Sharplight.Graph.Optimization;
 using Sharplight.Models;
+using Sharplight.Package;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
 using static Sharplight.Cpu.Tests.Optimization.OptimizationKit;
@@ -142,6 +143,105 @@ public class WeightSplittingTests
         var again = WeightSplitting.Split(g, 400 * K * 4);
         Assert.Equal(pieces.Select(p => p.Weight), again.Weights.Select(p => p.Weight));
         AssertSameResults(g, split, new Dictionary<Value, byte[]> { [ids] = Bytes([5, 999, 400, 399, 800]) }, Kit.P(5));
+    }
+
+    public static TheoryData<string, long> SplitKinds => new()
+    {
+        { "rows", 300_000 },            // MatMul [2000, 64] f32 by rows
+        { "table", 400 * K * 4 },       // tied table and head: Gather and MatMul share the pieces
+        { "expert-rows", 5L * 32 * K * 4 },   // MoE banks by rows of every expert (#768)
+        { "expert-ranges", 4L * 2 * K * 4 },  // gate / up by expert ranges (#758), down by rows of every expert
+        { "nested", 4096 },             // a bank [4, 512, 64] by rows of every expert, each piece again (two passes)
+    };
+
+    [Theory]
+    [MemberData(nameof(SplitKinds))]
+    public void AnotherCopyOfTheModelResolvesEveryPieceByName(string kind, long limit)
+    {
+        // A segment worker reads the coordinator's split weights by name (#1529): another copy of the model (same data, other sources)
+        // resolves every piece to a weight of the same name, type, shape and bytes, and reads a segment of the split graph.
+        var g = SplitKindGraph(kind);
+        var copy = SplitKindGraph(kind).Weights.Select(v => v.Weight!).ToDictionary(w => w.Name, StringComparer.Ordinal);
+        WeightInfo? Lookup(string name) => copy.GetValueOrDefault(name) ?? WeightSplitting.Resolve(name, Lookup);
+
+        var split = WeightSplitting.Split(g, limit);
+
+        var pieces = split.Weights.Select(v => v.Weight!).Where(w => !copy.ContainsKey(w.Name)).ToList();
+        Assert.NotEmpty(pieces);
+        Assert.All(pieces, piece =>
+        {
+            var resolved = Lookup(piece.Name);
+            Assert.NotNull(resolved);
+            Assert.Equal(piece.Name, resolved.Name);
+            Assert.Equal(piece.Type, resolved.Type);
+            Assert.Equal(piece.Shape, resolved.Shape);
+            Assert.NotSame(piece.Source, resolved.Source);
+            Assert.Equal(piece.ReadAll(), resolved.ReadAll());
+        });
+
+        using var stream = new MemoryStream();
+        using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+        {
+            SegmentCodec.Write(writer, new GraphSegment
+            {
+                Graph = split, Index = 0, Nodes = split.Nodes, Inputs = split.Inputs, Outputs = [.. split.Outputs.Values], DeviceSlot = 0,
+            });
+        }
+
+        stream.Position = 0;
+        using var reader = new BinaryReader(stream);
+        var read = SegmentCodec.Read(reader, Lookup, out _);
+        Assert.Equal(split.Weights.Select(v => v.Weight!.Name), read.Weights.Select(v => v.Weight!.Name));
+    }
+
+    [Fact]
+    public void NamesThatAreNoPiecesDoNotResolve()
+    {
+        var w = new TestGraph().WF("w", Kit.Rand(512 * K, 1), 512, K).Weight!;
+        var bank = new TestGraph().WF("bank", Kit.Rand(4 * 8 * K, 1), 4, 8, K).Weight!;
+        var own = new Dictionary<string, WeightInfo>(StringComparer.Ordinal) { ["w"] = w, ["bank"] = bank };
+
+        Assert.Equal(new Shape(256, K), WeightSplitting.Resolve("w.rows256-256", own.GetValueOrDefault)!.Shape);
+        Assert.Equal(new Shape(4, 2, K), WeightSplitting.Resolve("bank.expertrows6-2", own.GetValueOrDefault)!.Shape);
+        Assert.Null(WeightSplitting.Resolve("w", own.GetValueOrDefault));
+        Assert.Null(WeightSplitting.Resolve("w.rows256", own.GetValueOrDefault));        // no row count
+        Assert.Null(WeightSplitting.Resolve("w.rows256-257", own.GetValueOrDefault));    // past the last row
+        Assert.Null(WeightSplitting.Resolve("w.rows256-0", own.GetValueOrDefault));
+        Assert.Null(WeightSplitting.Resolve("w.rows+1-2", own.GetValueOrDefault));
+        Assert.Null(WeightSplitting.Resolve("w.expertrows0-2", own.GetValueOrDefault));  // not a bank
+        Assert.Null(WeightSplitting.Resolve("missing.rows0-2", own.GetValueOrDefault));
+        Assert.Null(WeightSplitting.Resolve("bank.expertrows6-3", own.GetValueOrDefault));
+    }
+
+    private static ComputeGraph SplitKindGraph(string kind)
+    {
+        switch (kind)
+        {
+            case "rows":
+            {
+                var tg = new TestGraph();
+                tg.B.Output("y", tg.B.MatMul(tg.InF("x", TestGraph.T, K), tg.WF("w", Kit.Rand(2000 * K, 7, 0.1f), 2000, K)));
+                return tg.B.Build();
+            }
+            case "table":
+            {
+                var tg = new TestGraph();
+                var table = tg.WF("embd", Kit.Rand(1000 * K, 6, 0.1f), 1000, K);
+                tg.B.Output("logits", tg.B.MatMul(tg.B.Gather(table, tg.In("ids", DataType.I32, TestGraph.T)), table));
+                return tg.B.Build();
+            }
+            case "expert-rows":
+                return MoeGraph(32, out _, out _, out _, out _, out _);
+            case "expert-ranges":
+                return MoeGraph(2, out _, out _, out _, out _, out _);
+            default:
+            {
+                var tg = new TestGraph();
+                var bank = tg.WF("bank", Kit.Rand(4 * 512 * K, 17, 0.2f), 4, 512, K);
+                tg.B.Output("y", tg.B.Emit1("MatMulId", [tg.InF("x", TestGraph.T, K), bank, tg.In("ids", DataType.I32, TestGraph.T, 2)]));
+                return tg.B.Build();
+            }
+        }
     }
 
     [Fact]

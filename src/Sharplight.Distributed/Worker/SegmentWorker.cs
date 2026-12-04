@@ -154,11 +154,15 @@ public sealed class SegmentWorker : IDisposable
     }
 
     /// <summary>
-    /// The worker's weight of that name (the model's, or one its graphs derive), the merge of its own weights when the coordinator's graph
-    /// merged narrow sibling products (names joined by '+', #1524), or null.
+    /// The worker's weight of that name (the model's, or one its graphs derive), the piece of one when the coordinator's graph split weights
+    /// larger than a device's largest buffer into row ranges (<c>{weight}.rows{first}-{rows}</c>, #1529; pieces of merges and of pieces
+    /// included), the merge of its own weights when the coordinator's graph merged narrow sibling products (names joined by '+', #1524), or
+    /// null.
     /// </summary>
     internal WeightInfo? Weight(string name)
-        => _weights.GetValueOrDefault(name) ?? Sharplight.Graph.Optimization.NarrowProductMerging.Resolve(name, _weights.GetValueOrDefault);
+        => _weights.GetValueOrDefault(name)
+            ?? Sharplight.Graph.Optimization.WeightSplitting.Resolve(name, Weight)
+            ?? Sharplight.Graph.Optimization.NarrowProductMerging.Resolve(name, _weights.GetValueOrDefault);
 
     internal void Log(string message) => _options.Log?.Invoke(message);
 
