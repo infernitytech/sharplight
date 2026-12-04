@@ -44,8 +44,15 @@ public sealed class ModelManifest
     /// <summary>File name of the package in the model directory.</summary>
     public string Package { get; init; } = ModelStore.PackageFileName;
 
-    /// <summary>Size of the package in bytes.</summary>
+    /// <summary>Size of the package in bytes, with its <see cref="PairedPackages"/>.</summary>
     public long PackageBytes { get; init; }
+
+    /// <summary>
+    /// The separate models stored beside the package, by role (file names in the model directory): a speaking chat model's own voice, e.g.
+    /// <c>model.speech-generator.slm</c> and <c>model.speech-decoder.slm</c> for Qwen2.5-Omni's talker and token2wav (#1511). The package importer pairs them
+    /// with the package by name (<see cref="Package.ModelPackageImporter.PairedPackagePath"/>). Empty for models without them.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> PairedPackages { get; init; } = new Dictionary<string, string>();
 
     /// <summary>The files the package was converted from.</summary>
     public IReadOnlyList<ManifestFile> SourceFiles { get; init; } = [];
@@ -96,6 +103,14 @@ public sealed class ModelManifest
     /// <summary>Full path of the package.</summary>
     [JsonIgnore]
     public string PackagePath => Path.Combine(Directory, Package);
+
+    /// <summary>Full paths of the <see cref="PairedPackages"/>.</summary>
+    [JsonIgnore]
+    public IEnumerable<string> PairedPackagePaths => PairedPackages.Values.Select(file => Path.Combine(Directory, file));
+
+    /// <summary>Whether the package and its paired packages exist.</summary>
+    [JsonIgnore]
+    internal bool PackagesExist => File.Exists(PackagePath) && PairedPackagePaths.All(File.Exists);
 
     /// <summary>Total size of the source files.</summary>
     [JsonIgnore]

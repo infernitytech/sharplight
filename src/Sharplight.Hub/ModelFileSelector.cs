@@ -28,7 +28,8 @@ public static class ModelFileSelector
     private const string PoolingDirectorySuffix = "_Pooling";
     private const string WeightMapProperty = "weight_map";
     private static readonly string[] s_metadataExtensions = [".json", ".jinja"];
-    private static readonly string[] s_metadataFiles = ["tokenizer.model"];
+    // spk_dict.pt: the speakers of a checkpoint's own voice (Qwen2.5-Omni's token2wav, a paired model the pull stores beside the package, #1511).
+    private static readonly string[] s_metadataFiles = ["tokenizer.model", "spk_dict.pt"];
     private static readonly string[] s_whisperPreference = ["base.en-q5_1", "base-q5_1", "small.en-q5_1", "small-q5_1", "base.en", "base", "small.en", "small", "tiny.en", "tiny"];
     private static readonly string[] s_projectorPreference = ["F16", "BF16", "F32", "Q8_0"];
 

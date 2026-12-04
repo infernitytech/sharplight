@@ -14,6 +14,10 @@
  * Task models (#1485) on SHARPLIGHT_SMOKE_TASK_DEVICE (default auto): SHARPLIGHT_SMOKE_EMBED_MODEL (task "text-embedding"),
  * SHARPLIGHT_SMOKE_RERANK_MODEL ("text-reranking"), SHARPLIGHT_SMOKE_CLASSIFY_MODEL ("text-classification"), SHARPLIGHT_SMOKE_TTS_MODEL
  * ("speech-synthesis", with SHARPLIGHT_SMOKE_TTS_PROJECTOR as its projector and SHARPLIGHT_SMOKE_TTS_VOICE as its voice when set).
+ * Vision models (#1487), same device, on SHARPLIGHT_SMOKE_VISION_IMAGE (a binary PPM; default a synthetic picture): SHARPLIGHT_SMOKE_IMAGE_CLASSIFY_MODEL
+ * ("image-classification"), _IMAGE_EMBED_MODEL ("image-embedding"), _DETECT_MODEL ("object-detection"), _DEPTH_MODEL ("depth-estimation"),
+ * _SEGMENT_MODEL ("image-segmentation"), _SEMANTIC_MODEL ("image-segmentation-semantic"), _OCR_MODEL ("ocr"; SHARPLIGHT_SMOKE_OCR_EXPECT
+ * must be in its text) and _UPSCALE_MODEL ("image-upscaling").
  * Text and retrieval task models (#1490), same device: SHARPLIGHT_SMOKE_COLBERT_MODEL ("multi-vector-embedding"), SHARPLIGHT_SMOKE_SPLADE_MODEL
  * ("sparse-embedding"), SHARPLIGHT_SMOKE_ZERO_SHOT_MODEL ("zero-shot-classification", an NLI model), SHARPLIGHT_SMOKE_NER_MODEL
  * ("token-classification"), SHARPLIGHT_SMOKE_GLINER_MODEL ("entity-extraction"; SHARPLIGHT_SMOKE_GLINER_TINY=1 for random weights),
@@ -1073,6 +1077,14 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
            (unsigned long long)statistics->rejected_device_code, (unsigned long long)statistics->model_artifact_entries);
     sharplight_free(statistics);
 
+    /* A chat model's task info names the task and nothing else (#1494). */
+    sharplight_task_info *task_info;
+    EXPECT(sharplight_model_get_task_info(model, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_get_task_info(model, &task_info, &error), SHARPLIGHT_OK);
+    CHECK(task_info->struct_size == sizeof(sharplight_task_info) && strcmp(task_info->task, "chat") == 0);
+    CHECK(task_info->voice_count == 0 && task_info->label_count == 0 && task_info->dimensions == 0);
+    sharplight_free(task_info);
+
     /* A second model whose load is cancelled before it starts. */
     sharplight_model *other;
     EXPECT(sharplight_model_create(engine, &options, &other, &error), SHARPLIGHT_OK);
@@ -1952,6 +1964,11 @@ static void check_task_arguments(sharplight_engine *engine, const char *header) 
     sharplight_embedding_options embed_options = SHARPLIGHT_EMBEDDING_OPTIONS_INIT;
     EXPECT(sharplight_model_embed(model, texts, 2, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded */
     CHECK(embedded == NULL);
+    sharplight_task_info *task_info = (sharplight_task_info *)1;
+    EXPECT(sharplight_model_get_task_info(model, &task_info, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(task_info == NULL);
+    EXPECT(sharplight_model_get_task_info(model, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_get_task_info(NULL, &task_info, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     EXPECT(sharplight_model_embed(model, texts, 2, &embed_options, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     EXPECT(sharplight_model_embed(model, texts, 0, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     EXPECT(sharplight_model_embed(model, NULL, 2, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
@@ -2037,11 +2054,23 @@ static double cosine(const float *a, const float *b, uint32_t n) {
 static void check_embedding(sharplight_engine *engine, const char *path) {
     char *error;
     sharplight_model *model = load_task_model(engine, path, "text-embedding", NULL);
+    sharplight_task_info *info;
+    EXPECT(sharplight_model_get_task_info(model, &info, &error), SHARPLIGHT_OK);
+    CHECK(info->struct_size == sizeof(sharplight_task_info) && strcmp(info->task, "text-embedding") == 0);
+    CHECK(info->dimensions > 0 && info->max_sequence_length > 0 && info->voice_count == 0);
+    printf("embedding task info: %s (%s), %d dimensions, %d tokens, %zu prompts%s%s\n", info->model_name, info->architecture,
+           info->dimensions, info->max_sequence_length, info->prompt_count, info->prompt_count > 0 ? ", first " : "",
+           info->prompt_count > 0 ? info->prompt_names[0] : "");
+    for (size_t i = 0; i < info->prompt_count; i++) {
+        CHECK(info->prompt_names[i] != NULL && info->prompts[i] != NULL);
+    }
+    int32_t info_dimensions = info->dimensions;
+    sharplight_free(info);
     const char *texts[] = {"The cat sat on the mat.", "A cat was sitting on a rug.", "Stock markets fell sharply on Monday."};
     sharplight_embedding_result *result;
     EXPECT(sharplight_model_embed(model, texts, 3, NULL, &result, &error), SHARPLIGHT_OK);
     CHECK(result->struct_size == sizeof(sharplight_embedding_result));
-    CHECK(result->count == 3 && result->dimensions > 0);
+    CHECK(result->count == 3 && result->dimensions > 0 && (int32_t)result->dimensions == info_dimensions);
     CHECK(result->total_tokens > 0 && result->token_counts[0] > 0);
     uint32_t n = result->dimensions;
     double close = cosine(result->embeddings, result->embeddings + n, n);
@@ -2086,6 +2115,14 @@ static void check_rerank(sharplight_engine *engine, const char *path) {
 static void check_classify(sharplight_engine *engine, const char *path) {
     char *error;
     sharplight_model *model = load_task_model(engine, path, "text-classification", NULL);
+    sharplight_task_info *info;
+    EXPECT(sharplight_model_get_task_info(model, &info, &error), SHARPLIGHT_OK);
+    CHECK(strcmp(info->task, "text-classification") == 0 && info->label_count > 0 && info->max_sequence_length > 0);
+    for (size_t i = 0; i < info->label_count; i++) {
+        CHECK(info->labels[i] != NULL);
+    }
+    printf("classification task info: %zu labels (first %s), %d tokens\n", info->label_count, info->labels[0], info->max_sequence_length);
+    sharplight_free(info);
     const char *texts[] = {"I love this, it is wonderful!", "This is terrible, I hate it."};
     sharplight_classification_options options = SHARPLIGHT_CLASSIFICATION_OPTIONS_INIT;
     options.top_k = 1;
@@ -2116,15 +2153,37 @@ static double peak(const float *samples, size_t count) {
 static void check_speech(sharplight_engine *engine, const char *path, const char *projector) {
     char *error;
     sharplight_model *model = load_task_model(engine, path, "speech-synthesis", projector);
+    sharplight_task_info *info;
+    EXPECT(sharplight_model_get_task_info(model, &info, &error), SHARPLIGHT_OK);
+    CHECK(strcmp(info->task, "speech-synthesis") == 0 && info->sample_rate > 0 && info->channels > 0);
+    printf("speech task info: %d Hz, %zu voices, %zu languages, %zu guidance scales:", info->sample_rate, info->voice_count,
+           info->language_count, info->guidance_scale_count);
+    for (size_t i = 0; i < info->voice_count; i++) {
+        CHECK(info->voices[i] != NULL);
+        printf(" %s", info->voices[i]);
+    }
+    printf("\n");
+    for (size_t i = 0; i < info->language_count; i++) {
+        CHECK(info->languages[i] != NULL);
+    }
+    const char *voice = getenv("SHARPLIGHT_SMOKE_TTS_VOICE");
+    int known = voice == NULL || info->voice_count == 0;
+    for (size_t i = 0; !known && i < info->voice_count; i++) {
+        known = strcmp(info->voices[i], voice) == 0;
+    }
+    CHECK(known); /* the voice to test is one the model names */
+    int32_t info_rate = info->sample_rate;
+    sharplight_free(info);
     const char *text = "Hello from the Sharplight C API.";
     sharplight_speech_options options = SHARPLIGHT_SPEECH_OPTIONS_INIT;
-    options.voice = getenv("SHARPLIGHT_SMOKE_TTS_VOICE");
+    options.voice = voice;
     options.flags = SHARPLIGHT_SPEECH_SEED;
     options.seed = 7;
     sharplight_speech_result *result;
     EXPECT(sharplight_model_synthesize_speech(model, text, &options, &result, &error), SHARPLIGHT_OK);
     CHECK(result->struct_size == sizeof(sharplight_speech_result));
     CHECK(result->frames > 0 && result->sample_rate > 0 && result->channels > 0 && result->samples != NULL);
+    CHECK((int32_t)result->sample_rate == info_rate);
     double level = peak(result->samples, result->frames * result->channels);
     printf("speech: %.0f ms of audio at %u Hz (peak %.3f, voice %s) in %.0f ms\n", result->duration_ms, result->sample_rate, level,
            result->voice ? result->voice : "-", result->total_ms);
@@ -2454,6 +2513,507 @@ static void check_tasks(sharplight_engine *engine) {
     if (getenv("SHARPLIGHT_SMOKE_TTS_MODEL") != NULL) {
         check_speech(engine, getenv("SHARPLIGHT_SMOKE_TTS_MODEL"), getenv("SHARPLIGHT_SMOKE_TTS_PROJECTOR"));
     }
+}
+
+/* ---- Vision (#1487) ------------------------------------------------------------------------------------------------------- */
+
+/* A test image: SHARPLIGHT_SMOKE_VISION_IMAGE (a binary PPM, P6, 8 bits) when set, else a synthetic 160 x 120 picture (sky, ground, a red box). */
+typedef struct test_image {
+    int32_t width;
+    int32_t height;
+    uint8_t *rgb;
+} test_image;
+
+static int ppm_number(FILE *file) {
+    int c = fgetc(file);
+    while (c == '#' || c == ' ' || c == '\n' || c == '\r' || c == '\t') {
+        if (c == '#') {
+            while (c != '\n' && c != EOF) {
+                c = fgetc(file);
+            }
+        }
+        c = fgetc(file);
+    }
+    int value = 0;
+    while (c >= '0' && c <= '9') {
+        value = value * 10 + (c - '0');
+        c = fgetc(file);
+    }
+    return value;
+}
+
+static test_image read_test_image(void) {
+    test_image image = {160, 120, NULL};
+    const char *path = getenv("SHARPLIGHT_SMOKE_VISION_IMAGE");
+    if (path != NULL) {
+        FILE *file = fopen(path, "rb");
+        CHECK(file != NULL);
+        CHECK(fgetc(file) == 'P' && fgetc(file) == '6');
+        image.width = ppm_number(file);
+        image.height = ppm_number(file);
+        CHECK(ppm_number(file) == 255 && image.width > 0 && image.height > 0);
+        size_t size = (size_t)image.width * (size_t)image.height * 3;
+        image.rgb = (uint8_t *)malloc(size);
+        CHECK(image.rgb != NULL && fread(image.rgb, 1, size, file) == size);
+        fclose(file);
+        return image;
+    }
+    image.rgb = (uint8_t *)malloc((size_t)image.width * (size_t)image.height * 3);
+    CHECK(image.rgb != NULL);
+    for (int32_t y = 0; y < image.height; y++) {
+        for (int32_t x = 0; x < image.width; x++) {
+            uint8_t *p = image.rgb + ((size_t)y * (size_t)image.width + (size_t)x) * 3;
+            int box = x >= 60 && x < 100 && y >= 50 && y < 100;
+            p[0] = box ? 220 : (uint8_t)(y < 60 ? 90 : 60);
+            p[1] = box ? 30 : (uint8_t)(y < 60 ? 150 : 120 + x / 4);
+            p[2] = box ? 40 : (uint8_t)(y < 60 ? 230 : 50);
+        }
+    }
+    return image;
+}
+
+static sharplight_image rgb_image(const test_image *image) {
+    sharplight_image result = SHARPLIGHT_IMAGE_INIT;
+    result.width = image->width;
+    result.height = image->height;
+    result.pixels = image->rgb;
+    return result;
+}
+
+/* Every vision function refuses bad arguments and models that are not loaded, without a model file. */
+static void check_vision_arguments(sharplight_engine *engine, const char *header) {
+    char *error;
+    uint8_t pixels[4 * 4 * 4] = {0};
+    sharplight_image image = SHARPLIGHT_IMAGE_INIT;
+    image.width = 4;
+    image.height = 4;
+    image.pixels = pixels;
+    const sharplight_image *images[] = {&image};
+    const char *candidates[] = {"a cat", "a dog"};
+    sharplight_model_options model_options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    model_options.path = header;
+    const char *const tasks[] = {"image-classification", "image-embedding", "object-detection", "depth-estimation", "image-segmentation",
+                                 "image-segmentation-semantic", "ocr", "image-upscaling"};
+    for (size_t i = 0; i < sizeof(tasks) / sizeof(tasks[0]); i++) {
+        sharplight_model *created;
+        model_options.task = tasks[i];
+        EXPECT(sharplight_model_create(engine, &model_options, &created, &error), SHARPLIGHT_OK);
+        EXPECT(sharplight_model_destroy(created, &error), SHARPLIGHT_OK);
+    }
+
+    model_options.task = "image-classification";
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &model_options, &model, &error), SHARPLIGHT_OK);
+    sharplight_image_classification_result *classified = (sharplight_image_classification_result *)1;
+    EXPECT(sharplight_model_classify_image(model, &image, NULL, 0, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded */
+    CHECK(classified == NULL);
+    EXPECT(sharplight_model_classify_image(model, &image, NULL, 0, NULL, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_classify_image(NULL, &image, NULL, 0, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_classify_image(model, NULL, NULL, 0, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_classify_image(model, &image, NULL, 2, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_classify_image(model, &image, candidates, 0, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    /* Malformed images. */
+    sharplight_image bad = image;
+    bad.struct_size = 8;
+    EXPECT(sharplight_model_classify_image(model, &bad, NULL, 0, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    bad = image;
+    bad.width = 0;
+    EXPECT(sharplight_model_classify_image(model, &bad, NULL, 0, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    bad = image;
+    bad.height = 1 << 20;
+    EXPECT(sharplight_model_classify_image(model, &bad, NULL, 0, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    bad = image;
+    bad.format = 9;
+    EXPECT(sharplight_model_classify_image(model, &bad, NULL, 0, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    bad = image;
+    bad.stride = 11; /* less than 4 * 3 */
+    EXPECT(sharplight_model_classify_image(model, &bad, NULL, 0, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    bad = image;
+    bad.pixels = NULL;
+    EXPECT(sharplight_model_classify_image(model, &bad, NULL, 0, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    bad = image;
+    bad.reserved = 1;
+    EXPECT(sharplight_model_classify_image(model, &bad, NULL, 0, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    /* Malformed options. */
+    sharplight_vision_options options = SHARPLIGHT_VISION_OPTIONS_INIT;
+    options.flags = 0x1000;
+    EXPECT(sharplight_model_classify_image(model, &image, NULL, 0, &options, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.flags = 0;
+    options.reserved = 1;
+    EXPECT(sharplight_model_classify_image(model, &image, NULL, 0, &options, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.reserved = 0;
+    options.top_k = -2;
+    EXPECT(sharplight_model_classify_image(model, &image, NULL, 0, &options, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.top_k = 0;
+
+    sharplight_embedding_result *embedded = (sharplight_embedding_result *)1;
+    EXPECT(sharplight_model_embed_images(model, images, 1, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(embedded == NULL);
+    EXPECT(sharplight_model_embed_images(model, images, 0, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_embed_images(model, NULL, 1, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_embed_image_texts(model, candidates, 2, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    EXPECT(sharplight_model_embed_image_texts(model, candidates, 0, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_detection_result *detected = (sharplight_detection_result *)1;
+    EXPECT(sharplight_model_detect_objects(model, &image, NULL, &detected, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(detected == NULL);
+    options.flags = SHARPLIGHT_VISION_SCORE_THRESHOLD;
+    options.score_threshold = 1.5f;
+    EXPECT(sharplight_model_detect_objects(model, &image, &options, &detected, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.flags = 0;
+    options.score_threshold = 0;
+    options.max_detections = -2;
+    EXPECT(sharplight_model_detect_objects(model, &image, &options, &detected, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.max_detections = 0;
+    options.nms_iou = -0.5f;
+    EXPECT(sharplight_model_detect_objects(model, &image, &options, &detected, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.nms_iou = 0;
+
+    sharplight_depth_result *depth = (sharplight_depth_result *)1;
+    EXPECT(sharplight_model_estimate_depth(model, &image, NULL, &depth, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(depth == NULL);
+
+    sharplight_segmentation_result *segmented = (sharplight_segmentation_result *)1;
+    sharplight_segment_point point = {2.0f, 2.0f, 1, 0};
+    sharplight_segment_prompt prompt = SHARPLIGHT_SEGMENT_PROMPT_INIT;
+    prompt.points = &point;
+    prompt.point_count = 1;
+    EXPECT(sharplight_model_segment_image(model, &image, &prompt, NULL, &segmented, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(segmented == NULL);
+    EXPECT(sharplight_model_segment_image(model, &image, NULL, NULL, &segmented, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    sharplight_segment_prompt empty = SHARPLIGHT_SEGMENT_PROMPT_INIT;
+    EXPECT(sharplight_model_segment_image(model, &image, &empty, NULL, &segmented, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    empty.flags = SHARPLIGHT_SEGMENT_BOX; /* an empty box */
+    EXPECT(sharplight_model_segment_image(model, &image, &empty, NULL, &segmented, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    point.positive = 2;
+    EXPECT(sharplight_model_segment_image(model, &image, &prompt, NULL, &segmented, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    point.positive = 1;
+    prompt.points = NULL;
+    EXPECT(sharplight_model_segment_image(model, &image, &prompt, NULL, &segmented, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_semantic_result *semantic = (sharplight_semantic_result *)1;
+    EXPECT(sharplight_model_segment_semantic(model, &image, NULL, &semantic, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(semantic == NULL);
+
+    sharplight_text_recognition_result *recognized = (sharplight_text_recognition_result *)1;
+    EXPECT(sharplight_model_recognize_text(model, &image, NULL, &recognized, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(recognized == NULL);
+    options.max_tokens = -1;
+    EXPECT(sharplight_model_recognize_text(model, &image, &options, &recognized, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.max_tokens = 0;
+
+    sharplight_upscale_result *upscaled = (sharplight_upscale_result *)1;
+    EXPECT(sharplight_model_upscale_image(model, &image, NULL, &upscaled, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(upscaled == NULL);
+    options.tile_padding = -2;
+    EXPECT(sharplight_model_upscale_image(model, &image, &options, &upscaled, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+/* The image as BGRA with padded rows: classifies exactly like the RGB original (the conversion is lossless). */
+static uint8_t *bgra_copy(const test_image *image, int32_t stride) {
+    uint8_t *bgra = (uint8_t *)calloc((size_t)stride * (size_t)image->height, 1);
+    CHECK(bgra != NULL);
+    for (int32_t y = 0; y < image->height; y++) {
+        for (int32_t x = 0; x < image->width; x++) {
+            const uint8_t *s = image->rgb + ((size_t)y * (size_t)image->width + (size_t)x) * 3;
+            uint8_t *d = bgra + (size_t)y * (size_t)stride + (size_t)x * 4;
+            d[0] = s[2];
+            d[1] = s[1];
+            d[2] = s[0];
+            d[3] = 255;
+        }
+    }
+    return bgra;
+}
+
+static void check_image_classification(sharplight_engine *engine, const char *path, const test_image *picture) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "image-classification", NULL);
+    sharplight_image image = rgb_image(picture);
+    sharplight_vision_options options = SHARPLIGHT_VISION_OPTIONS_INIT;
+    options.top_k = 3;
+    sharplight_image_classification_result *result;
+    EXPECT(sharplight_model_classify_image(model, &image, NULL, 0, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_image_classification_result) && result->label_count == 3);
+    for (size_t i = 0; i < result->label_count; i++) {
+        const sharplight_label_score *label = sharplight_image_label_at(result, i);
+        CHECK(label->label != NULL && label->score >= 0 && label->score <= 1);
+        CHECK(i == 0 || label->score <= sharplight_image_label_at(result, i - 1)->score);
+        printf("image classification: %zu. %s (%d) %.4f\n", i + 1, label->label, label->index, label->score);
+    }
+    printf("image classification: %.0f ms\n", result->total_ms);
+
+    /* BGRA with padded rows: the same answer. */
+    int32_t stride = picture->width * 4 + 12;
+    uint8_t *bgra = bgra_copy(picture, stride);
+    sharplight_image other = image;
+    other.format = SHARPLIGHT_PIXEL_BGRA8;
+    other.stride = stride;
+    other.pixels = bgra;
+    sharplight_image_classification_result *again;
+    EXPECT(sharplight_model_classify_image(model, &other, NULL, 0, &options, &again, &error), SHARPLIGHT_OK);
+    CHECK(again->label_count == 3 && sharplight_image_label_at(again, 0)->index == sharplight_image_label_at(result, 0)->index);
+    CHECK(fabs(sharplight_image_label_at(again, 0)->score - sharplight_image_label_at(result, 0)->score) < 1e-4);
+    sharplight_free(again);
+    free(bgra);
+    sharplight_free(result);
+
+    options.top_k = -1; /* every label */
+    EXPECT(sharplight_model_classify_image(model, &image, NULL, 0, &options, &result, &error), SHARPLIGHT_OK);
+    printf("image classification: %zu labels in all\n", result->label_count);
+    CHECK(result->label_count > 3);
+    sharplight_free(result);
+
+    /* Not another task's function. */
+    sharplight_depth_result *depth;
+    EXPECT(sharplight_model_estimate_depth(model, &image, NULL, &depth, &error), SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_image_embedding(sharplight_engine *engine, const char *path, const test_image *picture) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "image-embedding", NULL);
+    sharplight_image image = rgb_image(picture);
+    /* The picture and its upside-down copy. */
+    size_t row = (size_t)picture->width * 3;
+    uint8_t *flipped = (uint8_t *)malloc(row * (size_t)picture->height);
+    CHECK(flipped != NULL);
+    for (int32_t y = 0; y < picture->height; y++) {
+        memcpy(flipped + (size_t)y * row, picture->rgb + (size_t)(picture->height - 1 - y) * row, row);
+    }
+    sharplight_image other = image;
+    other.pixels = flipped;
+    const sharplight_image *images[] = {&image, &other, &image};
+    sharplight_embedding_result *result;
+    EXPECT(sharplight_model_embed_images(model, images, 3, NULL, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_embedding_result) && result->count == 3 && result->dimensions > 0);
+    uint32_t n = result->dimensions;
+    double same = cosine(result->embeddings, result->embeddings + 2 * n, n);
+    double norm = cosine(result->embeddings, result->embeddings, n);
+    double length = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        length += (double)result->embeddings[i] * result->embeddings[i];
+    }
+    printf("image embeddings: %u dimensions, cos(same) %.4f, cos(flipped) %.4f, |e| %.4f, %.0f ms\n", n, same,
+           cosine(result->embeddings, result->embeddings + n, n), sqrt(length), result->total_ms);
+    CHECK(same > 0.999 && norm > 0.999 && fabs(sqrt(length) - 1.0) < 1e-3);
+    sharplight_free(result);
+    free(flipped);
+
+    /* The text side, and zero-shot classification over candidates (CLIP / SigLIP; image-only models refuse both). */
+    const char *texts[] = {"a red square on green grass under a blue sky", "a page of printed text"};
+    sharplight_status status = sharplight_model_embed_image_texts(model, texts, 2, NULL, &result, &error);
+    if (status == SHARPLIGHT_ERROR_MODEL_UNSUPPORTED) {
+        printf("image embeddings: no text side (%s)\n", error);
+        sharplight_free(error);
+        sharplight_image_classification_result *classified;
+        EXPECT(sharplight_model_classify_image(model, &image, texts, 2, NULL, &classified, &error), SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+    } else {
+        expect(status, SHARPLIGHT_OK, error);
+        CHECK(result->count == 2 && result->dimensions == n);
+        sharplight_free(result);
+        sharplight_vision_options options = SHARPLIGHT_VISION_OPTIONS_INIT;
+        options.top_k = -1;
+        sharplight_image_classification_result *classified;
+        EXPECT(sharplight_model_classify_image(model, &image, texts, 2, &options, &classified, &error), SHARPLIGHT_OK);
+        CHECK(classified->label_count == 2);
+        const sharplight_label_score *top = sharplight_image_label_at(classified, 0);
+        printf("zero-shot: %s (%d) %.4f\n", top->label, top->index, top->score);
+        CHECK(top->index >= 0 && top->index < 2 && strcmp(top->label, texts[top->index]) == 0);
+        sharplight_free(classified);
+    }
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_object_detection(sharplight_engine *engine, const char *path, const test_image *picture) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "object-detection", NULL);
+    sharplight_image image = rgb_image(picture);
+    sharplight_vision_options options = SHARPLIGHT_VISION_OPTIONS_INIT;
+    options.flags = SHARPLIGHT_VISION_SCORE_THRESHOLD;
+    options.score_threshold = 0.0f; /* everything the model returns, so a synthetic picture has objects too */
+    options.max_detections = 5;
+    sharplight_detection_result *result;
+    EXPECT(sharplight_model_detect_objects(model, &image, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_detection_result));
+    CHECK(result->object_count > 0 && result->object_count <= 5);
+    for (size_t i = 0; i < result->object_count; i++) {
+        const sharplight_detected_object *object = sharplight_detected_object_at(result, i);
+        CHECK(object->label != NULL && object->score >= 0 && object->score <= 1 && object->width >= 0 && object->height >= 0);
+        CHECK(object->mask.pixels == NULL || (object->mask.format == SHARPLIGHT_PIXEL_GRAY8 && object->mask.width > 0));
+        printf("detection: %s %.3f at (%.0f, %.0f) %.0f x %.0f%s\n", object->label, object->score, object->x, object->y, object->width,
+               object->height, object->mask.pixels ? " with mask" : "");
+    }
+    printf("detection: %zu objects, %.0f ms\n", result->object_count, result->total_ms);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_depth(sharplight_engine *engine, const char *path, const test_image *picture) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "depth-estimation", NULL);
+    sharplight_image image = rgb_image(picture);
+    sharplight_depth_result *result;
+    EXPECT(sharplight_model_estimate_depth(model, &image, NULL, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_depth_result));
+    CHECK(result->width == picture->width && result->height == picture->height && result->values != NULL);
+    float min = result->values[0], max = result->values[0];
+    for (size_t i = 0; i < (size_t)result->width * (size_t)result->height; i++) {
+        CHECK(isfinite(result->values[i]));
+        min = result->values[i] < min ? result->values[i] : min;
+        max = result->values[i] > max ? result->values[i] : max;
+    }
+    printf("depth: %d x %d, %.3f .. %.3f, %.0f ms\n", result->width, result->height, result->min, result->max, result->total_ms);
+    CHECK(min == result->min && max == result->max && max > min);
+    sharplight_free(result);
+
+    sharplight_vision_options options = SHARPLIGHT_VISION_OPTIONS_INIT;
+    options.flags = SHARPLIGHT_VISION_MODEL_SIZE;
+    EXPECT(sharplight_model_estimate_depth(model, &image, &options, &result, &error), SHARPLIGHT_OK);
+    printf("depth at the model's size: %d x %d\n", result->width, result->height);
+    CHECK(result->width > 0 && result->height > 0);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_segmentation(sharplight_engine *engine, const char *path, const test_image *picture) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "image-segmentation", NULL);
+    sharplight_image image = rgb_image(picture);
+    /* A point in the middle and a box around the middle half. */
+    sharplight_segment_point point = {picture->width / 2.0f, picture->height / 2.0f + 10.0f, 1, 0};
+    sharplight_segment_prompt prompt = SHARPLIGHT_SEGMENT_PROMPT_INIT;
+    prompt.points = &point;
+    prompt.point_count = 1;
+    sharplight_segmentation_result *result;
+    EXPECT(sharplight_model_segment_image(model, &image, &prompt, NULL, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_segmentation_result) && result->mask_count > 0);
+    for (size_t i = 0; i < result->mask_count; i++) {
+        const sharplight_segment_mask *mask = sharplight_segment_mask_at(result, i);
+        CHECK(mask->mask.width == picture->width && mask->mask.height == picture->height && mask->mask.format == SHARPLIGHT_PIXEL_GRAY8);
+        uint64_t inside = 0;
+        for (size_t p = 0; p < (size_t)mask->mask.width * (size_t)mask->mask.height; p++) {
+            CHECK(mask->mask.pixels[p] == 0 || mask->mask.pixels[p] == 255);
+            inside += mask->mask.pixels[p] == 255;
+        }
+        CHECK(inside == mask->area);
+        CHECK(i == 0 || mask->score <= sharplight_segment_mask_at(result, i - 1)->score);
+        printf("segmentation: mask %zu score %.3f, %llu pixels\n", i, mask->score, (unsigned long long)mask->area);
+    }
+    printf("segmentation: object score %.3f, %.0f ms\n", result->object_score, result->total_ms);
+    sharplight_free(result);
+
+    sharplight_vision_options options = SHARPLIGHT_VISION_OPTIONS_INIT;
+    options.flags = SHARPLIGHT_VISION_SINGLE_MASK;
+    prompt.flags = SHARPLIGHT_SEGMENT_BOX;
+    prompt.box_x1 = picture->width / 4.0f;
+    prompt.box_y1 = picture->height / 4.0f;
+    prompt.box_x2 = picture->width * 0.75f;
+    prompt.box_y2 = picture->height * 0.85f;
+    EXPECT(sharplight_model_segment_image(model, &image, &prompt, &options, &result, &error), SHARPLIGHT_OK);
+    printf("segmentation with a box: %zu mask(s)\n", result->mask_count);
+    CHECK(result->mask_count == 1);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_semantic(sharplight_engine *engine, const char *path, const test_image *picture) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "image-segmentation-semantic", NULL);
+    sharplight_image image = rgb_image(picture);
+    sharplight_vision_options options = SHARPLIGHT_VISION_OPTIONS_INIT;
+    options.flags = SHARPLIGHT_VISION_LOGITS;
+    sharplight_semantic_result *result;
+    EXPECT(sharplight_model_segment_semantic(model, &image, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_semantic_result));
+    CHECK(result->width == picture->width && result->height == picture->height && result->class_count > 0);
+    int32_t first = result->classes[0];
+    for (size_t i = 0; i < (size_t)result->width * (size_t)result->height; i++) {
+        CHECK(result->classes[i] >= 0 && result->classes[i] < result->class_count);
+    }
+    CHECK(result->alpha != NULL || (result->logits != NULL && result->logits_width > 0 && result->logits_height > 0));
+    printf("semantic segmentation: %d classes, top-left pixel %s (%d), logits %d x %d, %.0f ms\n", result->class_count,
+           result->class_names && result->class_names[first] ? result->class_names[first] : "-", first, result->logits_width,
+           result->logits_height, result->total_ms);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_ocr(sharplight_engine *engine, const char *path, const test_image *picture) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "ocr", NULL);
+    sharplight_image image = rgb_image(picture);
+    sharplight_text_recognition_result *result;
+    EXPECT(sharplight_model_recognize_text(model, &image, NULL, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_text_recognition_result) && result->text != NULL);
+    for (size_t i = 0; i < result->region_count; i++) {
+        const sharplight_text_region *region = sharplight_text_region_at(result, i);
+        CHECK(region->text != NULL);
+        printf("ocr region %zu: \"%s\"%s\n", i, region->text, region->flags & SHARPLIGHT_TEXT_REGION_BOX ? " (boxed)" : "");
+    }
+    printf("ocr: \"%s\", %zu regions, %.0f ms\n", result->text, result->region_count, result->total_ms);
+    const char *expected = getenv("SHARPLIGHT_SMOKE_OCR_EXPECT");
+    CHECK(expected == NULL || strstr(result->text, expected) != NULL);
+    sharplight_free(result);
+    sharplight_vision_options options = SHARPLIGHT_VISION_OPTIONS_INIT;
+    options.mode = "no-such-mode";
+    sharplight_status status = sharplight_model_recognize_text(model, &image, &options, &result, &error);
+    CHECK(status != SHARPLIGHT_OK || result != NULL); /* models without modes ignore it */
+    if (status == SHARPLIGHT_OK) {
+        sharplight_free(result);
+    } else {
+        expect(status, SHARPLIGHT_ERROR_INVALID_ARGUMENT, error);
+    }
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_upscaling(sharplight_engine *engine, const char *path, const test_image *picture) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "image-upscaling", NULL);
+    sharplight_image image = rgb_image(picture);
+    image.width = picture->width < 64 ? picture->width : 64; /* a crop through the stride: keeps the run short */
+    image.height = picture->height < 48 ? picture->height : 48;
+    image.stride = picture->width * 3;
+    sharplight_upscale_result *result;
+    EXPECT(sharplight_model_upscale_image(model, &image, NULL, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_upscale_result) && result->scale >= 1);
+    CHECK(result->image.width == image.width * result->scale && result->image.height == image.height * result->scale);
+    CHECK(result->image.format == SHARPLIGHT_PIXEL_RGB8 && result->image.stride == result->image.width * 3 && result->image.pixels != NULL);
+    printf("upscaling: %d x %d -> %d x %d (x%d), %.0f ms\n", image.width, image.height, result->image.width, result->image.height, result->scale,
+           result->total_ms);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_vision(sharplight_engine *engine) {
+    static const struct {
+        const char *variable;
+        void (*check)(sharplight_engine *, const char *, const test_image *);
+    } runs[] = {
+        {"SHARPLIGHT_SMOKE_IMAGE_CLASSIFY_MODEL", check_image_classification},
+        {"SHARPLIGHT_SMOKE_IMAGE_EMBED_MODEL", check_image_embedding},
+        {"SHARPLIGHT_SMOKE_DETECT_MODEL", check_object_detection},
+        {"SHARPLIGHT_SMOKE_DEPTH_MODEL", check_depth},
+        {"SHARPLIGHT_SMOKE_SEGMENT_MODEL", check_segmentation},
+        {"SHARPLIGHT_SMOKE_SEMANTIC_MODEL", check_semantic},
+        {"SHARPLIGHT_SMOKE_OCR_MODEL", check_ocr},
+        {"SHARPLIGHT_SMOKE_UPSCALE_MODEL", check_upscaling},
+    };
+    test_image picture = {0, 0, NULL};
+    for (size_t i = 0; i < sizeof(runs) / sizeof(runs[0]); i++) {
+        const char *path = getenv(runs[i].variable);
+        if (path == NULL) {
+            continue;
+        }
+        if (picture.rgb == NULL) {
+            picture = read_test_image();
+        }
+        runs[i].check(engine, path, &picture);
+    }
+    free(picture.rgb);
 }
 
 /* ---- Text and retrieval task models (#1490) ----------------------------------------------------------------------------- */
@@ -3397,6 +3957,7 @@ int main(int argc, char **argv) {
     check_plan_fit(engine, argv[2], argv[0]);
     check_live_arguments(engine, argv[2]);
     check_task_arguments(engine, argv[2]);
+    check_vision_arguments(engine, argv[2]);
     check_text_task_arguments(engine, argv[2]);
     check_audio_task_arguments(engine, argv[2]);
     if (argc >= 4) {
@@ -3407,6 +3968,7 @@ int main(int argc, char **argv) {
                                  getenv("SHARPLIGHT_SMOKE_SPEECH_DEVICE"));
     }
     check_tasks(engine);
+    check_vision(engine);
     check_multimodal(engine);
     check_conversation_arguments(engine, argv[2]);
     if (getenv("SHARPLIGHT_SMOKE_S2S_MODEL") != NULL && getenv("SHARPLIGHT_SMOKE_S2S_WAV") != NULL) {
