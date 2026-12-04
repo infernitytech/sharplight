@@ -69,7 +69,8 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// Frames of context before each decoded chunk of the windowed decode (packages without <see cref="MimiGraph.DecodeStepGraph"/>, or
     /// <c>SHARPLIGHT_MOSHI_WINDOWED_CODEC=1</c>): one whole window of Mimi's decoder transformer (250 rows = 125 frames). The package decodes the whole stream with
     /// streaming state, whose stacked windows reach further back still: audio that starts deep into the stream (after a long audio prefix) is within ~2e-2 relative RMS of
-    /// it (32 frames: 0.14). The streaming decoder (<see cref="MimiStepper"/>, #1429) decodes as the package does, one frame per run.
+    /// it (32 frames: 0.14). The streaming decoder (<see cref="MimiStepper"/>, #1429) decodes as the package does, continuing the stream, up to
+    /// <see cref="StreamFrames"/> frames per run (#1435).
     /// </summary>
     public const int DecodeContextFrames = 128;
 
@@ -110,6 +111,7 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
     private CompiledModel? _decoder;
     private MimiStepper? _decodeStep;
     private bool _decodeStepCompiled;
+    private int _decodeStepFrames = StreamFrames;
     private object? _decodeStream;
     private int _decodeStreamFrames;
     private bool _disposed;
@@ -644,6 +646,26 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// </summary>
     internal bool? WindowedCodec { get; set; }
 
+    /// <summary>
+    /// The frames one run of the streaming decoder decodes at most (default <see cref="StreamFrames"/>, #1435; 1 is the package's graph as stored). Tests set it to compare
+    /// the one-frame and the multi-frame decoder; a change compiles the decoder again on next use.
+    /// </summary>
+    internal int DecodeStepFrames
+    {
+        get => _decodeStepFrames;
+        set
+        {
+            if (value != _decodeStepFrames)
+            {
+                _decodeStep?.Dispose();
+                _decodeStep = null;
+                _decodeStepCompiled = false;
+                _decodeStream = null;
+                _decodeStepFrames = value;
+            }
+        }
+    }
+
     // The streaming Mimi decoder (compiled on first use), or null for packages from before it or when SHARPLIGHT_MOSHI_WINDOWED_CODEC asks for the windowed decode.
     private MimiStepper? DecodeStepper()
     {
@@ -654,7 +676,7 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
         if (!_decodeStepCompiled)
         {
-            _decodeStep = MimiStepper.TryCreate(_model, MoshiAdapter.CodecDecoderRole, encoder: false, CancellationToken.None);
+            _decodeStep = MimiStepper.TryCreate(_model, MoshiAdapter.CodecDecoderRole, encoder: false, CancellationToken.None, _decodeStepFrames);
             _decodeStepCompiled = true;
         }
 
@@ -678,22 +700,26 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
         }
 
         var audio = new float[(end - first) * FrameSamples];
-        var codes = new int[Math.Min(stepper.Codebooks, _streams)];
-        for (; _decodeStreamFrames < end; _decodeStreamFrames++)
+        int codebooks = Math.Min(stepper.Codebooks, _streams);
+        var codes = new int[stepper.FramesPerRun * codebooks];
+        while (_decodeStreamFrames < end)
         {
-            int f = _decodeStreamFrames;
-            for (int q = 0; q < codes.Length; q++)
+            int start = _decodeStreamFrames;
+            int count = Math.Min(stepper.FramesPerRun, end - start);
+            for (int f = 0; f < count; f++)
             {
-                codes[q] = frames[f][1 + q];
+                frames[start + f].AsSpan(1, codebooks).CopyTo(codes.AsSpan(f * codebooks));
             }
 
-            var samples = stepper.Decode(codes, _card);
-            if (f >= first)
+            var samples = stepper.Decode(codes.AsSpan(0, count * codebooks), codebooks, count, _card);
+            _decodeStreamFrames += count;
+            for (int f = Math.Max(start, first); f < start + count; f++)
             {
+                var source = samples.AsSpan((f - start) * FrameSamples, FrameSamples);
                 var target = audio.AsSpan((f - first) * FrameSamples, FrameSamples);
                 for (int i = 0; i < target.Length; i++)
                 {
-                    target[i] = Math.Clamp(samples[i], -1f, 1f);
+                    target[i] = Math.Clamp(source[i], -1f, 1f);
                 }
             }
         }
