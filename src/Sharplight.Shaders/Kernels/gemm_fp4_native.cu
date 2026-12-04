@@ -1187,20 +1187,6 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                 scaleA[i] = f4n_lds(sx + (wm * F4_TM + i * 16 + g + (c4 & 1) * 8) * 16 + kk * 4);
 #endif
             }
-#if F4_TMA
-            if (kk == F4_KS / 64 - 1)
-            {
-                // The warp holds its last fragments of the stage. Its reads (generic proxy) are ordered before the copy thread's next
-                // tensor copies into the stage (async proxy) by a proxy fence: without it, deeper rings (three or four stages) read
-                // stale steps now and then (benchmarks.md section 348).
-                __syncwarp();
-                if (lane == 0)
-                {
-                    asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
-                    asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(empty + (it % F4_STAGES) * 8) : "memory");
-                }
-            }
-#endif
 #pragma unroll
             for (int i = 0; i < F4_FM; i++)
             {
@@ -1210,6 +1196,22 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                     f4n_mma(acc[i][j], a[i], b[j][0], b[j][1], scaleA[i], b[j][2]);
                 }
             }
+#if F4_TMA
+            if (kk == F4_KS / 64 - 1)
+            {
+                // The warp has issued the products of its last fragments of the stage. Its reads (generic proxy) are ordered before the
+                // copy thread's next tensor copies into the stage (async proxy) by a proxy fence: without it, deeper rings (three or four
+                // stages) read stale steps now and then (benchmarks.md section 348). The fence compiles to MEMBAR.ALL.CTA, which waits for
+                // the warp's outstanding memory operations, so it follows the stage's products instead of preceding them: 256 x 128 tile at
+                // 8,192 rows on the RTX 5090, dual [4096 -> 12288] x 2 1,188 -> 1,167 µs, [4096 -> 4096] -1.5 % sustained (#1553).
+                __syncwarp();
+                if (lane == 0)
+                {
+                    asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
+                    asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.shared::cta.b64 st, [%0];\n}\n" :: "r"(empty + (it % F4_STAGES) * 8) : "memory");
+                }
+            }
+#endif
         }
 
     };
