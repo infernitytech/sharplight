@@ -153,7 +153,7 @@ internal sealed class FileTransfer : IAsyncDisposable
                 Restart();
                 throw new IOException("the server rejected the resume offset");
             default:
-                throw HubRequests.Failure(response, _name, RepositoryOf(_request.Uri), _options);
+                throw HubRequests.Failure(response, _name, HubRequests.RepositoryOf(_request.Uri), _options);
         }
     }
 
@@ -213,12 +213,5 @@ internal sealed class FileTransfer : IAsyncDisposable
 
         File.Delete(_request.PartialPath);
         throw new HubException($"{_name}: checksum mismatch (expected {_hasher.Expected}, got {actual}). The damaged download was deleted; run the command again.");
-    }
-
-    /// <summary>The <c>owner/name</c> part of a resolve address, for error messages.</summary>
-    private static string RepositoryOf(Uri uri)
-    {
-        var segments = uri.AbsolutePath.Trim('/').Split('/');
-        return segments.Length >= 2 ? $"{segments[0]}/{segments[1]}" : uri.Host;
     }
 }
