@@ -152,8 +152,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   GEMM on the M6); strict (3 products, 0.5x) and full (0.75x) keep the f32 SIMT GEMM; `SHARPLIGHT_GEMM_SPLIT_FRAG8=1|0` all / none. Compare
   Metal GEMMs by per-kernel GPU time (`MetalSegment.Profile` / `ProfileData` min), not wall clock: small launches vary 3x in wall time.
   Bisect Metal prefill with one worktree per commit (`bench/results/s322/ab.sh`); worktrees under `/tmp` fail to build the CLI (`Sharplight.Hub` not found), use `~`.
-  On CI (#893) `read_ci_results.py --tests` shows such lines as `mtl-fallback <suite>` warnings (metal-unit-tests always has one, its
-  deliberate gemm_sg failure) and the metal job's prefill as `metal-bench` / `metal-async` notices (the `metal-bench` job runs on `macos/metal-*` only).
+  On CI (#893) `read_ci_results.py --tests` shows such lines as `mtl-fallback <suite>` warnings (failures a test injects with
+  `MetalDevice.InvalidSourceFor`, as FailingPipelineFallsBackToThePortableKernels' gemm_sg, print `[mtl] injected fallback` and are left out, #1389) and the metal job's prefill as `metal-bench` / `metal-async` notices (the `metal-bench` job runs on `macos/metal-*` only).
   The first CI run with #788 (#900) was green but had 20-25 % less Qwen2.5-0.5B prefill on the M1 VM than the runs before (decode unchanged).
   #914's in-run A/B (run 46888945328) showed that double buffering (`SG_DB`) is the M1's loss, so #915 sets `SG_DB=0` on devices without
   `matrix_tensor_ops` (`SmallMatrixDoubleBuffer`; pp512 ~1387 → ~1815 tok/s, beats the old form's ~1700) and removed the A/B steps.
