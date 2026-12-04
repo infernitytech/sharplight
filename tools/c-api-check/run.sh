@@ -182,8 +182,8 @@ case "$rid" in
             exports="$(objdump -p "$lib/$library" | grep -oE '\bsharplight_[a-z_]+$')"
         fi ;;
 esac
-# Without the header's static inline helpers (sharplight_device_at, ...), which are not exported.
-inline_helpers="$(sed -nE 's/^static inline .*\b(sharplight_[a-z_]+)\(.*/\1/p' "$include/sharplight.h")"
+# Without the header's static inline helpers (sharplight_device_at, ...), which are not exported (no \b: BSD sed lacks it).
+inline_helpers="$(sed -nE 's/^static inline .*[^a-z_](sharplight_[a-z_]+)\(.*/\1/p' "$include/sharplight.h")"
 diff <(grep -oE '\bsharplight_[a-z_]+\(' "$include/sharplight.h" | tr -d '(' | sort -u | grep -vxF -e "$inline_helpers") \
     <(echo "$exports" | grep '^sharplight_' | sort -u)
 echo "c-api-check: passed ($rid, $run run(s))"
