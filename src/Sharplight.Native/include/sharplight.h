@@ -2534,7 +2534,7 @@ typedef struct sharplight_segment_mask {
     sharplight_image mask; /* SHARPLIGHT_PIXEL_GRAY8 at the input image's size: 255 inside the object, 0 outside */
 } sharplight_segment_mask;
 
-/* The result of sharplight_model_segment_image(); one sharplight_free() releases it. Read only fields below struct_size. */
+/* The result of sharplight_model_segment_image() and sharplight_segmentation_image_segment(); one sharplight_free() releases it. Read only fields below struct_size. */
 typedef struct sharplight_segmentation_result {
     uint32_t struct_size;
     uint32_t mask_size;   /* stride of `masks`: use sharplight_segment_mask_at(), never plain indexing */
@@ -2551,12 +2551,44 @@ static inline const sharplight_segment_mask *sharplight_segment_mask_at(const sh
 
 /*
  * Segments the object a prompt points at on a loaded promptable segmentation model (created with task "image-segmentation": SAM 2). Each
- * call encodes the image again. Several candidate masks unless SHARPLIGHT_VISION_SINGLE_MASK.
+ * call encodes the image again: to prompt one image several times (clicks), encode it once with sharplight_model_encode_image() and
+ * segment with sharplight_segmentation_image_segment(). Several candidate masks unless SHARPLIGHT_VISION_SINGLE_MASK.
  */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_segment_image(sharplight_model *model, const sharplight_image *image,
                                                                                 const sharplight_segment_prompt *prompt,
                                                                                 const sharplight_vision_options *options,
                                                                                 sharplight_segmentation_result **result, char **error);
+
+/* An image encoded by a promptable segmentation model (sharplight_model_encode_image()), segmented by any number of prompts. */
+typedef struct sharplight_segmentation_image sharplight_segmentation_image;
+
+/*
+ * Runs the expensive image stage of a loaded promptable segmentation model (task "image-segmentation": SAM 2) once; prompts are then cheap
+ * (sharplight_segmentation_image_segment()). Of `options` only `cancellation` is used; may be NULL. The handle holds the encoding (host
+ * memory, a few MB for SAM 2), not the model: unloading or destroying the model invalidates it (later calls fail with
+ * SHARPLIGHT_ERROR_INVALID_STATE; encode again after a reload). Release it with sharplight_segmentation_image_destroy(), before the engine
+ * is destroyed (destroying the engine releases what is left).
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_encode_image(sharplight_model *model, const sharplight_image *image,
+                                                                               const sharplight_vision_options *options,
+                                                                               sharplight_segmentation_image **encoded, char **error);
+
+/*
+ * Segments the object a prompt points at on an encoded image, in pixels of that image; the result is that of sharplight_model_segment_image()
+ * for the same image. Several candidate masks unless SHARPLIGHT_VISION_SINGLE_MASK. Calls of several threads on one model wait for each
+ * other. SHARPLIGHT_ERROR_INVALID_STATE once the model was unloaded.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_segmentation_image_segment(sharplight_segmentation_image *encoded,
+                                                                                       const sharplight_segment_prompt *prompt,
+                                                                                       const sharplight_vision_options *options,
+                                                                                       sharplight_segmentation_result **result, char **error);
+
+/* The size of the encoded image in pixels (the prompt's coordinate space). SHARPLIGHT_ERROR_INVALID_STATE once the model was unloaded. */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_segmentation_image_size(sharplight_segmentation_image *encoded, int32_t *width,
+                                                                                    int32_t *height, char **error);
+
+/* Releases an encoded image (valid or invalidated by an unload); waits for calls using it. NULL is a no-op. */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_segmentation_image_destroy(sharplight_segmentation_image *encoded, char **error);
 
 /* The result of sharplight_model_segment_semantic(); one sharplight_free() releases it. Read only fields below struct_size. */
 typedef struct sharplight_semantic_result {
