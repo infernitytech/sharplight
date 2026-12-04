@@ -22,6 +22,14 @@ Branches: `main` is the unstable integration branch (`0.X-alpha`; its pushes pub
 prerelease NuGet feed (GitHub Packages; daily `0.X.0-alpha.<height>` on nuget.org, #1061), the verified catalog and the model feed); `release/vX.Y` carries each stable line. The old
 `develop` branch was merged into `main` and retired (#47) — never target it.
 
+Append-only docs (`CHANGELOG.md`, `docs/benchmarks.md`, `docs/model-support.md`, `docs/migration.md`, `docs/notes/*.md`) use
+git's `union` merge driver (`.gitattributes`, #1355): merges never conflict on them and keep both sides' new lines, in no
+defined order (fine for these files: entries are independent paragraphs/sections). Union also keeps both versions when two
+branches edit the same existing line, silently. So after merging `origin/main` into your branch, look over your own entries
+in these files: renumber your benchmarks / model-support section if `main` took the same number meanwhile, and remove
+duplicated table rows (e.g. the benchmarks gap table). The server's merge (`git merge-tree` in its bare repositories) only
+honours `.gitattributes` with `attr.tree` set there (see #1355).
+
 ## Test policy (#1064)
 
 Machine time and GPU slots belong to new work, not to repeated runs. Complete suites run once a night per machine class
