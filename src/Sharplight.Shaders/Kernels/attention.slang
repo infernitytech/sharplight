@@ -640,12 +640,17 @@ struct CombineParams
     float* sinks;
 #if FE_KCHUNK
     uint* rt;
+#if MULTI_SEQ
+    int* seq;    // [T, 4] (slot, position, run length, run index) per query row
+    int* runs;   // [U, 4] (slot, first row, row count, first position)
+#endif
 #endif
     uint T;
 };
 
 // FE_KCHUNK (with FE_BR): the partials of `fe`'s adaptive key ranges; a row's block has ceil(L / FE_KCHUNK) of them (at most SPLITS),
-// rows of one-range blocks were written directly.
+// rows of one-range blocks were written directly. MULTI_SEQ: the block, its n_past and its length are the row's run's (seq and runs
+// tables); with MIX_RUN the rows of shorter runs are the decode kernel's and stay as they are, as do rows outside every run (padding).
 #ifndef FE_KCHUNK
 #define FE_KCHUNK 0
 #endif
@@ -659,8 +664,18 @@ struct CombineParams
 void combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform CombineParams p)
 {
     uint h = gid.x, t = gid.y;
-#if FE_KCHUNK
+#if FE_KCHUNK && MULTI_SEQ
+    int* run = p.runs + p.seq[t * 4 + 3] * 4;
+    uint local = t - uint(run[1]), qT = uint(run[2]);
+    if (local >= qT || qT < uint(MIX_RUN))
+    {
+        return;
+    }
+    uint L = uint(run[3]) + min(qT, local / FE_BR * FE_BR + FE_BR);
+#elif FE_KCHUNK
     uint L = p.rt[RT_N_PAST] + min(p.T, t / FE_BR * FE_BR + FE_BR);
+#endif
+#if FE_KCHUNK
     uint ranges = min(uint(SPLITS), (L + FE_KCHUNK - 1) / FE_KCHUNK);
     if (ranges <= 1)
     {
@@ -2450,7 +2465,7 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 // 32-wide subgroups.
 // FE_CAUSAL (not FULL_ATTN; prefill against a KV cache): query t sees keys [0, n_past + t] (WINDOW: its last WINDOW of them, the
 // block's key loop starting at its first query's window); a block reads only the keys its
-// last query sees. One sequence: the blocks run longest first. MULTI_SEQ: grid z = runs (optionally paged, MIX_RUN). LOOKAHEAD: query t
+// last query sees. One sequence: the blocks run longest first. MULTI_SEQ: grid z = runs (· FA_KSPLIT with FE_KCHUNK; optionally paged, MIX_RUN). LOOKAHEAD: query t
 // also sees keys up to n_past + t + look[t] (see LOOKAHEAD), its window still counting back from n_past + t.
 // FE_REG (not FA_SPLIT; DeviceFeatures.MatrixMmaLayout): the fragments hold their elements in the layout of the 16x8x16 MMA
 // instructions (lane l: rows l / 4 and l / 4 + 8, columns 2 (l % 4) + {0, 1, 8, 9}; accumulators and A operands alike), so
@@ -2546,17 +2561,18 @@ using namespace linalg;
 #error "FE_DS needs head sizes split into whole fragments"
 #endif
 #define FE_P_SCALE 4096.0
-// FE_KCHUNK > 0 (FE_CAUSAL, one sequence, FA_KSPLIT > 1; no WINDOW, LOOKAHEAD or sinks): adaptive key ranges. A block whose last query
-// sees L keys splits them into ceil(L / FE_KCHUNK) ranges (at most FA_KSPLIT, equal whole tiles), one workgroup each (grid z = range;
-// the others exit) writing unnormalized partials for `combine` (same FE_KCHUNK, FE_BR), which merges the rows of split blocks only;
+// FE_KCHUNK > 0 (FE_CAUSAL, FA_KSPLIT > 1; no WINDOW, LOOKAHEAD or sinks): adaptive key ranges. A block whose last query
+// sees L keys splits them into ceil(L / FE_KCHUNK) ranges (at most FA_KSPLIT, equal whole tiles), one workgroup each (grid z = range,
+// MULTI_SEQ: run · FA_KSPLIT + range; the others exit) writing unnormalized partials (global rows) for `combine` (same FE_KCHUNK, FE_BR,
+// MULTI_SEQ and MIX_RUN), which merges the rows of split blocks only;
 // a block of one range writes its output directly. At long contexts every block of a pass reads nearly the same keys, so a grid of
 // few waves (Qwen3.8-27B, 2,048 rows: 24 heads x 32 blocks on 2 x 188 workgroup slots of the RTX PRO 6000) leaves most of the GPU
 // idle in its last wave; ranges of about FE_KCHUNK keys fill it (#1332).
 #ifndef FE_KCHUNK
 #define FE_KCHUNK 0
 #endif
-#if FE_KCHUNK && (!FE_CAUSAL || MULTI_SEQ || WINDOW || LOOKAHEAD || HAS_SINKS || FA_KSPLIT < 2)
-#error "FE_KCHUNK takes the single-sequence causal form with key ranges, without windows, lookahead or sinks"
+#if FE_KCHUNK && (!FE_CAUSAL || WINDOW || LOOKAHEAD || HAS_SINKS || FA_KSPLIT < 2)
+#error "FE_KCHUNK takes the causal form with key ranges, without windows, lookahead or sinks"
 #endif
 #if SPANS && (FE_CAUSAL || SEQ_ROWS || CROSS_ATTN || CAUSAL || WINDOW || FA_KSPLIT > 1)
 #error "fe takes SPANS in the bidirectional self-attention form without key splits"
@@ -2935,12 +2951,14 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     uint rg = sg / FE_DS, part = sg % FE_DS;   // the subgroup's 16 rows and its share of the head dimensions
     uint hk = h / (HQ / HKV);
 #if FE_CAUSAL && MULTI_SEQ
-    // Runs of a multi-sequence step: workgroup (h, blk, u) handles query tile blk of run u (grid z = runs); tiles past a run's
-    // end exit. A run's tiles are those of the single-sequence form, so its rows' sums are the same.
+    // Runs of a multi-sequence step: workgroup (h, blk, u · FA_KSPLIT + range) handles query tile blk of run u (grid z = runs ·
+    // FA_KSPLIT); tiles past a run's end exit. A run's tiles and key ranges are those of the single-sequence form, so its rows' sums
+    // are the same.
 #if PAGED
     g_pages = p.pages;
 #endif
-    int4 run = int4(p.runs[gid.z * 4], p.runs[gid.z * 4 + 1], p.runs[gid.z * 4 + 2], p.runs[gid.z * 4 + 3]);
+    uint ru = gid.z / FA_KSPLIT;
+    int4 run = int4(p.runs[ru * 4], p.runs[ru * 4 + 1], p.runs[ru * 4 + 2], p.runs[ru * 4 + 3]);
     if (gid.y * FE_BR >= uint(run.z)) return;
 #if MIX_RUN > 0
     if (uint(run.z) < MIX_RUN) return;

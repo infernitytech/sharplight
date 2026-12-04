@@ -1,0 +1,3 @@
+# name	engine	chosen pass	geomean pass 1	geomean pass 2
+e4b-nvfp4	sharplight-metal	pass2	261.99	260.75
+e4b-nvfp4-gguf	sharplight-metal	pass3	291.98	294.39

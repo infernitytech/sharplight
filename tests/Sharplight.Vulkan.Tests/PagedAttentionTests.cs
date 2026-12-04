@@ -135,6 +135,119 @@ public sealed class PagedAttentionTests
         Check(cacheType, 64, 64, 32, 8, slots, 1024, slots * 1024 / BlockSize, script, resetStep: -1, maxTokens: slots * 260);
     }
 
+    /// <summary>
+    /// Prompt runs of several sequences against long caches (#1362): from n_past 4,096 on, <c>fe</c>'s causal blocks of each run split
+    /// their keys into ranges of about 4,096 (FE_KCHUNK, grid z = runs x ranges), merged by the combine, which finds each row's block in
+    /// the runs table and skips the rows of one-range blocks; runs of different lengths and contexts in one step (slot 0 up to 3 ranges,
+    /// slot 1 up to 2, slot 2 one), contiguous and paged caches, head sizes 256 (64-row blocks, Qwen3.8's) and 128, then decode rows.
+    /// </summary>
+    [Theory]
+    [InlineData("f16", 256, 8, 2, BlockSize)]
+    [InlineData("f16", 256, 8, 2, 0)]
+    [InlineData("f16", 128, 8, 2, BlockSize)]
+    [InlineData("q8_0", 256, 4, 1, BlockSize)]
+    public void ManySequencesLongContextPrompts(string cacheType, int D, int Hq, int Hkv, int blockSize)
+    {
+        const int slots = 3, slotContext = 10240;
+        var script = new List<(int Slot, int Tokens)[]>
+        {
+            new[] { (0, 2048), (1, 2048) },
+            new[] { (0, 2048), (1, 1024), (2, 300) },
+            new[] { (0, 2048), (1, 2048), (2, 1) },
+            new[] { (0, 2048), (1, 700), (2, 100) },
+            new[] { (0, 1500), (2, 1), (1, 1) },
+            new[] { (0, 1), (1, 1), (2, 1) },
+        };
+        Check(cacheType, D, D, Hq, Hkv, slots, slotContext, slots * slotContext / BlockSize, script, resetStep: -1, maxTokens: 4160, blockSize: blockSize);
+    }
+
+    /// <summary>
+    /// Mixed steps against a long cache (#1362): decode rows of 71 sequences next to a prompt chunk of slot 0 at n_past 8,192 (and one of
+    /// 100 rows after it), whose <c>fe</c> blocks take the key ranges of the prompt-only steps before (the mixed flash variant with
+    /// MIX_RUN), merged by the combine's mixed form, which leaves the decode kernel's rows alone; then decode rows of every sequence.
+    /// </summary>
+    [Theory]
+    [InlineData("f16", 256, 8, 2)]
+    [InlineData("f16", 128, 16, 4)]
+    public void MixedStepsLongContext(string cacheType, int D, int Hq, int Hkv)
+    {
+        const int slots = 72, slotContext = 8704;
+        var prompt = new[] { (0, 2048) };
+        var mixed = Enumerable.Range(0, slots).Select(s => (s, s == 0 ? 300 : 1)).ToArray();
+        var mixedShort = Enumerable.Range(0, slots).Select(s => (s, s == 0 ? 100 : 1)).ToArray();
+        var decode = Enumerable.Range(0, slots).Select(s => (s, 1)).ToArray();
+        var script = new List<(int Slot, int Tokens)[]> { prompt, prompt, prompt, prompt, mixed, mixedShort, decode };
+        Check(cacheType, D, D, Hq, Hkv, slots, slotContext, slotContext / BlockSize + slots * 2, script, resetStep: -1, maxTokens: 2048);
+    }
+
+    /// <summary>
+    /// A prompt's rows give the same bits in the session and the batch decoder past 4,096 keys (#1362): the single-sequence graph against
+    /// its multi-sequence form (contiguous caches, the prompt in slot 1 next to a short run of slot 0 in each step), both with
+    /// <c>fe</c>'s adaptive key ranges merged by the combine.
+    /// </summary>
+    [Fact]
+    public void LongPromptRowsMatchTheSession()
+    {
+        Gpu.Require();
+        const int D = 256, Hq = 8, Hkv = 2, slots = 2, slotContext = 10240;
+        int[] chunks = [2048, 2048, 2048, 2048, 1500];
+        var tg = new TG();
+        var qi = tg.InF("q", TG.T, Hq, D);
+        var ki = tg.InF("k", TG.T, Hkv, D);
+        var vi = tg.InF("v", TG.T, Hkv, D);
+        var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+        var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+        tg.B.CacheWrite(kc, ki);
+        tg.B.CacheWrite(vc, vi);
+        tg.B.RuntimeScalar("n_past");
+        tg.B.Output("o", tg.B.Emit1("CachedAttention", [qi, kc, vc], Attributes.From(("scale", 1f / MathF.Sqrt(D)), ("offset", "n_past"))));
+        var single = tg.B.Build();
+        var multi = MultiSequence.Transform(single, slots).Graph;
+        Value In(string name) => multi.Inputs.Single(v => v.Name == name);
+
+        int total = chunks.Sum();
+        var q = Rnd.F((long)total * Hq * D, 31, 4f);
+        var k = Rnd.F((long)total * Hkv * D, 32);
+        var v = Rnd.F((long)total * Hkv * D, 33);
+        const int other = 3;   // slot 0's rows of each step (one short run before the prompt's)
+        var sessionSteps = new List<Step>();
+        var batchSteps = new List<Step>();
+        int past = 0;
+        foreach (var (c, i) in chunks.Select((c, i) => (c, i)))
+        {
+            long qa = (long)past * Hq * D, qb = (long)(past + c) * Hq * D, ka = (long)past * Hkv * D, kb = (long)(past + c) * Hkv * D;
+            sessionSteps.Add(new Step(c, past, (qi, q[(int)qa..(int)qb]), (ki, k[(int)ka..(int)kb]), (vi, v[(int)ka..(int)kb])));
+            int rows = other + c;
+            var seqRows = new int[rows * 4];
+            for (int r = 0; r < rows; r++)
+            {
+                bool prompt = r >= other;
+                seqRows[r * 4] = prompt ? 1 : 0;
+                seqRows[r * 4 + 1] = prompt ? past + r - other : i * other + r;
+                seqRows[r * 4 + 2] = prompt ? c : other;
+                seqRows[r * 4 + 3] = prompt ? 1 : 0;
+            }
+
+            int[] runs = [0, 0, other, i * other, 1, other, c, past];
+            float[] Join(float[] head, float[] tail) => [.. head, .. tail];
+            batchSteps.Add(new Step(rows, 0,
+                (In("q"), Join(Rnd.F((long)other * Hq * D, 40 + i), q[(int)qa..(int)qb])),
+                (In("k"), Join(Rnd.F((long)other * Hkv * D, 50 + i), k[(int)ka..(int)kb])),
+                (In("v"), Join(Rnd.F((long)other * Hkv * D, 60 + i), v[(int)ka..(int)kb])),
+                (In(MultiSequence.RowsInput), seqRows),
+                (In("sequence_runs"), runs)) { Symbols = new Dictionary<string, long> { [WellKnown.RunSymbol] = 2 } });
+            past += c;
+        }
+
+        var session = Diff.RunVulkan(single, sessionSteps, 2048, slotContext);
+        var batch = Diff.RunVulkan(multi, batchSteps, 2048 + other, (long)slots * slotContext);
+        for (int i = 0; i < chunks.Length; i++)
+        {
+            var mine = batch[i].AsSpan(other * Hq * D);
+            Assert.True(session[i].AsSpan().SequenceEqual(mine), $"step {i} ({chunks[i]} rows at n_past {chunks.Take(i).Sum()}): the batch decoder's rows differ from the session's");
+        }
+    }
+
     private static void Check(string cacheType, int D, int valueDims, int Hq, int Hkv, int slots, int slotContext, int poolBlocks,
         List<(int Slot, int Tokens)[]> script, int resetStep, int maxTokens, int blockSize = BlockSize, int window = 0)
     {
@@ -167,7 +280,8 @@ public sealed class PagedAttentionTests
         }
 
         tg.B.Output("o", tg.B.Emit1("CachedAttention", [qi, kc, vc], Attributes.From([.. attrs])));
-        var g = MultiSequence.Transform(tg.B.Build(), slots, blockSize, slotContext / blockSize).Graph;
+        bool paged = blockSize > 0;
+        var g = paged ? MultiSequence.Transform(tg.B.Build(), slots, blockSize, slotContext / blockSize).Graph : MultiSequence.Transform(tg.B.Build(), slots).Graph;
         Value In(string name) => g.Inputs.Single(v => v.Name == name);
 
         // Blocks are handed out from a shuffled free list; slot 0 starts over at resetStep (its blocks return to the list).
@@ -192,7 +306,7 @@ public sealed class PagedAttentionTests
             for (int u = 0; u < step.Length; u++)
             {
                 var (slot, n) = step[u];
-                while (owned[slot].Count * blockSize < length[slot] + n)
+                while (paged && owned[slot].Count * blockSize < length[slot] + n)
                 {
                     owned[slot].Add(free.Pop());
                 }
@@ -212,24 +326,28 @@ public sealed class PagedAttentionTests
                 length[slot] += n;
             }
 
-            var table = new int[slots * (slotContext / blockSize)];
-            Array.Fill(table, -1);
-            for (int s = 0; s < slots; s++)
-            {
-                for (int j = 0; j < owned[s].Count; j++)
-                {
-                    table[s * (slotContext / blockSize) + j] = owned[s][j];
-                }
-            }
-
             var inputs = new List<(Value, Array)>
             {
                 (In("q"), Rnd.F((long)rows * Hq * D, seed++, 4f)),
                 (In("k"), Rnd.F((long)rows * Hkv * D, seed++)),
                 (In(MultiSequence.RowsInput), seqRows),
                 (In("sequence_runs"), runs),
-                (In(MultiSequence.BlockTableInput), table),
             };
+            if (paged)
+            {
+                var table = new int[slots * (slotContext / blockSize)];
+                Array.Fill(table, -1);
+                for (int s = 0; s < slots; s++)
+                {
+                    for (int j = 0; j < owned[s].Count; j++)
+                    {
+                        table[s * (slotContext / blockSize) + j] = owned[s][j];
+                    }
+                }
+
+                inputs.Add((In(MultiSequence.BlockTableInput), table));
+            }
+
             if (!latent)
             {
                 inputs.Add((In("v"), Rnd.F((long)rows * Hkv * D, seed++)));
@@ -239,7 +357,7 @@ public sealed class PagedAttentionTests
         }
 
         var (atol, rtol) = cacheType switch { "q8_0" => (5e-3, 1e-2), "f8e4m3_b32" => (1e-2, 2e-2), "q4_0" => (3e-2, 5e-2), _ => (2e-3, 5e-3) };
-        Diff.Check("CachedAttention.paged", g, steps, atol: atol, rtol: rtol, maxTokens: maxTokens, ctx: poolBlocks * blockSize,
+        Diff.Check("CachedAttention.paged", g, steps, atol: atol, rtol: rtol, maxTokens: maxTokens, ctx: paged ? poolBlocks * blockSize : (long)slots * slotContext,
             what: $"{cacheType} D={D} v_dims={valueDims} Hq={Hq} Hkv={Hkv}");
     }
 }

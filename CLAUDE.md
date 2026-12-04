@@ -137,6 +137,9 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
 - Catalog edits (#1008): the model tables of docs/compatible-models.md are generated from catalog/verified-models.json (row order =
   entry order in the JSON, deterministic). After changing the catalog run `dotnet run --project tools/catalog/Sharplight.CatalogTool -c Release -- docs`
   and commit the doc with it; `docs --check` and Hub.Tests `CompatibleModelsTablesAreGeneratedFromTheCatalog` fail on a stale doc.
+- Official model feed (#1363): `tools/model-feed/feed-models.json` lists what is published (logical ids `<model>.<quantization>`,
+  never a file format; sources are catalog variants of the publishers' own checkpoints, `"quantize"` re-quantizes them). Publishing
+  = a commit to main changing `tools/model-feed/publish-request.json` (`entries` / `unlist` / `promote`); docs/model-feed.md.
 - This repository is mirrored PUBLICLY to github.com/infernitytech/sharplight — no secrets, tokens, personal data or
   internal hostnames in commits.
 - The enterprise server lives in the private sibling repository `sharplight-server` (same workspace); it consumes the

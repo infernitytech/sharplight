@@ -4,10 +4,11 @@
 # - Channels: package versions are stored once (models/packages/<id>/<version>/, shared); models/unstable/ and models/stable/ each
 #   have their own signed index. New builds go to unstable; `promote` lists already published versions in stable (no re-upload).
 #   Every run re-signs both channels' indexes.
-# - Push to main that changes tools/model-feed/publish-request.json: builds the entries listed there into unstable and promotes
-#   the listed versions (no entries and no promotions: only re-signs). main is the branch the studio-release environment admits
+# - Push to main that changes tools/model-feed/publish-request.json: builds the feed models listed there (tools/model-feed/feed-models.json:
+#   model, model:variant or model.variant) into unstable, unlists the listed packages in both channels and promotes the listed versions
+#   (no entries, unlistings or promotions: only re-signs). main is the branch the studio-release environment admits
 #   (main, release/*) and the one dispatch and schedule run from.
-# - Manual dispatch: builds the given catalog entries and publishes them (or only re-signs the index when no entries are given).
+# - Manual dispatch: builds the given feed models and publishes them (or only re-signs the index when nothing is given).
 # - Weekly schedule: only re-signs the index (new sequence, expiry 30 days ahead), so the published index never expires while
 #   nobody publishes; it builds nothing and does nothing before the first publication.
 #
@@ -22,7 +23,8 @@
 #   6 GB, or listed in MODEL_FEED_LARGE_ENTRIES) afterwards on the self-hosted runner labelled `sharplight-feed`, only for a push or a
 #   dispatch on main, and only when the repository variable MODEL_FEED_SELF_HOSTED is 'true' (and, when the secret
 #   MODEL_FEED_RUNNER_TOKEN is set, a runner with that label is online). Otherwise large entries are skipped with a warning and the small
-#   ones still publish. Both passes run model-feed-publish.yml in the studio-release environment, one after the other.
+#   ones still publish. Both passes run model-feed-publish.yml in the studio-release environment, one after the other; unlistings run in the
+#   small pass.
 name: model-feed
 
 on:
@@ -34,7 +36,11 @@ on:
   workflow_dispatch:
     inputs:
       entries:
-        description: 'Catalog entries to build into unstable, space separated: entry or entry:variant (default variant: the recommended one).'
+        description: 'Feed models to build into unstable, space separated: model (every variant), model:variant or model.variant (tools/model-feed/feed-models.json).'
+        required: false
+        default: ''
+      unlist:
+        description: 'Packages to unlist in both channels, space separated: id (every listed version) or id@version.'
         required: false
         default: ''
       promote:
@@ -62,6 +68,7 @@ jobs:
       large: ${{ steps.split.outputs.large }}
       promote_small: ${{ steps.split.outputs.promote_small }}
       promote_large: ${{ steps.split.outputs.promote_large }}
+      unlist: ${{ steps.request.outputs.unlist }}
       validity: ${{ steps.request.outputs.validity }}
     steps:
       - uses: actions/checkout@v4
@@ -72,6 +79,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           INPUT_ENTRIES: ${{ inputs.entries }}
           INPUT_PROMOTE: ${{ inputs.promote }}
+          INPUT_UNLIST: ${{ inputs.unlist }}
           INPUT_VALIDITY: ${{ inputs.validity_days }}
         run: |
           set -euo pipefail
@@ -80,6 +88,7 @@ jobs:
               request=tools/model-feed/publish-request.json
               entries=$(jq -r '(.entries // []) | join(" ")' "$request")
               promote=$(jq -r '(.promote // []) | join(" ")' "$request")
+              unlist=$(jq -r '(.unlist // []) | join(" ")' "$request")
               channel=$(jq -r '.channel // "stable"' "$request")
               validity=$(jq -r '.validityDays // 30' "$request")
               echo "Publish request: $(jq -r '.reason // "(no reason given)"' "$request")"
@@ -87,6 +96,7 @@ jobs:
             workflow_dispatch)
               entries="$INPUT_ENTRIES"
               promote="$INPUT_PROMOTE"
+              unlist="$INPUT_UNLIST"
               channel=stable
               validity="${INPUT_VALIDITY:-30}"
               ;;
@@ -94,17 +104,18 @@ jobs:
               # Scheduled: re-sign only.
               entries=""
               promote=""
+              unlist=""
               channel=stable
               validity=30
               ;;
           esac
           for spec in $entries; do
             if ! [[ "$spec" =~ ^[a-z0-9][a-z0-9.-]*(:[a-z0-9][a-z0-9.-]*)?$ ]]; then
-              echo "::error::'$spec' is not an entry or entry:variant id."
+              echo "::error::'$spec' is not a model, model:variant or model.variant id."
               exit 1
             fi
           done
-          for spec in $promote; do
+          for spec in $promote $unlist; do
             if ! [[ "$spec" =~ ^[a-z0-9][a-z0-9.-]*(@[0-9A-Za-z.+-]+)?$ ]]; then
               echo "::error::'$spec' is not a package id or id@version."
               exit 1
@@ -120,8 +131,9 @@ jobs:
           fi
           echo "entries=$entries" >> "$GITHUB_OUTPUT"
           echo "promote=$promote" >> "$GITHUB_OUTPUT"
+          echo "unlist=$unlist" >> "$GITHUB_OUTPUT"
           echo "validity=$validity" >> "$GITHUB_OUTPUT"
-          echo "Build into unstable: ${entries:-(none)}; promote to stable: ${promote:-(none)}; indexes valid for $validity days"
+          echo "Build into unstable: ${entries:-(none)}; unlist: ${unlist:-(none)}; promote to stable: ${promote:-(none)}; indexes valid for $validity days"
 
       - name: Check the self-hosted feed runner
         id: runner
@@ -167,10 +179,10 @@ jobs:
           AVAILABLE: ${{ steps.runner.outputs.available }}
         run: |
           set -euo pipefail
-          python3 -I tools/model-feed/split-request.py --catalog catalog/verified-models.json --entries "$ENTRIES" --promote "$PROMOTE" \
+          python3 -I tools/model-feed/split-request.py --catalog catalog/verified-models.json --models tools/model-feed/feed-models.json --entries "$ENTRIES" --promote "$PROMOTE" \
             --threshold-bytes "$THRESHOLD" --large "$LARGE" --self-hosted "$AVAILABLE" >> "$GITHUB_OUTPUT"
 
-  # Small entries, promotions of packages that are not built by the large pass, and the re-sign of both channels.
+  # Small entries, unlistings, promotions of packages that are not built by the large pass, and the re-sign of both channels.
   small:
     needs: plan
     uses: ./.github/workflows/model-feed-publish.yml
@@ -179,6 +191,7 @@ jobs:
       runs-on: '"ubuntu-latest"'
       entries: ${{ needs.plan.outputs.small }}
       promote: ${{ needs.plan.outputs.promote_small }}
+      unlist: ${{ needs.plan.outputs.unlist }}
       validity: ${{ needs.plan.outputs.validity }}
       timeout-minutes: 180
 

@@ -122,8 +122,10 @@ public sealed class ModelService
             throw new EngineException("Audio inputs are not supported by this serving configuration.", "invalid_request");
         }
 
+        // A spoken answer may render with its own template (MiniCPM-o 2.6's TTS template, #1162).
+        var chatTemplate = r.Speech?.Template ?? _template;
         var videos = r.Messages.SelectMany(m => m.Parts ?? []).Where(p => p.Type == "video").ToList();
-        if (videos.Count > 0 && (!SupportsVideo || _template?.TakesImageParts != true))
+        if (videos.Count > 0 && (!SupportsVideo || chatTemplate?.TakesImageParts != true))
         {
             throw new EngineException("Video inputs are not supported by this serving configuration.", "invalid_request");
         }
@@ -137,9 +139,9 @@ public sealed class ModelService
 
         // A message with audio becomes text the way MiniCPM-o's chat() writes it: its parts joined by newlines, each recording as the audio marker.
         // Templates that render audio parts themselves (Gemma 4: <|audio|> per part) get the parts, unless they take no image parts either.
-        bool flattenAudio = recordings.Count > 0 && (_audio!.FlattensTurns || _template?.TakesImageParts != true);
+        bool flattenAudio = recordings.Count > 0 && (_audio!.FlattensTurns || chatTemplate?.TakesImageParts != true);
         var msgs = r.Messages.Select(t => flattenAudio && t.Parts?.Any(p => p.Type == "audio") == true ? FlattenAudioTurn(t) : t).Select(ToMessage).ToList();
-        if (images.Count > 0 && _template?.TakesImageParts != true)
+        if (images.Count > 0 && chatTemplate?.TakesImageParts != true)
         {
             // A template that takes string content only (InternVL's chatml) gets the image placeholder inside the text, where the parts were (#136).
             string imageToken = _images!.Encoder.Parameters.ImageToken;
@@ -192,8 +194,8 @@ public sealed class ModelService
             (ctx ??= [])["enable_thinking"] = reasoning.Enabled;
         }
 
-        string text = _template is not null
-            ? _template.Render(msgs, addGenerationPrompt: true, ctx, tools)
+        string text = chatTemplate is not null
+            ? chatTemplate.Render(msgs, addGenerationPrompt: true, ctx, tools)
             : FallbackPrompt(msgs);
         if (images.Count > 0)
         {

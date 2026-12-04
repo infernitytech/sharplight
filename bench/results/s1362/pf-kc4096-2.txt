@@ -1,0 +1,6 @@
+sequence 0: 0 tokens, mean NLL NaN, PPL NaN
+sequence 1: 0 tokens, mean NLL NaN, PPL NaN
+sequence 2: 0 tokens, mean NLL NaN, PPL NaN
+3 sequences of 32768 tokens (98304 tokens of text), steps of 1024 rows: 0 predictions, mean NLL NaN, PPL NaN
+step ms (mean over sequences 2..3, by depth): 390.9 396.3 400.5 405.5 408.4 412.3 416.7 420.1 427.1 431.1 436.0 439.7 442.5 447.0 451.0 455.2 458.9 463.1 467.4 470.7 475.3 479.3 483.4 486.2 491.2 493.8 498.1 502.6 506.7 509.7 514.3 519.2; sum 14600.3 ms
+argmax hash 11

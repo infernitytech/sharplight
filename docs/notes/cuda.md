@@ -103,6 +103,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous
   launch (#500; intermittent, so repeat new CUDA tests ~10 times).
+  `mma.sync…f32` does not round its f32 accumulation to nearest (#1349, #1358): a whole K in one accumulator errs ~2.5e-9 · √K of
+  Σ|x·w| (3e-7 at K = 17,408), far below the f16 rounding of the activations and without measurable model effect
+  (docs/benchmarks/1358.md). Where sums must match split-K or exact sums, chunk K (`H_KCHUNK`, decode / narrow form) or add each MMA
+  into the accumulators (`H_KADD`, prompt tiles, `SHARPLIGHT_NATIVE_F16_MMA_ADD=1`; 3-9 % slower); `GemmAccumulationTests` measures it.
   Never branch on a per-lane condition (a row past T / past the routing tile) around code that reads `mma.sync` accumulators, when that is
   their only reader: ptxas may sink the producing MMAs into the branch (with a `WARPSYNC.ALL`), and where lanes split the warp-collective MMA runs
   on half-warps — wrong products only on partial tiles, nondeterministic, hangs with a `printf`, right with `ptxas -O0`, sanitizers clean
