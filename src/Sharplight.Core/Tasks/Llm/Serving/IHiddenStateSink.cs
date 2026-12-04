@@ -14,6 +14,13 @@ internal interface IHiddenStateSink
     public bool IncludesPrompt => false;
 
     /// <summary>
+    /// Whether the request's next step may wait now (#1424): a voice that speaks while the text is generated and is working on its first audio, which the
+    /// language model's steps on the same device would slow down. The engine skips its steps while every running request holds (another request in the step,
+    /// or a queued one, ends the wait), polling this property about every millisecond; the sink bounds the hold itself. Called on the scheduler thread.
+    /// </summary>
+    public bool HoldsGeneration => false;
+
+    /// <summary>
     /// The rows one step fed for the request at and after the prompt (from its start with <see cref="IncludesPrompt"/>): <paramref name="tokens"/> at positions
     /// <paramref name="position"/>, ... (the generated tokens in context order, 0 = the first generated token; with <see cref="IncludesPrompt"/>, 0 = the first
     /// prompt token) and their hidden states [tokens, width] row-major. A position can come again (a replay after preemption, or the
