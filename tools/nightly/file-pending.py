@@ -64,6 +64,8 @@ def pending(store, names, now, tmp, include_claimed=False):
 
 def search_query(draft):
     """The list_issues query that finds an issue about the draft's test: Class.Method without the namespace."""
+    if draft.get("search"):  # a suite without results (#1380): its own query
+        return draft["search"]
     return ".".join(draft.get("test", "").rsplit(".", 2)[-2:]) or draft.get("title", "")
 
 

@@ -269,5 +269,122 @@ class RunUploadTests(unittest.TestCase):
             self.assertEqual(empty.ls("nightly/"), ["nightly/cpu-2026-12-04-h.tar.gz"])
 
 
+class MemoryCapTests(unittest.TestCase):
+    def test_working_scope_is_used(self):
+        calls = []
+
+        def ok(command, **kwargs):
+            calls.append(command)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        cap, note = run.memory_cap(ok, lambda: "Linux", lambda name: "/usr/bin/" + name)
+        self.assertEqual(cap, run.MEMORY_CAP)
+        self.assertIsNone(note)
+        self.assertEqual(calls, [[*run.MEMORY_CAP, "true"]])
+
+    def test_no_user_bus_runs_uncapped_with_a_warning(self):
+        def no_bus(command, **kwargs):
+            return SimpleNamespace(returncode=1, stdout="", stderr="Failed to connect to bus: No medium found\n")
+        cap, note = run.memory_cap(no_bus, lambda: "Linux", lambda name: "/usr/bin/" + name)
+        self.assertEqual(cap, [])
+        self.assertIn("Failed to connect to bus: No medium found", note)
+        self.assertTrue(note.startswith("WARNING"))
+
+    def test_other_systems(self):
+        self.assertEqual(run.memory_cap(None, lambda: "Darwin", None), ([], None))
+        cap, note = run.memory_cap(None, lambda: "Linux", lambda name: None)
+        self.assertEqual(cap, [])
+        self.assertIn("no systemd-run", note)
+
+
+class RunMainTests(unittest.TestCase):
+    """main() with the build, the suites and git stubbed: suites without results are reported and drafted once (#1380)."""
+
+    def night(self, work, outcomes, cap=([], "WARNING: systemd-run --user --scope does not work here (bus): uncapped")):
+        seen = []
+
+        def run_suite(worktree, suite, env, xml, log, timeout, filters=(), cap=()):
+            seen.append((suite, list(cap)))
+            outcome = outcomes[suite]
+            if outcome is not None:
+                cases = "".join(f'<test type="T" method="m{i}" name="T.m{i}" result="{r}"/>' for i, r in enumerate(outcome))
+                Path(xml).write_text(f"<assemblies><assembly>{cases}</assembly></assemblies>")
+            with open(log, "a") as out:
+                out.write(f"$ python3 xunit-run.py {suite} dotnet\nFailed to connect to bus\n")
+            return (0 if outcome is not None else 1), 1.0
+
+        patches = {"checkout": lambda *a: None, "build": lambda *a: [], "run_suite": run_suite,
+                   "git": lambda cwd, *args: "0123456789abcdef", "memory_cap": lambda: cap}
+        saved = {k: getattr(run, k) for k in patches}
+        saved_run, saved_argv = run.subprocess.run, sys.argv
+        try:
+            for k, v in patches.items():
+                setattr(run, k, v)
+            run.subprocess.run = lambda *a, **k: SimpleNamespace(returncode=0, stdout="", stderr="")
+            sys.argv = ["run.py", "--class", "cuda", "--workdir", str(work), "--no-bisect",
+                        "--suites", ",".join(outcomes)]
+            with redirect_stdout(io.StringIO()):
+                code = run.main()
+        finally:
+            for k, v in saved.items():
+                setattr(run, k, v)
+            run.subprocess.run, sys.argv = saved_run, saved_argv
+        run_dir = next((work / "runs").iterdir())
+        return code, seen, (run_dir / "report.md").read_text(), json.loads((run_dir / "new-failures.json").read_text())
+
+    def test_suites_without_results_are_reported_and_drafted_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            outcomes = {"Sharplight.Families.Tests": None, "Sharplight.Cuda.Tests": ["Pass", "Pass"]}
+            code, seen, report, drafts = self.night(work, outcomes)
+            self.assertEqual(code, 1)
+            self.assertEqual(seen, [("Sharplight.Families.Tests", []), ("Sharplight.Cuda.Tests", [])])
+            self.assertIn("WARNING: systemd-run --user --scope does not work here", report)
+            self.assertIn("WARNING: 1 of 2 suites produced no test results", report)
+            self.assertIn("**no results** (exit 1)", report)
+            self.assertIn("Suites without results: 1 (1 newly broken", report)
+            self.assertEqual([d["suite"] for d in drafts], ["Sharplight.Families.Tests"])
+            self.assertIn("produced no test results", drafts[0]["title"])
+            self.assertIn("Failed to connect to bus", drafts[0]["body"])
+            self.assertEqual(file_pending.search_query(drafts[0]), "Sharplight.Families.Tests no test results")
+            state = json.loads((work / "state.json").read_text())
+            self.assertEqual(state["suites"]["Sharplight.Families.Tests"], {"broken_since": "0123456789abcdef"})
+
+            # Still broken the next night: reported, not drafted again.
+            for d in (work / "runs").iterdir():
+                for f in d.iterdir():
+                    f.unlink()
+                d.rmdir()
+            code, _, report, drafts = self.night(work, outcomes)
+            self.assertEqual(code, 1)
+            self.assertEqual(drafts, [])
+            self.assertIn("Suites without results: 1 (0 newly broken", report)
+
+            # Back with results: the breakage is cleared, the suite gets a baseline.
+            for d in (work / "runs").iterdir():
+                for f in d.iterdir():
+                    f.unlink()
+                d.rmdir()
+            code, _, report, drafts = self.night(work, {"Sharplight.Families.Tests": ["Pass"], "Sharplight.Cuda.Tests": ["Pass"]})
+            self.assertEqual(code, 0)
+            self.assertNotIn("no test results", report)
+            state = json.loads((work / "state.json").read_text())
+            self.assertNotIn("broken_since", state["suites"]["Sharplight.Families.Tests"])
+
+    def test_cap_wraps_only_the_big_suites(self):
+        commands = []
+        saved = run.sh
+        try:
+            run.sh = lambda command, cwd, env=None, log=None, timeout=None: commands.append(command) or 0
+            for suite in ("Sharplight.Vision.Tests", "Sharplight.Cuda.Tests"):
+                run.run_suite(Path("/w"), suite, {}, Path("/w/x.xml"), None, 90, cap=run.MEMORY_CAP)
+            run.run_suite(Path("/w"), "Sharplight.Vision.Tests", {}, Path("/w/x.xml"), None, 90, cap=[])
+        finally:
+            run.sh = saved
+        self.assertIn("systemd-run", commands[0])
+        self.assertNotIn("systemd-run", commands[1])
+        self.assertNotIn("systemd-run", commands[2])
+        self.assertEqual(commands[2][commands[2].index("10") + 1], "dotnet")
+
+
 if __name__ == "__main__":
     unittest.main()
