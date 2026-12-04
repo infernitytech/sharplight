@@ -129,10 +129,14 @@ internal sealed partial record FeedDefinition
                     {
                         problems.Add($"{where}: '{mix}' is not a quantization mix");
                     }
-                    else if (known.RequiresImportance)
+                    else if (known.RequiresImportance && !variant.Calibrate)
                     {
-                        problems.Add($"{where}: the {known.Name} mix needs an importance matrix, which feed builds do not compute");
+                        problems.Add($"{where}: the {known.Name} mix needs an importance matrix (set 'calibrate')");
                     }
+                }
+                else if (variant.Calibrate)
+                {
+                    problems.Add($"{where}: 'calibrate' is only for variants Sharplight quantizes");
                 }
 
                 if (variant.Verified is { } verified && (variant.Quantize is null || string.IsNullOrWhiteSpace(verified)))
@@ -187,6 +191,7 @@ internal sealed partial record FeedDefinition
             ModelName = model.Name ?? modelEntry.Name,
             Source = CatalogInstallPlan.For(entry, source),
             Quantize = mix,
+            Calibrate = mix is not null && definition.Calibrate,
             Verified = mix is null ? null : definition.Verified,
             Label = definition.Label ?? quantization ?? source.Label,
             Quantization = quantization,

@@ -12,6 +12,12 @@ internal static class FeedToolPaths
     /// <summary>The feed definition (what the official feed publishes), relative to the repository root.</summary>
     public const string Models = "tools/model-feed/feed-models.json";
 
+    /// <summary>
+    /// The calibration text of variants with <c>"calibrate"</c> (<see cref="FeedCalibration"/>), relative to the repository root: the first
+    /// 617,650 bytes of wikitext-2-raw-v1 <b>train</b> (whole articles), so the wikitext-2 test text the quality check scores stays unseen.
+    /// </summary>
+    public const string CalibrationText = "tools/model-feed/calibration/wikitext-2-train-600k.txt";
+
     /// <summary>The official feed's public key, relative to the repository root.</summary>
     public const string OfficialFeedKey = "tools/model-feed/keys/sharplight-feed.pub.pem";
 
