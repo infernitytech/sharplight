@@ -100,6 +100,11 @@ internal static class CliModelLoader
             experts.SplitFromLayers = split;
         }
 
+        if (runtime.ReproducibleDecode is { } reproducible)
+        {
+            experts.ReproducibleDecode = reproducible;
+        }
+
         return experts;
     }
 

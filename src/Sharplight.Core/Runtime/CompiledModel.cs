@@ -96,6 +96,13 @@ public sealed class CompiledModel : IDisposable
     /// </summary>
     internal const int SparseMinExpertsPerSlot = 4;
 
+    /// <summary>
+    /// Whether split passes give the GPU a fixed half of each row's slots (<see cref="PlacementOptions.ReproducibleSplitDecode"/>) instead of the
+    /// share their <see cref="SplitBalance"/> chooses from the pass times: the GPU and the CPU round their products differently, so with a
+    /// share that follows the timing the same pass gives different logits from run to run (#1411).
+    /// </summary>
+    private bool _reproducibleSplit;
+
     /// <summary>A fixed number of slots per row for the GPU in split passes (<c>SHARPLIGHT_SPARSE_GPU_SLOTS</c>), or null to adapt it.</summary>
     private static int? DiagnosticSparseGpuSlots { get; } = FeatureToggles.ReadInt("SHARPLIGHT_SPARSE_GPU_SLOTS") is { } slots && slots >= 0 ? slots : null;
 
@@ -710,6 +717,7 @@ public sealed class CompiledModel : IDisposable
         return new CompiledModel(graph, plan, placement.Compile, compiled, streamed, placement.StreamExpertsMinRows, buffers, streamBufferOf, sparse)
         {
             _warmup = warmup,
+            _reproducibleSplit = placement.ReproducibleSplitDecode,
             StateScope = scope,
         };
     }
@@ -918,7 +926,8 @@ public sealed class CompiledModel : IDisposable
     /// Runs segment <paramref name="i"/> split between its CPU compilation and its sparse GPU compilation when the pass is small enough: the
     /// GPU takes the first slots of every row (it copies in the experts they select), the CPU the others (ids of -1 select no expert), both
     /// at the same time; the outputs, sums over the slots, are added. The GPU's share per segment and row count comes from a
-    /// <see cref="SplitBalance"/> fed with the pass times (0: the CPU alone). Segments with experts on disk have no sparse compilation.
+    /// <see cref="SplitBalance"/> fed with the pass times (0: the CPU alone), or is half of the slots with <see cref="_reproducibleSplit"/>.
+    /// Segments with experts on disk have no sparse compilation.
     /// </summary>
     /// <returns>False, running nothing, when the segment has no sparse compilation or the pass does not qualify.</returns>
     private bool RunSplit(int i, RunParameters parameters)
@@ -942,7 +951,7 @@ public sealed class CompiledModel : IDisposable
             _balances[(i, rows)] = balance = new SplitBalance(k, k / 2);
         }
 
-        int kg = Math.Clamp(DiagnosticSparseGpuSlots ?? balance.Current, 0, k);
+        int kg = Math.Clamp(DiagnosticSparseGpuSlots ?? (_reproducibleSplit ? k / 2 : balance.Current), 0, k);
         if (!PrepareSplit(i, idsValue, parameters, out var buffers, out int bytes))
         {
             return false;

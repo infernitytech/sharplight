@@ -213,6 +213,8 @@
           </StackPanel>
           <ToggleSwitch x:Name="SplitExpertsToggle" Content="Split experts from their layers when the model does not fit" IsChecked="{Binding SplitExperts}"
                         ToolTip.Tip="On (default): the routed experts of the first layers go to the CPU while attention stays on the GPU. Off: whole layers move." />
+          <ToggleSwitch x:Name="ReproducibleDecodeToggle" Content="Reproducible decode with experts on the CPU" IsChecked="{Binding ReproducibleDecode}"
+                        ToolTip.Tip="On: decode steps give the GPU a fixed half of the experts they split between the CPU and the GPU, so the same prompt gives the same greedy text every run. Off (default): the share follows the measured step times (fastest; the logits move slightly with the timing)." />
           <StackPanel x:Name="LowPrecision" Spacing="2">
             <ToggleSwitch x:Name="BlockScaledFp8Toggle" Content="FP8 block-scaled tensor cores" IsChecked="{Binding BlockScaledFp8}" IsEnabled="{Binding CanUseBlockScaledFp8}"
                           ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding BlockScaledFp8Hint}" />

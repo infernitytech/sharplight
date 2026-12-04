@@ -10,7 +10,7 @@ namespace Sharplight.Samples;
 /// The device and sizing options shared by the LLM samples: <c>--cpu</c>, <c>--device</c>, <c>--ctx</c>, <c>--batch</c>,
 /// <c>--kv-type</c>, <c>--disable-features</c>, <c>--cpu-offload</c>, <c>--experts-on-disk</c>, <c>--expert-cache</c>,
 /// <c>--fp8-block-scaled</c>, <c>--provider</c>, <c>--threads</c>, <c>--matrix-precision</c>, <c>--package-graphs</c>, <c>--expert-read-depth</c>, <c>--expert-predict</c>,
-/// <c>--expert-reader</c>, <c>--expert-cache-policy</c>, <c>--expert-host-reserve</c>, <c>--split-experts</c>, <c>--load-timing</c>, <c>--weight-warmup</c>,
+/// <c>--expert-reader</c>, <c>--expert-cache-policy</c>, <c>--expert-host-reserve</c>, <c>--split-experts</c>, <c>--reproducible-decode</c>, <c>--load-timing</c>, <c>--weight-warmup</c>,
 /// <c>--fragmentation-check</c>, <c>--audio-features</c>, <c>--segment-timing</c>, <c>--toggle</c>.
 /// </summary>
 public sealed class RuntimeOptionSet
@@ -120,6 +120,12 @@ public sealed class RuntimeOptionSet
     /// <summary><c>--expert-host-reserve</c>.</summary>
     public Option<double?> ExpertHostReserve { get; } = CreateHostReserve();
 
+    /// <summary><c>--reproducible-decode</c>.</summary>
+    public Option<string> ReproducibleDecode { get; } = CreateChoice("--reproducible-decode", "on|off",
+        "With --cpu-offload on CUDA: decode steps give the GPU a fixed half of the routed experts they split between the CPU and the GPU, so greedy "
+        + "output is the same from run to run (on), or the share follows the measured step times (off, default; fastest, but the logits move with "
+        + "the timing).", "on", "off");
+
     /// <summary><c>--split-experts</c>.</summary>
     public Option<string> SplitExperts { get; } = CreateChoice("--split-experts", "on|off",
         "When the model does not fit, the routed experts of the first layers go to the CPU and attention stays on the devices (on, default) or whole "
@@ -175,6 +181,7 @@ public sealed class RuntimeOptionSet
         command.Options.Add(ExpertCachePolicy);
         command.Options.Add(ExpertHostReserve);
         command.Options.Add(SplitExperts);
+        command.Options.Add(ReproducibleDecode);
         command.Options.Add(LoadTiming);
         command.Options.Add(WeightWarmup);
         command.Options.Add(FragmentationCheck);
@@ -241,7 +248,8 @@ public sealed class RuntimeOptionSet
             parseResult.GetValue(LoadTiming),
             OnOff(parseResult.GetValue(WeightWarmup)),
             OnOff(parseResult.GetValue(FragmentationCheck)),
-            OptionFactory.ParseAudioFeatures(parseResult.GetValue(AudioFeatures)));
+            OptionFactory.ParseAudioFeatures(parseResult.GetValue(AudioFeatures)),
+            OnOff(parseResult.GetValue(ReproducibleDecode)));
     }
 
     private static bool? OnOff(string? value)

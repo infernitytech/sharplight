@@ -979,6 +979,7 @@ public sealed class LlmModel : IDisposable
         DeviceReserveBytes = _options.DeviceReserveBytes ?? (memoryLimit is null ? DefaultReserve : 0),
         SegmentReserveBytes = _options.PlacementSegmentReserveBytes(),
         SplitExperts = _options.PlacementSplitExperts(),
+        ReproducibleSplitDecode = _options.Experts.ReproducibleDecode,
         Compile = new CompileOptions
         {
             MaxTokens = maxTokens ?? BatchTokens,
