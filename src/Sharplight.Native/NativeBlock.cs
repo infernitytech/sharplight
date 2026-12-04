@@ -80,6 +80,16 @@ internal sealed unsafe class NativeBlock(NativeOutput output)
         return _block;
     }
 
+    /// <summary>
+    /// Releases the block after a failure between <see cref="Allocate"/> and handing the result out (#1531: the engine writes into a reserved
+    /// part). What the host's allocator handed out stays the host's (docs/c-api.md, "Output buffers").
+    /// </summary>
+    public void Free()
+    {
+        NativeMemory.Free(_block);
+        _block = null;
+    }
+
     /// <summary>The part reserved at <paramref name="offset"/> (or the host's buffer of a <see cref="ReserveOutput{T}(int)"/> handle); null for -1.</summary>
     public T* At<T>(int offset)
         where T : unmanaged

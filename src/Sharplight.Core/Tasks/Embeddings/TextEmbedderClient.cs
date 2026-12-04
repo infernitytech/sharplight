@@ -163,6 +163,9 @@ internal sealed class TextEmbedderClient : ITextEmbedder
         return r;
     }
 
+    /// <summary>The model emits one pooled vector per text (not pooling "none"), so <see cref="EmbedIntoAsync"/> works (the C API checks it, #1531).</summary>
+    internal bool OneVectorPerText => _pooling != "none";
+
     public Task<TextEmbeddingResult> EmbedAsync(IReadOnlyList<string> texts, TextEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(texts);
