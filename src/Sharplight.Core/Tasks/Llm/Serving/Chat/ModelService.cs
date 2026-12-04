@@ -155,6 +155,13 @@ public sealed class ModelService
             msgs = [.. msgs.Select(m => m.FlattenParts(imageToken))];
         }
 
+        if (chatTemplate?.TakesMidConversationSystem == false)
+        {
+            // System messages inside the conversation (Anthropic's mid-conversation-tool-changes beta, OpenAI system / developer turns, #1408) go
+            // into the leading system prompt, in order, for templates that raise on them or drop them.
+            msgs = [.. Templating.ChatMessage.FoldSystemMessages(msgs)];
+        }
+
         if (r.Speech?.SystemPrompt is { } speechSystem && !msgs.Any(m => m.Role == "system"))
         {
             // A spoken answer needs the model's speech system prompt (Qwen2.5-Omni's "You are Qwen, a virtual human ..."), unless the caller wrote their own.
