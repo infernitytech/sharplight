@@ -12,6 +12,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   their own scratch, .slm / GGUF copies and temp files before finishing, check `df -h` before large downloads / conversions (skip them below 20 GB free), and
   name scratch dirs after the issue so the guard can tell them apart. Deletions are logged in `~/Library/Logs/sharplight-disk-guard/deleted.log`. The nightly metal run (#1366, docs/nightly-tests.md) keeps its own clone in `~/sharplight-nightly/repo` and its worktree plus builds in
   `~/scratch/nightly/metal`; the guard treats `~/scratch/nightly` like a workspace root (old `bin/` / `obj/` go below 40 GB free).
+  Manual sweep (#1397, 2026-12-04, 18.2 → 21.8 GB free): `du` overstates what deleting build outputs frees, because .NET copies into `bin/` as APFS clones
+  of `obj/` (two idle slots' `bin/` / `obj/`: `du` 37 GB, `df` +1.8 GB). Space goes to `~/models` (~116 GB; every folder there is referenced by tests, bench scripts or
+  open issues, so delete models only via the guard's LRU / keep list), kernel caches `~/Library/Caches/sharplight` (~2 GB, live), `~/.nuget/packages` (~5 GB),
+  venvs (`~/venvs`, `~/.venvs`, ~6 GB) and reference sources `~/src` (llama.cpp b12774, transcribe.cpp, slang). The uv / pip download caches are safe to delete
+  (uv venvs here are clones, Pythons live in `~/.local/share/uv`).
 - macOS / Arm64 (docs/macos.md): the fleet's Mac mini (Apple M6, `requires: macos, gpu`) runs Metal work directly; CI (`.github/workflows/macos.yml`) runs on GitHub's `macos-15` and
   `ubuntu-24.04-arm` runners for main pushes touching `src/Sharplight.{Metal,Vulkan.MoltenVK,Cpu}` and weekly (#31). MoltenVK is opt-in (#661):
   `Sharplight.Vulkan` does not reference it; an executable gets `libMoltenVK.dylib` only with `SharplightBundleMoltenVK=true`
@@ -115,7 +120,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (`SplitHalfTensorOpsGemmTests`), ~2x its speed from 128 rows. Call the three products as separate prelude calls: one helper running all
   three into a destination started from zero (summed into the accumulators after the step) was 3x slower. Rows 9-16 stay on the f32
   `matvec_mma`, so the split GEMM notes itself as a reader of norm-written split rows only from `WideFewRowMmaRows(p) + 1` on and a
-  LayerNorm skips its f32 rows only from the first row count every reader takes the split rows (`ReadersUseCopyFrom`, #1384). The 8x8-fragment split form (`GEMM_FRAG8`) stays for fast precision and devices without tensor operations.
+  LayerNorm skips its f32 rows only from the first row count every reader takes the split rows (`ReadersUseCopyFrom`, #1384).
+  f16 / bf16 weights that keep f32-accurate activations (`F32AccurateHalfWeights`: full precision or `F32Activations` nodes) take the same
+  form with `SPLIT_W16` (#999, benchmarks/999.md): W staged whole by `sg_load_w` (bf16 → f16 as in gemm_cm2), two `matmul2d` (lo·w, hi·w),
+  no W row scales; 8.5-9.1 vs 3.0 TFLOPS. `SplitReaderCode` still announces norm-written split rows for f32 weights only. The 8x8-fragment split form (`GEMM_FRAG8`) stays for fast precision and devices without tensor operations.
   Norm-written f16 copies (`NormCopyDevice`) also cover `TensorOpsGemm` devices (Metal has no `MatrixF16`). A gemm_sg kernel that fails to
   compile falls back to a SIMT form that gave NaN outputs during #1310's development (not investigated).
   `moe_gemm_cm` on tensor operations (#855, `MOE_TM`, benchmarks §337): 32-item tiles on 4 SIMD-groups, 64-item tiles on 8 (the routing's
@@ -150,7 +158,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   first (`sg_fetch` + `sg_stage`, the double-buffered form's order) cost the M6's `GEMM_TM` launches ~20 % (#909, benchmarks §322).
   Split-f16 GEMM on 8x8 fragments (#263, docs/macos.md "Round 6"): gemm_cm2 `GEMM_FRAG8` (half tiles, step sums from zero, per-lane f32
   accumulators via `thread_elements()`, ≤ 64-token tiles for 32 KiB). By default only `MatrixPrecision.Fast` takes it (1.2-1.4x the SIMT
-  GEMM on the M6); strict (3 products, 0.5x) and full (0.75x) keep the f32 SIMT GEMM; `SHARPLIGHT_GEMM_SPLIT_FRAG8=1|0` all / none. Compare
+  GEMM on the M6); strict (3 products, 0.5x) and full (0.75x) keep the f32 SIMT GEMM; `SHARPLIGHT_GEMM_SPLIT_FRAG8=1|0` all / none. The split bmm
+  (`TryLowerSplitHalfBmm`, #1000) follows the same rule plus `BmmFrag8MinSides` (M·N / (M + N) ≥ 192: the memory-bound operand split of
+  narrow outputs costs as much as the SIMT bmm). BatchMatMulTests checks launch names through `IProfiledSegment` (Metal too). Compare
   Metal GEMMs by per-kernel GPU time (`MetalSegment.Profile` / `ProfileData` min), not wall clock: small launches vary 3x in wall time.
   Bisect Metal prefill with one worktree per commit (`bench/results/s322/ab.sh`); worktrees under `/tmp` fail to build the CLI (`Sharplight.Hub` not found), use `~`.
   On CI (#893) `read_ci_results.py --tests` shows such lines as `mtl-fallback <suite>` warnings (failures a test injects with

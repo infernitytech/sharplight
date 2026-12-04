@@ -268,6 +268,17 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
+      # Every library goes to nuget.org (#1395, tools/nuget-org-packages.sh): a package missing from the pack fails before the login
+      # instead of publishing an incomplete alpha. (Commits before #1395 lack the script.)
+      - name: Complete set
+        if: steps.recheck.outputs.publish == 'true'
+        env:
+          NUGET_VERSION: ${{ needs.pack.outputs.nuget-version }}
+        run: |
+          if [ -f tools/nuget-org-packages.sh ]; then
+            bash tools/nuget-org-packages.sh check-staged packages "$NUGET_VERSION" libraries
+          fi
+
       - name: nuget.org login (trusted publishing)
         id: login
         if: steps.recheck.outputs.publish == 'true'

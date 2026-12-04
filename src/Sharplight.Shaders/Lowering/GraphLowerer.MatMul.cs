@@ -1391,7 +1391,7 @@ internal sealed partial class GraphLowerer
         bool splitActivations = false;
         // The single-product form of fast matrix precision beats the SIMT GEMM on small grids too (convnext-tiny b1 1.17 -> 0.97 ms,
         // bert-base b8 2.39 -> 2.27 ms of GPU time).
-        bool tensorOpsSplit = !coop && w.Type == DataType.F32 && SplitHalfTensorOps && SplitHalfGemmUsable(n, w.Type, K) && rowsBound > MatvecMaxRows;
+        bool tensorOpsSplit = !coop && SplitHalfTensorOps && SplitHalfGemmUsable(n, w.Type, K) && rowsBound > MatvecMaxRows;
         if (tensorOpsSplit || (!coop && SplitHalfGemmUsable(n, w.Type, K) && (FastMatrixProducts || !SmallCoopGrid(N, K, rowsBound, splitHalf: true, SplitHalfFrag8))))
         {
             splitActivations = F32AccurateHalfWeights(n, w.Type);
@@ -1413,9 +1413,10 @@ internal sealed partial class GraphLowerer
                 macros["SPLIT_PARTS"] = "1";
             }
 
-            if (splitWeights is not null && tensorOpsSplit)
+            if (tensorOpsSplit)
             {
-                // Metal 4 tensor operations (#1318): gemm_sg's 128 x 64 tile, three matmul2d per K step.
+                // Metal 4 tensor operations (#1318): gemm_sg's 128 x 64 tile, three matmul2d per K step (two on whole f16 / bf16
+                // weights, SPLIT_W16, #999).
                 macros["GEMM_TM"] = "2";
                 macros["SG_TM2_K"] = SmallMatrixTm2Step(K).ToString(CultureInfo.InvariantCulture);
             }
@@ -1486,7 +1487,7 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private bool SplitHalfGemmUsable(Node n, DataType type, long k)
         => (type == DataType.F32 || F32AccurateHalfWeights(n, type)) && _opt.Compile.SplitHalfMatMul && !HalfActivations && DiagnosticSwitches.GemmSplitHalf
-           && DiagnosticSwitches.Gemm2 && (SplitHalfGemmDevice || (type == DataType.F32 && SplitHalfTensorOps)) && _opt.Has(DeviceFeatures.Float16) && _opt.SubgroupSize == 32
+           && DiagnosticSwitches.Gemm2 && (SplitHalfGemmDevice || SplitHalfTensorOps) && _opt.Has(DeviceFeatures.Float16) && _opt.SubgroupSize == 32
            && k % 32 == 0 && n.Op.Name == "MatMul";
 
     /// <summary>
@@ -1507,7 +1508,9 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when f32 weights under strict (or full) precision take the split-f16 form on Metal 4 tensor operations (<c>gemm_sg</c>
-    /// <c>GEMM_TM</c> 2 with <c>GEMM_SPLIT</c>, #1318): Apple GPUs with <see cref="DeviceFeatures.MatrixTensorOps"/> running the
+    /// <c>GEMM_TM</c> 2 with <c>GEMM_SPLIT</c>, #1318), and f16 / bf16 weights that keep f32-accurate activations
+    /// (<see cref="F32AccurateHalfWeights"/>) its two-product form on whole weights (<c>SPLIT_W16</c>, #999): Apple GPUs with
+    /// <see cref="DeviceFeatures.MatrixTensorOps"/> running the
     /// tensor-operation form 2, for every row count above the matvecs (K split as for <c>gemm_sg</c>). Fast matrix precision keeps its
     /// single-product 8x8-fragment form. <c>SHARPLIGHT_GEMM_SPLIT_TM=0</c> keeps such matmuls on the f32 SIMT GEMM.
     /// </summary>

@@ -90,21 +90,21 @@ public sealed class OutputFormat
 
     /// <summary>
     /// <see cref="AddTo"/> for a chat answer: a JSON format may also come inside a Markdown code fence (<c>```json\n</c> or <c>```\n</c>
-    /// before the value, <c>```</c> after its trailing whitespace), as llama.cpp's chat parsers allow (#753). Models such as Gemma 4 open their
-    /// JSON answers with a fence, and forcing <c>{</c> instead puts the answer far off the model's distribution. The chat output parser strips
-    /// the fence (<see cref="Serving.Chat.ChatOutputParserOptions.StripJsonFence"/>), so the content is the JSON value either way. Other
-    /// formats are returned as <see cref="AddTo"/> gives them.
+    /// before the value, <c>```</c> after its trailing whitespace), as llama.cpp's chat parsers allow (#753; its Gemma 4 parser even requires
+    /// the fence). The chat output parser strips the fence (<see cref="Serving.Chat.ChatOutputParserOptions.StripJsonFence"/>), so the content
+    /// is the JSON value either way. Unlike <see cref="AddTo"/>, a JSON answer starts with the value or the fence, without leading whitespace
+    /// (#987): a model that would rather write prose takes every blank the grammar allows before it is forced into the JSON (Gemma 4 12B wrote
+    /// the whole 80-byte allowance). Other formats are returned as <see cref="AddTo"/> gives them.
     /// </summary>
     internal GrammarExpr AddChatAnswerTo(GrammarBuilder builder)
     {
-        var text = AddTo(builder);
         if (!IsJson)
         {
-            return text;
+            return AddTo(builder);
         }
 
         string name = builder.NewName("json-answer");
-        builder.Add(name, text);
+        builder.Add(name, GrammarExpr.Seq(AddJsonValueTo(builder), JsonSchemaCompiler.Whitespace()));
         var json = GrammarExpr.Ref(name);
         return GrammarExpr.Choice(json, GrammarExpr.Seq(
             GrammarExpr.Literal("```"), GrammarExpr.Optional(GrammarExpr.Literal("json")), GrammarExpr.Literal("\n"), json, GrammarExpr.Literal("```")));
@@ -116,14 +116,8 @@ public sealed class OutputFormat
         switch (_kind)
         {
             case FormatKind.JsonObject:
-                JsonSchemaCompiler.DefineCommonRules(builder);
-                return JsonSchemaCompiler.Document(JsonSchemaCompiler.AnyObject());
             case FormatKind.JsonSchema:
-            {
-                using var doc = JsonDocument.Parse(_text);
-                var compiler = new JsonSchemaCompiler(builder, doc.RootElement);
-                return JsonSchemaCompiler.Document(compiler.Compile(doc.RootElement));
-            }
+                return JsonSchemaCompiler.Document(AddJsonValueTo(builder));
 
             case FormatKind.Regex:
                 return RegexCompiler.Compile(_text);
@@ -147,5 +141,19 @@ public sealed class OutputFormat
 
                 return GrammarExpr.Choice(_choices.Select(GrammarExpr.Literal));
         }
+    }
+
+    /// <summary>The JSON value of a JSON format, without the surrounding whitespace of a document.</summary>
+    private GrammarExpr AddJsonValueTo(GrammarBuilder builder)
+    {
+        if (_kind == FormatKind.JsonObject)
+        {
+            JsonSchemaCompiler.DefineCommonRules(builder);
+            return JsonSchemaCompiler.AnyObject();
+        }
+
+        using var doc = JsonDocument.Parse(_text);
+        var compiler = new JsonSchemaCompiler(builder, doc.RootElement);
+        return compiler.Compile(doc.RootElement);
     }
 }
