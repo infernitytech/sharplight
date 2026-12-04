@@ -46,6 +46,18 @@ public sealed class StatefulTests
         => CachedAttention(cacheType, D, Dv, Hq, Hkv, [70, 33, 1, 5], 120);
 
     /// <summary>
+    /// Prompt steps against a long cache (#1332): from n_past 4,096 on, <c>fe</c>'s causal blocks split their keys into ranges of about
+    /// 4,096 (FE_KCHUNK; 3 at most for this context) merged by the combine, which skips the rows of one-range blocks (the first two
+    /// steps, the partial block of the 700-row step's neighbours); head sizes 128 (128-row blocks) and 256 (64-row blocks, Qwen3.8's).
+    /// </summary>
+    [Theory]
+    [InlineData("f16", 256, 8, 2)]
+    [InlineData("f16", 128, 8, 2)]
+    [InlineData("q8_0", 256, 4, 1)]
+    public void CachedAttentionLongContextKeyRanges(string cacheType, int D, int Hq, int Hkv)
+        => CachedAttention(cacheType, D, D, Hq, Hkv, [2048, 2048, 2048, 2048, 700, 1, 300], 12288);
+
+    /// <summary>
     /// Decode steps of a few rows over ~3000 keys with many KV heads: each row's keys split into a few ranges (decode_split_keys:
     /// from the key count, at most the workgroup target's count), merged by the combine.
     /// </summary>

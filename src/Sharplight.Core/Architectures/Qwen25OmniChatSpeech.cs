@@ -39,7 +39,6 @@ internal sealed class Qwen25OmniChatSpeech : IChatSpeechOutput, IDisposable
     private readonly Func<CancellationToken, (TaskModel Talker, TaskModel Decoder)> _load;
     private readonly CancellationToken _lifetime;
     private readonly Lock _gate = new();
-    private readonly Dictionary<int, float[]> _rows = [];
     private Task<Loaded>? _loadTask;
     private bool _disposed;
     private int _speaking;
@@ -181,15 +180,7 @@ internal sealed class Qwen25OmniChatSpeech : IChatSpeechOutput, IDisposable
             throw new InvalidOperationException($"The thinker's hidden states are {rows.Width} wide; the talker takes {e}.");
         }
 
-        var embeddings = new float[rows.Tokens.Length * e];
-        for (int i = 0; i < rows.Tokens.Length; i++)
-        {
-            if (i >= rows.MediaRows.Length || !rows.MediaRows[i])
-            {
-                EmbeddingRow(rows.Tokens[i], e).CopyTo(embeddings, i * e);
-            }
-        }
-
+        var embeddings = InputEmbeddings(_embeddings, rows.Tokens, rows.MediaRows, e);
         var input = talker.Input(rows.Hidden, embeddings, rows.PromptRows, voice);
         int axes = rows.PositionAxes;
         var positions = new int[(rows.PromptRows + 2) * axes];
@@ -234,6 +225,7 @@ internal sealed class Qwen25OmniChatSpeech : IChatSpeechOutput, IDisposable
         var eos = talker.TextRow(talker.TextEos);
         var pad = talker.TextRow(talker.TextPad);
         var row = new float[e];
+        var embeddings = new Dictionary<int, float[]>();   // the answer's distinct tokens, for this answer only (#1216)
         int answerRows = 1;   // the answer rows read so far (row 0 is in the prompt)
         ReadOnlyMemory<float> Reply(int step)
         {
@@ -250,7 +242,12 @@ internal sealed class Qwen25OmniChatSpeech : IChatSpeechOutput, IDisposable
                     answerRows++;
                     if (answerRows == step + 2)
                     {
-                        var embedding = EmbeddingRow(next[0], e);
+                        if (!embeddings.TryGetValue(next[0], out var embedding))
+                        {
+                            embedding = WeightConversions.ReadFloats(_embeddings, (long)next[0] * e, e);
+                            embeddings[next[0]] = embedding;
+                        }
+
                         for (int i = 0; i < e; i++)
                         {
                             row[i] = nextHidden[i] + embedding[i];
@@ -265,18 +262,39 @@ internal sealed class Qwen25OmniChatSpeech : IChatSpeechOutput, IDisposable
         return (input.Prompt, Reply, positions, axes);
     }
 
-    private float[] EmbeddingRow(int token, int width)
+    /// <summary>
+    /// The thinker's input embeddings of a turn's tokens (zero on media rows), read from the embedding table row by row (#1216): each distinct token of the turn
+    /// is read once and copied to its other rows, and nothing is kept after the turn — a cache living as long as the chat model would grow toward the whole
+    /// table (vocabulary × hidden floats, ~1.2 GB on the 3B) on a long-running server, outside the model's footprint.
+    /// </summary>
+    /// <param name="table">The token embedding table ([vocabulary, width], f32 / f16 / bf16).</param>
+    /// <param name="tokens">The turn's tokens.</param>
+    /// <param name="mediaRows">Which rows are media (left zero); shorter than <paramref name="tokens"/> when the turn ends in text.</param>
+    /// <param name="width">The embedding width.</param>
+    internal static float[] InputEmbeddings(WeightInfo table, ReadOnlySpan<int> tokens, ReadOnlySpan<bool> mediaRows, int width)
     {
-        lock (_rows)
+        var embeddings = new float[tokens.Length * width];
+        var first = new Dictionary<int, int>();
+        for (int i = 0; i < tokens.Length; i++)
         {
-            if (!_rows.TryGetValue(token, out var row))
+            if (i < mediaRows.Length && mediaRows[i])
             {
-                row = WeightConversions.ReadFloats(_embeddings, (long)token * width, width);
-                _rows[token] = row;
+                continue;
             }
 
-            return row;
+            var target = embeddings.AsSpan(i * width, width);
+            if (first.TryGetValue(tokens[i], out int row))
+            {
+                embeddings.AsSpan(row * width, width).CopyTo(target);
+            }
+            else
+            {
+                WeightConversions.ReadFloats(table, (long)tokens[i] * width, width).CopyTo(target);
+                first[tokens[i]] = i;
+            }
         }
+
+        return embeddings;
     }
 
     /// <summary>The audio of an answer: the talker's codes stream into token2wav through a channel as they are chosen.</summary>

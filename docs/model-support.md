@@ -2782,8 +2782,14 @@ replaced by the arg max; needs transformers 4.44.2, the release's pin: 4.51's `L
 | end to end on the engine (prompt → greedy codes → audio, 4.54 s) | whisper.cpp base.en hears "Hello! This is a short test of the speech decoder." |
 
 References: artifact `refs/minicpmo26-tts-ref-issue-995.tar.gz` (`reference/`; extract into `~/models/tts/MiniCPM-o-2_6-tts/` after the fetch tool);
-`SHARPLIGHT_MINICPMO26_TTS` points the tests at another folder. Not done yet: the chat speech output with 2.6's voice (the LLM's hidden state at `<|spk|>`
-and the spoken text into this decoder, #1162), streaming (`streaming_generate`'s chunked mel and overlapping waveforms), voices from a recording (the DVAE
+`SHARPLIGHT_MINICPMO26_TTS` points the tests at another folder.
+
+Chat speech output (#1162, `MiniCpmo26ChatSpeech`): with the TTS folder as `tts/` beside openbmb/MiniCPM-o-2_6-gguf's text GGUF (or inside the release
+folder), `/v1/chat/completions` with `modalities: ["text", "audio"]` speaks in the model's own voice, as `MiniCPMO.chat(generate_audio=True)`: the prompt in
+`default_tts_chat_template`, the answer up to `<|tts_eos|>`, the final hidden state at `<|spk|>` as the speaker row, the release's sampling; one 24 kHz chunk
+after the text. End to end on the CPU (`MiniCpmo26TtsTests.Chat_answer_is_spoken_in_the_models_own_voice`, `Model-7.6B-Q4_K_M.gguf`, greedy text): "The quick
+brown fox jumps over the lazy dog." spoken in about 4 s of audio, which whisper.cpp base.en hears word for word (8-9 of 9 words over three runs). The `<|spk|>`
+hidden state is not compared with transformers' (the HF release is not on the test machines). Not done yet: streaming (`streaming_generate`'s chunked mel and overlapping waveforms), voices from a recording (the DVAE
 encoder), GPU runs of the parity tests.
 
 ## 13. Speech to text (task kind `speech-recognition`)

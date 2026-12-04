@@ -314,7 +314,9 @@ internal sealed partial class GraphLowerer
         int keySplits = (flash || simtFlash) && slices == 1 && !wide ? FlashKeySplits(plan, maxRows) : 1;
         // Few-row bidirectional / cross attention may split keys both ways: main's ranges up to SplitMaxRows rows, the flash kernel's above
         // (one scratch buffer, each combine for its own rows).
-        var part = decode is not null ? DecodeScratch(plan, decode, maxRows)
+        // Causal key ranges of the prompt rows (CausalKeyRanges) next to split-K decoding: one scratch for whichever of them a step runs.
+        var part = decode is not null && keySplits > 1 ? AttentionScratch(Math.Max(DecodeScratch(plan, decode, maxRows).Shape[0] * 4, keySplits * maxRows * plan.HQ * (plan.DV + 2) * 4))
+            : decode is not null ? DecodeScratch(plan, decode, maxRows)
             : split && keySplits > 1 ? AttentionScratch(Math.Max(SplitScratch(plan, splits).Shape[0] * 4, keySplits * maxRows * plan.HQ * (plan.DV + 2) * 4))
             : split ? SplitScratch(plan, splits)
             : keySplits > 1 ? AttentionScratch(keySplits * maxRows * plan.HQ * (plan.DV + 2) * 4) : o;
@@ -346,7 +348,7 @@ internal sealed partial class GraphLowerer
 
         // Split-K decoding merges the partials in the last workgroup of each row instead of a combine launch, where that
         // workgroup's share (its heads one after another) stays small; see FusedDecodeCombineMaxWidth.
-        var arrivals = decode is not null && decode.Kernel == "decode" && keySplits == 1 && !plan.Cross
+        var arrivals = decode is not null && decode.Kernel == "decode" && (keySplits == 1 || CausalKeyRanges(plan) > 1) && !plan.Cross
                        && FusedDecodeCombine(plan, long.Parse(decode.Macros["HPW"], CultureInfo.InvariantCulture))
             ? DecodeArrivals(Math.Max(Math.Min(maxRows, decode.MaxRows) * decode.Groups, tailTiles > 0 ? NativeTailCounters(plan, tailTiles) : 0)) : null;
         var tailArrivals = tailTiles > 0 ? arrivals ?? DecodeArrivals(NativeTailCounters(plan, tailTiles)) : null;
@@ -435,10 +437,18 @@ internal sealed partial class GraphLowerer
 
         if (keySplits > 1)
         {
-            EmitFlashCombine(plan, part, keySplits);
+            // Only after the flash variant: the decode and mixed variants come first in the launch, and their rows leave other partials.
+            var flashWhen = FlashWhen(plan);
+            var mixedWhen = mixed?.Decode.When;
+            EmitFlashCombine(plan, part, keySplits,
+                b => flashWhen(b) && (decode is null || !decode.When(b)) && (mixedWhen is null || !mixedWhen(b)));
             if (split)
             {
                 EmitAttentionCombine(plan, part, splitMacros);
+            }
+            else if (decode is not null && arrivals is null)
+            {
+                EmitDecodeCombine(plan, part, decode);
             }
         }
         else if (decode is not null && arrivals is null)
@@ -823,6 +833,11 @@ internal sealed partial class GraphLowerer
         if (causal)
         {
             macros["FE_CAUSAL"] = "1";
+        }
+
+        if (causal && keySplits > 1)
+        {
+            AddCausalKeyRangeMacros(plan, macros);
         }
 
         if (keySplits == 1 && plan.SequenceRows == 0 && WorkgroupMatrixFlash(plan))
@@ -1380,11 +1395,17 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Key ranges per query block of bidirectional flash attention (FA_KSPLIT): enough workgroups for about
     /// <see cref="FlashTargetWorkgroups"/>, at least two key tiles per range, at most 8 ranges; 1 when the attention has spans,
-    /// a window, causal masking or sinks, or when <c>SHARPLIGHT_ATTN_FA_KSPLIT=0</c>.
+    /// a window, causal masking or sinks, or when <c>SHARPLIGHT_ATTN_FA_KSPLIT=0</c>. Causal prompt attention on <c>fe</c> takes the
+    /// adaptive key ranges of <see cref="CausalKeyRanges"/> instead.
     /// </summary>
     private int FlashKeySplits(AttentionPlan plan, long maxRows)
     {
         var a = plan.Node.Attributes;
+        if (CausalKeyRanges(plan) is > 1 and var ranges)
+        {
+            return ranges;
+        }
+
         if (!plan.Full || plan.Spans is not null || plan.Sinks is not null || a.Get("window", 0) > 0 || a.Get("causal", false)
             || !DiagnosticSwitches.AttentionFlashKeySplit)
         {
@@ -1400,15 +1421,51 @@ internal sealed partial class GraphLowerer
         return (int)Math.Clamp(Math.Min(wanted, (keys + 31) / 32 / 2), 1, 8);
     }
 
+    /// <summary>
+    /// Most key ranges per query block of causal prompt attention on <c>fe</c> (<c>FE_KCHUNK</c>, adaptive key ranges), or 1 where it keeps
+    /// one workgroup per block. At long contexts the blocks of a pass read nearly the same keys, so a grid of few waves loses its last
+    /// one (RTX PRO 6000, Qwen3.8-27B at 2,048 rows: 24 heads x 32 blocks on 2 x 188 workgroup slots, 2.04 waves run as 3); the kernel
+    /// splits each block's keys into ranges of about <see cref="DiagnosticSwitches.AttentionCausalKeyChunk"/> keys from its n_past (blocks
+    /// of one range write their output directly, and the combine skips their rows), so short contexts keep the unsplit form. Single
+    /// sequences on the generated kernel only (not the hand-written CUDA kernel, which has its own tail split; no runs, pages, windows or
+    /// sinks), up to as many ranges as the compiled context needs, at most <see cref="DiagnosticSwitches.AttentionCausalKeyRanges"/> (#1332).
+    /// </summary>
+    private int CausalKeyRanges(AttentionPlan plan)
+    {
+        long chunk = DiagnosticSwitches.AttentionCausalKeyChunk;
+        bool form = chunk > 0 && !plan.Full && plan.Runs is null && plan.Seq is null && plan.Pages is null && plan.Sinks is null
+                    && plan.Node.Attributes.Get("window", 0) == 0 && !plan.Macros.ContainsKey("LOOKAHEAD");
+        if (!form || !CanUseFlashAttention(plan) || !CausalFlash(plan) || Frag8Flash(plan) || NativeFlashAttention(plan) || WorkgroupMatrixFlash(plan))
+        {
+            return 1;
+        }
+
+        long ranges = (_opt.Compile.ContextLength + chunk - 1) / chunk;
+        return (int)Math.Clamp(ranges, 1, DiagnosticSwitches.AttentionCausalKeyRanges);
+    }
+
+    /// <summary>The <c>FE_KCHUNK</c> macro (with the block rows the combine needs) of causal flash attention split into key ranges.</summary>
+    private void AddCausalKeyRangeMacros(AttentionPlan plan, Dictionary<string, string> macros)
+    {
+        macros["FE_KCHUNK"] = DiagnosticSwitches.AttentionCausalKeyChunk.ToString(CultureInfo.InvariantCulture);
+        macros["FE_BR"] = FeBlockRows(plan).ToString(CultureInfo.InvariantCulture);
+    }
+
     /// <summary>Merges the key-range partials of split flash attention into the output.</summary>
-    private void EmitFlashCombine(AttentionPlan plan, TensorRef part, int keySplits)
+    private void EmitFlashCombine(AttentionPlan plan, TensorRef part, int keySplits, Func<Bindings, bool> when)
     {
         var q = plan.Q;
         var o = plan.Output;
         var macros = new Dictionary<string, string>(plan.Macros) { ["SPLITS"] = keySplits.ToString(CultureInfo.InvariantCulture) };
+        bool causal = CausalKeyRanges(plan) > 1;
+        if (causal)
+        {
+            AddCausalKeyRangeMacros(plan, macros);
+        }
+
         Emit($"attention {plan.Node.Output.Name} combine", [plan.Node],
-            [new KernelVariant(FlashWhen(plan), Lib("attention.slang", "combine", macros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
-            [Pointer(part), Pointer(o), Pointer(o), TokenArg(q)],
+            [new KernelVariant(when, Lib("attention.slang", "combine", macros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
+            [Pointer(part), Pointer(o), Pointer(o), .. causal ? (KernelArg[])[new PointerArg(_runtime, 0)] : [], TokenArg(q)],
             [part], [o]);
     }
 
