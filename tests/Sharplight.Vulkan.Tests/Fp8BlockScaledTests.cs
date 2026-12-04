@@ -448,6 +448,85 @@ public sealed class Fp8BlockScaledTests
         }
     }
 
+    /// <summary>
+    /// Child run of <see cref="WideTilesAreBitIdentical"/>: 1,100 rows of per-channel weights [512 → 3072] (single) and q / k / v
+    /// 2048 + 512 + 512, checked against the checkpoint and written to the file <c>SL_TEST_FP8_WIDE_OUT</c> names.
+    /// </summary>
+    [Fact]
+    public void WideOutput()
+    {
+        Gpu.Require();
+        if (Environment.GetEnvironmentVariable("SL_TEST_FP8_WIDE_OUT") is not { } path || !Active())
+        {
+            return;
+        }
+
+        const int T = 1100, K = 512;
+        var w = PerChannel(Rnd.WeightBytes(DataType.F8E4M3_B128, 3072L * K, 61, 0.05f), K, 11);
+        var wq = PerChannel(Rnd.WeightBytes(DataType.F8E4M3_B128, 2048L * K, 62, 0.05f), K, 12);
+        var wk = PerChannel(Rnd.WeightBytes(DataType.F8E4M3_B128, 512L * K, 63, 0.05f), K, 13);
+        var wv = PerChannel(Rnd.WeightBytes(DataType.F8E4M3_B128, 512L * K, 64, 0.05f), K, 14);
+        (TG, Value) Build(bool reference)
+        {
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, K);
+            Value M(string name, byte[] raw, int rows) => tg.B.MatMul(x, tg.W(name, DataType.F8E4M3_B128, new Shape(rows, K), reference ? Requantized(raw, K) : raw));
+            tg.B.Output("y", M("w", w, 3072));
+            tg.B.Output("q", M("wq", wq, 2048));
+            tg.B.Output("k", M("wk", wk, 512));
+            tg.B.Output("v", M("wv", wv, 512));
+            return (tg, x);
+        }
+
+        var x = Rnd.ExactFp8((long)T * K, 15);
+        var gpu = Build(false);
+        var cpu = Build(true);
+        var got = Diff.RunVulkan(gpu.Item1.B.Build(), [new Step(T, 0, (gpu.Item2, x))], maxTokens: T)[0];
+        var want = Diff.RunCpu(cpu.Item1.B.Build(), [new Step(T, 0, (cpu.Item2, x))], maxTokens: T)[0];
+        Assert.Equal(want.Length, got.Length);
+        for (int i = 0; i < got.Length; i++)
+        {
+            double err = Math.Abs(got[i] - want[i]) - (2e-3 + 1e-3 * Math.Abs(want[i]));
+            Assert.True(err <= 0, $"wide T={T}: [{i}] {got[i]} vs {want[i]}");
+        }
+
+        File.WriteAllBytes(path, MemoryMarshal.AsBytes(got.AsSpan()).ToArray());
+    }
+
+    /// <summary>
+    /// The 256-row tiles of the block-scaled FP8 GEMM (<c>F8N_WIDE</c>, #1341) give the 128-row tiles' outputs bit for bit: 1,100 rows over
+    /// 24 weight tiles take one round of 256-row tiles (5 x 24 = 120 blocks) against two of 128-row tiles (9 x 24 = 216) on 170 or 188 SMs,
+    /// so the lowering picks the wide tile there (on 82 SMs the 128-row tile: both runs then take it). The last tile ends 76 rows into its
+    /// second half, past the activation rows. Child runs with <c>SHARPLIGHT_NATIVE_FP8_WIDE</c> 1 and 0; the copy warpgroup is required.
+    /// </summary>
+    [Fact]
+    public void WideTilesAreBitIdentical()
+    {
+        Gpu.Require();
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp8), "The device has no block_scaled_fp8.");
+        Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.RegisterReallocation), "The device has no register_reallocation.");
+        Assert.SkipWhen(Environment.GetEnvironmentVariable(Switch) == "1", "This is the child run.");
+        string dir = Path.Combine(Path.GetTempPath(), $"sl-fp8-wide-{Environment.ProcessId}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            foreach (var wide in new[] { "1", "0" })
+            {
+                // A low tall-tile cost keeps every batch on the 128-row tiles of gemm_fp8_tma.cu (not the 64-row tiles of gemm_fp8_native.cu).
+                RunChild([nameof(WideOutput)], new()
+                {
+                    ["SL_TEST_FP8_WIDE_OUT"] = Path.Combine(dir, "wide" + wide), ["SHARPLIGHT_NATIVE_FP8_WIDE"] = wide, ["SHARPLIGHT_FP8_TALL_COST"] = "0.01",
+                }, 1);
+            }
+
+            Assert.Equal(File.ReadAllBytes(Path.Combine(dir, "wide0")), File.ReadAllBytes(Path.Combine(dir, "wide1")));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     /// <summary>Runs <paramref name="methods"/> of this class in a child process with <c>SHARPLIGHT_FP8_BLOCK_SCALED=1</c> and <paramref name="environment"/>.</summary>
     private static void RunChild(string[] methods, Dictionary<string, string> environment, int total)
     {

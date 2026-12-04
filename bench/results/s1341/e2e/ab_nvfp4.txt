@@ -1,0 +1,2 @@
+N=4096 round=1 main: best 414 ms = 9884.4 tok/s per run: prefill 9856.7 ± 16.6 
+N=4096 round=1 issue: best 406 ms = 10085.0 tok/s per run: prefill 10054.8 ± 18.1 

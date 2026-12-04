@@ -565,6 +565,13 @@ internal static class DiagnosticSwitches
     public static bool Fp8CopyWarpgroup { get; } = IsNotZero("SHARPLIGHT_FP8_WG");
 
     /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP8_WIDE=0</c> keeps the block-scaled FP8 tensor-copy GEMM's prompt batches above 256 rows on 128-row tiles
+    /// (default: 256-row tiles, <c>F8N_WIDE</c> of gemm_fp8_tma.cu, where they take fewer rounds of the persistent blocks' work; single and
+    /// multi-output forms with the copy warpgroup; #1341, the same results bit for bit).
+    /// </summary>
+    public static bool NativeFp8Wide { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP8_WIDE");
+
+    /// <summary>
     /// <c>SHARPLIGHT_FP8_UNIFORM_SCALES=0</c>: <c>gemm_fp8_tma.cu</c> promotes every K block with per-row weight scales even for weights
     /// whose 128-row groups share each block's scale (default: one weight scale per group, <c>F8N_WUNI</c>; the same results).
     /// </summary>
