@@ -42,6 +42,10 @@ public sealed class SpeechLanguageHandlingTests
         Assert.Contains("de", recognizer.SupportedLanguages);
         Assert.Contains("en", recognizer.SupportedLanguages);
 
+        // The load-time warm-up (#1463) names a language for such models instead of failing the load.
+        Assert.Equal("en", SpeechRecognizerWarmUp.Options(recognizer)?.Language);
+        await SpeechRecognizerWarmUp.RunAsync(recognizer, ct);
+
         var audio = WavFile.Read(SpeechEnvironment.Jfk);
         var error = await Assert.ThrowsAsync<ArgumentException>(() => recognizer.TranscribeAsync(audio, new SpeechRecognitionOptions(), ct));
         Assert.Contains("needs one", error.Message, StringComparison.Ordinal);
@@ -85,6 +89,7 @@ public sealed class SpeechLanguageHandlingTests
         Assert.DoesNotContain("auto", recognizer.SupportedLanguages);
 
         var audio = WavFile.Read(SpeechEnvironment.Jfk);
+        Assert.Null(SpeechRecognizerWarmUp.Options(recognizer));
         var detected = await recognizer.TranscribeAsync(audio, null, ct);
         Assert.Contains(Expected, detected.Text, StringComparison.OrdinalIgnoreCase);
         var english = await recognizer.TranscribeAsync(audio, new SpeechRecognitionOptions { Language = "en" }, ct);
