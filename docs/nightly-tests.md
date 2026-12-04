@@ -82,7 +82,9 @@ GPU machine starts its classes from a timer of its own, through `tools/nightly/w
    marker in `$SHARPLIGHT_SCRATCH/nightly`). A run that started goes on past 07:00.
 2. **Idle rule**, polled every 30 s, the GPU idle for 5 minutes in a row (`--idle-minutes`):
    - NVIDIA: `nvidia-smi --query-compute-apps` lists no process on the GPU(s) in `CUDA_VISIBLE_DEVICES` (all GPUs when unset). A
-     failing nvidia-smi counts as busy.
+     failing nvidia-smi counts as busy. On a workstation the desktop's compositor and a browser's GPU process are compute apps all
+     the time: `SHARPLIGHT_NIGHTLY_IGNORE_APPS` (a regex, `re.search` on nvidia-smi's `process_name`) lists processes that never
+     count as busy (#1365; fedora-blackwell: `^/usr/bin/(kwin_wayland|Xwayland|plasmashell)$|chrome.*--type=gpu-process`).
    - Mac: no test process runs (`pgrep -fl 'Tests|testhost'`, then only processes whose executable is an xunit apphost
      `Sharplight.<X>.Tests` or testhost, or `dotnet` running one: `dotnet run --project tests/Sharplight.<X>.Tests`, `dotnet <X>.Tests.dll`,
      `dotnet test`; agent sessions (`claude -p <prompt>`) and shells carry test names in their command lines, #1366) and the
@@ -250,6 +252,38 @@ Where it runs:
   - Notable skips: 353 CUDA-only rows by design, 109 benchmarks (`SHARPLIGHT_BENCH`), 27 Metal-only matvec_mma rows, and ~1,300 rows whose
     assets aren't in `~/models` (#1130: AudioModels 140 of 145, tiny image-generation / LoRA / ControlNet references, speech clips and
     checkpoints, TTS checkpoints).
+
+- **fedora-blackwell (RTX PRO 6000 Max-Q, 96 GB, Blackwell), `vulkan`**, `sharplight-nightly-gpu@vulkan.timer` since #1365 (installed
+  2026-12-04, first timer night 2026-12-05). Clone `~/sharplight-nightly/repo`, work folder `~/scratch/nightly/vulkan` (disk),
+  `CUDA_VISIBLE_DEVICES=0` (run.py pins Vulkan 0 by UUID), baseline `nightly/state/vulkan-fedora-blackwell.json`, each run uploads
+  `nightly/vulkan-<date>-fedora-blackwell.tar.gz`. A KDE desktop runs on the same GPU, so nightly.env sets
+  `SHARPLIGHT_NIGHTLY_IGNORE_APPS` (kwin_wayland, Xwayland, plasmashell, Chrome's GPU process: compute apps all day). Logs:
+  `journalctl --user -u sharplight-nightly-gpu@vulkan`, `~/scratch/nightly/when-idle.log`.
+
+  First run (the baseline, #1365, a `systemd-run --user` unit with `--now`), main e2a7634e1 on 2026-12-04: 157 min wall clock after
+  the 5 idle minutes, about 1.5 min of it building 12 test projects, inside the session that held the GPU (no other GPU work).
+  9,914 cases: 2,896 skipped, 15 failed, plus ImageGeneration.Tests OOM-killed (first run, so only the broken suite was drafted).
+
+  | suite | min | suite | min | suite | min |
+  |---|---|---|---|---|---|
+  | Vision | 44.0 | TimeSeries | 10.6 | AudioModels | 4.7 |
+  | Vulkan | 43.2 | Embeddings | 6.3 | Families | 4.6 |
+  | Speech | 17.7 | Import.Onnx | 3.9 | ImageGeneration (killed) | 3.2 |
+  | TextToSpeech | 16.3 | Serving | 1.1 | Import.HuggingFace | 0.2 |
+
+  - Its failures are on the board, grouped by cause: #1413 (ImageGeneration.Tests OOM-killed after 3 min in its 24G scope, so the
+    suite has no baseline yet), #1414 (7 Vision CPU cases of 45-62 GiB models, Llama 4 Scout ×3 and InternVL3-38B-BF16 / 78B ×2 each:
+    the CPU device reports the 24G scope as its memory, as in #1129, so they should skip), #1415 (InternVL3-38B Q4_K_M CPU text drifted
+    from its llama-mtmd-cli reference, ×2), #1416 (nemotron-3.5-asr-streaming FrameWindowing repeats a word, CPU and GPU; its live
+    test noted on #1044), #1417 (Serving ChatSpeechConversation word start 0.500625 vs 0.5), and the existing #1287
+    (PagedAttention f8e4m3_b32, same numbers as on the 4090) and #983 (parakeet-ultra encoder 1.72e-4). The draft's log excerpt quoted
+    Vision's output instead of ImageGeneration's: #1418.
+  - Memory: TextToSpeech.Tests (not in a scope) peaked at 79 GB RSS (mapped weights included), Speech 30.5 GB, Vision 27.9 GB; the
+    baseline unit had `MemoryMax=48G` like the timer's service, and nothing outside the 24G scopes was killed.
+  - Notable skips: 353 CUDA-only rows by design, 116 benchmarks (`SHARPLIGHT_BENCH`), 36 Metal-only matvec_mma rows, 18
+    `SHARPLIGHT_TEST_LARGE` rows, and rows whose assets aren't in fedora-blackwell's `~/models`: most TTS checkpoints (MiniCPM-o
+    token2wav prompt cache, Qwen3-TTS 0.6B, Dia, omnivoice, VoxCPM2, VibeVoice, CosyVoice3, pocket-tts, chatterbox), VibeVoice-ASR,
+    gliner-bi-edge, tiny-random qwen3.5-mtp / cohere2-moe / arwkv7 / kimi-k3 / paligemma-vl, stable-audio-3.
 
 GPU classes ran as daily board issues until #1360 (#1111's plan needed a server scheduler that does not exist; the first baselines
 above came from such sessions: #1239, #1240, #1241). Since #1360 they run from timers through when-idle.py (above):
