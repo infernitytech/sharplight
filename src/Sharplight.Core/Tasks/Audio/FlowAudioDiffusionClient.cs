@@ -366,12 +366,19 @@ internal sealed class FlowAudioDiffusionClient : IAudioGenerator, IAudioLatentGe
     public AudioBuffer Decode(AudioLatents latents, AudioGenerationRequest request, AudioGenerationOptions? options, CancellationToken cancellationToken)
         => Decode(latents, request, options?.DecoderNoise, options?.Seed, cancellationToken);
 
+    /// <summary>
+    /// The seed of the decoder's dither for a request's <paramref name="seed"/>: <c>seed · 31 + 17</c> over its 32-bit form (<see cref="Seeds.ToInt32"/>), as the
+    /// releases with 32-bit seeds drew it.
+    /// </summary>
+    /// <param name="seed">The request's seed.</param>
+    internal static int DitherSeed(long seed) => unchecked((Seeds.ToInt32(seed) * 31) + 17);
+
     private AudioBuffer Decode(AudioLatents latents, AudioGenerationRequest request, float? decoderNoise, long? seed, CancellationToken cancellationToken)
     {
         int length = (int)(request.Duration.TotalSeconds * SampleRate);
         int needed = Math.Min(latents.Frames, (length + _samplesPerFrame - 1) / _samplesPerFrame);
         float dither = decoderNoise ?? 1f;
-        var random = AudioNoise.Create(seed is { } s ? unchecked((Seeds.ToInt32(s) * 31) + 17) : null);
+        var random = AudioNoise.Create(seed is { } s ? DitherSeed(s) : null);
         var values = latents.Values.ToArray();
         if (dither != 0f && _latentNoise > 0f)
         {
