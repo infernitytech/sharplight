@@ -272,3 +272,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   lane's registers and is quantized there (byte stores, `GroupedNormCopyTests` keeps it bit-identical to `quantize_fp8`). Used at every row
   count, so a row's sums do not depend on the batch; an explicit `SHARPLIGHT_NORM_THREADS` keeps the workgroup-per-row layout.
 
+- Available memory and driver objects (#1422): `CudaDevice.GetMemoryInfo` adds `ReusableDriverBytes` to the driver's free memory — the
+  modules of the kernels the device keeps loaded (cubins), the cuBLASLt handle and the idle part of the driver's stream pool (it keeps a
+  destroyed stream's memory for the next stream: 67 segment streams took 36 MiB, the next placement's 70 took 2 MiB). Each is measured as
+  the drop of `cuMemGetInfo`'s free memory across its call under `_driverMemoryLock`, which `Allocate` / `Free` also take, and clamped to
+  what the object can take. New driver objects a later compilation would create again belong there (create them through the device);
+  otherwise every compilation after a model's first sees less available memory and a placement at the edge moves a layer to the
+  fallback (Mistral Small 4 119B Q4_K_M: first decoder 53 GPU groups, later ones 52, logits differ). Unmeasured: events, page-locked
+  staging mappings (~8 MiB stayed on that model). Debugging a "first run differs" report: compare `Plan.Describe()` of the decoders first.

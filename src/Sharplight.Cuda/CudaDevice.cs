@@ -34,6 +34,17 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     private readonly Lazy<CudaBlas?> _blas;
     private long _used;
     private long _pinnedUsed;
+    /// <summary>Serializes the driver calls whose device memory <see cref="ReusableDriverBytes"/> measures with the allocations and frees of buffers.</summary>
+    private readonly Lock _driverMemoryLock = new();
+    /// <summary>Device memory the loaded kernels' modules took (<see cref="ReusableDriverBytes"/>).</summary>
+    private long _moduleBytes;
+    /// <summary>Device memory the cuBLASLt handle took when it was created (<see cref="ReusableDriverBytes"/>).</summary>
+    private long _libraryBytes;
+    /// <summary>Device memory the driver took for the segments' streams, which it keeps in a pool after they are destroyed (<see cref="ReusableDriverBytes"/>).</summary>
+    private long _streamPoolBytes;
+    /// <summary>Segment streams that exist now, and the most that existed at once (<see cref="CreateStream"/>).</summary>
+    private int _liveStreams;
+    private int _peakStreams;
     private bool _disposed;
     /// <summary>Side streams lent to graph captures (<see cref="TryRentLanes"/>): one set per capture running at the time, not one per segment.</summary>
     private readonly ConcurrentBag<CudaConcurrentLanes> _lanes = [];
@@ -84,7 +95,13 @@ internal sealed unsafe class CudaDevice : IComputeDevice
             : [Code.CreateCodeTarget(info.Provider)];
         Limits = DeviceMemoryLimits.For(options);
         _budget = options.MemoryBudget ?? DeviceMemoryLimits.Apply(info.TotalMemory, Limits.DeviceMemory);
-        _blas = new Lazy<CudaBlas?>(() => CudaBlas.TryCreate(this));
+        _blas = new Lazy<CudaBlas?>(() =>
+        {
+            Enter();
+            CudaBlas? blas = null;
+            _libraryBytes = MeasureDriverMemory(() => blas = CudaBlas.TryCreate(this), MaxLibraryBytes);
+            return blas;
+        });
         (_context, Stream, _resetGeneration) = OpenPrimaryContext(properties.Ordinal, info);
     }
 
@@ -248,6 +265,12 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     /// budget or device memory cap bounds what this device may hold, so what is still available is the smaller of the driver's free
     /// memory and the cap minus our own use.
     /// </summary>
+    /// <remarks>
+    /// The driver memory the device keeps for reuse (<see cref="ReusableDriverBytes"/>: loaded kernels, the streams' pool) counts as available:
+    /// the next compilation takes it from there rather than from free memory. Without it a model's first compilation saw that memory free and
+    /// every later one did not, so a placement at the edge put a layer's experts on the GPU the first time and on the CPU fallback after that
+    /// (Mistral Small 4 119B Q4_K_M on 32 GB: 56 MiB, 53 against 52 GPU groups, #1422).
+    /// </remarks>
     public DeviceMemoryInfo GetMemoryInfo()
     {
         Enter();
@@ -258,7 +281,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         long capacity = DeviceMemoryLimits.Apply((long)total, Limits.DeviceMemory);
         // Usage stays the device-wide figure (what a memory bar shows); the budget is set so that Available = Budget - Usage.
         long usage = Math.Max(ours, (long)total - (long)free);
-        long available = Math.Max(0, Math.Min((long)free, Math.Min(_budget, capacity) - ours));
+        long available = Math.Max(0, Math.Min((long)free + ReusableDriverBytes, Math.Min(_budget, capacity) - ours));
         return new DeviceMemoryInfo(capacity, usage + available, usage, ours, true);
     }
 
@@ -591,12 +614,121 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         return new CudaKernel(module, function, ptx.ThreadsX, ptx.ThreadsY, ptx.ThreadsZ, ptx.SharedBytes) { TensorMaps = ptx.TensorMaps, WaitsForPrevious = ptx.WaitsForPrevious, HasIndependentPrologue = ptx.HasIndependentPrologue, ResidentBlocks = residentBlocks, BlocksPerMultiprocessor = residentBlocks > 0 ? perSm : 0, SharedPerBlock = sharedPerBlock };
     }
 
-    /// <summary>Loads a module from a cubin or PTX image; returns the driver's result (0 = loaded).</summary>
-    private static int LoadModule(byte[] image, nint* module)
+    /// <summary>
+    /// Loads a module from a cubin or PTX image; returns the driver's result (0 = loaded). The device memory a cubin's module takes stays taken
+    /// while the device keeps the kernel (<see cref="_kernels"/>, until disposal) and counts toward <see cref="ReusableDriverBytes"/>. A PTX image
+    /// (the driver compiles it, which may take seconds) is loaded without holding off the other loads and allocations, and not counted.
+    /// </summary>
+    private int LoadModule(byte[] image, nint* module)
     {
-        fixed (byte* data = image)
+        if (image is not [0x7F, (byte)'E', (byte)'L', (byte)'F', ..])
         {
-            return CudaApi.cuModuleLoadData(module, data);
+            fixed (byte* source = image)
+            {
+                return CudaApi.cuModuleLoadData(module, source);
+            }
+        }
+
+        int loaded = 0;
+        nint loadedModule = 0;
+        long bytes = MeasureDriverMemory(() =>
+        {
+            nint m;
+            fixed (byte* data = image)
+            {
+                loaded = CudaApi.cuModuleLoadData(&m, data);
+            }
+
+            loadedModule = m;
+        }, MaxModuleBytes(image.Length));
+        *module = loadedModule;
+        if (loaded == 0)
+        {
+            Interlocked.Add(ref _moduleBytes, bytes);
+        }
+
+        return loaded;
+    }
+
+    /// <summary>
+    /// Device memory the driver keeps for this device's reuse: the modules of the kernels the device keeps loaded (a later compilation that
+    /// launches the same kernels loads nothing), the cuBLASLt handle, and the part of the pool the driver keeps the memory of the segments'
+    /// destroyed streams in that no stream uses now (later streams come from it: a placement of 67 segment streams took 36 MiB, the next one
+    /// 2 MiB). Each is measured as the drop of the driver's free memory across its call, with buffer allocations and frees held off
+    /// (<see cref="_driverMemoryLock"/>) and at most what the object can take, so that other processes' allocations add little.
+    /// </summary>
+    internal long ReusableDriverBytes
+    {
+        get
+        {
+            long pool = Interlocked.Read(ref _streamPoolBytes);
+            int peak = Volatile.Read(ref _peakStreams);
+            long idlePool = peak <= 0 ? 0 : pool * Math.Max(0, peak - Volatile.Read(ref _liveStreams)) / peak;
+            return Interlocked.Read(ref _moduleBytes) + Volatile.Read(ref _libraryBytes) + idlePool;
+        }
+    }
+
+    /// <summary>Most device memory one stream is counted with in <see cref="ReusableDriverBytes"/> (the driver grows its pool by 2-4 MiB).</summary>
+    private const long MaxStreamBytes = 4L << 20;
+
+    /// <summary>Most device memory the cuBLASLt handle is counted with in <see cref="ReusableDriverBytes"/>.</summary>
+    private const long MaxLibraryBytes = 64L << 20;
+
+    /// <summary>Most device memory a module of <paramref name="imageBytes"/> is counted with in <see cref="ReusableDriverBytes"/>: its image in the driver's 2 MiB pages, and one page more.</summary>
+    private static long MaxModuleBytes(long imageBytes) => ((imageBytes + (2L << 20) - 1) / (2L << 20) + 1) * (2L << 20);
+
+    /// <summary>
+    /// Runs <paramref name="call"/> (a driver call that takes device memory of its own) with buffer allocations and frees held off, and returns
+    /// the drop of the driver's free memory across it, between 0 and <paramref name="most"/>.
+    /// </summary>
+    private long MeasureDriverMemory(Action call, long most)
+    {
+        lock (_driverMemoryLock)
+        {
+            nuint before;
+            nuint after;
+            nuint total;
+            bool measured = CudaApi.cuMemGetInfo(&before, &total) == 0;
+            call();
+            measured &= CudaApi.cuMemGetInfo(&after, &total) == 0;
+            return measured ? Math.Clamp((long)before - (long)after, 0, most) : 0;
+        }
+    }
+
+    /// <summary>
+    /// Creates a segment's stream (non-blocking); returns the driver's result (0 = created). The memory the driver takes for it counts toward
+    /// <see cref="ReusableDriverBytes"/> once the stream is destroyed (<see cref="DestroyStream"/>): the driver keeps it for the next streams.
+    /// </summary>
+    internal int CreateStream(out nint stream)
+    {
+        int created = 0;
+        nint s = 0;
+        long bytes = MeasureDriverMemory(() =>
+        {
+            nint created1;
+            created = CudaApi.cuStreamCreate(&created1, CudaApi.StreamNonBlocking);
+            s = created1;
+        }, MaxStreamBytes);
+        stream = s;
+        if (created == 0)
+        {
+            lock (_driverMemoryLock)
+            {
+                _streamPoolBytes += bytes;
+                _peakStreams = Math.Max(_peakStreams, ++_liveStreams);
+            }
+        }
+
+        return created;
+    }
+
+    /// <summary>Destroys a stream of <see cref="CreateStream"/>.</summary>
+    internal void DestroyStream(nint stream)
+    {
+        CudaApi.cuStreamDestroy(stream);
+        lock (_driverMemoryLock)
+        {
+            _liveStreams--;
         }
     }
 
@@ -769,7 +901,12 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         }
 
         ulong pointer;
-        int result = CudaApi.cuMemAlloc(&pointer, (nuint)size);
+        int result;
+        lock (_driverMemoryLock)
+        {
+            result = CudaApi.cuMemAlloc(&pointer, (nuint)size);
+        }
+
         if (result != 0)
         {
             throw OutOfMemory(size, purpose, $"cuMemAlloc: {CudaApi.ErrorText(result)}.");
@@ -918,7 +1055,11 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         }
 
         Enter();
-        CudaApi.cuMemFree(buffer.Pointer);
+        lock (_driverMemoryLock)
+        {
+            CudaApi.cuMemFree(buffer.Pointer);
+        }
+
         Interlocked.Add(ref _used, -buffer.Bytes);
     }
 

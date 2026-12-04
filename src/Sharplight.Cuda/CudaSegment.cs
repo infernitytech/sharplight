@@ -177,8 +177,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
             dev.Enter();
             dev.ChargeDriverMemory(CudaDevice.StreamBytes, $"the stream of segment {segment.Index}");
             _streamCharged = true;
-            nint stream;
-            int created = CudaApi.cuStreamCreate(&stream, CudaApi.StreamNonBlocking);
+            int created = dev.CreateStream(out nint stream);
             if (created != 0)
             {
                 throw created == CudaApi.ErrorOutOfMemory
@@ -2506,7 +2505,7 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
 
         if (_stream != 0)
         {
-            CudaApi.cuStreamDestroy(_stream);
+            _dev.DestroyStream(_stream);
         }
 
         if (_streamCharged)
