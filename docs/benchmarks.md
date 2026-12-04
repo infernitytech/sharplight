@@ -39867,10 +39867,7 @@ since the measurement and the issue that owns the remainder. Ratios are Sharplig
 | Qwen3.8-27B GGUF Vulkan prefill lead shrinks with context (Q4_K_M 1.07x → 0.99x, Q8_0 1.09x → 1.00x at 32K, same file) | §364.8 / §392 | **#1332** |
 | Qwen3.8-27B-FP8 CUDA prefill 0.97-0.98x vLLM at 8K, serving 0.96x at 64 streams | §395 / §397 | #1149 (residual stream), #1148 (output gate), #1347 |
 | Qwen3.8-27B-FP8 serving TTFT p50 137 → 297 ms (16 streams) since 66b88c3e | §395 | #1284 |
-| CUDA Q4Z_G128 (GPTQ / AWQ g128) prompt GEMM ~25 % slower than Q4Z_G32's raw ring | §399 | [#1345](#issue-1345) (raw ring, level with Q4Z_G32 / Q4_K on the RTX 4090) |
-| Qwen3-30B-A3B-NVFP4 PPL 9.3491 → 9.4182 at ≥ 1,024-row steps (router on the narrow f16 form) | §389 | #1349 ([#1349](#issue-1349): closed, the narrow form sums K in chunks; router = split-K bit for bit) |
-| CUDA Q4Z_G128 (GPTQ / AWQ g128) prompt GEMM ~25 % slower than Q4Z_G32's raw ring | §399 | #1345 |
-| Qwen3-30B-A3B-NVFP4 PPL 9.3491 → 9.4182 at ≥ 1,024-row steps (router on the narrow f16 form) | §389 | #1349 |
+| Qwen3-30B-A3B-NVFP4 PPL 9.3491 → 9.4182 at ≥ 1,024-row steps (router on the narrow f16 form) | §389 | [#1349](benchmarks/1349.md) (closed: the narrow form sums K in chunks; router = split-K bit for bit) |
 | CUDA Q4Z_G128 (GPTQ / AWQ g128) prompt GEMM ~25 % slower than Q4Z_G32's raw ring | §399 | [#1345](benchmarks/1345.md) (raw ring, level with Q4Z_G32 / Q4_K on the RTX 4090) |
 | Metal f32 per-layer-embedding projections (77 ms of a 2,048-row E4B pass) | §381 | #1318 (§404: 45.5 → 34.5 ms after #1317's pruning; the x split, 6.85 ms, is #1352) |
 | Metal IQ2_XXS / IQ2_S matvecs at 95-112 GB/s vs 133-144 GB/s for IQ3 / IQ4 | §364.7 | #1298 |
@@ -40092,89 +40089,7 @@ bench/results/s1275/bisect.sh                                      # git bisect 
 
 ## Newer sections (one file per issue, docs/benchmarks/)
 
-§399 put Q4Z_G128 on `gemm_mmq_native` in its staged form: a group-128 block `{f16 d; f16 z; u8 qs[64]}` is 68 bytes, so blocks are
-4-byte and rows (K % 256 == 0: multiples of 136 bytes) 8-byte aligned, and the raw ring's 16-byte `cp.async` could not take a block as
-it is. The raw ring for `MQN_FMT == 62` now copies the five aligned 16-byte chunks around the step's block (as Q6_K's ql chunks, §196)
-into the row's 80 bytes of the weight stage (Q4_K's / Q4Z_G32's stage size, so the same shared memory), and every reader adds the
-block's offset m = (row address + 68 s) & 15 (0 / 4 / 8 / 12): the B words stay aligned 32-bit loads (one gives b0 / b1 as low / high
-nibbles, as for Q4Z_G32), and the (d, -z d) table entry is the same for the step's four 32-value runs. Rows with one m are
-bank-conflict-free; K % 512 == 256 (e.g. 11008) alternates m by 8 between rows, a 2-way conflict on the B words that costs nothing
-measurable below. The copies read at most 12 bytes past a row's last block, inside the 16-byte chunk holding its last byte.
-
-**Kernels** (`BenchTests.MatMulPrefill`, `SHARPLIGHT_BENCH=1 SHARPLIGHT_BENCH_TYPES=q4z_g32,q4z_g128,q4_k SHARPLIGHT_BENCH_ROWS=2048
-SHARPLIGHT_BENCH_SHAPES="5120,17408;17408,5120;5120,6144;4096,11008;11008,4096" SHARPLIGHT_TEST_PROVIDER=cuda`, Vulkan.Tests on the CUDA
-provider, ms; staged = `SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0`, which also puts Q4Z_G32 and Q4_K on their staged forms):
-
-| shape @2048 rows | q4z_g128 staged | q4z_g128 raw ring | change | q4z_g32 raw | q4_k raw |
-|---|---:|---:|---:|---:|---:|
-| 5120→17408 | 1.710 | 1.484 | −13 % | 1.453 | 1.479 |
-| 17408→5120 | 1.785 | 1.595 | −11 % | 1.562 | 1.587 |
-| 5120→6144 | 0.614 | 0.568 | −7 % | 0.558 | 0.566 |
-| 4096→11008 | 0.957 | 0.788 | −18 % | 0.773 | 0.785 |
-| 11008→4096 (K % 512 == 256) | 0.970 | 0.856 | −12 % | 0.838 | 0.850 |
-
-On the RTX 4090 the staged form was 15-24 % behind Q4Z_G32's raw ring (the issue's RTX 5090 numbers: 28-29 %); the raw ring closes it to
-1-2 %, which is the 68 vs 80 bytes of the step's weights per row being copied the same way. Correctness: the raw ring's outputs are
-byte-identical to the staged form's over 9 shapes (single, split-K, the dual gate / up form; K = 256 / 768 / 1,280 with rows alternating m,
-and K = 512-4,096 with one m; a throwaway dump test run under both macro settings, `cmp`), MmqTests / DualGemmTests (192 cases) and
-CudaCodeTests (127) pass on the CUDA provider.
-
-Not measured: a group-128 AWQ checkpoint's prefill (Qwen/Qwen3-8B-AWQ could not be downloaded on fedora-ws in this session; the Hub's
-CDN sent no data). The prompt GEMMs above are the whole difference, so a Qwen3 AWQ prefill should gain what Q4Z_G32 gained over its staged
-form in §399's model rows; the #1292 matrix re-run (#1351) measures the AWQ-INT4 rows.
-
-<a id="issue-1349"></a>
-## #1349: The narrow f16 form's accumulator drift (#1349, after §389): the tensor cores' f32 accumulator over a whole K errs 5-15x more than gemm_cm2's split-K against exact sums; chunks of 4 K steps bring it to split-K's error — Qwen3-30B-A3B's router outputs are split-K's bit for bit again (PPL at 2,048-row steps 9.4207 → 9.3518, equal to 512-row steps) and Qwen3.8-27B-NVFP4 7.0264 → 7.0089 (split-K 7.0086), no measurable time cost (RTX 5090, CUDA) (2026-12-04)
-
-**Question.** #1283's narrow form (the f16 GEMM's decode form on 64 x 32 tiles, no K split) moved Qwen3-30B-A3B-NVFP4's PPL at
-2,048-row steps 9.3491 → 9.4182. §389 called that rounding noise: the model's PPL swings ±0.4 % when the router logits are scaled by 1 ± 1e-6.
-Is one of the two forms less accurate? (§405 counted #1349 as a duplicate of §389. It is not: the narrow form was the less accurate one.)
-
-**Exact sums** (`CudaCodeTests.NativeF16NarrowRouterGemmMatchesExactSums`: x ~ N(0, 2²) rounded to f16, W ~ N(0, 0.02²) rounded to bf16 and held
-exactly by f16, so every product is exact. The error is |y − exact| over the row's L1 sum Σ|x·w|, rms over all outputs, at 2,048 rows unless noted.)
-The narrow form's error grows linearly with the K steps one MMA accumulator sums. That is a systematic error, not a random walk: `mma.sync`'s f32
-accumulation does not round to nearest. With `H_KCHUNK` the accumulator sums a chunk of K steps (64 values each), then adds it to an f32 total:
-
-| K steps per accumulator (`SHARPLIGHT_NATIVE_F16_NARROW_KCHUNK`) | [2048 → 128] (router) | [5120 → 96] (Qwen3.8 β / α) | [1024 → 32] (1,024 rows) |
-|---|---:|---:|---:|
-| whole K (#1283: 0) | 8.41e-8 | 1.32e-7 | 5.99e-8 |
-| 16 | 4.25e-8 | | |
-| 8 | 2.16e-8 | | |
-| **4 (default)** | **1.14e-8, = split-K bit for bit** | **7.32e-9** | **1.60e-8, = split-K bit for bit** |
-| 2 | 6.56e-9 | 4.56e-9 | 8.87e-9 |
-| 1 | 5.00e-9 | | |
-| gemm_cm2 split-K (`SHARPLIGHT_NATIVE_F16_NARROW=0`) | 1.14e-8 | 8.88e-9 | 1.60e-8 |
-
-At 4 steps the router's outputs (and [1024 → 32]'s) are split-K's bit for bit at 1,024, 2,000 and 2,048 rows. Where split-K's K ranges
-are whole chunks, the two forms sum the same pieces in the same order. [5120 → 96] differs from split-K but has less error. A row-ranged
-copy (RmsNorm with spike rows past 2^15, `H_XRS`) agrees between the forms. 4 was chosen over 2 because it matches split-K bit for bit,
-so the router no longer depends on the prompt step size.
-
-**Time** (`bench/results/s1283/sweep.sh`, GEMM µs at 2,048 rows, three runs each; noise ±1 µs): [2048 → 128] whole K 12.2 / 12.6 / 14.0,
-chunks of 4 11.8 / 13.3 / 13.6; [5120 → 96] 25.6-25.8 vs 25.3-26.3; [5120 → 128] 25.9-26.7 vs 26.2-26.9; [1024 → 32] 8.2-8.4 vs 7.7-9.0.
-A chunk of 1 cost 1-3 µs. Chunks of 2 or more show no difference.
-
-**PPL** (PplBench wikitext-2, `--seq 2048`, steps of 2,048 rows unless noted; `bench/results/s1349/ppl.sh`, `ppl.log`. Split-K on current main
-gives 9.3518 at 8K tokens, not §389's 9.3491: other changes since.)
-
-| model, tokens | split-K | narrow, whole K (before) | narrow, chunks of 4 (now) | 512-row steps (now) |
-|---|---:|---:|---:|---:|
-| Qwen3-30B-A3B-NVFP4, 8,192 | 9.3518 | 9.4207 | **9.3518** | 9.3518 |
-| Qwen3-30B-A3B-NVFP4, 32,768 | 8.4490 | 8.4515 | **8.4490** | |
-| Qwen3.8-27B-NVFP4, 8,192 | 7.0086 | 7.0264 | **7.0089** | 7.0086 |
-
-Chunks of 2 (more accurate than split-K) gave 9.3890 for the 30B model at 8K tokens. That fits §389's caveat: at 8K tokens the router PPL
-reacts to any rounding change, so the kernel-level error table above is the measure of accuracy, not the PPL.
-
-**Other GEMMs.** The same test on wide products shows the drift wherever one accumulator takes a long K. At [2048 → 1024] the native prompt
-tile gives rms 8.4e-8 against split-K's 4.2e-8. At [5120 → 2048] unsplit gemm_cm2 gives 1.32e-7 against the native stream-K tile's 8.4e-8.
-Follow-up: #1358.
-
-```bash
-SHARPLIGHT_TEST_PROVIDER=cuda dotnet run --project tests/Sharplight.Cuda.Tests -c Release --no-build -- -method "*NativeF16NarrowRouterGemmMatchesExactSums" -diagnostics
-SHARPLIGHT_NATIVE_F16_NARROW_KCHUNK=0 RLIST=2048 SHAPES="2048,128;5120,96;1024,32;5120,128" bench/results/s1283/sweep.sh   # and =4
-bench/results/s1349/ppl.sh
-```
 <!-- benchmarks index: begin (generated by tools/changelog/assemble.py benchmarks --write; do not edit) -->
+- <a id="issue-1349"></a>[#1349: The narrow f16 form's accumulator drift (#1349, after §389): the tensor cores' f32 accumulator over a whole K errs 5-15x more than gemm_cm2's split-K against exact sums; chunks of 4 K steps bring it to split-K's error — Qwen3-30B-A3B's router outputs are split-K's bit for bit again (PPL at 2,048-row steps 9.4207 → 9.3518, equal to 512-row steps) and Qwen3.8-27B-NVFP4 7.0264 → 7.0089 (split-K 7.0086), no measurable time cost (RTX 5090, CUDA) (2026-12-04)](benchmarks/1349.md)
 - <a id="issue-1345"></a>[#1345: Q4Z_G128 (GPTQ / AWQ group 128) on the raw ring of the int8 MMA GEMM (#1345, #1330 follow-up of §399): the five 16-byte chunks around each 4-byte aligned 68-byte block, read at the block's offset — 2,048-row prompt GEMMs 10-18 % faster than the staged form and level with Q4Z_G32 / Q4_K (within 2 %), bit-identical (RTX 4090, CUDA) (2026-12-04)](benchmarks/1345.md)
 <!-- benchmarks index: end -->

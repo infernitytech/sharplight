@@ -26,7 +26,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   split-K + `splitk_reduce` (128-column tiles pad them; label `native narrow`; `SHARPLIGHT_NATIVE_F16_NARROW=0|1` off / always). The decode form
   is matrix-rate-bound per SM (one block per SM: its time is flat from 6 to 96 blocks, deeper rings or 8 warps change nothing), so the estimate
   counts whole waves of blocks × K / 64 against the split tiles' steps / SMs + 24; fitted on the 128-SM RTX 4090 only (Blackwell: #1304).
-  It sums its K in chunks of 4 steps (`H_KCHUNK`, `SHARPLIGHT_NATIVE_F16_NARROW_KCHUNK`, #1349, benchmarks.md#issue-1349): the MMA's f32 accumulator
+  It sums its K in chunks of 4 steps (`H_KCHUNK`, `SHARPLIGHT_NATIVE_F16_NARROW_KCHUNK`, #1349, docs/benchmarks/1349.md): the MMA's f32 accumulator
   does not round to nearest, so one accumulator over a whole K drifts linearly with K (5-15x split-K's rms error against exact sums). With
   chunks it is at or below split-K's error, and where split-K's K ranges are whole chunks (the [2048 → 128] router, [1024 → 32]) its results
   bit for bit: Qwen3-30B-A3B-NVFP4's PPL at 2,048-row steps is that of 512-row steps again (#1308 / §389 had called the shift noise).

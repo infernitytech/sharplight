@@ -21,11 +21,6 @@ Strict f32 matmuls on Metal 4 tensor operations (#1318, benchmarks §404): on Ap
   instead of the f32 SIMT GEMM: as accurate (error against f64 at or below the SIMT GEMM's), 1.4-2x faster from 128 rows. Gemma 4 E4B's
   per-layer-embedding projections take 34.5 instead of 45.5 ms of a 2,048-row prefill pass. `SHARPLIGHT_GEMM_SPLIT_TM=0` keeps the SIMT GEMM.
 
-The narrow f16 GEMM form sums its K in chunks (#1349, benchmarks.md#issue-1349): the tensor cores' f32 accumulator drifted over a whole K (5-15x
-  split-K's error against exact sums). Qwen3-30B-A3B-NVFP4's router outputs are gemm_cm2 split-K's bit for bit again, so its PPL at 2,048-row
-  steps equals that of 512-row steps (9.4207 → 9.3518 at 8K tokens); Qwen3.8-27B-NVFP4 7.0264 → 7.0089 (split-K 7.0086). No measurable time
-  cost; `SHARPLIGHT_NATIVE_F16_NARROW_KCHUNK=n` sets the chunk (0: whole K).
-
 Lossless block-scaled FP8 for per-channel checkpoints (#1339, benchmarks §403): the block-scaled FP8 GEMM (`gemm_fp8_tma.cu`,
   `F8N_BLOCK_SCALED`) no longer requantizes weight rows whose 128-value blocks share one scale (per-channel / per-tensor FP8, e.g. the FP8
   layers of unsloth/Qwen3.8-27B-NVFP4) to power-of-two scales: they keep their codes, the MMA applies the scale's exponent and the epilogue
