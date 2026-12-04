@@ -174,7 +174,7 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             int upto = final ? audio.Length : Math.Min(audio.Length, (int)((hidden.Count - StreamHoldbackRows) * (audio.Length / (double)hidden.Count)));
             if (upto > emitted)
             {
-                emit(new AudioBuffer(audio[emitted..upto], SampleRate));
+                emit(AudioBuffer.CopyOf(audio.AsSpan(emitted..upto), SampleRate, 1, _model.BufferPool));
                 emitted = upto;
             }
         }
@@ -406,14 +406,33 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         text = options.NormalizedText(text);
         var voice = VoiceFor(options, cancellationToken);
         var sampling = options.SamplingOr(_defaultSampling);
-        var samples = new List<float>();
+        var parts = new List<float[]>();
+        int total = 0;
         foreach (string sentence in XttsTextSplitter.Split(text, MaxSentenceLength))
         {
             var (_, latents) = Generate(TextTokens(sentence, options?.Language), voice, sampling, cancellationToken);
-            samples.AddRange(Decode(latents, voice, cancellationToken));
+            var part = Decode(latents, voice, cancellationToken);
+            parts.Add(part);
+            total += part.Length;
         }
 
-        return new AudioBuffer(samples.ToArray(), SampleRate);
+        var samples = AudioBuffer.RentSamples(_model.BufferPool, total);
+        try
+        {
+            int offset = 0;
+            foreach (var part in parts)
+            {
+                part.CopyTo(samples.Span[offset..]);
+                offset += part.Length;
+            }
+
+            return new AudioBuffer(samples, SampleRate);
+        }
+        catch
+        {
+            samples.Dispose();
+            throw;
+        }
     }
 
     private float[] Process(InferenceSession session, float[] rows, int count)
