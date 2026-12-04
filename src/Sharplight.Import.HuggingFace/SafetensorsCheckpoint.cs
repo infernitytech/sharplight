@@ -1,5 +1,6 @@
 using Sharplight.Import.PyTorch;
 using System.Text.Json;
+using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -78,6 +79,25 @@ internal sealed class SafetensorsCheckpoint : IDisposable
         }
 
         return Open(directory, shards, null);
+    }
+
+    /// <summary>
+    /// The tensor names the shard index <c>model.safetensors.index.json</c> (<c>weight_map</c>) of <paramref name="directory"/> lists, or null
+    /// when the directory has no index or the index has no <c>weight_map</c> object.
+    /// </summary>
+    /// <param name="directory">The checkpoint directory.</param>
+    public static IReadOnlyList<string>? IndexedTensorNames(string directory)
+    {
+        string index = Path.Combine(directory, "model.safetensors.index.json");
+        if (!File.Exists(index))
+        {
+            return null;
+        }
+
+        var root = JsonValues.ReadFile(index);
+        return root.TryGetProperty("weight_map", out var map) && map.ValueKind == JsonValueKind.Object
+            ? [.. map.EnumerateObject().Select(p => p.Name)]
+            : null;
     }
 
     /// <summary>Whether <paramref name="directory"/> holds shards of Mistral's native export (<c>consolidated*.safetensors</c>).</summary>

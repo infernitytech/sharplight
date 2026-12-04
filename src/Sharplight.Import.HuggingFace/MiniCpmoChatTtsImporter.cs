@@ -88,33 +88,33 @@ internal sealed class MiniCpmoChatTtsImporter : IModelImporter
                 [CanonicalKeys.Architecture] = Architecture,
                 [CanonicalKeys.Name] = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
             };
-            int layers = Int(tts, "num_hidden_layers", 20);
-            int hidden = Int(tts, "hidden_size", 768);
-            int vq = Int(tts, "num_vq", 4);
-            int codes = Int(tts, "num_audio_tokens", 626);
+            int layers = tts.Int("num_hidden_layers", 20);
+            int hidden = tts.Int("hidden_size", 768);
+            int vq = tts.Int("num_vq", 4);
+            int codes = tts.Int("num_audio_tokens", 626);
             void Set(string key, object value) => metadata[Target + key] = value;
             Set("layers", layers);
             Set("hidden_size", hidden);
-            Set("intermediate_size", Int(tts, "intermediate_size", 3072));
-            Set("heads", Int(tts, "num_attention_heads", 12));
-            Set("max_positions", Int(tts, "max_position_embeddings", 4096));
+            Set("intermediate_size", tts.Int("intermediate_size", 3072));
+            Set("heads", tts.Int("num_attention_heads", 12));
+            Set("max_positions", tts.Int("max_position_embeddings", 4096));
             Set("rope_base", 10000f);   // LlamaConfig's defaults: the remote code passes neither rope_theta nor rms_norm_eps
             Set("eps", 1e-6f);
-            Set("llm_dim", Int(tts, "llm_dim", 2560));
+            Set("llm_dim", tts.Int("llm_dim", 2560));
             Set("num_vq", vq);
             Set("audio_tokens", codes);
-            Set("text_tokens", Int(tts, "num_text_tokens", 21178));
-            Set("mel_bins", Int(tts, "num_mel_bins", 100));
-            Set("spk_emb_token", Int(tts, "spk_emb_token_id", 21143));
-            Set("speaker_embeddings", Int(tts, "num_spk_embs", 1));
-            Set("audio_bos_token", Int(tts, "audio_bos_token_id", 21132));
-            Set("text_reserved", Int(tts, "streaming_text_reserved_len", 300));
-            Set("text_chunk", Int(tts, "streaming_text_chunk_size", 10));
-            Set("audio_chunk", Int(tts, "streaming_audio_chunk_size", 50));
-            Set("top_p", Float(tts, "top_p", 0.7f));
-            Set("top_k", Int(tts, "top_k", 20));
-            Set("repetition_penalty", Float(tts, "repetition_penalty", 1f));
-            if (!Bool(tts, "use_speaker_embedding", true) || !Bool(tts, "use_mlp", true) || !Bool(tts, "streaming", true))
+            Set("text_tokens", tts.Int("num_text_tokens", 21178));
+            Set("mel_bins", tts.Int("num_mel_bins", 100));
+            Set("spk_emb_token", tts.Int("spk_emb_token_id", 21143));
+            Set("speaker_embeddings", tts.Int("num_spk_embs", 1));
+            Set("audio_bos_token", tts.Int("audio_bos_token_id", 21132));
+            Set("text_reserved", tts.Int("streaming_text_reserved_len", 300));
+            Set("text_chunk", tts.Int("streaming_text_chunk_size", 10));
+            Set("audio_chunk", tts.Int("streaming_audio_chunk_size", 50));
+            Set("top_p", tts.Float("top_p", 0.7f));
+            Set("top_k", tts.Int("top_k", 20));
+            Set("repetition_penalty", tts.Float("repetition_penalty", 1f));
+            if (!tts.Bool("use_speaker_embedding", true) || !tts.Bool("use_mlp", true) || !tts.Bool("streaming", true))
             {
                 throw new NotSupportedException("MiniCPM-o TTS: only the release's form (speaker embedding through the MLP projector, streaming text mask) is supported.");
             }
@@ -266,13 +266,6 @@ internal sealed class MiniCpmoChatTtsImporter : IModelImporter
             return WeightValues.ToBytes(all);
         });
     }
-
-    private static int Int(JsonElement e, string key, int fallback) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
-
-    private static float Float(JsonElement e, string key, float fallback) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetSingle() : fallback;
-
-    private static bool Bool(JsonElement e, string key, bool fallback)
-        => e.TryGetProperty(key, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : fallback;
 
     // The folder's files, or null when the path is no MiniCPM-o 2.6 TTS folder.
     private static Layout? Locate(string path)

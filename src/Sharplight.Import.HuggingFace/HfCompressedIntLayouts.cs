@@ -58,9 +58,9 @@ internal static unsafe class HfCompressedIntLayouts
             foreach (var group in groups.EnumerateObject())
             {
                 if (group.Value.ValueKind == JsonValueKind.Object && group.Value.TryGetProperty("weights", out var weights)
-                    && HfPackedBits.String(weights, "type") is null or "int")
+                    && weights.StringOrNull("type") is null or "int")
                 {
-                    return HfPackedBits.Int(weights, "num_bits", 4);
+                    return weights.Int("num_bits", 4);
                 }
             }
         }

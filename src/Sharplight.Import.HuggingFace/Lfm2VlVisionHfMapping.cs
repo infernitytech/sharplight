@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Models;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -80,8 +81,7 @@ internal static partial class Lfm2VlVisionHfMapping
         }
 
         string a = architecture + ".vision.";
-        int Int(string k) => vc.TryGetProperty(k, out var v) ? v.GetInt32() : throw new InvalidDataException($"config.json vision_config.{k} is missing.");
-        int IntOr(string k, int d) => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : d;
+        int Int(string k) => vc.IntOrNull(k) ?? throw new InvalidDataException($"config.json vision_config.{k} is missing.");
         int patch = Int("patch_size");
         int merge = c.Root.TryGetProperty("downsample_factor", out var df) && df.ValueKind == JsonValueKind.Number ? df.GetInt32() : 2;
         md[a + "layer_count"] = Int("num_hidden_layers");
@@ -92,9 +92,9 @@ internal static partial class Lfm2VlVisionHfMapping
         md[a + "activation"] = Activation(vc.TryGetProperty("hidden_act", out var ha) ? ha.GetString() : null, "vision_config.hidden_act");
         md[a + "patch_size"] = patch;
         md[a + "temporal_patch_size"] = 1;
-        md[a + "in_channels"] = IntOr("num_channels", 3);
+        md[a + "in_channels"] = vc.Int("num_channels", 3);
         md[a + "spatial_merge_size"] = merge;
-        md[a + "position_embedding_count"] = IntOr("num_patches", 256);
+        md[a + "position_embedding_count"] = vc.Int("num_patches", 256);
         md[a + "position_embedding.interpolation"] = "bilinear_antialias";
         md[a + "rope.base"] = 0f;
         md[a + "out_hidden_size"] = textHiddenSize;
@@ -103,26 +103,17 @@ internal static partial class Lfm2VlVisionHfMapping
 
         // Lfm2VlImageProcessor's settings: preprocessor_config.json, else config.json's copies, else the processor's defaults.
         using var pre = ReadPreprocessorConfig(c.Directory);
-        JsonElement? Setting(string k)
-        {
-            if (pre is not null && pre.RootElement.TryGetProperty(k, out var v) && v.ValueKind != JsonValueKind.Null)
-            {
-                return v;
-            }
-
-            return c.Root.TryGetProperty(k, out var r) && r.ValueKind != JsonValueKind.Null ? r : null;
-        }
-
-        int SettingInt(string k, int d) => Setting(k) is { ValueKind: JsonValueKind.Number } v ? v.GetInt32() : d;
-        bool SettingBool(string k, bool d) => Setting(k) is { } v && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : d;
-        float[]? SettingFloats(string k) => Setting(k) is { ValueKind: JsonValueKind.Array } v ? v.EnumerateArray().Select(x => (float)x.GetDouble()).ToArray() : null;
+        var settings = pre?.RootElement ?? default;
+        int SettingInt(string k, int d) => settings.Int(k, c.Root.Int(k, d));
+        bool SettingBool(string k, bool d) => settings.Bool(k, c.Root.Bool(k, d));
+        float[]? SettingFloats(string k) => settings.FloatsOrNull(k) ?? c.Root.FloatsOrNull(k);
 
         long unit = (long)patch * patch * merge * merge;
         md[a + "tile_size"] = SettingInt("tile_size", 512);
         md[a + "tile.min_tiles"] = SettingInt("min_tiles", 2);
         // Without image splitting the processor only smart-resizes (the preprocessor tiles only for max_tiles > 1).
         md[a + "tile.max_tiles"] = SettingBool("do_image_splitting", true) ? SettingInt("max_tiles", 10) : 1;
-        md[a + "tile.max_pixels_tolerance"] = Setting("max_pixels_tolerance") is { ValueKind: JsonValueKind.Number } tol ? (float)tol.GetDouble() : 2f;
+        md[a + "tile.max_pixels_tolerance"] = (float)settings.Double("max_pixels_tolerance", c.Root.Double("max_pixels_tolerance", 2.0));
         md[a + "tile.use_thumbnail"] = SettingBool("use_thumbnail", true);
         md[a + "min_pixels"] = SettingInt("min_image_tokens", 64) * unit;
         md[a + "max_pixels"] = SettingInt("max_image_tokens", 256) * unit;
@@ -135,8 +126,8 @@ internal static partial class Lfm2VlVisionHfMapping
             3 => "bicubic",
             int other => throw new NotSupportedException($"lfm2_vl: resample {other} is not supported."),
         };
-        md[a + "image_mean"] = SettingFloats("image_mean") ?? [0.5f, 0.5f, 0.5f];
-        md[a + "image_std"] = SettingFloats("image_std") ?? [0.5f, 0.5f, 0.5f];
+        md[a + "image_mean"] = SettingFloats("image_mean") ?? ImageNormalization.Half;
+        md[a + "image_std"] = SettingFloats("image_std") ?? ImageNormalization.Half;
 
         // Lfm2VlProcessor's prompt layout; checkpoints without the image special tokens use a different layout.
         bool specialTokens = ReadProcessorFlag(c.Directory, "use_image_special_tokens")
@@ -159,9 +150,7 @@ internal static partial class Lfm2VlVisionHfMapping
     /// <param name="channels">Image channels (<c>vision_config.num_channels</c>).</param>
     public static WeightInfo? MapVisionTensor(string rawName, SafetensorsTensor t, int channels)
     {
-        string name = rawName.StartsWith(TowerPrefix, StringComparison.Ordinal) ? rawName[TowerPrefix.Length..]
-            : rawName.StartsWith(ProjectorPrefix, StringComparison.Ordinal) ? "projector." + rawName[ProjectorPrefix.Length..]
-            : rawName;
+        string name = HfNames.TryStripPrefix(rawName, TowerPrefix, out string rest) ? rest : HfNames.Reroot(rawName, ProjectorPrefix, "projector.");
         var w = t.ToWeightInfo();
         if (name == "embeddings.patch_embedding.weight")
         {

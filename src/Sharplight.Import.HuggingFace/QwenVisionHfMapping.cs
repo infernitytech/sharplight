@@ -45,8 +45,7 @@ internal static partial class QwenVisionHfMapping
         }
 
         string a = architecture + ".vision.";
-        int Int(string k) => vc.TryGetProperty(k, out var v) ? v.GetInt32() : throw new InvalidDataException($"config.json vision_config.{k} is missing.");
-        int IntOr(string k, int d) => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : d;
+        int Int(string k) => vc.IntOrNull(k) ?? throw new InvalidDataException($"config.json vision_config.{k} is missing.");
         if (DeepstackLayers(vc) is { Length: > 0 } deepstack)
         {
             md[a + "deepstack_layers"] = deepstack;
@@ -57,7 +56,7 @@ internal static partial class QwenVisionHfMapping
         {
             // Qwen2-VL: embed_dim is the tower width, hidden_size the language model's (Qwen2.5-Omni's tower has both, and out_hidden_size).
             md[a + "hidden_size"] = embed.GetInt32();
-            md[a + "ffn_hidden_size"] = embed.GetInt32() * IntOr("mlp_ratio", 4);
+            md[a + "ffn_hidden_size"] = embed.GetInt32() * vc.Int("mlp_ratio", 4);
             md[a + "out_hidden_size"] = Int("hidden_size");
         }
         else
@@ -83,13 +82,13 @@ internal static partial class QwenVisionHfMapping
             _ => throw new NotSupportedException($"vision_config.hidden_act '{act}' is not supported."),
         };
         md[a + "patch_size"] = Int("patch_size");
-        md[a + "temporal_patch_size"] = IntOr("temporal_patch_size", 1);
-        md[a + "in_channels"] = IntOr("in_channels", 3);
-        md[a + "spatial_merge_size"] = IntOr("spatial_merge_size", 1);
-        md[a + "position_embedding_count"] = IntOr("num_position_embeddings", 0);
-        if (qwen25 && IntOr("window_size", 0) is int window and > 0)
+        md[a + "temporal_patch_size"] = vc.Int("temporal_patch_size", 1);
+        md[a + "in_channels"] = vc.Int("in_channels", 3);
+        md[a + "spatial_merge_size"] = vc.Int("spatial_merge_size", 1);
+        md[a + "position_embedding_count"] = vc.Int("num_position_embeddings", 0);
+        if (qwen25 && vc.Int("window_size", 0) is int window and > 0)
         {
-            md[a + "attention.window"] = window / IntOr("spatial_merge_size", 1) / Int("patch_size");
+            md[a + "attention.window"] = window / vc.Int("spatial_merge_size", 1) / Int("patch_size");
             md[a + "attention.full_layers"] = vc.TryGetProperty("fullatt_block_indexes", out var full) && full.ValueKind == JsonValueKind.Array
                 ? full.EnumerateArray().Select(e => e.GetInt32()).ToArray() : Array.Empty<int>();
         }
@@ -97,8 +96,8 @@ internal static partial class QwenVisionHfMapping
         if ((c.ModelType ?? "").StartsWith("qwen2", StringComparison.Ordinal))
         {
             // Qwen2-VL processor defaults (OpenAI CLIP statistics), used when the checkpoint has no preprocessor_config.json.
-            md[a + "image_mean"] = new[] { 0.48145466f, 0.4578275f, 0.40821073f };
-            md[a + "image_std"] = new[] { 0.26862954f, 0.26130258f, 0.27577711f };
+            md[a + "image_mean"] = ImageNormalization.ClipMean;
+            md[a + "image_std"] = ImageNormalization.ClipStd;
             md[a + "min_pixels"] = 3136L;
             md[a + "max_pixels"] = 12845056L;
         }
@@ -223,13 +222,12 @@ internal static partial class QwenVisionHfMapping
 
     private static void AddImageProcessor(JsonElement r, IDictionary<string, object> md, string a)
     {
-        float[]? Floats(string k) => r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Array ? v.EnumerateArray().Select(x => (float)x.GetDouble()).ToArray() : null;
-        if (Floats("image_mean") is { } mean)
+        if (r.FloatsOrNull("image_mean") is { } mean)
         {
             md[a + "image_mean"] = mean;
         }
 
-        if (Floats("image_std") is { } std)
+        if (r.FloatsOrNull("image_std") is { } std)
         {
             md[a + "image_std"] = std;
         }
@@ -343,7 +341,7 @@ internal static partial class QwenVisionHfMapping
     /// <summary>Maps one <c>model.visual.*</c> tensor; null when it has no canonical counterpart.</summary>
     public static WeightInfo? MapVisionTensor(HfConfig c, string rawName, SafetensorsTensor t)
     {
-        string name = rawName.StartsWith("model.", StringComparison.Ordinal) ? rawName["model.".Length..] : rawName;
+        string name = HfNames.StripPrefix(rawName);
         var w = t.ToWeightInfo();
         if (DeepstackMerger().Match(rawName) is { Success: true } ds)
         {

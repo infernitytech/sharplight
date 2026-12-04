@@ -44,7 +44,7 @@ internal static unsafe class HfMlxWeights
             }
 
             var module = settings.TryGetProperty(stem, out var own) && own.ValueKind == JsonValueKind.Object ? own : settings;
-            string mode = HfPackedBits.String(module, "mode") ?? HfPackedBits.String(settings, "mode") ?? "affine";
+            string mode = module.StringOrNull("mode") ?? settings.StringOrNull("mode") ?? "affine";
             if (mode != "affine")
             {
                 consumed.Add(scales.Name);
@@ -57,7 +57,7 @@ internal static unsafe class HfMlxWeights
                 continue;
             }
 
-            int group = HfPackedBits.Int(module, "group_size", HfPackedBits.Int(settings, "group_size", 64));
+            int group = module.Int("group_size", settings.Int("group_size", 64));
             converted[name] = Convert(tensor, scales, biases, group);
             consumed.Add(scales.Name);
             consumed.Add(biases.Name);

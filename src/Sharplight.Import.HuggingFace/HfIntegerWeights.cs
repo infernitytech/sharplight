@@ -39,7 +39,7 @@ internal static class HfIntegerWeights
         if (HfAutoRound.IsAutoRound(method))
         {
             method = HfAutoRound.Layout(settings) ?? throw new NotSupportedException(
-                $"AutoRound packing '{HfPackedBits.String(settings, "packing_format")}' is not supported (auto_round:auto_gptq, auto_round:auto_awq).");
+                $"AutoRound packing '{settings.StringOrNull("packing_format")}' is not supported (auto_round:auto_gptq, auto_round:auto_awq).");
         }
 
         switch (method?.ToLowerInvariant())

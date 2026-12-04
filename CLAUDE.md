@@ -110,9 +110,12 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   reuse or move it. Format-neutral pieces are internal Core types every importer sees through InternalsVisibleTo: decode a weight to
   floats / lazy f32 conversion `Sharplight.Models.WeightValues`, weight transforms `WeightTransforms`, weight_norm folds `WeightNormFolding`,
   FP8 and block-type decoders `Sharplight.Tensors.Fp8Codec` / `BlockDecoder`, GPT-2 byte table `Sharplight.Tokenizers.Bpe.ByteEncoding`.
+  Lenient JSON config reads (`config.Int("k", 4)`, `IntOrNull`, `Float`, `Double`, `Bool`, `StringOrNull`, `FloatsOrNull`, ...) are the `JsonElement`
+  extension block of `Sharplight.Models.JsonValues` (+ `JsonValues.ReadFile`), image mean / std defaults `Sharplight.Vision.ImageNormalization`;
+  HF name prefixes `HfNames`, diffusers component configs `ComponentFolder.ReadConfig` (#1535) — no private `Int(JsonElement, ...)` helpers.
   Format-bound code stays in the project owning the format (tokenizer.json / config.json: Import.HuggingFace; torch pickles: Import.PyTorch;
   GGUF: Import.Gguf); an importer never references another importer only to borrow a helper — move the helper (a new importer gets its
-  Core InternalsVisibleTo entry). Open sharing work: #1532-#1536.
+  Core InternalsVisibleTo entry). Open sharing work: #1532-#1534, #1536.
 - `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, Classification, Embeddings, ImageGeneration, Llm, Scoring,
   Speech, ThreeD, TimeSeries, VideoEnhancement, VideoGeneration, Vision; a new task area goes there too; `Llm` is text generation only); the root holds only shared parts (Graph, Runtime, Models,
   Tokenizers, Imaging, Video, ...). Namespaces are public API and have no `Tasks` segment (`Tasks/Llm` is `Sharplight.Llm`).

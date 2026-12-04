@@ -165,13 +165,13 @@ internal sealed partial class ParakeetHfMapping : IHfArchitectureMapping
             yield break;
         }
 
-        int heads = Int(encoder, "num_attention_heads", 8);
-        if (Int(encoder, "num_key_value_heads", heads) != heads)
+        int heads = encoder.Int("num_attention_heads", 8);
+        if (encoder.Int("num_key_value_heads", heads) != heads)
         {
             yield return $"{family}: grouped key-value heads are not supported.";
         }
 
-        if (Int(encoder, "subsampling_factor", 8) != 8 || Int(encoder, "subsampling_conv_stride", 2) != 2 || Int(encoder, "subsampling_conv_kernel_size", 3) != 3)
+        if (encoder.Int("subsampling_factor", 8) != 8 || encoder.Int("subsampling_conv_stride", 2) != 2 || encoder.Int("subsampling_conv_kernel_size", 3) != 3)
         {
             yield return $"{family}: only the 8× depthwise-separable subsampling with 3×3 kernels is supported.";
         }
@@ -183,11 +183,11 @@ internal sealed partial class ParakeetHfMapping : IHfArchitectureMapping
     internal static Dictionary<string, object> EncoderHyperParameters(HfConfig c, string a)
     {
         var encoder = c.Root.GetProperty("encoder_config");
-        int hidden = Int(encoder, "hidden_size", 1024);
+        int hidden = encoder.Int("hidden_size", 1024);
         float inputScale = encoder.TryGetProperty("scale_input", out var scale) && scale.ValueKind == JsonValueKind.True ? MathF.Sqrt(hidden) : 1f;
         string activation = encoder.TryGetProperty("hidden_act", out var act) && act.GetString() is { } name ? name : "silu";
-        return EncoderHyperParameters(c, a, hidden, Int(encoder, "num_hidden_layers", 17), Int(encoder, "num_attention_heads", 8),
-            Int(encoder, "subsampling_conv_channels", 256), activation, inputScale, WindowSeconds);
+        return EncoderHyperParameters(c, a, hidden, encoder.Int("num_hidden_layers", 17), encoder.Int("num_attention_heads", 8),
+            encoder.Int("subsampling_conv_channels", 256), activation, inputScale, WindowSeconds);
     }
 
     /// <summary>The canonical hyper-parameters of a FastConformer encoder of the given shape and its NeMo front end under the prefix <paramref name="a"/>.</summary>
@@ -317,9 +317,6 @@ internal sealed partial class ParakeetHfMapping : IHfArchitectureMapping
 
     private static string Suffix(string name) => name[(name.LastIndexOf('.') + 1)..];
 
-    private static int Int(JsonElement element, string key, int fallback)
-        => element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : fallback;
-
     // The feature extractor of preprocessor_config.json or processor_config.json (transformers' defaults when absent).
     private static AudioSettings Preprocessor(HfConfig config)
     {
@@ -329,15 +326,15 @@ internal sealed partial class ParakeetHfMapping : IHfArchitectureMapping
             string path = Path.Combine(config.Directory, file);
             if (File.Exists(path))
             {
-                var document = JsonDocument.Parse(File.ReadAllBytes(path)).RootElement.Clone();
+                var document = JsonValues.ReadFile(path);
                 root = document.TryGetProperty("feature_extractor", out var nested) ? nested : document;
                 break;
             }
         }
 
-        int Value(string key, int fallback) => root is { } r && r.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
-        double preemphasis = root is { } p && p.TryGetProperty("preemphasis", out var e) && e.ValueKind == JsonValueKind.Number ? e.GetDouble() : 0.97;
-        int mels = Value("feature_size", config.Root.TryGetProperty("encoder_config", out var encoder) ? Int(encoder, "num_mel_bins", 80) : 80);
+        int Value(string key, int fallback) => (root ?? default).Int(key, fallback);
+        double preemphasis = (root ?? default).Double("preemphasis", 0.97);
+        int mels = Value("feature_size", config.Root.TryGetProperty("encoder_config", out var encoder) ? encoder.Int("num_mel_bins", 80) : 80);
         return new AudioSettings(Value("sampling_rate", 16000), Value("n_fft", 512), Value("win_length", 400), Value("hop_length", 160), mels, preemphasis);
     }
 

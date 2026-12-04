@@ -40,15 +40,15 @@ internal sealed class Qwen3AsrHfMapping : IHfArchitectureMapping
         var audio = AudioConfig(config);
         var features = FeatureSettings.Read(config.Directory);
         string a = Architecture + ".audio.";
-        int nWindow = Int(audio, "n_window", 50);
+        int nWindow = audio.Int("n_window", 50);
         md[a + "tower"] = "chunked-conv2d";
-        md[a + "layer_count"] = Int(audio, "encoder_layers", 0);
-        md[a + "hidden_size"] = Int(audio, "d_model", 0);
-        md[a + "head_count"] = Int(audio, "encoder_attention_heads", 0);
-        md[a + "activation"] = String(audio, "activation_function", "gelu");
+        md[a + "layer_count"] = audio.Int("encoder_layers", 0);
+        md[a + "hidden_size"] = audio.Int("d_model", 0);
+        md[a + "head_count"] = audio.Int("encoder_attention_heads", 0);
+        md[a + "activation"] = audio.String("activation_function", "gelu");
         md[a + "chunk_frames"] = 2 * nWindow;
-        md[a + "window_frames"] = Int(audio, "n_window_infer", 800);
-        md[a + "mel_bins"] = Int(audio, "num_mel_bins", 128);
+        md[a + "window_frames"] = audio.Int("n_window_infer", 800);
+        md[a + "mel_bins"] = audio.Int("num_mel_bins", 128);
         md[a + "sample_rate"] = features.SampleRate;
         md[a + "fft_size"] = features.FftSize;
         md[a + "hop_length"] = features.HopLength;
@@ -97,7 +97,7 @@ internal sealed class Qwen3AsrHfMapping : IHfArchitectureMapping
     public IReadOnlyDictionary<string, IWeightSource> MapAttachments(HfConfig config, string directory)
     {
         var audio = AudioConfig(config);
-        int mels = Int(audio, "num_mel_bins", 128);
+        int mels = audio.Int("num_mel_bins", 128);
         var features = FeatureSettings.Read(directory);
         return new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
         {
@@ -205,12 +205,6 @@ internal sealed class Qwen3AsrHfMapping : IHfArchitectureMapping
             : throw new NotSupportedException($"qwen3_asr: config.json has no {key}.");
     }
 
-    private static int Int(JsonElement e, string key, int fallback)
-        => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
-
-    private static string String(JsonElement e, string key, string fallback)
-        => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? fallback : fallback;
-
     /// <summary>The log-mel settings of the checkpoint's preprocessor (<c>preprocessor_config.json</c>, or the <c>feature_extractor</c> of <c>processor_config.json</c>).</summary>
     private readonly record struct FeatureSettings(int SampleRate, int FftSize, int HopLength, int ChunkSamples, int MinSamples)
     {
@@ -228,15 +222,15 @@ internal sealed class Qwen3AsrHfMapping : IHfArchitectureMapping
                 settings = nested;
             }
 
-            int rate = settings is { } s1 ? Int(s1, "sampling_rate", 16000) : 16000;
-            int samples = settings is { } s2 ? Int(s2, "n_samples", 0) : 0;
+            var feature = settings ?? default;
+            int rate = feature.Int("sampling_rate", 16000);
+            int samples = feature.Int("n_samples", 0);
             if (samples == 0)
             {
-                samples = (settings is { } s3 ? Int(s3, "chunk_length", 30) : 30) * rate;
+                samples = feature.Int("chunk_length", 30) * rate;
             }
 
-            return new FeatureSettings(rate, settings is { } s4 ? Int(s4, "n_fft", 400) : 400, settings is { } s5 ? Int(s5, "hop_length", 160) : 160, samples,
-                settings is { } s6 ? Int(s6, "min_length", 8000) : 8000);
+            return new FeatureSettings(rate, feature.Int("n_fft", 400), feature.Int("hop_length", 160), samples, feature.Int("min_length", 8000));
         }
 
         private static JsonDocument? ReadJson(string directory, string file)

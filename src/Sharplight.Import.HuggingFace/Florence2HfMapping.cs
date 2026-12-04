@@ -114,17 +114,16 @@ internal sealed class Florence2HfMapping : IHfArchitectureMapping
         var collector = new HfWeightCollector();
         foreach (var (rawName, tensor) in tensors)
         {
-            if (rawName.StartsWith(LanguagePrefix, StringComparison.Ordinal))
+            if (HfNames.TryStripPrefix(rawName, LanguagePrefix, out string languageName))
             {
-                languageTensors[rawName[LanguagePrefix.Length..]] = tensor;
+                languageTensors[languageName] = tensor;
             }
-            else if (rawName.StartsWith("model.vision_tower.", StringComparison.Ordinal))
+            else if (HfNames.TryStripPrefix(rawName, "model.vision_tower.", out string towerName))
             {
-                collector.Add(Plain(tensor, "vision." + rawName["model.vision_tower.".Length..]));
+                collector.Add(Plain(tensor, "vision." + towerName));
             }
-            else if (rawName.StartsWith("model.multi_modal_projector.", StringComparison.Ordinal))
+            else if (HfNames.TryStripPrefix(rawName, "model.multi_modal_projector.", out string name))
             {
-                string name = rawName["model.multi_modal_projector.".Length..];
                 if (name.StartsWith("visual_temporal_embed.", StringComparison.Ordinal))
                 {
                     continue;   // the cosine table is a constant of the graph

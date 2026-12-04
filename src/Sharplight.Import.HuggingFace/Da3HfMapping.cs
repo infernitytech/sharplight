@@ -66,15 +66,14 @@ internal sealed class Da3HfMapping : IHfArchitectureMapping
         var (hidden, heads, layers) = s_backbones[net.GetProperty("name").GetString()!];
         string a = Architecture + ".";
         string Ints(JsonElement list) => string.Join(',', list.EnumerateArray().Select(v => v.GetInt32()));
-        int Int(string key, int fallback) => net.TryGetProperty(key, out var v) ? v.GetInt32() : fallback;
         var processor = new ImageProcessorConfig
         {
             ResizeMode = ImageResizeMode.Exact,
             Width = ImageSize,
             Height = ImageSize,
             Filter = ImageResampleFilter.Bicubic,
-            Mean = [0.485f, 0.456f, 0.406f],
-            Std = [0.229f, 0.224f, 0.225f],
+            Mean = ImageNormalization.ImageNetMean,
+            Std = ImageNormalization.ImageNetStd,
         };
         return new Dictionary<string, object>(StringComparer.Ordinal)
         {
@@ -83,9 +82,9 @@ internal sealed class Da3HfMapping : IHfArchitectureMapping
             [a + "backbone.layer_count"] = layers,
             [a + "backbone.hidden_size"] = hidden,
             [a + "backbone.head_count"] = heads,
-            [a + "backbone.alt_start"] = Int("alt_start", -1),
-            [a + "backbone.qknorm_start"] = Int("qknorm_start", -1),
-            [a + "backbone.rope_start"] = Int("rope_start", -1),
+            [a + "backbone.alt_start"] = net.Int("alt_start", -1),
+            [a + "backbone.qknorm_start"] = net.Int("qknorm_start", -1),
+            [a + "backbone.rope_start"] = net.Int("rope_start", -1),
             [a + "backbone.rope_frequency"] = 100f,
             [a + "backbone.out_layers"] = Ints(net.GetProperty("out_layers")),
             [a + "backbone.cat_token"] = !net.TryGetProperty("cat_token", out var cat) || cat.GetBoolean(),
@@ -104,7 +103,7 @@ internal sealed class Da3HfMapping : IHfArchitectureMapping
         var collector = new HfWeightCollector();
         foreach (var (rawName, tensor) in tensors)
         {
-            string name = rawName.StartsWith("model.", StringComparison.Ordinal) ? rawName["model.".Length..] : rawName;
+            string name = HfNames.StripPrefix(rawName);
             var info = tensor.ToWeightInfo();
             if (name.StartsWith("cam_enc.", StringComparison.Ordinal) || name.StartsWith("cam_dec.", StringComparison.Ordinal) || name.Contains("_aux", StringComparison.Ordinal))
             {
@@ -128,8 +127,8 @@ internal sealed class Da3HfMapping : IHfArchitectureMapping
                     continue;
             }
 
-            string? canonical = name.StartsWith("backbone.pretrained.", StringComparison.Ordinal)
-                ? "backbone." + name["backbone.pretrained.".Length..].Replace("patch_embed.proj.", "patch_embed.", StringComparison.Ordinal)
+            string? canonical = HfNames.TryStripPrefix(name, "backbone.pretrained.", out string pretrained)
+                ? "backbone." + pretrained.Replace("patch_embed.proj.", "patch_embed.", StringComparison.Ordinal)
                 : name.StartsWith("head.", StringComparison.Ordinal) ? name : null;
             if (canonical is null)
             {

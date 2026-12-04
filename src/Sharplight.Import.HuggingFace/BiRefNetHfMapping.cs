@@ -87,8 +87,8 @@ internal sealed class BiRefNetHfMapping : IHfArchitectureMapping
             Width = 1024,
             Height = 1024,
             Filter = ImageResampleFilter.Bilinear,
-            Mean = [0.485f, 0.456f, 0.406f],
-            Std = [0.229f, 0.224f, 0.225f],
+            Mean = ImageNormalization.ImageNetMean,
+            Std = ImageNormalization.ImageNetStd,
         };
         string a = Architecture + ".";
         return new Dictionary<string, object>(StringComparer.Ordinal)

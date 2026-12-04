@@ -10,8 +10,8 @@ namespace Sharplight.ThreeD;
 /// </summary>
 internal static class TriplaneImagePreparation
 {
-    private static readonly float[] s_mean = [0.485f, 0.456f, 0.406f];
-    private static readonly float[] s_std = [0.229f, 0.224f, 0.225f];
+    private static readonly float[] s_mean = ImageNormalization.ImageNetMean;
+    private static readonly float[] s_std = ImageNormalization.ImageNetStd;
 
     /// <summary>The largest squared RGB distance to the border colour that still counts as background.</summary>
     private const int BackgroundTolerance = 3 * 24 * 24;

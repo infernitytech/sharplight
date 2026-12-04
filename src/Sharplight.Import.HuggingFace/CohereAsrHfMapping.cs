@@ -89,8 +89,8 @@ internal sealed partial class CohereAsrHfMapping : IHfArchitectureMapping
             yield break;
         }
 
-        if (Text(encoder, "self_attention_model", "rel_pos") != "rel_pos" || Text(encoder, "subsampling", "dw_striding") != "dw_striding"
-            || Int(encoder, "subsampling_factor", 8) != 8 || Text(encoder, "conv_norm_type", "batch_norm") != "batch_norm")
+        if (encoder.String("self_attention_model", "rel_pos") != "rel_pos" || encoder.String("subsampling", "dw_striding") != "dw_striding"
+            || encoder.Int("subsampling_factor", 8) != 8 || encoder.String("conv_norm_type", "batch_norm") != "batch_norm")
         {
             yield return "cohere_asr: only the FastConformer with relative-position attention, 8× depthwise-striding subsampling and batch norm is supported.";
         }
@@ -146,15 +146,15 @@ internal sealed partial class CohereAsrHfMapping : IHfArchitectureMapping
         if (root.TryGetProperty("encoder", out var encoder) && encoder.ValueKind == JsonValueKind.Object)
         {
             var decoder = root.GetProperty("transf_decoder").GetProperty("config_dict");
-            return (Int(encoder, "d_model", 1280), Int(encoder, "n_layers", 48), Int(encoder, "n_heads", 8), Int(encoder, "subsampling_conv_channels", 256),
-                Int(decoder, "hidden_size", 1024), Int(decoder, "num_attention_heads", 8), Int(decoder, "num_layers", 8), Text(decoder, "hidden_act", "relu"),
-                Int(decoder, "max_sequence_length", 1024));
+            return (encoder.Int("d_model", 1280), encoder.Int("n_layers", 48), encoder.Int("n_heads", 8), encoder.Int("subsampling_conv_channels", 256),
+                decoder.Int("hidden_size", 1024), decoder.Int("num_attention_heads", 8), decoder.Int("num_layers", 8), decoder.String("hidden_act", "relu"),
+                decoder.Int("max_sequence_length", 1024));
         }
 
         var native = root.GetProperty("encoder_config");
-        return (Int(native, "hidden_size", 1280), Int(native, "num_hidden_layers", 48), Int(native, "num_attention_heads", 8), Int(native, "subsampling_conv_channels", 256),
-            Int(root, "hidden_size", 1024), Int(root, "num_attention_heads", 8), Int(root, "num_hidden_layers", 8), Text(root, "hidden_act", "relu"),
-            Int(root, "max_position_embeddings", 1024));
+        return (native.Int("hidden_size", 1280), native.Int("num_hidden_layers", 48), native.Int("num_attention_heads", 8), native.Int("subsampling_conv_channels", 256),
+            root.Int("hidden_size", 1024), root.Int("num_attention_heads", 8), root.Int("num_hidden_layers", 8), root.String("hidden_act", "relu"),
+            root.Int("max_position_embeddings", 1024));
     }
 
     [GeneratedRegex(@"^transf_decoder\._decoder\.layers\.(\d+)\.(.+)\.(weight|bias)$")]
@@ -171,7 +171,7 @@ internal sealed partial class CohereAsrHfMapping : IHfArchitectureMapping
         {
             var info = tensor.ToWeightInfo();
             // transformers' save_pretrained writes the NeMo names under its "model." module.
-            string name = rawName.StartsWith("model.", StringComparison.Ordinal) ? rawName["model.".Length..] : rawName;
+            string name = HfNames.StripPrefix(rawName);
             if (name.StartsWith("preprocessor.", StringComparison.Ordinal))
             {
                 // The exported filter bank and window: transformers computes its own (the slaney bank, a symmetric Hann window), as the importer does.
@@ -250,9 +250,9 @@ internal sealed partial class CohereAsrHfMapping : IHfArchitectureMapping
         metadata[SpeechKeys.LanguageIds] = languages.Select(code => Token($"<|{code}|>")).ToArray();
         metadata[SpeechKeys.DefaultLanguage] = "en";
         metadata[SpeechKeys.MaxTextTokens] = 512;
-        metadata[SpeechKeys.ChunkSeconds] = Number(config.Root, "max_audio_clip_s", ChunkSeconds);
-        metadata[SpeechKeys.ChunkSearchSeconds] = Number(config.Root, "overlap_chunk_second", 5);
-        metadata[SpeechKeys.ChunkEnergyWindow] = Int(config.Root, "min_energy_window_samples", 1600);
+        metadata[SpeechKeys.ChunkSeconds] = config.Root.Double("max_audio_clip_s", ChunkSeconds);
+        metadata[SpeechKeys.ChunkSearchSeconds] = config.Root.Double("overlap_chunk_second", 5);
+        metadata[SpeechKeys.ChunkEnergyWindow] = config.Root.Int("min_energy_window_samples", 1600);
         metadata[SpeechKeys.UnspacedLanguages] = (string[])["ja", "zh"];
     }
 
@@ -298,13 +298,4 @@ internal sealed partial class CohereAsrHfMapping : IHfArchitectureMapping
 
         return name;
     }
-
-    private static int Int(JsonElement element, string key, int fallback)
-        => element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : fallback;
-
-    private static double Number(JsonElement element, string key, double fallback)
-        => element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetDouble() : fallback;
-
-    private static string Text(JsonElement element, string key, string fallback)
-        => element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString()! : fallback;
 }

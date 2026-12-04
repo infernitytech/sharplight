@@ -34,12 +34,12 @@ internal sealed class ChronosHfMapping : IHfArchitectureMapping
     public IEnumerable<string> Validate(HfConfig c)
     {
         var chronos = Chronos(c);
-        if (String(chronos, "tokenizer_class") != "MeanScaleUniformBins")
+        if (chronos.StringOrNull("tokenizer_class") != "MeanScaleUniformBins")
         {
-            yield return $"chronos: tokenizer class '{String(chronos, "tokenizer_class")}' is not supported (only MeanScaleUniformBins).";
+            yield return $"chronos: tokenizer class '{chronos.StringOrNull("tokenizer_class")}' is not supported (only MeanScaleUniformBins).";
         }
 
-        if ((String(chronos, "model_type") ?? "seq2seq") != "seq2seq")
+        if ((chronos.StringOrNull("model_type") ?? "seq2seq") != "seq2seq")
         {
             yield return "chronos: only the encoder-decoder (seq2seq) models are supported.";
         }
@@ -56,7 +56,7 @@ internal sealed class ChronosHfMapping : IHfArchitectureMapping
             result[a + key[(s_t5.Architecture.Length + 1)..]] = value;
         }
 
-        int context = Int(chronos, "context_length", 512);
+        int context = chronos.Int("context_length", 512);
         bool eos = !chronos.TryGetProperty("use_eos_token", out var useEos) || useEos.ValueKind != JsonValueKind.False;
         var tokenizer = chronos.TryGetProperty("tokenizer_kwargs", out var kwargs) && kwargs.ValueKind == JsonValueKind.Object ? kwargs : default;
         result[a + "cross_attention.cached"] = true;
@@ -64,16 +64,16 @@ internal sealed class ChronosHfMapping : IHfArchitectureMapping
         result[a + "encoder.variable_rows"] = true;
         result[a + "encoder.key_bias"] = true;   // missing values inside the context are masked out of the encoder's attention (#93)
         result[a + "forecast.context_length"] = context;
-        result[a + "forecast.prediction_length"] = Int(chronos, "prediction_length", 64);
-        result[a + "forecast.tokens"] = Int(chronos, "n_tokens", 4096);
-        result[a + "forecast.special_tokens"] = Int(chronos, "n_special_tokens", 2);
-        result[a + "forecast.pad_token"] = Int(chronos, "pad_token_id", 0);
-        result[a + "forecast.end_token"] = eos ? Int(chronos, "eos_token_id", 1) : -1;
-        result[a + "forecast.low_limit"] = (float)Double(tokenizer, "low_limit", -15);
-        result[a + "forecast.high_limit"] = (float)Double(tokenizer, "high_limit", 15);
-        result[a + "forecast.sample_count"] = Int(chronos, "num_samples", 20);
-        result[a + "forecast.temperature"] = (float)Double(chronos, "temperature", 1);
-        result[a + "forecast.top_k"] = Int(chronos, "top_k", 50);
+        result[a + "forecast.prediction_length"] = chronos.Int("prediction_length", 64);
+        result[a + "forecast.tokens"] = chronos.Int("n_tokens", 4096);
+        result[a + "forecast.special_tokens"] = chronos.Int("n_special_tokens", 2);
+        result[a + "forecast.pad_token"] = chronos.Int("pad_token_id", 0);
+        result[a + "forecast.end_token"] = eos ? chronos.Int("eos_token_id", 1) : -1;
+        result[a + "forecast.low_limit"] = (float)tokenizer.Double("low_limit", -15);
+        result[a + "forecast.high_limit"] = (float)tokenizer.Double("high_limit", 15);
+        result[a + "forecast.sample_count"] = chronos.Int("num_samples", 20);
+        result[a + "forecast.temperature"] = (float)chronos.Double("temperature", 1);
+        result[a + "forecast.top_k"] = chronos.Int("top_k", 50);
         return result;
     }
 
@@ -82,13 +82,4 @@ internal sealed class ChronosHfMapping : IHfArchitectureMapping
         => s_t5.MapWeights(c, tensors, options);
 
     private static JsonElement Chronos(HfConfig c) => c.Get("chronos_config") is { ValueKind: JsonValueKind.Object } v ? v : default;
-
-    private static string? String(JsonElement e, string key)
-        => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-
-    private static int Int(JsonElement e, string key, int fallback)
-        => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
-
-    private static double Double(JsonElement e, string key, double fallback)
-        => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : fallback;
 }

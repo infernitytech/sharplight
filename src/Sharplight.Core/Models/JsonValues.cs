@@ -31,11 +31,12 @@ internal static class JsonValues
         return (T)converted;
     }
 
-    /// <summary>Parses the JSON file at <paramref name="path"/> and returns a detached copy of its root element.</summary>
+    /// <summary>Parses the JSON file at <paramref name="path"/> (a UTF-8 byte order mark is skipped) and returns a detached copy of its root element.</summary>
     /// <param name="path">The file.</param>
     public static JsonElement ReadFile(string path)
     {
-        using var document = JsonDocument.Parse(File.ReadAllBytes(path));
+        using var stream = File.OpenRead(path);
+        using var document = JsonDocument.Parse(stream);
         return document.RootElement.Clone();
     }
 

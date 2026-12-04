@@ -33,8 +33,8 @@ internal sealed partial class NemotronAsrHfMapping : IHfArchitectureMapping
         result[a + "encoder.causal"] = true;
         result[a + "encoder.conv.norm"] = "layer";
         result[a + "encoder.attention.chunked"] = true;
-        result[a + "encoder.attention.left_context"] = Int(encoder, "sliding_window", 57) - 1;
-        result[a + "encoder.attention.lookahead"] = Int(encoder, "default_num_lookahead_tokens", 3);
+        result[a + "encoder.attention.left_context"] = encoder.Int("sliding_window", 57) - 1;
+        result[a + "encoder.attention.lookahead"] = encoder.Int("default_num_lookahead_tokens", 3);
         result[a + "audio.mel_normalize"] = "none";
         result[a + "decoder.type"] = "rnnt";
         result[a + "decoder.blank_id"] = c.Int("blank_token_id");
@@ -57,7 +57,7 @@ internal sealed partial class NemotronAsrHfMapping : IHfArchitectureMapping
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig c, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
     {
         var collector = new HfWeightCollector();
-        int hidden = Int(c.Root.GetProperty("encoder_config"), "hidden_size", 1024);
+        int hidden = c.Root.GetProperty("encoder_config").Int("hidden_size", 1024);
         foreach (var (name, tensor) in tensors)
         {
             var info = tensor.ToWeightInfo();
@@ -159,7 +159,4 @@ internal sealed partial class NemotronAsrHfMapping : IHfArchitectureMapping
     }
 
     private static string Suffix(string name) => name[(name.LastIndexOf('.') + 1)..];
-
-    private static int Int(JsonElement element, string key, int fallback)
-        => element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt32() : fallback;
 }

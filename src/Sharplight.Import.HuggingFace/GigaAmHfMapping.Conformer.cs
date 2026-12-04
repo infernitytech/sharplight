@@ -138,23 +138,23 @@ internal sealed partial class GigaAmHfMapping
             yield return $"gigaam: unknown head {Target(head)}.";
         }
 
-        if (head.TryGetProperty("decoder", out var decoder) && Int(decoder, "pred_rnn_layers", 1) != 1)
+        if (head.TryGetProperty("decoder", out var decoder) && decoder.Int("pred_rnn_layers", 1) != 1)
         {
             yield return "gigaam: only one prediction LSTM layer is supported.";
         }
 
-        if (Str(encoder, "self_attention_model", "rotary") != "rotary")
+        if (encoder.String("self_attention_model", "rotary") != "rotary")
         {
-            yield return $"gigaam: only rotary conformer attention is supported (this checkpoint has '{Str(encoder, "self_attention_model", "")}').";
+            yield return $"gigaam: only rotary conformer attention is supported (this checkpoint has '{encoder.String("self_attention_model", "")}').";
         }
 
-        if (Str(encoder, "subsampling", "conv2d") != "conv1d")
+        if (encoder.String("subsampling", "conv2d") != "conv1d")
         {
-            yield return $"gigaam: only the conv1d subsampling of GigaAM-v3 is supported (this checkpoint has '{Str(encoder, "subsampling", "conv2d")}').";
+            yield return $"gigaam: only the conv1d subsampling of GigaAM-v3 is supported (this checkpoint has '{encoder.String("subsampling", "conv2d")}').";
         }
 
-        int factor = Int(encoder, "subsampling_factor", 4);
-        if (factor < 2 || (factor & (factor - 1)) != 0 || Int(encoder, "subs_kernel_size", 3) % 2 == 0)
+        int factor = encoder.Int("subsampling_factor", 4);
+        if (factor < 2 || (factor & (factor - 1)) != 0 || encoder.Int("subs_kernel_size", 3) % 2 == 0)
         {
             yield return "gigaam: the subsampling factor must be a power of two and its kernel odd.";
         }
@@ -164,24 +164,24 @@ internal sealed partial class GigaAmHfMapping
     {
         string p = Architecture + ".";
         var enc = cfg.GetProperty("encoder");
-        int hidden = Int(enc, "d_model", 768);
-        int convolutions = (int)Math.Round(Math.Log2(Int(enc, "subsampling_factor", 4)));
+        int hidden = enc.Int("d_model", 768);
+        int convolutions = (int)Math.Round(Math.Log2(enc.Int("subsampling_factor", 4)));
         TryHead(cfg, out var head);
         bool ctc = Target(head).EndsWith("CTCHead", StringComparison.Ordinal);
-        int classes = ctc ? Int(head, "num_classes", 0) : Int(head.GetProperty("joint"), "num_classes", 0);
+        int classes = ctc ? head.Int("num_classes", 0) : head.GetProperty("joint").Int("num_classes", 0);
         var hp = new Dictionary<string, object>(StringComparer.Ordinal)
         {
             [p + "encoder.type"] = "fastconformer",
             [p + "hidden_size"] = hidden,
-            [p + "encoder.layer_count"] = Int(enc, "n_layers", 16),
-            [p + "encoder.attention.head_count"] = Int(enc, "n_heads", 16),
+            [p + "encoder.layer_count"] = enc.Int("n_layers", 16),
+            [p + "encoder.attention.head_count"] = enc.Int("n_heads", 16),
             [p + "encoder.attention.position"] = "rotary",
-            [p + "encoder.position.base"] = (double)Int(enc, "pos_emb_max_len", 5000),
+            [p + "encoder.position.base"] = (double)enc.Int("pos_emb_max_len", 5000),
             [p + "encoder.subsampling.type"] = "conv1d",
             [p + "encoder.subsampling.strides"] = Enumerable.Repeat(2L, convolutions).ToArray(),
             [p + "encoder.subsampling.groups"] = Enumerable.Repeat(1L, convolutions).ToArray(),
             [p + "encoder.subsampling.activate"] = Enumerable.Repeat(true, convolutions).ToArray(),
-            [p + "encoder.conv.norm"] = Str(enc, "conv_norm_type", "batch_norm") == "layer_norm" ? "layer" : "batch",
+            [p + "encoder.conv.norm"] = enc.String("conv_norm_type", "batch_norm") == "layer_norm" ? "layer" : "batch",
             [p + "encoder.mlp.activation"] = "silu",
             [p + "encoder.norm_eps"] = 1e-5f,
             [p + "encoder.conv.norm_eps"] = 1e-5f,
@@ -192,7 +192,7 @@ internal sealed partial class GigaAmHfMapping
         if (!ctc)
         {
             hp[p + "decoder.layer_count"] = 1;
-            hp[p + "decoder.max_symbols_per_step"] = TryDecoding(cfg, out var decoding) ? Int(decoding, "max_symbols_per_step", 10) : 10;
+            hp[p + "decoder.max_symbols_per_step"] = TryDecoding(cfg, out var decoding) ? decoding.Int("max_symbols_per_step", 10) : 10;
             hp[p + "joint.activation"] = "relu";
         }
 

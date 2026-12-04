@@ -45,11 +45,11 @@ internal sealed unsafe class HfVptqModule
             "BF16" => DataType.BF16,
             _ => throw new NotSupportedException($"{_name}: VPTQ centroids of dtype {_centroids.DType} are not supported (F16 or BF16)."),
         };
-        _rows = HfPackedBits.Int(layer, "out_features", 0);
-        _columns = HfPackedBits.Int(layer, "in_features", 0);
-        _codebooks = HfPackedBits.Int(layer, "group_num", 1);
-        _groupSize = HfPackedBits.Int(layer, "group_size", 0);
-        _outlierSize = HfPackedBits.Int(layer, "outlier_size", 0);
+        _rows = layer.Int("out_features", 0);
+        _columns = layer.Int("in_features", 0);
+        _codebooks = layer.Int("group_num", 1);
+        _groupSize = layer.Int("group_size", 0);
+        _outlierSize = layer.Int("outlier_size", 0);
         int[] vectors = Pair(layer, "vector_lens");
         int[] centroids = Pair(layer, "num_centroids");
         int[] residuals = Pair(layer, "num_res_centroids");

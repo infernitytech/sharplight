@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -82,10 +83,9 @@ internal static partial class HunyuanVlVisionHfMapping
         }
 
         string a = architecture + ".vision.";
-        int Int(string k) => vc.TryGetProperty(k, out var v) ? v.GetInt32() : throw new InvalidDataException($"config.json vision_config.{k} is missing.");
-        int IntOr(string k, int d) => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : d;
+        int Int(string k) => vc.IntOrNull(k) ?? throw new InvalidDataException($"config.json vision_config.{k} is missing.");
         int patch = Int("patch_size");
-        int side = IntOr("max_image_size", 2048) / patch;
+        int side = vc.Int("max_image_size", 2048) / patch;
         float eps = vc.TryGetProperty("rms_norm_eps", out var e) && e.ValueKind == JsonValueKind.Number ? (float)e.GetDouble() : 1e-5f;
         string act = vc.TryGetProperty("hidden_act", out var ha) ? ha.GetString() ?? "gelu" : "gelu";
         string activation = act switch
@@ -102,8 +102,8 @@ internal static partial class HunyuanVlVisionHfMapping
         md[a + "activation"] = activation;
         md[a + "patch_size"] = patch;
         md[a + "temporal_patch_size"] = 1;
-        md[a + "in_channels"] = IntOr("num_channels", 3);
-        md[a + "spatial_merge_size"] = IntOr("spatial_merge_size", 2);
+        md[a + "in_channels"] = vc.Int("num_channels", 3);
+        md[a + "spatial_merge_size"] = vc.Int("spatial_merge_size", 2);
         md[a + "position_embedding_count"] = side * side;
         md[a + "position_embedding.interpolation"] = "bilinear_half_pixel";
         md[a + "rope.base"] = 0f;
@@ -114,8 +114,8 @@ internal static partial class HunyuanVlVisionHfMapping
         md[a + "merger.boundary"] = true;
         md[a + "image_positions"] = "sequential";
         md[a + "image_token"] = ImageToken;
-        md[a + "image_mean"] = new[] { 0.48145466f, 0.4578275f, 0.40821073f };
-        md[a + "image_std"] = new[] { 0.26862954f, 0.26130258f, 0.27577711f };
+        md[a + "image_mean"] = ImageNormalization.ClipMean;
+        md[a + "image_std"] = ImageNormalization.ClipStd;
         md[a + "min_pixels"] = 512L * 512;
         md[a + "max_pixels"] = 2048L * 2048;
         QwenVisionHfMapping.AddPreprocessorConfig(c, md, a);
@@ -162,9 +162,9 @@ internal static partial class HunyuanVlVisionHfMapping
     {
         foreach (var (from, to) in s_moduleNames)
         {
-            if (name.StartsWith(from, StringComparison.Ordinal))
+            if (HfNames.TryStripPrefix(name, from, out string rest))
             {
-                return to + name[from.Length..];
+                return to + rest;
             }
         }
 

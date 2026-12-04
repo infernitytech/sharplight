@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -62,7 +63,7 @@ internal static partial class PaliGemmaVisionHfMapping
     /// <param name="name">The checkpoint's tensor name.</param>
     public static bool IsVisionTensor(string name)
     {
-        string n = name.StartsWith("model.", StringComparison.Ordinal) ? name["model.".Length..] : name;
+        string n = HfNames.StripPrefix(name);
         return n.StartsWith("vision_tower.", StringComparison.Ordinal) || n.StartsWith(ProjectorPrefix, StringComparison.Ordinal);
     }
 
@@ -74,9 +75,9 @@ internal static partial class PaliGemmaVisionHfMapping
     /// <summary>The name below the tower's prefix (either layout), or null for other tensors.</summary>
     private static string? TowerName(string rawName)
     {
-        string name = rawName.StartsWith("model.", StringComparison.Ordinal) ? rawName["model.".Length..] : rawName;
-        return name.StartsWith(TowerPrefix, StringComparison.Ordinal) ? name[TowerPrefix.Length..]
-            : name.StartsWith(Tower5Prefix, StringComparison.Ordinal) ? name[Tower5Prefix.Length..]
+        string name = HfNames.StripPrefix(rawName);
+        return HfNames.TryStripPrefix(name, TowerPrefix, out string rest) ? rest
+            : HfNames.TryStripPrefix(name, Tower5Prefix, out rest) ? rest
             : null;
     }
 
@@ -94,24 +95,23 @@ internal static partial class PaliGemmaVisionHfMapping
 
         // SiglipVisionConfig's defaults are those of PaliGemma's So400m tower only in part; the released configs state the tower's shape.
         string a = architecture + ".vision.";
-        int IntOr(string k, int d) => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : d;
-        int patch = IntOr("patch_size", 14);
+        int patch = vc.Int("patch_size", 14);
         using var pre = ReadPreprocessorConfig(c.Directory);
         var root = pre?.RootElement;
         int side = root is { } r && r.TryGetProperty("size", out var size) && size.ValueKind == JsonValueKind.Object
                    && size.TryGetProperty("height", out var h) && h.ValueKind == JsonValueKind.Number
             ? h.GetInt32()
-            : IntOr("image_size", 224);
+            : vc.Int("image_size", 224);
         if (root is { } r2 && r2.TryGetProperty("size", out var sz) && sz.ValueKind == JsonValueKind.Object
             && sz.TryGetProperty("width", out var w) && w.ValueKind == JsonValueKind.Number && w.GetInt32() != side)
         {
             throw new NotSupportedException($"paligemma: a non-square image size ({w.GetInt32()}×{side}) is not supported.");
         }
 
-        md[a + "layer_count"] = IntOr("num_hidden_layers", 27);
-        md[a + "hidden_size"] = IntOr("hidden_size", 1152);
-        md[a + "ffn_hidden_size"] = IntOr("intermediate_size", 4304);
-        md[a + "head_count"] = IntOr("num_attention_heads", 16);
+        md[a + "layer_count"] = vc.Int("num_hidden_layers", 27);
+        md[a + "hidden_size"] = vc.Int("hidden_size", 1152);
+        md[a + "ffn_hidden_size"] = vc.Int("intermediate_size", 4304);
+        md[a + "head_count"] = vc.Int("num_attention_heads", 16);
         md[a + "norm_eps"] = vc.TryGetProperty("layer_norm_eps", out var eps) && eps.ValueKind == JsonValueKind.Number ? (float)eps.GetDouble() : 1e-6f;
         string act = vc.TryGetProperty("hidden_act", out var ha) && ha.ValueKind == JsonValueKind.String ? ha.GetString()! : "gelu_pytorch_tanh";
         md[a + "activation"] = act switch
@@ -122,7 +122,7 @@ internal static partial class PaliGemmaVisionHfMapping
         };
         md[a + "patch_size"] = patch;
         md[a + "temporal_patch_size"] = 1;
-        md[a + "in_channels"] = IntOr("num_channels", 3);
+        md[a + "in_channels"] = vc.Int("num_channels", 3);
         md[a + "spatial_merge_size"] = 1;
         md[a + "position_embedding_count"] = side / patch * (side / patch);
         md[a + "rope.base"] = 0f;
@@ -139,11 +139,8 @@ internal static partial class PaliGemmaVisionHfMapping
             3 => "bicubic",
             _ => throw new NotSupportedException($"paligemma: resample {resample} is not supported."),
         };
-        float[]? Floats(string k) => root is { } r4 && r4.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Array
-            ? v.EnumerateArray().Select(x => (float)x.GetDouble()).ToArray()
-            : null;
-        md[a + "image_mean"] = Floats("image_mean") ?? [0.5f, 0.5f, 0.5f];
-        md[a + "image_std"] = Floats("image_std") ?? [0.5f, 0.5f, 0.5f];
+        md[a + "image_mean"] = root?.FloatsOrNull("image_mean") ?? ImageNormalization.Half;
+        md[a + "image_std"] = root?.FloatsOrNull("image_std") ?? ImageNormalization.Half;
         md[a + "image_token"] = "<image>";
         md[a + "image_attention"] = "prefix";
     }
@@ -153,9 +150,8 @@ internal static partial class PaliGemmaVisionHfMapping
     /// <param name="t">The tensor.</param>
     public static WeightInfo? MapVisionTensor(string rawName, SafetensorsTensor t)
     {
-        string stripped = rawName.StartsWith("model.", StringComparison.Ordinal) ? rawName["model.".Length..] : rawName;
-        string name = TowerName(rawName)
-            ?? (stripped.StartsWith(ProjectorPrefix, StringComparison.Ordinal) ? "projector." + stripped[ProjectorPrefix.Length..] : stripped);
+        string stripped = HfNames.StripPrefix(rawName);
+        string name = TowerName(rawName) ?? HfNames.Reroot(stripped, ProjectorPrefix, "projector.");
         var w = t.ToWeightInfo();
         if (name == "embeddings.patch_embedding.weight")
         {

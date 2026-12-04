@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Models;
 
 namespace Sharplight.Import.Diffusers;
 
@@ -10,6 +11,12 @@ namespace Sharplight.Import.Diffusers;
 internal static class ComponentFolder
 {
     private static readonly string[] s_classes = ["AutoencoderTiny", "ControlNetModel", "FluxControlNetModel", "SD3ControlNetModel"];
+
+    /// <summary>The parsed <paramref name="file"/> (default <c>config.json</c>) of a pipeline component sub-folder (<c>transformer</c>, <c>vae</c>, ...; empty: the root, e.g. <c>model_index.json</c>).</summary>
+    /// <param name="root">The pipeline folder.</param>
+    /// <param name="component">The component sub-folder.</param>
+    /// <param name="file">The JSON file in it.</param>
+    public static JsonElement ReadConfig(string root, string component, string file = "config.json") => JsonValues.ReadFile(Path.Combine(root, component, file));
 
     /// <summary>The weights file of a component folder, or null when <paramref name="path"/> is not one.</summary>
     /// <param name="path">A directory.</param>

@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -93,8 +94,7 @@ internal static partial class MiniCpmVVisionHfMapping
     {
         var vc = QwenVisionHfMapping.VisionConfig(c) ?? throw new InvalidDataException($"{c.ModelType}: config.json has no vision_config.");
         string a = architecture + ".vision.";
-        int Int(string k) => vc.TryGetProperty(k, out var v) ? v.GetInt32() : throw new InvalidDataException($"config.json vision_config.{k} is missing.");
-        int IntOr(string k, int d) => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : d;
+        int Int(string k) => vc.IntOrNull(k) ?? throw new InvalidDataException($"config.json vision_config.{k} is missing.");
         CheckSquareTwo(c.Root, "merge_kernel_size");
         CheckSquareTwo(vc, "window_kernel_size");
         if (c.Root.TryGetProperty("merger_times", out var times) && times.ValueKind == JsonValueKind.Number && times.GetInt32() != 1)
@@ -119,10 +119,10 @@ internal static partial class MiniCpmVVisionHfMapping
         md[a + "norm.type"] = "layer";
         md[a + "patch_size"] = patch;
         md[a + "temporal_patch_size"] = 1;
-        md[a + "in_channels"] = IntOr("num_channels", 3);
+        md[a + "in_channels"] = vc.Int("num_channels", 3);
         // The 2×2 ViT merger and the 2×2 final merger halve the grid twice; "4x" checkpoints keep only the final one.
         md[a + "spatial_merge_size"] = vitMerger ? 4 : 2;
-        int side = IntOr("image_size", 980) / patch;
+        int side = vc.Int("image_size", 980) / patch;
         md[a + "position_embedding_count"] = side * side;
         md[a + "rope.base"] = 0f;
         md[a + "out_hidden_size"] = textHiddenSize;
@@ -131,25 +131,22 @@ internal static partial class MiniCpmVVisionHfMapping
         md[a + "merger.activation"] = "gelu";
         if (vitMerger)
         {
-            md[a + "vit_merger.layer"] = c.Root.TryGetProperty("insert_layer_id", out var il) && il.ValueKind == JsonValueKind.Number ? il.GetInt32() : IntOr("insert_layer_id", 6);
+            md[a + "vit_merger.layer"] = c.Root.TryGetProperty("insert_layer_id", out var il) && il.ValueKind == JsonValueKind.Number ? il.GetInt32() : vc.Int("insert_layer_id", 6);
         }
 
         // MiniCPMV4_6ImageProcessor's settings and defaults.
         using var pre = ReadPreprocessorConfig(c.Directory);
-        JsonElement? Setting(string k) => pre is not null && pre.RootElement.TryGetProperty(k, out var v) && v.ValueKind != JsonValueKind.Null ? v : null;
-        int SettingInt(string k, int d) => Setting(k) is { ValueKind: JsonValueKind.Number } v ? v.GetInt32() : d;
-        bool SettingBool(string k, bool d) => Setting(k) is { } v && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : d;
-        float[]? SettingFloats(string k) => Setting(k) is { ValueKind: JsonValueKind.Array } v ? v.EnumerateArray().Select(x => (float)x.GetDouble()).ToArray() : null;
-        if (!SettingBool("use_image_id", true))
+        var settings = pre?.RootElement ?? default;
+        if (!settings.Bool("use_image_id", true))
         {
             throw new NotSupportedException($"{c.ModelType}: use_image_id = false is not supported.");
         }
 
-        md[a + "tile_size"] = SettingInt("scale_resolution", 448);
+        md[a + "tile_size"] = settings.Int("scale_resolution", 448);
         // Without slice mode the processor keeps only the resized source image, as llava-uhd with a single slice does.
-        md[a + "tile.max_tiles"] = SettingBool("slice_mode", true) ? SettingInt("max_slice_nums", 9) : 1;
-        md[a + "image_mean"] = SettingFloats("image_mean") ?? [0.5f, 0.5f, 0.5f];
-        md[a + "image_std"] = SettingFloats("image_std") ?? [0.5f, 0.5f, 0.5f];
+        md[a + "tile.max_tiles"] = settings.Bool("slice_mode", true) ? settings.Int("max_slice_nums", 9) : 1;
+        md[a + "image_mean"] = settings.FloatsOrNull("image_mean") ?? ImageNormalization.Half;
+        md[a + "image_std"] = settings.FloatsOrNull("image_std") ?? ImageNormalization.Half;
 
         md[a + "position_embedding.interpolation"] = "bucket";
         md[a + "tile.layout"] = "minicpmv";
@@ -166,9 +163,7 @@ internal static partial class MiniCpmVVisionHfMapping
     /// <param name="t">The tensor.</param>
     public static WeightInfo? MapVisionTensor(string rawName, SafetensorsTensor t)
     {
-        string name = rawName.StartsWith(TowerPrefix, StringComparison.Ordinal) ? rawName[TowerPrefix.Length..]
-            : rawName.StartsWith(MergerPrefix, StringComparison.Ordinal) ? "merger." + rawName[MergerPrefix.Length..]
-            : rawName;
+        string name = HfNames.TryStripPrefix(rawName, TowerPrefix, out string rest) ? rest : HfNames.Reroot(rawName, MergerPrefix, "merger.");
         var w = t.ToWeightInfo();
         if (name == "embeddings.patch_embedding.weight")
         {

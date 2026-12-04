@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -64,8 +65,7 @@ internal static partial class CogVlmVisionHfMapping
         }
 
         string a = architecture + ".vision.";
-        int Int(string k) => vc.TryGetProperty(k, out var v) ? v.GetInt32() : throw new InvalidDataException($"config.json vision_config.{k} is missing.");
-        int IntOr(string k, int d) => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : d;
+        int Int(string k) => vc.IntOrNull(k) ?? throw new InvalidDataException($"config.json vision_config.{k} is missing.");
         string act = vc.TryGetProperty("hidden_act", out var ha) ? ha.GetString() ?? "gelu" : "gelu";
         int imageSize = Int("image_size");
         md[a + "layer_count"] = Int("num_hidden_layers");
@@ -84,7 +84,7 @@ internal static partial class CogVlmVisionHfMapping
         md[a + "image_size"] = imageSize;
         md[a + "patch_size"] = Int("patch_size");
         md[a + "temporal_patch_size"] = 1;
-        md[a + "in_channels"] = IntOr("in_channels", 3);
+        md[a + "in_channels"] = vc.Int("in_channels", 3);
         md[a + "spatial_merge_size"] = 1;
         md[a + "position_embedding_count"] = Int("num_positions") - 1;   // without the class token's row
         md[a + "rope.base"] = 0f;
@@ -96,8 +96,8 @@ internal static partial class CogVlmVisionHfMapping
         md[a + "image_positions"] = "grouped";
         md[a + "media_weight_rows"] = "all_but_last";
         md[a + "image_token"] = "<unk>";
-        md[a + "image_mean"] = new[] { 0.48145466f, 0.4578275f, 0.40821073f };
-        md[a + "image_std"] = new[] { 0.26862954f, 0.26130258f, 0.27577711f };
+        md[a + "image_mean"] = ImageNormalization.ClipMean;
+        md[a + "image_std"] = ImageNormalization.ClipStd;
         md[a + "min_pixels"] = (long)imageSize * imageSize;
         md[a + "max_pixels"] = (long)imageSize * imageSize;
     }

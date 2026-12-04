@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -69,10 +70,9 @@ internal static partial class PaddleOcrVisionHfMapping
         }
 
         string a = architecture + ".vision.";
-        int Int(string k) => vc.TryGetProperty(k, out var v) ? v.GetInt32() : throw new InvalidDataException($"config.json vision_config.{k} is missing.");
-        int IntOr(string k, int d) => vc.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : d;
+        int Int(string k) => vc.IntOrNull(k) ?? throw new InvalidDataException($"config.json vision_config.{k} is missing.");
         int patch = Int("patch_size");
-        int side = IntOr("image_size", 384) / patch;
+        int side = vc.Int("image_size", 384) / patch;
         md[a + "layer_count"] = Int("num_hidden_layers");
         md[a + "hidden_size"] = Int("hidden_size");
         md[a + "ffn_hidden_size"] = Int("intermediate_size");
@@ -87,8 +87,8 @@ internal static partial class PaddleOcrVisionHfMapping
         };
         md[a + "patch_size"] = patch;
         md[a + "temporal_patch_size"] = 1;
-        md[a + "in_channels"] = IntOr("num_channels", 3);
-        md[a + "spatial_merge_size"] = IntOr("spatial_merge_size", 2);
+        md[a + "in_channels"] = vc.Int("num_channels", 3);
+        md[a + "spatial_merge_size"] = vc.Int("spatial_merge_size", 2);
         md[a + "position_embedding_count"] = side * side;
         md[a + "out_hidden_size"] = textHiddenSize;
         md[a + "merger.activation"] = "gelu";
@@ -101,8 +101,8 @@ internal static partial class PaddleOcrVisionHfMapping
 
         md[a + "rope.base"] = theta;
         md[a + "image_token"] = "<|IMAGE_PLACEHOLDER|>";
-        md[a + "image_mean"] = new[] { 0.48145466f, 0.4578275f, 0.40821073f };
-        md[a + "image_std"] = new[] { 0.26862954f, 0.26130258f, 0.27577711f };
+        md[a + "image_mean"] = ImageNormalization.ClipMean;
+        md[a + "image_std"] = ImageNormalization.ClipStd;
         md[a + "min_pixels"] = 384L * 384;
         md[a + "max_pixels"] = 1536L * 1536;
         QwenVisionHfMapping.AddPreprocessorConfig(c, md, a);
@@ -111,11 +111,8 @@ internal static partial class PaddleOcrVisionHfMapping
     /// <summary>Maps one tower or projector tensor; null when it has no canonical counterpart.</summary>
     public static WeightInfo? MapVisionTensor(string rawName, SafetensorsTensor t)
     {
-        string name = rawName.StartsWith("model.", StringComparison.Ordinal) ? rawName["model.".Length..] : rawName;
-        if (name.StartsWith("projector.", StringComparison.Ordinal))
-        {
-            name = "mlp_AR." + name["projector.".Length..];
-        }
+        string name = HfNames.StripPrefix(rawName);
+        name = HfNames.Reroot(name, "projector.", "mlp_AR.");
 
         var w = t.ToWeightInfo();
         if (name == "visual.vision_model.embeddings.patch_embedding.weight")

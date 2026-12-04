@@ -214,15 +214,15 @@ internal sealed partial class MbConvHfMapping : IHfArchitectureMapping
         int size = 224;
         double cropPct = 0.875;
         var filter = ImageResampleFilter.Bicubic;
-        float[] mean = [0.485f, 0.456f, 0.406f];
-        float[] std = [0.229f, 0.224f, 0.225f];
+        float[] mean = ImageNormalization.ImageNetMean;
+        float[] std = ImageNormalization.ImageNetStd;
         if (c.Get("pretrained_cfg") is { ValueKind: JsonValueKind.Object } p)
         {
             size = p.TryGetProperty("input_size", out var inputSize) && inputSize.GetArrayLength() == 3 ? inputSize[1].GetInt32() : size;
             cropPct = p.TryGetProperty("crop_pct", out var crop) ? crop.GetDouble() : cropPct;
             filter = p.TryGetProperty("interpolation", out var interpolation) && interpolation.GetString() == "bilinear" ? ImageResampleFilter.Bilinear : ImageResampleFilter.Bicubic;
-            mean = p.TryGetProperty("mean", out var m) ? [.. m.EnumerateArray().Select(v => v.GetSingle())] : mean;
-            std = p.TryGetProperty("std", out var s) ? [.. s.EnumerateArray().Select(v => v.GetSingle())] : std;
+            mean = p.FloatsOrNull("mean") ?? mean;
+            std = p.FloatsOrNull("std") ?? std;
         }
 
         return new ImageProcessorConfig
