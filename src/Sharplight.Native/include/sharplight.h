@@ -1095,7 +1095,7 @@ typedef struct sharplight_segmentation_result {
     uint32_t mask_size;   /* stride of `masks`: use sharplight_segment_mask_at(), never plain indexing */
     size_t mask_count;
     double total_ms;      /* the whole call */
-    float object_score;   /* the model's confidence that the prompt hits an object at all, 0..1 */
+    float object_score;   /* the model's logit that the prompt hits an object at all (above 0: likely) */
     uint32_t reserved;
     const sharplight_segment_mask *masks; /* best (highest score) first */
 } sharplight_segmentation_result;

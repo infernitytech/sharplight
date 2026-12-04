@@ -832,6 +832,13 @@ if (sharplight_model_detect_objects(detector, &image, &options, &found, &error) 
   an encoded-image handle for interactive prompting is #1499.
 - **Arrays** of results (labels, objects, masks, regions) are read through `sharplight_image_label_at()`,
   `sharplight_detected_object_at()`, `sharplight_segment_mask_at()` and `sharplight_text_region_at()`.
+Measured by the smoke test on 9031898e6dc8 (EPYC 7543, CPU device, 2026-12-04; `.slm` packages converted from the catalog's
+checkpoints with `sharplight-convert convert`, synthetic 160 x 120 picture): ResNet-18 classifies in 12 ms (the BGRA copy with padded
+rows gives the same scores); SigLIP base embeds three images in 905 ms and picks the right one of two captions zero-shot (0.77);
+RT-DETR R18 detects in 497 ms; Depth Anything V2 small estimates depth in 1.0 s (518 x 518 at the model's size); SAM 2.1 tiny segments
+a point prompt in 1.7 s (3 masks); SegFormer b0 labels the picture in 165 ms (150 ADE classes, logits 128 x 128); PP-OCRv5 mobile reads
+a rendered two-line text image ("Sharplight OCR", "Hello", "2026", with boxes); Real-ESRGAN x4plus upscales 64 x 48 to 256 x 192 in 638 ms.
+
 - **Not in the C API yet**: universal (instance / panoptic) segmentation through `IUniversalSegmenter`, the document reader (layout +
   OCR per region), progress of long upscales.
 
