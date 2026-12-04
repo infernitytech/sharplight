@@ -262,12 +262,24 @@ public partial class SpeculativeDecodingTests
     private static async Task<(int[][] Tokens, EngineMetricsSnapshot Metrics, TokenAlternative[][][] Alternatives)> GenerateWithMetrics(LlmModel model, IBatchDecoder decoder,
         ISpeculator? spec, int[][] prompts, SamplingOptions sampling, CancellationToken ct, int topLogprobs = 0, int maxTokens = 40)
     {
-        using var engine = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions { Speculator = spec });
+        // The step shapes follow the requests and not the clock (#1033): steps of other shapes round differently on a GPU, enough to flip the tiny
+        // targets' near ties (6e-5 nats at the DSpark target's step 37 of the first prompt) between two runs that must agree. So no scheduling on
+        // measured step prices (tile-aware prompt rows, priced chunk sizes, the cost model), which a GPU shared with other tests makes differ from
+        // run to run, and steps at their exact shapes (priced shape buckets start padding once a run has measured both prices), ...
+        using var engine = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions
+        {
+            Speculator = spec, TileAwarePrompts = false, PricedPromptChunks = false, StepShapeBuckets = false,
+            StepCost = new StepCostModel(frozen: true),
+        });
         Assert.Equal(spec is not null, engine.Speculates);
+        // ... and all prompts are admitted in one pass: the scheduler thread runs from the engine's construction, so requests submitted one after
+        // another would otherwise join the steps at timing-dependent points.
+        engine.PauseAdmission();
         var handles = prompts.Select(p => engine.Submit(new GenerationRequest
         {
             PromptTokens = p, MaxTokens = maxTokens, StopAtEog = false, Logprobs = true, TopLogprobs = topLogprobs, Sampling = sampling,
         }, ct)).ToList();
+        engine.ResumeAdmission();
         var results = await Task.WhenAll(handles.Select(h => h.CompleteAsync(ct)));
         foreach (var r in results)
         {
