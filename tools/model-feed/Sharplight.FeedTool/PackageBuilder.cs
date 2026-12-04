@@ -15,7 +15,11 @@ namespace Sharplight.FeedTool;
 /// so a build needs disk for the sources plus one package. With <c>keepSource</c> the converted source stays in the store for the next
 /// variant built from it (another process too: the builder marks the store copies it created).
 /// </summary>
-internal sealed class PackageBuilder(string storeRoot, Action<string> log, bool keepStore = false)
+/// <remarks>
+/// A variant with <see cref="FeedBuildPlan.Calibrate"/> first runs the pass of <c>calibration</c> on the converted source and quantizes
+/// with the resulting importance matrix, which the manifest records.
+/// </remarks>
+internal sealed class PackageBuilder(string storeRoot, Action<string> log, bool keepStore = false, FeedCalibration? calibration = null)
 {
     /// <summary>Marks a store folder the feed builder created (and may delete) rather than found.</summary>
     public const string OwnedMarker = ".feedtool-owned";
@@ -41,7 +45,13 @@ internal sealed class PackageBuilder(string storeRoot, Action<string> log, bool 
         string storeDirectory;
         bool ownsStoreCopy;
         string? quantized = null;
-        using (var services = SharplightDefaults.CreateServiceProvider())
+        ImportanceCalibrationResult? importance = null;
+        if (plan.Calibrate && calibration is null)
+        {
+            throw new InvalidOperationException($"{id} is quantized with an importance matrix, but the build has no calibration settings.");
+        }
+
+        using (var services = SharplightDefaults.CreateServiceProvider(collection => collection.AddCudaProvider()))
         {
             using var http = HubClientOptions.CreateHttpClient();
             var options = HubClientOptions.FromEnvironment();
@@ -60,17 +70,22 @@ internal sealed class PackageBuilder(string storeRoot, Action<string> log, bool 
             ownsStoreCopy = !keepStore && File.Exists(marker);
             if (plan.Quantize is not null)
             {
+                if (plan.Calibrate)
+                {
+                    importance = calibration!.Collect(services, packagePath, message => log($"{id}: {message}"), cancellationToken);
+                }
+
                 quantized = Path.Combine(outputFolder, $"{id}.quantizing.slm");
-                var quantizeResult = tools.Quantize(packagePath, quantized, plan.QuantizeOptions(), new LogProgress(message => log($"{id}: {message}")), cancellationToken);
-                log($"{id}: quantized {quantizeResult.Converted.Count()} weight(s) to {plan.Quantize.Name}");
+                var quantizeResult = tools.Quantize(packagePath, quantized, plan.QuantizeOptions(importance?.Importance), new LogProgress(message => log($"{id}: {message}")), cancellationToken);
+                log($"{id}: quantized {quantizeResult.Converted.Count()} weight(s) to {plan.Quantize.Name}{(importance is not null ? " with the importance matrix" : "")}");
             }
         }
 
         try
         {
             return quantized is not null
-                ? await StageAsync(plan, quantized, move: true, outputFolder, feedFolder, overlay, feedUrl, cancellationToken).ConfigureAwait(false)
-                : await StageAsync(plan, packagePath, move: ownsStoreCopy && !keepSource, outputFolder, feedFolder, overlay, feedUrl, cancellationToken).ConfigureAwait(false);
+                ? await StageAsync(plan, quantized, move: true, outputFolder, feedFolder, overlay, feedUrl, importance, cancellationToken).ConfigureAwait(false)
+                : await StageAsync(plan, packagePath, move: ownsStoreCopy && !keepSource, outputFolder, feedFolder, overlay, feedUrl, null, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -87,13 +102,13 @@ internal sealed class PackageBuilder(string storeRoot, Action<string> log, bool 
         }
     }
 
-    private async Task<string> StageAsync(FeedBuildPlan plan, string packagePath, bool move, string outputFolder, string? feedFolder, FeedOverlay overlay, string? feedUrl, CancellationToken cancellationToken)
+    private async Task<string> StageAsync(FeedBuildPlan plan, string packagePath, bool move, string outputFolder, string? feedFolder, FeedOverlay overlay, string? feedUrl, ImportanceCalibrationResult? importance, CancellationToken cancellationToken)
     {
         var id = plan.PackageId;
         var inspection = PackageInspector.Inspect(packagePath);
         var described = await PackageFileHasher.DescribeAsync(packagePath, "pending.slm", cancellationToken: cancellationToken).ConfigureAwait(false);
         var engineVersion = EngineVersion();
-        var draft = ManifestFactory.Create(plan, inspection, described, "1.0.0", overlay.For(plan.ModelId, id), engineVersion, feedUrl, DateTimeOffset.UtcNow);
+        var draft = ManifestFactory.Create(plan, inspection, described, "1.0.0", overlay.For(plan.ModelId, id), engineVersion, feedUrl, DateTimeOffset.UtcNow, importance);
         var versionPlan = VersionPlanner.Plan(feedFolder, draft);
         if (versionPlan is null)
         {

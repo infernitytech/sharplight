@@ -48,8 +48,9 @@ internal static class ManifestFactory
     /// <param name="engineVersion">The engine version that built the package.</param>
     /// <param name="feed">The feed the package is published to, or <see langword="null"/>.</param>
     /// <param name="built">Build time.</param>
+    /// <param name="importance">The importance matrix the weights were quantized with (<see cref="FeedBuildPlan.Calibrate"/>), or <see langword="null"/>.</param>
     /// <returns>The manifest.</returns>
-    public static PackageManifest Create(FeedBuildPlan plan, PackageInspection inspection, PackageFile file, string version, FeedOverlayPackage? overlay, string engineVersion, string? feed, DateTimeOffset built)
+    public static PackageManifest Create(FeedBuildPlan plan, PackageInspection inspection, PackageFile file, string version, FeedOverlayPackage? overlay, string engineVersion, string? feed, DateTimeOffset built, ImportanceCalibrationResult? importance = null)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(inspection);
@@ -63,6 +64,14 @@ internal static class ManifestFactory
         if (plan.Quantize is { } mix)
         {
             options["quantize"] = mix.Name;
+        }
+
+        if (importance is not null)
+        {
+            options["imatrix"] = importance.Text;
+            options["imatrix.sha256"] = importance.Sha256;
+            options["imatrix.chunks"] = $"{importance.Chunks}x{importance.Chunk}";
+            options["imatrix.device"] = importance.Device;
         }
 
         return new PackageManifest
@@ -106,7 +115,7 @@ internal static class ManifestFactory
                 Converter = new ConverterInfo { Engine = engineVersion, Tool = $"feedtool {engineVersion}", Options = options },
                 Built = built,
             },
-            Verification = Verification(plan),
+            Verification = Verification(plan, importance),
             Files = [file],
             State = new PackageState { Listed = overlay?.Listed ?? true },
             Notes = entry.Notes,
@@ -120,8 +129,9 @@ internal static class ManifestFactory
     /// carries the comparison's note.
     /// </summary>
     /// <param name="plan">The feed variant.</param>
+    /// <param name="importance">The importance matrix the weights were quantized with, or <see langword="null"/>.</param>
     /// <returns>The verification.</returns>
-    public static PackageVerification Verification(FeedBuildPlan plan)
+    public static PackageVerification Verification(FeedBuildPlan plan, ImportanceCalibrationResult? importance = null)
     {
         ArgumentNullException.ThrowIfNull(plan);
         var entry = plan.Entry;
@@ -130,7 +140,8 @@ internal static class ManifestFactory
         var summary = variant.Verification is { Length: > 0 } note ? $"{note} Model: {entry.Verification.Summary}" : entry.Verification.Summary;
         if (plan.Quantize is { } mix)
         {
-            var quantized = $"Quantized by Sharplight to {mix.Name} (llama-quantize's rules, no importance matrix) from {variant.Repository} ({variant.Label})";
+            var matrix = importance?.Describe() ?? (plan.Calibrate ? "with an importance matrix" : "no importance matrix");
+            var quantized = $"Quantized by Sharplight to {mix.Name} (llama-quantize's rules, {matrix}) from {variant.Repository} ({variant.Label})";
             if (plan.Verified is { Length: > 0 } comparison)
             {
                 summary = $"{quantized}; the quantized weights were compared with the source: {comparison} Source: {summary}";

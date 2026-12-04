@@ -26,6 +26,9 @@ internal sealed record FeedBuildPlan
     /// <summary>The mix applied after conversion, or <see langword="null"/> for the source's own weights.</summary>
     public QuantizationMix? Quantize { get; init; }
 
+    /// <summary>Whether the <see cref="Quantize"/> pass uses an importance matrix computed from the calibration text (<see cref="FeedVariantDefinition.Calibrate"/>).</summary>
+    public bool Calibrate { get; init; }
+
     /// <summary>
     /// The note of the passed comparison of the <see cref="Quantize"/>d weights with the source (<see cref="FeedVariantDefinition.Verified"/>),
     /// or <see langword="null"/> when they were not compared.
@@ -83,11 +86,17 @@ internal sealed record FeedBuildPlan
     }
 
     /// <summary>The quantization options for <see cref="Quantize"/>.</summary>
-    /// <returns>The options (the CPU requantizer, no importance matrix).</returns>
-    /// <exception cref="InvalidOperationException">The plan has no mix.</exception>
-    public PackageQuantizeOptions QuantizeOptions()
+    /// <param name="importance">The importance matrix by canonical weight name (with <see cref="Calibrate"/>), or <see langword="null"/>.</param>
+    /// <returns>The options (the CPU requantizer).</returns>
+    /// <exception cref="InvalidOperationException">The plan has no mix, or it calibrates and <paramref name="importance"/> is missing.</exception>
+    public PackageQuantizeOptions QuantizeOptions(IReadOnlyDictionary<string, float[]>? importance = null)
     {
         var mix = Quantize ?? throw new InvalidOperationException($"{PackageId} is not quantized by Sharplight.");
-        return new PackageQuantizeOptions { Type = mix.Type, Mix = mix, Requantizer = Sharplight.Cpu.CpuWeightRequantizer.Instance };
+        if (Calibrate && importance is null)
+        {
+            throw new InvalidOperationException($"{PackageId} is quantized with an importance matrix; calibrate first.");
+        }
+
+        return new PackageQuantizeOptions { Type = mix.Type, Mix = mix, Importance = importance, Requantizer = Sharplight.Cpu.CpuWeightRequantizer.Instance };
     }
 }
