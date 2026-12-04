@@ -6,6 +6,7 @@ using Sharplight.Graph;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Speculative;
+using Sharplight.Metal;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -281,10 +282,14 @@ public partial class SpeculativeDecodingTests
             return cpu.OpenDevice(cpu.GetDevices()[0]);
         }
 
-        // The GPU cases run on Vulkan, or on CUDA with SHARPLIGHT_TEST_PROVIDER=cuda (hosts without a working Vulkan ICD).
-        IExecutionProvider p = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == CudaProvider.ProviderName
-            ? new CudaProvider()
-            : new VulkanProvider();
+        // The GPU cases (the "vulkan" rows) run on the provider the nightly runs pick (#889): Vulkan, or CUDA / Metal with
+        // SHARPLIGHT_TEST_PROVIDER=cuda / metal (tests/Shared/TestGpu.cs).
+        IExecutionProvider p = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() switch
+        {
+            CudaProvider.ProviderName => new CudaProvider(),
+            MetalProvider.ProviderName => new MetalProvider(),
+            _ => new VulkanProvider(),
+        };
         Assert.SkipUnless(p.CheckAvailability().IsAvailable, $"{p.Name} is not available");
         var devs = p.GetDevices();
         var dev = devs.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devs.FirstOrDefault();
