@@ -285,8 +285,7 @@ public sealed class ModelPuller
         foreach (var (_, file, local) in files)
         {
             long onDisk = File.Exists(local) ? new FileInfo(local).Length
-                : File.Exists(local + DownloadRequest.PartialExtension) ? new FileInfo(local + DownloadRequest.PartialExtension).Length
-                : 0;
+                : SegmentedTransfer.BytesOnDisk(local + DownloadRequest.PartialExtension, file.Size);
             remaining += Math.Max(0, file.Size - onDisk);
         }
 

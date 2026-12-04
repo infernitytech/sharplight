@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""#1388 / #1392: simple_report.py draws one line chart per model x family x phase: panels per file pairing (GGUF: Sharplight vs
-llama.cpp, safetensors: Sharplight vs vLLM) and backend, fixed engine colours, CUDA solid / Vulkan dashed / Metal dotted, the
-commit of every Sharplight row and the merged changes it predates, and a collapsed table of the numbers.
+"""#1388 / #1392 / #1444: simple_report.py draws one figure per model x family x phase with one bar chart per context size: a bar
+per engine x backend (an engine's fastest file of the bit width, no file formats shown), fixed engine colours, the commit of every
+Sharplight bar and the merged changes it predates, and a collapsed table of the numbers.
 run: python3 bench/s1292/test_simple_report.py"""
 import json
 import os
@@ -68,65 +68,81 @@ class SimpleReportTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def panels(self, model, phase, is_ancestor=lambda change, commit: None):
-        panels, ctxs = simple_report.collect(self.data, self.status, self.manifest, model, "q4", phase, self.commits,
+    def groups(self, model, phase, is_ancestor=lambda change, commit: None):
+        groups, ctxs = simple_report.collect(self.data, self.status, self.manifest, model, "q4", phase, self.commits,
                                              is_ancestor)
-        return {(p["backend"], p["pairing"]): p for p in panels}, ctxs
+        return {g["backend"]: g for g in groups}, ctxs
 
-    def test_every_panel_pairs_the_same_file(self):
-        p, ctxs = self.panels("e4b", "tg")
+    def bars(self, group):
+        return {b["engine"]: b for b in group["bars"]}
+
+    def test_one_bar_per_engine_and_backend_at_its_fastest_file(self):
+        g, ctxs = self.groups("e4b", "tg")
         self.assertEqual([512, 4096], ctxs)
-        gguf = p[("cuda", "gguf")]["series"]
-        self.assertEqual([("sharplight", "q4_k_m"), ("llama", "q4_k_m")], [(s["engine"], s["row"]) for s in gguf])
-        hf = p[("cuda", "hf")]["series"]
-        self.assertEqual([("sharplight", "w4a16"), ("vllm", "w4a16")], [(s["engine"], s["row"]) for s in hf])
-        # Sharplight is drawn once per file, so its slower W4A16 decode is not hidden behind the faster file.
-        self.assertEqual(250, hf[0]["values"][512])
-        self.assertEqual(200, gguf[0]["values"][512])
-
-    def test_metal_vllm_runs_the_mlx_file_and_says_so(self):
-        p, _ = self.panels("e4b", "pp")
-        metal = p[("metal", "hf")]
-        self.assertEqual("mlx-4bit", metal["series"][1]["row"])
-        self.assertIn("MLX", metal["label"])
+        self.assertEqual(["cuda", "vulkan", "metal"], list(g))
+        cuda = self.bars(g["cuda"])
+        self.assertEqual(["sharplight", "llama", "vllm"], list(cuda))
+        # Sharplight: W4A16 decodes faster than Q4_K_M, whatever the format; prefill takes the GGUF.
+        self.assertEqual({512: 250, 4096: 240}, cuda["sharplight"]["values"])
+        self.assertEqual("e4b-w4a16", cuda["sharplight"]["files"][512])
+        pp, _ = self.groups("e4b", "pp")
+        self.assertEqual({512: 3000, 4096: 2900}, self.bars(pp["cuda"])["sharplight"]["values"])
+        self.assertEqual(["aaa1111"], self.bars(pp["cuda"])["sharplight"]["commits"])
+        self.assertEqual({512: 150, 4096: 180}, cuda["llama"]["values"])
+        # On Metal vLLM's bar is vllm-metal's MLX file.
+        self.assertEqual({512: 3, 4096: 2.5}, self.bars(g["metal"])["vllm"]["values"])
 
     def test_engine_without_a_backend_keeps_its_reason(self):
-        p, _ = self.panels("e4b", "tg")
-        vk = p[("vulkan", "hf")]["series"]
-        self.assertEqual("not available (no Vulkan backend)", vk[-1]["reason"])
-        self.assertEqual({}, vk[-1]["values"])
+        g, _ = self.groups("e4b", "tg")
+        vk = self.bars(g["vulkan"])["vllm"]
+        self.assertEqual("not available (no Vulkan backend)", vk["reason"])
+        self.assertEqual({}, vk["values"])
 
     def test_model_not_measured_on_a_backend_gets_one_line(self):
-        p, _ = self.panels("qwen27b", "tg")
-        self.assertEqual("not measured: 27B doesn't fit a 16 GB Mac", p[("metal", None)]["note"])
-        svg = simple_report.svg_chart("t", "s", list(p.values()), [512, 4096])
-        self.assertEqual(1, svg.count("fit a 16 GB Mac"))
+        g, ctxs = self.groups("qwen27b", "tg")
+        self.assertEqual("not measured: 27B doesn't fit a 16 GB Mac", g["metal"]["note"])
+        svg = simple_report.svg_chart("t", "s", list(g.values()), ctxs)
+        self.assertEqual(len(ctxs), svg.count("fit a 16 GB Mac"))  # once per context-size chart
 
-    def test_sharplight_rows_name_their_commit_and_the_changes_they_predate(self):
-        p, _ = self.panels("qwen27b", "pp", is_ancestor=lambda change, commit: False)
-        sl = p[("vulkan", "gguf")]["series"][0]
-        self.assertEqual("0dd0001", sl["commit"])
+    def test_sharplight_bars_name_their_commit_and_the_changes_they_predate(self):
+        g, _ = self.groups("qwen27b", "pp", is_ancestor=lambda change, commit: False)
+        sl = self.bars(g["vulkan"])["sharplight"]
+        self.assertEqual(["0dd0001"], sl["commits"])
         self.assertEqual([1332], [c["issue"] for c in sl["predates"]])
         # Decode is not what #1332 changes, and a commit that contains it is not marked.
-        tg, _ = self.panels("qwen27b", "tg", is_ancestor=lambda change, commit: False)
-        self.assertEqual([], tg[("vulkan", "gguf")]["series"][0]["predates"])
-        ok, _ = self.panels("qwen27b", "pp", is_ancestor=lambda change, commit: True)
-        self.assertEqual([], ok[("vulkan", "gguf")]["series"][0]["predates"])
-        svg = simple_report.svg_chart("t", "s", list(p.values()), [512, 4096])
-        self.assertIn("Sharplight at 0dd0001, predates #1332", svg)
+        tg, _ = self.groups("qwen27b", "tg", is_ancestor=lambda change, commit: False)
+        self.assertEqual([], self.bars(tg["vulkan"])["sharplight"]["predates"])
+        ok, _ = self.groups("qwen27b", "pp", is_ancestor=lambda change, commit: True)
+        self.assertEqual([], self.bars(ok["vulkan"])["sharplight"]["predates"])
+        self.assertIn("`0dd0001` (before #1332)", simple_report.md_numbers(list(g.values()), [512, 4096]))
 
-    def test_chart_styles_engines_and_backends(self):
-        p, ctxs = self.panels("e4b", "pp")
-        svg = simple_report.svg_chart("title", "sub", list(p.values()), ctxs)
+    def test_chart_is_one_bar_chart_per_context_size_without_file_formats(self):
+        g, ctxs = self.groups("e4b", "pp")
+        svg = simple_report.svg_chart("title", "sub", list(g.values()), ctxs, "pp")
         self.assertTrue(svg.startswith("<svg xmlns=\"http://www.w3.org/2000/svg\""))
-        self.assertIn('<rect width=', svg)  # own light background
-        self.assertIn('fill="#ffffff"', svg)
+        self.assertIn('fill="#ffffff"', svg)  # own light background
+        self.assertIn(">prompt of 512 tokens<", svg)
+        self.assertIn(">prompt of 4K tokens<", svg)
         for colour in simple_report.COLOURS.values():
-            self.assertIn(f'stroke="{colour}"', svg)
-        self.assertIn('stroke-dasharray="7 4"', svg)  # Vulkan dashed
-        self.assertIn('stroke-dasharray="0.1 5"', svg)  # Metal dotted
-        self.assertIn(">2.90K<", svg)  # readable units at the line ends
+            self.assertIn(f'fill="{colour}"', svg)
+        for word in ("GGUF", "safetensors", "MLX", "W4A16", "Q4_K_M"):
+            self.assertNotIn(word, svg)
+        # 3 CUDA + 2 Vulkan + 2 Metal bars per context size, the fastest of a backend in bold.
+        self.assertEqual(7 * len(ctxs), svg.count("<path d="))
+        self.assertIn('font-weight="700" fill="#191919">3.00K<', svg)
+        self.assertIn('font-weight="400" fill="#191919">2.50K<', svg)
+        self.assertIn("not available (no Vulkan backend)", svg)
         self.assertNotIn("http", svg.replace("http://www.w3.org/2000/svg", ""))  # self-contained
+
+    def test_tally_compares_bars_of_the_same_backend(self):
+        g, ctxs = self.groups("e4b", "tg")
+        t = simple_report.tally([("e4b", "q4", "tg", "", list(g.values()), ctxs)])
+        self.assertEqual((4, 4), t["llama"])  # CUDA + Vulkan x 2 contexts (no llama.cpp run on Metal here)
+        self.assertEqual((4, 4), t["vllm"])  # CUDA + Metal x 2
+
+    def test_intro_markdown_becomes_html(self):
+        self.assertEqual('see <a href="1392.md">#1392</a> and <code>a.py</code> &lt;x&gt;',
+                         simple_report.inline_html("see [#1392](1392.md) and `a.py` <x>"))
 
     def test_units(self):
         self.assertEqual("29.5K", simple_report.fmt(29492))
@@ -145,12 +161,12 @@ class SimpleReportTests(unittest.TestCase):
                         "--model", "e4b,qwen27b", "--md", md, "--html", page, "--svg-dir", os.path.join(out, "svg"),
                         "--heading", "#0: test"], check=True)
         text = open(md).read()
-        self.assertTrue(text.startswith("# #0: test\n\n" + simple_report.FAIRNESS))
+        self.assertTrue(text.startswith("# #0: test\n\nSpeed in **tokens per second**"))
         self.assertIn("![Gemma 4 E4B-it 4-bit: Writing the answer](svg/e4b-q4-tg.svg)", text)
         self.assertIn("## Qwen3.8-27B (dense)", text)
         self.assertIn("<details><summary>", text)
-        self.assertIn("| CUDA | safetensors | Sharplight (safetensors W4A16) | 2,000 | 1,900 | `bbb2222` |", text)
-        self.assertIn("vLLM (MLX 4-bit)", text)
+        self.assertIn("| CUDA (gpu-host) | Sharplight | 3,000 | 2,900 | `aaa1111` |", text)
+        self.assertIn("| Metal (Apple M6) | vLLM | 25.0 | 20.0 |  |", text)
         self.assertIn("not measured: 27B doesn't fit a 16 GB Mac", text)
         self.assertIn("<svg", open(page).read())
         self.assertEqual(["e4b-q4-pp.svg", "e4b-q4-tg.svg", "qwen27b-q4-pp.svg", "qwen27b-q4-tg.svg"],

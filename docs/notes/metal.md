@@ -51,9 +51,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   fused decode combine once failed on the CI's paravirtual GPU). MSL 3.2 (macOS 15) has `coherent(device)` pointers and
   `atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device)`; with `DeviceFeatures.CoherentDeviceMemory` (macOS 15+,
   also in known-family profiles from driver 15) the lowering sets `SL_METAL_COHERENT`, and common.slang's `XWG_LOAD` / `XWG_STORE` / `XWG_FENCE`
-  become those. Only split-K `decode` uses them so far (the last key range of a row merges the partials, no `decode_combine` launch); the other
-  fused reductions (splitk, gemm_kq, multi-GEMM) still need `CrossWorkgroupFences` and use `DeviceMemoryBarrier()` directly — port them to
-  `XWG_FENCE` before enabling them on Metal. A Swift stress test of the pattern (512 rows x 16 groups, 300 launches) passed with the coherent
+  become those. Split-K `decode` uses them on Metal (the last key range of a row merges the partials, no `decode_combine` launch). splitk.slang's
+  `splitk_arrive` and gemm_kq.slang hand off with `XWG_FENCE` too (#1232, same code on SPIR-V / CUDA), but none of their users runs on Metal:
+  fused split-K / multi-GEMM are gemm_cm2 (`MatrixF16`, 16x16 fragments), FP8 split-K is gemm_fp8 (`MatrixFp8`), gemm_kq needs `MatrixMmaLayout`,
+  so their gates still require `CrossWorkgroupFences`. Metal's split-K GEMMs are the SIMT `gemm_sg` + a `splitk_reduce` launch (Llama-3.2-3B
+  Q4_K_M at 64 rows: 140 reduce launches, 1.7 of 170 ms profiled; benchmarks/1232.md); a fused form would include splitk.slang's
+  `SPLITK_FINISH` (Metal has no `XWG_STORE_MATRIX`, scalar `XWG_STORE` only). A Swift stress test of the pattern (512 rows x 16 groups, 300 launches) passed with the coherent
   form; `coherent(device)` stores fenced only by `threadgroup_barrier` failed massively, so never mix the two. A/B: `SHARPLIGHT_DISABLE_FEATURES=coherent_device_memory`.
 
 - Profiles vs steps (#908, benchmarks §344): a Metal segment encodes its launches in a concurrent compute encoder with barriers only where
@@ -64,7 +67,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   average of ~20, two A/B arms that compiled to the same kernel differed by 10 % in GPU step minima. Use `bench/results/s949/ab.sh` (N rotated arms,
   `QUIET_LOAD=n` waits for a 1-minute load average below n before each run, `BB=<dll>` runs one arm on another BatchBench build, e.g. main's) and
   `summary.py`. `matvec_mma`'s per-block form per format and row range: `SHARPLIGHT_MV_MACROS=MM_BLK_ONE=n,MM_BLK_TWO=n` (bits 1 Q4_0, 2 Q8_0,
-  4 Q4_K, 8 Q6_K; matmul.slang `MM_BLK`).
+  4 Q4_K, 8 Q6_K, 16 Q8_0R (repacked Q8_0, #1256); matmul.slang `MM_BLK`).
 
 - Largest buffer (#758 / #766, docs/macos.md "Weight splitting under a largest buffer"): weights, the activation arena and Metal's wrapped mapped-file
   runs are each one buffer of at most `IComputeDevice.LargestWeightBuffer`; weights split at placement, automatic rows per pass shrink to fit the arena
@@ -149,12 +152,19 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   parameter `T[B][A]`); `$G` generic splicing crashes slangc. Size thread arrays for a destination cooperative tensor's real capacity
   (`bench/results/s315/capacity.swift`), not M·N / threads; `fm` NaN-fills elements past `FMT_CAP` (`sl_fmt_cap_guard`, #913) so a chip with a
   larger capacity fails loudly (NaN output) — NaN from every `fm` case on a new chip means: re-run capacity.swift and widen `FMT_CAP`.
-  #910 (benchmarks §348): `FMT_KVDEV` reads K / V from device memory (f16 caches; quantized ones through `fm_kv16`'s f16 copy by key position,
-  single-run prompt steps only: the converted `fm` variant and the pass share `Frag8ConvertWhen`), `FM_TQD=2` an f16 query copy at head size
+  #910 (benchmarks §348): `FMT_KVDEV` reads K / V from device memory (f16 caches; quantized ones through `fm_kv16`'s f16 copy by key position;
+  #1218: a region of `FM_SLOT_ROWS` rows per run, found by counting the converted runs before it in the runs table (`fmt_conv_slot`; the mixed
+  form counts only runs of `MIX_RUN` rows), so the converted `fm` variants, the pass and `Frag8ConvertWhen` / `Frag8MixedConvertWhen` must agree on
+  which runs convert; paged f16 caches in blocks smaller than a tile are copied too, but not in window layers, where the copy lost), `FM_TQD=2` an f16 query copy at head size
   512. Pitfalls met: without the K / V staging loop the staged queries need a barrier of their own before the first product; a 32-key score
   product with both operands in device memory ran 1.4x slower than two 16-key ones (`sl_fmt_qk_dd` splits it), while splitting P·V into
-  16-key halves was slower; a whole SIMD-group per score row made 32-key tiles slow (`FMT_LPR` is at most 16); 32-key tiles at head size 512
-  stay 2x slower (open). The scratch offsets (`AttentionPlan.Frag8QueryOffset` / `Frag8KvOffset`) sit behind the split partials, which stay
+  16-key halves was slower; a whole SIMD-group per score row made 32-key tiles slow (`FMT_LPR` is at most 16).
+  #1217 (benchmarks/1217.md): the slow part at head size 512 was the score product, not register pressure — as one `matmul2d` of 8 SIMD-groups
+  over a 32 x 16 tile each output fragment runs the whole 512-long reduction in sequence (8.3 of 13.9 ms per layer). `FMT_QKS` splits the
+  reduction into slices (`Frag8WithScoreSlices`; slice g = `NSG / QKS` SIMD-groups with their own `matmul2d`, `execution_simdgroups<NSG / QKS>`,
+  partial scores in `fmS` rows g·BQ, summed by the softmax); this also makes 64-key tiles pay off there (6.3 ms). P·V over 512 columns runs as two
+  N = 256 products (`sl_fmt_halves`). `newComputePipelineState`'s `maxTotalThreadsPerThreadgroup` stays 1024 for every `fm` variant (no register
+  signal on the M6); time parts of a kernel by compiling them out instead (skip the score product / softmax / P·V, compare per-layer profiles). The scratch offsets (`AttentionPlan.Frag8QueryOffset` / `Frag8KvOffset`) sit behind the split partials, which stay
   live across the `fm` launch of a mixed step. `bench/results/s910/attn.sh` measures a pass (attention, conversion share, pp2048).
   Lookahead attention (#1258): `LowerAttention` lowers the passes without image rows with `plan.With(lookahead: null, ...)`, because
   `Frag8Flash` rules out any plan carrying a lookahead outside `EmitLookaheadAttention`. With a projector loaded, serving runs every text

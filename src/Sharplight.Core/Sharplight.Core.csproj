@@ -12,6 +12,7 @@
     <InternalsVisibleTo Include="Sharplight.TimeSeries.Tests" />
     <InternalsVisibleTo Include="Sharplight.Cpu" />
     <InternalsVisibleTo Include="Sharplight.Cuda" />
+    <InternalsVisibleTo Include="Sharplight.Hub" />
     <InternalsVisibleTo Include="Sharplight.Vulkan" />
     <InternalsVisibleTo Include="Sharplight.Vulkan.Tests" />
     <InternalsVisibleTo Include="Sharplight.Metal.Tests" />

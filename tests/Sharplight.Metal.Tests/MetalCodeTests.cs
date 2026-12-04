@@ -688,7 +688,8 @@ public sealed class MetalCodeTests
     /// kernel on 8x8 simdgroup matrices that fits Metal's 32 KiB of threadgroup memory (<c>fa</c>'s tiles need 48 KiB at head size 256, so
     /// such heads ran the per-(head, query) kernel before); profiles without simdgroup matrices keep the per-(head, query) kernel. With Metal 4
     /// tensor operations (#854) <c>fm</c> multiplies on <c>matmul2d</c> instead (no per-lane fragment access), above head size 256 with the
-    /// queries read from an f16 copy in device memory, f16 caches read in place and quantized caches converted to f16 first (#910).
+    /// queries read from an f16 copy in device memory, f16 caches read in place and quantized caches converted to f16 first (#910); the kernel
+    /// reading K / V from device memory splits the score product's reduction over its SIMD-groups (#1217).
     /// </summary>
     [Theory]
     [InlineData(128, "f16", true, false)]
@@ -745,8 +746,10 @@ public sealed class MetalCodeTests
         Assert.Single(direct);
         Assert.Equal(f16 ? 0 : 1, staged.Count);
         Assert.Equal(f16 ? 0 : 1, sources.Count(source => source.Contains("fm_kv16", StringComparison.Ordinal)));
-        Assert.All(direct, source => Assert.Equal(headSize <= 256, Calls(source, "sl_fmt_qk_kd")));
-        Assert.All(direct, source => Assert.Equal(headSize > 256, Calls(source, "sl_fmt_qk_dd")));
+        // The kernel reading K / V from device memory splits its score product's reduction over the SIMD-groups (#1217, FMT_QKS).
+        Assert.All(direct, source => Assert.Equal(headSize <= 256, Calls(source, "sl_fmt_qk_split_tq")));
+        Assert.All(direct, source => Assert.Equal(headSize > 256, Calls(source, "sl_fmt_qk_split")));
+        Assert.All(direct, source => Assert.False(Calls(source, "sl_fmt_qk_kd") || Calls(source, "sl_fmt_qk_dd")));
         Assert.All(staged, source => Assert.Equal(headSize <= 256, Calls(source, "sl_fmt_qk")));
         Assert.All(staged, source => Assert.Equal(headSize > 256, Calls(source, "sl_fmt_qk_devh")));
     }

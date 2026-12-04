@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Architectures;
+using Sharplight.Audio;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Package;
@@ -191,6 +192,45 @@ public class MoshiTtsTests
         Assert.True(rms < (gpu ? 5e-2 : 1e-2), $"audio relative RMS {rms:E2}");
     }
 
+    /// <summary>
+    /// Voices in a <c>tts-voices</c> folder beside the release (kyutai/tts-voices downloaded next to it, as the catalog's companion installs it) import like those in
+    /// the release's own <c>voices/</c>, under the same names.
+    /// </summary>
+    [Fact]
+    public void Voices_beside_the_release_folder_import()
+    {
+        RequireFiles();
+        var root = Directory.CreateTempSubdirectory("moshi-tts-voices-");
+        try
+        {
+            string release = Path.Combine(root.FullName, "release");
+            Directory.CreateDirectory(release);
+            foreach (string file in Directory.EnumerateFiles(Model))
+            {
+                File.CreateSymbolicLink(Path.Combine(release, Path.GetFileName(file)), file);
+            }
+
+            string voices = Path.Combine(Model, "voices");
+            foreach (string file in Directory.EnumerateFiles(voices, "*.safetensors", SearchOption.AllDirectories))
+            {
+                string target = Path.Combine(root.FullName, "tts-voices", Path.GetRelativePath(voices, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.CreateSymbolicLink(target, file);
+            }
+
+            using var original = TtsModels.Load(TtsModels.Open(gpu: false), Model);
+            using var beside = TtsModels.Load(TtsModels.Open(gpu: false), release);
+            using var a = (MoshiSpeechSynthesizer)TtsModels.Synthesizer(original);
+            using var b = (MoshiSpeechSynthesizer)TtsModels.Synthesizer(beside);
+            Assert.Equal(a.Voices, b.Voices);
+            Assert.Equal(a.VoiceRows(Voice), b.VoiceRows(Voice));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     /// <summary>Synthesis with a seed is repeatable, streams the same audio as the whole call, and survives a <c>.slm</c> round trip.</summary>
     [Fact]
     public async Task Synthesis_streams_and_survives_a_package_round_trip()
@@ -229,5 +269,130 @@ public class MoshiTtsTests
         {
             File.Delete(path);
         }
+    }
+
+    /// <summary>
+    /// The codec's cost per streamed frame (#1429): the reference's frames (teacher forced) decoded in <see cref="MoshiSpeechSynthesizer.StreamFrames"/> chunks as
+    /// <c>SynthesizeStreamingAsync</c> does, with the windowed decode (<c>SHARPLIGHT_MOSHI_WINDOWED_CODEC=1</c>: up to 128 frames of context per chunk) and with the streaming
+    /// decoder (from the audio delay on, as the package decodes: one frame per run, and up to <see cref="MoshiSpeechSynthesizer.StreamFrames"/> frames per run, #1435, whose
+    /// first and last chunks are partial runs). All against the package's audio; the streaming ones are the package's decode, and equal each other.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Streamed_decode_codec_cost_per_frame(bool gpu)
+    {
+        RequireFiles();
+        using var model = TtsModels.Load(TtsModels.Open(gpu), Model);
+        using var synthesizer = (MoshiSpeechSynthesizer)TtsModels.Synthesizer(model);
+        var meta = Meta();
+        var textTokens = Ints("lm_text_tokens.i32");
+        var depthSteps = Ints("depth_steps.i32");
+        var depthTokens = Ints("depth_tokens.i32");
+        var generation = synthesizer.Start(synthesizer.Entries(meta.GetProperty("text").GetString()!),
+            synthesizer.ConditionSum((float)meta.GetProperty("cfg").GetDouble()), synthesizer.VoiceRows(Voice));
+        generation.Choose = (t, stream, _) => stream == 0 ? textTokens[2 * t] : depthTokens[(Array.IndexOf(depthSteps, t) * 32) + stream - 1];
+        while (generation.Step(TestContext.Current.CancellationToken))
+        {
+        }
+
+        var expected = Floats("audio.f32");
+        int frames = generation.AudioFrames;
+        Assert.Equal(expected.Length, frames * synthesizer.FrameSamples);
+
+        (double PerFrame, float[] Audio) Decode(bool windowed, int stepFrames = MoshiSpeechSynthesizer.StreamFrames)
+        {
+            synthesizer.WindowedCodec = windowed;
+            synthesizer.DecodeStepFrames = stepFrames;
+            try
+            {
+                // Compiles the graphs.
+                generation.Decode(0, Math.Min(frames, MoshiSpeechSynthesizer.StreamFrames));
+                var audio = new List<float>();
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                for (int start = 0; start < frames; start += MoshiSpeechSynthesizer.StreamFrames)
+                {
+                    audio.AddRange(generation.Decode(start, Math.Min(frames, start + MoshiSpeechSynthesizer.StreamFrames)));
+                }
+
+                return (watch.Elapsed.TotalMilliseconds / frames, [.. audio]);
+            }
+            finally
+            {
+                synthesizer.WindowedCodec = null;
+                synthesizer.DecodeStepFrames = MoshiSpeechSynthesizer.StreamFrames;
+            }
+        }
+
+        var windowed = Decode(windowed: true);
+        var single = Decode(windowed: false, stepFrames: 1);
+        var streamed = Decode(windowed: false);
+        double windowedRms = RelativeRms(windowed.Audio, expected);
+        double singleRms = RelativeRms(single.Audio, expected);
+        double streamedRms = RelativeRms(streamed.Audio, expected);
+        double stepRms = RelativeRms(streamed.Audio, single.Audio);
+        ParityReport.Write($"Kyutai TTS streamed decode {(gpu ? "gpu" : "cpu")}, {frames} frames in chunks of {MoshiSpeechSynthesizer.StreamFrames}: windowed "
+            + $"{windowed.PerFrame:F2} ms per frame (relative RMS {windowedRms:E2}), streaming one frame per run {single.PerFrame:F2} ms per frame (relative RMS {singleRms:E2}), "
+            + $"streaming up to {MoshiSpeechSynthesizer.StreamFrames} frames per run {streamed.PerFrame:F2} ms per frame (relative RMS {streamedRms:E2}, {stepRms:E2} vs one frame per run)");
+        Assert.Equal(expected.Length, streamed.Audio.Length);
+        Assert.Equal(expected.Length, single.Audio.Length);
+        Assert.True(windowedRms < (gpu ? 5e-2 : 1e-2), $"windowed audio relative RMS {windowedRms:E2}");
+        Assert.True(singleRms < (gpu ? 5e-2 : 1e-2), $"one-frame streamed audio relative RMS {singleRms:E2}");
+        Assert.True(streamedRms < (gpu ? 5e-2 : 1e-2), $"streamed audio relative RMS {streamedRms:E2}");
+        Assert.True(stepRms < (gpu ? 5e-2 : 1e-3), $"multi-frame vs one-frame streamed audio relative RMS {stepRms:E2}");
+    }
+
+    /// <summary>
+    /// The real model (<c>SHARPLIGHT_MOSHI_TTS</c>) as an application calls it: <c>SynthesizeAsync</c> with the default voice and cfg 2, timed after a warm-up synthesis
+    /// (the time per 80 ms frame of kept audio, all generation steps and the Mimi decode included), written to <c>tts-tests/kyutai-tts-{cpu|gpu}.wav</c> in the temp folder
+    /// for listening, and heard back by whisper.cpp base.en (<c>~/models/whisper.cpp/ggml-base.en.bin</c>).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Real_model_synthesis_is_heard_back_and_timed(bool gpu)
+    {
+        RequireFiles();
+        Assert.SkipWhen(Environment.GetEnvironmentVariable("SHARPLIGHT_MOSHI_TTS") is null, "SHARPLIGHT_MOSHI_TTS names no real Kyutai TTS release");
+        string whisper = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models", "whisper.cpp", "ggml-base.en.bin");
+        TtsModels.Require(whisper);
+        var ct = TestContext.Current.CancellationToken;
+        var slot = TtsModels.Open(gpu);
+        const string text = "The weather is lovely today, so we are going for a long walk in the park. Later we will cook dinner together and watch a movie.";
+        AudioBuffer audio;
+        double perFrame;
+        string? voice;
+        using (var model = TtsModels.Load(slot, Model))
+        using (var synthesizer = (MoshiSpeechSynthesizer)TtsModels.Synthesizer(model))
+        {
+            voice = synthesizer.DefaultVoice;
+            var options = new SpeechSynthesisOptions { Sampling = new SamplingOptions { Seed = 1 } };
+            await synthesizer.SynthesizeAsync("Hello there.", options, ct);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var result = await synthesizer.SynthesizeAsync(text, options, ct);
+            watch.Stop();
+            audio = result.Audio;
+            perFrame = watch.Elapsed.TotalMilliseconds / (audio.Samples.Length / 1920.0);
+        }
+
+        string folder = Path.Combine(Path.GetTempPath(), "tts-tests");
+        Directory.CreateDirectory(folder);
+        string wav = Path.Combine(folder, $"kyutai-tts-{(gpu ? "gpu" : "cpu")}.wav");
+        WavFile.Write(wav, audio);
+        string heard;
+        using (var model = TtsModels.Load(slot, whisper))
+        using (var recognizer = TtsModels.Recognizer(model))
+        {
+            heard = (await recognizer.TranscribeAsync(audio, null, ct)).Text;
+        }
+
+        static string[] Words(string s) => [.. s.ToLowerInvariant().Split((char[])[' ', '.', ',', '!', '?', ';', ':', '"'], StringSplitOptions.RemoveEmptyEntries)];
+        var said = Words(text);
+        var heardWords = Words(heard).ToHashSet();
+        int matched = said.Count(heardWords.Contains);
+        ParityReport.Write($"Kyutai TTS synthesis {(gpu ? "gpu" : "cpu")}: voice {voice}, {audio.Samples.Length / 24000.0:F2} s of audio, {perFrame:F1} ms per 80 ms frame; whisper base.en hears "
+            + $"\"{heard.Trim()}\" ({matched} of {said.Length} words); {wav}");
+        Assert.All(audio.Samples.ToArray(), s => Assert.True(float.IsFinite(s) && Math.Abs(s) <= 1f));
+        Assert.True(matched >= said.Length * 0.8, $"whisper heard \"{heard}\" ({matched} of {said.Length} words)");
     }
 }

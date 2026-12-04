@@ -26,6 +26,7 @@ ALLOWED = {
     "src/Sharplight.Import.HuggingFace/OmniVoiceHfMapping.cs",  # Hugging Face cache folders
     "src/Sharplight.Metal/MetalToolchain.cs",  # Apple's DEVELOPER_DIR (Xcode location), only checked for being set (#1235)
     "src/Sharplight.Native/NativeHeapPolicy.cs",  # glibc's own malloc settings (MALLOC_*_THRESHOLD_, GLIBC_TUNABLES)
+    "src/Sharplight.Native/NativeLibraries.cs",  # SHARPLIGHT_CUDA_RUNTIME_DIR only checked for being set: it wins over NVRTC next to the library (#1120)
 }
 
 CALL = re.compile(r"Environment\.GetEnvironmentVariable\s*\(")

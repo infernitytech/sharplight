@@ -107,6 +107,7 @@ public sealed class MatMulTests
                 ("q4_k", 200, 1024, false), ("q4_k", 200, 1024, true), ("q6_k", 2056, 2048, false), ("q5_k", 72, 512, false),
                 ("q8_0", 136, 1024, true), ("q4_0", 8200, 256, false), ("f16", 96, 576, false), ("f32", 40, 64, true),
                 ("q4_k", 72, 8192, true), ("iq4_xs", 2056, 2048, false), ("iq4_xs", 200, 1024, true), ("iq4_nl", 136, 1024, true),
+                ("q8_0", 2056, 2048, false), ("q8_0", 136, 576, false),
             }
            from t in new[] { 3, 4, 5, 8, 9, 12, 16 }
            select new object[] { c.Fmt, c.N, c.K, c.Dual, t };
@@ -116,7 +117,8 @@ public sealed class MatMulTests
     /// from 9 rows, #907; elsewhere the matvecs / skinny GEMMs): f32-tight against the CPU. 9-16 rows only on Metal: the other providers' GEMMs
     /// there (and Metal's from 17) read weights rounded to f16. Weight rows that fill no whole 8-row tile or workgroup (N = 200, 2056, 8200),
     /// pairs (gate / up with SiLU), K of one to a few 64-weight chunks per SIMD-group, and K = 8192 (8-16 chunks per SIMD-group: matvec_mma
-    /// must not carry its MMA accumulator across chunks, #907).
+    /// must not carry its MMA accumulator across chunks, #907). Q8_0 with K % 128 == 0 (K = 1024, 2048) runs on its repacked layout Q8_0R
+    /// (<c>WeightRepack.Q8_0Split</c>), K = 576 on the stored blocks (#1256: both have a per-block <c>matvec_mma</c> form, <c>MM_BLK</c>).
     /// </summary>
     [Theory]
     [MemberData(nameof(FewRowCases))]
@@ -195,6 +197,9 @@ public sealed class MatMulTests
     /// 256-value blocks; and the skinny GEMM (<c>gemm_sk</c>, on NVIDIA its direct form) for Q8_0 at 5-8 rows from 1,024 outputs, where the
     /// Q8_0 int-dot matvec stops at 4 rows (<c>Q8DirectSkinnyIntDotMaxRows</c>) on CUDA and Vulkan: it decodes each weight to f16 (code × f16 block
     /// scale, rounded) before its MMA. Metal's 3-8 rows run <c>matvec_mma</c>, which stays f32-tight.
+    /// #1036: Q6_K [2048 -> 2056] at 5 and 8 rows on CUDA (RTX 4090, RTX 5090) failed the f32-exact bound before this split (5 rows up to
+    /// |d| 0.34 of outputs of RMS ~1.1e3); its relative RMS error is 2.9e-4 at both row counts, the f16 rounding of the decoded weights
+    /// (2^-11 / sqrt(3) = 2.8e-4 for uniformly distributed rounding), not activation rounding.
     /// </summary>
     private static bool KQuantF16Weights(string fmt, int n, int k, int t)
         => t is >= 5 and <= 8 && n >= 1024

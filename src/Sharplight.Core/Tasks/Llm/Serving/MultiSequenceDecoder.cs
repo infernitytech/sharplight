@@ -1482,9 +1482,14 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
 
     /// <summary>
     /// Whether a step runs in a shape bucket, and the rows it is padded with up to a multiple of <see cref="StepRowsBucket"/>: a
-    /// prompt-bearing step (some input of several rows) of a decoder that pads (<see cref="PadsStepShapes"/>), so that steps of nearby
+    /// prompt-bearing step (some non-speculative input of several rows) of a decoder that pads (<see cref="PadsStepShapes"/>), so that steps of nearby
     /// row counts, run counts and logits rows share one recorded step (and its CUDA graph) instead of each paying a first run.
-    /// Decode-only steps keep their exact (prepared) shapes. The pad rows extend the last run past its end: positions a sequence has
+    /// Decode-only steps keep their exact (prepared) shapes, and so do speculative verification steps (#1437): their inputs of several rows
+    /// are a token and its drafts, not a prompt chunk, so a step without a prompt chunk is a decode step, and pad rows never extend a
+    /// speculative input (a step whose last input is one is bucketed by its runs and logits rows only). Padding a verification step of
+    /// 2 × 4 rows to 64 multiplied its rows by eight and ran its real rows through other kernels than the exact step (the target features a
+    /// block drafter reads after each verification moved by ~3e-4 relative on CUDA, enough to flip a DeepSeek-V4.1 DSpark draft whose
+    /// top-2 gap was 6e-3). The pad rows extend the last run past its end: positions a sequence has
     /// not reached, whose KV rows its own later rows overwrite before any query reads them. So bucketing needs causal attention over
     /// paged caches (window-sized caches take blocks by position too; no recurrent state, bidirectional runs or hidden-state inputs),
     /// and pad rows a last input of several rows with room in its slot's context and blocks for them (else the step is bucketed by its
@@ -1494,7 +1499,7 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
     /// <returns>The pad rows, or -1 when the step runs at its exact shape.</returns>
     private int ShapePaddingRows(IReadOnlyList<SequenceInput> inputs, int rows)
     {
-        if (!PadsStepShapes || rows == inputs.Count || _pool is not { } pool || !CanTruncate || _runEndRows is not null
+        if (!PadsStepShapes || !AnyPromptChunk(inputs) || _pool is not { } pool || !CanTruncate || _runEndRows is not null
             || _hiddenInput is not null || _commits is not null || _snapshots is not null)
         {
             return -1;
@@ -1503,7 +1508,7 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
         int padded = Math.Min(MaxBatchTokens, (rows + StepRowsBucket - 1) / StepRowsBucket * StepRowsBucket);
         var last = inputs[^1];
         int pad = padded - rows;
-        if (pad <= 0 || last.Tokens.Length < 2 || _length[last.Slot] + last.Tokens.Length + pad > ContextLength)
+        if (pad <= 0 || last.Tokens.Length < 2 || last.Speculative || _length[last.Slot] + last.Tokens.Length + pad > ContextLength)
         {
             return 0;
         }
@@ -1523,6 +1528,20 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
         }
 
         return need <= pool.Free && windowNeed <= pool.WindowFree ? pad : 0;
+    }
+
+    /// <summary>Whether some input of a step is a prompt chunk: several rows that are not a token and its drafts.</summary>
+    private static bool AnyPromptChunk(IReadOnlyList<SequenceInput> inputs)
+    {
+        for (int i = 0; i < inputs.Count; i++)
+        {
+            if (inputs[i].Tokens.Length > 1 && !inputs[i].Speculative)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

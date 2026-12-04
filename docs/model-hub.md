@@ -69,8 +69,14 @@ suffix). An ambiguous name lists the candidates. `run` and `serve` also accept f
    files from two revisions.
 2. Select the files, check free disk space for the download plus the package (about 2x the model size) and take a lock
    file so two pulls of the same model cannot interleave.
-3. Download each file from `https://huggingface.co/{repo}/resolve/{sha}/{file}` into `<name>.partial`. An interrupted
-   download resumes with an HTTP `Range` request; transient failures (connection drops, timeouts, stalls, 408/429/5xx) are
+3. Download each file from `https://huggingface.co/{repo}/resolve/{sha}/{file}` into `<name>.partial`. Files larger
+   than `HubClientOptions.DownloadSegmentSize` (64 MiB) are fetched in segments of that size over
+   `HubClientOptions.DownloadConnections` (16; toggle `SHARPLIGHT_DOWNLOAD_CONNECTIONS`, 1 = one stream per file) concurrent
+   range requests into the preallocated partial file: the Hub's CDN serves one connection at a few MB/s but many at the
+   line rate (#1430). The redirect target (the CDN's signed address) is resolved once and reused, and resolved again when it
+   answers 401/403/404/410; servers that ignore ranges fall back to one stream. Finished segments are listed in
+   `<name>.partial.segments`, so an interrupted segmented download fetches only the missing segments, each retried on its
+   own. An interrupted single-stream download resumes with an HTTP `Range` request; transient failures (connection drops, timeouts, stalls, 408/429/5xx) are
    retried with exponential backoff and honour `Retry-After`. The finished file is checked against the LFS SHA-256 (or the
    git blob sha1 for small files); a mismatch deletes the partial file and fails.
 4. Convert to `model.slm.pending` with graph optimization on, reopen it with `ModelPackage` to verify it, and

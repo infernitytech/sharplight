@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
 
@@ -11,6 +12,7 @@ internal static unsafe partial class Gemm
     /// One full 6 x 16 tile. B row k is at <paramref name="b"/> + k * <paramref name="ldb"/>, or at <paramref name="b"/> +
     /// <paramref name="bOffsets"/>[k] when <paramref name="bOffsets"/> is not null (the gathered form of <see cref="TileGather"/>).
     /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void K6x16Neon(float* a, float* b, long ldb, long* bOffsets, float* c, long ldc, int kc, float* bias, bool acc)
     {
         Vector128<float> c00;

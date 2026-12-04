@@ -79,7 +79,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Nemotron ASR streaming streams natively (#961): graph `encode_stream` (`ConformerEncoder.BuildStream`: per-layer attention-input / depthwise caches as
   inputs and row outputs, kept by `ConformerStreamEncoder`), loop in `FrameSpeechRecognizer.Live.cs`; tests `NemotronAsrLiveTests` (tiny model: artifact
   `models/tiny-random-nemotron-3.5-asr-issue-961.tar.gz` into `~/models/hf`, `tools/make_tiny_nemotron_asr.py`). An offline row count includes a last row
-  completed by the subsampling's right padding (`CompleteRowsOf`).
+  completed by the subsampling's right padding (`CompleteRowsOf`). Live tests feed audio faster than real time: hold the feed while the model lags (the
+  live test's `Progress`, #1044), or a loaded CPU gets every final after the audio ended. `LongRecordingUpdateLatency` times updates native vs re-decoding
+  on `SHARPLIGHT_LONG_SPEECH` (real time, ~4 min per device; LibriSpeech test-clean parquet:
+  `openslr/librispeech_asr` `refs/convert/parquet` `clean/test/0000.parquet` → `tools/make_long_librispeech.py <parquet> <out> 4 120`).
   Hosted `speech-recognition` models get `slots` recognizer clients (#979, `TaskKindClients.ClientCount`, footprint activations per client); uploads run on
   the least busy one without taking it (`ClientSlots.Share`); tests `HostedSpeechRecognizerApiTests`, Hosting.Tests `TaskModelClientCountTests`.
   Studio's Transcribe page has a *Live* mode over it (#960, `TranscribePageViewModel.TranscribeLiveAsync`, docs/studio.md); tests `SpeechPageTests.TranscribeLive_*`
@@ -114,7 +117,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 
 - Whisper on GPUs (#939, benchmarks §326): dense Conv1d from 16 output rows lowers to an im2col copy + the matmul kernels (`LowerConv1dGemm`,
   `SHARPLIGHT_CONV1D_GEMM_MIN_ROWS`; the direct kernel took 0.5 s of large-v3-turbo's encoder on the M6); weights of ≥ 2^16 elements from 1 row
-  (#985, `Conv1dFewRowMinProduct`: ≤ 8 rows on the matmul's matvecs, then split-K; narrower convs keep the direct kernel below 16 rows); bidirectional / cross attention of ≤ 4
+  (#985, `Conv1dFewRowMinProduct`: ≤ 8 rows on the matmul's matvecs, then split-K), 2^13-2^16 elements from 2 rows (#1045,
+  `Conv1dMidRowMinProduct`, docs/benchmarks/1045.md; RTX 5090 CUDA only); narrower convs keep the direct kernel below 16 rows; bidirectional / cross attention of ≤ 4
   query rows splits its keys like decode attention (`SplitFullAttention`, `SHARPLIGHT_ATTN_SPLIT_FULL=0`); audio encoders whose projections are
   not f32 (ggml / GGUF / f16 files) mark their self-attention `f16_products` (arch key `encoder.attention.f16_products`). Time transcriptions with
   `sharplight-transcribe --repeat N`; the Mac mini has transcribe.cpp (Metal) in `~/src/transcribe.cpp/build/bin` (cmake from `~/venvs/cmake`) and
@@ -175,7 +179,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Conversations have no frame limit (#872): `decoder.attention.sliding_window` 3000 + `LlmModel.CreateUnboundedSession` (window-only ring layout; the session's
   cache positions move back by one ring at the block table's end, `InferenceSession.WrapsCachePositions`, rotary positions go on). Long reference:
   `tools/make_moshi_long_reference.py` (artifact `refs/tiny-moshi-long-ref-issue-872.tar.gz`, into `~/models/s2s`). fedora-blackwell has `~/models/s2s/` (moshiko,
-  tiny, refs) and the moshi package in `~/venvs/moshi-pkgs` (torch from `~/venvs/diffusers`). Streaming Mimi state: #955. fedora-ws has the same set plus `moshika-pytorch-bf16` / `moshika-ref` (#873; `SHARPLIGHT_MOSHI` / `SHARPLIGHT_MOSHI_REF` point `MoshiTests` at another
+  tiny, refs) and the moshi package in `~/venvs/moshi-pkgs` (torch from `~/venvs/diffusers`). Streaming Mimi (#955): `MimiGraph.BuildEncoderStep` /
+  `BuildDecoderStep` + `MimiStream` (states written back by `CacheWrite` at row 0, scalar `state_row`, of rows sliced from the window that read them, so the write
+  depends on its readers; keep that pattern for new state updates) + `MimiStepper` (host positions / spans / `fresh`); refs `stream_codes.i32` / `stream_decoded.f32`
+  (`make_moshi_reference.py --mimi-only` adds them to an existing reference). Kyutai STT live streams and Kyutai TTS decodes use `MimiStepper` too (#1429): the recognizer owns one encoder stepper (live streams are serialized by its `_gate`; `Open` resets it per window), the synthesizer one decoder stepper that follows one generation at a time (a new generation, or a range before the last one, starts the stream over from the audio delay); `WindowedCodec` on `MoshiConversation` / `MoshiSpeechRecognizer` / `MoshiSpeechSynthesizer` overrides `SHARPLIGHT_MOSHI_WINDOWED_CODEC` per client — tests use it, never the process-wide toggle (Moshi test classes run in parallel). On CPU the one-frame Mimi steps were ~45-90 ms, not per-run overhead but the scalar Conv1d / ConvTranspose1d kernels (strided weight reads); since #1433 both are GEMMs (benchmarks/1433.md) and a decoder step is ~6-7 ms per frame on the M6, close to the windowed decode; what is left is mostly weight traffic (the 33 MB first transposed convolution, the f32 decoder transformer) plus small-op dispatch. Since #1435 the TTS decoder stepper runs up to `StreamFrames` (25) frames per step run (benchmarks/1435.md, ~2 ms per frame on CPU): `MimiStepper.TryCreate(..., frames)` compiles `audio_decode_step` rebuilt for `MoshiAdapter.MimiStepFramesDimension` (`DefinitionFor`; packages store only the one-frame graph), and a graph of several frames also runs fewer (`MimiStream` `partialRuns`: `frame_mask` zeroes padded frames before every ConvTranspose1d so they add nothing to the overlap-add tail, `keep_rows_<rate>_<rows>` inputs pick each state's rows after the valid frames) — one set of states for whole and partial chunks; valid outputs equal the one-frame decoder's because every op is causal. Moshi conversation / STT keep one frame per run (live audio). `MoshiSpeechSynthesizer.DecodeStepFrames` (internal) switches it per client for tests. fedora-blackwell also has `~/models/s2s/stt-1b-en_fr` (+ `-ref`) and the tiny TTS sets of #930 / #1042 (Mimi hard-linked from `stt-1b-en_fr`) since #1429. 9031898e6dc8 has moshiko + tiny + refs in `~/models/s2s` and the package in
+  `~/venvs/moshi` (its own torch; `NO_TORCH_COMPILE=1 ~/venvs/moshi/bin/python -I ...`). fedora-ws has the same set plus `moshika-pytorch-bf16` / `moshika-ref` (#873; `SHARPLIGHT_MOSHI` / `SHARPLIGHT_MOSHI_REF` point `MoshiTests` at another
   release) and the package in `~/venvs/moshi-pkgs` (torch from `~/venvs/diffusers-cuda`; install with `uv pip install --python <venv python> --target ...`, else the
   sentencepiece wheel is for the wrong Python).
   Kyutai's delayed-streams STT (#875, section 45.1): folders with the package's `config.json` (`MoshiConfig`) import through `MoshiImporter`; `dep_q` 0 gives a
@@ -189,5 +197,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   encoder and take a recording as prefix (`SpeechVoice.FromRecording`, WAV path in `Voice`, a profile's `codes`); without a `cfg` condition guidance is real CFG on a second compiled
   temporal step. Tiny `tiny-moshi-tts-public` / `-nocfg` + refs: artifact `models/tiny-moshi-tts-guidance-issue-1042.tar.gz`; 9031898e6dc8 has the venv `~/venvs/moshi`
   (torch CPU + moshi 0.2.13) and `~/models/s2s/tts-0.75b-en-public`. The reference script needs `n_q` = the model's (it passes config `n_q`).
+  The real tts-1.6b-en_fr (#1040, model-support/1040.md): 9031898e6dc8 has `~/models/s2s/tts-1.6b-en_fr` (+ voices) and `tts-1.6b-en_fr-ref` (artifact
+  `refs/moshi-tts-1.6b-ref-issue-1040.tar.gz`). Voices also come from a `tts-voices` folder beside the release (the catalog companion); kyutai/tts-voices' expresso / EARS
+  sets are CC-BY-NC, so the catalog ships only CC-BY / CC0 voices and the default falls back to `unmute-prod-website/default_voice.wav`. Big Hub files: a single
+  connection can stall, 64 curl range requests took ~1 min for the 3.7 GB checkpoint.
   Studio's *Converse* page (#871, `ConversePageViewModel`): live mic streaming through `IAudioRecorder.StartStream` (`CaptureStream`), fakes
   `FakeSpeechConversation` / `FakeAudioStream`; `ConversePageRealTests` runs `~/models/s2s/tiny-moshi` (a stream ends up to one frame before `RespondAsync`'s reply).

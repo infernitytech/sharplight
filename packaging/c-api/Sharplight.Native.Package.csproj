@@ -31,13 +31,19 @@
     <CApiPackages Condition="'$(CApiPackages)' == ''">$(MSBuildThisFileDirectory)../../artifacts/c-api</CApiPackages>
     <CApiRequireAllRuntimes Condition="'$(CApiRequireAllRuntimes)' == ''">true</CApiRequireAllRuntimes>
   </PropertyGroup>
+  <!--
+    NVRTC and the CUDA floating-point headers of the linux-x64 / win-x64 release archives (#1120) stay out of this package: about 80 MB
+    compressed would take it close to nuget.org's 250 MB limit, and NVIDIA's EULA wants its own license acceptance. A .NET / MSBuild
+    consumer adds the Sharplight.Cuda.Runtime package (the same files in runtimes/<rid>/native, copied next to the library) or points
+    SHARPLIGHT_CUDA_RUNTIME_DIR at them; without NVRTC the CUDA provider runs only precompiled models.
+  -->
   <ItemGroup>
-    <CApiLinuxX64 Include="$(CApiPackages)/sharplight-c-*-linux-x64/lib/*" />
+    <CApiLinuxX64 Include="$(CApiPackages)/sharplight-c-*-linux-x64/lib/*" Exclude="$(CApiPackages)/sharplight-c-*-linux-x64/lib/*nvrtc*;$(CApiPackages)/sharplight-c-*-linux-x64/lib/cuda_*" />
     <CApiLinuxArm64 Include="$(CApiPackages)/sharplight-c-*-linux-arm64/lib/*" />
     <CApiLinuxBionicArm64 Include="$(CApiPackages)/sharplight-c-*-linux-bionic-arm64/lib/*" />
     <CApiLinuxBionicX64 Include="$(CApiPackages)/sharplight-c-*-linux-bionic-x64/lib/*" />
     <CApiOsxArm64 Include="$(CApiPackages)/sharplight-c-*-osx-arm64/lib/*" />
-    <CApiWinX64 Include="$(CApiPackages)/sharplight-c-*-win-x64/lib/*" Exclude="$(CApiPackages)/sharplight-c-*-win-x64/lib/*.lib" />
+    <CApiWinX64 Include="$(CApiPackages)/sharplight-c-*-win-x64/lib/*" Exclude="$(CApiPackages)/sharplight-c-*-win-x64/lib/*.lib;$(CApiPackages)/sharplight-c-*-win-x64/lib/*nvrtc*;$(CApiPackages)/sharplight-c-*-win-x64/lib/cuda_*" />
     <CApiWinX64ImportLibrary Include="$(CApiPackages)/sharplight-c-*-win-x64/lib/*.lib" />
     <CApiWinArm64 Include="$(CApiPackages)/sharplight-c-*-win-arm64/lib/*" Exclude="$(CApiPackages)/sharplight-c-*-win-arm64/lib/*.lib" />
     <CApiWinArm64ImportLibrary Include="$(CApiPackages)/sharplight-c-*-win-arm64/lib/*.lib" />

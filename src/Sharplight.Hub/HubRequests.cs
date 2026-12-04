@@ -65,6 +65,13 @@ internal static class HubRequests
         return new HubException(message, status);
     }
 
+    /// <summary>The <c>owner/name</c> part of a resolve address, for error messages.</summary>
+    public static string RepositoryOf(Uri uri)
+    {
+        var segments = uri.AbsolutePath.Trim('/').Split('/');
+        return segments.Length >= 2 ? $"{segments[0]}/{segments[1]}" : uri.Host;
+    }
+
     private static string? Header(HttpResponseMessage response, string name)
     {
         return response.Headers.TryGetValues(name, out var values) ? values.FirstOrDefault() : null;

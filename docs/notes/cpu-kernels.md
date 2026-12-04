@@ -11,7 +11,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Paired-row kernels must sum each row exactly as their single-row form (`Simd.Dot4x2` = two `Dot4`s, `SimdDotTests`): callers pair rows and run an odd
   one alone, so a mismatch makes a row's product depend on its place in the pass (#916: split MoE banks were 1 ulp off on AVX-512 / NEON only).
   Helpers called per element / vector from an `AggressiveOptimization` kernel need `AggressiveInlining` (no PGO there, so the inliner skips
-  mid-sized ones), else they are calls, into tier-0 code for a process's first few dozen runs (#884, §301.2). `System.Numerics.Complex` is
+  mid-sized ones), else they are calls, into tier-0 code for a process's first few dozen runs (#884, §301.2). One `AggressiveOptimization` method with a loop per vector width (512 / 256 / 128) can also run out of the
+  inline budget on the later loops: on Arm64 the 128-bit `EluOp.Apply` stayed a call into tier-0 code, Elu ~2.4x slower (#1441, benchmarks/1441.md);
+  give each width its own method (`LaneUnaryLoops.Run128`, `UnaryVectorLoops.Sigmoid128`: 6.6 -> 1.5 ms per 3M floats, #1443) and check the loop with
+  `DOTNET_JitDisasm='<method>'` (no `blr` in it). `tools/jit-call-audit.py` lists every optimized `Sharplight.Cpu` method that still calls vector helpers
+  out of line (run Sharplight.Cpu.Tests with `DOTNET_TieredCompilation=0`; recipe in the script; clean on the M6 since #1443, benchmarks/1443.md).
+  Per-ISA helpers a kernel calls (`Simd.DotNeon`, `Gemm.K6x16Neon`, ...) are `AggressiveOptimization` too: the JIT does not always inline them,
+  and on their own they would start at tier 0, where every `Vector128` operation is a call (#1443). `System.Numerics.Complex` is
   `Complex<double>` in .NET 11 and its `*` is never inlined: write the product out (`FftPlan.Mul`). `DOTNET_JitDisasmSummary=1
   DOTNET_JitStdOutFile=f` lists what runs at tier 0; `DOTNET_TieredCompilation=0` shows whether a short benchmark is warm-up bound.
   `IFloatLanes.Max` is the IEEE form (`Vector256.Max`: NaN / signed-zero handling, several instructions); hot max loops use
@@ -55,3 +61,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   margin below ~0.3 is a near tie, not a bug. To compare runtimes on one history, the CLI `--trace` takes `SHARPLIGHT_TRACE_IDS=<id,...>`
   (teacher forcing) and `SHARPLIGHT_TRACE_LOGITS=<file>` (raw f32 logits of every step); `tools/parity/step_logits.py` compares them with
   `llamacpp_greedy.c`'s logits JSON.
+
+- Conv1d fusions (#1439, benchmarks/1439.md): `LowerConv1d` takes an `OutputEpilogue` (residual Add, activation) like Conv / MatMul, and on the im2col GEMM path
+  (`Conv1dOp.TakesInputActivation`: static weight, ungrouped, ≥ 8 outputs, zero padding) an input activation planned before lowering
+  (`PlanConvInputActivations`): an epilogue-kind unary that only this Conv1d reads and whose own input has other readers or is a Concat (so no producer epilogue
+  can take it). Each row block's input rows are activated once into an op-owned scratch before packing. Mimi's graphs put the Elu after the streaming
+  state window (`MimiGraph.Conv(..., elu: true)`) so the streaming and windowed forms both fuse.

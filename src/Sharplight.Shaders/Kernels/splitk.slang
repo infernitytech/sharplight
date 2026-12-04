@@ -5,7 +5,8 @@
 // last one to arrive acquires the other slices, sums them in slice order (z = 0 .. SPLITK - 1 from zero, the order of
 // splitk_reduce, so the results are bit-identical to the separate reduction launch) and stores the result; it also resets the
 // counter, so every launch leaves the counters zero. The workgroups never wait for each other, so no residency is assumed.
-// The slices cross workgroups: they are accessed with XWG_LOAD / XWG_STORE (common.slang, SL_VULKAN_MEMORY_MODEL on SPIR-V).
+// The slices cross workgroups: they are accessed with XWG_LOAD / XWG_STORE and handed off with XWG_FENCE (common.slang,
+// SL_VULKAN_MEMORY_MODEL on SPIR-V, SL_METAL_COHERENT on Metal; #1232).
 //
 // MULTI (2 or 3, with SPLITK_FUSED): the weight rows are the concatenation of MULTI matrices of the same format and K that share
 // x (e.g. the q / k / v projections), each its own buffer: rows [0, MULTI_O1) of p.w, [MULTI_O1, MULTI_O2) of p.mw1 and (MULTI
@@ -36,10 +37,13 @@ groupshared uint4 gSplitLast;
 // (after acquiring the others' partials), which also resets the counter. Called by every thread of the workgroup.
 bool splitk_arrive(uint* arrivals, uint tile, uint tid)
 {
-    DeviceMemoryBarrier();
+    XWG_FENCE();
     GroupMemoryBarrierWithGroupSync();
     if (tid == 0)
     {
+#if SL_METAL_COHERENT
+        XWG_FENCE();   // the counting thread's own release: Metal's fences order its accesses, the barrier only the threadgroup's
+#endif
         uint arrived;
         // Indexed, not through a dereferenced pointer: Slang's SPIR-V of an atomic on `*ptr` does not reach the buffer.
         InterlockedAdd(arrivals[tile], 1u, arrived);
@@ -54,7 +58,7 @@ bool splitk_arrive(uint* arrivals, uint tile, uint tid)
     bool last = gSplitLast.x != 0;
     if (last)
     {
-        DeviceMemoryBarrier();
+        XWG_FENCE();
     }
     return last;
 }

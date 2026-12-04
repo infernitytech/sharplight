@@ -967,13 +967,22 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   apart, tensor extents clipped to the tile's keys; two barriers per tile instead of four): f16 caches in place (contiguous, or paged in
   blocks that hold whole tiles), quantized caches (q8_0, q4_0, FP8) through an f16 copy that a pass of its own (`fm_kv16`, as llama.cpp's
   `fa_tensor`) writes first: the rows the pass reads ([first window row, n_past + T)) of the step's sequence, by key position, so paged and
-  multi-sequence caches work too. The copy is for prompt steps of a single run (steps of several runs keep the staged kernel) and caches
-  up to 256 MiB of f16 rows per sequence. With K / V from memory the tiles take 32 keys (rows owned by 16 lanes: a whole SIMD-group per row,
+  multi-sequence caches work too. The copy holds caches up to 256 MiB of f16 rows per sequence; since #1218 it has a region per run (prompt
+  steps of several sequences and the long runs of mixed steps, as many as fit 256 MiB together; steps with more keep the staged kernel), and
+  paged f16 caches whose blocks don't hold a whole tile (16-row blocks) take it as well where the attention has no sliding window
+  (benchmarks/1218.md). With K / V from memory the tiles take 32 keys (rows owned by 16 lanes: a whole SIMD-group per row,
   as #854 had it, made 32-key tiles slower), at head size 512 16 keys. Above head size 256 the score product reads an f16 copy of Q·SCALE
   that each workgroup writes into the attention scratch first (`FM_TQD=2`) instead of the f32 queries: 23.4 → 15.7 ms per Gemma 4 global
   layer and pp2048. Profiled attention of a pp2048 prefill against the staged kernel (benchmarks.md §348): Gemma 4 12B q8_0 329 → 262 ms
   (12-14 ms of it the conversion), f16 354 → 271, Llama-3.1-8B q8_0 240 → 133, f16 214 → 134, Qwen3-0.6B Q8_0 240 → 69-208 (noisy), f16
   323 → 123-197. `SHARPLIGHT_ATTN_FM_TM_KVDEV=0` stages every cache again, `SHARPLIGHT_ATTN_FM_TM_KVCONV=0` stages quantized ones.
+- **`fm`'s split score product (#1217).** Where K comes from device memory, the score product's reduction is split over the SIMD-groups
+  (`FMT_QKS`): each slice of 4 (or 2) SIMD-groups multiplies its share of the head dimensions on its own and the softmax sums the partial
+  scores; before, every output fragment ran the whole reduction in sequence. 2 slices, 4 for 32-key tiles above head size 256, where the
+  partial scores fit the 32 KiB of threadgroup memory; above head size 256 the tile grows to 64 keys, and P·V over 512 columns runs as two
+  256-column products. Apple M6, profiled attention of a pp2048 (q8_0 cache, benchmarks/1217.md): Gemma 4 12B 232 → 158 ms (head-size-512
+  layers 14.0 → 6.4 ms, 256: 2.70 → 2.50), Gemma 4 E4B 47 → 32 ms, Llama-3.1-8B 134 → 126 ms. `SHARPLIGHT_ATTN_FM_TM_QKS=n` sets the
+  slices (1 = one product).
 - **Registration.** `services.AddMetalProvider(o => ...)`; `AddSharplightProviders()` registers Metal, Vulkan, CPU in that order,
   so discovery, the CLI and Studio prefer Metal on Apple silicon; MoltenVK is the fallback only where an app bundles it (#661). Off macOS, or without a
   suitable GPU, the provider reports itself unavailable. Studio lists both devices of the same GPU but splits a model only over

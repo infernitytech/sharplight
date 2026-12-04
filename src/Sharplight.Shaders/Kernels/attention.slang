@@ -1856,6 +1856,25 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #define FM_KOFF 0
 #define FM_VOFF 0
 #endif
+#ifndef FM_SLOT_ROWS
+#define FM_SLOT_ROWS 0
+#endif
+// FMT_KVCONV, MULTI_SEQ (#1218): run u's rows sit in region fmt_conv_slot(u) of the f16 copy (FM_SLOT_ROWS key rows each): the number of
+// runs before it that are converted too, i.e. have at least FMT_CONV_MIN rows (the mixed form's MIX_RUN, else any). The lowering converts
+// only steps whose converted runs fit the copy's regions (GraphLowerer.Frag8KvRuns).
+#if MIX_RUN > 0
+#define FMT_CONV_MIN MIX_RUN
+#else
+#define FMT_CONV_MIN 1
+#endif
+#if MULTI_SEQ
+uint fmt_conv_slot(int* runs, uint u)
+{
+    uint slot = 0;
+    for (uint v = 0; v < u; v++) slot += uint(runs[v * 4 + 2]) >= FMT_CONV_MIN ? 1u : 0u;
+    return slot;
+}
+#endif
 #if !FM_TQD
 groupshared half fmQ[FM_BQ][FM_QS];
 #endif
@@ -1868,7 +1887,8 @@ groupshared half fmQ[FM_BQ][FM_QS];
 #if FMT_KVDEV
 #define FMT_KVR 1                              // only carries KS to the helpers: K and V are read from the cache
 #if FMT_KVCONV
-// A quantized cache: the sequence's rows converted to f16 by fm_kv16 into the scratch at FM_KOFF / FM_VOFF halves, [key position, HKV, D / VRS].
+// A quantized cache (or a paged f16 cache whose blocks don't hold a whole tile, #1218): the sequence's rows converted to f16 by fm_kv16 into
+// the scratch at FM_KOFF / FM_VOFF halves, [run region, key position, HKV, D / VRS].
 #define FMT_KPTR(row) ((half*)p.part + FM_KOFF + (row) * D)
 #define FMT_VPTR(row) ((half*)p.part + FM_VOFF + (row) * VRS)
 #else
@@ -1879,7 +1899,17 @@ groupshared half fmQ[FM_BQ][FM_QS];
 #define FMT_KVR FM_BK
 #endif
 groupshared half fmKV[FMT_KVR][FM_KS];
-groupshared float fmS[FM_BQ][FM_SS];
+// #1217: FMT_QKS > 1 (K from device memory, staged queries or their f16 copy; GraphLowerer.Frag8WithScoreSlices) splits the score product's
+// reduction into slices over the SIMD-groups: slice g (FM_NSG / FMT_QKS SIMD-groups, its own matmul2d) multiplies dimensions
+// [g·D / FMT_QKS, (g + 1)·D / FMT_QKS) of the tile into fmS rows g·BQ .., and the softmax sums the partial scores. As one product of all 8
+// SIMD-groups each output fragment ran the whole reduction in sequence (head size 512: 8.3 of a layer's 13.9 ms, Gemma 4 12B pp2048).
+#ifndef FMT_QKS
+#define FMT_QKS 1
+#endif
+#if FMT_QKS > 1 && (FM_TQD == 1 || !FMT_KVDEV || D % (FMT_QKS * 16) != 0 || FM_NSG % FMT_QKS != 0)
+#error fm FMT_QKS: the split score product needs K from device memory, staged or f16-copied queries and D a multiple of 16 slices
+#endif
+groupshared float fmS[FMT_QKS * FM_BQ][FM_SS];
 groupshared half fmP[FM_BQ][FM_PS];
 groupshared float fmR[FM_NSG][FMT_RPS];     // row factors, row r = sg * FMT_RPS + i at [sg][i]
 
@@ -1974,6 +2004,39 @@ static inline void sl_fmt_qk_dd(device half* q, int qstride, int rows, device ha
     mm.run(tq, tk, c);
     c.store(ts);
 }
+// FMT_QKS: slice g = sg / (NSG / QKS) of s = q · k^T, dimensions [g·d / QKS, (g + 1)·d / QKS), by NSG / QKS SIMD-groups into rows g·BQ .. of s
+// (SR = QKS·BQ rows, BQ = NSG·RPS)
+template <size_t SR, size_t SS, size_t NSG, size_t RPS>
+static inline void sl_fmt_qk_split(device half* q, int qstride, int rows, device half* k, int kstride, int keys,
+    threadgroup metal::array<metal::array<float, SS>, SR>& s, threadgroup metal::array<metal::array<float, RPS>, NSG>& r, int d, int sg)
+{
+    constexpr int BQ = int(NSG * RPS), QKS = int(SR) / BQ, G = int(NSG) / QKS;
+    mpp::tensor_ops::matmul2d<mpp::tensor_ops::matmul2d_descriptor(BQ, SS, static_cast<int>(metal::dynamic_extent), false, true, false,
+        mpp::tensor_ops::matmul2d_descriptor::mode::multiply), metal::execution_simdgroups<G>> mm;
+    int g = sg / G, dl = d / QKS, d0 = g * dl;
+    auto tq = metal::tensor(q + d0, metal::dextents<int32_t, 2>(dl, rows), metal::array<int, 2>({1, qstride}));
+    auto tk = metal::tensor(k + d0, metal::dextents<int32_t, 2>(dl, keys), metal::array<int, 2>({1, kstride}));
+    auto ts = sl_fmt::TF(&s[g * BQ][0], metal::dextents<int32_t, 2>(SS, BQ), metal::array<int, 2>({1, int(SS)}));
+    auto c = mm.template get_destination_cooperative_tensor<decltype(tq), decltype(tk), float>();
+    mm.run(tq, tk, c);
+    c.store(ts);
+}
+// FMT_QKS with staged queries: as sl_fmt_qk_split, q from threadgroup memory
+template <size_t BQ, size_t QS, size_t SR, size_t SS, size_t NSG, size_t RPS>
+static inline void sl_fmt_qk_split_tq(threadgroup metal::array<metal::array<half, QS>, BQ>& q, device half* k, int kstride, int keys,
+    threadgroup metal::array<metal::array<float, SS>, SR>& s, threadgroup metal::array<metal::array<float, RPS>, NSG>& r, int d, int sg)
+{
+    constexpr int QKS = int(SR / BQ), G = int(NSG) / QKS;
+    mpp::tensor_ops::matmul2d<mpp::tensor_ops::matmul2d_descriptor(BQ, SS, static_cast<int>(metal::dynamic_extent), false, true, false,
+        mpp::tensor_ops::matmul2d_descriptor::mode::multiply), metal::execution_simdgroups<G>> mm;
+    int g = sg / G, dl = d / QKS, d0 = g * dl;
+    auto tq = sl_fmt::TH(&q[0][d0], metal::dextents<int32_t, 2>(dl, BQ), metal::array<int, 2>({1, int(QS)}));
+    auto tk = metal::tensor(k + d0, metal::dextents<int32_t, 2>(dl, keys), metal::array<int, 2>({1, kstride}));
+    auto ts = sl_fmt::TF(&s[g * BQ][0], metal::dextents<int32_t, 2>(SS, BQ), metal::array<int, 2>({1, int(SS)}));
+    auto c = mm.template get_destination_cooperative_tensor<decltype(tq), decltype(tk), float>();
+    mm.run(tq, tk, c);
+    c.store(ts);
+}
 // #913: the output cooperative tensor's capacity is a runtime intrinsic (not constexpr, so no static_assert), and FMT_CAP was measured on the
 // M6 only. Elements past CAP are not carried between tiles: should a chip report more, they get NaN instead of stale registers, so the
 // valid ones among them reach the output as NaN (sampling then throws InvalidLogitsException) instead of a silently wrong attention. On
@@ -1983,20 +2046,33 @@ static inline void sl_fmt_cap_guard(thread C& c)
 {
     for (int i = int(CAP); i < int(c.get_capacity()); i++) c[i] = NAN;
 }
-// FMT_KVDEV: acc = diag(r) acc + p · v with the V tile read as f16 from the cache (dv columns, keys rows vstride apart); kv only carries KS
+// FMT_KVDEV: acc = diag(r) acc + p · v with the V tile read as f16 from the cache (dv columns, keys rows vstride apart); kv only carries KS.
+// #1217: products over more than 256 columns (head size 512) run in halves (sl_fmt_halves), each its own matmul2d of N / 2 columns whose
+// destination holds half the accumulators, acc[h * CAP / 2 ..].
+template <int N>
+constexpr int sl_fmt_halves() { return N > 256 && N % 128 == 0 ? 2 : 1; }
 template <size_t BQ, size_t PS, size_t KR, size_t KS, size_t NSG, size_t RPS, size_t CAP>
 static inline void sl_fmt_pv_vd(threadgroup metal::array<metal::array<half, PS>, BQ>& p, device half* v, int vstride, int keys, int dv,
     threadgroup metal::array<metal::array<half, KS>, KR>& kv, threadgroup metal::array<metal::array<float, RPS>, NSG>& r, thread metal::array<float, CAP>& acc)
 {
-    sl_fmt::pv_op<BQ, KS - 8, PS, NSG> mm;
+    constexpr int H = sl_fmt_halves<int(KS) - 8>(), NC = (int(KS) - 8) / H, CH = int(CAP) / H;
+    sl_fmt::pv_op<BQ, NC, PS, NSG> mm;
     auto tp = sl_fmt::TH(&p[0][0], metal::dextents<int32_t, 2>(PS, BQ), metal::array<int, 2>({1, int(PS)}));
-    auto tv = metal::tensor(v, metal::dextents<int32_t, 2>(dv, keys), metal::array<int, 2>({1, vstride}));
-    auto c = mm.template get_destination_cooperative_tensor<decltype(tp), decltype(tv), float>();
-    int n = metal::min(int(CAP), int(c.get_capacity()));
-    for (int i = 0; i < n; i++) c[i] = c.is_valid_element(i) ? acc[i] * (&r[0][0])[c.get_multidimensional_index(i)[1]] : 0.0f;
-    sl_fmt_cap_guard<CAP>(c);
-    mm.run(tp, tv, c);
-    for (int i = 0; i < n; i++) acc[i] = c[i];
+    for (int h = 0; h < H; h++)
+    {
+        int cols = metal::min(NC, dv - h * NC);
+        if (cols <= 0)
+        {
+            break;
+        }
+        auto tv = metal::tensor(v + h * NC, metal::dextents<int32_t, 2>(cols, keys), metal::array<int, 2>({1, vstride}));
+        auto c = mm.template get_destination_cooperative_tensor<decltype(tp), decltype(tv), float>();
+        int n = metal::min(CH, int(c.get_capacity()));
+        for (int i = 0; i < n; i++) c[i] = c.is_valid_element(i) ? acc[h * CH + i] * (&r[0][0])[c.get_multidimensional_index(i)[1]] : 0.0f;
+        sl_fmt_cap_guard<CH>(c);
+        mm.run(tp, tv, c);
+        for (int i = 0; i < n; i++) acc[h * CH + i] = c[i];
+    }
 }
 // acc = diag(r) acc + p · v
 template <size_t BQ, size_t PS, size_t BK, size_t KS, size_t NSG, size_t RPS, size_t CAP>
@@ -2013,18 +2089,27 @@ static inline void sl_fmt_pv(threadgroup metal::array<metal::array<half, PS>, BQ
     mm.run(tp, tv, c);
     for (int i = 0; i < n; i++) acc[i] = c[i];
 }
-// o[row * stride + col] = acc * r[row] for row < rows, col < cols
+// o[row * stride + col] = acc * r[row] for row < rows, col < cols; with FMT_KVDEV (v a single row) in sl_fmt_pv_vd's halves
 template <size_t BQ, size_t PS, size_t BK, size_t KS, size_t NSG, size_t RPS, size_t CAP>
 static inline void sl_fmt_store(threadgroup metal::array<metal::array<half, PS>, BQ>& p, threadgroup metal::array<metal::array<half, KS>, BK>& v,
     threadgroup metal::array<metal::array<float, RPS>, NSG>& r, thread metal::array<float, CAP>& acc, device float* o, int rows, int cols, int stride)
 {
-    sl_fmt::pv_op<BQ, KS - 8, PS, NSG> mm;   // PS = the key tile (v has a single row with FMT_KVDEV)
-    auto c = mm.template get_destination_cooperative_tensor<sl_fmt::TH, sl_fmt::TH, float>();
-    int n = metal::min(int(CAP), int(c.get_capacity()));
-    for (int i = 0; i < n; i++) c[i] = c.is_valid_element(i) ? acc[i] * (&r[0][0])[c.get_multidimensional_index(i)[1]] : 0.0f;
-    sl_fmt_cap_guard<CAP>(c);
-    auto to = metal::tensor(o, metal::dextents<int32_t, 2>(cols, rows), metal::array<int, 2>({1, stride}));
-    c.store(to);
+    constexpr int H = BK == 1 ? sl_fmt_halves<int(KS) - 8>() : 1, NC = (int(KS) - 8) / H, CH = int(CAP) / H;
+    sl_fmt::pv_op<BQ, NC, PS, NSG> mm;   // PS = the key tile
+    for (int h = 0; h < H; h++)
+    {
+        int hc = metal::min(NC, cols - h * NC);
+        if (hc <= 0)
+        {
+            break;
+        }
+        auto c = mm.template get_destination_cooperative_tensor<sl_fmt::TH, sl_fmt::TH, float>();
+        int n = metal::min(CH, int(c.get_capacity()));
+        for (int i = 0; i < n; i++) c[i] = c.is_valid_element(i) ? acc[h * CH + i] * (&r[0][0])[c.get_multidimensional_index(i)[1]] : 0.0f;
+        sl_fmt_cap_guard<CH>(c);
+        auto to = metal::tensor(o + h * NC, metal::dextents<int32_t, 2>(hc, rows), metal::array<int, 2>({1, stride}));
+        c.store(to);
+    }
 }
 )"
 
@@ -2053,6 +2138,16 @@ void fmt_qk_dd(half* q, int qstride, int rows, half* k, int kstride, int keys, _
                __constref groupshared float[FMT_RPS][FM_NSG] r, int d)
 {
     __target_switch { case metal: __requirePrelude(FMT_PRELUDE); __intrinsic_asm "sl_fmt_qk_dd($0, $1, $2, $3, $4, $5, *($6), *($7), $8)"; }
+}
+void fmt_qk_split(half* q, int qstride, int rows, half* k, int kstride, int keys, __constref groupshared float[FM_SS][FMT_QKS * FM_BQ] s,
+                  __constref groupshared float[FMT_RPS][FM_NSG] r, int d, uint sg)
+{
+    __target_switch { case metal: __requirePrelude(FMT_PRELUDE); __intrinsic_asm "sl_fmt_qk_split($0, $1, $2, $3, $4, $5, *($6), *($7), $8, int($9))"; }
+}
+void fmt_qk_split_tq(__constref groupshared half[FM_QS][FM_BQ] q, half* k, int kstride, int keys, __constref groupshared float[FM_SS][FMT_QKS * FM_BQ] s,
+                     __constref groupshared float[FMT_RPS][FM_NSG] r, int d, uint sg)
+{
+    __target_switch { case metal: __requirePrelude(FMT_PRELUDE); __intrinsic_asm "sl_fmt_qk_split_tq(*($0), $1, $2, $3, *($4), *($5), $6, int($7))"; }
 }
 void fmt_pv_vd(__constref groupshared half[FM_PS][FM_BQ] pr, half* v, int vstride, int keys, int dv, __constref groupshared half[FM_KS][FMT_KVR] kv,
                __constref groupshared float[FMT_RPS][FM_NSG] r, inout float acc[FMT_CAP])
@@ -2125,9 +2220,10 @@ void fmt_stage(Kv8 regs[FMT_KVN], uint dimP, uint tid)
 
 #if FMT_KVCONV
 // FMT_KVCONV (#910): the rows a prompt pass of `fm` reads ([first window row, n_past + T)) of a quantized cache as f16 into the scratch
-// (p.part + FM_KOFF / FM_VOFF halves, [key position, HKV, D / VRS]), so `fm` multiplies them from device memory like an f16 cache's (as
-// llama.cpp's fa_tensor converts q8_0 caches in a pass of its own). MULTI_SEQ: the step's only run (the variant's condition), contiguous or
-// paged. FMT_CONV_GROUPS workgroups stride over the rows.
+// (p.part + FM_KOFF / FM_VOFF halves, [run region, key position, HKV, D / VRS]), so `fm` multiplies them from device memory like an f16
+// cache's (as llama.cpp's fa_tensor converts q8_0 caches in a pass of its own). MULTI_SEQ (contiguous or paged): run gid.y into its region
+// (fmt_conv_slot; runs of fewer than FMT_CONV_MIN rows convert nothing). Paged f16 caches whose blocks don't hold a whole tile are copied
+// the same way (#1218). FMT_CONV_GROUPS workgroups per run stride over its rows.
 #ifndef FMT_CONV_GROUPS
 #define FMT_CONV_GROUPS 512
 #endif
@@ -2139,13 +2235,22 @@ void fm_kv16(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     g_pages = p.pages;
 #endif
 #if MULTI_SEQ
-    uint nPast = uint(p.runs[3]);
-    uint L = nPast + uint(p.runs[2]);
-    uint64_t base = kv_base(uint(p.runs[0]));
+    uint u = gid.y;
+    int4 run = int4(p.runs[u * 4], p.runs[u * 4 + 1], p.runs[u * 4 + 2], p.runs[u * 4 + 3]);
+    if (uint(run.z) < FMT_CONV_MIN) return;
+    uint slot = fmt_conv_slot(p.runs, u);
+#ifdef FMT_CONV_RUNS
+    if (slot >= FMT_CONV_RUNS) return;   // the lowering's bound rules this out; never write past the copy
+#endif
+    uint nPast = uint(run.w);
+    uint L = nPast + uint(run.z);
+    uint64_t base = kv_base(uint(run.x));
+    uint64_t region = uint64_t(slot) * FM_SLOT_ROWS;
 #else
     uint nPast = p.rt[RT_N_PAST];
     uint L = nPast + p.T;
     uint64_t base = 0;
+    uint64_t region = 0;
 #endif
 #if WINDOW
     uint first = nPast + 1 > WINDOW ? (nPast + 1 - WINDOW) / FM_BK * FM_BK : 0;
@@ -2169,7 +2274,7 @@ void fm_kv16(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
         uint hk = gg / (w / 8), c = gg % (w / 8) * 8;
         float v[8];
         unpack_kv8(load_kv8(isV ? p.vc : p.kc, (kv_row(base, j) + hk) * w + c), v);
-        half* dst = (isV ? vs : ks) + (uint64_t(j) * HKV + hk) * w + c;
+        half* dst = (isV ? vs : ks) + ((region + j) * HKV + hk) * w + c;
         [ForceUnroll] for (uint e = 0; e < 8; e++) dst[e] = half(v[e]);
     }
 }
@@ -2191,7 +2296,9 @@ void fmt_softmax(uint j0, uint sg, uint lane, float qScale, uint rowOf[FMT_IT], 
         {
             uint col = cl + c * FMT_LPR;
             uint j = j0 + col;
-            s[c] = rowValid[it] && j < rowEnd[it] && j >= rowBeg[it] ? fmS[r][col] * qScale : -1e30;
+            float sc = fmS[r][col];
+            [ForceUnroll] for (uint g = 1; g < FMT_QKS; g++) sc += fmS[g * FM_BQ + r][col];
+            s[c] = rowValid[it] && j < rowEnd[it] && j >= rowBeg[it] ? sc * qScale : -1e30;
             mx = max(mx, s[c]);
         }
         [ForceUnroll] for (uint o = 1; o < FMT_LPR; o *= 2) mx = max(mx, WaveReadLaneAt(mx, lane ^ o));
@@ -2234,8 +2341,14 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     t0 = blk * FM_BQ; qT = uint(run.z); qRow0 = uint(run.y);
     uint nPast = uint(run.w);
     kvRow = kv_base(uint(run.x));
+#if FMT_KVCONV
+    uint64_t region = uint64_t(fmt_conv_slot(p.runs, u)) * FM_SLOT_ROWS;   // the run's region of the f16 copy (#1218)
+#endif
 #else
     uint nPast = p.rt[RT_N_PAST];
+#if FMT_KVCONV
+    uint64_t region = 0;
+#endif
 #endif
 
 #if FM_TQD == 2
@@ -2315,14 +2428,19 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     for (uint j0 = jFirst; j0 < L; j0 += FM_BK)
     {
 #if FMT_KVCONV
-        uint64_t row = uint64_t(j0) * HKV + hk;
+        uint64_t row = (region + j0) * HKV + hk;
 #else
         uint64_t row = kv_row(kvRow, j0) + hk;
 #endif
         int keys = int(min(uint(FM_BK), L - j0));
-#if FM_TQD == 2
+#if FMT_QKS > 1 && FM_TQD == 2
+        fmt_qk_split(qh + (uint64_t(qRow0 + t0) * HQ + h) * FM_DP, int(HQ * FM_DP), int(min(uint(FM_BQ), qT - t0)), FMT_KPTR(row), int(HKV * D), keys,
+                     fmS, fmR, int(D), sg);
+#elif FM_TQD == 2
         fmt_qk_dd(qh + (uint64_t(qRow0 + t0) * HQ + h) * FM_DP, int(HQ * FM_DP), int(min(uint(FM_BQ), qT - t0)), FMT_KPTR(row), int(HKV * D), keys,
                   fmS, fmR, int(D));
+#elif FMT_QKS > 1
+        fmt_qk_split_tq(fmQ, FMT_KPTR(row), int(HKV * D), keys, fmS, fmR, int(D), sg);
 #else
         fmt_qk_kd(fmQ, FMT_KPTR(row), int(HKV * D), keys, fmS, fmR, int(D));
 #endif
