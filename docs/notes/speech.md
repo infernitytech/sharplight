@@ -61,6 +61,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (`~/venvs/audioref` on fedora-blackwell) before calling it an engine bug. fedora-blackwell has nemotron-3.5-asr-streaming-0.6b, parakeet-tdt-0.6b-v3
   and wav2vec2-base-960h in `~/models/hf`; 9031898e6dc8 has those and parakeet-ctc-0.6b (catalog revisions, #1416), so the CPU rows of
   `FrameWindowingTests` run there.
+- parakeet-ultra (moondream) stores its encoder linears / convolutions in f16 (the other Parakeets are f32): on GPUs those matmuls read
+  f16-rounded activations at the default precision, 3e-4 - 1.3e-3 relative encoder error vs ~1e-6 for f32 checkpoints (#983). The parity test's
+  GPU bound for f16 checkpoints is 5e-3 (`HalfWeightModels`); `GpuEncoderMatchesTransformersAtFullPrecision` (`MatrixPrecision.Full`, ~5e-6) checks the graph.
+  fedora-ws has the checkpoint in `~/models/hf/parakeet-ultra` (and parakeet-ctc-0.6b, parakeet-tdt-0.6b-v3).
 
 - Live transcription (#948, model-support section 13 "Live transcription"): `ISpeechRecognizer.TranscribeLiveAsync` is a default interface method
   (`LiveTranscription` re-decodes with local agreement, `LiveTranscriptionState` holds the logic; call it through the interface type), overridden by

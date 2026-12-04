@@ -17,6 +17,9 @@ namespace Sharplight.Speech.Tests;
 /// </summary>
 public sealed class ParakeetParityTests
 {
+    // Checkpoints whose encoder weights are f16 (moondream/parakeet-ultra: linears, convolutions and bias_u / bias_v; the rest f32).
+    private static readonly string[] HalfWeightModels = ["parakeet-ultra"];
+
     /// <summary>The checkpoints, recordings and devices.</summary>
     public static TheoryData<string, string, string> Cases()
     {
@@ -72,12 +75,43 @@ public sealed class ParakeetParityTests
         Assert.True(error < 1e-3, $"graph log-mel max abs error {error:G3} (scale {scale:G3}) on {device}");
     }
 
-    /// <summary>The encoder output matches transformers' encoder (relative to its largest value).</summary>
+    /// <summary>The checkpoints with f16 weights and their recordings, on the GPU.</summary>
+    public static TheoryData<string, string> HalfWeightGpuCases()
+    {
+        var cases = new TheoryData<string, string>();
+        foreach (string model in HalfWeightModels)
+        {
+            cases.Add(model, SpeechEnvironment.JfkName);
+            cases.Add(model, SpeechEnvironment.LibriSpeechName);
+        }
+
+        return cases;
+    }
+
+    /// <summary>
+    /// The encoder output matches transformers' encoder (relative to its largest value): 1e-3 on the CPU and for f32 checkpoints. On the GPU,
+    /// matmuls on f16 weights read their activations rounded to f16 at the default <see cref="MatrixPrecision.Strict"/> (parakeet-ultra
+    /// stores its encoder linears and convolutions in f16), which moves its encoder by up to 1.26e-3 relative on NVIDIA Vulkan (RTX PRO 6000;
+    /// 3.3e-4 - 8.5e-4 on the RTX 4090, Vulkan and CUDA, #983), so their GPU bound is 5e-3 as GigaAM's;
+    /// <see cref="GpuEncoderMatchesTransformersAtFullPrecision"/> checks the graph itself tightly.
+    /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
     public void EncoderMatchesTransformers(string name, string clip, string device)
+        => CheckEncoder(name, clip, device, device != "cpu" && HalfWeightModels.Contains(name) ? 5e-3 : 1e-3, MatrixPrecision.Strict);
+
+    /// <summary>
+    /// With f32-accurate activations for the f16 weights (<see cref="MatrixPrecision.Full"/>), the GPU encoder of an f16 checkpoint matches
+    /// transformers as closely as the CPU's (3.6e-6 - 4.9e-6 relative on the RTX 4090, Vulkan and CUDA, #983).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(HalfWeightGpuCases))]
+    public void GpuEncoderMatchesTransformersAtFullPrecision(string name, string clip)
+        => CheckEncoder(name, clip, "vulkan", 1e-4, MatrixPrecision.Full);
+
+    private static void CheckEncoder(string name, string clip, string device, double tolerance, MatrixPrecision precision)
     {
-        using var model = Load(name, clip, device);
+        using var model = Load(name, clip, device, precision);
         using var fixture = SpeechEnvironment.Fixture($"{name}.json");
         var entry = fixture.RootElement.GetProperty(clip);
         var expected = entry.GetProperty("encoder");
@@ -94,8 +128,8 @@ public sealed class ParakeetParityTests
         var output = new float[expected.GetProperty("count").GetInt32()];
         encoder.GetOutput<float>(WellKnown.HiddenOutput, output);
         double error = SpeechEnvironment.MaxError(output, expected, out double scale);
-        TestContext.Current.TestOutputHelper?.WriteLine($"{name} {clip} {device}: encoder max abs error {error:G3} of max abs {scale:G3}");
-        Assert.True(error < 1e-3 * scale, $"encoder max abs error {error:G3} of max |value| {scale:G3} on {device}");
+        TestContext.Current.TestOutputHelper?.WriteLine($"{name} {clip} {device} ({precision}): encoder max abs error {error:G3} of max abs {scale:G3}");
+        Assert.True(error < tolerance * scale, $"encoder max abs error {error:G3} of max |value| {scale:G3} on {device} ({precision})");
     }
 
     /// <summary>Greedy decoding through the task client gives transformers' tokens and text.</summary>
@@ -155,11 +189,16 @@ public sealed class ParakeetParityTests
         return result;
     }
 
-    private static TaskModel Load(string name, string clip, string device)
+    private static TaskModel Load(string name, string clip, string device, MatrixPrecision precision = MatrixPrecision.Strict)
     {
         string path = SpeechEnvironment.HuggingFace(name);
         Skip(path, clip, device);
-        return TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }] });
+        return TaskModel.Load(TestHost.Loader, new TaskLoadOptions
+        {
+            ModelPath = path,
+            Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }],
+            MatrixPrecision = precision,
+        });
     }
 
     private static void Skip(string path, string clip, string device)
