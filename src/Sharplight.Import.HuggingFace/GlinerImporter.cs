@@ -1,5 +1,6 @@
 using Sharplight.Import.PyTorch;
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -85,103 +86,96 @@ public sealed class GlinerImporter(HuggingFaceImportOptions? options = null, Tor
 
         string? labelsEncoder = Text(g, "labels_encoder");
         using var labelsConfig = labelsEncoder is null ? null : LabelsConfig(g, dir, name, labelsEncoder);
-        var checkpoint = SafetensorsCheckpoint.OpenFiles(dir, [CheckpointFile(dir)!], torch);
-        try
+        using var scope = new ImporterScope();
+        var checkpoint = scope.Own(SafetensorsCheckpoint.OpenFiles(dir, [CheckpointFile(dir)!], torch));
+        var md = new Dictionary<string, object>(StringComparer.Ordinal)
         {
-            var md = new Dictionary<string, object>(StringComparer.Ordinal)
-            {
-                [CanonicalKeys.Architecture] = mapping.Architecture,
-                [CanonicalKeys.Name] = name,
-                [CanonicalKeys.SourceArchitecture] = "gliner",
-            };
-            foreach (var (k, v) in mapping.MapHyperParameters(config, options))
-            {
-                md[k] = v;
-            }
-
-            HfTokenizerTranslator.AddTo(md, tokenizerDir, config);
-            var backboneTensors = new Dictionary<string, SafetensorsTensor>(StringComparer.Ordinal);
-            var labelTensors = new Dictionary<string, SafetensorsTensor>(StringComparer.Ordinal);
-            var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
-            foreach (var (tensorName, tensor) in checkpoint.Tensors)
-            {
-                if (tensorName.StartsWith(BackbonePrefix, StringComparison.Ordinal))
-                {
-                    backboneTensors[tensorName[BackbonePrefix.Length..]] = tensor;
-                }
-                else if (labelsConfig is not null && tensorName.StartsWith(LabelsPrefix, StringComparison.Ordinal))
-                {
-                    labelTensors[tensorName[LabelsPrefix.Length..]] = tensor;
-                }
-                else if (labelsConfig is not null && tensorName.StartsWith("rnn.", StringComparison.Ordinal))
-                {
-                    // gliner builds the LSTM of a bi-encoder but never runs it (BaseBiEncoderModel, 0.2.16 to 0.2.30).
-                    continue;
-                }
-                else
-                {
-                    string canonical = HeadName(tensorName) ?? throw new NotSupportedException($"{name}: GLiNER tensor '{tensorName}' has no canonical mapping.");
-                    weights[canonical] = tensor.ToWeightInfo().As(canonical);
-                }
-            }
-
-            foreach (var (k, w) in mapping.MapWeights(config, backboneTensors, options))
-            {
-                weights[k] = w;
-            }
-
-            if (labelsConfig is not null)
-            {
-                AddLabelEncoder(md, weights, labelsConfig, labelTensors, name, options);
-            }
-
-            string mode = Text(g, "span_mode") ?? "markerV0";
-            if (mode == "token_level")
-            {
-                SplitScorerInput(weights, name);
-            }
-
-            string[] head = mode == "token_level"
-                ? ["gliner.scorer.token.weight", "gliner.scorer.label.weight", "gliner.scorer.in.pair.weight", "gliner.scorer.out.weight"]
-                : ["gliner.span.start.in.weight", "gliner.span.end.in.weight", "gliner.span.out.in.weight", "gliner.prompt.in.weight"];
-            foreach (string required in head)
-            {
-                if (!weights.ContainsKey(required))
-                {
-                    throw new NotSupportedException($"{name}: the GLiNER head has no '{required}'.");
-                }
-            }
-
-            int rows = (int)weights["token_embedding.weight"].Shape[0].Fixed;
-            var (entity, separator) = SpecialIds(g, md, rows);
-            md[CanonicalKeys.GlinerSpanMode] = mode;
-            md[CanonicalKeys.GlinerMaxWidth] = Int(g, "max_width") ?? 12;
-            md[CanonicalKeys.GlinerMaxWords] = Int(g, "max_len") ?? 384;
-            md[CanonicalKeys.GlinerEntityTokenId] = entity;
-            md[CanonicalKeys.GlinerSeparatorTokenId] = separator;
-            md[CanonicalKeys.GlinerEmbedEntityToken] = !g.TryGetProperty("embed_ent_token", out var embed) || embed.ValueKind != JsonValueKind.False;
-            md[CanonicalKeys.GlinerWordSplitter] = Text(g, "words_splitter_type") ?? "whitespace";
-            if (ByteLevelPrefixSpace(tokenizerDir))
-            {
-                md[CanonicalKeys.GlinerWordPrefixSpace] = true;
-            }
-
-            md[CanonicalKeys.EmbeddingPooling] = "cls";
-            return new ModelSource
-            {
-                Format = FormatName,
-                Architecture = mapping.Architecture,
-                Metadata = md,
-                Weights = weights,
-                OwnedResources = [checkpoint],
-                Path = path,
-            };
-        }
-        catch
+            [CanonicalKeys.Architecture] = mapping.Architecture,
+            [CanonicalKeys.Name] = name,
+            [CanonicalKeys.SourceArchitecture] = "gliner",
+        };
+        foreach (var (k, v) in mapping.MapHyperParameters(config, options))
         {
-            checkpoint.Dispose();
-            throw;
+            md[k] = v;
         }
+
+        HfTokenizerTranslator.AddTo(md, tokenizerDir, config);
+        var backboneTensors = new Dictionary<string, SafetensorsTensor>(StringComparer.Ordinal);
+        var labelTensors = new Dictionary<string, SafetensorsTensor>(StringComparer.Ordinal);
+        var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        foreach (var (tensorName, tensor) in checkpoint.Tensors)
+        {
+            if (tensorName.StartsWith(BackbonePrefix, StringComparison.Ordinal))
+            {
+                backboneTensors[tensorName[BackbonePrefix.Length..]] = tensor;
+            }
+            else if (labelsConfig is not null && tensorName.StartsWith(LabelsPrefix, StringComparison.Ordinal))
+            {
+                labelTensors[tensorName[LabelsPrefix.Length..]] = tensor;
+            }
+            else if (labelsConfig is not null && tensorName.StartsWith("rnn.", StringComparison.Ordinal))
+            {
+                // gliner builds the LSTM of a bi-encoder but never runs it (BaseBiEncoderModel, 0.2.16 to 0.2.30).
+                continue;
+            }
+            else
+            {
+                string canonical = HeadName(tensorName) ?? throw new NotSupportedException($"{name}: GLiNER tensor '{tensorName}' has no canonical mapping.");
+                weights[canonical] = tensor.ToWeightInfo().As(canonical);
+            }
+        }
+
+        foreach (var (k, w) in mapping.MapWeights(config, backboneTensors, options))
+        {
+            weights[k] = w;
+        }
+
+        if (labelsConfig is not null)
+        {
+            AddLabelEncoder(md, weights, labelsConfig, labelTensors, name, options);
+        }
+
+        string mode = Text(g, "span_mode") ?? "markerV0";
+        if (mode == "token_level")
+        {
+            SplitScorerInput(weights, name);
+        }
+
+        string[] head = mode == "token_level"
+            ? ["gliner.scorer.token.weight", "gliner.scorer.label.weight", "gliner.scorer.in.pair.weight", "gliner.scorer.out.weight"]
+            : ["gliner.span.start.in.weight", "gliner.span.end.in.weight", "gliner.span.out.in.weight", "gliner.prompt.in.weight"];
+        foreach (string required in head)
+        {
+            if (!weights.ContainsKey(required))
+            {
+                throw new NotSupportedException($"{name}: the GLiNER head has no '{required}'.");
+            }
+        }
+
+        int rows = (int)weights["token_embedding.weight"].Shape[0].Fixed;
+        var (entity, separator) = SpecialIds(g, md, rows);
+        md[CanonicalKeys.GlinerSpanMode] = mode;
+        md[CanonicalKeys.GlinerMaxWidth] = Int(g, "max_width") ?? 12;
+        md[CanonicalKeys.GlinerMaxWords] = Int(g, "max_len") ?? 384;
+        md[CanonicalKeys.GlinerEntityTokenId] = entity;
+        md[CanonicalKeys.GlinerSeparatorTokenId] = separator;
+        md[CanonicalKeys.GlinerEmbedEntityToken] = !g.TryGetProperty("embed_ent_token", out var embed) || embed.ValueKind != JsonValueKind.False;
+        md[CanonicalKeys.GlinerWordSplitter] = Text(g, "words_splitter_type") ?? "whitespace";
+        if (ByteLevelPrefixSpace(tokenizerDir))
+        {
+            md[CanonicalKeys.GlinerWordPrefixSpace] = true;
+        }
+
+        md[CanonicalKeys.EmbeddingPooling] = "cls";
+        return new ModelSource
+        {
+            Format = FormatName,
+            Architecture = mapping.Architecture,
+            Metadata = md,
+            Weights = weights,
+            OwnedResources = scope.Complete(),
+            Path = path,
+        };
     }
 
     // gliner_config.json keys the head supports; the package's defaults where a key is missing (GLiNERConfig).

@@ -6,6 +6,7 @@
     <ProjectReference Include="../Sharplight.Core/Sharplight.Core.csproj" />
     <ProjectReference Include="../Sharplight.Import.PyTorch/Sharplight.Import.PyTorch.csproj" />
     <ProjectReference Include="../Sharplight.Import.HuggingFace/Sharplight.Import.HuggingFace.csproj" />
+    <ProjectReference Include="../Sharplight.Import.Safetensors/Sharplight.Import.Safetensors.csproj" />
     <ProjectReference Include="../Sharplight.Import.Onnx/Sharplight.Import.Onnx.csproj" />
     <!-- MiniCpmoToken2WavCloningImporter opens the token2wav GGUF set through MiniCpmoToken2WavImporter and adds the ONNX encoders (#994). -->
     <ProjectReference Include="../Sharplight.Import.Gguf/Sharplight.Import.Gguf.csproj" />

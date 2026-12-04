@@ -71,6 +71,10 @@ public sealed class ModelSource
     /// <summary>Looks up a weight by canonical name; <see langword="null"/> when the model has none.</summary>
     public WeightInfo? Weight(string name) => Weights.TryGetValue(name, out var w) ? w : null;
 
+    /// <summary>The model name importers give a folder or file: its last path component (a trailing separator ignored).</summary>
+    /// <param name="path">The folder or file.</param>
+    internal static string NameFromPath(string path) => System.IO.Path.GetFileName(path.TrimEnd(System.IO.Path.DirectorySeparatorChar));
+
     /// <summary>Releases <see cref="OwnedResources"/> (used when a load fails before a definition takes ownership).</summary>
     internal void DisposeResources()
     {

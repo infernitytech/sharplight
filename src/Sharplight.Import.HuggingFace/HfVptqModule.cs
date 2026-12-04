@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Text.Json;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 
@@ -39,12 +40,8 @@ internal sealed unsafe class HfVptqModule
         _name = module + ".weight";
         _centroids = tensors[module + ".centroids.weight"];
         _indices = tensors[module + ".indices"];
-        _type = _centroids.DType switch
-        {
-            "F16" => DataType.F16,
-            "BF16" => DataType.BF16,
-            _ => throw new NotSupportedException($"{_name}: VPTQ centroids of dtype {_centroids.DType} are not supported (F16 or BF16)."),
-        };
+        _type = _centroids.Type is { } centroidType && (centroidType == DataType.F16 || centroidType == DataType.BF16) ? centroidType
+            : throw new NotSupportedException($"{_name}: VPTQ centroids of dtype {_centroids.DType} are not supported (F16 or BF16).");
         _rows = HfPackedBits.Int(layer, "out_features", 0);
         _columns = HfPackedBits.Int(layer, "in_features", 0);
         _codebooks = HfPackedBits.Int(layer, "group_num", 1);

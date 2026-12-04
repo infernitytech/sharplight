@@ -1,4 +1,5 @@
 using Sharplight.Import.Gguf;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Vision;
 
@@ -105,7 +106,7 @@ internal static class DiffusionCompanions
     /// <summary>Whether a VAE file carries FLUX.2's batch-norm statistics.</summary>
     private static bool HasBatchNorm(string file)
     {
-        using var safetensors = Sharplight.Import.HuggingFace.SafetensorsFile.Open(file);
+        using var safetensors = SafetensorsFile.Open(file);
         return safetensors.Tensors.ContainsKey("bn.running_mean");
     }
 
@@ -226,7 +227,7 @@ internal static class DiffusionCompanions
     /// <summary>The hidden width of a CLIP text encoder file (768: CLIP-L, 1280: OpenCLIP bigG).</summary>
     private static long ClipWidth(string file)
     {
-        using var safetensors = Sharplight.Import.HuggingFace.SafetensorsFile.Open(file);
+        using var safetensors = SafetensorsFile.Open(file);
         return safetensors.Tensors.FirstOrDefault(t => t.Key.EndsWith("embeddings.token_embedding.weight", StringComparison.Ordinal)).Value?.Shape[1] ?? 0;
     }
 
@@ -271,7 +272,7 @@ internal static class DiffusionCompanions
 
     private static bool IsSixteenChannelVae(string file)
     {
-        using var safetensors = Sharplight.Import.HuggingFace.SafetensorsFile.Open(file);
+        using var safetensors = SafetensorsFile.Open(file);
         return safetensors.Tensors.TryGetValue("decoder.conv_in.weight", out var conv) && conv.Shape[1] == 16;
     }
 }

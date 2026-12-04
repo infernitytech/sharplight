@@ -1,5 +1,5 @@
 using Sharplight.Import.Gguf;
-using Sharplight.Import.HuggingFace;
+using Sharplight.Import.Safetensors;
 
 namespace Sharplight.Import.Diffusers;
 

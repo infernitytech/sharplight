@@ -26,9 +26,6 @@ internal sealed class SnacImporter : IModelImporter
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "snac";
 
-    private const string Gain = ".parametrizations.weight.original0";
-    private const string Direction = ".parametrizations.weight.original1";
-
     /// <inheritdoc/>
     public string Format => "snac";
 
@@ -63,40 +60,33 @@ internal sealed class SnacImporter : IModelImporter
     {
         using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(path, "config.json")));
         var config = document.RootElement.Clone();
-        var file = TorchCheckpointFile.Open(Path.Combine(path, "pytorch_model.bin"), _torch);
-        try
+        using var scope = new ImporterScope();
+        var file = scope.Own(TorchCheckpointFile.Open(Path.Combine(path, "pytorch_model.bin"), _torch));
+        string a = Architecture + ".";
+        var metadata = new Dictionary<string, object>(StringComparer.Ordinal)
         {
-            string a = Architecture + ".";
-            var metadata = new Dictionary<string, object>(StringComparer.Ordinal)
-            {
-                [CanonicalKeys.Architecture] = Architecture,
-                [CanonicalKeys.Name] = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)),
-                [a + "sample_rate"] = config.GetProperty("sampling_rate").GetInt32(),
-                [a + "decoder_dim"] = config.GetProperty("decoder_dim").GetInt32(),
-                [a + "decoder_rates"] = Longs(config, "decoder_rates"),
-                [a + "vq_strides"] = Longs(config, "vq_strides"),
-                [a + "codebook_size"] = config.GetProperty("codebook_size").GetInt32(),
-                [a + "codebook_dim"] = config.GetProperty("codebook_dim").GetInt32(),
-                [a + "latent_dim"] = config.TryGetProperty("latent_dim", out var latent) && latent.ValueKind == JsonValueKind.Number
-                    ? latent.GetInt32() : config.GetProperty("encoder_dim").GetInt32() * (1 << config.GetProperty("encoder_rates").GetArrayLength()),
-                [a + "noise"] = config.GetProperty("noise").GetBoolean(),
-                [a + "depthwise"] = config.GetProperty("depthwise").GetBoolean(),
-            };
-            return new ModelSource
-            {
-                Format = "snac",
-                Architecture = Architecture,
-                Metadata = metadata,
-                Weights = Weights(file),
-                OwnedResources = [file],
-                Path = path,
-            };
-        }
-        catch
+            [CanonicalKeys.Architecture] = Architecture,
+            [CanonicalKeys.Name] = ModelSource.NameFromPath(path),
+            [a + "sample_rate"] = config.GetProperty("sampling_rate").GetInt32(),
+            [a + "decoder_dim"] = config.GetProperty("decoder_dim").GetInt32(),
+            [a + "decoder_rates"] = Longs(config, "decoder_rates"),
+            [a + "vq_strides"] = Longs(config, "vq_strides"),
+            [a + "codebook_size"] = config.GetProperty("codebook_size").GetInt32(),
+            [a + "codebook_dim"] = config.GetProperty("codebook_dim").GetInt32(),
+            [a + "latent_dim"] = config.TryGetProperty("latent_dim", out var latent) && latent.ValueKind == JsonValueKind.Number
+                ? latent.GetInt32() : config.GetProperty("encoder_dim").GetInt32() * (1 << config.GetProperty("encoder_rates").GetArrayLength()),
+            [a + "noise"] = config.GetProperty("noise").GetBoolean(),
+            [a + "depthwise"] = config.GetProperty("depthwise").GetBoolean(),
+        };
+        return new ModelSource
         {
-            file.Dispose();
-            throw;
-        }
+            Format = "snac",
+            Architecture = Architecture,
+            Metadata = metadata,
+            Weights = Weights(file),
+            OwnedResources = scope.Complete(),
+            Path = path,
+        };
     }
 
     private static long[] Longs(JsonElement config, string name) => [.. config.GetProperty(name).EnumerateArray().Select(e => e.GetInt64())];
@@ -104,19 +94,18 @@ internal sealed class SnacImporter : IModelImporter
     private static Dictionary<string, WeightInfo> Weights(TorchCheckpointFile file)
     {
         var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
-        foreach (var (name, entry) in file.Tensors)
+        foreach (var (name, entry, direction) in WeightNormFolding.Pairs(file.Tensors))
         {
             if (name.StartsWith("encoder.", StringComparison.Ordinal))
             {
                 continue;
             }
 
-            if (name.EndsWith(Gain, StringComparison.Ordinal))
+            if (direction is not null)
             {
-                string stem = name[..^Gain.Length] + ".weight";
-                weights[stem] = TorchWeightNorm.Fold(file, stem, entry, file.Tensors[name[..^Gain.Length] + Direction]);
+                weights[name] = TorchWeightNorm.Fold(file, name, entry, direction);
             }
-            else if (!name.EndsWith(Direction, StringComparison.Ordinal))
+            else
             {
                 bool snake = name.EndsWith(".alpha", StringComparison.Ordinal);
                 weights[name] = TorchWeightNorm.View(file, name, entry, snake ? new Shape(entry.Shape[1]) : null);

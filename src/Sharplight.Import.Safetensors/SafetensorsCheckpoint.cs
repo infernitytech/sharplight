@@ -1,7 +1,7 @@
 using Sharplight.Import.PyTorch;
 using System.Text.Json;
 
-namespace Sharplight.Import.HuggingFace;
+namespace Sharplight.Import.Safetensors;
 
 /// <summary>
 /// All shards of a safetensors checkpoint. Shards are discovered via <c>model.safetensors.index.json</c>
@@ -94,7 +94,7 @@ internal sealed class SafetensorsCheckpoint : IDisposable
         {
             foreach (var shard in shards)
             {
-                var file = shard.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) ? SafetensorsFile.Open(shard) : SafetensorsFile.OpenTorch(shard, torch);
+                var file = SafetensorsFile.OpenAny(shard, torch);
                 checkpoint._files.Add(file);
                 foreach (var (name, tensor) in file.Tensors)
                 {

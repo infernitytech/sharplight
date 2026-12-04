@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Sharplight.Audio;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Import.PyTorch;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.Chatterbox;
@@ -39,9 +40,6 @@ internal sealed class ChatterboxImporter : IModelImporter
     /// <summary>The prefix of the built-in voice's attachments.</summary>
     public const string DefaultVoicePrefix = "voices/default/";
 
-    private const string Gain = ".parametrizations.weight.original0";
-    private const string Direction = ".parametrizations.weight.original1";
-
     // The release's T3 backbone (chatterbox models/t3/llama_configs.py, Llama_520M): T3 does not ship a config.json.
     private const string T3Config = """
         {
@@ -61,80 +59,59 @@ internal sealed class ChatterboxImporter : IModelImporter
     /// <inheritdoc/>
     public bool CanOpen(string path)
         => Directory.Exists(path) && File.Exists(Path.Combine(path, "t3_cfg.safetensors")) && File.Exists(Path.Combine(path, "s3gen.safetensors"))
-           && File.Exists(Path.Combine(path, "tokenizer.json"));
+           && HfTokenizerTranslator.HasTokenizer(path);
 
     /// <summary>Opens a Chatterbox checkpoint directory.</summary>
     /// <param name="path">The directory.</param>
     /// <exception cref="InvalidDataException">The directory is not a Chatterbox checkpoint.</exception>
     public ModelSource Open(string path)
     {
-        var owned = new List<IDisposable>();
-        try
+        using var scope = new ImporterScope();
+        var t3 = scope.Own(SafetensorsFile.Open(Path.Combine(path, "t3_cfg.safetensors")));
+        var s3gen = scope.Own(SafetensorsFile.Open(Path.Combine(path, "s3gen.safetensors")));
+        var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        var metadata = new Dictionary<string, object>(StringComparer.Ordinal);
+        using (var config = HfConfig.Parse(T3Config, path))
         {
-            var t3 = SafetensorsFile.Open(Path.Combine(path, "t3_cfg.safetensors"));
-            owned.Add(t3);
-            var s3gen = SafetensorsFile.Open(Path.Combine(path, "s3gen.safetensors"));
-            owned.Add(s3gen);
-            var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
-            var metadata = new Dictionary<string, object>(StringComparer.Ordinal);
-            using (var config = HfConfig.Parse(T3Config, path))
-            {
-                MapT3(t3, config, weights, metadata);
-            }
-
-            // The text tokenizer is a plain tokenizer.json; its vocabulary is not padded to T3's speech vocabulary.
-            using (var tokenizerConfig = HfConfig.Parse("{}", path))
-            {
-                HfTokenizerTranslator.AddTo(metadata, path, tokenizerConfig);
-            }
-
-            MapFolded(s3gen, "s3gen.", weights);
-            string ve = Path.Combine(path, "ve.safetensors");
-            if (File.Exists(ve))
-            {
-                var voiceEncoder = SafetensorsFile.Open(ve);
-                owned.Add(voiceEncoder);
-                MapFolded(voiceEncoder, "ve.", weights);
-            }
-
-            var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
-            string conds = Path.Combine(path, "conds.pt");
-            if (File.Exists(conds))
-            {
-                var voiceOptions = TorchCheckpointOptions.CopyOf(_torch);
-                voiceOptions.AllowPermuted = true;
-                using var voice = TorchCheckpointFile.Open(conds, voiceOptions);
-                AddVoice(voice, attachments);
-            }
-
-            if (weights.ContainsKey("ve.proj.weight"))
-            {
-                AddCloningFilters(attachments);
-            }
-
-            metadata[CanonicalKeys.Architecture] = Architecture;
-            metadata[CanonicalKeys.Name] = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar));
-            AddHyperParameters(metadata);
-            return new ModelSource
-            {
-                Format = "chatterbox",
-                Architecture = Architecture,
-                Metadata = metadata,
-                Weights = weights,
-                Attachments = attachments,
-                OwnedResources = owned,
-                Path = path,
-            };
+            MapT3(t3, config, weights, metadata);
         }
-        catch
+
+        // The text tokenizer is a plain tokenizer.json; its vocabulary is not padded to T3's speech vocabulary.
+        HfTokenizerTranslator.AddWithoutConfig(metadata, path);
+
+        MapFolded(s3gen, "s3gen.", weights);
+        string ve = Path.Combine(path, "ve.safetensors");
+        if (File.Exists(ve))
         {
-            foreach (var resource in owned)
-            {
-                resource.Dispose();
-            }
-
-            throw;
+            MapFolded(scope.Own(SafetensorsFile.Open(ve)), "ve.", weights);
         }
+
+        var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
+        string conds = Path.Combine(path, "conds.pt");
+        if (File.Exists(conds))
+        {
+            using var voice = TorchCheckpointFile.Open(conds, TorchCheckpointOptions.With(_torch, allowPermuted: true));
+            AddVoice(voice, attachments);
+        }
+
+        if (weights.ContainsKey("ve.proj.weight"))
+        {
+            AddCloningFilters(attachments);
+        }
+
+        metadata[CanonicalKeys.Architecture] = Architecture;
+        metadata[CanonicalKeys.Name] = ModelSource.NameFromPath(path);
+        AddHyperParameters(metadata);
+        return new ModelSource
+        {
+            Format = "chatterbox",
+            Architecture = Architecture,
+            Metadata = metadata,
+            Weights = weights,
+            Attachments = attachments,
+            OwnedResources = scope.Complete(),
+            Path = path,
+        };
     }
 
     // T3's Llama through the Hugging Face decoder mapping (renamed to its layout), everything else of T3 under its own name.
@@ -180,26 +157,7 @@ internal sealed class ChatterboxImporter : IModelImporter
 
     // Every tensor under the prefix, weight-normalized ones folded into a plain weight.
     private static void MapFolded(SafetensorsFile file, string prefix, Dictionary<string, WeightInfo> weights)
-    {
-        foreach (var (name, tensor) in file.Tensors)
-        {
-            if (name.EndsWith(Direction, StringComparison.Ordinal) || tensor.Type is null)
-            {
-                continue;
-            }
-
-            if (name.EndsWith(Gain, StringComparison.Ordinal))
-            {
-                string module = name[..^Gain.Length];
-                string canonical = prefix + module + ".weight";
-                var direction = file.Tensors[module + Direction].ToWeightInfo();
-                weights[canonical] = WeightNormFolding.Fold(tensor.ToWeightInfo(), direction, canonical);
-                continue;
-            }
-
-            weights[prefix + name] = tensor.ToWeightInfo().As(prefix + name);
-        }
-    }
+        => WeightNormFolding.AddFolded(file.Tensors, prefix, static t => t.Type is null ? null : t.ToWeightInfo(), weights);
 
     // conds.pt: { t3: { speaker_emb, cond_prompt_speech_tokens, emotion_adv }, gen: { prompt_token, prompt_feat, embedding, ... } }; prompt_feat is a
     // transposed view, read in storage order and put back into row-major [frames, 80].
@@ -212,24 +170,16 @@ internal sealed class ChatterboxImporter : IModelImporter
                 throw new InvalidDataException($"conds.pt has no '{tensorName}'.");
             }
 
-            var raw = new byte[entry.ByteLength];
-            new TorchTensorWeightSource(file, entry).Read(0, raw);
-            int count = (int)entry.Shape.Aggregate(1L, (a, d) => a * d);
-            var storage = new double[count];
-            for (int i = 0; i < count; i++)
+            byte[] logical = file.ReadLogical(entry);
+            double[] values = entry.DType switch
             {
-                storage[i] = entry.DType switch
-                {
-                    TorchDType.Float32 => BitConverter.ToSingle(raw, i * 4),
-                    TorchDType.Int64 => BitConverter.ToInt64(raw, i * 8),
-                    _ => throw new NotSupportedException($"conds.pt: '{tensorName}' has the unsupported type {entry.DType}."),
-                };
-            }
-
-            var logical = entry.Permutation is { } permutation ? TorchPermutation.ToLogical<double>(storage, entry.Shape, permutation) : storage;
+                TorchDType.Float32 => [.. MemoryMarshal.Cast<byte, float>(logical).ToArray().Select(v => (double)v)],
+                TorchDType.Int64 => [.. MemoryMarshal.Cast<byte, long>(logical).ToArray().Select(v => (double)v)],
+                _ => throw new NotSupportedException($"conds.pt: '{tensorName}' has the unsupported type {entry.DType}."),
+            };
             byte[] bytes = integer
-                ? MemoryMarshal.AsBytes(logical.Select(v => (int)v).ToArray().AsSpan()).ToArray()
-                : MemoryMarshal.AsBytes(logical.Select(v => (float)v).ToArray().AsSpan()).ToArray();
+                ? MemoryMarshal.AsBytes(values.Select(v => (int)v).ToArray().AsSpan()).ToArray()
+                : MemoryMarshal.AsBytes(values.Select(v => (float)v).ToArray().AsSpan()).ToArray();
             attachments[DefaultVoicePrefix + attachment] = new MemoryWeightSource(bytes);
         }
 

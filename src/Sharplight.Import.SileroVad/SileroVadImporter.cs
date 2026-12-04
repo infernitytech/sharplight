@@ -34,30 +34,7 @@ internal sealed class SileroVadImporter : IModelImporter
     public int Priority => 100;
 
     /// <inheritdoc/>
-    public bool CanOpen(string path)
-    {
-        if (!File.Exists(path) || !path.EndsWith(".onnx", StringComparison.OrdinalIgnoreCase) || new FileInfo(path).Length > 64 * 1024 * 1024)
-        {
-            return false;
-        }
-
-        try
-        {
-            var source = OnnxImporter.Open(path);
-            try
-            {
-                return source.Weights.ContainsKey(Basis) && source.Weights.ContainsKey("model.encoder.0.reparam_conv.weight");
-            }
-            finally
-            {
-                Dispose(source);
-            }
-        }
-        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException)
-        {
-            return false;
-        }
-    }
+    public bool CanOpen(string path) => OnnxProbe.TryProbe(path, 64 * 1024 * 1024, static source => source.Weights.ContainsKey(Basis) && source.Weights.ContainsKey("model.encoder.0.reparam_conv.weight"));
 
     /// <summary>Opens a Silero VAD ONNX file.</summary>
     /// <param name="path">The file.</param>
@@ -107,16 +84,8 @@ internal sealed class SileroVadImporter : IModelImporter
         }
         catch
         {
-            Dispose(onnx);
+            onnx.DisposeResources();
             throw;
-        }
-    }
-
-    private static void Dispose(ModelSource source)
-    {
-        foreach (var resource in source.OwnedResources)
-        {
-            resource.Dispose();
         }
     }
 }
