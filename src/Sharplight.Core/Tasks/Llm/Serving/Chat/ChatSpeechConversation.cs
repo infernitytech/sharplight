@@ -100,8 +100,10 @@ public sealed class ChatSpeechConversation : ISpeechConversation
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The input is gathered whole before the model answers (the reply starts when it ends). The answer's text comes with the first chunk (all of it, at the
-    /// input's end); the chunks' times continue from there.
+    /// The input is gathered whole before the model answers (the reply starts when it ends). The text and the audio are read at the same time (#1372): a voice
+    /// that speaks while the text is generated (Qwen2.5-Omni's talker) yields its first chunk before the text ends. Each chunk carries the words that arrived
+    /// since the previous one, timed at the chunk (words ahead of the first chunk come with it, at the input's end); words after the last chunk come in a final
+    /// update without audio. The chunks' times continue from the input's end. A failed answer throws its failure.
     /// </remarks>
     public async IAsyncEnumerable<SpeechConversationUpdate> RespondStreamingAsync(IAsyncEnumerable<AudioBuffer> input, SpeechConversationOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -121,33 +123,63 @@ public sealed class ChatSpeechConversation : ISpeechConversation
                 MaxTokens = MaxAnswerTokens,
                 Speech = answer,
             };
-            var run = service.Submit(request, cancellationToken);
+            // The text and the audio are read at the same time (#1372): a voice that speaks while the text is generated (Qwen2.5-Omni's talker since #1194)
+            // has chunks before the text ends, and they go out as they come. Each chunk carries the words that arrived since the previous one.
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var run = service.Submit(request, stop.Token);
             var start = recording.Duration;
-            var words = new List<SpeechConversationText>();
-            await foreach (var e in run.ReadAllAsync(cancellationToken).ConfigureAwait(false))
-            {
-                if (e.Text is { Length: > 0 } text)
-                {
-                    words.Add(new SpeechConversationText(text, start));
-                }
-                else if (e.Finish == FinishReason.Error)
-                {
-                    throw e.Failure ?? new InvalidOperationException("The model's answer failed.");
-                }
-            }
-
+            var pending = new List<string>();
+            var text = ReadTextAsync(run, pending, stop.Token);
             int rate = SampleRate;
             long produced = 0;
-            await foreach (var chunk in answer.ReadAudioAsync(cancellationToken).ConfigureAwait(false))
+            var audio = answer.ReadAudioAsync(stop.Token).GetAsyncEnumerator(stop.Token);
+            try
             {
-                var mono = chunk.ConvertTo(rate, 1);
-                yield return new SpeechConversationUpdate(mono, produced == 0 ? words : [], start + TimeSpan.FromSeconds((double)produced / rate));
-                produced += mono.FrameCount;
-            }
+                while (true)
+                {
+                    bool more;
+                    try
+                    {
+                        more = await audio.MoveNextAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        // A failed answer ends the audio with its failure: throw the answer's own (FinishReason.Error), else the voice's.
+                        await text.ConfigureAwait(false);
+                        throw;
+                    }
 
-            if (produced == 0 && words.Count > 0)
+                    if (!more)
+                    {
+                        break;
+                    }
+
+                    var mono = audio.Current.ConvertTo(rate, 1);
+                    var time = start + TimeSpan.FromSeconds((double)produced / rate);
+                    yield return new SpeechConversationUpdate(mono, Take(pending, time), time);
+                    produced += mono.FrameCount;
+                }
+
+                await text.ConfigureAwait(false);
+                var end = start + TimeSpan.FromSeconds((double)produced / rate);
+                var rest = Take(pending, end);
+                if (rest.Count > 0)
+                {
+                    yield return new SpeechConversationUpdate(new AudioBuffer(Array.Empty<float>(), rate), rest, end);
+                }
+            }
+            finally
             {
-                yield return new SpeechConversationUpdate(new AudioBuffer(Array.Empty<float>(), rate), words, start);
+                await stop.CancelAsync().ConfigureAwait(false);
+                await audio.DisposeAsync().ConfigureAwait(false);
+                try
+                {
+                    await text.ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // Already thrown above, or the turn was abandoned.
+                }
             }
         }
         finally
@@ -182,6 +214,36 @@ public sealed class ChatSpeechConversation : ISpeechConversation
         return Supports(service)
             ? service.Options.SpeechOutput!
             : throw new NotSupportedException($"The model '{service.ModelName}' cannot hold a spoken conversation: it needs audio input and a voice of its own.");
+    }
+
+    // Reads the answer's text into pending (under its lock); a failed answer throws its failure.
+    private static async Task ReadTextAsync(ChatRun run, List<string> pending, CancellationToken cancellationToken)
+    {
+        await foreach (var e in run.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (e.Text is { Length: > 0 } text)
+            {
+                lock (pending)
+                {
+                    pending.Add(text);
+                }
+            }
+            else if (e.Finish == FinishReason.Error)
+            {
+                throw e.Failure ?? new InvalidOperationException("The model's answer failed.");
+            }
+        }
+    }
+
+    // The words that arrived since the last update, at the update's time.
+    private static List<SpeechConversationText> Take(List<string> pending, TimeSpan time)
+    {
+        lock (pending)
+        {
+            var words = pending.Select(text => new SpeechConversationText(text, time)).ToList();
+            pending.Clear();
+            return words;
+        }
     }
 
     private static async Task<AudioBuffer> Gather(IAsyncEnumerable<AudioBuffer> input, CancellationToken cancellationToken)

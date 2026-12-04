@@ -129,6 +129,78 @@ public sealed class ChatSpeechConversationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Streaming_voice_yields_audio_before_the_text_ends()
+    {
+        // A voice that speaks while the text is generated (#1194, Qwen2.5-Omni's talker): its first chunk goes out before the answer's text ends (#1372).
+        var voice = new FakeChatSpeechOutput { StreamingChunk = 1 };
+        var decoder = new FakeBatchDecoder(1) { HiddenSize = Width, EmbeddingWidth = Width };
+        decoder.Script("hello");
+        var script = decoder.Next;
+        using var gate = new ManualResetEventSlim();
+        int held = 0;
+        decoder.Next = ctx =>
+        {
+            // The engine holds the answer after "hel" until the test has the first update.
+            if (Generated(ctx) >= 3 && !gate.IsSet)
+            {
+                Interlocked.Exchange(ref held, 1);
+                Assert.True(gate.Wait(TimeSpan.FromSeconds(30)), "The conversation yielded no audio while the text was generated.");
+            }
+
+            return script(ctx);
+        };
+        var tokenizer = new FakeTokenizer();
+        using var engine = new InferenceEngine(decoder, tokenizer);
+        var audio = new AudioPrompts(new FakeChatAudioEncoder(Width), tokenizer, ownsEncoder: true, FakeChatAudioEncoder.Layout);
+        var service = new ModelService(engine, ApiHost.Template, new ModelServiceOptions { ModelName = "omni-streaming", DefaultMaxTokens = 64, SpeechOutput = voice }, audio: audio);
+        using var conversation = new ChatSpeechConversation(service);
+
+        var updates = new List<SpeechConversationUpdate>();
+        await foreach (var update in conversation.RespondStreamingAsync(Input(), cancellationToken: Ct))
+        {
+            if (updates.Count == 0)
+            {
+                Assert.False(gate.IsSet);
+                Assert.Equal(1, Volatile.Read(ref held));   // the text is not complete yet
+                Assert.Equal(TimeSpan.FromSeconds(0.25), update.Time);
+                Assert.NotEmpty(update.Audio.Samples.ToArray());
+                Assert.All(update.Words, word => Assert.Equal(TimeSpan.FromSeconds(0.25), word.Time));
+                gate.Set();
+            }
+
+            updates.Add(update);
+        }
+
+        Assert.True(gate.IsSet);
+        Assert.Equal("hello", string.Concat(updates.SelectMany(u => u.Words).Select(w => w.Text)));
+        Assert.Equal(50, updates.Sum(u => u.Audio.FrameCount));
+        for (int i = 1; i < updates.Count; i++)
+        {
+            Assert.True(updates[i].Time >= updates[i - 1].Time);
+            Assert.All(updates[i].Words, word => Assert.Equal(updates[i].Time, word.Time));
+        }
+
+        static int Generated(IReadOnlyList<int> ctx)
+        {
+            for (int i = ctx.Count - 1; i >= 0; i--)
+            {
+                if (ctx[i] == FakeBatchDecoder.Marker)
+                {
+                    return ctx.Count - i - 1;
+                }
+            }
+
+            return 0;
+        }
+
+        static async IAsyncEnumerable<AudioBuffer> Input()
+        {
+            await Task.Yield();
+            yield return new AudioBuffer(new float[4000], 16000);
+        }
+    }
+
+    [Fact]
     public async Task Post_to_a_hosted_chat_model_returns_the_reply_after_the_input()
     {
         using var response = await PostAsync(("model", "omni"), ("voice", "warm"));

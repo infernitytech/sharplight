@@ -26,6 +26,12 @@ internal sealed record FeedBuildPlan
     /// <summary>The mix applied after conversion, or <see langword="null"/> for the source's own weights.</summary>
     public QuantizationMix? Quantize { get; init; }
 
+    /// <summary>
+    /// The note of the passed comparison of the <see cref="Quantize"/>d weights with the source (<see cref="FeedVariantDefinition.Verified"/>),
+    /// or <see langword="null"/> when they were not compared.
+    /// </summary>
+    public string? Verified { get; init; }
+
     /// <summary>Variant label.</summary>
     public required string Label { get; init; }
 

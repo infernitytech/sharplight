@@ -53,7 +53,13 @@ format: a **model** (`gemma4-e4b`, `qwen3.8-27b`, `whisper-large-v3-turbo`) is t
   manifest records the mix in `provenance.converter.options.quantize`; the variant's label and quantization are the mix name, its
   quality tier follows the mix (8 bit near-lossless, 5-6 bit high, 4 bit good, 3 bit reduced), its memory figures come from the
   package (the catalog's estimate is for the source), and its verification level is at most `partial`: the summary starts with
-  "Quantized by Sharplight to ..." and says that the quantized weights were not compared with the reference.
+  "Quantized by Sharplight to ..." and says that the quantized weights were not compared with the reference, until the variant's
+  `verified` note records a passed comparison ("Quality checks" below).
+- `verified` (with `quantize` only): the note of a passed quality check of the quantized weights against their source, e.g.
+  `"verified": "wikitext-2 test, 16 x 512 tokens: PPL 12.71 vs 12.52 (BF16), mean KL 0.031, top-1 92.4 %; llama.cpp b12774 Q4_K_M: PPL
+  12.73, KL 0.032."`. The manifest then keeps the source's verification level (`verified` when the catalog source is verified, otherwise
+  still `partial`) and its summary says "... compared with the source: <note>". Adding it changes only the manifest, so publishing it is a
+  PATCH version that reuses the package file.
 - Exactly one variant per model is `recommended`; `label`, `quality` and `qualityNote` override the derived values.
 - `feedtool build --model <model>` builds every variant of a model, `<model>:<variant>` (or the package id) one. Variants of one source
   are built one after the other: the converted source stays in the store until the last of them (`--keep-source`, which the
@@ -65,6 +71,31 @@ channels; installed copies keep working) with Gemma 4 E2B / E4B / 12B / 26B-A4B 
 3B / 8B / 14B, Whisper tiny / base / small (and their English-only models), large-v3, large-v3-turbo, Distil-Whisper large-v3.5, and
 Silero VAD (Whisper's dependency). Mistral Small 4, DeepSeek-V4.1-Flash and DeepSeek-V4.1 are not in it: their packages (240-510 GB)
 exceed the feed runner's disk, and DeepSeek-V4.1 is not public on the Hub.
+
+## Quality checks
+
+`tools/model-feed/quality/quality-check.py <model> --work <dir> --text wikitext2_test.txt [--llama <llama.cpp>] [--hf-python <python>]`
+(#1368) checks the variants Sharplight quantizes for one feed model: it builds them with `feedtool build --keep-source` (or takes
+packages from `--packages`, e.g. a `feedtool mirror`), uses the converted BF16 source as the reference and runs `bench/PplBench` on every
+package: perplexity on `--sequences` contexts of `--seq` tokens of the text (default 16 x 512, the second half of each scored, BOS first
+where the tokenizer adds one: llama-perplexity's scoring) and the KL divergence of the next-token distributions against the BF16 package
+(`PplBench --compare --seq --score-from`: mean, median, 99 %, top-1 agreement). With `--llama` it makes the same mixes with llama.cpp from
+the same checkpoint (`convert_hf_to_gguf.py --outtype bf16`, `llama-quantize`, `llama-perplexity --kl-divergence`); with `--hf-python`
+it compares the BF16 package with transformers (`tools/model-feed/quality/hf_logits.py`: the token ids of the text and the logits of
+the same rows). It prints a markdown table and writes `<work>/<model>.json`.
+
+A variant passes, and gets its `verified` note in `feed-models.json`, when
+
+- its PPL and mean KL agree with llama.cpp's for the same mix on the same checkpoint (PPL within 1 %, mean KL within 10 % or 0.002):
+  the requantizer is byte-identical to llama-quantize, so a larger gap is a conversion or quantization bug, not quantization noise;
+- the BF16 package agrees with transformers (identical token ids, top-1 agreement of at least 99 %, mean KL below 1e-3 against
+  transformers in float32, or 5e-3 in bfloat16), which is also what moves a catalog `bf16-safetensors` variant from `partial` to
+  `verified` (catalog `level`, then `tools/catalog/Sharplight.CatalogTool -- docs`).
+
+The note gives the text, the numbers and the llama.cpp build; the results go to `docs/benchmarks/<issue>.md`. Sharplight's tied
+embedding / output table is one table at the output head's type, where llama.cpp's converter writes a separate `output.weight` at
+that type plus a `token_embd` at the mix's base type: llama.cpp's file of a tied model is larger (two tables), and Sharplight's
+embedding lookup is a little closer to BF16 (Q6_K instead of Q4_K in Q4_K_M). The first check (Qwen3-0.6B, [benchmarks/1368.md](benchmarks/1368.md)) matched llama.cpp to the third digit.
 
 ## Package
 

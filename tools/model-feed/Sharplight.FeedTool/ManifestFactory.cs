@@ -115,7 +115,9 @@ internal static class ManifestFactory
 
     /// <summary>
     /// The verification of a feed variant: the catalog's for the source; a variant Sharplight re-quantized is at most partial, since its
-    /// own weights were not compared with the reference (the catalog's rule for variants whose files were not compared).
+    /// own weights were not compared with the reference (the catalog's rule for variants whose files were not compared), unless the feed
+    /// definition records a passed comparison (<see cref="FeedBuildPlan.Verified"/>): then it keeps the source's level and its summary
+    /// carries the comparison's note.
     /// </summary>
     /// <param name="plan">The feed variant.</param>
     /// <returns>The verification.</returns>
@@ -128,9 +130,16 @@ internal static class ManifestFactory
         var summary = variant.Verification is { Length: > 0 } note ? $"{note} Model: {entry.Verification.Summary}" : entry.Verification.Summary;
         if (plan.Quantize is { } mix)
         {
-            level = level == CatalogLevel.Verified ? CatalogLevel.Partial : level;
-            summary = $"Quantized by Sharplight to {mix.Name} (llama-quantize's rules, no importance matrix) from {variant.Repository} ({variant.Label}); "
-                + $"the quantized weights were not compared with the reference. Source: {summary}";
+            var quantized = $"Quantized by Sharplight to {mix.Name} (llama-quantize's rules, no importance matrix) from {variant.Repository} ({variant.Label})";
+            if (plan.Verified is { Length: > 0 } comparison)
+            {
+                summary = $"{quantized}; the quantized weights were compared with the source: {comparison} Source: {summary}";
+            }
+            else
+            {
+                level = level == CatalogLevel.Verified ? CatalogLevel.Partial : level;
+                summary = $"{quantized}; the quantized weights were not compared with the reference. Source: {summary}";
+            }
         }
 
         return new PackageVerification

@@ -22,6 +22,14 @@ internal sealed record FeedVariantDefinition
     /// </summary>
     public string? Quantize { get; init; }
 
+    /// <summary>
+    /// With <see cref="Quantize"/>: the note of a passed comparison of the quantized weights with their source (perplexity and KL divergence
+    /// of the next-token distributions against the unquantized package, llama.cpp's numbers for the same mix; docs/model-feed.md
+    /// "Quality checks"). The manifest then keeps the source's verification level instead of capping it at <c>partial</c> and puts the note
+    /// into its summary. <see langword="null"/>: not compared.
+    /// </summary>
+    public string? Verified { get; init; }
+
     /// <summary>The variant hosts offer first (exactly one per model).</summary>
     public bool Recommended { get; init; }
 

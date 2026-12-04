@@ -1504,7 +1504,13 @@ public sealed class MetalCodeTests
             const int Hidden = 512;
             var tg = new TG("metal-gemm");
             var x = tg.InF("x", TG.T, Hidden);
-            var widths = new (string Name, DataType Type, int N)[] { ("q4_0", DataType.Q4_0, 200), ("q4_k", DataType.Q4_K, 384), ("q8_0", DataType.Q8_0, 136), ("f16", DataType.F16, 256) };
+            // NVFP4 / NVFP4_GS (#1369): the tensor-op form stages their tiles 16 values at a time from packed halves (SG_W16), the
+            // simdgroup form through load8.
+            var widths = new (string Name, DataType Type, int N)[]
+            {
+                ("q4_0", DataType.Q4_0, 200), ("q4_k", DataType.Q4_K, 384), ("q8_0", DataType.Q8_0, 136), ("f16", DataType.F16, 256),
+                ("nvfp4", DataType.NVFP4, 200), ("nvfp4_gs", DataType.NVFP4_GS, 136),
+            };
             foreach (var (name, type, n) in widths)
             {
                 tg.B.Output(name, tg.B.MatMul(x, tg.RandW(name, type, 0.3f, n, Hidden)));

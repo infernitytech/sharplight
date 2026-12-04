@@ -1,11 +1,11 @@
 KV cache: f8e4m3_b32 (the checkpoint declares an FP8 KV cache; its static k / v scales are not used, the cache scales every 32 values). Set the KV cache type (e.g. --kv-type f16) to override.
-Graph optimization (sharplight-ir/1): decode 1327 -> 1327 nodes, decode_embeddings 1319 -> 1319 nodes, embed 1274 -> 1274 nodes, classify 1277 -> 1277 nodes [53 ms]
-Loaded gemma-4-E4B-it-NVFP4 (decoder, text-generation, components decoder): 666 tensors, 6.81 GB [703 ms]
-Compiling 183 / 183, 183 cached (Apple M6)
+Graph optimization (sharplight-ir/1): decode 1327 -> 1327 nodes, decode_embeddings 1319 -> 1319 nodes, embed 1274 -> 1274 nodes, classify 1277 -> 1277 nodes [34 ms]
+Loaded gemma-4-E4B-it-NVFP4 (decoder, text-generation, components decoder): 666 tensors, 6.81 GB [509 ms]
+Compiling 183 / 183, 175 cached (Apple M6)
 Uploading weights 6.81 / 6.81 GB (Apple M6)
-Compiled 'decode' in 25435 ms
+Compiled 'decode' in 16308 ms
 slot 0 Apple M6: 44 groups, 6.47 GiB weights+state
 1 segment(s): [0@0: 1328 nodes]
 Ready (decode)
 segment 0: 657 dispatches, 578 barriers per step (metal)
-device memory, slot 0 Apple M6: holds 7290 MiB of 9988 MiB (weights+state 6622 MiB, beyond 667 MiB; total 12124 MiB, budget 9988 MiB, used 7290 MiB (ours 7287 MiB), available 2698 MiB)
+device memory, slot 0 Apple M6: holds 7290 MiB of 9834 MiB (weights+state 6622 MiB, beyond 667 MiB; total 12124 MiB, budget 9834 MiB, used 7290 MiB (ours 7287 MiB), available 2544 MiB)

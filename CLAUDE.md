@@ -139,7 +139,8 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   and commit the doc with it; `docs --check` and Hub.Tests `CompatibleModelsTablesAreGeneratedFromTheCatalog` fail on a stale doc.
 - Official model feed (#1363): `tools/model-feed/feed-models.json` lists what is published (logical ids `<model>.<quantization>`,
   never a file format; sources are catalog variants of the publishers' own checkpoints, `"quantize"` re-quantizes them). Publishing
-  = a commit to main changing `tools/model-feed/publish-request.json` (`entries` / `unlist` / `promote`); docs/model-feed.md.
+  = a commit to main changing `tools/model-feed/publish-request.json` (`entries` / `unlist` / `promote`); docs/model-feed.md. A quantized
+  variant becomes `verified` only through a `"verified"` note after `tools/model-feed/quality/quality-check.py` passed (#1368).
 - This repository is mirrored PUBLICLY to github.com/infernitytech/sharplight — no secrets, tokens, personal data or
   internal hostnames in commits.
 - The enterprise server lives in the private sibling repository `sharplight-server` (same workspace); it consumes the

@@ -104,6 +104,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   #1317 (benchmarks §385): the rest of E4B's gap to llama.cpp was its graph (llama.cpp runs Gemma 4's 18 KV-shared layers on the output rows
   only), not the kernels: time llama.cpp's Metal graph per op with `bench/results/s1317/llama-metal-profile-ops.patch` before tuning a kernel
   against `test-backend-ops perf`. `GemmThroughputTests` with `SHARPLIGHT_MTL_PROFILE=1` prints each launch's GPU time.
+  Form 2 stages W through `sg_load_w`: `load8` (8 f32 values per item, converted one by one) except NVFP4 / NVFP4_GS (`SG_W16`, #1369:
+  `nvfp4_load16h`, a whole 16-value sub-block per item as packed halves, shared with gemm_cm2's `load16h`): E4B gate / up [2560→10240] at
+  2,048 rows 6.86 → 5.92 ms (f16 weights 5.87, Q4_K 6.26). The staging cost of `load8` shows here because the tensor operation is otherwise
+  near the f16 bound; a cheaper E2M1 bit decode inside `load16h` measured the same (the compiler already folds it).
   f32 weights under strict precision (#1318, benchmarks §404): `gemm_sg` form 2 with `GEMM_SPLIT` (`MatMulPlan.TensorOpsSplit`,
   `SHARPLIGHT_GEMM_SPLIT_TM=0` keeps the f32 SIMT GEMM) multiplies split_rows' hi / lo x rows against the host-split W parts as three
   `matmul2d` per K step (lo·hi, hi·lo, hi·hi) on the f32 accumulators; error against f64 at or below the SIMT GEMM's
