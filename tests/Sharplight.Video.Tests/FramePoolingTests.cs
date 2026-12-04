@@ -57,6 +57,70 @@ public sealed class FramePoolingTests
         }
     }
 
+    /// <summary>
+    /// A consumer that disposes each frame inside the loop (the documented pattern) while the decoder runs ahead on its own thread: repeated
+    /// frames must be copied before the original buffer is handed on (review of #1514: the copy used to read a frame the consumer had
+    /// already disposed). Covers a raised frame rate and repeated <see cref="VideoDecodeOptions.FrameIndices"/> picks.
+    /// </summary>
+    [Theory]
+    [InlineData("rate")]
+    [InlineData("picks")]
+    public async Task Frames_disposed_at_once_keep_repeats_intact(string mode)
+    {
+        if (!BundledFfmpeg.IsAvailable)
+        {
+            return;
+        }
+
+        string path = await EncodeAsync(TestClips.MovingGradient(64, 48, 10));
+        try
+        {
+            var options = mode == "rate"
+                ? new VideoDecodeOptions { FramesPerSecond = 40 }
+                : new VideoDecodeOptions { FrameIndices = [0, 0, 0, 1, 1] };
+            int expected = mode == "rate" ? 40 : 5;
+            for (int run = 0; run < 5; run++)
+            {
+                var pool = new CountingBufferPool();
+                var decoder = new FfmpegVideoDecoder(pool: pool);
+                var pixels = new List<byte[]>();
+                await foreach (VideoFrame frame in decoder.ReadFramesAsync(path, options, TestContext.Current.CancellationToken))
+                {
+                    using (frame)
+                    {
+                        Assert.Equal(pixels.Count, frame.Index);
+                        pixels.Add(frame.Data.ToArray());
+                    }
+                }
+
+                Assert.Equal(expected, pixels.Count);
+                if (mode == "rate")
+                {
+                    // The source runs at 10 fps: each frame fills four slots.
+                    for (int i = 0; i < pixels.Count; i++)
+                    {
+                        Assert.Equal(pixels[i - (i % 4)], pixels[i]);
+                    }
+
+                    Assert.NotEqual(pixels[3], pixels[4]);
+                }
+                else
+                {
+                    Assert.Equal(pixels[0], pixels[1]);
+                    Assert.Equal(pixels[0], pixels[2]);
+                    Assert.Equal(pixels[3], pixels[4]);
+                    Assert.NotEqual(pixels[2], pixels[3]);
+                }
+
+                Assert.Equal(0, pool.Outstanding);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public async Task A_clip_read_from_a_file_owns_the_decoded_pixels()
     {
@@ -102,7 +166,8 @@ public sealed class FramePoolingTests
             long unpooled = Measure(path, new CountingBufferPool());
             TestContext.Current.SendDiagnosticMessage($"one decoded 320x240 RGB frame: pooled {pooled} B, without reuse {unpooled} B");
             Assert.True(pooled < 16 * 1024, $"a pooled frame allocated {pooled} B");
-            Assert.True(unpooled >= 320 * 240 * 3, $"a frame without reuse allocated {unpooled} B");
+            // A frame is emitted when the next one is decoded, so the window holds one decode fewer than emissions (34 / 35).
+            Assert.True(unpooled >= 320 * 240 * 3 * 9 / 10, $"a frame without reuse allocated {unpooled} B");
         }
         finally
         {
