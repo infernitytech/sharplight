@@ -276,6 +276,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   The few-row form's split target is one wave of resident workgroups, GPU cores x 8 (#1405, benchmarks/1405.md; `MetalDeviceProperties.GpuCores`
   from the IORegistry's `gpu-core-count`, capability / profile property `gpu_cores`; 0 = unknown keeps 1024): one range more than fits the
   wave costs ~10 % of a decode step at depth 8,192. Profiles of known families have no core count, so their lowering keeps 1024.
+  The single form of models without a few-row form (GQA groups up to 4) aims at GPU cores x 4 while a launch's rows x workgroups per range
+  fit in that wave (`DEC_WAVE_WG`, `DecodeAttentionPlan.WaveWorkgroups`), the configured 1024 above (#1478, benchmarks/1478.md): one
+  4,000-key range per row for Llama-3.1-8B's 8 rows cost 3.5 %, while Gemma 4's sliding layers would gain from it (#1478 follow-up).
+  Measure split targets with `SHARPLIGHT_ATTN_DECODE_CFG=<target>,128,64` (append `,2` for head sizes >= 256, the default's two rows
+  per batch), which disables both wave rules; per-layer split + combine from the profile: `bench/results/s1478/parse.py`.
   `SHARPLIGHT_PROFILE_TOP=n` lists more than 30 profile lines (attention of short contexts falls below the top 30).
 
 ## Command queues (#1424)

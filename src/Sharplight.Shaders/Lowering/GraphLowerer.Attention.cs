@@ -1869,7 +1869,7 @@ internal sealed partial class GraphLowerer
         }
 
         long invariantRows = perRun ? maxRows : InvariantRows;
-        DecodeAttentionPlan Form(long heads, long workgroups, long keys, long rows, long target, Func<Bindings, bool> when, DecodeAttentionPlan? fewRows)
+        DecodeAttentionPlan Form(long heads, long workgroups, long keys, long rows, long target, long wave, Func<Bindings, bool> when, DecodeAttentionPlan? fewRows)
         {
             var macros = new Dictionary<string, string>(plan.Macros);
             (string Name, long Value)[] decodeMacros =
@@ -1885,6 +1885,11 @@ internal sealed partial class GraphLowerer
             if (invariantRows > 1)
             {
                 macros["DEC_INVARIANT_ROWS"] = invariantRows.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (wave > 0)
+            {
+                macros["DEC_WAVE_WG"] = wave.ToString(CultureInfo.InvariantCulture);
             }
 
             if (perRun)
@@ -1904,6 +1909,7 @@ internal sealed partial class GraphLowerer
                 Groups = workgroups,
                 MaxRows = rows,
                 TargetWorkgroups = target,
+                WaveWorkgroups = wave,
                 MaxSplitCount = cfg[2],
                 InvariantRows = invariantRows,
                 SingleRange = window > 0 && window <= keys,
@@ -1921,29 +1927,44 @@ internal sealed partial class GraphLowerer
             // Up to InvariantRows rows too: those launches split each row as a single-row launch does, so they take the single rows' form.
             long fewRows = Math.Min(maxRows, Math.Max(FewRowDecodeMaxRows, InvariantRows));
             long fewGroups = plan.HKV * (group / fewHeads);
-            few = Form(fewHeads, fewGroups, MinKeys(fewGroups, 1), fewRows, FewRowDecodeTargetWorkgroups(cfg), b => Rows(b, q) <= fewRows && when(b), null);
+            long fewWave = WaveDecodeWorkgroups(FewRowDecodeWorkgroupsPerCore);
+            few = Form(fewHeads, fewGroups, MinKeys(fewGroups, 1), fewRows, fewWave > 0 ? fewWave : DecodeTargetWorkgroups(cfg), 0, b => Rows(b, q) <= fewRows && when(b), null);
         }
 
-        return Form(headsPerGroup, groups, minKeys, maxRows, DecodeTargetWorkgroups(cfg), when, few);
+        // The single form aims for one wave while the launch's rows fit in it (DEC_WAVE_WG), the configured target above. Next to a few-row
+        // form the full group serves only launches of more than FewRowDecodeMaxRows rows: the configured target alone.
+        long wave = few is null ? WaveDecodeWorkgroups(SingleDecodeWorkgroupsPerCore) : 0;
+        return Form(headsPerGroup, groups, minKeys, maxRows, DecodeTargetWorkgroups(cfg), wave, when, few);
     }
 
     /// <summary>
-    /// Workgroups the split count of the few-row decode form aims for (<c>DEC_TARGET_WG</c>): one wave of resident workgroups,
-    /// <see cref="FewRowDecodeWorkgroupsPerCore"/> per GPU core (<see cref="LoweringOptions.GpuCores"/>), so a row's key ranges all run at
-    /// once; the configured target where the core count is unknown or <c>SHARPLIGHT_ATTN_DECODE_CFG</c> is set. Qwen2.5-0.5B (14 heads, one
-    /// per workgroup) on the 12-core Apple M6 at depth 8,192: 64 ranges of 128 keys (896 workgroups) 76 µs of attention per layer, 4 ranges
-    /// 66, 6 ranges (84 workgroups, the 96 target) 39, 7 ranges (98: just over a wave) 4.43 against 4.0 ms per step, 8 ranges 56 µs, 12
-    /// ranges 52; single-row decode 4.83 → 4.0 GPU ms per step, at depth 2,048 19 → 13 µs per layer; 8 / 16 rows at depth 4,000 11.6 / 27.2
-    /// → 9.7 / 22.5 ms per step (benchmarks/1405.md).
+    /// One wave of resident decode workgroups on an Apple GPU, <paramref name="perCore"/> per GPU core (<see cref="LoweringOptions.GpuCores"/>),
+    /// so a row's key ranges all run at once; 0 where the core count is unknown (other providers, profiles of known families) or
+    /// <c>SHARPLIGHT_ATTN_DECODE_CFG</c> is set (the configured target then applies). The few-row form aims for it at every row count
+    /// (<see cref="FewRowDecodeWorkgroupsPerCore"/>); the single form, where no few-row form serves its rows, while its rows fit in it
+    /// (<see cref="SingleDecodeWorkgroupsPerCore"/>, <see cref="DecodeAttentionPlan.WaveWorkgroups"/>).
     /// </summary>
-    private long FewRowDecodeTargetWorkgroups(int[] cfg)
-        => _opt.GpuCores > 0 && !DiagnosticSwitches.AttentionDecodeConfigSet ? _opt.GpuCores * FewRowDecodeWorkgroupsPerCore : DecodeTargetWorkgroups(cfg);
+    private long WaveDecodeWorkgroups(long perCore)
+        => _opt.GpuCores > 0 && !DiagnosticSwitches.AttentionDecodeConfigSet ? _opt.GpuCores * perCore : 0;
 
     /// <summary>
-    /// Workgroups of the decode attention (128 threads) one Apple GPU core keeps resident, see <see cref="FewRowDecodeTargetWorkgroups"/>:
-    /// on the M6 ranges that need up to 8 workgroups per core run at once, one more range goes over (benchmarks/1405.md).
+    /// Workgroups per GPU core the few-row decode form aims for (<see cref="WaveDecodeWorkgroups"/>; its workgroups take one query
+    /// head each in the measured case). Qwen2.5-0.5B (14 heads, one per workgroup) on the 12-core Apple M6 at depth 8,192: 64 ranges of 128
+    /// keys (896 workgroups) 76 µs of attention per layer, 4 ranges 66, 6 ranges (84 workgroups, the 96 target) 39, 7 ranges (98: just over
+    /// a wave) 4.43 against 4.0 ms per step, 8 ranges 56 µs, 12 ranges 52; single-row decode 4.83 → 4.0 GPU ms per step, at depth 2,048 19 →
+    /// 13 µs per layer; 8 / 16 rows at depth 4,000 11.6 / 27.2 → 9.7 / 22.5 ms per step (benchmarks/1405.md).
     /// </summary>
     private const long FewRowDecodeWorkgroupsPerCore = 8;
+
+    /// <summary>
+    /// Workgroups per GPU core the single decode form aims for where no few-row form serves its rows and the launch's rows fit in one wave (<see cref="WaveDecodeWorkgroups"/>;
+    /// GQA groups of up to 4 heads, all in one workgroup, head sizes 128-512). Apple M6 (12 cores), decode attention per layer (split kernel +
+    /// combine) at depth 4,096 / 16,384, 1024 → 48 workgroups: Qwen3-0.6B 129 → 119 / 480 → 462 µs, Llama-3.1-8B 140 → 125 / 486 → 474,
+    /// Gemma 4 12B's global layers (head size 512) 180 → 120 / 963 → 482; 24-48 level, 64-96 in between, 192-384 like 1024. Launches whose
+    /// rows go beyond the wave keep the configured target: Llama-3.1-8B's 8 rows at depth 4,000 took 70.6 ms per step with one 4,000-key
+    /// range per row (64 workgroups) against 68.2 with 16 ranges (benchmarks/1478.md).
+    /// </summary>
+    private const long SingleDecodeWorkgroupsPerCore = 4;
 
     /// <summary>
     /// Query rows up to which a launch takes the few-row form of the decode attention (<see cref="FewRowDecodeHeads"/>): at 16 rows
