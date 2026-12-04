@@ -100,9 +100,11 @@ public sealed class NemotronAsrLiveTests
         var whole = await recognizer.TranscribeAsync(audio, new SpeechRecognitionOptions { Timestamps = TimestampGranularity.Word }, TestContext.Current.CancellationToken);
         var options = new SpeechRecognitionOptions { Live = new LiveTranscriptionOptions { UpdateInterval = TimeSpan.FromMilliseconds(320) } };
         var updates = new List<SpeechRecognitionUpdate>();
-        await foreach (var update in recognizer.TranscribeLiveAsync(Pieces(samples, 2731), options, TestContext.Current.CancellationToken))
+        var progress = new Progress();
+        await foreach (var update in recognizer.TranscribeLiveAsync(Pieces(samples, 2731, progress), options, TestContext.Current.CancellationToken))
         {
             updates.Add(update);
+            progress.Received = update.Received;
         }
 
         var finals = updates.Where(u => u.Kind == SpeechRecognitionUpdateKind.Final).ToList();
@@ -124,14 +126,159 @@ public sealed class NemotronAsrLiveTests
             Assert.Contains(finals, f => f.Received < duration);
         }
 
-        static async IAsyncEnumerable<AudioBuffer> Pieces(float[] samples, int piece)
+        static async IAsyncEnumerable<AudioBuffer> Pieces(float[] samples, int piece, Progress progress)
         {
-            // At eight times real time, so the model runs while the audio arrives.
+            // At eight times real time, so the model runs while the audio arrives; a model that falls more than 1.5 s of audio behind (a loaded CPU in the
+            // nightly runs, #1044) holds the feed for up to 2 s per piece, so updates still come before the audio ends.
             for (int at = 0; at < samples.Length; at += piece)
             {
                 await Task.Delay(piece * 1000 / 16000 / 8);
+                var held = System.Diagnostics.Stopwatch.StartNew();
+                while (at / 16000.0 - progress.Received.TotalSeconds > 1.5 && held.ElapsedMilliseconds < 2000)
+                {
+                    await Task.Delay(10);
+                }
+
                 yield return new AudioBuffer(samples.AsMemory(at, Math.Min(piece, samples.Length - at)), 16000);
             }
+        }
+    }
+
+    /// <summary>
+    /// Time per update of live transcription on the long recordings of <c>SHARPLIGHT_LONG_SPEECH</c> (<c>tools/make_long_librispeech.py</c>; the first
+    /// <c>SHARPLIGHT_LONG_SPEECH_FILES</c>, default 1), fed in real time in 320 ms buffers with <c>UpdateInterval</c> 320 ms: the native cache-aware stream
+    /// against the default re-decoding (<see cref="LiveTranscription.ReDecodeAsync"/>). Per update: wall time from the arrival of the audio it covers
+    /// (<see cref="SpeechRecognitionUpdate.Received"/>) to the update; per final: <c>Received - End</c> (how far the confirmed text trails the audio).
+    /// A measurement (#1044, docs/model-support.md "Live transcription"): it asserts only that the native stream's words match the reference about as
+    /// well as the offline transcription.
+    /// </summary>
+    [Theory]
+    [InlineData("nemotron-3.5-asr-streaming-0.6b", "cpu")]
+    [InlineData("nemotron-3.5-asr-streaming-0.6b", "vulkan")]
+    public async Task LongRecordingUpdateLatency(string name, string device)
+    {
+        string path = SpeechEnvironment.HuggingFace(name);
+        string? directory = Environment.GetEnvironmentVariable("SHARPLIGHT_LONG_SPEECH");
+        if (directory is null || !Directory.Exists(directory) || !SpeechEnvironment.Available(path, device))
+        {
+            Assert.Skip($"SHARPLIGHT_LONG_SPEECH, {path} or the {device} device is missing.");
+        }
+
+        var ct = TestContext.Current.CancellationToken;
+        await using var provider = new ServiceCollection().AddSharplight()
+            .AddSpeechRecognizer(o =>
+            {
+                o.ModelPath = path;
+                o.Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }];
+            })
+            .BuildServiceProvider();
+        var recognizer = provider.GetRequiredService<ISpeechRecognizer>();
+        int count = int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_LONG_SPEECH_FILES"), out int n) ? n : 1;
+        var report = new System.Text.StringBuilder();
+        var options = new SpeechRecognitionOptions { Live = new LiveTranscriptionOptions { UpdateInterval = TimeSpan.FromMilliseconds(320) } };
+        // Warm up both paths (graph compilation, first allocations).
+        await recognizer.TranscribeAsync(new AudioBuffer(new float[16000], 16000, 1), null, ct);
+        await foreach (var _ in recognizer.TranscribeLiveAsync(Feed(new float[32000], new List<double>(), 0, System.Diagnostics.Stopwatch.StartNew()), options, ct))
+        {
+        }
+
+        foreach (string file in Directory.GetFiles(directory, "*.wav").Order(StringComparer.Ordinal).Take(count))
+        {
+            var samples = WavFile.Read(file).ConvertTo(16000, 1).Samples.ToArray();
+            string[] reference = FrameWindowingTests.Words(File.ReadAllText(Path.ChangeExtension(file, ".txt")));
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var whole = await recognizer.TranscribeAsync(new AudioBuffer(samples, 16000, 1), null, ct);
+            double offlineSeconds = watch.Elapsed.TotalSeconds;
+            int offlineErrors = FrameWindowingTests.Errors(reference, FrameWindowingTests.Words(whole.Text));
+            report.AppendLine($"{Path.GetFileName(file)} ({samples.Length / 16000.0:F1} s, {reference.Length} words) {name} {device}: offline WER {(double)offlineErrors / reference.Length:P2} in {offlineSeconds:F2} s");
+            int nativeErrors = 0;
+            foreach (bool native in new[] { true, false })
+            {
+                var arrivals = new List<double>();
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var feed = Feed(samples, arrivals, 1, clock);
+                var stream = native ? recognizer.TranscribeLiveAsync(feed, options, ct) : LiveTranscription.ReDecodeAsync(recognizer, feed, options, ct);
+                var delays = new List<double>();
+                var lags = new List<double>();
+                double firstFinal = double.NaN;
+                var text = new System.Text.StringBuilder();
+                int updates = 0;
+                await foreach (var update in stream)
+                {
+                    updates++;
+                    double now = clock.Elapsed.TotalSeconds;
+                    // Arrival time of the buffer that completed the audio the update covers.
+                    int index = Math.Max(0, (int)Math.Ceiling(update.Received.TotalSeconds / 0.32) - 1);
+                    lock (arrivals)
+                    {
+                        if (index < arrivals.Count)
+                        {
+                            delays.Add(now - arrivals[index]);
+                        }
+                    }
+
+                    if (update.Kind == SpeechRecognitionUpdateKind.Final && update.Words.Count > 0)
+                    {
+                        text.Append(update.Text);
+                        lags.Add((update.Received - update.End).TotalSeconds);
+                        firstFinal = double.IsNaN(firstFinal) ? (update.Received - update.Words[0].End).TotalSeconds : firstFinal;
+                    }
+                }
+
+                int errors = FrameWindowingTests.Errors(reference, FrameWindowingTests.Words(text.ToString()));
+                nativeErrors = native ? errors : nativeErrors;
+                report.AppendLine($"  {(native ? "native stream" : "re-decoding  ")}: {updates} updates, delay after the audio median {Percentile(delays, 0.5) * 1000:F0} ms, "
+                    + $"p90 {Percentile(delays, 0.9) * 1000:F0} ms, max {Percentile(delays, 1) * 1000:F0} ms; final text trails the audio median {Percentile(lags, 0.5):F2} s, "
+                    + $"p90 {Percentile(lags, 0.9):F2} s (first word {firstFinal:F2} s); WER {(double)errors / reference.Length:P2}; {clock.Elapsed.TotalSeconds:F1} s");
+            }
+
+            Assert.True(nativeErrors <= offlineErrors + (reference.Length / 50) + 2, report.ToString());
+        }
+
+        TestContext.Current.TestOutputHelper?.WriteLine(report.ToString());
+
+        // 320 ms buffers at real time (speed 1) or as fast as they are taken (0); each buffer's arrival time on the clock is noted.
+        static async IAsyncEnumerable<AudioBuffer> Feed(float[] samples, List<double> arrivals, double speed, System.Diagnostics.Stopwatch clock)
+        {
+            const int Piece = 5120;
+            for (int at = 0, i = 0; at < samples.Length; at += Piece, i++)
+            {
+                double due = (i + 1) * 0.32 * speed;
+                if (due > clock.Elapsed.TotalSeconds)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(due - clock.Elapsed.TotalSeconds));
+                }
+
+                lock (arrivals)
+                {
+                    arrivals.Add(clock.Elapsed.TotalSeconds);
+                }
+
+                yield return new AudioBuffer(samples.AsMemory(at, Math.Min(Piece, samples.Length - at)), 16000);
+            }
+        }
+
+        static double Percentile(List<double> values, double p)
+        {
+            if (values.Count == 0)
+            {
+                return double.NaN;
+            }
+
+            var sorted = values.Order().ToList();
+            return sorted[Math.Clamp((int)Math.Ceiling(p * sorted.Count) - 1, 0, sorted.Count - 1)];
+        }
+    }
+
+    // The audio the live transcription has covered so far (the last update's Received).
+    private sealed class Progress
+    {
+        private long _ticks;
+
+        public TimeSpan Received
+        {
+            get => TimeSpan.FromTicks(Interlocked.Read(ref _ticks));
+            set => Interlocked.Exchange(ref _ticks, value.Ticks);
         }
     }
 
