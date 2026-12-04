@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Vision;
 

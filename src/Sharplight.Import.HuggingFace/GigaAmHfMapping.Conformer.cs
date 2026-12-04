@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Text.Json;
 using Sharplight.Audio;
 using System.Text.RegularExpressions;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Tensors;
 

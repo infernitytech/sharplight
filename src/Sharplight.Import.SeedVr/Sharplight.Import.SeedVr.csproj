@@ -4,7 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Sharplight.Core/Sharplight.Core.csproj" />
-    <ProjectReference Include="../Sharplight.Import.HuggingFace/Sharplight.Import.HuggingFace.csproj" />
+    <ProjectReference Include="../Sharplight.Import.Safetensors/Sharplight.Import.Safetensors.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Sharplight.ImageGeneration.Tests" />

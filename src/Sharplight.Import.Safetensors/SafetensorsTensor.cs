@@ -1,7 +1,8 @@
 using Sharplight.Models;
+using Sharplight.Storage;
 using Sharplight.Tensors;
 
-namespace Sharplight.Import.HuggingFace;
+namespace Sharplight.Import.Safetensors;
 
 /// <summary>One tensor entry of a safetensors header.</summary>
 internal sealed class SafetensorsTensor
@@ -28,13 +29,13 @@ internal sealed class SafetensorsTensor
     public required SafetensorsFile File { get; init; }
 
     /// <summary>
-    /// The weight this entry stands for when an import step replaced the stored bytes (an FP8 weight with its scale folded in,
-    /// see <see cref="HfFp8Weights"/>); null for a plain view of the stored data.
+    /// The weight this entry stands for when an import step replaced the stored bytes (an FP8 weight with its scale folded in by the
+    /// Hugging Face importer); null for a plain view of the stored data.
     /// </summary>
     public WeightInfo? Converted { get; init; }
 
     /// <summary>Address of the stored bytes in the shard's memory map (valid while the checkpoint is open).</summary>
-    public unsafe byte* Pointer => File.BasePointer + File.DataOffset + Offset;
+    public unsafe byte* Pointer => File.Mapping.Pointer + File.DataOffset + Offset;
 
     /// <summary>The value of a one-element float tensor (a per-tensor scale), any float dtype.</summary>
     /// <exception cref="InvalidDataException">The tensor has more than one element.</exception>
@@ -83,9 +84,15 @@ internal sealed class SafetensorsTensor
             Name = Name,
             Type = type,
             Shape = new Shape(Shape.Select(d => (Dim)d)),
-            Source = new SafetensorsWeightSource(File, File.DataOffset + Offset, ByteLength),
+            Source = Source(),
         };
     }
+
+    /// <summary>
+    /// A zero-copy view of the stored bytes (also for a <see cref="Converted"/> entry) that reports the file mapping and range
+    /// (<see cref="IWeightSource.TryGetMapping"/>, <see cref="IWeightSource.TryGetFileRange"/>).
+    /// </summary>
+    public IWeightSource Source() => new MappedWeightSource(File.Mapping, File.DataOffset + Offset, ByteLength, exposeFile: true);
 
     /// <summary>Maps a safetensors dtype to a Sharplight type, or null when it is parsed but not readable.</summary>
     public static DataType? MapDType(string dtype) => dtype switch

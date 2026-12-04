@@ -124,7 +124,7 @@ public sealed class KokoroImporter : IModelImporter
                 throw new InvalidDataException($"{voice}: a Kokoro voice pack is a float32 [N, 1, 256] tensor.");
             }
 
-            attachments[VoicePrefix + Path.GetFileNameWithoutExtension(voice) + VoiceSuffix] = new TorchTensorWeightSource(file, tensor);
+            attachments[VoicePrefix + Path.GetFileNameWithoutExtension(voice) + VoiceSuffix] = file.Source(tensor);
         }
     }
 

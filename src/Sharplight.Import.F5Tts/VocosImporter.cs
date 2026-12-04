@@ -1,5 +1,5 @@
 using System.Text.RegularExpressions;
-using Sharplight.Import.HuggingFace;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Import.PyTorch;
 

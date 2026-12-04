@@ -1,5 +1,5 @@
-using Sharplight.Import.HuggingFace;
 using Sharplight.Import.PyTorch;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 
 namespace Sharplight.Import.SeedVr;
@@ -90,7 +90,7 @@ public sealed class SeedVrImporter : IModelImporter
     {
         var noStateDict = TorchCheckpointOptions.CopyOf(torch);
         noStateDict.StateDictKey = null;
-        var file = SeedVrFiles.IsSafetensors(path) ? SafetensorsFile.Open(path) : SafetensorsFile.OpenTorch(path, noStateDict);
+        var file = SafetensorsFile.OpenAny(path, noStateDict);
         owned.Add(file);
         return file;
     }

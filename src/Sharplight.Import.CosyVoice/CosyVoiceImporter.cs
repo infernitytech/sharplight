@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Sharplight.Audio;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Import.Onnx;
+using Sharplight.Import.Safetensors;
 using Sharplight.Models;
 using Sharplight.Import.PyTorch;
 

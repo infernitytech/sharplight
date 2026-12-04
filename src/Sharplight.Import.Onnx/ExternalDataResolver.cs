@@ -1,3 +1,4 @@
+using Sharplight.Storage;
 using Sharplight.Models;
 
 namespace Sharplight.Import.Onnx;
@@ -41,6 +42,6 @@ internal sealed class ExternalDataResolver(string baseDir, List<IDisposable> res
             throw new InvalidDataException($"External data range [{offset}, {offset + length}) is outside '{location}' ({file.Length} bytes).");
         }
 
-        return new MappedRegionSource(file, offset, length);
+        return new MappedWeightSource(file, offset, length);
     }
 }

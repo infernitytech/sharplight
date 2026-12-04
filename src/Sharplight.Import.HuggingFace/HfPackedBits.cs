@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
+using Sharplight.Import.Safetensors;
 
 namespace Sharplight.Import.HuggingFace;
 
