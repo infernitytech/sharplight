@@ -33,7 +33,7 @@ internal sealed partial class GraphLowerer
     /// <summary>Floats of the staging area of the tiled RelativeAttention kernel.</summary>
     /// <param name="valueDim">The value head size.</param>
     private static long RelativeTileStage(long valueDim)
-        => Math.Max((long)((3 * RelativeTileRows) + RelativeTileKeys - 1) * (RelativeTileDepth + 1), RelativeTileKeys * valueDim);
+        => Math.Max((long)((3 * RelativeTileRows) + (2 * RelativeTileKeys) - 1) * (RelativeTileDepth + 1), RelativeTileKeys * valueDim);
 
     /// <summary>
     /// Whether RelativeAttention runs on the tiled kernel (<see cref="LowerTiledRelativeAttention"/>): value heads up to
