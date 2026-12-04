@@ -419,7 +419,7 @@ internal static unsafe partial class Exports
         return Guard(error, result, "result", () =>
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            var audio = ReadAudio(samples, frames, sampleRate, channels);
+            using var audio = ReadAudioPooled(samples, frames, sampleRate, channels);
             if (audio.Length == 0)
             {
                 throw NativeApiException.InvalidArgument("frames is 0: there is no recording to transcribe.");
@@ -442,7 +442,7 @@ internal static unsafe partial class Exports
             var cancellation = Cancellation(read.Cancellation);
             OnModel(model, (e, m) =>
             {
-                var (transcription, wait) = e.Transcribe(m, new Audio.AudioBuffer(audio, (int)sampleRate, (int)channels), speech, cancellation);
+                var (transcription, wait) = e.Transcribe(m, new Audio.AudioBuffer(audio.Memory, (int)sampleRate, (int)channels), speech, cancellation);
                 *result = (nint)NativeTranscriptionWriter.Write(transcription, wait, System.Diagnostics.Stopwatch.GetElapsedTime(started));
             });
         });
@@ -491,8 +491,19 @@ internal static unsafe partial class Exports
     /// <summary>The flags <c>SHARPLIGHT_TRANSCRIBE_*</c>.</summary>
     private const uint TranscribeFlags = TranscribeTranslate;
 
-    /// <summary>Checks and copies <paramref name="frames"/> frames of interleaved samples (a push, a whole recording).</summary>
+    /// <summary>Checks and copies <paramref name="frames"/> frames of interleaved samples (a push the engine keeps after the call).</summary>
     internal static float[] ReadAudio(float* samples, nuint frames, uint sampleRate, uint channels)
+        => CheckAudio(samples, frames, sampleRate, channels).ToArray();
+
+    /// <summary>
+    /// Checks and copies a whole recording of a one-shot call into a buffer of <see cref="NativeBuffers.Pool"/> (#1518); the call disposes it once
+    /// its result is written (nothing of the engine keeps the input afterwards).
+    /// </summary>
+    internal static PooledBuffer<float> ReadAudioPooled(float* samples, nuint frames, uint sampleRate, uint channels)
+        => NativeBuffers.Pool.RentCopy(CheckAudio(samples, frames, sampleRate, channels));
+
+    /// <summary>Checks <paramref name="frames"/> frames of interleaved samples; returns a view of the host's memory.</summary>
+    private static ReadOnlySpan<float> CheckAudio(float* samples, nuint frames, uint sampleRate, uint channels)
     {
         if (sampleRate is < MinSampleRate or > MaxSampleRate)
         {
@@ -514,7 +525,7 @@ internal static unsafe partial class Exports
             throw NativeApiException.InvalidArgument("samples is NULL.");
         }
 
-        return new ReadOnlySpan<float>(samples, (int)frames * (int)channels).ToArray();
+        return new ReadOnlySpan<float>(samples, (int)frames * (int)channels);
     }
 
     /// <summary>Flags <c>SHARPLIGHT_CONVERSATION_*</c> (#1500).</summary>

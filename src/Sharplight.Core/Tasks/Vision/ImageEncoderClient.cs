@@ -104,13 +104,22 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
         cancellationToken.ThrowIfCancellationRequested();
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var (pooled, _) = Run(image);
-            if (options?.Normalize ?? true)
+            var pooled = _model.BufferPool.Rent<float>(Dimensions);
+            try
             {
-                VectorMath.L2Normalize(pooled);
-            }
+                RunInto(image, pooled.Span, logits: false);
+                if (options?.Normalize ?? true)
+                {
+                    VectorMath.L2Normalize(pooled.Span);
+                }
 
-            return new ImageEmbeddingResult(pooled);
+                return new ImageEmbeddingResult(pooled);
+            }
+            catch
+            {
+                pooled.Dispose();
+                throw;
+            }
         }, cancellationToken);
     }
 
@@ -120,13 +129,22 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
         cancellationToken.ThrowIfCancellationRequested();
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var embedding = RunText(text);
-            if (options?.Normalize ?? true)
+            var embedding = _model.BufferPool.Rent<float>(_textDimensions);
+            try
             {
-                VectorMath.L2Normalize(embedding);
-            }
+                RunText(text, embedding.Span);
+                if (options?.Normalize ?? true)
+                {
+                    VectorMath.L2Normalize(embedding.Span);
+                }
 
-            return new ImageEmbeddingResult(embedding);
+                return new ImageEmbeddingResult(embedding);
+            }
+            catch
+            {
+                embedding.Dispose();
+                throw;
+            }
         }, cancellationToken);
     }
 
@@ -196,6 +214,13 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
 
     private float[] RunText(string text)
     {
+        var pooled = new float[_textDimensions];
+        RunText(text, pooled);
+        return pooled;
+    }
+
+    private void RunText(string text, Span<float> pooled)
+    {
         RequireText();
         var ids = _tokenizer!.Encode(text);
         int eos = _tokenizer.EosId ?? -1;
@@ -220,9 +245,7 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
         _textCompiled!.SetInput<int>(_textTokens!, padded);
         _textCompiled.SetInput<int>(_poolIndex!, [pool]);
         _textCompiled.Run(new RunParameters());
-        var pooled = new float[_textDimensions];
         _textCompiled.GetOutput<float>(WellKnown.PooledOutput, pooled);
-        return pooled;
     }
 
     private int LastDim(string output)
@@ -233,19 +256,29 @@ internal sealed class ImageEncoderClient : IImageClassifier, IImageEmbedder
 
     private (float[] Pooled, float[] Logits) Run(RgbImage image)
     {
-        var processed = _processor.Process(image);
-        _compiled.SetInput<float>(_patches, processed.Patchify(_patchSize));
-        _compiled.Run(new RunParameters());
         var pooled = new float[Dimensions];
-        _compiled.GetOutput<float>(WellKnown.PooledOutput, pooled);
-        float[] logits = [];
-        if (_hasLogits)
+        var logits = RunInto(image, pooled, logits: true);
+        return (pooled, logits);
+    }
+
+    private float[] RunInto(RgbImage image, Span<float> pooled, bool logits)
+    {
+        using (var processed = _processor.Process(image, _model.BufferPool))
         {
-            logits = new float[LastDim(WellKnown.LogitsOutput)];
-            _compiled.GetOutput<float>(WellKnown.LogitsOutput, logits);
+            using var patches = processed.Patchify(_patchSize, _model.BufferPool);
+            _compiled.SetInput<float>(_patches, patches.Span);
         }
 
-        return (pooled, logits);
+        _compiled.Run(new RunParameters());
+        _compiled.GetOutput<float>(WellKnown.PooledOutput, pooled);
+        float[] result = [];
+        if (logits && _hasLogits)
+        {
+            result = new float[LastDim(WellKnown.LogitsOutput)];
+            _compiled.GetOutput<float>(WellKnown.LogitsOutput, result);
+        }
+
+        return result;
     }
 
     /// <summary>Scores logits (softmax or sigmoid) and returns the best <paramref name="topK"/> classes.</summary>

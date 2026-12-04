@@ -19,7 +19,7 @@ public static class VisionApplication
     /// <returns>The process exit code.</returns>
     public static async Task<int> ClassifyAsync(VisionSettings settings, CancellationToken cancellationToken)
     {
-        var image = ReadImage(settings);
+        using var image = ReadImage(settings);
         using var runtime = new SampleRuntime(services =>
         {
             if (settings.Labels.Count > 0)
@@ -49,11 +49,11 @@ public static class VisionApplication
     /// <returns>The process exit code.</returns>
     public static async Task<int> DetectAsync(VisionSettings settings, CancellationToken cancellationToken)
     {
-        var image = ReadImage(settings);
+        using var image = ReadImage(settings);
         using var runtime = new SampleRuntime(services => AddClient<IObjectDetector>(services, settings));
         var container = runtime.Services;
         var detector = container.GetRequiredService<IObjectDetector>();
-        var result = await detector.DetectAsync(image, new ObjectDetectionOptions { ScoreThreshold = settings.Threshold }, cancellationToken);
+        using var result = await detector.DetectAsync(image, new ObjectDetectionOptions { ScoreThreshold = settings.Threshold }, cancellationToken);
         foreach (var found in result.Objects)
         {
             Console.WriteLine($"{found.Score,7:P1}  {found.Label,-16} [{found.Box.X1:F0}, {found.Box.Y1:F0}, {found.Box.X2:F0}, {found.Box.Y2:F0}]");
@@ -79,14 +79,15 @@ public static class VisionApplication
     /// <returns>The process exit code.</returns>
     public static async Task<int> DepthAsync(VisionSettings settings, CancellationToken cancellationToken)
     {
-        var image = ReadImage(settings);
+        using var image = ReadImage(settings);
         using var runtime = new SampleRuntime(services => AddClient<IDepthEstimator>(services, settings));
         var container = runtime.Services;
-        var depth = await container.GetRequiredService<IDepthEstimator>().EstimateAsync(image, null, cancellationToken);
+        using var depth = await container.GetRequiredService<IDepthEstimator>().EstimateAsync(image, null, cancellationToken);
         Console.WriteLine($"depth map {depth.Width}x{depth.Height}, values {depth.Min:F3} .. {depth.Max:F3}");
         if (settings.OutputPath is not null)
         {
-            var gray = depth.ToGrayscale();
+            using var grayscale = depth.ToGrayscale();
+            var gray = grayscale.Span;
             var rgb = new byte[gray.Length * 3];
             for (int i = 0; i < gray.Length; i++)
             {
@@ -105,7 +106,7 @@ public static class VisionApplication
     /// <returns>The process exit code.</returns>
     public static async Task<int> SegmentAsync(VisionSettings settings, CancellationToken cancellationToken)
     {
-        var image = ReadImage(settings);
+        using var image = ReadImage(settings);
         var points = settings.Points.Select(text => Numbers(text, 2, "--point")).Select(v => new SegmentationPoint(v[0], v[1])).Concat(
             settings.NegativePoints.Select(text => Numbers(text, 2, "--not")).Select(v => new SegmentationPoint(v[0], v[1], false))).ToList();
         BoundingBox? box = null;
@@ -122,7 +123,7 @@ public static class VisionApplication
 
         using var runtime = new SampleRuntime(services => AddClient<IPromptableSegmenter>(services, settings));
         var segmenter = runtime.Services.GetRequiredService<IPromptableSegmenter>();
-        var result = await segmenter.SegmentAsync(image, new SegmentationPrompt { Points = points, Box = box }, null, cancellationToken);
+        using var result = await segmenter.SegmentAsync(image, new SegmentationPrompt { Points = points, Box = box }, null, cancellationToken);
         for (int i = 0; i < result.Masks.Count; i++)
         {
             Console.WriteLine($"mask {i + 1}: predicted IoU {result.Masks[i].Score:P1}, {result.Masks[i].Area} pixels");
@@ -155,7 +156,7 @@ public static class VisionApplication
     /// <returns>The process exit code.</returns>
     public static async Task<int> OcrAsync(VisionSettings settings, CancellationToken cancellationToken)
     {
-        var image = ReadImage(settings);
+        using var image = ReadImage(settings);
         using var runtime = new SampleRuntime(services => AddClient<ITextRecognizer>(services, settings));
         var result = await runtime.Services.GetRequiredService<ITextRecognizer>().RecognizeAsync(image, null, cancellationToken);
         Console.WriteLine(result.Text);
@@ -168,11 +169,11 @@ public static class VisionApplication
     /// <returns>The process exit code.</returns>
     public static async Task<int> UpscaleAsync(VisionSettings settings, CancellationToken cancellationToken)
     {
-        var image = ReadImage(settings);
+        using var image = ReadImage(settings);
         using var runtime = new SampleRuntime(services => AddClient<IImageUpscaler>(services, settings));
         var upscaler = runtime.Services.GetRequiredService<IImageUpscaler>();
         var progress = new Progress<double>(fraction => Console.Error.Write($"\rtiles {fraction:P0}"));
-        var result = await upscaler.UpscaleAsync(image, new ImageUpscalingOptions { TileSize = settings.TileSize, TilePadding = settings.TilePadding }, progress, cancellationToken);
+        using var result = await upscaler.UpscaleAsync(image, new ImageUpscalingOptions { TileSize = settings.TileSize, TilePadding = settings.TilePadding }, progress, cancellationToken);
         Console.Error.WriteLine();
         Console.WriteLine($"{image.Width}x{image.Height} -> {result.Width}x{result.Height} ({upscaler.Scale}x)");
         if (settings.OutputPath is not null)

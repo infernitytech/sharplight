@@ -154,6 +154,40 @@ static void expect(sharplight_status actual, sharplight_status expected, char *e
         expect(actual, (expected), error);    \
     } while (0)
 
+/* Output buffers (#1518): a host arena the large arrays of a result go into. `refuse` makes it return NULL (OUT_OF_MEMORY). */
+typedef struct test_arena {
+    unsigned char *memory;
+    size_t capacity;
+    size_t used;
+    int calls;
+    int refuse;
+} test_arena;
+
+static void *SHARPLIGHT_CALL arena_allocate(void *user_data, size_t size, size_t alignment) {
+    test_arena *arena = (test_arena *)user_data;
+    arena->calls++;
+    size_t at = (arena->used + alignment - 1) & ~(alignment - 1);
+    if (arena->refuse || alignment == 0 || at + size > arena->capacity) {
+        return NULL;
+    }
+    arena->used = at + size;
+    return arena->memory + at;
+}
+
+static sharplight_output_allocator arena_allocator(test_arena *arena, size_t capacity) {
+    memset(arena, 0, sizeof(*arena));
+    arena->memory = (unsigned char *)malloc(capacity);
+    CHECK(arena->memory != NULL);
+    arena->capacity = capacity;
+    sharplight_output_allocator allocator = {(uint32_t)sizeof(sharplight_output_allocator), 0, arena_allocate, arena};
+    return allocator;
+}
+
+static int in_arena(const test_arena *arena, const void *pointer, size_t size) {
+    const unsigned char *p = (const unsigned char *)pointer;
+    return p >= arena->memory && p + size <= arena->memory + arena->used;
+}
+
 static void expect_create(const sharplight_engine_options *options, sharplight_status expected) {
     sharplight_engine *engine = (sharplight_engine *)1;
     char *error = (char *)1;
@@ -1981,6 +2015,20 @@ static void check_task_arguments(sharplight_engine *engine, const char *header) 
     embed_options.flags = 0;
     embed_options.dimensions = -1;
     EXPECT(sharplight_model_embed(model, texts, 2, &embed_options, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    embed_options.dimensions = 0;
+    /* An output allocator (#1518) is checked before the model: no allocate function, a nonzero reserved, a bad struct_size. */
+    sharplight_output_allocator bad_allocator = {(uint32_t)sizeof(sharplight_output_allocator), 0, NULL, NULL};
+    embed_options.output = &bad_allocator;
+    EXPECT(sharplight_model_embed(model, texts, 2, &embed_options, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    bad_allocator.allocate = arena_allocate;
+    bad_allocator.reserved = 1;
+    EXPECT(sharplight_model_embed(model, texts, 2, &embed_options, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    bad_allocator.reserved = 0;
+    bad_allocator.struct_size = 4;
+    EXPECT(sharplight_model_embed(model, texts, 2, &embed_options, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    bad_allocator.struct_size = (uint32_t)sizeof(sharplight_output_allocator);
+    EXPECT(sharplight_model_embed(model, texts, 2, &embed_options, &embedded, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* valid: not loaded */
+    embed_options.output = NULL;
     EXPECT(sharplight_model_embed(NULL, texts, 2, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
 
     sharplight_rerank_result *ranked = (sharplight_rerank_result *)1;
@@ -2079,10 +2127,28 @@ static void check_embedding(sharplight_engine *engine, const char *path) {
     printf("embeddings: %u dimensions, %llu tokens, cos(cat, cat) %.3f, cos(cat, stocks) %.3f, %.0f ms\n", n,
            (unsigned long long)result->total_tokens, close, far, result->total_ms);
     CHECK(close > far);
+    float first_value = result->embeddings[0];
     sharplight_free(result);
 
-    /* As queries, cut to fewer dimensions; more dimensions than the model has is an error. */
+    /* Into host memory (#1518): the values in the arena, equal to the result's own; a refusal fails the call. */
     sharplight_embedding_options options = SHARPLIGHT_EMBEDDING_OPTIONS_INIT;
+    test_arena arena;
+    sharplight_output_allocator allocator = arena_allocator(&arena, (size_t)3 * n * sizeof(float) + 64);
+    options.output = &allocator;
+    EXPECT(sharplight_model_embed(model, texts, 3, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(arena.calls == 1 && in_arena(&arena, result->embeddings, (size_t)3 * n * sizeof(float)));
+    CHECK(result->embeddings[0] == first_value && result->count == 3 && result->token_counts[0] > 0);
+    const float *host_values = result->embeddings;
+    sharplight_free(result); /* the struct; the values stay the arena's */
+    CHECK(host_values[0] == first_value);
+    arena.refuse = 1;
+    EXPECT(sharplight_model_embed(model, texts, 3, &options, &result, &error), SHARPLIGHT_ERROR_OUT_OF_MEMORY);
+    CHECK(result == NULL);
+    printf("embeddings into host memory: %d allocation calls\n", arena.calls);
+    free(arena.memory);
+    options.output = NULL;
+
+    /* As queries, cut to fewer dimensions; more dimensions than the model has is an error. */
     options.flags = SHARPLIGHT_EMBED_QUERY;
     options.dimensions = (int32_t)(n / 2);
     EXPECT(sharplight_model_embed(model, texts, 1, &options, &result, &error), SHARPLIGHT_OK);
@@ -2189,7 +2255,19 @@ static void check_speech(sharplight_engine *engine, const char *path, const char
     printf("speech: %.0f ms of audio at %u Hz (peak %.3f, voice %s) in %.0f ms\n", result->duration_ms, result->sample_rate, level,
            result->voice ? result->voice : "-", result->total_ms);
     CHECK(level > 0.01 && level <= 1.5);
+    size_t spoken_samples = result->frames * result->channels;
     sharplight_free(result);
+
+    /* Into host memory (#1518): the samples in the arena. */
+    test_arena arena;
+    sharplight_output_allocator allocator = arena_allocator(&arena, spoken_samples * sizeof(float) * 4 + 64);
+    options.output = &allocator;
+    EXPECT(sharplight_model_synthesize_speech(model, text, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(arena.calls == 1 && in_arena(&arena, result->samples, result->frames * result->channels * sizeof(float)));
+    printf("speech into host memory: %zu samples (first call %zu)\n", (size_t)(result->frames * result->channels), spoken_samples);
+    sharplight_free(result);
+    free(arena.memory);
+    options.output = NULL;
 
     /* Streaming: the pieces add up to the result. */
     audio_log log;
@@ -2881,7 +2959,18 @@ static void check_depth(sharplight_engine *engine, const char *path, const test_
     CHECK(min == result->min && max == result->max && max > min);
     sharplight_free(result);
 
+    /* Into host memory (#1518). */
     sharplight_vision_options options = SHARPLIGHT_VISION_OPTIONS_INIT;
+    test_arena arena;
+    size_t map = (size_t)picture->width * (size_t)picture->height * sizeof(float);
+    sharplight_output_allocator allocator = arena_allocator(&arena, map + 64);
+    options.output = &allocator;
+    EXPECT(sharplight_model_estimate_depth(model, &image, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(arena.calls == 1 && in_arena(&arena, result->values, map) && result->min == min && result->max == max);
+    sharplight_free(result);
+    free(arena.memory);
+    options.output = NULL;
+
     options.flags = SHARPLIGHT_VISION_MODEL_SIZE;
     EXPECT(sharplight_model_estimate_depth(model, &image, &options, &result, &error), SHARPLIGHT_OK);
     printf("depth at the model's size: %d x %d\n", result->width, result->height);

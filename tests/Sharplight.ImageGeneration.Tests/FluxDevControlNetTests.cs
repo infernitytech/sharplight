@@ -100,9 +100,9 @@ public sealed class FluxDevControlNetTests
         if (output.Length > 0)
         {
             Directory.CreateDirectory(output);
-            File.WriteAllBytes(Path.Combine(output, $"flux-dev-controlnet-canny-{device}-sharplight.png"), PngCodec.Encode(result.Images[0]));
-            File.WriteAllBytes(Path.Combine(output, "flux-dev-controlnet-canny-diffusers.png"), PngCodec.Encode(expected));
-            File.WriteAllBytes(Path.Combine(output, "flux-dev-controlnet-canny-uncontrolled.png"), PngCodec.Encode(uncontrolled));
+            File.WriteAllBytes(Path.Combine(output, $"flux-dev-controlnet-canny-{device}-sharplight.png"), PngCodec.Encode(result.Images[0]).ToArray());
+            File.WriteAllBytes(Path.Combine(output, "flux-dev-controlnet-canny-diffusers.png"), PngCodec.Encode(expected).ToArray());
+            File.WriteAllBytes(Path.Combine(output, "flux-dev-controlnet-canny-uncontrolled.png"), PngCodec.Encode(uncontrolled).ToArray());
         }
 
         double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());

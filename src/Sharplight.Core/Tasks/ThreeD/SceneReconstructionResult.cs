@@ -7,8 +7,19 @@ namespace Sharplight.ThreeD;
 /// </summary>
 /// <param name="Views">The views in request order.</param>
 /// <param name="PointCloud">The coloured points (no triangles) kept by the confidence filter.</param>
-public sealed record SceneReconstructionResult(IReadOnlyList<ReconstructedView> Views, Mesh3D PointCloud)
+public sealed record SceneReconstructionResult(IReadOnlyList<ReconstructedView> Views, Mesh3D PointCloud) : IDisposable
 {
+    /// <summary>Disposes the views and the point cloud (returns their pooled maps, docs/api/buffers.md). Idempotent.</summary>
+    public void Dispose()
+    {
+        foreach (var view in Views)
+        {
+            view.Dispose();
+        }
+
+        PointCloud.Dispose();
+    }
+
     /// <summary>
     /// The tracks of <see cref="MeshGenerationRequest.TrackQueries"/>: one entry per view, in request order; <see langword="null"/> when the request has no
     /// query points.

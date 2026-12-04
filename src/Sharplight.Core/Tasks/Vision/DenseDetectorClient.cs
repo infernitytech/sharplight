@@ -89,7 +89,7 @@ internal sealed class DenseDetectorClient : IObjectDetector
         var settings = options ?? new ObjectDetectionOptions();
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var processed = _processor.Process(image);
+            using var processed = _processor.Process(image, _model.BufferPool);
             _compiled.SetInput<float>(_pixels, processed.Planes.Span);
             var run = new RunParameters();
             if (_pixels.Shape.Symbol is { } batch)
@@ -223,7 +223,9 @@ internal sealed class DenseDetectorClient : IObjectDetector
             }
         }
 
-        var pixels = new bool[image.Width * image.Height];
+        var mask = _model.BufferPool.Rent<bool>(image.Width * image.Height);
+        var pixels = mask.Span;
+        pixels.Clear();
         float gx = (float)_protoWidth / processed.Width;
         float gy = (float)_protoHeight / processed.Height;
         for (int y = 0; y < image.Height; y++)
@@ -257,6 +259,6 @@ internal sealed class DenseDetectorClient : IObjectDetector
             }
         }
 
-        return new SegmentMask(image.Width, image.Height, pixels, score);
+        return new SegmentMask(image.Width, image.Height, mask, score);
     }
 }

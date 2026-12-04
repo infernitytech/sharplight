@@ -52,10 +52,11 @@ internal static unsafe partial class Exports
             var (inputType, truncate) = EmbedFlags(read.Flags);
             var embedding = new MultiVectorEmbeddingOptions { InputType = inputType, Truncate = truncate };
             var cancellation = Cancellation(read.Cancellation);
+            var output = NativeOutput.Read(read.Output, "options.output");
             OnModel(model, (e, m) => *result = e.OnTask<IMultiVectorEmbedder, nint>(m, ModelKinds.MultiVectorEmbedding, cancellation, (embedder, token) =>
             {
                 using var embeddings = embedder.EmbedAsync(inputs, embedding, token).GetAwaiter().GetResult();
-                return (nint)NativeTextTaskResults.MultiVector(embeddings, embedder.Dimensions, Stopwatch.GetElapsedTime(started));
+                return (nint)NativeTextTaskResults.MultiVector(embeddings, embedder.Dimensions, Stopwatch.GetElapsedTime(started), output);
             }));
         });
     }

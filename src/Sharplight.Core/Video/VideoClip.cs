@@ -3,8 +3,11 @@ using Sharplight.Vision;
 
 namespace Sharplight.Video;
 
-/// <summary>A sequence of equally sized RGB frames played at a constant frame rate (for example the output of a video generation model).</summary>
-public sealed record VideoClip
+/// <summary>
+/// A sequence of equally sized RGB frames played at a constant frame rate (for example the output of a video generation model). Disposing the clip
+/// disposes its frames (docs/api/buffers.md, #1514): generated frames own pooled pixels.
+/// </summary>
+public sealed record VideoClip : IDisposable
 {
     /// <summary>Creates a clip.</summary>
     /// <param name="frames">The frames in display order; at least one, all with the size of the first and consistent pixel data.</param>
@@ -61,4 +64,13 @@ public sealed record VideoClip
 
     /// <summary>The playback time of the whole clip.</summary>
     public TimeSpan Duration => TimeSpan.FromSeconds(Frames.Count / FramesPerSecond);
+
+    /// <summary>Disposes every frame (returns the pooled pixels of frames that own them). Idempotent.</summary>
+    public void Dispose()
+    {
+        foreach (var frame in Frames)
+        {
+            frame.Dispose();
+        }
+    }
 }

@@ -180,7 +180,9 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
         }
 
         var colors = Colors(planes, world, vertices, cancellationToken);
-        var positions = new float[world.Length];
+        var pool = _model.BufferPool;
+        var owner = pool.Rent<float>(world.Length);
+        var positions = owner.Span;
         for (int v = 0; v < vertices; v++)
         {
             positions[3 * v] = -world[(3 * v) + 1];
@@ -189,7 +191,7 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
         }
 
         progress?.Report(1.0);
-        return new Mesh3D(positions, indices, colors).WithNormals();
+        return new Mesh3D(owner.Memory, indices, colors).Adopt(owner).WithNormals(pool);
     }
 
     // The decoder's colour at each vertex: sigmoid of its colour channels, in 8 bits.

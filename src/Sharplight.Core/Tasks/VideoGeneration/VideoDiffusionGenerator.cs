@@ -327,7 +327,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
                 cancellationToken.ThrowIfCancellationRequested();
                 int current = latentFrame;
                 int count = latentFrame == 0 ? firstChunk : chunk;
-                var decoded = await Task.Run(() => stream.DecodeImages(Decoder(run, current, cancellationToken), LatentFrames(latents, current, count, run), run.Width, run.Height),
+                var decoded = await Task.Run(() => stream.DecodeImages(Decoder(run, current, cancellationToken), LatentFrames(latents, current, count, run), run.Width, run.Height, _model.BufferPool),
                     cancellationToken).ConfigureAwait(false);
                 frames.AddRange(decoded);
                 if (latentFrame == 0)
@@ -657,7 +657,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         var frames = new List<RgbImage>(count);
         for (int f = 0; f < count; f++)
         {
-            frames.Add(RgbImage.FromPlanar(pixels.AsSpan(f * frameValues, frameValues), run.Width, run.Height, 0f, 1f));
+            frames.Add(RgbImage.FromPlanar(pixels.AsSpan(f * frameValues, frameValues), run.Width, run.Height, 0f, 1f, _model.BufferPool));
         }
 
         return frames;
@@ -816,7 +816,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         var frames = new List<RgbImage>(pixels.Length / frameValues);
         for (int f = 0; f < pixels.Length / frameValues; f++)
         {
-            frames.Add(RgbImage.FromPlanar(pixels.AsSpan(f * frameValues, frameValues), run.Width, run.Height, 0f, 1f));
+            frames.Add(RgbImage.FromPlanar(pixels.AsSpan(f * frameValues, frameValues), run.Width, run.Height, 0f, 1f, _model.BufferPool));
         }
 
         return frames;
@@ -1088,7 +1088,12 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         var states = new List<float>();
         foreach (var input in lastImage is null ? [image] : new[] { image, lastImage })
         {
-            encoder.SetInput<float>(Input(encoder, VideoDiffusionGraphs.Image), processor.Process(input).Patchify(patch));
+            using (var processed = processor.Process(input, _model.BufferPool))
+            {
+                using var patches = processed.Patchify(patch, _model.BufferPool);
+                encoder.SetInput<float>(Input(encoder, VideoDiffusionGraphs.Image), patches.Span);
+            }
+
             var parameters = new RunParameters();
             encoder.Run(parameters);
             var hidden = new float[encoder.OutputShape(VideoDiffusionGraphs.ImageHidden, parameters).Aggregate(1L, (a, b) => a * b)];

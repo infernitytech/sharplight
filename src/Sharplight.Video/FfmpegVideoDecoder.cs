@@ -13,13 +13,16 @@ namespace Sharplight.Video;
 internal sealed class FfmpegVideoDecoder : IVideoDecoder
 {
     private const int FrameQueueLength = 4;
+    private readonly BufferPool _pool;
 
     /// <summary>Creates the decoder.</summary>
     /// <param name="options">Where FFmpeg is (<see cref="SharplightVideoOptions.FfmpegDirectory"/>); <see langword="null"/> uses the defaults.</param>
+    /// <param name="pool">The pool of the decoded frames' pixels (a registered <see cref="BufferPool"/>; <see langword="null"/>: <see cref="BufferPool.Shared"/>).</param>
     /// <exception cref="InvalidOperationException">FFmpeg was already loaded from another directory than <see cref="SharplightVideoOptions.FfmpegDirectory"/>.</exception>
-    public FfmpegVideoDecoder(Microsoft.Extensions.Options.IOptions<SharplightVideoOptions>? options = null)
+    public FfmpegVideoDecoder(Microsoft.Extensions.Options.IOptions<SharplightVideoOptions>? options = null, BufferPool? pool = null)
     {
         FfmpegLoader.Configure(options?.Value.FfmpegDirectory);
+        _pool = pool ?? BufferPool.Shared;
     }
 
     /// <inheritdoc />
@@ -87,11 +90,11 @@ internal sealed class FfmpegVideoDecoder : IVideoDecoder
             cancellationToken);
     }
 
-    private static void Produce(string path, VideoDecodeOptions options, ChannelWriter<VideoFrame> writer, CancellationToken cancellationToken)
+    private void Produce(string path, VideoDecodeOptions options, ChannelWriter<VideoFrame> writer, CancellationToken cancellationToken)
     {
         try
         {
-            using var reader = new FfmpegVideoReader(path);
+            using var reader = new FfmpegVideoReader(path, _pool);
             reader.ReadFrames(options, frame => Write(writer, frame, cancellationToken), cancellationToken);
             writer.Complete();
         }

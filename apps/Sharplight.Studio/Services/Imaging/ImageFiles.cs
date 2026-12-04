@@ -73,15 +73,32 @@ internal static class ImageFiles
         }
     }
 
-    /// <summary>Encodes an image as PNG.</summary>
+    /// <summary>Encodes an image as PNG (fast compression) into an array Studio keeps (run history, clipboard, files).</summary>
     /// <param name="image">The image.</param>
-    public static byte[] ToPng(RgbImage image) => PngCodec.Encode(image, System.IO.Compression.CompressionLevel.Fastest);
+    public static byte[] ToPng(RgbImage image) => ToPng(image, System.IO.Compression.CompressionLevel.Fastest);
+
+    /// <summary>Encodes an image as PNG into an array Studio keeps: the pooled encoder output is copied once and returned to the pool (#1514).</summary>
+    /// <param name="image">The image.</param>
+    /// <param name="level">The compression level.</param>
+    public static byte[] ToPng(RgbImage image, System.IO.Compression.CompressionLevel level)
+    {
+        using var png = PngCodec.Encode(image, level);
+        return png.ToArray();
+    }
 
     /// <summary>Encodes an image as PNG, with its alpha plane (RGBA) when there is one.</summary>
     /// <param name="image">The image.</param>
     /// <param name="alpha">The opacity of every pixel, or null.</param>
-    public static byte[] ToPng(RgbImage image, byte[]? alpha)
-        => alpha is null ? ToPng(image) : PngCodec.EncodeRgba(image, alpha, System.IO.Compression.CompressionLevel.Fastest);
+    public static byte[] ToPng(RgbImage image, ReadOnlySpan<byte> alpha)
+    {
+        if (alpha.IsEmpty)
+        {
+            return ToPng(image);
+        }
+
+        using var png = PngCodec.EncodeRgba(image, alpha, System.IO.Compression.CompressionLevel.Fastest);
+        return png.ToArray();
+    }
 
     [SuppressMessage("Design", "CA1031", Justification = "Platform decoders throw several exception types for damaged files.")]
     private static RgbImage DecodeWithPlatform(byte[] bytes, Exception? first, out byte[]? alpha)

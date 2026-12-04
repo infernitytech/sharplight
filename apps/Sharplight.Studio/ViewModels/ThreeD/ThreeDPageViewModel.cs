@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Numerics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Controls;
 using Sharplight.Studio.Models;
@@ -578,7 +577,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             if (request.Views is [{ ForegroundAlpha.IsEmpty: false } cutView])
             {
                 backgroundNote = FileAlphaNote;
-                cutout = PngCodec.EncodeRgba(cutView.Image, cutView.ForegroundAlpha.ToArray(), System.IO.Compression.CompressionLevel.Fastest);
+                cutout = ImageFiles.ToPng(cutView.Image, cutView.ForegroundAlpha.Span);
             }
             else if (remover is not null && request.Views is [{ } single])
             {
@@ -719,7 +718,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             alpha[i] = (byte)Math.Clamp((matte[i] * 255f) + 0.5f, 0, 255);
         }
 
-        return (request with { Views = [request.Views[0] with { ForegroundAlpha = alpha }] }, PngCodec.EncodeRgba(image, alpha, System.IO.Compression.CompressionLevel.Fastest), remover.Id);
+        return (request with { Views = [request.Views[0] with { ForegroundAlpha = alpha }] }, ImageFiles.ToPng(image, alpha), remover.Id);
     }
 
     /// <summary>Shows <paramref name="mesh"/> in the viewer, with the run's tracks when it has any.</summary>

@@ -39,13 +39,15 @@ internal static class ClipPixels
     /// Frames [n, 3, paddedHeight, paddedWidth] in [0, 1] (or in [−1, 1] when <paramref name="signed"/>) → 8-bit frames, cropped to
     /// <paramref name="width"/> × <paramref name="height"/>, the first <paramref name="count"/> frames.
     /// </summary>
-    public static List<RgbImage> ToImages(float[] clip, int count, int paddedWidth, int paddedHeight, int width, int height, bool signed)
+    public static List<RgbImage> ToImages(float[] clip, int count, int paddedWidth, int paddedHeight, int width, int height, bool signed, BufferPool? pool = null)
     {
+        pool ??= BufferPool.Shared;
         long frameSize = 3L * paddedWidth * paddedHeight;
         var images = new RgbImage[count];
         Parallel.For(0, count, f =>
         {
-            var rgb = new byte[3 * width * height];
+            var buffer = pool.Rent<byte>(3 * width * height);
+            var rgb = buffer.Span;
             var frame = clip.AsSpan((int)(f * frameSize), (int)frameSize);
             for (int c = 0; c < 3; c++)
             {
@@ -61,7 +63,7 @@ internal static class ClipPixels
                 }
             }
 
-            images[f] = new RgbImage(width, height, rgb);
+            images[f] = new RgbImage(width, height, buffer);
         });
         return [.. images];
     }
