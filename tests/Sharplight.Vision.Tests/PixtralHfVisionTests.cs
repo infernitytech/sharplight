@@ -79,11 +79,8 @@ public class PixtralHfVisionTests
         }
         catch (InsufficientMemoryException error) when (!gpu)
         {
-            // The CPU reads the mapped weights in place, but they still have to fit the host's physical memory, which a control group's limit
-            // bounds: the nightly runs this suite under MemoryMax=24G (tools/nightly/run.py), less than pixtral-12b's 23 GiB plus reserve (#1129).
-            const double GiB = 1024.0 * 1024 * 1024;
-            Assert.Skip($"{name} (CPU): {error.Message} Host memory for this process: {slot!.Device.Info.TotalMemory / GiB:F1} GiB total, "
-                + $"{slot.Device.AvailableMemory / GiB:F1} GiB available (a cgroup limit bounds both).");
+            // pixtral-12b's 23 GiB plus reserve exceed the nightly's MemoryMax=24G (#1129).
+            HostMemoryFit.Skip(error, slot!.Device, name);
             return;
         }
         catch (InsufficientMemoryException error) when (gpu)

@@ -40,6 +40,8 @@ namespace Sharplight.Shaders;
 /// group instead of the dual launch (#1310).</item>
 /// <item><c>SHARPLIGHT_MOE_TM=0</c>: devices with Metal 4 tensor operations run the grouped expert GEMM's (<c>moe_gemm_cm</c>) products on
 /// simdgroup matrices instead of <c>matmul2d</c> (#855).</item>
+/// <item><c>SHARPLIGHT_CONV_TM=0</c>: devices with Metal 4 tensor operations run the implicit-GEMM convolution's (<c>conv_cm</c>) products on
+/// simdgroup matrices instead of <c>matmul2d</c> (#1139).</item>
 /// <item><c>SHARPLIGHT_GEMM_SG=0</c>: devices with only 8x8 subgroup matrices (Metal) run prefill matmuls on the SIMT GEMM instead of
 /// <c>gemm_sg</c>.</item>
 /// <item><c>SHARPLIGHT_NO_BIAS_FOLD=1</c>: do not add matmul biases in the single-row matvec's store.</item>
@@ -210,6 +212,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>False (<c>SHARPLIGHT_MOE_TM=0</c>) when <c>moe_gemm_cm</c> keeps its simdgroup-matrix products on devices with tensor operations.</summary>
     public static bool TensorOpsMoe { get; } = ReadBool("SHARPLIGHT_MOE_TM") is not false;
+
+    /// <summary>False (<c>SHARPLIGHT_CONV_TM=0</c>) when <c>conv_cm</c> keeps its simdgroup-matrix products on devices with tensor operations.</summary>
+    public static bool TensorOpsConv { get; } = ReadBool("SHARPLIGHT_CONV_TM") is not false;
 
     public static string? DumpKernelsDirectory { get; } = Read("SHARPLIGHT_DUMP_KERNELS");
 
