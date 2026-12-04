@@ -28,7 +28,7 @@ public static class AudioOutputExtensions
         {
             ArgumentNullException.ThrowIfNull(output);
             ArgumentNullException.ThrowIfNull(audio);
-            AudioBuffer converted = audio.ConvertTo(output.SampleRate, output.Channels);
+            using AudioBuffer converted = audio.ConvertTo(output.SampleRate, output.Channels);
             output.Start();
             try
             {

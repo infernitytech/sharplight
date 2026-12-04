@@ -279,8 +279,9 @@ public sealed class WeightInfo
         int eb = Type.ElementSize;
         return Derived(name, Type, new Shape(rows, a * b), () =>
         {
-            var src = source.ReadAll();
-            var dst = new byte[src.Length];
+            using var pooled = source.ReadPooled();
+            var src = pooled.Span;
+            var dst = GC.AllocateUninitializedArray<byte>(src.Length);
             for (long r = 0; r < rows; r++)
             {
                 long row = r * a * b;
@@ -288,7 +289,7 @@ public sealed class WeightInfo
                 {
                     for (long j = 0; j < b; j++)
                     {
-                        Buffer.BlockCopy(src, (int)((row + i * b + j) * eb), dst, (int)((row + j * a + i) * eb), eb);
+                        src.Slice((int)((row + i * b + j) * eb), eb).CopyTo(dst.AsSpan((int)((row + j * a + i) * eb), eb));
                     }
                 }
             }
@@ -297,11 +298,58 @@ public sealed class WeightInfo
         });
     }
 
-    /// <summary>Reads the whole tensor.</summary>
-    public byte[] ReadAll()
+    /// <summary>
+    /// Copies the whole tensor into <paramref name="destination"/> (caller-buffer, docs/api/buffers.md), which must hold exactly
+    /// <see cref="IWeightSource.ByteLength"/> of <see cref="Source"/> bytes (<see cref="ByteSize"/> for a well-formed source).
+    /// </summary>
+    /// <param name="destination">Receives the tensor's bytes.</param>
+    /// <exception cref="ArgumentException"><paramref name="destination"/> has another length than the tensor.</exception>
+    public void Read(Span<byte> destination)
     {
-        var b = new byte[Source.ByteLength];
-        Source.Read(0, b);
-        return b;
+        if (destination.Length != Source.ByteLength)
+        {
+            throw new ArgumentException($"{Name}: the destination holds {destination.Length} bytes, the tensor {Source.ByteLength}.", nameof(destination));
+        }
+
+        Source.Read(0, destination);
+    }
+
+    /// <summary>
+    /// Reads the whole tensor into a buffer rented from <paramref name="pool"/> (owner, docs/api/buffers.md): for an importer's temporary
+    /// copy of a weight it re-lays out or decodes. Dispose the result to return the buffer.
+    /// </summary>
+    /// <param name="pool">The pool to rent from; <see langword="null"/> uses <see cref="BufferPool.Shared"/>.</param>
+    /// <returns>The owner of the tensor's bytes (<see cref="IWeightSource.ByteLength"/> of <see cref="Source"/>).</returns>
+    /// <exception cref="ArgumentException">The tensor is larger than one buffer can hold (2 GiB).</exception>
+    public PooledBuffer<byte> ReadPooled(BufferPool? pool = null)
+    {
+        long length = Source.ByteLength;
+        if (length > Array.MaxLength)
+        {
+            throw new ArgumentException($"{Name}: {length} bytes do not fit one buffer.");
+        }
+
+        var buffer = (pool ?? BufferPool.Shared).Rent<byte>((int)length);
+        try
+        {
+            Source.Read(0, buffer.Span);
+            return buffer;
+        }
+        catch
+        {
+            buffer.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Reads the whole tensor into a new array, for a derived weight's producer that returns it (<see cref="Derived"/> keeps the array as
+    /// the weight's bytes); temporary copies use <see cref="ReadPooled"/>.
+    /// </summary>
+    internal byte[] ReadArray()
+    {
+        var bytes = GC.AllocateUninitializedArray<byte>(checked((int)Source.ByteLength));
+        Source.Read(0, bytes);
+        return bytes;
     }
 }

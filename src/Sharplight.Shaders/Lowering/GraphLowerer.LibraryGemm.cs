@@ -153,11 +153,14 @@ internal sealed partial class GraphLowerer
         // The provider's hand-written f16 GEMM where it has one, else the vendor library (same operands and output).
         // A member of a q / k / v group leaves the rows its multi-output form serves to it (the hand-written GEMM only).
         Func<Bindings, bool> notMultiTall = _ => true;
+        // #1301: the hand-written GEMM's prompt tiles (every form: tile by tile, stream-K, tensor copies, the multi-output form) store the
+        // gated norm's z gate as bf16 where the norm group may take it (the library cannot; it is not used next to the hand-written GEMM).
+        long y16Min = NativeGemmF16 && p.N % 4 == 0 ? GemmOutputBf16MinRows(p, LibraryGemmMinRows, normGroupOnly: true) : 0;
         if (NativeGemmF16 && p.Y.IsDense && p.Macros.GetValueOrDefault("Y_STRIDE") == p.N.ToString(CultureInfo.InvariantCulture))
         {
             long? xrs = _rangeScales.TryGetValue(x, out long rs) ? rs : null;
             notMultiTall = NoteMultiGemmTallPart(p.Node, new MultiGemmTallPart(x, p.W, p.Y, null, xrs, p.RowCount, LibraryGemmMinRows, p.X.Shape[0],
-                TallCondition(LibraryGemmMinRows, p.RowCount), TokenArg(p.X)));
+                TallCondition(LibraryGemmMinRows, p.RowCount), TokenArg(p.X), Y16Min: y16Min));
         }
 
         // The hand-written GEMM undoes the rows' range scales in its store (H_XRS); the library's products are unscaled below.
@@ -166,7 +169,8 @@ internal sealed partial class GraphLowerer
         if (NativeGemmF16)
         {
             EmitNativeF16(label + " native", [p.Node],
-                sk => Unless(NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), LibraryGemmMinRows, rangeScales: ranges, streamK: sk), notMultiTall),
+                sk => Unless(NativeF16Variants(p.N, p.K, p.X.Shape[0], null, b => p.RowCount(b), LibraryGemmMinRows, rangeScales: ranges, streamK: sk,
+                    y16Min: y16Min > 0 ? [y16Min] : null), notMultiTall),
                 args, [x, p.W], [p.Y]);
         }
         else

@@ -60,13 +60,14 @@ internal static class WeightTransforms
             int element = w.Type.BlockBytes;
             return WeightInfo.Derived(name, w.Type, shape, () =>
             {
-                var source = w.ReadAll();
-                var result = new byte[source.LongLength];
+                using var pooled = w.ReadPooled();
+                ReadOnlySpan<byte> source = pooled.Span;
+                var result = new byte[source.Length];
                 for (long r = 0; r < rows; r++)
                 {
                     for (long c = 0; c < columns; c++)
                     {
-                        Array.Copy(source, (r * columns + c) * element, result, (c * rows + r) * element, element);
+                        source.Slice((int)((r * columns + c) * element), element).CopyTo(result.AsSpan((int)((c * rows + r) * element), element));
                     }
                 }
 

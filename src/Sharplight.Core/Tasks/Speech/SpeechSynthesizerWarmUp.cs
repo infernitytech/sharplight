@@ -23,7 +23,7 @@ internal static class SpeechSynthesizerWarmUp
         ArgumentNullException.ThrowIfNull(synthesizer);
         try
         {
-            await synthesizer.SynthesizeAsync(Text, null, cancellationToken).ConfigureAwait(false);
+            using var result = await synthesizer.SynthesizeAsync(Text, null, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException
             && error is not ObjectDisposedException && !cancellationToken.IsCancellationRequested)

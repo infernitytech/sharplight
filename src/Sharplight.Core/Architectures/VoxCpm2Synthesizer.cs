@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using Sharplight.Audio;
 using Sharplight.Llm;
@@ -131,13 +132,13 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
     {
         var audio = await BackgroundCompute.RunAsync(_gate, () =>
         {
-            var samples = new List<float>();
+            using var samples = new PooledBufferWriter<float>(_model.BufferPool);
             foreach (var patch in GeneratePatches(text, options, cancellationToken))
             {
-                samples.AddRange(patch.Audio);
+                samples.Write(patch.Audio);
             }
 
-            return new AudioBuffer(samples.ToArray(), SampleRate);
+            return new AudioBuffer(samples.DetachBuffer(), SampleRate);
         }, cancellationToken).ConfigureAwait(false);
         return new SpeechSynthesisResult(audio, options?.Voice?.Name ?? "");
     }
@@ -152,22 +153,21 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var pending = new List<float>();
+            using var pending = new PooledBufferWriter<float>(_model.BufferPool);
             using var generation = GeneratePatches(text, options, cancellationToken).GetEnumerator();
             int patches = 0;
             while (await Task.Run(generation.MoveNext, cancellationToken).ConfigureAwait(false))
             {
-                pending.AddRange(generation.Current.Audio);
+                pending.Write(generation.Current.Audio);
                 if (++patches % StreamPatches == 0)
                 {
-                    yield return new AudioBuffer(pending.ToArray(), SampleRate);
-                    pending.Clear();
+                    yield return new AudioBuffer(pending.DetachBuffer(), SampleRate);
                 }
             }
 
-            if (pending.Count > 0)
+            if (pending.WrittenCount > 0)
             {
-                yield return new AudioBuffer(pending.ToArray(), SampleRate);
+                yield return new AudioBuffer(pending.DetachBuffer(), SampleRate);
             }
         }
         finally
@@ -186,7 +186,8 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
         ArgumentNullException.ThrowIfNull(recording);
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var samples = recording.ConvertTo(_inputRate, 1).Samples.ToArray();
+            using var converted = recording.ConvertTo(_inputRate, 1);
+            var samples = converted.Samples.ToArray();
             var tensors = new Dictionary<string, VoiceTensor> { [ReferenceKey] = Patches(EncodeAudio(samples, padStart: false, cancellationToken)) };
             if (!string.IsNullOrWhiteSpace(referenceText))
             {
@@ -624,7 +625,8 @@ internal sealed class VoxCpm2Synthesizer : ISpeechSynthesizer, IVoiceCloner
 
         if (options?.Voice?.Recording is { } recording)
         {
-            var samples = recording.ConvertTo(_inputRate, 1).Samples.ToArray();
+            using var converted = recording.ConvertTo(_inputRate, 1);
+            var samples = converted.Samples.ToArray();
             var reference = EncodeAudio(samples, padStart: false, cancellationToken);
             (string, float[])? continuation = string.IsNullOrWhiteSpace(options.Voice?.RecordingText) ? null : (options.Voice!.RecordingText!, EncodeAudio(samples, padStart: true, cancellationToken));
             return (reference, continuation);

@@ -34,7 +34,11 @@ public interface ISpeechSynthesizer : ITaskClient
     /// <param name="cancellationToken">Stops synthesis between decoding steps.</param>
     public Task<SpeechSynthesisResult> SynthesizeAsync(string text, SpeechSynthesisOptions? options = null, CancellationToken cancellationToken = default);
 
-    /// <summary>Synthesizes the utterance, yielding consecutive audio chunks as soon as they are decoded (playback while generating).</summary>
+    /// <summary>
+    /// Synthesizes the utterance, yielding consecutive audio chunks as soon as they are decoded (playback while generating). Each chunk is its own
+    /// owner of pooled samples (docs/api/buffers.md, #1513): no buffer is reused across chunks, so a consumer may keep chunks (to concatenate
+    /// them) and disposes each one when done with it.
+    /// </summary>
     /// <param name="text">The text to speak.</param>
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Stops synthesis between decoding steps.</param>

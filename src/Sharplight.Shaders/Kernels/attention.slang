@@ -384,7 +384,7 @@ uint64_t kv_row(uint64_t base, uint j)
 // (rows per lane group and batch), DEC_BC (keys per batch = DEC_R * DEC_WG / KLANES), DEC_MAX_SPLITS, DEC_MIN_KEYS
 // (multiple of DEC_BC), DEC_TARGET_WG (workgroups the split count aims for), DEC_INVARIANT_ROWS (optional: launches of up to
 // this many rows split like single-row launches, so every row's result equals that of a launch of its own), DEC_ONE_RANGE_WG
-// (optional: launches of at least this many workgroups per key range run one range per row).
+// (optional: launches of at least this many workgroups per key range run one range per row), DEC_WAVE_WG (optional, see decode_target_wg).
 #ifndef DEC_FUSED_COMBINE
 #define DEC_FUSED_COMBINE 0   // decode: merge the split partials in the last workgroup of a row (see the end of decode)
 #endif
@@ -393,6 +393,19 @@ uint64_t kv_row(uint64_t base, uint j)
 #define DEC_GROUPS (HKV * (HQ / HKV / HPW))   // workgroups per (row, split)
 #endif
 #define DEC_PS (DV + 4)                        // floats per partial: acc[DV], m, l, padding (16-byte rows)
+
+// Workgroups the split count of a launch of T rows (after the DEC_INVARIANT_ROWS mapping) aims for: DEC_WAVE_WG (optional: one wave of
+// resident workgroups, Metal's single decode form, #1478) while the launch's rows fit in it, DEC_TARGET_WG otherwise.
+uint decode_target_wg(uint T)
+{
+#ifdef DEC_WAVE_WG
+    if (T * DEC_GROUPS <= uint(DEC_WAVE_WG))
+    {
+        return uint(DEC_WAVE_WG);
+    }
+#endif
+    return uint(DEC_TARGET_WG);
+}
 
 uint decode_max_splits(uint T)
 {
@@ -414,7 +427,7 @@ uint decode_max_splits(uint T)
         return 1;   // enough workgroups with one range per row (the hand-written CUDA decode kernel's rule, #713)
     }
 #endif
-    return clamp(uint(DEC_TARGET_WG) / max(T * DEC_GROUPS, 1u), 1u, uint(DEC_MAX_SPLITS));
+    return clamp(decode_target_wg(T) / max(T * DEC_GROUPS, 1u), 1u, uint(DEC_MAX_SPLITS));
 }
 
 // Keys per split range of a row with `span` keys (a multiple of DEC_BC). With ranges of several batches (DEC_MIN_KEYS > DEC_BC):
@@ -433,7 +446,7 @@ uint decode_split_keys(uint span, uint T)
 #else
     uint rows = T;
 #endif
-    if (rows * DEC_GROUPS * ns < uint(DEC_TARGET_WG) / 8)
+    if (rows * DEC_GROUPS * ns < decode_target_wg(rows) / 8)
     {
         ns = clamp((span + DEC_MIN_KEYS - 1) / uint(DEC_MIN_KEYS), 1u, ms);   // few workgroups: one range more, shorter ones
     }

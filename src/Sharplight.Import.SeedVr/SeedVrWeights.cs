@@ -154,17 +154,17 @@ internal static partial class SeedVrWeights
     private static WeightInfo ToF16(WeightInfo source, string name)
         => WeightInfo.Derived(name, DataType.F16, source.Shape, () =>
         {
-            byte[] bytes = source.ReadAll();
-            int count = bytes.Length / sizeof(float);
+            using var pooled = source.ReadPooled();
+            int count = pooled.Length / sizeof(float);
             var halves = new byte[count * 2];
             const int Block = 1 << 16;
-            Parallel.For(0, (count + Block - 1) / Block, block => ConvertBlock(bytes, halves, block * Block, Math.Min(count, (block + 1) * Block)));
+            Parallel.For(0, (count + Block - 1) / Block, block => ConvertBlock(pooled.Span, halves, block * Block, Math.Min(count, (block + 1) * Block)));
             return halves;
         });
 
-    private static void ConvertBlock(byte[] floats, byte[] halves, int start, int end)
+    private static void ConvertBlock(ReadOnlySpan<byte> floats, byte[] halves, int start, int end)
     {
-        var source = MemoryMarshal.Cast<byte, float>(floats.AsSpan(start * sizeof(float), (end - start) * sizeof(float)));
+        var source = MemoryMarshal.Cast<byte, float>(floats.Slice(start * sizeof(float), (end - start) * sizeof(float)));
         var target = MemoryMarshal.Cast<byte, Half>(halves.AsSpan(start * 2, (end - start) * 2));
         for (int i = 0; i < source.Length; i++)
         {
@@ -192,7 +192,8 @@ internal static partial class SeedVrWeights
 
         return WeightInfo.Derived(name, source.Type, shape, () =>
         {
-            byte[] bytes = source.ReadAll();
+            using var pooled = source.ReadPooled();
+            ReadOnlySpan<byte> bytes = pooled.Span;
             int block = (int)source.Type.ByteSize(kh * kw);
             var folded = new byte[bytes.Length];
             for (long o = 0; o < outputs; o++)
@@ -203,7 +204,7 @@ internal static partial class SeedVrWeights
                     {
                         long from = ((o * channels + c) * taps + t) * block;
                         long to = ((o * taps + t) * channels + c) * block;
-                        Array.Copy(bytes, from, folded, to, block);
+                        bytes.Slice(checked((int)from), block).CopyTo(folded.AsSpan(checked((int)to), block));
                     }
                 }
             }

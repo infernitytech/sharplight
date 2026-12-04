@@ -32,19 +32,19 @@ internal sealed class VoxtralRealtimeHfMapping : IHfArchitectureMapping
         var audio = AudioConfig(config);
         var features = Features(config.Directory);
         string a = Architecture + ".audio.";
-        int hidden = Int(audio, "hidden_size", 1280);
-        int heads = Int(audio, "num_attention_heads", 32);
+        int hidden = audio.Int("hidden_size", 1280);
+        int heads = audio.Int("num_attention_heads", 32);
         md[a + "tower"] = "causal";
-        md[a + "layer_count"] = Int(audio, "num_hidden_layers", 32);
+        md[a + "layer_count"] = audio.Int("num_hidden_layers", 32);
         md[a + "hidden_size"] = hidden;
         md[a + "head_count"] = heads;
-        md[a + "head_size"] = Int(audio, "head_dim", hidden / heads);
+        md[a + "head_size"] = audio.Int("head_dim", hidden / heads);
         md[a + "norm_eps"] = audio.TryGetProperty("rms_norm_eps", out var eps) ? eps.GetSingle() : 1e-5f;
-        md[a + "sliding_window"] = Int(audio, "sliding_window", 0);
+        md[a + "sliding_window"] = audio.Int("sliding_window", 0);
         md[a + "rope.base"] = audio.TryGetProperty("rope_parameters", out var rope) && rope.TryGetProperty("rope_theta", out var theta) ? theta.GetSingle() : 1e6f;
         md[a + "activation"] = config.Root.TryGetProperty("projector_hidden_act", out var act) && act.GetString() is { } name ? name : "gelu";
-        md[a + "downsample"] = Int(config.Root, "downsample_factor", 4);
-        md[a + "mel_bins"] = Int(audio, "num_mel_bins", 128);
+        md[a + "downsample"] = config.Root.Int("downsample_factor", 4);
+        md[a + "mel_bins"] = audio.Int("num_mel_bins", 128);
         md[a + "window_frames"] = 6000;
         md[a + "sample_rate"] = features.Rate;
         md[a + "fft_size"] = features.Fft;
@@ -53,8 +53,8 @@ internal sealed class VoxtralRealtimeHfMapping : IHfArchitectureMapping
         md[a + "log_peak"] = features.LogMax;
         md[a + "token_id"] = StreamingPadToken;
         md[a + "additive"] = true;
-        int delay = Int(config.Root, "default_num_delay_tokens", 6);
-        md[a + "stream.frames_per_token"] = Int(config.Root, "audio_length_per_tok", 8);
+        int delay = config.Root.Int("default_num_delay_tokens", 6);
+        md[a + "stream.frames_per_token"] = config.Root.Int("audio_length_per_tok", 8);
         md[a + "stream.delay_tokens"] = delay;
         md[a + "stream.left_pad_tokens"] = LeftPadTokens(config.Directory);
         md[a + "stream.right_pad_tokens"] = delay + 1 + OfflineBufferTokens;
@@ -119,7 +119,7 @@ internal sealed class VoxtralRealtimeHfMapping : IHfArchitectureMapping
             weights[name] = w;
         }
 
-        int delay = Int(config.Root, "default_num_delay_tokens", 6);
+        int delay = config.Root.Int("default_num_delay_tokens", 6);
         int layers = config.Int("num_hidden_layers");
         for (int il = 0; il < layers; il++)
         {
@@ -137,7 +137,7 @@ internal sealed class VoxtralRealtimeHfMapping : IHfArchitectureMapping
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, IWeightSource> MapAttachments(HfConfig config, string directory)
     {
-        int mels = Int(AudioConfig(config), "num_mel_bins", 128);
+        int mels = AudioConfig(config).Int("num_mel_bins", 128);
         var features = Features(directory);
         return new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
         {
@@ -277,9 +277,6 @@ internal sealed class VoxtralRealtimeHfMapping : IHfArchitectureMapping
     private static JsonElement AudioConfig(HfConfig config)
         => config.Root.TryGetProperty("audio_config", out var audio) ? audio : throw new NotSupportedException("voxtral_realtime: config.json has no audio_config.");
 
-    private static int Int(JsonElement e, string key, int fallback)
-        => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
-
     private static (int Rate, int Fft, int Hop, double LogMax) Features(string directory)
     {
         string path = Path.Combine(directory, "processor_config.json");
@@ -290,8 +287,8 @@ internal sealed class VoxtralRealtimeHfMapping : IHfArchitectureMapping
 
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         var root = document.RootElement.TryGetProperty("feature_extractor", out var fe) ? fe : document.RootElement;
-        int rate = Int(root, "sampling_rate", 16000);
+        int rate = root.Int("sampling_rate", 16000);
         double max = root.TryGetProperty("global_log_mel_max", out var m) && m.ValueKind == JsonValueKind.Number ? m.GetDouble() : 1.5;
-        return (rate, Int(root, "n_fft", 400), Int(root, "hop_length", 160), max);
+        return (rate, root.Int("n_fft", 400), root.Int("hop_length", 160), max);
     }
 }

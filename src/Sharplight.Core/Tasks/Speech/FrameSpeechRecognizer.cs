@@ -138,7 +138,8 @@ internal sealed partial class FrameSpeechRecognizer : ISpeechRecognizer
                 throw new InvalidDataException($"The encoder takes {encoder.Channels} feature channels, the feature extractor makes {_features.Channels}.");
             }
 
-            var samples = audio.ConvertTo(SampleRate, 1).Samples;
+            using var mono = audio.ConvertTo(SampleRate, 1, _model.BufferPool);
+            var samples = mono.Samples;
             int hop = _features.HopLength;
             var state = new WindowState
             {

@@ -197,5 +197,9 @@ internal static class LoraCheckpoint
         return (Denoiser, key, false);
     }
 
-    private static float Scalar(WeightInfo weight) => WeightValues.DecodeAt(weight.Type, weight.ReadAll(), 0);
+    private static float Scalar(WeightInfo weight)
+    {
+        using var pooled = weight.ReadPooled();
+        return WeightValues.DecodeAt(weight.Type, pooled.Span, 0);
+    }
 }

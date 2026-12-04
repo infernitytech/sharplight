@@ -80,12 +80,13 @@ internal static class RopePermutation
     private static WeightInfo Reorder(WeightInfo w, string name, int[] sourceRows)
         => WeightInfo.Derived(name, w.Type, w.Shape, () =>
         {
-            var src = w.ReadAll();
-            long rowBytes = src.LongLength / sourceRows.Length;
-            var dst = new byte[src.LongLength];
+            using var pooled = w.ReadPooled();
+            ReadOnlySpan<byte> src = pooled.Span;
+            int rowBytes = src.Length / sourceRows.Length;
+            var dst = new byte[src.Length];
             for (int r = 0; r < sourceRows.Length; r++)
             {
-                Array.Copy(src, sourceRows[r] * rowBytes, dst, r * rowBytes, rowBytes);
+                src.Slice(sourceRows[r] * rowBytes, rowBytes).CopyTo(dst.AsSpan(r * rowBytes, rowBytes));
             }
 
             return dst;

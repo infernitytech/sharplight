@@ -159,7 +159,7 @@ public class DiaTests
                 var a = original.Weights[key];
                 var b = converted.Weights[key];
                 Assert.Equal(a.Shape, b.Shape);
-                Assert.True(a.ReadAll().AsSpan().SequenceEqual(b.ReadAll()), $"weight '{key}' differs between the layouts");
+                Assert.True(a.ReadArray().AsSpan().SequenceEqual(b.ReadArray()), $"weight '{key}' differs between the layouts");
             }
         }
         finally

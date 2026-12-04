@@ -1360,10 +1360,11 @@ typedef struct sharplight_mesh_generation_options {
     int32_t steps;                 /* diffusion steps (diffusion models) */
     float guidance_scale;          /* diffusion guidance (diffusion models) */
     float foreground_ratio;        /* how much of the image the object fills after cropping, 0..1; 0 = the model's default */
+    const sharplight_output_allocator *output; /* NULL = the large arrays stay in the result (docs/c-api.md, "Output buffers") */
 } sharplight_mesh_generation_options;
 
 #define SHARPLIGHT_MESH_GENERATION_OPTIONS_INIT \
-    { (uint32_t)sizeof(sharplight_mesh_generation_options), 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0.0f, 0.0f }
+    { (uint32_t)sizeof(sharplight_mesh_generation_options), 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0.0f, 0.0f, NULL }
 
 /* The result of sharplight_model_generate_mesh(); one sharplight_free() releases it. Read only fields below struct_size. */
 typedef struct sharplight_mesh_result {

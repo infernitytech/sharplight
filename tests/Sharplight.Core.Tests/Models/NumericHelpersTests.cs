@@ -151,7 +151,11 @@ public sealed class NumericHelpersTests
     private static WeightInfo Matrix(DataType type, byte[] bytes, long rows, long columns)
         => new() { Name = "w", Type = type, Shape = new Shape(rows, columns), Source = new MemoryWeightSource(bytes) };
 
-    private static float[] Floats(WeightInfo w) => MemoryMarshal.Cast<byte, float>(w.ReadAll()).ToArray();
+    private static float[] Floats(WeightInfo w)
+    {
+        using var pooled = w.ReadPooled();
+        return MemoryMarshal.Cast<byte, float>(pooled.Span).ToArray();
+    }
 
     private static byte[] Bytes(float[] values) => MemoryMarshal.AsBytes(values.AsSpan()).ToArray();
 }

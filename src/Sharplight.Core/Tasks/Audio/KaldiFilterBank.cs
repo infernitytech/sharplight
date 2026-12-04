@@ -1,3 +1,4 @@
+using System.Buffers;
 using Sharplight.Models;
 
 namespace Sharplight.Audio;
@@ -78,51 +79,22 @@ internal sealed class KaldiFilterBank : IAudioFeatureExtractor
     public int Channels { get; }
 
     /// <inheritdoc/>
+    /// <remarks>The copy of the samples and the per-thread frame buffers are rented from <see cref="ArrayPool{T}.Shared"/> and returned before it returns.</remarks>
     public AudioFeatures Extract(ReadOnlySpan<float> samples)
     {
         int frames = samples.Length < _frameLength ? 0 : 1 + ((samples.Length - _frameLength) / HopLength);
         var values = new float[Channels * frames];
-        var signal = samples.ToArray();
-        int bins = _fftSize / 2;
-        Parallel.For(0, frames, () => (Frame: new double[_fftSize], Real: new double[_fftSize], Imaginary: new double[_fftSize], Work: new double[2 * _fftSize]),
-            (frame, _, scratch) =>
-            {
-                var input = scratch.Frame;
-                Array.Clear(input);
-                int offset = frame * HopLength;
-                double mean = 0;
-                for (int i = 0; i < _frameLength; i++)
-                {
-                    mean += signal[offset + i];
-                }
+        float[] signal = ArrayPool<float>.Shared.Rent(samples.Length);
+        try
+        {
+            samples.CopyTo(signal);
+            ComputeFrames(signal, frames, values);
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(signal);
+        }
 
-                mean /= _frameLength;
-                double previous = signal[offset] - mean;
-                for (int i = 0; i < _frameLength; i++)
-                {
-                    double value = signal[offset + i] - mean;
-                    input[i] = (value - (_preemphasis * previous)) * _window[i];
-                    previous = value;
-                }
-
-                _transform.Forward(input, scratch.Real, scratch.Imaginary, scratch.Work);
-                for (int m = 0; m < Channels; m++)
-                {
-                    double energy = 0;
-                    for (int k = 0; k < bins; k++)
-                    {
-                        double weight = _banks[(m * bins) + k];
-                        if (weight != 0)
-                        {
-                            energy += weight * ((scratch.Real[k] * scratch.Real[k]) + (scratch.Imaginary[k] * scratch.Imaginary[k]));
-                        }
-                    }
-
-                    values[(m * frames) + frame] = (float)Math.Log(Math.Max(energy, FloatEpsilon));
-                }
-
-                return scratch;
-            }, static _ => { });
         if (_subtractMean && frames > 0)
         {
             for (int m = 0; m < Channels; m++)
@@ -146,6 +118,54 @@ internal sealed class KaldiFilterBank : IAudioFeatureExtractor
     }
 
     private static double MelScale(double frequency) => 1127.0 * Math.Log(1.0 + (frequency / 700.0));
+
+    // The log mel energies of every frame into the channel-major values; each thread works in one rented array (frame, real, imaginary, 2 · fftSize work).
+    private void ComputeFrames(float[] signal, int frames, float[] values)
+    {
+        int bins = _fftSize / 2;
+        int n = _fftSize;
+        Parallel.For(0, frames, () => ArrayPool<double>.Shared.Rent(5 * n),
+            (frame, _, scratch) =>
+            {
+                var input = scratch.AsSpan(0, n);
+                var real = scratch.AsSpan(n, n);
+                var imaginary = scratch.AsSpan(2 * n, n);
+                input.Clear();
+                int offset = frame * HopLength;
+                double mean = 0;
+                for (int i = 0; i < _frameLength; i++)
+                {
+                    mean += signal[offset + i];
+                }
+
+                mean /= _frameLength;
+                double previous = signal[offset] - mean;
+                for (int i = 0; i < _frameLength; i++)
+                {
+                    double value = signal[offset + i] - mean;
+                    input[i] = (value - (_preemphasis * previous)) * _window[i];
+                    previous = value;
+                }
+
+                _transform.Forward(input, real, imaginary, scratch.AsSpan(3 * n, 2 * n));
+                for (int m = 0; m < Channels; m++)
+                {
+                    double energy = 0;
+                    for (int k = 0; k < bins; k++)
+                    {
+                        double weight = _banks[(m * bins) + k];
+                        if (weight != 0)
+                        {
+                            energy += weight * ((real[k] * real[k]) + (imaginary[k] * imaginary[k]));
+                        }
+                    }
+
+                    values[(m * frames) + frame] = (float)Math.Log(Math.Max(energy, FloatEpsilon));
+                }
+
+                return scratch;
+            }, static scratch => ArrayPool<double>.Shared.Return(scratch));
+    }
 
     // Kaldi's triangular bins over the first fftSize / 2 frequency bins (the Nyquist bin gets no weight) [melBins, fftSize / 2].
     private static double[] MelBanks(int melBins, int fftSize, int sampleRate, double low, double high)

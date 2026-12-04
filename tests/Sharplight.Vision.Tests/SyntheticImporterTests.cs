@@ -234,10 +234,10 @@ public class SyntheticImporterTests : IDisposable
             var g = ggSrc.Weights[name];
             Assert.Equal(h.Shape.ToString(), g.Shape.ToString());
             Assert.Equal(Tiny.VisionWeights()[name].Shape.ToString(), g.Shape.ToString());
-            Assert.True(h.ReadAll().AsSpan().SequenceEqual(g.ReadAll()), $"{name} differs between importers");
+            Assert.True(h.ReadArray().AsSpan().SequenceEqual(g.ReadArray()), $"{name} differs between importers");
         }
         // And the canonical patch weight really is the conv kernel flattened as (channel, frame, row, col): HF's raw layout.
-        Assert.True(hfSrc["vision.patch_embed.weight"].ReadAll().AsSpan().SequenceEqual(Bytes(hf["model.visual.patch_embed.proj.weight"].Data)));
+        Assert.True(hfSrc["vision.patch_embed.weight"].ReadArray().AsSpan().SequenceEqual(Bytes(hf["model.visual.patch_embed.proj.weight"].Data)));
     }
 
     private HfView HfMapping(string dir)

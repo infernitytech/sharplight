@@ -1401,6 +1401,15 @@ internal static class DiagnosticSwitches
     public static bool? QkvOutputBf16 { get; } = ReadBool("SHARPLIGHT_QKV_OUT_BF16");
 
     /// <summary>
+    /// Whether the z gate of a gated output norm whose group feeds f16 GEMMs (bf16 models: the gated DeltaNet layer's
+    /// <c>RmsNorm+fused[Silu,Mul]</c> before the out projection's f16 copy) is stored as bf16 at prefill sizes by the hand-written f16 GEMM
+    /// (#1301, <c>Y16_MIN</c> of gemm_f16_native.cu). Unset: under <c>MatrixPrecision.Reduced</c> only (the f16 copy keeps 10 mantissa bits,
+    /// bf16 z 7); <c>SHARPLIGHT_NORM_GATE_BF16=1</c> under every precision, <c>=0</c> never. Groups feeding fp8 GEMMs store bf16 z under
+    /// every precision regardless (#1247). Needs <see cref="GemmOutputBf16"/> too.
+    /// </summary>
+    public static bool? NormGateBf16 { get; } = ReadBool("SHARPLIGHT_NORM_GATE_BF16");
+
+    /// <summary>
     /// Whether, under <c>MatrixPrecision.Reduced</c>, a weight matmul whose output only a causal conv1d reads (as its input x) stores that
     /// output as bf16 at prefill sizes, and every conv kernel loads it so (#1305: the gated DeltaNet layer's q / k / v in-projection; on the
     /// CUDA FP8 GEMMs as <see cref="GemmOutputBf16"/>, <c>Y16_MIN</c>; the conv reads 2 bytes per input instead of 4). Needs

@@ -366,12 +366,19 @@ internal sealed class FlowAudioDiffusionClient : IAudioGenerator, IAudioLatentGe
     public AudioBuffer Decode(AudioLatents latents, AudioGenerationRequest request, AudioGenerationOptions? options, CancellationToken cancellationToken)
         => Decode(latents, request, options?.DecoderNoise, options?.Seed, cancellationToken);
 
+    /// <summary>
+    /// The seed of the decoder's dither for a request's <paramref name="seed"/>: <c>seed · 31 + 17</c> over its 32-bit form (<see cref="Seeds.ToInt32"/>), as the
+    /// releases with 32-bit seeds drew it.
+    /// </summary>
+    /// <param name="seed">The request's seed.</param>
+    internal static int DitherSeed(long seed) => unchecked((Seeds.ToInt32(seed) * 31) + 17);
+
     private AudioBuffer Decode(AudioLatents latents, AudioGenerationRequest request, float? decoderNoise, long? seed, CancellationToken cancellationToken)
     {
         int length = (int)(request.Duration.TotalSeconds * SampleRate);
         int needed = Math.Min(latents.Frames, (length + _samplesPerFrame - 1) / _samplesPerFrame);
         float dither = decoderNoise ?? 1f;
-        var random = AudioNoise.Create(seed is { } s ? unchecked((Seeds.ToInt32(s) * 31) + 17) : null);
+        var random = AudioNoise.Create(seed is { } s ? DitherSeed(s) : null);
         var values = latents.Values.ToArray();
         if (dither != 0f && _latentNoise > 0f)
         {
@@ -383,7 +390,8 @@ internal sealed class FlowAudioDiffusionClient : IAudioGenerator, IAudioLatentGe
             }
         }
 
-        var samples = new float[latents.Frames * _samplesPerFrame * Channels];
+        using var samples = AudioBuffer.RentSamples(_model.BufferPool, latents.Frames * _samplesPerFrame, Channels);
+        samples.Span.Clear();
         var latentInput = Input(_decode, AudioGenerationGraphs.LatentInput);
         var noiseInput = Input(_decode, TimedAudioDiffusionGraphs.NoiseInput);
         int window = _decodeFrames;
@@ -413,13 +421,15 @@ internal sealed class FlowAudioDiffusionClient : IAudioGenerator, IAudioLatentGe
             _decode.Run(new RunParameters());
             _decode.GetOutput<float>(AudioGenerationGraphs.AudioOutput, decoded);
             int perFrame = _samplesPerFrame * Channels;
-            decoded.AsSpan(keepFrom * perFrame, (keepTo - keepFrom) * perFrame).CopyTo(samples.AsSpan((start + keepFrom) * perFrame));
+            decoded.AsSpan(keepFrom * perFrame, (keepTo - keepFrom) * perFrame).CopyTo(samples.Span.Slice((start + keepFrom) * perFrame));
         }
 
-        var audio = samples[..(length * Channels)];
-        for (int i = 0; i < audio.Length; i++)
+        var audio = AudioBuffer.RentSamples(_model.BufferPool, length, Channels);
+        var source = samples.Span;
+        var target = audio.Span;
+        for (int i = 0; i < target.Length; i++)
         {
-            audio[i] = Math.Clamp(audio[i], -1f, 1f);
+            target[i] = Math.Clamp(source[i], -1f, 1f);
         }
 
         return new AudioBuffer(audio, SampleRate, Channels);

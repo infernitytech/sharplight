@@ -209,7 +209,8 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     {
         ArgumentNullException.ThrowIfNull(recording);
         RequireCloning();
-        var all = recording.ConvertTo(SampleRate, 1).Samples;
+        using var converted = recording.ConvertTo(SampleRate, 1);
+        var all = converted.Samples;
         var samples = all.Span.Slice(0, Math.Min(all.Length, Qwen3TtsAdapter.MaxReferenceFrames * _frameSamples));
         if (samples.Length < _frameSamples)
         {
@@ -642,15 +643,15 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public AudioBuffer Decode(IReadOnlyList<int[]> frames, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(frames);
-        var samples = new List<float>(frames.Count * _frameSamples);
+        using var slices = new AudioParts();
         for (int start = 0; start < frames.Count; start += Qwen3TtsAdapter.CodecChunkFrames)
         {
             cancellationToken.ThrowIfCancellationRequested();
             int end = Math.Min(frames.Count, start + Qwen3TtsAdapter.CodecChunkFrames);
-            samples.AddRange(DecodeSlice(frames, start, end, Math.Min(Qwen3TtsAdapter.CodecContextFrames, start), cancellationToken).Samples.Span);
+            slices.Add(DecodeSlice(frames, start, end, Math.Min(Qwen3TtsAdapter.CodecContextFrames, start), cancellationToken));
         }
 
-        return new AudioBuffer(samples.ToArray(), SampleRate);
+        return slices.ToBuffer(SampleRate, _model.BufferPool);
     }
 
     /// <summary>
@@ -668,8 +669,15 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             return audio;
         }
 
-        int cut = (int)((double)reference / Math.Max(frames.Count, 1) * audio.Samples.Length);
-        return new AudioBuffer(audio.Samples[cut..], SampleRate);
+        try
+        {
+            int cut = (int)((double)reference / Math.Max(frames.Count, 1) * audio.Samples.Length);
+            return AudioBuffer.CopyOf(audio.Samples.Span[cut..], SampleRate, 1, _model.BufferPool);
+        }
+        finally
+        {
+            audio.Dispose();
+        }
     }
 
     /// <summary>Decodes frames <c>[first, end)</c> with <paramref name="context"/> frames before them whose audio is dropped.</summary>
@@ -712,7 +720,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         _codec.Run(parameters);
         var samples = new float[count * _frameSamples];
         _codec.GetOutput<float>(AudioCodecGraphs.AudioOutput, samples);
-        return new AudioBuffer(samples[(context * _frameSamples)..], SampleRate);
+        return AudioBuffer.CopyOf(samples.AsSpan(context * _frameSamples), SampleRate, 1, _model.BufferPool);
     }
 
     private Value Input(string name) => _codec!.Graph.Inputs.First(i => i.Input!.Name == name);

@@ -44,7 +44,11 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
     {
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return BackgroundCompute.RunAsync(_gate, () => Probabilities(audio.ConvertTo(SampleRate, 1).Samples.AsArray(), cancellationToken), cancellationToken);
+        return BackgroundCompute.RunAsync(_gate, () =>
+        {
+            using var mono = audio.ConvertTo(SampleRate, 1, _model.BufferPool);
+            return Probabilities(mono.Samples.Span, cancellationToken);
+        }, cancellationToken);
     }
 
     public async Task<IReadOnlyList<SpeechSegment>> DetectAsync(AudioBuffer audio, VoiceActivityDetectionOptions? options = null, CancellationToken cancellationToken = default)
@@ -74,7 +78,7 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
         _gate.Dispose();
     }
 
-    private PooledBuffer<float> Probabilities(float[] samples, CancellationToken cancellationToken)
+    private PooledBuffer<float> Probabilities(ReadOnlySpan<float> samples, CancellationToken cancellationToken)
     {
         int frames = (samples.Length + FrameSamples - 1) / FrameSamples;
         var result = _model.BufferPool.Rent<float>(frames);
@@ -90,7 +94,7 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
         }
     }
 
-    private void Probabilities(float[] samples, Span<float> probabilities, CancellationToken cancellationToken)
+    private void Probabilities(ReadOnlySpan<float> samples, Span<float> probabilities, CancellationToken cancellationToken)
     {
         int frames = probabilities.Length;
         var state = new float[_stateLength];
@@ -111,7 +115,7 @@ internal sealed class VoiceActivityDetectorClient : IVoiceActivityDetector
             }
 
             int count = Math.Min(FrameSamples, samples.Length - start);
-            Array.Copy(samples, start, window, _context, count);
+            samples.Slice(start, count).CopyTo(window.AsSpan(_context));
             Array.Clear(window, _context + count, FrameSamples - count);
             _compiled.SetInput<float>(_audio, window);
             _compiled.SetInput<float>(_state, state);

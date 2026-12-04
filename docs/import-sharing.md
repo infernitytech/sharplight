@@ -99,6 +99,32 @@ single-file SD 2 / SDXL `.safetensors`, CosyVoice ONNX, Dia, CSM, the FP-Quant /
 `Import.HuggingFace.Tests` quant cases), VoxCPM2 / Zapformer / OmniVoice / Qwen3-TTS runtime reads; the helpers have unit tests
 (`Core.Tests` `NumericHelpersTests`).
 
+## Done in #1535
+
+| Duplicate | Copies before | Shared home now |
+| --- | --- | --- |
+| C1: JSON scalar getters with fallback (`Int` / `Float` / `Double` / `Bool` / `String`, nullable forms) | ~50 private statics and local functions in ~40 HF mappings / importers, StableAudio, VoxCpm, Diffusers' `JsonConfigExtensions`, HF's `JsonElementExtensions`, `HfPackedBits.Int` / `String` (47 callers) | `JsonElement` extension block in `Sharplight.Models.JsonValues` (Core): `Int` / `IntOrNull`, `Float` (GetSingle), `Double` / `DoubleOrNull`, `Bool` / `BoolOrNull` / `IsTrue`, `String` / `StringOrNull`, `Property`, `ArrayOrEmpty`, `FloatsOrNull`, `Ints` / `Strings` / `IntOrList`, `TypeName`; every read gives the fallback for a non-object element |
+| C2: CLIP / ImageNet / 0.5 normalization constants | ~20 HF vision mappings, Core `MultiViewPreparation` / `TriplaneImagePreparation` | `Sharplight.Vision.ImageNormalization` (`ClipMean` / `ClipStd` / `ImageNetMean` / `ImageNetStd` / `Half`; fresh arrays) |
+| C3: `image_mean` / `image_std` array readers | 11 private `Floats` / `SettingFloats` | `JsonValues` `FloatsOrNull` (GetSingle; `(float)GetDouble` gave the same floats for every `image_mean` / `image_std` value in the local model set). Each mapping keeps its own lookup order (preprocessor_config.json, processor_config.json, config.json) |
+| C4: `model.` prefix stripping / re-rooting | ~25 expressions in HF mappings | `HfNames.StripPrefix` / `TryStripPrefix` / `Reroot` (Import.HuggingFace) |
+| C5: per-folder `config.json` reads | 17 private `ReadJson` + 2 inline parse-and-clone blocks in Diffusers | `ComponentFolder.ReadConfig(root, component, file)` over Core `JsonValues.ReadFile(path)`; Qwen2.5-Omni's own index parse uses `SafetensorsCheckpoint.IndexedTensorNames` |
+
+Left as small file-local wrappers on purpose (different semantics): required values with a model-specific error message (DeepSeek-OCR,
+Inkling2 DSpark, Mistral3 `VisionInt`), first-present-of-several-keys reads (Kimi, Inkling2, `HfInspector.Int` which also skips
+non-positive values), int lists with a fallback (Qwen2.5-Omni token2wav, Qwen3-TTS).
+
+Verification: weights, attachments, paired models and metadata of 63 imports hashed through `ModelImporterCatalog` with the `main` build
+(79362e170) and with the branch (after merging #1532) were identical. HF: Qwen3-TTS 0.6B, Moonshine tiny, SAM 2.1 tiny, ColPali 1.3,
+tiny Mistral3-VL / InternVL (+RMS) / MiniCPM-V 2.5 + 4.6 / Kimi-VL + K2.5 / LFM2-VL / LFM3-VL / Inkling2 small / Qwen2-VL + Qwen2.5-VL /
+Gemma 3 VL / DeepSeek-V4 / Zaya1 / DSpark target / Nemotron 3.5 ASR / Voxtral Realtime / Qwen2.5-Omni speech, ColModernVBert, Voxtral Mini 3B,
+Parakeet ultra + CTC 0.6B, Canary 1B v2, GigaAM v3 CTC / RNNT / v4, MusicGen small, Chronos T5 tiny / Chronos-2 / Chronos-Bolt tiny,
+MiniCPM-o 2.6 ChatTTS, GLiNER (3 tiny), answerai-colbert-small, GTE-ModernColBERT, Whisper tiny, BiRefNet, TripoSR; quantized: torchao
+float8wo / int4-f8dyn / intx-4bit / int8wo, AQLM TinyLlama, EXL3 DeepSeek-V4-Flash cut, Qwen3-8B NVFP4 / FP8, Gemma 4 E4B w4a16
+compressed-tensors, Qwen3.8-27B AWQ; Diffusers: tiny Flux schnell + ControlNet, Flux 2, SD3, SD 1.5, Z-Image, CogVideoX 2b / 5b, Wan.
+Families without a local checkpoint (Bart, Cohere ASR, CSM, Qwen3-ASR, Florence-2, DA3, ConvNeXt, ResNet, MbConv, GLM-4V, PaddleOCR-VL,
+CogVLM, HunyuanVL, GOT-OCR2, DeepSeek-OCR, Eagle3, DFlash, Dia, VoxCPM, Stable Audio, Krea2, Qwen-Image, Chroma, LTX, Mochi, HunyuanVideo)
+were checked by an independent diff review for valid-input equivalence.
+
 ## Open (follow-up issues)
 
 Rows are grouped by follow-up issue; each issue lists its files so they can run in parallel.
@@ -111,11 +137,6 @@ Rows are grouped by follow-up issue; each issue lists its files so they can run 
 | G4 | Hann / Hamming window constants | CosyVoice, Kokoro, Vocos, Chatterbox, WavTokenizer, MiniCPM-o token2wav | `Window` + one constant helper | 25-30 | #1534 |
 | G5 | float[] → constant bytes | `KokoroBlocks.Bytes` and 5 private copies | `WeightValues.ToBytes` / builder overload | 25-30 | #1534 |
 | G6 | f32-only weight readers in graph builders | MiniCpmoToken2WavVoice, Qwen25OmniToken2Wav, SeedVrTransformerGraphBuilder | `WeightValues.ReadFloats` | ~20 | #1534 |
-| C1 | JSON scalar getters with fallback | ~46 private statics in ~33 HF / VoxCpm / StableAudio files | `JsonElement` extension members in Core `Models/JsonValues.cs` | 150-200 | #1535 |
-| C2 | CLIP / ImageNet / 0.5 normalization constants | ~20 HF vision mappings | `Core/Tasks/Vision/ImageNormalization.cs` | 40-50 | #1535 |
-| C3 | `image_mean` / `image_std` readers | 11 HF vision mappings | `HfImageProcessorConfig` | 30-40 | #1535 |
-| C4 | `model.` prefix stripping / re-rooting | ~10 HF mappings | `HfNames` | 30-40 | #1535 |
-| C5 | per-folder `config.json` reads | ~30 Diffusers `*Folder.cs` | `ComponentFolder.ReadConfig` | 40-60 | #1535 |
 
 ## Checked, no duplication
 

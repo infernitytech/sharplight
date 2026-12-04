@@ -24,7 +24,12 @@ internal static class WeightValues
     public static float[] ReadFloats(WeightInfo weight, Func<float, float>? map = null)
     {
         ArgumentNullException.ThrowIfNull(weight);
-        var values = Decode(weight.Name, weight.Type, weight.ReadAll(), weight.Shape.Elements());
+        float[] values;
+        using (var pooled = weight.ReadPooled())
+        {
+            values = Decode(weight.Name, weight.Type, pooled.Span, weight.Shape.Elements());
+        }
+
         if (map != null)
         {
             for (int i = 0; i < values.Length; i++)

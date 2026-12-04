@@ -112,6 +112,9 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   reuse or move it. Format-neutral pieces are internal Core types every importer sees through InternalsVisibleTo: decode a weight to
   floats / lazy f32 conversion `Sharplight.Models.WeightValues`, weight transforms `WeightTransforms`, weight_norm folds `WeightNormFolding`,
   FP8 and block-type decoders `Sharplight.Tensors.Fp8Codec` / `BlockDecoder`, GPT-2 byte table `Sharplight.Tokenizers.Bpe.ByteEncoding`.
+  Lenient JSON config reads (`config.Int("k", 4)`, `IntOrNull`, `Float`, `Double`, `Bool`, `StringOrNull`, `FloatsOrNull`, ...) are the `JsonElement`
+  extension block of `Sharplight.Models.JsonValues` (+ `JsonValues.ReadFile`), image mean / std defaults `Sharplight.Vision.ImageNormalization`;
+  HF name prefixes `HfNames`, diffusers component configs `ComponentFolder.ReadConfig` (#1535) — no private `Int(JsonElement, ...)` helpers.
   Mapped files: `Sharplight.Storage.MappedFile` (the one mmap wrapper) and `MappedWeightSource` (a mapped byte range as a weight).
   Format-bound code stays in the project owning the format (tokenizer.json / config.json: Import.HuggingFace; torch pickles: Import.PyTorch,
   incl. `TorchCheckpointFile.Source` / `ToWeightInfo`, `TorchDType.ToDataType()`; GGUF: Import.Gguf). Safetensors reading (`SafetensorsFile` /
@@ -125,7 +128,7 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   `HasTokenizer`, `OnnxProbe.TryProbe`. Numeric helpers (#1536): bf16 rounding only through `Sharplight.Tensors.BFloat16` (one NaN rule:
   sign-preserving quiet NaN), E4M3 / E2M1 through `Fp8Codec`, row / range / scalar decodes through `WeightValues.Decode(type, bytes, span)` /
   `DecodeAt`, RoPE interleaved ↔ rotate-half rows through `RopePermutation`, lazy transposes through `WeightTransforms.Transpose2D`.
-  Open sharing work: #1534-#1535.
+  Open sharing work: #1534.
 - `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, Classification, Embeddings, ImageGeneration, Llm, Scoring,
   Speech, ThreeD, TimeSeries, VideoEnhancement, VideoGeneration, Vision; a new task area goes there too; `Llm` is text generation only); the root holds only shared parts (Graph, Runtime, Models,
   Tokenizers, Imaging, Video, ...). Namespaces are public API and have no `Tasks` segment (`Tasks/Llm` is `Sharplight.Llm`).

@@ -92,10 +92,18 @@ internal sealed class SparseEmbedderClient : ISparseEmbedder
 
     private static int[] ReadIndices(WeightInfo w)
     {
-        byte[] bytes = w.ReadAll();
+        using var buffer = w.ReadPooled();
+        ReadOnlySpan<byte> bytes = buffer.Span;
         if (w.Type == DataType.I64)
         {
-            return [.. MemoryMarshal.Cast<byte, long>(bytes).ToArray().Select(v => (int)v)];
+            var longs = MemoryMarshal.Cast<byte, long>(bytes);
+            var ints = new int[longs.Length];
+            for (int i = 0; i < longs.Length; i++)
+            {
+                ints[i] = (int)longs[i];
+            }
+
+            return ints;
         }
 
         if (w.Type == DataType.I32)

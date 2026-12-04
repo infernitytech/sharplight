@@ -182,11 +182,11 @@ internal static class StableAudioFolder
 
     private static Dictionary<string, object> HyperParameters(string path)
     {
-        var transformer = ReadJson(Path.Combine(path, "transformer", "config.json"));
-        var projection = ReadJson(Path.Combine(path, "projection_model", "config.json"));
-        var vae = ReadJson(Path.Combine(path, "vae", "config.json"));
+        var transformer = ComponentFolder.ReadConfig(path, "transformer");
+        var projection = ComponentFolder.ReadConfig(path, "projection_model");
+        var vae = ComponentFolder.ReadConfig(path, "vae");
         string schedulerPath = Path.Combine(path, "scheduler", "scheduler_config.json");
-        var scheduler = File.Exists(schedulerPath) ? ReadJson(schedulerPath) : default;
+        var scheduler = File.Exists(schedulerPath) ? JsonValues.ReadFile(schedulerPath) : default;
         bool hasScheduler = scheduler.ValueKind == JsonValueKind.Object;
         if (hasScheduler && scheduler.String("prediction_type", "v_prediction") != "v_prediction")
         {
@@ -225,12 +225,6 @@ internal static class StableAudioFolder
     private static int PromptLength(string tokenizer)
     {
         string config = Path.Combine(tokenizer, "tokenizer_config.json");
-        return File.Exists(config) ? ReadJson(config).Int("model_max_length", 128) : 128;
-    }
-
-    private static JsonElement ReadJson(string file)
-    {
-        using var document = JsonDocument.Parse(File.ReadAllBytes(file));
-        return document.RootElement.Clone();
+        return File.Exists(config) ? JsonValues.ReadFile(config).Int("model_max_length", 128) : 128;
     }
 }

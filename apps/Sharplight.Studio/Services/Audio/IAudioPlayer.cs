@@ -25,7 +25,7 @@ internal interface IAudioPlayer
     /// Plays buffers as they arrive on one output stream, back to back (speech streamed while it is generated), and completes when the sequence ended and
     /// everything was played; cancelling stops it.
     /// </summary>
-    /// <param name="audio">The buffers, in order (all at one sample rate).</param>
+    /// <param name="audio">The buffers, in order (all at one sample rate); the player disposes each one once it has queued it.</param>
     /// <param name="cancellationToken">Stops playback.</param>
     public Task PlayStreamAsync(IAsyncEnumerable<Sharplight.Audio.AudioBuffer> audio, CancellationToken cancellationToken);
 }

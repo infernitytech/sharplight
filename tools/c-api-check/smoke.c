@@ -1701,6 +1701,12 @@ static void check_generation_arguments(sharplight_engine *engine, const char *he
     mesh_options.flags = 0;
     mesh_options.foreground_ratio = 2.0f;
     EXPECT(sharplight_model_generate_mesh(model, &view, 1, &mesh_options, &mesh, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    mesh_options.foreground_ratio = 0.0f;
+    /* The output allocator (#1531) is checked before the model. */
+    sharplight_output_allocator bad_mesh_allocator = {(uint32_t)sizeof(sharplight_output_allocator), 0, NULL, NULL};
+    mesh_options.output = &bad_mesh_allocator;
+    EXPECT(sharplight_model_generate_mesh(model, &view, 1, &mesh_options, &mesh, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    mesh_options.output = NULL;
     sharplight_mesh_generation_info *mesh_info;
     EXPECT(sharplight_model_get_mesh_generation_info(model, &mesh_info, &error), SHARPLIGHT_ERROR_INVALID_STATE);
 
@@ -1953,6 +1959,25 @@ static void check_mesh_generation(sharplight_engine *engine, const char *path) {
     CHECK(result->glb != NULL && result->glb_size > 12 && memcmp(result->glb, "glTF", 4) == 0);
     printf("generated a mesh of %zu vertices, %zu triangles (%s colours, %zu bytes of glb) in %.0f ms: %d progress reports\n",
            result->vertex_count, result->triangle_count, result->colors ? "with" : "without", result->glb_size, result->total_ms, log.reports);
+
+    /* Into host memory (#1531): positions, normals, colours, indices and the GLB in the arena (room for twice the first mesh: GPU runs need
+       not repeat it bit for bit). */
+    size_t room = 2 * (result->vertex_count * 3 * (2 * sizeof(float) + 1) + result->triangle_count * 3 * sizeof(int32_t) + result->glb_size) + 64;
+    test_arena arena;
+    sharplight_output_allocator allocator = arena_allocator(&arena, room);
+    options.output = &allocator;
+    sharplight_mesh_result *placed;
+    EXPECT(sharplight_model_generate_mesh(model, (capabilities & SHARPLIGHT_MESH_GENERATION_IMAGE) ? &view : NULL,
+                                          (capabilities & SHARPLIGHT_MESH_GENERATION_IMAGE) ? 1 : 0, &options, &placed, &error),
+           SHARPLIGHT_OK);
+    CHECK(placed->vertex_count > 0 && in_arena(&arena, placed->positions, placed->vertex_count * 3 * sizeof(float)));
+    CHECK(placed->indices == NULL || in_arena(&arena, placed->indices, placed->triangle_count * 3 * sizeof(int32_t)));
+    CHECK(placed->colors == NULL || in_arena(&arena, placed->colors, placed->vertex_count * 3));
+    CHECK(in_arena(&arena, placed->glb, placed->glb_size) && memcmp(placed->glb, "glTF", 4) == 0);
+    CHECK((size_t)(placed->glb[8] | placed->glb[9] << 8 | placed->glb[10] << 16 | (uint32_t)placed->glb[11] << 24) == placed->glb_size);
+    printf("mesh into host memory: %d allocation calls\n", arena.calls);
+    sharplight_free(placed);
+    free(arena.memory);
     sharplight_free(result);
     free(pixels);
     EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
@@ -2128,6 +2153,7 @@ static void check_embedding(sharplight_engine *engine, const char *path) {
            (unsigned long long)result->total_tokens, close, far, result->total_ms);
     CHECK(close > far);
     float first_value = result->embeddings[0];
+    uint64_t first_tokens = result->total_tokens;
     sharplight_free(result);
 
     /* Into host memory (#1518): the values in the arena, equal to the result's own; a refusal fails the call. */
@@ -2137,7 +2163,8 @@ static void check_embedding(sharplight_engine *engine, const char *path) {
     options.output = &allocator;
     EXPECT(sharplight_model_embed(model, texts, 3, &options, &result, &error), SHARPLIGHT_OK);
     CHECK(arena.calls == 1 && in_arena(&arena, result->embeddings, (size_t)3 * n * sizeof(float)));
-    CHECK(result->embeddings[0] == first_value && result->count == 3 && result->token_counts[0] > 0);
+    /* Pooled models embed straight into the arena (#1531): same values and token counts as the copied result. */
+    CHECK(result->embeddings[0] == first_value && result->count == 3 && result->token_counts[0] > 0 && result->total_tokens == first_tokens);
     const float *host_values = result->embeddings;
     sharplight_free(result); /* the struct; the values stay the arena's */
     CHECK(host_values[0] == first_value);

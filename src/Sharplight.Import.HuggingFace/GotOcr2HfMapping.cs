@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Sharplight.Import.Safetensors;
 using Sharplight.Models;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -70,19 +71,19 @@ internal sealed class GotOcr2HfMapping : IHfArchitectureMapping
         var md = new Dictionary<string, object>(s_text.MapHyperParameters(text, options), StringComparer.Ordinal);
         int textWidth = text.Int("hidden_size");
         var vc = c.Root.TryGetProperty("vision_config", out var v) && v.ValueKind == JsonValueKind.Object ? v : default;
-        int width = IntOr(vc, "hidden_size", SamWidth);
-        int image = IntOr(vc, "image_size", SamImage);
-        int patch = IntOr(vc, "patch_size", SamPatch);
-        int neck = IntOr(vc, "output_channels", SamNeck);
+        int width = vc.Int("hidden_size", SamWidth);
+        int image = vc.Int("image_size", SamImage);
+        int patch = vc.Int("patch_size", SamPatch);
+        int neck = vc.Int("output_channels", SamNeck);
         string a = Architecture + ".vision.";
         string s = a + "sam.";
-        md[s + "layer_count"] = IntOr(vc, "num_hidden_layers", SamLayers);
+        md[s + "layer_count"] = vc.Int("num_hidden_layers", SamLayers);
         md[s + "hidden_size"] = width;
-        md[s + "head_count"] = IntOr(vc, "num_attention_heads", SamHeads);
-        md[s + "ffn_hidden_size"] = IntOr(vc, "mlp_dim", SamMlp);
+        md[s + "head_count"] = vc.Int("num_attention_heads", SamHeads);
+        md[s + "ffn_hidden_size"] = vc.Int("mlp_dim", SamMlp);
         md[s + "norm_eps"] = vc.ValueKind == JsonValueKind.Object && vc.TryGetProperty("layer_norm_eps", out var eps) && eps.ValueKind == JsonValueKind.Number
             ? (float)eps.GetDouble() : 1e-6f;
-        md[s + "window"] = IntOr(vc, "window_size", SamWindow);
+        md[s + "window"] = vc.Int("window_size", SamWindow);
         md[s + "global_layers"] = vc.ValueKind == JsonValueKind.Object && vc.TryGetProperty("global_attn_indexes", out var g) && g.ValueKind == JsonValueKind.Array
             ? g.EnumerateArray().Select(x => x.GetInt32()).ToArray() : new[] { 2, 5, 8, 11 };
         md[s + "position_grid"] = image / patch;
@@ -103,8 +104,8 @@ internal sealed class GotOcr2HfMapping : IHfArchitectureMapping
         md[a + "patch_size"] = patch;
         md[a + "out_hidden_size"] = textWidth;
         md[a + "image_token"] = "<imgpad>";
-        md[a + "image_mean"] = Floats(c, "image_mean") ?? [0.48145466f, 0.4578275f, 0.40821073f];
-        md[a + "image_std"] = Floats(c, "image_std") ?? [0.26862954f, 0.26130258f, 0.27577711f];
+        md[a + "image_mean"] = Floats(c, "image_mean") ?? ImageNormalization.ClipMean;
+        md[a + "image_std"] = Floats(c, "image_std") ?? ImageNormalization.ClipStd;
         md[CanonicalKeys.TokenizerEotId] = VibeVoiceHfShared.TokenId(c, "<|im_end|>", 151645);
         md[CanonicalKeys.RecognitionTasks] = OcrRecognitionTasks.GotOcr2.ToArray();
         return md;
@@ -124,7 +125,7 @@ internal sealed class GotOcr2HfMapping : IHfArchitectureMapping
         var unmapped = new List<string>();
         foreach (var (name, tensor) in tensors)
         {
-            string n = name.StartsWith("model.", StringComparison.Ordinal) && !name.StartsWith("model.language_model.", StringComparison.Ordinal) ? name["model.".Length..] : name;
+            string n = name.StartsWith("model.language_model.", StringComparison.Ordinal) ? name : HfNames.StripPrefix(name);
             if (GotOcr2VisionHfMapping.IsTowerTensor(n))
             {
                 if (GotOcr2VisionHfMapping.MapTowerTensor(n, tensor) is { } w)
@@ -175,9 +176,6 @@ internal sealed class GotOcr2HfMapping : IHfArchitectureMapping
             : name.StartsWith("model.language_model.", StringComparison.Ordinal) ? "model." + name["model.language_model.".Length..]
             : name;
 
-    private static int IntOr(JsonElement e, string k, int d)
-        => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : d;
-
     private static JsonElement? Preprocessor(HfConfig c)
     {
         string path = Path.Combine(c.Directory, "preprocessor_config.json");
@@ -195,6 +193,5 @@ internal sealed class GotOcr2HfMapping : IHfArchitectureMapping
            && size.TryGetProperty("height", out var h) && h.ValueKind == JsonValueKind.Number ? h.GetInt32() : null;
 
     private static float[]? Floats(HfConfig c, string key)
-        => Preprocessor(c) is { } r && r.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array
-            ? [.. v.EnumerateArray().Select(x => (float)x.GetDouble())] : null;
+        => Preprocessor(c)?.FloatsOrNull(key);
 }

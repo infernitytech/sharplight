@@ -156,7 +156,7 @@ internal sealed class Qwen25OmniToken2Wav : IAudioCodec
 
         var mel = Mel(codes, voice, null, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        return new AudioBuffer(Vocode(mel, cancellationToken), SampleRate);
+        return AudioBuffer.CopyOf(Vocode(mel, cancellationToken), SampleRate, 1, _model.BufferPool);
     }
 
     /// <summary>
@@ -384,7 +384,7 @@ internal sealed class Qwen25OmniToken2Wav : IAudioCodec
                     var samples = await Task.Run(() => stream.Next(false, cancellationToken), cancellationToken).ConfigureAwait(false);
                     if (samples.Length > 0)
                     {
-                        yield return new AudioBuffer(samples, SampleRate);
+                        yield return AudioBuffer.CopyOf(samples, SampleRate, 1, _model.BufferPool);
                     }
                 }
             }
@@ -394,7 +394,7 @@ internal sealed class Qwen25OmniToken2Wav : IAudioCodec
                 var rest = await Task.Run(() => stream.Next(true, cancellationToken), cancellationToken).ConfigureAwait(false);
                 if (rest.Length > 0)
                 {
-                    yield return new AudioBuffer(rest, SampleRate);
+                    yield return AudioBuffer.CopyOf(rest, SampleRate, 1, _model.BufferPool);
                 }
             }
         }

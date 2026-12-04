@@ -76,11 +76,12 @@ internal sealed partial class LatentDecoderGgufMapping
         var yarn = YarnFactors(g);
         return WeightInfo.Derived(learned.Name, DataType.F32, new Shape(yarn.Length), () =>
         {
-            var stored = learned.ReadAll();
+            using var pooled = learned.ReadPooled();
+            ReadOnlySpan<byte> stored = pooled.Span;
             var bytes = new byte[yarn.Length * 4];
             for (int i = 0; i < yarn.Length; i++)
             {
-                BitConverter.TryWriteBytes(bytes.AsSpan(i * 4, 4), BitConverter.ToSingle(stored, i * 4) * yarn[i]);
+                BitConverter.TryWriteBytes(bytes.AsSpan(i * 4, 4), BitConverter.ToSingle(stored.Slice(i * 4)) * yarn[i]);
             }
 
             return bytes;

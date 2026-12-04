@@ -15,5 +15,6 @@
     <ProjectReference Include="../../src/Sharplight.Cuda/Sharplight.Cuda.csproj" />
     <Compile Include="../Shared/TestGpu.cs" Link="Shared/TestGpu.cs" />
     <Compile Include="../Shared/DeviceMemoryTraceAttribute.cs" Link="Shared/DeviceMemoryTraceAttribute.cs" />
+    <Compile Include="../Shared/CountingBufferPool.cs" Link="Shared/CountingBufferPool.cs" />
   </ItemGroup>
 </Project>

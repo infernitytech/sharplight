@@ -86,11 +86,12 @@ internal static class VoiceActivityPresegmentation
         }
     }
 
+    // A view of frames [start, end) of the recording (no copy; it owns nothing and is read while the recording is in use).
     private static AudioBuffer Slice(AudioBuffer audio, long start, long end)
     {
         int channels = audio.Channels;
         long first = Math.Clamp(start, 0, audio.FrameCount);
         long last = Math.Clamp(end, first, audio.FrameCount);
-        return new AudioBuffer(audio.Samples.Span.Slice((int)(first * channels), (int)((last - first) * channels)).ToArray(), audio.SampleRate, channels);
+        return new AudioBuffer(audio.Samples.Slice((int)(first * channels), (int)((last - first) * channels)), audio.SampleRate, channels);
     }
 }
