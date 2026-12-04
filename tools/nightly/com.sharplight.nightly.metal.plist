@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Nightly metal test run on the Mac once the GPU is idle (#1360, docs/nightly-tests.md).
+     Install: cp com.sharplight.nightly.metal.plist ~/Library/LaunchAgents/
+              launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.sharplight.nightly.metal.plist
+     Settings: ~/.config/sharplight/nightly.env (SHARPLIGHT_REPO = a clone of its own, SHARPLIGHT_SCRATCH, PATH with dotnet and mgent,
+     MGENT_SERVER / MGENT_PROJECT, SHARPLIGHT_NIGHTLY_MEMORY_MAX_GB). Log: /tmp/sharplight-nightly-metal.log and
+     $SHARPLIGHT_SCRATCH/nightly/when-idle.log. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.sharplight.nightly.metal</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>-c</string>
+    <string>set -a; . "$HOME/.config/sharplight/nightly.env"; set +a; exec python3 "$SHARPLIGHT_REPO/tools/nightly/when-idle.py" --class metal</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>1</integer>
+    <key>Minute</key>
+    <integer>0</integer>
+  </dict>
+  <key>Nice</key>
+  <integer>10</integer>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/tmp/sharplight-nightly-metal.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/sharplight-nightly-metal.log</string>
+</dict>
+</plist>

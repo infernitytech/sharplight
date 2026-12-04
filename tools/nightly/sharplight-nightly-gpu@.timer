@@ -1,0 +1,11 @@
+# See sharplight-nightly-gpu@.service. Starts the waiting wrapper at 01:00 local time; it runs once the GPU has been idle for 5 min
+# and skips the night when that doesn't happen before 07:00.
+[Unit]
+Description=Sharplight nightly %I test run (when the GPU is idle)
+
+[Timer]
+OnCalendar=*-*-* 01:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
