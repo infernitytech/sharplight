@@ -309,6 +309,9 @@ internal sealed class MoshiAdapter : IModelAdapter
             Path = src.Path,
         });
         graphs[AudioCodecGraphs.DecodeGraph] = MimiGraph.BuildDecoder(mimi, n => weights.GetValueOrDefault(CodecPrefix + n));
+        graphs[MimiGraph.DecodeStepGraph] = MimiGraph.BuildDecoderStep(mimi, n => weights.GetValueOrDefault(CodecPrefix + n), 1, out var decodeStates);
+        var allStates = new List<StateDefinition>(states);
+        allStates.AddRange(decodeStates);
         if (!p.CrossAttention)
         {
             graphs[AudioCodecGraphs.EncodeGraph] = MimiGraph.BuildEncoder(mimi, n => weights.GetValueOrDefault(CodecPrefix + n));
@@ -343,7 +346,8 @@ internal sealed class MoshiAdapter : IModelAdapter
         };
         var codecConfig = ComponentConfig.Of((AudioCodecGraphs.SampleRateKey, mimi.SampleRate), (AudioCodecGraphs.SamplesPerFrameKey, (int)mimi.SamplesPerFrame),
             (AudioCodecGraphs.CodebooksKey, mimi.Codebooks), (AudioCodecGraphs.DefaultCodebooksKey, mimi.DefaultCodebooks), (AudioCodecGraphs.CodebookSizeKey, mimi.CodebookSize),
-            (AudioCodecGraphs.PositionsNumeratorKey, (int)mimi.LatentStride), (AudioCodecGraphs.PositionsDenominatorKey, 1));
+            (AudioCodecGraphs.PositionsNumeratorKey, (int)mimi.LatentStride), (AudioCodecGraphs.PositionsDenominatorKey, 1),
+            (StreamWindowKey, MimiGraph.StreamWindowRows(mimi)));
         var description = new ModelDescription
         {
             Kind = ModelKinds.SpeechSynthesis,
@@ -372,7 +376,7 @@ internal sealed class MoshiAdapter : IModelAdapter
                 new ModelComponent
                 {
                     Role = CodecDecoderRole,
-                    Graphs = [AudioCodecGraphs.DecodeGraph],
+                    Graphs = [AudioCodecGraphs.DecodeGraph, MimiGraph.DecodeStepGraph],
                     WeightPrefixes = [CodecPrefix + "decoder", CodecPrefix + "upsample.", CodecPrefix + "quantizer."],
                     Config = codecConfig,
                     SymbolBounds = new Dictionary<string, long> { [WellKnown.TokenSymbol] = CodecMaxFrames },
@@ -408,7 +412,7 @@ internal sealed class MoshiAdapter : IModelAdapter
             Name = src.Get(CanonicalKeys.Name, Architecture),
             Weights = weights,
             Graphs = graphs,
-            States = [.. states],
+            States = allStates,
             SourceMetadata = src.Metadata,
             Description = description,
             Attachments = src.Attachments,

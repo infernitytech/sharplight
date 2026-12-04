@@ -272,6 +272,67 @@ public class MoshiTtsTests
     }
 
     /// <summary>
+    /// The codec's cost per streamed frame (#1429): the reference's frames (teacher forced) decoded in <see cref="MoshiSpeechSynthesizer.StreamFrames"/> chunks as
+    /// <c>SynthesizeStreamingAsync</c> does, with the windowed decode (<c>SHARPLIGHT_MOSHI_WINDOWED_CODEC=1</c>: up to 128 frames of context per chunk) and with the streaming
+    /// decoder (one frame per run, from the audio delay on, as the package decodes). Both against the package's audio; the streaming one is the package's decode.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Streamed_decode_codec_cost_per_frame(bool gpu)
+    {
+        RequireFiles();
+        using var model = TtsModels.Load(TtsModels.Open(gpu), Model);
+        using var synthesizer = (MoshiSpeechSynthesizer)TtsModels.Synthesizer(model);
+        var meta = Meta();
+        var textTokens = Ints("lm_text_tokens.i32");
+        var depthSteps = Ints("depth_steps.i32");
+        var depthTokens = Ints("depth_tokens.i32");
+        var generation = synthesizer.Start(synthesizer.Entries(meta.GetProperty("text").GetString()!),
+            synthesizer.ConditionSum((float)meta.GetProperty("cfg").GetDouble()), synthesizer.VoiceRows(Voice));
+        generation.Choose = (t, stream, _) => stream == 0 ? textTokens[2 * t] : depthTokens[(Array.IndexOf(depthSteps, t) * 32) + stream - 1];
+        while (generation.Step(TestContext.Current.CancellationToken))
+        {
+        }
+
+        var expected = Floats("audio.f32");
+        int frames = generation.AudioFrames;
+        Assert.Equal(expected.Length, frames * synthesizer.FrameSamples);
+
+        (double PerFrame, float[] Audio) Decode(bool windowed)
+        {
+            synthesizer.WindowedCodec = windowed;
+            try
+            {
+                // Compiles the graphs.
+                generation.Decode(0, Math.Min(frames, MoshiSpeechSynthesizer.StreamFrames));
+                var audio = new List<float>();
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                for (int start = 0; start < frames; start += MoshiSpeechSynthesizer.StreamFrames)
+                {
+                    audio.AddRange(generation.Decode(start, Math.Min(frames, start + MoshiSpeechSynthesizer.StreamFrames)));
+                }
+
+                return (watch.Elapsed.TotalMilliseconds / frames, [.. audio]);
+            }
+            finally
+            {
+                synthesizer.WindowedCodec = null;
+            }
+        }
+
+        var windowed = Decode(windowed: true);
+        var streamed = Decode(windowed: false);
+        double windowedRms = RelativeRms(windowed.Audio, expected);
+        double streamedRms = RelativeRms(streamed.Audio, expected);
+        ParityReport.Write($"Kyutai TTS streamed decode {(gpu ? "gpu" : "cpu")}, {frames} frames in chunks of {MoshiSpeechSynthesizer.StreamFrames}: windowed "
+            + $"{windowed.PerFrame:F2} ms per frame (relative RMS {windowedRms:E2}), streaming {streamed.PerFrame:F2} ms per frame (relative RMS {streamedRms:E2})");
+        Assert.Equal(expected.Length, streamed.Audio.Length);
+        Assert.True(windowedRms < (gpu ? 5e-2 : 1e-2), $"windowed audio relative RMS {windowedRms:E2}");
+        Assert.True(streamedRms < (gpu ? 5e-2 : 1e-2), $"streamed audio relative RMS {streamedRms:E2}");
+    }
+
+    /// <summary>
     /// The real model (<c>SHARPLIGHT_MOSHI_TTS</c>) as an application calls it: <c>SynthesizeAsync</c> with the default voice and cfg 2, timed after a warm-up synthesis
     /// (the time per 80 ms frame of kept audio, all generation steps and the Mimi decode included), written to <c>tts-tests/kyutai-tts-{cpu|gpu}.wav</c> in the temp folder
     /// for listening, and heard back by whisper.cpp base.en (<c>~/models/whisper.cpp/ggml-base.en.bin</c>).

@@ -281,7 +281,7 @@ internal sealed class MoshiConversation : ISpeechConversation
         _temporal ??= CreateSession();
         _temporal.Reset();
         _depth ??= [.. Enumerable.Range(0, _steps).Select(k => _model.CompileComponent(MoshiAdapter.DepthRole, MoshiDepformerGraph.GraphName(k)))];
-        _windowed = DiagnosticSwitches.MoshiWindowedCodec;
+        _windowed = WindowedCodec ?? DiagnosticSwitches.MoshiWindowedCodec;
         if (Streams(CancellationToken.None) is var (encoder, decoder))
         {
             encoder.Reset();
@@ -290,6 +290,12 @@ internal sealed class MoshiConversation : ISpeechConversation
 
         return new Conversation(this, new Sampler(text), new Sampler(audio), observe);
     }
+
+    /// <summary>
+    /// Whether this client uses the windowed Mimi graphs instead of the streaming ones; <see langword="null"/> (the default) follows <c>SHARPLIGHT_MOSHI_WINDOWED_CODEC</c>.
+    /// Tests set it to measure both without changing the process-wide switch.
+    /// </summary>
+    internal bool? WindowedCodec { get; set; }
 
     /// <summary>
     /// The streaming Mimi encoder and decoder (compiled on first use), or <see langword="null"/> for packages from before them (or when

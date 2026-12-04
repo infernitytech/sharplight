@@ -66,9 +66,10 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public const int StreamFrames = 25;
 
     /// <summary>
-    /// Frames of context before each decoded chunk: one whole window of Mimi's decoder transformer (250 rows = 125 frames). The package decodes the whole stream with
+    /// Frames of context before each decoded chunk of the windowed decode (packages without <see cref="MimiGraph.DecodeStepGraph"/>, or
+    /// <c>SHARPLIGHT_MOSHI_WINDOWED_CODEC=1</c>): one whole window of Mimi's decoder transformer (250 rows = 125 frames). The package decodes the whole stream with
     /// streaming state, whose stacked windows reach further back still: audio that starts deep into the stream (after a long audio prefix) is within ~2e-2 relative RMS of
-    /// it (32 frames: 0.14); a streaming Mimi is #955.
+    /// it (32 frames: 0.14). The streaming decoder (<see cref="MimiStepper"/>, #1429) decodes as the package does, one frame per run.
     /// </summary>
     public const int DecodeContextFrames = 128;
 
@@ -107,6 +108,10 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
     private CompiledModel? _encoder;
     private CompiledModel[]? _depth;
     private CompiledModel? _decoder;
+    private MimiStepper? _decodeStep;
+    private bool _decodeStepCompiled;
+    private object? _decodeStream;
+    private int _decodeStreamFrames;
     private bool _disposed;
 
     /// <summary>Wraps a loaded Kyutai TTS model.</summary>
@@ -633,8 +638,71 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
     private CompiledModel[] Depth()
         => _depth ??= [.. Enumerable.Range(0, _streams).Select(k => _model.CompileComponent(MoshiAdapter.DepthRole, MoshiDepformerGraph.GraphName(k)))];
 
+    /// <summary>
+    /// Whether this client uses the windowed Mimi graphs instead of the streaming ones; <see langword="null"/> (the default) follows <c>SHARPLIGHT_MOSHI_WINDOWED_CODEC</c>.
+    /// Tests set it to measure both without changing the process-wide switch.
+    /// </summary>
+    internal bool? WindowedCodec { get; set; }
+
+    // The streaming Mimi decoder (compiled on first use), or null for packages from before it or when SHARPLIGHT_MOSHI_WINDOWED_CODEC asks for the windowed decode.
+    private MimiStepper? DecodeStepper()
+    {
+        if (WindowedCodec ?? DiagnosticSwitches.MoshiWindowedCodec)
+        {
+            return null;
+        }
+
+        if (!_decodeStepCompiled)
+        {
+            _decodeStep = MimiStepper.TryCreate(_model, MoshiAdapter.CodecDecoderRole, encoder: false, CancellationToken.None);
+            _decodeStepCompiled = true;
+        }
+
+        return _decodeStep;
+    }
+
+    // Decodes frames [first, end) of the codes of `stream` (a generation), whose audio stream starts at frame `floor`: with the streaming decoder frame by frame, continuing
+    // the stream where the last call for the same generation stopped (a new generation, or a range before that, starts the stream over from `floor`); without it windowed.
+    private float[] Decode(object stream, IReadOnlyList<int[]> frames, int floor, int first, int end)
+    {
+        if (DecodeStepper() is not { } stepper)
+        {
+            return DecodeWindowed(frames, floor, first, end);
+        }
+
+        if (!ReferenceEquals(_decodeStream, stream) || _decodeStreamFrames > first)
+        {
+            stepper.Reset();
+            _decodeStream = stream;
+            _decodeStreamFrames = floor;
+        }
+
+        var audio = new float[(end - first) * FrameSamples];
+        var codes = new int[Math.Min(stepper.Codebooks, _streams)];
+        for (; _decodeStreamFrames < end; _decodeStreamFrames++)
+        {
+            int f = _decodeStreamFrames;
+            for (int q = 0; q < codes.Length; q++)
+            {
+                codes[q] = frames[f][1 + q];
+            }
+
+            var samples = stepper.Decode(codes, _card);
+            if (f >= first)
+            {
+                var target = audio.AsSpan((f - first) * FrameSamples, FrameSamples);
+                for (int i = 0; i < target.Length; i++)
+                {
+                    target[i] = Math.Clamp(samples[i], -1f, 1f);
+                }
+            }
+        }
+
+        return audio;
+    }
+
     // Decodes frames [first, end) of the codes, with up to DecodeContextFrames frames of context from `floor` on.
-    private float[] Decode(IReadOnlyList<int[]> frames, int floor, int first, int end)
+    private float[] DecodeWindowed(IReadOnlyList<int[]> frames, int floor, int first, int end)
     {
         _decoder ??= _model.CompileComponent(MoshiAdapter.CodecDecoderRole, AudioCodecGraphs.DecodeGraph);
         var component = _model.Description.Component(MoshiAdapter.CodecDecoderRole);
@@ -696,6 +764,7 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
         }
 
         _decoder?.Dispose();
+        _decodeStep?.Dispose();
         _gate.Dispose();
     }
 
@@ -883,7 +952,7 @@ internal sealed class MoshiSpeechSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
         /// <summary>The audio of kept frames <c>[first, end)</c> (counted from <see cref="FirstAudioFrame"/>), clipped to [-1, 1].</summary>
         public float[] Decode(int first, int end)
-            => _owner.Decode(Frames, _owner.DelaySteps, FirstAudioFrame + first, FirstAudioFrame + end);
+            => _owner.Decode(this, Frames, _owner.DelaySteps, FirstAudioFrame + first, FirstAudioFrame + end);
 
         private static int Sample(Sampler sampler, float[] logits)
         {

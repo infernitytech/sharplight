@@ -6,7 +6,6 @@ using Sharplight.Audio;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Package;
-using Sharplight.Runtime;
 using Sharplight.Speech;
 
 namespace Sharplight.TextToSpeech.Tests;
@@ -403,7 +402,7 @@ public class MoshiTests
 
         async Task<(double PerFrame, float[] Audio, string Text)> Run(bool windowed)
         {
-            FeatureToggles.Set("SHARPLIGHT_MOSHI_WINDOWED_CODEC", windowed ? "1" : null);
+            ((MoshiConversation)client).WindowedCodec = windowed;
             try
             {
                 async IAsyncEnumerable<AudioBuffer> Microphone()
@@ -435,7 +434,7 @@ public class MoshiTests
             }
             finally
             {
-                FeatureToggles.Set("SHARPLIGHT_MOSHI_WINDOWED_CODEC", null);
+                ((MoshiConversation)client).WindowedCodec = null;
             }
         }
 
