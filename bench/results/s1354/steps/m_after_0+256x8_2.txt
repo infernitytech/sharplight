@@ -1,0 +1,45 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 8, vocab 151936, device sampling: True, KV paged 256 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 10 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+256x8: 52.0 ms; recorded True replayed False record 15.6 submit 0.0 wait 29.5 gpu 45.6
+[run 2] 0+256x8: 41.1 ms; recorded False replayed True record 0.0 submit 3.8 wait 36.6 gpu 36.9
+[run 3] 0+256x8: 37.8 ms; recorded False replayed True record 0.0 submit 0.0 wait 37.1 gpu 37.1
+[run 4] 0+256x8: 38.4 ms; recorded False replayed True record 0.0 submit 0.0 wait 37.7 gpu 37.7
+| 0 | 2048 (8) | 52.0 | 822 / 0 | 40.17 / 41.01, 40.10; mean 40.86 ± 0.48 |  |
+--- profile mixed 0+256x8 (greedy)
+GPU time 406.86 ms
+   124.396 ms  30.6%    480x  min    221.1 us  matmul-id [128x2048→768] nvfp4p_gs fp4 gemm_fp4_native T=2048,U=8,R=8,empty_runs=0|2,3
+    87.088 ms  21.4%    480x  min    158.2 us  matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4 gemm_fp4_native T=2048,U=8,R=8,empty_runs=0|2,3
+    33.378 ms   8.2%    960x  min     18.1 us  fused[Add]+RmsNorm main T=2048,U=8,R=8,empty_runs=0|2,3
+    30.996 ms   7.6%    480x  min     54.8 us  matmul [2048→4096+512+512] nvfp4p_gs fp4 gemm_fp4_native T=2048,U=8,R=8,empty_runs=0|2,3
+    25.164 ms   6.2%    480x  min     45.0 us  matmul [4096→2048] nvfp4p_gs fp4 gemm_fp4_native T=2048,U=8,R=8,empty_runs=0|2,3
+    24.836 ms   6.1%    480x  min     45.7 us  attention attn_prefill_native T=2048,U=8,R=8,empty_runs=0|2,3
+    21.402 ms   5.3%    960x  min     18.8 us  moe-route [128 experts] moe_route T=2048,U=8,R=8,empty_runs=0|2,3
+    16.418 ms   4.0%    480x  min     30.4 us  rope+qkv+cache_write rope_qkv T=2048,U=8,R=8,empty_runs=0|2,3
+    11.635 ms   2.9%    480x  min     22.1 us  matmul-id [128x768→2048] nvfp4p_gs +epilogue x→fp4 quantize_fp4 T=2048,U=8,R=8,empty_runs=0|2,3
+     8.903 ms   2.2%    480x  min     16.8 us  matmul [4096→2048] nvfp4p_gs x→fp4 quantize_fp4 T=2048,U=8,R=8,empty_runs=0|2,3
+     6.775 ms   1.7%    480x  min     12.0 us  matmul [2048→128] f16 native narrow gemm_f16_native T=2048,U=8,R=8,empty_runs=0|2,3
+     4.798 ms   1.2%    480x  min      8.2 us  matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4 T=2048,U=8,R=8,empty_runs=0|2,3
+     3.000 ms   0.7%    480x  min      5.2 us  matmul [2048→128] f16 x→f16 to_f16 T=2048,U=8,R=8,empty_runs=0|2,3
+     2.211 ms   0.5%     10x  min    217.3 us  matmul [2048→151936] q8_0r skinny gemm_sk T=2048,U=8,R=8,empty_runs=0|2,3
+     0.381 ms   0.1%     20x  min      3.6 us  gather gather T=2048,U=8,R=8,empty_runs=0|2,3
+     0.325 ms   0.1%     10x  min     31.3 us  sample sample T=2048,U=8,R=8,empty_runs=0|2,3
+     0.261 ms   0.1%     10x  min     24.6 us  RmsNorm main T=2048,U=8,R=8,empty_runs=0|2,3
+     0.104 ms   0.0%     10x  min      9.8 us  router topk_196 topk_softmax T=2048,U=8,R=8,empty_runs=0|2,3
+     0.103 ms   0.0%     10x  min     10.0 us  router topk_1351 topk_softmax T=2048,U=8,R=8,empty_runs=0|2,3
+     0.103 ms   0.0%     10x  min     10.0 us  router topk_476 topk_softmax T=2048,U=8,R=8,empty_runs=0|2,3
+     0.103 ms   0.0%     10x  min      9.8 us  router topk_861 topk_softmax T=2048,U=8,R=8,empty_runs=0|2,3
+     0.103 ms   0.0%     10x  min      9.7 us  router topk_931 topk_softmax T=2048,U=8,R=8,empty_runs=0|2,3
+     0.103 ms   0.0%     10x  min      9.8 us  router topk_1421 topk_softmax T=2048,U=8,R=8,empty_runs=0|2,3
+     0.103 ms   0.0%     10x  min      9.9 us  router topk_301 topk_softmax T=2048,U=8,R=8,empty_runs=0|2,3
+     0.103 ms   0.0%     10x  min     10.0 us  router topk_1141 topk_softmax T=2048,U=8,R=8,empty_runs=0|2,3
+     0.103 ms   0.0%     10x  min      8.7 us  router topk_756 topk_softmax T=2048,U=8,R=8,empty_runs=0|2,3
+     0.102 ms   0.0%     10x  min      8.5 us  router topk_1071 topk_softmax T=2048,U=8,R=8,empty_runs=0|2,3
+     0.102 ms   0.0%     10x  min     10.0 us  router topk_616 topk_softmax T=2048,U=8,R=8,empty_runs=0|2,3
+     0.102 ms   0.0%     10x  min      9.6 us  router topk_1106 topk_softmax T=2048,U=8,R=8,empty_runs=0|2,3
+     0.102 ms   0.0%     10x  min      9.3 us  router topk_1631 topk_softmax T=2048,U=8,R=8,empty_runs=0|2,3
+

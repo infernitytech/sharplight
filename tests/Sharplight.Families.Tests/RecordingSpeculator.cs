@@ -19,6 +19,10 @@ internal sealed class RecordingSpeculator(ISpeculator inner) : ISpeculator
         => inner.Observe(slot, position, successors, hidden);
 
     /// <inheritdoc/>
+    public bool TryObserveOnDevice(int slot, int position, ReadOnlySpan<int> successors, Llm.Serving.IBatchDecoder decoder, int input)
+        => inner.TryObserveOnDevice(slot, position, successors, decoder, input);
+
+    /// <inheritdoc/>
     public void Propose(IReadOnlyList<SpeculationRequest> requests)
     {
         inner.Propose(requests);

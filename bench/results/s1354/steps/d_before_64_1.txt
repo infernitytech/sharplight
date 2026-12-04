@@ -1,0 +1,39 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 64 | 20.9 | 871 / 0 | 10.04 / 10.95, 10.00; mean 10.78 ± 0.40 |
+--- profile batch 64 (greedy)
+GPU time 269.44 ms
+    93.066 ms  34.5%    960x  min     68.1 us  matmul-id [128x2048→768] nvfp4p_gs fp4 gemm_fp4_native T=64,U=64,R=64,empty_runs=0|2,3
+    48.446 ms  18.0%    960x  min     36.8 us  matmul-id [128x768→2048] nvfp4p_gs +epilogue fp4 gemm_fp4_native T=64,U=64,R=64,empty_runs=0|2,3
+    29.013 ms  10.8%    960x  min     28.1 us  attention attn_decode_native T=64,U=64,R=64,empty_runs=0|2,3
+    13.814 ms   5.1%   1920x  min      2.8 us  fused[Add]+RmsNorm main T=64,U=64,R=64,empty_runs=0|2,3
+     9.781 ms   3.6%    960x  min      8.6 us  matmul [4096→2048] nvfp4p_gs fp4 gemm_fp4_native T=64,U=64,R=64,empty_runs=0|2,3
+     8.747 ms   3.2%    960x  min      7.8 us  matmul [2048→4096+512+512] nvfp4p_gs fp4 gemm_fp4_native T=64,U=64,R=64,empty_runs=0|2,3
+     8.485 ms   3.1%    960x  min      7.9 us  attention combine decode_combine T=64,U=64,R=64,empty_runs=0|2,3
+     8.360 ms   3.1%   1920x  min      3.6 us  moe-route [128 experts] moe_route T=64,U=64,R=64,empty_runs=0|2,3
+     8.108 ms   3.0%     20x  min    403.1 us  matmul [2048→151936] q8_0r gemm_cm2 T=64,U=64,R=64,empty_runs=0|2,3
+     7.967 ms   3.0%    960x  min      6.6 us  matmul [2048→128] f16 split-k gemm_cm2 T=64,U=64,R=64,empty_runs=0|2,3
+     5.683 ms   2.1%    960x  min      4.2 us  rope+qkv+cache_write rope_qkv T=64,U=64,R=64,empty_runs=0|2,3
+     4.189 ms   1.6%    960x  min      3.6 us  matmul [4096→2048] nvfp4p_gs x→fp4 quantize_fp4 T=64,U=64,R=64,empty_runs=0|2,3
+     4.054 ms   1.5%    960x  min      3.4 us  matmul-id [128x768→2048] nvfp4p_gs +epilogue x→fp4 quantize_fp4 T=64,U=64,R=64,empty_runs=0|2,3
+     4.014 ms   1.5%    960x  min      2.8 us  matmul-id [128x2048→768] nvfp4p_gs x→fp4 quantize_fp4 T=64,U=64,R=64,empty_runs=0|2,3
+     3.577 ms   1.3%    960x  min      2.2 us  matmul [2048→128] f16 x→f16 to_f16 T=64,U=64,R=64,empty_runs=0|2,3
+     3.042 ms   1.1%    960x  min      2.0 us  matmul split-k reduce splitk_reduce T=64,U=64,R=64,empty_runs=0|2,3
+     0.700 ms   0.3%     20x  min     33.8 us  sample sample T=64,U=64,R=64,empty_runs=0|2,3
+     0.180 ms   0.1%     40x  min      2.9 us  gather gather T=64,U=64,R=64,empty_runs=0|2,3
+     0.174 ms   0.1%     20x  min      7.7 us  RmsNorm main T=64,U=64,R=64,empty_runs=0|2,3
+     0.169 ms   0.1%     20x  min      7.8 us  router topk_56 topk_softmax T=64,U=64,R=64,empty_runs=0|2,3
+     0.167 ms   0.1%     20x  min      7.0 us  router topk_126 topk_softmax T=64,U=64,R=64,empty_runs=0|2,3
+     0.167 ms   0.1%     20x  min      6.7 us  router topk_406 topk_softmax T=64,U=64,R=64,empty_runs=0|2,3
+     0.166 ms   0.1%     20x  min      7.7 us  router topk_1246 topk_softmax T=64,U=64,R=64,empty_runs=0|2,3
+     0.166 ms   0.1%     20x  min      7.7 us  router topk_966 topk_softmax T=64,U=64,R=64,empty_runs=0|2,3
+     0.166 ms   0.1%     20x  min      7.7 us  router topk_336 topk_softmax T=64,U=64,R=64,empty_runs=0|2,3
+     0.166 ms   0.1%     20x  min      7.8 us  router topk_896 topk_softmax T=64,U=64,R=64,empty_runs=0|2,3
+     0.166 ms   0.1%     20x  min      7.4 us  router topk_546 topk_softmax T=64,U=64,R=64,empty_runs=0|2,3
+     0.165 ms   0.1%     20x  min      7.3 us  router topk_1631 topk_softmax T=64,U=64,R=64,empty_runs=0|2,3
+     0.165 ms   0.1%     20x  min      7.7 us  router topk_1351 topk_softmax T=64,U=64,R=64,empty_runs=0|2,3
+     0.165 ms   0.1%     20x  min      6.7 us  router topk_1386 topk_softmax T=64,U=64,R=64,empty_runs=0|2,3
+

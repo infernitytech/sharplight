@@ -50,6 +50,13 @@ internal interface ISpeculator : IDisposable
     }
 
     /// <summary>
+    /// <see cref="Observe"/> with the hidden states left in <paramref name="decoder"/>'s output: those of input <paramref name="input"/> of its
+    /// last step, one row per successor. A speculator that can take them on the device (#950) does so and returns true; false (default): the
+    /// engine reads them back and calls <see cref="Observe"/>.
+    /// </summary>
+    public bool TryObserveOnDevice(int slot, int position, ReadOnlySpan<int> successors, IBatchDecoder decoder, int input) => false;
+
+    /// <summary>
     /// The sequence now in <paramref name="slot"/> has image or audio rows, M-RoPE positions or media weights (<paramref name="layout"/>), or
     /// plain token rows (null). A draft model that runs the target's rows itself applies the layout to its inputs
     /// (<see cref="PromptLayout.Apply"/>), so its rows see the same embeddings and positions; others ignore it (their drafts only get worse).

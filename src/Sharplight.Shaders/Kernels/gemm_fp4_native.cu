@@ -84,11 +84,15 @@
 // scale their codes were chosen for (quantize_fp4 codes against the rounded scale). Power-of-two global scales with codes against the
 // rounded scales instead cost 0.6 % PPL on Qwen3-8B-FP4 (benchmarks.md section 352): the row maximum is no longer exact.
 //
+// Y_BF16 (a single product, #1354): y receives the outputs as bf16 (rounded to nearest even), element e of row t as the 16-bit word
+// t * Y_STRIDE + e of y's bytes (the bf16 planes of the lowering): the down projection's per-item rows of an MoE layer, which the fused
+// residual Add + RmsNorm sums over the slots, at half the bytes.
+//
 // MULTI (2 or 3): the q / k / v group sharing x as one launch over the concatenated rows of its matrices (N all rows, MULTI_O1 /
 // MULTI_O2 the members' first rows, multiples of F4_BN), each block's weight tile in one member, stored to that member's output.
 //
 // Specialization macros: K, N, Y_STRIDE, F4_BM, F4_BN, F4_WM, F4_WN, F4_STAGES, F4_GS, F4_WP, DUAL, F4N_EPI2 (DUAL), F4_MINB, F4_MOE (with
-// EXPERT_BYTES, S, MAXTILES, X_TOKEN, NM_EPI1, NM_EPI_FIELDS), MULTI, MULTI_O1, MULTI_O2, F4_PERSIST, F4_TMA, F4_QOUT. Grid: x = token tiles,
+// EXPERT_BYTES, S, MAXTILES, X_TOKEN, NM_EPI1, NM_EPI_FIELDS), MULTI, MULTI_O1, MULTI_O2, F4_PERSIST, F4_TMA, F4_QOUT, Y_BF16. Grid: x = token tiles,
 // y = weight tiles; F4_MOE: x = weight tiles, y = routing tiles (blocks past the tile count return); F4_PERSIST: x = blocks (at most the
 // tiles); F4_TMA: (F4_WM x F4_WN + 1) warps.
 #define SL_FAMILY_ARCH 1
@@ -132,6 +136,12 @@ typedef unsigned long long f4n_u64;
 #endif
 #ifndef F4_PERSIST
 #define F4_PERSIST F4_TMA
+#endif
+#ifndef Y_BF16
+#define Y_BF16 0
+#endif
+#if Y_BF16 && (DUAL || F4_QOUT || MULTI)
+#error "gemm_fp4_native: Y_BF16 needs a single product without F4_QOUT"
 #endif
 #ifndef F4_WP
 #define F4_WP 0
@@ -364,6 +374,21 @@ static __device__ __forceinline__ void f4n_st1(float* a, float v, bool live)
 {
     asm volatile("{\n .reg .pred q;\n setp.ne.u32 q, %2, 0;\n @q st.global.f32 [%0], %1;\n}\n" :: "l"(a), "f"(v), "r"((f4n_u32)live) : "memory");
 }
+
+#if Y_BF16
+// Y_BF16: v0, v1 rounded to bf16 (to nearest even) as one 32-bit word, v0 in the low half (element n, then n + 1).
+static __device__ __forceinline__ void f4n_sth2(f4n_u16* a, float v0, float v1, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n .reg .b32 h;\n setp.ne.u32 q, %3, 0;\n cvt.rn.bf16x2.f32 h, %2, %1;\n @q st.global.b32 [%0], h;\n}\n"
+                 :: "l"(a), "f"(v0), "f"(v1), "r"((f4n_u32)live) : "memory");
+}
+
+static __device__ __forceinline__ void f4n_sth1(f4n_u16* a, float v, bool live)
+{
+    asm volatile("{\n .reg .pred q;\n .reg .b16 h;\n setp.ne.u32 q, %2, 0;\n cvt.rn.bf16.f32 h, %1;\n @q st.global.b16 [%0], h;\n}\n"
+                 :: "l"(a), "f"(v), "r"((f4n_u32)live) : "memory");
+}
+#endif
 
 #if F4_QOUT
 // Bytes between the groups of 128 FP4 rows of y (rows of N values).
@@ -1295,7 +1320,11 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                 const bool live = t != ~0u;
                 t = live ? t : 0u;
                 const float gx = f4n_xscale(p.x, xrow(ct, r));
+#if Y_BF16
+                f4n_u16* yh = (f4n_u16*)ct.yb + (f4n_u64)t * ct.ys;
+#else
                 float* yr = ct.yb + (f4n_u64)t * ct.ys;
+#endif
 #if DUAL
 #pragma unroll
                 for (int j = 0; j < F4_FN; j += 2)
@@ -1316,8 +1345,13 @@ extern "C" __global__ void __launch_bounds__(F4_THREADS, F4_MINB) gemm_fp4_nativ
                     v0 = NM_EPI1(v0, ct.expert, min(n, ct.nb - 1), t / S, t % S);
                     v1 = NM_EPI1(v1, ct.expert, n1, t / S, t % S);
 #endif
+#if Y_BF16
+                    f4n_sth2(yh + n, v0, v1, live && n + 1 < ct.nb);
+                    f4n_sth1(yh + n, v0, live && n + 1 == ct.nb);
+#else
                     f4n_st2(yr + n, v0, v1, live && n + 1 < ct.nb);
                     f4n_st1(yr + n, v0, live && n + 1 == ct.nb);
+#endif
                 }
             }
         }

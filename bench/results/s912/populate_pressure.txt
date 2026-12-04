@@ -1,0 +1,16 @@
+pb1_pop0 | prompt: 2517 tok in 10046 ms | majflt=7048 | missing 198
+pb1_pop1 | prompt: 2517 tok in 15980 ms | majflt=7080 | missing 0
+pb2_pop0 | prompt: 2517 tok in 9671 ms | majflt=6953 | missing 23
+pb2_pop1 | prompt: 2517 tok in 8430 ms | majflt=10385 | missing 0
+pb3_pop0 | prompt: 2517 tok in 9889 ms | majflt= | missing 23
+pb3_pop1 | prompt: 2517 tok in 12225 ms | majflt=7579 | missing 0
+pb4_pop0 | prompt: 2517 tok in 8618 ms | majflt=6923 | missing 36
+pb4_pop1 | prompt: 2517 tok in 9132 ms | majflt=8375 | missing 0
+pb5_pop0 | prompt: 2517 tok in 12736 ms | majflt=6735 | missing 12
+pb5_pop1 | prompt: 2517 tok in 9162 ms | majflt=7164 | missing 0
+pb6_pop0 | prompt: 2517 tok in 8470 ms | majflt=6941 | missing 31
+pb6_pop1 | prompt: 2517 tok in 10538 ms | majflt=7238 | missing 0
+pb7_pop0 | prompt: 2517 tok in 10528 ms | majflt=6936 | missing 16
+pb7_pop1 | prompt: 2517 tok in 9122 ms | majflt=8486 | missing 0
+pb8_pop0 | prompt: 2517 tok in 8626 ms | majflt=6943 | missing 24
+pb8_pop1 | prompt: 2517 tok in 12712 ms | majflt=7137 | missing 0

@@ -1327,6 +1327,15 @@ internal static class DiagnosticSwitches
     public static bool GemmOutputBf16 { get; } = IsNotZero("SHARPLIGHT_GEMM_OUT_BF16");
 
     /// <summary>
+    /// Whether an FP8 weight matmul whose output only an attention layer's fused q / k norm + rope + cache write (<c>rope_qkv</c>) and plain
+    /// fused elementwise groups read (the gated attention's output gate) stores that output as bf16 at prefill sizes, and those readers load
+    /// it so (#1373: Qwen3.5 / 3.8's q / k / v projections, CUDA; the q / k / v GEMM then writes 2 bytes per output instead of 4, as vLLM's
+    /// bf16 GEMMs do). Unset: under <c>MatrixPrecision.Reduced</c> only; <c>SHARPLIGHT_QKV_OUT_BF16=1</c> under every precision, <c>=0</c> never.
+    /// Needs <see cref="GemmOutputBf16"/> too.
+    /// </summary>
+    public static bool? QkvOutputBf16 { get; } = ReadBool("SHARPLIGHT_QKV_OUT_BF16");
+
+    /// <summary>
     /// Whether, under <c>MatrixPrecision.Reduced</c>, a weight matmul whose output only a causal conv1d reads (as its input x) stores that
     /// output as bf16 at prefill sizes, and every conv kernel loads it so (#1305: the gated DeltaNet layer's q / k / v in-projection; on the
     /// CUDA FP8 GEMMs as <see cref="GemmOutputBf16"/>, <c>Y16_MIN</c>; the conv reads 2 bytes per input instead of 4). Needs
@@ -1724,15 +1733,27 @@ internal static class DiagnosticSwitches
     /// <c>SHARPLIGHT_NATIVE_FP4_MOE_TMA=n</c>: the grouped FP4 GEMM's (<c>F4_MOE</c> of gemm_fp4_native.cu) routing tiles of up to n rows run with
     /// a copy warp, tensor copies of the expert weights and persistent blocks where the device has <c>tensor_copies</c>, the larger ones on
     /// per-thread asynchronous copies with a block per (routing tile, weight tile); 0 keeps every tile on the latter (the same results bit for
-    /// bit; null for the default, 32; #1160).
+    /// bit; null for the default, 32 for the dual gate / up and 128 for single products; #1160, #1354).
     /// </summary>
     public static int? NativeFp4MoeTma { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_TMA");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_TMA_SINGLE=n</c>: <see cref="NativeFp4MoeTma"/> for the single products only (the down projection), over it; their
+    /// default is 128, every routing tile (#1354).
+    /// </summary>
+    public static int? NativeFp4MoeTmaSingle { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_TMA_SINGLE");
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_FP4_MOE_TILE=16|32|128</c>: the grouped FP4 GEMM's routing tile rows at every batch instead of the rule by items per
     /// expert (a measurement override; #1160).
     /// </summary>
     public static int? NativeFp4MoeTile { get; } = ReadInt("SHARPLIGHT_NATIVE_FP4_MOE_TILE");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_FP4_MOE_BF16_ROWS=0</c>: the grouped FP4 GEMM of an MoE layer's down projection stores its per-item rows as f32 instead
+    /// of bf16 where the fused residual Add + RmsNorm sums them over the slots (#1354).
+    /// </summary>
+    public static bool NativeFp4MoeBf16Rows { get; } = IsNotZero("SHARPLIGHT_NATIVE_FP4_MOE_BF16_ROWS");
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=n</c>: the grouped dual gate / up FP4 GEMM stores the down projection's FP4 rows (<c>F4_QOUT</c>) from n

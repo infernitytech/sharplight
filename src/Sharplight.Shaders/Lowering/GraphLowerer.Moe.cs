@@ -509,6 +509,11 @@ internal sealed partial class GraphLowerer
         // Batches on the grouped GEMMs apply the group (bias rows, router weights) in their store; the slot sum follows as usual.
         var ys = Produce(summed);
         Func<Bindings, bool>? served = null;
+        // The sum's one reader (a fused residual Add + RmsNorm) adds the slots itself: the grouped FP4 GEMM may then store them as bf16.
+        var view = _slotSums.Keys.FirstOrDefault(v => v.Producer is { } reshape && reshape.Inputs[0] == reduce.Output);
+        bool folded = view is not null && ys.IsDense && ys.Type == DataType.F32;
+        Func<Bindings, bool>? bf16Rows = null;
+        Action<Func<Bindings, bool>>? bf16Store = folded && N % 2 == 0 && DiagnosticSwitches.NativeFp4MoeBf16Rows ? f => bf16Rows = f : null;
         if (DiagnosticSwitches.MoeBiasEpilogue && ys.IsDense)
         {
             var inGroupValues = group.Select(g => g.Output).ToHashSet();
@@ -520,7 +525,7 @@ internal sealed partial class GraphLowerer
             {
                 string source = ExpertSumEpilogueSource(product, gathers, scalarValues, scalarRefs, group, summed, w.Shape[1], "matmul.slang")!;
                 served = LowerMatMulId(product, single: (ys, [.. gathers.Select(g => Ref(g.Inputs[0])), .. scalarRefs], source, [.. gathers, product, .. group],
-                    ExpertSumEpilogueSource(product, gathers, scalarValues, scalarRefs, group, summed, w.Shape[1], cuda: true)));
+                    ExpertSumEpilogueSource(product, gathers, scalarValues, scalarRefs, group, summed, w.Shape[1], cuda: true)), bf16Store: bf16Store);
             }
             else
             {
@@ -541,15 +546,21 @@ internal sealed partial class GraphLowerer
         LowerElementwise(group, [summed]);
         _launchCondition = beforeGroup;
         LowerNodeOp(permute);
-        var view = _slotSums.Keys.FirstOrDefault(v => v.Producer is { } reshape && reshape.Inputs[0] == reduce.Output);
-        if (view is not null && ys.IsDense && ys.Type == DataType.F32)
+        if (folded)
         {
             // The sum's one reader adds the slots itself; their rows must outlive this unit.
             Produce(reduce.Output);
             var condition = _launchCondition;
             TensorRef Slot(long s) => ys with { ByteOffset = ys.ByteOffset + s * ys.Strides[1] * 4, Shape = [ys.Shape[0], ys.Shape[2]], Strides = [ys.Strides[0], ys.Strides[2]] };
-            _slotSums[view] = new SlotSumSource([.. Enumerable.Range(0, (int)ys.Shape[1]).Select(s => Slot(s))], b => condition?.Invoke(b) ?? true);
-            _lastUse[RootOf(summed)] = Math.Max(_lastUse[RootOf(summed)], _lastUse[RootOf(view)]);
+            // The bf16 rows of the grouped FP4 GEMM's batches: element e of ys as the 16-bit word e of its bytes.
+            TensorRef Slot16(long s) => ys with { Type = DataType.BF16, ByteOffset = ys.ByteOffset + s * ys.Strides[1] * 2, Shape = [ys.Shape[0], ys.Shape[2]],
+                Strides = [ys.Strides[0], ys.Strides[2]] };
+            var slotRange = Enumerable.Range(0, (int)ys.Shape[1]);
+            Func<Bindings, bool> slotServes = b => condition?.Invoke(b) ?? true;
+            _slotSums[view!] = bf16Rows is { } rows16
+                ? new SlotSumSource([.. slotRange.Select(s => Slot(s))], slotServes, [.. slotRange.Select(s => Slot16(s))], b => slotServes(b) && rows16(b))
+                : new SlotSumSource([.. slotRange.Select(s => Slot(s))], slotServes);
+            _lastUse[RootOf(summed)] = Math.Max(_lastUse[RootOf(summed)], _lastUse[RootOf(view!)]);
         }
         else
         {
@@ -678,10 +689,13 @@ internal sealed partial class GraphLowerer
     /// launches apply an epilogue in their store and write <c>Y</c> instead of the product: without a source, the bias row of each
     /// tile's expert (table [E, N]); with one, its <c>MOE_EPI1</c> over the tables.
     /// <paramref name="dualOutput"/>: the value the dual epilogue stores (the grouped FP4 GEMM may store its readers' FP4 rows instead).
+    /// With <paramref name="bf16Store"/> (a single product whose <c>Y</c> only a slot-sum reader takes, <see cref="SlotSumSource"/>) the grouped FP4
+    /// GEMM stores <c>Y</c> as bf16 and reports its batches through it (#1354).
     /// Returns the batches the dual or biased grouped launches serve (null when there are none).
     /// </summary>
     private Func<Bindings, bool>? LowerMatMulId(Node n, (TensorRef W2, TensorRef Y, TensorRef[] Tables, string Source, Node[] Nodes, bool Halves, string? Cuda)? dual = null,
-        bool skipGrouped = false, (TensorRef Y, TensorRef[] Tables, string? Source, Node[] Nodes, string? Cuda)? single = null, Value? dualOutput = null)
+        bool skipGrouped = false, (TensorRef Y, TensorRef[] Tables, string? Source, Node[] Nodes, string? Cuda)? single = null, Value? dualOutput = null,
+        Action<Func<Bindings, bool>>? bf16Store = null)
     {
         var x = Ref(n.Inputs[0]);
         var w = Ref(n.Inputs[1]);
@@ -798,8 +812,10 @@ internal sealed partial class GraphLowerer
             if (fp4Single.Cuda is not null)
             {
                 EmitNativeFp4Moe(label + " +epilogue", fp4Single.Nodes, n, x, xs, rowsPerLead, perSlot, w, ids, fp4Single.Y, maxTiles, mv, items, tile, tiles,
-                    scratch, scratchArg, single: (fp4Single.Tables, fp4Single.Cuda));
-                return b => items(b) > mv;
+                    scratch, scratchArg, single: (fp4Single.Tables, fp4Single.Cuda), bf16Y: bf16Store is not null);
+                Func<Bindings, bool> fp4Served = b => items(b) > mv;
+                bf16Store?.Invoke(fp4Served);
+                return fp4Served;
             }
 
             EmitNativeFp4Moe(label, fp4Dual.Nodes ?? [n], n, x, xs, rowsPerLead, perSlot, w, ids, fp4Dual.Cuda is null ? y : fp4Dual.Y, maxTiles, mv, items, tile,

@@ -39,7 +39,7 @@ internal sealed partial class GraphLowerer
         var loads = new Dictionary<int, string?>();
         var intLocals = new HashSet<string>(StringComparer.Ordinal);
         SlotSumSource? slotSum = null;
-        string? slotSumStatement = null, plainStatement = null;
+        string? slotSumStatement = null, plainStatement = null, bf16SlotSumStatement = null;
 
         int Input(Value v)
         {
@@ -81,6 +81,14 @@ internal sealed partial class GraphLowerer
                 var local = "rs" + routed;
                 plainStatement = $"float {local} = a{routed};";
                 slotSumStatement = $"float {local} = {string.Join(" + ", slots.Slots.Select((_, s) => "a" + (first + s)))};";
+                if (slots.Bf16Slots is { } rows16)
+                {
+                    // The batches whose slot rows are bf16 (#1354): the same sum in the same order over those rows.
+                    int first16 = inputs.Count;
+                    inputs.AddRange(rows16);
+                    bf16SlotSumStatement = $"float {local} = {string.Join(" + ", rows16.Select((_, s) => "a" + (first16 + s)))};";
+                }
+
                 statements.Add(plainStatement);
                 return names[v] = local;
             }
@@ -133,8 +141,7 @@ internal sealed partial class GraphLowerer
             EmitRowNormKernel($"{prefix}fused[{label}]+{normTail.Op.Name}", [.. normHead is null ? [] : new[] { normHead }, .. group, normTail], shape,
                 shapeValue.Symbol, inputs, preStmts: statements, normExpr: names[normTail.Inputs[0]], pass1Outputs: outs, postStmts: [],
                 pass2Outputs: [(Produce(normTail.Output), "nrm")], weight, normTail.Op.Name == "RmsNorm" ? 0 : 1, normTail.Attributes.Get<float>("eps"), [normTail.Output],
-                head, slotSum is null ? null : ([.. statements.Select(s => s == plainStatement ? slotSumStatement! : s)], slotSum.Serves),
-                Bf16NormInputs(inputIndex, inputs, shape));
+                head, SlotSumAlternatives(slotSum, statements, plainStatement, slotSumStatement, bf16SlotSumStatement), Bf16NormInputs(inputIndex, inputs, shape));
             return;
         }
 
@@ -148,7 +155,38 @@ internal sealed partial class GraphLowerer
             return;
         }
 
-        EmitElementwiseKernel($"fused[{label}]", group, shape, shapeValue.Symbol, inputs, outs, statements, loads);
+        // Inputs a matmul stores as bf16 planes at prefill sizes (#1373): their own loads, in a launch of its own (p.n tells the step).
+        var bf16Loads = ElementwiseBf16Loads(group, inputs, inputIndex, shape);
+        foreach (var (i, load) in bf16Loads)
+        {
+            loads[i] = load;
+        }
+
+        EmitElementwiseKernel($"fused[{label}]", group, shape, shapeValue.Symbol, inputs, outs, statements, loads, batchable: bf16Loads.Count == 0);
+    }
+
+    /// <summary>
+    /// The statement lists of a row norm group that sums a routed expert sum's slots in place (<paramref name="slotSum"/>), each with the
+    /// batches it serves, first match first: the bf16 slot rows (#1354), then the f32 ones; null without a slot sum (the plain statements
+    /// read the sum's own output).
+    /// </summary>
+    private static List<(List<string> PreStatements, Func<Bindings, bool> Serves)>? SlotSumAlternatives(SlotSumSource? slotSum, List<string> statements,
+        string? plainStatement, string? slotSumStatement, string? bf16SlotSumStatement)
+    {
+        if (slotSum is null)
+        {
+            return null;
+        }
+
+        List<string> Replaced(string statement) => [.. statements.Select(s => s == plainStatement ? statement : s)];
+        var alternatives = new List<(List<string>, Func<Bindings, bool>)>();
+        if (bf16SlotSumStatement is not null && slotSum.Bf16 is { } bf16)
+        {
+            alternatives.Add((Replaced(bf16SlotSumStatement), bf16));
+        }
+
+        alternatives.Add((Replaced(slotSumStatement!), slotSum.Serves));
+        return alternatives;
     }
 
     /// <summary>
@@ -218,7 +256,7 @@ internal sealed partial class GraphLowerer
     private void EmitRowNormKernel(string name, IEnumerable<Node> nodes, long[] shape, string? symbol, List<TensorRef> inputs,
         List<string> preStmts, string normExpr, List<(TensorRef Ref, string Expr)> pass1Outputs, List<string> postStmts,
         List<(TensorRef Ref, string Expr)> pass2Outputs, TensorRef? w, int mode, float eps, IReadOnlyList<Value>? pass2Values = null, RowNormHead? head = null,
-        (List<string> PreStatements, Func<Bindings, bool> Serves)? alternative = null, IReadOnlyDictionary<int, long>? bf16Inputs = null)
+        List<(List<string> PreStatements, Func<Bindings, bool> Serves)>? alternatives = null, IReadOnlyDictionary<int, long>? bf16Inputs = null)
     {
         pass2Outputs = [.. pass2Outputs];
         int valueOutputs = pass2Outputs.Count;
@@ -280,8 +318,22 @@ internal sealed partial class GraphLowerer
         // Steps whose rows fit in one wave of workgroups (decode batches) take the wide workgroups, larger steps the 256-thread ones.
         Func<Bindings, bool> wide = b => wideThreads > 0 && rowCount(b) <= wideMaxRows;
         List<KernelVariant> Variants(IReadOnlyDictionary<int, string> pass2Guards, Func<Bindings, bool> when)
-            => alternative is not { } alt ? VariantsOf(pass2Guards, when, preStmts)
-                : [.. VariantsOf(pass2Guards, b => when(b) && alt.Serves(b), alt.PreStatements), .. VariantsOf(pass2Guards, b => when(b) && !alt.Serves(b), preStmts)];
+        {
+            // Each alternative serves its batches that no earlier one takes; the rest run the plain statements.
+            var all = new List<KernelVariant>();
+            Func<Bindings, bool> taken = _ => false;
+            foreach (var (statements, serves) in alternatives ?? [])
+            {
+                var before = taken;
+                all.AddRange(VariantsOf(pass2Guards, b => when(b) && !before(b) && serves(b), statements));
+                taken = b => before(b) || serves(b);
+            }
+
+            var anyTaken = taken;
+            all.AddRange(VariantsOf(pass2Guards, b => when(b) && !anyTaken(b), preStmts));
+            return all;
+        }
+
         List<KernelVariant> VariantsOf(IReadOnlyDictionary<int, string> pass2Guards, Func<Bindings, bool> when, List<string> statements)
         {
             var normal = _compiler.Compile("elementwise.slang", Source(pass2Guards, normalThreads, statements).Build(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
@@ -333,7 +385,8 @@ internal sealed partial class GraphLowerer
     // loads: optional per-input load expressions replacing the elementwise load; a null expression means the input is only
     // addressed by other expressions (no load of its own).
     private void EmitElementwiseKernel(string name, IEnumerable<Node> nodes, long[] shape, string? symbol,
-        List<TensorRef> inputs, List<(TensorRef Ref, string Expr)> outputs, List<string> stmts, IReadOnlyDictionary<int, string?>? loads = null)
+        List<TensorRef> inputs, List<(TensorRef Ref, string Expr)> outputs, List<string> stmts, IReadOnlyDictionary<int, string?>? loads = null,
+        bool batchable = true)
     {
         if (shape.Any(d => d == 0))
         {
@@ -369,7 +422,7 @@ internal sealed partial class GraphLowerer
         TensorRef[] outRefs = [.. outputs.Select(o => o.Ref)];
         var part = new LaunchPart(name, nodeList, shape, symbol, inputs, outRefs, [.. inputs.Select(r => ElementwiseCodegen.PointerType(r.Type))],
             [.. outRefs.Select(r => ElementwiseCodegen.PointerType(r.Type))], body.ToString(), [], inputs, outRefs, EmitAlone);
-        if (!TryBatch(part))
+        if (!batchable || !TryBatch(part))
         {
             EmitAlone();
         }

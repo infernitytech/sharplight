@@ -1,0 +1,12 @@
+rr1_1 | prompt: 2517 tok in 8479 ms | majflt=6933 | missing 25 | requeued 31
+rr2_1 | prompt: 2517 tok in 8505 ms | majflt=6947 | missing 24 | requeued 35
+rr3_1 | prompt: 2517 tok in 8551 ms | majflt=6920 | missing 20 | requeued 22
+rr4_1 | prompt: 2517 tok in 8498 ms | majflt=6902 | missing 25 | requeued 38
+rr5_1 | prompt: 2517 tok in 8447 ms | majflt=6938 | missing 21 | requeued 40
+rr6_1 | prompt: 2517 tok in 11655 ms | majflt=6507 | missing 26 | requeued 34
+rr7_1 | prompt: 2517 tok in 8579 ms | majflt=6880 | missing 15 | requeued 15
+rr8_1 | prompt: 2517 tok in 8804 ms | majflt=6540 | missing 22 | requeued 28
+rr9_1 | prompt: 2517 tok in 9319 ms | majflt=6836 | missing 18 | requeued 21
+rr10_1 | prompt: 2517 tok in 9801 ms | majflt=6938 | missing 37 | requeued 54
+rr11_1 | prompt: 2517 tok in 9873 ms | majflt=6934 | missing 16 | requeued 26
+rr12_1 | prompt: 2517 tok in 8539 ms | majflt=6913 | missing 23 | requeued 29

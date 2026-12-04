@@ -161,6 +161,70 @@ internal sealed class BlockDraftSpeculator : ISpeculator
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// A prompt chunk that goes through the context pass (as in <see cref="Observe"/>) is copied from the target's hidden-state output into the
+    /// context pass's input on the device when both are on one (#950: a 512-row chunk of Qwen3-8B's five taps is 42 MB, read back and uploaded
+    /// again otherwise); only a Markov head's last observed row is read back. Off with <see cref="DeviceFeatures"/>.
+    /// </remarks>
+    public bool TryObserveOnDevice(int slot, int position, ReadOnlySpan<int> successors, IBatchDecoder decoder, int input)
+    {
+        if (!DeviceFeatures || !UsesContextPass || decoder is not MultiSequenceDecoder target || target.HiddenSize != _features
+            || successors.Length <= ContextFeedRows || _buffers[slot].Count != 0)
+        {
+            return false;
+        }
+
+        if (_markov)
+        {
+            // Read before the context steps run (the host path reads it first too); Observe overwrites it if this returns false.
+            target.HiddenStates(input, successors.Length - 1, 1).Span.CopyTo(_lastFeatures[slot]);
+        }
+
+        SyncLength(slot, position);
+        int done = 0;
+        while (done < successors.Length)
+        {
+            int n = Math.Min(successors.Length - done, _draft.MaxBatchTokens);
+            Ensure(n);
+            successors.Slice(done, n).CopyTo(_tokens);
+            if (!_draft.TryStepContext([new SequenceInput(slot, _tokens.AsMemory(0, n), WantLogits: false)], target, input, done))
+            {
+                break;
+            }
+
+            done += n;
+            DeviceFeatureRows += n;
+        }
+
+        if (done == 0)
+        {
+            // Not on one device (or another provider): every later observation takes the host path.
+            DeviceFeatures = false;
+            return false;
+        }
+
+        _lastSuccessor[slot] = successors[^1];
+        _hasLast[slot] = _markov;
+        if (done < successors.Length)
+        {
+            DeviceFeatures = false;
+            WriteContext(slot, position + done, successors[done..], target.HiddenStates(input, done, successors.Length - done).Span);
+        }
+
+        _buffers[slot].Append(position + successors.Length, [], []);
+        return true;
+    }
+
+    /// <summary>
+    /// Whether prompt chunks for the context pass are copied from the target's output on the device (<see cref="TryObserveOnDevice"/>; default:
+    /// unless <c>SHARPLIGHT_DRAFT_DEVICE_FEATURES=0</c>). Turns itself off at the first chunk that cannot be.
+    /// </summary>
+    internal bool DeviceFeatures { get; set; } = DiagnosticSwitches.DraftDeviceFeatures;
+
+    /// <summary>Observed rows whose features went to the context pass on the device (<see cref="TryObserveOnDevice"/>; diagnostics and tests).</summary>
+    internal long DeviceFeatureRows { get; private set; }
+
+    /// <inheritdoc/>
     public void Propose(IReadOnlyList<SpeculationRequest> requests)
     {
         try

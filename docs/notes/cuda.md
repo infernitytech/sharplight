@@ -107,6 +107,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   half its rows were never computed); without tensor copies the 128-row tile uses 4 x 2 warps (0.5-1 % faster than 2 x 4; 2 x 4 was wrong
   on partial tiles until #1274, see the `mma.sync` rule below). The dual gate / up's FP4 row store (`F4_QOUT` with `F4_MOE`, `_fp4ItemCopies`: MinRows counted in items) is off by default
   (`SHARPLIGHT_NATIVE_FP4_MOE_QSTORE=n`; slower and PPL +1 %).
+  #1354 (docs/benchmarks/1354.md): the down projection (single product) runs every routing tile with tensor copies (its 128-row tile too;
+  `SHARPLIGHT_NATIVE_FP4_MOE_TMA_SINGLE`), the gate / up's 128-row tile stays on `cp.async` (tensor copies +13 % there). The down projection
+  stores bf16 per-item rows (`Y_BF16`, element e = 16-bit word e of the f32 tensor) when the slot sum is folded into the residual Add + RmsNorm
+  (`SlotSumSource.Bf16Slots` / `Bf16`: the norm group then has a third statement list, chosen per binding; `LowerMatMulId(bf16Store:)`).
+  Judge such changes by KL / PPL against a rounding-level baseline (an f32 slot sum in another order moves this model's 4K-token KL as much
+  as bf16 rows do), not by 8K-token PPL.
   The serialized profile times the 16-row tile's launches ~15 % slower than they run in the step (nsys with `--cuda-graph-trace=node`).
   A launch runs as a programmatic dependent only when it and the previous one are one wave (`CudaSegment`): big non-persistent grids never are.
 
@@ -272,3 +278,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   lane's registers and is quantized there (byte stores, `GroupedNormCopyTests` keeps it bit-identical to `quantize_fp8`). Used at every row
   count, so a row's sums do not depend on the batch; an explicit `SHARPLIGHT_NORM_THREADS` keeps the workgroup-per-row layout.
 
+- Available memory and driver objects (#1422): `CudaDevice.GetMemoryInfo` adds `ReusableDriverBytes` to the driver's free memory — the
+  modules of the kernels the device keeps loaded (cubins), the cuBLASLt handle and the idle part of the driver's stream pool (it keeps a
+  destroyed stream's memory for the next stream: 67 segment streams took 36 MiB, the next placement's 70 took 2 MiB). Each is measured as
+  the drop of `cuMemGetInfo`'s free memory across its call under `_driverMemoryLock`, which `Allocate` / `Free` also take, and clamped to
+  what the object can take. New driver objects a later compilation would create again belong there (create them through the device);
+  otherwise every compilation after a model's first sees less available memory and a placement at the edge moves a layer to the
+  fallback (Mistral Small 4 119B Q4_K_M: first decoder 53 GPU groups, later ones 52, logits differ). Unmeasured: events, page-locked
+  staging mappings (~8 MiB stayed on that model). Debugging a "first run differs" report: compare `Plan.Describe()` of the decoders first.
