@@ -106,7 +106,7 @@ public sealed unsafe class CpuWeightRequantizer : IWeightRequantizer
             var h = (ushort*)dst;
             for (long i = 0; i < count; i++)
             {
-                h[i] = Simd.FloatToBFloat(x[i]);
+                h[i] = BFloat16.FromFloat(x[i]);
             }
         }
         else

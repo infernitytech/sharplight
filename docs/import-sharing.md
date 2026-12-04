@@ -68,6 +68,37 @@ AceStep, Chatterbox, CosyVoice, F5-TTS / Vocos, Kokoro, SeedVR2, SNAC, StableAud
 MiniCPM-o ChatTTS / token2wav, wav2vec2, Diffusers `.ckpt`; the shared pieces they now call have unit tests (`Core.Tests` `ImporterHelpersTests`,
 `Import.PyTorch.Tests` `ReadLogicalTests` / `TorchCheckpointOptionsTests`, `Import.Onnx.Tests` `OnnxProbeTests`).
 
+## Done in #1536
+
+| Row | Duplicate | Copies before | Shared home now |
+| --- | --- | --- | --- |
+| N1 | bf16 round-to-nearest-even | `Fp8Codec.ToBFloat16`, `Cpu/Simd.FloatToBFloat` / `BFloatToFloat`, `BoundaryCodec.ToBFloat16`, `HfFpQuantWeights` / `HfHiggsWeights` `ToBf16`, `HfVptqWeights.Round`, `CodebookMatMulOp.RoundBf16`, `CodebookWeightSource.Round`, `VisionPreprocessor`, `HalfTapMajor`, `NumericFormats.RoundBFloat16`, Cpu.Tests `ViewAndNormTests` | `Sharplight.Tensors.BFloat16` (`FromFloat` / `FromBits` / `ToFloat` / `Round` / `Encode`) |
+| N2 | E4M3 / E2M1 tables | `HfFpQuantWeights` (private E4M3 + `s_e2m1`), `HfFp4Weights` (E2M1 switch), `Cpu/Quant.Fp8.cs` (`E4m3ToFloat`) | `Fp8Codec.E4m3` / `E4m3ToFloat` / `E2m1` / `E2m1Values` (`HfQuarkFloatWeights` already used `Fp8Codec`) |
+| N3 | span / ranged / scalar f32-f16-bf16 decoders | `HfQuantizedHead.Decode`, `CsmHfMapping`, `HfPackedBits`, `HfHiggsWeights.Scale`, `HfVptqModule.Read`, `GgufNvfp4ScaledSource`, `PrismHadamard` (float branches), `OnnxConst.ReadFloat`, `LoraCheckpoint.Scalar`, `MoshiVoiceFile`, `OmniVoiceSynthesizer` / `Qwen3TtsSynthesizer` `TextRow`, `HostTensor.ReadFloat` | `WeightValues.Decode(type, bytes, span)` / `DecodeAt`, ranged `ReadFloats`; `BlockDecoder.Decode(type, bytes, span)` and `Fp8Codec.Decode(type, bytes, span)` underneath |
+| N4 | managed block decoders vs CPU reference paths | `Cpu/Quant.QuantizeKQuants.GetScaleMinK4` = `Cpu/Quant.ScaleMin` | one `Quant.ScaleMin` |
+| N5 | RoPE row permutation | `DecoderGgufMapping.UnpermuteRows` (+ Chameleon, GraniteSwitch, GgufDecoderFamily callers), `MoshiImporter.RotateHalf`, `Mistral3VisionHfMapping.InterleavedRows` | `Sharplight.Models.RopePermutation` (`ToRotateHalf` / `ToInterleaved`, row maps) |
+| N6 | lazy 2-D transpose | `Gpt2HfMapping.Transpose`, `OpenClipNames.Transposed` (+ `Decoded`), `CosyVoiceOnnxMapping.Transposed`, `DiaHfMapping.Transposed` (column slice), `VoxCpm2Synthesizer.Transposed`, `ZapformerEncoder.Transpose` | `WeightTransforms.Transpose2D` (element types as bytes, blocks decoded to f32 / bf16), `TransposeColumnsF32`, `Transpose(values, rows, columns)` |
+
+Kept on purpose (N4): the CPU provider's `Quant.Dequantize*` paths for Q4_0 / Q8_0 / Q4_K / Q5_K / Q6_K are `Vector128` kernels behind `MatMulOp` /
+`MatMulIdOp` / `GatherOp` / `AttentionOp`, not reference code; its scalar IQ4_NL / IQ4_XS / Q1_0 / Q2_0 / Tern1 / Trellis dequantizers are the
+same hot dispatch targets (per-call span / tuple overhead of `BlockDecoder` would land there, and several formats have no `BlockDecoder` entry);
+`Cpu/Quant.ScaleMin` stays pointer-based for the SIMD K-quant dequantizers. `Cpu/Quant.Fp8.cs` keeps its 256-entry array (its `Lookup` takes an
+array) but fills it from `Fp8Codec.E4m3ToFloat`. `OnnxConst` keeps its f64 and integer / coded paths (they return `double[]` / `long[]` at full
+precision); `PrismHadamard` keeps its Q1_0 / Q2_0 / Tern1 decoders (no `BlockDecoder` entry). GPU kernel sources keep their own bf16 conversion.
+
+Behaviour notes: every host-side f32 → bf16 conversion turns a NaN into a quiet NaN that keeps its sign and the top of its payload
+(`(bits >> 16) | 0x40`): FP-Quant and HIGGS imports wrote `0x7FC0`, VPTQ kept the NaN's f32 bits, and the codebook / vision / numeric-format /
+half-tap paths could round a low-payload NaN into an infinity. Finite values are unchanged. Wider inputs are accepted where a private copy threw:
+`CosyVoiceOnnxMapping` transposes any element type (was f32 only), `LoraCheckpoint` alphas may be integer tensors, the TTS text rows may be f16.
+
+Verification: weights (type, shape, SHA-256), attachments and metadata of 11 imports hashed through `ModelImporterCatalog` with the `main` build
+(3f487bad2) and with the branch were identical, no NaN-only differences either (GGUF: Llama-3.2-1B Q8_0 (q / k unpermute), Qwen3-0.6B NVFP4,
+SDXL Turbo Q8_0 (Diffusers); HF: tiny GPT-2 (Conv1D transposes), tiny Mistral 3 and tiny LLaVA-Pixtral (vision q / k interleave), tiny Chameleon,
+tiny Granite Switch, torchao float8wo; Moshi: tiny Moshi and tiny Moshi TTS (rotate-half)). Not hashed (no checkpoint on fedora-ws): OpenCLIP
+single-file SD 2 / SDXL `.safetensors`, CosyVoice ONNX, Dia, CSM, the FP-Quant / HIGGS / VPTQ / FP4 HF quant formats (covered by the synthetic
+`Import.HuggingFace.Tests` quant cases), VoxCPM2 / Zapformer / OmniVoice / Qwen3-TTS runtime reads; the helpers have unit tests
+(`Core.Tests` `NumericHelpersTests`).
+
 ## Open (follow-up issues)
 
 Rows are grouped by follow-up issue; each issue lists its files so they can run in parallel.
@@ -85,12 +116,6 @@ Rows are grouped by follow-up issue; each issue lists its files so they can run 
 | C3 | `image_mean` / `image_std` readers | 11 HF vision mappings | `HfImageProcessorConfig` | 30-40 | #1535 |
 | C4 | `model.` prefix stripping / re-rooting | ~10 HF mappings | `HfNames` | 30-40 | #1535 |
 | C5 | per-folder `config.json` reads | ~30 Diffusers `*Folder.cs` | `ComponentFolder.ReadConfig` | 40-60 | #1535 |
-| N1 | bf16 round-to-nearest-even (NaN handling differs!) | ~11 copies in Core, Cpu, Distributed, HF quant files | `Core/Tensors` `BFloat16` helper | 50-60 | #1536 |
-| N2 | E4M3 / E2M1 tables | `HfFpQuantWeights`, `HfFp4Weights`, `HfQuarkFloatWeights`, `Cpu/Quant.Fp8.cs` | `Fp8Codec` | 40-50 | #1536 |
-| N3 | span / ranged f16-bf16 decoders | ~14 sites (HF quant, Gguf PrismHadamard / Nvfp4, Onnx OnnxConst, Diffusers LoraCheckpoint, Core synthesizers, HostTensor) | `WeightValues.Decode(type, bytes, span)` | 100-150 | #1536 |
-| N4 | managed block decoders vs CPU reference paths | `Tensors/BlockDecoder*.cs`, `Cpu/Quant*.cs` | share reference paths only | unknown | #1536 |
-| N5 | RoPE row permutation (interleaved ↔ rotate-half) | Gguf `DecoderGgufMapping` (+ Chameleon, GraniteSwitch), HF `MoshiImporter`, `Mistral3VisionHfMapping` | `RopePermutation` in Core/Models | 30-40 | #1536 |
-| N6 | lazy 2-D transpose | Gpt2, OpenClip, CosyVoice ONNX mapping, Dia, VoxCpm2, Zapformer | `WeightTransforms.Transpose2D` | 70-90 | #1536 |
 
 ## Checked, no duplication
 

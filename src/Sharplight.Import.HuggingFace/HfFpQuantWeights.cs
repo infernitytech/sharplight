@@ -20,8 +20,6 @@ namespace Sharplight.Import.HuggingFace;
 /// </remarks>
 internal static class HfFpQuantWeights
 {
-    private static readonly float[] s_e2m1 = [0f, 0.5f, 1f, 1.5f, 2f, 3f, 4f, 6f, -0f, -0.5f, -1f, -1.5f, -2f, -3f, -4f, -6f];
-
     /// <summary>The checkpoint tensors with FP-Quant modules replaced by dense weights; <paramref name="tensors"/> itself when there are none.</summary>
     /// <exception cref="NotSupportedException">A module has an unreadable layout.</exception>
     public static IReadOnlyDictionary<string, SafetensorsTensor> Resolve(HfConfig config, IReadOnlyDictionary<string, SafetensorsTensor> tensors)
@@ -105,8 +103,8 @@ internal static class HfFpQuantWeights
                 {
                     long column = g * group + j;
                     byte pair = packed[column / 2];
-                    float value = s_e2m1[(column & 1) == 0 ? pair & 15 : pair >> 4];
-                    float scale = nvfp4 ? E4M3(scaleRow[column / block]) : MathF.ScaleB(1f, scaleRow[column / block] - 127);
+                    float value = Fp8Codec.E2m1((column & 1) == 0 ? pair : pair >> 4);
+                    float scale = nvfp4 ? Fp8Codec.E4m3(scaleRow[column / block]) : MathF.ScaleB(1f, scaleRow[column / block] - 127);
                     dq[j] = value * scale * inverseGlobal;
                 }
 
@@ -118,33 +116,9 @@ internal static class HfFpQuantWeights
                         sum += rotation[i * group + j] * dq[j];
                     }
 
-                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)((g * group + i) * 2)..], ToBf16(sum));
+                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)((g * group + i) * 2)..], BFloat16.FromFloat(sum));
                 }
             }
-        }
-
-        private static float E4M3(byte code)
-        {
-            int exponent = (code >> 3) & 15;
-            int mantissa = code & 7;
-            if (exponent == 15 && mantissa == 7)
-            {
-                return float.NaN;
-            }
-
-            float magnitude = exponent == 0 ? mantissa / 8f * MathF.ScaleB(1f, -6) : (1f + mantissa / 8f) * MathF.ScaleB(1f, exponent - 7);
-            return (code & 0x80) != 0 ? -magnitude : magnitude;
-        }
-
-        private static ushort ToBf16(float value)
-        {
-            uint bits = BitConverter.SingleToUInt32Bits(value);
-            if (float.IsNaN(value))
-            {
-                return 0x7FC0;
-            }
-
-            return (ushort)((bits + 0x7FFFu + ((bits >> 16) & 1)) >> 16);
         }
     }
 }

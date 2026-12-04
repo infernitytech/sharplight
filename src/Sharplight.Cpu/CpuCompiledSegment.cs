@@ -253,7 +253,7 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
             var d = (ushort*)r.P;
             for (int i = 0; i < data.Length; i++)
             {
-                d[i] = r.Type == DataType.F16 ? Simd.FloatToHalf(data[i]) : Simd.FloatToBFloat(data[i]);
+                d[i] = r.Type == DataType.F16 ? Simd.FloatToHalf(data[i]) : BFloat16.FromFloat(data[i]);
             }
         }
         else
@@ -273,7 +273,7 @@ internal sealed unsafe partial class CpuCompiledSegment : ICompiledSegment, IPar
             var s = (ushort*)r.P;
             for (int i = 0; i < result.Length; i++)
             {
-                result[i] = r.Type == DataType.F16 ? Simd.HalfToFloat(s[i]) : Simd.BFloatToFloat(s[i]);
+                result[i] = r.Type == DataType.F16 ? Simd.HalfToFloat(s[i]) : BFloat16.ToFloat(s[i]);
             }
 
             return result;

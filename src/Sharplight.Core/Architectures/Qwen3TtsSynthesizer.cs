@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Sharplight.Audio;
 using Sharplight.Graph;
 using Sharplight.Llm;
@@ -8,7 +7,6 @@ using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Speech;
 using Sharplight.Tasks;
-using Sharplight.Tensors;
 using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
@@ -870,25 +868,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
                 return WeightValues.ReadFloats(_text.RowSlice(_text.Name, token, 1));
             }
 
-            var embedding = new float[_textWidth];
-            if (_text.Type == DataType.F32)
-            {
-                _text.Source.Read((long)token * _textWidth * sizeof(float), MemoryMarshal.AsBytes(embedding.AsSpan()));
-            }
-            else if (_text.Type == DataType.BF16)
-            {
-                var raw = new ushort[_textWidth];
-                _text.Source.Read((long)token * _textWidth * sizeof(ushort), MemoryMarshal.AsBytes(raw.AsSpan()));
-                for (int i = 0; i < raw.Length; i++)
-                {
-                    embedding[i] = BitConverter.Int32BitsToSingle(raw[i] << 16);
-                }
-            }
-            else
-            {
-                throw new NotSupportedException($"Qwen3-TTS: text embedding of type {_text.Type} is not supported.");
-            }
-
+            var embedding = WeightValues.ReadFloats(_text, (long)token * _textWidth, _textWidth);
             var inner = Linear(_fc1, _fc1Bias, embedding, _textWidth);
             for (int i = 0; i < inner.Length; i++)
             {

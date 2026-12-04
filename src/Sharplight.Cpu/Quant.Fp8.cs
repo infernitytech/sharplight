@@ -35,27 +35,13 @@ internal static unsafe partial class Quant
         return null;
     }
 
-    /// <summary>Decodes one E4M3FN byte: bias 7, exponent 0 subnormal (m * 2^-9), no infinity, 0x7F / 0xFF NaN.</summary>
-    internal static float E4m3ToFloat(byte x)
-    {
-        int exp = (x >> 3) & 0xF;
-        int man = x & 7;
-        if (exp == 0xF && man == 7)
-        {
-            return float.NaN;
-        }
-
-        float magnitude = exp == 0 ? MathF.ScaleB(man, -9) : MathF.ScaleB(1f + man / 8f, exp - 7);
-        return (x & 0x80) != 0 ? -magnitude : magnitude;
-    }
-
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static float[] BuildE4m3()
     {
         var table = new float[256];
         for (int x = 0; x < 256; x++)
         {
-            table[x] = E4m3ToFloat((byte)x);
+            table[x] = Fp8Codec.E4m3ToFloat((byte)x);
         }
 
         return table;

@@ -149,8 +149,8 @@ internal static class HfFp4Weights
                 for (long k = 0; k < columns; k++)
                 {
                     float multiplier = Fp8Codec.E4m3(scaleBase[row * (columns / 16) + k / 16]) * Global(row);
-                    float value = E2m1(Nibble(codeBase + row * (columns / 2), k)) * multiplier;
-                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], Fp8Codec.ToBFloat16(value));
+                    float value = Fp8Codec.E2m1(Nibble(codeBase + row * (columns / 2), k)) * multiplier;
+                    BinaryPrimitives.WriteUInt16LittleEndian(destination[(int)(k * 2)..], BFloat16.FromFloat(value));
                 }
             });
         }
@@ -211,12 +211,6 @@ internal static class HfFp4Weights
 
     /// <summary>Code <paramref name="index"/> of a packed run: the low nibble of byte index/2 for even indices, the high one for odd.</summary>
     private static unsafe int Nibble(byte* run, long index) => (run[index >> 1] >> (int)((index & 1) * 4)) & 0xF;
-
-    private static float E2m1(int code)
-    {
-        float magnitude = (code & 7) switch { 0 => 0f, 1 => 0.5f, 2 => 1f, 3 => 1.5f, 4 => 2f, 5 => 3f, 6 => 4f, _ => 6f };
-        return (code & 8) != 0 ? -magnitude : magnitude;
-    }
 
     /// <summary>
     /// The E4M3 scale code of each original code once g is folded in (code(e4m3(c) * g)), when that is exact for all

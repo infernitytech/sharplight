@@ -208,21 +208,10 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
         {
             float s = _scales.Type == DataType.F32 ? ((float*)_scales.P)[i] : _scales.Type == DataType.BF16
                 ? BitConverter.Int32BitsToSingle(((ushort*)_scales.P)[i] << 16) : (float)BitConverter.UInt16BitsToHalf(((ushort*)_scales.P)[i]);
-            values[i] = _bf16 ? RoundBf16(s) : (float)(Half)s;
+            values[i] = _bf16 ? Sharplight.Tensors.BFloat16.Round(s) : (float)(Half)s;
         }
 
         return values;
-    }
-
-    private static float RoundBf16(float value)
-    {
-        if (float.IsNaN(value))
-        {
-            return value;
-        }
-
-        uint bits = BitConverter.SingleToUInt32Bits(value);
-        return BitConverter.UInt32BitsToSingle((bits + 0x7FFFu + ((bits >> 16) & 1)) & 0xFFFF0000u);
     }
 
     /// <summary>The register kernels for this weight, or null (other input groups than eight, odd entry sizes, the scalar tier).</summary>
@@ -500,7 +489,7 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
         for (long b = 0; b < _inGroup; b++)
         {
             float v = _widen ? _widened[entry + b]
-                : _bf16 ? Simd.BFloatToFloat(((ushort*)_books.P)[entry + b]) : Simd.HalfToFloat(((ushort*)_books.P)[entry + b]);
+                : _bf16 ? Sharplight.Tensors.BFloat16.ToFloat(((ushort*)_books.P)[entry + b]) : Simd.HalfToFloat(((ushort*)_books.P)[entry + b]);
             dst[b] = accumulate ? dst[b] + v : v;
         }
     }
