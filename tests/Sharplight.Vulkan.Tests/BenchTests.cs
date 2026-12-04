@@ -1037,4 +1037,47 @@ public sealed class BenchTests
                 + $"prep {Us("delta_chunk_prep")} us, qk {Us("delta_chunk_qk")} us\n{report}");
         }
     }
+    /// <summary>
+    /// NeighborhoodAttention2D (#1280, #1152) at OneFormer DiNAT-L's shapes for a 640 px input (head dim 32, kernel 11): stage 0 (160², 6 heads, dilation 1,
+    /// and dilation 20 on the grid padded to 220²), stage 1 (80², 12 heads; dilation 10 padded to 110²), stage 2 (40², 24 heads, dilation 3), stage 3 (20², 48 heads).
+    /// GPU time per launch (minimum over runs) and the bytes of q, k, v and the output it must move at least.
+    /// </summary>
+    [Theory]
+    [InlineData(160, 160, 6, 1)]
+    [InlineData(220, 220, 6, 20)]
+    [InlineData(80, 80, 12, 1)]
+    [InlineData(110, 110, 12, 10)]
+    [InlineData(40, 40, 24, 1)]
+    [InlineData(40, 40, 24, 3)]
+    [InlineData(20, 20, 48, 1)]
+    public void NeighborhoodAttention(int height, int width, int heads, int dilation)
+    {
+        Gpu.Require();
+        Assert.SkipUnless(TestSwitches.BenchmarksEnabled, "set SHARPLIGHT_BENCH=1 to run benchmarks");
+        const int Kernel = 11;
+        const int Dim = 32;
+        int n = height * width;
+        int c = heads * Dim;
+        int side = (2 * Kernel) - 1;
+        var tg = new TG();
+        var q = tg.InF("q", n, c);
+        var k = tg.InF("k", n, c);
+        var v = tg.InF("v", n, c);
+        var rpb = tg.RandW("rpb", DataType.F32, 0.1f, heads, side, side);
+        tg.B.Output("y", tg.B.Emit1("NeighborhoodAttention2D", [q, k, v, rpb], Attributes.From(("height", (long)height), ("width", (long)width),
+            ("kernel", (long)Kernel), ("dilation", (long)dilation), ("heads", (long)heads))));
+        using var m = Compile(tg.B.Build());
+        Feed(m, q, (long)n * c);
+        Feed(m, k, (long)n * c);
+        Feed(m, v, (long)n * c);
+        var seg = (IProfiledSegment)m.Segments[0];
+        var p = new RunParameters();
+        m.Run(p);
+        var best = MinPerRun(seg, () => m.Run(p), 30);
+        double ms = best.Where(e => e.Key.StartsWith("natten", StringComparison.Ordinal)).Sum(e => e.Value);
+        double gb = 4.0 * n * c * sizeof(float) * 1e-9;
+        double gflop = 4.0 * n * c * Kernel * Kernel * 1e-9;
+        Console.WriteLine($"BENCH natten {TestSwitches.Provider} {height}x{width} heads {heads}x{Dim} k{Kernel} d{dilation}: {ms * 1000,8:F1} us, "
+            + $"{gb / (ms * 1e-3),6:F0} GB/s q/k/v/out, {gflop / ms,6:F2} TFLOP/s\n{seg.ProfileReport(4)}");
+    }
 }
