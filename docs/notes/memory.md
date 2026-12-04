@@ -65,7 +65,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   compute for the bank's experts (split decode, #473) — #1099. GPUDirect Storage needs a host with nvidia-fs (none yet, #1101); DeepSeek-V3.1 Q4_K_M (405 GB, in
   `~/models/gguf/DeepSeek-V3.1/` on fedora-ws; #1102, benchmarks/1102.md): the automatic depth, ranks (5 of 8) and 2048-row passes pick right on
   the real and emulated slow drives; its 1.5-2 s decode passes keep the prediction gate in its 64-pass trial for a whole short generation.
-  Decode tier (#1099, §376; CUDA, `IDiskExpertBankSegment`): between prompt passes the streamed bank keeps the experts decode selects most
+  Decode tier (#1099, §376; CUDA and Vulkan (#1309, benchmarks/1309.md), `IDiskExpertBankSegment`): between prompt passes the streamed bank keeps the experts decode selects most
   (`DeviceExpertTier`): every (layer, expert) at its own place in its layer's banks, greedily by count as long as its bytes overlap no expert
   taken before, so no id remapping and no new compilation (UD quants with different expert sizes per layer just overlap differently).
   `CompiledModel.RunTier` splits a decode pass (≤ `SparseExpertRows` rows) of a disk layer: the held experts on its streamed compilation with
@@ -73,7 +73,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   32 / R per id (so the first decode pass after a prompt fills from the prompt's routing); every 32 decode passes the choice is redone (held
   experts weigh 2x, counts halve), copying only newcomers. Any `Stream` into the memory (a prompt pass) empties the tier; the next decode pass
   refills it (~0.1-0.4 s for ~250 experts of Qwen3.6-35B-A3B). Predictions skip experts a device holds (`DiskExpertTensor.OnDevice`). Off:
-  `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` (turns every decode split off). Not on Vulkan yet (#1309). Decode text differs from the CPU-only run only at near-ties.
+  `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` (turns every decode split off). Vulkan's bank ranges are the arena buffers' device addresses (one
+  arena per streamed-weight rank, shared by the layers). Not on Metal. Decode text differs from the CPU-only run only at near-ties.
 - Split decode reproducibility (#1411): `RunSplit`'s GPU share comes from `SplitBalance` (wall-clock pass times, a neighbor share probed every 8
   passes), and the GPU's sparse products round differently from the CPU's int-dot products, so resident-expert decode with CPU experts is not
   reproducible run to run (Mistral Small 4 119B Q4_K_M on the 5090: top-1 logprobs move by up to 0.25 nats, greedy text diverges at near ties).

@@ -3,6 +3,8 @@ namespace Sharplight.Runtime.Experts;
 /// <summary>
 /// A streamed compilation whose weights are all expert banks on disk (<see cref="IComputeDevice.StreamsFromExpertCache"/>), filled from the
 /// expert cache: between prompt passes its streamed-weight memory can keep single experts for decode passes (<see cref="DeviceExpertTier"/>).
+/// Implemented by the CUDA (device pointers) and Vulkan (buffer device addresses, #1309) segments; the GPU share of a decode pass gets id -1
+/// for the slots the CPU computes, which the expert kernels must treat as "no expert" (a zero product).
 /// </summary>
 internal interface IDiskExpertBankSegment : IStreamedSegment
 {
