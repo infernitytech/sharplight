@@ -67,6 +67,8 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
     private nint[] _resources = [];
     /// <summary>The committed, not yet waited for work of this segment's graph (see <see cref="MetalDevice.PendingWork"/>).</summary>
     private readonly MetalPendingWork _pending;
+    /// <summary>The command queue of the segment's model (<see cref="MetalDevice.AcquireQueue"/>; 0 until acquired).</summary>
+    private nint _queue;
     /// <summary>Orders the command buffers of one execution (<c>MTLFence</c>): buffers are untracked, so Metal does not order them.</summary>
     private nint _fence;
     private double _lastGpuMs;
@@ -83,6 +85,7 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
         _pending = options.StateScope is { } pendingScope ? dev.PendingWork.GetValue(pendingScope, _ => new MetalPendingWork()) : new MetalPendingWork();
         try
         {
+            _queue = dev.AcquireQueue(options.SharedWeights);
             _fence = ObjCRuntime.Send(dev.Properties.Handle, Selectors.NewFence);
             if (_fence == 0)
             {
@@ -980,7 +983,7 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
     /// <param name="signalNext">Update the segment's fence at the end (a later command buffer of the execution waits for it).</param>
     private nint Encode(ReadOnlySpan<MetalRecordedLaunch> launches, bool waitForPrevious, bool signalNext)
     {
-        nint commandBuffer = ObjCRuntime.Send(_dev.Queue, Selectors.CommandBufferWithUnretainedReferences);
+        nint commandBuffer = ObjCRuntime.Send(_queue, Selectors.CommandBufferWithUnretainedReferences);
         nint encoder = ObjCRuntime.SendIndex(commandBuffer, Selectors.ComputeCommandEncoderWithDispatchType,
             DiagnosticSwitches.Serial ? MetalConstants.DispatchSerial : MetalConstants.DispatchConcurrent);
         if (commandBuffer == 0 || encoder == 0)
@@ -1107,5 +1110,10 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
         _resources = [];
         Foundation.Release(_fence);
         _fence = 0;
+        if (_queue != 0)
+        {
+            _dev.ReleaseQueue(_options.SharedWeights, _queue);
+            _queue = 0;
+        }
     }
 }
