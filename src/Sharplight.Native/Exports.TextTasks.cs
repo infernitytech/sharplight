@@ -54,7 +54,7 @@ internal static unsafe partial class Exports
             var cancellation = Cancellation(read.Cancellation);
             OnModel(model, (e, m) => *result = e.OnTask<IMultiVectorEmbedder, nint>(m, ModelKinds.MultiVectorEmbedding, cancellation, (embedder, token) =>
             {
-                var embeddings = embedder.EmbedAsync(inputs, embedding, token).GetAwaiter().GetResult();
+                using var embeddings = embedder.EmbedAsync(inputs, embedding, token).GetAwaiter().GetResult();
                 return (nint)NativeTextTaskResults.MultiVector(embeddings, embedder.Dimensions, Stopwatch.GetElapsedTime(started));
             }));
         });

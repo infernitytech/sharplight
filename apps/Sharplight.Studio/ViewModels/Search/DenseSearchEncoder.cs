@@ -21,14 +21,14 @@ internal sealed class DenseSearchEncoder(ITextEmbedder embedder, string? documen
     /// <inheritdoc/>
     public async Task<IReadOnlyList<SearchVector>> EncodeDocumentsAsync(IReadOnlyList<string> passages, CancellationToken cancellationToken)
     {
-        var result = await embedder.EmbedAsync(passages, new TextEmbeddingOptions { InputType = EmbeddingInputType.Document, Prompt = documentPrompt }, cancellationToken).ConfigureAwait(false);
+        using var result = await embedder.EmbedAsync(passages, new TextEmbeddingOptions { InputType = EmbeddingInputType.Document, Prompt = documentPrompt }, cancellationToken).ConfigureAwait(false);
         return [.. result.Embeddings.Select(vector => new SearchVector(SearchIndex.Normalize(vector.Span)))];
     }
 
     /// <inheritdoc/>
     public async Task<SearchVector> EncodeQueryAsync(string query, CancellationToken cancellationToken)
     {
-        var result = await embedder.EmbedAsync([query], new TextEmbeddingOptions { InputType = EmbeddingInputType.Query, Prompt = queryPrompt }, cancellationToken).ConfigureAwait(false);
+        using var result = await embedder.EmbedAsync([query], new TextEmbeddingOptions { InputType = EmbeddingInputType.Query, Prompt = queryPrompt }, cancellationToken).ConfigureAwait(false);
         return new SearchVector(SearchIndex.Normalize(result.Embeddings[0].Span));
     }
 }

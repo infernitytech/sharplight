@@ -1366,10 +1366,12 @@ services.AddTextEmbedder(o => { o.ModelPath = "bge-small-en-v1.5"; o.Devices = [
 services.AddTextReranker(o => { o.ModelPath = "bge-reranker-v2-m3"; o.Devices = [slot]; });
 var embedder = provider.GetRequiredService<ITextEmbedder>();
 
-TextEmbeddingResult result = await embedder.EmbedAsync(["first text", "second text"]);
-ReadOnlyMemory<float> vector = result.Embeddings[0];         // embedder.Dimensions long, L2-normalized when the model says so
-var query = await embedder.EmbedAsync(["what is a vector?"], new TextEmbeddingOptions { InputType = EmbeddingInputType.Query });   // the model's "query" prompt
-var small = await embedder.EmbedAsync(["text"], new TextEmbeddingOptions { Dimensions = 256 });                // Matryoshka cut
+using TextEmbeddingResult result = await embedder.EmbedAsync(["first text", "second text"]);   // owns a pooled block: dispose it (#1515)
+ReadOnlyMemory<float> vector = result.Embeddings[0];         // embedder.Dimensions long, L2-normalized when the model says so; a view, valid until Dispose
+using var query = await embedder.EmbedAsync(["what is a vector?"], new TextEmbeddingOptions { InputType = EmbeddingInputType.Query });   // the model's "query" prompt
+using var small = await embedder.EmbedAsync(["text"], new TextEmbeddingOptions { Dimensions = 256 });          // Matryoshka cut
+var block = new float[texts.Count * embedder.Dimensions];
+await embedder.EmbedIntoAsync(texts, block);                  // straight into your own buffer (vector-DB ingestion), nothing to dispose
 ```
 
 `ITextReranker` scores documents against a query with a cross-encoder or a yes/no decoder reranker:
@@ -1443,8 +1445,9 @@ services.AddMultiVectorEmbedder(o => { o.ModelPath = "colbertv2.0"; o.Devices = 
 services.AddSparseEmbedder(o => { o.ModelPath = "splade-cocondenser-ensembledistil"; o.Devices = [slot]; });
 
 var colbert = provider.GetRequiredService<IMultiVectorEmbedder>();
-var docs = await colbert.EmbedAsync(["Paris is the capital of France.", "Berlin is the capital of Germany."]);
-var q = (await colbert.EmbedAsync(["capital of France"], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query })).Embeddings[0];
+using var docs = await colbert.EmbedAsync(["Paris is the capital of France.", "Berlin is the capital of Germany."]);   // pooled token vectors: dispose
+using var query = await colbert.EmbedAsync(["capital of France"], new MultiVectorEmbeddingOptions { InputType = EmbeddingInputType.Query });
+var q = query.Embeddings[0];
 float best = docs.Embeddings.Max(d => LateInteraction.MaxSim(q, d));
 
 var splade = provider.GetRequiredService<ISparseEmbedder>();
