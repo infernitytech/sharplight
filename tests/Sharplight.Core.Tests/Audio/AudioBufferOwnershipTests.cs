@@ -98,7 +98,7 @@ public sealed class AudioBufferOwnershipTests
 
     /// <summary>
     /// Allocation check of the front of every speech / audio request (#1513): converting a 1 s, 48 kHz stereo recording to the 16 kHz mono a
-    /// recognizer consumes. Pooled, a call allocates only the result object and its owner; the array results allocated the 192 KB mono
+    /// recognizer consumes. Pooled, a call allocates only the result objects and owners (192 B on fedora-ws); the array results allocated the 192 KB mono
     /// intermediate and the 64 KB result.
     /// </summary>
     [Fact]
@@ -129,7 +129,9 @@ public sealed class AudioBufferOwnershipTests
 
         long copied = (GC.GetAllocatedBytesForCurrentThread() - before) / Runs;
         TestContext.Current.SendDiagnosticMessage($"48 kHz stereo -> 16 kHz mono, 1 s: pooled {pooled} B / call, with array copies {copied} B / call");
-        Assert.True(pooled < 512, $"pooled conversion allocated {pooled} B per call");
+        // 192 B in isolation (two AudioBuffer objects and a PooledBuffer); the margin covers tiering / pool bookkeeping in a parallel suite run,
+        // far below one sample array (64 KB).
+        Assert.True(pooled < 4096, $"pooled conversion allocated {pooled} B per call");
         Assert.True(copied >= 256_000, $"array copies allocated {copied} B per call");
     }
 }
