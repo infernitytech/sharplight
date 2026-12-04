@@ -449,7 +449,7 @@ internal sealed partial class DecoderGraphBuilder
         return b.Build();
     }
 
-    // Media rows: x = tok·(1 − mask) + emb·mask, with the DeepStack blocks of the embeddings input (null without).
+    // Media rows: x = mask ? emb : tok (MediaRows: token rows never read the embeddings input), with the DeepStack blocks of the embeddings input (null without).
     private (Value X, Value? Deepstack) MixMedia(GraphBuilder b, Value x, Dim tokens, int deepstackLayers)
     {
         var emb = b.Input("embeddings", InputRole.Embeddings, DataType.F32, new Shape(tokens, (long)_hp.NEmbd * (1 + deepstackLayers)));
@@ -468,8 +468,8 @@ internal sealed partial class DecoderGraphBuilder
         }
 
         // audio.additive (Voxtral Realtime): the rows are added to the token embeddings instead of replacing them.
-        x = _src.Arch("audio.additive", false) ? b.Add(x, b.Mul(media, mask), "inp_mixed") : b.Add(b.Mul(x, b.Scale(mask, -1f, 1f)), b.Mul(media, mask), "inp_mixed");
-        return (x, deepstackLayers == 0 ? null : b.Slice(emb, 1, _hp.NEmbd, (long)_hp.NEmbd * deepstackLayers));
+        x = _src.Arch("audio.additive", false) ? MediaRows.Add(b, x, media, mask, "inp_mixed") : MediaRows.Replace(b, x, media, mask, "inp_mixed");
+        return (x, deepstackLayers == 0 ? null : MediaRows.Gate(b, b.Slice(emb, 1, _hp.NEmbd, (long)_hp.NEmbd * deepstackLayers), mask, "deepstack_rows"));
     }
 
     /// <summary>Whether the model is a masked-diffusion language model (bidirectional, <c>diffusion.shift_logits</c> declared).</summary>

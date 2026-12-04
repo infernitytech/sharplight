@@ -295,10 +295,10 @@ internal sealed partial class LatentDecoderGraphBuilder
 
                 if (mixed)
                 {
-                    // Rows are token embeddings or media embeddings: x = tok·(1 − mask) + emb·mask (the media rows replace the scaled token rows).
+                    // Rows are token embeddings or media embeddings: x = mask ? emb : tok (the media rows replace the scaled token rows).
                     var emb = b.Input("embeddings", InputRole.Embeddings, DataType.F32, new Shape(T, _hp.HiddenSize));
                     var mask = b.Input("embedding_mask", InputRole.EmbeddingMask, DataType.F32, new Shape(T, 1));
-                    x = b.Add(b.Mul(x, b.Scale(mask, -1f, 1f)), b.Mul(emb, mask), "inp_mixed");
+                    x = MediaRows.Replace(b, x, emb, mask, "inp_mixed");
                     _mediaMask = mask;
                 }
 
