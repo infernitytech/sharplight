@@ -2299,6 +2299,13 @@
   </Suppression>
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
+    <Target>M:Sharplight.Graph.Optimization.GraphOptimizer.PrepareForLoad(Sharplight.Models.ModelDefinition,System.Boolean,System.Action{System.String})</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:Sharplight.ImageGeneration.ImageGenerationDefaults.#ctor(System.Int32,System.Int32,System.Int32,System.Single,System.String,System.Boolean,System.Int32,System.Single,System.Single)</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>
     <Right>lib/net11.0/Sharplight.Core.dll</Right>

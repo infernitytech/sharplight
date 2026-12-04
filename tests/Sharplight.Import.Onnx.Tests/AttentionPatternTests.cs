@@ -1,3 +1,4 @@
+using Sharplight.Graph.Optimization;
 using Sharplight.Models;
 using Xunit;
 
@@ -98,7 +99,7 @@ public sealed class AttentionPatternTests
     [Fact]
     public void FusionOff_KeepsElementaryOps()
     {
-        var ops = Ops(Rank4(mask: true).Build(new OnnxImportOptions { FuseAttention = false })).ToList();
+        var ops = Ops(Rank4(mask: true).Build(disabledGraphPasses: [GraphPasses.AttentionFusion])).ToList();
         Assert.DoesNotContain("Attention", ops);
         Assert.Contains("Softmax", ops);
     }
@@ -138,7 +139,7 @@ public sealed class AttentionPatternTests
         try
         {
             var fused = OnnxExec.Run(path, new OnnxImportOptions(), device, batch, inputs);
-            var plain = OnnxExec.Run(path, new OnnxImportOptions { FuseAttention = false }, device, batch, inputs);
+            var plain = OnnxExec.Run(path, new OnnxImportOptions(), device, batch, inputs, disabledGraphPasses: [GraphPasses.AttentionFusion]);
             var a = fused.Outputs[0];
             var b = plain.Outputs[0];
             Assert.Equal(b.Length, a.Length);
@@ -202,7 +203,7 @@ public sealed class AttentionPatternTests
         try
         {
             var fused = OnnxExec.Run(path, new OnnxImportOptions(), device, batch, inputs);
-            var plain = OnnxExec.Run(path, new OnnxImportOptions { FuseAttention = false }, device, batch, inputs);
+            var plain = OnnxExec.Run(path, new OnnxImportOptions(), device, batch, inputs, disabledGraphPasses: [GraphPasses.AttentionFusion]);
             Assert.Equal(plain.Outputs.Length, fused.Outputs.Length);
             for (int o = 0; o < fused.Outputs.Length; o++)
             {
