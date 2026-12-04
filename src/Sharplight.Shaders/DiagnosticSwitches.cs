@@ -966,6 +966,16 @@ internal static class DiagnosticSwitches
     public static bool AttentionFlashKeySplit { get; } = IsNotZero("SHARPLIGHT_ATTN_FA_KSPLIT");
 
     /// <summary>
+    /// Keys per range of causal prompt attention on <c>fe</c> with adaptive key ranges (<c>FE_KCHUNK</c>, #1332;
+    /// <c>SHARPLIGHT_ATTN_FE_KCHUNK</c>, default 4096; 0 = one workgroup per query block, as before): a block whose last query sees L keys
+    /// splits them into ceil(L / chunk) ranges, at most <see cref="AttentionCausalKeyRanges"/>.
+    /// </summary>
+    public static int AttentionCausalKeyChunk { get; } = ReadInt("SHARPLIGHT_ATTN_FE_KCHUNK") ?? 4096;
+
+    /// <summary>Most key ranges per query block of <c>fe</c>'s adaptive key ranges (<c>SHARPLIGHT_ATTN_FE_KRANGES</c>, default 4, 2-8).</summary>
+    public static int AttentionCausalKeyRanges { get; } = Math.Clamp(ReadInt("SHARPLIGHT_ATTN_FE_KRANGES") ?? 4, 2, 8);
+
+    /// <summary>
     /// True (default) when plain bidirectional attention (encoders, also packed in spans: no window, causal mask, distance biases,
     /// softcap or sinks) may use the encoder flash kernel <c>fe</c>; <c>SHARPLIGHT_ATTN_FE=0</c> uses the general flash kernel.
     /// </summary>
@@ -1532,6 +1542,12 @@ internal static class DiagnosticSwitches
     /// accumulator before adding them to the output's f32 sum (0: the whole K in the accumulator, as before #1349), or null for the default.
     /// </summary>
     public static long? NativeF16NarrowKChunk { get; } = ReadLong("SHARPLIGHT_NATIVE_F16_NARROW_KCHUNK");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_NATIVE_F16_MMA_ADD=1</c>: the prompt tiles of the hand-written f16 GEMM add each MMA's sums to their f32 accumulators
+    /// (round to nearest) instead of accumulating the whole K in the tensor cores (#1358: 15-45x less error against exact sums, 3-9 % slower).
+    /// </summary>
+    public static bool NativeF16MmaAdd { get; } = ReadBool("SHARPLIGHT_NATIVE_F16_MMA_ADD") is true;
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_KQ_MIN_ROWS=n</c>: fewest rows the hand-written K-quant decode GEMM serves, or null for the default (the first batch past
