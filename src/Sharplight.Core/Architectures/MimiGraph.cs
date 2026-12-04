@@ -67,11 +67,11 @@ internal static class MimiGraph
             }
 
             long ratio = p.Ratios[i];
-            x = Conv(b, b.Unary("Elu", x), $"encoder.layers.{layer + 1}", (int)(2 * ratio), stride: ratio, s: s);
+            x = Conv(b, x, $"encoder.layers.{layer + 1}", (int)(2 * ratio), stride: ratio, s: s, elu: true);
             layer += 2;
         }
 
-        x = Conv(b, b.Unary("Elu", x), $"encoder.layers.{layer + 1}", p.LastKernelSize, s: s);
+        x = Conv(b, x, $"encoder.layers.{layer + 1}", p.LastKernelSize, s: s, elu: true);
         var positions = b.Input(PositionsInput, InputRole.Positions, DataType.I32, new Shape(x.Shape[0], 1));
         var spans = b.Input(SpansInput, InputRole.RowSpans, DataType.I32, new Shape(x.Shape[0], 2));
         x = Transformer(b, p, x, "encoder_transformer", positions, spans, s);
@@ -265,7 +265,7 @@ internal static class MimiGraph
             }
         }
 
-        return Conv(b, b.Unary("Elu", x), $"decoder.layers.{layer + 1}", p.LastKernelSize, s: s);
+        return Conv(b, x, $"decoder.layers.{layer + 1}", p.LastKernelSize, s: s, elu: true);
     }
 
     // The causal transposed convolution (kernel 2 · stride): the whole form drops the last kernel − stride rows (crop_right = stride), the streaming form adds them to the next
@@ -318,8 +318,8 @@ internal static class MimiGraph
 
     private static Value Residual(GraphBuilder b, MimiParameters p, Value x, string name, long dilation, MimiStream? s)
     {
-        var y = Conv(b, b.Unary("Elu", x), name + ".block.1", p.ResidualKernelSize, dilation: dilation, s: s);
-        y = Conv(b, b.Unary("Elu", y), name + ".block.3", 1);
+        var y = Conv(b, x, name + ".block.1", p.ResidualKernelSize, dilation: dilation, s: s, elu: true);
+        y = Conv(b, y, name + ".block.3", 1, elu: true);
         return b.Add(x, y);
     }
 
@@ -327,14 +327,21 @@ internal static class MimiGraph
     private static Value Conv1x1(GraphBuilder b, Value x, string weight) => b.Emit1("Conv1d", [x, b.Weight(weight)]);
 
     // The causal convolution with zero padding: padding_total = (kernel - 1) · dilation + 1 - stride on the left, none on the right; streaming, the padding is the state of the
-    // last padding_total input rows (zeros at the start).
-    private static Value Conv(GraphBuilder b, Value x, string name, int kernel, long stride = 1, long dilation = 1, MimiStream? s = null)
+    // last padding_total input rows (zeros at the start). With elu, of Elu(x): streaming, the state keeps x's rows and the Elu follows the window (the same values, Elu
+    // being elementwise and Elu(0) = 0), so the Elu reads the window and only the convolution reads the Elu, which the CPU provider then fuses into the convolution's
+    // input packing (#1439).
+    private static Value Conv(GraphBuilder b, Value x, string name, int kernel, long stride = 1, long dilation = 1, MimiStream? s = null, bool elu = false)
     {
         long total = (((kernel - 1) * dilation) + 1) - stride;
         if (s is not null)
         {
             x = s.Window(x, name, total);
             total = 0;
+        }
+
+        if (elu)
+        {
+            x = b.Unary("Elu", x);
         }
 
         var attributes = Attributes.From(("stride", stride), ("dilation", dilation), ("pad_left", total), ("pad_right", 0L));
