@@ -217,10 +217,13 @@ typedef struct sharplight_output_allocator {
 | `sharplight_video_generation_options`, `sharplight_video_enhancement_options` | each frame's `pixels`, `audio_samples` |
 | `sharplight_embedding_options`, `sharplight_audio_embedding_options` | `sharplight_embedding_result.embeddings` |
 | `sharplight_multi_vector_options` | `sharplight_multi_vector_result` vectors |
+| `sharplight_mesh_generation_options` | `sharplight_mesh_result.positions`, `normals`, `colors`, `indices`, `glb` (#1531) |
 | `sharplight_vision_options` | image embeddings; depth `values`; segmentation and detection mask `pixels`; semantic `classes`, `logits`, `alpha`; the upscaled image's `pixels` |
 
 - `allocate` is called during the call (on the calling thread or one of the engine's), once per array, after the model has run and
-  before the result is written; never for an empty array (its pointer is NULL). It returns `size` bytes aligned to `alignment` (1, 4 or 8;
+  before the result is written; never for an empty array (its pointer is NULL). Exception (#1531): `sharplight_model_embed` on a pooled
+  model (one vector per text) knows the size up front (`count` x `dimensions` or the model's dimensions), so it allocates before the model
+  runs and the model writes its vectors straight into that memory; a refusal then fails the call without running the model. It returns `size` bytes aligned to `alignment` (1, 4 or 8;
   the library fills every byte), or NULL: the call then fails with `SHARPLIGHT_ERROR_OUT_OF_MEMORY` and has no result. A misaligned pointer is
   `SHARPLIGHT_ERROR_INVALID_ARGUMENT`. Like every callback it must not call the API (except the functions callbacks may call) and must not
   unwind.
@@ -235,7 +238,9 @@ after the model has run (speech and music length, the number of masks, stems or 
 again. The allocator is asked once the size is known, works the same for every result kind and keeps one function per task.
 
 Inside the library (#1518) the result writers copy straight from the engine's results into the result or the host's memory
-(`NativeBlock.ReserveOutput`): streamed speech is written piece by piece instead of being concatenated into a managed array first (a 10 s
+(`NativeBlock.ReserveOutput`); text embeddings of pooled models and mesh GLB files are not even copied (#1531): the embedder writes the
+vectors into the reserved matrix (`ITextEmbedder.EmbedIntoAsync` over a `NativeMemoryManager<float>`) and the GLB is laid out first
+(`MeshFiles.GlbLayout`, size known before writing) and written in place; streamed speech is written piece by piece instead of being concatenated into a managed array first (a 10 s
 answer at 24 kHz: 872 B of managed allocations per call instead of more than 960 KB), masks are written as gray pixels without a byte
 array per mask, and the recordings of one-shot calls (`sharplight_model_transcribe`, voice activity, audio embedding / classification,
 separation, codec encode) are copied into pooled buffers returned when the call is done. Recordings pushed to live transcriptions and
@@ -957,7 +962,8 @@ sharplight_free(mesh);
 - **Options**: `prompt`, `resolution` (marching-cubes grid), `SHARPLIGHT_MESH_REMOVE_BACKGROUND` / `_KEEP_BACKGROUND`,
   `foreground_ratio`, and for diffusion models (`SHARPLIGHT_MESH_GENERATION_DIFFUSION`) `steps`, `guidance_scale`, `seed`.
 - **Result**: positions, normals (when the model gives them), colours, indices (NULL for a point cloud:
-  `SHARPLIGHT_MESH_GENERATION_POINT_CLOUD`), and with `SHARPLIGHT_MESH_GLB` the binary glTF (`MeshFiles.WriteGlb`). Progress reports
+  `SHARPLIGHT_MESH_GENERATION_POINT_CLOUD`), and with `SHARPLIGHT_MESH_GLB` the binary glTF (`MeshFiles.WriteGlb`); `options.output`
+  places these arrays in host memory ("Output buffers"). Progress reports
   are `SHARPLIGHT_GENERATION_WORKING` with a `fraction`; the client reports on any thread, the API passes them on on the calling
   thread.
 - Not exposed: tracking queries and scene reconstruction options (`ISceneReconstructor`, a task of its own).
