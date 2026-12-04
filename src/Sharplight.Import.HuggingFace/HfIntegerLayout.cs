@@ -43,6 +43,12 @@ internal sealed class HfIntegerLayout
     public required bool ScalesFitHalf { get; init; }
 
     /// <summary>
+    /// Whether every zero point is 2^(bits-1) (symmetric schemes: compressed-tensors without <c>weight_zero_point</c>, GPTQ <c>sym: true</c>,
+    /// Marlin). 4- and 8-bit weights then carry <c>WeightInfo.SymmetricZero</c> (#1314).
+    /// </summary>
+    public bool SymmetricZero { get; init; }
+
+    /// <summary>
     /// Whether the third value <see cref="DecodeRow"/> produces per group is an additive bias instead of a zero point, value =
     /// scale * code + bias (AWQ <c>gemv_fast</c>, which stores -scale * zero in f16). Such weights keep their codes as
     /// <see cref="Sharplight.Tensors.DataType.Q4_1"/> / <see cref="Sharplight.Tensors.DataType.Q5_1"/> blocks (<see cref="HfAffineWeights"/>).

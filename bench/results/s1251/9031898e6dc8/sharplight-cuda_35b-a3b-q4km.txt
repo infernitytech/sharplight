@@ -1,0 +1,13 @@
+# 378e92864 ~/.mgent/workspaces/sharplight~multi/slot-1/sharplight/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider cuda --batch 2048 
+[N=512] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 1 MiB, 236.08 W, 2932 MHz, 13801 MHz, 46, P1
+[N=512] # loadavg: 30.22 33.63 29.03 140/5788 730996
+[N=512] prefill 512 tok: best 34 ms = 14942.2 tok/s | decode: best 425.01, median 413.27, mean 394.98 tok/s | GPU ms/step: best 2.24, median 2.24, wall best 2.35 | prefill median of 5: 34.4 ms = 14898.9 tok/s | per run: prefill 13819.3 ± 2431.4 tok/s of 5, decode 396.65 ± 30.82 tok/s of 3 (361.26, 417.65, 411.03)
+[N=4096] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 1 MiB, 96.52 W, 2970 MHz, 14001 MHz, 39, P0
+[N=4096] # loadavg: 21.20 29.89 28.30 13/5933 731240
+[N=4096] prefill 4096 tok: best 185 ms = 22117.0 tok/s | decode: best 414.30, median 407.60, mean 394.83 tok/s | GPU ms/step: best 2.30, median 2.31, wall best 2.41 | prefill median of 5: 187.3 ms = 21870.4 tok/s | per run: prefill 21102.9 ± 1885.4 tok/s of 5, decode 395.44 ± 18.96 tok/s of 3 (374.27, 401.21, 410.85)
+[N=16384] # gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 1 MiB, 98.88 W, 2970 MHz, 14001 MHz, 41, P0
+[N=16384] # loadavg: 20.83 29.53 28.20 14/5972 731302
+[N=16384] prefill 16384 tok: best 840 ms = 19513.3 tok/s | decode: best 386.79, median 379.38, mean 367.87 tok/s | GPU ms/step: best 2.46, median 2.47, wall best 2.59 | prefill median of 5: 842.6 ms = 19444.0 tok/s | per run: prefill 19400.4 ± 135.2 tok/s of 5, decode 368.15 ± 12.52 tok/s of 3 (353.70, 375.49, 375.27)
+[N=32768] # gpu util,memused,power,smclk,memclk,temp,pstate: 1 %, 1 MiB, 101.34 W, 2962 MHz, 14001 MHz, 45, P0
+[N=32768] # loadavg: 22.05 29.26 28.14 25/6102 731380
+[N=32768] prefill 32768 tok: best 1934 ms = 16945.0 tok/s | decode: best 348.80, median 345.07, mean 329.70 tok/s | GPU ms/step: best 2.68, median 2.68, wall best 2.87 | prefill median of 5: 1938.2 ms = 16906.2 tok/s | per run: prefill 16893.1 ± 49.1 tok/s of 5, decode 330.79 ± 22.79 tok/s of 3 (304.49, 343.23, 344.65)

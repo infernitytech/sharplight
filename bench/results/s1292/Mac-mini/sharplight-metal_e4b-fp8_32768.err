@@ -1,0 +1,17 @@
+Graph optimization (sharplight-ir/1): decode 1325 -> 1325 nodes, decode_embeddings 1319 -> 1319 nodes, embed 1274 -> 1274 nodes, classify 1277 -> 1277 nodes [34 ms]
+Loaded gemma-4-E4B-it-FP8-dynamic (decoder, text-generation, components decoder): 720 tensors, 11.22 GB [491 ms]
+Unhandled exception: System.InsufficientMemoryException: Model does not fit: needs 10.99 GiB, group 'layers.40' (0.09 GiB) has no room and no fallback device is configured.
+   at Sharplight.Runtime.PlacementPlanner.FillGroups(List`1 groupOrder, Dictionary`2 groupBytes, Dictionary`2 mappedBytes, PlacementOptions options, Int32 slotCount, Int32 fallbackSlot, HashSet`1 pinned, Int64 overhead, Int64[]& used) in <repo>/src/Sharplight.Core/Runtime/PlacementPlanner.cs:line 771
+   at Sharplight.Runtime.PlacementPlanner.AssignGroups(List`1 groupOrder, Dictionary`2 groupBytes, Dictionary`2 mappedBytes, Dictionary`2 transfers, SegmentMemoryEstimator estimator, Boolean stream, Dictionary`2 sparseBytes, PlacementOptions options, Int32 slotCount, Int32 fallbackSlot, Int64[]& used, Int64& overhead) in <repo>/src/Sharplight.Core/Runtime/PlacementPlanner.cs:line 597
+   at Sharplight.Runtime.PlacementPlanner.Plan(ComputeGraph graph, PlacementOptions options) in <repo>/src/Sharplight.Core/Runtime/PlacementPlanner.cs:line 61
+   at Sharplight.Runtime.CompiledModel.CompilePlaced(ComputeGraph graph, PlacementOptions placement, Boolean retryOnStreamingOom, StrongBox`1 shortfall) in <repo>/src/Sharplight.Core/Runtime/CompiledModel.cs:line 538
+   at Sharplight.Runtime.CompiledModel.Compile(ComputeGraph graph, PlacementOptions placement) in <repo>/src/Sharplight.Core/Runtime/CompiledModel.cs:line 385
+   at Sharplight.Llm.LlmModel.CreateSession(SessionKvLayout layout, String graph, Nullable`1 memoryLimit, Nullable`1 maxTokens, Boolean wrapCachePositions) in <repo>/src/Sharplight.Core/Tasks/Llm/LlmModel.cs:line 255
+   at Sharplight.Llm.LlmModel.CreateSession(String graph, Nullable`1 memoryLimit) in <repo>/src/Sharplight.Core/Tasks/Llm/LlmModel.cs:line 197
+   at Sharplight.Cli.Diagnostics.BenchmarkRunner.Run(LlmModel model, String graph, Int32 promptTokenCount, TextWriter log, CancellationToken cancellationToken) in <repo>/samples/Sharplight.Cli.Diagnostics/BenchmarkRunner.cs:line 82
+   at Sharplight.Cli.CliApplication.RunAsync(SampleRuntime runtime, CliSettings settings, CancellationToken cancellationToken) in <repo>/samples/Sharplight.Cli/CliApplication.cs:line 41
+   at Sharplight.Samples.Hub.HubGuard.<>c__DisplayClass0_0.<<Guard>b__0>d.MoveNext() in <repo>/samples/Sharplight.Samples.Hub/HubGuard.cs:line 15
+--- End of stack trace from previous location ---
+   at Sharplight.Samples.CommandRunner.<>c__DisplayClass2_0.<<Guard>b__0>d.MoveNext() in <repo>/samples/Sharplight.Samples.Common/CommandRunner.cs:line 63
+--- End of stack trace from previous location ---
+   at System.CommandLine.Invocation.InvocationPipeline.InvokeAsync(ParseResult parseResult, CancellationToken cancellationToken)

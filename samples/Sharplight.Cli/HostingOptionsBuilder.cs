@@ -14,12 +14,10 @@ namespace Sharplight.Cli;
 /// </summary>
 internal static class HostingOptionsBuilder
 {
-    private const string DefaultReserve = "1G";
-
     /// <exception cref="SampleException">The configuration is unreadable, a model setting is invalid or model names collide.</exception>
     public static SharplightHostingOptions Build(ServeSettings settings)
     {
-        var options = settings.ConfigPath is { } path ? Load(path) : new SharplightHostingOptions { ReserveBytes = MemorySize.Parse(DefaultReserve) };
+        var options = settings.ConfigPath is { } path ? Load(path) : new SharplightHostingOptions();
         bool fromFile = settings.ConfigPath is not null;
         ApplyDefaults(options.Defaults, settings, fromFile);
 

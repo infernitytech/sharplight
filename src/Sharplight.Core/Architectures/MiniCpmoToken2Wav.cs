@@ -23,7 +23,7 @@ namespace Sharplight.Architectures;
 /// takes a voice from a recording (<see cref="MiniCpmoToken2WavCloning"/>) and <see cref="EncodeAsync"/> gives a recording's speech tokens; the GGUF set
 /// alone holds neither. One chunk runs at a time; streams are independent.
 /// </summary>
-internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner
+internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner, IVoicedAudioCodec
 {
     /// <summary>The name of the built-in voice.</summary>
     public const string DefaultVoice = "default";
@@ -302,6 +302,73 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner
         Register(saved, tensors);
     }
 
+    /// <summary>
+    /// Takes a voice from a recording without adding it to <see cref="Voices"/> (#1222): the voice's profile only, for a caller that keeps it in a library of its
+    /// own (a tenant's) and passes it back per answer (<see cref="OpenVoice"/>), so voices of different libraries never share token2wav's voice table.
+    /// </summary>
+    /// <param name="name">The voice's name (not a built-in voice's).</param>
+    /// <param name="recording">The recording: the speaker alone, at most <see cref="MiniCpmoToken2WavAdapter.MaxPromptSeconds"/> s, any rate.</param>
+    /// <param name="cancellationToken">Stops between stages and the flow's steps.</param>
+    /// <exception cref="NotSupportedException">The model was imported without the S3 tokenizer and CAM++ (<see cref="SupportsCloning"/>).</exception>
+    internal Task<VoiceProfile> TakeVoiceAsync(string name, AudioBuffer recording, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(recording);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (_builtInVoices.Contains(name, StringComparer.Ordinal))
+        {
+            throw new ArgumentException($"'{name}' is a built-in token2wav voice.", nameof(name));
+        }
+
+        var cloning = Cloning();
+        return BackgroundCompute.RunAsync(_gate, () =>
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var (tokens, xvector, mel) = cloning.Prepare(recording, cancellationToken);
+            var noise = (NoiseSource ?? ((n, s) => SpeechNoise.Gaussian(n, s)))(2 * tokens.Length * MiniCpmoToken2WavGraphs.MelBins, 0);
+            var (voice, _, _) = cloning.Build(tokens, xvector, mel, noise, cancellationToken);
+            return new VoiceProfile
+            {
+                Name = name,
+                Architecture = VoiceFamily,
+                SampleRate = SampleRate,
+                Tensors = voice.ToProfileTensors(),
+            };
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// A saved voice's prompt cache read from <paramref name="library"/> without adding it to <see cref="Voices"/> (#1222): decode with it through
+    /// <see cref="DecodeStreamingAsync(IAsyncEnumerable{int}, MiniCpmoToken2WavVoice, CancellationToken)"/>. The small parts are read now, the estimator's keys and
+    /// values per flow evaluation from the library's file.
+    /// </summary>
+    /// <param name="library">The library.</param>
+    /// <param name="name">The saved voice.</param>
+    /// <exception cref="FileNotFoundException">The library has no such voice.</exception>
+    /// <exception cref="ArgumentException">The voice is of another family or names a built-in voice.</exception>
+    /// <exception cref="InvalidDataException">The voice's caches do not fit the model.</exception>
+    internal MiniCpmoToken2WavVoice OpenVoice(VoiceLibrary library, string name)
+    {
+        ArgumentNullException.ThrowIfNull(library);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var (saved, architecture, _, tensors) = library.Open(name);
+        if (!string.Equals(architecture, VoiceFamily, StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"The voice '{saved}' was made for {architecture} models, not {VoiceFamily}.", nameof(name));
+        }
+
+        if (_builtInVoices.Contains(saved, StringComparer.Ordinal))
+        {
+            throw new ArgumentException($"'{saved}' is a built-in token2wav voice.", nameof(name));
+        }
+
+        return new MiniCpmoToken2WavVoice(MiniCpmoToken2WavVoice.PartsOf(tensors, saved), saved, _layers, _upLayers, _blocks, _steps);
+    }
+
+    /// <summary>A voice of <see cref="Voices"/> (built-in voices are read on first use).</summary>
+    /// <param name="name">The voice.</param>
+    /// <exception cref="ArgumentException">The model has no such voice.</exception>
+    internal MiniCpmoToken2WavVoice VoiceOf(string name) => LoadVoice(name);
+
     /// <summary>Removes a voice taken from a recording or added from a profile; built-in voices stay.</summary>
     /// <param name="name">The voice.</param>
     /// <returns>Whether a voice was removed.</returns>
@@ -345,9 +412,21 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner
         => Cloning().Prepare(recording, cancellationToken);
 
     /// <inheritdoc/>
-    public async Task<AudioBuffer> DecodeAsync(CodecCodes codes, CancellationToken cancellationToken = default)
+    string IVoicedAudioCodec.DefaultVoice => DefaultVoice;
+
+    /// <inheritdoc/>
+    public Task<AudioBuffer> DecodeAsync(CodecCodes codes, CancellationToken cancellationToken = default) => DecodeAsync(codes, DefaultVoice, cancellationToken);
+
+    /// <inheritdoc/>
+    public async Task<AudioBuffer> DecodeAsync(CodecCodes codes, string voice, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(codes);
+        ArgumentException.ThrowIfNullOrWhiteSpace(voice);
+        if (!Voices.Contains(voice, StringComparer.Ordinal))
+        {
+            throw new ArgumentException($"token2wav has no voice '{voice}'.", nameof(voice));
+        }
+
         if (codes.Codebooks != 1)
         {
             throw new ArgumentException($"token2wav decodes one codebook of S3 speech tokens, got {codes.Codebooks}.", nameof(codes));
@@ -357,7 +436,7 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return await Task.Run(() => Decode(tokens, DefaultVoice, cancellationToken), cancellationToken).ConfigureAwait(false);
+            return await Task.Run(() => Decode(tokens, voice, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -378,6 +457,26 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(tokens);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await foreach (var chunk in DecodeStreamingAsync(tokens, LoadVoice(voice), cancellationToken).ConfigureAwait(false))
+        {
+            yield return chunk;
+        }
+    }
+
+    /// <summary>
+    /// <see cref="DecodeStreamingAsync(IAsyncEnumerable{int}, string, CancellationToken)"/> in a voice's prompt cache that need not be one of <see cref="Voices"/>
+    /// (<see cref="OpenVoice"/>, #1222).
+    /// </summary>
+    /// <param name="tokens">The S3 speech tokens.</param>
+    /// <param name="voice">The voice's prompt cache.</param>
+    /// <param name="cancellationToken">Stops between chunks and the flow's steps.</param>
+    internal async IAsyncEnumerable<AudioBuffer> DecodeStreamingAsync(IAsyncEnumerable<int> tokens, MiniCpmoToken2WavVoice voice,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(tokens);
+        ArgumentNullException.ThrowIfNull(voice);
+        ObjectDisposedException.ThrowIf(_disposed, this);
         var stream = OpenStream(voice);
         var buffer = new List<int>();
         await foreach (int token in tokens.WithCancellation(cancellationToken).ConfigureAwait(false))
@@ -421,13 +520,22 @@ internal sealed class MiniCpmoToken2Wav : IAudioCodec, IVoiceCloner
         return new MiniCpmoToken2WavStream(LoadVoice(voice), _layers, _upLayers, _steps, _blocks);
     }
 
+    /// <summary>Starts a stream at a prompt cache that need not be one of <see cref="Voices"/> (<see cref="OpenVoice"/>, #1222).</summary>
+    /// <param name="voice">The voice's prompt cache.</param>
+    internal MiniCpmoToken2WavStream OpenStream(MiniCpmoToken2WavVoice voice)
+    {
+        ArgumentNullException.ThrowIfNull(voice);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return new MiniCpmoToken2WavStream(voice, _layers, _upLayers, _steps, _blocks);
+    }
+
     /// <summary>
     /// One <c>Token2wav.stream</c> call: decodes a chunk of a stream and returns its audio. A chunk that is not the last holds its fresh tokens and then
     /// <see cref="LookaheadTokens"/> more (the next chunk starts with them again); its audio covers the fresh tokens, shifted by 160 ms (the first
     /// chunk starts with 160 ms of silence, the tail goes out with the next chunk). The last chunk holds only fresh tokens and returns everything left.
     /// The caller serializes calls.
     /// </summary>
-    /// <param name="stream">The stream (<see cref="OpenStream"/>).</param>
+    /// <param name="stream">The stream (<see cref="OpenStream(string)"/>).</param>
     /// <param name="tokens">The chunk's tokens.</param>
     /// <param name="last">Whether this is the last chunk.</param>
     /// <param name="flowNoise">The flow's starting noise [2T, 80], or <see langword="null"/> for the noise source's.</param>

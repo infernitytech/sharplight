@@ -1,5 +1,6 @@
 using Sharplight.Graph;
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Vulkan.Tests;
@@ -39,6 +40,7 @@ public sealed class StatefulTests
     [InlineData("f8e4m3_b32", 128, 128, 8, 2)]
     [InlineData("f8e4m3_b32", 64, 64, 8, 2)]
     [InlineData("f8e4m3_b32", 256, 256, 4, 1)]
+    [InlineData("f8e4m3_b32", 512, 512, 8, 2)]   // fe over f8e4m3_b32 rows with split head dimensions (#1325)
     [InlineData("f16", 12, 12, 4, 2)]
     public void CachedAttentionLongPrefill(string cacheType, int D, int Dv, int Hq, int Hkv)
         => CachedAttention(cacheType, D, Dv, Hq, Hkv, [70, 33, 1, 5], 120);
@@ -50,6 +52,49 @@ public sealed class StatefulTests
     [Fact]
     public void CachedAttentionFewLongRows()
         => CachedAttention("f16", 16, 16, 128, 128, [2048, 1024, 4, 3, 2], 4096);
+
+    /// <summary>
+    /// Split-K decode steps whose key ranges the last workgroup of a row merges (#934: on Metal through coherent device memory,
+    /// <see cref="DeviceFeatures.CoherentDeviceMemory"/>) give the same bits as the separate combine launch, in every repeated run:
+    /// Qwen3-0.6B's attention shape (16 query heads on 8 KV heads of 128) over ~3000 keys, 1 to 16 rows per step.
+    /// </summary>
+    [Fact]
+    public void CachedAttentionFusedCombineMatchesTheCombineLaunch()
+    {
+        const int D = 128, Hq = 16, Hkv = 8;
+        int[] chunks = [2048, 1024, 16, 9, 1, 16, 8];
+        var tg = new TG();
+        var qi = tg.InF("q", TG.T, Hq, D);
+        var ki = tg.InF("k", TG.T, Hkv, D);
+        var vi = tg.InF("v", TG.T, Hkv, D);
+        var kc = tg.State("kc", DataType.F16, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+        var vc = tg.State("vc", DataType.F16, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+        tg.B.CacheWrite(kc, ki);
+        tg.B.CacheWrite(vc, vi);
+        tg.B.Output("o", tg.B.CachedAttention(qi, kc, vc, 1f / MathF.Sqrt(D)));
+        var graph = tg.B.Build();
+        int total = chunks.Sum();
+        var q = Rnd.F(total * Hq * D, 11);
+        var k = Rnd.F(total * Hkv * D, 12);
+        var v = Rnd.F(total * Hkv * D, 13);
+        var steps = new List<Step>();
+        int past = 0;
+        foreach (int c in chunks)
+        {
+            steps.Add(new Step(c, past, (qi, q[(past * Hq * D)..((past + c) * Hq * D)]), (ki, k[(past * Hkv * D)..((past + c) * Hkv * D)]), (vi, v[(past * Hkv * D)..((past + c) * Hkv * D)])));
+            past += c;
+        }
+
+        var separate = Diff.RunVulkan(graph, steps, chunks.Max(), 4096, new HashSet<string> { DeviceFeatures.CoherentDeviceMemory });
+        for (int run = 0; run < 4; run++)
+        {
+            var fused = Diff.RunVulkan(graph, steps, chunks.Max(), 4096);
+            for (int i = 2; i < steps.Count; i++)
+            {
+                Assert.True(separate[i].AsSpan().SequenceEqual(fused[i]), $"run {run}, step {i} ({chunks[i]} rows): fused combine differs from the combine launch");
+            }
+        }
+    }
 
     /// <summary>
     /// Decode steps of grouped-query heads whose merged width (heads per block times the head size) takes the separate combine: on CUDA

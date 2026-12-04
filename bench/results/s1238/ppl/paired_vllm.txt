@@ -1,0 +1,5 @@
+bench/results/s1238/ppl/vllm.txt: n=8 NLL 1.80976
+bench/results/s1238/ppl/p1.txt: dNLL -0.00010 ± 0.00410 (se)  -> PPL x0.9999  [±0.41%]; per-seq |d| mean 0.0074
+bench/results/s1238/ppl/p2.txt: dNLL +0.00124 ± 0.00322 (se)  -> PPL x1.0012  [±0.32%]; per-seq |d| mean 0.0061
+bench/results/s1238/ppl/p1_n0.txt: dNLL +0.00210 ± 0.00442 (se)  -> PPL x1.0021  [±0.44%]; per-seq |d| mean 0.0074
+bench/results/s1238/ppl/p2_n0.txt: dNLL +0.00051 ± 0.00369 (se)  -> PPL x1.0005  [±0.37%]; per-seq |d| mean 0.0067

@@ -7,7 +7,7 @@ namespace Sharplight.Llm.Serving.Hosting;
 /// <summary>
 /// Registry and memory-aware host for several models sharing the same devices. Models are registered by name and loaded eagerly
 /// or on first use. Before a model is loaded its footprint is estimated (<see cref="IPreparedModel.Requirements"/>) and checked
-/// against the live free memory of each pool minus <see cref="ModelHostOptions.ReserveBytes"/>; if it does not fit, the least
+/// against the live free memory of each pool minus its reserve (<see cref="ModelHostOptions.ReserveFor"/>); if it does not fit, the least
 /// recently used idle models are unloaded, then (if the loader can) layers are offloaded to the fallback device, else the
 /// request fails with <see cref="ModelDoesNotFitException"/>. Models idle for <see cref="ModelHostOptions.IdleTimeout"/> are unloaded.
 /// Loads are serialized (so accounting never races); inference on loaded models is fully concurrent.
@@ -784,7 +784,8 @@ public sealed class ModelHost : IDisposable
             var req = p.Requirements[i];
             while (true)
             {
-                long avail = req.Domain.PlacementAvailable - _opt.ReserveBytes;
+                long reserve = _opt.ReserveFor(req.Domain);
+                long avail = req.Domain.PlacementAvailable - reserve;
                 if (avail >= req.Bytes)
                 {
                     break;
@@ -808,7 +809,7 @@ public sealed class ModelHost : IDisposable
                     _opt.Log?.Invoke($"Model '{name}' needs {req.Bytes / 1048576.0:F0} MiB on {req.Domain.Name} but only {Math.Max(0, avail) / 1048576.0:F0} MiB are free; offloading layers.");
                     break;
                 }
-                throw new ModelDoesNotFitException(name, req.Bytes, avail, _opt.ReserveBytes,
+                throw new ModelDoesNotFitException(name, req.Bytes, avail, reserve,
                     $"Pool {req.Domain.Name}: {req.Domain.GetMemoryInfo()}. Loaded: {Loaded()}. Free memory (stop other models or applications), lower the context/slots, or configure a CPU fallback to offload layers.");
             }
         }

@@ -1,0 +1,12 @@
+== chunk 2048 planar 1
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 8188 predictions, mean NLL 2.24265, PPL 9.4182
+== chunk 2048 planar 0
+4 sequences of 2048 tokens (8192 tokens of text), steps of 2048 rows: 8188 predictions, mean NLL 2.24265, PPL 9.4182
+== chunk 512 planar 1
+4 sequences of 2048 tokens (8192 tokens of text), steps of 512 rows: 8188 predictions, mean NLL 2.23528, PPL 9.3491
+== chunk 512 planar 0
+4 sequences of 2048 tokens (8192 tokens of text), steps of 512 rows: 8188 predictions, mean NLL 2.23528, PPL 9.3491
+== chunk 64 planar 1
+4 sequences of 2048 tokens (8192 tokens of text), steps of 64 rows: 8188 predictions, mean NLL 2.23528, PPL 9.3491
+== chunk 64 planar 0
+4 sequences of 2048 tokens (8192 tokens of text), steps of 64 rows: 8188 predictions, mean NLL 2.23528, PPL 9.3491

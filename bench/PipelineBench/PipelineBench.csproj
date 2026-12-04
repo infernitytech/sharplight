@@ -19,4 +19,8 @@
     <ProjectReference Include="../../src/Sharplight.Distributed/Sharplight.Distributed.csproj" />
     <ProjectReference Include="../../src/Sharplight.Import.Gguf/Sharplight.Import.Gguf.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- SharplightDefaults.CreateServiceProvider returns ServiceProvider: reference its assembly directly (#1255). -->
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+  </ItemGroup>
 </Project>

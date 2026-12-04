@@ -15,7 +15,7 @@ public sealed class MoeTests
     // activations to 8 bits per 32-value block: an absolute error proportional to the (large) norms of these random
     // weight rows. IntDotExactActivations checks its arithmetic tightly.
     private static bool IntDot(string fmt, int items, int k)
-        => items <= 128 && (k % 256 == 0 && fmt is "q4_k" or "q5_k" or "q6_k" || k % 32 == 0 && fmt is "q8_0" or "q4_0" or "q5_0" or "iq4_nl" or "mxfp4");
+        => items <= 128 && (k % 256 == 0 && fmt is "q4_k" or "q5_k" or "q6_k" or "iq4_xs" || k % 32 == 0 && fmt is "q8_0" or "q4_0" or "q5_0" or "iq4_nl" or "mxfp4");
 
     private static double Atol(string fmt, int items, int k) => IntDot(fmt, items, k) ? 3.0 : Atol(items);
 
@@ -58,6 +58,8 @@ public sealed class MoeTests
     [InlineData("q6_k", 4, 2, false)]
     [InlineData("q4_0", 2, 4, false)]
     [InlineData("q5_0", 3, 2, true)]
+    [InlineData("iq4_xs", 3, 2, false)]
+    [InlineData("iq4_xs", 2, 4, true)]
     [InlineData("mxfp4", 1, 4, false)]
     [InlineData("mxfp4", 5, 4, false)]
     public void IntDotExactActivations(string fmt, int t, int s, bool perSlot) => Run(fmt, t, s, perSlot, "random", exactInt8: true);

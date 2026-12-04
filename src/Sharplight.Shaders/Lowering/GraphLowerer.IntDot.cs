@@ -138,7 +138,8 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// True when the integer-dot matvec (<c>mmvq.slang</c>, <see cref="DeviceFeatures.IntDot"/>) handles weights of
-    /// <paramref name="type"/> with reduction length <paramref name="k"/>: q8-quantized activations, int8 dot products.
+    /// <paramref name="type"/> with reduction length <paramref name="k"/>: q8-quantized activations, int8 dot products. IQ4_XS (#1277)
+    /// runs by 32-value sub-blocks like IQ4_NL, in whole 256-value super-blocks.
     /// </summary>
     /// <remarks>
     /// The matvec reads the quantized activation rows (k + k / 4 bytes) with 16-byte loads; where the target needs aligned vector loads
@@ -147,7 +148,7 @@ internal sealed partial class GraphLowerer
     private bool UseIntDotMatvec(Node n, DataType type, long k)
         => QuantizedActivationsAllowed(n) && _opt.Has(DeviceFeatures.IntDot) && _opt.Has(DeviceFeatures.SubgroupOps)
            && (!_opt.AlignedVectorAccess || k % 64 == 0)
-           && (k % 256 == 0 && (type == ShaderTypes.Q8_0R || type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K)
+           && (k % 256 == 0 && (type == ShaderTypes.Q8_0R || type == DataType.Q4_K || type == DataType.Q5_K || type == DataType.Q6_K || type == DataType.IQ4_XS)
                || k % 32 == 0 && DiagnosticSwitches.IntDotBlockFormats && s_intDotBlockFormats.Contains(type));
 
     /// <summary>
@@ -186,7 +187,7 @@ internal sealed partial class GraphLowerer
     private static readonly HashSet<DataType> s_intDotBlockFormats =
     [
         DataType.Q8_0, DataType.Q4_0, DataType.Q5_0, DataType.IQ4_NL, DataType.MXFP4, ShaderTypes.MXFP4R,
-        DataType.Q4Z_G32, DataType.Q4Z_G128, DataType.Q8Z_G32, DataType.Q8Z_G128, DataType.NVFP4, DataType.NVFP4_GS,
+        DataType.Q4Z_G32, DataType.Q4Z_G128, DataType.Q8Z_G32, DataType.Q8Z_G128, DataType.NVFP4, DataType.NVFP4_GS, ShaderTypes.NVFP4P, ShaderTypes.NVFP4P_GS,
     ];
 
     /// <summary>
@@ -390,6 +391,17 @@ internal sealed partial class GraphLowerer
             return fp8Copy.Copy;
         }
 
+        if (code == ActivationCode.Fp4 && shareable && ProducerFp4Copy(root, x, xStride, k, rowsPerLead) is { } fp4Copy)
+        {
+            // The norm or the dual FP4 GEMM writes the rows from fp4Copy.MinRows rows on; smaller steps quantize into the same rows.
+            if (_quantizedActivations.TryAdd(cacheKey, fp4Copy.Copy))
+            {
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, fp4Copy.Copy, rows => rows >= fp4Copy.MinRows);
+            }
+
+            return fp4Copy.Copy;
+        }
+
         if (code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 or ActivationCode.SplitF16Blocks or ActivationCode.ScaledF16Blocks && shareable && NormSplitCopy(root, x, xStride, k, code) is { } splitCopy)
         {
             // The LayerNorm writes the split rows for some steps only; the others split into the same rows.
@@ -571,7 +583,8 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The same for the matmul.slang matvecs (<c>SL_A16_MV</c>, every weight format: f32, E4M3 and Q8_0 gain, the others measure equal) and the
-    /// skinny GEMM (<c>SL_A16_SK</c>: E4M3 only; Q8_0 is 2 % slower with it) of weights of <paramref name="type"/>.
+    /// skinny GEMM (<c>SL_A16_SK</c>: E4M3 only and only with <see cref="DeviceFeatures.AlignedSkinnyLoads"/>; Q8_0 is 2 % slower with it, E4M3 on
+    /// the RTX 4090 0.4-1.8 %, §380) of weights of <paramref name="type"/>.
     /// </summary>
     private Dictionary<string, string> AlignMatMulLoads(Dictionary<string, string> macros, DataType type)
     {
@@ -581,7 +594,7 @@ internal sealed partial class GraphLowerer
         }
 
         macros["SL_A16_MV"] = "1";
-        if (type == DataType.F8E4M3 || IsFp8Weight(type))
+        if ((type == DataType.F8E4M3 || IsFp8Weight(type)) && _opt.Has(DeviceFeatures.AlignedSkinnyLoads))
         {
             macros["SL_A16_SK"] = "1";
         }

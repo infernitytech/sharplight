@@ -70,11 +70,11 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// The chunked (WY-form, tensor-core) gated delta rule for long runs, or null when the device or the head sizes do not
     /// allow it. Needs f16 cooperative matrices on 32-wide subgroups, head sizes that are multiples of 16 and the tiles in
-    /// shared memory. Precision: f32 activations get the two-part f16 split (about 22 mantissa bits) unless reduced
-    /// precision is allowed, which takes one f16 product per step. <paramref name="ssd"/>: the plan of the Mamba-2 SSD form, which on
-    /// CUDA takes whole 64-column heads per workgroup where they fit.
+    /// shared memory. Precision: <see cref="DeltaChunkParts"/>. <paramref name="ssd"/>: the plan of the Mamba-2 SSD form, which on
+    /// CUDA takes whole 64-column heads per workgroup where they fit. <paramref name="values"/>: the rule's value input, which decides
+    /// the parts by the projection producing it (null: the SSD form, by the precision only).
     /// </summary>
-    private DeltaChunkPlan? ChunkedDeltaPlan(long dk, long dv, bool ssd = false)
+    private DeltaChunkPlan? ChunkedDeltaPlan(long dk, long dv, bool ssd = false, Value? values = null)
     {
         if (!DiagnosticSwitches.DeltaChunked || !_opt.Has(DeviceFeatures.MatrixF16) || !_opt.Has(DeviceFeatures.Float16)
             || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize != 32 || dk % 16 != 0 || dv % 16 != 0 || dk > 256)
@@ -82,7 +82,7 @@ internal sealed partial class GraphLowerer
             return null;
         }
 
-        int parts = DiagnosticSwitches.DeltaChunkParts is 1 or 2 ? DiagnosticSwitches.DeltaChunkParts : HalfActivations ? 1 : 2;
+        int parts = DeltaChunkParts(values);
         // The base plan; launches whose workgroups fit the compute units take DeltaChunkFitColumns. SSD on CUDA: 64 columns with eight
         // subgroups below DeltaChunkLongRows rows (the SSD pass has no step 4; benchmarks §136 / §205), 32 x 4 from there. The delta
         // rule keeps 32 columns on CUDA too: with #164's word loads 32 x 4 beats 64 x 8 there (Qwen3.6-35B-A3B, T = 2048: 428 vs
@@ -107,6 +107,49 @@ internal sealed partial class GraphLowerer
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Operand parts of the chunked delta rule: one f16 product per step (11 significant bits of q / k / v and the state's chunk
+    /// operands, the state itself stays f32) or the two-part f16 split (hi·hi + (hi·lo + lo·hi), about 22 bits). One part at reduced
+    /// precision, and for rules whose values come from a projection on non-f32 weights (bf16, f16, FP8, quantized; the
+    /// <see cref="DeltaRuleFromRoundedWeights"/> rule) unless the precision is <see cref="MatrixPrecision.Full"/>; two parts otherwise
+    /// (f32 checkpoints, the SSD form). The weights' rounding already bounds what those values carry, and the one-part form costs nothing
+    /// measurable there: wikitext-2 perplexity over 8,192-token contexts Qwen3.5-0.8B bf16 15.9500 → 15.9497, KL to the two-part
+    /// logits 5.3e-6, the same as changing the prompt step size from 2,048 to 512 rows (4.8e-6), and it does not grow over the
+    /// context; while the rule takes half the time (Qwen3.8-27B-FP8 18.3 → 9.3 ms per 2,048-row step; docs/benchmarks.md §356).
+    /// <c>SHARPLIGHT_DELTA_CHUNK_PARTS=1|2</c> overrides it.
+    /// </summary>
+    private int DeltaChunkParts(Value? values)
+    {
+        if (DiagnosticSwitches.DeltaChunkParts is 1 or 2)
+        {
+            return DiagnosticSwitches.DeltaChunkParts;
+        }
+
+        return _opt.Compile.AllowReducedPrecision || (values is not null && _opt.Compile.MatrixPrecision != MatrixPrecision.Full && DeltaRuleFromRoundedWeights(values)) ? 1 : 2;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="values"/> (a delta rule's value input) comes from a weight product on non-f32 weights: the first
+    /// <c>MatMul</c> / <c>MatMulId</c> up the chain of first inputs (views, the causal conv1d, activations) has a 16-bit, 8-bit or
+    /// quantized weight. False when no such product is within reach (graph inputs, f32 weights).
+    /// </summary>
+    internal static bool DeltaRuleFromRoundedWeights(Value values)
+    {
+        var v = values;
+        for (int depth = 0; depth < 16 && v.Producer is { } p && p.Inputs.Length > 0; depth++)
+        {
+            if (p.Op.Name is "MatMul" or "MatMulId")
+            {
+                var w = p.Inputs[1];
+                return w.Kind is ValueKind.Weight or ValueKind.Constant && w.Type != DataType.F32;
+            }
+
+            v = p.Inputs[0];
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -335,13 +378,49 @@ internal sealed partial class GraphLowerer
         {
             int Warps(Bindings b) => DeltaChunkRowsWarps(plan.Parts, hv * Runs(b), dv);
             var rowVariants = new List<KernelVariant>();
+            // A bf16 output (O16_MIN, #1229) and a bf16 v (V16_MIN, #1248): one kernel per store / load form, so neither carries the
+            // other's path (a runtime branch cost the RTX 4090 ~10 us per 27B-shaped 2,048-row pass for the store, the RTX 5090 ~4 us per
+            // 0.8B-shaped one for the loads).
+            long o16Min = macros.TryGetValue("O16_MIN", out var o16) ? long.Parse(o16, CultureInfo.InvariantCulture) : 0;
+            long v16Min = macros.TryGetValue("V16_MIN", out var v16) ? long.Parse(v16, CultureInfo.InvariantCulture) : 0;
+            var forms = (from outForm in o16Min > 0 ? new[] { false, true } : [false]
+                         from inForm in v16Min > 0 ? new[] { false, true } : [false]
+                         where o16Min != v16Min || outForm == inForm
+                         select (Out16: outForm, In16: inForm)).ToList();
             foreach (int warps in DeltaChunkRowsWarpOptions(plan.Parts, dv))
             {
-                var rowMacros = new Dictionary<string, string>(macros, StringComparer.Ordinal) { ["DCR_WARPS"] = warps.ToString(CultureInfo.InvariantCulture) };
-                var kernel = _compiler.CompileCuda("delta_chunk_rows.cu", "", "delta_chunk_rows", warps * 32, (int)DeltaChunkRowsSharedBytes(dk, plan.Parts),
-                    _opt.Target, rowMacros, _opt.Cache, null, _opt.Compile.CancellationToken);
-                int w = warps;
-                rowVariants.Add(new KernelVariant(b => when(b) && Warps(b) == w, kernel, b => new Grid((uint)hv, (uint)(dv / (16 * w)), Runs(b))));
+                foreach (var (out16, in16) in forms)
+                {
+                    var rowMacros = new Dictionary<string, string>(macros, StringComparer.Ordinal) { ["DCR_WARPS"] = warps.ToString(CultureInfo.InvariantCulture) };
+                    // The two-part cross products in f16 only where f32 accumulation runs at half rate (RTX 4090: 338 → 269 µs at 8 x 256); at
+                    // full rate (RTX PRO 6000) the f32 sums are faster and more precise (benchmarks §358). SHARPLIGHT_DELTA_CHUNK_MACROS overrides.
+                    rowMacros.TryAdd("DCR_COR16", _opt.Has(DeviceFeatures.HalfRateF32Accumulation) ? "1" : "0");
+                    if (o16Min > 0 && !out16)
+                    {
+                        rowMacros.Remove("O16_MIN");
+                    }
+                    else if (out16)
+                    {
+                        rowMacros["O16_ALL"] = "1";
+                    }
+
+                    if (v16Min > 0 && !in16)
+                    {
+                        rowMacros.Remove("V16_MIN");
+                    }
+                    else if (in16)
+                    {
+                        rowMacros["V16_ALL"] = "1";
+                    }
+
+                    var kernel = _compiler.CompileCuda("delta_chunk_rows.cu", "", "delta_chunk_rows", warps * 32, (int)DeltaChunkRowsSharedBytes(dk, plan.Parts),
+                        _opt.Target, rowMacros, _opt.Cache, null, _opt.Compile.CancellationToken);
+                    int w = warps;
+                    bool store16 = out16, load16 = in16;
+                    rowVariants.Add(new KernelVariant(b => when(b) && Warps(b) == w && (o16Min == 0 || (QRows(b) >= o16Min) == store16)
+                                                           && (v16Min == 0 || (QRows(b) >= v16Min) == load16), kernel,
+                        b => new Grid((uint)hv, (uint)(dv / (16 * w)), Runs(b))));
+                }
             }
 
             if (rowVariants.Count > 0)
@@ -363,12 +442,16 @@ internal sealed partial class GraphLowerer
     /// Warps per block of the row form of the CUDA state pass (<c>delta_chunk_rows.cu</c>, #1116) for <paramref name="headRuns"/> (value heads
     /// x runs) of <paramref name="dv"/> value rows, or 0 for <c>delta_chunk_state</c>. A block of w warps holds 16 w state rows of one head-run
     /// and stages the chunk's operands once for them; its 96 KB (two parts) or 48 KB (one part) of shared memory leave one or two blocks per
-    /// multiprocessor. Two parts: eight warps once those blocks fill the compute units, four while four-warp blocks fill half of them,
-    /// else the column blocks of <c>delta_chunk_state</c>, whose finer grid wins there; one part: four warps (two blocks per unit) under the
-    /// same rule. RTX 4090 (128 units), Qwen3.8-27B shapes (48 value heads, 128 / 128), state pass µs, delta_chunk_state → rows:
+    /// multiprocessor. Two parts: eight warps once four-warp blocks no longer fit one wave (more of them than compute units: the eight-warp
+    /// blocks then need fewer waves), four while four-warp blocks fill half of the units, else the column blocks of
+    /// <c>delta_chunk_state</c>, whose finer grid wins there; one part: four warps (two blocks per unit) under the same half-filled rule.
+    /// RTX 4090 (128 units), Qwen3.8-27B shapes (48 value heads, 128 / 128), state pass µs, delta_chunk_state → rows:
     /// two parts 8 x 256 419 → 269 (8 warps; 311 with 4), 4 x 512 429 → 296 (302), 1 x 2048 517 → 356 (4 warps; 487 with 8);
     /// one part 225 → 161, 217 → 159, 245 → 195 (4 warps). 16 value heads: two parts 8 x 256 146 → 93, 4 x 512 149 → 112 (4 warps),
-    /// 1 x 2048 225 (rows: 340); one part 68 → 39, 65 → 56, 1 x 2048 110 (rows: 184). Benchmarks §340.
+    /// 1 x 2048 225 (rows: 340); one part 68 → 39, 65 → 56, 1 x 2048 110 (rows: 184). Benchmarks §340. RTX PRO 6000 (188 units, f32 cross
+    /// sums): 48 heads two parts 8 x 256 359 → 231 (8 warps; 252 with 4), 4 x 512 392 → 288 (8 and 4 even), 1 x 2048 500 → 350 (4 warps); 16 heads two parts
+    /// 8 x 256 115 → 75 (8 warps: 256 four-warp blocks need two waves of 188, 128 eight-warp blocks one; 103 with 4), 4 x 512 126 → 98
+    /// (4 warps), 1 x 2048 state; one part 48 heads 180 → 102, 200 → 119, 269 → 183, 16 heads 59 → 30, 68 → 44, 1 x 2048 state (4 warps). Benchmarks §358.
     /// </summary>
     private int DeltaChunkRowsWarps(int parts, long headRuns, long dv)
     {
@@ -379,7 +462,7 @@ internal sealed partial class GraphLowerer
 
         long units = _opt.ComputeUnits > 0 ? _opt.ComputeUnits : 128;
         long Blocks(int warps) => dv % (16 * warps) == 0 ? headRuns * (dv / (16 * warps)) : 0;
-        if (parts == 2 && Blocks(8) >= units)
+        if (parts == 2 && Blocks(8) > 0 && Blocks(4) > units)
         {
             return 8;
         }

@@ -125,6 +125,7 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
 
             DeviceMemoryBytes = bytes;
             _resources = [.. _alloc.Values.Select(a => a.Handle).Distinct()];
+            ReleaseCopiedSourceLocks(segment.Index);
             if (_prefaultLocks.Count > 0)
             {
                 // The wrapped ranges are wired once the set is resident; the prefault's locks only kept them in memory until then (#1052).
@@ -471,6 +472,49 @@ internal sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegm
         }
 
         return _dev.Allocate(b.Bytes, $"weight buffer {b.Name}");
+    }
+
+    /// <summary>
+    /// Unlocks the mapped sources of the weights this segment copies (repacked, uploaded or streamed: every weight not wrapped in place)
+    /// before the residency set that holds their copies is committed (#1307): the early prefault (#936) locks every weight of the mapping,
+    /// and the locks the wrap took over hold them too, so a Q8_0 model (repacked) was wired twice — 8.2 GB locked plus 8.7 GB resident hung
+    /// the 16 GB Mac mini (kernel watchdog). Only the wrapped runs stay locked until the commit (#1052).
+    /// </summary>
+    private void ReleaseCopiedSourceLocks(int segmentIndex)
+    {
+        var copied = new Dictionary<nint, List<(nint Start, long Bytes)>>();
+        foreach (var b in _program.Buffers)
+        {
+            if (b.Kind != BufferKind.Weight || b.Weight is not { } w || w.Source?.TryGetPointer() is not { } pointer || pointer == 0
+                || !w.Source.TryGetMapping(out nint mappingBase, out _)
+                || (_alloc.TryGetValue(b, out var buffer) && buffer.WrapsHostMemory))
+            {
+                continue;
+            }
+
+            if (!copied.TryGetValue(mappingBase, out var ranges))
+            {
+                copied[mappingBase] = ranges = [];
+            }
+
+            ranges.Add((pointer, w.ByteSize));
+        }
+
+        if (copied.Count == 0)
+        {
+            return;
+        }
+
+        long unlocked = _dev.UnlockEarlyPrefaults(copied);
+        if (_prefaultLocks.Count > 0)
+        {
+            unlocked += MappedFilePrefault.UnlockInside(_prefaultLocks, copied.Values.SelectMany(r => r), Environment.SystemPageSize);
+        }
+
+        if (unlocked > 0 && DiagnosticSwitches.TimingLog(_options) is { } timingLog)
+        {
+            timingLog($"[load] segment {segmentIndex}: unlocked {unlocked / 1e6:F1} MB of copied weights' sources before the residency commit");
+        }
     }
 
     /// <summary>The distinct runs of <see cref="_wrapRuns"/> grouped by the mapping they are in, each list sorted by start.</summary>

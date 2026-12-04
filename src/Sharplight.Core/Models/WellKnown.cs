@@ -116,6 +116,21 @@ public static class WellKnown
     /// (bounded by the maximum token count).
     /// </summary>
     public const string LookaheadSymbol = "A";
+    /// <summary>
+    /// Symbol of the row count of the layers that compute only the <see cref="InputRole.PrunedRows"/> (#1317), bounded by the maximum token count.
+    /// </summary>
+    public const string PrunedSymbol = "P";
+    /// <summary>
+    /// Runtime scalar of the single-sequence form of a graph with <see cref="InputRole.PrunedRows"/>: the position of the first pruned row
+    /// (<see cref="PastScalar"/> plus its row in the pass), the offset of the pruned layers' cached attention.
+    /// </summary>
+    public const string PrunedPastScalar = "pruned_past";
+
+    /// <summary>
+    /// Symbol of the length of the <see cref="InputRole.PrunedAttentionLookahead"/> input (#1326): <see cref="PrunedSymbol"/> when some pruned
+    /// row looks ahead, 1 otherwise (bounded by the maximum token count).
+    /// </summary>
+    public const string PrunedLookaheadSymbol = "PA";
 
     /// <summary>
     /// Symbol of a step's kernel form in programs compiled with <see cref="Runtime.CompileOptions.RowInvariantRows"/> (#794): 1 for a
@@ -384,6 +399,12 @@ public static class WellKnown
     /// states) plus <see cref="InputRole.SequenceSpans"/> and the span tables: one sequence per run, started at offset 0 from reset states.
     /// </summary>
     public const string ScoreSpansGraph = "score_spans";
+    /// <summary>
+    /// <see cref="ScoreSpansGraph"/> of a decision model with a vision tower (Clef): token ids plus an embeddings input and a per-row mask
+    /// (<see cref="InputRole.EmbeddingMask"/>), as in <see cref="DecodeMultimodalGraph"/>, so image rows from <see cref="VisionEncodeGraph"/> sit in
+    /// the prompt; the rest (positions, sequence spans, span tables, output) is <see cref="ScoreSpansGraph"/>'s.
+    /// </summary>
+    public const string ScoreSpansMultimodalGraph = "score_spans_multimodal";
     /// <summary>Name of the output of <see cref="ScoreSpansGraph"/>: one score per option.</summary>
     public const string ScoresOutput = "scores";
     /// <summary>Symbol of the question count of <see cref="ScoreSpansGraph"/>.</summary>

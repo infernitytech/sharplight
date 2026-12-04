@@ -1,0 +1,21 @@
+# #1292 benchmark manifest: one line per checkpoint. Columns (tab-separated):
+#   model   family  row          format  repo                                            file (GGUF only)                       engines
+# family groups the rows of one table (q4 / 8bit / nvfp4); row is the result label (<model>-<row>); engines: sl (Sharplight),
+# llama (llama.cpp, GGUF only), vllm (vLLM CUDA for hf rows, vllm-metal for mlx rows). vLLM has no Vulkan backend, so the
+# vLLM Vulkan cells are "n/a" by construction (bench/s1292/README.md). repo local/<dir>: a file made on this host (no download;
+# bench/s1292/convert_e4b_nvfp4.sh makes the Gemma NVFP4 GGUF, #1293).
+qwen27b	q4	q4_k_m	gguf	lmstudio-community/Qwen3.8-27B-GGUF	Qwen3.8-27B-Q4_K_M.gguf	sl,llama
+qwen27b	q4	w4a16	hf	cyankiwi/Qwen3.8-27B-AWQ-INT4	-	sl,vllm
+qwen27b	8bit	q8_0	gguf	lmstudio-community/Qwen3.8-27B-GGUF	Qwen3.8-27B-Q8_0.gguf	sl,llama
+qwen27b	8bit	fp8	hf	Qwen/Qwen3.8-27B-FP8	-	sl,vllm
+qwen27b	nvfp4	nvfp4	hf	unsloth/Qwen3.8-27B-NVFP4	-	sl,vllm
+qwen27b	nvfp4	nvfp4-gguf	gguf	williamliao/Qwen3.8-27B-NVFP4-GGUF	Qwen3.8-27B-Nvidia-NVFP4.gguf	sl,llama
+e4b	q4	q4_k_m	gguf	unsloth/gemma-4-E4B-it-GGUF	gemma-4-E4B-it-Q4_K_M.gguf	sl,llama
+e4b	q4	w4a16	hf	google/gemma-4-E4B-it-qat-w4a16-ct	-	sl,vllm
+e4b	q4	mlx-4bit	mlx	lmstudio-community/gemma-4-E4B-it-MLX-4bit	-	vllm
+e4b	8bit	q8_0	gguf	unsloth/gemma-4-E4B-it-GGUF	gemma-4-E4B-it-Q8_0.gguf	sl,llama
+e4b	8bit	fp8	hf	axteam/gemma-4-E4B-it-FP8-dynamic	-	sl,vllm
+e4b	8bit	mlx-8bit	mlx	lmstudio-community/gemma-4-E4B-it-MLX-8bit	-	vllm
+e4b	nvfp4	nvfp4	hf	unsloth/gemma-4-E4B-it-NVFP4	-	sl,vllm
+e4b	nvfp4	nvfp4-gguf	gguf	local/gemma-4-E4B-it-NVFP4-GGUF-b12948	gemma-4-E4B-it-NVFP4.gguf	sl,llama
+e4b	nvfp4	mlx-nvfp4	mlx	mlx-community/gemma-4-e4b-it-nvfp4	-	vllm

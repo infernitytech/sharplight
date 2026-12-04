@@ -18,7 +18,9 @@
 // added to the f32 accumulators right away; DCR_COR16 (default) sums them in f16, at twice the f32-accumulating MMA rate of GeForce GPUs,
 // with the register operands scaled by 1/16 for headroom: they are ~2^-11 of the result, so f16 keeps them to ~2^-21 of it (CPU-oracle
 // relative RMS of the strict ChunkedDeltaRuleTests cases at 128 / 128: 1.8e-6 -> 2.7e-6 and 1.0e-6 -> 1.0e-6; one part: 5e-4).
-// DCR_COR16=0 (SHARPLIGHT_DELTA_CHUNK_MACROS) sums them in f32 (two parts at 8 x 256: 338 instead of 269 us on the RTX 4090).
+// DCR_COR16=0 sums them in f32 (two parts at 8 x 256: 338 instead of 269 us on the RTX 4090). The lowering sets DCR_COR16=1 only on devices
+// with half-rate f32 accumulation (half_rate_f32_accumulation, GeForce): on the RTX PRO 6000 the f32 sums are faster (246 -> 231 us,
+// 1 x 2048: 412 -> 350 us; benchmarks section 358). SHARPLIGHT_DELTA_CHUNK_MACROS=DCR_COR16=0|1 overrides.
 // STATE_FMT: a 16-bit state is widened on load and rounded to its format after every chunk (as delta_chunk_state). SNAPSHOT: the state
 // after the run's row k is also stored into state row `row` (the run's first chunk is shortened so that a chunk ends there).
 // Not served (they stay on delta_chunk_state): SSD, NO_DELTA, KV_REP / KV_SHARED, SEGS, DK other than 64 / 128.
@@ -39,6 +41,23 @@
 #endif
 #ifndef GROUPED_HEADS
 #define GROUPED_HEADS 0
+#endif
+// O16_MIN (#1229): from steps of O16_MIN rows, o is stored as bf16 in the first half of its bytes (state16.slang out_store); O16_ALL:
+// at every step (the lowering launches this variant only from O16_MIN rows on, so the kernel has no f32 store path).
+#ifndef O16_MIN
+#define O16_MIN 0
+#endif
+#ifndef O16_ALL
+#define O16_ALL 0
+#endif
+// V16_MIN (#1248): from steps of V16_MIN rows, v holds bf16 values in the first half of each row's bytes (element i of row t at 16-bit
+// word 2 t VS0 + i; state16.slang v_load), written by its causal conv1d. V16_ALL: at every step (the lowering launches this variant
+// only from V16_MIN rows on, so the kernel has no f32 load path).
+#ifndef V16_MIN
+#define V16_MIN 0
+#endif
+#ifndef V16_ALL
+#define V16_ALL 0
 #endif
 #ifndef CHUNK_MIN
 #define CHUNK_MIN 0
@@ -472,6 +491,9 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
         }
     }
 
+#if V16_MIN
+    const bool v16 = V16_ALL || p.T >= V16_MIN;
+#endif
     while (c0 < n)
     {
         const dcr_u32 row0 = first + c0, nv = c1 - c0;
@@ -485,6 +507,13 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
             for (int e = 0; e < 4; e++)
             {
                 dcr_u32 t = n8 * 8 + 2 * c + (e & 1), j = jw + g + 8 * (e >> 1);
+#if V16_MIN
+                if (v16)
+                {
+                    W[n8][e] = t < nv ? dcr_bf2f(((const unsigned short*)p.v)[2 * (dcr_u64)(row0 + t) * VS0 + (dcr_u64)h * VS1 + j]) : 0.0f;
+                    continue;
+                }
+#endif
                 W[n8][e] = t < nv ? p.v[(dcr_u64)(row0 + t) * VS0 + (dcr_u64)h * VS1 + j] : 0.0f;
             }
         }
@@ -497,7 +526,13 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
             const dcr_u32 lines = (16 * DCR_WARPS) / 32, nNext = min(n - c1, (dcr_u32)DCR_CH);
             for (dcr_u32 i = tid; i < nNext * lines; i += DCR_THREADS)
             {
-                const float* line = p.v + (dcr_u64)(first + c1 + i / lines) * VS0 + (dcr_u64)h * VS1 + blockIdx.y * (16 * DCR_WARPS) + (i % lines) * 32;
+                const dcr_u64 off = (dcr_u64)(first + c1 + i / lines) * VS0 + (dcr_u64)h * VS1 + blockIdx.y * (16 * DCR_WARPS) + (i % lines) * 32;
+#if V16_MIN
+                // bf16 rows: the same values in half the bytes (some lines then twice).
+                const void* line = v16 ? (const void*)((const unsigned short*)p.v + off + (dcr_u64)(first + c1 + i / lines) * VS0) : (const void*)(p.v + off);
+#else
+                const float* line = p.v + off;
+#endif
                 asm volatile("prefetch.global.L2 [%0];\n" :: "l"(line));
             }
         }
@@ -569,16 +604,43 @@ extern "C" __global__ void __launch_bounds__(DCR_THREADS, 1) delta_chunk_rows(Dc
                 dcr_afrag(U[2 * kb], U[2 * kb + 1], ah[kb], al[kb]);
             }
             dcr_tri_product(ah, al, sa, DCR_OFF_P, O);
+#if O16_MIN
+            if (O16_ALL || p.T >= O16_MIN)
+            {
+                // bf16 (#1229): lanes g and g ^ 1 swap one value each, so that each lane stores two adjacent columns as one word (an even
+                // lane columns g, g + 1; an odd lane g + 7, g + 8) and each store writes 32 contiguous bytes per row.
+                const bool odd = (g & 1) != 0;
 #pragma unroll
-            for (int n8 = 0; n8 < 8; n8++)
+                for (int n8 = 0; n8 < 8; n8++)
+                {
+#pragma unroll
+                    for (int eb = 0; eb < 2; eb++)
+                    {
+                        float a = O[n8][eb], b = O[n8][eb + 2];
+                        float other = __shfl_xor_sync(0xffffffffu, odd ? a : b, 4);
+                        float lo = odd ? other : a, hi = odd ? b : other;
+                        dcr_u32 t = n8 * 8 + 2 * c + eb, j = jw + (g & ~1u) + (odd ? 8 : 0);
+                        if (t < nv)
+                        {
+                            *(dcr_u32*)((unsigned short*)p.o + ((dcr_u64)(row0 + t) * HV + h) * DV + j) = (dcr_u32)dcr_f2bf(lo) | ((dcr_u32)dcr_f2bf(hi) << 16);
+                        }
+                    }
+                }
+            }
+            else
+#endif
             {
 #pragma unroll
-                for (int e = 0; e < 4; e++)
+                for (int n8 = 0; n8 < 8; n8++)
                 {
-                    dcr_u32 t = n8 * 8 + 2 * c + (e & 1), j = jw + g + 8 * (e >> 1);
-                    if (t < nv)
+#pragma unroll
+                    for (int e = 0; e < 4; e++)
                     {
-                        p.o[((dcr_u64)(row0 + t) * HV + h) * DV + j] = O[n8][e];
+                        dcr_u32 t = n8 * 8 + 2 * c + (e & 1), j = jw + g + 8 * (e >> 1);
+                        if (t < nv)
+                        {
+                            p.o[((dcr_u64)(row0 + t) * HV + h) * DV + j] = O[n8][e];
+                        }
                     }
                 }
             }

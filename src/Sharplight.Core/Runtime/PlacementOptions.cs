@@ -7,8 +7,35 @@ public sealed record PlacementOptions
     public required IReadOnlyList<DeviceSlot> Devices { get; init; }
     /// <summary>Fallback device for unsupported ops and layers that do not fit (CPU offload). Optional.</summary>
     public DeviceSlot? Fallback { get; init; }
-    /// <summary>Bytes reserved on every device for activations, scratch and driver overhead.</summary>
-    public long DeviceReserveBytes { get; init; } = 1L << 30;
+    /// <summary>Bytes reserved on every device for activations, scratch and driver overhead (default <see cref="DefaultDeviceReserveBytes"/>).</summary>
+    public long DeviceReserveBytes { get; init; } = DefaultDeviceReserveBytes;
+
+    /// <summary>The device reserve when neither the load nor the devices (<see cref="DeviceInfo.PlacementReserveBytes"/>) set one: 1 GiB.</summary>
+    public const long DefaultDeviceReserveBytes = 1L << 30;
+
+    /// <summary>
+    /// The device reserve of a load on <paramref name="devices"/> that sets none: the largest <see cref="DeviceInfo.PlacementReserveBytes"/> of
+    /// the devices when every one reports it, else <see cref="DefaultDeviceReserveBytes"/>. One reserve applies to every device of a placement,
+    /// so a device without an estimate keeps the 1 GiB for all.
+    /// </summary>
+    /// <param name="devices">The placement's devices.</param>
+    public static long DefaultReserveFor(IEnumerable<DeviceSlot> devices)
+    {
+        ArgumentNullException.ThrowIfNull(devices);
+        long largest = 0;
+        foreach (var slot in devices)
+        {
+            long reported = slot.Device.Info.PlacementReserveBytes;
+            if (reported <= 0)
+            {
+                return DefaultDeviceReserveBytes;
+            }
+
+            largest = Math.Max(largest, reported);
+        }
+
+        return largest > 0 ? largest : DefaultDeviceReserveBytes;
+    }
     /// <summary>
     /// Bytes reserved on a device for every extra device segment that moving groups to the <see cref="Fallback"/> creates (routed experts with
     /// <see cref="SplitExperts"/>, their streamed or sparse compilations, whole layers): a compiled segment's streams, launch recordings and

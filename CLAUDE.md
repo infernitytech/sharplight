@@ -22,6 +22,14 @@ Branches: `main` is the unstable integration branch (`0.X-alpha`; its pushes pub
 prerelease NuGet feed (GitHub Packages; daily `0.X.0-alpha.<height>` on nuget.org, #1061), the verified catalog and the model feed); `release/vX.Y` carries each stable line. The old
 `develop` branch was merged into `main` and retired (#47) — never target it.
 
+Append-only docs (`CHANGELOG.md`, `docs/benchmarks.md`, `docs/model-support.md`, `docs/migration.md`, `docs/notes/*.md`) use
+git's `union` merge driver (`.gitattributes`, #1355): merges never conflict on them and keep both sides' new lines, in no
+defined order (fine for these files: entries are independent paragraphs/sections). Union also keeps both versions when two
+branches edit the same existing line, silently. So after merging `origin/main` into your branch, look over your own entries
+in these files: renumber your benchmarks / model-support section if `main` took the same number meanwhile, and remove
+duplicated table rows (e.g. the benchmarks gap table). The server's merge (`git merge-tree` in its bare repositories) only
+honours `.gitattributes` with `attr.tree` set there (see #1355).
+
 ## Test policy (#1064)
 
 Machine time and GPU slots belong to new work, not to repeated runs. Complete suites run once a night per machine class
@@ -57,12 +65,15 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   --diagnostics xUnit1051 --severity info` applies the fix, check its overload choice), no `.Result` / `.Wait()` in tests (async test + `await`).
   The bench tools (`bench/BatchBench`, `bench/SpecBench`, ...) are not in the solution: build them on their own
   (`dotnet build bench/BatchBench -c Release`) or they run stale engine DLLs.
+  A bench tool that calls `SharplightDefaults.CreateServiceProvider` (returns `ServiceProvider`) references
+  `Microsoft.Extensions.DependencyInjection` itself (#1255).
 - Tests are xunit v3 executables: `dotnet run --project tests/<Suite> -c Release --no-build` (or `dotnet test`).
   Memory (#430): run big suites in a scope, `systemd-run --user --scope -p MemoryMax=24G -p MemorySwapMax=0 dotnet <Suite>.dll`; a log without
   a summary line was killed (`journalctl -k`), and a pipe to `tail` hides the exit code. `Sharplight.Vulkan.Tests` runs serially
   (CollectionPerAssembly) whatever `-maxThreads` says. `tests/Shared/xunit.runner.json` (4 tests at once) is linked by the Vulkan, Cuda, Metal,
   Families and Vision suites; Families at 4 threads instead of 32: 32.4 -> 20.6 GB peak RSS, same time. Test weights: `tests/Shared/MemSource.cs`
   (pinned object heap; never pin with a GCHandle nobody frees).
+- Model availability in tests: check for what the test loads (`ModelFiles.HasWeights` / `IsHfCheckpoint` in `tests/Shared/ModelFiles.cs`), not `Directory.Exists`: some `~/models/hf` folders hold only tokenizer files (tiny-random-GPTNeoXForCausalLM, Qwen3-0.6B, Qwen3.5-0.8B, gliner/gliner-bi-edge-v2.0, gliner/deberta-*), kept as tokenizer sources for `tests/Sharplight.Families.Tests/tools/mk_tiny_*.py` and tokenizer tests — don't delete them.
 - Scratch space (#1049): `SHARPLIGHT_SCRATCH` is the machine's scratch root (default `/tmp/sharplight`, `%TEMP%\sharplight` on Windows;
   point it at a disk-backed volume where `/tmp` is a small tmpfs, as on fedora-ws). Every test process compiles in `tests/Shared/TestScratch.cs`
   (Directory.Build.targets), which points its temp folder (`Path.GetTempPath()`, `Directory.CreateTempSubdirectory`, child processes) at
@@ -84,8 +95,9 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
   `python3 tools/check-one-type-per-file.py && python3 tools/check-single-line-scopes.py` (CI runs them too).
 - NativeAOT (#628): every `src/` library is `IsAotCompatible`; IL2xxx / IL3xxx are build errors. Rules for AOT, the C API and
   ICU-free text (`string.Normalize` is a no-op; use `Sharplight.Text.UnicodeNormalizer`): docs/notes/native-aot.md.
-- Layering: the core stays format-agnostic (format names only in `Sharplight.Import.*`); importers and
-  architecture/graph generation stay outside `Sharplight.Core`; every model kind is storable in `.slm`
+- Layering: the core stays format-agnostic (format names only in `Sharplight.Import.*`); importers stay outside `Sharplight.Core`;
+  architectures (adapters, graph builders, their task client factories) live in `Sharplight.Core/Architectures` (namespace
+  `Sharplight.Architectures`, registered by `AddSharplightArchitectures()`; no separate architecture packages, #1338); every model kind is storable in `.slm`
   (docs/model-format.md); task clients follow the one DI pattern (`services.AddSharplight()`, `Add<Client>`).
 - `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, Classification, Embeddings, ImageGeneration, Llm, Scoring,
   Speech, ThreeD, TimeSeries, VideoEnhancement, VideoGeneration, Vision; a new task area goes there too; `Llm` is text generation only); the root holds only shared parts (Graph, Runtime, Models,
@@ -157,7 +169,7 @@ Details: docs/notes/machines.md. GPU sessions get their GPU(s) assigned; Vulkan 
 `CUDA_VISIBLE_DEVICES`, so pin Vulkan work with `SHARPLIGHT_VK_DEVICES` (docs/notes/testing.md).
 - fedora-ws (2x RTX 4090): .NET 11 from dotnetup (see "Build and test"); `/tmp` is a small tmpfs, so point `SHARPLIGHT_SCRATCH` at disk;
   the stored HF token is expired (`HF_HUB_DISABLE_IMPLICIT_TOKEN=1`); `LLAMA_ROOT=~/.local/share/llama.cpp`.
-- fedora-blackwell (RTX PRO 6000): llama.cpp b11177 builds in `~/llama-ref/{cuda12,vulkan}/llama-b11177`; vLLM in `~/.venvs/vllm`
+- fedora-blackwell (RTX PRO 6000): llama.cpp b11177 builds in `~/llama-ref/{cuda12,vulkan}/llama-b11177`, b12948 in `~/llama-ref/b12948` (#1293); vLLM in `~/.venvs/vllm`
   (docs/notes/serving.md); llama.cpp HEAD CPU build in `~/scratch/llama.cpp-up` (docs/notes/llm-families.md).
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet`; NVIDIA Vulkan does not initialize, so GPU work runs on CUDA.
 - Mac mini (Apple M6, `requires: macos, gpu`): Metal work and macOS CI notes in docs/notes/metal.md.

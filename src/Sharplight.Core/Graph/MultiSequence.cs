@@ -46,6 +46,10 @@ internal static class MultiSequence
     public const string BlockTableInput = "kv_block_table";
     /// <summary>Name of the <see cref="InputRole.KvWindowBlockTable"/> input of a paged graph with window-sized caches.</summary>
     public const string WindowBlockTableInput = "kv_window_block_table";
+    /// <summary>Name of the <see cref="InputRole.PrunedSequenceRows"/> input of a graph with <see cref="InputRole.PrunedRows"/>.</summary>
+    public const string PrunedRowsInput = "sequence_rows_pruned";
+    /// <summary>Name of the <see cref="InputRole.PrunedSequenceRuns"/> input of a graph with <see cref="InputRole.PrunedRows"/>.</summary>
+    public const string PrunedRunsInput = "sequence_runs_pruned";
 
     /// <summary>The rewritten graph and, per original state, its multi-sequence definition.</summary>
     public sealed record Result(ComputeGraph Graph, IReadOnlyDictionary<StateDefinition, StateDefinition> States, int Slots)
@@ -214,6 +218,10 @@ internal static class MultiSequence
         var runEndRows = g.Nodes.Any(n => n.Op.Name == "CachedAttention" && !n.Attributes.Get("causal", true))
             ? b.Input(RunEndRowsInput, InputRole.SequenceRunEndRows, DataType.I32, new Shape(T, Dim.Of(4)))
             : null;
+        // Pruned rows (#1317): the cached attention of the layers that compute only the pruned rows (offset PrunedPastScalar) takes their tables.
+        bool pruned = g.TryInput(InputRole.PrunedRows) is not null;
+        var prunedRows = pruned ? b.Input(PrunedRowsInput, InputRole.PrunedSequenceRows, DataType.I32, new Shape(Dim.Sym(WellKnown.PrunedSymbol), Dim.Of(4))) : null;
+        var prunedRuns = pruned ? b.Input(PrunedRunsInput, InputRole.PrunedSequenceRuns, DataType.I32, new Shape(Dim.Sym(WellKnown.RunSymbol), Dim.Of(4))) : null;
         bool rollback = rollbackRows > 0 && g.Nodes.Any(n => RecurrentRollback.Ops.Contains(n.Op.Name));
         var commits = rollback
             ? b.Input(RecurrentRollback.CommitsInput, InputRole.SequenceCommits, DataType.I32, new Shape(Dim.Sym(WellKnown.RunSymbol), Dim.Of(RecurrentRollback.CommitColumns)))
@@ -224,7 +232,7 @@ internal static class MultiSequence
             : null;
         foreach (var s in g.RuntimeScalars)
         {
-            if (s != WellKnown.PastScalar)
+            if (s != WellKnown.PastScalar && s != WellKnown.PrunedPastScalar)
             {
                 b.RuntimeScalar(s);
             }
@@ -276,6 +284,16 @@ internal static class MultiSequence
             {
                 case "CacheWrite":
                     ins.Add(rows);
+                    attrs = attrs.With("slots", (long)slots);
+                    break;
+                case "CachedAttention" when attrs.Get("offset", WellKnown.PastScalar) == WellKnown.PrunedPastScalar:
+                    if (prunedRows is null || !attrs.Get("causal", true))
+                    {
+                        throw new NotSupportedException("Cached attention over pruned rows needs the graph's pruned rows input and causal attention.");
+                    }
+
+                    ins.Add(prunedRows);
+                    ins.Add(prunedRuns!);
                     attrs = attrs.With("slots", (long)slots);
                     break;
                 case "CachedAttention" or "IndexerTopK":

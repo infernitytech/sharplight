@@ -2,6 +2,9 @@ using Sharplight.Cpu;
 using Sharplight.Runtime;
 using Sharplight.Tests;
 
+// One GPU test at a time: a 24 GB card does not hold the models of several parallel GPU tests (#1286).
+[assembly: GpuTestGate]
+
 namespace Sharplight.Vision.Tests;
 
 internal static class Env
@@ -49,8 +52,13 @@ internal static class Env
     /// <c>SHARPLIGHT_TEST_DEVICE</c> selects an index). It is opened once and never disposed by the tests: models do not own their
     /// devices, and a device per test would leave one driver context alive per test until the process exits, which the driver refuses
     /// after a few dozen (<c>VkException: ErrorInitializationFailed</c> from vkCreateDevice).
+    /// Asking for it holds the GPU for the current test until the test ends (<see cref="GpuTestGateAttribute"/>, #1286).
     /// </summary>
-    public static DeviceSlot? Vulkan() => s_vulkan.Value;
+    public static DeviceSlot? Vulkan()
+    {
+        GpuTestGateAttribute.Enter();
+        return s_vulkan.Value;
+    }
 
     private static DeviceSlot? OpenGpu()
     {

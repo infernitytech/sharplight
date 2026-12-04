@@ -7,8 +7,13 @@ namespace Sharplight.Metal;
 /// (<see cref="DiagnosticSwitches"/>) on top. Defaults come only from measurements on that family:
 /// <list type="bullet">
 /// <item>Apple10 (M5 / M6; measured on the M6): Q4_0 half-block steps and 8 SIMD-groups per row of <c>matvec_sk</c> from K = 2048 (Gemma 4
-/// 12B QAT q4_0 decode kernels 53.8 → 50.9 ms per step; at K = 1024 8 SIMD-groups leave threads idle: Qwen3-0.6B's gate / up 0.84 → 1.04 ms).</item>
-/// <item>Apple7-9 (M1-M4): the layout of before, until numbers from such a GPU choose (the M1 Pro bench of #1051).</item>
+/// 12B QAT q4_0 decode kernels 53.8 → 50.9 ms per step; at K = 1024 8 SIMD-groups leave threads idle: Qwen3-0.6B's gate / up 0.84 → 1.04 ms),
+/// and NVFP4 sub-block steps (#1311: Gemma 4 E4B NVFP4 GGUF dual gate / up [2560→10240] 327 → 199 µs, decode 32.2 → 45.2 tok/s at depth 512).</item>
+/// <item>Apple7 (M1; measured on a customer's M1 Pro, #1104, benchmarks §332.1): llama.cpp's rows-per-SIMD-group <c>matvec_nr</c> for every
+/// format (4 rows per SIMD-group, 2 SIMD-groups per threadgroup), single rows and the row-invariant buckets alike: Gemma 4 12B QAT q4_0 decode
+/// 12.88 → 19.05 tok/s at depth 512 (KV f16; 77.0 → 52.0 ms per step, llama.cpp b12774 20.5), +42-48 % at depths 512 / 2048 with KV f16
+/// and q8_0. Of the <c>matvec_sk</c> choices only Q4_0 half-block steps helped there (+10 %); 8 SIMD-groups per row cost 5-6 %.</item>
+/// <item>Apple8-9 (M2-M4): the layout of before, until numbers from such a GPU choose.</item>
 /// </list>
 /// </summary>
 internal static class MetalMatvecTuning
@@ -55,6 +60,11 @@ internal static class MetalMatvecTuning
             tuning = tuning with { Q4HalfSteps = half };
         }
 
+        if (DiagnosticSwitches.MatvecFp4SubBlockSteps is { } fp4)
+        {
+            tuning = tuning with { Fp4SubBlockSteps = fp4 };
+        }
+
         if (DiagnosticSwitches.MatvecExtraMacros.Count > 0)
         {
             tuning = tuning with { ExtraMacros = DiagnosticSwitches.MatvecExtraMacros };
@@ -69,7 +79,10 @@ internal static class MetalMatvecTuning
     }
 
     /// <summary>The measured defaults of a family (see the class summary).</summary>
-    public static MatvecTuning FamilyDefault(int appleFamily) => appleFamily >= 10
-        ? MatvecTuning.Default with { SplitKSubgroups = 8, SplitKSubgroupsMinK = 2048, Q4HalfSteps = true }
-        : MatvecTuning.Default;
+    public static MatvecTuning FamilyDefault(int appleFamily) => appleFamily switch
+    {
+        >= 10 => MatvecTuning.Default with { SplitKSubgroups = 8, SplitKSubgroupsMinK = 2048, Q4HalfSteps = true, Fp4SubBlockSteps = true },
+        7 => MatvecTuning.Default with { RowsPerSubgroupFormats = new HashSet<string>(["all"], StringComparer.OrdinalIgnoreCase) },
+        _ => MatvecTuning.Default,
+    };
 }

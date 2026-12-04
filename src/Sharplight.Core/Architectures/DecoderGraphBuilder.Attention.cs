@@ -255,7 +255,9 @@ internal sealed partial class DecoderGraphBuilder
     /// </summary>
     private Value CachedAttention(GraphBuilder b, Value q, string p, int il, int cacheSlot, Value? selection)
     {
-        var attrs = new List<(string, object)> { ("scale", _hp.AttnScaleOf(il)), ("offset", WellKnown.PastScalar) };
+        // Layers after the prune point see only the pruned rows, which start at their own offset (#1317).
+        string offset = _pruned ? WellKnown.PrunedPastScalar : WellKnown.PastScalar;
+        var attrs = new List<(string, object)> { ("scale", _hp.AttnScaleOf(il)), ("offset", offset) };
         if (_hp.Windowed(il))
         {
             attrs.Add(("window", _hp.Window));
@@ -276,7 +278,7 @@ internal sealed partial class DecoderGraphBuilder
             attrs.Add(("alibi_slopes", slopes));
         }
 
-        b.RuntimeScalar(WellKnown.PastScalar);
+        b.RuntimeScalar(offset);
         Value[] attnIn = b.TryWeight(p + "attention.sinks") is { } sinks
             ? [q, b.State(_kCache[cacheSlot]!), b.State(_vCache[cacheSlot]!), sinks]
             : [q, b.State(_kCache[cacheSlot]!), b.State(_vCache[cacheSlot]!)];
@@ -295,8 +297,13 @@ internal sealed partial class DecoderGraphBuilder
         {
             // Rows of one image attend to each other (Gemma 3; Gemma 4 in its sliding-window layers only): the rows of an image span see the
             // rest of their span.
-            _lookahead ??= b.Input("attention_lookahead", InputRole.AttentionLookahead, DataType.I32, new Shape(Dim.Sym(WellKnown.LookaheadSymbol)));
-            attnIn = [.. attnIn, _lookahead];
+            // The layers that compute only the pruned rows take those rows' entries (#1326): each run's pruned rows are a suffix of the run, so a
+            // row's entry still reaches only pruned rows of its run.
+            Value look = _pruned
+                ? _prunedLookahead ??= b.Input("attention_lookahead_pruned", InputRole.PrunedAttentionLookahead, DataType.I32,
+                    new Shape(Dim.Sym(WellKnown.PrunedLookaheadSymbol)))
+                : _lookahead ??= b.Input("attention_lookahead", InputRole.AttentionLookahead, DataType.I32, new Shape(Dim.Sym(WellKnown.LookaheadSymbol)));
+            attnIn = [.. attnIn, look];
             attrs.Add(("lookahead", true));
             if (_lookaheadBlock && _hp.Windowed(il))
             {

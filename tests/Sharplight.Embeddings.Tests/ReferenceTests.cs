@@ -27,6 +27,8 @@ public class ReferenceTests
         { "embeddinggemma-2", "hf", "cpu" }, { "embeddinggemma-2", "hf", "vulkan" },
         // Sweep 2026-11-28: hindsight-ai/hs-embed-1 (ModernBERT / mmBERT-small bi-encoder, mean pooling).
         { "hs-embed-1", "hf", "cpu" }, { "hs-embed-1", "hf", "vulkan" },
+        // jhu-clsp/ettin-encoder-32m (#1212): ModernBERT MLM, sentence-transformers' default mean pooling, byte-level BPE.
+        { "ettin-encoder-32m", "hf", "cpu" }, { "ettin-encoder-32m", "hf", "vulkan" },
         // 8-bit quantized against the unquantized reference (tolerance 0.995).
         { "bge-small-en-v1.5", "gguf:bge-small-en-v1.5/bge-small-en-v1.5-q8_0.gguf", "cpu" }, { "bge-small-en-v1.5", "gguf:bge-small-en-v1.5/bge-small-en-v1.5-q8_0.gguf", "vulkan" },
         { "nomic-embed-text-v1.5", "gguf:nomic-embed-text-v1.5/nomic-embed-text-v1.5.Q8_0.gguf", "cpu" },
@@ -52,20 +54,9 @@ public class ReferenceTests
     /// <summary>8-bit weights: the reference is the unquantized model, so tolerances are wider.</summary>
     private static bool Quantized(string format) => format.Contains("q8_0", StringComparison.OrdinalIgnoreCase);
 
-    private static readonly Dictionary<(string, string), ITextEmbedder> s_embedders = [];
-    private static readonly Dictionary<(string, string), TextRerankerClient> s_rerankers = [];
-
     internal static ITextEmbedder LoadEmbedder(string path, string device)
     {
-        lock (s_embedders)
-        {
-            if (!s_embedders.TryGetValue((path, device), out var m))
-            {
-                s_embedders[(path, device)] = m = TestHost.Load<ITextEmbedder>(path, Env.Device(device), maxBatchTokens: 2048).Client;
-            }
-
-            return m;
-        }
+        return LoadedModels.Get("embedder/" + path, Env.Device(device), () => TestHost.Load<ITextEmbedder>(path, Env.Device(device), maxBatchTokens: 2048)).Client;
     }
 
     [Theory, MemberData(nameof(Embedders))]
@@ -137,14 +128,7 @@ public class ReferenceTests
         var reference = Env.Reference(model);
         string query = reference.GetProperty("query").GetString()!;
         var docs = reference.GetProperty("documents").EnumerateArray().Select(t => t.GetString()!).ToList();
-        TextRerankerClient r;
-        lock (s_rerankers)
-        {
-            if (!s_rerankers.TryGetValue((path, device), out r!))
-            {
-                s_rerankers[(path, device)] = r = (TextRerankerClient)TestHost.Load<ITextReranker>(path, dev, maxBatchTokens: 2048).Client;
-            }
-        }
+        var r = (TextRerankerClient)LoadedModels.Get("reranker/" + path, dev, () => TestHost.Load<ITextReranker>(path, dev, maxBatchTokens: 2048)).Client;
 
         var refTokens = reference.GetProperty("tokens").EnumerateArray().Select(Env.Ints).ToList();
         int tokenMismatches = docs.Select((d, i) => r.Encode(query, d).Tokens.SequenceEqual(refTokens[i]) ? 0 : 1).Sum();

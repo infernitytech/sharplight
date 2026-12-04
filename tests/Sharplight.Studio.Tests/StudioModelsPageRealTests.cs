@@ -105,7 +105,7 @@ public sealed class StudioModelsPageRealTests
         Assert.NotEmpty(page.Resident.Devices);
         Assert.Contains(page.Resident.Devices, device => device.ModelBytes > 0);
         Assert.All(runtime.LoadedModels, model => Assert.True(model.ResidentBytes > 0));
-        Assert.Contains("MiB kept free", page.Resident.PolicyText, StringComparison.Ordinal);
+        Assert.Contains("kept free", page.Resident.PolicyText, StringComparison.Ordinal);
 
         var chatModel = page.Resident.Models.Single(model => model.Model.Kind == ModelKinds.TextGeneration);
         await page.Resident.UnloadCommand.ExecuteAsync(chatModel);

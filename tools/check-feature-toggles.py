@@ -24,6 +24,7 @@ ALLOWED = {
     "src/Sharplight.Hub/HubClientOptions.cs",  # credentials / endpoint
     "src/Sharplight.Hub/ModelStore.cs",  # model folder
     "src/Sharplight.Import.HuggingFace/OmniVoiceHfMapping.cs",  # Hugging Face cache folders
+    "src/Sharplight.Metal/MetalToolchain.cs",  # Apple's DEVELOPER_DIR (Xcode location), only checked for being set (#1235)
     "src/Sharplight.Native/NativeHeapPolicy.cs",  # glibc's own malloc settings (MALLOC_*_THRESHOLD_, GLIBC_TUNABLES)
 }
 

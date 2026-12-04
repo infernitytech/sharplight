@@ -98,7 +98,8 @@ public sealed class MistralLarge4ImportTests
 
     private static void CheckAgainstGguf(string dir, string gguf, bool blockFp8)
     {
-        var hf = HuggingFaceImporter.Open(dir);
+        // the GGUF keeps the checkpoint's 16-bit head; compare it unquantized (#1314)
+        var hf = HuggingFaceImporter.Open(dir, new HuggingFaceImportOptions { QuantizeOutputHead = false });
         using var _hf = new Owned(hf);
         var gg = GgufImporter.Open(gguf);
         using var _gg = new Owned(gg);
@@ -116,7 +117,7 @@ public sealed class MistralLarge4ImportTests
 
         // The text model's weights are the GGUF's, the tower's (vision.*) the mmproj's.
         string mmprojPath = Path.Combine(Path.GetDirectoryName(gguf)!, "mmproj-" + Path.GetFileName(gguf));
-        Assert.True(File.Exists(mmprojPath), $"{mmprojPath} not present (tools/mk_tiny_mistral_large4_hf.py)");
+        Assert.SkipUnless(File.Exists(mmprojPath), $"{mmprojPath} not present (tools/mk_tiny_mistral_large4_hf.py)");
         var mmproj = GgufImporter.Open(mmprojPath);
         using var _mm = new Owned(mmproj);
         Assert.Equal(gg.Weights.Keys.Concat(mmproj.Weights.Keys).Order(), hf.Weights.Keys.Order());

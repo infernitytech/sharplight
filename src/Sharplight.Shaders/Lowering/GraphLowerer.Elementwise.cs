@@ -133,7 +133,8 @@ internal sealed partial class GraphLowerer
             EmitRowNormKernel($"{prefix}fused[{label}]+{normTail.Op.Name}", [.. normHead is null ? [] : new[] { normHead }, .. group, normTail], shape,
                 shapeValue.Symbol, inputs, preStmts: statements, normExpr: names[normTail.Inputs[0]], pass1Outputs: outs, postStmts: [],
                 pass2Outputs: [(Produce(normTail.Output), "nrm")], weight, normTail.Op.Name == "RmsNorm" ? 0 : 1, normTail.Attributes.Get<float>("eps"), [normTail.Output],
-                head, slotSum is null ? null : ([.. statements.Select(s => s == plainStatement ? slotSumStatement! : s)], slotSum.Serves));
+                head, slotSum is null ? null : ([.. statements.Select(s => s == plainStatement ? slotSumStatement! : s)], slotSum.Serves),
+                Bf16NormInputs(inputIndex, inputs, shape));
             return;
         }
 
@@ -142,7 +143,8 @@ internal sealed partial class GraphLowerer
             TensorRef? weight = normHead.Inputs.Length > 1 ? Ref(normHead.Inputs[1]) : null;
             EmitRowNormKernel($"{normHead.Op.Name}+fused[{label}]", [normHead, .. group], shape, shapeValue.Symbol,
                 inputs, preStmts: [], normExpr: headInput!, pass1Outputs: [], postStmts: statements,
-                pass2Outputs: outs, weight, normHead.Op.Name == "RmsNorm" ? 0 : 1, normHead.Attributes.Get<float>("eps"), [.. outputs]);
+                pass2Outputs: outs, weight, normHead.Op.Name == "RmsNorm" ? 0 : 1, normHead.Attributes.Get<float>("eps"), [.. outputs],
+                bf16Inputs: Bf16NormInputs(inputIndex, inputs, shape));
             return;
         }
 
@@ -183,6 +185,22 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// Rows per workgroup of the fused row norm of <paramref name="rowLength"/>-value rows in the subgroup-row layout
+    /// (<see cref="RowNormKernelSource.SubgroupRows"/>: a 32-lane subgroup per row, no barriers), or 0 for one workgroup per row. Used at
+    /// every row count (so the per-row sums do not change with the batch) where the target compiles CUDA C++ (32-lane subgroups) for rows
+    /// of up to 256 values, a multiple of 32 (of 128 with an E4M3 copy), without q8_1 or FP4 copies (#1215: the per-head gated RmsNorm of a gated
+    /// DeltaNet layer, 128-value rows; <c>SHARPLIGHT_NORM_SUBGROUP_ROWS</c>). An explicit <c>SHARPLIGHT_NORM_THREADS</c> keeps the old layout.
+    /// </summary>
+    private int RowNormSubgroupRows(long rowLength, bool fp8Copy, bool otherCopy)
+    {
+        int rows = DiagnosticSwitches.RowNormSubgroupRows ?? 4;
+        bool fits = rowLength % (fp8Copy ? 128 : 32) == 0 && rowLength <= RowNormKernelSource.MaxSubgroupRowLength && !otherCopy;
+        return rows > 0 && fits && DiagnosticSwitches.RowNormThreads is null && _opt.Has(DeviceFeatures.SubgroupOps) && _compiler.CompilesCuda(_opt.Target)
+            ? Math.Min(rows, 32)
+            : 0;
+    }
+
+    /// <summary>
     /// Threads per workgroup of the fused row norm of <paramref name="rowLength"/>-value rows for steps whose rows fit in one wave
     /// (one workgroup per row, so a decode step leaves most of each SM idle and the row's latency is the launch's time), or 0 for the
     /// <see cref="RowNormThreads"/> workgroups at every step: 1024 threads (four or more values each) for rows of 4096 values and
@@ -200,7 +218,7 @@ internal sealed partial class GraphLowerer
     private void EmitRowNormKernel(string name, IEnumerable<Node> nodes, long[] shape, string? symbol, List<TensorRef> inputs,
         List<string> preStmts, string normExpr, List<(TensorRef Ref, string Expr)> pass1Outputs, List<string> postStmts,
         List<(TensorRef Ref, string Expr)> pass2Outputs, TensorRef? w, int mode, float eps, IReadOnlyList<Value>? pass2Values = null, RowNormHead? head = null,
-        (List<string> PreStatements, Func<Bindings, bool> Serves)? alternative = null)
+        (List<string> PreStatements, Func<Bindings, bool> Serves)? alternative = null, IReadOnlyDictionary<int, long>? bf16Inputs = null)
     {
         pass2Outputs = [.. pass2Outputs];
         int valueOutputs = pass2Outputs.Count;
@@ -210,13 +228,26 @@ internal sealed partial class GraphLowerer
         var fp8Copy = AddFp8CopyOutput(pass2Values, pass2Outputs, valueOutputs, prefill);
         int? fp8Output = fp8Copy?.Index;
         long fp8Group = fp8Copy?.Group ?? 1;
-        var q8Output = fp8Output is null ? AddQ8CopyOutput(pass2Values, pass2Outputs, valueOutputs) : null;
         long prefillRows = NormCopyPrefillMinRows;
         long rowLength = shape[^1];
+        // The wide workgroups take rows of 4096 values and more, the subgroup rows rows of up to 256: never both.
         int wideThreads = RowNormWideThreads(rowLength);
+        long wideMaxRows = Math.Max(_opt.ComputeUnits, 1);
+        // The FP4 rows only above the wide workgroups' steps (decode batches) by default. #1126: a 1024-thread workgroup per row coded its
+        // row's groups on a quarter of its threads (RTX 5090, Qwen3-8B-FP4 at 64 rows: norm 3.3 → 6.9 µs). #1209 codes them on all threads,
+        // four per group (Fp4QuadCoding): the norm's fastest launches stay at 3.6-3.8 µs, but the decode steps gain nothing measurable
+        // over the two quantize_fp4 launches they save (RTX PRO 6000, 16-128 rows within ±1 %; benchmarks.md section 366), so it stays
+        // opt-in (SHARPLIGHT_NORM_FP4_WIDE_MIN_ROWS).
+        long fp4MinRows = wideThreads > 0 ? Math.Max(prefillRows, DiagnosticSwitches.NormFp4WideMinRows ?? wideMaxRows + 1) : prefillRows;
+        bool fp4WideCoding = wideThreads > 0 && fp4MinRows <= wideMaxRows;
+        int? fp4Output = fp8Output is null ? AddFp4CopyOutput(pass2Values, pass2Outputs, valueOutputs, prefill, fp4MinRows) : null;
+        var q8Output = fp8Output is null && fp4Output is null ? AddQ8CopyOutput(pass2Values, pass2Outputs, valueOutputs) : null;
+        int subgroupRows = RowNormSubgroupRows(rowLength, fp8Output is not null, q8Output is not null || fp4Output is not null);
+        int normalThreads = subgroupRows > 0 ? 32 * subgroupRows : RowNormThreadsFor(rowLength);
         RowNormKernelSource Source(IReadOnlyDictionary<int, string> pass2Guards, int threads, List<string> statements) => new()
         {
             Threads = threads,
+            SubgroupRows = threads == normalThreads ? subgroupRows : 0,
             Shape = shape,
             Inputs = inputs,
             PreStatements = statements,
@@ -228,6 +259,9 @@ internal sealed partial class GraphLowerer
             Fp8Output = fp8Output is { } index ? (index, prefillRows * fp8Group, fp8Group) : null,
             Fp8DenseScaleCapacity = fp8Output is { } dense ? DenseScaleCapacityOf(pass2Outputs[dense].Ref) : 0,
             Q8Output = q8Output,
+            Bf16Inputs = bf16Inputs ?? new Dictionary<int, long>(),
+            Fp4Output = fp4Output is { } fp4Index ? (fp4Index, fp4MinRows) : null,
+            Fp4QuadCoding = fp4WideCoding && threads == wideThreads,
             HasWeight = w is not null,
             Mode = mode,
             Epsilon = eps,
@@ -242,16 +276,15 @@ internal sealed partial class GraphLowerer
         long rowsPerSymbol = ElementwiseCodegen.Pitches(shape)[0] / rowLength;
         KernelArg rows = symbol is null ? new UIntArg((uint)(ElementwiseCodegen.ElementCount(shape) / rowLength)) : new SymbolArg(symbol, rowsPerSymbol);
         Func<Bindings, long> rowCount = b => (symbol is null ? shape[0] : b[symbol]) * rowsPerSymbol;
-        Func<Bindings, Grid> grid = b => new Grid((uint)rowCount(b));
+        Func<Bindings, Grid> grid = b => new Grid((uint)((rowCount(b) + Math.Max(subgroupRows, 1) - 1) / Math.Max(subgroupRows, 1)));
         // Steps whose rows fit in one wave of workgroups (decode batches) take the wide workgroups, larger steps the 256-thread ones.
-        long wideMaxRows = Math.Max(_opt.ComputeUnits, 1);
         Func<Bindings, bool> wide = b => wideThreads > 0 && rowCount(b) <= wideMaxRows;
         List<KernelVariant> Variants(IReadOnlyDictionary<int, string> pass2Guards, Func<Bindings, bool> when)
             => alternative is not { } alt ? VariantsOf(pass2Guards, when, preStmts)
                 : [.. VariantsOf(pass2Guards, b => when(b) && alt.Serves(b), alt.PreStatements), .. VariantsOf(pass2Guards, b => when(b) && !alt.Serves(b), preStmts)];
         List<KernelVariant> VariantsOf(IReadOnlyDictionary<int, string> pass2Guards, Func<Bindings, bool> when, List<string> statements)
         {
-            var normal = _compiler.Compile("elementwise.slang", Source(pass2Guards, RowNormThreadsFor(rowLength), statements).Build(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
+            var normal = _compiler.Compile("elementwise.slang", Source(pass2Guards, normalThreads, statements).Build(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
             if (wideThreads == 0)
             {
                 return [new KernelVariant(when, normal, grid)];
@@ -261,6 +294,8 @@ internal sealed partial class GraphLowerer
             return [new KernelVariant(b => when(b) && wide(b), wideKernel, grid), new KernelVariant(b => when(b) && !wide(b), normal, grid)];
         }
 
+        // The first step a norm-written copy serves: the FP4 rows start above the wide workgroups' steps.
+        long CopyMinRows(Value v) => _fp4Copies.TryGetValue(v, out var fp4) ? fp4.MinRows : prefillRows;
         var variants = Variants(guards, _ => true);
         if (prefill.Count > 0)
         {
@@ -274,15 +309,16 @@ internal sealed partial class GraphLowerer
                 {
                     // p.rows counts norm rows: a reader row of grouped copies holds `group` of them (_copyRowGroups).
                     long group = _copyRowGroups.GetValueOrDefault(pass2Values[i], 1);
+                    long from = CopyMinRows(pass2Values[i]);
                     skipGuards[i] = _prefillCopyMaxRows.TryGetValue(pass2Values[i], out long upTo)
-                        ? $"(p.rows < {prefillRows * group}u || p.rows > {upTo * group}u)"
-                        : $"p.rows < {prefillRows * group}u";
+                        ? $"(p.rows < {from * group}u || p.rows > {upTo * group}u)"
+                        : $"p.rows < {from * group}u";
                 }
             }
 
             bool skip = false;
             var values = prefill.ToArray();
-            _deferredCopyChecks.Add(() => skip = values.All(v => ReadersUseCopy(v, prefillRows, _prefillCopyMaxRows.GetValueOrDefault(v, long.MaxValue))));
+            _deferredCopyChecks.Add(() => skip = values.All(v => ReadersUseCopy(v, CopyMinRows(v), _prefillCopyMaxRows.GetValueOrDefault(v, long.MaxValue))));
             variants = [.. Variants(guards, _ => !skip), .. Variants(skipGuards, _ => skip)];
         }
 

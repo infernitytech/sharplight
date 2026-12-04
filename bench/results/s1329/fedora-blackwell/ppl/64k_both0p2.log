@@ -1,0 +1,35 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+sequence 0: 1023 tokens, mean NLL 1.66913, PPL 5.3076
+sequence 1: 1023 tokens, mean NLL 2.01441, PPL 7.4963
+sequence 2: 1023 tokens, mean NLL 1.93267, PPL 6.9080
+sequence 3: 1023 tokens, mean NLL 1.85003, PPL 6.3600
+sequence 4: 1023 tokens, mean NLL 1.82307, PPL 6.1908
+sequence 5: 1023 tokens, mean NLL 0.98709, PPL 2.6834
+sequence 6: 1023 tokens, mean NLL 1.33368, PPL 3.7950
+sequence 7: 1023 tokens, mean NLL 1.65170, PPL 5.2158
+sequence 8: 1023 tokens, mean NLL 2.12423, PPL 8.3664
+sequence 9: 1023 tokens, mean NLL 1.84789, PPL 6.3464
+sequence 10: 1023 tokens, mean NLL 1.79895, PPL 6.0433
+sequence 11: 1023 tokens, mean NLL 2.26031, PPL 9.5861
+sequence 12: 1023 tokens, mean NLL 1.89929, PPL 6.6811
+sequence 13: 1023 tokens, mean NLL 1.92804, PPL 6.8760
+sequence 14: 1023 tokens, mean NLL 1.89092, PPL 6.6254
+sequence 15: 1023 tokens, mean NLL 2.44372, PPL 11.5158
+sequence 16: 1023 tokens, mean NLL 1.97851, PPL 7.2320
+sequence 17: 1023 tokens, mean NLL 2.10156, PPL 8.1789
+sequence 18: 1023 tokens, mean NLL 1.73402, PPL 5.6634
+sequence 19: 1023 tokens, mean NLL 1.25928, PPL 3.5229
+sequence 20: 1023 tokens, mean NLL 1.91555, PPL 6.7907
+sequence 21: 1023 tokens, mean NLL 1.91291, PPL 6.7728
+sequence 22: 1023 tokens, mean NLL 1.96707, PPL 7.1497
+sequence 23: 1023 tokens, mean NLL 1.88679, PPL 6.5982
+sequence 24: 1023 tokens, mean NLL 2.08567, PPL 8.0499
+sequence 25: 1023 tokens, mean NLL 1.74750, PPL 5.7402
+sequence 26: 1023 tokens, mean NLL 2.38053, PPL 10.8106
+sequence 27: 1023 tokens, mean NLL 2.20219, PPL 9.0448
+sequence 28: 1023 tokens, mean NLL 1.90925, PPL 6.7480
+sequence 29: 1023 tokens, mean NLL 1.74000, PPL 5.6973
+sequence 30: 1023 tokens, mean NLL 1.53983, PPL 4.6638
+sequence 31: 1023 tokens, mean NLL 1.37028, PPL 3.9365
+32 sequences of 2048 tokens (65536 tokens of text), steps of 2048 rows: 32736 predictions, mean NLL 1.84956, PPL 6.3571
+argmax hash 18ba25307b357293

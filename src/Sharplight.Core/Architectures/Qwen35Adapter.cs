@@ -1,5 +1,6 @@
 using Sharplight.Graph;
 using Sharplight.Models;
+using Sharplight.Scoring;
 using Sharplight.Tensors;
 using Sharplight.Vision;
 
@@ -13,7 +14,8 @@ namespace Sharplight.Architectures;
 /// <see cref="WellKnown.DraftGraph"/> (<see cref="MtpDraftHead"/>, hidden states after the final norm, chained after
 /// <c>mtp.output_norm</c>), each a gated-attention layer with its own KV cache; with hyper-connections the head reads the trunk's
 /// residual streams and mixes its own (<see cref="MtpDraftHead.BuildHyperConnected"/>). With a span scoring head (<c>span_head.type</c>, e.g. Cloudflare
-/// Clef) the trunk also forms the stateful <see cref="WellKnown.ScoreSpansGraph"/> (<see cref="SpanScoring"/>).
+/// Clef) the trunk also forms the stateful <see cref="WellKnown.ScoreSpansGraph"/> (<see cref="SpanScoring"/>), and with a vision tower the
+/// <see cref="WellKnown.ScoreSpansMultimodalGraph"/> that takes image rows.
 /// </summary>
 /// <remarks>
 /// Canonical description consumed (importers translate their formats into exactly this):
@@ -360,7 +362,13 @@ internal sealed class Qwen35Adapter : IModelAdapter
         if (SpanScoring.IsPresent(src))
         {
             graphs[WellKnown.ScoreSpansGraph] = BuildTrunk(WellKnown.ScoreSpansGraph, embeddingsInput: false, scoreSpans: true);
+            if (vision is not null)
+            {
+                // Clef with its vision tower: image rows in the scored prompt (#1204).
+                graphs[WellKnown.ScoreSpansMultimodalGraph] = BuildTrunk(WellKnown.ScoreSpansMultimodalGraph, embeddingsInput: true, mixed: true, scoreSpans: true);
+            }
             props[WellKnown.SpanHeadType] = SpanScoring.HeadType(src);
+            DecisionCalibration.CopyToProperties(src.Metadata, props);
         }
 
         if (vision is not null)

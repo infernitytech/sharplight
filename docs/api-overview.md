@@ -39,8 +39,7 @@ they need no extra `using`):
 | | `AddTaskClientFactory<TFactory>()`, `AddTaskClientFactory(factory)`, `AddTaskClientDelegate<TClient>(kind, create, canCreate)` | one task implementation (for architecture packages): a factory type, a factory instance, or delegates |
 | | `AddExecutionProvider<T>()` (also with a `Func<IServiceProvider, T>` factory) | one execution provider (for provider packages) |
 | | `AddTaskClient<TClient>(o => ...)`, `AddTextGenerator`, `AddSpeechRecognizer`, `AddSpeechSynthesizer`, `AddImageClassifier`, `AddImageEmbedder`, `AddObjectDetector`, `AddDepthEstimator`, `AddPromptableSegmenter`, `AddSemanticSegmenter`, `AddTextRecognizer`, `AddImageUpscaler`, `AddImageGenerator`, `AddVideoGenerator`, `AddVideoEnhancer`, `AddAudioCodec`, `AddVoiceActivityDetector`, `AddAudioEmbedder`, `AddAudioSeparator`, `AddAudioGenerator`, `AddMusicGenerator`, `AddTextEmbedder`, `AddTextReranker`, `AddMultiVectorEmbedder`, `AddSparseEmbedder`, `AddTextClassifier`, `AddZeroShotTextClassifier`, `AddTokenClassifier`, `AddEntityExtractor` (one form each: `(Action<TaskLoadOptions>? configure = null, object? serviceKey = null)`) | a task client for one configured model; settings that need other services go through the options builder of `TaskLoadOptions.NameFor<TClient>(serviceKey)` (below) |
-| `Sharplight.Core` (`Sharplight.Architectures`) | `AddSharplightArchitectures()` | the built-in adapters (incl. image encoders, image-text, DETR/RT-DETR, depth, latent diffusion), Qwen-VL prompt assembly, OuteTTS (composite adapter + speech-synthesis factory, WavTokenizer as its vocoder), the drafter architectures |
-| `Sharplight.Architectures.VideoEnhancement` | `AddVideoEnhancementArchitectures()` | SeedVR2 (adapter and `IVideoEnhancer` factory) |
+| `Sharplight.Core` (`Sharplight.Architectures`) | `AddSharplightArchitectures()` | the built-in adapters (incl. image encoders, image-text, DETR/RT-DETR, depth, latent diffusion, SeedVR2 video enhancement with its `IVideoEnhancer` factory), Qwen-VL prompt assembly, OuteTTS (composite adapter + speech-synthesis factory, WavTokenizer as its vocoder), the drafter architectures |
 | `Sharplight.Import.Gguf` / `.HuggingFace` / `.Onnx` | `AddGgufImporter()`, `AddHuggingFaceImporter(o => ...)`, `AddOnnxImporter()` | the format (ONNX also its graph adapter and `OnnxImageDecoder` as the `IImageDecoder` that `AddCpuProvider()` hands to the CPU provider for the IR `ImageDecode` op) |
 | `Sharplight.Import.WhisperCpp` | `AddWhisperCppImporter()` | whisper.cpp `ggml` model files |
 | `Sharplight.Import.Kokoro` | `AddKokoroImporter()` | Kokoro-82M checkpoint folders (`config.json`, `.pth` with weight normalization, `voices/*.pt`, `lexicon/*.json`) |
@@ -60,7 +59,7 @@ they need no extra `using`):
 | `Sharplight.Core` | `AddSharplightStorage()`, `AddSharplightStorage(layout)` | the `StorageLayout` (portable, system or custom location of configuration, data, models, caches and logs; [storage.md](storage.md)) |
 | `Sharplight` | `AddSharplightImporters()` | the importers of every format the package ships (GGUF, Hugging Face with the PyTorch checkpoint importers, ONNX, whisper.cpp, diffusers, the TTS / audio formats, Silero VAD, Ultralytics, SeedVR2, `.slm`); importers only |
 | `Sharplight` | `AddSharplightProviders()` | Metal, Vulkan, CPU (in that order) |
-| `Sharplight` | `AddSharplight(o => ...)` | all of the above: `AddSharplightStorage()`, `AddSharplightImporters()`, `AddSharplightArchitectures()`, `AddVideoEnhancementArchitectures()`, the Metal / Vulkan / CPU providers, `AddSharplightTasks()`, `AddSharplightAudio()`, `AddSharplightVideo()`. `SharplightOptions` turns parts off (`Metal`, `Vulkan`, `Audio`, `Video`, `VideoEnhancement`; all on by default). CUDA: reference `Sharplight.Cuda` and call `AddCudaProvider()` |
+| `Sharplight` | `AddSharplight(o => ...)` | all of the above: `AddSharplightStorage()`, `AddSharplightImporters()`, `AddSharplightArchitectures()`, the Metal / Vulkan / CPU providers, `AddSharplightTasks()`, `AddSharplightAudio()`, `AddSharplightVideo()`. `SharplightOptions` turns parts off (`Metal`, `Vulkan`, `Audio`, `Video`; all on by default). CUDA: reference `Sharplight.Cuda` and call `AddCudaProvider()` |
 | `Sharplight.Extensions.AI` | `AddSharplightChatClient(o => ...)` (`LlmLoadOptions` named `TaskLoadOptions.NameFor<IChatClient>(key)`), `AddSharplightEmbeddingGenerator(o => ...)`, `AddSharplightSpeechToTextClient()`, ... | Microsoft.Extensions.AI adapters |
 | `Sharplight.Distributed` | `AddSharplightRemoteSegments(o => ...)` | the `RemoteDevicePool` (segment workers as devices, reconnected after a failure) and `RemoteSegmentOptions` (transport and TLS, heartbeats, timeouts, weight verification); the remote provider stays out of the execution provider catalog |
 | `Sharplight.Hosting` | `AddSharplightHosting(o => ...)`, `AddSharplightHosting("hosting.json")` | the `IModelHostManager` and its `ModelHost`, the `DeviceInventory`, the placement policy, the chat / embedding / reranker / task loader factories and the startup loader ([hosting.md](hosting.md)) |
@@ -179,7 +178,7 @@ leak when instances are created repeatedly), so only the options of the provider
 
 | before (0.5) | after (0.6) |
 |---|---|
-| `services.AddSharplightModelFormats()` (importers, architectures and video enhancement) | `services.AddSharplightImporters().AddSharplightArchitectures().AddVideoEnhancementArchitectures()` (`AddSharplight()` calls all three) |
+| `services.AddSharplightModelFormats()` (importers, architectures and video enhancement) | `services.AddSharplightImporters().AddSharplightArchitectures()` (`AddSharplight()` calls both; SeedVR2 is a built-in architecture since #1338) |
 | `services.AddBuiltinArchitectures()` | `services.AddSharplightArchitectures()` |
 | `services.AddWavAudio()` | `services.AddWavAudioCodecs()` (`AddSharplightTasks()` calls it) |
 | `services.AddVideoEncoders()` | `services.AddVideoCodecCatalogs()` (`AddSharplightTasks()` calls it) |
@@ -349,7 +348,11 @@ Task clients are safe to call from a UI thread, and implementations (built-in or
   and the built-in clients pass the request's token. The request's token is detached once the compilation returns, so the compiled graph a client
   caches is not tied to it; a cancelled compile caches nothing and the next request compiles again.
   A cancel during a cold load's kernel compiles takes effect at the next kernel (CUDA, Qwen3-0.6B, no compilation cache: ~0.1 s after the
-  cancel; before #647 the load waited ~14 s for the queued compiles of its state-reset kernels).
+  cancel; before #647 the load waited ~14 s for the queued compiles of its state-reset kernels). Measured with
+  `LoadProgressRealTests.CancelDuringKernelCompile_EndsTheLoadPromptly` (#694; RTX 4090, Qwen3-0.6B Q8_0, `SHARPLIGHT_COMPILATION_CACHE=off`,
+  driver caches off, 3 runs each): cancelled at the first kernel compile, the load ends 48-103 ms later on NVIDIA Vulkan and 45-55 ms on CUDA;
+  cancelled half-way through the pipeline / module creation (52 of 104 Vulkan, 49 of 97 CUDA), 28-37 ms on Vulkan and 39-41 ms on CUDA.
+  Metal: `SHARPLIGHT_TEST_PROVIDER=metal` runs the same test on the Apple GPU (not yet measured, #1323).
 - `TaskModel.LoadAsync` loads on a background thread; the synchronous `TaskModel.Load` and `CreateTokenizer`/`CompileComponent` block
   and belong on a worker, never on a UI thread. Synchronous serving calls (`ModelService.Submit`, which builds and tokenizes the
   prompt) likewise.
@@ -793,9 +796,9 @@ TimeSeriesForecast sales = joint.Targets[0];
 
 Video restoration and super-resolution models are of kind `video-enhancement` with the client `IVideoEnhancer`: the frames of a clip
 (or one image) in, restored and usually enlarged frames out, one per input frame. The kind and its types are model-agnostic and live in
-Core (`Sharplight.VideoEnhancement`); implementations come from architecture packages. SeedVR2 (3B and 7B, one-step restoration DiT with a
-causal video VAE) is the first: `Sharplight.Import.SeedVr` reads its checkpoints, `Sharplight.Architectures.VideoEnhancement` builds the graphs and
-registers the client (`services.AddSeedVrImporter().AddVideoEnhancementArchitectures()`; `AddSharplight()` includes both).
+Core (`Sharplight.VideoEnhancement`); implementations are architectures. SeedVR2 (3B and 7B, one-step restoration DiT with a
+causal video VAE) is the first: `Sharplight.Import.SeedVr` reads its checkpoints, Core's `Sharplight.Architectures` builds the graphs and
+registers the client (`services.AddSeedVrImporter().AddSharplightArchitectures()`; `AddSharplight()` includes both).
 
 ```csharp
 var services = new ServiceCollection()
@@ -1180,6 +1183,19 @@ A saved voice's name then works as `voice` of `/v1/audio/speech` and `audio.voic
 that name, the library's voice of its `VoiceArchitecture` is passed as `SpeechVoice.FromProfile`; a chat model's own voice (MiniCPM-o 4.5) lists the
 library's `minicpmo-token2wav` voices among its voices and streams them from the library's file (`ChatModelOptions.VoiceLibrary`, set by hosting).
 
+Multi-tenant hosts (#1206) give each request a library of its own with `SharplightRequestContext.VoiceLibrary` (from their `IModelEndpointResolver`): the three
+routes, `/v1/audio/speech` and chat `audio.voice` then use only that library, so a tenant cannot list, use or delete another's voices. A library can be bounded
+(`VoiceLibrary.MaxVoices`, `MaxBytes`; `Save` throws `VoiceLibraryFullException`, a voice of the same name is replaced and does not count twice): `POST` checks
+the bounds before the model pass and again at the save, and answers 409 `voice_library_full`. Chat models with their own voice (MiniCPM-o 4.5, #1222) take
+part too: `IChatSpeechOutput.CreateVoiceAsync` / `GetVoicesAsync` / `BeginAnswerAsync` take the caller's `VoiceLibrary` per call (null: the model's,
+`ChatModelOptions.VoiceLibrary`), so a voice is saved in the request's library and chat `audio.voice` finds saved names there only. token2wav keeps no
+saved voice in its voice table: each answer reads the voice's prompt cache from its library (the small parts once per answer, the estimator's caches streamed
+from the file), so two libraries' voices of the same name neither collide nor leak. With saved voices off (`SavedVoicesDisabled`) the own voice speaks its built-in voices only. Usage is reported as `audio.voices`
+(`SharplightApiNames.AudioVoices`, all three routes); a creation carries the recording as input audio once the model has taken the voice.
+`SharplightRequestContext.SavedVoicesDisabled` (#1225) turns saved voices off for a request: the three routes are 404 and `/v1/audio/speech` / chat
+`audio.voice` resolve no saved names, also not from the application's library (`VoiceLibrary = null` alone falls back to it). A chat model's own voice
+(MiniCPM-o 4.5) still speaks the voices of its model library.
+
 ### Spoken conversation over HTTP
 
 `/v1/audio/conversation` (#876) serves `speech-to-speech` models (`ISpeechConversation`, Moshi): registered ones
@@ -1236,7 +1252,8 @@ markup and code blocks are not spoken (`SpeakableText`).
 - The model's own voice (#1058): a chat model with `ModelServiceOptions.SpeechOutput` (an `IChatSpeechOutput`) speaks itself when the request names no
   `audio.model`. That covers MiniCPM-o 4.5: hosting sets it when `tts/MiniCPM-o-4_5-tts-*.gguf` and `token2wav-gguf/` lie beside the text GGUF (the Hub
   repo's layout, `IModelImporter.FindPairedModels`, roles `AuxiliaryRoles.SpeechGenerator` / `SpeechDecoder`). Both models load on the first spoken answer,
-  on the chat model's first device, and are not counted in its footprint. `audio.voice` picks one of token2wav's prompt caches (`default`; an unknown voice
+  on the chat model's first device (its fallback device when that has no room left by then). Their memory is part of the model's requirement on that
+  device (#1187, `LlmChatModelLoader.EstimateOwnVoiceFootprint`); `ChatModelOptions.OwnVoice = false` (hosting `ownVoice`) turns them off. `audio.voice` picks one of token2wav's prompt caches (`default`; an unknown voice
   is a 400 naming the voices). In code: `var answer = await service.Options.SpeechOutput!.BeginAnswerAsync(voice)`, then submit
   `request with { Speech = answer }` (n = 1). The prompt is rendered with `use_tts_template` (it ends in `<|tts_bos|>`, thinking off) and stops at
   `<|tts_eos|>`. The engine keeps the final hidden states of the answer tokens (`GenerationRequest.HiddenStates`, a per-request sink). The TTS model
@@ -1521,7 +1538,12 @@ question; request order, yes/no as [false, true] unless the criteria describe "t
 compact JSON with sorted keys (`json.dumps(sort_keys=True, separators=(',', ':'), ensure_ascii=False)`). `DecideAsync` scores the prompts and
 returns a `DecisionAnswer` per question: the softmax over its options (`Probabilities`, model order), `Choice` and `Confidence` ((p_max - 1/n) /
 (1 - 1/n); Decision 2.0: the normalized entropy), `Score` (Σ level · p), `Legend` and `Confidence` (1 - mean distance to the mode / that of a
-uniform distribution; Decision 2.0: entropy), or `ProbabilityTrue`. The probabilities are not calibrated (temperature 1, no score biases).
+uniform distribution; Decision 2.0: entropy), or `ProbabilityTrue`. The probabilities are calibrated as llama.cpp's `/v1/systemone` does
+(#1203, `ISpanScorer.DecisionCalibration`, passed to `DecisionPrompts.Answer(format, question, options, scores, calibration)`): a score
+question with n levels first gets the model's score bias for n levels added to its scores (Decision 2.0's `score_bias.json`, GGUF
+`<arch>.decision.score_bias.<n>.<level>`), then every question's scores are divided by its temperature (GGUF `<arch>.decision.temperature.<kind>`
+or `<kind>.<bucket>`, buckets of the option count `2`, `3_5`, `6_10`, `11`; default 1) before the softmax. Models without them answer
+uncalibrated (`DecisionCalibration.None`).
 
 ```csharp
 var result = await scorer.DecideAsync(new DecisionRequest("Customer message: I was charged twice.", [
@@ -1537,9 +1559,18 @@ Over HTTP (Sharplight.AspNetCore `DecisionApi`) the same request is llama.cpp's 
 "choice", "probabilities", "confidence"} | {"type", "score", "legend", "probabilities", "confidence"} | {"type", "noul"}}, "usage": {"input_tokens",
 "output_tokens": 0}}`, answers in request order. Errors: 400 for an invalid request (llama.cpp's rules, `param` `state`, `questions` or
 `questions.<id>`; Decision 2.0 also wants text / object / array payloads), 501 for a model that is not a decision model (no known prompt format,
-or a host model of another kind) and for `files` / `images` (no media yet). Served for the same models as `/v1/score/spans`;
+or a host model of another kind), for images to a model that takes none and for `audio` / `videos`. Images (#1204) come as llama.cpp takes them:
+`"images"` (alias `"files"`) is an array of data URLs, at most 8 in all (`DecisionPrompts.MaxImages`; 400 for more, for an entry that is not a
+data URL or an image that does not decode, `SpanScoringApiOptions.MaxImagePixels` bounds the decoded size). Only Clef loaded with its vision
+tower takes them (`ISpanScorer.SupportsImages`: Clef-Flash's HF checkpoint keeps `model.visual.*`, a GGUF needs its mmproj as the `mmproj`
+auxiliary file); in C# they are `DecisionRequest.Images` (`RgbImage`s). The Clef prompt puts one `<|vision_start|><|image_pad|><|vision_end|>`
+per image and a newline after `STATE:\n` (a `PromptSegmentRole.Media` segment, encode_record's `_encode_media`); `ISpanScorer.ScoreWithImagesAsync`
+expands each placeholder into the image's rows (M-RoPE positions of the model's image layout) and scores on the model's
+`score_spans_multimodal` graph; image rows count as input tokens. Decision 2.0 takes no images (501). Served for the same models as `/v1/score/spans`;
 `SharplightEndpointOptions.Decisions` switches the route. `GET /v1/models` marks the host's decision models (task kind `span-scoring`, or loaded
-with an `ISpanScorer`) as llama.cpp does: `"architecture": {"input_modalities": ["text"], "output_modalities": ["decisions"]}`.
+with an `ISpanScorer`) as llama.cpp does: `"architecture": {"input_modalities": ["text"], "output_modalities": ["decisions"]}`; a loaded one
+whose scorer takes images (`ISpanScorer.SupportsImages`, Clef with its tower, #1250) lists `"input_modalities": ["text", "image"]` (a model not
+loaded yet is listed as text: whether it has a tower is known only once loaded).
 
 ## 6. Microsoft.Extensions.AI
 
@@ -1693,11 +1724,11 @@ foreach (var set in store?.ArtifactSets ?? [])
   its settings or `CompiledModel.Compile` runs, never in option initializers.
   Where loads are configured (#497, #1081): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full` /
   `reduced`), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserve`, `splitFromLayers`, ...),
-  `audioFeatureExtraction` (`auto` / `host` / `graph`, #819) and the host-wide
+  `audioFeatureExtraction` (`auto` / `host` / `graph`, #819), `ownVoice` (`ChatModelOptions.OwnVoice`, #1187) and the host-wide
   `cpuThreads`; the CLIs' `--matrix-precision`, `--expert-read-depth`,
   `--expert-predict 0|1|2`, `--threads`, `--segment-timing`, `--audio-features` (also `sharplight-transcribe`; `serve --model` keys `precision`,
-  `expert-read-depth`, `expert-predict`, `audio-features`);
-  Studio's load options (*Matrix precision*, *Experts on disk* depth / prediction, *Audio features* for speech recognizers) and *Settings > Engine > CPU threads*.
+  `expert-read-depth`, `expert-predict`, `audio-features`, `own-voice`);
+  Studio's load options (*Matrix precision*, *Experts on disk* depth / prediction, *Audio features* for speech recognizers, *Own voice* for language models) and *Settings > Engine > CPU threads*.
   Other ways in (#494): `--toggle NAME=VALUE` of the `sharplight` CLI and the bench tools (`FeatureToggles.ParseAssignment`), Studio's *Settings > Engine >
   Engine toggles*; segment workers get the coordinator's toggles ([multinode.md](multinode.md#feature-toggles)).
 - No provider assumes a memory topology or size: memory types, staging sizes and blocks adapt to the device, and

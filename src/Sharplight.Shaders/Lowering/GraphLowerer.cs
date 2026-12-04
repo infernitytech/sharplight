@@ -156,7 +156,15 @@ internal sealed partial class GraphLowerer
     // ---- main --------------------------------------------------------------------------------
     private KernelProgram Run()
     {
-        var units = Schedule(FormUnits());
+        var formed = FormUnits();
+        var units = Schedule(formed);
+        if (!ReferenceEquals(units, formed) && PrefersGraphOrder(formed, units))
+        {
+            // Sorting by level would hold far more activations at once (#1273): keep graph order, with the levels Schedule set.
+            units = formed;
+            _graphOrder = true;
+        }
+
         PlanChannelsLastConcats(units);
         PlanConvConcatInputs(units);
         PlanScaledConvInputs(units);
@@ -165,7 +173,7 @@ internal sealed partial class GraphLowerer
         if (_permutedSliceInputs.Count > 0)
         {
             // Concatenations with permuted inputs computed in place copy only their other inputs: schedule them by those (#437).
-            units = Schedule(units, _permutedSliceInputs);
+            units = Schedule(units, _permutedSliceInputs, byLevel: !_graphOrder);
         }
 
         ComputeLiveness(units);
@@ -179,6 +187,8 @@ internal sealed partial class GraphLowerer
         {
             check();
         }
+
+        CheckBf16Planes();
 
         _arena.Bytes = Math.Max(256, _alloc.HighWater);
         var resetLaunches = BuildResetLaunches();
@@ -417,6 +427,10 @@ internal sealed partial class GraphLowerer
             {
                 LowerDualMatMulId(dual.A, dual.B, unit.Gathers ?? [], unit.Fused!, unit.FusedOutputs![0]);
             }
+            else if (dual.A.Op.Name == "CodebookMatMul")
+            {
+                LowerDualCodebookMatMul(dual.A, dual.B, unit.Fused!, unit.FusedOutputs![0]);
+            }
             else
             {
                 LowerDualMatMul(dual.A, dual.B, unit.Fused!, unit.FusedOutputs![0]);
@@ -581,10 +595,29 @@ internal sealed partial class GraphLowerer
         return w.Type == DataType.F8E4M3_B32 && k % 128 == 0 ? WeightRepack.Fp8B32Split : null;
     }
 
+    /// <summary>
+    /// The weight a buffer holds for <paramref name="w"/>: its Q4_0 / Q8_0 form where <see cref="LoweringOptions.SymmetricZeroBlocks"/> applies
+    /// (one derived source per model weight, so every compilation uploads the same), else <paramref name="w"/>. Streamed weights keep the stored
+    /// blocks (they are copied from the mapped file at every execution).
+    /// </summary>
+    private WeightInfo SymmetricBlockWeight(WeightInfo w)
+    {
+        if (!_opt.SymmetricZeroBlocks || !w.SymmetricZero || _opt.Compile.StreamWeights || SymmetricBlockSource.Target(w.Type) is not { } type)
+        {
+            return w;
+        }
+
+        return DerivedWeightCache.Get(w, "symmetric-blocks", () => new WeightInfo
+        {
+            Name = w.Name, Type = type, Shape = w.Shape, Source = new SymmetricBlockSource(w.Source, w.Type), InputOrder = w.InputOrder,
+            Activations = w.Activations,
+        });
+    }
+
     /// <summary>Sets the device-friendly layout of weight buffer <paramref name="wb"/> of <paramref name="v"/> where one applies (aligned quants for wide loads, same byte size).</summary>
     private void ChooseRepack(Value v, BufferDecl wb)
     {
-        var w = v.Weight!;
+        var w = wb.Weight ?? v.Weight!;
         if (!DiagnosticSwitches.NoWeightRepack && w.Type == DataType.Q8_0 && w.Shape.Rank >= 1 && !w.Shape[-1].IsSymbolic && w.Shape[-1].Fixed % 128 == 0)
         {
             wb.Repack = WeightRepack.Q8_0Split;
@@ -593,6 +626,11 @@ internal sealed partial class GraphLowerer
         else if (UseMxfp4Repack(w))
         {
             wb.Repack = WeightRepack.Mxfp4Split;
+            wb.RepackRowElements = w.Shape[-1].Fixed;
+        }
+        else if (NativeFp4PlanarWeight(v))
+        {
+            wb.Repack = w.Type == DataType.NVFP4_GS ? WeightRepack.Nvfp4GsPlanar : WeightRepack.Nvfp4Planar;
             wb.RepackRowElements = w.Shape[-1].Fixed;
         }
         else if (NativeFp8GroupedWeight(v))
@@ -627,7 +665,8 @@ internal sealed partial class GraphLowerer
                 var w = v.Weight!;
                 if (!_weightBuffers.TryGetValue(w, out var wb))
                 {
-                    _weightBuffers[w] = wb = NewBuffer(BufferKind.Weight, w.Name, w.ByteSize, w: w);
+                    var stored = SymmetricBlockWeight(w);
+                    _weightBuffers[w] = wb = NewBuffer(BufferKind.Weight, stored.Name, stored.ByteSize, w: stored);
                     // Streamed and sparse expert compilations keep the stored layout: they copy their weights from the mapped file at every
                     // execution, which page-locked or imported pages allow without the host (repacking would take it, and staging).
                     if (!_opt.Compile.StreamWeights)
@@ -637,6 +676,11 @@ internal sealed partial class GraphLowerer
                 }
 
                 r = Dense(wb, v);
+                if (wb.Weight is { } held && held.Type != w.Type)
+                {
+                    r = r with { Type = held.Type };
+                }
+
                 if (wb.Repack == WeightRepack.Q8_0Split)
                 {
                     r = r with { Type = ShaderTypes.Q8_0R };
@@ -656,6 +700,10 @@ internal sealed partial class GraphLowerer
                 else if (wb.Repack is WeightRepack.Fp8B128Grouped or WeightRepack.Fp8B128GroupedUe8m0)
                 {
                     r = r with { Type = ShaderTypes.F8E4M3_B128G };
+                }
+                else if (wb.Repack is WeightRepack.Nvfp4Planar or WeightRepack.Nvfp4GsPlanar)
+                {
+                    r = r with { Type = wb.Repack == WeightRepack.Nvfp4GsPlanar ? ShaderTypes.NVFP4P_GS : ShaderTypes.NVFP4P };
                 }
                 else if (wb.Repack == WeightRepack.Bf16ToF16)
                 {
@@ -796,6 +844,8 @@ internal sealed partial class GraphLowerer
 
         BufferRange[] written = [.. writes.Select(Range)];
         BufferRange[] read = [.. reads.Select(Range)];
+        Node[] launchNodes = [.. nodes];
+        variants = GuardBf16Writers(launchNodes, variants, written);
         FlushBatchBefore(read, written);
         object? group = _writeGroup;
         if (group is null && written.Length > 0 && _sliceWriteGroups.TryGetValue(written[0].Buffer, out var sliceGroup)
@@ -811,7 +861,7 @@ internal sealed partial class GraphLowerer
             Args = WithGridArgument(args),
             Reads = read,
             Writes = written,
-            Nodes = [.. nodes],
+            Nodes = launchNodes,
             WriteGroup = group,
         });
     }

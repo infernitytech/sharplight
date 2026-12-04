@@ -1,0 +1,18 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 2048 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 10 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+256x8: 59.3 ms; recorded True replayed False record 3.6 submit 0.0 wait 50.2 gpu 54.2
+[run 2] 0+256x8: 53.2 ms; recorded False replayed True record 0.0 submit 2.0 wait 51.0 gpu 51.1
+[run 3] 0+256x8: 51.6 ms; recorded False replayed True record 0.0 submit 0.0 wait 51.4 gpu 51.4
+[run 4] 0+256x8: 53.2 ms; recorded False replayed True record 0.0 submit 0.0 wait 53.1 gpu 53.0
+| 0 | 2048 (8) | 59.3 | 510 / 0 | 52.79 / 53.21, 52.73; mean 53.36 ± 0.53 |  |
+--- profile mixed 0+256x8 (greedy)
+GPU time 527.77 ms
+   206.890 ms  39.2%    360x  min    537.0 us  matmul2 [4096→12288]x2 nvfp4_gs fused[Silu,Mul] fp4 out gemm_fp4_native T=2048,U=8,R=8,empty_runs=0|2,3
+    98.122 ms  18.6%    360x  min    262.6 us  matmul [12288→4096] nvfp4_gs fp4 gemm_fp4_native T=2048,U=8,R=8,empty_runs=0|2,3
+    59.533 ms  11.3%    360x  min    133.2 us  matmul [4096→4096+1024+1024] nvfp4_gs fp4 gemm_fp4_native T=2048,U=8,R=8,empty_runs=0|2,3
+

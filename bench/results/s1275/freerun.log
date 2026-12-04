@@ -1,0 +1,15 @@
+base: GPU min  49.76 ms, profile 43.273 ms per step, SM clock median 2235 MHz, power median 142.48 W
+nodep: GPU min  50.16 ms, profile 43.014 ms per step, SM clock median 2310 MHz, power median 149.01 W
+noconc: GPU min  50.39 ms, profile 43.368 ms per step, SM clock median 2115 MHz, power median 171.44 W
+notma: GPU min  49.97 ms, profile 43.082 ms per step, SM clock median 2010 MHz, power median 200.45 W
+nonarrow: GPU min  49.70 ms, profile 43.545 ms per step, SM clock median 2190 MHz, power median 158.15 W
+base2: GPU min  48.84 ms, profile 43.162 ms per step, SM clock median 1980 MHz, power median 201.96 W
+# the following eight runs: the #1160 merge build (88a807a26) through the same script
+base: GPU min  52.76 ms, profile 45.47 ms per step, SM clock median 1927 MHz, power median 242.82 W
+nodep: GPU min  52.54 ms, profile 45.84 ms per step, SM clock median 1987 MHz, power median 293.74 W
+noconc: GPU min  46.82 ms, profile 46.968 ms per step, SM clock median 1905 MHz, power median 184.96 W
+notma: GPU min  46.51 ms, profile 47.092 ms per step, SM clock median 2295 MHz, power median 217.84 W
+nonarrow: GPU min  46.76 ms, profile 46.808 ms per step, SM clock median 2280 MHz, power median 204.47 W
+base2: GPU min  46.88 ms, profile 47.207 ms per step, SM clock median 2295 MHz, power median 223.76 W
+m1160_a: GPU min  46.77 ms, profile 47.133 ms per step, SM clock median 1980 MHz, power median 183.13 W
+m1160_b: GPU min  46.50 ms, profile 47.011 ms per step, SM clock median 2242 MHz, power median 183.95 W

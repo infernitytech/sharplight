@@ -125,11 +125,15 @@ public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecu
         return Memory(properties.WorkingSetBytes, allocated, host);
     }
 
-    /// <summary>The figures of <see cref="QueryMemory"/> from the working set, this process's GPU allocations and the host's available memory.</summary>
+    /// <summary>
+    /// The figures of <see cref="QueryMemory"/> from the working set, this process's GPU allocations and the host's available memory;
+    /// <see cref="DeviceMemoryInfo.StableAvailable"/> is the working set less the allocations, without the host bound (#1263).
+    /// </summary>
     internal static DeviceMemoryInfo Memory(long workingSet, long allocated, long hostAvailable)
     {
-        long available = Math.Clamp(Math.Min(workingSet - Math.Max(0, allocated), hostAvailable), 0, workingSet);
-        return new DeviceMemoryInfo(workingSet, workingSet, workingSet - available, 0, true);
+        long stable = Math.Clamp(workingSet - Math.Max(0, allocated), 0, workingSet);
+        long available = Math.Clamp(Math.Min(stable, hostAvailable), 0, workingSet);
+        return new DeviceMemoryInfo(workingSet, workingSet, workingSet - available, 0, true) { StableAvailable = stable };
     }
 
     /// <inheritdoc />

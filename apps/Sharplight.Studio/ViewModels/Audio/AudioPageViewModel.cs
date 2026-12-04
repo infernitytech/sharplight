@@ -42,6 +42,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
     {
         InputPlayer = new AudioPlayerViewModel(services);
         ResultPlayer = new AudioPlayerViewModel(services);
+        CodecVoiceParameter.PropertyChanged += (_, _) => UpdateSavedCodecVoiceChosen();
         ApplyMode();
     }
 
@@ -232,6 +233,8 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
             _traitsReadFrom = model;
             _ = RefreshTraitsAsync(model);
         }
+
+        _ = RefreshCodecVoicesAsync(model, null);
     }
 
     /// <inheritdoc/>
@@ -242,6 +245,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
         {
             _traitsReadFrom = model;
             _ = RefreshTraitsAsync(model);
+            _ = RefreshCodecVoicesAsync(model, null);
         }
     }
 
@@ -372,6 +376,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
             _ => AudioMode.None,
         };
         Panel.SetVisible("codebooks", Mode == AudioMode.Codec);
+        Panel.SetVisible("codecvoice", Mode == AudioMode.Codec && IsVoicedCodec);
         Panel.SetVisible("topk", Mode == AudioMode.Tagging);
         Panel.SetVisible("longaudio", Mode == AudioMode.Tagging);
         Panel.SetVisible("overlap", Mode == AudioMode.Separation);
@@ -481,17 +486,18 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
         string lyrics = Lyrics.Trim();
         string negative = NegativePrompt.Trim();
         var candidates = TagCandidates();
+        string? codecVoice = ChosenCodecVoice;
         string name = mode == AudioMode.Music ? (prompt.Length > 60 ? prompt[..60] + "..." : prompt) : Path.GetFileName(AudioPath);
         Panel.Persist();
         Notice = "";
         ClearResult();
-        Queue.Enqueue(name, model.Id, context => RunAsync(model, mode, audio, settings, values, name, prompt, lyrics, negative, candidates, context));
+        Queue.Enqueue(name, model.Id, context => RunAsync(model, mode, audio, settings, values, name, prompt, lyrics, negative, candidates, codecVoice, context));
         OnPropertyChanged(nameof(IsRunning));
         RunCommand.NotifyCanExecuteChanged();
     }
 
     private async Task RunAsync(ILoadedModel model, AudioMode mode, AudioBuffer? audio, AudioSettings settings, Dictionary<string, string> values, string name, string prompt,
-        string lyrics, string negative, List<string> candidates, RunContext context)
+        string lyrics, string negative, List<string> candidates, string? codecVoice, RunContext context)
     {
         var watch = Stopwatch.StartNew();
         RunOutcome outcome = RunOutcome.Completed;
@@ -576,7 +582,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                 context.Report(null, "Encoding");
                 var codes = await lease.Client.EncodeAsync(audio!, settings.Codec, context.CancellationToken).ConfigureAwait(false);
                 context.Report(null, "Decoding");
-                var decoded = await lease.Client.DecodeAsync(codes, context.CancellationToken).ConfigureAwait(false);
+                var decoded = await DecodeInVoiceAsync(lease.Client, codes, codecVoice, context.CancellationToken).ConfigureAwait(false);
                 byte[] stored = Services.Encoder.Encode(decoded);
                 files = new Dictionary<string, byte[]> { [AudioName] = stored };
                 var input = audio!.ConvertTo(lease.Client.SampleRate, 1).Samples.Span;
@@ -591,6 +597,11 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                 }
 
                 metadata["codes"] = $"{codes.Codebooks} codebooks x {codes.Frames} frames";
+                if (codecVoice is not null)
+                {
+                    metadata["voice"] = codecVoice;
+                }
+
                 metadata["bit rate"] = $"{codes.Codebooks * Math.Log2(lease.Client.CodebookSize) * lease.Client.FrameRate / 1000:0.0} kbps";
                 metadata["error"] = $"{10 * Math.Log10(Math.Max(error2, 1e-20) / Math.Max(energy, 1e-20)):0.0} dB relative to the input";
             }
@@ -839,6 +850,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
         ParameterViewModel[] parameters =
         [
             new NumberParameterViewModel("codebooks", "Codebooks", "How many residual quantizer stages to keep: more is a higher bit rate and a closer reconstruction.", 1, 32, 1, 8),
+            new ChoiceParameterViewModel("codecvoice", "Voice", "The voice a codec that speaks in voices decodes in (MiniCPM-o 4.5's token2wav): its own voices and the voices saved from recordings.", [new("", "Default voice")]),
             new NumberParameterViewModel("topk", "Top results", "How many of the candidates are listed (0 for all).", 0, 50, 1, 5),
             new ChoiceParameterViewModel("longaudio", "Long audio", "What the model does with audio longer than its clip (CLAP: 10 s): tag the first clip, average the tags of all clips, or read the whole recording in one pass through the model's feature fusion (fusion models such as clap-htsat-fused; other models use the first clip).", s_longAudioModes),
             new NumberParameterViewModel("overlap", "Overlap", "The share of a segment that the next one repeats; the overlaps are cross-faded.", 0, 0.9, 0.05, 0.25),

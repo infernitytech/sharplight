@@ -42,6 +42,48 @@ The executable is called `sharplight` (46 MB), next to the native libraries (Sla
 `.pdb` files are debug information and need not be shipped. `tools/aot-check/cli.sh [model.gguf [serve arguments]]` publishes it,
 fails on any IL2xxx / IL3xxx warning and starts it; with a model it also runs `--trace` on the CPU, then `serve` (further arguments go
 to it, e.g. `--cpu` or `--provider metal`) with `/health`, `/metrics` and a plain, a streamed and a `json_schema` chat completion.
+The `--trace` step uses `--chat`, so the model needs a chat template: a base model (SmolLM2-135M without `-Instruct`) stops the
+script with "The model has no chat template".
+
+### On a GPU: CUDA and Vulkan, AOT vs JIT (#634; prefill medians of small CUDA prefills: #1316)
+
+RTX 4090 (Ada, driver CUDA 13.3, NVRTC 13.0), Ryzen 9 7950X, .NET 11.0.100, linker gcc (`CPP_LINKER=gcc`, no clang on the host),
+Vulkan pinned to the CUDA device with `SHARPLIGHT_VK_DEVICES=0` (Vulkan lists both GPUs of the host). Qwen3-0.6B Q8_0:
+
+- `tools/aot-check/cli.sh Qwen3-0.6B-Q8_0.gguf --provider cuda` and `... --provider vulkan` pass: `serve` loads on the GPU (CUDA:
+  189 kernels compiled in 15.1 s with a new kernel cache, Vulkan: 137 in 4.4 s), and the plain, streamed and `json_schema` completions
+  (`{"city": "New York"}`), `/health` and `/metrics` answer. No IL2xxx / IL3xxx warning. The first publish with the AVX-512
+  companion took 108 s (the x86-64-v4 ILC run 40 s of it), an incremental one 6 s.
+
+`bench/results/s634/aot_vs_jit.sh` runs `sharplight MODEL --provider P --bench 512` with the AOT publish
+(`-p:PublishAot=true`) and the JIT publish (framework-dependent, same commit), interleaved, first with an empty
+`SHARPLIGHT_COMPILATION_CACHE` (cold) and then twice with the filled one (warm; the two warm runs agree within 1 %, warm2 shown).
+"Compile" is the CLI's `Compiled 'decode' in` time (kernel cache lookup or NVRTC / Slang compile, plus building the
+segments), "wall" the whole process. Prefill is the median of 5 at 512 tokens, decode the median tok/s:
+
+| Model | Provider | Build | Compile cold | Compile warm | Wall warm | Prefill tok/s | Decode tok/s |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Qwen3-0.6B Q8_0 | CUDA | AOT | 12.9 s | 0.58 s | 1.4 s | 84,582 | 790.9 |
+| | | JIT | 13.2 s | 1.07 s | 2.2 s | 78,807 | 785.9 |
+| | Vulkan | AOT | 4.4 s | 0.25 s | 2.0 s | 60,918 | 687.4 |
+| | | JIT | 4.6 s | 0.68 s | 2.8 s | 60,367 | 694.4 |
+| Qwen3-8B Q4_K_M | CUDA | AOT | 17.9 s | 1.55 s | 3.1 s | 14,457 | 166.7 |
+| | | JIT | 18.2 s | 2.15 s | 4.2 s | 14,284 | 166.7 |
+| | Vulkan | AOT | 7.2 s | 0.83 s | 3.5 s | 8,208 | 160.9 |
+| | | JIT | 7.4 s | 1.27 s | 4.4 s | 8,220 | 160.3 |
+
+(Qwen3-8B CUDA cold: the medians of two more cold pairs; the first pair measured 21.7 s AOT and 18.4 s JIT with other agents
+compiling on the host, and the two repeats gave 17.9 / 17.9 s AOT, 18.1 / 18.2 s JIT.)
+
+- **GPU speed is the same.** Decode and prefill run the same kernels (the two builds' kernel caches have the same 189 entries
+  and keys), GPU ms per decode step 1.17 for both warm. The 7 % prefill lead of AOT on Qwen3-0.6B CUDA is not an AOT effect: that
+  prefill takes 6.0 or 6.5 ms per pass, and the median of 5 lands on either. The cold AOT run measured 78,956 tok/s too. With
+  `SHARPLIGHT_BENCH_PREFILL_REPEATS=40` both builds have the same best (85,111 / 85,084 tok/s) and medians of 79,316 (AOT) and
+  81,242 (JIT). `DOTNET_TieredCompilation=0`, `DOTNET_TieredPGO=0`, AVX-512 off in the JIT and GC settings changed nothing.
+- **Cold compiles are the same**: NVRTC and Slang compile the kernels in native code either way (CUDA 13-18 s, Vulkan 4.4-7.4 s).
+- **AOT saves the managed warm-up**: a warm load compiles 0.4-0.6 s faster (graph lowering and segment building run as native code
+  instead of being JIT-compiled first; the graph optimization alone takes 5 ms instead of 20). The whole warm `--bench` process ends
+  0.8-1.1 s sooner (1.4 instead of 2.2 s for Qwen3-0.6B on CUDA).
 
 ## The C API library
 

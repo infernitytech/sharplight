@@ -1,0 +1,9 @@
+# 5ff06f700 <repo>/bench/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight --provider metal --batch 2048 
+[N=512] # loadavg: { 1.05 1.49 0.91 }
+[N=512] prefill 512 tok: best 375 ms = 1363.7 tok/s | decode: best 27.16, median 27.07, mean 27.03 tok/s | GPU ms/step: best 36.62, median 36.67, wall best 36.81 | prefill median of 5: 375.6 ms = 1363.1 tok/s | per run: prefill 1361.5 ± 3.4 tok/s of 5, decode 27.03 ± 0.03 tok/s of 3 (27.03, 27.01, 27.06)
+[N=4096] # loadavg: { 1.30 1.52 0.94 }
+[N=4096] prefill 4096 tok: best 3444 ms = 1189.4 tok/s | decode: best 26.45, median 26.37, mean 26.34 tok/s | GPU ms/step: best 37.61, median 37.68, wall best 37.81 | prefill median of 5: 3453.2 ms = 1186.2 tok/s | per run: prefill 1186.2 ± 2.6 tok/s of 5, decode 26.34 ± 0.03 tok/s of 3 (26.31, 26.35, 26.37)
+[N=16384] # loadavg: { 0.88 1.38 0.92 }
+[N=16384] prefill 16384 tok: best 16246 ms = 1008.5 tok/s | decode: best 24.74, median 24.62, mean 24.58 tok/s | GPU ms/step: best 40.19, median 40.37, wall best 40.42 | prefill median of 5: 16923.4 ms = 968.1 tok/s | per run: prefill 975.2 ± 19.3 tok/s of 5, decode 24.58 ± 0.06 tok/s of 3 (24.63, 24.60, 24.51)
+[N=32768] # loadavg: { 1.34 1.51 1.05 }
+[N=32768] prefill 32768 tok: best 38477 ms = 851.6 tok/s | decode: best 22.87, median 22.75, mean 22.73 tok/s | GPU ms/step: best 43.50, median 43.70, wall best 43.72 | prefill median of 5: 38602.1 ms = 848.9 tok/s | per run: prefill 849.3 ± 1.4 tok/s of 5, decode 22.73 ± 0.02 tok/s of 3 (22.72, 22.72, 22.75)

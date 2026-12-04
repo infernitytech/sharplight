@@ -1,0 +1,44 @@
+xUnit.net v3 In-Process Runner v4.0.3+384aa7f0b4 (64-bit .NET 11.0.0)
+[37m  Discovering: Sharplight.Vulkan.Tests
+[0m[37m  Discovered:  Sharplight.Vulkan.Tests
+[0m[37m  Starting:    Sharplight.Vulkan.Tests
+[0mBENCH delta_gated_norm cuda T=256: state 46.8 us, norm 6.1 us
+GPU time 2.58 ms
+     0.969 ms  37.5%     20x  min     46.8 us  delta_chunk delta_chunk_rows T=256|
+     0.803 ms  31.1%     20x  min     37.4 us  matmul [6144→5120] f8e4m3_b128g fp8 native stream-k gemm_fp8_tma T=256|
+     0.508 ms  19.7%     20x  min     24.3 us  delta_chunk delta_chunk_prep T=256|
+     0.154 ms   5.9%     20x  min      6.1 us  RmsNorm+fused[Silu,Mul] main T=256|
+
+BENCH delta_gated_norm cuda T=512: state 94.0 us, norm 10.1 us
+GPU time 4.11 ms
+     1.934 ms  47.1%     20x  min     94.0 us  delta_chunk delta_chunk_rows T=512|
+     1.210 ms  29.5%     20x  min     59.1 us  matmul [6144→5120] f8e4m3_b128g fp8 gemm_fp8_tma T=512|
+     0.523 ms  12.7%     20x  min     24.5 us  delta_chunk delta_chunk_prep T=512|
+     0.224 ms   5.5%     20x  min     10.0 us  delta_chunk delta_chunk_qk T=512|
+
+BENCH delta_gated_norm cuda T=1024: state 185.9 us, norm 20.2 us
+GPU time 8.22 ms
+     3.789 ms  46.1%     20x  min    185.9 us  delta_chunk delta_chunk_rows T=1024|
+     2.531 ms  30.8%     20x  min    124.7 us  matmul [6144→5120] f8e4m3_b128g fp8 gemm_fp8_tma T=1024|
+     1.116 ms  13.6%     20x  min     53.0 us  delta_chunk delta_chunk_prep T=1024|
+     0.418 ms   5.1%     20x  min     20.2 us  RmsNorm+fused[Silu,Mul] main T=1024|
+
+BENCH delta_gated_norm cuda T=2048: state 360.5 us, norm 40.7 us
+GPU time 15.79 ms
+     7.287 ms  46.2%     20x  min    360.5 us  delta_chunk delta_chunk_rows T=2048|
+     5.249 ms  33.2%     20x  min    259.9 us  matmul [6144→5120] f8e4m3_b128g fp8 gemm_fp8_tma T=2048|
+     1.664 ms  10.5%     20x  min     78.2 us  delta_chunk delta_chunk_prep T=2048|
+     0.877 ms   5.6%     20x  min     40.7 us  RmsNorm+fused[Silu,Mul] main T=2048|
+
+BENCH delta_gated_norm cuda T=4096: state 710.7 us, norm 89.8 us
+GPU time 31.03 ms
+    14.360 ms  46.3%     20x  min    710.7 us  delta_chunk delta_chunk_rows T=4096|
+     9.657 ms  31.1%     20x  min    478.1 us  matmul [6144→5120] f8e4m3_b128g fp8 gemm_fp8_tma T=4096|
+     3.316 ms  10.7%     20x  min    155.7 us  delta_chunk delta_chunk_prep T=4096|
+     1.920 ms   6.2%     20x  min     89.8 us  RmsNorm+fused[Silu,Mul] main T=4096|
+
+Vulkan pipelines: 0 created in 0.0 s wall, 0.0 s summed, longest 0.0 s (); 0 cache seeds of 0 MB in 0.0 s; 0 save steps in 0.0 s
+[37m  Finished:    Sharplight.Vulkan.Tests (ID = '5c83c914bc0629d54c9a7a3d3db4b2297203010d6597abbf09e2ba5b74937ec0')
+[0m[37m=== TEST EXECUTION SUMMARY ===
+[0m[37m   Sharplight.Vulkan.Tests  Total: 1, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 1.144s
+[0m[0m

@@ -4,6 +4,7 @@ using Sharplight.Audio;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Models;
+using Sharplight.Speech;
 using Sharplight.Tasks;
 
 namespace Sharplight.Architectures;
@@ -67,11 +68,13 @@ internal sealed class Qwen25OmniChatSpeech : IChatSpeechOutput, IDisposable
     public SamplingOptions? TalkerSampling { get; init; }
 
     /// <inheritdoc/>
-    public async ValueTask<IReadOnlyList<string>> GetVoicesAsync(CancellationToken cancellationToken = default)
+    /// <remarks>The release's voices (<c>spk_dict.pt</c>); the model takes no voices from recordings, so <paramref name="library"/> is not read.</remarks>
+    public async ValueTask<IReadOnlyList<string>> GetVoicesAsync(VoiceLibrary? library = null, CancellationToken cancellationToken = default)
         => (await LoadAsync(cancellationToken).ConfigureAwait(false)).Decoder.Voices;
 
     /// <inheritdoc/>
-    public ValueTask<ChatSpokenAnswer> BeginAnswerAsync(string? voice = null, CancellationToken cancellationToken = default)
+    /// <remarks>Only the release's voices; <paramref name="library"/> is not read (the model takes no voices from recordings).</remarks>
+    public ValueTask<ChatSpokenAnswer> BeginAnswerAsync(string? voice = null, VoiceLibrary? library = null, CancellationToken cancellationToken = default)
         => BeginAnswerAsync(voice, TalkerSampling, cancellationToken);
 
     /// <summary>Starts a spoken answer with the talker's sampling given per answer (a seeded conversation).</summary>

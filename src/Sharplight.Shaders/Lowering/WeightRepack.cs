@@ -39,9 +39,26 @@ internal enum WeightRepack
     /// <summary>
     /// The <see cref="Fp8B128Grouped"/> layout with power-of-two scales: each row's 128-value block is requantized to the scale
     /// 2^ceil(log2(amax / 448)) (codes rounded to nearest even), so that the scales are exact UE8M0 values for the block-scaled MMA
-    /// (<see cref="Runtime.DeviceFeatures.BlockScaledFp8"/>). Kernels see <see cref="ShaderTypes.F8E4M3_B128G"/>.
+    /// (<see cref="Runtime.DeviceFeatures.BlockScaledFp8"/>). Rows whose blocks share one scale (per-channel / per-tensor checkpoints) keep
+    /// their codes and exact scale instead; the block-scaled GEMM applies the scale's mantissa in its epilogue
+    /// (<see cref="Fp8PowerOfTwoScales.Requantize"/>, #1339). Kernels see <see cref="ShaderTypes.F8E4M3_B128G"/>.
     /// </summary>
     Fp8B128GroupedUe8m0,
+    /// <summary>
+    /// NVFP4 rows ({ u8 d[4]; u8 qs[32] } per 64 values) in planar groups of 128 rows, the layout of the FP4 activation rows
+    /// (<c>quantize_fp4.cu</c>): [128 rows of K/2 code bytes][K/128 blocks of 1 KB: the 128 rows' 8 UE4M3 scales]. The FP4 GEMM
+    /// (<c>gemm_fp4_native.cu</c>, <c>F4_WP</c>) then copies a weight tile's 128 values of K as 64 code bytes plus 8 scale bytes per row
+    /// (tensor copies of 64-byte rows, one bulk copy of the scales) and reads its B fragments by <c>ldmatrix</c>, as it reads the
+    /// activations. The repacked unit is the 128-row group; requires K % 256 == 0 and a row count divisible by 128. Kernels see
+    /// <see cref="ShaderTypes.NVFP4P"/>.
+    /// </summary>
+    Nvfp4Planar,
+    /// <summary>
+    /// <see cref="Nvfp4Planar"/> for NVFP4_GS rows ({ f32 g; u8 d[4]; u8 qs[32] }, g the same in every block of a row): after the
+    /// scale blocks the 128 rows' f32 g, then 128 · (K/16 − 4) unused bytes (same byte size as the source). Kernels see
+    /// <see cref="ShaderTypes.NVFP4P_GS"/>.
+    /// </summary>
+    Nvfp4GsPlanar,
     /// <summary>
     /// bf16 values → f16 values (same size), for the 16-bit library GEMM (<see cref="Runtime.DeviceFeatures.LibraryGemm"/>), which takes
     /// both operands in one type: the f16 activation copies of the generated GEMMs and the weights rounded to f16 as those GEMMs round

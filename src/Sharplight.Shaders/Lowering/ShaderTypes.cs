@@ -19,4 +19,10 @@ internal static class ShaderTypes
 
     /// <summary>F8E4M3_B128 in <see cref="WeightRepack.Fp8B128Grouped"/> layout (same 132 bytes per 128 values, in groups of 128 rows).</summary>
     public static readonly DataType F8E4M3_B128G = DataType.Register("f8e4m3_b128g", DataTypeKind.Quantized, 128, 132);
+
+    /// <summary>NVFP4 in <see cref="WeightRepack.Nvfp4Planar"/> layout (same 36 bytes per 64 values, in groups of 128 rows).</summary>
+    public static readonly DataType NVFP4P = DataType.Register("nvfp4p", DataTypeKind.Quantized, 64, 36);
+
+    /// <summary>NVFP4_GS in <see cref="WeightRepack.Nvfp4GsPlanar"/> layout (same 40 bytes per 64 values, in groups of 128 rows).</summary>
+    public static readonly DataType NVFP4P_GS = DataType.Register("nvfp4p_gs", DataTypeKind.Quantized, 64, 40);
 }

@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Sharplight.Audio;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
@@ -170,6 +171,32 @@ internal sealed class EngineLoadedModel : IEngineModel
             throw;
         }
     }
+
+    /// <inheritdoc/>
+    public async Task<ChatOwnVoices> GetOwnVoicesAsync(CancellationToken cancellationToken)
+    {
+        using var lease = await _host.AcquireAsync(Id, HostedModelKind.Chat, cancellationToken).ConfigureAwait(false);
+        var own = OwnVoiceOf(lease);
+        var voices = await own.GetVoicesAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        return new ChatOwnVoices(own.DefaultVoice, voices, own.VoiceArchitecture);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>The chat model's voice saves the voice to the voice library it was loaded with (<see cref="ChatModelOptions.VoiceLibrary"/>: Studio's).</remarks>
+    public async Task CreateOwnVoiceAsync(string name, AudioBuffer recording, CancellationToken cancellationToken)
+    {
+        using var lease = await _host.AcquireAsync(Id, HostedModelKind.Chat, cancellationToken).ConfigureAwait(false);
+        var own = OwnVoiceOf(lease);
+        if (own.VoiceArchitecture is null)
+        {
+            throw new NotSupportedException($"{Id} takes no voices from recordings.");
+        }
+
+        await own.CreateVoiceAsync(name, recording, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    private IChatSpeechOutput OwnVoiceOf(ModelLease lease)
+        => lease.As<IChatModel>().Service.Options.SpeechOutput ?? throw new NotSupportedException($"{Id} has no voice of its own.");
 
     /// <inheritdoc/>
     public int CountTokens(string text) => _countTokens?.Invoke(text) ?? (text.Length + CharactersPerToken - 1) / CharactersPerToken;
@@ -406,7 +433,15 @@ internal sealed class EngineLoadedModel : IEngineModel
         ChatSpokenAnswer answer;
         try
         {
-            answer = await own.BeginAnswerAsync(voice.Name, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                answer = await own.BeginAnswerAsync(voice.Name, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+            catch (ArgumentException) when (voice.Name is not null)
+            {
+                // The chosen voice is gone (deleted from the voice library, or another model's): the answer is spoken in the model's default voice (#1205).
+                answer = await own.BeginAnswerAsync(null, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (Exception failure) when (failure is not OutOfMemoryException)
         {

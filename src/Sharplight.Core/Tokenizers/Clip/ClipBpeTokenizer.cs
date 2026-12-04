@@ -78,7 +78,7 @@ internal sealed partial class ClipBpeTokenizer : ITokenizer
         AddBos = data.AddBos ?? true;
         AddEos = data.AddEos ?? true;
         EndOfGenerationIds = EosId is int eos ? [eos] : [];
-        _specials = new SpecialTokens(_tokens, i => _types[i]);
+        _specials = new SpecialTokens(_tokens, i => _types[i], lstripIds: data.LstripIds, rstripIds: data.RstripIds, singleWordIds: data.SingleWordIds);
     }
 
     /// <inheritdoc/>

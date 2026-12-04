@@ -1,4 +1,5 @@
 using Sharplight.Llm.Serving.Chat;
+using Sharplight.Models;
 using Sharplight.Runtime;
 
 namespace Sharplight.Llm.Serving.Hosting;
@@ -38,6 +39,13 @@ public sealed class ChatModelOptions
     /// <see cref="RgbImage"/>, with the audio tower loaded beside the decoder. Off: audio parts are rejected.
     /// </summary>
     public bool AudioInput { get; set; } = true;
+    /// <summary>
+    /// Speak answers in the model's own voice when its speech models lie beside it (default on; MiniCPM-o 4.5's TTS GGUF and token2wav set,
+    /// <see cref="ModelImporterCatalog.FindPairedModels"/>): they load on the first spoken answer, on the model's first device (its fallback
+    /// device when that has no room left by then), and their memory is part of what the host admits the model with. Off: the paired models
+    /// are not looked for and take no memory. Ignored when <see cref="ModelServiceOptions.SpeechOutput"/> is set.
+    /// </summary>
+    public bool OwnVoice { get; set; } = true;
     /// <summary>
     /// Decode micro-batches: scheduler lanes of the model's engine, each with its own decoder over <c>Slots / MicroBatches</c> slots (and its
     /// share of the paged KV cache), stepping as soon as its previous step returned.

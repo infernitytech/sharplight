@@ -16,10 +16,21 @@ namespace Sharplight.Architectures;
 /// of whole sentences (<see cref="PocketTtsText"/>); for each chunk the voice's key-value cache and the chunk's text embeddings go into the transformer, then every step feeds the previous
 /// latent (the learned start latent first), draws Gaussian noise with variance <c>temperature</c>, turns it into the next latent with the flow network and checks the end-of-speech
 /// logit (ignored for the first 6 frames; generation stops a few frames after it). The latents, denormalized, go through the Mimi decoder; each chunk starts with a fresh decoder state
-/// and a 5 ms fade-in.
+/// and a 5 ms fade-in. Models with the Mimi encoder (<see cref="PocketTtsAdapter.VoiceEncoderRole"/>) clone voices (<see cref="IVoiceCloner"/>, the reference's
+/// <c>get_state_for_audio_prompt</c>): the recording, at 24 kHz mono, ends on a pause (<see cref="EndOnPause"/>), the encoder turns it into the speaker-projected latent frames, and
+/// those rows (after <c>bos_before_voice</c>) are prompted before the text.
 /// </summary>
-internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
+internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer, IVoiceCloner
 {
+    /// <summary>The <see cref="VoiceProfile.Architecture"/> of cloned voices (<see cref="VoiceFramesTensor"/>: the speaker-projected latent frames [frames, hidden]).</summary>
+    public const string VoiceFamily = PocketTtsAdapter.Family;
+
+    /// <summary>The profile tensor of a cloned voice: f32 [frames, hidden], the transformer's input rows after <c>bos_before_voice</c>.</summary>
+    public const string VoiceFramesTensor = "frames";
+
+    /// <summary>The longest recording a voice is cloned from (longer ones are cut, as the reference's <c>truncate</c>).</summary>
+    public const int MaxCloneSeconds = 30;
+
     /// <summary>Frames decoded per streamed buffer.</summary>
     public const int StreamFrames = 8;
 
@@ -53,6 +64,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
     private CompiledModel? _step;
     private CompiledModel? _flow;
     private CompiledModel? _codec;
+    private CompiledModel? _encoder;
     private bool _disposed;
 
     /// <summary>Creates the synthesizer; nothing is compiled until the first request.</summary>
@@ -116,11 +128,17 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
         => model.Description.TryGetComponent(PocketTtsAdapter.TextModelRole, out var text) && text.ConfigValue("family", "") == PocketTtsAdapter.Family
            && model.Description.TryGetComponent(PocketTtsAdapter.CodecRole, out _);
 
+    /// <summary>Whether the model clones voices from recordings (it has the Mimi encoder and the speaker projection).</summary>
+    public bool CanClone => _model.Description.TryGetComponent(PocketTtsAdapter.VoiceEncoderRole, out _);
+
+    /// <inheritdoc/>
+    public string VoiceArchitecture => VoiceFamily;
+
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
     {
         ArgumentNullException.ThrowIfNull(serviceType);
-        if (serviceKey is not null)
+        if (serviceKey is not null || (serviceType == typeof(IVoiceCloner) && !CanClone))
         {
             return null;
         }
@@ -138,10 +156,11 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
         {
             var samples = new List<float>();
             var noise = NoiseFor(options);
+            var voice = VoiceFor(options?.Voice, cancellationToken);
             foreach (string chunk in Text.Split(normalized, _maxChunkTokens))
             {
                 var latents = new List<float[]>();
-                foreach (var latent in GenerateLatents(chunk, options?.Voice?.Name, noise, cancellationToken))
+                foreach (var latent in GenerateLatents(chunk, voice, noise, cancellationToken))
                 {
                     latents.Add(latent);
                 }
@@ -151,7 +170,132 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
 
             return new AudioBuffer(samples.ToArray(), SampleRate);
         }, cancellationToken).ConfigureAwait(false);
-        return new SpeechSynthesisResult(audio, options?.Voice?.Name ?? DefaultVoice);
+        return new SpeechSynthesisResult(audio, options?.Voice?.ToString() ?? DefaultVoice);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The voice is the recording's speaker-projected Mimi latent frames (<see cref="VoiceFramesTensor"/>, 12.5 per second), computed as the reference's
+    /// <c>get_state_for_audio_prompt</c>: 24 kHz mono, at most <see cref="MaxCloneSeconds"/> s, ended on a pause (<see cref="EndOnPause"/>). The reference text is not used.
+    /// </remarks>
+    public async Task<VoiceProfile> CreateVoiceAsync(string name, AudioBuffer recording, string? referenceText = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(recording);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var frames = await BackgroundCompute.RunAsync(_gate, () => EncodeVoice(recording, cancellationToken), cancellationToken).ConfigureAwait(false);
+        return new VoiceProfile
+        {
+            Name = name,
+            Architecture = VoiceArchitecture,
+            ReferenceText = referenceText,
+            SampleRate = SampleRate,
+            Tensors = new Dictionary<string, VoiceTensor> { [VoiceFramesTensor] = VoiceTensor.From(frames, [frames.Length / _hidden, _hidden]) },
+        };
+    }
+
+    /// <summary>
+    /// The voice prompt rows of a recording (the reference's <c>get_state_for_audio_prompt</c> up to the prompt): 24 kHz mono, cut to <see cref="MaxCloneSeconds"/> s, ended on a pause
+    /// (<see cref="EndOnPause"/>), padded with zeros to whole frames, encoded by the Mimi encoder and projected by <c>speaker_proj_weight</c>; f32 [frames, hidden].
+    /// </summary>
+    /// <param name="recording">The recording (any rate and channel count).</param>
+    /// <param name="cancellationToken">Stops before the encoder runs.</param>
+    /// <exception cref="NotSupportedException">The model has no Mimi encoder (<c>kyutai/pocket-tts-without-voice-cloning</c>).</exception>
+    /// <exception cref="ArgumentException">The recording is empty.</exception>
+    internal float[] EncodeVoice(AudioBuffer recording, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(recording);
+        if (!CanClone)
+        {
+            throw new NotSupportedException("This Pocket TTS model cannot clone voices: it was imported without the Mimi encoder and the speaker projection "
+                + "(kyutai/pocket-tts-without-voice-cloning ships them zeroed; the gated kyutai/pocket-tts has them).");
+        }
+
+        var mono = recording.ConvertTo(SampleRate, 1).Samples.Span;
+        if (mono.Length > MaxCloneSeconds * SampleRate)
+        {
+            mono = mono[..(MaxCloneSeconds * SampleRate)];
+        }
+
+        var prompt = EndOnPause(mono, SampleRate);
+        int frames = (prompt.Length + _frameSamples - 1) / _frameSamples;
+        if (mono.IsEmpty || frames == 0)
+        {
+            throw new ArgumentException("The recording to clone a voice from is empty.", nameof(recording));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var samples = new float[frames * _frameSamples];
+        prompt.CopyTo(samples, 0);
+        var encoder = _encoder ??= _model.CompileComponent(PocketTtsAdapter.VoiceEncoderRole, AudioCodecGraphs.EncodeGraph, null, cancellationToken: cancellationToken);
+        int rowSamples = _model.Description.Component(PocketTtsAdapter.VoiceEncoderRole).ConfigValue(AudioCodecGraphs.PositionsDenominatorKey, 960);
+        int rows = samples.Length / rowSamples;
+        var positions = new int[rows];
+        var spans = new int[2 * rows];
+        for (int i = 0; i < rows; i++)
+        {
+            positions[i] = i;
+            spans[(2 * i) + 1] = rows;
+        }
+
+        encoder.SetInput<float>(Input(encoder, AudioCodecGraphs.AudioInput), samples);
+        encoder.SetInput<int>(Input(encoder, AudioCodecGraphs.PositionsInput), positions);
+        encoder.SetInput<int>(Input(encoder, AudioCodecGraphs.SpansInput), spans);
+        var parameters = new RunParameters();
+        parameters.Symbols[WellKnown.TokenSymbol] = samples.Length;
+        encoder.Run(parameters);
+        var result = new float[frames * _hidden];
+        encoder.GetOutput<float>(MimiGraph.LatentOutput, result);
+        return result;
+    }
+
+    /// <summary>
+    /// The reference's <c>end_on_pause</c>: ends a voice prompt on exactly 80 ms of silence. The trailing 20 ms frames more than 35 dB below the loudest frame are cut, the last 20 ms
+    /// of what remains fade out linearly, and 80 ms of zeros follow (a prompt shorter than one 20 ms frame is returned as it is).
+    /// </summary>
+    /// <param name="samples">Mono samples.</param>
+    /// <param name="sampleRate">Their rate.</param>
+    internal static float[] EndOnPause(ReadOnlySpan<float> samples, int sampleRate)
+    {
+        int frame = Math.Max(1, (int)(0.02 * sampleRate));
+        int n = samples.Length / frame;
+        if (n == 0)
+        {
+            return samples.ToArray();
+        }
+
+        var db = new double[n];
+        double max = double.NegativeInfinity;
+        for (int f = 0; f < n; f++)
+        {
+            double sum = 0;
+            foreach (float v in samples.Slice(f * frame, frame))
+            {
+                sum += (double)v * v;
+            }
+
+            db[f] = 20 * Math.Log10(Math.Sqrt(sum / frame) + 1e-12);
+            max = Math.Max(max, db[f]);
+        }
+
+        int last = n - 1;
+        while (last > 0 && !(db[last] > max - 35.0))
+        {
+            last--;
+        }
+
+        int end = (last + 1) * frame;
+        int pause = (int)(0.08 * sampleRate);
+        var result = new float[end + pause];
+        samples[..end].CopyTo(result);
+        int fade = Math.Min((int)(0.02 * sampleRate), end);
+        for (int i = 0; i < fade; i++)
+        {
+            // torch.linspace(1, 0, fade)
+            result[end - fade + i] *= fade == 1 ? 1f : 1f - ((float)i / (fade - 1));
+        }
+
+        return result;
     }
 
     /// <inheritdoc/>
@@ -173,11 +317,12 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
         {
             string normalized = options.NormalizedText(text);
             var noise = NoiseFor(options);
+            var voice = await Task.Run(() => VoiceFor(options?.Voice, cancellationToken), cancellationToken).ConfigureAwait(false);
             foreach (string chunk in Text.Split(normalized, _maxChunkTokens))
             {
                 var latents = new List<float[]>();
                 int decoded = 0;
-                using var generation = GenerateLatents(chunk, options?.Voice?.Name, noise, cancellationToken).GetEnumerator();
+                using var generation = GenerateLatents(chunk, voice, noise, cancellationToken).GetEnumerator();
                 while (await Task.Run(generation.MoveNext, cancellationToken).ConfigureAwait(false))
                 {
                     latents.Add(generation.Current);
@@ -207,12 +352,20 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
     /// Generates the latents of one chunk of text (normalized space, as fed back), frame by frame.
     /// </summary>
     /// <param name="chunk">A chunk of <see cref="PocketTtsText.Split"/>.</param>
-    /// <param name="voice">The voice, or <see langword="null"/> for <see cref="DefaultVoice"/>.</param>
+    /// <param name="voice">The voice (a name of <see cref="Voices"/>, a saved voice or a recording to clone), or <see langword="null"/> for <see cref="DefaultVoice"/>.</param>
     /// <param name="noise">Gives the noise of every flow language model call (the text prompt's call first, whose latent is not used).</param>
     /// <param name="cancellationToken">Stops generation between frames.</param>
     /// <param name="forced">Feeds these latents instead of the generated ones (teacher forcing), or <see langword="null"/>.</param>
     /// <param name="observe">Receives each step's hidden state, end-of-speech logit and latent, or <see langword="null"/>.</param>
-    public IEnumerable<float[]> GenerateLatents(string chunk, string? voice, Func<float[]> noise, CancellationToken cancellationToken, IReadOnlyList<float[]>? forced = null,
+    public IEnumerable<float[]> GenerateLatents(string chunk, SpeechVoice? voice, Func<float[]> noise, CancellationToken cancellationToken, IReadOnlyList<float[]>? forced = null,
+        Action<float[], float, float[]>? observe = null)
+    {
+        ArgumentNullException.ThrowIfNull(chunk);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return GenerateLatents(chunk, VoiceFor(voice, cancellationToken), noise, cancellationToken, forced, observe);
+    }
+
+    private IEnumerable<float[]> GenerateLatents(string chunk, Voice cache, Func<float[]> noise, CancellationToken cancellationToken, IReadOnlyList<float[]>? forced = null,
         Action<float[], float, float[]>? observe = null)
     {
         ArgumentNullException.ThrowIfNull(chunk);
@@ -222,7 +375,6 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
         var (prepared, framesAfterEos) = Text.Prepare(chunk);
         framesAfterEos += 2;
         var ids = Text.Encode(prepared);
-        var cache = VoiceFor(voice ?? DefaultVoice);
         int maxFrames = (int)Math.Ceiling(((ids.Length / TokensPerSecond) + PaddingSeconds) * _frameRate);
         if (cache.Rows + ids.Length + maxFrames > _contextLength)
         {
@@ -463,6 +615,43 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
         return x;
     }
 
+    // The voice of a request: a saved voice, a recording (cloned now) or a name (the default voice for none).
+    private Voice VoiceFor(SpeechVoice? voice, CancellationToken cancellationToken)
+    {
+        if (voice?.Profile is { } profile)
+        {
+            profile.RequireArchitecture(VoiceArchitecture);
+            var tensor = profile.Tensor(VoiceFramesTensor);
+            if (tensor.Shape.Count != 2 || tensor.Shape[1] != _hidden || tensor.Shape[0] == 0)
+            {
+                throw new ArgumentException($"The saved voice '{profile.Name}' holds frames of another width than this model's {_hidden}.", nameof(voice));
+            }
+
+            return FramesVoice(profile.Name, tensor.ToFloats());
+        }
+
+        if (voice?.Recording is { } recording)
+        {
+            return FramesVoice("reference", EncodeVoice(recording, cancellationToken));
+        }
+
+        return VoiceFor(voice?.Name ?? DefaultVoice);
+    }
+
+    // A voice given as the transformer's input rows after bos_before_voice (cloned voices, llama.cpp's GGUF voices).
+    private Voice FramesVoice(string name, ReadOnlySpan<float> frames)
+    {
+        var start = _tables.Value.BosBeforeVoice ?? [];
+        float[] prompt = [.. start, .. frames];
+        int promptRows = prompt.Length / _hidden;
+        if (prompt.Length % _hidden != 0 || promptRows + 1 > _contextLength)
+        {
+            throw new NotSupportedException($"The voice '{name}' has {frames.Length} values, not whole rows of {_hidden} that fit the model's context.");
+        }
+
+        return new Voice(promptRows, [], [], prompt);
+    }
+
     private Voice VoiceFor(string name)
     {
         if (_voiceCache.TryGetValue(name, out var cached))
@@ -477,16 +666,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
 
         if (prefix.StartsWith(PocketTtsAdapter.VoiceFramesPrefix, StringComparison.Ordinal))
         {
-            var frames = MemoryMarshal.Cast<byte, float>(_model.ReadAttachment(PocketTtsAdapter.TextModelRole, prefix));
-            var start = _tables.Value.BosBeforeVoice ?? [];
-            float[] prompt = [.. start, .. frames];
-            int promptRows = prompt.Length / _hidden;
-            if (prompt.Length % _hidden != 0 || promptRows + 1 > _contextLength)
-            {
-                throw new NotSupportedException($"The voice '{name}' has {frames.Length} values, not whole rows of {_hidden} that fit the model's context.");
-            }
-
-            var framed = new Voice(promptRows, [], [], prompt);
+            var framed = FramesVoice(name, MemoryMarshal.Cast<byte, float>(_model.ReadAttachment(PocketTtsAdapter.TextModelRole, prefix)));
             _voiceCache[name] = framed;
             return framed;
         }
@@ -527,6 +707,7 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
         _step?.Dispose();
         _flow?.Dispose();
         _codec?.Dispose();
+        _encoder?.Dispose();
         _gate.Dispose();
     }
 

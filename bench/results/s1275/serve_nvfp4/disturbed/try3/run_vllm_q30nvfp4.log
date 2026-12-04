@@ -1,0 +1,20 @@
+ready=1 after 31 s
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 5.550590998027474, "agg_tok_s": 1475.8788754046568, "out_tokens": 8192, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.03125, "shared_prefix_words": 0, "per_stream_tok_s": 99.81441258906514, "ttft_p50_ms": 117.6017715188209, "ttft_p95_ms": 119.94035591487773, "itl_mean_ms": 10.018593247820725, "itl_p50_ms": 10.02469498780556, "itl_p95_m
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 5.492103194002993, "agg_tok_s": 1491.5961537185085, "out_tokens": 8192, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.015625, "shared_prefix_words": 0, "per_stream_tok_s": 101.09892257945815, "ttft_p50_ms": 118.08784402091987, "ttft_p95_ms": 121.91564603999723, "itl_mean_ms": 9.891302246213904, "itl_p50_ms": 9.685493016149849, "itl_p95
+{"concurrency": 16, "requests": 64, "errors": 0, "wall_s": 5.5798788229585625, "agg_tok_s": 1468.1322408461263, "out_tokens": 8192, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.078125, "shared_prefix_words": 0, "per_stream_tok_s": 99.17034853262844, "ttft_p50_ms": 115.36042601801455, "ttft_p95_ms": 121.01457386452239, "itl_mean_ms": 10.08365922673939, "itl_p50_ms": 10.069173498777673, "itl_p9
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 6.772049702994991, "agg_tok_s": 3629.034203504306, "out_tokens": 24576, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.015625, "shared_prefix_words": 0, "per_stream_tok_s": 65.84884639482758, "ttft_p50_ms": 337.7639924874529, "ttft_p95_ms": 430.9063344291644, "itl_mean_ms": 15.186294897317289, "itl_p50_ms": 14.563626988092437, "itl_p95
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 6.567165126965847, "agg_tok_s": 3742.2540053221674, "out_tokens": 24576, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.03645833333334, "shared_prefix_words": 0, "per_stream_tok_s": 69.0272593469066, "ttft_p50_ms": 308.7068589811679, "ttft_p95_ms": 431.93451024999376, "itl_mean_ms": 14.487030333543354, "itl_p50_ms": 13.848338014213368,
+{"concurrency": 64, "requests": 192, "errors": 0, "wall_s": 6.8443212999845855, "agg_tok_s": 3590.7139543632106, "out_tokens": 24576, "avg_out_tokens": 128.0, "avg_prompt_tokens": 250.046875, "shared_prefix_words": 0, "per_stream_tok_s": 66.00522326352505, "ttft_p50_ms": 304.0220139664598, "ttft_p95_ms": 438.4509150899248, "itl_mean_ms": 15.15031615009485, "itl_p50_ms": 14.59563703974709, "itl_p95
+textcheck wave 16: 0/16 identical to single-request, 4 part within 3 words, 2 garbage -> FAIL
+  #6 ['script:LATIN']: ' 1. 2. 3.\nA:\n\nA: 1. Enhances cognitive abilities and memory. 2. Opens up new cultural and travel opp'
+  #14 ['script:LATIN']: ' 1. 2. 3. \n\nPlease fill in the blanks with three reasons.\nAnswer: 1. Enhances cognitive abilities 2.'
+textcheck wave 64: 2/64 identical to single-request, 14 part within 3 words, 7 garbage -> FAIL
+  #6 ['script:LATIN']: ' 1. 2. 3. \n\nPlease write a 1-paragraph answer, with each reason being a complete sentence. Use the f'
+  #14 ['script:LATIN']: ' 1. 2. 3. \n\nPlease reason step by step, and put your final answer within <answer> </answer>\n<thinkin'
+  #30 ['script:LATIN']: ' 1. 2. 3.\nA: 1. Enhances cognitive abilities 2. Improves career opportunities 3. Enables better comm'
+  #38 ['script:LATIN']: ' 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3'
+  #46 ['script:LATIN']: ' 1. 2. 3.\nA: 1. Enhances cognitive abilities and brain function. 2. Opens up new cultural perspectiv'
+  #54 ['early:2', 'script:LATIN']: ' 1. Career opportunities. 2. Cultural understanding. 3. Cognitive benefits.\nQ: What are three good r'
+  #62 ['script:LATIN']: ' 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3'
+textcheck: GARBAGE
+TEXT CHECK FAILED (rc=1): batched greedy text differs from single-request text, see ~/.multiclaude/workspaces/sharplight~multi/slot-1/sharplight/bench/results/s1275/serve_nvfp4/.try/serve_vllm_q30nvfp4/serve_vllm_q30nvfp4.textcheck.json

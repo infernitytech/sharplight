@@ -120,7 +120,7 @@ keys are errors):
 
 | Host setting | Meaning |
 |---|---|
-| `reserve` | memory kept free on every device for other applications (`ReserveBytes`, default 1 GiB); a model loads only when it fits with this to spare |
+| `reserve` | memory kept free on every device for other applications (`ReserveBytes`); a model loads only when it fits with this to spare. Unset (default): each device's own figure (`DeviceInfo.PlacementReserveBytes`: 512 MiB on unified-memory Metal), else 1 GiB, the same reserve the engine's loads keep (#1297, #1333) |
 | `budget` | cap on what the host uses of each GPU (`BudgetBytes`, default: what the driver reports as available) |
 | `fitMemory` | which memory `PlanFit` counts as usable when the call gives no mode: `Installed` (default: the device's capacity, the whole RAM / VRAM where nothing else is known) or `Available` (only what is free now) |
 | `maxLoadedModels` | resident model limit (0 = none); loading another evicts the least recently used idle, unpinned model |
@@ -128,12 +128,12 @@ keys are errors):
 | `restartExitCode` | exit the process with this code a few seconds (`restartExitDelay`, seconds or a span, default 3 s) after a device loss that needs a process restart (CUDA sticky errors, below; default: keep serving) |
 | `disabledFeatures` | device features no model may use (fallback testing, broken drivers) |
 | `cpuThreads` | threads of the CPU kernels (`DeviceOptions.Threads` of the CPU device the host opens, shared by its models and CPU offload; default one per logical processor or `SHARPLIGHT_CPU_THREADS`) |
-| `defaults` | the tuning keys of the models that do not set their own (every key of a model entry except `name`, `path`, `kind`, `task`, `auxiliary`, `workers`, `description`, `disabledFeatures`; `HostedModelTuning`): load on the first request (`lazy`), idle unload (`idleTimeout`: seconds or a span, unset or 0 = never), `pinned`, device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type (`kvCacheType`; unset = the model's: f16, or `f8e4m3_b32` for checkpoints that declare an FP8 KV cache, docs/kv-cache.md), CPU offload, routed experts (`experts`, below; a model's `experts` overrides the defaults' member by member), matrix precision (`matrixPrecision`, below; `reduced` is the old `reducedPrecision`), package graphs (`packageGraphs`, below), speech recognizers' log-mel front end (`audioFeatureExtraction`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, below), latency-bounded steps (`maxInterTokenLatency`, "Streaming latency or throughput" below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), n-gram and MTP speculation, projector, chat template, JSON format hint (`responseFormatHint`, below) |
+| `defaults` | the tuning keys of the models that do not set their own (every key of a model entry except `name`, `path`, `kind`, `task`, `auxiliary`, `workers`, `description`, `disabledFeatures`; `HostedModelTuning`): load on the first request (`lazy`), idle unload (`idleTimeout`: seconds or a span, unset or 0 = never), `pinned`, device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type (`kvCacheType`; unset = the model's: f16, or `f8e4m3_b32` for checkpoints that declare an FP8 KV cache, docs/kv-cache.md), CPU offload, routed experts (`experts`, below; a model's `experts` overrides the defaults' member by member), matrix precision (`matrixPrecision`, below; `reduced` is the old `reducedPrecision`), package graphs (`packageGraphs`, below), speech recognizers' log-mel front end (`audioFeatureExtraction`, below), a chat model's own voice (`ownVoice`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, below), latency-bounded steps (`maxInterTokenLatency`, "Streaming latency or throughput" below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), n-gram and MTP speculation, projector, chat template, JSON format hint (`responseFormatHint`, below) |
 
 Per model (`HostedModelOptions`): `name`, `path`, `kind` (`chat` default, `embedding`, `reranker`, `task` (`HostedModelKind.TaskModel`) with `task` = the
 task kind; optional for `embedding` / `reranker`, see above), `auxiliary` (files by role), `workers` (segment workers for the later pipeline stages),
 `description`, `disabledFeatures` (device features this model must not use, on top of the host's; e.g. `block_scaled_fp8`, was `blockScaledFp8: false`), and every tuning key of `defaults` (one shape, `HostedModelTuning`: `device`, `contextLength`, `batchTokens`, `slots`, `microBatches`,
-`kvCacheTokens`, `kvCacheType`, `projector`, `chatTemplate`, `responseFormatHint`, `lazy`, `pinned`, `cpuOffload`, `experts`, `matrixPrecision`, `packageGraphs`, `audioFeatureExtraction`, `idleTimeout`,
+`kvCacheTokens`, `kvCacheType`, `projector`, `chatTemplate`, `responseFormatHint`, `lazy`, `pinned`, `cpuOffload`, `experts`, `matrixPrecision`, `packageGraphs`, `audioFeatureExtraction`, `ownVoice`, `idleTimeout`,
 `maxQueue`, `prefillChunk`, `prefixCache`, `kvStateSnapshots`, `kvWindowSlots`, `stepTokens`, `minStepTokens`,
 `kvAdmission`, `ngramDraftTokens`, `mtpDraftTokens`, `draftMinConfidence`, `speculationMaxBatch`). A model's unset key takes the
 default's, an unset default the built-in value; `HostedModelSettings.Resolve` merges them into the resolved, read-only settings.
@@ -170,6 +170,7 @@ Typed load options (#497, #1081; `TaskLoadOptions` properties of the same names,
 | `experts.splitFromLayers` (defaults or per model) | `true` | with `cpuOffload`: routed experts of the first layers go to the CPU before whole layers do (llama.cpp's `--n-cpu-moe`). `SHARPLIGHT_SPLIT_EXPERTS` overrides it |
 | `packageGraphs` (defaults or per model; `TaskLoadOptions.Adapter.PackageGraphs`, #688) | `auto` | what loading an `.slm` package does with its stored graphs: `auto` keeps them unless the load cannot use them (a KV cache type other than f16 they were not built with, a context across a long-RoPE switch: rebuilt, failing when the package cannot be) or an older builder made them (rebuilt when possible), `stored` always the stored graphs (what they cannot honour is logged), `rebuild` always rebuilt from the package's weights and metadata (fails when it cannot be). Other model files ignore it; docs/model-format.md "Rebuilding packages" |
 | `audioFeatureExtraction` (defaults or per model; `TaskLoadOptions.AudioFeatureExtraction`, #752 / #817 / #819) | `auto` | where speech recognizers with a log-mel front end (Whisper, Parakeet, GigaAM, Canary, ...) compute their features: `auto` the graph when the model's first device is a CUDA GPU (faster there within the same parity bounds, docs/benchmarks.md §301.4), otherwise the host; `host` always on the CPU in double precision; `graph` always as a graph on the model's devices. Other models ignore it; the toggle `SHARPLIGHT_AUDIO_FEATURES=auto\|host\|graph` overrides it |
+| `ownVoice` (defaults or per model; `ChatModelOptions.OwnVoice`, #1058 / #1187) | `true` | a chat model speaks its spoken answers (`modalities: ["text","audio"]`) in its own voice when its speech models lie beside it (MiniCPM-o 4.5: `tts/MiniCPM-o-4_5-tts-*.gguf` and `token2wav-gguf/`). Their memory (weights read from the files' starts plus a quarter and 256 MiB per model for activations) is added to the model's requirement on its first device, so the host evicts or refuses as for the model itself; they load on the first spoken answer, on that device, or on the CPU fallback (`cpuOffload`) when other models took the room by then. `false`: the files are not looked for and take no memory. Other models ignore it |
 | `experts.predictionLayers` (defaults or per model) | `1` | with `experts.onDisk`: routed layers ahead whose experts are predicted and read ahead: 0 none, 1 the next layer, 2 also the one after it (slow drives; was `expertPredictionLayers`). `SHARPLIGHT_EXPERT_PREDICT` / `_AHEAD` override it |
 
 Engine defaults that changed on 2026-11-23 (all can be set back):
@@ -272,11 +273,11 @@ embedding, reranker and task models are sized from their files (weights plus a q
 `IModelHostManager.GetStatus()` returns a `HostStatus` (serializable with `ToJson()` / `HostStatus.FromJson()`):
 
 - `devices`: per device (and per memory pool a model was charged against) the total, used, free and available (free minus the
-  reserve) bytes, the bytes held by this host's models, whether the figures are the driver's (`isExact`) and which models are on it;
+  reserve) bytes, the reserve kept free there (`reserveBytes`), the bytes held by this host's models, whether the figures are the driver's (`isExact`) and which models are on it;
   devices not opened yet report their total memory as free;
 - `models`: per registered model the kind, state, devices, resident and estimated bytes, leases, and for chat models the queue
   depth, active sequences, slots, recent tokens per second, requests and token counts;
-- totals: loaded models, queue depth, active sequences, tokens per second; the reserve and the resident model limit.
+- totals: loaded models, queue depth, active sequences, tokens per second; the configured reserve (null when each device keeps its own) and the resident model limit.
 
 `PlanFit(footprint, placement)` (`FitPlacement`: device, CPU offload, experts on disk, memory mode) answers whether a model of a given footprint would load on the named devices now, as the
 host admits a load: fits, fits after unloading idle models (which ones), needs CPU offload (which share) or does not fit. It is the
@@ -285,13 +286,25 @@ same `FitPlanner` Studio uses for its fit badges.
 Devices the host has not opened yet are read live through `IExecutionProvider.QueryMemory` (#642), without opening them: the CPU's
 available memory (Linux: MemAvailable within the process's cgroup limit; macOS: free, inactive and purgeable pages; Windows: free physical
 memory within the job object's limit), CUDA GPUs' free memory from NVML (no CUDA context), Vulkan's VK_EXT_memory_budget of the
-largest device-local heap; Metal and remote providers return null, which falls back to the installed memory. `FitPlacement.MemoryMode` /
+largest device-local heap read through `vkGetPhysicalDeviceMemoryProperties2` without a logical device (checked in #667 on an RTX 4090,
+NVIDIA 610: the heap budget equals `nvidia-smi`'s free memory and agrees with an opened device within 32 MiB; llvmpipe reports the host's
+available memory; `QueryMemoryTests`), Metal the system `MTLDevice`'s working set (#684); remote providers return null, which falls back to
+the installed memory. `FitPlacement.MemoryMode` /
 `fitMemory` choose what `DeviceMemory.UsableBytes` (the "fits this machine" figure, also the `auto` GPU choice) counts:
 `FitMemoryMode.Installed` the capacity once the host's own models are unloaded (the installed RAM / VRAM where nothing else is known),
 `FitMemoryMode.Available` only the free memory, what other applications hold taken off. Where the free
 memory is unknown (`DeviceMemory.IsFreeUnknown`, e.g. a Metal GPU that is not open), `Available` counts the installed memory too and
 `PlanFit` logs that once per device. Studio has the same switch under *Settings >
 Residency* ("Fit estimates count only free memory").
+
+Unified memory (#1263): a Metal GPU's free memory is bounded by the host's free, inactive and purgeable pages, which come and go with
+other applications and the file cache, while macOS reclaims file cache and inactive pages for a load that stays within the GPU's working
+set (`recommendedMaxWorkingSetSize`), and the host admits loads against that working set. The provider reports it as
+`DeviceMemoryInfo.StableAvailable` (the working set less this process's use), hosting carries it as `DeviceMemory.StableFreeBytes`, and
+the planner counts `DeviceMemory.PlanningFreeBytes` (the larger of the two; the free memory where no provider reports a stable figure), so
+the verdict does not flip between `Fits`, `NeedsOffload` and `DoesNotFit` with the moment's free memory. A part that fits the budget
+but not the memory free right now is `DeviceFit.IsTight` / `FitReport.IsTight`: a warning beside the verdict (Studio: "Fits on the GPU
+(tight)"), not a worse verdict.
 
 `PlanFit(HostedModelOptions)` reads the footprint itself, with the settings the model would be hosted with, without opening a device or
 registering anything. Of a GGUF model the start of the file is enough (metadata and tensor table, usually a few MB; the starts of every

@@ -50,6 +50,12 @@ internal sealed class MatMulPlan
     public bool Frag8 => SplitHalf && Macros.ContainsKey("GEMM_FRAG8");
 
     /// <summary>
+    /// True when the split-f16 GEMM runs on Metal 4 tensor operations (<c>gemm_sg</c> with <c>GEMM_TM</c> 2 and <c>GEMM_SPLIT</c>: f32
+    /// weights under strict precision on Apple GPU family 10; #1318) instead of <c>gemm_cm2</c>.
+    /// </summary>
+    public bool TensorOpsSplit => SplitHalf && Macros.ContainsKey("GEMM_TM");
+
+    /// <summary>
     /// True when the split-f16 GEMM reads <see cref="W"/> itself, plain f16 / bf16 rows (SPLIT_W16: two products per multiply-add,
     /// <see cref="Runtime.MatrixPrecision.Full"/>), instead of <see cref="WeightParts"/>.
     /// </summary>

@@ -66,6 +66,7 @@ internal sealed partial class GraphLowerer
             list.Add((matmul, unit.BiasAdd is not null));
         }
 
+        FindCodebookMultiGemmGroups(units);
         foreach (var candidates in byInput.Values)
         {
             foreach (var kind in candidates.GroupBy(c => (c.MatMul.Inputs[1].Type, c.MatMul.Inputs[1].Shape[1].Fixed, c.Bias)))
@@ -151,13 +152,14 @@ internal sealed partial class GraphLowerer
         long previous = 0;
         for (long columns = 1; columns <= Math.Min(MatvecMaxRows, MultiMatvecMaxRows); columns *= 2)
         {
-            if (columns > 1 && !MatvecBucket(columns, first.Weight.Type, k, dual: false))
+            long upTo = columns > 1 ? MatvecBucketRows(columns, first.Weight.Type, k, dual: false) : 1;
+            if (upTo == 0)
             {
                 continue;
             }
 
-            // Single rows on the rows-per-subgroup matvec (#1051) stay in the members' own launches.
-            if (columns == 1 && UseRowsPerSubgroupMatvec(first.Weight.Type, k))
+            // Single rows and row-invariant buckets on the rows-per-subgroup matvec (#1051, #1104) stay in the members' own launches.
+            if (RowsPerSubgroupBucket(first.Weight.Type, k, columns))
             {
                 previous = columns;
                 continue;
@@ -166,7 +168,7 @@ internal sealed partial class GraphLowerer
             // Biased members' single rows run the fused-bias launch (EmitBiasMultiMatvec); their matmul launch never sees one row.
             if (columns > 1 || group.BiasMatvecServes is null)
             {
-                variants.Add(MultiMatvecVariant(parts, shared, k, widths, columns, previous, bias: false));
+                variants.Add(MultiMatvecVariant(parts, shared, k, widths, columns, previous, bias: false, upTo));
             }
 
             previous = columns;
@@ -251,10 +253,11 @@ internal sealed partial class GraphLowerer
     /// above <paramref name="previous"/>): each member keeps the K split and rows per workgroup of its own
     /// <see cref="MatvecVariants"/> launch (and sums by the same fma chain) at that column count (<see cref="InvariantSplitKMatvecRows"/> in the buckets), so every
     /// member's rows are bit-identical to its own launch and so to single-row steps. With <paramref name="bias"/>, the MULTI_BIAS form for
-    /// the members' fused-bias single-row launches (<see cref="LowerMatMulBias"/>).
+    /// the members' fused-bias single-row launches (<see cref="LowerMatMulBias"/>). <paramref name="upTo"/>: most rows served when the bucket
+    /// stops below <paramref name="columns"/> (<see cref="MatvecBucketRows"/>; 0: <paramref name="columns"/>).
     /// </summary>
     private KernelVariant MultiMatvecVariant(List<MultiMatvecPart> parts, Dictionary<string, string> shared, long k, long[] widths, long columns,
-        long previous, bool bias)
+        long previous, bool bias, long upTo = 0)
     {
         var macros = new Dictionary<string, string>(shared, StringComparer.Ordinal)
         {
@@ -303,7 +306,7 @@ internal sealed partial class GraphLowerer
         AddMatvecTuningMacros(macros);
 
         macros["MVM_PART"] = Math.Max(16, 8 * maxRows * columns).ToString(CultureInfo.InvariantCulture);
-        Func<Bindings, bool> serves = b => parts.All(pt => (pt.Condition?.Invoke(b) ?? true) && pt.RowCount(b) is var r && r > previous && r <= columns);
+        Func<Bindings, bool> serves = b => parts.All(pt => (pt.Condition?.Invoke(b) ?? true) && pt.RowCount(b) is var r && r > previous && r <= (upTo > 0 ? upTo : columns));
         uint grid = (uint)workgroups;
         return new KernelVariant(serves, Lib("matmul.slang", "matvec_sk_multi", macros), _ => new Grid(grid));
     }
@@ -431,6 +434,12 @@ internal sealed partial class GraphLowerer
             }
 
             group.AfterEmit.Clear();
+            foreach (var panel in group.Panels)
+            {
+                _alloc.Free(panel, _unitIndex >= 0 ? _unitIndex : null);
+            }
+
+            group.Panels.Clear();
         }
     }
 
@@ -991,9 +1000,12 @@ internal sealed partial class GraphLowerer
         var rowsOf = first.Rows;
         Func<Bindings, bool> serves = b => parts.All(pt => pt.Serves(b)) && NativeFp8TileRows(rowsOf(b), n, k, false) == NativeFp8Tile;
         bool uniform = parts.All(pt => pt.UniformScales);
-        var variants = NativeFp8TmaVariants(n, k, null, xcap, serves, rowsOf, uniformScales: uniform, multiWidths: widths, streamK: false);
+        // Members whose output a bf16 reader loads (#1300: the z gate's norm, under Reduced the conv's in-projection) store bf16 from their
+        // plane's rows on; every step the form serves has at least MinRows rows.
+        long[] y16 = [.. parts.Select(pt => TmaY16Min(pt.Y16Min, first.MinRows))];
+        var variants = NativeFp8TmaVariants(n, k, null, xcap, serves, rowsOf, uniformScales: uniform, multiWidths: widths, streamK: false, y16Min: y16);
         var streamKVariants = NativeFp8StreamKUsed(n, k, first.MinRows, first.MaxRows)
-            ? NativeFp8TmaVariants(n, k, null, xcap, serves, rowsOf, uniformScales: uniform, multiWidths: widths, streamK: true) : [];
+            ? NativeFp8TmaVariants(n, k, null, xcap, serves, rowsOf, uniformScales: uniform, multiWidths: widths, streamK: true, y16Min: y16) : [];
         KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
         var outer = _launchCondition;

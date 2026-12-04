@@ -1,7 +1,7 @@
 {
   "$schema": "./verified-models.schema.json",
   "schemaVersion": 1,
-  "updated": "2026-12-03",
+  "updated": "2026-12-04",
   "docSections": [
     {
       "id": "1.1",
@@ -16582,15 +16582,16 @@
       "companions": [],
       "verification": {
         "reference": "pocket-tts 4.0.1 (CPU, f32)",
-        "summary": "chunks and token ids identical; with the reference\u0027s noise, teacher forced over 73 / 95 \u002B 124 frames (voices alba and marius): hidden state relative RMS 2.7e-6 (CPU) / 3.2e-4 (CUDA), latents 5.7e-6 / 3.8e-4, end-of-speech logit within 2.2e-5 / 9.4e-4; free running ends on the reference\u0027s frame with latents within 4.7e-5 (CPU) / 3.5e-3 (CUDA); Mimi decode of the reference latents 6.1e-6 / 5.7e-6; .slm round trip identical",
+        "summary": "chunks and token ids identical; with the reference\u0027s noise, teacher forced over 73 / 95 \u002B 124 frames (voices alba and marius): hidden state relative RMS 2.7e-6 (CPU) / 3.2e-4 (CUDA), latents 5.7e-6 / 3.8e-4, end-of-speech logit within 2.2e-5 / 9.4e-4; free running ends on the reference\u0027s frame with latents within 4.7e-5 (CPU) / 3.5e-3 (CUDA); Mimi decode of the reference latents 6.1e-6 / 5.7e-6; .slm round trip identical. Vulkan (RTX 4090, #738): hidden state 5.1e-4, latents 4.3e-4, end-of-speech logit within 1.8e-3, free running ends on the reference\u0027s frame with latents within 1.7e-3, Mimi decode 9.8e-6",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "The 27 predefined voices of the English folder (key-value caches); no voice cloning (the gated kyutai/pocket-tts has the Mimi encoder). Other languages\u0027 folders import too (not verified).",
+      "notes": "The 27 predefined voices of the English folder (key-value caches); no voice cloning in this release (zeroed Mimi encoder). Checkpoints with the encoder (the gated kyutai/pocket-tts, its CC-BY-4.0 re-uploads) clone voices from recordings (IVoiceCloner, #739; verified with b6369a24: voice frames 3.4e-6, teacher forced with the cloned voice 2.4e-6, model-support.md 12.4). Other languages\u0027 folders import too (not verified).",
       "doc": [
         {
           "section": "3",
@@ -16733,20 +16734,95 @@
       "companions": [],
       "verification": {
         "reference": "moshi package 0.2.13 (CPU, f32)",
-        "summary": "60 frames of a speech clip: Mimi codes 480 of 480 identical (whole clip, and streamed frame by frame with 128 frames of context), Mimi decode relative RMS 2.6e-6 (CPU) / 2.1e-6 (CUDA); greedy LMGen teacher forced over 60 steps: the 17 input tokens of every step identical, 0 text and 0 depformer argmax disagreements, worst top logit error 1.4e-2, temporal transformer output relative RMS 2.1e-3 (CPU) / 3.7e-3 (CUDA); greedy run identical to the reference\u0027s 59 frames (text \u0027Hey what\u0027s up?\u0027); streamed conversation equals the whole-recording one; tiny random model within 2.4e-3; .slm round trip identical; 23.5 ms per 80 ms frame on an RTX PRO 4500 (CUDA)",
+        "summary": "60 frames of a speech clip: Mimi codes 480 of 480 identical (whole clip, and streamed frame by frame with 128 frames of context), Mimi decode relative RMS 2.6e-6 (CPU) / 2.1e-6 (CUDA); greedy LMGen teacher forced over 60 steps: the 17 input tokens of every step identical, 0 text and 0 depformer argmax disagreements, worst top logit error 1.4e-2, temporal transformer output relative RMS 2.1e-3 (CPU) / 3.7e-3 (CUDA); greedy run identical to the reference\u0027s 59 frames (text \u0027Hey what\u0027s up?\u0027); streamed conversation equals the whole-recording one; tiny random model within 2.4e-3; .slm round trip identical; 23.5 ms per 80 ms frame on an RTX PRO 4500 (CUDA); Vulkan on an RTX 4090 the same (codes 480 of 480, decode 2.0e-6, 0 / 0 disagreements, output relative RMS 2.5e-3, greedy run identical), 18.2-18.6 ms per frame",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "Full-duplex spoken conversation (ISpeechConversation): listens and speaks at once on one timeline, English only; the text it says comes with the audio. Conversations of any length (the temporal transformer attends to the last 3000 frames, as the moshi package\u0027s ring cache). Kyutai\u0027s other releases on the same code (moshika, the delayed-streams STT / TTS models, Hibiki) are not verified.",
+      "notes": "Full-duplex spoken conversation (ISpeechConversation): listens and speaks at once on one timeline, English only; the text it says comes with the audio. Conversations of any length (the temporal transformer attends to the last 3000 frames, as the moshi package\u0027s ring cache). The female voice is the separate entry moshika; Hibiki and other conditioned releases on the same code are not verified.",
       "doc": [
         {
           "section": "3.1",
           "cells": {
             "repositories": "kyutai/moshiko-pytorch-bf16",
+            "formats": "safetensors folder (moshi package layout), \u0060.slm\u0060"
+          }
+        }
+      ]
+    },
+    {
+      "id": "moshika",
+      "name": "Moshi (Moshika, female voice)",
+      "kind": "speech-to-speech",
+      "family": "Moshi",
+      "architecture": "moshi",
+      "level": "verified",
+      "license": "cc-by-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "Kyutai",
+        "countryOfOrigin": "FR",
+        "url": "https://kyutai.org"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 18526819975,
+          "companions": [],
+          "repository": "kyutai/moshika-pytorch-bf16",
+          "revision": "a49141e28b3d9c947cf9aa5314431e1b11cbd2f5",
+          "include": [
+            "model.safetensors",
+            "tokenizer-e351c8d8-checkpoint125.safetensors",
+            "tokenizer_spm_32k_3.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "model.safetensors",
+              "size": 15375500136,
+              "sha256": "e0a5a1c79010680eb916adb940ee8567978c78902c5a6b743c79202e75858712"
+            },
+            {
+              "path": "tokenizer-e351c8d8-checkpoint125.safetensors",
+              "size": 384644900,
+              "sha256": "09b782f0629851a271227fb9d36db65c041790365f11bbe5d3d59369cf863f50"
+            },
+            {
+              "path": "tokenizer_spm_32k_3.model",
+              "size": 552778,
+              "sha256": "78d4336533ddc26f9acf7250d7fb83492152196c6ea4212c841df76933f18d2d"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "moshi package 0.2.13 (CPU, f32)",
+        "summary": "60 frames of a speech clip (issue #873): Mimi codes 480 of 480 identical (whole clip, and streamed frame by frame), Mimi decode relative RMS 2.3e-6 (CPU) / 2.0e-6 (Vulkan) / 1.9e-6 (CUDA); greedy LMGen teacher forced over 60 steps: the 17 input tokens of every step identical, 0 text and 0 depformer argmax disagreements, worst top logit error 1.8e-2, temporal transformer output relative RMS 9.3e-4 (CPU) / 1.1e-3 (Vulkan) / 1.3e-3 (CUDA); greedy run identical to the reference\u0027s 59 frames (text \u0027Hey, what\u0027s going on?\u0027); streamed conversation equals the whole-recording one; 18.2 ms (Vulkan) / 18.8 ms (CUDA) per 80 ms frame on an RTX 4090",
+        "providers": [
+          "CPU",
+          "CUDA",
+          "Vulkan"
+        ],
+        "date": "2026-12-04",
+        "tests": []
+      },
+      "notes": "Full-duplex spoken conversation (ISpeechConversation): listens and speaks at once on one timeline, English only; the text it says comes with the audio. Conversations of any length (the temporal transformer attends to the last 3000 frames, as the moshi package\u0027s ring cache). Same model and codec as moshiko, fine-tuned on a female voice.",
+      "doc": [
+        {
+          "section": "3.1",
+          "cells": {
+            "repositories": "kyutai/moshika-pytorch-bf16",
             "formats": "safetensors folder (moshi package layout), \u0060.slm\u0060"
           }
         }
@@ -23372,12 +23448,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "depth map 4.0e-4 (CPU = CUDA)",
+        "summary": "depth map 4.0e-4 (CPU = CUDA), 3.8e-4 (Vulkan)",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "tests": []
       },
       "notes": "fixed 384 px canvas; relative inverse depth",
@@ -23445,11 +23522,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "depth map 5.4e-4 (CPU)",
+        "summary": "depth map 5.4e-4 (CPU, Vulkan and CUDA on an RTX 4090)",
         "providers": [
-          "CPU"
+          "CPU",
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "tests": []
       },
       "notes": "BiT ResNet stem \u002B ViT-B/16; fixed 384 px canvas; relative inverse depth; safetensors from the Hub conversion bot (refs/pr/8)",
@@ -23517,11 +23596,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "depth map 3.9e-4 (CPU)",
+        "summary": "depth map 3.9e-4 (CPU, Vulkan and CUDA on an RTX 4090)",
         "providers": [
-          "CPU"
+          "CPU",
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "tests": []
       },
       "notes": "BEiT-L/16 backbone with relative position bias; fixed 384 px canvas; relative inverse depth",
@@ -23811,11 +23892,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "depth map 6.5e-5 (CPU)",
+        "summary": "depth map 6.5e-5 (CPU, Vulkan and CUDA on an RTX 4090)",
         "providers": [
-          "CPU"
+          "CPU",
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "tests": []
       },
       "notes": "metric indoor depth (NYUv2); run on a fixed 518 px square (transformers pads the unresized image); safetensors from the Hub conversion bot (refs/pr/2)",
@@ -23883,11 +23966,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "depth map 1.0e-4 (CPU)",
+        "summary": "depth map 1.0e-4 (CPU, Vulkan and CUDA on an RTX 4090)",
         "providers": [
-          "CPU"
+          "CPU",
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "tests": []
       },
       "notes": "metric outdoor depth (KITTI); run on a fixed 518 px square (transformers pads the unresized image)",
@@ -25846,12 +25931,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "semantic scores 7.1e-6 (CPU) / 7.2e-7 (CUDA), label map 100 % identical on a 384 px image; also from an .slm",
+        "summary": "semantic scores 7.1e-6 (CPU) / 7.2e-7 (CUDA) / 2.4e-6 (Vulkan), label map 100 % identical on a 384 px image; also from an .slm",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "tests": []
       },
       "notes": "fixed 384 px square input; semantic output of the universal model; \u0060pytorch_model.bin\u0060 only",
@@ -25921,12 +26007,13 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "semantic scores 2.3e-5 (CPU) / 2.0e-6 (CUDA), label map 100 % identical on a 384 px image",
+        "summary": "semantic scores 2.3e-5 (CPU) / 2.0e-6 (CUDA) / 4.6e-6 (Vulkan), label map 100 % identical on a 384 px image",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "tests": []
       },
       "notes": "fixed 384 px square input; semantic output of the universal model",

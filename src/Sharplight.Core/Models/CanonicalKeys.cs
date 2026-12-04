@@ -65,6 +65,13 @@ public static class CanonicalKeys
     /// <summary>Whether SentencePiece-style tokenizers prepend a space to the text (bool).</summary>
     public const string TokenizerAddSpacePrefix = "tokenizer.add_space_prefix";
     /// <summary>
+    /// Byte-level BPE ("gpt2"): whether a space is prepended to every text fragment (the text, and each piece between special / added
+    /// tokens) that does not start with one (bool, absent = false): a tokenizer.json <c>ByteLevel</c> pre-tokenizer with
+    /// <c>add_prefix_space</c> (RoBERTa-style encoders that set it, the Ettin encoders). Separate from <see cref="TokenizerAddSpacePrefix"/>,
+    /// which llama.cpp ignores for byte-level BPE GGUFs.
+    /// </summary>
+    public const string TokenizerByteLevelPrefixSpace = "tokenizer.byte_level_prefix_space";
+    /// <summary>
     /// Where SentencePiece-style tokenizers put the space prefix (string): absent = before the text and after every special token, even
     /// when the fragment already starts with a space (llama.cpp, legacy SentencePiece); "first" = only before a fragment at the start of
     /// the text that does not start with a space; "always" = before every fragment that does not start with a space.
@@ -75,6 +82,18 @@ public static class CanonicalKeys
     /// fragment is one BPE unit), so that no token spans a word boundary (a Metaspace pre-tokenizer with <c>split</c>).
     /// </summary>
     public const string TokenizerSplitAtSpaceMarker = "tokenizer.split_at_space_marker";
+    /// <summary>
+    /// Ids (int[]) of added tokens that take the whitespace to their left into the token when they are matched in text (Hugging Face's
+    /// <c>added_tokens[*].lstrip</c>, llama.cpp's <c>LLAMA_TOKEN_ATTR_LSTRIP</c>): "world [MASK]" encodes as "world", "[MASK]". Absent = none.
+    /// </summary>
+    public const string TokenizerLstripIds = "tokenizer.lstrip_token_ids";
+    /// <summary>Ids (int[]) of added tokens that take the whitespace to their right into the token (<c>added_tokens[*].rstrip</c>). Absent = none.</summary>
+    public const string TokenizerRstripIds = "tokenizer.rstrip_token_ids";
+    /// <summary>
+    /// Ids (int[]) of added tokens that only match as a whole word (Hugging Face's <c>added_tokens[*].single_word</c>): the characters next to
+    /// the match must not be letters, digits or '_'. Absent = none.
+    /// </summary>
+    public const string TokenizerSingleWordIds = "tokenizer.single_word_token_ids";
     /// <summary>Beginning-of-sequence token id (int).</summary>
     public const string TokenizerBosId = "tokenizer.bos_token_id";
     /// <summary>End-of-sequence token id (int).</summary>
@@ -134,6 +153,17 @@ public static class CanonicalKeys
     public const string SpanHeadType = "span_head.type";
     /// <summary>LayerNorm epsilon of the span scoring head (float, default 1e-5).</summary>
     public const string SpanHeadNormEps = "span_head.norm_eps";
+    /// <summary>
+    /// Prefix of the answer temperatures of a decision model (float, &gt; 0; llama.cpp <c>&lt;arch&gt;.decision.temperature.&lt;name&gt;</c>):
+    /// <c>span_head.temperature.&lt;kind&gt;</c> or <c>span_head.temperature.&lt;kind&gt;.&lt;bucket&gt;</c> (kind "choice", "score", "noul";
+    /// buckets of the option count "2", "3_5", "6_10", "11"), <c>span_head.temperature.image</c> for requests with media.
+    /// </summary>
+    public const string SpanHeadTemperaturePrefix = "span_head.temperature.";
+    /// <summary>
+    /// Prefix of the score biases of a decision model (float[n]; llama.cpp <c>&lt;arch&gt;.decision.score_bias.&lt;n&gt;.&lt;level&gt;</c>, Decision 2.0's
+    /// <c>score_bias.json</c>): <c>span_head.score_bias.&lt;n&gt;</c> holds the offsets added to the scores of a score question with n levels.
+    /// </summary>
+    public const string SpanHeadScoreBiasPrefix = "span_head.score_bias.";
     /// <summary>Attention heads of the layers of a "joint_schema" span scoring head (int).</summary>
     public const string SpanHeadHeadCount = "span_head.head_count";
     /// <summary>Routing layers (options attending to the prompt) of a "joint_schema" span scoring head (int).</summary>

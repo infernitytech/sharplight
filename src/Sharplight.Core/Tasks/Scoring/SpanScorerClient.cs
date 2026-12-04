@@ -1,12 +1,17 @@
 using Sharplight.Models;
 using Sharplight.Tasks;
+using Sharplight.Llm;
 using Sharplight.Tokenizers;
+using Sharplight.Vision;
 
 namespace Sharplight.Scoring;
 
 /// <summary>
 /// The built-in <see cref="ISpanScorer"/>: compiles the model's <see cref="WellKnown.ScoreSpansGraph"/> for one prompt of up to
 /// <see cref="TaskLoadOptions.MaxBatchTokens"/> tokens, <see cref="DefaultMaxQuestions"/> questions and <see cref="DefaultMaxOptions"/> options.
+/// A model with a vision tower and a <see cref="WellKnown.ScoreSpansMultimodalGraph"/> (Clef-Flash) takes images: the vision encoder is
+/// compiled at the first image, and the model's image prompt layout (<see cref="IMultimodalArchitecture"/>) expands each placeholder into the
+/// image's rows with their M-RoPE positions.
 /// </summary>
 internal sealed class SpanScorerClient : ISpanScorer
 {
@@ -20,6 +25,8 @@ internal sealed class SpanScorerClient : ISpanScorer
     private readonly ITokenizer _tokenizer;
     private readonly SpanScoringRunner _runner;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly IMultimodalArchitecture? _multimodal;
+    private VisionEncoder? _vision;
 
     /// <summary>Compiles the span scoring graph of <paramref name="model"/> onto its devices.</summary>
     /// <param name="model">The loaded decision model; the client does not own it.</param>
@@ -38,11 +45,20 @@ internal sealed class SpanScorerClient : ISpanScorer
         _runner = SpanScoringRunner.Compile(def, model.Options, DefaultMaxQuestions, DefaultMaxOptions, model.Artifacts.For, model.CancellationToken);
         Metadata = new TaskClientMetadata(ModelKinds.SpanScoring, def.Name, def.Architecture);
         DecisionFormat = DecisionPrompts.ForSpanHead(def.Properties.TryGetValue(WellKnown.SpanHeadType, out var head) ? head as string : null);
+        DecisionCalibration = DecisionCalibration.FromProperties(def.Properties);
+        if (_runner.TakesImages && def.Graphs.ContainsKey(WellKnown.VisionEncodeGraph) && model.Architectures.TryFindMultimodal(def.Architecture, out var multimodal))
+        {
+            _multimodal = multimodal;
+        }
     }
+
+    public bool SupportsImages => _multimodal is not null;
 
     public TaskClientMetadata Metadata { get; }
 
     public DecisionPromptFormat? DecisionFormat { get; }
+
+    public DecisionCalibration DecisionCalibration { get; }
 
     public int MaxPromptTokens => _runner.MaxTokens;
 
@@ -75,8 +91,8 @@ internal sealed class SpanScorerClient : ISpanScorer
         foreach (var s in segments)
         {
             ArgumentNullException.ThrowIfNull(s, nameof(segments));
-            var ids = _tokenizer.Encode(s.Text, addSpecial: false, parseSpecial: parseSpecial);
-            if (s.Role != PromptSegmentRole.Text && ids.Length == 0)
+            var ids = _tokenizer.Encode(s.Text, addSpecial: false, parseSpecial: parseSpecial || s.Role == PromptSegmentRole.Media);
+            if (s.Role is PromptSegmentRole.Question or PromptSegmentRole.Option && ids.Length == 0)
             {
                 throw new ArgumentException($"The {s.Role.ToString().ToLowerInvariant()} segment \"{s.Text}\" has no tokens.");
             }
@@ -116,6 +132,137 @@ internal sealed class SpanScorerClient : ISpanScorer
         return BackgroundCompute.RunAsync(_gate, () => Score(prompt), cancellationToken);
     }
 
+    public Task<SpanScoringResult> ScoreWithImagesAsync(IReadOnlyList<PromptSegment> segments, IReadOnlyList<RgbImage> images, SpanScoringOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(images);
+        if (images.Count == 0)
+        {
+            return ScoreAsync(segments, options, cancellationToken);
+        }
+
+        if (_multimodal is null)
+        {
+            throw new NotSupportedException($"Model '{Metadata.ModelName}' takes no images (no vision tower, or no span scoring graph with image rows).");
+        }
+
+        foreach (var image in images)
+        {
+            ArgumentNullException.ThrowIfNull(image, nameof(images));
+            image.Validate();
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var prompt = Encode(segments, options?.ParseSpecialTokens ?? true);
+        return BackgroundCompute.RunAsync(_gate, () =>
+        {
+            _vision ??= CompileVision();
+            var preprocessed = images.Select(_vision.Preprocess).ToList();
+            var assembled = Assemble(prompt, preprocessed, i => _vision.Encode(preprocessed[i]), _vision.EmbeddingSize);
+            return Score(assembled);
+        }, cancellationToken);
+    }
+
+    private VisionEncoder CompileVision()
+    {
+        var o = _model.Options;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var vision = VisionEncoder.Create(_model.Definition, [.. o.Devices], o.Fallback, null, o.CompileDisabledFeatures(), _model.Artifacts.For, _multimodal,
+            o.CompileMatrixPrecision(), _model.CancellationToken);
+        o.Log?.Invoke($"Compiled '{WellKnown.VisionEncodeGraph}' (up to {vision.MaxPatches / vision.Parameters.MergeUnit} image tokens) in {sw.ElapsedMilliseconds} ms");
+        return vision;
+    }
+
+    /// <summary>
+    /// Lays the images of a tokenized prompt out as the model's image prompt does (<see cref="IMultimodalArchitecture.Assemble(MultimodalContext, ReadOnlySpan{int}, IReadOnlyList{PreprocessedImage}, int)"/>):
+    /// every placeholder becomes its image's rows; the spans move with their text rows.
+    /// </summary>
+    /// <param name="prompt">The text prompt (<see cref="Encode"/>).</param>
+    /// <param name="images">The preprocessed images, in placeholder order.</param>
+    /// <param name="encode">Encodes image i: [rows, <paramref name="width"/>] row-major.</param>
+    /// <param name="width">Width of an embedding row (the language model's hidden size).</param>
+    /// <returns>The prompt over the rows, with <see cref="SpanPrompt.Media"/>.</returns>
+    /// <exception cref="ArgumentException">The placeholders and images differ in number, or the embedding width is not the graph's.</exception>
+    /// <exception cref="NotSupportedException">The layout does not keep the text tokens in order (not a placeholder-expanding layout).</exception>
+    internal SpanPrompt Assemble(SpanPrompt prompt, IReadOnlyList<PreprocessedImage> images, Func<int, float[]> encode, int width)
+    {
+        if (width != _runner.EmbeddingWidth)
+        {
+            throw new ArgumentException($"The vision encoder gives {width}-wide rows; the span scoring graph takes {_runner.EmbeddingWidth}.", nameof(width));
+        }
+
+        var context = new MultimodalContext(_model.Definition, LookupToken) { EncodeText = text => _tokenizer.Encode(text, addSpecial: false, parseSpecial: false) };
+        var tokens = prompt.Tokens.Span;
+        var layout = _multimodal!.Assemble(context, tokens, images, 0);
+        string placeholder = VisionParameters.Of(_model.Definition)?.ImageToken ?? VisionParameters.DefaultImageToken;
+        int imageToken = context.RequireToken(placeholder);
+
+        // Row of every text token: the text rows keep the token order.
+        var rowOf = new int[tokens.Length + 1];
+        int r = 0;
+        for (int t = 0; t < tokens.Length; t++)
+        {
+            if (tokens[t] == imageToken)
+            {
+                rowOf[t] = r;
+                while (r < layout.Length && layout.ImageIndex[r] >= 0)
+                {
+                    r++;
+                }
+
+                continue;
+            }
+
+            while (r < layout.Length && layout.ImageIndex[r] >= 0)
+            {
+                r++;
+            }
+
+            if (r >= layout.Length || layout.Tokens[r] != tokens[t])
+            {
+                throw new NotSupportedException("The model's image prompt layout does not keep the prompt's text in order; span scoring with images needs one that does.");
+            }
+
+            rowOf[t] = r++;
+        }
+
+        rowOf[tokens.Length] = layout.Length;
+        int Row(int start) => rowOf[start];
+        int Length(int start, int length) => rowOf[start + length - 1] - rowOf[start] + 1;
+
+        var rows = new int[layout.Length];
+        var mask = new float[layout.Length];
+        var embeddings = new float[(long)layout.Length * width];
+        var encoded = new float[images.Count][];
+        for (int i = 0; i < layout.Length; i++)
+        {
+            int image = layout.ImageIndex[i];
+            if (image < 0)
+            {
+                rows[i] = layout.Tokens[i];
+                continue;
+            }
+
+            var e = encoded[image] ??= encode(image);
+            rows[i] = imageToken;
+            mask[i] = 1f;
+            e.AsSpan(layout.ImageRow[i] * width, width).CopyTo(embeddings.AsSpan(i * width, width));
+        }
+
+        var assembled = new SpanPrompt(rows,
+            [.. prompt.Questions.Select(q => q with { Start = Row(q.Start), Length = Length(q.Start, q.Length) })],
+            [.. prompt.Options.Select(o => o with { Start = Row(o.Start), Length = Length(o.Start, o.Length) })])
+        {
+            Media = new SpanPromptMedia(layout.Positions, embeddings, mask),
+        };
+        assembled.Validate();
+        return assembled;
+    }
+
+    // A layout's tokens may be plain vocabulary entries under another spelling.
+    private int? LookupToken(string text)
+        => _tokenizer.TokenId(text) ?? (_tokenizer.Encode(text, addSpecial: false) is [var id] ? id : null);
+
     /// <summary>Scores the options of a tokenized prompt (validated); one forward pass over the whole prompt. Callers hold the gate.</summary>
     /// <exception cref="ArgumentException">The prompt exceeds the compiled limits.</exception>
     internal SpanScoringResult Score(SpanPrompt prompt)
@@ -127,6 +274,7 @@ internal sealed class SpanScorerClient : ISpanScorer
     public void Dispose()
     {
         _runner.Dispose();
+        _vision?.Dispose();
         _gate.Dispose();
     }
 }

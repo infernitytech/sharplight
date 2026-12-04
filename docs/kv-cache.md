@@ -383,6 +383,14 @@ Models with recurrent state (gated delta nets, Mamba, Mamba-2, RWKV, short convo
   - every block boundary where a prefill chunk ends because of the step budget, when recomputing from the previous snapshot would cost more
     than two copies (these are free, like vLLM's states at scheduler-step ends; `EngineOptions.StateSnapshotInterval` sets a least
     distance between them, 0 by default).
+  - branch snapshots (#1266): inner boundaries of a long prompt at 1/2, 3/4 and 7/8 of the way to its prompt-end boundary (at least two
+    blocks apart and past the prefix it shares or attached), for the first later prompt that parts from it inside (A = system prompt +
+    schema hint + user part, B = the same without the hint): it restores the last of them before its branch point, so a branch at
+    fraction f ≥ 1/2 of the prompt reuses at least 2f - 1 of it where they were taken. They never replace the chunk's best other boundary: a step keeps one state
+    inside a chunk, so with in-step snapshots the branch boundary is kept inside and the chunk is cut at the other one (a pass unless the
+    budget cuts it there anyway); without, the chunk is cut at the branch boundary first when the other one still pays from there. Their
+    expected use is the learnt rate at which branch snapshots were restored, and they are kept as speculative snapshots (replaced only
+    by other speculative ones, `SequenceInput.SpeculativeSnapshot` for in-step ones), so they never push out a shared-prefix or prompt-end one.
   Prefixes too short to pay off (a one-block system prompt) are not snapshotted, and a waiting prompt whose rows are cheap recomputes them.
 - Capacity: `ChatModelOptions.KvStateSnapshots` / `stateSnapshots` / `sharplight serve --kv-snapshots` (default
   `LlmModel.DefaultStateSnapshots`: as many as fit in half the KV pool's memory or 512 MiB, whichever is more, at least 2 and
@@ -575,6 +583,21 @@ used (only the table and the cache's row count differ), so CPU, Vulkan, CUDA and
   slots keep blocks in idle slots' windows and get none; a pool sized below its slots (`windowSlots`) stays as asked. Measured on
   Metal (Gemma 4 12B QAT, 166 instead of 99 blocks, benchmarks §296 / #755): requests after a 1.4K-token reply attach the 2544-token
   prefix (TTFT 6.0 → 0.6-0.8 s), a second round attaches each prompt's own end, decode unchanged, +178 MiB of the 7.3 GiB load.
+- Branches inside a prompt (#1259): a later prompt that shares only the start of a prompt (the same request without the schema hint
+  appended to its system text, an edited message) needs the window blocks at that earlier boundary, which the explicit keeps above do not
+  cover. They were plain cached blocks that left the slot's window during the prompt, so during a long reply they were evicted before the
+  kept windows of earlier requests (Gemma 4 12B on Metal, one slot: 0 cached tokens after a 269-token reply, the whole prompt recomputed).
+  `KvBlockPool` now has three eviction tiers: unmarked blocks (the replies'), plainly kept blocks and firmly kept ones. The engine marks
+  the window blocks of every block boundary of a prompt plainly as the slot passes them (`EngineSequence.PromptWindowsKept`,
+  `KeepKvWindow(..., firm: false)`), the boundaries above firmly, and on every admission turns the firm marks of free blocks into plain
+  ones (`IBatchDecoder.LoosenKeptKvWindows`, `KvBlockPool.Loosen`): the windows earlier requests kept rank below those of the prompts
+  admitted after them, still above every reply. A branch then attaches the longest prefix whose window survived (`KvBlockCache.Find`
+  checks the window only at the end of the run), the shared prefix when the pool holds it. The one-slot pool (two windows plus one step's
+  rows) has about a window plus a step's rows free beside the live window, so after a reply longer than the window it covers branches up to
+  about one step's rows before the prompt's end (Gemma 4 on Metal: 512), more after shorter replies; pools of several slots keep more in idle
+  slots' windows (`WindowKvCacheTests.BranchInsideThePrompt_*`,
+  `WindowKvParityTests.OneSlot_BranchInsideThePromptAfterALongReply_*`: tiny Gemma 4 / Cohere2 MoE, the cold run's tokens). Models with
+  recurrent state only restore at snapshots (shared-prefix ends and prompt ends), so their first branch inside a prompt still recomputes it.
 - Single-sequence sessions (`LlmModel.CreateSession`: the CLI's one-shot runs; hosts with prefix caching off): when the decode graph has window-sized caches,
   the session compiles the one-slot paged form of the graph (`SessionKvLayout`) with fixed block tables: the full caches map position p to
   row p (identity table over the context's blocks), the window caches map block b to block b mod R of a ring of R blocks,

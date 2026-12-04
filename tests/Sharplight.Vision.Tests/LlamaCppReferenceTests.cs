@@ -116,7 +116,7 @@ public class LlamaCppReferenceTests
     [Fact]
     public void Qwen3_5_0_8b_hf_tower_matches_llama_cpp()
     {
-        Assert.SkipUnless(Directory.Exists(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
+        Assert.SkipUnless(Sharplight.Tests.ModelFiles.IsHfCheckpoint(Env.Hf08), "Qwen3.5-0.8B (HF) not available");
         using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = Env.Hf08, Devices = [Env.Cpu()], ContextLength = 64, ImageTokens = new ImageTokenLimits(null, 64) }, cancellationToken: TestContext.Current.CancellationToken));
         Check("0.8B (HF) rainbow 224", Encode(model, Rainbow(224), 224), 49, 1024, Rainbow08);
     }
