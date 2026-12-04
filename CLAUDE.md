@@ -180,6 +180,7 @@ Details: docs/notes/machines.md. GPU sessions get their GPU(s) assigned; Vulkan 
   belongs to the nightly timer.
 - fedora-blackwell (RTX PRO 6000): llama.cpp b11177 builds in `~/llama-ref/{cuda12,vulkan}/llama-b11177`, b12948 in `~/llama-ref/b12948` (#1293); vLLM in `~/.venvs/vllm`
   (docs/notes/serving.md); llama.cpp HEAD CPU build in `~/scratch/llama.cpp-up` (docs/notes/llm-families.md).
+  `~/sharplight-nightly` and `~/scratch/nightly` belong to the vulkan nightly timer (#1365, docs/nightly-tests.md) — leave them alone.
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet`; NVIDIA Vulkan does not initialize, so GPU work runs on CUDA.
 - Mac mini (Apple M6, `requires: macos, gpu`): Metal work and macOS CI notes in docs/notes/metal.md.
   Its 228 GB disk is shared by all slots: delete your own scratch / temp / model copies before finishing, check `df -h` before big downloads;
