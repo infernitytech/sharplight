@@ -12,7 +12,7 @@ namespace Sharplight.Cpu;
 internal static unsafe partial class Simd
 {
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-private static float DotNeon(float* a, float* b, long n, ref long i)
+    private static float DotNeon(float* a, float* b, long n, ref long i)
     {
         var s0 = Vector128<float>.Zero;
         var s1 = s0;
@@ -35,7 +35,7 @@ private static float DotNeon(float* a, float* b, long n, ref long i)
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-private static void Dot4Neon(float* x, float* w0, float* w1, float* w2, float* w3, long n, ref long i, float* res)
+    private static void Dot4Neon(float* x, float* w0, float* w1, float* w2, float* w3, long n, ref long i, float* res)
     {
         var a0 = Vector128<float>.Zero;
         var a1 = a0;
@@ -75,7 +75,7 @@ private static void Dot4Neon(float* x, float* w0, float* w1, float* w2, float* w
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-private static void Dot4x2Neon(float* x0, float* x1, float* w0, float* w1, float* w2, float* w3, long n, ref long i, float* res)
+    private static void Dot4x2Neon(float* x0, float* x1, float* w0, float* w1, float* w2, float* w3, long n, ref long i, float* res)
     {
         var a0 = Vector128<float>.Zero;
         var a1 = a0;
@@ -155,7 +155,7 @@ private static void Dot4x2Neon(float* x0, float* x1, float* w0, float* w1, float
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-private static float SumSqNeon(float* a, long n, ref long i)
+    private static float SumSqNeon(float* a, long n, ref long i)
     {
         var s0 = Vector128<float>.Zero;
         var s1 = s0;
@@ -177,7 +177,7 @@ private static float SumSqNeon(float* a, long n, ref long i)
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-private static float SumNeon(float* a, long n, ref long i)
+    private static float SumNeon(float* a, long n, ref long i)
     {
         var s0 = Vector128<float>.Zero;
         var s1 = s0;
@@ -196,7 +196,7 @@ private static float SumNeon(float* a, long n, ref long i)
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-private static float MaxNeon(float* a, long n, ref long i)
+    private static float MaxNeon(float* a, long n, ref long i)
     {
         var s = Vector128.Create(float.NegativeInfinity);
         for (; i + 4 <= n; i += 4)
@@ -208,7 +208,7 @@ private static float MaxNeon(float* a, long n, ref long i)
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-private static float ExpShiftedNeon(float* x, long n, float shift, ref long i)
+    private static float ExpShiftedNeon(float* x, long n, float shift, ref long i)
     {
         var sv = Vector128.Create(shift);
         var acc = Vector128<float>.Zero;
@@ -223,7 +223,7 @@ private static float ExpShiftedNeon(float* x, long n, float shift, ref long i)
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-private static void ScaleNeon(float* src, float* dst, float s, long n, ref long i)
+    private static void ScaleNeon(float* src, float* dst, float s, long n, ref long i)
     {
         var sv = Vector128.Create(s);
         for (; i + 4 <= n; i += 4)
@@ -233,7 +233,7 @@ private static void ScaleNeon(float* src, float* dst, float s, long n, ref long 
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-private static void ScaleMulNeon(float* src, float* w, float* dst, float s, long n, ref long i)
+    private static void ScaleMulNeon(float* src, float* w, float* dst, float s, long n, ref long i)
     {
         var sv = Vector128.Create(s);
         for (; i + 4 <= n; i += 4)
@@ -243,7 +243,7 @@ private static void ScaleMulNeon(float* src, float* w, float* dst, float s, long
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-private static void AxpyNeon(float* acc, float* v, float p, long n, ref long i)
+    private static void AxpyNeon(float* acc, float* v, float p, long n, ref long i)
     {
         var pv = Vector128.Create(p);
         for (; i + 4 <= n; i += 4)
@@ -253,7 +253,7 @@ private static void AxpyNeon(float* acc, float* v, float p, long n, ref long i)
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-private static void Axpy4Neon(float* acc, float* v0, float* v1, float* v2, float* v3, float* p, long n, ref long i)
+    private static void Axpy4Neon(float* acc, float* v0, float* v1, float* v2, float* v3, float* p, long n, ref long i)
     {
         var p0 = Vector128.Create(p[0]);
         var p1 = Vector128.Create(p[1]);
@@ -288,7 +288,7 @@ private static void Axpy4Neon(float* acc, float* v0, float* v1, float* v2, float
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-private static void HalfToFloatNeon(ushort* src, float* dst, long n, ref long i)
+    private static void HalfToFloatNeon(ushort* src, float* dst, long n, ref long i)
     {
         for (; i + 8 <= n; i += 8)
         {
@@ -299,7 +299,7 @@ private static void HalfToFloatNeon(ushort* src, float* dst, long n, ref long i)
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-private static void BFloatToFloatNeon(ushort* src, float* dst, long n, ref long i)
+    private static void BFloatToFloatNeon(ushort* src, float* dst, long n, ref long i)
     {
         for (; i + 8 <= n; i += 8)
         {
@@ -310,7 +310,7 @@ private static void BFloatToFloatNeon(ushort* src, float* dst, long n, ref long 
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-private static float DotHalfNeon(float* a, ushort* h, long n, ref long i)
+    private static float DotHalfNeon(float* a, ushort* h, long n, ref long i)
     {
         var s0 = Vector128<float>.Zero;
         var s1 = s0;
@@ -337,7 +337,7 @@ private static float DotHalfNeon(float* a, ushort* h, long n, ref long i)
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-private static void AxpyHalfNeon(float* acc, ushort* h, float p, long n, ref long i)
+    private static void AxpyHalfNeon(float* acc, ushort* h, float p, long n, ref long i)
     {
         var pv = Vector128.Create(p);
         for (; i + 8 <= n; i += 8)
