@@ -82,7 +82,9 @@ GPU machine starts its classes from a timer of its own, through `tools/nightly/w
    marker in `$SHARPLIGHT_SCRATCH/nightly`). A run that started goes on past 07:00.
 2. **Idle rule**, polled every 30 s, the GPU idle for 5 minutes in a row (`--idle-minutes`):
    - NVIDIA: `nvidia-smi --query-compute-apps` lists no process on the GPU(s) in `CUDA_VISIBLE_DEVICES` (all GPUs when unset). A
-     failing nvidia-smi counts as busy.
+     failing nvidia-smi counts as busy. On a workstation the desktop's compositor and a browser's GPU process are compute apps all
+     the time: `SHARPLIGHT_NIGHTLY_IGNORE_APPS` (a regex, `re.search` on nvidia-smi's `process_name`) lists processes that never
+     count as busy (#1365; fedora-blackwell: `^/usr/bin/(kwin_wayland|Xwayland|plasmashell)$|chrome.*--type=gpu-process`).
    - Mac: no test process runs (`pgrep -fl 'Tests|testhost'`, then only processes whose executable is an xunit apphost
      `Sharplight.<X>.Tests` or testhost, or `dotnet` running one: `dotnet run --project tests/Sharplight.<X>.Tests`, `dotnet <X>.Tests.dll`,
      `dotnet test`; agent sessions (`claude -p <prompt>`) and shells carry test names in their command lines, #1366) and the
