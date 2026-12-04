@@ -726,6 +726,13 @@ internal static class DiagnosticSwitches
     public static bool NormSplitCopy { get; } = IsNotZero("SHARPLIGHT_NORM_SPLIT_COPY");
 
     /// <summary>
+    /// Let the fused row norms (RmsNorm / L2 norm groups) write the split activation rows of a pass-2 value that a split-f16 GEMM reads as x,
+    /// next to its f32 rows (no <c>split_rows</c> launch; #1352: Gemma 4's per-layer-embedding gate input);
+    /// <c>SHARPLIGHT_ROW_NORM_SPLIT_COPY=0</c> disables it.
+    /// </summary>
+    public static bool RowNormSplitCopy { get; } = IsNotZero("SHARPLIGHT_ROW_NORM_SPLIT_COPY");
+
+    /// <summary>
     /// Let the split pass of short rows (up to 1024 values) take a subgroup's lanes per row (<c>split_rows_narrow</c>) instead of a
     /// workgroup per row (#69); <c>SHARPLIGHT_SPLIT_ROWS_NARROW=0</c> keeps <c>split_rows</c>.
     /// </summary>

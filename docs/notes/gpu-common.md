@@ -174,6 +174,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   (`GraphLowerer.SplitCopies.cs`, rows.slang `LN_SPLIT` 1 = also f32, 2 = split only once `ReadersUseCopy` holds; `SHARPLIGHT_NORM_SPLIT_COPY=0`
   off). `SplitReaderCode` mirrors `PlanMatMul`'s split-GEMM conditions: keep them in step when that plan changes. Rows of up to 512 values
   split by `split_rows_narrow` (`SHARPLIGHT_SPLIT_ROWS_NARROW=0` off). Split values must stay bit-identical to `split_rows` of the f32 rows.
+  Fused row norms (RmsNorm groups, wide plain norms) do the same for a pass-2 value (#1352: `AddRowNormSplitOutput`, `RowNormKernelSource.SplitOutput`,
+  through the shared `qrow` row, so not next to FP8 / q8_1 / FP4 copies; `SHARPLIGHT_ROW_NORM_SPLIT_COPY=0` off).
   Split-f16 GEMMs feeding another split-f16 GEMM (GELU MLPs, #429, benchmarks §303; CUDA C++, and Vulkan on `DeviceFeatures.MatrixMmaLayout`
   devices since #834, §398) write block-split rows (one scale per
   32 values, `ActivationCode.SplitF16Blocks`) from their store / split-K reduction (`Y_SPLIT`, straight from the mma accumulator registers), read with

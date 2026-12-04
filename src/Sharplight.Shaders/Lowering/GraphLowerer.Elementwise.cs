@@ -280,7 +280,9 @@ internal sealed partial class GraphLowerer
         bool fp4WideCoding = wideThreads > 0 && fp4MinRows <= wideMaxRows;
         int? fp4Output = fp8Output is null ? AddFp4CopyOutput(pass2Values, pass2Outputs, valueOutputs, prefill, fp4MinRows) : null;
         var q8Output = fp8Output is null && fp4Output is null ? AddQ8CopyOutput(pass2Values, pass2Outputs, valueOutputs) : null;
-        int subgroupRows = RowNormSubgroupRows(rowLength, fp8Output is not null, q8Output is not null || fp4Output is not null);
+        // The split rows of a split-f16 GEMM's x pass through the same shared row as the other quantized copies: only without them (#1352).
+        var splitOutput = fp8Output is null && fp4Output is null && q8Output is null ? AddRowNormSplitOutput(pass2Values, pass2Outputs, valueOutputs, prefill) : null;
+        int subgroupRows = RowNormSubgroupRows(rowLength, fp8Output is not null, q8Output is not null || fp4Output is not null || splitOutput is not null);
         int normalThreads = subgroupRows > 0 ? 32 * subgroupRows : RowNormThreadsFor(rowLength);
         RowNormKernelSource Source(IReadOnlyDictionary<int, string> pass2Guards, int threads, List<string> statements) => new()
         {
@@ -300,6 +302,7 @@ internal sealed partial class GraphLowerer
             Bf16Inputs = bf16Inputs ?? new Dictionary<int, long>(),
             Fp4Output = fp4Output is { } fp4Index ? (fp4Index, fp4MinRows) : null,
             Fp4QuadCoding = fp4WideCoding && threads == wideThreads,
+            SplitOutput = splitOutput is { } so ? (so.Index, RowNormSplitMinRows, so.Halves) : null,
             HasWeight = w is not null,
             Mode = mode,
             Epsilon = eps,
@@ -347,7 +350,13 @@ internal sealed partial class GraphLowerer
         }
 
         // The first step a norm-written copy serves: the FP4 rows start above the wide workgroups' steps.
-        long CopyMinRows(Value v) => _fp4Copies.TryGetValue(v, out var fp4) ? fp4.MinRows : prefillRows;
+        // The split rows from RowNormSplitMinRows; a value with another copy as well skips its f32 rows only where both are written.
+        long CopyMinRows(Value v)
+        {
+            long other = _fp4Copies.TryGetValue(v, out var fp4) ? fp4.MinRows : prefillRows;
+            return splitOutput is { } s && s.Value == v ? s.OtherCopy ? Math.Max(other, RowNormSplitMinRows) : RowNormSplitMinRows : other;
+        }
+
         var variants = Variants(guards, _ => true);
         if (prefill.Count > 0)
         {
