@@ -1,6 +1,8 @@
 using Sharplight.Models;
 using Sharplight.Studio.Models;
+using Sharplight.Hosting.Recommendation;
 using Sharplight.Studio.Services.Feed;
+using Sharplight.Studio.Services.FirstRun;
 using Sharplight.Studio.Services.Library;
 using Sharplight.Studio.Services.Runtime;
 using Sharplight.Studio.Tests.Fakes;
@@ -11,15 +13,19 @@ namespace Sharplight.Studio.Tests.FirstRun;
 
 /// <summary>
 /// The welcome flow against the published feed (https://download.sharplight.dev/models): detects the machine, recommends from the real catalog,
-/// installs the tiny Qwen3-0.6B with the embedded root key, loads it through the engine and opens a chat. Skipped without network access.
+/// installs the smallest listed chat model with the embedded root key, loads it through the engine and opens a chat. Skipped without network access.
 /// </summary>
 [Collection(LargeModelCollection.Name)]
 public sealed class WelcomeLiveTests
 {
     private const string Preferences = """
         {
-          // Keep the smoke test small whatever the catalog grows to: a chat model under 1 GiB, no speech and no embeddings.
-          "roles": [ { "role": "Chat", "kind": "text-generation", "task": "chat", "preselected": true, "maxDownloadMiB": 1024, "prefer": ["qwen3"] } ]
+          // Keep the smoke test small whatever the catalog grows to: a chat model under 3 GiB, no speech and no embeddings. The feed of #1363 has no
+          // chat model below Ministral 3 3B Q4_K_M (2.8 GB download, ~4.3 GB with a 4,096-token context), which needs more than the built-in 3 GiB
+          // CPU cap: CI runners have no GPU, so the CPU budget is raised here (#1456).
+          "cpuMaxMiB": 8192,
+          "cpuMemoryFraction": 0.6,
+          "roles": [ { "role": "Chat", "kind": "text-generation", "task": "chat", "preselected": true, "maxDownloadMiB": 3072, "prefer": [] } ]
         }
         """;
 
@@ -38,7 +44,7 @@ public sealed class WelcomeLiveTests
     }
 
     [Fact]
-    public async Task OfficialFeed_TinyQwen_InstallsLoadsAndOpensAChat()
+    public async Task OfficialFeed_SmallestChatModel_InstallsLoadsAndOpensAChat()
     {
         Assert.SkipUnless(await ReachableAsync(), "download.sharplight.dev is not reachable");
         var ct = TestContext.Current.CancellationToken;
@@ -64,7 +70,9 @@ public sealed class WelcomeLiveTests
 
         Assert.Null(models.Discover.Feed.Failure);
         var chat = Assert.Single(welcome.Items);
-        Assert.StartsWith("qwen3-0.6b", chat.Package.Id, StringComparison.Ordinal);
+        var smallest = models.Discover.Feed.AllPackages.Where(package => package.Kind == ModelKinds.TextGeneration && package.IsInstallable)
+            .MinBy(package => package.Summary.Size);
+        Assert.Equal(smallest?.Id, chat.Package.Id);
         await welcome.GetStartedAsync().WaitAsync(TimeSpan.FromMinutes(10), ct);
 
         Assert.Null(welcome.Error);
@@ -74,5 +82,34 @@ public sealed class WelcomeLiveTests
         Assert.False(string.IsNullOrWhiteSpace(Assert.Single(navigator.SuggestedPrompts)));
         Assert.True(fakes.Settings.Current.FirstRunDone);
         await runtime.UnloadAsync(model.Id);
+    }
+
+    [Theory]
+    [InlineData(8)]
+    [InlineData(24)]
+    public async Task OfficialFeed_BuiltInStarterModels_OfferAListedChatModel_ForAGpu(long vramGib)
+    {
+        Assert.SkipUnless(await ReachableAsync(), "download.sharplight.dev is not reachable");
+        var ct = TestContext.Current.CancellationToken;
+        using var fakes = new TestServices();
+        using var feed = new FeedService(fakes.Settings, new FeedOptions
+        {
+            TrustedRoots = [FeedOptions.OfficialRootKey()],
+            StateFile = Path.Combine(fakes.Directory, "feed-state.json"),
+            CacheDirectory = Path.Combine(fakes.Directory, "feed-cache"),
+        });
+        var listing = await feed.GetListingAsync(ct);
+        Assert.Null(listing.Failure);
+        const long gib = 1L << 30;
+        var machine = new MachineProfile("Test GPU", vramGib * gib, "vulkan:0", 1, 32 * gib, 500 * gib);
+
+        // What a fresh Studio offers on its first start with the built-in preferences: a chat model the feed still lists (#1456), never an
+        // unlisted package of an earlier feed, which no unpinned install can resolve.
+        var recommendation = new StarterRecommender(StarterPreferencesLoader.Load(null)).Recommend(listing.Packages, machine, feed.Environment);
+
+        Assert.Equal(StarterOutcome.Recommended, recommendation.Outcome);
+        var chat = recommendation.Items.Single(item => item.Role == StarterRole.Chat);
+        Assert.NotEqual(false, chat.Package.State?.Listed);
+        Assert.All(recommendation.Items, item => Assert.NotEqual(false, item.Package.State?.Listed));
     }
 }

@@ -116,13 +116,20 @@ internal sealed partial class FeedPackageViewModel : ObservableObject
     public IReadOnlyList<string> IncompatibleReasons { get; }
 
     /// <summary>The package can be installed here.</summary>
-    public bool IsInstallable => IncompatibleReasons.Count == 0 && !IsYanked;
+    public bool IsInstallable => IncompatibleReasons.Count == 0 && !IsYanked && IsListed;
 
     /// <summary>The listing says why it cannot be installed.</summary>
     public bool IsBlocked => !IsInstallable;
 
     /// <summary>The reason it cannot be installed.</summary>
-    public string BlockedText => IsYanked ? $"Withdrawn by the publisher: {Summary.State?.Yanked?.Reason}".TrimEnd(' ', ':') : "This package " + string.Join("; ", IncompatibleReasons);
+    public string BlockedText => IsYanked ? $"Withdrawn by the publisher: {Summary.State?.Yanked?.Reason}".TrimEnd(' ', ':')
+        : !IsListed ? "No longer offered by the feed (unlisted)" : "This package " + string.Join("; ", IncompatibleReasons);
+
+    /// <summary>
+    /// The feed offers the package: an unlisted one (replaced by newer packages, #1456) stays in the listing so installed copies keep their
+    /// ratings, but the catalog hides it and nothing installs or recommends it (an unpinned install finds no version).
+    /// </summary>
+    public bool IsListed => Summary.State?.Listed != false;
 
     /// <summary>The publisher withdrew the latest version.</summary>
     public bool IsYanked => Summary.State?.Yanked is not null;
