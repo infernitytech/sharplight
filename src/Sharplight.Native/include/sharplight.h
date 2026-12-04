@@ -223,7 +223,14 @@ typedef struct sharplight_model_options {
     uint32_t flags;         /* SHARPLIGHT_MODEL_* */
     const char *path;       /* the model file (.gguf, .slm); required. Plan-fit also takes the start of a file (a partial download). */
     /* What the model does: NULL or "chat" = a chat model (sharplight_model_chat); "speech-recognition" = a speech recognizer
-       (Whisper, Parakeet, Canary, ... GGUF; sharplight_model_transcribe, sharplight_live_transcription_start). */
+       (Whisper, Parakeet, Canary, ... GGUF; sharplight_model_transcribe, sharplight_live_transcription_start); "text-embedding"
+       (sharplight_model_embed); "text-reranking" (sharplight_model_rerank); "text-classification" (sharplight_model_classify_text);
+       "speech-synthesis" (sharplight_model_synthesize_speech); "multi-vector-embedding" (sharplight_model_embed_multi_vector);
+       "sparse-embedding" (sharplight_model_embed_sparse); "zero-shot-classification" (sharplight_model_classify_zero_shot);
+       "token-classification" (sharplight_model_classify_tokens); "entity-extraction" (sharplight_model_extract_entities); "span-scoring"
+       (sharplight_model_score_spans); "time-series" (sharplight_model_forecast); "voice-activity", "audio-embedding",
+       "audio-separation", "audio-codec", "music-generation", "audio-generation" (docs/c-api.md, "Audio tasks"). Every other task kind
+       of the engine (docs/c-api.md, "Tasks") loads, plans and prepares too; its request functions follow. */
     const char *task;
     const char *device;     /* a device selection (see sharplight_engine_select_device); NULL = "auto" */
     const char *kv_type;    /* KV cache type: "f16", "bf16", "q8_0", ...; NULL = the model's default */
@@ -439,13 +446,117 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_cancellation_cancel(
 /* Releases a cancellation; calls using it are not cancelled by that. NULL is allowed. */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_cancellation_destroy(sharplight_cancellation *cancellation, char **error);
 
+/* ---- Images (docs/c-api.md, "Images") ------------------------------------------------------------------------------------ */
+
+/* Pixel formats of sharplight_image: 8 bits per channel, interleaved. */
+enum {
+    SHARPLIGHT_PIXEL_RGB8 = 0,  /* 3 bytes per pixel: R, G, B (the default: a zeroed format is RGB) */
+    SHARPLIGHT_PIXEL_RGBA8 = 1, /* 4 bytes per pixel: R, G, B, A (alpha is ignored on input) */
+    SHARPLIGHT_PIXEL_BGRA8 = 2, /* 4 bytes per pixel: B, G, R, A (Windows / Core Graphics bitmaps; alpha is ignored on input) */
+    SHARPLIGHT_PIXEL_GRAY8 = 3  /* 1 byte per pixel (masks, class maps; a gray input image becomes R = G = B) */
+};
+
+/*
+ * An image, top row first. As an argument the pixels are copied during the call; in a result they live in the result's allocation.
+ * Initialize with SHARPLIGHT_IMAGE_INIT or set struct_size.
+ */
+typedef struct sharplight_image {
+    uint32_t struct_size;  /* sizeof(sharplight_image) */
+    int32_t width;         /* pixels, > 0 */
+    int32_t height;        /* pixels, > 0 */
+    int32_t stride;        /* bytes from one row to the next, >= width * bytes per pixel; 0 = width * bytes per pixel */
+    int32_t format;        /* SHARPLIGHT_PIXEL_* */
+    uint32_t reserved;     /* 0 */
+    const uint8_t *pixels; /* height rows of `stride` bytes (the last row needs only width * bytes per pixel) */
+} sharplight_image;
+
+#define SHARPLIGHT_IMAGE_INIT { (uint32_t)sizeof(sharplight_image), 0, 0, 0, SHARPLIGHT_PIXEL_RGB8, 0, NULL }
+
 /* ---- Chat requests (docs/c-api.md, "Chat requests") ------------------------------------------------------------------------ */
 
-/* One message of a conversation. */
+/* Kinds of sharplight_chat_part. */
+typedef uint32_t sharplight_chat_part_type;
+enum {
+    SHARPLIGHT_PART_TEXT = 1,  /* `text` */
+    SHARPLIGHT_PART_IMAGE = 2, /* `data` / `data_size`: an encoded picture (PNG, JPEG, WebP, ...); needs a vision model (its projector) */
+    SHARPLIGHT_PART_AUDIO = 3  /* `data` / `data_size`: an encoded recording (WAV; `format` "wav"), or `samples` / `frames` / `channels` /
+                                  `sample_rate`: decoded float samples (-1..1, interleaved); needs an audio model (Qwen2.5-Omni, MiniCPM-o, ...) */
+};
+
+/*
+ * One part of a message's content (images and audio for vision and omni models, #1492). The layout is fixed (an array element); new kinds
+ * come as new types using these fields. Fields a type does not use must be 0 / NULL.
+ */
+typedef struct sharplight_chat_part {
+    sharplight_chat_part_type type; /* SHARPLIGHT_PART_* */
+    uint32_t channels;              /* audio samples: interleaved channels */
+    const char *text;               /* text part */
+    const void *data;               /* image / audio: the encoded file's bytes */
+    size_t data_size;
+    const char *format;             /* of `data`: a MIME type ("image/png", "audio/wav") or an audio format ("wav"); NULL = detected */
+    const float *samples;           /* audio: decoded samples instead of `data` */
+    size_t frames;                  /* frames of `channels` samples */
+    uint32_t sample_rate;           /* of `samples`, in Hz */
+    uint32_t reserved;              /* 0 */
+} sharplight_chat_part;
+
+/*
+ * A tool call: one an earlier assistant message made (sharplight_chat_message.tool_calls, a plain array: fixed layout), or one of the
+ * result's tool_calls (read them through sharplight_chat_tool_call_at()).
+ */
+typedef struct sharplight_tool_call {
+    const char *id;        /* the call's id, which the "tool" message with its result refers to (tool_call_id) */
+    const char *name;      /* the function */
+    const char *arguments; /* its arguments, a JSON object */
+} sharplight_tool_call;
+
+/*
+ * One message of a conversation. A host built against a header before #1492 passes only `role` and `content` (its request has no
+ * message_size); every later host sets sharplight_chat_request.message_size to sizeof(sharplight_chat_message) (SHARPLIGHT_CHAT_REQUEST_INIT
+ * does), so fields can be added here at the end. Fields after `content` may be 0 / NULL: `{.role = "user", .content = "Hi"}` is a whole
+ * text message (designated initializers keep -Wmissing-field-initializers quiet as the struct grows).
+ */
 typedef struct sharplight_chat_message {
-    const char *role;    /* "system", "user", "assistant" */
-    const char *content;
+    const char *role;    /* "system", "user", "assistant", "tool" */
+    const char *content; /* the text; NULL when `parts` holds the content, or for an assistant message with only tool_calls */
+    const sharplight_chat_part *parts; /* content parts instead of `content` (text, images, audio), in order; NULL = none */
+    size_t part_count;
+    const sharplight_tool_call *tool_calls; /* role "assistant": the calls it made (replayed history); NULL = none */
+    size_t tool_call_count;
+    const char *tool_call_id; /* role "tool": the id of the call whose result `content` is */
+    const char *name;         /* optional author / function name */
+    const char *reasoning;    /* role "assistant": its earlier reasoning, for templates that replay it; NULL = none */
 } sharplight_chat_message;
+
+/* A function the model may call (sharplight_chat_request.tools). Fixed layout. */
+typedef struct sharplight_tool {
+    const char *name;        /* the function's name */
+    const char *description; /* what it does, shown to the model; NULL = none */
+    const char *parameters;  /* JSON schema object of its arguments; NULL = none */
+    uint32_t flags;          /* SHARPLIGHT_TOOL_STRICT */
+    uint32_t reserved;       /* 0 */
+} sharplight_tool;
+
+/* Flags of sharplight_tool. */
+enum {
+    SHARPLIGHT_TOOL_STRICT = 1u /* enforce the call syntax and `parameters` with constrained decoding even when the model may answer instead */
+};
+
+/* sharplight_chat_request.tool_choice. */
+typedef uint32_t sharplight_tool_choice;
+enum {
+    SHARPLIGHT_TOOL_CHOICE_AUTO = 0,     /* the model decides whether to call a tool (default) */
+    SHARPLIGHT_TOOL_CHOICE_NONE = 1,     /* tools are not offered */
+    SHARPLIGHT_TOOL_CHOICE_REQUIRED = 2, /* the model must call one of the tools */
+    SHARPLIGHT_TOOL_CHOICE_FUNCTION = 3  /* the model must call tool_choice_function */
+};
+
+/* A bias added to one token's logit before sampling (sharplight_chat_request.logit_bias, OpenAI's): -100 practically bans the token, +100
+   practically forces it. Ids outside the vocabulary are ignored. */
+typedef struct sharplight_logit_bias {
+    int32_t token; /* the token id of the model's vocabulary */
+    float bias;
+} sharplight_logit_bias;
 
 /* Flags of sharplight_chat_request. */
 enum {
@@ -484,17 +595,32 @@ typedef struct sharplight_chat_request {
     float min_p;              /* 0 = off (default) */
     float repetition_penalty; /* 0 or 1 = off (default) */
     uint32_t timeout_ms;      /* queue wait plus generation; 0 = no limit. The answer so far comes back with SHARPLIGHT_FINISH_TIMEOUT. */
-    uint32_t reserved;        /* 0 */
+    /* sizeof(sharplight_chat_message), the stride of `messages` (#1492). Must be set when struct_size covers it (SHARPLIGHT_CHAT_REQUEST_INIT
+       does); only hosts built before #1492, whose struct_size ends before it, pass 0 and two-pointer messages. */
+    uint32_t message_size;
+    /* Functions the model may call (#1492); its calls come back in the result's tool_calls with SHARPLIGHT_FINISH_TOOL_CALLS. NULL = none. */
+    const sharplight_tool *tools;
+    size_t tool_count;
+    sharplight_tool_choice tool_choice;  /* SHARPLIGHT_TOOL_CHOICE_*; default auto */
+    uint32_t stop_count;                 /* strings in `stop` */
+    const char *tool_choice_function;    /* with SHARPLIGHT_TOOL_CHOICE_FUNCTION: the tool's name */
+    const char *const *stop;             /* generation ends where one of these appears; the string is not part of the text. NULL = none */
+    float presence_penalty;              /* subtracted from the logits of tokens generated before (OpenAI's); 0 = off (default) */
+    float frequency_penalty;             /* subtracted per earlier occurrence (OpenAI's); 0 = off (default) */
+    const sharplight_logit_bias *logit_bias; /* NULL = none */
+    size_t logit_bias_count;
 } sharplight_chat_request;
 
-#define SHARPLIGHT_CHAT_REQUEST_INIT \
-    { (uint32_t)sizeof(sharplight_chat_request), 0, NULL, 0, NULL, 0, NULL, NULL, NULL, 0, 1.0f, 1.0f, 0, 0.0f, 1.0f, 0, 0 }
+#define SHARPLIGHT_CHAT_REQUEST_INIT                                                                                                     \
+    { (uint32_t)sizeof(sharplight_chat_request), 0, NULL, 0, NULL, 0, NULL, NULL, NULL, 0, 1.0f, 1.0f, 0, 0.0f, 1.0f, 0,                \
+      (uint32_t)sizeof(sharplight_chat_message), NULL, 0, 0, 0, NULL, NULL, 0.0f, 0.0f, NULL, 0 }
 
 typedef int32_t sharplight_finish_reason;
 enum {
     SHARPLIGHT_FINISH_STOP = 0,   /* the model ended its answer */
     SHARPLIGHT_FINISH_LENGTH = 1, /* max_tokens or the context was reached */
-    SHARPLIGHT_FINISH_TIMEOUT = 2 /* timeout_ms ran out */
+    SHARPLIGHT_FINISH_TIMEOUT = 2,   /* timeout_ms ran out */
+    SHARPLIGHT_FINISH_TOOL_CALLS = 3 /* the model called tools (the result's tool_calls); only for requests with tools */
 };
 
 /* The result of sharplight_model_chat() and sharplight_model_warm_up(). Read only fields below struct_size. */
@@ -510,8 +636,17 @@ typedef struct sharplight_chat_result {
     uint32_t prompt_tokens;    /* the rendered prompt (warm-up: the prefilled prefix) */
     uint32_t cached_tokens;    /* of the prompt, served from the prefix cache instead of being computed */
     uint32_t generated_tokens;
-    uint32_t reserved;
+    uint32_t tool_call_size; /* stride of `tool_calls` (#1492; 0 from libraries before it): use sharplight_chat_tool_call_at() */
+    /* The tool calls of the answer (#1492; SHARPLIGHT_FINISH_TOOL_CALLS), in order; NULL when it made none. `text` holds what the model
+       wrote besides them (often ""). */
+    const sharplight_tool_call *tool_calls;
+    size_t tool_call_count;
 } sharplight_chat_result;
+
+/* The result's tool call `index` (< tool_call_count; check struct_size covers tool_call_count with older libraries). */
+static inline const sharplight_tool_call *sharplight_chat_tool_call_at(const sharplight_chat_result *result, size_t index) {
+    return (const sharplight_tool_call *)((const char *)result->tool_calls + index * result->tool_call_size);
+}
 
 /*
  * Answers a chat request on a loaded model (SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded: this call does not load it). Blocks
@@ -676,6 +811,1317 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_live_transcription_p
  * live transcriptions (their handles become stale).
  */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_live_transcription_finish(sharplight_live_transcription *live, char **error);
+
+/* ---- Generation progress (docs/c-api.md, "Generation progress") ----------------------------------------------------------- */
+
+/* What a generation is doing (sharplight_generation_progress.phase). */
+typedef int32_t sharplight_generation_phase;
+enum {
+    SHARPLIGHT_GENERATION_DENOISING = 0,    /* diffusion steps: step of total_steps */
+    SHARPLIGHT_GENERATION_CONDITIONING = 1, /* encoding the prompt and the input images */
+    SHARPLIGHT_GENERATION_DECODING = 2,     /* decoding latents to pixels (video: step of total_steps frames or tiles) */
+    SHARPLIGHT_GENERATION_ENCODING = 3,     /* video enhancement: encoding the input frames */
+    SHARPLIGHT_GENERATION_RESTORING = 4,    /* video enhancement: restoring the frames' latents */
+    SHARPLIGHT_GENERATION_WORKING = 5       /* 3D generation: no steps, only `fraction` */
+};
+
+/* One progress report of an image, video or 3D generation; valid during the callback only. Read only fields below struct_size. */
+typedef struct sharplight_generation_progress {
+    uint32_t struct_size;
+    sharplight_generation_phase phase;
+    int32_t step;          /* steps of the phase done */
+    int32_t total_steps;   /* steps of the phase; 0 = unknown */
+    double fraction;       /* 0..1, the phase's progress (step / total_steps, or the model's own estimate) */
+    size_t preview_count;  /* images of `previews` (a video preview has several frames); 0 = no preview with this report */
+    uint32_t preview_size; /* stride of `previews`: use sharplight_generation_preview_at(), never plain indexing */
+    uint32_t reserved;
+    const sharplight_image *previews; /* RGB8 previews (options.preview_interval); NULL when there are none */
+} sharplight_generation_progress;
+
+static inline const sharplight_image *sharplight_generation_preview_at(const sharplight_generation_progress *progress, size_t index) {
+    return (const sharplight_image *)((const char *)progress->previews + index * progress->preview_size);
+}
+
+/*
+ * Receives the progress of a generation. Called on the thread that called the generation function, one call at a time, never after it
+ * returned. It may call sharplight_cancellation_cancel() and the functions callbacks may call (see the top of this header).
+ */
+typedef void(SHARPLIGHT_CALL *sharplight_generation_callback)(void *user_data, const sharplight_generation_progress *progress);
+
+/* ---- Image generation (docs/c-api.md, "Image generation") ------------------------------------------------------------------ */
+
+/* Flags of sharplight_image_generation_options. */
+enum {
+    SHARPLIGHT_GENERATE_SEED = 1u,            /* `seed` is set: the run is reproducible (also of video generation / enhancement and 3D) */
+    SHARPLIGHT_GENERATE_TINY_AUTOENCODER = 2u /* decode with the model's tiny autoencoder: faster, visibly lower fidelity (info flags) */
+};
+
+/* One control condition (ControlNet) of an image generation. Read only fields below struct_size; 0 = the default. */
+typedef struct sharplight_image_control {
+    uint32_t struct_size;  /* sizeof(sharplight_image_control) */
+    int32_t mode;          /* union ControlNets: the control mode + 1 (one of capabilities.control_modes + 1); 0 = none */
+    float scale;           /* conditioning scale; 0 = 1 */
+    float start;           /* the fraction of the steps where the control starts, 0..1 */
+    float end;             /* ... and where it ends; 0 = 1 */
+    uint32_t reserved;     /* 0 */
+    const sharplight_image *image; /* the condition image; NULL = the request's `image` (inpainting ControlNets) */
+} sharplight_image_control;
+
+#define SHARPLIGHT_IMAGE_CONTROL_INIT { (uint32_t)sizeof(sharplight_image_control), 0, 0.0f, 0.0f, 0.0f, 0, NULL }
+
+/* Options of sharplight_model_generate_image(). Initialize with SHARPLIGHT_IMAGE_GENERATION_OPTIONS_INIT; 0 / NULL = the model's default. */
+typedef struct sharplight_image_generation_options {
+    uint32_t struct_size;          /* sizeof(sharplight_image_generation_options) */
+    uint32_t flags;                /* SHARPLIGHT_GENERATE_* */
+    const char *negative_prompt;   /* what not to generate (models with classifier-free guidance); NULL = none */
+    const char *sampler;           /* a sampler name, e.g. "euler", "dpm++"; NULL = the model's default */
+    /* An input image: image-to-image (with `strength`), inpainting (with `mask`) or the image to edit (instruction editing models). */
+    const sharplight_image *image;
+    /* Inpainting: white (255) = regenerate, black = keep; the size of `image`. GRAY8 or any colour format (its first channel). */
+    const sharplight_image *mask;
+    const sharplight_image *reference_images; /* reference images of editing models (capabilities.max_reference_images) */
+    size_t reference_image_count;
+    const sharplight_image_control *controls; /* control conditions (capabilities: SHARPLIGHT_IMAGE_GENERATION_CONTROL) */
+    size_t control_count;
+    sharplight_cancellation *cancellation;    /* NULL = not cancellable */
+    sharplight_generation_callback on_progress; /* NULL = no progress */
+    void *user_data;                          /* passed to on_progress */
+    uint64_t seed;                 /* with SHARPLIGHT_GENERATE_SEED */
+    int32_t width;                 /* pixels; 0 = the model's default (or the input image's size) */
+    int32_t height;
+    int32_t steps;                 /* denoising steps */
+    int32_t count;                 /* images to generate; 0 = 1 */
+    int32_t preview_interval;      /* with on_progress: a low-resolution preview every n steps; 0 = none */
+    float guidance_scale;          /* classifier-free guidance (or the distilled guidance of FLUX dev); 0 = the default, 1 = off */
+    float image_guidance_scale;    /* instruction editing models (capabilities.flags): how closely to keep the input image */
+    float strength;                /* image-to-image: how much to change the input image, 0..1; 0 = 0.75 */
+    float aesthetic_score;         /* SDXL refiner micro-conditioning (capabilities.flags) */
+    float negative_aesthetic_score;
+    float refiner_start;           /* models with a refiner: the fraction of the steps where it takes over, 0..1; 0 = 0.8 */
+    uint32_t reserved;             /* 0 */
+} sharplight_image_generation_options;
+
+#define SHARPLIGHT_IMAGE_GENERATION_OPTIONS_INIT                                                                                         \
+    { (uint32_t)sizeof(sharplight_image_generation_options), 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, 0, NULL, NULL, NULL, 0, 0, 0, 0, 0, \
+      0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0 }
+
+/* The result of sharplight_model_generate_image(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_image_generation_result {
+    uint32_t struct_size;
+    uint32_t image_size;   /* stride of `images`: use sharplight_generated_image_at(), never plain indexing */
+    size_t image_count;
+    uint64_t seed;         /* the seed of the first image (image i used seed + i): pass it back to reproduce the run */
+    double total_ms;       /* the whole call */
+    const sharplight_image *images; /* RGB8, tightly packed (stride = width * 3) */
+} sharplight_image_generation_result;
+
+static inline const sharplight_image *sharplight_generated_image_at(const sharplight_image_generation_result *result, size_t index) {
+    return (const sharplight_image *)((const char *)result->images + index * result->image_size);
+}
+
+/* Capability flags of sharplight_image_generation_info. */
+enum {
+    SHARPLIGHT_IMAGE_GENERATION_GUIDANCE = 1u,            /* classifier-free guidance (negative_prompt and guidance_scale have an effect) */
+    SHARPLIGHT_IMAGE_GENERATION_IMAGE_GUIDANCE = 2u,      /* image_guidance_scale (instruction editing) */
+    SHARPLIGHT_IMAGE_GENERATION_AESTHETIC_SCORE = 4u,     /* aesthetic_score / negative_aesthetic_score */
+    SHARPLIGHT_IMAGE_GENERATION_TINY_AUTOENCODER = 8u,    /* SHARPLIGHT_GENERATE_TINY_AUTOENCODER */
+    SHARPLIGHT_IMAGE_GENERATION_CONTROL = 16u,            /* controls */
+    SHARPLIGHT_IMAGE_GENERATION_INPAINTING_CONTROL = 32u  /* an inpainting ControlNet: controls take the request's image and mask */
+};
+
+/* What an image generation model does by default and supports; one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_image_generation_info {
+    uint32_t struct_size;
+    uint32_t flags;               /* SHARPLIGHT_IMAGE_GENERATION_* */
+    int32_t width;                /* default size */
+    int32_t height;
+    int32_t steps;                /* default steps */
+    float guidance_scale;         /* default guidance scale */
+    float image_guidance_scale;   /* default (with SHARPLIGHT_IMAGE_GENERATION_IMAGE_GUIDANCE) */
+    float aesthetic_score;        /* default (with SHARPLIGHT_IMAGE_GENERATION_AESTHETIC_SCORE) */
+    int32_t max_reference_images; /* 0 = no reference images */
+    int32_t control_nets;         /* ControlNets the model was loaded with */
+    const char *sampler;          /* the default sampler */
+    size_t control_mode_count;
+    const int32_t *control_modes; /* the modes of a union ControlNet (pass mode + 1 in sharplight_image_control.mode) */
+} sharplight_image_generation_info;
+
+/* The defaults and capabilities of a loaded image generation model (task "image-generation"). */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_get_image_generation_info(sharplight_model *model,
+                                                                                           sharplight_image_generation_info **info,
+                                                                                           char **error);
+
+/*
+ * Generates images from `prompt` (UTF-8) on a loaded image generation model (created with task "image-generation": Stable Diffusion,
+ * SDXL, SD3, FLUX, Z-Image, Qwen-Image, ...; SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for
+ * another kind of model). Blocks until every image is generated; `on_progress` reports the steps on the calling thread. Any number of
+ * threads may call it at once (the model runs one generation at a time). `options` may be NULL. Input images are copied during the call.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_generate_image(sharplight_model *model, const char *prompt,
+                                                                                 const sharplight_image_generation_options *options,
+                                                                                 sharplight_image_generation_result **result, char **error);
+
+/* ---- Video generation and enhancement (docs/c-api.md, "Video generation", "Video enhancement") ------------------------------ */
+
+/* Flags of sharplight_video_generation_options (besides SHARPLIGHT_GENERATE_SEED). */
+enum {
+    SHARPLIGHT_VIDEO_DYNAMIC_GUIDANCE = 4u,     /* force CogVideoX's dynamic guidance on ... */
+    SHARPLIGHT_VIDEO_NO_DYNAMIC_GUIDANCE = 8u,  /* ... or off; neither = the model's default */
+    SHARPLIGHT_VIDEO_TILED_DECODE = 16u,        /* force the tiled VAE decode on ... */
+    SHARPLIGHT_VIDEO_NO_TILED_DECODE = 32u      /* ... or off; neither = by the video's size */
+};
+
+/* Options of sharplight_model_generate_video(). Initialize with SHARPLIGHT_VIDEO_GENERATION_OPTIONS_INIT; 0 / NULL = the model's default. */
+typedef struct sharplight_video_generation_options {
+    uint32_t struct_size;          /* sizeof(sharplight_video_generation_options) */
+    uint32_t flags;                /* SHARPLIGHT_GENERATE_SEED, SHARPLIGHT_VIDEO_* */
+    const char *negative_prompt;   /* NULL = the model's default negative prompt */
+    const char *sampler;           /* NULL = the model's default */
+    const sharplight_image *image; /* image-to-video: the first frame (capabilities: SHARPLIGHT_VIDEO_GENERATION_IMAGE) */
+    const sharplight_image *last_image; /* the last frame (SHARPLIGHT_VIDEO_GENERATION_LAST_IMAGE) */
+    sharplight_cancellation *cancellation;
+    sharplight_generation_callback on_progress;
+    void *user_data;
+    uint64_t seed;                 /* with SHARPLIGHT_GENERATE_SEED */
+    double frames_per_second;      /* 0 = the model's default */
+    int32_t width;                 /* a multiple of the info's size_multiple; 0 = the default (or the image's size) */
+    int32_t height;
+    int32_t frames;                /* frames to generate (the model may round to its frame_step) */
+    int32_t steps;
+    int32_t preview_interval;      /* with on_progress: a preview clip every n denoising steps; 0 = none */
+    float guidance_scale;          /* 0 = the default */
+    float guidance_scale_2;        /* the low-noise expert's guidance (Wan 2.2 A14B); 0 = guidance_scale */
+    uint32_t reserved;             /* 0 */
+} sharplight_video_generation_options;
+
+#define SHARPLIGHT_VIDEO_GENERATION_OPTIONS_INIT \
+    { (uint32_t)sizeof(sharplight_video_generation_options), 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0.0, 0, 0, 0, 0, 0, 0.0f, 0.0f, 0 }
+
+/* A video: the result of sharplight_model_generate_video() and sharplight_model_enhance_video(); one sharplight_free() releases it. */
+typedef struct sharplight_video_result {
+    uint32_t struct_size;
+    uint32_t frame_size;           /* stride of `frames`: use sharplight_video_frame_at(), never plain indexing */
+    size_t frame_count;
+    double frames_per_second;
+    uint64_t seed;                 /* pass it back with SHARPLIGHT_GENERATE_SEED to reproduce the run */
+    double total_ms;               /* the whole call */
+    const sharplight_image *frames; /* RGB8, tightly packed, all of one size */
+    /* The video's sound track, if the model makes one (LTX-2): `audio_frames` frames of `audio_channels` interleaved float samples. */
+    const float *audio_samples;    /* NULL = no sound */
+    size_t audio_frames;
+    uint32_t audio_sample_rate;
+    uint32_t audio_channels;
+} sharplight_video_result;
+
+static inline const sharplight_image *sharplight_video_frame_at(const sharplight_video_result *result, size_t index) {
+    return (const sharplight_image *)((const char *)result->frames + index * result->frame_size);
+}
+
+/* Capability flags of sharplight_video_generation_info. */
+enum {
+    SHARPLIGHT_VIDEO_GENERATION_IMAGE = 1u,          /* takes a first frame (image-to-video) */
+    SHARPLIGHT_VIDEO_GENERATION_REQUIRES_IMAGE = 2u, /* needs one (an image-to-video model) */
+    SHARPLIGHT_VIDEO_GENERATION_LAST_IMAGE = 4u,     /* takes a last frame */
+    SHARPLIGHT_VIDEO_GENERATION_DYNAMIC_GUIDANCE = 8u /* dynamic guidance is on by default */
+};
+
+/* What a video generation model does by default and supports; one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_video_generation_info {
+    uint32_t struct_size;
+    uint32_t flags;               /* SHARPLIGHT_VIDEO_GENERATION_* */
+    int32_t width;                /* defaults */
+    int32_t height;
+    int32_t frames;
+    int32_t steps;
+    double frames_per_second;
+    float guidance_scale;
+    int32_t size_multiple;        /* width and height must be multiples of it */
+    int32_t frame_step;           /* frame counts the model takes are 1 + a multiple of it */
+    uint32_t reserved;
+    const char *sampler;
+    const char *negative_prompt;  /* the default negative prompt; NULL = none */
+} sharplight_video_generation_info;
+
+/* The defaults and capabilities of a loaded video generation model (task "video-generation"). */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_get_video_generation_info(sharplight_model *model,
+                                                                                           sharplight_video_generation_info **info,
+                                                                                           char **error);
+
+/*
+ * Generates a video from `prompt` (UTF-8) on a loaded video generation model (created with task "video-generation": CogVideoX, Wan,
+ * LTX-Video, Mochi, HunyuanVideo, ...; SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another
+ * kind of model). Blocks until the video is decoded; `on_progress` reports conditioning, denoising and decoding on the calling thread.
+ * `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_generate_video(sharplight_model *model, const char *prompt,
+                                                                                 const sharplight_video_generation_options *options,
+                                                                                 sharplight_video_result **result, char **error);
+
+/* Colour correction of sharplight_video_enhancement_options.color_correction. */
+enum {
+    SHARPLIGHT_COLOR_CORRECTION_DEFAULT = 0, /* the model's default */
+    SHARPLIGHT_COLOR_CORRECTION_NONE = 1,
+    SHARPLIGHT_COLOR_CORRECTION_WAVELET = 2,
+    SHARPLIGHT_COLOR_CORRECTION_ADAIN = 3
+};
+
+/* Options of sharplight_model_enhance_video(). Initialize with SHARPLIGHT_VIDEO_ENHANCEMENT_OPTIONS_INIT; 0 / NULL = the model's default. */
+typedef struct sharplight_video_enhancement_options {
+    uint32_t struct_size;          /* sizeof(sharplight_video_enhancement_options) */
+    uint32_t flags;                /* SHARPLIGHT_GENERATE_SEED */
+    sharplight_cancellation *cancellation;
+    sharplight_generation_callback on_progress;
+    void *user_data;
+    uint64_t seed;                 /* with SHARPLIGHT_GENERATE_SEED */
+    double frames_per_second;      /* of the input; 0 = 24 */
+    int32_t width;                 /* output size; only one of width / height keeps the input's aspect ratio; neither = input size * scale */
+    int32_t height;
+    float scale;                   /* upscaling factor when width / height are 0; 0 = the model's default */
+    int32_t frames_per_batch;      /* frames restored at once (memory vs. temporal consistency); 0 = the default */
+    int32_t color_correction;      /* SHARPLIGHT_COLOR_CORRECTION_* */
+    uint32_t reserved;             /* 0 */
+} sharplight_video_enhancement_options;
+
+#define SHARPLIGHT_VIDEO_ENHANCEMENT_OPTIONS_INIT \
+    { (uint32_t)sizeof(sharplight_video_enhancement_options), 0, NULL, NULL, NULL, 0, 0.0, 0, 0, 0.0f, 0, 0, 0 }
+
+/* What a video enhancement model does by default and supports; one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_video_enhancement_info {
+    uint32_t struct_size;
+    int32_t color_correction;     /* the default, SHARPLIGHT_COLOR_CORRECTION_* */
+    float scale;                  /* default upscaling factor */
+    int32_t frames_per_batch;     /* default frames per batch */
+    int32_t size_multiple;        /* the network works on multiples of it (other sizes are padded and cropped back) */
+    int32_t frame_multiple;       /* frame counts are padded to 1 + a multiple of it */
+} sharplight_video_enhancement_info;
+
+/* The defaults and capabilities of a loaded video enhancement model (task "video-enhancement"). */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_get_video_enhancement_info(sharplight_model *model,
+                                                                                            sharplight_video_enhancement_info **info,
+                                                                                            char **error);
+
+/*
+ * Restores and upscales `frame_count` frames (a video, or one image; all of one size; an array of sharplight_image with struct_size set,
+ * copied during the call) on a loaded video enhancement model (created with task "video-enhancement": SeedVR2, ...;
+ * SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). Blocks until every
+ * frame is restored; `on_progress` reports encoding, restoring and decoding on the calling thread. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_enhance_video(sharplight_model *model, const sharplight_image *frames,
+                                                                                size_t frame_count,
+                                                                                const sharplight_video_enhancement_options *options,
+                                                                                sharplight_video_result **result, char **error);
+
+/* ---- 3D generation (docs/c-api.md, "3D generation") ------------------------------------------------------------------------ */
+
+/* Which side of the object a view shows (sharplight_mesh_view.side). */
+enum {
+    SHARPLIGHT_SIDE_UNKNOWN = 0,
+    SHARPLIGHT_SIDE_FRONT = 1,
+    SHARPLIGHT_SIDE_LEFT = 2,
+    SHARPLIGHT_SIDE_BACK = 3,
+    SHARPLIGHT_SIDE_RIGHT = 4
+};
+
+/* One input view of a 3D generation. Read only fields below struct_size. */
+typedef struct sharplight_mesh_view {
+    uint32_t struct_size;               /* sizeof(sharplight_mesh_view) */
+    int32_t side;                       /* SHARPLIGHT_SIDE_* (multi-view models) */
+    const sharplight_image *image;      /* the photo of the object; required */
+    /* The object's mask (255 = object), the size of `image`: GRAY8, or the alpha of RGBA8 / BGRA8; NULL = the model removes the
+       background itself (or the image's own alpha when it is RGBA8 / BGRA8). */
+    const sharplight_image *foreground;
+} sharplight_mesh_view;
+
+#define SHARPLIGHT_MESH_VIEW_INIT { (uint32_t)sizeof(sharplight_mesh_view), 0, NULL, NULL }
+
+/* Flags of sharplight_mesh_generation_options (besides SHARPLIGHT_GENERATE_SEED). */
+enum {
+    SHARPLIGHT_MESH_REMOVE_BACKGROUND = 2u,     /* force the background removal on ... */
+    SHARPLIGHT_MESH_KEEP_BACKGROUND = 4u,       /* ... or off; neither = the model's default */
+    SHARPLIGHT_MESH_GLB = 8u                    /* also write the mesh as binary glTF (result.glb) */
+};
+
+/* Options of sharplight_model_generate_mesh(). Initialize with SHARPLIGHT_MESH_GENERATION_OPTIONS_INIT; 0 / NULL = the model's default. */
+typedef struct sharplight_mesh_generation_options {
+    uint32_t struct_size;          /* sizeof(sharplight_mesh_generation_options) */
+    uint32_t flags;                /* SHARPLIGHT_GENERATE_SEED, SHARPLIGHT_MESH_* */
+    const char *prompt;            /* text-to-3D models (info flags); NULL = none */
+    sharplight_cancellation *cancellation;
+    sharplight_generation_callback on_progress; /* phase SHARPLIGHT_GENERATION_WORKING, `fraction` only */
+    void *user_data;
+    uint64_t seed;                 /* with SHARPLIGHT_GENERATE_SEED (diffusion models) */
+    int32_t resolution;            /* marching-cubes grid resolution; 0 = the model's default */
+    int32_t steps;                 /* diffusion steps (diffusion models) */
+    float guidance_scale;          /* diffusion guidance (diffusion models) */
+    float foreground_ratio;        /* how much of the image the object fills after cropping, 0..1; 0 = the model's default */
+} sharplight_mesh_generation_options;
+
+#define SHARPLIGHT_MESH_GENERATION_OPTIONS_INIT \
+    { (uint32_t)sizeof(sharplight_mesh_generation_options), 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0.0f, 0.0f }
+
+/* The result of sharplight_model_generate_mesh(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_mesh_result {
+    uint32_t struct_size;
+    uint32_t flags;                /* SHARPLIGHT_MESH_GENERATION_POINT_CLOUD when there are no triangles */
+    size_t vertex_count;
+    size_t triangle_count;
+    uint64_t seed;
+    double total_ms;               /* the whole call */
+    const float *positions;        /* vertex_count * 3: x, y, z */
+    const float *normals;          /* vertex_count * 3, or NULL */
+    const uint8_t *colors;         /* vertex_count * 3: r, g, b, or NULL */
+    const int32_t *indices;        /* triangle_count * 3 vertex indices (counter-clockwise), NULL for a point cloud */
+    const uint8_t *glb;            /* with SHARPLIGHT_MESH_GLB: the mesh as a .glb file; else NULL */
+    size_t glb_size;
+} sharplight_mesh_result;
+
+/* Flags of sharplight_mesh_result and capability flags of sharplight_mesh_generation_info. */
+enum {
+    SHARPLIGHT_MESH_GENERATION_POINT_CLOUD = 1u, /* a coloured point cloud, not a triangle mesh */
+    SHARPLIGHT_MESH_GENERATION_IMAGE = 2u,       /* info: takes images */
+    SHARPLIGHT_MESH_GENERATION_PROMPT = 4u,      /* info: takes a prompt */
+    SHARPLIGHT_MESH_GENERATION_COLORS = 8u,      /* info: vertices have colours */
+    SHARPLIGHT_MESH_GENERATION_DIFFUSION = 16u   /* info: a diffusion model (steps, guidance_scale, seed) */
+};
+
+/* What a 3D generation model does by default and supports; one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_mesh_generation_info {
+    uint32_t struct_size;
+    uint32_t flags;          /* SHARPLIGHT_MESH_GENERATION_* (POINT_CLOUD: its output) */
+    int32_t max_images;      /* views per call */
+    int32_t steps;           /* defaults; 0 = not applicable */
+    float guidance_scale;
+    int32_t resolution;
+} sharplight_mesh_generation_info;
+
+/* The defaults and capabilities of a loaded 3D generation model (task "3d-generation"). */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_get_mesh_generation_info(sharplight_model *model,
+                                                                                          sharplight_mesh_generation_info **info,
+                                                                                          char **error);
+
+/*
+ * Generates a 3D object from `view_count` views (photos; NULL / 0 for text-to-3D models) on a loaded 3D generation model (created with
+ * task "3d-generation": TripoSR, Hunyuan3D, ...; SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for
+ * another kind of model). Blocks until the mesh is complete; `on_progress` reports on the calling thread. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_generate_mesh(sharplight_model *model, const sharplight_mesh_view *views,
+                                                                                size_t view_count,
+                                                                                const sharplight_mesh_generation_options *options,
+                                                                                sharplight_mesh_result **result, char **error);
+
+/* ---- Embeddings (docs/c-api.md, "Embeddings") ------------------------------------------------------------------------------ */
+
+/* Flags of sharplight_embedding_options. */
+enum {
+    SHARPLIGHT_EMBED_QUERY = 1u,       /* embed the texts as search queries (the model's "query" prompt, if it has one) */
+    SHARPLIGHT_EMBED_DOCUMENT = 2u,    /* embed the texts as documents (the model's "document" or "passage" prompt); not with _QUERY */
+    SHARPLIGHT_EMBED_NO_TRUNCATE = 4u  /* a text longer than the model's sequence length is an error instead of being cut */
+};
+
+/* Options of sharplight_model_embed(). Initialize with SHARPLIGHT_EMBEDDING_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_embedding_options {
+    uint32_t struct_size; /* sizeof(sharplight_embedding_options) */
+    uint32_t flags;       /* SHARPLIGHT_EMBED_* */
+    const char *prompt;   /* the name of one of the model's prompts (e.g. "classification"); NULL = by the flags, else the model's default */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    int32_t dimensions;   /* keep the first n dimensions (Matryoshka models), re-normalized; 0 = all */
+    uint32_t reserved;    /* 0 */
+} sharplight_embedding_options;
+
+#define SHARPLIGHT_EMBEDDING_OPTIONS_INIT { (uint32_t)sizeof(sharplight_embedding_options), 0, NULL, NULL, 0, 0 }
+
+/* The result of sharplight_model_embed(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_embedding_result {
+    uint32_t struct_size;
+    uint32_t dimensions;         /* floats per embedding */
+    size_t count;                /* embeddings, one per text, in the order of the texts */
+    uint64_t total_tokens;       /* tokens of all texts */
+    double total_ms;             /* the whole call */
+    const float *embeddings;     /* count * dimensions floats; embedding i starts at embeddings + i * dimensions */
+    const int32_t *token_counts; /* count: tokens of each text (after truncation) */
+} sharplight_embedding_result;
+
+/*
+ * Embeds `count` texts (UTF-8) on a loaded text embedding model (created with task "text-embedding"; SHARPLIGHT_ERROR_INVALID_STATE when it
+ * is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). Blocks until every embedding is computed; the texts of one
+ * call are batched. Any number of threads may call it at once. `options` may be NULL. Cancelling ends it soon (SHARPLIGHT_ERROR_CANCELLED).
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_embed(sharplight_model *model, const char *const *texts, size_t count,
+                                                                        const sharplight_embedding_options *options,
+                                                                        sharplight_embedding_result **result, char **error);
+
+/* ---- Reranking (docs/c-api.md, "Reranking") ------------------------------------------------------------------------------- */
+
+/* Flags of sharplight_rerank_options. */
+enum {
+    SHARPLIGHT_RERANK_NO_TRUNCATE = 1u /* a query-document pair longer than the model's sequence length is an error instead of being cut */
+};
+
+/* Options of sharplight_model_rerank(). Initialize with SHARPLIGHT_RERANK_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_rerank_options {
+    uint32_t struct_size;    /* sizeof(sharplight_rerank_options) */
+    uint32_t flags;          /* SHARPLIGHT_RERANK_* */
+    const char *instruction; /* the task instruction of instruction-following rerankers (Qwen3-Reranker); NULL = the model's default */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+} sharplight_rerank_options;
+
+#define SHARPLIGHT_RERANK_OPTIONS_INIT { (uint32_t)sizeof(sharplight_rerank_options), 0, NULL, NULL }
+
+/* The result of sharplight_model_rerank(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_rerank_result {
+    uint32_t struct_size;
+    uint32_t reserved;
+    size_t count;                /* one entry per document, in the order of the documents (not sorted) */
+    uint64_t total_tokens;
+    double total_ms;             /* the whole call */
+    const float *scores;         /* count relevance scores, 0..1: higher = more relevant */
+    const float *logits;         /* count raw scores before the sigmoid */
+    const int32_t *token_counts; /* count: tokens of each query-document pair */
+} sharplight_rerank_result;
+
+/*
+ * Scores how relevant each of `count` documents is to `query` on a loaded reranking model (created with task "text-reranking";
+ * SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). Blocks until every
+ * document is scored. Any number of threads may call it at once. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_rerank(sharplight_model *model, const char *query, const char *const *documents,
+                                                                         size_t count, const sharplight_rerank_options *options,
+                                                                         sharplight_rerank_result **result, char **error);
+
+/* ---- Text classification (docs/c-api.md, "Text classification") -------------------------------------------------------- */
+
+/* Flags of sharplight_classification_options. */
+enum {
+    SHARPLIGHT_CLASSIFY_NO_TRUNCATE = 1u /* a text longer than the model's sequence length is an error instead of being cut */
+};
+
+/* Options of sharplight_model_classify_text(). Initialize with SHARPLIGHT_CLASSIFICATION_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_classification_options {
+    uint32_t struct_size; /* sizeof(sharplight_classification_options) */
+    uint32_t flags;       /* SHARPLIGHT_CLASSIFY_* */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    int32_t top_k;        /* the best k labels per text; 0 = every label */
+    uint32_t reserved;    /* 0 */
+} sharplight_classification_options;
+
+#define SHARPLIGHT_CLASSIFICATION_OPTIONS_INIT { (uint32_t)sizeof(sharplight_classification_options), 0, NULL, 0, 0 }
+
+/* One label of a text's classification. Read only fields below struct_size. */
+typedef struct sharplight_label_score {
+    uint32_t struct_size;
+    int32_t index;     /* the label's index in the model's label list */
+    float score;       /* probability (softmax, or sigmoid for multi-label models) */
+    float logit;
+    const char *label;
+} sharplight_label_score;
+
+/* The classification of one text: its labels, best first. Read only fields below struct_size. */
+typedef struct sharplight_text_classification {
+    uint32_t struct_size;
+    uint32_t label_size; /* stride of `labels`: use sharplight_label_at(), never plain indexing */
+    size_t label_count;
+    const sharplight_label_score *labels; /* NULL when there are none */
+    int32_t token_count;
+    uint32_t reserved;
+} sharplight_text_classification;
+
+/* The result of sharplight_model_classify_text(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_classification_result {
+    uint32_t struct_size;
+    uint32_t text_size; /* stride of `texts`: use sharplight_classification_at(), never plain indexing */
+    size_t text_count;  /* one per input text, in order */
+    double total_ms;    /* the whole call */
+    const sharplight_text_classification *texts;
+} sharplight_classification_result;
+
+static inline const sharplight_text_classification *sharplight_classification_at(const sharplight_classification_result *result, size_t index) {
+    return (const sharplight_text_classification *)((const char *)result->texts + index * result->text_size);
+}
+
+static inline const sharplight_label_score *sharplight_label_at(const sharplight_text_classification *text, size_t index) {
+    return (const sharplight_label_score *)((const char *)text->labels + index * text->label_size);
+}
+
+/*
+ * Classifies `count` texts on a loaded text classification model (created with task "text-classification": sentiment, topic, NLI, ...;
+ * SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). `pairs` (NULL or
+ * `count` strings) makes text i and pairs[i] one input (sentence-pair models: NLI premise / hypothesis, paraphrase). Any number of threads
+ * may call it at once. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_classify_text(sharplight_model *model, const char *const *texts,
+                                                                                const char *const *pairs, size_t count,
+                                                                                const sharplight_classification_options *options,
+                                                                                sharplight_classification_result **result, char **error);
+
+/* ---- Speech synthesis (docs/c-api.md, "Speech synthesis") --------------------------------------------------------------- */
+
+/* One piece of synthesized audio; valid during the callback only. */
+typedef struct sharplight_audio_chunk {
+    uint32_t struct_size;
+    uint32_t channels;
+    size_t frames;        /* frames of `channels` interleaved float samples (-1..1) */
+    double start_ms;      /* from the start of the speech */
+    const float *samples;
+    uint32_t sample_rate;
+    uint32_t reserved;
+} sharplight_audio_chunk;
+
+/*
+ * Receives the audio of a synthesis as it is generated (the concatenation equals the result's audio). Called on the thread that called
+ * sharplight_model_synthesize_speech(), one call at a time, never after it returned. It may call sharplight_cancellation_cancel() and the
+ * functions callbacks may call (see the top of this header).
+ */
+typedef void(SHARPLIGHT_CALL *sharplight_audio_callback)(void *user_data, const sharplight_audio_chunk *chunk);
+
+/* Flags of sharplight_speech_options. */
+enum {
+    SHARPLIGHT_SPEECH_SEED = 1u /* `seed` is set: sampling is reproducible */
+};
+
+/* Options of sharplight_model_synthesize_speech(). Initialize with SHARPLIGHT_SPEECH_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_speech_options {
+    uint32_t struct_size;  /* sizeof(sharplight_speech_options) */
+    uint32_t flags;        /* SHARPLIGHT_SPEECH_* */
+    const char *voice;     /* one of the model's voices by name; NULL = its default voice (or the reference recording below) */
+    const char *language;  /* ISO 639-1, e.g. "en"; NULL = the model's default or detected from the text */
+    const char *instructions; /* how to speak (emotion, dialect), for models that take instructions; NULL = none */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    sharplight_audio_callback on_audio;    /* NULL = no streaming */
+    void *user_data;                       /* passed to on_audio */
+    /* A reference recording to clone the voice of (models that clone voices): `voice_frames` frames of `voice_channels` interleaved float
+       samples at `voice_sample_rate` Hz (copied), and optionally what is said in it. NULL = none; not together with `voice`. */
+    const float *voice_samples;
+    size_t voice_frames;
+    const char *voice_text;
+    uint64_t seed;          /* with SHARPLIGHT_SPEECH_SEED */
+    uint32_t voice_sample_rate;
+    uint32_t voice_channels;
+    float speed;            /* speaking rate, 0.25..4; 0 = 1 */
+    uint32_t reserved;      /* 0 */
+} sharplight_speech_options;
+
+#define SHARPLIGHT_SPEECH_OPTIONS_INIT \
+    { (uint32_t)sizeof(sharplight_speech_options), 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL, 0, 0, 0, 0.0f, 0 }
+
+/* The result of sharplight_model_synthesize_speech(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_speech_result {
+    uint32_t struct_size;
+    uint32_t channels;
+    size_t frames;          /* frames of `channels` interleaved float samples (-1..1) */
+    double duration_ms;     /* length of the audio */
+    double total_ms;        /* the whole call */
+    const char *voice;      /* the voice that spoke, when the model names it; else NULL */
+    const float *samples;   /* NULL when there is no audio */
+    uint32_t sample_rate;
+    uint32_t reserved;
+} sharplight_speech_result;
+
+/*
+ * Speaks `text` on a loaded speech synthesis model (created with task "speech-synthesis"; SHARPLIGHT_ERROR_INVALID_STATE when it is not
+ * loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). Blocks until the audio is complete; with `on_audio` the pieces
+ * come as they are generated as well. Any number of threads may call it at once. `options` may be NULL. Cancelling ends it soon
+ * (SHARPLIGHT_ERROR_CANCELLED, no result).
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_synthesize_speech(sharplight_model *model, const char *text,
+                                                                                    const sharplight_speech_options *options,
+                                                                                    sharplight_speech_result **result, char **error);
+
+/* ---- Multi-vector and sparse embeddings (docs/c-api.md, "Multi-vector and sparse embeddings") -------------------------- */
+
+/* Options of sharplight_model_embed_multi_vector(). Initialize with SHARPLIGHT_MULTI_VECTOR_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_multi_vector_options {
+    uint32_t struct_size; /* sizeof(sharplight_multi_vector_options) */
+    uint32_t flags;       /* SHARPLIGHT_EMBED_QUERY / _DOCUMENT (ColBERT's query / document markers and lengths), _NO_TRUNCATE */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+} sharplight_multi_vector_options;
+
+#define SHARPLIGHT_MULTI_VECTOR_OPTIONS_INIT { (uint32_t)sizeof(sharplight_multi_vector_options), 0, NULL }
+
+/* The result of sharplight_model_embed_multi_vector(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_multi_vector_result {
+    uint32_t struct_size;
+    uint32_t dimensions;         /* floats per vector */
+    size_t count;                /* texts, in order */
+    uint64_t total_tokens;
+    double total_ms;             /* the whole call */
+    /* count + 1 row offsets: the vectors of text i are rows offsets[i] .. offsets[i + 1] - 1 of `vectors`; offsets[count] rows in all */
+    const size_t *offsets;
+    const float *vectors;        /* offsets[count] * dimensions floats, row-major */
+    const int32_t *token_ids;    /* offsets[count]: the token id of each row, -1 where the model does not report it */
+    const int32_t *token_counts; /* count: tokens of each text (after truncation) */
+} sharplight_multi_vector_result;
+
+/*
+ * Embeds `count` texts (UTF-8) as one vector per token on a loaded late-interaction model (ColBERT; created with task
+ * "multi-vector-embedding"; SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of
+ * model). Score a query against a document with MaxSim: the sum over query rows of the best dot product with any document row. Any number
+ * of threads may call it at once. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_embed_multi_vector(sharplight_model *model, const char *const *texts,
+                                                                                     size_t count, const sharplight_multi_vector_options *options,
+                                                                                     sharplight_multi_vector_result **result, char **error);
+
+/* Options of sharplight_model_embed_sparse(). Initialize with SHARPLIGHT_SPARSE_EMBEDDING_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_sparse_embedding_options {
+    uint32_t struct_size; /* sizeof(sharplight_sparse_embedding_options) */
+    uint32_t flags;       /* SHARPLIGHT_EMBED_QUERY / _DOCUMENT, _NO_TRUNCATE */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    int32_t max_entries;  /* keep the n largest weights per text; 0 = every non-zero weight */
+    uint32_t reserved;    /* 0 */
+} sharplight_sparse_embedding_options;
+
+#define SHARPLIGHT_SPARSE_EMBEDDING_OPTIONS_INIT { (uint32_t)sizeof(sharplight_sparse_embedding_options), 0, NULL, 0, 0 }
+
+/* The result of sharplight_model_embed_sparse(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_sparse_embedding_result {
+    uint32_t struct_size;
+    uint32_t vocabulary_size;    /* the range of the indices */
+    size_t count;                /* texts, in order */
+    uint64_t total_tokens;
+    double total_ms;             /* the whole call */
+    /* count + 1 entry offsets: the entries of text i are offsets[i] .. offsets[i + 1] - 1 of `indices` / `weights` */
+    const size_t *offsets;
+    const int32_t *indices;      /* offsets[count] vocabulary ids, ascending within a text */
+    const float *weights;        /* offsets[count] non-zero weights */
+    const int32_t *token_counts; /* count: tokens of each text (after truncation) */
+} sharplight_sparse_embedding_result;
+
+/*
+ * Embeds `count` texts as sparse vocabulary-weight vectors on a loaded learned-sparse model (SPLADE; created with task "sparse-embedding";
+ * SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). Score with the dot
+ * product over shared indices. Any number of threads may call it at once. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_embed_sparse(sharplight_model *model, const char *const *texts, size_t count,
+                                                                               const sharplight_sparse_embedding_options *options,
+                                                                               sharplight_sparse_embedding_result **result, char **error);
+
+/* ---- Zero-shot classification (docs/c-api.md, "Zero-shot classification") ---------------------------------------------- */
+
+/* Flags of sharplight_zero_shot_options. */
+enum {
+    SHARPLIGHT_ZERO_SHOT_MULTI_LABEL = 1u, /* score each label on its own (entailment vs contradiction) instead of a softmax over the labels */
+    SHARPLIGHT_ZERO_SHOT_NO_TRUNCATE = 2u  /* a text longer than the model's sequence length is an error instead of being cut */
+};
+
+/* Options of sharplight_model_classify_zero_shot(). Initialize with SHARPLIGHT_ZERO_SHOT_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_zero_shot_options {
+    uint32_t struct_size;            /* sizeof(sharplight_zero_shot_options) */
+    uint32_t flags;                  /* SHARPLIGHT_ZERO_SHOT_* */
+    const char *hypothesis_template; /* the hypothesis of each label, "{}" standing for the label; NULL = "This example is {}." */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+} sharplight_zero_shot_options;
+
+#define SHARPLIGHT_ZERO_SHOT_OPTIONS_INIT { (uint32_t)sizeof(sharplight_zero_shot_options), 0, NULL, NULL }
+
+/*
+ * Classifies `count` texts into `label_count` candidate labels of the caller's choosing on a loaded NLI model (created with task
+ * "zero-shot-classification"; SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of
+ * model). The result is that of sharplight_model_classify_text(): per text every candidate label, best first, its `index` the label's
+ * position in `labels`. Any number of threads may call it at once. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_classify_zero_shot(sharplight_model *model, const char *const *texts, size_t count,
+                                                                                     const char *const *labels, size_t label_count,
+                                                                                     const sharplight_zero_shot_options *options,
+                                                                                     sharplight_classification_result **result, char **error);
+
+/* ---- Token classification and entity extraction (docs/c-api.md, "Entities") --------------------------------------------- */
+
+/* One labelled piece of an input text. Read only fields below struct_size. */
+typedef struct sharplight_entity {
+    uint32_t struct_size;
+    int32_t token_index; /* token classification: the position of the (first) token, special tokens not counted; -1 for entity extraction */
+    size_t start;        /* the first byte in the UTF-8 input text */
+    size_t end;          /* the byte after the last one: the entity is text[start .. end - 1] */
+    float score;         /* the label's probability */
+    uint32_t reserved;
+    const char *label;   /* entity extraction: the entity type as given; token classification: the type (PER), or the token's tag (B-PER)
+                            with SHARPLIGHT_AGGREGATION_NONE */
+    const char *text;    /* the covered text */
+} sharplight_entity;
+
+/* The entities of one text, in text order. Read only fields below struct_size. */
+typedef struct sharplight_text_entities {
+    uint32_t struct_size;
+    uint32_t entity_size; /* stride of `entities`: use sharplight_entity_at(), never plain indexing */
+    size_t entity_count;
+    const sharplight_entity *entities; /* NULL when there are none */
+    int32_t token_count;
+    uint32_t reserved;
+} sharplight_text_entities;
+
+/* The result of sharplight_model_classify_tokens() and sharplight_model_extract_entities(); one sharplight_free() releases it. */
+typedef struct sharplight_entity_result {
+    uint32_t struct_size;
+    uint32_t text_size; /* stride of `texts`: use sharplight_entities_at(), never plain indexing */
+    size_t text_count;  /* one per input text, in order */
+    double total_ms;    /* the whole call */
+    const sharplight_text_entities *texts;
+} sharplight_entity_result;
+
+static inline const sharplight_text_entities *sharplight_entities_at(const sharplight_entity_result *result, size_t index) {
+    return (const sharplight_text_entities *)((const char *)result->texts + index * result->text_size);
+}
+
+static inline const sharplight_entity *sharplight_entity_at(const sharplight_text_entities *text, size_t index) {
+    return (const sharplight_entity *)((const char *)text->entities + index * text->entity_size);
+}
+
+/* How token classification merges tokens into entities (sharplight_token_classification_options.aggregation). */
+typedef enum sharplight_aggregation {
+    SHARPLIGHT_AGGREGATION_DEFAULT = 0, /* SHARPLIGHT_AGGREGATION_SIMPLE */
+    SHARPLIGHT_AGGREGATION_NONE = 1,    /* one entry per token, labelled with its tag */
+    SHARPLIGHT_AGGREGATION_SIMPLE = 2,  /* adjacent tokens of one entity (B- then I- tags) merge; scores averaged */
+    SHARPLIGHT_AGGREGATION_FIRST = 3,   /* words take the label of their first token, then merge */
+    SHARPLIGHT_AGGREGATION_AVERAGE = 4, /* words take the label of their tokens' averaged scores, then merge */
+    SHARPLIGHT_AGGREGATION_MAX = 5      /* words take the label of their best-scoring token, then merge */
+} sharplight_aggregation;
+
+/* Options of sharplight_model_classify_tokens(). Initialize with SHARPLIGHT_TOKEN_CLASSIFICATION_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_token_classification_options {
+    uint32_t struct_size;       /* sizeof(sharplight_token_classification_options) */
+    uint32_t aggregation;       /* sharplight_aggregation */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    /* Labels (after aggregation) left out of the result. NULL = { "O" } (the outside tag); non-NULL with ignore_label_count 0 = none. */
+    const char *const *ignore_labels;
+    size_t ignore_label_count;
+} sharplight_token_classification_options;
+
+#define SHARPLIGHT_TOKEN_CLASSIFICATION_OPTIONS_INIT { (uint32_t)sizeof(sharplight_token_classification_options), 0, NULL, NULL, 0 }
+
+/*
+ * Tags the tokens of `count` texts on a loaded token classification model (NER, POS; created with task "token-classification";
+ * SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). Any number of
+ * threads may call it at once. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_classify_tokens(sharplight_model *model, const char *const *texts, size_t count,
+                                                                                  const sharplight_token_classification_options *options,
+                                                                                  sharplight_entity_result **result, char **error);
+
+/* Flags of sharplight_entity_options. */
+enum {
+    SHARPLIGHT_ENTITIES_NESTED = 1u,     /* a span may lie inside a kept one (never partly overlap it); default: no two kept spans overlap */
+    SHARPLIGHT_ENTITIES_MULTI_LABEL = 2u /* the same span may be kept with several types */
+};
+
+/* Options of sharplight_model_extract_entities(). Initialize with SHARPLIGHT_ENTITY_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_entity_options {
+    uint32_t struct_size; /* sizeof(sharplight_entity_options) */
+    uint32_t flags;       /* SHARPLIGHT_ENTITIES_* */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    float threshold;      /* spans whose probability is not above it are dropped, 0..1; 0 = 0.5 */
+    uint32_t reserved;    /* 0 */
+} sharplight_entity_options;
+
+#define SHARPLIGHT_ENTITY_OPTIONS_INIT { (uint32_t)sizeof(sharplight_entity_options), 0, NULL, 0.0f, 0 }
+
+/*
+ * Finds entities of `label_count` types of the caller's choosing (e.g. "person", "company") in `count` texts on a loaded open-type entity
+ * model (GLiNER; created with task "entity-extraction"; SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded,
+ * SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). Any number of threads may call it at once. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_extract_entities(sharplight_model *model, const char *const *texts, size_t count,
+                                                                                   const char *const *labels, size_t label_count,
+                                                                                   const sharplight_entity_options *options,
+                                                                                   sharplight_entity_result **result, char **error);
+
+/* ---- Span scoring (docs/c-api.md, "Span scoring") ---------------------------------------------------------------------- */
+
+/* What a prompt segment is (sharplight_prompt_segment.role). */
+typedef enum sharplight_segment_role {
+    SHARPLIGHT_SEGMENT_TEXT = 0,     /* context, instructions, markup */
+    SHARPLIGHT_SEGMENT_QUESTION = 1, /* a question span: its options are scored for it */
+    SHARPLIGHT_SEGMENT_OPTION = 2    /* an option span */
+} sharplight_segment_role;
+
+/* The kind of a question (sharplight_prompt_segment.kind, for question segments). */
+typedef enum sharplight_question_kind {
+    SHARPLIGHT_QUESTION_CHOICE = 0, /* pick one of several options */
+    SHARPLIGHT_QUESTION_BINARY = 1, /* yes / no */
+    SHARPLIGHT_QUESTION_SCORE = 2   /* a rating */
+} sharplight_question_kind;
+
+/* One piece of a span scoring prompt, in the model's prompt format; each is tokenized on its own. */
+typedef struct sharplight_prompt_segment {
+    const char *text;
+    uint32_t role; /* sharplight_segment_role */
+    uint32_t kind; /* sharplight_question_kind; question segments only */
+} sharplight_prompt_segment;
+
+/* Flags of sharplight_span_scoring_options. */
+enum {
+    SHARPLIGHT_SPANS_NO_SPECIAL_TOKENS = 1u /* special-token text in the segments stays plain text instead of becoming special tokens */
+};
+
+/* Options of sharplight_model_score_spans(). Initialize with SHARPLIGHT_SPAN_SCORING_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_span_scoring_options {
+    uint32_t struct_size; /* sizeof(sharplight_span_scoring_options) */
+    uint32_t flags;       /* SHARPLIGHT_SPANS_* */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+} sharplight_span_scoring_options;
+
+#define SHARPLIGHT_SPAN_SCORING_OPTIONS_INIT { (uint32_t)sizeof(sharplight_span_scoring_options), 0, NULL }
+
+/* The result of sharplight_model_score_spans(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_span_scoring_result {
+    uint32_t struct_size;
+    uint32_t question_count;
+    size_t option_count;               /* one entry per option segment, in prompt order */
+    double total_ms;                   /* the whole call */
+    const float *scores;               /* option_count raw scores (logits) */
+    const float *probabilities;        /* option_count: softmax of the scores over the options of each question */
+    const int32_t *option_questions;   /* option_count: the question (0-based, in prompt order) each option belongs to */
+    const int32_t *best_options;       /* question_count: the best option of each question (index into the option arrays) */
+    int32_t token_count;               /* tokens of the prompt */
+    uint32_t reserved;
+} sharplight_span_scoring_result;
+
+/*
+ * Scores the options of one prompt in one forward pass on a loaded decision model (created with task "span-scoring";
+ * SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). An option belongs to
+ * the last question before it, or to the first question after it when it comes before any question. A question or option segment must
+ * not be empty, and every question needs an option (else SHARPLIGHT_ERROR_INVALID_ARGUMENT). Calls of several threads are served one after
+ * the other. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_score_spans(sharplight_model *model, const sharplight_prompt_segment *segments,
+                                                                              size_t segment_count, const sharplight_span_scoring_options *options,
+                                                                              sharplight_span_scoring_result **result, char **error);
+
+/* ---- Time series forecasting (docs/c-api.md, "Time series") ------------------------------------------------------------- */
+
+/* One series: `length` values at a regular interval, oldest first; NAN = a missing value. */
+typedef struct sharplight_series {
+    const float *values;
+    size_t length;
+} sharplight_series;
+
+/* A covariate of a joint forecast (models that take covariates: Chronos-2, Moirai): a related series that is not forecast itself, with its
+   history and, for known-future covariates (a promotion calendar, a weather forecast), its values over the horizon. */
+typedef struct sharplight_covariate {
+    const char *name;        /* NULL = "covariate_<i>" */
+    const float *history;    /* as long as the series' histories and aligned with them; NAN = missing */
+    size_t history_length;
+    const float *future;     /* one value per forecast step (NAN = unknown); NULL for a past-only covariate */
+    size_t future_length;
+} sharplight_covariate;
+
+/* Flags of sharplight_forecast_options. */
+enum {
+    SHARPLIGHT_FORECAST_SEED = 1u,      /* `seed` is set: sampling models (Chronos T5) are reproducible */
+    SHARPLIGHT_FORECAST_AUTO_PATCH = 2u, /* models with several patch sizes (Moirai 1.x) pick the one of the lowest validation loss */
+    /* The series are the targets of one multivariate forecast (aligned, of one length) that see each other (models with joint forecasting:
+       Chronos-2, Moirai; SHARPLIGHT_ERROR_INVALID_ARGUMENT otherwise). Implied by covariates. Without it every series is forecast on its own. */
+    SHARPLIGHT_FORECAST_JOINT = 4u
+};
+
+/* Options of sharplight_model_forecast(). Initialize with SHARPLIGHT_FORECAST_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_forecast_options {
+    uint32_t struct_size;   /* sizeof(sharplight_forecast_options) */
+    uint32_t flags;         /* SHARPLIGHT_FORECAST_* */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    const float *quantile_levels;          /* levels in (0, 1); NULL = the model's own */
+    size_t quantile_level_count;
+    const sharplight_covariate *covariates; /* of the joint forecast; NULL = none */
+    size_t covariate_count;
+    uint64_t seed;          /* with SHARPLIGHT_FORECAST_SEED */
+    int32_t horizon;        /* steps to forecast; 0 = the model's default */
+    int32_t samples;        /* sample paths of sampling models; 0 = the model's default */
+    float temperature;      /* sampling temperature of sampling models (> 0); 0 = the model's default */
+    int32_t top_k;          /* sampling models: 0 = the model's default */
+    int32_t patch_size;     /* models with several patch sizes; 0 = the model's default (see SHARPLIGHT_FORECAST_AUTO_PATCH) */
+    uint32_t reserved;      /* 0 */
+} sharplight_forecast_options;
+
+#define SHARPLIGHT_FORECAST_OPTIONS_INIT \
+    { (uint32_t)sizeof(sharplight_forecast_options), 0, NULL, NULL, 0, NULL, 0, 0, 0, 0, 0.0f, 0, 0, 0 }
+
+/* The forecast of one series. Read only fields below struct_size. */
+typedef struct sharplight_forecast {
+    uint32_t struct_size;
+    uint32_t horizon;                /* forecast steps */
+    size_t quantile_count;
+    const float *quantile_levels;    /* quantile_count levels, ascending */
+    const float *quantiles;          /* quantile_count * horizon: level q's forecast starts at quantiles + q * horizon */
+    const float *mean;               /* horizon: the point forecast (the median for quantile models) */
+} sharplight_forecast;
+
+/* The result of sharplight_model_forecast(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_forecast_result {
+    uint32_t struct_size;
+    uint32_t forecast_size; /* stride of `forecasts`: use sharplight_forecast_at(), never plain indexing */
+    size_t count;           /* one per series, in order */
+    double total_ms;        /* the whole call */
+    const sharplight_forecast *forecasts;
+} sharplight_forecast_result;
+
+static inline const sharplight_forecast *sharplight_forecast_at(const sharplight_forecast_result *result, size_t index) {
+    return (const sharplight_forecast *)((const char *)result->forecasts + index * result->forecast_size);
+}
+
+/*
+ * Forecasts `count` series on a loaded time series model (Chronos, Chronos-Bolt, Chronos-2, TimesFM, Moirai; created with task
+ * "time-series"; SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). The
+ * series are independent and need not be aligned (batched per model pass where the model can), unless SHARPLIGHT_FORECAST_JOINT or covariates
+ * make them one multivariate forecast. Any number of threads may call it at once. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_forecast(sharplight_model *model, const sharplight_series *series, size_t count,
+                                                                           const sharplight_forecast_options *options,
+                                                                           sharplight_forecast_result **result, char **error);
+
+/* ---- Audio tasks (docs/c-api.md, "Audio tasks", #1489) --------------------------------------------------------------------- */
+
+/*
+ * Audio in: `frames` frames of `channels` interleaved float samples (-1..1) at `sample_rate` Hz, copied before the call works on them, as
+ * sharplight_model_transcribe() takes them; every model converts to its own rate and channels. Audio out: a sharplight_audio_result.
+ */
+
+/* Progress of a long audio request (separation, generation). Valid during the callback only. */
+typedef struct sharplight_audio_progress {
+    uint32_t struct_size;
+    uint32_t reserved;
+    uint64_t step;        /* units done: denoising steps, generated code frames, separated segments (0 when the task reports only a fraction) */
+    uint64_t total_steps; /* units of the request; 0 = unknown */
+    double fraction;      /* 0..1 */
+    double elapsed_ms;    /* since the call started */
+} sharplight_audio_progress;
+
+/*
+ * Receives the progress of a request. Called on the thread that called the request function, one call at a time, never after it returned.
+ * It may call sharplight_cancellation_cancel() and the functions callbacks may call (see the top of this header).
+ */
+typedef void(SHARPLIGHT_CALL *sharplight_audio_progress_callback)(void *user_data, const sharplight_audio_progress *progress);
+
+/* Audio a task produced; one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_audio_result {
+    uint32_t struct_size;
+    uint32_t channels;
+    size_t frames;          /* frames of `channels` interleaved float samples (-1..1) */
+    double duration_ms;     /* length of the audio */
+    double total_ms;        /* the whole call */
+    const float *samples;   /* NULL when there is no audio */
+    uint32_t sample_rate;
+    uint32_t reserved;
+    uint64_t seed;          /* generation: the seed the noise or sampling was drawn from (the requested one, or the one picked); else 0 */
+} sharplight_audio_result;
+
+/* -- Voice activity ("voice-activity": Silero VAD, ...) -- */
+
+/* Flags of sharplight_vad_options. */
+enum {
+    SHARPLIGHT_VAD_NO_PAD = 1u,       /* no padding around segments (speech_pad_ms 0 would mean the default) */
+    SHARPLIGHT_VAD_SPLIT_AT_LAST = 2u /* split an overlong segment at its last silence instead of its longest one */
+};
+
+/* Options of sharplight_model_detect_voice(). Initialize with SHARPLIGHT_VAD_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_vad_options {
+    uint32_t struct_size;   /* sizeof(sharplight_vad_options) */
+    uint32_t flags;         /* SHARPLIGHT_VAD_* */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    float threshold;          /* a frame is speech at this probability or more, 0..1; 0 = 0.5 */
+    float negative_threshold; /* inside speech, a frame below this is silence; 0 = max(threshold - 0.15, 0.01) */
+    uint32_t min_speech_ms;   /* shorter segments are dropped; 0 = 250 */
+    uint32_t max_speech_ms;   /* longer segments are split (at a silence when there is one); 0 = unlimited */
+    uint32_t min_silence_ms;  /* silence this long ends a segment; 0 = 100 */
+    uint32_t speech_pad_ms;   /* every segment grows by this on both sides; 0 = 30 (SHARPLIGHT_VAD_NO_PAD for none) */
+} sharplight_vad_options;
+
+#define SHARPLIGHT_VAD_OPTIONS_INIT { (uint32_t)sizeof(sharplight_vad_options), 0, NULL, 0.0f, 0.0f, 0, 0, 0, 0 }
+
+/* One stretch of speech. Read only fields below struct_size. */
+typedef struct sharplight_voice_segment {
+    uint32_t struct_size;
+    float probability;    /* the mean speech probability of the segment's frames */
+    double start_ms;
+    double end_ms;
+    uint64_t start_frame; /* the first frame of the segment, in frames of the input audio */
+    uint64_t end_frame;   /* the frame after its last one */
+} sharplight_voice_segment;
+
+/* The result of sharplight_model_detect_voice(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_vad_result {
+    uint32_t struct_size;
+    uint32_t segment_size;  /* stride of `segments`: use sharplight_voice_segment_at(), never plain indexing */
+    size_t segment_count;   /* in time order */
+    const sharplight_voice_segment *segments; /* NULL when there is no speech */
+    size_t probability_count;   /* the model's frames */
+    const float *probabilities; /* the speech probability of every frame; frame i covers [i * frame_ms, (i + 1) * frame_ms) */
+    double frame_ms;
+    double duration_ms;     /* length of the input audio */
+    double total_ms;        /* the whole call */
+} sharplight_vad_result;
+
+static inline const sharplight_voice_segment *sharplight_voice_segment_at(const sharplight_vad_result *result, size_t index) {
+    return (const sharplight_voice_segment *)((const char *)result->segments + index * result->segment_size);
+}
+
+/*
+ * Finds the speech in a recording on a loaded voice activity model (created with task "voice-activity"; SHARPLIGHT_ERROR_INVALID_STATE when
+ * it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). Blocks until the whole recording is analyzed. A detector
+ * runs one request at a time (calls of several threads wait for each other). `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_detect_voice(sharplight_model *model, const float *samples, size_t frames,
+                                                                               uint32_t sample_rate, uint32_t channels,
+                                                                               const sharplight_vad_options *options,
+                                                                               sharplight_vad_result **result, char **error);
+
+/* -- Audio embeddings and zero-shot audio classification ("audio-embedding": CLAP) -- */
+
+/* What a model of fixed-length clips (CLAP: 10 s) does with longer audio. */
+enum {
+    SHARPLIGHT_LONG_AUDIO_FIRST = 0,   /* only the first clip */
+    SHARPLIGHT_LONG_AUDIO_AVERAGE = 1, /* every clip, the embeddings averaged */
+    SHARPLIGHT_LONG_AUDIO_FUSION = 2   /* the whole recording through the model's feature fusion (fused CLAP models; others: the first clip) */
+};
+
+/* Flags of sharplight_audio_embedding_options. */
+enum {
+    SHARPLIGHT_AUDIO_EMBED_NO_NORMALIZE = 1u /* keep the embeddings' length (they are scaled to unit length by default) */
+};
+
+/* Options of sharplight_model_embed_audio() and sharplight_model_embed_audio_text(). Initialize with SHARPLIGHT_AUDIO_EMBEDDING_OPTIONS_INIT. */
+typedef struct sharplight_audio_embedding_options {
+    uint32_t struct_size;   /* sizeof(sharplight_audio_embedding_options) */
+    uint32_t flags;         /* SHARPLIGHT_AUDIO_EMBED_* */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    int32_t long_audio;     /* SHARPLIGHT_LONG_AUDIO_* (audio only) */
+    uint32_t reserved;      /* 0 */
+} sharplight_audio_embedding_options;
+
+#define SHARPLIGHT_AUDIO_EMBEDDING_OPTIONS_INIT { (uint32_t)sizeof(sharplight_audio_embedding_options), 0, NULL, 0, 0 }
+
+/*
+ * Embeds a recording on a loaded audio embedding model (created with task "audio-embedding"): a sharplight_embedding_result with count 1 and
+ * no tokens. Blocks until it is computed; calls of several threads wait for each other. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_embed_audio(sharplight_model *model, const float *samples, size_t frames,
+                                                                              uint32_t sample_rate, uint32_t channels,
+                                                                              const sharplight_audio_embedding_options *options,
+                                                                              sharplight_embedding_result **result, char **error);
+
+/*
+ * Embeds `count` texts (UTF-8 captions, "the sound of a dog barking") into the audio embedding space of a loaded audio embedding model, so
+ * they compare with sharplight_model_embed_audio()'s vectors: one embedding per text, in order. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_embed_audio_text(sharplight_model *model, const char *const *texts, size_t count,
+                                                                                   const sharplight_audio_embedding_options *options,
+                                                                                   sharplight_embedding_result **result, char **error);
+
+/* Options of sharplight_model_classify_audio(). Initialize with SHARPLIGHT_AUDIO_CLASSIFICATION_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_audio_classification_options {
+    uint32_t struct_size;   /* sizeof(sharplight_audio_classification_options) */
+    uint32_t flags;         /* 0 */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    int32_t top_k;          /* the best k labels; 0 = every label */
+    int32_t long_audio;     /* SHARPLIGHT_LONG_AUDIO_* */
+} sharplight_audio_classification_options;
+
+#define SHARPLIGHT_AUDIO_CLASSIFICATION_OPTIONS_INIT { (uint32_t)sizeof(sharplight_audio_classification_options), 0, NULL, 0, 0 }
+
+/* The result of sharplight_model_classify_audio(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_audio_classification_result {
+    uint32_t struct_size;
+    uint32_t label_size;    /* stride of `labels`: use sharplight_audio_label_at(), never plain indexing */
+    size_t label_count;
+    const sharplight_label_score *labels; /* best first; `index` is the label's position in the call's labels, `logit` the scaled similarity */
+    double total_ms;        /* the whole call */
+} sharplight_audio_classification_result;
+
+static inline const sharplight_label_score *sharplight_audio_label_at(const sharplight_audio_classification_result *result, size_t index) {
+    return (const sharplight_label_score *)((const char *)result->labels + index * result->label_size);
+}
+
+/*
+ * Scores a recording against `label_count` candidate labels (UTF-8 class prompts, e.g. "a dog barking") on a loaded audio embedding model
+ * (zero-shot audio tagging; scores are the softmax over the labels). `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_classify_audio(sharplight_model *model, const float *samples, size_t frames,
+                                                                                 uint32_t sample_rate, uint32_t channels,
+                                                                                 const char *const *labels, size_t label_count,
+                                                                                 const sharplight_audio_classification_options *options,
+                                                                                 sharplight_audio_classification_result **result, char **error);
+
+/* -- Source separation ("audio-separation": Demucs) -- */
+
+/* Flags of sharplight_separation_options. */
+enum {
+    SHARPLIGHT_SEPARATION_OVERLAP = 1u /* `overlap` is set (else 0.25) */
+};
+
+/* Options of sharplight_model_separate_audio(). Initialize with SHARPLIGHT_SEPARATION_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_separation_options {
+    uint32_t struct_size;   /* sizeof(sharplight_separation_options) */
+    uint32_t flags;         /* SHARPLIGHT_SEPARATION_* */
+    sharplight_cancellation *cancellation;          /* NULL = not cancellable */
+    sharplight_audio_progress_callback on_progress; /* NULL = no progress; `fraction` after every segment */
+    void *user_data;                                /* passed to on_progress */
+    float overlap;          /* with SHARPLIGHT_SEPARATION_OVERLAP: the fraction of a segment shared with the next, 0..<1 (cross-faded) */
+    uint32_t reserved;      /* 0 */
+} sharplight_separation_options;
+
+#define SHARPLIGHT_SEPARATION_OPTIONS_INIT { (uint32_t)sizeof(sharplight_separation_options), 0, NULL, NULL, NULL, 0.0f, 0 }
+
+/* One separated stem. Read only fields below struct_size. */
+typedef struct sharplight_audio_stem {
+    uint32_t struct_size;
+    uint32_t channels;
+    size_t frames;          /* frames of `channels` interleaved float samples, as long as the mixture */
+    const char *name;       /* "drums", "bass", "other", "vocals", ... */
+    const float *samples;   /* NULL when there is no audio */
+    uint32_t sample_rate;
+    uint32_t reserved;
+} sharplight_audio_stem;
+
+/* The result of sharplight_model_separate_audio(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_separation_result {
+    uint32_t struct_size;
+    uint32_t stem_size;     /* stride of `stems`: use sharplight_audio_stem_at(), never plain indexing */
+    size_t stem_count;      /* in the model's order */
+    const sharplight_audio_stem *stems;
+    double total_ms;        /* the whole call */
+} sharplight_separation_result;
+
+static inline const sharplight_audio_stem *sharplight_audio_stem_at(const sharplight_separation_result *result, size_t index) {
+    return (const sharplight_audio_stem *)((const char *)result->stems + index * result->stem_size);
+}
+
+/*
+ * Separates a mixture into its stems on a loaded separation model (created with task "audio-separation"); the stems are at the model's rate
+ * and channels. Blocks until every segment is separated; calls of several threads wait for each other. `options` may be NULL. Cancelling
+ * stops it between segments (SHARPLIGHT_ERROR_CANCELLED, no result).
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_separate_audio(sharplight_model *model, const float *samples, size_t frames,
+                                                                                 uint32_t sample_rate, uint32_t channels,
+                                                                                 const sharplight_separation_options *options,
+                                                                                 sharplight_separation_result **result, char **error);
+
+/* -- Neural audio codecs ("audio-codec": EnCodec, DAC, Mimi, SNAC, ...) -- */
+
+/* Options of sharplight_model_encode_audio() / sharplight_model_decode_audio(). Initialize with SHARPLIGHT_AUDIO_CODEC_OPTIONS_INIT. */
+typedef struct sharplight_audio_codec_options {
+    uint32_t struct_size;   /* sizeof(sharplight_audio_codec_options) */
+    uint32_t flags;         /* 0 */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    int32_t codebooks;      /* encode: how many codebooks to keep (the bit rate), clamped to the codec's; 0 = the codec's default. Decode: 0 */
+    uint32_t reserved;      /* 0 */
+} sharplight_audio_codec_options;
+
+#define SHARPLIGHT_AUDIO_CODEC_OPTIONS_INIT { (uint32_t)sizeof(sharplight_audio_codec_options), 0, NULL, 0, 0 }
+
+/*
+ * Discrete codes of a codec: one code per codebook per frame. sharplight_model_encode_audio() returns them (one sharplight_free() releases
+ * it); a host that has codes of its own fills one for sharplight_model_decode_audio() (struct_size = sizeof, the rest as below).
+ */
+typedef struct sharplight_audio_codes {
+    uint32_t struct_size;
+    uint32_t codebooks;     /* residual quantizer stages */
+    size_t frames;
+    const int32_t *codes;   /* codebooks * frames, codebook-major: codes[codebook * frames + frame], each in [0, codebook_size) */
+    size_t scale_count;     /* normalizing codecs (EnCodec 48 kHz): one scale per chunk of the audio; else 0 */
+    const float *scales;    /* NULL when scale_count is 0; decoding without them uses scale 1 */
+    /* The codec's shape (filled by encode; decode ignores them). */
+    double frame_rate;      /* frames per second */
+    double total_ms;        /* the whole call */
+    uint32_t sample_rate;   /* of the audio the codec takes and returns */
+    uint32_t channels;
+    uint32_t codebook_count; /* codebooks the codec has */
+    uint32_t codebook_size;  /* entries per codebook */
+} sharplight_audio_codes;
+
+/*
+ * Encodes a recording to codes on a loaded codec (created with task "audio-codec"); the audio is converted to the codec's rate and channels
+ * and padded to whole frames. Calls of several threads wait for each other. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_encode_audio(sharplight_model *model, const float *samples, size_t frames,
+                                                                               uint32_t sample_rate, uint32_t channels,
+                                                                               const sharplight_audio_codec_options *options,
+                                                                               sharplight_audio_codes **result, char **error);
+
+/*
+ * Decodes codes back to audio at the codec's rate and channels (fewer codebooks than the codec has: lower quality). `codes` is copied.
+ * `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_decode_audio(sharplight_model *model, const sharplight_audio_codes *codes,
+                                                                               const sharplight_audio_codec_options *options,
+                                                                               sharplight_audio_result **result, char **error);
+
+/* -- Music generation ("music-generation": MusicGen) -- */
+
+/* Flags of sharplight_music_options. */
+enum {
+    SHARPLIGHT_MUSIC_SEED = 1u,  /* `seed` is set: sampling is reproducible */
+    SHARPLIGHT_MUSIC_GREEDY = 2u /* greedy decoding (deterministic) instead of sampling */
+};
+
+/* Options of sharplight_model_generate_music(). Initialize with SHARPLIGHT_MUSIC_OPTIONS_INIT; 0 / NULL = the model's default. */
+typedef struct sharplight_music_options {
+    uint32_t struct_size;   /* sizeof(sharplight_music_options) */
+    uint32_t flags;         /* SHARPLIGHT_MUSIC_* */
+    sharplight_cancellation *cancellation;          /* NULL = not cancellable */
+    sharplight_audio_progress_callback on_progress; /* NULL = none; as generation goes (step = generated code frames) */
+    sharplight_audio_callback on_audio;             /* NULL = none; pieces of audio while it is generated (preview: they differ slightly
+                                                       from the result at the window borders) */
+    void *user_data;                                /* passed to on_progress and on_audio */
+    /* A reference melody (melody models; others refuse it): `melody_frames` frames of `melody_channels` interleaved float samples at
+       `melody_sample_rate` Hz (copied; the first 30 s are read). NULL = none. */
+    const float *melody_samples;
+    size_t melody_frames;
+    uint64_t seed;          /* with SHARPLIGHT_MUSIC_SEED */
+    uint32_t melody_sample_rate;
+    uint32_t melody_channels;
+    uint32_t duration_ms;   /* 0 = 10 s (or the model's longest when shorter); more than the model's longest is an error */
+    float guidance_scale;   /* classifier-free guidance (1 = off); 0 = the model's default */
+    float temperature;      /* 0 = the model's default */
+    int32_t top_k;          /* 0 = the model's default; -1 = every code */
+    float top_p;            /* 0 = the model's default; 1 = every code */
+    uint32_t reserved;      /* 0 */
+} sharplight_music_options;
+
+#define SHARPLIGHT_MUSIC_OPTIONS_INIT \
+    { (uint32_t)sizeof(sharplight_music_options), 0, NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0, 0, 0.0f, 0.0f, 0, 0.0f, 0 }
+
+/*
+ * Generates music for `prompt` (UTF-8: genre, instruments, mood) on a loaded music model (created with task "music-generation"); stereo
+ * models give two interleaved channels. Blocks until the audio is complete; one request at a time per model (calls of several threads wait).
+ * `options` may be NULL. Cancelling stops it between steps (SHARPLIGHT_ERROR_CANCELLED, no result).
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_generate_music(sharplight_model *model, const char *prompt,
+                                                                                 const sharplight_music_options *options,
+                                                                                 sharplight_audio_result **result, char **error);
+
+/* -- Audio generation ("audio-generation": latent diffusion, Stable Audio, ACE-Step) -- */
+
+/* Flags of sharplight_audio_generation_options. */
+enum {
+    SHARPLIGHT_AUDIO_GENERATION_SEED = 1u /* `seed` is set: the noise is reproducible */
+};
+
+/* Options of sharplight_model_generate_audio(). Initialize with SHARPLIGHT_AUDIO_GENERATION_OPTIONS_INIT; 0 / NULL = the model's default. */
+typedef struct sharplight_audio_generation_options {
+    uint32_t struct_size;   /* sizeof(sharplight_audio_generation_options) */
+    uint32_t flags;         /* SHARPLIGHT_AUDIO_GENERATION_* */
+    sharplight_cancellation *cancellation;          /* NULL = not cancellable */
+    sharplight_audio_progress_callback on_progress; /* NULL = none; after every denoising step */
+    void *user_data;                                /* passed to on_progress */
+    const char *negative_prompt; /* what the audio should not sound like (models that take one); NULL = none */
+    const char *lyrics;          /* song lyrics with the model's section tags ("[verse]"), models that sing; NULL = instrumental */
+    const char *language;        /* language of the lyrics ("en"); NULL = unknown */
+    uint64_t seed;          /* with SHARPLIGHT_AUDIO_GENERATION_SEED */
+    uint32_t duration_ms;   /* 0 = 10 s (or the model's longest when shorter); more than the model's longest is an error */
+    int32_t steps;          /* denoising steps; 0 = the model's default */
+    float guidance_scale;   /* classifier-free guidance (1 = off); 0 = the model's default */
+    float shift;            /* timestep schedule shift (models that take one); 0 = the model's default */
+} sharplight_audio_generation_options;
+
+#define SHARPLIGHT_AUDIO_GENERATION_OPTIONS_INIT \
+    { (uint32_t)sizeof(sharplight_audio_generation_options), 0, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, 0, 0.0f, 0.0f }
+
+/*
+ * Generates music or sound for `prompt` (UTF-8) on a loaded audio generation model (created with task "audio-generation"). Blocks until the
+ * audio is complete; one request at a time per model (calls of several threads wait). `options` may be NULL. Cancelling stops it between
+ * steps (SHARPLIGHT_ERROR_CANCELLED, no result).
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_generate_audio(sharplight_model *model, const char *prompt,
+                                                                                 const sharplight_audio_generation_options *options,
+                                                                                 sharplight_audio_result **result, char **error);
 
 #ifdef __cplusplus
 }

@@ -6,7 +6,7 @@ namespace Sharplight.Native;
 /// <summary>
 /// The exported functions of <c>include/sharplight.h</c>. Every fallible one runs in <see cref="Guard(byte**, Action, bool)"/>: no exception leaves the library.
 /// </summary>
-internal static unsafe class Exports
+internal static unsafe partial class Exports
 {
     [UnmanagedCallersOnly(EntryPoint = "sharplight_abi_version", CallConvs = [typeof(CallConvCdecl)])]
     public static uint AbiVersion() => NativeVersion.Abi;
@@ -263,7 +263,7 @@ internal static unsafe class Exports
         return Guard(error, result, "result", () =>
         {
             var read = ReadChatRequest(request);
-            var chat = NativeChat.Build(read, warmUp: false);
+            var chat = NativeChat.Build(read, *(uint*)request, warmUp: false);
             var sink = read.OnText == null ? null : new TextSink(read.OnText, read.UserData);
             var cancellation = Cancellation(read.Cancellation);
             OnModel(model, (e, m) => *result = e.OnChat(m, cancellation, (service, token) => NativeChat.Run(service, chat, sink, token)));
@@ -276,7 +276,7 @@ internal static unsafe class Exports
         return Guard(error, result, "result", () =>
         {
             var read = ReadChatRequest(prefix);
-            var chat = NativeChat.Build(read, warmUp: true);
+            var chat = NativeChat.Build(read, *(uint*)prefix, warmUp: true);
             var cancellation = Cancellation(read.Cancellation);
             OnModel(model, (e, m) => *result = e.OnChat(m, cancellation, (service, token) => NativeChat.WarmUp(service, chat, token)));
         });
@@ -411,7 +411,7 @@ internal static unsafe class Exports
     private const uint TranscribeFlags = TranscribeTranslate;
 
     /// <summary>Checks and copies <paramref name="frames"/> frames of interleaved samples (a push, a whole recording).</summary>
-    private static float[] ReadAudio(float* samples, nuint frames, uint sampleRate, uint channels)
+    internal static float[] ReadAudio(float* samples, nuint frames, uint sampleRate, uint channels)
     {
         if (sampleRate is < MinSampleRate or > MaxSampleRate)
         {
@@ -646,18 +646,21 @@ internal static unsafe class Exports
         }
 
         var task = Utf8.Read(read.Task, "options.task");
+        // Every task kind of the runtime (#1485): "chat" (or NULL) is a language model, the others are task models of their kind, hosted as the
+        // server hosts them (embedding kinds as embedding models, reranking as a reranker).
         var kind = task switch
         {
             null or "chat" => Llm.Serving.Hosting.HostedModelKind.Chat,
-            Models.ModelKinds.SpeechRecognition => Llm.Serving.Hosting.HostedModelKind.TaskModel,
-            _ => throw NativeApiException.InvalidArgument($"options.task '{task}' is not a task of the C API (\"chat\", \"{Models.ModelKinds.SpeechRecognition}\")."),
+            _ when Hosting.Loaders.TaskKindClients.Handles(task) => Hosting.Loaders.TaskKindClients.HostedKind(task),
+            _ => throw NativeApiException.InvalidArgument(
+                $"options.task '{task}' is not a task of the C API (\"chat\", {string.Join(", ", Hosting.Loaders.TaskKindClients.ClientTypes.Keys.Order(StringComparer.Ordinal).Select(name => $"\"{name}\""))})."),
         };
 
         return new Hosting.HostedModelOptions
         {
             Name = "model",
             Kind = kind,
-            Task = kind == Llm.Serving.Hosting.HostedModelKind.TaskModel ? task : null,
+            Task = kind == Llm.Serving.Hosting.HostedModelKind.Chat ? null : task,
             Path = Path.GetFullPath(path),
             Device = Utf8.Read(read.Device, "options.device"),
             ContextLength = read.ContextLength > 0 ? read.ContextLength : null,

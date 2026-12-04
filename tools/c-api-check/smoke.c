@@ -11,12 +11,31 @@
  * after SHARPLIGHT_COMPILE_IDLE_MS, #640 / #672; a prepare releases them when it returns).
  * SHARPLIGHT_SMOKE_SPEECH_MODEL=<speech GGUF> with SHARPLIGHT_SMOKE_SPEECH_WAV=<recording> also runs whole-recording (#982) and live
  * transcriptions (#959) on SHARPLIGHT_SMOKE_SPEECH_DEVICE (default auto).
+ * Task models (#1485) on SHARPLIGHT_SMOKE_TASK_DEVICE (default auto): SHARPLIGHT_SMOKE_EMBED_MODEL (task "text-embedding"),
+ * SHARPLIGHT_SMOKE_RERANK_MODEL ("text-reranking"), SHARPLIGHT_SMOKE_CLASSIFY_MODEL ("text-classification"), SHARPLIGHT_SMOKE_TTS_MODEL
+ * ("speech-synthesis", with SHARPLIGHT_SMOKE_TTS_PROJECTOR as its projector and SHARPLIGHT_SMOKE_TTS_VOICE as its voice when set).
+ * Text and retrieval task models (#1490), same device: SHARPLIGHT_SMOKE_COLBERT_MODEL ("multi-vector-embedding"), SHARPLIGHT_SMOKE_SPLADE_MODEL
+ * ("sparse-embedding"), SHARPLIGHT_SMOKE_ZERO_SHOT_MODEL ("zero-shot-classification", an NLI model), SHARPLIGHT_SMOKE_NER_MODEL
+ * ("token-classification"), SHARPLIGHT_SMOKE_GLINER_MODEL ("entity-extraction"; SHARPLIGHT_SMOKE_GLINER_TINY=1 for random weights),
+ * SHARPLIGHT_SMOKE_DECISION_MODEL ("span-scoring"), SHARPLIGHT_SMOKE_FORECAST_MODEL ("time-series").
+ * Generation models (#1488) on SHARPLIGHT_SMOKE_GENERATION_DEVICE (default auto): SHARPLIGHT_SMOKE_IMAGE_MODEL ("image-generation"),
+ * SHARPLIGHT_SMOKE_VIDEO_MODEL ("video-generation"), SHARPLIGHT_SMOKE_ENHANCE_MODEL ("video-enhancement"), SHARPLIGHT_SMOKE_MESH_MODEL
+ * ("3d-generation").
+ * Audio task models (#1489), same device: SHARPLIGHT_SMOKE_VAD_MODEL ("voice-activity"), SHARPLIGHT_SMOKE_AUDIO_EMBED_MODEL
+ * ("audio-embedding"), SHARPLIGHT_SMOKE_SEPARATION_MODEL ("audio-separation"), SHARPLIGHT_SMOKE_CODEC_MODEL ("audio-codec") on
+ * SHARPLIGHT_SMOKE_AUDIO_WAV (else SHARPLIGHT_SMOKE_SPEECH_WAV, else a tone); SHARPLIGHT_SMOKE_MUSIC_MODEL ("music-generation"),
+ * SHARPLIGHT_SMOKE_AUDIO_GENERATION_MODEL ("audio-generation").
+ * Chat requests also check tool calls, stop strings, penalties and the pre-#1492 request layout (#1492); SHARPLIGHT_SMOKE_VL_MODEL (with
+ * SHARPLIGHT_SMOKE_VL_PROJECTOR and SHARPLIGHT_SMOKE_IMAGE) and SHARPLIGHT_SMOKE_OMNI_MODEL (with SHARPLIGHT_SMOKE_OMNI_PROJECTOR when it
+ * has one and SHARPLIGHT_SMOKE_OMNI_WAV) send image and audio parts.
  */
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
 #elif !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #endif
+#include <math.h>
+#include <stddef.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -512,7 +531,7 @@ static void *load_model(void *argument) {
 static const char *const schema = "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"},\"confidence\":{\"type\":\"integer\"}},"
                                   "\"required\":[\"answer\",\"confidence\"]}";
 static const sharplight_chat_message prefix_messages[] = {
-    {"system", "You are a terse assistant of a hardware store. Answer every question in one short sentence. Prices are in euros. "
+    {.role = "system", .content = "You are a terse assistant of a hardware store. Answer every question in one short sentence. Prices are in euros. "
                "The store opens at eight and closes at six, Monday to Saturday. It sells tools, paint, garden supplies and wood."},
 };
 
@@ -573,7 +592,7 @@ static void *run_chat(void *argument) {
 static void check_chat(sharplight_model *model) {
     char *error;
     sharplight_chat_result *result;
-    const sharplight_chat_message messages[] = {prefix_messages[0], {"user", "When does the store open on Saturday?"}};
+    const sharplight_chat_message messages[] = {prefix_messages[0], {.role = "user", .content = "When does the store open on Saturday?"}};
 
     /* Refused requests. */
     EXPECT(sharplight_model_chat(model, NULL, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
@@ -589,8 +608,51 @@ static void check_chat(sharplight_model *model) {
     request = question(messages, 2);
     request.json_schema = "{\"type\": 17}";
     EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
-    const sharplight_chat_message no_role[] = {{NULL, "Hi"}};
+    const sharplight_chat_message no_role[] = {{.content = "Hi"}};
     request = question(no_role, 1);
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    /* #1492: message_size missing in a current request, content and parts both, unknown part kinds, a tool message without its call id,
+       a forced tool call without tools, an unknown tool choice, empty stop strings, NaN penalties. */
+    request = question(messages, 2);
+    request.message_size = 0;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    request.message_size = 3;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    const sharplight_chat_part text_part = {.type = SHARPLIGHT_PART_TEXT, .text = "Hi"};
+    const sharplight_chat_part unknown_part = {.type = 99, .text = "Hi"};
+    const sharplight_chat_part empty_image = {.type = SHARPLIGHT_PART_IMAGE};
+    static const float silence[1] = {0};
+    const sharplight_chat_part audio_both = {.type = SHARPLIGHT_PART_AUDIO, .channels = 1, .data = "RIFF", .data_size = 4, .samples = silence, .frames = 1, .sample_rate = 16000};
+    const sharplight_chat_message bad_messages[][1] = {
+        {{.role = "user", .content = "Hi", .parts = &text_part, .part_count = 1}},
+        {{.role = "user", .parts = &unknown_part, .part_count = 1}},
+        {{.role = "user", .parts = &empty_image, .part_count = 1}},
+        {{.role = "user", .parts = &audio_both, .part_count = 1}},
+        {{.role = "user", .parts = &text_part}},
+        {{.role = "tool", .content = "42"}},
+        {{.role = "user", .part_count = 1}},
+    };
+    for (size_t i = 0; i < sizeof(bad_messages) / sizeof(bad_messages[0]); i++) {
+        request = question(bad_messages[i], 1);
+        EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    }
+    request = question(messages, 2);
+    request.tool_choice = SHARPLIGHT_TOOL_CHOICE_REQUIRED;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    request.tool_choice = 7;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    const char *const empty_stop[] = {""};
+    request = question(messages, 2);
+    request.stop = empty_stop;
+    request.stop_count = 1;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    request = question(messages, 2);
+    request.presence_penalty = NAN;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    const sharplight_tool bad_tool = {.name = "lookup", .parameters = "[1, 2]"};
+    request = question(messages, 2);
+    request.tools = &bad_tool;
+    request.tool_count = 1;
     EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
 
     /* Warm-up of the system message with the schema: nothing generated; a second one finds it cached. */
@@ -683,10 +745,120 @@ static void check_chat(sharplight_model *model) {
     }
 }
 
+/* ---- Chat gaps (#1492): hosts before #1492, stop strings, penalties and logit bias, tool calling ---- */
+
+static const sharplight_tool weather_tool = {
+    .name = "get_weather",
+    .description = "The current weather of a city.",
+    .parameters = "{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"]}",
+    .flags = SHARPLIGHT_TOOL_STRICT};
+
+static void check_chat_extras(sharplight_model *model) {
+    char *error;
+    sharplight_chat_result *result;
+
+    /* A host built before #1492: its request ends before message_size, its messages are two pointers. */
+    typedef struct legacy_message {
+        const char *role;
+        const char *content;
+    } legacy_message;
+    const legacy_message legacy[] = {{"system", prefix_messages[0].content}, {"user", "When does the store open on Saturday?"}};
+    sharplight_chat_request request = question((const sharplight_chat_message *)legacy, 2);
+    request.struct_size = (uint32_t)offsetof(sharplight_chat_request, message_size);
+    request.message_size = 0;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    print_result("chat (pre-#1492 layout)", result);
+    CHECK(result->generated_tokens > 0 && result->struct_size >= sizeof(sharplight_chat_result) && result->tool_calls == NULL);
+    char legacy_text[8192];
+    snprintf(legacy_text, sizeof(legacy_text), "%s", result->text);
+    sharplight_free(result);
+
+    /* The same question in the current layout gives the same greedy answer (from the cache now, so a near tie may flip). */
+    const sharplight_chat_message current[] = {prefix_messages[0], {.role = "user", .content = "When does the store open on Saturday?"}};
+    request = question(current, 2);
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    printf("same text as the pre-#1492 layout: %s\n", strcmp(result->text, legacy_text) == 0 ? "yes" : "no");
+    sharplight_free(result);
+
+    /* Stop strings: the answer ends before the first stop string, which is not part of it. */
+    if (strlen(legacy_text) > 4) {
+        char stop_at[3] = {legacy_text[2], legacy_text[3], 0};
+        const char *const stops[] = {"never appears in it", stop_at};
+        request = question(current, 2);
+        request.stop = stops;
+        request.stop_count = 2;
+        EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+        print_result("chat with stop strings", result);
+        CHECK(result->finish_reason == SHARPLIGHT_FINISH_STOP && strstr(result->text, stop_at) == NULL && strlen(result->text) < strlen(legacy_text));
+        sharplight_free(result);
+    }
+
+    /* Penalties and a logit bias that bans nothing in particular are accepted; sampled with a seed. */
+    const sharplight_logit_bias biases[] = {{0, -100.0f}, {1, 2.5f}};
+    request = question(current, 2);
+    request.presence_penalty = 0.5f;
+    request.frequency_penalty = 0.3f;
+    request.logit_bias = biases;
+    request.logit_bias_count = 2;
+    request.temperature = 0.7f;
+    request.flags = SHARPLIGHT_CHAT_SEED;
+    request.seed = 7;
+    request.max_tokens = 8;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->generated_tokens > 0);
+    sharplight_free(result);
+
+    /* A forced tool call: the call's syntax and arguments are enforced, so even a small model makes one. */
+    const sharplight_chat_message ask[] = {{.role = "user", .content = "What is the weather in Vienna right now?"}};
+    request = question(ask, 1);
+    request.tools = &weather_tool;
+    request.tool_count = 1;
+    request.tool_choice = SHARPLIGHT_TOOL_CHOICE_FUNCTION;
+    request.tool_choice_function = "get_weather";
+    request.max_tokens = 64;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    print_result("forced tool call", result);
+    CHECK(result->finish_reason == SHARPLIGHT_FINISH_TOOL_CALLS && result->tool_call_count >= 1 && result->tool_calls != NULL);
+    CHECK(result->tool_call_size >= sizeof(sharplight_tool_call));
+    for (size_t i = 0; i < result->tool_call_count; i++) {
+        const sharplight_tool_call *made = sharplight_chat_tool_call_at(result, i);
+        printf("  tool call %s: %s(%s)\n", made->id, made->name, made->arguments);
+    }
+    const sharplight_tool_call *first_call = sharplight_chat_tool_call_at(result, 0);
+    CHECK(strcmp(first_call->name, "get_weather") == 0 && first_call->arguments[0] == '{');
+    CHECK(strstr(first_call->arguments, "\"city\"") != NULL && first_call->id != NULL);
+    request.tool_choice_function = "no_such_tool";
+    sharplight_chat_result *refused;
+    EXPECT(sharplight_model_chat(model, &request, &refused, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    /* The call and its result go back as history; the model answers in text (tools not offered). */
+    const sharplight_tool_call call = {first_call->id, first_call->name, first_call->arguments};
+    const sharplight_chat_message history[] = {
+        ask[0],
+        {.role = "assistant", .tool_calls = &call, .tool_call_count = 1},
+        {.role = "tool", .content = "{\"temperature_celsius\": 21, \"sky\": \"sunny\"}", .tool_call_id = call.id, .name = "get_weather"},
+    };
+    request = question(history, 3);
+    request.tools = &weather_tool;
+    request.tool_count = 1;
+    request.tool_choice = SHARPLIGHT_TOOL_CHOICE_NONE;
+    request.max_tokens = 32;
+    EXPECT(sharplight_model_chat(model, &request, &refused, &error), SHARPLIGHT_OK);
+    print_result("answer from the tool result", refused);
+    CHECK(refused->finish_reason != SHARPLIGHT_FINISH_TOOL_CALLS && refused->tool_call_count == 0 && refused->generated_tokens > 0);
+    sharplight_free(refused);
+    sharplight_free(result);
+
+    /* Tool calls on a user message are refused. */
+    const sharplight_chat_message wrong[] = {{.role = "user", .tool_calls = &call, .tool_call_count = 1}};
+    request = question(wrong, 1);
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+}
+
 /* A request running while the model is unloaded is cut off after the drain time. */
 static void check_unload_during_chat(sharplight_model *model) {
     char *error;
-    const sharplight_chat_message messages[] = {{"user", "Count from one to two hundred, in words."}};
+    const sharplight_chat_message messages[] = {{.role = "user", .content = "Count from one to two hundred, in words."}};
     chat_job job = {model, question(messages, 1), -1, NULL};
     job.request.max_tokens = 400;
     job.request.json_schema = "{\"type\":\"array\",\"items\":{\"type\":\"integer\"},\"minItems\":300}"; /* cannot end early */
@@ -798,7 +970,7 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     sharplight_model *model;
     EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
     expect_state(model, SHARPLIGHT_MODEL_UNLOADED);
-    const sharplight_chat_message hello[] = {{"user", "Hi"}};
+    const sharplight_chat_message hello[] = {{.role = "user", .content = "Hi"}};
     sharplight_chat_request hi = question(hello, 1);
     sharplight_chat_result *answer;
     EXPECT(sharplight_model_chat(model, &hi, &answer, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded: no lazy load */
@@ -868,6 +1040,7 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     EXPECT(sharplight_model_destroy(other, &error), SHARPLIGHT_OK);
 
     check_chat(model);
+    check_chat_extras(model);
     check_unload_during_chat(model);
     EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
 
@@ -1103,7 +1276,7 @@ static void check_live_arguments(sharplight_engine *engine, const char *header) 
     sharplight_live_transcription *live = (sharplight_live_transcription *)1;
     char *error;
     options.path = header;
-    options.task = "image-generation";
+    options.task = "no-such-task";
     EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     CHECK(model == NULL);
     options.task = "speech-recognition";
@@ -1170,7 +1343,7 @@ static void check_live_transcription(sharplight_engine *engine, const char *path
     printf("speech model loaded in %.0f ms\n", now_ms() - started);
 
     /* A speech model answers no chat. */
-    sharplight_chat_message hello = {"user", "hello"};
+    sharplight_chat_message hello = {.role = "user", .content = "hello"};
     sharplight_chat_request request = SHARPLIGHT_CHAT_REQUEST_INIT;
     request.messages = &hello;
     request.message_count = 1;
@@ -1247,6 +1420,1572 @@ static void check_live_transcription(sharplight_engine *engine, const char *path
     EXPECT(sharplight_live_transcription_start(model, &live_options, &abandoned_live, &error), SHARPLIGHT_OK);
     push_wav(abandoned_live, &audio, 1000, 0);
     free(audio.samples);
+}
+
+/* ---- Generation models (#1488) -------------------------------------------------------------------------------------------- */
+
+/* A synthetic RGB(A) picture: a bright disc on a dark background (alpha 255 on the disc, 0 around it). */
+static uint8_t *disc_pixels(int32_t width, int32_t height, int32_t channels) {
+    uint8_t *pixels = (uint8_t *)malloc((size_t)width * (size_t)height * (size_t)channels);
+    CHECK(pixels != NULL);
+    for (int32_t y = 0; y < height; y++) {
+        for (int32_t x = 0; x < width; x++) {
+            int32_t dx = 2 * x - width, dy = 2 * y - height;
+            int inside = dx * dx + dy * dy < (width * width) / 4;
+            uint8_t *p = pixels + ((size_t)y * (size_t)width + (size_t)x) * (size_t)channels;
+            p[0] = inside ? 220 : 20;
+            p[1] = inside ? (uint8_t)(60 + x % 64) : 30;
+            p[2] = inside ? 40 : (uint8_t)(40 + y % 32);
+            if (channels == 4) {
+                p[3] = inside ? 255 : 0;
+            }
+        }
+    }
+    return pixels;
+}
+
+static sharplight_image make_image(int32_t width, int32_t height, int32_t format, const uint8_t *pixels) {
+    sharplight_image image = SHARPLIGHT_IMAGE_INIT;
+    image.width = width;
+    image.height = height;
+    image.format = format;
+    image.pixels = pixels;
+    return image;
+}
+
+/* An RGB8 image of a result: tightly packed, inside the result. */
+static void check_rgb(const sharplight_image *image, int32_t width, int32_t height) {
+    CHECK(image->struct_size == sizeof(sharplight_image));
+    CHECK(image->format == SHARPLIGHT_PIXEL_RGB8 && image->pixels != NULL && image->stride == image->width * 3);
+    CHECK(image->width > 0 && image->height > 0);
+    CHECK(width == 0 || (image->width == width && image->height == height));
+}
+
+typedef struct generation_log {
+    int reports;
+    int previews;
+    int phases;          /* bit per phase seen */
+    int last_step;
+    int cancel_at;       /* cancel at this report (0 = never) */
+    sharplight_cancellation *cancellation;
+} generation_log;
+
+static void SHARPLIGHT_CALL on_generation(void *user_data, const sharplight_generation_progress *progress) {
+    generation_log *log = (generation_log *)user_data;
+    CHECK(progress->struct_size == sizeof(sharplight_generation_progress));
+    CHECK(progress->phase >= SHARPLIGHT_GENERATION_DENOISING && progress->phase <= SHARPLIGHT_GENERATION_WORKING);
+    CHECK(progress->fraction >= 0 && progress->fraction <= 1);
+    CHECK(progress->total_steps == 0 || (progress->step >= 0 && progress->step <= progress->total_steps));
+    CHECK((progress->preview_count == 0) == (progress->previews == NULL));
+    for (size_t i = 0; i < progress->preview_count; i++) {
+        check_rgb(sharplight_generation_preview_at(progress, i), 0, 0);
+    }
+    log->previews += progress->preview_count > 0;
+    log->phases |= 1 << progress->phase;
+    log->last_step = progress->step;
+    log->reports++;
+    if (log->cancel_at > 0 && log->reports == log->cancel_at) {
+        char *error;
+        EXPECT(sharplight_cancellation_cancel(log->cancellation, &error), SHARPLIGHT_OK);
+    }
+}
+
+/* Every generation function refuses bad arguments, models that are not loaded and NULL out parameters, without a model file. */
+static void check_generation_arguments(sharplight_engine *engine, const char *header) {
+    char *error;
+    sharplight_model_options model_options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    model_options.path = header;
+    model_options.task = "image-generation";
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &model_options, &model, &error), SHARPLIGHT_OK);
+    uint8_t *rgb = disc_pixels(16, 16, 3);
+    sharplight_image image = make_image(16, 16, SHARPLIGHT_PIXEL_RGB8, rgb);
+    sharplight_image small = make_image(8, 8, SHARPLIGHT_PIXEL_RGB8, rgb);
+
+    /* Image generation. */
+    sharplight_image_generation_result *images = (sharplight_image_generation_result *)1;
+    sharplight_image_generation_options options = SHARPLIGHT_IMAGE_GENERATION_OPTIONS_INIT;
+    EXPECT(sharplight_model_generate_image(model, "a cat", NULL, &images, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded */
+    CHECK(images == NULL);
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_generate_image(model, NULL, &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_generate_image(NULL, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.flags = 0x80;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.flags = 0;
+    options.steps = -1;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.steps = 0;
+    options.count = 65;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.count = 0;
+    options.strength = 2.0f;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.strength = 0.0f;
+    options.guidance_scale = -1.0f;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.guidance_scale = 0.0f;
+    options.mask = &image; /* a mask without an image */
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.image = &image;
+    options.mask = &small; /* of another size */
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.mask = NULL;
+    sharplight_image broken = image;
+    broken.pixels = NULL;
+    options.image = &broken;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    broken = image;
+    broken.format = 9;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    broken = image;
+    broken.struct_size = 4;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.image = NULL;
+    options.reference_image_count = 1; /* with NULL images */
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.reference_image_count = 0;
+    sharplight_image_control control = SHARPLIGHT_IMAGE_CONTROL_INIT; /* no image and no options.image */
+    options.controls = &control;
+    options.control_count = 1;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    control.image = &image;
+    control.end = 1.5f;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &images, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    sharplight_image_generation_info *image_info = (sharplight_image_generation_info *)1;
+    EXPECT(sharplight_model_get_image_generation_info(model, &image_info, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(image_info == NULL);
+    EXPECT(sharplight_model_get_image_generation_info(model, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    /* Video generation. */
+    sharplight_video_result *video = (sharplight_video_result *)1;
+    sharplight_video_generation_options video_options = SHARPLIGHT_VIDEO_GENERATION_OPTIONS_INIT;
+    EXPECT(sharplight_model_generate_video(model, "a cat", NULL, &video, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(video == NULL);
+    EXPECT(sharplight_model_generate_video(model, NULL, NULL, &video, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    video_options.flags = SHARPLIGHT_VIDEO_TILED_DECODE | SHARPLIGHT_VIDEO_NO_TILED_DECODE;
+    EXPECT(sharplight_model_generate_video(model, "a cat", &video_options, &video, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    video_options.flags = 0;
+    video_options.frames_per_second = -1;
+    EXPECT(sharplight_model_generate_video(model, "a cat", &video_options, &video, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    video_options.frames_per_second = 0;
+    video_options.width = 1 << 20;
+    EXPECT(sharplight_model_generate_video(model, "a cat", &video_options, &video, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    sharplight_video_generation_info *video_info;
+    EXPECT(sharplight_model_get_video_generation_info(model, &video_info, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+
+    /* Video enhancement. */
+    sharplight_image frames[2] = {image, small};
+    sharplight_video_enhancement_options enhance_options = SHARPLIGHT_VIDEO_ENHANCEMENT_OPTIONS_INIT;
+    EXPECT(sharplight_model_enhance_video(model, frames, 1, NULL, &video, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    EXPECT(sharplight_model_enhance_video(model, frames, 0, NULL, &video, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_enhance_video(model, NULL, 1, NULL, &video, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_enhance_video(model, frames, 2, NULL, &video, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT); /* two sizes */
+    enhance_options.color_correction = 9;
+    EXPECT(sharplight_model_enhance_video(model, frames, 1, &enhance_options, &video, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    sharplight_video_enhancement_info *enhance_info;
+    EXPECT(sharplight_model_get_video_enhancement_info(model, &enhance_info, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+
+    /* 3D generation. */
+    sharplight_mesh_result *mesh = (sharplight_mesh_result *)1;
+    sharplight_mesh_view view = SHARPLIGHT_MESH_VIEW_INIT;
+    sharplight_mesh_generation_options mesh_options = SHARPLIGHT_MESH_GENERATION_OPTIONS_INIT;
+    view.image = &image;
+    EXPECT(sharplight_model_generate_mesh(model, &view, 1, NULL, &mesh, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(mesh == NULL);
+    EXPECT(sharplight_model_generate_mesh(model, NULL, 0, NULL, &mesh, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT); /* nothing to generate from */
+    EXPECT(sharplight_model_generate_mesh(model, NULL, 1, NULL, &mesh, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    view.side = 9;
+    EXPECT(sharplight_model_generate_mesh(model, &view, 1, NULL, &mesh, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    view.side = SHARPLIGHT_SIDE_FRONT;
+    view.foreground = &small; /* of another size */
+    EXPECT(sharplight_model_generate_mesh(model, &view, 1, NULL, &mesh, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    view.foreground = NULL;
+    mesh_options.flags = SHARPLIGHT_MESH_REMOVE_BACKGROUND | SHARPLIGHT_MESH_KEEP_BACKGROUND;
+    EXPECT(sharplight_model_generate_mesh(model, &view, 1, &mesh_options, &mesh, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    mesh_options.flags = 0;
+    mesh_options.foreground_ratio = 2.0f;
+    EXPECT(sharplight_model_generate_mesh(model, &view, 1, &mesh_options, &mesh, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    sharplight_mesh_generation_info *mesh_info;
+    EXPECT(sharplight_model_get_mesh_generation_info(model, &mesh_info, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+    free(rgb);
+}
+
+static sharplight_model *load_generation_model(sharplight_engine *engine, const char *path, const char *task) {
+    char *error;
+    sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    options.path = path;
+    options.task = task;
+    options.device = getenv("SHARPLIGHT_SMOKE_GENERATION_DEVICE");
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
+    double started = now_ms();
+    EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
+    printf("%s model loaded in %.0f ms: %s\n", task, now_ms() - started, path);
+    return model;
+}
+
+static int same_pixels(const sharplight_image *a, const sharplight_image *b) {
+    return a->width == b->width && a->height == b->height &&
+           memcmp(a->pixels, b->pixels, (size_t)a->width * (size_t)a->height * 3) == 0;
+}
+
+static void check_image_generation(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_generation_model(engine, path, "image-generation");
+    sharplight_image_generation_info *info;
+    EXPECT(sharplight_model_get_image_generation_info(model, &info, &error), SHARPLIGHT_OK);
+    CHECK(info->struct_size == sizeof(sharplight_image_generation_info));
+    CHECK(info->width > 0 && info->height > 0 && info->steps > 0 && info->sampler != NULL);
+    printf("image generation: default %dx%d, %d steps, guidance %.2f, sampler %s, flags 0x%x, %d reference image(s), %zu control mode(s)\n",
+           info->width, info->height, info->steps, info->guidance_scale, info->sampler, info->flags, info->max_reference_images,
+           info->control_mode_count);
+    uint32_t capabilities = info->flags;
+    sharplight_free(info);
+
+    /* Two images, seeded, with progress and previews. */
+    generation_log log;
+    memset(&log, 0, sizeof(log));
+    sharplight_image_generation_options options = SHARPLIGHT_IMAGE_GENERATION_OPTIONS_INIT;
+    options.width = 64;
+    options.height = 64;
+    options.steps = 2;
+    options.count = 2;
+    options.flags = SHARPLIGHT_GENERATE_SEED;
+    options.seed = 42;
+    options.preview_interval = 1;
+    options.on_progress = on_generation;
+    options.user_data = &log;
+    if (capabilities & SHARPLIGHT_IMAGE_GENERATION_GUIDANCE) {
+        options.negative_prompt = "blurry";
+    }
+    sharplight_image_generation_result *result;
+    EXPECT(sharplight_model_generate_image(model, "a red apple on a table", &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_image_generation_result));
+    CHECK(result->image_count == 2 && result->seed == 42);
+    check_rgb(sharplight_generated_image_at(result, 0), 64, 64);
+    check_rgb(sharplight_generated_image_at(result, 1), 64, 64);
+    printf("generated %zu images in %.0f ms: %d progress reports, %d with a preview\n", result->image_count, result->total_ms, log.reports,
+           log.previews);
+    CHECK(log.reports >= 2 && log.last_step > 0 && (log.phases & 1));
+
+    /* The same seed again, without progress: the same first image. */
+    options.on_progress = NULL;
+    options.count = 1;
+    sharplight_image_generation_result *again;
+    EXPECT(sharplight_model_generate_image(model, "a red apple on a table", &options, &again, &error), SHARPLIGHT_OK);
+    CHECK(again->image_count == 1 && same_pixels(sharplight_generated_image_at(again, 0), sharplight_generated_image_at(result, 0)));
+    sharplight_free(again);
+
+    /* Image to image from the first result, and inpainting with a gray mask. */
+    sharplight_image input = *sharplight_generated_image_at(result, 0);
+    uint8_t *mask_pixels = (uint8_t *)malloc(64 * 64);
+    CHECK(mask_pixels != NULL);
+    for (int i = 0; i < 64 * 64; i++) {
+        mask_pixels[i] = (i % 64) < 32 ? 255 : 0;
+    }
+    sharplight_image mask = make_image(64, 64, SHARPLIGHT_PIXEL_GRAY8, mask_pixels);
+    options.image = &input;
+    options.strength = 0.5f;
+    EXPECT(sharplight_model_generate_image(model, "a green apple on a table", &options, &again, &error), SHARPLIGHT_OK);
+    check_rgb(sharplight_generated_image_at(again, 0), 64, 64);
+    sharplight_free(again);
+    options.mask = &mask;
+    sharplight_status inpaint = sharplight_model_generate_image(model, "a green apple on a table", &options, &again, &error);
+    if (inpaint == SHARPLIGHT_OK) {
+        check_rgb(sharplight_generated_image_at(again, 0), 64, 64);
+        sharplight_free(again);
+    } else {
+        /* Not every pipeline inpaints; it must say so as an argument error. */
+        expect(inpaint, SHARPLIGHT_ERROR_INVALID_ARGUMENT, error);
+    }
+    free(mask_pixels);
+    sharplight_free(result);
+
+    /* Inputs the model does not take are refused, not ignored. */
+    options.image = NULL;
+    options.mask = NULL;
+    options.strength = 0;
+    if (!(capabilities & SHARPLIGHT_IMAGE_GENERATION_TINY_AUTOENCODER)) {
+        options.flags |= SHARPLIGHT_GENERATE_TINY_AUTOENCODER;
+        EXPECT(sharplight_model_generate_image(model, "a cat", &options, &again, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+        options.flags &= ~(uint32_t)SHARPLIGHT_GENERATE_TINY_AUTOENCODER;
+    }
+
+    /* Cancelled from the progress callback. */
+    memset(&log, 0, sizeof(log));
+    EXPECT(sharplight_cancellation_create(&log.cancellation, &error), SHARPLIGHT_OK);
+    log.cancel_at = 1;
+    options.steps = 4;
+    options.on_progress = on_generation;
+    options.user_data = &log;
+    options.cancellation = log.cancellation;
+    EXPECT(sharplight_model_generate_image(model, "a cat", &options, &again, &error), SHARPLIGHT_ERROR_CANCELLED);
+    CHECK(again == NULL);
+    EXPECT(sharplight_cancellation_destroy(log.cancellation, &error), SHARPLIGHT_OK);
+
+    /* Not another task's function. */
+    sharplight_video_result *video;
+    EXPECT(sharplight_model_generate_video(model, "a cat", NULL, &video, &error), SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+    sharplight_embedding_result *embedded;
+    const char *texts[] = {"a cat"};
+    EXPECT(sharplight_model_embed(model, texts, 1, NULL, &embedded, &error), SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_video_generation(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_generation_model(engine, path, "video-generation");
+    sharplight_video_generation_info *info;
+    EXPECT(sharplight_model_get_video_generation_info(model, &info, &error), SHARPLIGHT_OK);
+    CHECK(info->struct_size == sizeof(sharplight_video_generation_info));
+    CHECK(info->size_multiple > 0 && info->frame_step > 0 && info->frames_per_second > 0 && info->sampler != NULL);
+    printf("video generation: default %dx%d, %d frames at %.1f fps, %d steps, sampler %s, size multiple %d, frame step %d, flags 0x%x\n",
+           info->width, info->height, info->frames, info->frames_per_second, info->steps, info->sampler, info->size_multiple,
+           info->frame_step, info->flags);
+    sharplight_video_generation_options options = SHARPLIGHT_VIDEO_GENERATION_OPTIONS_INIT;
+    options.width = info->size_multiple * (info->size_multiple >= 32 ? 2 : 4);
+    options.height = options.width;
+    options.frames = 1 + info->frame_step;
+    options.steps = 2;
+    options.flags = SHARPLIGHT_GENERATE_SEED;
+    options.seed = 3;
+    uint8_t *first = NULL;
+    sharplight_image start;
+    if (info->flags & SHARPLIGHT_VIDEO_GENERATION_REQUIRES_IMAGE) {
+        first = disc_pixels(options.width, options.height, 3);
+        start = make_image(options.width, options.height, SHARPLIGHT_PIXEL_RGB8, first);
+        options.image = &start;
+    }
+    sharplight_free(info);
+
+    generation_log log;
+    memset(&log, 0, sizeof(log));
+    options.on_progress = on_generation;
+    options.user_data = &log;
+    sharplight_video_result *result;
+    EXPECT(sharplight_model_generate_video(model, "a boat on a lake", &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_video_result));
+    CHECK(result->frame_count > 0 && result->frames_per_second > 0 && result->seed == 3);
+    for (size_t i = 0; i < result->frame_count; i++) {
+        check_rgb(sharplight_video_frame_at(result, i), options.width, options.height);
+    }
+    printf("generated %zu frames at %.1f fps in %.0f ms: %d progress reports (phases 0x%x)%s\n", result->frame_count, result->frames_per_second,
+           result->total_ms, log.reports, log.phases, result->audio_samples ? ", with sound" : "");
+    CHECK(log.reports > 0 && (log.phases & (1 << SHARPLIGHT_GENERATION_DENOISING)));
+    sharplight_free(result);
+    free(first);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_video_enhancement(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_generation_model(engine, path, "video-enhancement");
+    sharplight_video_enhancement_info *info;
+    EXPECT(sharplight_model_get_video_enhancement_info(model, &info, &error), SHARPLIGHT_OK);
+    CHECK(info->struct_size == sizeof(sharplight_video_enhancement_info) && info->scale > 0);
+    printf("video enhancement: scale %.2f, %d frames per batch, colour correction %d, size multiple %d, frame multiple %d\n", info->scale,
+           info->frames_per_batch, info->color_correction, info->size_multiple, info->frame_multiple);
+    sharplight_free(info);
+
+    /* Two BGRA frames (the converter swaps them to RGB), twice as large. */
+    uint8_t *pixels = disc_pixels(32, 32, 4);
+    sharplight_image frames[2] = {make_image(32, 32, SHARPLIGHT_PIXEL_BGRA8, pixels), make_image(32, 32, SHARPLIGHT_PIXEL_BGRA8, pixels)};
+    generation_log log;
+    memset(&log, 0, sizeof(log));
+    sharplight_video_enhancement_options options = SHARPLIGHT_VIDEO_ENHANCEMENT_OPTIONS_INIT;
+    options.width = 64;
+    options.height = 64;
+    options.frames_per_second = 12;
+    options.flags = SHARPLIGHT_GENERATE_SEED;
+    options.seed = 1;
+    options.on_progress = on_generation;
+    options.user_data = &log;
+    sharplight_video_result *result;
+    EXPECT(sharplight_model_enhance_video(model, frames, 2, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->frame_count == 2 && result->frames_per_second == 12);
+    check_rgb(sharplight_video_frame_at(result, 0), 64, 64);
+    printf("enhanced %zu frames to %dx%d in %.0f ms: %d progress reports (phases 0x%x)\n", result->frame_count,
+           sharplight_video_frame_at(result, 0)->width, sharplight_video_frame_at(result, 0)->height, result->total_ms, log.reports, log.phases);
+    CHECK(log.reports > 0);
+    sharplight_free(result);
+    free(pixels);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_mesh_generation(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_generation_model(engine, path, "3d-generation");
+    sharplight_mesh_generation_info *info;
+    EXPECT(sharplight_model_get_mesh_generation_info(model, &info, &error), SHARPLIGHT_OK);
+    CHECK(info->struct_size == sizeof(sharplight_mesh_generation_info) && info->max_images >= 0);
+    printf("3D generation: flags 0x%x, %d view(s), %d steps, guidance %.2f, resolution %d\n", info->flags, info->max_images, info->steps,
+           info->guidance_scale, info->resolution);
+    uint32_t capabilities = info->flags;
+    sharplight_free(info);
+
+    /* The object on a transparent background: its alpha is the foreground. */
+    uint8_t *pixels = disc_pixels(256, 256, 4);
+    sharplight_image photo = make_image(256, 256, SHARPLIGHT_PIXEL_RGBA8, pixels);
+    sharplight_mesh_view view = SHARPLIGHT_MESH_VIEW_INIT;
+    view.image = &photo;
+    generation_log log;
+    memset(&log, 0, sizeof(log));
+    sharplight_mesh_generation_options options = SHARPLIGHT_MESH_GENERATION_OPTIONS_INIT;
+    options.flags = SHARPLIGHT_MESH_GLB | SHARPLIGHT_GENERATE_SEED;
+    options.seed = 5;
+    options.resolution = 64;
+    options.on_progress = on_generation;
+    options.user_data = &log;
+    if (capabilities & SHARPLIGHT_MESH_GENERATION_DIFFUSION) {
+        options.steps = 2;
+    }
+    if (!(capabilities & SHARPLIGHT_MESH_GENERATION_IMAGE)) {
+        options.prompt = "a round stone";
+    }
+    sharplight_mesh_result *result;
+    EXPECT(sharplight_model_generate_mesh(model, (capabilities & SHARPLIGHT_MESH_GENERATION_IMAGE) ? &view : NULL,
+                                          (capabilities & SHARPLIGHT_MESH_GENERATION_IMAGE) ? 1 : 0, &options, &result, &error),
+           SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_mesh_result));
+    CHECK(result->vertex_count > 0 && result->positions != NULL);
+    CHECK(((result->flags & SHARPLIGHT_MESH_GENERATION_POINT_CLOUD) != 0) == (result->triangle_count == 0));
+    for (size_t i = 0; i < result->triangle_count * 3; i++) {
+        CHECK(result->indices[i] >= 0 && (size_t)result->indices[i] < result->vertex_count);
+    }
+    CHECK(result->glb != NULL && result->glb_size > 12 && memcmp(result->glb, "glTF", 4) == 0);
+    printf("generated a mesh of %zu vertices, %zu triangles (%s colours, %zu bytes of glb) in %.0f ms: %d progress reports\n",
+           result->vertex_count, result->triangle_count, result->colors ? "with" : "without", result->glb_size, result->total_ms, log.reports);
+    sharplight_free(result);
+    free(pixels);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_generations(sharplight_engine *engine) {
+    if (getenv("SHARPLIGHT_SMOKE_IMAGE_MODEL") != NULL) {
+        check_image_generation(engine, getenv("SHARPLIGHT_SMOKE_IMAGE_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_VIDEO_MODEL") != NULL) {
+        check_video_generation(engine, getenv("SHARPLIGHT_SMOKE_VIDEO_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_ENHANCE_MODEL") != NULL) {
+        check_video_enhancement(engine, getenv("SHARPLIGHT_SMOKE_ENHANCE_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_MESH_MODEL") != NULL) {
+        check_mesh_generation(engine, getenv("SHARPLIGHT_SMOKE_MESH_MODEL"));
+    }
+}
+
+/* ---- Task models (#1485) -------------------------------------------------------------------------------------------------- */
+
+/* Every task function refuses bad arguments, models that are not loaded and models of another task, without a model file. */
+static void check_task_arguments(sharplight_engine *engine, const char *header) {
+    char *error;
+    const char *texts[] = {"one", "two"};
+    const char *with_null[] = {"one", NULL};
+    sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    options.path = header;
+    /* Every task kind of the engine is a task of the C API. */
+    const char *const tasks[] = {"text-embedding", "text-reranking", "text-classification", "speech-synthesis", "image-generation",
+                                 "object-detection", "time-series"};
+    for (size_t i = 0; i < sizeof(tasks) / sizeof(tasks[0]); i++) {
+        sharplight_model *created;
+        options.task = tasks[i];
+        EXPECT(sharplight_model_create(engine, &options, &created, &error), SHARPLIGHT_OK);
+        EXPECT(sharplight_model_destroy(created, &error), SHARPLIGHT_OK);
+    }
+
+    options.task = "text-embedding";
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
+    sharplight_embedding_result *embedded = (sharplight_embedding_result *)1;
+    sharplight_embedding_options embed_options = SHARPLIGHT_EMBEDDING_OPTIONS_INIT;
+    EXPECT(sharplight_model_embed(model, texts, 2, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded */
+    CHECK(embedded == NULL);
+    EXPECT(sharplight_model_embed(model, texts, 2, &embed_options, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_embed(model, texts, 0, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_embed(model, NULL, 2, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_embed(model, with_null, 2, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    embed_options.flags = SHARPLIGHT_EMBED_QUERY | SHARPLIGHT_EMBED_DOCUMENT;
+    EXPECT(sharplight_model_embed(model, texts, 2, &embed_options, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    embed_options.flags = 0x80;
+    EXPECT(sharplight_model_embed(model, texts, 2, &embed_options, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    embed_options.flags = 0;
+    embed_options.dimensions = -1;
+    EXPECT(sharplight_model_embed(model, texts, 2, &embed_options, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_embed(NULL, texts, 2, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_rerank_result *ranked = (sharplight_rerank_result *)1;
+    sharplight_rerank_options rerank_options = SHARPLIGHT_RERANK_OPTIONS_INIT;
+    EXPECT(sharplight_model_rerank(model, "query", texts, 2, NULL, &ranked, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(ranked == NULL);
+    EXPECT(sharplight_model_rerank(model, NULL, texts, 2, NULL, &ranked, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_rerank(model, "query", texts, 0, NULL, &ranked, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    rerank_options.flags = 0x80;
+    EXPECT(sharplight_model_rerank(model, "query", texts, 2, &rerank_options, &ranked, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_classification_result *classified = (sharplight_classification_result *)1;
+    sharplight_classification_options classify_options = SHARPLIGHT_CLASSIFICATION_OPTIONS_INIT;
+    EXPECT(sharplight_model_classify_text(model, texts, NULL, 2, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(classified == NULL);
+    EXPECT(sharplight_model_classify_text(model, texts, with_null, 2, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    classify_options.top_k = -1;
+    EXPECT(sharplight_model_classify_text(model, texts, NULL, 2, &classify_options, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_speech_result *spoken = (sharplight_speech_result *)1;
+    sharplight_speech_options speech_options = SHARPLIGHT_SPEECH_OPTIONS_INIT;
+    EXPECT(sharplight_model_synthesize_speech(model, "Hello.", NULL, &spoken, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(spoken == NULL);
+    EXPECT(sharplight_model_synthesize_speech(model, NULL, NULL, &spoken, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_synthesize_speech(model, "  ", NULL, &spoken, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    speech_options.speed = 9.0f;
+    EXPECT(sharplight_model_synthesize_speech(model, "Hello.", &speech_options, &spoken, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    speech_options.speed = 0.0f;
+    float reference[160] = {0};
+    speech_options.voice = "alice";
+    speech_options.voice_samples = reference;
+    speech_options.voice_frames = 160;
+    speech_options.voice_sample_rate = 16000;
+    speech_options.voice_channels = 1;
+    EXPECT(sharplight_model_synthesize_speech(model, "Hello.", &speech_options, &spoken, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static sharplight_model *load_task_model(sharplight_engine *engine, const char *path, const char *task, const char *projector) {
+    char *error;
+    sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    options.path = path;
+    options.task = task;
+    options.projector = projector;
+    options.device = getenv("SHARPLIGHT_SMOKE_TASK_DEVICE");
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
+    double started = now_ms();
+    EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
+    printf("%s model loaded in %.0f ms: %s\n", task, now_ms() - started, path);
+
+    /* A task model answers no chat. */
+    sharplight_chat_message hello = {.role = "user", .content = "hello"};
+    sharplight_chat_request request = SHARPLIGHT_CHAT_REQUEST_INIT;
+    request.messages = &hello;
+    request.message_count = 1;
+    sharplight_chat_result *result;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+    return model;
+}
+
+static double cosine(const float *a, const float *b, uint32_t n) {
+    double dot = 0, na = 0, nb = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        dot += (double)a[i] * b[i];
+        na += (double)a[i] * a[i];
+        nb += (double)b[i] * b[i];
+    }
+    return dot / (sqrt(na) * sqrt(nb) + 1e-12);
+}
+
+static void check_embedding(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "text-embedding", NULL);
+    const char *texts[] = {"The cat sat on the mat.", "A cat was sitting on a rug.", "Stock markets fell sharply on Monday."};
+    sharplight_embedding_result *result;
+    EXPECT(sharplight_model_embed(model, texts, 3, NULL, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_embedding_result));
+    CHECK(result->count == 3 && result->dimensions > 0);
+    CHECK(result->total_tokens > 0 && result->token_counts[0] > 0);
+    uint32_t n = result->dimensions;
+    double close = cosine(result->embeddings, result->embeddings + n, n);
+    double far = cosine(result->embeddings, result->embeddings + 2 * n, n);
+    printf("embeddings: %u dimensions, %llu tokens, cos(cat, cat) %.3f, cos(cat, stocks) %.3f, %.0f ms\n", n,
+           (unsigned long long)result->total_tokens, close, far, result->total_ms);
+    CHECK(close > far);
+    sharplight_free(result);
+
+    /* As queries, cut to fewer dimensions; more dimensions than the model has is an error. */
+    sharplight_embedding_options options = SHARPLIGHT_EMBEDDING_OPTIONS_INIT;
+    options.flags = SHARPLIGHT_EMBED_QUERY;
+    options.dimensions = (int32_t)(n / 2);
+    EXPECT(sharplight_model_embed(model, texts, 1, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->count == 1 && result->dimensions == n / 2);
+    sharplight_free(result);
+    options.dimensions = (int32_t)n + 1;
+    EXPECT(sharplight_model_embed(model, texts, 1, &options, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    /* Not another task's function. */
+    sharplight_speech_result *spoken;
+    EXPECT(sharplight_model_synthesize_speech(model, "Hello.", NULL, &spoken, &error), SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_rerank(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "text-reranking", NULL);
+    const char *documents[] = {"Paris is the capital and largest city of France.", "Bananas are rich in potassium."};
+    sharplight_rerank_result *result;
+    EXPECT(sharplight_model_rerank(model, "What is the capital of France?", documents, 2, NULL, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_rerank_result));
+    CHECK(result->count == 2 && result->total_tokens > 0);
+    printf("rerank: scores %.4f %.4f (logits %.3f %.3f), %.0f ms\n", result->scores[0], result->scores[1], result->logits[0], result->logits[1],
+           result->total_ms);
+    CHECK(result->scores[0] >= 0 && result->scores[0] <= 1 && result->scores[1] >= 0 && result->scores[1] <= 1);
+    CHECK(result->scores[0] > result->scores[1]);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_classify(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "text-classification", NULL);
+    const char *texts[] = {"I love this, it is wonderful!", "This is terrible, I hate it."};
+    sharplight_classification_options options = SHARPLIGHT_CLASSIFICATION_OPTIONS_INIT;
+    options.top_k = 1;
+    sharplight_classification_result *result;
+    EXPECT(sharplight_model_classify_text(model, texts, NULL, 2, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_classification_result));
+    CHECK(result->text_count == 2);
+    for (size_t i = 0; i < 2; i++) {
+        const sharplight_text_classification *text = sharplight_classification_at(result, i);
+        CHECK(text->label_count == 1 && text->token_count > 0);
+        const sharplight_label_score *top = sharplight_label_at(text, 0);
+        CHECK(top->label != NULL && top->score >= 0 && top->score <= 1);
+        printf("classify: \"%s\" -> %s (%.3f)\n", texts[i], top->label, top->score);
+    }
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+typedef struct audio_log {
+    size_t frames;
+    int chunks;
+    double next_ms;
+} audio_log;
+
+static void SHARPLIGHT_CALL on_audio(void *user_data, const sharplight_audio_chunk *chunk) {
+    audio_log *log = (audio_log *)user_data;
+    CHECK(chunk->struct_size == sizeof(sharplight_audio_chunk));
+    CHECK(chunk->frames > 0 && chunk->samples != NULL && chunk->sample_rate > 0 && chunk->channels > 0);
+    CHECK(chunk->start_ms >= log->next_ms - 1 && chunk->start_ms <= log->next_ms + 1);
+    log->next_ms = chunk->start_ms + 1000.0 * (double)chunk->frames / chunk->sample_rate;
+    log->frames += chunk->frames;
+    log->chunks++;
+}
+
+static double peak(const float *samples, size_t count) {
+    double max = 0;
+    for (size_t i = 0; i < count; i++) {
+        double value = fabs(samples[i]);
+        max = value > max ? value : max;
+    }
+    return max;
+}
+
+static void check_speech(sharplight_engine *engine, const char *path, const char *projector) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "speech-synthesis", projector);
+    const char *text = "Hello from the Sharplight C API.";
+    sharplight_speech_options options = SHARPLIGHT_SPEECH_OPTIONS_INIT;
+    options.voice = getenv("SHARPLIGHT_SMOKE_TTS_VOICE");
+    options.flags = SHARPLIGHT_SPEECH_SEED;
+    options.seed = 7;
+    sharplight_speech_result *result;
+    EXPECT(sharplight_model_synthesize_speech(model, text, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_speech_result));
+    CHECK(result->frames > 0 && result->sample_rate > 0 && result->channels > 0 && result->samples != NULL);
+    double level = peak(result->samples, result->frames * result->channels);
+    printf("speech: %.0f ms of audio at %u Hz (peak %.3f, voice %s) in %.0f ms\n", result->duration_ms, result->sample_rate, level,
+           result->voice ? result->voice : "-", result->total_ms);
+    CHECK(level > 0.01 && level <= 1.5);
+    sharplight_free(result);
+
+    /* Streaming: the pieces add up to the result. */
+    audio_log log;
+    memset(&log, 0, sizeof(log));
+    options.on_audio = on_audio;
+    options.user_data = &log;
+    EXPECT(sharplight_model_synthesize_speech(model, text, &options, &result, &error), SHARPLIGHT_OK);
+    printf("speech streamed: %d pieces, %zu frames (result %zu)\n", log.chunks, log.frames, (size_t)result->frames);
+    CHECK(log.chunks > 0 && log.frames == result->frames);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+/* ---- Images and audio in messages (#1492) ---- */
+
+static unsigned char *read_file(const char *path, size_t *size) {
+    FILE *file = fopen(path, "rb");
+    CHECK(file != NULL);
+    CHECK(fseek(file, 0, SEEK_END) == 0);
+    long length = ftell(file);
+    CHECK(length > 0 && fseek(file, 0, SEEK_SET) == 0);
+    unsigned char *bytes = malloc((size_t)length);
+    CHECK(bytes != NULL && fread(bytes, 1, (size_t)length, file) == (size_t)length);
+    fclose(file);
+    *size = (size_t)length;
+    return bytes;
+}
+
+static sharplight_model *load_chat_model(sharplight_engine *engine, const char *path, const char *projector) {
+    char *error;
+    sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    options.path = path;
+    options.projector = projector;
+    options.device = getenv("SHARPLIGHT_SMOKE_TASK_DEVICE");
+    options.context_length = 2048;
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
+    double started = now_ms();
+    EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
+    printf("multimodal chat model loaded in %.0f ms: %s\n", now_ms() - started, path);
+    return model;
+}
+
+/* Asks about `media` (an image or audio part) and checks that it added prompt tokens over the text alone. */
+static void ask_with_part(sharplight_model *model, const char *what, const sharplight_chat_part *media, const char *question_text) {
+    char *error;
+    sharplight_chat_result *result;
+    const sharplight_chat_message text_only[] = {{.role = "user", .content = question_text}};
+    sharplight_chat_request request = question(text_only, 1);
+    request.max_tokens = 8;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    uint32_t text_tokens = result->prompt_tokens;
+    sharplight_free(result);
+
+    const sharplight_chat_part parts[] = {*media, {.type = SHARPLIGHT_PART_TEXT, .text = question_text}};
+    const sharplight_chat_message messages[] = {{.role = "user", .parts = parts, .part_count = 2}};
+    request = question(messages, 1);
+    request.max_tokens = 8;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    print_result(what, result);
+    printf("  prompt tokens: %u with the %s, %u without\n", result->prompt_tokens, what, text_tokens);
+    CHECK(result->prompt_tokens > text_tokens + 4 && result->generated_tokens > 0);
+    sharplight_free(result);
+}
+
+static void check_multimodal(sharplight_engine *engine) {
+    char *error;
+    const char *vl = getenv("SHARPLIGHT_SMOKE_VL_MODEL");
+    const char *image_path = getenv("SHARPLIGHT_SMOKE_IMAGE");
+    if (vl != NULL && image_path != NULL) {
+        sharplight_model *model = load_chat_model(engine, vl, getenv("SHARPLIGHT_SMOKE_VL_PROJECTOR"));
+        size_t size;
+        unsigned char *image = read_file(image_path, &size);
+        const sharplight_chat_part part = {.type = SHARPLIGHT_PART_IMAGE, .data = image, .data_size = size};
+        ask_with_part(model, "image", &part, "What is in this picture?");
+        /* Not an image: the decoder's failure is an error. */
+        const sharplight_chat_part garbage = {.type = SHARPLIGHT_PART_IMAGE, .data = "not a picture", .data_size = 13, .format = "image/png"};
+        const sharplight_chat_message messages[] = {{.role = "user", .parts = &garbage, .part_count = 1}};
+        sharplight_chat_request request = question(messages, 1);
+        sharplight_chat_result *result;
+        sharplight_status status = sharplight_model_chat(model, &request, &result, &error);
+        printf("garbage image: status %d: %s\n", (int)status, status == SHARPLIGHT_OK ? "" : error);
+        CHECK(status != SHARPLIGHT_OK);
+        sharplight_free(error);
+        free(image);
+        EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+    }
+
+    const char *omni = getenv("SHARPLIGHT_SMOKE_OMNI_MODEL");
+    const char *wav_path = getenv("SHARPLIGHT_SMOKE_OMNI_WAV");
+    if (omni != NULL && wav_path != NULL) {
+        sharplight_model *model = load_chat_model(engine, omni, getenv("SHARPLIGHT_SMOKE_OMNI_PROJECTOR"));
+        size_t size;
+        unsigned char *file = read_file(wav_path, &size);
+        const sharplight_chat_part encoded = {.type = SHARPLIGHT_PART_AUDIO, .data = file, .data_size = size, .format = "wav"};
+        ask_with_part(model, "audio (WAV file)", &encoded, "What is said in this recording?");
+        wav audio = read_wav(wav_path);
+        const sharplight_chat_part decoded = {.type = SHARPLIGHT_PART_AUDIO, .channels = audio.channels, .samples = audio.samples, .frames = audio.frames, .sample_rate = audio.sample_rate};
+        ask_with_part(model, "audio (samples)", &decoded, "What is said in this recording?");
+        free(audio.samples);
+        free(file);
+        EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+    }
+}
+
+static void check_tasks(sharplight_engine *engine) {
+    if (getenv("SHARPLIGHT_SMOKE_EMBED_MODEL") != NULL) {
+        check_embedding(engine, getenv("SHARPLIGHT_SMOKE_EMBED_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_RERANK_MODEL") != NULL) {
+        check_rerank(engine, getenv("SHARPLIGHT_SMOKE_RERANK_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_CLASSIFY_MODEL") != NULL) {
+        check_classify(engine, getenv("SHARPLIGHT_SMOKE_CLASSIFY_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_TTS_MODEL") != NULL) {
+        check_speech(engine, getenv("SHARPLIGHT_SMOKE_TTS_MODEL"), getenv("SHARPLIGHT_SMOKE_TTS_PROJECTOR"));
+    }
+}
+
+/* ---- Text and retrieval task models (#1490) ----------------------------------------------------------------------------- */
+
+/* The text and retrieval task functions refuse bad arguments and models that are not loaded, without a model file. */
+static void check_text_task_arguments(sharplight_engine *engine, const char *header) {
+    char *error;
+    const char *texts[] = {"one", "two"};
+    const char *with_null[] = {"one", NULL};
+    const char *labels[] = {"person", "place"};
+    sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    options.path = header;
+    options.task = "multi-vector-embedding";
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
+
+    sharplight_multi_vector_result *vectors = (sharplight_multi_vector_result *)1;
+    sharplight_multi_vector_options vector_options = SHARPLIGHT_MULTI_VECTOR_OPTIONS_INIT;
+    EXPECT(sharplight_model_embed_multi_vector(model, texts, 2, NULL, &vectors, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded */
+    CHECK(vectors == NULL);
+    EXPECT(sharplight_model_embed_multi_vector(model, texts, 2, NULL, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_embed_multi_vector(model, texts, 0, NULL, &vectors, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_embed_multi_vector(model, with_null, 2, NULL, &vectors, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    vector_options.flags = SHARPLIGHT_EMBED_QUERY | SHARPLIGHT_EMBED_DOCUMENT;
+    EXPECT(sharplight_model_embed_multi_vector(model, texts, 2, &vector_options, &vectors, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    vector_options.flags = 0x80;
+    EXPECT(sharplight_model_embed_multi_vector(model, texts, 2, &vector_options, &vectors, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_sparse_embedding_result *sparse = (sharplight_sparse_embedding_result *)1;
+    sharplight_sparse_embedding_options sparse_options = SHARPLIGHT_SPARSE_EMBEDDING_OPTIONS_INIT;
+    EXPECT(sharplight_model_embed_sparse(model, texts, 2, NULL, &sparse, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(sparse == NULL);
+    sparse_options.max_entries = -1;
+    EXPECT(sharplight_model_embed_sparse(model, texts, 2, &sparse_options, &sparse, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_embed_sparse(NULL, texts, 2, NULL, &sparse, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_classification_result *classified = (sharplight_classification_result *)1;
+    sharplight_zero_shot_options zero_shot = SHARPLIGHT_ZERO_SHOT_OPTIONS_INIT;
+    EXPECT(sharplight_model_classify_zero_shot(model, texts, 2, labels, 2, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(classified == NULL);
+    EXPECT(sharplight_model_classify_zero_shot(model, texts, 2, labels, 0, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_classify_zero_shot(model, texts, 2, NULL, 2, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_classify_zero_shot(model, texts, 2, with_null, 2, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    zero_shot.hypothesis_template = "No placeholder.";
+    EXPECT(sharplight_model_classify_zero_shot(model, texts, 2, labels, 2, &zero_shot, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    zero_shot.hypothesis_template = NULL;
+    zero_shot.flags = 0x80;
+    EXPECT(sharplight_model_classify_zero_shot(model, texts, 2, labels, 2, &zero_shot, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_entity_result *entities = (sharplight_entity_result *)1;
+    sharplight_token_classification_options token_options = SHARPLIGHT_TOKEN_CLASSIFICATION_OPTIONS_INIT;
+    EXPECT(sharplight_model_classify_tokens(model, texts, 2, NULL, &entities, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(entities == NULL);
+    token_options.aggregation = 9;
+    EXPECT(sharplight_model_classify_tokens(model, texts, 2, &token_options, &entities, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    token_options.aggregation = SHARPLIGHT_AGGREGATION_DEFAULT;
+    token_options.ignore_label_count = 1;
+    EXPECT(sharplight_model_classify_tokens(model, texts, 2, &token_options, &entities, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_entity_options entity_options = SHARPLIGHT_ENTITY_OPTIONS_INIT;
+    EXPECT(sharplight_model_extract_entities(model, texts, 2, labels, 2, NULL, &entities, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    EXPECT(sharplight_model_extract_entities(model, texts, 2, labels, 0, NULL, &entities, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    entity_options.threshold = 1.5f;
+    EXPECT(sharplight_model_extract_entities(model, texts, 2, labels, 2, &entity_options, &entities, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    entity_options.threshold = 0.0f;
+    entity_options.flags = 0x80;
+    EXPECT(sharplight_model_extract_entities(model, texts, 2, labels, 2, &entity_options, &entities, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_span_scoring_result *spans = (sharplight_span_scoring_result *)1;
+    sharplight_prompt_segment segments[] = {{"Context: the app crashes.", SHARPLIGHT_SEGMENT_TEXT, 0},
+                                            {"mobile", SHARPLIGHT_SEGMENT_OPTION, 0},
+                                            {"Which team?", SHARPLIGHT_SEGMENT_QUESTION, SHARPLIGHT_QUESTION_CHOICE}};
+    EXPECT(sharplight_model_score_spans(model, segments, 3, NULL, &spans, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(spans == NULL);
+    EXPECT(sharplight_model_score_spans(model, segments, 0, NULL, &spans, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_score_spans(model, NULL, 3, NULL, &spans, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    segments[1].role = 7;
+    EXPECT(sharplight_model_score_spans(model, segments, 3, NULL, &spans, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    segments[1].role = SHARPLIGHT_SEGMENT_OPTION;
+    segments[1].text = "";
+    EXPECT(sharplight_model_score_spans(model, segments, 3, NULL, &spans, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    segments[1].text = NULL;
+    EXPECT(sharplight_model_score_spans(model, segments, 3, NULL, &spans, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    float history[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    float short_history[4] = {1, 2, 3, 4};
+    sharplight_series series[2] = {{history, 8}, {short_history, 4}};
+    sharplight_forecast_result *forecast = (sharplight_forecast_result *)1;
+    sharplight_forecast_options forecast_options = SHARPLIGHT_FORECAST_OPTIONS_INIT;
+    EXPECT(sharplight_model_forecast(model, series, 2, NULL, &forecast, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(forecast == NULL);
+    EXPECT(sharplight_model_forecast(model, series, 0, NULL, &forecast, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    sharplight_series empty = {NULL, 0};
+    EXPECT(sharplight_model_forecast(model, &empty, 1, NULL, &forecast, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    sharplight_series missing = {NULL, 8};
+    EXPECT(sharplight_model_forecast(model, &missing, 1, NULL, &forecast, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    forecast_options.horizon = -1;
+    EXPECT(sharplight_model_forecast(model, series, 2, &forecast_options, &forecast, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    forecast_options.horizon = 0;
+    float bad_levels[] = {0.5f, 1.0f};
+    forecast_options.quantile_levels = bad_levels;
+    forecast_options.quantile_level_count = 2;
+    EXPECT(sharplight_model_forecast(model, series, 2, &forecast_options, &forecast, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    forecast_options.quantile_levels = NULL;
+    forecast_options.quantile_level_count = 0;
+    forecast_options.flags = SHARPLIGHT_FORECAST_JOINT; /* joint series must be aligned */
+    EXPECT(sharplight_model_forecast(model, series, 2, &forecast_options, &forecast, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    forecast_options.flags = SHARPLIGHT_FORECAST_AUTO_PATCH;
+    forecast_options.patch_size = 16;
+    EXPECT(sharplight_model_forecast(model, series, 2, &forecast_options, &forecast, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static double max_sim(const sharplight_multi_vector_result *result, size_t query, size_t document) {
+    double total = 0;
+    for (size_t q = result->offsets[query]; q < result->offsets[query + 1]; q++) {
+        double best = -1e30;
+        for (size_t d = result->offsets[document]; d < result->offsets[document + 1]; d++) {
+            double dot = 0;
+            for (uint32_t k = 0; k < result->dimensions; k++) {
+                dot += (double)result->vectors[q * result->dimensions + k] * result->vectors[d * result->dimensions + k];
+            }
+            best = dot > best ? dot : best;
+        }
+        total += best;
+    }
+    return total;
+}
+
+static void check_multi_vector(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "multi-vector-embedding", NULL);
+    const char *texts[] = {"What is the capital of France?", "Paris is the capital and largest city of France.", "Bananas are rich in potassium."};
+    sharplight_multi_vector_result *result;
+    EXPECT(sharplight_model_embed_multi_vector(model, texts, 3, NULL, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_multi_vector_result));
+    CHECK(result->count == 3 && result->dimensions > 0 && result->offsets[0] == 0);
+    for (size_t i = 0; i < 3; i++) {
+        CHECK(result->offsets[i + 1] > result->offsets[i] && result->token_counts[i] > 0);
+    }
+    double close = max_sim(result, 0, 1);
+    double far = max_sim(result, 0, 2);
+    printf("multi-vector: %u dimensions, %zu rows, MaxSim(capital, Paris) %.3f, MaxSim(capital, bananas) %.3f, %.0f ms\n", result->dimensions,
+           (size_t)result->offsets[3], close, far, result->total_ms);
+    CHECK(close > far);
+    sharplight_free(result);
+
+    sharplight_multi_vector_options options = SHARPLIGHT_MULTI_VECTOR_OPTIONS_INIT;
+    options.flags = SHARPLIGHT_EMBED_QUERY;
+    EXPECT(sharplight_model_embed_multi_vector(model, texts, 1, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->count == 1 && result->offsets[1] > 0);
+    sharplight_free(result);
+
+    /* Not another task's function. */
+    sharplight_sparse_embedding_result *sparse;
+    EXPECT(sharplight_model_embed_sparse(model, texts, 1, NULL, &sparse, &error), SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static double sparse_dot(const sharplight_sparse_embedding_result *result, size_t a, size_t b) {
+    double dot = 0;
+    size_t i = result->offsets[a], j = result->offsets[b];
+    while (i < result->offsets[a + 1] && j < result->offsets[b + 1]) {
+        if (result->indices[i] == result->indices[j]) {
+            dot += (double)result->weights[i++] * result->weights[j++];
+        } else if (result->indices[i] < result->indices[j]) {
+            i++;
+        } else {
+            j++;
+        }
+    }
+    return dot;
+}
+
+static void check_sparse(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "sparse-embedding", NULL);
+    const char *texts[] = {"What is the capital of France?", "Paris is the capital and largest city of France.", "Bananas are rich in potassium."};
+    sharplight_sparse_embedding_result *result;
+    EXPECT(sharplight_model_embed_sparse(model, texts, 3, NULL, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_sparse_embedding_result));
+    CHECK(result->count == 3 && result->vocabulary_size > 0 && result->offsets[0] == 0);
+    for (size_t i = 0; i < 3; i++) {
+        CHECK(result->offsets[i + 1] > result->offsets[i]);
+        for (size_t k = result->offsets[i]; k < result->offsets[i + 1]; k++) {
+            CHECK(result->indices[k] >= 0 && (uint32_t)result->indices[k] < result->vocabulary_size);
+            CHECK(k == result->offsets[i] || result->indices[k] > result->indices[k - 1]);
+        }
+    }
+    double close = sparse_dot(result, 0, 1);
+    double far = sparse_dot(result, 0, 2);
+    printf("sparse: vocabulary %u, %zu entries, dot(capital, Paris) %.3f, dot(capital, bananas) %.3f, %.0f ms\n", result->vocabulary_size,
+           (size_t)result->offsets[3], close, far, result->total_ms);
+    CHECK(close > far);
+    sharplight_free(result);
+
+    sharplight_sparse_embedding_options options = SHARPLIGHT_SPARSE_EMBEDDING_OPTIONS_INIT;
+    options.max_entries = 5;
+    EXPECT(sharplight_model_embed_sparse(model, texts, 2, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->offsets[1] <= 5 && result->offsets[2] - result->offsets[1] <= 5);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_zero_shot(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "zero-shot-classification", NULL);
+    const char *texts[] = {"The team won the championship game last night.", "The central bank raised interest rates again."};
+    const char *labels[] = {"economy", "sports", "cooking"};
+    sharplight_classification_result *result;
+    EXPECT(sharplight_model_classify_zero_shot(model, texts, 2, labels, 3, NULL, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_classification_result) && result->text_count == 2);
+    const char *expected[] = {"sports", "economy"};
+    for (size_t i = 0; i < 2; i++) {
+        const sharplight_text_classification *text = sharplight_classification_at(result, i);
+        CHECK(text->label_count == 3);
+        const sharplight_label_score *top = sharplight_label_at(text, 0);
+        double sum = 0;
+        for (size_t j = 0; j < 3; j++) {
+            sum += sharplight_label_at(text, j)->score;
+        }
+        printf("zero-shot: \"%s\" -> %s (%.3f, label %d)\n", texts[i], top->label, top->score, top->index);
+        CHECK(strcmp(top->label, expected[i]) == 0 && strcmp(labels[top->index], top->label) == 0);
+        CHECK(sum > 0.99 && sum < 1.01);
+    }
+    sharplight_free(result);
+
+    /* Multi-label: each label on its own. */
+    sharplight_zero_shot_options options = SHARPLIGHT_ZERO_SHOT_OPTIONS_INIT;
+    options.flags = SHARPLIGHT_ZERO_SHOT_MULTI_LABEL;
+    options.hypothesis_template = "This text is about {}.";
+    EXPECT(sharplight_model_classify_zero_shot(model, texts, 1, labels, 3, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(strcmp(sharplight_label_at(sharplight_classification_at(result, 0), 0)->label, "sports") == 0);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+/* Every entity's byte range covers its text. */
+static void check_entity_spans(const char *const *texts, const sharplight_entity_result *result) {
+    for (size_t i = 0; i < result->text_count; i++) {
+        const sharplight_text_entities *text = sharplight_entities_at(result, i);
+        for (size_t j = 0; j < text->entity_count; j++) {
+            const sharplight_entity *entity = sharplight_entity_at(text, j);
+            CHECK(entity->struct_size == sizeof(sharplight_entity) && entity->label != NULL && entity->text != NULL);
+            CHECK(entity->end > entity->start && entity->end <= strlen(texts[i]));
+            CHECK(strlen(entity->text) == entity->end - entity->start && memcmp(texts[i] + entity->start, entity->text, strlen(entity->text)) == 0);
+            printf("  [%zu..%zu) \"%s\" %s %.3f (token %d)\n", (size_t)entity->start, (size_t)entity->end, entity->text, entity->label,
+                   entity->score, entity->token_index);
+        }
+    }
+}
+
+static void check_tokens(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "token-classification", NULL);
+    /* A multi-byte character before the names: offsets are UTF-8 bytes. */
+    const char *texts[] = {"Caf\xc3\xa9 owner Angela Merkel met Emmanuel Macron in Paris."};
+    sharplight_entity_result *result;
+    EXPECT(sharplight_model_classify_tokens(model, texts, 1, NULL, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_entity_result) && result->text_count == 1);
+    const sharplight_text_entities *text = sharplight_entities_at(result, 0);
+    printf("token classification: %zu entities, %d tokens, %.0f ms\n", (size_t)text->entity_count, text->token_count, result->total_ms);
+    CHECK(text->token_count > 0);
+    check_entity_spans(texts, result);
+    size_t aggregated = text->entity_count;
+    sharplight_free(result);
+
+    /* One entry per token, "O" tags kept: at least as many as the aggregated entities. */
+    sharplight_token_classification_options options = SHARPLIGHT_TOKEN_CLASSIFICATION_OPTIONS_INIT;
+    const char *none[] = {""};
+    options.aggregation = SHARPLIGHT_AGGREGATION_NONE;
+    options.ignore_labels = none;
+    options.ignore_label_count = 0;
+    EXPECT(sharplight_model_classify_tokens(model, texts, 1, &options, &result, &error), SHARPLIGHT_OK);
+    text = sharplight_entities_at(result, 0);
+    printf("token classification (per token): %zu entries\n", (size_t)text->entity_count);
+    CHECK(text->entity_count >= aggregated && text->entity_count > 0);
+    CHECK(sharplight_entity_at(text, 0)->token_index >= 0);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_entities(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "entity-extraction", NULL);
+    const char *texts[] = {"Caf\xc3\xa9 owner Angela Merkel met Emmanuel Macron in Paris.", "Microsoft was founded by Bill Gates."};
+    const char *labels[] = {"person", "city", "company"};
+    sharplight_entity_options options = SHARPLIGHT_ENTITY_OPTIONS_INIT;
+    options.threshold = 0.3f;
+    sharplight_entity_result *result;
+    EXPECT(sharplight_model_extract_entities(model, texts, 2, labels, 3, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_entity_result) && result->text_count == 2);
+    printf("entities: %zu + %zu, %.0f ms\n", (size_t)sharplight_entities_at(result, 0)->entity_count,
+           (size_t)sharplight_entities_at(result, 1)->entity_count, result->total_ms);
+    check_entity_spans(texts, result);
+    if (getenv("SHARPLIGHT_SMOKE_GLINER_TINY") == NULL) { /* a real model finds the people */
+        int people = 0;
+        const sharplight_text_entities *text = sharplight_entities_at(result, 0);
+        for (size_t j = 0; j < text->entity_count; j++) {
+            const sharplight_entity *entity = sharplight_entity_at(text, j);
+            people += strcmp(entity->label, "person") == 0 && entity->token_index == -1;
+        }
+        CHECK(people >= 2);
+    }
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_spans(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "span-scoring", NULL);
+    sharplight_prompt_segment segments[] = {
+        {"Context:\nThe ticket says the app crashes on start.\n\nTask type: choice\nQuestion:\nWhich team?\nOptions:", SHARPLIGHT_SEGMENT_TEXT, 0},
+        {"\n<option>\n", SHARPLIGHT_SEGMENT_TEXT, 0},
+        {"{\"description\":\"Mobile\",\"key\":\"mobile\"}\n</option>", SHARPLIGHT_SEGMENT_OPTION, 0},
+        {"\n<option>\n", SHARPLIGHT_SEGMENT_TEXT, 0},
+        {"{\"description\":\"Billing\",\"key\":\"billing\"}\n</option>", SHARPLIGHT_SEGMENT_OPTION, 0},
+        {"\n\nSelect the single option best supported by the context and instructions.\nDecision:", SHARPLIGHT_SEGMENT_QUESTION,
+         SHARPLIGHT_QUESTION_CHOICE}};
+    sharplight_span_scoring_result *result;
+    EXPECT(sharplight_model_score_spans(model, segments, 6, NULL, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_span_scoring_result));
+    CHECK(result->option_count == 2 && result->question_count == 1 && result->token_count > 0);
+    CHECK(result->option_questions[0] == 0 && result->option_questions[1] == 0);
+    CHECK(fabs(result->probabilities[0] + result->probabilities[1] - 1.0) < 1e-4);
+    CHECK(result->best_options[0] == (result->scores[0] >= result->scores[1] ? 0 : 1));
+    printf("span scoring: scores %.3f %.3f, p %.3f %.3f, best %d, %d tokens, %.0f ms\n", result->scores[0], result->scores[1],
+           result->probabilities[0], result->probabilities[1], result->best_options[0], result->token_count, result->total_ms);
+    sharplight_free(result);
+
+    /* A question without options is an error. */
+    EXPECT(sharplight_model_score_spans(model, segments + 5, 1, NULL, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_forecast(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "time-series", NULL);
+    enum { LENGTH = 96, HORIZON = 12 };
+    float seasonal[LENGTH], rising[LENGTH / 2];
+    for (int t = 0; t < LENGTH; t++) {
+        seasonal[t] = 10.0f + 3.0f * (float)sin(2.0 * 3.14159265358979 * t / 12.0);
+    }
+    for (int t = 0; t < LENGTH / 2; t++) {
+        rising[t] = 100.0f + 2.0f * (float)t;
+    }
+    rising[5] = NAN; /* a missing value */
+    sharplight_series series[] = {{seasonal, LENGTH}, {rising, LENGTH / 2}};
+    sharplight_forecast_options options = SHARPLIGHT_FORECAST_OPTIONS_INIT;
+    options.horizon = HORIZON;
+    float levels[] = {0.1f, 0.5f, 0.9f};
+    options.quantile_levels = levels;
+    options.quantile_level_count = 3;
+    sharplight_forecast_result *result;
+    EXPECT(sharplight_model_forecast(model, series, 2, &options, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_forecast_result) && result->count == 2);
+    for (size_t i = 0; i < 2; i++) {
+        const sharplight_forecast *forecast = sharplight_forecast_at(result, i);
+        CHECK(forecast->horizon == HORIZON && forecast->quantile_count == 3);
+        CHECK(fabs(forecast->quantile_levels[1] - 0.5) < 1e-6);
+        for (uint32_t t = 0; t < forecast->horizon; t++) {
+            CHECK(forecast->quantiles[t] <= forecast->quantiles[forecast->horizon + t] + 1e-3);
+            CHECK(forecast->quantiles[forecast->horizon + t] <= forecast->quantiles[2 * forecast->horizon + t] + 1e-3);
+        }
+        printf("forecast %zu: mean %.2f %.2f %.2f ... (p10 %.2f, p90 %.2f)\n", i, forecast->mean[0], forecast->mean[1], forecast->mean[2],
+               forecast->quantiles[0], forecast->quantiles[2 * forecast->horizon]);
+    }
+    /* The rising series goes on rising; the seasonal one stays in its range. */
+    const sharplight_forecast *up = sharplight_forecast_at(result, 1);
+    CHECK(up->mean[HORIZON - 1] > rising[LENGTH / 2 - 1]);
+    const sharplight_forecast *wave = sharplight_forecast_at(result, 0);
+    for (int t = 0; t < HORIZON; t++) {
+        CHECK(wave->mean[t] > 5.0f && wave->mean[t] < 15.0f);
+    }
+    printf("forecast: %.0f ms\n", result->total_ms);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_text_tasks(sharplight_engine *engine) {
+    if (getenv("SHARPLIGHT_SMOKE_COLBERT_MODEL") != NULL) {
+        check_multi_vector(engine, getenv("SHARPLIGHT_SMOKE_COLBERT_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_SPLADE_MODEL") != NULL) {
+        check_sparse(engine, getenv("SHARPLIGHT_SMOKE_SPLADE_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_ZERO_SHOT_MODEL") != NULL) {
+        check_zero_shot(engine, getenv("SHARPLIGHT_SMOKE_ZERO_SHOT_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_NER_MODEL") != NULL) {
+        check_tokens(engine, getenv("SHARPLIGHT_SMOKE_NER_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_GLINER_MODEL") != NULL) {
+        check_entities(engine, getenv("SHARPLIGHT_SMOKE_GLINER_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_DECISION_MODEL") != NULL) {
+        check_spans(engine, getenv("SHARPLIGHT_SMOKE_DECISION_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_FORECAST_MODEL") != NULL) {
+        check_forecast(engine, getenv("SHARPLIGHT_SMOKE_FORECAST_MODEL"));
+    }
+}
+
+/* ---- Audio tasks (#1489) ---------------------------------------------------------------------------------------------------- */
+
+/* Every audio task function refuses bad arguments, models that are not loaded and models of another task, without a model file. */
+static void check_audio_task_arguments(sharplight_engine *engine, const char *header) {
+    char *error;
+    float audio[1600] = {0};
+    const char *labels[] = {"a dog barking", "music"};
+    const char *with_null[] = {"a dog barking", NULL};
+    sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    options.path = header;
+    const char *const tasks[] = {"voice-activity", "audio-embedding", "audio-separation", "audio-codec", "music-generation", "audio-generation"};
+    for (size_t i = 0; i < sizeof(tasks) / sizeof(tasks[0]); i++) {
+        sharplight_model *created;
+        options.task = tasks[i];
+        EXPECT(sharplight_model_create(engine, &options, &created, &error), SHARPLIGHT_OK);
+        EXPECT(sharplight_model_destroy(created, &error), SHARPLIGHT_OK);
+    }
+
+    options.task = "voice-activity";
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
+
+    sharplight_vad_result *vad = (sharplight_vad_result *)1;
+    sharplight_vad_options vad_options = SHARPLIGHT_VAD_OPTIONS_INIT;
+    EXPECT(sharplight_model_detect_voice(model, audio, 1600, 16000, 1, NULL, &vad, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded */
+    CHECK(vad == NULL);
+    EXPECT(sharplight_model_detect_voice(model, audio, 1600, 16000, 1, NULL, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_detect_voice(model, audio, 0, 16000, 1, NULL, &vad, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_detect_voice(model, NULL, 1600, 16000, 1, NULL, &vad, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_detect_voice(model, audio, 1600, 10, 1, NULL, &vad, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_detect_voice(model, audio, 1600, 16000, 0, NULL, &vad, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    vad_options.threshold = 1.5f;
+    EXPECT(sharplight_model_detect_voice(model, audio, 1600, 16000, 1, &vad_options, &vad, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    vad_options.threshold = 0.0f;
+    vad_options.flags = 0x80;
+    EXPECT(sharplight_model_detect_voice(model, audio, 1600, 16000, 1, &vad_options, &vad, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_detect_voice(NULL, audio, 1600, 16000, 1, NULL, &vad, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_embedding_result *embedded = (sharplight_embedding_result *)1;
+    sharplight_audio_embedding_options embed_options = SHARPLIGHT_AUDIO_EMBEDDING_OPTIONS_INIT;
+    EXPECT(sharplight_model_embed_audio(model, audio, 1600, 16000, 1, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(embedded == NULL);
+    embed_options.long_audio = 7;
+    EXPECT(sharplight_model_embed_audio(model, audio, 1600, 16000, 1, &embed_options, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    embed_options.long_audio = SHARPLIGHT_LONG_AUDIO_FIRST;
+    embed_options.flags = 0x80;
+    EXPECT(sharplight_model_embed_audio(model, audio, 1600, 16000, 1, &embed_options, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_embed_audio_text(model, labels, 2, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    EXPECT(sharplight_model_embed_audio_text(model, with_null, 2, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_embed_audio_text(model, labels, 0, NULL, &embedded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_audio_classification_result *classified = (sharplight_audio_classification_result *)1;
+    sharplight_audio_classification_options classify_options = SHARPLIGHT_AUDIO_CLASSIFICATION_OPTIONS_INIT;
+    EXPECT(sharplight_model_classify_audio(model, audio, 1600, 16000, 1, labels, 2, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(classified == NULL);
+    EXPECT(sharplight_model_classify_audio(model, audio, 1600, 16000, 1, labels, 0, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_classify_audio(model, audio, 1600, 16000, 1, with_null, 2, NULL, &classified, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    classify_options.top_k = -1;
+    EXPECT(sharplight_model_classify_audio(model, audio, 1600, 16000, 1, labels, 2, &classify_options, &classified, &error),
+           SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_separation_result *separated = (sharplight_separation_result *)1;
+    sharplight_separation_options separation_options = SHARPLIGHT_SEPARATION_OPTIONS_INIT;
+    EXPECT(sharplight_model_separate_audio(model, audio, 1600, 16000, 1, NULL, &separated, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(separated == NULL);
+    separation_options.flags = SHARPLIGHT_SEPARATION_OVERLAP;
+    separation_options.overlap = 1.0f;
+    EXPECT(sharplight_model_separate_audio(model, audio, 1600, 16000, 1, &separation_options, &separated, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_audio_codes *encoded = (sharplight_audio_codes *)1;
+    sharplight_audio_codec_options codec_options = SHARPLIGHT_AUDIO_CODEC_OPTIONS_INIT;
+    EXPECT(sharplight_model_encode_audio(model, audio, 1600, 16000, 1, NULL, &encoded, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(encoded == NULL);
+    codec_options.codebooks = -1;
+    EXPECT(sharplight_model_encode_audio(model, audio, 1600, 16000, 1, &codec_options, &encoded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    sharplight_audio_result *decoded = (sharplight_audio_result *)1;
+    int32_t codes[8] = {0};
+    sharplight_audio_codes input;
+    memset(&input, 0, sizeof(input));
+    input.struct_size = sizeof(input);
+    input.codebooks = 2;
+    input.frames = 4;
+    input.codes = codes;
+    EXPECT(sharplight_model_decode_audio(model, &input, NULL, &decoded, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(decoded == NULL);
+    EXPECT(sharplight_model_decode_audio(model, NULL, NULL, &decoded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    input.codes = NULL;
+    EXPECT(sharplight_model_decode_audio(model, &input, NULL, &decoded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    input.codes = codes;
+    input.frames = 0;
+    EXPECT(sharplight_model_decode_audio(model, &input, NULL, &decoded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    input.frames = 4;
+    input.scale_count = 1;
+    EXPECT(sharplight_model_decode_audio(model, &input, NULL, &decoded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT); /* scales NULL */
+    input.scale_count = 0;
+    codec_options.codebooks = 2;
+    EXPECT(sharplight_model_decode_audio(model, &input, &codec_options, &decoded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_audio_result *generated = (sharplight_audio_result *)1;
+    sharplight_music_options music_options = SHARPLIGHT_MUSIC_OPTIONS_INIT;
+    EXPECT(sharplight_model_generate_music(model, "lo-fi beat", NULL, &generated, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(generated == NULL);
+    EXPECT(sharplight_model_generate_music(model, NULL, NULL, &generated, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_generate_music(model, " ", NULL, &generated, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    music_options.top_p = 2.0f;
+    EXPECT(sharplight_model_generate_music(model, "lo-fi beat", &music_options, &generated, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    music_options.top_p = 0.0f;
+    music_options.top_k = -2;
+    EXPECT(sharplight_model_generate_music(model, "lo-fi beat", &music_options, &generated, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    music_options.top_k = 0;
+    music_options.melody_frames = 100; /* melody_samples NULL */
+    music_options.melody_sample_rate = 16000;
+    music_options.melody_channels = 1;
+    EXPECT(sharplight_model_generate_music(model, "lo-fi beat", &music_options, &generated, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    sharplight_audio_generation_options generation_options = SHARPLIGHT_AUDIO_GENERATION_OPTIONS_INIT;
+    EXPECT(sharplight_model_generate_audio(model, "rain on a tin roof", NULL, &generated, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    generation_options.steps = -1;
+    EXPECT(sharplight_model_generate_audio(model, "rain on a tin roof", &generation_options, &generated, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    generation_options.steps = 0;
+    generation_options.flags = 0x80;
+    EXPECT(sharplight_model_generate_audio(model, "rain on a tin roof", &generation_options, &generated, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+/* The test recording: SHARPLIGHT_SMOKE_AUDIO_WAV, else SHARPLIGHT_SMOKE_SPEECH_WAV, else 3 s of a 440 Hz tone at 44.1 kHz stereo. */
+static wav test_audio(void) {
+    const char *path = getenv("SHARPLIGHT_SMOKE_AUDIO_WAV");
+    path = path != NULL ? path : getenv("SHARPLIGHT_SMOKE_SPEECH_WAV");
+    if (path != NULL) {
+        return read_wav(path);
+    }
+    wav tone;
+    tone.sample_rate = 44100;
+    tone.channels = 2;
+    tone.frames = 3 * 44100;
+    tone.samples = (float *)malloc(tone.frames * 2 * sizeof(float));
+    CHECK(tone.samples != NULL);
+    for (size_t i = 0; i < tone.frames; i++) {
+        float value = 0.3f * (float)sin(2.0 * 3.14159265358979 * 440.0 * (double)i / 44100.0);
+        tone.samples[2 * i] = value;
+        tone.samples[2 * i + 1] = value;
+    }
+    return tone;
+}
+
+typedef struct step_log {
+    int calls;
+    double last_fraction;
+    uint64_t last_step;
+} step_log;
+
+static void SHARPLIGHT_CALL on_audio_progress(void *user_data, const sharplight_audio_progress *progress) {
+    step_log *log = (step_log *)user_data;
+    CHECK(progress->struct_size == sizeof(sharplight_audio_progress));
+    CHECK(progress->fraction >= 0 && progress->fraction <= 1 && progress->fraction >= log->last_fraction - 1e-9);
+    CHECK(progress->total_steps == 0 || progress->step <= progress->total_steps);
+    log->last_fraction = progress->fraction;
+    log->last_step = progress->step;
+    log->calls++;
+}
+
+static void check_audio_result(const sharplight_audio_result *result, const char *what) {
+    CHECK(result->struct_size == sizeof(sharplight_audio_result));
+    CHECK(result->frames > 0 && result->sample_rate > 0 && result->channels > 0 && result->samples != NULL);
+    double level = peak(result->samples, result->frames * result->channels);
+    printf("%s: %.0f ms of audio at %u Hz x %u (peak %.3f, seed %llu) in %.0f ms\n", what, result->duration_ms, result->sample_rate,
+           result->channels, level, (unsigned long long)result->seed, result->total_ms);
+    CHECK(level > 0 && level < 4);
+}
+
+static void check_voice_activity(sharplight_engine *engine, const char *path, const wav *audio) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "voice-activity", NULL);
+    sharplight_vad_result *result;
+    EXPECT(sharplight_model_detect_voice(model, audio->samples, audio->frames, audio->sample_rate, audio->channels, NULL, &result, &error),
+           SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_vad_result));
+    CHECK(result->probability_count > 0 && result->frame_ms > 0);
+    printf("voice activity: %zu segments in %.0f ms of audio, %zu frames of %.1f ms, %.0f ms\n", (size_t)result->segment_count,
+           result->duration_ms, (size_t)result->probability_count, result->frame_ms, result->total_ms);
+    for (size_t i = 0; i < result->segment_count; i++) {
+        const sharplight_voice_segment *segment = sharplight_voice_segment_at(result, i);
+        printf("  %.0f - %.0f ms (p %.2f)\n", segment->start_ms, segment->end_ms, segment->probability);
+        CHECK(segment->end_ms > segment->start_ms && segment->end_frame > segment->start_frame && segment->end_frame <= audio->frames);
+        CHECK(segment->probability >= 0 && segment->probability <= 1);
+    }
+    if (getenv("SHARPLIGHT_SMOKE_AUDIO_WAV") != NULL || getenv("SHARPLIGHT_SMOKE_SPEECH_WAV") != NULL) {
+        CHECK(result->segment_count > 0); /* a speech recording */
+    }
+    sharplight_free(result);
+
+    /* Not another task's function. */
+    sharplight_audio_codes *codes;
+    EXPECT(sharplight_model_encode_audio(model, audio->samples, audio->frames, audio->sample_rate, audio->channels, NULL, &codes, &error),
+           SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_audio_embedding(sharplight_engine *engine, const char *path, const wav *audio) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "audio-embedding", NULL);
+    sharplight_embedding_result *sound;
+    EXPECT(sharplight_model_embed_audio(model, audio->samples, audio->frames, audio->sample_rate, audio->channels, NULL, &sound, &error),
+           SHARPLIGHT_OK);
+    CHECK(sound->struct_size == sizeof(sharplight_embedding_result) && sound->count == 1 && sound->dimensions > 0);
+    const char *texts[] = {"a person speaking", "a pure sine tone"};
+    sharplight_embedding_result *captions;
+    EXPECT(sharplight_model_embed_audio_text(model, texts, 2, NULL, &captions, &error), SHARPLIGHT_OK);
+    CHECK(captions->count == 2 && captions->dimensions == sound->dimensions);
+    printf("audio embedding: %u dimensions, cos(audio, \"%s\") %.3f, cos(audio, \"%s\") %.3f, %.0f ms\n", sound->dimensions, texts[0],
+           cosine(sound->embeddings, captions->embeddings, sound->dimensions), texts[1],
+           cosine(sound->embeddings, captions->embeddings + sound->dimensions, sound->dimensions), sound->total_ms);
+    sharplight_free(captions);
+    sharplight_free(sound);
+
+    sharplight_audio_classification_result *classified;
+    EXPECT(sharplight_model_classify_audio(model, audio->samples, audio->frames, audio->sample_rate, audio->channels, texts, 2, NULL,
+                                           &classified, &error),
+           SHARPLIGHT_OK);
+    CHECK(classified->struct_size == sizeof(sharplight_audio_classification_result) && classified->label_count == 2);
+    const sharplight_label_score *top = sharplight_audio_label_at(classified, 0);
+    const sharplight_label_score *second = sharplight_audio_label_at(classified, 1);
+    CHECK(top->label != NULL && top->score >= second->score && fabs(top->score + second->score - 1.0) < 1e-3);
+    printf("audio classification: %s (%.3f), %s (%.3f)\n", top->label, top->score, second->label, second->score);
+    sharplight_free(classified);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_separation(sharplight_engine *engine, const char *path, const wav *audio) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "audio-separation", NULL);
+    step_log log;
+    memset(&log, 0, sizeof(log));
+    sharplight_separation_options options = SHARPLIGHT_SEPARATION_OPTIONS_INIT;
+    options.on_progress = on_audio_progress;
+    options.user_data = &log;
+    sharplight_separation_result *result;
+    EXPECT(sharplight_model_separate_audio(model, audio->samples, audio->frames, audio->sample_rate, audio->channels, &options, &result, &error),
+           SHARPLIGHT_OK);
+    CHECK(result->struct_size == sizeof(sharplight_separation_result) && result->stem_count > 0);
+    printf("separation: %zu stems, %d progress reports, %.0f ms:", (size_t)result->stem_count, log.calls, result->total_ms);
+    for (size_t i = 0; i < result->stem_count; i++) {
+        const sharplight_audio_stem *stem = sharplight_audio_stem_at(result, i);
+        CHECK(stem->name != NULL && stem->samples != NULL && stem->frames > 0 && stem->sample_rate > 0 && stem->channels > 0);
+        printf(" %s (%zu frames, peak %.3f)", stem->name, (size_t)stem->frames, peak(stem->samples, stem->frames * stem->channels));
+    }
+    printf("\n");
+    CHECK(log.calls > 0);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_codec(sharplight_engine *engine, const char *path, const wav *audio) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "audio-codec", NULL);
+    sharplight_audio_codes *codes;
+    EXPECT(sharplight_model_encode_audio(model, audio->samples, audio->frames, audio->sample_rate, audio->channels, NULL, &codes, &error),
+           SHARPLIGHT_OK);
+    CHECK(codes->struct_size == sizeof(sharplight_audio_codes));
+    CHECK(codes->codebooks > 0 && codes->frames > 0 && codes->codes != NULL && codes->codebook_size > 0 && codes->frame_rate > 0);
+    for (size_t i = 0; i < codes->codebooks * codes->frames; i++) {
+        CHECK(codes->codes[i] >= 0 && (uint32_t)codes->codes[i] < codes->codebook_size);
+    }
+    printf("codec: %u of %u codebooks x %zu frames (%.1f frames/s, %u Hz x %u), %.0f ms\n", codes->codebooks, codes->codebook_count,
+           (size_t)codes->frames, codes->frame_rate, codes->sample_rate, codes->channels, codes->total_ms);
+
+    /* The encode result decodes as it is. */
+    sharplight_audio_result *decoded;
+    EXPECT(sharplight_model_decode_audio(model, codes, NULL, &decoded, &error), SHARPLIGHT_OK);
+    check_audio_result(decoded, "codec decode");
+    CHECK(decoded->sample_rate == codes->sample_rate && decoded->channels == codes->channels);
+    sharplight_free(decoded);
+
+    /* Codes outside the codebook are refused. */
+    sharplight_audio_codes bad = *codes;
+    int32_t *values = (int32_t *)malloc(codes->codebooks * codes->frames * sizeof(int32_t));
+    CHECK(values != NULL);
+    memcpy(values, codes->codes, codes->codebooks * codes->frames * sizeof(int32_t));
+    values[0] = (int32_t)codes->codebook_size;
+    bad.codes = values;
+    EXPECT(sharplight_model_decode_audio(model, &bad, NULL, &decoded, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    free(values);
+    sharplight_free(codes);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_music(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "music-generation", NULL);
+    step_log log;
+    memset(&log, 0, sizeof(log));
+    audio_log pieces;
+    memset(&pieces, 0, sizeof(pieces));
+    sharplight_music_options options = SHARPLIGHT_MUSIC_OPTIONS_INIT;
+    options.flags = SHARPLIGHT_MUSIC_SEED;
+    options.seed = 11;
+    options.duration_ms = 2000;
+    options.on_progress = on_audio_progress;
+    options.user_data = &log;
+    sharplight_audio_result *result;
+    EXPECT(sharplight_model_generate_music(model, "calm lo-fi piano", &options, &result, &error), SHARPLIGHT_OK);
+    check_audio_result(result, "music");
+    CHECK(result->seed == 11 && log.calls > 0 && log.last_fraction > 0.99);
+    printf("music: %d progress reports, last step %llu\n", log.calls, (unsigned long long)log.last_step);
+    sharplight_free(result);
+
+    /* Preview audio while it is generated. */
+    options.on_progress = NULL;
+    options.on_audio = on_audio;
+    options.user_data = &pieces;
+    EXPECT(sharplight_model_generate_music(model, "calm lo-fi piano", &options, &result, &error), SHARPLIGHT_OK);
+    printf("music streamed: %d pieces, %zu frames (result %zu)\n", pieces.chunks, pieces.frames, (size_t)result->frames);
+    CHECK(pieces.chunks > 0);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_audio_generation(sharplight_engine *engine, const char *path) {
+    char *error;
+    sharplight_model *model = load_task_model(engine, path, "audio-generation", NULL);
+    step_log log;
+    memset(&log, 0, sizeof(log));
+    sharplight_audio_generation_options options = SHARPLIGHT_AUDIO_GENERATION_OPTIONS_INIT;
+    options.flags = SHARPLIGHT_AUDIO_GENERATION_SEED;
+    options.seed = 5;
+    options.duration_ms = 3600000; /* longer than any model generates */
+    sharplight_audio_result *result;
+    EXPECT(sharplight_model_generate_audio(model, "rain on a tin roof", &options, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    options.duration_ms = 0; /* 10 s, or the model's longest */
+    options.steps = 4;
+    options.on_progress = on_audio_progress;
+    options.user_data = &log;
+    EXPECT(sharplight_model_generate_audio(model, "rain on a tin roof", &options, &result, &error), SHARPLIGHT_OK);
+    check_audio_result(result, "audio generation");
+    CHECK(result->seed == 5 && log.calls >= 4 && log.last_step == 4);
+    sharplight_free(result);
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+}
+
+static void check_audio_tasks(sharplight_engine *engine) {
+    const char *vad = getenv("SHARPLIGHT_SMOKE_VAD_MODEL");
+    const char *embed = getenv("SHARPLIGHT_SMOKE_AUDIO_EMBED_MODEL");
+    const char *separation = getenv("SHARPLIGHT_SMOKE_SEPARATION_MODEL");
+    const char *codec = getenv("SHARPLIGHT_SMOKE_CODEC_MODEL");
+    if (vad != NULL || embed != NULL || separation != NULL || codec != NULL) {
+        wav audio = test_audio();
+        if (vad != NULL) {
+            check_voice_activity(engine, vad, &audio);
+        }
+        if (embed != NULL) {
+            check_audio_embedding(engine, embed, &audio);
+        }
+        if (separation != NULL) {
+            check_separation(engine, separation, &audio);
+        }
+        if (codec != NULL) {
+            check_codec(engine, codec, &audio);
+        }
+        free(audio.samples);
+    }
+    if (getenv("SHARPLIGHT_SMOKE_MUSIC_MODEL") != NULL) {
+        check_music(engine, getenv("SHARPLIGHT_SMOKE_MUSIC_MODEL"));
+    }
+    if (getenv("SHARPLIGHT_SMOKE_AUDIO_GENERATION_MODEL") != NULL) {
+        check_audio_generation(engine, getenv("SHARPLIGHT_SMOKE_AUDIO_GENERATION_MODEL"));
+    }
 }
 
 #if defined(_WIN32)
@@ -1415,8 +3154,13 @@ int main(int argc, char **argv) {
         thread_join(&threads[i]);
     }
 
+    check_generation_arguments(engine, argv[2]);
+    check_generations(engine);
     check_plan_fit(engine, argv[2], argv[0]);
     check_live_arguments(engine, argv[2]);
+    check_task_arguments(engine, argv[2]);
+    check_text_task_arguments(engine, argv[2]);
+    check_audio_task_arguments(engine, argv[2]);
     if (argc >= 4) {
         check_model(engine, argv[3], argc == 5 ? argv[4] : NULL);
     }
@@ -1424,6 +3168,10 @@ int main(int argc, char **argv) {
         check_live_transcription(engine, getenv("SHARPLIGHT_SMOKE_SPEECH_MODEL"), getenv("SHARPLIGHT_SMOKE_SPEECH_WAV"),
                                  getenv("SHARPLIGHT_SMOKE_SPEECH_DEVICE"));
     }
+    check_tasks(engine);
+    check_multimodal(engine);
+    check_text_tasks(engine);
+    check_audio_tasks(engine);
 
     CHECK(atomic_load(&messages) > 0);
     EXPECT(sharplight_engine_destroy(engine, &error), SHARPLIGHT_OK);
