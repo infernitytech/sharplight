@@ -104,7 +104,7 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   #1317 (benchmarks §385): the rest of E4B's gap to llama.cpp was its graph (llama.cpp runs Gemma 4's 18 KV-shared layers on the output rows
   only), not the kernels: time llama.cpp's Metal graph per op with `bench/results/s1317/llama-metal-profile-ops.patch` before tuning a kernel
   against `test-backend-ops perf`. `GemmThroughputTests` with `SHARPLIGHT_MTL_PROFILE=1` prints each launch's GPU time.
-  f32 weights under strict precision (#1318, benchmarks §403): `gemm_sg` form 2 with `GEMM_SPLIT` (`MatMulPlan.TensorOpsSplit`,
+  f32 weights under strict precision (#1318, benchmarks §404): `gemm_sg` form 2 with `GEMM_SPLIT` (`MatMulPlan.TensorOpsSplit`,
   `SHARPLIGHT_GEMM_SPLIT_TM=0` keeps the f32 SIMT GEMM) multiplies split_rows' hi / lo x rows against the host-split W parts as three
   `matmul2d` per K step (lo·hi, hi·lo, hi·hi) on the f32 accumulators; error against f64 at or below the SIMT GEMM's
   (`SplitHalfTensorOpsGemmTests`), ~2x its speed from 128 rows. Call the three products as separate prelude calls: one helper running all

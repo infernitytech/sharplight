@@ -26,7 +26,11 @@
 // E4M3_UE8M0, the weights of WeightRepack.Fp8B128GroupedUe8m0). The consumer warps pass the scales' exponent fields as UE8M0 scale
 // vectors to the block-scaled MMA (mma.sync ... kind::mxf8f6f4.block_scale.scale_vec::1X: one scale per 32 values of K for each row of
 // A and each column of B; ours repeat per 128), which applies them in the tensor core, so the products of the whole K range accumulate
-// in one f32 accumulator per output: no fresh accumulator and no multiply-add promotion per K block.
+// in one f32 accumulator per output: no fresh accumulator and no multiply-add promotion per K block. The scale's exponent field is
+// all the MMA takes, so a weight row kept with its exact non-power-of-two scale s (rows whose blocks share one scale: per-channel /
+// per-tensor checkpoints, Fp8PowerOfTwoScales.Requantize, #1339) gets the rest, s's mantissa in [1, 2), as a factor per output column
+// once all K blocks are summed (f8n_residuals: before F8N_EPI2, QOUT's maxima, the stores; after the stream-K fix-up). Requantized
+// rows' factor is 1.
 //
 // QOUT (DUAL only): instead of f32 outputs, y points to E4M3 activation rows of the outputs as quantize_fp8 writes them
 // ([QCAP rows of N codes + N / 32 bytes of f32 scales][N / 128][QCAP] dense scales), the next FP8 GEMM's x: the codes and scales
@@ -357,6 +361,56 @@ static __device__ __forceinline__ const f8n_u8* f8n_wscales(const f8n_u8* w, f8n
 {
     return w + (n >> 7) * F8N_GROUP_BYTES + 128ull * K + (n & 127) * 4u;
 }
+
+#if F8N_BLOCK_SCALED
+// Epilogue factor of weight row n (#1339): its K-block-0 scale with a zero exponent field. The MMA applied the scale's exponent field
+// (2^floor(log2(s))); rows whose blocks share one scale s (per-channel / per-tensor checkpoints, kept exactly at load) need s's
+// mantissa on top, in [1, 2). Requantized rows have power-of-two scales: 1, which multiplies exactly.
+static __device__ __forceinline__ float f8n_wres(const f8n_u8* w, f8n_u32 n)
+{
+    return __uint_as_float((__ldg((const unsigned int*)f8n_wscales(w, n)) & 0x7FFFFFu) | 0x3F800000u);
+}
+
+// Multiplies a tile's accumulators (outputs n0 + ... of the launch's columns) by their weight rows' factors (f8n_wres) once all of
+// their K blocks are summed: before DUAL's F8N_EPI2, QOUT's maxima and every store (the stream-K fix-up's sums too).
+static __device__ __forceinline__ void f8n_residuals(const F8nParams& p, float (&acc)[F8N_FM][F8N_FN][4], f8n_u32 n0, f8n_u32 wn, f8n_u32 c4)
+{
+    const f8n_u8* w = p.w;
+    f8n_u32 base = n0;
+#if MULTI
+    {
+        f8n_u32 first, width;
+        const f8n_u32 mi = f8n_member(n0, first, width);
+        w = mi == 0 ? p.w : p.w_1;
+#if MULTI > 2
+        w = mi == 2 ? p.w_2 : w;
+#endif
+        base = n0 - first;
+    }
+#endif
+#pragma unroll
+    for (int j = 0; j < F8N_FN; j++)
+    {
+#if DUAL
+        // Fragment j holds rows of w (j even) or w2 (j odd), output columns n0 + wn * 16 + (j / 2) * 8 + 2 c4 (+1).
+        const f8n_u8* wj = (j & 1) ? p.w2 : w;
+        const f8n_u32 n = base + wn * (F8N_TN / 2) + (j >> 1) * 8 + c4 * 2;
+#else
+        const f8n_u8* wj = w;
+        const f8n_u32 n = base + wn * F8N_TN + j * 8 + c4 * 2;
+#endif
+        const float r0 = f8n_wres(wj, n), r1 = f8n_wres(wj, n + 1);
+#pragma unroll
+        for (int i = 0; i < F8N_FM; i++)
+        {
+            acc[i][j][0] *= r0;
+            acc[i][j][1] *= r1;
+            acc[i][j][2] *= r0;
+            acc[i][j][3] *= r1;
+        }
+    }
+}
+#endif
 
 // Token-tile and weight-tile origin of tile id (groups of F8N_TILE_ORDER token tiles walk all weight tiles).
 static __device__ __forceinline__ void f8n_tile(f8n_u32 id, f8n_u32 tilesX, f8n_u32& t0, f8n_u32& n0)
@@ -936,6 +990,9 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
         }
 #endif
 
+#if F8N_BLOCK_SCALED && !F8N_SK
+        f8n_residuals(p, acc, n0, wn, c4);
+#endif
 #if QOUT
         // The tile's outputs (half lt % 2 of the pair) and each row's absolute maximum over them, combined across the quad and the
         // warp columns in rowMax.
@@ -1102,6 +1159,10 @@ extern "C" __global__ void __launch_bounds__(F8N_THREADS, 1) gemm_fp8_tma(const 
             }
         }
 
+        // All K blocks are summed (a range's partial sums and a chain's head left above, unscaled).
+#if F8N_BLOCK_SCALED
+        f8n_residuals(p, acc, n0, wn, c4);
+#endif
 #endif
         // The output and its row stride (MULTI: the member the tile's columns lie in, dense rows of its width).
         float* yb = p.y;

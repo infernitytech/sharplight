@@ -39849,13 +39849,13 @@ since the measurement and the issue that owns the remainder. Ratios are Sharplig
 |---|---|---|
 | Qwen3.8-27B-NVFP4 CUDA prefill 0.91-0.94x vLLM from 4K: FP4 gate / up 946 vs 798 µs, down 467 vs 391 µs at 2,048 rows on the 300 W card | §393 | **#1340** |
 | same model, FP8 (block-scaled) q / k / v and in-projection GEMMs 1.17x vLLM's `cutlass_scaled_mm` time | §393 | **#1341** |
-| Qwen3.8-27B-NVFP4 PPL +0.47-0.57 % above vLLM (UE8M0 weight requantization) | §393 | #1339 (in progress) |
+| Qwen3.8-27B-NVFP4 PPL +0.47-0.57 % above vLLM (UE8M0 weight requantization) | §393 | #1339 (§403: level with the f32-scale path, +0.82 % → −0.10 ± 0.14 % on the RTX 5090) |
 | Qwen3.8-27B GGUF Vulkan prefill lead shrinks with context (Q4_K_M 1.07x → 0.99x, Q8_0 1.09x → 1.00x at 32K, same file) | §364.8 / §392 | **#1332** |
 | Qwen3.8-27B-FP8 CUDA prefill 0.97-0.98x vLLM at 8K, serving 0.96x at 64 streams | §395 / §397 | #1149 (residual stream), #1148 (output gate), #1347 |
 | Qwen3.8-27B-FP8 serving TTFT p50 137 → 297 ms (16 streams) since 66b88c3e | §395 | #1284 |
 | Qwen3-30B-A3B-NVFP4 PPL 9.3491 → 9.4182 at ≥ 1,024-row steps (router on the narrow f16 form) | §389 | #1349 |
 | CUDA Q4Z_G128 (GPTQ / AWQ g128) prompt GEMM ~25 % slower than Q4Z_G32's raw ring | §399 | #1345 |
-| Metal f32 per-layer-embedding projections (77 ms of a 2,048-row E4B pass) | §381 | #1318 (§403: 45.5 → 34.5 ms after #1317's pruning; the x split, 6.85 ms, is #1352) |
+| Metal f32 per-layer-embedding projections (77 ms of a 2,048-row E4B pass) | §381 | #1318 (§404: 45.5 → 34.5 ms after #1317's pruning; the x split, 6.85 ms, is #1352) |
 | Metal IQ2_XXS / IQ2_S matvecs at 95-112 GB/s vs 133-144 GB/s for IQ3 / IQ4 | §364.7 | #1298 |
 | AQLM prompts 0.86x (CUDA) / 0.81x (Vulkan) of dense: the panel decode | §382 | #1321 (backlog) |
 | multimodal graph text-only steps upload a zero embedding input (2-3.5 % of an E4B prompt step) | §391 | #1336 |
@@ -39864,14 +39864,65 @@ Every cell of §392.8 that is not in these two tables is ≥ 0.99x of the best r
 regenerate the same merged table and §392.8; whoever merges second regenerates it again. #1332, #1340, #1341, #1342, #1343 and #1351
 were raised to high priority so the matrix-visible gaps are worked on first.
 
-## 403. Strict f32 matmuls on Metal 4 tensor operations (#1318, follow-up of §381): `gemm_sg` form 2 with the split-f16 form (three `matmul2d` per K step) instead of the f32 SIMT GEMM — as accurate (error against f64 at or below the SIMT GEMM's), 1.4-2x faster from 128 rows; Gemma 4 E4B's per-layer-embedding projections 45.5 → 34.5 ms of a 2,048-row pass, the pass 739 → 727.5 GPU ms (Apple M6, Metal) (2026-12-04)
+## 403. Lossless block-scaled FP8 for per-channel checkpoints (#1339, #1329 finding): rows with one scale keep their E4M3 codes, the GEMM epilogue applies the scale's mantissa — Qwen3.8-27B-NVFP4 wikitext-2 PPL +0.82 ± 0.16 % → −0.10 ± 0.14 % against the f32-scale path (6.3432 → 6.2849, f32 path 6.2916), pp4096 unchanged (12,570 → 12,522 tok/s; f32 path 10,805), Qwen3-8B-FP8 (128 x 128 blocks) bit-identical (RTX 5090, CUDA) (2026-12-03)
+
+#1329 (§392, fedora-blackwell) found the block-scaled FP8 GEMM (`gemm_fp8_tma.cu` with `F8N_BLOCK_SCALED`, on by default on 12.x) worth
+~2.3 % prefill on unsloth/Qwen3.8-27B-NVFP4 but +0.47 % PPL against vLLM, about 0.31 % of it from `WeightRepack.Fp8B128GroupedUe8m0`:
+each 128-value block was requantized to 2^ceil(log2(amax / 448)), and with a per-channel scale s (`weight_scale` [N, 1]) the factor
+s / 2^e is not a power of two, so every E4M3 code was rounded a second time.
+
+**Change.** At load, `Fp8PowerOfTwoScales.Requantize` keeps a row whose blocks all have the same positive normal f32 scale (structural:
+per-channel and per-tensor checkpoints; `KeepsRow`) with its codes and exact s. The block-scaled MMA already took only the scale's
+exponent field as its UE8M0 value, i.e. 2^floor(log2(s)); the kernel now multiplies each output column by the rest, s with a zero
+exponent (the mantissa, in [1, 2), read from the row's K-block-0 scale), once all K blocks are summed (`f8n_residuals`: before the dual
+form's SiLU · mul and QOUT's E4M3 maxima, in the multi-output members, after the stream-K fix-up, before the bf16 stores). Requantized
+rows (128 x 128 block checkpoints, rows with differing block scales) have power-of-two scales, whose factor is exactly 1. Every other
+reader of the layout (`gemm_fp8_native.cu`, the decode / skinny GEMMs, `gemm_fp8.slang`) multiplies by the f32 scales and so now sees s
+itself. No new switch: `SHARPLIGHT_FP8_BLOCK_SCALED=0` still selects the f32-scale path.
+
+**Quality** (PplBench, all 145 wikitext-2 windows of 2,048 tokens, `--score-from 1024`, `bench/s1329/ppl.sh` with
+`PPL_ARGS="--tokens 1000000"`, compared window by window with `bench/s1329/paired.py` against the f32-scale run). The text file on this
+machine tokenizes to 297,053 tokens instead of the 297,193 of §392's logs, so the windows are not those of §392 / vLLM; the baselines
+were re-run here on the same text:
+
+| run | PPL | ΔNLL vs f32 scales (± se) |
+|---|---:|---:|
+| `SHARPLIGHT_FP8_BLOCK_SCALED=0` (f32 scales) | 6.2916 | — |
+| block-scaled, main a25399164 (requantized weights) | 6.3432 | +0.00818 ± 0.00161 (x1.0082) |
+| block-scaled, #1339 | 6.2849 | −0.00105 ± 0.00137 (x0.9989) |
+
+**Speed** (`sharplight --bench 4096 --ctx 4224 --batch 2048`, prefill tok/s, mean ± sd of 5 runs, two processes each): main 12,576 ± 191 /
+12,564 ± 139, #1339 12,550 ± 162 / 12,494 ± 211 (the epilogue's 8 L2 loads per thread and tile are noise); `SHARPLIGHT_FP8_BLOCK_SCALED=0`
+10,802 ± 193 / 10,807 ± 143 (the block-scaled MMA is worth 16 % on the RTX 5090, 2.3 % on the power-capped RTX PRO 6000). Decode unchanged
+(72 tok/s).
+
+**128 x 128 block checkpoint.** Qwen/Qwen3-8B-FP8 (`weight_block_size` [128, 128]), PplBench `--tokens 100000`: PPL 8.3829 and argmax
+hash 4d22c4c9ad2c3a73 before and after, logs byte-identical. Qwen3.8-27B-FP8 (block 128 too) is not on this machine; its rows take the
+same requantization path.
+
+**Tests.** `Fp8BlockScaledTests.RowsWithOneScaleKeepTheirCodes` (host rule) and `PerChannelWeightsMatchTheCheckpoint` (single, dual,
+q / k / v multi-output and an MLP through the dual form's E4M3 store, 300 and 2,048 rows, weights with per-channel rows and every third
+row with differing block scales, against the CPU on the checkpoint's own values; each form fails with the epilogue factor removed).
+
+### 403.1 Reproduce
+
+```bash
+dotnet build bench/PplBench -c Release && dotnet build samples/Sharplight.Cli -c Release
+M=~/models/hfsnap/Qwen3.8-27B-NVFP4
+for v in new "bs0 SHARPLIGHT_FP8_BLOCK_SCALED=0"; do set -- $v
+  MODEL=$M TEXT=~/data/wikitext2_test.txt PPL_ARGS="--tokens 1000000" LOG=full_$1.log bench/s1329/ppl.sh "$@"; done
+python3 bench/s1329/paired.py full_bs0.log full_new.log      # raw logs: bench/results/s1339/9031898e6dc8/
+SHARPLIGHT_BENCH_DECODE_RUNS=1 samples/Sharplight.Cli/bin/Release/net11.0/sharplight $M --provider cuda --bench 4096 --ctx 4224 --batch 2048
+```
+
+## 404. Strict f32 matmuls on Metal 4 tensor operations (#1318, follow-up of §381): `gemm_sg` form 2 with the split-f16 form (three `matmul2d` per K step) instead of the f32 SIMT GEMM — as accurate (error against f64 at or below the SIMT GEMM's), 1.4-2x faster from 128 rows; Gemma 4 E4B's per-layer-embedding projections 45.5 → 34.5 ms of a 2,048-row pass, the pass 739 → 727.5 GPU ms (Apple M6, Metal) (2026-12-04)
 
 §381 left Gemma 4 E4B's per-layer-embedding (PLE) projections on the f32 SIMT GEMM: f32 weights under the default
 `MatrixPrecision.Strict` (llama.cpp rounds them to f16). The split-f16 form other GPUs use for strict f32 products (gemm_cm2
 `GEMM_SPLIT`: row-scaled hi / lo f16 parts, hi·hi + hi·lo + lo·hi) ran on the M6's 8x8 simdgroup matrices at 0.5-0.75x the SIMT GEMM
 (#263), so it was off there. TF32-class products are `MatrixPrecision.Fast`, not Strict, so the form has to keep all three products.
 
-### 403.1 What changed
+### 404.1 What changed
 
 - **`gemm_sg` `GEMM_TM 2` + `GEMM_SPLIT`** (`matmul.slang`, `MatMulPlan.TensorOpsSplit`; `SHARPLIGHT_GEMM_SPLIT_TM=0` keeps the SIMT GEMM):
   the 128-token x 64-row tile of §381 reads split_rows' hi / lo x rows from device memory and stages the host-split hi and lo W tiles;
@@ -39883,7 +39934,7 @@ were raised to high priority so the matrix-visible gaps are worked on first.
 - **Rows 9-16 stay on the f32 two-tile `matvec_mma`** (all-f32, so strict): the split form's split-K GEMM took 0.14 ms for [256→2560] at
   16 rows, `matvec_mma` 0.02 ms.
 
-### 403.2 Results
+### 404.2 Results
 
 Accuracy (`SplitHalfTensorOpsGemmTests`: rows of x and W scaled 2^-12 .. 2^12, mean per-row relative RMS error against float64):
 
@@ -39916,7 +39967,7 @@ unchanged (42.3 tok/s).
 Correctness (`logits.sh` / `cmp.py`, last-token logits of the 1,700-word prompt): against `SHARPLIGHT_GEMM_TM=0` the new default is
 0.0043 RMS away, the SIMT-GEMM PLE path 0.0044 (logit RMS 12.06), same top 5. The CPU provider is 0.186 / 0.183 away.
 
-### 403.3 What is left
+### 404.3 What is left
 
 - The gate's x (the layer output, written by the post-FFN norm + residual add) has no producer-written split rows, so `split_rows`
   takes 6.85 ms per pass (24 x 0.29 ms, memory-bound): #1352.

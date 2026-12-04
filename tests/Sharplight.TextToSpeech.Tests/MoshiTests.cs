@@ -11,7 +11,7 @@ using Sharplight.Speech;
 namespace Sharplight.TextToSpeech.Tests;
 
 /// <summary>
-/// Moshi (<c>kyutai/moshiko-pytorch-bf16</c>) against the moshi package (CPU, f32; <c>tools/make_moshi_reference.py</c>: 60 frames of jfk.wav, greedy <c>LMGen</c>): the Mimi codes
+/// Moshi (<c>kyutai/moshiko-pytorch-bf16</c>, or another release in <c>SHARPLIGHT_MOSHI</c> / <c>SHARPLIGHT_MOSHI_REF</c>, e.g. moshika) against the moshi package (CPU, f32; <c>tools/make_moshi_reference.py</c>: 60 frames of jfk.wav, greedy <c>LMGen</c>): the Mimi codes
 /// of the clip and the decode of the codes, the 17 input tokens of every step, the text logits, the temporal transformer's output and the depformer's logits along the reference's
 /// tokens (teacher forced), the greedy run, and the streamed conversation against the whole-recording one.
 /// </summary>

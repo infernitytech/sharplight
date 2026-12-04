@@ -78,18 +78,116 @@ public sealed class Fp8BlockScaledTests
         }
     }
 
-    /// <summary>Raw f8e4m3_b128 rows ({ f32 d; u8 q[128] } blocks) requantized on the host: the reference's weights.</summary>
-    private static byte[] Requantized(byte[] raw)
+    /// <summary>
+    /// Raw f8e4m3_b128 rows ({ f32 d; u8 q[128] } blocks) of <paramref name="k"/> values requantized on the host as the load does: the
+    /// reference's weights. Rows whose blocks share one normal scale stay as they are (#1339); the others are requantized block by block.
+    /// </summary>
+    private static byte[] Requantized(byte[] raw, int k)
     {
         var copy = (byte[])raw.Clone();
-        for (int at = 0; at < copy.Length; at += 132)
+        int rowBytes = k / 128 * 132;
+        for (int row = 0; row < copy.Length; row += rowBytes)
         {
-            float d = BitConverter.ToSingle(copy, at);
-            Fp8PowerOfTwoScales.RequantizeBlock(copy.AsSpan(at + 4, 128), ref d);
-            BitConverter.TryWriteBytes(copy.AsSpan(at, 4), d);
+            var scales = Enumerable.Range(0, k / 128).Select(b => BitConverter.ToSingle(copy, row + b * 132)).ToArray();
+            if (Fp8PowerOfTwoScales.KeepsRow(scales, k / 128, 1, 0))
+            {
+                continue;
+            }
+
+            for (int at = row; at < row + rowBytes; at += 132)
+            {
+                float d = BitConverter.ToSingle(copy, at);
+                Fp8PowerOfTwoScales.RequantizeBlock(copy.AsSpan(at + 4, 128), ref d);
+                BitConverter.TryWriteBytes(copy.AsSpan(at, 4), d);
+            }
         }
 
         return copy;
+    }
+
+    /// <summary>
+    /// <paramref name="raw"/> f8e4m3_b128 rows of <paramref name="k"/> values with one scale per row (a per-channel checkpoint; not a
+    /// power of two), except every third row, which keeps its differing block scales: both kinds of rows in one weight.
+    /// </summary>
+    private static byte[] PerChannel(byte[] raw, int k, int seed)
+    {
+        var rng = new Random(seed);
+        int rowBytes = k / 128 * 132;
+        for (int row = 0; row * rowBytes < raw.Length; row++)
+        {
+            if (row % 3 == 0)
+            {
+                continue;
+            }
+
+            float s = (float)(rng.NextDouble() * 3e-4 + 1e-5);
+            for (int b = 0; b < k / 128; b++)
+            {
+                BitConverter.TryWriteBytes(raw.AsSpan(row * rowBytes + b * 132, 4), s);
+            }
+        }
+
+        return raw;
+    }
+
+    /// <summary>
+    /// A grouped unit's rows whose blocks share one normal scale keep their codes and scale; the others are requantized to power-of-two
+    /// scales. The epilogue factor (<see cref="Fp8PowerOfTwoScales.Residual"/>) times the scale's exponent field is the scale.
+    /// </summary>
+    [Fact]
+    public void RowsWithOneScaleKeepTheirCodes()
+    {
+        const int Rows = 128, Blocks = 4;
+        var rng = new Random(9);
+        var unit = new byte[Rows * Blocks * 132];
+        for (int i = 0; i < Rows * Blocks * 128; i++)
+        {
+            unit[i] = (byte)(rng.Next(0, 127) | (rng.Next(2) << 7));
+        }
+
+        var scales = MemoryMarshal.Cast<byte, float>(unit.AsSpan(Rows * Blocks * 128));
+        for (int row = 0; row < Rows; row++)
+        {
+            float s = (float)(rng.NextDouble() * 0.01 + 1e-5);
+            for (int b = 0; b < Blocks; b++)
+            {
+                // Rows 0 mod 4: differing scales; 1 mod 4: a zero scale (requantized); the others one scale (2 mod 4 a power of two).
+                scales[b * Rows + row] = (row % 4) switch
+                {
+                    0 => s * (b + 1),
+                    1 => 0f,
+                    2 => MathF.ScaleB(1f, -9),
+                    _ => s,
+                };
+            }
+        }
+
+        var before = (byte[])unit.Clone();
+        Fp8PowerOfTwoScales.Requantize(unit, Blocks, Rows);
+        var after = MemoryMarshal.Cast<byte, float>(unit.AsSpan(Rows * Blocks * 128));
+        for (int row = 0; row < Rows; row++)
+        {
+            bool kept = row % 4 >= 2;
+            if (kept)
+            {
+                Assert.True(before.AsSpan(row * Blocks * 128, Blocks * 128).SequenceEqual(unit.AsSpan(row * Blocks * 128, Blocks * 128)), $"row {row}");
+            }
+
+            for (int b = 0; b < Blocks; b++)
+            {
+                float d = after[b * Rows + row];
+                if (kept)
+                {
+                    Assert.Equal(MemoryMarshal.Cast<byte, float>(before.AsSpan(Rows * Blocks * 128))[b * Rows + row], d);
+                    float p = BitConverter.UInt32BitsToSingle(BitConverter.SingleToUInt32Bits(d) & 0x7F800000u);
+                    Assert.Equal(d, p * Fp8PowerOfTwoScales.Residual(d));
+                }
+                else
+                {
+                    Assert.Equal(1f, Fp8PowerOfTwoScales.Residual(d));
+                }
+            }
+        }
     }
 
     /// <summary>True when this process runs the block-scaled GEMM (child runs on a device with the feature).</summary>
@@ -131,7 +229,7 @@ public sealed class Fp8BlockScaledTests
         {
             var tg = new TG();
             var x = tg.InF("x", TG.T, k);
-            var w = tg.W("w", DataType.F8E4M3_B128, new Shape(n, k), reference ? Requantized(raw) : raw);
+            var w = tg.W("w", DataType.F8E4M3_B128, new Shape(n, k), reference ? Requantized(raw, k) : raw);
             tg.B.Output("y", tg.B.MatMul(x, w));
             return (tg, x);
         }
@@ -157,13 +255,101 @@ public sealed class Fp8BlockScaledTests
         {
             var tg = new TG();
             var x = tg.InF("x", TG.T, K);
-            var g = tg.B.MatMul(x, tg.W("wg", DataType.F8E4M3_B128, new Shape(N, K), reference ? Requantized(rg) : rg));
-            var u = tg.B.MatMul(x, tg.W("wu", DataType.F8E4M3_B128, new Shape(N, K), reference ? Requantized(ru) : ru));
+            var g = tg.B.MatMul(x, tg.W("wg", DataType.F8E4M3_B128, new Shape(N, K), reference ? Requantized(rg, K) : rg));
+            var u = tg.B.MatMul(x, tg.W("wu", DataType.F8E4M3_B128, new Shape(N, K), reference ? Requantized(ru, K) : ru));
             tg.B.Output("y", tg.B.Mul(tg.B.Silu(g), u));
             return (tg, x);
         }
 
         Compare("MatMul2.fp8.bs", Build, t, K, 11, $"T={t} N={N} K={K}");
+    }
+
+    /// <summary>
+    /// Per-channel weights (#1339): rows with one non-power-of-two scale keep their codes, the GEMM applies the scale's mantissa in its
+    /// epilogue, so the reference is the checkpoint itself on those rows (single, dual and q / k / v multi-output forms; batches with
+    /// partial tiles and stream-K tails).
+    /// </summary>
+    [Theory]
+    [InlineData(300)]
+    [InlineData(2048)]
+    public void PerChannelWeightsMatchTheCheckpoint(int t)
+    {
+        if (!Active())
+        {
+            return;
+        }
+
+        const int K = 1024, N = 384;
+        var w1 = PerChannel(Rnd.WeightBytes(DataType.F8E4M3_B128, (long)1024 * K, 51, 0.05f), K, 1);
+        (TG, Value) Single(bool reference)
+        {
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, K);
+            tg.B.Output("y", tg.B.MatMul(x, tg.W("w", DataType.F8E4M3_B128, new Shape(1024, K), reference ? Requantized(w1, K) : w1)));
+            return (tg, x);
+        }
+
+        Compare("MatMul.fp8.bs.channel", Single, t, K, 7, $"T={t}");
+
+        var rg = PerChannel(Rnd.WeightBytes(DataType.F8E4M3_B128, (long)N * K, 52, 0.05f), K, 2);
+        var ru = PerChannel(Rnd.WeightBytes(DataType.F8E4M3_B128, (long)N * K, 53, 0.05f), K, 3);
+        (TG, Value) Dual(bool reference)
+        {
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, K);
+            var g = tg.B.MatMul(x, tg.W("wg", DataType.F8E4M3_B128, new Shape(N, K), reference ? Requantized(rg, K) : rg));
+            var u = tg.B.MatMul(x, tg.W("wu", DataType.F8E4M3_B128, new Shape(N, K), reference ? Requantized(ru, K) : ru));
+            tg.B.Output("y", tg.B.Mul(tg.B.Silu(g), u));
+            return (tg, x);
+        }
+
+        Compare("MatMul2.fp8.bs.channel", Dual, t, K, 8, $"T={t}");
+
+        var wq = PerChannel(Rnd.WeightBytes(DataType.F8E4M3_B128, (long)512 * K, 54, 0.05f), K, 4);
+        var wk = PerChannel(Rnd.WeightBytes(DataType.F8E4M3_B128, (long)256 * K, 55, 0.05f), K, 5);
+        var wv = PerChannel(Rnd.WeightBytes(DataType.F8E4M3_B128, (long)256 * K, 56, 0.05f), K, 6);
+        (TG, Value) Multi(bool reference)
+        {
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, K);
+            Value M(string name, byte[] raw, int rows) => tg.B.MatMul(x, tg.W(name, DataType.F8E4M3_B128, new Shape(rows, K), reference ? Requantized(raw, K) : raw));
+            tg.B.Output("q", M("wq", wq, 512));
+            tg.B.Output("k", M("wk", wk, 256));
+            tg.B.Output("v", M("wv", wv, 256));
+            return (tg, x);
+        }
+
+        Compare("MatMul3.fp8.bs.channel", Multi, t, K, 9, $"T={t}");
+
+        // Gate / up into the down projection: the dual pair's E4M3 store (QOUT) takes its maxima after the factors.
+        var wd = PerChannel(Rnd.WeightBytes(DataType.F8E4M3_B128, (long)K * 512, 57, 0.05f), 512, 7);
+        var mg = PerChannel(Rnd.WeightBytes(DataType.F8E4M3_B128, (long)512 * K, 58, 0.05f), K, 8);
+        var mu = PerChannel(Rnd.WeightBytes(DataType.F8E4M3_B128, (long)512 * K, 59, 0.05f), K, 9);
+        (TG, Value) Mlp(bool reference)
+        {
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, K);
+            var g = tg.B.MatMul(x, tg.W("wg", DataType.F8E4M3_B128, new Shape(512, K), reference ? Requantized(mg, K) : mg));
+            var u = tg.B.MatMul(x, tg.W("wu", DataType.F8E4M3_B128, new Shape(512, K), reference ? Requantized(mu, K) : mu));
+            var h = tg.B.Mul(tg.B.Silu(g), u);
+            tg.B.Output("y", tg.B.MatMul(h, tg.W("wd", DataType.F8E4M3_B128, new Shape(K, 512), reference ? Requantized(wd, 512) : wd)));
+            return (tg, x);
+        }
+
+        var xm = Rnd.ExactFp8((long)t * K, 10);
+        var gpu = Mlp(false);
+        var cpu = Mlp(true);
+        var got = Diff.RunVulkan(gpu.Item1.B.Build(), [new Step(t, 0, (gpu.Item2, xm))], maxTokens: t)[0];
+        var want = Diff.RunCpu(cpu.Item1.B.Build(), [new Step(t, 0, (cpu.Item2, xm))], maxTokens: t)[0];
+        double largest = want.Max(v => Math.Abs((double)v)), sum = 0;
+        for (int i = 0; i < got.Length; i++)
+        {
+            // The down input is E4M3-rounded on the GPU only (up to 2^-4 of each value), so compare the relative RMS error.
+            sum += (got[i] - want[i]) * (double)(got[i] - want[i]);
+        }
+
+        double rms = Math.Sqrt(sum / got.Length), wantRms = Math.Sqrt(want.Sum(v => (double)v * v) / want.Length);
+        Assert.True(rms <= 0.05 * wantRms, $"MLP.fp8.bs.channel T={t}: RMS error {rms} vs output RMS {wantRms} (largest {largest})");
     }
 
     /// <summary>
@@ -192,11 +378,11 @@ public sealed class Fp8BlockScaledTests
         {
             var tg = new TG();
             var x = tg.InF("x", TG.T, K);
-            byte[] W(byte[] raw) => reference && blockScaled ? Requantized(raw) : raw;
-            var g = tg.B.MatMul(x, tg.W("wg", DataType.F8E4M3_B128, new Shape(N, K), W(rg)));
-            var u = tg.B.MatMul(x, tg.W("wu", DataType.F8E4M3_B128, new Shape(N, K), W(ru)));
+            byte[] W(byte[] raw, int k) => reference && blockScaled ? Requantized(raw, k) : raw;
+            var g = tg.B.MatMul(x, tg.W("wg", DataType.F8E4M3_B128, new Shape(N, K), W(rg, K)));
+            var u = tg.B.MatMul(x, tg.W("wu", DataType.F8E4M3_B128, new Shape(N, K), W(ru, K)));
             var h = tg.B.Mul(tg.B.Silu(g), u);
-            tg.B.Output("y", tg.B.MatMul(h, tg.W("wd", DataType.F8E4M3_B128, new Shape(K, N), W(rd))));
+            tg.B.Output("y", tg.B.MatMul(h, tg.W("wd", DataType.F8E4M3_B128, new Shape(K, N), W(rd, N))));
             return (tg, x);
         }
 
@@ -302,5 +488,8 @@ public sealed class Fp8BlockScaledTests
         Assert.SkipUnless(Gpu.Device!.EnabledFeatures.Contains(DeviceFeatures.BlockScaledFp8), "The device has no block_scaled_fp8.");
         Assert.SkipWhen(Environment.GetEnvironmentVariable(Switch) == "1", "This is the child run.");
         RunChild([nameof(MatMulMatchesE8m0Reference), nameof(DualMatchesE8m0Reference)], [], 5);
+        // A low tall-tile cost puts every batch of the per-channel cases on the 128-row tiles (the block-scaled MMA; the dual pair
+        // with its E4M3 store from 256 rows), whatever the SM count makes of these small matrices.
+        RunChild([nameof(PerChannelWeightsMatchTheCheckpoint)], new() { ["SHARPLIGHT_FP8_TALL_COST"] = "0.01" }, 2);
     }
 }

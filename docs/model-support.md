@@ -7126,7 +7126,7 @@ rows, `gating.{k}`), a per-step input projection of the temporal output (`depfor
 `depformer_emb.{k-1}`) and a head per codebook (`linears.{k}`). The temporal transformer maps to canonical decoder weights (q / k rows reordered to rotate-half order per
 head, `linear_in` split into gate and up, `text_linear` also standing in as the token embedding since the inputs are host-composed rows); the depformer keeps
 `depth.{k}.*` per step and shares `depth.layers.{i}.*_norm`; Kyutai's Mimi names map onto `MimiAdapter`'s (codebooks from the EMA sums, `rvq_first` semantic, `rvq_rest`
-acoustic). Conditioned or cross-attending variants on the same code (Kyutai TTS, #930; Hibiki) are rejected; `moshika` is not verified. Releases with the package's
+acoustic). Conditioned or cross-attending variants on the same code (Kyutai TTS, #930; Hibiki) are rejected; `kyutai/moshika-pytorch-bf16` (the female voice, same layout) is verified below (#873). Releases with the package's
 `config.json` (the delayed-streams models) are read from it: section 45.1.
 
 `MoshiAdapter` (canonical `moshi`, kind `speech-to-speech`) builds the temporal transformer with `DecoderAdapter` (`decoder.embedding_input`), one depformer graph per step
@@ -7153,24 +7153,43 @@ clip and of a frame-by-frame streaming encode (identical), the decoded audio, pe
 sphn einops sentencepiece`, `NO_TORCH_COMPILE=1`); `tools/make-tiny-moshi.py` writes a tiny random LM (2 x 256, depformer 2 x 128) in the release layout with the real Mimi and
 tokenizer. `MoshiTests` (Sharplight.TextToSpeech.Tests; `~/models/s2s/{moshiko-pytorch-bf16,moshiko-ref,tiny-moshi,tiny-moshi-ref}`):
 
-| check | CPU | CUDA (RTX PRO 4500) |
-|---|---|---|
-| Mimi codes, whole clip / streamed frame by frame (60 frames x 8) | 0 / 0 differ | 0 / 0 differ |
-| Mimi decode of the reference codes, relative RMS | 2.6e-6 | 2.1e-6 |
-| teacher forced over 60 steps: input tokens, text / depformer argmax disagreements | identical, 0 / 0 | identical, 0 / 0 |
-| worst top text / depformer logit error | 4.7e-3 / 8.3e-3 | 5.5e-3 / 1.4e-2 |
-| temporal transformer output, relative RMS | 2.1e-3 | 3.7e-3 |
-| tiny random model (40 steps): text / depformer logit error, output relative RMS | 6.8e-4 / 2.1e-3, 3.6e-4 | 6.8e-4 / 2.4e-3, 4.7e-4 |
-| greedy run (`RespondAsync`) vs the reference's frames | | 59 of 59 identical, text "Hey what's up?" |
-| streamed (`RespondStreamingAsync`, 1000-sample input buffers, 3-frame chunks) vs `RespondAsync`, seeded sampling | | same text, audio relative RMS 9.8e-5 |
-| speed (`RespondAsync`, encode + steps + decode) | | 23.5 ms per 80 ms frame; 14.5 ms on an RTX PRO 6000 with the ring session (#872) |
-| past the context (#872): tiny model teacher forced along LMGen's 9600 greedy steps (two ring wraps), text / depformer disagreements, output relative RMS | 0 / 0, 8.8e-5 (3.6e-4 before frame 3000) | 0 / 0, 1.4e-4 (4.8e-4 before; RTX PRO 6000) |
+| check | CPU | CUDA (RTX PRO 4500) | Vulkan (RTX 4090, #873) |
+|---|---|---|---|
+| Mimi codes, whole clip / streamed frame by frame (60 frames x 8) | 0 / 0 differ | 0 / 0 differ | 0 / 0 differ |
+| Mimi decode of the reference codes, relative RMS | 2.6e-6 | 2.1e-6 | 2.0e-6 |
+| teacher forced over 60 steps: input tokens, text / depformer argmax disagreements | identical, 0 / 0 | identical, 0 / 0 | identical, 0 / 0 |
+| worst top text / depformer logit error | 4.7e-3 / 8.3e-3 | 5.5e-3 / 1.4e-2 | 4.3e-3 / 1.4e-2 |
+| temporal transformer output, relative RMS | 2.1e-3 | 3.7e-3 | 2.5e-3 |
+| tiny random model (40 steps): text / depformer logit error, output relative RMS | 6.8e-4 / 2.1e-3, 3.6e-4 | 6.8e-4 / 2.4e-3, 4.7e-4 | 6.8e-4 / 2.2e-3, 3.6e-4 |
+| greedy run (`RespondAsync`) vs the reference's frames | | 59 of 59 identical, text "Hey what's up?" | 59 of 59 identical, text "Hey what's up?" |
+| streamed (`RespondStreamingAsync`, 1000-sample input buffers, 3-frame chunks) vs `RespondAsync`, seeded sampling | | same text, audio relative RMS 9.8e-5 | same text, audio relative RMS 9.8e-5 |
+| speed (`RespondAsync`, encode + steps + decode) | | 23.5 ms per 80 ms frame; 14.5 ms on an RTX PRO 6000 with the ring session (#872) | 18.2-18.6 ms per 80 ms frame (CUDA on the same RTX 4090: 18.3-18.4 ms) |
+| past the context (#872): tiny model teacher forced along LMGen's 9600 greedy steps (two ring wraps), text / depformer disagreements, output relative RMS | 0 / 0, 8.8e-5 (3.6e-4 before frame 3000) | 0 / 0, 1.4e-4 (4.8e-4 before; RTX PRO 6000) | 0 / 0, 9.3e-5 (3.6e-4 before; 0.73 ms per step) |
 
 The undelayed frames of the teacher-forced run equal `LMGen.step`'s outputs; the tiny model's `.slm` round trip gives the same conversation (text and audio).
 Tiny model and references: artifact `models/moshi-tiny-and-refs-issue-21.tar.gz` (extract into `~/models/s2s`); the long-conversation reference
 (`tools/make_moshi_long_reference.py`: LMGen greedy over 9600 frames on the tiny model, the user's codes cycling through the tiny reference's 40 frames; ~10 min on the CPU)
 is artifact `refs/tiny-moshi-long-ref-issue-872.tar.gz` (into `~/models/s2s`). Served over HTTP on `/v1/audio/conversation`
-(#876: a WAV by POST, live over a WebSocket; docs/api-overview.md "Spoken conversation over HTTP"). Studio's *Audio* → *Converse* page talks to it live from the microphone or answers a clip (#871, docs/studio.md "Converse"). Follow-ups: Vulkan (#873), Kyutai's delayed-streams STT on the same code (#875, section 45.1) and TTS (#930), Qwen2.5-Omni thinker audio input (#869) and talker / token2wav (#870).
+(#876: a WAV by POST, live over a WebSocket; docs/api-overview.md "Spoken conversation over HTTP"). Studio's *Audio* → *Converse* page talks to it live from the microphone or answers a clip (#871, docs/studio.md "Converse"). Vulkan (#873, fedora-ws's RTX 4090, `SHARPLIGHT_VK_DEVICES=0`): all 11 `MoshiTests` rows pass without code changes.
+
+**Moshika** (`kyutai/moshika-pytorch-bf16` @ a49141e2, #873; catalog `moshika`): the same tensors and Mimi / text tokenizer files (identical hashes) with other LM weights.
+Its reference is `make_moshi_reference.py` on it (moshi 0.2.13, CPU f32, jfk.wav, 60 frames; fedora-ws: torch from `~/venvs/diffusers-cuda`, the package in
+`~/venvs/moshi-pkgs` installed with `uv pip install --python ~/venvs/diffusers-cuda/bin/python --target ...`), artifact `refs/moshika-ref-issue-873.tar.gz` (into
+`~/models/s2s`); `MoshiTests` run on it with `SHARPLIGHT_MOSHI=~/models/s2s/moshika-pytorch-bf16 SHARPLIGHT_MOSHI_REF=~/models/s2s/moshika-ref` (the tiny-model rows
+are unaffected), all 11 pass on CPU, Vulkan and CUDA (RTX 4090):
+
+| check | CPU | Vulkan (RTX 4090) | CUDA (RTX 4090) |
+|---|---|---|---|
+| Mimi codes, whole clip / streamed frame by frame (60 frames x 8) | 0 / 0 differ | 0 / 0 differ | 0 / 0 differ |
+| Mimi decode of the reference codes, relative RMS | 2.3e-6 | 2.0e-6 | 1.9e-6 |
+| teacher forced over 60 steps: input tokens, text / depformer argmax disagreements | identical, 0 / 0 | identical, 0 / 0 | identical, 0 / 0 |
+| worst top text / depformer logit error | 5.0e-3 / 8.3e-3 | 5.9e-3 / 8.6e-3 | 4.8e-3 / 1.8e-2 |
+| temporal transformer output, relative RMS | 9.3e-4 | 1.1e-3 | 1.3e-3 |
+| greedy run (`RespondAsync`) vs the reference's frames | | 59 of 59 identical, text "Hey, what's going on?" | 59 of 59 identical |
+| streamed vs `RespondAsync`, seeded sampling | | same text, audio relative RMS 8.9e-4 | same text, 8.9e-4 |
+| speed (`RespondAsync`, encode + steps + decode) | | 18.2 ms per 80 ms frame | 18.8 ms per 80 ms frame |
+
+Follow-ups: Kyutai's delayed-streams STT on the same code (#875, section 45.1) and TTS (#930), Qwen2.5-Omni thinker audio input (#869) and talker / token2wav (#870).
 
 ### 45.1 Kyutai delayed-streams STT (2026-12-02, issue #875)
 

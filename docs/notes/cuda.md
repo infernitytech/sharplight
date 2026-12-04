@@ -32,8 +32,11 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   1.3-2.1 %, so the 4-window `PplBench --score-from 1024` PPL carries ±0.8 % of noise (switches flip order with the window count). Judge a
   precision switch on all 145 wikitext-2 windows (`bench/s1329/ppl.sh` with `PPL_ARGS="--tokens 1000000"`, ~4 min on the RTX PRO 6000 when the
   host is idle) and `bench/s1329/paired.py` (window-by-window ΔNLL ± standard error), against vLLM's PPL on the same ids (`bench/s1329/vllm_ppl.py`).
-  The bf16 planes (#1229 / #1247 / #1300) cost nothing measurable there; the block-scaled FP8 MMA's UE8M0 weight requantization costs ~0.3-0.5 %
-  on per-channel FP8 checkpoints (lossless form: #1339).
+  The bf16 planes (#1229 / #1247 / #1300) cost nothing measurable there. The block-scaled FP8 MMA's UE8M0 weight requantization cost ~0.8 %
+  on per-channel FP8 checkpoints until #1339 (benchmarks §403): rows whose 128-value blocks share one scale now keep their codes and exact
+  f32 scale s (`Fp8PowerOfTwoScales.KeepsRow`), the MMA takes s's exponent field and `gemm_fp8_tma.cu` multiplies each output column by s's
+  mantissa once all K blocks are summed (`f8n_residuals`: before F8N_EPI2 / QOUT's maxima / stores, after the stream-K fix-up). Every other
+  reader of `F8E4M3_B128G` multiplies by the f32 scales, so it needs nothing; 128 x 128 block checkpoints are requantized as before.
 - CUDA FP4 prompt GEMM (`gemm_fp4_native.cu`, #1106, benchmarks §338): above 64 rows `F4_TMA` (persistent blocks, one copy warp, full / empty
   mbarriers per stage, `SHARPLIGHT_NATIVE_FP4_TMA=0` for `cp.async`), bit-identical. Tensor maps take an optional sixth field `0` for unswizzled
   boxes, `64` for the 64-byte swizzle (`CudaTensorMapSpec.Swizzle`). #1125 (§348): four stages of 128 values of K over the planar FP4 activation

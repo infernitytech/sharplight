@@ -39,7 +39,9 @@ internal enum WeightRepack
     /// <summary>
     /// The <see cref="Fp8B128Grouped"/> layout with power-of-two scales: each row's 128-value block is requantized to the scale
     /// 2^ceil(log2(amax / 448)) (codes rounded to nearest even), so that the scales are exact UE8M0 values for the block-scaled MMA
-    /// (<see cref="Runtime.DeviceFeatures.BlockScaledFp8"/>). Kernels see <see cref="ShaderTypes.F8E4M3_B128G"/>.
+    /// (<see cref="Runtime.DeviceFeatures.BlockScaledFp8"/>). Rows whose blocks share one scale (per-channel / per-tensor checkpoints) keep
+    /// their codes and exact scale instead; the block-scaled GEMM applies the scale's mantissa in its epilogue
+    /// (<see cref="Fp8PowerOfTwoScales.Requantize"/>, #1339). Kernels see <see cref="ShaderTypes.F8E4M3_B128G"/>.
     /// </summary>
     Fp8B128GroupedUe8m0,
     /// <summary>
