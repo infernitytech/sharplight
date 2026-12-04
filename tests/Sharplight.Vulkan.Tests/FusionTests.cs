@@ -447,4 +447,89 @@ public sealed class FusionTests
 
         Diff.Check("Fusion.keys-first", tg.B.Build(), steps, atol: 3e-4, rtol: 2e-3, maxTokens: 8, ctx: ctx, what: $"{cacheType} D={D} rot={rot}");
     }
+
+    /// <summary>
+    /// f8e4m3_b32 caches written by the merged q / k / v launch (#1076, CUDA's <c>rope_qkv</c> warp form with <c>CACHE_F8</c>): the attention
+    /// output of the merged graph is bit for bit that of the same graph with the key rope's rows also read elsewhere, which keeps the
+    /// rope, <c>cache_write_q</c> for keys and values and the query rope as separate launches (so both caches hold the same bytes), and
+    /// matches the CPU reference. Partial and GPT-J ropes, with and without the q / k norms, chunks of 1-70 rows.
+    /// </summary>
+    [Theory]
+    [InlineData(128, 128, "neox", true)]
+    [InlineData(64, 64, "neox", false)]
+    [InlineData(128, 64, "neox", true)]
+    [InlineData(256, 128, "gptj", false)]
+    [InlineData(64, 32, "gptj", true)]
+    public void Fp8CacheFromRopeQkvMatchesCacheWriteQ(int D, int rot, string style, bool norm)
+    {
+        Gpu.RequireCuda();
+        int Hq = 8;
+        int Hkv = 2;
+        int ctx = 128;
+        (ComputeGraph Graph, Value Q, Value K, Value V, Value Pos) Build(bool separate)
+        {
+            var tg = new TG();
+            var T = TG.T;
+            var qi = tg.InF("q", T, Hq, D);
+            var ki = tg.InF("k", T, Hkv, D);
+            var vi = tg.InF("v", T, Hkv, D);
+            var pos = tg.In("pos", DataType.I32, T, 1);
+            var rope = Attributes.From(("dims", rot), ("base", 10000f), ("style", style));
+            var q = tg.B.Emit1("Rope", [norm ? tg.B.RmsNorm(qi, tg.RandW("qn", DataType.F32, 1f, D), 1e-6f) : qi, pos], rope);
+            var k = tg.B.Emit1("Rope", [norm ? tg.B.RmsNorm(ki, tg.RandW("kn", DataType.F32, 1f, D), 1e-6f) : ki, pos], rope);
+            var kc = tg.State("kc", DataType.F8E4M3_B32, StateKind.KeyCache, Dim.Sym("ctx"), Hkv, D);
+            var vc = tg.State("vc", DataType.F8E4M3_B32, StateKind.ValueCache, Dim.Sym("ctx"), Hkv, D);
+            tg.B.CacheWrite(kc, k);
+            tg.B.CacheWrite(vc, vi);
+            tg.B.Output("o", tg.B.CachedAttention(q, kc, vc, 1f / MathF.Sqrt(D)));
+            if (separate)
+            {
+                tg.B.Output("k", k);
+            }
+
+            return (tg.B.Build(), qi, ki, vi, pos);
+        }
+
+        int[] chunks = [5, 1, 70, 3, 1];
+        List<Step> Steps(Value qi, Value ki, Value vi, Value pos)
+        {
+            int past = 0;
+            var steps = new List<Step>();
+            foreach (var (c, i) in chunks.Select((c, i) => (c, i)))
+            {
+                var p = Enumerable.Range(0, c).Select(j => past + j).ToArray();
+                steps.Add(new Step(c, past, (qi, Rnd.F(c * Hq * D, 10 + i)), (ki, Rnd.F(c * Hkv * D, 20 + i)), (vi, Rnd.F(c * Hkv * D, 30 + i)), (pos, p)));
+                past += c;
+            }
+
+            return steps;
+        }
+
+        var merged = Build(separate: false);
+        var split = Build(separate: true);
+        var mergedSteps = Steps(merged.Q, merged.K, merged.V, merged.Pos);
+        IEnumerable<string>? labels = null;
+        IEnumerable<string>? splitLabels = null;
+        Diff.Check("Fusion.rope-qkv-f8", merged.Graph, mergedSteps, atol: 5e-3, rtol: 2e-2, maxTokens: chunks.Max(), ctx: ctx,
+            what: $"D={D} rot={rot} {style} norm={norm}", inspect: m => labels = [.. ConvChannelsLastTests.LaunchLabels(m.Segments[0]) ?? []]);
+        Diff.Check("Fusion.rope-qkv-f8.split", split.Graph, Steps(split.Q, split.K, split.V, split.Pos), atol: 5e-3, rtol: 2e-2, maxTokens: chunks.Max(),
+            ctx: ctx, what: $"D={D} rot={rot} {style} norm={norm}", inspect: m => splitLabels = [.. ConvChannelsLastTests.LaunchLabels(m.Segments[0]) ?? []]);
+        if (!Sharplight.Shaders.DiagnosticSwitches.NoRopeQkv && Sharplight.Shaders.DiagnosticSwitches.RopeQkvWarpRows is not 0)
+        {
+            Assert.Contains(labels!, l => l.StartsWith("rope+qkv+cache_write", StringComparison.Ordinal));
+        }
+
+        Assert.DoesNotContain(splitLabels!, l => l.StartsWith("rope+qkv+cache_write", StringComparison.Ordinal));
+        var a = Diff.RunVulkan(merged.Graph, mergedSteps, maxTokens: chunks.Max(), ctx: ctx);
+        var b = Diff.RunVulkan(split.Graph, Steps(split.Q, split.K, split.V, split.Pos), maxTokens: chunks.Max(), ctx: ctx);
+        for (int s = 0; s < chunks.Length; s++)
+        {
+            int n = a[s].Length;
+            for (int i = 0; i < n; i++)
+            {
+                Assert.True(BitConverter.SingleToInt32Bits(a[s][i]) == BitConverter.SingleToInt32Bits(b[s][i]),
+                    $"step {s} o[{i}]: merged {a[s][i]:R} vs separate {b[s][i]:R}");
+            }
+        }
+    }
 }

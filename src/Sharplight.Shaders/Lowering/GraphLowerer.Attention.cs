@@ -128,7 +128,7 @@ internal sealed partial class GraphLowerer
             if (!LowerRopeQkv(layer.QueryRope, n, layer.ValueWrite))
             {
                 LowerRope(layer.QueryRope);
-                LowerRope(_absorbedRope[n.Inputs[1]], cacheWrite: n);
+                LowerRopeIntoCache(_absorbedRope[n.Inputs[1]], n);
                 LowerPlainCacheWrite(layer.ValueWrite);
             }
 
@@ -137,11 +137,27 @@ internal sealed partial class GraphLowerer
 
         if (_absorbedRope.TryGetValue(n.Inputs[1], out var rope))
         {
-            LowerRope(rope, cacheWrite: n);
+            LowerRopeIntoCache(rope, n);
             return;
         }
 
         LowerPlainCacheWrite(n);
+    }
+
+    /// <summary>
+    /// An absorbed rope and its cache write outside a merged <c>rope_qkv</c> launch: rope_row stores into f16 / f32 caches; a quantized
+    /// (f8e4m3_b32) cache gets the rotated rows from the rope, then cache_write_q.
+    /// </summary>
+    private void LowerRopeIntoCache(Node rope, Node cacheWrite)
+    {
+        if (IsQuantizedKv(cacheWrite.Inputs[0].Type))
+        {
+            LowerRope(rope);
+            LowerPlainCacheWrite(cacheWrite);
+            return;
+        }
+
+        LowerRope(rope, cacheWrite: cacheWrite);
     }
 
     /// <summary>A cache write of rows as they are (no rope): <c>cache_write</c>, or <c>cache_write_q</c> into a quantized cache.</summary>
