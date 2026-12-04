@@ -32,7 +32,7 @@ pass, which the decoder returns once every row of it was fed (the rest when the 
 place, and the one-shot encoder's padded signal, time-major map and rows are rented too. Re-decode passes (`LiveTranscription.RunAsync`)
 read the pending audio in place: `LiveTranscriptionState` keeps it in a sliding buffer (`PendingMemory`) instead of copying it per pass.
 Steady-state live step on the tiny models (`LiveStepAllocationTests`, bytes allocated on the step's thread, median): Frame live (Nemotron
-ASR streaming) 160 → 115 KB, Causal live 43 → 18 KB. Still allocated per step: updates, run parameters, position / span tables and the
+ASR streaming) 114 → 69 KB, Causal live 36 → 15 KB. Still allocated per step: updates, run parameters, position / span tables and the
 encoders' own row outputs.
 
 <!-- inventory:begin -->
