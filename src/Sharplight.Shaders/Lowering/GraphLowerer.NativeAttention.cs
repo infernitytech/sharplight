@@ -45,19 +45,32 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private int NativeAttentionStages(AttentionPlan plan)
     {
-        int stages = DiagnosticSwitches.NativeAttentionStages ?? (Math.Max(plan.D, plan.DV) > 64 ? 3 : 2);
-        return stages > 2 && NativeAttentionSharedBytes(plan, stages) > _opt.MaxSharedMemory ? 2 : stages;
+        bool registers = NativeAttentionFp8Registers(plan);
+        int stages = DiagnosticSwitches.NativeAttentionStages ?? (Math.Max(plan.D, plan.DV) > 64 || registers ? 3 : 2);
+        int least = registers ? 3 : 2;
+        return stages > least && NativeAttentionSharedBytes(plan, stages, registers) > _opt.MaxSharedMemory ? least : Math.Max(stages, least);
     }
+
+    /// <summary>
+    /// True when <c>attn_prefill_native.cu</c> reads <paramref name="plan"/>'s f8e4m3_b32 keys from the raw stages in registers and converts
+    /// the values one tile ahead (<c>FN_F8REG</c>, #1076): one barrier per key tile instead of two; it needs three stages (the next tile's
+    /// raw rows complete while the current one is multiplied) and their shared memory. <c>SHARPLIGHT_NATIVE_ATTN_F8_REG=0</c> keeps the
+    /// converted f16 tile.
+    /// </summary>
+    private bool NativeAttentionFp8Registers(AttentionPlan plan)
+        => DiagnosticSwitches.NativeAttentionFp8Registers && NativeAttentionFp8(plan) && NativeAttentionSharedBytes(plan, 3, registers: true) <= _opt.MaxSharedMemory;
 
     /// <summary>
     /// Bytes of one stage of <c>attn_prefill_native.cu</c>: a key and a value tile in f16, or their raw rows
     /// (<see cref="NativeAttentionRawBlockBytes"/> per 32 values).
     /// </summary>
-    private static int NativeAttentionStageBytes(AttentionPlan plan)
+    private static int NativeAttentionStageBytes(AttentionPlan plan, bool registers)
     {
         long keys = NativeAttentionKeys(Math.Max(plan.D, plan.DV));
         int block = NativeAttentionRawBlockBytes(plan);
-        return (int)(block > 0 ? keys * (plan.D + plan.DV) / 32 * block : keys * (plan.D + plan.DV) * 2);
+        // FN_F8REG pads raw key rows of head sizes 256 and 512 by 16 bytes (FN_KRS).
+        long keyPad = registers && plan.D >= 256 ? 16 : 0;
+        return (int)(block > 0 ? keys * ((plan.D + plan.DV) / 32 * block + keyPad) : keys * (plan.D + plan.DV) * 2);
     }
 
     /// <summary>
@@ -68,17 +81,20 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// Dynamic shared memory of <c>attn_prefill_native.cu</c> with <paramref name="stages"/> stages: the stages, the score exchange and,
-    /// for raw f8e4m3_b32 / q8_0 rows, the converted f16 tile (after the raw stages, at a 128-byte boundary; the exchange behind it).
+    /// for raw f8e4m3_b32 / q8_0 rows, the converted f16 tile (after the raw stages, at a 128-byte boundary; the exchange behind it), or
+    /// with <paramref name="registers"/> (<c>FN_F8REG</c>) two f16 value tiles in its place.
     /// </summary>
-    private static int NativeAttentionSharedBytes(AttentionPlan plan, int stages)
+    private static int NativeAttentionSharedBytes(AttentionPlan plan, int stages, bool registers = false)
     {
-        int raw = NativeAttentionStageBytes(plan) * stages;
-        int tile = NativeAttentionRawBlockBytes(plan) > 0 ? (raw + 127) / 128 * 128 - raw + (int)(NativeAttentionKeys(Math.Max(plan.D, plan.DV)) * (plan.D + plan.DV) * 2) : 0;
+        int raw = NativeAttentionStageBytes(plan, registers) * stages;
+        long keys = NativeAttentionKeys(Math.Max(plan.D, plan.DV));
+        long converted = registers ? 2 * keys * plan.DV * 2 : keys * (plan.D + plan.DV) * 2;
+        int tile = NativeAttentionRawBlockBytes(plan) > 0 ? (raw + 127) / 128 * 128 - raw + (int)converted : 0;
         return raw + tile + NativeAttentionExchangeBytes(plan);
     }
 
     /// <summary>Dynamic shared memory of <c>attn_prefill_native.cu</c> with <see cref="NativeAttentionStages"/> stages.</summary>
-    private int NativeAttentionSharedBytes(AttentionPlan plan) => NativeAttentionSharedBytes(plan, NativeAttentionStages(plan));
+    private int NativeAttentionSharedBytes(AttentionPlan plan) => NativeAttentionSharedBytes(plan, NativeAttentionStages(plan), NativeAttentionFp8Registers(plan));
 
     /// <summary>
     /// True when <paramref name="plan"/>'s key and value caches are both f8e4m3_b32, which <c>attn_prefill_native.cu</c> reads as raw rows
@@ -159,6 +175,7 @@ internal sealed partial class GraphLowerer
         if (NativeAttentionFp8(plan))
         {
             macros["FN_KVF8"] = "1";
+            macros["FN_F8REG"] = NativeAttentionFp8Registers(plan) ? "1" : "0";
         }
         else if (NativeAttentionQ8(plan))
         {
