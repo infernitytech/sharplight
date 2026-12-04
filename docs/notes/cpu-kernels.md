@@ -17,7 +17,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `DOTNET_JitDisasm='<method>'` (no `blr` in it). `tools/jit-call-audit.py` lists every optimized `Sharplight.Cpu` method that still calls vector helpers
   out of line (run Sharplight.Cpu.Tests with `DOTNET_TieredCompilation=0`; recipe in the script; clean on the M6 since #1443, benchmarks/1443.md).
   Per-ISA helpers a kernel calls (`Simd.DotNeon`, `Gemm.K6x16Neon`, ...) are `AggressiveOptimization` too: the JIT does not always inline them,
-  and on their own they would start at tier 0, where every `Vector128` operation is a call (#1443). `System.Numerics.Complex` is
+  and on their own they would start at tier 0, where every `Vector128` operation is a call (#1443). A kind with an x86 vector loop but no NEON loop falls to the scalar tail on Arm64
+  (Gelu's double erf: 175 ms vs 0.8 ms per 3M floats, #1446); NEON transcendental loops end in a padded 4-lane tail (`SiluTail`, `Gelu`, `Erf`) so a
+  value's bits don't depend on its position (GEMM epilogues run them per tile row). `System.Numerics.Complex` is
   `Complex<double>` in .NET 11 and its `*` is never inlined: write the product out (`FftPlan.Mul`). `DOTNET_JitDisasmSummary=1
   DOTNET_JitStdOutFile=f` lists what runs at tier 0; `DOTNET_TieredCompilation=0` shows whether a short benchmark is warm-up bound.
   `IFloatLanes.Max` is the IEEE form (`Vector256.Max`: NaN / signed-zero handling, several instructions); hot max loops use
