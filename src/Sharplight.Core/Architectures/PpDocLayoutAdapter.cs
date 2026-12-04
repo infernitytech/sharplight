@@ -19,7 +19,7 @@ namespace Sharplight.Architectures;
 /// The shared hyper-parameters are the RT-DETR ones (<see cref="RtDetrAdapter"/>); further: <c>prototype_count</c>, <c>mask.channels</c> ("64,64"), <c>pointer.head_size</c>
 /// and the backbone tables <c>backbone.stage_*</c> (comma lists, see <see cref="HgNetV2Options"/>). Weights: the RT-DETR names for the encoder, decoder and heads, with
 /// <c>enc_box_head</c> and <c>enc_score_head</c> also the decoder's refinement and class heads; <c>backbone.*</c> per <see cref="HgNetV2Backbone"/>;
-/// <c>mask_head.scale.{s}.{k}</c>, <c>mask_head.out</c>, <c>mask_lateral</c>, <c>mask_out.base</c>, <c>mask_out.proj</c> (convolutions with folded norms, the last with
+/// <c>mask_head.scale.{s}.{k}</c>, <c>mask_head.out</c>, <c>mask_lateral</c>, <c>mask_out.base</c>, <c>mask_out.proj</c> (convolutions with batch norms, the last with
 /// a plain bias); <c>decoder_norm</c>, <c>mask_query.{0,1,2}</c>, <c>decoder.order_head.{i}</c>, <c>decoder.global_pointer</c>.
 /// </remarks>
 internal sealed class PpDocLayoutAdapter : IModelAdapter

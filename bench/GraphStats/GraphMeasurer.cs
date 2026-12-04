@@ -9,7 +9,7 @@ using Sharplight.Runtime;
 namespace Sharplight.Bench.GraphStats;
 
 /// <summary>Imports a model with the graph optimizer off and on and measures each graph set: nodes by op, compiled CPU steps.</summary>
-internal sealed partial class GraphMeasurer(ModelLoader loader, IComputeDevice cpu, int batch, double maxCompileWeightGb)
+internal sealed partial class GraphMeasurer(ModelLoader loader, IComputeDevice cpu, int batch, double maxCompileWeightGb, int timedRuns = 0)
 {
     private static readonly PropertyInfo? s_ops = typeof(CpuProvider).Assembly.GetType("Sharplight.Cpu.CpuCompiledSegment")
         ?.GetProperty("Ops", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
@@ -43,7 +43,7 @@ internal sealed partial class GraphMeasurer(ModelLoader loader, IComputeDevice c
             }
 
             var graphs = spec.Importer == "onnx" ? [definition.Graph(OnnxGraphAdapter.MainGraph)] : definition.Graphs.Values.ToArray();
-            return Measure(graphs, definition.WeightBytes);
+            return Measure(graphs, definition.WeightBytes, time: optimize && spec.Importer == "onnx" && timedRuns > 0);
         }
         finally
         {
@@ -57,7 +57,7 @@ internal sealed partial class GraphMeasurer(ModelLoader loader, IComputeDevice c
         }
     }
 
-    private PhaseStats Measure(ComputeGraph[] graphs, long weightBytes)
+    private PhaseStats Measure(ComputeGraph[] graphs, long weightBytes, bool time)
     {
         var stats = new PhaseStats { Graphs = graphs.Length };
         foreach (var node in graphs.SelectMany(g => g.Nodes))
@@ -82,12 +82,14 @@ internal sealed partial class GraphMeasurer(ModelLoader loader, IComputeDevice c
         {
             int kernels = 0;
             int segments = 0;
+            double milliseconds = 0;
             foreach (var graph in graphs)
             {
+                var bounds = Bounds(graph);
                 using var compiled = CompiledModel.Compile(graph, new PlacementOptions
                 {
                     Devices = [new DeviceSlot { Device = cpu }],
-                    Compile = new CompileOptions { SymbolBounds = Bounds(graph), WeightWarmup = false },
+                    Compile = new CompileOptions { SymbolBounds = bounds, WeightWarmup = false },
                     DeviceReserveBytes = 128L << 20,
                 });
                 foreach (var segment in compiled.Segments)
@@ -101,10 +103,16 @@ internal sealed partial class GraphMeasurer(ModelLoader loader, IComputeDevice c
                         stats.KernelKinds[kind] = stats.KernelKinds.GetValueOrDefault(kind) + 1;
                     }
                 }
+
+                if (time)
+                {
+                    milliseconds += Time(compiled, graph, bounds);
+                }
             }
 
             stats.Kernels = kernels;
             stats.Segments = segments;
+            stats.CpuMs = time ? milliseconds : null;
         }
         catch (Exception e)
         {
@@ -113,6 +121,54 @@ internal sealed partial class GraphMeasurer(ModelLoader loader, IComputeDevice c
         }
 
         return stats;
+    }
+
+    /// <summary>
+    /// Median milliseconds of one run of <paramref name="compiled"/> over the <c>--time</c> runs after two warm-up runs, with every
+    /// symbol at its bound, float inputs random in [-1, 1) and integer inputs 1 (valid token ids, attention masks that keep every key).
+    /// </summary>
+    private double Time(CompiledModel compiled, ComputeGraph graph, Dictionary<string, long> bounds)
+    {
+        var parameters = new RunParameters();
+        foreach (var (symbol, value) in bounds)
+        {
+            parameters.Symbols[symbol] = value;
+        }
+
+        var random = new Random(1527);
+        foreach (var input in graph.Inputs.Where(v => v.Kind == ValueKind.Input))
+        {
+            long elements = input.Shape.Elements(parameters.Symbols);
+            var bytes = new byte[input.Type.ByteSize(elements)];
+            if (input.Type == Tensors.DataType.F32)
+            {
+                var floats = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(bytes.AsSpan());
+                for (int i = 0; i < floats.Length; i++)
+                {
+                    floats[i] = (float)((random.NextDouble() * 2) - 1);
+                }
+            }
+            else if (input.Type == Tensors.DataType.I32)
+            {
+                System.Runtime.InteropServices.MemoryMarshal.Cast<byte, int>(bytes.AsSpan()).Fill(1);
+            }
+
+            compiled.SetInput(input, bytes);
+        }
+
+        var times = new double[timedRuns];
+        for (int run = -2; run < timedRuns; run++)
+        {
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            compiled.Run(parameters);
+            if (run >= 0)
+            {
+                times[run] = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            }
+        }
+
+        Array.Sort(times);
+        return times[timedRuns / 2];
     }
 
     /// <summary>Batch for the ONNX batch symbol, a small value for any other symbol the options do not bound.</summary>

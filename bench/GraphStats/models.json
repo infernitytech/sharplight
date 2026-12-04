@@ -1371,6 +1371,51 @@
    "importer": "onnx",
    "group": "local",
    "fixBatch": true
+  },
+  {
+   "name": "resnet18-hf",
+   "path": "onnx/resnet-18-hf/model.onnx",
+   "importer": "onnx",
+   "group": "local",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     224,
+     224
+    ]
+   }
+  },
+  {
+   "name": "segformer-b0",
+   "path": "onnx/segformer-b0/model.onnx",
+   "importer": "onnx",
+   "group": "local",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     512,
+     512
+    ]
+   }
+  },
+  {
+   "name": "siglip-base-vision",
+   "path": "onnx/siglip-base-vision/model.onnx",
+   "importer": "onnx",
+   "group": "local",
+   "fixBatch": true,
+   "shapes": {
+    "pixel_values": [
+     -1,
+     3,
+     224,
+     224
+    ]
+   }
   }
  ]
 }
