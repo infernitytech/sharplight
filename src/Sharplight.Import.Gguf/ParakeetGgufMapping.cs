@@ -15,6 +15,9 @@ namespace Sharplight.Import.Gguf;
 /// <c>handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf</c>: <c>chunked_limited</c> attention, causal convolutions with a layer norm, no feature
 /// normalization) get the streaming encoder keys a Hugging Face <c>nemotron3_5_asr</c> checkpoint imports to, and their language prompt
 /// (<c>stt.parakeet.prompt.*</c>, <c>prompt.mlp.*</c>) the prompt projector, its first layer split into the columns over the encoder rows and over the one-hot.
+/// Files of models trained for buffered streaming (Parakeet Unified:
+/// <c>encoder.att_context_style</c> <c>chunked_limited_with_rc</c> with the <c>encoder.att_chunk_{left,chunk,right}_choices</c> menus) carry the menus as
+/// <c>encoder.attention.window.{left,chunk,right}</c>; offline they run with full attention, as transcribe.cpp runs them.
 /// </summary>
 internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping, IGgufSplitMapping
 {
@@ -66,6 +69,18 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping, IG
         result[a + "decoder.layer_count"] = Int(g, Parakeet + "predictor.n_layers", 1);
         result[a + "decoder.max_symbols_per_step"] = Int(g, Parakeet + "tdt.max_symbols", 10);
         result[a + "joint.activation"] = Text(g, Parakeet + "joint.activation", "relu");
+        // Parakeet Unified: trained with chunk-limited attention with right context (NeMo's chunked_limited_with_rc) for buffered streaming; offline it
+        // runs with full attention (transcribe.cpp and NeMo alike), so only the menus of left context, chunk and right context rows are carried.
+        if (Text(g, Parakeet + "encoder.att_context_style", "regular") == "chunked_limited_with_rc"
+            && Menu(g, Parakeet + "encoder.att_chunk_left_choices") is { Length: > 0 } left
+            && Menu(g, Parakeet + "encoder.att_chunk_chunk_choices") is { Length: > 0 } chunk
+            && Menu(g, Parakeet + "encoder.att_chunk_right_choices") is { Length: > 0 } right)
+        {
+            result[a + "encoder.attention.window.left"] = left;
+            result[a + "encoder.attention.window.chunk"] = chunk;
+            result[a + "encoder.attention.window.right"] = right;
+        }
+
         if (head == "tdt" && g.All.TryGetValue(Parakeet + "tdt.durations", out var durations) && durations is Array array)
         {
             result[a + "decoder.durations"] = array.Cast<object>().Select(d => Convert.ToInt64(d, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
@@ -406,6 +421,12 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping, IG
 
     private static int Int(GgufMetadataView g, string key, int fallback)
         => g.All.TryGetValue(key, out var value) ? Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture) : fallback;
+
+    // A non-negative integer array, or null when the key is missing.
+    private static long[]? Menu(GgufMetadataView g, string key)
+        => g.All.TryGetValue(key, out var value) && value is Array array
+            ? array.Cast<object>().Select(v => Convert.ToInt64(v, System.Globalization.CultureInfo.InvariantCulture)).Where(v => v >= 0).ToArray()
+            : null;
 
     private static string Text(GgufMetadataView g, string key, string fallback) => g.All.TryGetValue(key, out var value) && value is string text ? text : fallback;
 

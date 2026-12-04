@@ -1,5 +1,7 @@
 {
   "entries": [
+    "qwen3-0.6b",
+    "qwen3-1.7b",
     "gemma4-e2b",
     "gemma4-e4b:q4-k-m",
     "gemma4-e4b:q6-k",
@@ -14,11 +16,15 @@
   "channel": "stable",
   "unlist": [],
   "promote": [
+    "qwen3-0.6b.q8-0",
+    "qwen3-0.6b.q4-k-m",
+    "qwen3-1.7b.q8-0",
+    "qwen3-1.7b.q4-k-m",
     "gemma4-e2b.q4-k-m",
     "gemma4-e2b.q6-k",
     "gemma4-e2b.q8-0",
     "gemma4-e4b.q4-k-m"
   ],
   "validityDays": 30,
-  "reason": "#1375: Gemma 4 12B / 26B-A4B / 31B, Qwen3.8 27B, Qwen3.6 35B-A3B quality check: the Q4_K_M / Q6_K / Q8_0 variants Sharplight quantizes match llama.cpp b12948's weights of the same mix (KL / PPL on wikitext-2, the Gemma models with the text as a chat reply; docs/benchmarks/1375.md) and carry a verified note; the BF16 sources of gemma-4-26b-a4b-it, gemma-4-31b-it, qwen3.8-27b and qwen3.6-35b-a3b are verified against transformers. Whole models: #1363's large pass has not published them (queued for the self-hosted runner, #1406), so their first versions come from here, or manifest-only PATCH versions if that pass runs first. Keeps #1374's entries and stable promotions (Gemma 4 E2B / E4B), whose pending run this one replaces in the workflow's concurrency group."
+  "reason": "#1459: a small chat model for CPU-only and small-GPU machines. The feed of #1363 lists no chat model below Ministral 3 3B Q4_K_M (~4.3 GB with a 4,096-token context), above Studio's 3 GiB CPU starter cap, so a fresh Studio without a usable GPU recommended no chat model. Qwen3 0.6B and 1.7B (Q8_0, Q4_K_M), quantized by Sharplight from Qwen's BF16 checkpoints, quality-checked against BF16 and llama.cpp b12948 (docs/benchmarks/1459.md). Their sources are 1.5 / 4.1 GB, so they publish in the small (GitHub-hosted) pass and do not wait for the self-hosted runner (#1406). Keeps #1375's entries and stable promotions (Gemma 4 E2B / E4B / 12B / 26B-A4B / 31B, Qwen3.8 27B, Qwen3.6 35B-A3B; large pass), whose pending run this one replaces in the workflow's concurrency group."
 }

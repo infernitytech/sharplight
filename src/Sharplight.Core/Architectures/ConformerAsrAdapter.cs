@@ -23,7 +23,10 @@ namespace Sharplight.Architectures;
 /// Streaming models (Nemotron ASR streaming, <see cref="ConformerEncoder"/>'s causal keys) also have <c>encoder.attention.left_context</c> and
 /// <c>encoder.attention.lookahead</c> (rows; the attention chunks are <c>lookahead + 1</c> rows, each row sees its chunk and the chunks of the left context; transducers
 /// with such an encoder also get <see cref="WellKnown.EncodeStreamGraph"/>, the cache-aware streaming form of the encoder and its head, see
-/// <c>ConformerEncoder.BuildStream</c>) and
+/// <c>ConformerEncoder.BuildStream</c>). Models trained with limited attention context for buffered streaming (Parakeet Unified, NeMo's
+/// <c>chunked_limited_with_rc</c>) have the menus <c>encoder.attention.window.left</c>, <c>.chunk</c> and <c>.right</c> (long[], rows: the left context, chunk and
+/// right context sizes they were trained with); their transducers also get <see cref="WellKnown.EncodeWindowGraph"/> (the offline encoder with a
+/// <see cref="InputRole.RowSpans"/> input), while the offline <see cref="WellKnown.EncodeGraph"/> keeps full attention. Then
 /// an optional language prompt: <c>prompt.count</c> (one-hot size), <c>prompt.default_id</c>, <c>prompt.dictionary</c> ("name=index" pairs separated by commas),
 /// <c>prompt.mix</c> (default false; true: a tag such as "ru-en" whose parts are all in the dictionary averages their slots; GigaAM's Zapformer takes the prompt itself) with
 /// the weights <c>prompt.linear_1.hidden.weight</c> [P, H] with <c>.bias</c>, <c>prompt.linear_1.prompt.weight</c> [P, count] and <c>prompt.linear_2.weight</c> [H, P] with
@@ -75,6 +78,18 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
         {
             graphs[WellKnown.EncodeStreamGraph] = BuildEncodeStream();
         }
+
+        // Buffered streaming (Parakeet Unified): the offline encoder over a sliding window with the attention limits the model was trained with.
+        long[] windowLeft = src.Arch("encoder.attention.window.left", Array.Empty<long>());
+        long[] windowChunk = src.Arch("encoder.attention.window.chunk", Array.Empty<long>());
+        long[] windowRight = src.Arch("encoder.attention.window.right", Array.Empty<long>());
+        var windowed = transducer && streaming is null && windowLeft.Length > 0 && windowChunk.Length > 0 && windowRight.Length > 0
+            && encoder is ConformerEncoder windowEncoder ? windowEncoder : null;
+        if (windowed is not null)
+        {
+            graphs[WellKnown.EncodeWindowGraph] = BuildEncodeWindow();
+        }
+
         if (transducer)
         {
             graphs[WellKnown.TransducerPredictGraph] = BuildPredict();
@@ -104,6 +119,13 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
             encoderConfig["leftContext"] = src.Arch("encoder.attention.left_context", 0);
         }
 
+        if (windowed is not null)
+        {
+            encoderConfig["windowLeft"] = windowLeft;
+            encoderConfig["windowChunk"] = windowChunk;
+            encoderConfig["windowRight"] = windowRight;
+        }
+
         if (streaming is not null)
         {
             encoderConfig["streamLayers"] = streaming.LayerCount;
@@ -122,7 +144,9 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
         {
             Role = ModelComponentRoles.Encoder,
             Config = SpeechRecognitionDescription.JsonConfig(encoderConfig),
-            Graphs = streaming is not null ? [WellKnown.EncodeGraph, WellKnown.EncodeStreamGraph] : [WellKnown.EncodeGraph],
+            Graphs = streaming is not null ? [WellKnown.EncodeGraph, WellKnown.EncodeStreamGraph]
+                : windowed is not null ? [WellKnown.EncodeGraph, WellKnown.EncodeWindowGraph]
+                : [WellKnown.EncodeGraph],
             WeightPrefixes = ["encoder.", "ctc.", "joint.encoder.", "prompt."],
             SymbolBounds = new Dictionary<string, long>(StringComparer.Ordinal) { [WellKnown.AudioFrameSymbol] = maxFrames },
         };
@@ -167,6 +191,14 @@ internal sealed class ConformerAsrAdapter : IModelAdapter
         {
             var b = new GraphBuilder(WellKnown.EncodeStreamGraph, Lookup);
             Head(b, streaming!.BuildStream(b, streamCacheRows));
+            return b.Build();
+        }
+
+        // The offline encoder with a row-spans input (Parakeet Unified's buffered streaming), same head.
+        ComputeGraph BuildEncodeWindow()
+        {
+            var b = new GraphBuilder(WellKnown.EncodeWindowGraph, Lookup);
+            Head(b, windowed!.Build(b, limited: true));
             return b.Build();
         }
 
