@@ -158,7 +158,8 @@ internal sealed class Zaya1GgufMapping : IGgufArchitectureMapping, IGgufSplitMap
         int eb = w.Type.ElementSize;
         return WeightInfo.Derived(w.Name, w.Type, new Shape(groups, outputs, taps * inputs), () =>
         {
-            var src = w.ReadAll();
+            using var pooled = w.ReadPooled();
+            ReadOnlySpan<byte> src = pooled.Span;
             var dst = new byte[src.Length];
             int rowBytes = checked((int)(inputs * eb));
             for (long k = 0; k < taps; k++)
@@ -169,7 +170,7 @@ internal sealed class Zaya1GgufMapping : IGgufArchitectureMapping, IGgufSplitMap
                     {
                         long from = ((k * groups + gr) * outputs + o) * inputs;
                         long to = (gr * outputs + o) * taps * inputs + k * inputs;
-                        Buffer.BlockCopy(src, checked((int)(from * eb)), dst, checked((int)(to * eb)), rowBytes);
+                        src.Slice(checked((int)(from * eb)), rowBytes).CopyTo(dst.AsSpan(checked((int)(to * eb)), rowBytes));
                     }
                 }
             }

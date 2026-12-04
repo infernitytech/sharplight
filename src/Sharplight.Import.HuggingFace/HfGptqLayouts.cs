@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Sharplight.Import.Safetensors;
+using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -19,14 +20,14 @@ internal static unsafe class HfGptqLayouts
     /// <exception cref="NotSupportedException">The bit width is not 2, 3, 4 or 8.</exception>
     public static List<HfIntegerLayout> Find(JsonElement settings, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HashSet<string> consumed)
     {
-        int bits = HfPackedBits.Int(settings, "bits", 4);
+        int bits = settings.Int("bits", 4);
         if (bits is not (2 or 3 or 4 or 8))
         {
             throw new NotSupportedException($"GPTQ with {bits}-bit codes is not supported (2, 3, 4 or 8).");
         }
 
-        int groupSize = HfPackedBits.Int(settings, "group_size", 128);
-        string format = HfPackedBits.String(settings, "checkpoint_format") ?? "gptq";
+        int groupSize = settings.Int("group_size", 128);
+        string format = settings.StringOrNull("checkpoint_format") ?? "gptq";
         if (format is not ("gptq" or "gptq_v2"))
         {
             throw new NotSupportedException($"GPTQ checkpoint format '{format}' is not supported (gptq, gptq_v2).");

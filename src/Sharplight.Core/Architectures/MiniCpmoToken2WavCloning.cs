@@ -63,7 +63,8 @@ internal sealed class MiniCpmoToken2WavCloning : IDisposable
     {
         ArgumentNullException.ThrowIfNull(recording);
         var encoders = _encoders ??= new S3SpeechEncoders(_model);
-        var mono = recording.ToMono().Samples;
+        using var monoAudio = recording.ToMono();
+        var mono = monoAudio.Samples;
         var ref16 = Resample16(recording);
 
         var tokens = encoders.SpeechTokens(ref16, maxTokens: null, cancellationToken);
@@ -177,7 +178,8 @@ internal sealed class MiniCpmoToken2WavCloning : IDisposable
     // Mixed down and resampled to 16 kHz, at most the tokenizer's 30 s window.
     private static float[] Resample16(AudioBuffer audio)
     {
-        var ref16 = AudioResampler.Resample(audio.ToMono().Samples.Span, 1, audio.SampleRate, 16000);
+        using var mono = audio.ToMono();
+        var ref16 = AudioResampler.Resample(mono.Samples.Span, 1, audio.SampleRate, 16000);
         if (ref16.Length > MiniCpmoToken2WavAdapter.MaxPromptSeconds * 16000)
         {
             throw new ArgumentException($"At most {MiniCpmoToken2WavAdapter.MaxPromptSeconds} s of audio are tokenized at once.", nameof(audio));

@@ -33,7 +33,7 @@ public static class NativeAudioServiceCollectionExtensions
                 services.TryAddSingleton<NativeAudioRegistration>();
                 services.RemoveAll<IAudioFileDecoder>();
                 services.RemoveAll<IAudioFileEncoder>();
-                services.TryAddSingleton<IAudioFileDecoder>(provider => NativeAvailable(provider) ? new NativeAudioFileDecoder() : new WavAudioFileDecoder());
+                services.TryAddSingleton<IAudioFileDecoder>(provider => NativeAvailable(provider) ? new NativeAudioFileDecoder(provider.GetService<BufferPool>()) : new WavAudioFileDecoder(provider.GetService<BufferPool>()));
                 services.TryAddSingleton<IAudioFileEncoder>(provider => NativeAvailable(provider)
                     ? new NativeAudioFileEncoder(provider.GetService<BufferPool>())
                     : new WavAudioFileEncoder(provider.GetService<BufferPool>()));

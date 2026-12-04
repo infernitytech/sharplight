@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -26,11 +27,10 @@ internal static partial class HfTokenizerTranslator
         using var vocabDocument = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(dir, SlowVocabularyFile)));
         var vocab = vocabDocument.RootElement;
         var tokenizerConfig = ReadTokenizerConfig(dir);
-        bool addPrefixSpace = tokenizerConfig is { } c1 && c1.TryGetProperty("add_prefix_space", out var aps) && aps.ValueKind == JsonValueKind.True;
-        bool addBos = tokenizerConfig is { } c2 && c2.TryGetProperty("add_bos_token", out var ab) && ab.ValueKind == JsonValueKind.True;
+        bool addPrefixSpace = tokenizerConfig?.IsTrue("add_prefix_space") ?? false;
+        bool addBos = tokenizerConfig?.IsTrue("add_bos_token") ?? false;
         // transformers' Qwen2Converter: NFC, the Qwen2 split before the byte-level step, every added token of tokenizer_config.json.
-        bool qwen2 = tokenizerConfig is { } c3 && c3.TryGetProperty("tokenizer_class", out var tc) && tc.ValueKind == JsonValueKind.String
-            && tc.GetString() is "Qwen2Tokenizer" or "Qwen2TokenizerFast";
+        bool qwen2 = tokenizerConfig?.StringOrNull("tokenizer_class") is "Qwen2Tokenizer" or "Qwen2TokenizerFast";
 
         using var stream = new MemoryStream();
         using (var w = new Utf8JsonWriter(stream))
@@ -82,11 +82,11 @@ internal static partial class HfTokenizerTranslator
                     w.WriteStartObject();
                     w.WriteNumber("id", int.Parse(entry.Name, System.Globalization.CultureInfo.InvariantCulture));
                     w.WriteString("content", content);
-                    w.WriteBoolean("single_word", Flag(entry.Value, "single_word"));
-                    w.WriteBoolean("lstrip", Flag(entry.Value, "lstrip"));
-                    w.WriteBoolean("rstrip", Flag(entry.Value, "rstrip"));
-                    w.WriteBoolean("normalized", Flag(entry.Value, "normalized"));
-                    w.WriteBoolean("special", Flag(entry.Value, "special"));
+                    w.WriteBoolean("single_word", entry.Value.IsTrue("single_word"));
+                    w.WriteBoolean("lstrip", entry.Value.IsTrue("lstrip"));
+                    w.WriteBoolean("rstrip", entry.Value.IsTrue("rstrip"));
+                    w.WriteBoolean("normalized", entry.Value.IsTrue("normalized"));
+                    w.WriteBoolean("special", entry.Value.IsTrue("special"));
                     w.WriteEndObject();
                 }
             }
@@ -192,9 +192,6 @@ internal static partial class HfTokenizerTranslator
 
     /// <summary>The pre-tokenization regex of Qwen2's tokenizer (transformers' <c>Qwen2Converter</c>).</summary>
     private const string Qwen2Split = @"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
-
-    /// <summary>A boolean property of an added-token entry (false when absent).</summary>
-    private static bool Flag(JsonElement entry, string name) => entry.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
 
     /// <summary>The text of a special token in tokenizer_config.json (a string or an AddedToken object), or null.</summary>
     private static string? SpecialTokenContent(JsonElement? tokenizerConfig, string key)

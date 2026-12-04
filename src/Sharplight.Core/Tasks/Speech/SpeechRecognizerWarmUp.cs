@@ -33,7 +33,9 @@ internal static class SpeechRecognizerWarmUp
     {
         ArgumentNullException.ThrowIfNull(recognizer);
         int rate = recognizer.SampleRate;
-        var silence = new AudioBuffer(new float[(int)(rate * Duration.TotalSeconds)], rate, 1);
+        var samples = AudioBuffer.RentSamples(BufferPool.Shared, (int)(rate * Duration.TotalSeconds));
+        samples.Span.Clear();
+        using var silence = new AudioBuffer(samples, rate, 1);
         await recognizer.TranscribeAsync(silence, Options(recognizer), cancellationToken).ConfigureAwait(false);
     }
 }

@@ -61,13 +61,10 @@ internal sealed partial class DecoderHfMapping : IHfArchitectureMapping
             ropeParameters = fullAttention;
         }
 
-        string type = StringProperty(ropeParameters, "rope_type") ?? StringProperty(ropeParameters, "type") ?? "default";
+        string type = ropeParameters.StringOrNull("rope_type") ?? ropeParameters.StringOrNull("type") ?? "default";
         // "mrope" (older Qwen2-VL configs) only carries the M-RoPE sections, no frequency scaling.
         return type is "default" or "mrope" ? null : new Scaling(type, ropeParameters);
     }
-
-    private static string? StringProperty(JsonElement element, string key)
-        => element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     internal static int RopeDim(HfConfig c, int headDim)
         => (int)(headDim * (c.RopeDouble("partial_rotary_factor", "partial_rotary_factor") ?? 1.0));
@@ -447,9 +444,9 @@ internal sealed partial class DecoderHfMapping : IHfArchitectureMapping
             return null;
         }
 
-        return name.StartsWith("language_model.model.", StringComparison.Ordinal) ? "model." + name["language_model.model.".Length..]
-            : name.StartsWith("model.language_model.", StringComparison.Ordinal) ? "model." + name["model.language_model.".Length..]
-            : name.StartsWith("language_model.", StringComparison.Ordinal) ? name["language_model.".Length..]
+        return HfNames.TryStripPrefix(name, "language_model.model.", out string rest) ? "model." + rest
+            : HfNames.TryStripPrefix(name, "model.language_model.", out rest) ? "model." + rest
+            : HfNames.TryStripPrefix(name, "language_model.", out rest) ? rest
             : name;
     }
 
@@ -469,9 +466,9 @@ internal sealed partial class DecoderHfMapping : IHfArchitectureMapping
             case "model.per_layer_projection_norm.weight" when context.Extended:
                 collector.Add(WeightTransforms.Plain(w, "per_layer.projection_norm.weight"));
                 return true;
-            case var altup when context.Extended && altup.StartsWith("model.altup_", StringComparison.Ordinal):
+            case var altup when context.Extended && HfNames.TryStripPrefix(altup, "model.altup_", out string altupName):
                 // Gemma 3n: model.altup_projections.{i} / model.altup_unembed_projections.{i}.
-                collector.Add(WeightTransforms.Plain(w, "altup." + altup["model.altup_".Length..]));
+                collector.Add(WeightTransforms.Plain(w, "altup." + altupName));
                 return true;
             case "model.norm.weight":
                 collector.Add(c.ModelType == "muse_glimmer" ? WeightTransforms.Plain(w, "output_norm.weight") : context.Norm(w, "output_norm.weight"));

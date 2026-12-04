@@ -9,7 +9,7 @@ namespace Sharplight.Architectures;
 
 /// <summary>
 /// ResNet image classifiers (canonical arch <c>resnet</c>: ResNet-18 to 200 and wide ResNets as published in timm): the stem, four stages of basic or bottleneck blocks
-/// (<see cref="ResNetBackbone"/>, batch norms folded into the convolutions), global average pooling and a linear classifier. Builds <see cref="WellKnown.ImageEncodeGraph"/>
+/// (<see cref="ResNetBackbone"/>, batch norms on the convolutions), global average pooling and a linear classifier. Builds <see cref="WellKnown.ImageEncodeGraph"/>
 /// over the processed image as one row of <c>3 · size²</c> channel-major values (the <c>patches</c> input of the image clients with a patch as large as the image) and
 /// describes the model as <see cref="ModelKinds.ImageClassification"/>.
 /// </summary>

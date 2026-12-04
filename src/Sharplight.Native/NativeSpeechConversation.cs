@@ -64,6 +64,7 @@ internal sealed class NativeSpeechConversation
         {
             await foreach (var update in client.RespondStreamingAsync(_input.Reader.ReadAllAsync(_stop.Token), options, _stop.Token).ConfigureAwait(false))
             {
+                using var owned = update;
                 Send(update);
 
                 // sharplight_cancellation_cancel() reaches the linked _stop on another thread: nothing after the host's cancel returned.

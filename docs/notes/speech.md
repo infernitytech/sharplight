@@ -3,6 +3,11 @@
 Agent notes moved from CLAUDE.md (#1065). Speech recognition (Whisper, Canary, GigaAM, frame recognizers, live transcription), TTS (Pocket TTS, Qwen3-TTS, Kyutai), speech-to-speech (Moshi), spoken chat answers, audio models beyond speech. Coverage: docs/model-support.md sections 12, 13, 16, 40, 45.
 Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
+- Audio buffers (#1513, docs/api/buffers/speech-audio.md): engine audio is a pooled `AudioBuffer` owner. In engine code rent results from
+  `_model.BufferPool` (`AudioBuffer.RentSamples` / `CopyOf`), give each streamed piece its own buffer (never reuse it after yielding),
+  `using` the results of `ConvertTo` / `ToMono` / `Resample` (always a new object; a non-owning view when nothing changed) once nothing reads
+  them, and never dispose an `AudioBuffer` a caller passed in (recordings, voice references, live chunks). Live transcription pieces travel as
+  `PooledBuffer<float>` (`LiveTranscription.Read` / `ReceiveAsync`, appended as spans).
 - Request languages (#1462): every `ISpeechRecognizer` resolves `SpeechRecognitionOptions.Language` at its entry points with
   `SpeechLanguages.ResolveFor` (BCP-47 / names → the model's own code via `TryMatch`; models with `CanDetectLanguage` false and several
   `SupportedLanguages` throw without one — `SpeechKeys.DefaultLanguage` now only marks "cannot detect" and is never prompted silently). A new

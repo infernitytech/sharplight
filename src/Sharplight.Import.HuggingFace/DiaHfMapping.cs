@@ -111,9 +111,9 @@ internal sealed class DiaHfMapping : IHfArchitectureMapping
             using var g = JsonDocument.Parse(File.ReadAllText(generation));
             foreach (var (key, name) in new[] { ("guidance_scale", "guidance_scale"), ("temperature", "temperature"), ("top_k", "top_k"), ("top_p", "top_p") })
             {
-                if (g.RootElement.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number)
+                if (g.RootElement.DoubleOrNull(key) is { } v)
                 {
-                    md[a + "sampling." + name] = (float)v.GetDouble();
+                    md[a + "sampling." + name] = (float)v;
                 }
             }
         }

@@ -22,6 +22,7 @@ public interface IAudioSeparator : ITaskClient
     /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
     /// <param name="progress">Receives the fraction done after every segment, or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Stops separation between segments.</param>
+    /// <returns>The stems; each owns pooled audio, the caller disposes every stem.</returns>
     public Task<IReadOnlyList<SeparatedStem>> SeparateAsync(AudioBuffer mixture, AudioSeparationOptions? options = null, IProgress<double>? progress = null,
         CancellationToken cancellationToken = default);
 }

@@ -31,7 +31,7 @@ public class NGramConvPrecisionTests
             foreach (string name in convs)
             {
                 var conv = source.Weights[name];
-                float[] values = [.. System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(conv.ReadAll())];
+                float[] values = [.. System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(conv.ReadArray())];
                 byte[] halves = new byte[values.Length * 2];
                 var asFloats = new float[values.Length];
                 for (int i = 0; i < values.Length; i++)
@@ -51,7 +51,7 @@ public class NGramConvPrecisionTests
             Assert.Equal(convs.Count, dense.Count);
             foreach (string name in dense)
             {
-                Assert.Equal(expected.Weights[name].ReadAll(), actual.Weights[name].ReadAll());
+                Assert.Equal(expected.Weights[name].ReadArray(), actual.Weights[name].ReadArray());
             }
         }
         finally

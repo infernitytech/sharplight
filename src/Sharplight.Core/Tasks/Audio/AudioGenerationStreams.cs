@@ -33,7 +33,12 @@ internal static class AudioGenerationStreams
         AudioGenerationResult? result = null;
         await foreach (var update in updates.ConfigureAwait(false))
         {
-            result = update.Result ?? result;
+            update.Preview?.Dispose();
+            if (update.Result is not null)
+            {
+                result?.Dispose();
+                result = update.Result;
+            }
         }
 
         return result ?? throw new InvalidOperationException("The generation ended without a result.");

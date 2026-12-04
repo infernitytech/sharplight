@@ -119,7 +119,7 @@ internal static unsafe class NativeGeneration
     });
 
     /// <summary>Generates a 3D object; the client's progress (any thread) reaches the host on the calling thread.</summary>
-    public static nint Mesh(IMeshGenerator generator, MeshGenerationRequest request, MeshGenerationOptions options, bool glb,
+    public static nint Mesh(IMeshGenerator generator, MeshGenerationRequest request, MeshGenerationOptions options, bool glb, NativeOutput output,
         GenerationProgressSink progress, long started, CancellationToken cancellationToken) => Exclusive(generator, cancellationToken, () =>
     {
         MeshGenerationResult result;
@@ -135,7 +135,7 @@ internal static unsafe class NativeGeneration
         }
 
         using var owned = result;
-        return (nint)NativeGenerationResults.Mesh(owned.Mesh, owned.Seed, glb, Stopwatch.GetElapsedTime(started));
+        return (nint)NativeGenerationResults.Mesh(owned.Mesh, owned.Seed, glb, Stopwatch.GetElapsedTime(started), output);
     });
 
     /// <summary>Enumerates <paramref name="updates"/> on the calling thread; <paramref name="take"/> reports each and returns its result, if any.</summary>

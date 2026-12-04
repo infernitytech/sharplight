@@ -79,34 +79,34 @@ public sealed class Qwen25OmniToken2WavImporter(HuggingFaceImportOptions? option
         }
 
         string a = Architecture + ".";
-        int hidden = Int(dit, "hidden_size", Int(dit, "dim", 1024));
-        int heads = Int(dit, "num_attention_heads", Int(dit, "heads", 16));
+        int hidden = dit.Int("hidden_size", dit.Int("dim", 1024));
+        int heads = dit.Int("num_attention_heads", dit.Int("heads", 16));
         var md = new Dictionary<string, object>(StringComparer.Ordinal)
         {
             [CanonicalKeys.Architecture] = Architecture,
             [CanonicalKeys.Name] = new DirectoryInfo(dir).Name + " token2wav",
             [CanonicalKeys.SourceArchitecture] = "qwen2_5_omni",
             [a + "dit.hidden_size"] = hidden,
-            [a + "dit.layers"] = Int(dit, "num_hidden_layers", Int(dit, "depth", 22)),
+            [a + "dit.layers"] = dit.Int("num_hidden_layers", dit.Int("depth", 22)),
             [a + "dit.heads"] = heads,
-            [a + "dit.head_dim"] = Int(dit, "head_dim", hidden / heads),
-            [a + "dit.ff_mult"] = Int(dit, "ff_mult", 2),
-            [a + "dit.block_size"] = Int(dit, "block_size", 24),
+            [a + "dit.head_dim"] = dit.Int("head_dim", hidden / heads),
+            [a + "dit.ff_mult"] = dit.Int("ff_mult", 2),
+            [a + "dit.block_size"] = dit.Int("block_size", 24),
             [a + "dit.look_ahead_layers"] = Ints(dit, "look_ahead_layers", [10]),
             [a + "dit.look_backward_layers"] = Ints(dit, "look_backward_layers", [0, 20]),
-            [a + "dit.repeats"] = Int(dit, "repeats", 2),
-            [a + "dit.mel_dim"] = Int(dit, "mel_dim", 80),
+            [a + "dit.repeats"] = dit.Int("repeats", 2),
+            [a + "dit.mel_dim"] = dit.Int("mel_dim", 80),
             [a + "dit.rope_theta"] = RopeTheta(dit),
-            [a + "dit.max_frames"] = Int(dit, "max_position_embeddings", 32768),
-            [a + "speaker.embedding"] = Int(dit, "enc_dim", 128),
+            [a + "dit.max_frames"] = dit.Int("max_position_embeddings", 32768),
+            [a + "speaker.embedding"] = dit.Int("enc_dim", 128),
             [a + "speaker.channels"] = Ints(dit, "enc_channels", [256, 256, 256, 256, 768]),
             [a + "speaker.kernels"] = Ints(dit, "enc_kernel_sizes", [5, 3, 3, 3, 1]),
             [a + "speaker.dilations"] = Ints(dit, "enc_dilations", [1, 2, 3, 4, 1]),
-            [a + "speaker.attention_channels"] = Int(dit, "enc_attention_channels", 64),
-            [a + "speaker.res2net_scale"] = Int(dit, "enc_res2net_scale", 2),
-            [a + "speaker.se_channels"] = Int(dit, "enc_se_channels", 64),
-            [a + "bigvgan.mel_dim"] = Int(big, "mel_dim", 80),
-            [a + "bigvgan.upsample_initial_channel"] = Int(big, "upsample_initial_channel", 1536),
+            [a + "speaker.attention_channels"] = dit.Int("enc_attention_channels", 64),
+            [a + "speaker.res2net_scale"] = dit.Int("enc_res2net_scale", 2),
+            [a + "speaker.se_channels"] = dit.Int("enc_se_channels", 64),
+            [a + "bigvgan.mel_dim"] = big.Int("mel_dim", 80),
+            [a + "bigvgan.upsample_initial_channel"] = big.Int("upsample_initial_channel", 1536),
             [a + "bigvgan.upsample_rates"] = Ints(big, "upsample_rates", [5, 3, 2, 2, 2, 2]),
             [a + "bigvgan.upsample_kernel_sizes"] = Ints(big, "upsample_kernel_sizes", [11, 7, 4, 4, 4, 4]),
             [a + "bigvgan.resblock_kernel_sizes"] = Ints(big, "resblock_kernel_sizes", [3, 7, 11]),
@@ -119,7 +119,7 @@ public sealed class Qwen25OmniToken2WavImporter(HuggingFaceImportOptions? option
             [a + "flow.sway"] = -1.0,
         };
 
-        var attachments = ReadSpeakers(Path.Combine(dir, SpeakersFile), Int(dit, "mel_dim", 80), torch);
+        var attachments = ReadSpeakers(Path.Combine(dir, SpeakersFile), dit.Int("mel_dim", 80), torch);
         return new ModelSource
         {
             Format = FormatName,
@@ -252,9 +252,6 @@ public sealed class Qwen25OmniToken2WavImporter(HuggingFaceImportOptions? option
 
         return [1, 3, 5, 1, 3, 5, 1, 3, 5];
     }
-
-    private static int Int(JsonElement e, string key, int fallback)
-        => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
 
     private static int[] Ints(JsonElement e, string key, int[] fallback)
         => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array

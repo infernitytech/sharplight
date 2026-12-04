@@ -591,6 +591,7 @@ internal static class OpenAiApi
         {
             if (item is ChatAudioOutput.AudioChunk chunk)
             {
+                using var audioChunk = chunk.Audio;
                 spoke = true;
                 chunks.Delta(0, null, null, new JsonObject
                 {

@@ -41,7 +41,7 @@ public sealed class HyV4CheckpointNamesTests : IDisposable
             var other = actual.Weights[name];
             Assert.Equal(weight.Shape, other.Shape);
             Assert.Equal(weight.Type, other.Type);
-            Assert.Equal(weight.ReadAll(), other.ReadAll());
+            Assert.Equal(weight.ReadArray(), other.ReadArray());
         }
     }
 }

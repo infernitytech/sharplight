@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -42,7 +43,7 @@ internal sealed record HfTorchAoConfig(string Type, int Version, JsonElement Dat
 
         // Version 1 configs produced AffineQuantizedTensor pickles.
         "Int4WeightOnlyConfig" => Version >= 2 && Packing is null or "plain" or "tile_packed_to_4d"
-            && HfPackedBits.Int(Data, "int4_tile_packed_ntile", 8) == 8,
+            && Data.Int("int4_tile_packed_ntile", 8) == 8,
         "IntxWeightOnlyConfig" or "Int8DynamicActivationIntxWeightConfig" => Version >= 2 && Packing is null or "unpacked_to_int8",
 
         // The default packing format is preshuffled, which torchao cannot save as safetensors.
@@ -59,7 +60,7 @@ internal sealed record HfTorchAoConfig(string Type, int Version, JsonElement Dat
             {
                 if (Data.ValueKind == JsonValueKind.Object && Data.TryGetProperty(key, out var value))
                 {
-                    return (value.ValueKind == JsonValueKind.String ? value.GetString() : HfPackedBits.String(value, "_data"))?.ToLowerInvariant();
+                    return (value.ValueKind == JsonValueKind.String ? value.GetString() : value.StringOrNull("_data"))?.ToLowerInvariant();
                 }
             }
 
@@ -69,7 +70,7 @@ internal sealed record HfTorchAoConfig(string Type, int Version, JsonElement Dat
 
     private static void Add(JsonElement config, List<HfTorchAoConfig> configs)
     {
-        if (HfPackedBits.String(config, "_type") is not { } type)
+        if (config.StringOrNull("_type") is not { } type)
         {
             configs.Add(new HfTorchAoConfig(config.ToString(), 2, default));
             return;
@@ -91,7 +92,7 @@ internal sealed record HfTorchAoConfig(string Type, int Version, JsonElement Dat
         }
         else
         {
-            configs.Add(new HfTorchAoConfig(type, HfPackedBits.Int(config, "_version", 2), data));
+            configs.Add(new HfTorchAoConfig(type, config.Int("_version", 2), data));
         }
     }
 }

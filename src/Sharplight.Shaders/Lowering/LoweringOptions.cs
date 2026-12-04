@@ -34,7 +34,7 @@ internal sealed record LoweringOptions
     public int ComputeUnits { get; init; }
     /// <summary>
     /// GPU cores of an Apple GPU (Metal: the IORegistry's <c>gpu-core-count</c>), 0 = unknown or another provider. Unlike
-    /// <see cref="ComputeUnits"/> it only sizes the key ranges of the few-row decode attention (<c>GraphLowerer.FewRowDecodeTargetWorkgroups</c>).
+    /// <see cref="ComputeUnits"/> it only sizes the key ranges of the decode attention (<c>GraphLowerer.WaveDecodeWorkgroups</c>).
     /// </summary>
     public int GpuCores { get; init; }
     /// <summary>

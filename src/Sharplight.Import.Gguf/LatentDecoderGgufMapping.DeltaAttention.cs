@@ -152,7 +152,8 @@ internal sealed partial class LatentDecoderGgufMapping
         long count = w.Shape.Elements();
         return WeightInfo.Derived(w.Name, DataType.F32, new Shape(count), () =>
         {
-            var values = BlockDecoder.Decode(w.Type, w.ReadAll());
+            using var pooled = w.ReadPooled();
+            var values = BlockDecoder.Decode(w.Type, pooled.Span);
             for (int i = 0; i < values.Length; i++)
             {
                 values[i] *= sign;
@@ -179,7 +180,11 @@ internal sealed partial class LatentDecoderGgufMapping
             long channels = parts.Sum(p => p.Shape.Elements() / kernel);
             yield return WeightInfo.Derived(prefix + "linear_attention.conv1d.weight", DataType.F32, new Shape(channels, kernel), () =>
             {
-                var joined = parts.SelectMany(p => BlockDecoder.Decode(p.Type, p.ReadAll())).ToArray();
+                var joined = parts.SelectMany(p =>
+                {
+                    using var pooled = p.ReadPooled();
+                    return BlockDecoder.Decode(p.Type, pooled.Span);
+                }).ToArray();
                 return MemoryMarshal.AsBytes(joined.AsSpan()).ToArray();
             });
         }

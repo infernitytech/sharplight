@@ -139,7 +139,8 @@ internal sealed class AudioLanguageSpeechRecognizer : ISpeechRecognizer
         {
             _encoder ??= await Task.Run(() => _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(false);
             _session ??= await Task.Run(() => _llm.CreateSession(WellKnown.DecodeMultimodalGraph), cancellationToken).ConfigureAwait(false);
-            var samples = audio.ConvertTo(SampleRate, 1).Samples;
+            using var mono = audio.ConvertTo(SampleRate, 1, _model.BufferPool);
+            var samples = mono.Samples;
             var features = await Task.Run(() => _features.Extract(samples.Span), cancellationToken).ConfigureAwait(false);
             int content = Math.Max((samples.Length + _features.HopLength - 1) / _features.HopLength, Math.Max(_minFrames, 1));
             for (int seek = 0; seek < content; seek += _maxFrames)

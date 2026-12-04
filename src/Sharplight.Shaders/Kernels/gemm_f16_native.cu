@@ -25,6 +25,14 @@
 // start at byte H_XRS of x (common.slang, f16_range_scale); the store multiplies each row's products by the inverse of its scale
 // (before the bias; exact: a power of two), as the unscale launch (and the Add) would.
 //
+// Y16_MIN (#1301; prompt tiles, not with DUAL or H_RES): at steps of Y16_MIN rows or more, y is stored as bf16 (rounded to nearest
+// even, after H_XRS and H_BIAS) in the first half of its bytes, element (t, c) as 16-bit word t N + c (Y_STRIDE == N; MULTI: the
+// member's width), for the fused row norm that loads it so (RowNormKernelSource.Bf16Inputs; gemm_fp8_native.cu's Y16_MIN). 0: never,
+// 1: at every step (no runtime test; the lowering sets it when no step the launch serves has fewer rows). MULTI: Y16_MIN is member 0's
+// (y), Y16_MIN_1 member 1's (y_1), Y16_MIN_2 member 2's (y_2). The quad of lanes holding a row's two 8-column fragments trades column
+// pairs, so each lane stores 4 adjacent values as one 8-byte word (a row's 32 bytes one full sector). Requires even fragment counts
+// (every configuration) and widths that are multiples of 4.
+//
 // H_KADD (prompt tiles, #1358): every MMA multiplies into zeroed registers and its 16-value sums are added to the accumulators by f32
 // adds (round to nearest), so the error no longer grows with K: against exact sums 4-7e-9 rms instead of 0.8-3.2e-7 over K = 2,048
 // to 17,408 (a whole K in one MMA accumulator), at 3-9 % of the GEMM's time on the RTX 4090 (benchmarks/1358.md). Off by default:
@@ -62,7 +70,7 @@
 // past a matrix's end are filled with zeros, and their outputs are never stored.
 //
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, H_CFG, H_DBN (H_CFG 2), DUAL, H_EPI2 (DUAL), MULTI, MULTI_O1,
-// MULTI_O2, H_BIAS, H_RES, H_XRS, H_SK, H_TMA, H_KCHUNK, H_KADD. Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
+// MULTI_O2, H_BIAS, H_RES, H_XRS, H_SK, H_TMA, H_KCHUNK, H_KADD, Y16_MIN (Y16_MIN_1, Y16_MIN_2). Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
 // x = token tiles, y = weight tiles.
 #ifndef DUAL
 #define DUAL 0
@@ -93,6 +101,22 @@
 #endif
 #ifndef H_KADD
 #define H_KADD 0
+#endif
+#ifndef Y16_MIN
+#define Y16_MIN 0
+#endif
+#ifndef Y16_MIN_1
+#define Y16_MIN_1 0
+#endif
+#ifndef Y16_MIN_2
+#define Y16_MIN_2 0
+#endif
+#define H_Y16 (Y16_MIN || Y16_MIN_1 || Y16_MIN_2)
+#if H_Y16 && (DUAL || H_RES || H_CFG == 2)
+#error "gemm_f16_native: Y16_MIN with DUAL, H_RES or the decode form"
+#endif
+#if (Y16_MIN_1 && MULTI < 2) || (Y16_MIN_2 && MULTI < 3)
+#error "gemm_f16_native: Y16_MIN_1 / Y16_MIN_2 without that member"
 #endif
 #if H_KCHUNK && H_CFG != 2
 #error "gemm_f16_native: H_KCHUNK is for the decode form"
@@ -230,6 +254,10 @@ struct HMember
     const float* bias;
 #endif
     h_u32 rows;
+#if H_Y16
+    // The member's Y16_MIN (0: f32 store).
+    h_u32 y16;
+#endif
 };
 
 static __device__ __forceinline__ void h_cp16(h_u32 dst, const void* src)
@@ -270,6 +298,16 @@ static __device__ __forceinline__ void h_mma(float* c, const h_u32* a, h_u32 b0,
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
 }
 
+#if H_Y16
+// f32 -> bf16, rounded to nearest even (PTX: NVRTC compiles this file without the fp16 headers).
+static __device__ __forceinline__ h_u32 h_f2bf(float x)
+{
+    unsigned short r;
+    asm("{ .reg .b16 t; cvt.rn.bf16.f32 t, %1; mov.b16 %0, t; }" : "=h"(r) : "f"(x));
+    return r;
+}
+#endif
+
 // Byte offset of 16-byte chunk c of row r in a stage tile of 128-byte rows (chunk c ^ (r % 8)).
 static __device__ __forceinline__ h_u32 h_swz(h_u32 r, h_u32 c)
 {
@@ -297,6 +335,9 @@ static __device__ __forceinline__ HMember h_member(const HParams& p, h_u32& n0)
 #else
     HMember m = { p.w, p.y, (h_u32)N };
 #endif
+#if H_Y16
+    m.y16 = Y16_MIN;
+#endif
 #if MULTI
     m.rows = MULTI_O1;
     if (n0 >= MULTI_O1)
@@ -310,6 +351,9 @@ static __device__ __forceinline__ HMember h_member(const HParams& p, h_u32& n0)
 #endif
         m.rows = third ? N - MULTI_O2 : MULTI_O2 - MULTI_O1;
         n0 -= third ? MULTI_O2 : MULTI_O1;
+#if H_Y16
+        m.y16 = third ? Y16_MIN_2 : Y16_MIN_1;
+#endif
 #else
         m.w = p.w_1;
         m.y = p.y_1;
@@ -318,6 +362,9 @@ static __device__ __forceinline__ HMember h_member(const HParams& p, h_u32& n0)
 #endif
         m.rows = N - MULTI_O1;
         n0 -= MULTI_O1;
+#if H_Y16
+        m.y16 = Y16_MIN_1;
+#endif
 #endif
     }
 #endif
@@ -887,6 +934,10 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 #endif
 
         const h_u32 g = lane >> 2, c4 = lane & 3;
+#if H_Y16
+        // Block-uniform: the member's threshold (1: every step, no test).
+        const bool y16 = m.y16 == 1u || (m.y16 != 0u && p.T >= m.y16);
+#endif
 #pragma unroll
         for (int i = 0; i < H_FM; i++)
         {
@@ -910,6 +961,65 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
             for (int h = 0; h < 2; h++)
             {
                 h_u32 t = t0 + wm * H_TM + i * 16 + g + h * 8;
+#if H_Y16
+                if (y16)
+                {
+                    // Every lane takes part in the quad's shuffles (rows past the batch only skip their stores): lane c4 ends up with
+                    // columns 4 c4 .. 4 c4 + 3 of fragments j, j + 1 (as gemm_fp8_native.cu's Y16_MIN store).
+                    const h_u32 tc = min(t, p.T - 1);
+                    unsigned short* yr16 = (unsigned short*)m.y + (h_u64)tc * m.rows;
+#ifdef H_XRS
+                    const h_u32 scaleWord16 = *(const h_u32*)(p.x + H_XRS + (h_u64)tc * 4);
+                    const float rowInverse16 = scaleWord16 == 0 ? 1.0f : __uint_as_float(scaleWord16);
+#endif
+                    const h_u32 s1 = (lane & ~3u) | ((c4 * 2) & 3u), s2 = s1 | 1u;
+#pragma unroll
+                    for (int j = 0; j < H_FN; j += 2)
+                    {
+                        const h_u32 nj = n0 + wn * H_TN + j * 8 + c4 * 2;
+                        float u[4] = { acc[i][j][h * 2], acc[i][j][h * 2 + 1], acc[i][j + 1][h * 2], acc[i][j + 1][h * 2 + 1] };
+#pragma unroll
+                        for (int e = 0; e < 4; e++)
+                        {
+#ifdef H_XRS
+                            u[e] *= rowInverse16;
+#endif
+#if H_BIAS
+                            u[e] += m.bias[min(nj + (e >> 1) * 8 + (e & 1), m.rows - 1)];
+#endif
+                        }
+
+                        const h_u32 a = h_f2bf(u[0]) | (h_f2bf(u[1]) << 16), b = h_f2bf(u[2]) | (h_f2bf(u[3]) << 16);
+                        const h_u32 a1 = __shfl_sync(0xffffffffu, a, s1), b1 = __shfl_sync(0xffffffffu, b, s1);
+                        const h_u32 a2 = __shfl_sync(0xffffffffu, a, s2), b2 = __shfl_sync(0xffffffffu, b, s2);
+                        const h_u32 lo = c4 < 2 ? a1 : b1, hi = c4 < 2 ? a2 : b2;
+                        const h_u32 n = n0 + wn * H_TN + j * 8 + c4 * 4;
+                        if (t >= p.T)
+                        {
+                            continue;
+                        }
+
+                        if (n + 3 < m.rows)
+                        {
+                            *(uint2*)(yr16 + n) = make_uint2(lo, hi);
+                        }
+                        else
+                        {
+                            const h_u32 v[4] = { lo & 0xffffu, lo >> 16, hi & 0xffffu, hi >> 16 };
+#pragma unroll
+                            for (int e = 0; e < 4; e++)
+                            {
+                                if (n + e < m.rows)
+                                {
+                                    yr16[n + e] = (unsigned short)v[e];
+                                }
+                            }
+                        }
+                    }
+
+                    continue;
+                }
+#endif
                 if (t >= p.T)
                 {
                     continue;

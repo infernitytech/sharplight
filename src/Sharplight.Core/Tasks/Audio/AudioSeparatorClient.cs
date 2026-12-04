@@ -64,7 +64,11 @@ internal sealed class AudioSeparatorClient : IAudioSeparator
             throw new ArgumentOutOfRangeException(nameof(options), "The overlap must be at least 0 and below 1.");
         }
 
-        return BackgroundCompute.RunAsync(_gate, () => Separate(mixture.ConvertTo(SampleRate, Channels), overlap, progress, cancellationToken), cancellationToken);
+        return BackgroundCompute.RunAsync(_gate, () =>
+        {
+            using var converted = mixture.ConvertTo(SampleRate, Channels, _model.BufferPool);
+            return Separate(converted, overlap, progress, cancellationToken);
+        }, cancellationToken);
     }
 
     public void Dispose()
@@ -145,19 +149,40 @@ internal sealed class AudioSeparatorClient : IAudioSeparator
         }
 
         var result = new SeparatedStem[stems];
-        for (int s = 0; s < stems; s++)
+        try
         {
-            var samples = new float[length * Channels];
-            for (int c = 0; c < Channels; c++)
+            for (int s = 0; s < stems; s++)
             {
-                var source = output[(s * Channels) + c];
-                for (int i = 0; i < length; i++)
+                var samples = AudioBuffer.RentSamples(_model.BufferPool, length, Channels);
+                try
                 {
-                    samples[(i * Channels) + c] = source[i] / sums[i];
+                    var target = samples.Span;
+                    for (int c = 0; c < Channels; c++)
+                    {
+                        var source = output[(s * Channels) + c];
+                        for (int i = 0; i < length; i++)
+                        {
+                            target[(i * Channels) + c] = source[i] / sums[i];
+                        }
+                    }
                 }
+                catch
+                {
+                    samples.Dispose();
+                    throw;
+                }
+
+                result[s] = new SeparatedStem(Stems[s], new AudioBuffer(samples, SampleRate, Channels));
+            }
+        }
+        catch
+        {
+            foreach (var stem in result)
+            {
+                stem?.Dispose();
             }
 
-            result[s] = new SeparatedStem(Stems[s], new AudioBuffer(samples, SampleRate, Channels));
+            throw;
         }
 
         return result;

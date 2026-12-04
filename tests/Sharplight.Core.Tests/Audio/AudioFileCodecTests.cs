@@ -46,7 +46,8 @@ public sealed class AudioFileCodecTests
         Assert.Equal(1, mono.Channels);
         Assert.Equal(16000, mono.SampleRate);
         Assert.Equal(stereo.ToMono().Resample(16000).Samples.ToArray(), mono.Samples.ToArray());
-        Assert.Same(mono, mono.ConvertTo(16000, 1));
+        using var unchanged = mono.ConvertTo(16000, 1);
+        Assert.Equal(mono.Samples.ToArray(), unchanged.Samples.ToArray());
         var back = mono.ConvertTo(16000, 2);
         Assert.Equal(2, back.Channels);
         Assert.Equal(mono.Samples.Span[5], back.Samples.Span[11]);

@@ -127,6 +127,18 @@ internal sealed partial class GraphLowerer
                || (PrefillCopyCode(gated, k, throughReshapes: true) is { Code: ActivationCode.Fp8 } grouped && grouped.ReaderK % 128 == 0));
 
     /// <summary>
+    /// True when the z gate of norm group output <paramref name="gated"/> (rows of <paramref name="k"/> values) may be bf16: the group's
+    /// output is written as the E4M3 rows of fp8 GEMMs (<see cref="NormGroupWritesFp8"/>, every precision), or (#1301) read only by f16
+    /// tensor-core GEMMs (an f16 copy: 10 mantissa bits, so a bf16 z is a real precision drop before the Silu) under
+    /// <see cref="MatrixPrecision.Reduced"/>, or under every precision with <c>SHARPLIGHT_NORM_GATE_BF16=1</c> (<c>=0</c> never).
+    /// </summary>
+    private bool NormGroupTakesBf16(Value gated, long k)
+        => NormGroupWritesFp8(gated, k)
+           || ((DiagnosticSwitches.NormGateBf16 ?? _opt.Compile.AllowReducedPrecision)
+               && (PrefillCopyCode(gated, k)?.Code == ActivationCode.F16
+                   || (DiagnosticSwitches.NormGroupedCopy && PrefillCopyCode(gated, k, throughReshapes: true)?.Code == ActivationCode.F16)));
+
+    /// <summary>
     /// The first step (in rows) from which weight matmul <paramref name="p"/> stores its output as bf16 (#1247; 0: never), when its writers
     /// from <paramref name="storeMin"/> rows on can (the caller's kernels, which it then adds to <see cref="_bf16StoreKernels"/>): when the
     /// output's only reader is a reshape (a dense view of it) whose readers all lie in the elementwise group of a row norm fused at the
@@ -141,8 +153,10 @@ internal sealed partial class GraphLowerer
     /// <paramref name="storeMin"/> rows on (<see cref="AttentionInputBf16Readers"/>).
     /// <c>SHARPLIGHT_GEMM_OUT_BF16=0</c> disables all three, <c>SHARPLIGHT_CONV_IN_BF16=0</c> the conv input, <c>SHARPLIGHT_QKV_OUT_BF16=0</c> the
     /// attention inputs.
+    /// With <paramref name="normGroupOnly"/> (the hand-written f16 GEMM of bf16 models, #1301) only the norm group's z gate is planned; there
+    /// the group may also feed f16 GEMMs, under <see cref="MatrixPrecision.Reduced"/> (<see cref="NormGroupTakesBf16"/>).
     /// </summary>
-    private long GemmOutputBf16MinRows(MatMulPlan p, long storeMin)
+    private long GemmOutputBf16MinRows(MatMulPlan p, long storeMin, bool normGroupOnly = false)
     {
         var y = p.Node.Output;
         // Batch-invariant serving (#1472): a bf16 store from storeMin rows rounds those steps' outputs, not the smaller steps'.
@@ -156,7 +170,7 @@ internal sealed partial class GraphLowerer
         }
 
         // The conv input of a causal conv1d (#1305): from the rows the caller's kernels store bf16 on, read by every conv kernel.
-        if (ConvInputReader(y) is { } conv)
+        if (!normGroupOnly && ConvInputReader(y) is { } conv)
         {
             if (storeMin > p.X.Shape[0] * p.RowsPerLead)
             {
@@ -170,7 +184,7 @@ internal sealed partial class GraphLowerer
 
         // An attention layer's q / k / v (#1373): from the rows the caller's kernels store bf16 on, read by its rope_qkv launch and plain
         // elementwise groups (the output gate).
-        if (AttentionInputBf16Readers(y) is { } attentionReaders)
+        if (!normGroupOnly && AttentionInputBf16Readers(y) is { } attentionReaders)
         {
             if (storeMin > p.X.Shape[0] * p.RowsPerLead)
             {
@@ -222,7 +236,7 @@ internal sealed partial class GraphLowerer
             || _normHeadUnits.Values.FirstOrDefault(u => u.Fused is { } f && readers.All(f.Contains)) is not { } unit
             || unit.FusedOutputs is not [var gated] || gated.Type != DataType.F32 || unit.ExpertSum is not null
             || view.Output.Shape.Rank < 2 || view.Output.Shape[view.Output.Shape.Rank - 1].IsSymbolic
-            || !NormGroupWritesFp8(gated, view.Output.Shape[view.Output.Shape.Rank - 1].Fixed))
+            || !NormGroupTakesBf16(gated, view.Output.Shape[view.Output.Shape.Rank - 1].Fixed))
         {
             return 0;
         }

@@ -1,3 +1,4 @@
+using Sharplight.Models;
 using Sharplight.Tensors;
 
 namespace Sharplight.Graph.Optimization;
@@ -14,8 +15,14 @@ namespace Sharplight.Graph.Optimization;
 /// <item>K given transposed (<c>trans_b</c>) or not; a constant scale folded into the product's alpha (<see cref="ScaleFolding"/>) or
 /// the softmax's scale;</item>
 /// <item>an additive mask broadcast to the scores [B, H, S, T]: a key-padding bias [B, 1, 1, T] (also tiled over the heads), or at
-/// batch 1 one [S, T] mask for all heads.</item>
+/// batch 1 one [S, T] mask for all heads; also added to rank-3 scores reshaped to [B, H, S, T] for it (BART-style encoders);</item>
+/// <item>a masked_fill <c>Where(cond, fill, scores)</c> with a fill of at most −10⁴ (−inf, finfo.min), read as the additive mask
+/// <c>Where(cond, fill, 0)</c>;</item>
+/// <item>at batch 1, a constant causal mask (0 on and below the diagonal, removed above it; what a Range / Less / Where mask folds to)
+/// becomes the op's <c>causal</c> form without a mask operand.</item>
 /// </list>
+/// <c>torch.nn.MultiheadAttention</c> exports (sequence-first [S, B·H, D] heads transposed to [B·H, S, D], the query scaled before the
+/// product by <see cref="ScaleFolding"/>) take the rank-3 form.
 /// The batch runs as the batched form of the op (<see cref="BatchedAttention"/>). The probabilities and every reshape between them and
 /// the product with V must be read by nothing else. The result matches the decomposed form within f32 rounding (the softmax is
 /// evaluated online); the elementary nodes are left to <see cref="DeadNodeElimination"/>.
@@ -50,8 +57,16 @@ internal sealed class AttentionFusion : IGraphPass
         return rewriter.Build();
     }
 
-    /// <summary>The operands of a matched attention ending in the <c>P · V</c> product <see cref="Matched.Node"/>.</summary>
-    private sealed record Matched(Node Node, Value Q, Value K, bool KeysTransposed, Value V, Value? Mask, float Scale, Shape Scores);
+    /// <summary>
+    /// The operands of a matched attention ending in the <c>P · V</c> product <see cref="Matched.Node"/>. The mask is additive
+    /// (<see cref="Mask"/>) or a fill (<see cref="FillCondition"/>: <c>Where(cond, fill, scores)</c>, the masked_fill form, with the fill
+    /// where the condition is <see cref="FillWhenTrue"/>). <see cref="Scores"/> is the shape the mask is applied at.
+    /// </summary>
+    private sealed record Matched(Node Node, Value Q, Value K, bool KeysTransposed, Value V, Value? Mask, float Scale, Shape Scores,
+        Value? FillCondition = null, bool FillWhenTrue = true, float Fill = 0);
+
+    /// <summary>Smallest fill a masked_fill may use to count as removing the key (−10⁴ in fp16-era exports, finfo.min, −inf).</summary>
+    private const float MaskedFill = -1e4f;
 
     private static Matched? Match(Node n, ValueUses uses)
     {
@@ -71,12 +86,18 @@ internal sealed class AttentionFusion : IGraphPass
 
         var scores = softmax.Inputs[0];
         float softmaxScale = softmax.Attributes.Get("scale", 1f);
+
+        // The mask may be applied at another rank than the softmax (rank-3 [B·H, S, T] scores reshaped to [B, H, S, T] for the mask).
+        var masked = SkipReshapes(scores);
         Value? mask = null;
+        Value? condition = null;
+        bool fillWhenTrue = true;
+        float fill = 0;
         Node? product;
-        if (scores.Producer is { Op.Name: "Add" } add)
+        if (masked.Producer is { Op.Name: "Add" } add)
         {
-            int side = ProductOf(add.Inputs[0]) is not null && add.Inputs[0].Shape.Equals(scores.Shape) ? 0
-                : ProductOf(add.Inputs[1]) is not null && add.Inputs[1].Shape.Equals(scores.Shape) ? 1 : -1;
+            int side = ProductOf(add.Inputs[0]) is not null && add.Inputs[0].Shape.Equals(masked.Shape) ? 0
+                : ProductOf(add.Inputs[1]) is not null && add.Inputs[1].Shape.Equals(masked.Shape) ? 1 : -1;
             if (side < 0 || softmaxScale != 1f)
             {
                 return null;
@@ -85,8 +106,18 @@ internal sealed class AttentionFusion : IGraphPass
             mask = add.Inputs[1 - side];
             product = ProductOf(add.Inputs[side]);
         }
+        else if (masked.Producer is { Op.Name: "Where" } where && softmaxScale == 1f && FillOf(where) is var (branch, value, whenTrue))
+        {
+            if (!where.Inputs[branch].Shape.Equals(masked.Shape) || ProductOf(where.Inputs[branch]) is not { } p)
+            {
+                return null;
+            }
+
+            (condition, fill, fillWhenTrue, product) = (where.Inputs[0], value, whenTrue, p);
+        }
         else
         {
+            masked = scores;
             product = ProductOf(scores);
         }
 
@@ -97,7 +128,40 @@ internal sealed class AttentionFusion : IGraphPass
         }
 
         return new Matched(n, product.Inputs[0], product.Inputs[1], product.Attributes.Get("trans_b", false), v, mask,
-            product.Attributes.Get("alpha", 1f) * softmaxScale, scores.Shape);
+            product.Attributes.Get("alpha", 1f) * softmaxScale, masked.Shape, condition, fillWhenTrue, fill);
+    }
+
+    /// <summary>
+    /// For <c>Where(cond, a, b)</c> with one of a, b a one-element constant at most <see cref="MaskedFill"/>: the index of the other branch, the
+    /// fill and whether it is taken where the condition holds.
+    /// </summary>
+    private static (int Branch, float Fill, bool WhenTrue)? FillOf(Node where)
+    {
+        if (where.Inputs.Length != 3)
+        {
+            return null;
+        }
+
+        for (int k = 1; k <= 2; k++)
+        {
+            if (PatternValues.Scalar(where.Inputs[k]) is { } value && value <= MaskedFill && PatternValues.Scalar(where.Inputs[3 - k]) is null)
+            {
+                return (3 - k, (float)value, k == 1);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The value <paramref name="x"/> is reshaped from, through any number of Reshapes (at most four).</summary>
+    private static Value SkipReshapes(Value x)
+    {
+        for (int depth = 0; depth < 4 && x.Producer is { Op.Name: "Reshape" } r; depth++)
+        {
+            x = r.Inputs[0];
+        }
+
+        return x;
     }
 
     /// <summary>
@@ -167,6 +231,7 @@ internal sealed class AttentionFusion : IGraphPass
         try
         {
             var outShape = m.Node.Output.Shape;
+            var mask = m.FillCondition is { } condition ? FillMask(e, rewriter, condition, m.FillWhenTrue, m.Fill) : m.Mask;
             if (rank == 4)
             {
                 var k4 = m.KeysTransposed ? b : e.Permute(b, [0, 1, 3, 2]);
@@ -185,7 +250,7 @@ internal sealed class AttentionFusion : IGraphPass
                     q4 = e.ReshapeOuter(a, a.Shape[0], m.Scores[1].Fixed, m.Scores[2].Fixed, a.Shape[3].Fixed);
                 }
 
-                if (Fused(e, q4, k4, v, m.Scale, m.Mask) is not { } y4)
+                if (Fused(e, q4, k4, v, m.Scale, mask) is not { } y4)
                 {
                     return false;
                 }
@@ -195,7 +260,10 @@ internal sealed class AttentionFusion : IGraphPass
                     : e.Finish(StandardOps.Reshape, NodeEmitter.ReshapeAttributes(y4.Permuted, outShape[0], outShape[1].Fixed, outShape[2].Fixed, outShape[3].Fixed), y4.Permuted);
             }
 
-            if (m.Mask is not null || !m.Scores.Equals(outShape.WithLast(m.Scores[-1])))
+            // A mask applied to the scores reshaped to [B, H, S, T] needs the operands split into those B and H.
+            bool masked = mask is not null;
+            if (masked ? m.Scores.Rank != 4 || m.Scores[0] * m.Scores[1] != outShape[0] || m.Scores[2] != outShape[1]
+                : !m.Scores.Equals(outShape.WithLast(m.Scores[-1])))
             {
                 return false;
             }
@@ -210,13 +278,22 @@ internal sealed class AttentionFusion : IGraphPass
             {
                 (q4r, k4r, v4r) = (qu, ku, vu);
             }
-            else
+            else if (!masked)
             {
                 var keys = m.KeysTransposed ? b : e.Permute(b, [0, 2, 1]);
                 (q4r, k4r, v4r) = (ToHeads(e, a), ToHeads(e, keys), ToHeads(e, v));
             }
+            else
+            {
+                return false;
+            }
 
-            if (Fused(e, q4r, k4r, v4r, m.Scale, null) is not { } y)
+            if (masked && (q4r.Shape[0] != m.Scores[0] || q4r.Shape[1] != m.Scores[1]))
+            {
+                return false;
+            }
+
+            if (Fused(e, q4r, k4r, v4r, m.Scale, mask) is not { } y)
             {
                 return false;
             }
@@ -256,13 +333,15 @@ internal sealed class AttentionFusion : IGraphPass
             return null;
         }
 
+        // A constant causal mask (keys after the query removed) at batch 1 is the op's causal form, without a mask operand.
+        bool causal = mask is not null && batch == Dim.Of(1) && s == t && IsCausal(HeadInvariantSource(mask), s);
         Value? maskOperand = null;
-        if (mask is not null && (maskOperand = MaskOperand(e, mask, batch, s, t)) is null)
+        if (mask is not null && !causal && (maskOperand = MaskOperand(e, mask, batch, s, t)) is null)
         {
             return null;
         }
 
-        var attributes = Attributes.From(("scale", scale), ("causal", false));
+        var attributes = Attributes.From(("scale", scale), ("causal", causal));
         if (batch != Dim.Of(1))
         {
             attributes = attributes.With(BatchedAttention.RowsAttribute, s).With(BatchedAttention.KeysAttribute, t);
@@ -305,6 +384,56 @@ internal sealed class AttentionFusion : IGraphPass
         }
 
         return dims[2] == Dim.Of(s) && dims[0] == Dim.Of(1) && batch == Dim.Of(1) ? e.ReshapeOuter(mask, Dim.Of(s), t) : null;
+    }
+
+    /// <summary>
+    /// The additive mask of a masked_fill <c>Where(cond, fill, scores)</c>: <paramref name="fill"/> where the condition is
+    /// <paramref name="fillWhenTrue"/>, 0 elsewhere, in the condition's shape — a constant when the condition is one, else a <c>Where</c> node.
+    /// </summary>
+    private static Value FillMask(NodeEmitter e, GraphRewriter rewriter, Value condition, bool fillWhenTrue, float fill)
+    {
+        if (HostTensor.Of(condition) is { } c && (HostTensor.IsFloatLike(c.Type) || c.Type == DataType.I32))
+        {
+            var values = new float[c.Elements];
+            for (long i = 0; i < values.Length; i++)
+            {
+                bool set = c.Type == DataType.I32 ? BitConverter.ToInt32(c.Data, (int)(i * 4)) != 0 : c.ReadFloat(i) != 0;
+                values[i] = set == fillWhenTrue ? fill : 0f;
+            }
+
+            return rewriter.NewConstant(condition.Name + ".mask", DataType.F32, condition.Shape, WeightValues.ToBytes(values));
+        }
+
+        var fillValue = rewriter.NewConstant("mask_fill", DataType.F32, new Shape(1), WeightValues.ToBytes([fill]));
+        var zero = rewriter.NewConstant("mask_zero", DataType.F32, new Shape(1), WeightValues.ToBytes([0f]));
+        return fillWhenTrue ? e.Insert(StandardOps.Where, Attributes.Empty, condition, fillValue, zero) : e.Insert(StandardOps.Where, Attributes.Empty, condition, zero, fillValue);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="mask"/> is a constant [.., S, S] mask (leading axes 1) that is 0 on and below the diagonal and at most
+    /// <see cref="MaskedFill"/> above it.
+    /// </summary>
+    private static bool IsCausal(Value mask, long s)
+    {
+        if (HostTensor.Of(mask) is not { } t || !HostTensor.IsFloatLike(t.Type) || t.Elements != s * s || mask.Rank < 2
+            || mask.Shape[-1] != Dim.Of(s) || mask.Shape[-2] != Dim.Of(s))
+        {
+            return false;
+        }
+
+        for (long i = 0; i < s; i++)
+        {
+            for (long j = 0; j < s; j++)
+            {
+                float value = t.ReadFloat((i * s) + j);
+                if (j <= i ? value != 0 : !(value <= MaskedFill))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /// <summary>

@@ -10,7 +10,7 @@ namespace Sharplight.Import.HuggingFace;
 /// Hugging Face Mask2Former (<c>mask2former</c>: Mask2FormerForUniversalSegmentation on a Swin backbone, e.g. <c>facebook/mask2former-swin-tiny-ade-semantic</c>,
 /// or on transformers' ResNet backbone, #790) → canonical <c>mask2former</c> (documented on <c>Mask2FormerAdapter</c>), run as a semantic segmenter. The
 /// cross-attention's packed <c>in_proj</c> is split into q / k / v rows; the Swin relative position indices and the loss weights are not read; the ResNet's
-/// batch norms are folded into its convolutions. The processor (a fixed square resize, 384 px in the released checkpoints) and the class names are stored
+/// batch norms are stored as its convolutions' <c>.norm.scale</c> / <c>.norm.shift</c> (folded at load). The processor (a fixed square resize, 384 px in the released checkpoints) and the class names are stored
 /// as canonical metadata. DiNAT backbones (#971) have no public Mask2Former checkpoint and are tested on random ones (<c>tools/make-tiny-mask2former-dinat.py</c>). Not supported: ResNets that downsample in the first stage or use another activation than ReLU, absolute
 /// position embeddings in the Swin, pre-norm decoders and input projections in the transformer module. Every checkpoint (semantic, instance, panoptic: config.json does not say which)
 /// gets the semantic graph and the per-query graph, so all three outputs work (<c>Sharplight.Vision.IUniversalSegmenter</c>).
@@ -228,7 +228,7 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
         => c.Get("backbone_config") is { ValueKind: JsonValueKind.Object } backbone && backbone.TryGetProperty("model_type", out var type) && type.GetString() == "resnet";
 
     // transformers' ResNetBackbone: embedder.embedder.{convolution,normalization}, encoder.stages.{s}.layers.{b}.{layer.{k},shortcut}.{convolution,normalization};
-    // every convolution is bias-free and followed by a batch norm (eps 1e-5), folded here into the canonical ResNetBackbone's conv weight + bias.
+    // every convolution is bias-free and followed by a batch norm (eps 1e-5), mapped to the canonical ResNetBackbone's conv weight + norm (HfConvBatchNorm).
     private static void MapResNet(string name, string rawName, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HfWeightCollector collector)
     {
         if (name.Contains(".normalization.", StringComparison.Ordinal))
@@ -255,11 +255,8 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
             return;
         }
 
-        string norm = rawName[..^"convolution.weight".Length] + "normalization";
-        WeightInfo T(string suffix) => tensors[norm + suffix].ToWeightInfo();
-        var (w, b) = HfBatchNormFolding.Fold(tensors[rawName].ToWeightInfo(), T(".weight"), T(".bias"), T(".running_mean"), T(".running_var"), 1e-5f, canonical);
-        collector.Add(w);
-        collector.Add(b);
+        string norm = rawName[..^"convolution.weight".Length] + "normalization.";
+        HfConvBatchNorm.Add(collector, canonical, tensors[rawName].ToWeightInfo(), null, p => tensors[norm + p].ToWeightInfo(), 1e-5f);
     }
 
     private static int[]? Ints(HfConfig c, string key)

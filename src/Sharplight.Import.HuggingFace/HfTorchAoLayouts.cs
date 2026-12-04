@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Sharplight.Import.Safetensors;
+using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -183,7 +184,7 @@ internal static unsafe class HfTorchAoLayouts
         SafetensorsTensor? PreScale, JsonElement Description)
     {
         /// <summary>The tensor subclass: as described, else recognized by its parts.</summary>
-        public string Type => HfPackedBits.String(Description, "_type")
+        public string Type => Description.StringOrNull("_type")
             ?? (ScaleAndZero is not null ? Data.DType == "I32" && Data.Shape.Length == 4 ? "Int4TilePackedTo4dTensor"
                 : Data is { DType: "U8", Shape.Length: 2 } ? "Int4OpaqueTensor" : "opaque int4"
                 : Data.DType != "I8" || Data.Shape.Length != 2 || Scale is null ? "unknown"
@@ -192,7 +193,7 @@ internal static unsafe class HfTorchAoLayouts
 
         /// <summary>The bits of <c>target_dtype</c> (torch.int1 ... torch.int8); 8 when not described.</summary>
         public int TargetBits => Attribute("target_dtype") is { ValueKind: JsonValueKind.Object } target
-            && HfPackedBits.String(target, "_data") is { } name && name.StartsWith("int", StringComparison.Ordinal)
+            && target.StringOrNull("_data") is { } name && name.StartsWith("int", StringComparison.Ordinal)
             && int.TryParse(name.AsSpan(3), out int bits) && bits is >= 1 and <= 8 ? bits : 8;
 
         /// <summary>The [N, K] shape of the weight as described, or null.</summary>

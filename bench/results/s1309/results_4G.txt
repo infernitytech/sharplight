@@ -1,0 +1,8 @@
+tier_0_4G_1: generated: 128 tok, 15.23 tok/s | tier fills 4 | hit rate 57.8%, read 37.64 GB, waited 3.76 s
+off_0_4G_1: generated: 128 tok, 14.66 tok/s | tier fills 0 | hit rate 60.7%, read 38.13 GB, waited 3.97 s
+bound_0_1.06G_1: generated: 128 tok, 8.57 tok/s | tier fills 0 | hit rate 35.9%, read 62.04 GB, waited 7.09 s
+tier_0_4G_2: generated: 128 tok, 15.99 tok/s | tier fills 4 | hit rate 57.8%, read 37.64 GB, waited 3.74 s
+off_0_4G_2: generated: 128 tok, 14.69 tok/s | tier fills 0 | hit rate 60.7%, read 38.13 GB, waited 3.93 s
+bound_0_1.06G_2: generated: 128 tok, 9.67 tok/s | tier fills 0 | hit rate 35.9%, read 62.03 GB, waited 6.84 s
+greedy: 57 of 128 tokens identical; step 57: top-2 gap 0.1653 (tier) / 0.0116 (off)
+prompt logits: identical to resident experts

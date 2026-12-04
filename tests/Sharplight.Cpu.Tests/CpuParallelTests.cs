@@ -3,6 +3,7 @@ using System.Diagnostics;
 namespace Sharplight.Cpu.Tests;
 
 /// <summary>The spinning worker pool behind <see cref="CpuParallel.For(int, Action{int})"/>: coverage, exceptions, nesting and concurrent callers.</summary>
+[Collection(CpuThreadsCollection.Name)]
 public class CpuParallelTests
 {
     [Theory]

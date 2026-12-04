@@ -15,7 +15,9 @@ Converted in #1518:
   `_into(buffer, capacity, *written)` functions because most of these sizes are known only after the model ran.
 - **No managed intermediate copies in the writers.** `NativeBlock.ReserveOutput` / `At` give the writers the destination (block or host
   memory) and they copy from the engine's results once: streamed speech piece by piece (no concatenated `float[]`), masks as gray pixels
-  (no `byte[]` per mask), the mesh GLB from the stream's own buffer (no `ToArray`).
+  (no `byte[]` per mask). Since #1531 the mesh options have `output` too and the GLB is written in place (`MeshFiles.GlbLayout`: size first,
+  then `Write(Span<byte>)`; no `MemoryStream`), and `sharplight_model_embed` on pooled models lets `ITextEmbedder.EmbedIntoAsync` write the
+  vectors into the reserved matrix (no copy at all; per-token models keep the copy).
 - **Pooled per-call inputs.** One-shot recordings (transcribe, voice activity, audio embedding / classification, separation, codec encode) are
   copied into a `PooledBuffer<float>` of `NativeBuffers.Pool` and disposed when the call has written its result (`NativeRecording`). Pushes to
   live transcriptions / conversations, melodies and voice references stay arrays: the engine keeps them beyond the call.

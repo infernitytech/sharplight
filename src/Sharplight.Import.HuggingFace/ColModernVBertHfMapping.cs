@@ -137,9 +137,7 @@ internal sealed class ColModernVBertHfMapping : IHfArchitectureMapping
     }
 
     private static string InnerName(string name)
-        => name.StartsWith("vlm.", StringComparison.Ordinal) ? name["vlm.".Length..]
-            : name.StartsWith("model.", StringComparison.Ordinal) ? name["model.".Length..]
-            : name;
+        => HfNames.TryStripPrefix(name, "vlm.", out string rest) ? rest : HfNames.StripPrefix(name);
 
     /// <summary>"weight" or "bias" of the projection to the retrieval width; null for other tensors.</summary>
     private static string? ProjectionPart(string name) => name switch

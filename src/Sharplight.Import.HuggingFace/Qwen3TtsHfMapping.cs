@@ -111,15 +111,15 @@ internal sealed class Qwen3TtsHfMapping : IHfArchitectureMapping
         {
             var encoder = c.Root.TryGetProperty("speaker_encoder_config", out var e) ? e : default;
             string k = a + "speaker_encoder.";
-            md[k + "mel_bins"] = IntOr(encoder, "mel_dim", SpeakerMelBins);
-            md[k + "embedding"] = IntOr(encoder, "enc_dim", 1024);
+            md[k + "mel_bins"] = encoder.Int("mel_dim", SpeakerMelBins);
+            md[k + "embedding"] = encoder.Int("enc_dim", 1024);
             md[k + "channels"] = IntsOr(encoder, "enc_channels", [512, 512, 512, 512, 1536]);
             md[k + "kernels"] = IntsOr(encoder, "enc_kernel_sizes", [5, 3, 3, 3, 1]);
             md[k + "dilations"] = IntsOr(encoder, "enc_dilations", [1, 2, 3, 4, 1]);
-            md[k + "attention_channels"] = IntOr(encoder, "enc_attention_channels", 128);
-            md[k + "res2net_scale"] = IntOr(encoder, "enc_res2net_scale", 8);
-            md[k + "se_channels"] = IntOr(encoder, "enc_se_channels", 128);
-            md[k + "sample_rate"] = IntOr(encoder, "sample_rate", 24000);
+            md[k + "attention_channels"] = encoder.Int("enc_attention_channels", 128);
+            md[k + "res2net_scale"] = encoder.Int("enc_res2net_scale", 8);
+            md[k + "se_channels"] = encoder.Int("enc_se_channels", 128);
+            md[k + "sample_rate"] = encoder.Int("sample_rate", 24000);
             md[k + "fft_size"] = SpeakerFftSize;
             md[k + "hop_length"] = SpeakerHopLength;
         }
@@ -234,8 +234,8 @@ internal sealed class Qwen3TtsHfMapping : IHfArchitectureMapping
         }
 
         var encoder = config.Root.TryGetProperty("speaker_encoder_config", out var e) ? e : default;
-        int bins = IntOr(encoder, "mel_dim", SpeakerMelBins);
-        int rate = IntOr(encoder, "sample_rate", 24000);
+        int bins = encoder.Int("mel_dim", SpeakerMelBins);
+        int rate = encoder.Int("sample_rate", 24000);
         return new Dictionary<string, IWeightSource>(StringComparer.Ordinal)
         {
             [SpeakerFeaturesFilters] = new MemoryWeightSource(
@@ -254,9 +254,6 @@ internal sealed class Qwen3TtsHfMapping : IHfArchitectureMapping
     }
 
     private static string ModelType(HfConfig c) => c.Root.TryGetProperty("tts_model_type", out var t) ? t.GetString() ?? "" : "";
-
-    private static int IntOr(JsonElement e, string name, int fallback)
-        => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
 
     private static int[] IntsOr(JsonElement e, string name, int[] fallback)
         => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array ? [.. v.EnumerateArray().Select(x => x.GetInt32())] : fallback;

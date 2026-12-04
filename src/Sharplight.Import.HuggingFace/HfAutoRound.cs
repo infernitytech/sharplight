@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -20,13 +21,13 @@ internal static class HfAutoRound
     /// <param name="settings">The <c>quantization_config</c>.</param>
     public static string? Layout(JsonElement settings)
     {
-        string? dataType = HfPackedBits.String(settings, "data_type");
+        string? dataType = settings.StringOrNull("data_type");
         if (dataType is not (null or "int"))
         {
             return null;
         }
 
-        string packing = (HfPackedBits.String(settings, "packing_format") ?? HfPackedBits.String(settings, "backend") ?? "").ToLowerInvariant();
+        string packing = (settings.StringOrNull("packing_format") ?? settings.StringOrNull("backend") ?? "").ToLowerInvariant();
         if (packing.Contains("exllama", StringComparison.Ordinal) || packing.Contains("marlin", StringComparison.Ordinal))
         {
             return null;

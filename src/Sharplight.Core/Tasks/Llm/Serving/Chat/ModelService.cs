@@ -287,7 +287,10 @@ public sealed class ModelService
             }
         }
 
-        var track = SupportsAudioInVideo && video?.UseAudio != false && frames.Audio is { FrameCount: > 0 } audio ? audio.ConvertTo(_audio!.SampleRate, 1) : null;
+        // ConvertTo always makes a new object: a track already mono at the tower's rate is kept as it is (the clip stays the same).
+        var track = SupportsAudioInVideo && video?.UseAudio != false && frames.Audio is { FrameCount: > 0 } audio
+            ? audio.SampleRate == _audio!.SampleRate && audio.Channels == 1 ? audio : audio.ConvertTo(_audio.SampleRate, 1)
+            : null;
         return ReferenceEquals(track, frames.Audio) ? frames : frames with { Audio = track };
     }
 

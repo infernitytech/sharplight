@@ -277,44 +277,14 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
     // y = (x - mean) / sqrt(var + eps) · gamma + beta as x · scale + shift.
     private static IEnumerable<WeightInfo> FoldBatchNorm(IReadOnlyDictionary<string, SafetensorsTensor> tensors, float eps)
     {
-        var gamma = tensors[AudioPrefix + "batch_norm.weight"].ToWeightInfo();
-        var beta = tensors[AudioPrefix + "batch_norm.bias"].ToWeightInfo();
-        var mean = tensors[AudioPrefix + "batch_norm.running_mean"].ToWeightInfo();
-        var variance = tensors[AudioPrefix + "batch_norm.running_var"].ToWeightInfo();
-        var shape = gamma.Shape;
-        float[]? scale = null;
-        float[] Scale() => scale ??= Compute();
-        float[] Compute()
-        {
-            var g = WeightValues.ReadFloats(gamma);
-            var v = WeightValues.ReadFloats(variance);
-            var result = new float[g.Length];
-            for (int i = 0; i < g.Length; i++)
-            {
-                result[i] = (float)(g[i] / Math.Sqrt(v[i] + (double)eps));
-            }
-
-            return result;
-        }
-
-        yield return WeightInfo.Derived("audio.batch_norm.scale", DataType.F32, shape, () => WeightValues.ToBytes(Scale()));
-        yield return WeightInfo.Derived("audio.batch_norm.shift", DataType.F32, shape, () =>
-        {
-            var s = Scale();
-            var b = WeightValues.ReadFloats(beta);
-            var m = WeightValues.ReadFloats(mean);
-            var result = new float[s.Length];
-            for (int i = 0; i < s.Length; i++)
-            {
-                result[i] = b[i] - (m[i] * s[i]);
-            }
-
-            return WeightValues.ToBytes(result);
-        });
+        WeightInfo T(string parameter) => tensors[AudioPrefix + "batch_norm." + parameter].ToWeightInfo();
+        var gamma = T("weight");
+        var (scale, shift) = BatchNormValues.Weights(gamma, T("bias"), T("running_mean"), T("running_var"), eps, "audio.batch_norm", gamma.Shape);
+        return [scale, shift];
     }
 
     // A 1 × 1 convolution of the fusion model followed by its batch norm (local_att.0 + .1, local_att.3 + .4, global_att.1 + .2, global_att.4 + .5)
-    // as the linear layer audio.fusion.{local,global}.{1,2}: w' = w · s, b' = (b - mean) · s + beta with s = gamma / sqrt(var + eps).
+    // as the linear layer audio.fusion.{local,global}.{1,2}: w' = w · s, b' = b · s + t with the norm's scale s and shift t (BatchNormValues).
     private static IEnumerable<WeightInfo> FoldConvolution(IReadOnlyDictionary<string, SafetensorsTensor> tensors, string branch, int index, float eps)
     {
         string kind = branch == "local_att" ? "local" : "global";
@@ -331,24 +301,11 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
         var variance = tensors[norm + "running_var"].ToWeightInfo();
         int outputs = (int)weight.Shape[0].Fixed;
         int inputs = (int)(weight.Shape.Elements() / outputs);
-        float[]? scale = null;
-        float[] Scale() => scale ??= Compute();
-        float[] Compute()
-        {
-            var g = WeightValues.ReadFloats(gamma);
-            var v = WeightValues.ReadFloats(variance);
-            var result = new float[g.Length];
-            for (int i = 0; i < g.Length; i++)
-            {
-                result[i] = (float)(g[i] / Math.Sqrt(v[i] + (double)eps));
-            }
-
-            return result;
-        }
-
+        var affine = new Lazy<(float[] Scale, float[] Shift)>(() => BatchNormValues.ScaleShift(WeightValues.ReadFloats(gamma), WeightValues.ReadFloats(beta),
+            WeightValues.ReadFloats(mean), WeightValues.ReadFloats(variance), eps));
         yield return WeightInfo.Derived(target + "weight", DataType.F32, new Shape(outputs, inputs), () =>
         {
-            var s = Scale();
+            var s = affine.Value.Scale;
             var w = WeightValues.ReadFloats(weight);
             for (int o = 0; o < outputs; o++)
             {
@@ -362,14 +319,12 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
         });
         yield return WeightInfo.Derived(target + "bias", DataType.F32, new Shape(outputs), () =>
         {
-            var s = Scale();
+            var (s, t) = affine.Value;
             var b = WeightValues.ReadFloats(bias);
-            var m = WeightValues.ReadFloats(mean);
-            var t = WeightValues.ReadFloats(beta);
             var result = new float[outputs];
             for (int o = 0; o < outputs; o++)
             {
-                result[o] = ((b[o] - m[o]) * s[o]) + t[o];
+                result[o] = (b[o] * s[o]) + t[o];
             }
 
             return WeightValues.ToBytes(result);

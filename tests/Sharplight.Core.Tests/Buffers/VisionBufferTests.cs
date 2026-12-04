@@ -203,7 +203,10 @@ public sealed class VisionBufferTests
     /// Allocation check of the area's hottest path (#1514): preprocessing a 640x480 image for a 224 px CLIP-style encoder (shortest-edge bicubic
     /// resize, center crop, normalization). The 602 KB of planes, the 200 KB resized image and the 1.7 MB float intermediate of the resize come from
     /// the pool (before #1514 each call allocated all three); what is left per call (~80 KB on fedora-blackwell) are the resampling coefficients of
-    /// both axes and <c>Parallel.For</c>'s bookkeeping.
+    /// both axes and <c>Parallel.For</c>'s bookkeeping. Each call is measured on its own and the median is checked (#1551): the pool is
+    /// <see cref="System.Buffers.ArrayPool{T}.Shared"/>, which drops its cached arrays on a gen-2 GC under memory pressure (a loaded machine
+    /// running the full suite), so one call in a run may legitimately reallocate all three (~3.3 MB) — averaged over 10 calls that read as
+    /// ~400 KB per call.
     /// </summary>
     [Fact]
     public void Pooled_preprocessing_allocates_no_image_sized_arrays()
@@ -215,25 +218,35 @@ public sealed class VisionBufferTests
             processor.Process(image).Dispose();
         }
 
-        const int Runs = 10;
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        const int Runs = 11;
+        var pooled = new long[Runs];
+        var copied = new long[Runs];
         for (int i = 0; i < Runs; i++)
         {
-            using var processed = processor.Process(image);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            processor.Process(image).Dispose();
+            pooled[i] = GC.GetAllocatedBytesForCurrentThread() - before;
         }
 
-        long pooled = (GC.GetAllocatedBytesForCurrentThread() - before) / Runs;
-        before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < Runs; i++)
         {
-            using var processed = processor.Process(image);
-            _ = processed.Planes.ToArray();
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            using (var processed = processor.Process(image))
+            {
+                _ = processed.Planes.ToArray();
+            }
+
+            copied[i] = GC.GetAllocatedBytesForCurrentThread() - before;
         }
 
-        long copied = (GC.GetAllocatedBytesForCurrentThread() - before) / Runs;
-        TestContext.Current.SendDiagnosticMessage($"CLIP preprocessing of 640x480: pooled {pooled} B / call, with an array copy of the planes {copied} B / call");
-        Assert.True(pooled < 128 * 1024, $"pooled preprocessing allocated {pooled} B per call");
-        Assert.True(copied >= 3 * 224 * 224 * sizeof(float), $"the array copy allocated {copied} B per call");
+        Array.Sort(pooled);
+        Array.Sort(copied);
+        long pooledMedian = pooled[Runs / 2];
+        long copiedMedian = copied[Runs / 2];
+        TestContext.Current.SendDiagnosticMessage(
+            $"CLIP preprocessing of 640x480: pooled median {pooledMedian} B / call (min {pooled[0]}, max {pooled[^1]}), with an array copy of the planes {copiedMedian} B / call");
+        Assert.True(pooledMedian < 128 * 1024, $"pooled preprocessing allocated {pooledMedian} B per call (median of {Runs}; per call: {string.Join(", ", pooled)})");
+        Assert.True(copiedMedian >= 3 * 224 * 224 * sizeof(float), $"the array copy allocated {copiedMedian} B per call");
     }
 
     private static RgbImage Gradient(int width, int height)

@@ -15,6 +15,12 @@ public static class GraphPasses
     /// <summary>Evaluates nodes whose operands are all constants.</summary>
     public const string ConstantFolding = "constant-folding";
 
+    /// <summary>Moves permutations past elementwise ops and normalizations until they cancel, merge, or turn into a product's transposed operand.</summary>
+    public const string TransposeSinking = "transpose-sinking";
+
+    /// <summary>Folds per-channel scales and shifts (inference-time batch normalization) into the convolution or linear product before them.</summary>
+    public const string BatchNormFolding = "batchnorm-folding";
+
     /// <summary>Folds a constant scale of a <c>BatchMatMul</c>'s result into the product's alpha (attention scores · 1/√d).</summary>
     public const string ScaleFolding = "scale-folding";
 
@@ -23,6 +29,12 @@ public static class GraphPasses
 
     /// <summary>Replaces layer normalization written out with elementary ops by one <c>LayerNorm</c> node.</summary>
     public const string LayerNormFusion = "layernorm-fusion";
+
+    /// <summary>Replaces SiLU / Swish, HardSwish and Mish written out with elementary ops by one <c>Silu</c> / <c>HardSwish</c> / <c>Mish</c> node.</summary>
+    public const string ActivationFusion = "activation-fusion";
+
+    /// <summary>Replaces RMS normalization written out with elementary ops by one <c>RmsNorm</c> node.</summary>
+    public const string RmsNormFusion = "rmsnorm-fusion";
 
     /// <summary>Replaces <c>Softmax(Q·Kᵀ [+ mask]) · V</c> written out with elementary ops by one fused <c>Attention</c> node.</summary>
     public const string AttentionFusion = "attention-fusion";
@@ -38,5 +50,8 @@ public static class GraphPasses
 
     /// <summary>Every pass name of the default pipeline, in pipeline order.</summary>
     public static IReadOnlyList<string> All { get; } =
-        [Identities, ViewChains, ConstantFolding, ScaleFolding, GeluFusion, LayerNormFusion, AttentionFusion, ProjectionMerge, CommonSubexpressions, DeadNodes];
+        [
+            Identities, ViewChains, ConstantFolding, TransposeSinking, BatchNormFolding, ScaleFolding, GeluFusion, LayerNormFusion, ActivationFusion,
+            RmsNormFusion, AttentionFusion, ProjectionMerge, CommonSubexpressions, DeadNodes,
+        ];
 }
