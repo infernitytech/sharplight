@@ -168,7 +168,7 @@ internal sealed class MiniCpmo26ChatSpeech : IChatSpeechOutput, IDisposable
         var samples = await Task.Run(() => tts.Speak(text, speaker, tts.DefaultSampling, cancellationToken), cancellationToken).ConfigureAwait(false);
         if (samples.Length > 0)
         {
-            yield return new AudioBuffer(samples, tts.SampleRate);
+            yield return AudioBuffer.CopyOf(samples, tts.SampleRate, 1, loaded.Model.BufferPool);
         }
     }
 

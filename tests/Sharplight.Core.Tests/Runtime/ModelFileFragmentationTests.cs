@@ -115,7 +115,9 @@ public sealed class ModelFileFragmentationTests : IDisposable
         Assert.Equal((long)block * blocks, result.FileBytes);
         Assert.Equal((long)block * blocks, result.ScannedBytes);
         // Where the allocator puts each block varies with what else is written meanwhile; filefrag (e2fsprogs) counts by the same rule.
-        Assert.InRange(result.Extents, 2, blocks);
+        // Usually one extent per block or fewer, but under load (btrfs on a busy disk) the allocator may split one synced 64 KiB write
+        // across free-space holes (#1562 saw 258 for 256 blocks), so the only hard upper bound is one extent per 4 KiB page.
+        Assert.InRange(result.Extents, 2, (long)block * blocks / 4096);
         if (FileFragCount(a) is { } expected)
         {
             Assert.Equal(expected, result.Extents);

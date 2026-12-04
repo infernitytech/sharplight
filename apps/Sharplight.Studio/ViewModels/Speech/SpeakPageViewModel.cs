@@ -505,6 +505,7 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
     {
         var watch = Stopwatch.StartNew();
         AudioBuffer? audio = null;
+        SpeechSynthesisResult? whole = null;
         string? error = null;
         RunOutcome outcome = RunOutcome.Completed;
         string title = text.Length > 60 ? text[..60] + "…" : text;
@@ -542,7 +543,10 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
                         samples.AddRange(segment.Samples.Span);
                         segments++;
                         context.Report(null, $"{segments} chunks, {samples.Count / (double)lease.Client.SampleRate:0.0} s of audio");
-                        playback.Writer.TryWrite(segment);
+                        if (!playback.Writer.TryWrite(segment))
+                        {
+                            segment.Dispose();
+                        }
                     }
                 }
                 finally
@@ -554,7 +558,8 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
             }
             else
             {
-                audio = (await lease.Client.SynthesizeAsync(text, options, context.CancellationToken).ConfigureAwait(false)).Audio;
+                whole = await lease.Client.SynthesizeAsync(text, options, context.CancellationToken).ConfigureAwait(false);
+                audio = whole.Audio;
             }
         }
         catch (OperationCanceledException)
@@ -587,6 +592,7 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
             }
         }
 
+        whole?.Dispose();
         var record = new RunRecord
         {
             Id = PageArchive.NewId(),
@@ -678,7 +684,7 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
             var plan = script.Speakers.FirstOrDefault(speaker => speaker.Speaker == turn.Speaker);
             string? voice = plan is not null && plan.Voice.StartsWith("voice:", StringComparison.Ordinal) ? plan.Voice["voice:".Length..] : client.Voices.Contains(turn.Speaker) ? turn.Speaker : null;
             context.Report((double)i / turns.Count, $"Speaker {turn.Speaker}, turn {i + 1} of {turns.Count}");
-            var result = await client.SynthesizeAsync(turn.Text, options with { Voice = voice }, context.CancellationToken).ConfigureAwait(false);
+            using var result = await client.SynthesizeAsync(turn.Text, options with { Voice = voice }, context.CancellationToken).ConfigureAwait(false);
             if (i > 0)
             {
                 samples.AddRange(new float[client.SampleRate * 3 / 10]);

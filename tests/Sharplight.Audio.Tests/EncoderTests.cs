@@ -114,7 +114,9 @@ public sealed class EncoderTests
         AudioBuffer stereo = mono.ConvertTo(16000, 2);
         Assert.Equal([0.1f, 0.1f, 0.2f, 0.2f, 0.3f, 0.3f], stereo.Samples.ToArray());
         Assert.Equal([0.1f, 0.2f, 0.3f], stereo.ConvertTo(16000, 1).Samples.ToArray(), new LooseComparer());
-        Assert.Same(mono, mono.ConvertTo(16000, 1));
+        using var unchanged = mono.ConvertTo(16000, 1);
+        Assert.NotSame(mono, unchanged);
+        Assert.False(unchanged.IsPooled);
     }
 
     private sealed class LooseComparer : IEqualityComparer<float>

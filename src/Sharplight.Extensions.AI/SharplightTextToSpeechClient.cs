@@ -33,11 +33,12 @@ public sealed class SharplightTextToSpeechClient : ITextToSpeechClient
     /// <exception cref="NotSupportedException"><see cref="TextToSpeechOptions.AudioFormat"/> asks for a format other than WAVE.</exception>
     public async Task<TextToSpeechResponse> GetAudioAsync(string text, TextToSpeechOptions? options = null, CancellationToken cancellationToken = default)
     {
-        var result = await _synthesizer.SynthesizeAsync(text, ToSynthesisOptions(options), cancellationToken).ConfigureAwait(false);
+        using var result = await _synthesizer.SynthesizeAsync(text, ToSynthesisOptions(options), cancellationToken).ConfigureAwait(false);
         return new TextToSpeechResponse([ToContent(result.Audio)])
         {
             ModelId = options?.ModelId ?? _metadata.DefaultModelId,
-            RawRepresentation = result,
+            // Kept by the caller beyond this call: its audio is an unpooled copy.
+            RawRepresentation = result with { Audio = result.Audio.Detach() },
         };
     }
 
@@ -49,11 +50,12 @@ public sealed class SharplightTextToSpeechClient : ITextToSpeechClient
         string? model = options?.ModelId ?? _metadata.DefaultModelId;
         await foreach (var chunk in _synthesizer.SynthesizeStreamingAsync(text, ToSynthesisOptions(options), cancellationToken).ConfigureAwait(false))
         {
+            using var owned = chunk;
             yield return new TextToSpeechResponseUpdate([ToContent(chunk)])
             {
                 Kind = TextToSpeechResponseUpdateKind.AudioUpdating,
                 ModelId = model,
-                RawRepresentation = chunk,
+                RawRepresentation = chunk.Detach(),
             };
         }
     }

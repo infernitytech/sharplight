@@ -20,7 +20,8 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
     private int _speaking;
     /// <summary>Set once the first audio chunk is out.</summary>
     private int _firstAudio;
-    private readonly Channel<AudioBuffer> _audio = Channel.CreateUnbounded<AudioBuffer>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+    // Not SingleReader: Dispose drains (and disposes) the chunks nobody read, possibly while a reader stops.
+    private readonly Channel<AudioBuffer> _audio = Channel.CreateUnbounded<AudioBuffer>(new UnboundedChannelOptions { SingleReader = false, SingleWriter = true });
     private readonly CancellationTokenSource _stop = new();
     private int[] _tokens = new int[64];
     private float[] _hidden = [];
@@ -132,7 +133,8 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
 
     /// <summary>
     /// The spoken answer, mono, in chunks as the model decodes them; ends after the answer, or without audio when the generation failed or was cancelled.
-    /// Read it once.
+    /// Read it once. Each chunk is its own owner of the voice's (pooled) samples (docs/api/buffers.md): the reader disposes it; chunks still queued when the
+    /// answer is disposed are disposed with it.
     /// </summary>
     /// <param name="cancellationToken">Stops reading (and speaking).</param>
     public async IAsyncEnumerable<AudioBuffer> ReadAudioAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -144,13 +146,17 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
         }
     }
 
-    /// <summary>Stops speaking.</summary>
+    /// <summary>Stops speaking and disposes the chunks nobody read.</summary>
     public void Dispose()
     {
         Interlocked.Exchange(ref _completed, 1);
         _stream?.Complete(0, speak: false);
         _stop.Cancel();
         _audio.Writer.TryComplete();
+        while (_audio.Reader.TryRead(out var chunk))
+        {
+            chunk.Dispose();
+        }
     }
 
     bool IHiddenStateSink.IncludesPrompt => IncludesPrompt;
@@ -252,11 +258,19 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
         {
             await foreach (var chunk in audio.WithCancellation(_stop.Token).ConfigureAwait(false))
             {
-                if (chunk.Samples.Length > 0)
+                // The chunk goes to the reader (who disposes it), or is disposed here when it is empty or nobody reads any more.
+                if (chunk.FrameCount == 0)
                 {
-                    _audio.Writer.TryWrite(chunk);
-                    Volatile.Write(ref _firstAudio, 1);
+                    chunk.Dispose();
+                    continue;
                 }
+
+                if (!_audio.Writer.TryWrite(chunk))
+                {
+                    chunk.Dispose();
+                }
+
+                Volatile.Write(ref _firstAudio, 1);
             }
 
             _audio.Writer.TryComplete();

@@ -90,8 +90,11 @@ internal sealed class LiveTranscriptionState
     /// <summary>The language the passes detected, once one did.</summary>
     public string? Language { get; private set; }
 
-    /// <summary>The pending audio (to transcribe in the next pass).</summary>
-    public float[] Pending => [.. _pending];
+    /// <summary>The pending audio (to transcribe in the next pass): a view valid until the next <see cref="Append"/> or <see cref="Accept"/>.</summary>
+    public ReadOnlySpan<float> PendingSamples => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_pending);
+
+    /// <summary>The number of pending samples (<see cref="PendingSamples"/>).</summary>
+    public int PendingCount => _pending.Count;
 
     /// <summary>Appends received samples.</summary>
     /// <param name="samples">Mono samples at the stream's rate.</param>
@@ -101,7 +104,7 @@ internal sealed class LiveTranscriptionState
         Received += samples.Length;
     }
 
-    /// <summary>Takes a pass's transcription of <see cref="Pending"/> and returns the updates it gives.</summary>
+    /// <summary>Takes a pass's transcription of <see cref="PendingSamples"/> and returns the updates it gives.</summary>
     /// <param name="hypothesis">The transcription of the pending audio as it was when the pass started (<paramref name="pendingSamples"/> samples).</param>
     /// <param name="pendingSamples">How many pending samples the pass transcribed.</param>
     /// <param name="last">Whether the stream has ended: everything is confirmed.</param>

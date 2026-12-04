@@ -29,14 +29,21 @@ internal static class LiveTranscription
         return RunAsync(recognizer, audio, options ?? new SpeechRecognitionOptions(), cancellationToken);
     }
 
-    /// <summary>Reads <paramref name="audio"/> into a channel of mono samples at <paramref name="sampleRate"/> on a task of its own.</summary>
-    /// <param name="audio">The audio.</param>
+    /// <summary>
+    /// Reads <paramref name="audio"/> into a channel of mono samples at <paramref name="sampleRate"/> on a task of its own. Each piece is converted straight
+    /// into a buffer rented from <paramref name="pool"/> and handed over to the reader: <see cref="ReceiveAsync"/>
+    /// returns it to the pool once appended. Pieces still queued when the reader stops are left to the collector.
+    /// </summary>
+    /// <param name="audio">The audio (each buffer is copied before the next is requested, so the source may reuse it).</param>
     /// <param name="sampleRate">The model's rate.</param>
     /// <param name="cancellationToken">Stops reading.</param>
+    /// <param name="pool">The pool of the pieces, or <see langword="null"/> for <see cref="BufferPool.Shared"/>.</param>
     /// <returns>The channel (completed when the audio ends, with the source's exception if it fails) and the reading task.</returns>
-    internal static (ChannelReader<float[]> Reader, Task Reading) Read(IAsyncEnumerable<AudioBuffer> audio, int sampleRate, CancellationToken cancellationToken)
+    internal static (ChannelReader<PooledBuffer<float>> Reader, Task Reading) Read(IAsyncEnumerable<AudioBuffer> audio, int sampleRate, CancellationToken cancellationToken,
+        BufferPool? pool = null)
     {
-        var channel = Channel.CreateUnbounded<float[]>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+        var piecePool = pool ?? BufferPool.Shared;
+        var channel = Channel.CreateUnbounded<PooledBuffer<float>>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
         var reading = Task.Run(async () =>
         {
             try
@@ -45,7 +52,11 @@ internal static class LiveTranscription
                 {
                     if (buffer.FrameCount > 0)
                     {
-                        channel.Writer.TryWrite(buffer.ConvertTo(sampleRate, 1).Samples.ToArray());
+                        var piece = MonoPiece(buffer, sampleRate, piecePool);
+                        if (!channel.Writer.TryWrite(piece))
+                        {
+                            piece.Dispose();
+                        }
                     }
                 }
 
@@ -61,20 +72,23 @@ internal static class LiveTranscription
 
     /// <summary>Waits until at least <paramref name="samples"/> samples arrived after <paramref name="since"/> or the audio ended, appending what arrives.</summary>
     /// <param name="reader">The audio channel of <see cref="Read"/>.</param>
-    /// <param name="append">Takes each received piece.</param>
+    /// <param name="append">Takes each received piece (a view valid during the call; the piece goes back to its pool afterwards).</param>
     /// <param name="received">The samples received so far (after the appends).</param>
     /// <param name="since">The sample count of the last step.</param>
     /// <param name="samples">The samples to wait for.</param>
     /// <param name="cancellationToken">Stops waiting.</param>
     /// <returns>Whether the audio is still running (<see langword="false"/>: it ended, everything is appended).</returns>
-    internal static async ValueTask<bool> WaitForAsync(ChannelReader<float[]> reader, Action<float[]> append, Func<long> received, long since, long samples,
-        CancellationToken cancellationToken)
+    internal static async ValueTask<bool> ReceiveAsync(ChannelReader<PooledBuffer<float>> reader, Action<ReadOnlySpan<float>> append, Func<long> received, long since,
+        long samples, CancellationToken cancellationToken)
     {
         while (true)
         {
             while (reader.TryRead(out var piece))
             {
-                append(piece);
+                using (piece)
+                {
+                    append(piece.Span);
+                }
             }
 
             if (received() - since >= samples)
@@ -87,6 +101,23 @@ internal static class LiveTranscription
                 return false;
             }
         }
+    }
+
+    // The mono samples of a piece at the model's rate in a rented buffer, as AudioBuffer.ConvertTo(rate, 1) computes them (average, then resample), without an
+    // intermediate copy when one step suffices.
+    private static PooledBuffer<float> MonoPiece(AudioBuffer buffer, int sampleRate, BufferPool pool)
+    {
+        if (buffer.Channels == 1)
+        {
+            return buffer.SampleRate == sampleRate
+                ? pool.RentCopy(buffer.Samples.Span)
+                : AudioResampler.Resample(buffer.Samples.Span, 1, buffer.SampleRate, sampleRate, pool);
+        }
+
+        using var mono = buffer.ToMono(pool);
+        return mono.SampleRate == sampleRate
+            ? pool.RentCopy(mono.Samples.Span)
+            : AudioResampler.Resample(mono.Samples.Span, 1, mono.SampleRate, sampleRate, pool);
     }
 
     private static async IAsyncEnumerable<SpeechRecognitionUpdate> RunAsync(ISpeechRecognizer recognizer, IAsyncEnumerable<AudioBuffer> audio, SpeechRecognitionOptions options,
@@ -104,7 +135,7 @@ internal static class LiveTranscription
             bool running = true;
             while (running)
             {
-                running = await WaitForAsync(reader, piece => state.Append(piece), () => state.Received, passed, interval, cancellationToken).ConfigureAwait(false);
+                running = await ReceiveAsync(reader, state.Append, () => state.Received, passed, interval, cancellationToken).ConfigureAwait(false);
                 if (!running && passed > 0 && state.Received == passed)
                 {
                     // Nothing new since the last pass: its hypothesis stands.
@@ -117,14 +148,20 @@ internal static class LiveTranscription
                 }
 
                 passed = state.Received;
-                var pending = state.Pending;
-                if (pending.Length == 0)
+                int pendingSamples = state.PendingCount;
+                if (pendingSamples == 0)
                 {
                     continue;
                 }
 
-                var transcription = await recognizer.TranscribeAsync(new AudioBuffer(pending, rate), PassOptions(options, state), cancellationToken).ConfigureAwait(false);
-                foreach (var update in state.Accept(transcription, pending.Length, last: !running))
+                // A pooled copy of the pending audio per pass (the state's buffer changes with the next append), returned once the pass is done.
+                SpeechRecognitionResult transcription;
+                using (var pending = AudioBuffer.CopyOf(state.PendingSamples, rate))
+                {
+                    transcription = await recognizer.TranscribeAsync(pending, PassOptions(options, state), cancellationToken).ConfigureAwait(false);
+                }
+
+                foreach (var update in state.Accept(transcription, pendingSamples, last: !running))
                 {
                     yield return update;
                 }

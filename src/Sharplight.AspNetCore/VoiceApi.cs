@@ -115,6 +115,8 @@ internal static class VoiceApi
         library.EnsureRoomFor(name);   // before the model pass; the save checks again with the voice's size
         AudioBuffer recording = await ServerBuffers.DecodeAudioAsync(http, file);
 
+        using var owned = recording;
+
         VoiceProfile profile;
         if (await HostTaskModels.TryAcquireVoiceClonerAsync(http, model) is { } cloner)
         {

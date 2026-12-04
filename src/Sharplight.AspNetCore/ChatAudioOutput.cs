@@ -147,7 +147,8 @@ internal static class ChatAudioOutput
             int rate = own.SampleRate;
             await foreach (var chunk in own.ReadAudioAsync(cancellationToken))
             {
-                var part = chunk.ToMono();
+                using var received = chunk;
+                using var part = chunk.ToMono();
                 rate = part.SampleRate;
                 var source = part.Samples.Span;
                 source.CopyTo(samples.GetSpan(source.Length));
@@ -169,10 +170,11 @@ internal static class ChatAudioOutput
                 return null;
             }
 
-            var result = await speaker.Synthesizer!.SynthesizeAsync(text, speaker.Options, cancellationToken);
+            using var result = await speaker.Synthesizer!.SynthesizeAsync(text, speaker.Options, cancellationToken);
             mono = result.Audio.ToMono();
         }
 
+        using var owned = mono;
         speaker.Usage?.AddOutputAudio(mono.Duration);
         string data;
         if (speaker.Format == "wav")
@@ -281,9 +283,13 @@ internal static class ChatAudioOutput
         await textWritten.WaitAsync(cancellationToken);
         await foreach (var chunk in answer.ReadAudioAsync(cancellationToken))
         {
+            using var owned = chunk;
             var mono = chunk.ToMono();
             speaker.Usage?.AddOutputAudio(mono.Duration);
-            output.TryWrite(new AudioChunk(mono));
+            if (!output.TryWrite(new AudioChunk(mono)))
+            {
+                mono.Dispose();
+            }
         }
     }
 
@@ -293,11 +299,15 @@ internal static class ChatAudioOutput
         {
             await foreach (var chunk in speaker.Synthesizer!.SynthesizeStreamingAsync(sentence, speaker.Options, cancellationToken))
             {
+                using var owned = chunk;
                 if (chunk.Samples.Length > 0)
                 {
                     var mono = chunk.ToMono();
                     speaker.Usage?.AddOutputAudio(mono.Duration);
-                    output.TryWrite(new AudioChunk(mono));
+                    if (!output.TryWrite(new AudioChunk(mono)))
+                    {
+                        mono.Dispose();
+                    }
                 }
             }
         }

@@ -16,20 +16,33 @@ internal static class WavFile
     /// <summary>RIFF, fmt (16 bytes of PCM / float format) and data chunk headers.</summary>
     private const int HeaderSize = 44;
 
-    /// <summary>Reads a WAVE file.</summary>
+    /// <summary>Reads a WAVE file into an <see cref="AudioBuffer"/> whose samples are rented from <see cref="BufferPool.Shared"/>; the caller disposes it.</summary>
     /// <param name="path">The file.</param>
     /// <exception cref="InvalidDataException">The file is not a WAVE file or uses an unsupported encoding.</exception>
-    public static AudioBuffer Read(string path)
+    public static AudioBuffer Read(string path) => Read(path, null);
+
+    /// <summary>Reads a WAVE file into an <see cref="AudioBuffer"/> whose samples are rented from <paramref name="pool"/>; the caller disposes it.</summary>
+    /// <param name="path">The file.</param>
+    /// <param name="pool">The pool of the samples, or <see langword="null"/> for <see cref="BufferPool.Shared"/>.</param>
+    /// <exception cref="InvalidDataException">The file is not a WAVE file or uses an unsupported encoding.</exception>
+    public static AudioBuffer Read(string path, BufferPool? pool)
     {
         using var stream = File.OpenRead(path);
-        return Read(stream);
+        return Read(stream, pool);
     }
 
-    /// <summary>Reads a WAVE stream from its current position.</summary>
+    /// <summary>Reads a WAVE stream from its current position into an <see cref="AudioBuffer"/> rented from <see cref="BufferPool.Shared"/>; the caller disposes it.</summary>
     /// <param name="stream">The stream; read up to the end of the data chunk, not disposed.</param>
     /// <exception cref="InvalidDataException">The stream is not a WAVE file or uses an unsupported encoding.</exception>
-    public static AudioBuffer Read(Stream stream)
+    public static AudioBuffer Read(Stream stream) => Read(stream, null);
+
+    /// <summary>Reads a WAVE stream from its current position into an <see cref="AudioBuffer"/> rented from <paramref name="pool"/>; the caller disposes it.</summary>
+    /// <param name="stream">The stream; read up to the end of the data chunk, not disposed.</param>
+    /// <param name="pool">The pool of the samples, or <see langword="null"/> for <see cref="BufferPool.Shared"/>.</param>
+    /// <exception cref="InvalidDataException">The stream is not a WAVE file or uses an unsupported encoding.</exception>
+    public static AudioBuffer Read(Stream stream, BufferPool? pool)
     {
+        pool ??= BufferPool.Shared;
         using var reader = new BinaryReader(stream, Encoding.ASCII, leaveOpen: true);
         if (ReadTag(reader) != "RIFF")
         {
@@ -80,8 +93,10 @@ internal static class WavFile
                     throw new InvalidDataException("WAVE data chunk before the fmt chunk.");
                 }
 
-                var data = reader.ReadBytes(checked((int)size));
-                return new AudioBuffer(Decode(data, format, bits, channels), sampleRate, channels);
+                using var data = pool.Rent<byte>(checked((int)size));
+                int read = stream.ReadAtLeast(data.Span, data.Length, throwOnEndOfStream: false);
+                var samples = Decode(data.Span[..read], format, bits, channels, pool);
+                return new AudioBuffer(samples, sampleRate, channels);
             }
             else
             {
@@ -178,7 +193,7 @@ internal static class WavFile
         _ => 4,
     };
 
-    private static float[] Decode(byte[] data, ushort format, int bits, int channels)
+    private static PooledBuffer<float> Decode(ReadOnlySpan<byte> data, ushort format, int bits, int channels, BufferPool pool)
     {
         int bytesPerSample = bits / 8;
         if (bytesPerSample == 0 || bits % 8 != 0)
@@ -187,9 +202,24 @@ internal static class WavFile
         }
 
         int count = data.Length / bytesPerSample / channels * channels;
-        var samples = new float[count];
-        var span = data.AsSpan();
-        for (int i = 0; i < count; i++)
+        var buffer = pool.Rent<float>(count);
+        try
+        {
+            Decode(data, format, bits, buffer.Span);
+        }
+        catch
+        {
+            buffer.Dispose();
+            throw;
+        }
+
+        return buffer;
+    }
+
+    private static void Decode(ReadOnlySpan<byte> span, ushort format, int bits, Span<float> samples)
+    {
+        int bytesPerSample = bits / 8;
+        for (int i = 0; i < samples.Length; i++)
         {
             var bytes = span.Slice(i * bytesPerSample, bytesPerSample);
             samples[i] = (format, bits) switch
@@ -203,8 +233,6 @@ internal static class WavFile
                 _ => throw new InvalidDataException($"Unsupported WAVE encoding (format {format}, {bits} bits)."),
             };
         }
-
-        return samples;
     }
 
     private static void Encode(ReadOnlySpan<float> samples, AudioEncodingFormat format, Span<byte> data)

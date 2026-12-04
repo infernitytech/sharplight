@@ -18,7 +18,7 @@ public static class AudioServiceCollectionExtensions
         public IServiceCollection AddWavAudioCodecs()
         {
             ArgumentNullException.ThrowIfNull(services);
-            services.TryAddSingleton<IAudioFileDecoder, WavAudioFileDecoder>();
+            services.TryAddSingleton<IAudioFileDecoder>(provider => new WavAudioFileDecoder(provider.GetService<BufferPool>()));
             services.TryAddSingleton<IAudioFileEncoder>(provider => new WavAudioFileEncoder(provider.GetService<BufferPool>()));
             return services;
         }
