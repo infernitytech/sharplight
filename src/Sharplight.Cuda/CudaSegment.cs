@@ -16,7 +16,7 @@ namespace Sharplight.Cuda;
 /// state or runs again, and before another segment of its compiled model on the device runs (<see cref="CudaDevice.PendingOf"/>; segments
 /// of other models share no buffers with it and run concurrently). Profiled executions wait at once.
 /// </summary>
-internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDiskExpertBankSegment, IPartialOutputSegment, IDeviceForwardingSegment, IProfiledSegment
+internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDiskExpertBankSegment, IPartialOutputSegment, IDeviceForwardingSegment, IDeviceInputCopySegment, IProfiledSegment
 {
     /// <summary>
     /// Most steps kept recorded per segment (one per distinct symbol binding): the decode steps of every batch size of a 64-slot
@@ -1137,6 +1137,53 @@ internal sealed unsafe class CudaSegment : IStreamedSegment, Runtime.Experts.IDi
         }
 
         _forwarded[r.Buffer] = (source._alloc[o.Buffer], o.ByteOffset - r.ByteOffset);
+        return true;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// One <c>cuMemcpyDtoDAsync</c> on this segment's stream after both segments' pending work (and their scopes'), then a wait for it, so
+    /// the producer's next execution cannot overwrite the bytes before they are copied (the two segments may run on different streams).
+    /// </remarks>
+    public bool TryCopyInputFrom(Value input, long inputByteOffset, ICompiledSegment producer, Value output, long outputByteOffset, long bytes)
+    {
+        if (producer is not CudaSegment source || source._dev != _dev || (_sparse is { } sparse && input == sparse.Ids)
+            || !_program.InputRefs.TryGetValue(input, out var r) || !source._program.OutputRefs.TryGetValue(output, out var o)
+            || inputByteOffset < 0 || outputByteOffset < 0 || bytes < 0
+            || inputByteOffset + bytes > _alloc[r.Buffer].Bytes - r.ByteOffset
+            || outputByteOffset + bytes > source._alloc[o.Buffer].Bytes - o.ByteOffset)
+        {
+            return false;
+        }
+
+        if (bytes == 0)
+        {
+            return true;
+        }
+
+        try
+        {
+            source.WaitForCompletion();
+            WaitForCompletion();
+            _dev.Enter();
+            foreach (var pending in new[] { source._scopePending.Value, _scopePending.Value })
+            {
+                if (pending is not null && pending != this)
+                {
+                    pending.WaitForCompletion();
+                }
+            }
+
+            ulong from = source._alloc[o.Buffer].Pointer + (ulong)(o.ByteOffset + outputByteOffset);
+            ulong to = _alloc[r.Buffer].Pointer + (ulong)(r.ByteOffset + inputByteOffset);
+            CudaApi.Check(CudaApi.cuMemcpyDtoDAsync(to, from, (nuint)bytes, _stream), "cuMemcpyDtoDAsync");
+            Synchronize($"the device copy into input {input.Name}");
+        }
+        catch (CudaException e)
+        {
+            throw ExecutionFailure(e);
+        }
+
         return true;
     }
 

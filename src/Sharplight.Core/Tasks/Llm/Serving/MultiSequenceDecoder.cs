@@ -295,7 +295,7 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
     /// <param name="kvBlockSize">Paged cache: tokens per block (0: each slot owns <paramref name="contextLength"/> rows).</param>
     /// <param name="kvBlocks">Paged cache: blocks in the pool (the compiled cache rows / <paramref name="kvBlockSize"/>).</param>
     /// <param name="rollbackRows">Rollback rows the recurrent ops were compiled with (<see cref="MultiSequence.Result.RollbackRows"/>).</param>
-    /// <param name="hiddenOutput">The graph output <see cref="HiddenStates"/> reads (default <see cref="WellKnown.HiddenOutput"/>).</param>
+    /// <param name="hiddenOutput">The graph output <see cref="HiddenStates(int, int)"/> reads (default <see cref="WellKnown.HiddenOutput"/>).</param>
     /// <param name="textPositionAxes">Leading position axes that carry a text row's position (<see cref="WellKnown.TextPositionAxes"/>).</param>
     /// <param name="snapshotRows">Paged recurrent model: spare rows of the recurrent states after the slots' for prefix-cache snapshots.</param>
     /// <param name="recurrentStates">Names of the states with a slot row (copied for snapshots).</param>
@@ -1130,7 +1130,7 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
 
     /// <summary>
     /// After a step with <see cref="CaptureHiddenStates"/>: remembers where each input's rows start. Nothing is read yet;
-    /// <see cref="HiddenStates"/> reads only the rows asked for (e.g. the kept rows of a verification input).
+    /// <see cref="HiddenStates(int, int)"/> reads only the rows asked for (e.g. the kept rows of a verification input).
     /// </summary>
     private void NoteHiddenRows(IReadOnlyList<SequenceInput> inputs)
     {
@@ -1148,7 +1148,14 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
     /// <inheritdoc/>
     /// <remarks>Reads just these rows from the device's output (valid until the next step).</remarks>
     /// <exception cref="InvalidOperationException">Hidden states were not captured in the last step.</exception>
-    public ReadOnlyMemory<float> HiddenStates(int input, int rows)
+    public ReadOnlyMemory<float> HiddenStates(int input, int rows) => HiddenStates(input, 0, rows);
+
+    /// <summary>
+    /// The hidden states of rows <paramref name="firstRow"/> to <paramref name="firstRow"/> + <paramref name="rows"/> of input
+    /// <paramref name="input"/> of the last step (<see cref="HiddenStates(int, int)"/>); reads just these rows.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Hidden states were not captured in the last step.</exception>
+    internal ReadOnlyMemory<float> HiddenStates(int input, int firstRow, int rows)
     {
         if (!CaptureHiddenStates || _hiddenSize == 0)
         {
@@ -1161,9 +1168,12 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
         }
 
         var destination = _hiddenBuf.AsMemory(0, rows * _hiddenSize);
-        _compiled.GetOutput(_hiddenOutput, (long)_inputRows[input] * _hiddenSize * sizeof(float), MemoryMarshal.AsBytes(destination.Span));
+        _compiled.GetOutput(_hiddenOutput, HiddenByteOffset(input, firstRow), MemoryMarshal.AsBytes(destination.Span));
         return destination;
     }
+
+    /// <summary>Byte offset of row <paramref name="row"/> of input <paramref name="input"/> in the last step's hidden-state output.</summary>
+    private long HiddenByteOffset(int input, int row) => ((long)_inputRows[input] + row) * _hiddenSize * sizeof(float);
 
     /// <summary>
     /// Sets the draft-head input (<see cref="InputRole.HiddenStates"/>, [T, <see cref="HiddenInputSize"/>]) for the next
@@ -1685,6 +1695,41 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
     /// <exception cref="ArgumentException">An input asks for logits, or <paramref name="features"/> does not hold one row per token.</exception>
     internal void StepContext(IReadOnlyList<SequenceInput> inputs, ReadOnlySpan<float> features)
     {
+        int rows = ContextRows(inputs);
+        if (features.Length != (long)rows * ContextFeatureSize)
+        {
+            throw new ArgumentException($"The context step has {rows} rows; the features hold {features.Length} values.", nameof(features));
+        }
+
+        _context!.SetInput(_contextFeatures!, features);
+        RunContext(inputs);
+    }
+
+    /// <summary>
+    /// A step of the context pass as <see cref="StepContext(IReadOnlyList{SequenceInput}, ReadOnlySpan{float})"/>, with the target features copied
+    /// on the device (#950) from the hidden states of <paramref name="source"/>'s last step: rows <paramref name="firstRow"/> on of its input
+    /// <paramref name="sourceInput"/>, one per token of <paramref name="inputs"/> (<see cref="CompiledModel.TrySetInputFrom"/>).
+    /// </summary>
+    /// <returns>False when the features cannot be copied on the device (another device or provider, other widths); nothing ran then.</returns>
+    /// <exception cref="InvalidOperationException">The decoder has no context pass.</exception>
+    /// <exception cref="ArgumentException">An input asks for logits.</exception>
+    internal bool TryStepContext(IReadOnlyList<SequenceInput> inputs, MultiSequenceDecoder source, int sourceInput, int firstRow)
+    {
+        int rows = ContextRows(inputs);
+        if (!source.CaptureHiddenStates || source._hiddenSize != ContextFeatureSize || rows == 0
+            || !_context!.TrySetInputFrom(_contextFeatures!, source._compiled, source._hiddenOutput, source.HiddenByteOffset(sourceInput, firstRow),
+                (long)rows * ContextFeatureSize * sizeof(float)))
+        {
+            return false;
+        }
+
+        RunContext(inputs);
+        return true;
+    }
+
+    /// <summary>Checks a context step's inputs (a context pass, no logits rows) and returns their rows.</summary>
+    private int ContextRows(IReadOnlyList<SequenceInput> inputs)
+    {
         if (_context is null)
         {
             throw new InvalidOperationException("The decoder has no context pass.");
@@ -1701,12 +1746,12 @@ internal sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecod
             rows += input.Tokens.Length;
         }
 
-        if (features.Length != (long)rows * ContextFeatureSize)
-        {
-            throw new ArgumentException($"The context step has {rows} rows; the features hold {features.Length} values.", nameof(features));
-        }
+        return rows;
+    }
 
-        _context.SetInput(_contextFeatures!, features);
+    /// <summary>Runs a context step whose features are set.</summary>
+    private void RunContext(IReadOnlyList<SequenceInput> inputs)
+    {
         _contextStep = true;
         try
         {
