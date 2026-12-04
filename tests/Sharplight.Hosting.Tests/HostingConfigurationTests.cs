@@ -181,7 +181,7 @@ public sealed class HostingConfigurationTests
         {
             Device = "cpu", ContextLength = 1024, BatchTokens = 64, Slots = 3, MicroBatches = 2, KvCacheTokens = 4096, KvCacheType = "q8_0",
             Projector = "/p", ChatTemplate = "/t", ResponseFormatHint = false, Lazy = true, Pinned = true, CpuOffload = true,
-            Experts = new HostedExpertOptions { OnDisk = true, CacheBytes = GiB, ReadDepth = 4, PredictionLayers = 2 }, MatrixPrecision = MatrixPrecision.Fast,
+            Experts = new HostedExpertOptions { OnDisk = true, CacheBytes = GiB, ReadDepth = 4, PredictionLayers = 2 }, MatrixPrecision = MatrixPrecision.Fast, BatchInvariant = true,
             PackageGraphs = PackageGraphs.Stored, AudioFeatureExtraction = Tasks.AudioFeatureExtraction.Graph, OwnVoice = false, IdleTimeout = TimeSpan.FromMinutes(1), MaxQueue = 5,
             PrefillChunk = 128, PrefixCache = false, KvStateSnapshots = 2, KvWindowSlots = 1, StepTokens = 256, MinStepTokens = 32, MaxInterTokenLatency = TimeSpan.FromMilliseconds(20),
             KvAdmission = Llm.Serving.KvAdmissionPolicy.Preempt,

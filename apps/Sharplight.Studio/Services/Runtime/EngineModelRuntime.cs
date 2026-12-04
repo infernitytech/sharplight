@@ -536,6 +536,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             Fallback = offload ? new DeviceSlot { Device = Open(cpu!, disabled) } : null,
             Experts = Experts(settings, offload),
             MatrixPrecision = settings.MatrixPrecision,
+            BatchInvariant = settings.BatchInvariant,
             Adapter = { PackageGraphs = settings.PackageGraphs },
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,

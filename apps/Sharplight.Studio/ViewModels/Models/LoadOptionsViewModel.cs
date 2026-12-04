@@ -119,6 +119,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         ExpertHostReserveGiB = defaults.ExpertHostReserveGiB ?? 0;
         SplitExperts = defaults.SplitExperts;
         ReproducibleDecode = defaults.ReproducibleDecode;
+        BatchInvariant = defaults.BatchInvariant;
         MatrixPrecision = MatrixPrecisionChoice.All.FirstOrDefault(choice => choice.Value == defaults.MatrixPrecision) ?? MatrixPrecisionChoice.All[0];
         PackageGraphs = PackageGraphsChoice.All.FirstOrDefault(choice => choice.Value == defaults.PackageGraphs) ?? PackageGraphsChoice.All[0];
         AudioFeatures = AudioFeaturesChoice.All.FirstOrDefault(choice => choice.Value == defaults.AudioFeatureExtraction) ?? AudioFeaturesChoice.All[0];
@@ -264,6 +265,10 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
     /// <summary>With experts on the CPU: decode steps split them between the CPU and the GPU at a fixed share, so greedy output repeats exactly.</summary>
     [ObservableProperty]
     public partial bool ReproducibleDecode { get; set; }
+
+    /// <summary>Serving steps choose their attention kernel per request instead of per step (CUDA; <c>LlmLoadOptions.BatchInvariant</c>).</summary>
+    [ObservableProperty]
+    public partial bool BatchInvariant { get; set; }
 
     /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention; Reduced also speeds other kernels up at f16 precision.</summary>
     [ObservableProperty]
@@ -460,6 +465,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
             ExpertHostReserveGiB = ExpertHostReserveGiB > 0 ? ExpertHostReserveGiB : null,
             SplitExperts = SplitExperts,
             ReproducibleDecode = ReproducibleDecode,
+            BatchInvariant = BatchInvariant,
             MatrixPrecision = MatrixPrecision.Value,
             PackageGraphs = IsPackage ? PackageGraphs.Value : default,
             AudioFeatureExtraction = IsSpeechRecognizer ? AudioFeatures.Value : Sharplight.Tasks.AudioFeatureExtraction.Auto,

@@ -148,6 +148,13 @@ public static class WellKnown
     public const string EmptyRunsStepSymbol = "empty_runs";
 
     /// <summary>
+    /// Symbol of whether a multi-sequence step has a run shorter than <see cref="Runtime.CompileOptions.BatchInvariantFlashRunRows"/> rows (#1453):
+    /// 0 when every run is at least that long (prompt chunks only), 1 otherwise. Batch-invariant compiles (<see cref="Runtime.CompileOptions.BatchInvariant"/>)
+    /// run split-K decoding for the short runs at every step and skip its launches at 0. Unbound, it counts as 1 (bound 1).
+    /// </summary>
+    public const string ShortRunsStepSymbol = "short_runs";
+
+    /// <summary>
     /// Packed-sequence graph that turns a batch of sequences into one vector each (embedding models): inputs token ids [T],
     /// positions [T, 1] (each sequence starting at 0), optional token types [T], <see cref="InputRole.RowSpans"/> and
     /// <see cref="InputRole.SequenceSpans"/> [B, 2]; output <see cref="EmbeddingsOutput"/> [B, H] (pooled as the model's

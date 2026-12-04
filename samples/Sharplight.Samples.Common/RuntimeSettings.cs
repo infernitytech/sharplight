@@ -40,6 +40,7 @@ namespace Sharplight.Samples;
 /// or null for the default (<c>auto</c>).</param>
 /// <param name="ReproducibleDecode">Decode passes split experts between CPU and GPU at a fixed share (<c>ExpertOptions.ReproducibleDecode</c>), or
 /// null for the default (false).</param>
+/// <param name="BatchInvariant">Batch-invariant serving (<c>LlmLoadOptions.BatchInvariant</c>), or null for the default (false).</param>
 public sealed record RuntimeSettings(
     bool UseCpu,
     int? DeviceIndex,
@@ -68,4 +69,5 @@ public sealed record RuntimeSettings(
     bool? WeightWarmup = null,
     bool? FragmentationCheck = null,
     Tasks.AudioFeatureExtraction? AudioFeatureExtraction = null,
-    bool? ReproducibleDecode = null);
+    bool? ReproducibleDecode = null,
+    bool? BatchInvariant = null);

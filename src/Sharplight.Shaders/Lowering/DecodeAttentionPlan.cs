@@ -53,6 +53,14 @@ internal sealed class DecodeAttentionPlan
     public DecodeAttentionPlan? FewRows { get; init; }
 
     /// <summary>
+    /// True for batch-invariant serving (<see cref="Runtime.CompileOptions.BatchInvariant"/>, #1453): the kernel takes the rows of every
+    /// step's runs shorter than <c>MIX_RUN</c> rows next to flash attention for the longer ones (the mixed form at every step), and splits
+    /// every row's keys as a single-row launch does (<see cref="InvariantRows"/> = <see cref="MaxRows"/>, the step's rows), so a row's result
+    /// depends on its own keys only.
+    /// </summary>
+    public bool PerRun { get; init; }
+
+    /// <summary>
     /// Key ranges per row for a launch of <paramref name="rows"/> query rows; mirrors <c>decode_max_splits</c> (one range
     /// beyond <see cref="MaxRows"/>, <c>DEC_SPLIT_ROWS</c>; the single-row count up to <see cref="InvariantRows"/>), and one for a
     /// <see cref="SingleRange"/> plan and from <see cref="OneRangeWorkgroups"/>.

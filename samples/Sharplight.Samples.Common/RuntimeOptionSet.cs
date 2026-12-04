@@ -126,6 +126,12 @@ public sealed class RuntimeOptionSet
         + "output is the same from run to run (on), or the share follows the measured step times (off, default; fastest, but the logits move with "
         + "the timing).", "on", "off");
 
+    /// <summary><c>--batch-invariant</c>.</summary>
+    public Option<string> BatchInvariant { get; } = CreateChoice("--batch-invariant", "on|off",
+        "on: a serving step chooses its attention kernel per sequence instead of per step (CUDA), so a sequence's logits depend less on the "
+        + "requests beside it (matmul forms are not covered yet; single-row decode at long contexts is a few percent slower); off (default): "
+        + "the step's kernels follow the whole batch.", "on", "off");
+
     /// <summary><c>--split-experts</c>.</summary>
     public Option<string> SplitExperts { get; } = CreateChoice("--split-experts", "on|off",
         "When the model does not fit, the routed experts of the first layers go to the CPU and attention stays on the devices (on, default) or whole "
@@ -182,6 +188,7 @@ public sealed class RuntimeOptionSet
         command.Options.Add(ExpertHostReserve);
         command.Options.Add(SplitExperts);
         command.Options.Add(ReproducibleDecode);
+        command.Options.Add(BatchInvariant);
         command.Options.Add(LoadTiming);
         command.Options.Add(WeightWarmup);
         command.Options.Add(FragmentationCheck);
@@ -249,7 +256,8 @@ public sealed class RuntimeOptionSet
             OnOff(parseResult.GetValue(WeightWarmup)),
             OnOff(parseResult.GetValue(FragmentationCheck)),
             OptionFactory.ParseAudioFeatures(parseResult.GetValue(AudioFeatures)),
-            OnOff(parseResult.GetValue(ReproducibleDecode)));
+            OnOff(parseResult.GetValue(ReproducibleDecode)),
+            OnOff(parseResult.GetValue(BatchInvariant)));
     }
 
     private static bool? OnOff(string? value)

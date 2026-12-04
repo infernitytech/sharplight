@@ -133,7 +133,7 @@ keys are errors):
 Per model (`HostedModelOptions`): `name`, `path`, `kind` (`chat` default, `embedding`, `reranker`, `task` (`HostedModelKind.TaskModel`) with `task` = the
 task kind; optional for `embedding` / `reranker`, see above), `auxiliary` (files by role), `workers` (segment workers for the later pipeline stages),
 `description`, `disabledFeatures` (device features this model must not use, on top of the host's; e.g. `block_scaled_fp8`, was `blockScaledFp8: false`), and every tuning key of `defaults` (one shape, `HostedModelTuning`: `device`, `contextLength`, `batchTokens`, `slots`, `microBatches`,
-`kvCacheTokens`, `kvCacheType`, `projector`, `chatTemplate`, `responseFormatHint`, `lazy`, `pinned`, `cpuOffload`, `experts`, `matrixPrecision`, `packageGraphs`, `audioFeatureExtraction`, `ownVoice`, `idleTimeout`,
+`kvCacheTokens`, `kvCacheType`, `projector`, `chatTemplate`, `responseFormatHint`, `lazy`, `pinned`, `cpuOffload`, `experts`, `matrixPrecision`, `batchInvariant`, `packageGraphs`, `audioFeatureExtraction`, `ownVoice`, `idleTimeout`,
 `maxQueue`, `prefillChunk`, `prefixCache`, `kvStateSnapshots`, `kvWindowSlots`, `stepTokens`, `minStepTokens`,
 `kvAdmission`, `ngramDraftTokens`, `mtpDraftTokens`, `draftMinConfidence`, `speculationMaxBatch`). A model's unset key takes the
 default's, an unset default the built-in value; `HostedModelSettings.Resolve` merges them into the resolved, read-only settings.
@@ -159,6 +159,7 @@ Typed load options (#497, #1081; `TaskLoadOptions` properties of the same names,
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `batchInvariant` (defaults or per model) | `false` | chat models (CUDA): serving steps choose their attention kernel per sequence instead of per step (runs under 16 rows on split-K decoding with key ranges from the row's own keys, longer runs on flash attention), so a sequence's logits depend less on the requests beside it; decode steps of 1-4 rows are 1.5-8 % slower at 2-4K keys, mixed decode + prompt steps 2-3 % (docs/benchmarks/1453.md). Matmul forms that change with the row count are not covered yet (#1471, #1472), nor prompt chunking / prefix-cache hits (#1473). `SHARPLIGHT_BATCH_INVARIANT=0\|1` overrides it |
 | `matrixPrecision` (defaults or per model) | `strict` | products of f32-weight matmuls, convolutions and attention: `strict` as accurate as f32, `fast` TF32-class accuracy for speed (opt-in), `reduced` plain f16 products, quantized activations everywhere and 16-bit caches / recurrent states where models support them (opt-in; was `reducedPrecision: true`), `full` f32-accurate activations on f16 / bf16 weights too. `SHARPLIGHT_MATRIX_PRECISION` overrides it |
 | `experts.onDisk` (defaults or per model; `TaskLoadOptions.Experts.OnDisk`) | `false` | with `cpuOffload`: routed experts that fit neither the GPU nor host memory stay in the model file and are read on demand (was `expertsOnDisk`) |
 | `experts.cache` (defaults or per model; bytes or `"24G"`) | sized from free memory | with `experts.onDisk`: host memory for the expert cache (was the per-model `expertCacheGiB`, in GiB) |

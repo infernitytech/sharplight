@@ -97,6 +97,12 @@ internal sealed record LoadSettings
     public bool ReproducibleDecode { get; init; }
 
     /// <summary>
+    /// Batch-invariant serving of a chat model (<c>LlmLoadOptions.BatchInvariant</c>): serving steps choose their attention kernel per request
+    /// instead of per step (CUDA), so an answer depends less on what runs beside it; default off.
+    /// </summary>
+    public bool BatchInvariant { get; init; }
+
+    /// <summary>
     /// Precision of the products of f32-weight matmuls, convolutions and attention (<c>TaskLoadOptions.MatrixPrecision</c>);
     /// <see cref="Sharplight.Runtime.MatrixPrecision.Reduced"/> also trades precision for speed in other kernels (f16 products where Strict keeps near-f32 accuracy).
     /// </summary>

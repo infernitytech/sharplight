@@ -19,6 +19,9 @@ internal static class ProcessOverrides
         _ => null,
     };
 
+    /// <summary><c>SHARPLIGHT_BATCH_INVARIANT=0|1</c>: whether multi-sequence steps compute every sequence as a step of it alone would (#1453).</summary>
+    public static bool? BatchInvariant => FeatureToggles.ReadBool("SHARPLIGHT_BATCH_INVARIANT");
+
     /// <summary><c>SHARPLIGHT_SEGMENT_RESERVE_MIB</c>: bytes kept free per extra device segment.</summary>
     public static long? SegmentReserveBytes => Mebibytes("SHARPLIGHT_SEGMENT_RESERVE_MIB");
 
