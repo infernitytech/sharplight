@@ -59,6 +59,87 @@ public sealed class GemmThroughputTests(ITestOutputHelper output)
         { "bf16_full", 2560, 10240, 2048 },
     };
 
+    public static TheoryData<string, int, int, bool> MatvecShapes => new()
+    {
+        { "q4_k", 17408, 5120, true },     // first: brings the GPU clocks up
+        { "iq2_xxs", 17408, 5120, true },  // Qwen3.8-27B dual gate / up, one decode row (#1298)
+        { "iq2_xs", 17408, 5120, true },
+        { "iq2_s", 17408, 5120, true },
+        { "iq3_xxs", 17408, 5120, true },
+        { "iq3_s", 17408, 5120, true },
+        { "iq4_xs", 17408, 5120, true },
+        { "iq2_xxs", 5120, 17408, false }, // ffn_down
+        { "iq2_s", 5120, 17408, false },
+        { "iq3_xxs", 5120, 17408, false },
+        { "iq3_s", 5120, 17408, false },
+        { "iq2_xxs", 6144, 5120, false },  // q / gate-sized attention projections
+        { "iq3_xxs", 6144, 5120, false },
+        { "iq2_xxs", 1024, 5120, false },  // k / v (small N: one workgroup per row)
+        { "iq2_xxs", 12288, 4096, true },  // Qwen3-8B UD-IQ2_XXS dual gate / up
+        { "iq2_xxs", 5120, 4096, false },  // its q + k + v width
+        { "iq2_xxs", 4096, 12288, false }, // its ffn_down
+        { "iq2_xxs", 2048, 2048, false },  // small models
+        { "iq3_xxs", 2048, 2048, false },
+    };
+
+    /// <summary>
+    /// One decode row through a [<paramref name="k"/>→<paramref name="n"/>] matvec, or with <paramref name="dual"/> the gate / up pair with the
+    /// SiLU·Mul epilogue (#1298): per-kernel GPU time (run with <c>SHARPLIGHT_MTL_PROFILE=1</c>) and the weight bandwidth it implies.
+    /// </summary>
+    [Theory(Explicit = true)]
+    [MemberData(nameof(MatvecShapes))]
+    public void MatvecThroughput(string format, int n, int k, bool dual)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        var type = DataType.Get(format);
+        using var device = provider.OpenDevice(provider.GetDevices()[0]);
+        var tg = new TG("matvec-bench");
+        var x = tg.InF("x", TG.T, k);
+        var g = tg.B.MatMul(x, tg.RandW("wg", type, 0.05f, n, k));
+        tg.B.Output("y", dual ? tg.B.Mul(tg.B.Silu(g), tg.B.MatMul(x, tg.RandW("wu", type, 0.05f, n, k))) : g);
+        var graph = tg.B.Build();
+        using var model = CompiledModel.Compile(graph, new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 1, ContextLength = 256 },
+            DeviceReserveBytes = 0,
+        });
+        var data = new float[k];
+        for (int i = 0; i < data.Length; i++)
+        {
+            data[i] = MathF.Sin(i * 0.37f);
+        }
+
+        model.SetInput(graph.Inputs[0], System.Runtime.InteropServices.MemoryMarshal.AsBytes(data.AsSpan()));
+        var parameters = new RunParameters();
+        parameters.Symbols["T"] = 1;
+        var y = new float[n];
+        int runs = Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH_RUNS") is { } r ? int.Parse(r, System.Globalization.CultureInfo.InvariantCulture) : 200;
+        for (int i = 0; i < runs; i++)
+        {
+            model.Run(parameters);
+        }
+
+        model.GetOutput<float>("y", y);
+        double checksum = 0;
+        for (int i = 0; i < y.Length; i += 97)
+        {
+            checksum += y[i];
+        }
+
+        double bytes = (dual ? 2.0 : 1.0) * n * type.ByteSize(k);
+        output.WriteLine($"{format} [{k}->{n}]{(dual ? "x2" : "")}: {bytes / 1e6:F1} MB, checksum {checksum:G9}");
+        foreach (var segment in model.Segments.OfType<IProfiledSegment>())
+        {
+            foreach (var (name, v) in segment.ProfileData.OrderByDescending(kv => kv.Value.Ms))
+            {
+                output.WriteLine($"  gpu min {v.MinMs * 1000:F1} us ({bytes / v.MinMs / 1e6:F1} GB/s) {name}");
+            }
+        }
+    }
+
     [Theory(Explicit = true)]
     [MemberData(nameof(Shapes))]
     public void GemmThroughput(string format, int n, int k, int rows)

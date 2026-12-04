@@ -248,7 +248,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   and the clone keeps every extent; tests fake the measurement through `IFragmentationProbe`.
 - Single decode rows on Metal follow the GPU family (#1051, benchmarks §332): `MetalMatvecTuning` (Sharplight.Metal) → `LoweringOptions.Matvec` (`MatvecTuning`,
   internal); Apple10 = Q4_0 half-block steps + NVFP4 sub-block steps (#1311, `MV_FP4_SUB`, §396: a lane decodes a whole 16-value sub-block,
-  codes through half bits; byte-wise `load8_nvfp4` ran the dual gate / up at 2/3 of Q4_K's bandwidth) + `matvec_sk` 8 SIMD-groups from K = 2048, Apple7 = `matvec_nr` (llama.cpp's mul_mv layout)
+  codes through half bits; byte-wise `load8_nvfp4` ran the dual gate / up at 2/3 of Q4_K's bandwidth) + IQ2 / IQ3 grid-format sub-block steps
+  (#1298, `MV_IQ_SUB`, benchmarks/1298.md: a lane takes a whole 32-value sub-block, the scale applied per 8-value group, sign bytes by parity;
+  the 2-byte aligned blocks made `load8`'s 16-bit loads per 8 weights the bound, not the grid lookups — check such a bound by compiling the
+  decode out, not by moving tables to threadgroup memory, which cost more in the one-row workgroups) + `matvec_sk` 8 SIMD-groups from K = 2048, Apple7 = `matvec_nr` (llama.cpp's mul_mv layout)
   for every format (#1104, §332.1, measured on a customer's M1 Pro), Apple8-9 the old layout until measured.
   Every split-K matvec of a compile must take the same step macros (`AddMatvecTuningMacros`: single rows, buckets, multi, fused bias) or
   row invariance breaks. Where `matvec_nr` serves a format (`RowsPerSubgroupBucket`), it serves the single rows and the row-invariant buckets

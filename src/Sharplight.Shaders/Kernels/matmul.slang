@@ -837,10 +837,148 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
 #else
 #define MV_FP4_STEPS 0
 #endif
+// ggml's grid formats IQ2_XXS / IQ2_XS / IQ2_S / IQ3_XXS / IQ3_S (MV_IQ_SUB; MatvecTuning.GridSubBlockSteps, Metal Apple10, #1298): a step
+// is one whole 32-value sub-block (4 groups), so the super-block scale, the sub-block's scale / sign word and its index bytes are loaded
+// once for all four groups, and the sub-block scale multiplies each group's sum (mv_step_add) instead of every weight. The blocks (66 / 74
+// / 82 / 98 / 110 bytes) are only 2-byte aligned, so load8 assembles every group from 16-bit loads: on the M6 those loads, not the grid
+// lookups or the DRAM bytes, bounded the 1-group steps (IQ2_XXS dual [5120→17408]: 481 µs = 95 GB/s; the same loads without the decode
+// 523 µs, no weight loads at all 210 µs). The 7-bit sign indices decode by parity (mv_iq_signs) instead of the table.
+#if defined(WFMT) && (WFMT == FMT_IQ2_XXS || WFMT == FMT_IQ2_XS || WFMT == FMT_IQ2_S || WFMT == FMT_IQ3_XXS || WFMT == FMT_IQ3_S) && defined(MV_IQ_SUB) && MV_IQ_SUB
+#define MV_IQ_STEPS 4
+#else
+#define MV_IQ_STEPS 0
+#endif
 #if defined(WFMT) && WFMT == FMT_Q4_0 && MV_Q4_HALF || MV_FP4_STEPS
 #define MV_STEP_GROUPS 2
+#elif MV_IQ_STEPS
+#define MV_STEP_GROUPS MV_IQ_STEPS
 #else
 #define MV_STEP_GROUPS 1
+#endif
+
+#if MV_IQ_STEPS
+// Grid values of one 8-value group: IQ2 (one 8-byte entry idx) or IQ3 (two 4-byte entries i1, i2), sign bit j negating value j; load8's
+// values before the scale.
+#if WFMT == FMT_IQ3_XXS || WFMT == FMT_IQ3_S
+void mv_iq_group(uint i1, uint i2, uint signs, out float v[8])
+{
+    uint g1 = g_grid[i1];
+    uint g2 = g_grid[i2];
+    [ForceUnroll]
+    for (int j = 0; j < 4; j++)
+    {
+        float x1 = float((g1 >> (8 * j)) & 255);
+        float x2 = float((g2 >> (8 * j)) & 255);
+        v[j] = ((signs >> j) & 1) != 0 ? -x1 : x1;
+        v[j + 4] = ((signs >> (j + 4)) & 1) != 0 ? -x2 : x2;
+    }
+}
+#else
+void mv_iq_group(uint idx, uint signs, out float v[8])
+{
+    [ForceUnroll]
+    for (int j = 0; j < 8; j++)
+    {
+        float x = IQ2_GRID_BYTE(idx, j);
+        v[j] = ((signs >> j) & 1) != 0 ? -x : x;
+    }
+}
+#endif
+
+#if WFMT == FMT_IQ2_XXS || WFMT == FMT_IQ2_XS || WFMT == FMT_IQ3_XXS
+// The sign byte of 7-bit index i (iq_sign_byte's table: the eighth sign is the parity of the other seven), computed instead of looked up.
+uint mv_iq_signs(uint i) { return i | ((countbits(i) & 1u) << 7); }
+#endif
+
+// Sub-block u of a row (groups 4u .. 4u + 3), each group's values unscaled in w[i] and its scale in ws[i]; byte runs (at even offsets)
+// come as 16-bit loads.
+void load_iq_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[MV_STEP_GROUPS][8], out float ws[MV_STEP_GROUPS])
+{
+    uint g0 = u * MV_IQ_STEPS;
+    uint gg0 = g0 & 31;
+    uint ib = gg0 >> 2;
+#if WFMT == FMT_IQ2_XXS
+    uint8_t* blk = base + rowBytes * row + uint64_t(g0 >> 5) * 66;
+    float d = h2f(*(uint16_t*)blk);
+    uint w0 = rd32(blk, 2 + 8 * ib);
+    uint w1 = rd32(blk, 6 + 8 * ib);
+    float db = d * (0.5 + float(w1 >> 28)) * 0.25;
+    [ForceUnroll]
+    for (uint i = 0; i < MV_IQ_STEPS; i++)
+    {
+        uint l = i;
+        mv_iq_group((w0 >> (8 * l)) & 255, mv_iq_signs((w1 >> (7 * l)) & 127), w[i]);
+        ws[i] = db;
+    }
+#elif WFMT == FMT_IQ2_XS
+    uint8_t* blk = base + rowBytes * row + uint64_t(g0 >> 5) * 74;
+    float d = h2f(*(uint16_t*)blk);
+    uint sc = uint(blk[66 + ib]);
+    [ForceUnroll]
+    for (uint i = 0; i < MV_IQ_STEPS; i++)
+    {
+        uint l = i;
+        uint q = rd16(blk, 2 + 2 * (gg0 + i));
+        float db = d * (0.5 + float(l < 2 ? (sc & 15) : (sc >> 4))) * 0.25;
+        mv_iq_group(q & 511, mv_iq_signs(q >> 9), w[i]);
+        ws[i] = db;
+    }
+#elif WFMT == FMT_IQ2_S
+    uint8_t* blk = base + rowBytes * row + uint64_t(g0 >> 5) * 82;
+    float d = h2f(*(uint16_t*)blk);
+    uint sc = uint(blk[74 + ib]);
+    uint qh = uint(blk[66 + ib]);
+    uint qs[MV_IQ_STEPS / 2];
+    uint sg[MV_IQ_STEPS / 2];
+    [ForceUnroll]
+    for (uint h = 0; h < MV_IQ_STEPS / 2; h++)
+    {
+        qs[h] = rd16(blk, 2 + gg0 + 2 * h);
+        sg[h] = rd16(blk, 34 + gg0 + 2 * h);
+    }
+    [ForceUnroll]
+    for (uint i = 0; i < MV_IQ_STEPS; i++)
+    {
+        uint l = i;
+        float db = d * (0.5 + float(l < 2 ? (sc & 15) : (sc >> 4))) * 0.25;
+        uint idx = ((qs[i >> 1] >> (8 * (i & 1))) & 255) | ((qh << (8 - 2 * l)) & 0x300);
+        mv_iq_group(idx, (sg[i >> 1] >> (8 * (i & 1))) & 255, w[i]);
+        ws[i] = db;
+    }
+#elif WFMT == FMT_IQ3_XXS
+    uint8_t* blk = base + rowBytes * row + uint64_t(g0 >> 5) * 98;
+    float d = h2f(*(uint16_t*)blk);
+    uint word = rd32(blk, 66 + 4 * ib);
+    float db = d * (0.5 + float(word >> 28)) * 0.5;
+    [ForceUnroll]
+    for (uint i = 0; i < MV_IQ_STEPS; i++)
+    {
+        uint l = i;
+        uint q = rd16(blk, 2 + 8 * ib + 2 * l);
+        mv_iq_group(q & 255, q >> 8, mv_iq_signs((word >> (7 * l)) & 127), w[i]);
+        ws[i] = db;
+    }
+#else
+    uint8_t* blk = base + rowBytes * row + uint64_t(g0 >> 5) * 110;
+    float d = h2f(*(uint16_t*)blk);
+    float db = d * float(1 + 2 * ((uint(blk[106 + (ib >> 1)]) >> (4 * (ib & 1))) & 15));
+    uint qh = uint(blk[66 + ib]);
+    uint sg[MV_IQ_STEPS / 2];
+    [ForceUnroll]
+    for (uint h = 0; h < MV_IQ_STEPS / 2; h++)
+    {
+        sg[h] = rd16(blk, 74 + 4 * ib + 2 * h);
+    }
+    [ForceUnroll]
+    for (uint i = 0; i < MV_IQ_STEPS; i++)
+    {
+        uint l = i;
+        uint q = rd16(blk, 2 + 8 * ib + 2 * l);
+        mv_iq_group((q & 255) | ((qh << (8 - 2 * l)) & 256), (q >> 8) | ((qh << (7 - 2 * l)) & 256), (sg[i >> 1] >> (8 * (i & 1))) & 255, w[i]);
+        ws[i] = db;
+    }
+#endif
+}
 #endif
 
 #if MV_FP4_STEPS
@@ -865,9 +1003,12 @@ void mv_fp4_word(uint c, float ds, inout float lo[8], inout float hi[8], int at)
 }
 #endif
 
-// The weights of step u of a row: groups [MV_STEP_GROUPS][8].
-void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[MV_STEP_GROUPS][8])
+// The weights of step u of a row: groups [MV_STEP_GROUPS][8], each group's products times ws (mv_step_add; 1 but for MV_IQ_STEPS).
+void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[MV_STEP_GROUPS][8], out float ws[MV_STEP_GROUPS])
 {
+#if !MV_IQ_STEPS
+    [ForceUnroll] for (int i = 0; i < MV_STEP_GROUPS; i++) ws[i] = 1.0;
+#endif
 #if MV_FP4_STEPS
     // Sub-block u: its scale (times the global scale of the _GS formats) and its 8 code bytes (4-byte aligned in every layout).
 #if WFMT == FMT_NVFP4
@@ -886,6 +1027,8 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
     float ds = d * 32768.0;   // ue4m3_half pairs with the doubled codes (fp4_value): 2 * 2^14
     mv_fp4_word(c0, ds, w[0], w[1], 0);
     mv_fp4_word(c1, ds, w[0], w[1], 4);
+#elif MV_IQ_STEPS
+    load_iq_step(base, rowBytes, row, u, w, ws);
 #elif MV_STEP_GROUPS == 2
     uint8_t* blk = base + rowBytes * row + uint64_t(u >> 1) * 18;
     float d = h2f(*(uint16_t*)blk);
@@ -905,11 +1048,22 @@ void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[M
 #endif
 }
 
+// acc + a group's sum of products d: with MV_IQ_STEPS as one fma by the group's scale ws (the grid steps leave the sub-block scale out of the
+// weights, one multiply per group instead of one per weight), else a plain add (ws is 1).
+float mv_step_add(float acc, float ws, float d)
+{
+#if MV_IQ_STEPS
+    return fma(ws, d, acc);
+#else
+    return acc + d;
+#endif
+}
+
 // Index (in values) of group i of step u along K.
 uint step_x(uint u, int i)
 {
-#if MV_FP4_STEPS
-    return u * 16 + uint(i) * 8;
+#if MV_FP4_STEPS || MV_IQ_STEPS
+    return u * (8 * MV_STEP_GROUPS) + uint(i) * 8;
 #elif MV_STEP_GROUPS == 2
     return (u >> 1) * 32 + (u & 1) * 8 + uint(i) * 16;
 #else
@@ -1034,17 +1188,19 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
     for (uint u = tid; u < K / (8 * MV_STEP_GROUPS); u += SG * MV_SK_SG)
     {
         float w[MV_SK_ROWS][MV_STEP_GROUPS][8];
+        float ws[MV_SK_ROWS][MV_STEP_GROUPS];
 #if DUAL
         float w2[MV_SK_ROWS][MV_STEP_GROUPS][8];
+        float ws2[MV_SK_ROWS][MV_STEP_GROUPS];
 #endif
         [ForceUnroll]
         for (int r = 0; r < MV_SK_ROWS; r++)
         {
             // Rows past N (N % MV_SK_ROWS != 0) read the last row; their sums are not stored.
             uint row = MV_SK_ROWS == 1 || N % MV_SK_ROWS == 0 ? row0 + r : min(row0 + r, uint(N) - 1);
-            load_step(p.w, ROW_BYTES, row, u, w[r]);
+            load_step(p.w, ROW_BYTES, row, u, w[r], ws[r]);
 #if DUAL
-            load_step(p.w2, ROW_BYTES, row, u, w2[r]);
+            load_step(p.w2, ROW_BYTES, row, u, w2[r], ws2[r]);
 #endif
         }
         [ForceUnroll]
@@ -1060,9 +1216,9 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
                     [ForceUnroll]
                     for (int r = 0; r < MV_SK_ROWS; r++)
                     {
-                        acc[r][c] += dot8(w[r][i], a, b);
+                        acc[r][c] = mv_step_add(acc[r][c], ws[r][i], dot8(w[r][i], a, b));
 #if DUAL
-                        acc2[r][c] += dot8(w2[r][i], a, b);
+                        acc2[r][c] = mv_step_add(acc2[r][c], ws2[r][i], dot8(w2[r][i], a, b));
 #endif
                     }
                 }
