@@ -343,3 +343,8 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
 - Sizing from a file's start (#641): `GgufImporter.OpenHeader` (truncated file or bytes) / `ModelLoader.OpenHeader` + `TaskModel.Load(loader, sources, options)` / `IModelHostManager.PlanFit(HostedModelOptions)`
   build the graphs without tensor data; a GGUF mapping or adapter that reads tensor data while importing / building (not lazily) breaks it
   (`GgufHeaderOnlyDataException`). The footprint must equal the complete file's (`HeaderPlanFitTests`).
+
+- Qwen4 (#1391, docs/model-support/1391.md): HF `qwen4_moe` (Qwen4-35B-A3B) maps exactly like `qwen4_exp` (transformers' `Qwen4Moe*` classes subclass
+  `Qwen4Exp*`). The release folder holds a remote-code tiktoken tokenizer (`tiktoken.model`, which is NOT Kimi's) and no `tokenizer.json`; the
+  transformers tokenizer and the Jinja chat template are in `tokenizer-compat/`, which `HuggingFaceImporter.TokenizerFolder` picks. Tiny model:
+  `tests/Sharplight.Families.Tests/tools/mk_tiny_qwen4_moe.py` (needs transformers main), artifact `models/tiny-random-qwen4-moe-issue-1391.tar.gz` (into `~/models/hf`).
