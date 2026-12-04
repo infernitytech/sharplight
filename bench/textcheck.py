@@ -15,7 +15,9 @@ to a half of the batched texts part within the first eight words, fluently (sect
 judged, unless nearly every text parts at once. A request is flagged as garbage when
 * it repeats a token the reference does not repeat (the same word or symbol --repeat times in a row, e.g. "!!!!!!"), or
 * punctuation-only tokens make up more than --symbols of it and more than three times the reference's share, or
-* it carries a script the reference does not (CJK, Cyrillic, ... in an English answer: what wrong logits sample), or
+* it carries a script neither the reference nor the prompt does (CJK, Cyrillic, ... in an English answer: what wrong logits
+  sample; the prompt's own script counts so that a reference without letters, " 1. 2. 3. 1. 2. ...", does not make every
+  worded answer foreign, #1450), or
 * the request failed or returned no text.
 A wave fails when any request is garbage, or when more than --max-early (a fraction) of its texts part from their references
 within the first --min-words words.
@@ -24,7 +26,6 @@ usage: textcheck.py --url http://127.0.0.1:18080 [--model m] [--waves 16,64] [--
 Exit code 0 when clean, 1 when garbage was found, 2 when the server could not be reached.
 """
 import argparse, asyncio, json, re, sys, unicodedata
-import httpx
 
 PROMPTS = (
     "Write a detailed essay about the role of water and power in modern history. Explain the history, give concrete examples and discuss open questions.",
@@ -98,8 +99,9 @@ async def complete(client, args, prompt, delay=0.0):
         return None, f"{type(e).__name__}: {e}"
 
 
-def judge(ref, text, args):
-    """Flags of one batched text against its reference (empty: clean) and the number of leading words they share."""
+def judge(ref, text, args, prompt=""):
+    """Flags of one batched text against its reference (empty: clean) and the number of leading words they share. Scripts of the
+    prompt are never foreign (#1450: a letterless reference made Latin answers to an English prompt "script:LATIN")."""
     flags = []
     rw, tw = words(ref), words(text)
     same = common_words(rw, tw)
@@ -114,7 +116,7 @@ def judge(ref, text, args):
     share, ref_share = symbol_share(tw), symbol_share(rw)
     if share > args.symbols and share > 3 * ref_share:
         flags.append(f"symbols:{share:.2f}")
-    extra = scripts(text) - scripts(ref)
+    extra = scripts(text) - scripts(ref) - scripts(prompt)
     if extra:
         flags.append("script:" + ",".join(sorted(extra)))
     return flags, same
@@ -139,7 +141,8 @@ def rejudge(args):
         for r in w["rows"]:
             ref = report["references"][r["prompt"]]
             if r["text"] is not None:
-                r["flags"], r["same_words"] = judge(ref, r["text"], args)
+                prompt = PROMPTS[r["prompt"]] if r["prompt"] < len(PROMPTS) else ""
+                r["flags"], r["same_words"] = judge(ref, r["text"], args, prompt)
                 r["identical"] = r["text"] == ref
         early, other, wave_ok, line = summarize(args, w["requests"], w["rows"])
         ok &= wave_ok
@@ -168,6 +171,7 @@ async def main():
     prompts = PROMPTS[:max(1, min(args.prompts, len(PROMPTS)))]
     waves = [int(w) for w in args.waves.replace(" ", ",").split(",") if w]
     report = {"url": args.url, "max_tokens": args.max_tokens, "prompts": len(prompts), "waves": [], "ok": True}
+    import httpx  # only for live checks; --rejudge and the tests run without it
     async with httpx.AsyncClient(timeout=httpx.Timeout(900.0), limits=httpx.Limits(max_connections=max(waves) + 4)) as client:
         refs = []
         for p in prompts:
@@ -189,7 +193,7 @@ async def main():
                 if err or text is None:
                     flags, same = [f"error:{err}"], 0
                 else:
-                    flags, same = judge(ref, text, args)
+                    flags, same = judge(ref, text, args, prompts[i % len(prompts)])
                 rows.append({"i": i, "prompt": i % len(prompts), "same_words": same, "identical": text == ref, "flags": flags, "text": text})
             early, other, ok, line = summarize(args, n, rows)
             report["ok"] &= ok
