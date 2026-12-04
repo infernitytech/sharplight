@@ -45,7 +45,8 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-import store as artifact_store
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import store as artifact_store  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 
