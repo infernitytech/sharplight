@@ -188,6 +188,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   benchmarks/905.md; `ReducedScaledProducts` / `ScaledMatrixProducts`, `SHARPLIGHT_GEMM_REDUCED_SCALED=0` off). Before, it ran gemm_cm2 on f32
   weights converted on load: 3x slower per launch, with a `to_f16_ranged` and `f16_range_unscale` pass and no epilogue fusion. Matmul
   rules that ask "fast?" for the split form must ask `ScaledMatrixProducts`; conv / attention rules keep `FastMatrixProducts`.
+  Apple GPUs too (#1457): there reduced precision used to run gemm_sg over f32 weights converted to f16 on load, which loses weights
+  below f16's normal range (~1e-7: relative error 0.3). Now gemm_sg `GEMM_SPLIT` + `SPLIT_PARTS 1` on tensor operations (M5 / M6:
+  host-scaled hi parts, one matmul2d per K step) and fast precision's gemm_cm2 `GEMM_FRAG8` form without them. Never convert f32
+  weights to f16 on load without a row scale.
 
 - GPU concatenation slices (#424, benchmarks §226): 2-D conv outputs may be batch-strided slices of a channel concatenation, so every
   conv store kernel adds `n * Y_GAP` (conv_epilogue.slang) to its y index while residual / split-K workspace indices stay dense; a new
