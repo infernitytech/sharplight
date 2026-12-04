@@ -153,8 +153,13 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   single-run prompt steps only: the converted `fm` variant and the pass share `Frag8ConvertWhen`), `FM_TQD=2` an f16 query copy at head size
   512. Pitfalls met: without the K / V staging loop the staged queries need a barrier of their own before the first product; a 32-key score
   product with both operands in device memory ran 1.4x slower than two 16-key ones (`sl_fmt_qk_dd` splits it), while splitting P·V into
-  16-key halves was slower; a whole SIMD-group per score row made 32-key tiles slow (`FMT_LPR` is at most 16); 32-key tiles at head size 512
-  stay 2x slower (open). The scratch offsets (`AttentionPlan.Frag8QueryOffset` / `Frag8KvOffset`) sit behind the split partials, which stay
+  16-key halves was slower; a whole SIMD-group per score row made 32-key tiles slow (`FMT_LPR` is at most 16).
+  #1217 (benchmarks/1217.md): the slow part at head size 512 was the score product, not register pressure — as one `matmul2d` of 8 SIMD-groups
+  over a 32 x 16 tile each output fragment runs the whole 512-long reduction in sequence (8.3 of 13.9 ms per layer). `FMT_QKS` splits the
+  reduction into slices (`Frag8WithScoreSlices`; slice g = `NSG / QKS` SIMD-groups with their own `matmul2d`, `execution_simdgroups<NSG / QKS>`,
+  partial scores in `fmS` rows g·BQ, summed by the softmax); this also makes 64-key tiles pay off there (6.3 ms). P·V over 512 columns runs as two
+  N = 256 products (`sl_fmt_halves`). `newComputePipelineState`'s `maxTotalThreadsPerThreadgroup` stays 1024 for every `fm` variant (no register
+  signal on the M6); time parts of a kernel by compiling them out instead (skip the score product / softmax / P·V, compare per-layer profiles). The scratch offsets (`AttentionPlan.Frag8QueryOffset` / `Frag8KvOffset`) sit behind the split partials, which stay
   live across the `fm` launch of a mixed step. `bench/results/s910/attn.sh` measures a pass (attention, conversion share, pp2048).
   Lookahead attention (#1258): `LowerAttention` lowers the passes without image rows with `plan.With(lookahead: null, ...)`, because
   `Frag8Flash` rules out any plan carrying a lookahead outside `EmitLookaheadAttention`. With a projector loaded, serving runs every text
