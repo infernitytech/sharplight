@@ -123,6 +123,7 @@ MGENT_SERVER=$S
 MGENT_PROJECT=sharplight
 # GPU classes: the GPU to wait for and test on (Vulkan is pinned to the same one by UUID, #1288)
 CUDA_VISIBLE_DEVICES=0
+# optional: SHARPLIGHT_NIGHTLY_SUITE_TIMEOUT=<minutes per suite, default 90>, SHARPLIGHT_NIGHTLY_MEMORY_MAX_GB=<cap>
 ENV
 cp ~/sharplight-nightly/repo/tools/nightly/sharplight-nightly*.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload
@@ -238,7 +239,11 @@ above came from such sessions: #1239, #1240, #1241). Since #1360 they run from t
 | `vulkan` | fedora-blackwell (RTX PRO 6000) | `sharplight-nightly-gpu@vulkan.timer`, window 01:00-07:00 | nvidia | `nightly/state/vulkan-fedora-blackwell.json` |
 | `metal` | Mac-mini (M6) | `com.sharplight.nightly.metal` launchd agent, window 01:00-07:00 | metal | `nightly/state/metal-Mac-mini.json` (from #1241) |
 
-Vulkan does not initialize in the 9031898e6dc8 container (docs/notes/machines.md), hence vulkan on fedora-blackwell. A new host's first
+Vulkan does not initialize in the 9031898e6dc8 container (docs/notes/machines.md), hence vulkan on fedora-blackwell.
+9031898e6dc8's nightly.env sets `SHARPLIGHT_NIGHTLY_SUITE_TIMEOUT=240` (run.py's per-suite limit, default 90 min): its first cuda run
+(main 306aa170a, started 01:06 on 2026-12-04 by the loop, idle wait 5 min) stopped Sharplight.Vulkan.Tests on CUDA at 90 min with no
+result XML (the CPU references are slower per thread on the EPYC than on fedora-ws's 7950X, where the suite took 44 min), so that
+suite's baseline is the next night's run; the other suites' baseline is this run. A new host's first
 run is its baseline (failures in report.md, not filed). The installs on fedora-blackwell and the Mac mini are follow-up issues of #1360
 (they need a session on that machine); the table names what they set up.
 
