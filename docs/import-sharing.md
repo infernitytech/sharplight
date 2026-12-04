@@ -39,7 +39,7 @@ Kept on purpose: `SuperResolutionImporter` (`.pt` / `.pth`) and `TripoSrImporter
 the pickle; that is model identification, not a second checkpoint opener. Behaviour notes: Diffusers and SeedVR2 now treat `.bin` (and SeedVR2
 `.ckpt`) like the other PyTorch extensions; a PyTorch file opened through `SafetensorsFile.OpenTorch` reports its real mapping length (was 0).
 
-Verification: weights (SHA-256 + `TryGetPointer` / `TryGetMapping` / `TryGetFileRange` flags), attachments and metadata of 15 imports hashed through
+Verification: weights (SHA-256 + `TryGetPointer` / `TryGetMapping` / `TryGetFileRange` flags), attachments and metadata of 14 imports hashed through
 `ModelImporterCatalog` with the #1528 build and with the branch were identical (HF safetensors: tiny Gemma 3 VL, Depth Anything V2 small,
 Qwen2.5-Omni 3B; HF PyTorch `.bin`: DiNAT mini; GGUF: Qwen2.5 0.5B Q4_K_M; whisper.cpp ggml-tiny; ONNX: CAM++ (MiniCPM-o 4.5 token2wav);
 Diffusers: tiny Wan 2.x / Flux schnell / LTX / SD3 folders, SD 1.5, tiny Flux single-file safetensors and Q8_0 GGUF).
