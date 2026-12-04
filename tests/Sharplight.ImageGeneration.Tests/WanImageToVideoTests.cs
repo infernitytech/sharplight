@@ -92,7 +92,7 @@ public sealed class WanImageToVideoTests
             foreach (string image in images)
             {
                 states.AddRange(GraphRunner.Run(model, ModelComponentRoles.VisionEncoder, VideoDiffusionGraphs.ImageEncode, VideoDiffusionGraphs.ImageHidden, 0,
-                    (VideoDiffusionGraphs.Image, processor.Process(Image(variant, image)).Patchify(vision.ConfigValue(DiffusionConfigKeys.PatchSize, 14)))));
+                    (VideoDiffusionGraphs.Image, processor.Process(Image(variant, image)).Patchify(vision.ConfigValue(DiffusionConfigKeys.PatchSize, 14)).ToArray())));
             }
 
             imageStates = [.. states];

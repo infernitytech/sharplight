@@ -55,7 +55,7 @@ internal sealed class EngineChatTextRecognizer : ITextRecognizer
             throw new ArgumentException($"Unknown task '{task}'; the model's tasks are {string.Join(", ", _tasks.Select(entry => entry.Key))}.", nameof(options));
         }
 
-        var png = Sharplight.Imaging.PngCodec.Encode(image, System.IO.Compression.CompressionLevel.Fastest);
+        var png = Sharplight.Studio.Services.Imaging.ImageFiles.ToPng(image);
         ChatPart[] parts = [ChatPart.FromImage(new ImageData(png, "image/png", null)), ChatPart.FromText(prompt.Value)];
         return new ChatRequest
         {

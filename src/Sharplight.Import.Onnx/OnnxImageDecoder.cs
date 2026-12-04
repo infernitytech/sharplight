@@ -26,7 +26,7 @@ public sealed class OnnxImageDecoder : IImageDecoder
         try
         {
             var image = ImageCodec.DecodeSamples(encoded, format, maxPixels);
-            return new ImageDecodeResult(image.Width, image.Height, image.Channels, image.Pixels);
+            return new ImageDecodeResult(image.Width, image.Height, image.Channels, image.TakePixels());
         }
         catch (ImageTooLargeException exception)
         {

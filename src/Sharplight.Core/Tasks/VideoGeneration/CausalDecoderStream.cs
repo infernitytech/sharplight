@@ -76,14 +76,15 @@ internal sealed class CausalDecoderStream
     /// <param name="latentFrame">The latent frame [C, 1, h, w] in model space.</param>
     /// <param name="width">Frame width.</param>
     /// <param name="height">Frame height.</param>
-    public List<RgbImage> DecodeImages(CompiledModel decoder, float[] latentFrame, int width, int height)
+    /// <param name="pool">The pool the frames' pixels are rented from.</param>
+    public List<RgbImage> DecodeImages(CompiledModel decoder, float[] latentFrame, int width, int height, BufferPool? pool = null)
     {
         var (pixels, count) = Decode(decoder, latentFrame);
         int frameValues = 3 * width * height;
         var frames = new List<RgbImage>(count);
         for (int f = 0; f < count; f++)
         {
-            frames.Add(RgbImage.FromPlanar(pixels.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f));
+            frames.Add(RgbImage.FromPlanar(pixels.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f, pool));
         }
 
         return frames;

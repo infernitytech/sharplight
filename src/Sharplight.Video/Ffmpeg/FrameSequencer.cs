@@ -2,7 +2,8 @@ namespace Sharplight.Video.Ffmpeg;
 
 /// <summary>
 /// Numbers decoded frames and, with a target frame rate, resamples them: each output slot <c>start + k / rate</c> shows the last frame
-/// whose presentation time is at or before it (frames are repeated or dropped).
+/// whose presentation time is at or before it (frames are repeated or dropped). Ownership of pooled frames (#1514): the first emission of a frame hands
+/// its buffer on, a repeat emits a pooled copy (each emitted frame is disposed on its own), and a frame that is never emitted is disposed here.
 /// </summary>
 internal sealed class FrameSequencer
 {
@@ -11,14 +12,17 @@ internal sealed class FrameSequencer
     private readonly double _start;
     private readonly int _limit;
     private readonly Action<VideoFrame> _emit;
+    private readonly BufferPool _pool;
     private VideoFrame? _previous;
+    private VideoFrame? _handed;
     private int _count;
 
     /// <param name="rate">The output frame rate, or <see langword="null"/> to pass every frame through.</param>
     /// <param name="start">The time of the first output slot in seconds.</param>
     /// <param name="limit">The most frames to emit.</param>
-    /// <param name="emit">Receives the numbered frames.</param>
-    public FrameSequencer(double? rate, double start, int limit, Action<VideoFrame> emit)
+    /// <param name="emit">Receives the numbered frames; it owns each one.</param>
+    /// <param name="pool">The pool of repeated frames' copies (<see langword="null"/>: <see cref="BufferPool.Shared"/>).</param>
+    public FrameSequencer(double? rate, double start, int limit, Action<VideoFrame> emit, BufferPool? pool = null)
     {
         if (rate is double value && (!double.IsFinite(value) || value <= 0))
         {
@@ -29,6 +33,7 @@ internal sealed class FrameSequencer
         _start = start;
         _limit = limit;
         _emit = emit;
+        _pool = pool ?? BufferPool.Shared;
     }
 
     /// <summary>Whether the frame limit is reached.</summary>
@@ -42,11 +47,21 @@ internal sealed class FrameSequencer
         if (_rate is null)
         {
             Emit(frame, time);
+            if (!ReferenceEquals(frame, _handed))
+            {
+                frame.Dispose();
+            }
+
             return;
         }
 
         // Slots before this frame show the previous one (or, before the first frame, this one).
         EmitSlotsBefore(time, _previous ?? frame);
+        if (_previous is not null && !ReferenceEquals(_previous, frame))
+        {
+            Drop(_previous);
+        }
+
         _previous = frame;
     }
 
@@ -57,6 +72,8 @@ internal sealed class FrameSequencer
         if (_rate is not null && _previous is not null)
         {
             EmitSlotsBefore(end, _previous);
+            Drop(_previous);
+            _previous = null;
         }
     }
 
@@ -82,7 +99,27 @@ internal sealed class FrameSequencer
             return;
         }
 
-        _emit(frame with { Index = _count, Timestamp = TimeSpan.FromSeconds(Math.Max(0, time)) });
+        var timestamp = TimeSpan.FromSeconds(Math.Max(0, time));
+        if (ReferenceEquals(frame, _handed))
+        {
+            // A repeat: the first emission owns the buffer, so this one gets a copy.
+            _emit(VideoFrame.Create(_count, timestamp, frame.Width, frame.Height, frame.Format, _pool.RentCopy(frame.Data.Span)));
+        }
+        else
+        {
+            _emit(frame with { Index = _count, Timestamp = timestamp });
+            _handed = frame;
+        }
+
         _count++;
+    }
+
+    // Disposes a frame that was replaced or is done unless an emission owns its buffer.
+    private void Drop(VideoFrame frame)
+    {
+        if (!ReferenceEquals(frame, _handed))
+        {
+            frame.Dispose();
+        }
     }
 }

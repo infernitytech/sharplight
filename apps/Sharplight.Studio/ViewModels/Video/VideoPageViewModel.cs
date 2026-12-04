@@ -799,10 +799,12 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
         VideoFrame? last = null;
         await foreach (VideoFrame frame in decoder.ReadFramesAsync(path, new VideoDecodeOptions { Start = start, MaxFrames = first ? 1 : null }).ConfigureAwait(false))
         {
+            // Only the last frame is kept: the others go back to the decoder's pool (#1514).
+            last?.Dispose();
             last = frame;
         }
 
-        return last?.ToImage() ?? throw new InvalidDataException("The video has no frames.");
+        return last?.DetachImage() ?? throw new InvalidDataException("The video has no frames.");
     }
 
     private static ParameterPanelViewModel<VideoGenerationOptions> CreateParameters(StudioServices services)
