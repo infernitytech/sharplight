@@ -442,6 +442,32 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_cancellation_cancel(
 /* Releases a cancellation; calls using it are not cancelled by that. NULL is allowed. */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_cancellation_destroy(sharplight_cancellation *cancellation, char **error);
 
+/* ---- Images (docs/c-api.md, "Images") ------------------------------------------------------------------------------------ */
+
+/* Pixel formats of sharplight_image: 8 bits per channel, interleaved. */
+enum {
+    SHARPLIGHT_PIXEL_RGB8 = 0,  /* 3 bytes per pixel: R, G, B (the default: a zeroed format is RGB) */
+    SHARPLIGHT_PIXEL_RGBA8 = 1, /* 4 bytes per pixel: R, G, B, A (alpha is ignored on input) */
+    SHARPLIGHT_PIXEL_BGRA8 = 2, /* 4 bytes per pixel: B, G, R, A (Windows / Core Graphics bitmaps; alpha is ignored on input) */
+    SHARPLIGHT_PIXEL_GRAY8 = 3  /* 1 byte per pixel (masks, class maps; a gray input image becomes R = G = B) */
+};
+
+/*
+ * An image, top row first. As an argument the pixels are copied during the call; in a result they live in the result's allocation.
+ * Initialize with SHARPLIGHT_IMAGE_INIT or set struct_size.
+ */
+typedef struct sharplight_image {
+    uint32_t struct_size;  /* sizeof(sharplight_image) */
+    int32_t width;         /* pixels, > 0 */
+    int32_t height;        /* pixels, > 0 */
+    int32_t stride;        /* bytes from one row to the next, >= width * bytes per pixel; 0 = width * bytes per pixel */
+    int32_t format;        /* SHARPLIGHT_PIXEL_* */
+    uint32_t reserved;     /* 0 */
+    const uint8_t *pixels; /* height rows of `stride` bytes (the last row needs only width * bytes per pixel) */
+} sharplight_image;
+
+#define SHARPLIGHT_IMAGE_INIT { (uint32_t)sizeof(sharplight_image), 0, 0, 0, SHARPLIGHT_PIXEL_RGB8, 0, NULL }
+
 /* ---- Chat requests (docs/c-api.md, "Chat requests") ------------------------------------------------------------------------ */
 
 /* One message of a conversation. */
@@ -679,6 +705,403 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_live_transcription_p
  * live transcriptions (their handles become stale).
  */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_live_transcription_finish(sharplight_live_transcription *live, char **error);
+
+/* ---- Generation progress (docs/c-api.md, "Generation progress") ----------------------------------------------------------- */
+
+/* What a generation is doing (sharplight_generation_progress.phase). */
+typedef int32_t sharplight_generation_phase;
+enum {
+    SHARPLIGHT_GENERATION_DENOISING = 0,    /* diffusion steps: step of total_steps */
+    SHARPLIGHT_GENERATION_CONDITIONING = 1, /* encoding the prompt and the input images */
+    SHARPLIGHT_GENERATION_DECODING = 2,     /* decoding latents to pixels (video: step of total_steps frames or tiles) */
+    SHARPLIGHT_GENERATION_ENCODING = 3,     /* video enhancement: encoding the input frames */
+    SHARPLIGHT_GENERATION_RESTORING = 4,    /* video enhancement: restoring the frames' latents */
+    SHARPLIGHT_GENERATION_WORKING = 5       /* 3D generation: no steps, only `fraction` */
+};
+
+/* One progress report of an image, video or 3D generation; valid during the callback only. Read only fields below struct_size. */
+typedef struct sharplight_generation_progress {
+    uint32_t struct_size;
+    sharplight_generation_phase phase;
+    int32_t step;          /* steps of the phase done */
+    int32_t total_steps;   /* steps of the phase; 0 = unknown */
+    double fraction;       /* 0..1, the phase's progress (step / total_steps, or the model's own estimate) */
+    size_t preview_count;  /* images of `previews` (a video preview has several frames); 0 = no preview with this report */
+    uint32_t preview_size; /* stride of `previews`: use sharplight_generation_preview_at(), never plain indexing */
+    uint32_t reserved;
+    const sharplight_image *previews; /* RGB8 previews (options.preview_interval); NULL when there are none */
+} sharplight_generation_progress;
+
+static inline const sharplight_image *sharplight_generation_preview_at(const sharplight_generation_progress *progress, size_t index) {
+    return (const sharplight_image *)((const char *)progress->previews + index * progress->preview_size);
+}
+
+/*
+ * Receives the progress of a generation. Called on the thread that called the generation function, one call at a time, never after it
+ * returned. It may call sharplight_cancellation_cancel() and the functions callbacks may call (see the top of this header).
+ */
+typedef void(SHARPLIGHT_CALL *sharplight_generation_callback)(void *user_data, const sharplight_generation_progress *progress);
+
+/* ---- Image generation (docs/c-api.md, "Image generation") ------------------------------------------------------------------ */
+
+/* Flags of sharplight_image_generation_options. */
+enum {
+    SHARPLIGHT_GENERATE_SEED = 1u,            /* `seed` is set: the run is reproducible (also of video generation / enhancement and 3D) */
+    SHARPLIGHT_GENERATE_TINY_AUTOENCODER = 2u /* decode with the model's tiny autoencoder: faster, visibly lower fidelity (info flags) */
+};
+
+/* One control condition (ControlNet) of an image generation. Read only fields below struct_size; 0 = the default. */
+typedef struct sharplight_image_control {
+    uint32_t struct_size;  /* sizeof(sharplight_image_control) */
+    int32_t mode;          /* union ControlNets: the control mode + 1 (one of capabilities.control_modes + 1); 0 = none */
+    float scale;           /* conditioning scale; 0 = 1 */
+    float start;           /* the fraction of the steps where the control starts, 0..1 */
+    float end;             /* ... and where it ends; 0 = 1 */
+    uint32_t reserved;     /* 0 */
+    const sharplight_image *image; /* the condition image; NULL = the request's `image` (inpainting ControlNets) */
+} sharplight_image_control;
+
+#define SHARPLIGHT_IMAGE_CONTROL_INIT { (uint32_t)sizeof(sharplight_image_control), 0, 0.0f, 0.0f, 0.0f, 0, NULL }
+
+/* Options of sharplight_model_generate_image(). Initialize with SHARPLIGHT_IMAGE_GENERATION_OPTIONS_INIT; 0 / NULL = the model's default. */
+typedef struct sharplight_image_generation_options {
+    uint32_t struct_size;          /* sizeof(sharplight_image_generation_options) */
+    uint32_t flags;                /* SHARPLIGHT_GENERATE_* */
+    const char *negative_prompt;   /* what not to generate (models with classifier-free guidance); NULL = none */
+    const char *sampler;           /* a sampler name, e.g. "euler", "dpm++"; NULL = the model's default */
+    /* An input image: image-to-image (with `strength`), inpainting (with `mask`) or the image to edit (instruction editing models). */
+    const sharplight_image *image;
+    /* Inpainting: white (255) = regenerate, black = keep; the size of `image`. GRAY8 or any colour format (its first channel). */
+    const sharplight_image *mask;
+    const sharplight_image *reference_images; /* reference images of editing models (capabilities.max_reference_images) */
+    size_t reference_image_count;
+    const sharplight_image_control *controls; /* control conditions (capabilities: SHARPLIGHT_IMAGE_GENERATION_CONTROL) */
+    size_t control_count;
+    sharplight_cancellation *cancellation;    /* NULL = not cancellable */
+    sharplight_generation_callback on_progress; /* NULL = no progress */
+    void *user_data;                          /* passed to on_progress */
+    uint64_t seed;                 /* with SHARPLIGHT_GENERATE_SEED */
+    int32_t width;                 /* pixels; 0 = the model's default (or the input image's size) */
+    int32_t height;
+    int32_t steps;                 /* denoising steps */
+    int32_t count;                 /* images to generate; 0 = 1 */
+    int32_t preview_interval;      /* with on_progress: a low-resolution preview every n steps; 0 = none */
+    float guidance_scale;          /* classifier-free guidance (or the distilled guidance of FLUX dev); 0 = the default, 1 = off */
+    float image_guidance_scale;    /* instruction editing models (capabilities.flags): how closely to keep the input image */
+    float strength;                /* image-to-image: how much to change the input image, 0..1; 0 = 0.75 */
+    float aesthetic_score;         /* SDXL refiner micro-conditioning (capabilities.flags) */
+    float negative_aesthetic_score;
+    float refiner_start;           /* models with a refiner: the fraction of the steps where it takes over, 0..1; 0 = 0.8 */
+    uint32_t reserved;             /* 0 */
+} sharplight_image_generation_options;
+
+#define SHARPLIGHT_IMAGE_GENERATION_OPTIONS_INIT                                                                                         \
+    { (uint32_t)sizeof(sharplight_image_generation_options), 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, 0, NULL, NULL, NULL, 0, 0, 0, 0, 0, \
+      0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0 }
+
+/* The result of sharplight_model_generate_image(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_image_generation_result {
+    uint32_t struct_size;
+    uint32_t image_size;   /* stride of `images`: use sharplight_generated_image_at(), never plain indexing */
+    size_t image_count;
+    uint64_t seed;         /* the seed of the first image (image i used seed + i): pass it back to reproduce the run */
+    double total_ms;       /* the whole call */
+    const sharplight_image *images; /* RGB8, tightly packed (stride = width * 3) */
+} sharplight_image_generation_result;
+
+static inline const sharplight_image *sharplight_generated_image_at(const sharplight_image_generation_result *result, size_t index) {
+    return (const sharplight_image *)((const char *)result->images + index * result->image_size);
+}
+
+/* Capability flags of sharplight_image_generation_info. */
+enum {
+    SHARPLIGHT_IMAGE_GENERATION_GUIDANCE = 1u,            /* classifier-free guidance (negative_prompt and guidance_scale have an effect) */
+    SHARPLIGHT_IMAGE_GENERATION_IMAGE_GUIDANCE = 2u,      /* image_guidance_scale (instruction editing) */
+    SHARPLIGHT_IMAGE_GENERATION_AESTHETIC_SCORE = 4u,     /* aesthetic_score / negative_aesthetic_score */
+    SHARPLIGHT_IMAGE_GENERATION_TINY_AUTOENCODER = 8u,    /* SHARPLIGHT_GENERATE_TINY_AUTOENCODER */
+    SHARPLIGHT_IMAGE_GENERATION_CONTROL = 16u,            /* controls */
+    SHARPLIGHT_IMAGE_GENERATION_INPAINTING_CONTROL = 32u  /* an inpainting ControlNet: controls take the request's image and mask */
+};
+
+/* What an image generation model does by default and supports; one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_image_generation_info {
+    uint32_t struct_size;
+    uint32_t flags;               /* SHARPLIGHT_IMAGE_GENERATION_* */
+    int32_t width;                /* default size */
+    int32_t height;
+    int32_t steps;                /* default steps */
+    float guidance_scale;         /* default guidance scale */
+    float image_guidance_scale;   /* default (with SHARPLIGHT_IMAGE_GENERATION_IMAGE_GUIDANCE) */
+    float aesthetic_score;        /* default (with SHARPLIGHT_IMAGE_GENERATION_AESTHETIC_SCORE) */
+    int32_t max_reference_images; /* 0 = no reference images */
+    int32_t control_nets;         /* ControlNets the model was loaded with */
+    const char *sampler;          /* the default sampler */
+    size_t control_mode_count;
+    const int32_t *control_modes; /* the modes of a union ControlNet (pass mode + 1 in sharplight_image_control.mode) */
+} sharplight_image_generation_info;
+
+/* The defaults and capabilities of a loaded image generation model (task "image-generation"). */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_get_image_generation_info(sharplight_model *model,
+                                                                                           sharplight_image_generation_info **info,
+                                                                                           char **error);
+
+/*
+ * Generates images from `prompt` (UTF-8) on a loaded image generation model (created with task "image-generation": Stable Diffusion,
+ * SDXL, SD3, FLUX, Z-Image, Qwen-Image, ...; SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for
+ * another kind of model). Blocks until every image is generated; `on_progress` reports the steps on the calling thread. Any number of
+ * threads may call it at once (the model runs one generation at a time). `options` may be NULL. Input images are copied during the call.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_generate_image(sharplight_model *model, const char *prompt,
+                                                                                 const sharplight_image_generation_options *options,
+                                                                                 sharplight_image_generation_result **result, char **error);
+
+/* ---- Video generation and enhancement (docs/c-api.md, "Video generation", "Video enhancement") ------------------------------ */
+
+/* Flags of sharplight_video_generation_options (besides SHARPLIGHT_GENERATE_SEED). */
+enum {
+    SHARPLIGHT_VIDEO_DYNAMIC_GUIDANCE = 4u,     /* force CogVideoX's dynamic guidance on ... */
+    SHARPLIGHT_VIDEO_NO_DYNAMIC_GUIDANCE = 8u,  /* ... or off; neither = the model's default */
+    SHARPLIGHT_VIDEO_TILED_DECODE = 16u,        /* force the tiled VAE decode on ... */
+    SHARPLIGHT_VIDEO_NO_TILED_DECODE = 32u      /* ... or off; neither = by the video's size */
+};
+
+/* Options of sharplight_model_generate_video(). Initialize with SHARPLIGHT_VIDEO_GENERATION_OPTIONS_INIT; 0 / NULL = the model's default. */
+typedef struct sharplight_video_generation_options {
+    uint32_t struct_size;          /* sizeof(sharplight_video_generation_options) */
+    uint32_t flags;                /* SHARPLIGHT_GENERATE_SEED, SHARPLIGHT_VIDEO_* */
+    const char *negative_prompt;   /* NULL = the model's default negative prompt */
+    const char *sampler;           /* NULL = the model's default */
+    const sharplight_image *image; /* image-to-video: the first frame (capabilities: SHARPLIGHT_VIDEO_GENERATION_IMAGE) */
+    const sharplight_image *last_image; /* the last frame (SHARPLIGHT_VIDEO_GENERATION_LAST_IMAGE) */
+    sharplight_cancellation *cancellation;
+    sharplight_generation_callback on_progress;
+    void *user_data;
+    uint64_t seed;                 /* with SHARPLIGHT_GENERATE_SEED */
+    double frames_per_second;      /* 0 = the model's default */
+    int32_t width;                 /* a multiple of the info's size_multiple; 0 = the default (or the image's size) */
+    int32_t height;
+    int32_t frames;                /* frames to generate (the model may round to its frame_step) */
+    int32_t steps;
+    int32_t preview_interval;      /* with on_progress: a preview clip every n denoising steps; 0 = none */
+    float guidance_scale;          /* 0 = the default */
+    float guidance_scale_2;        /* the low-noise expert's guidance (Wan 2.2 A14B); 0 = guidance_scale */
+    uint32_t reserved;             /* 0 */
+} sharplight_video_generation_options;
+
+#define SHARPLIGHT_VIDEO_GENERATION_OPTIONS_INIT \
+    { (uint32_t)sizeof(sharplight_video_generation_options), 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0.0, 0, 0, 0, 0, 0, 0.0f, 0.0f, 0 }
+
+/* A video: the result of sharplight_model_generate_video() and sharplight_model_enhance_video(); one sharplight_free() releases it. */
+typedef struct sharplight_video_result {
+    uint32_t struct_size;
+    uint32_t frame_size;           /* stride of `frames`: use sharplight_video_frame_at(), never plain indexing */
+    size_t frame_count;
+    double frames_per_second;
+    uint64_t seed;                 /* pass it back with SHARPLIGHT_GENERATE_SEED to reproduce the run */
+    double total_ms;               /* the whole call */
+    const sharplight_image *frames; /* RGB8, tightly packed, all of one size */
+    /* The video's sound track, if the model makes one (LTX-2): `audio_frames` frames of `audio_channels` interleaved float samples. */
+    const float *audio_samples;    /* NULL = no sound */
+    size_t audio_frames;
+    uint32_t audio_sample_rate;
+    uint32_t audio_channels;
+} sharplight_video_result;
+
+static inline const sharplight_image *sharplight_video_frame_at(const sharplight_video_result *result, size_t index) {
+    return (const sharplight_image *)((const char *)result->frames + index * result->frame_size);
+}
+
+/* Capability flags of sharplight_video_generation_info. */
+enum {
+    SHARPLIGHT_VIDEO_GENERATION_IMAGE = 1u,          /* takes a first frame (image-to-video) */
+    SHARPLIGHT_VIDEO_GENERATION_REQUIRES_IMAGE = 2u, /* needs one (an image-to-video model) */
+    SHARPLIGHT_VIDEO_GENERATION_LAST_IMAGE = 4u,     /* takes a last frame */
+    SHARPLIGHT_VIDEO_GENERATION_DYNAMIC_GUIDANCE = 8u /* dynamic guidance is on by default */
+};
+
+/* What a video generation model does by default and supports; one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_video_generation_info {
+    uint32_t struct_size;
+    uint32_t flags;               /* SHARPLIGHT_VIDEO_GENERATION_* */
+    int32_t width;                /* defaults */
+    int32_t height;
+    int32_t frames;
+    int32_t steps;
+    double frames_per_second;
+    float guidance_scale;
+    int32_t size_multiple;        /* width and height must be multiples of it */
+    int32_t frame_step;           /* frame counts the model takes are 1 + a multiple of it */
+    uint32_t reserved;
+    const char *sampler;
+    const char *negative_prompt;  /* the default negative prompt; NULL = none */
+} sharplight_video_generation_info;
+
+/* The defaults and capabilities of a loaded video generation model (task "video-generation"). */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_get_video_generation_info(sharplight_model *model,
+                                                                                           sharplight_video_generation_info **info,
+                                                                                           char **error);
+
+/*
+ * Generates a video from `prompt` (UTF-8) on a loaded video generation model (created with task "video-generation": CogVideoX, Wan,
+ * LTX-Video, Mochi, HunyuanVideo, ...; SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another
+ * kind of model). Blocks until the video is decoded; `on_progress` reports conditioning, denoising and decoding on the calling thread.
+ * `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_generate_video(sharplight_model *model, const char *prompt,
+                                                                                 const sharplight_video_generation_options *options,
+                                                                                 sharplight_video_result **result, char **error);
+
+/* Colour correction of sharplight_video_enhancement_options.color_correction. */
+enum {
+    SHARPLIGHT_COLOR_CORRECTION_DEFAULT = 0, /* the model's default */
+    SHARPLIGHT_COLOR_CORRECTION_NONE = 1,
+    SHARPLIGHT_COLOR_CORRECTION_WAVELET = 2,
+    SHARPLIGHT_COLOR_CORRECTION_ADAIN = 3
+};
+
+/* Options of sharplight_model_enhance_video(). Initialize with SHARPLIGHT_VIDEO_ENHANCEMENT_OPTIONS_INIT; 0 / NULL = the model's default. */
+typedef struct sharplight_video_enhancement_options {
+    uint32_t struct_size;          /* sizeof(sharplight_video_enhancement_options) */
+    uint32_t flags;                /* SHARPLIGHT_GENERATE_SEED */
+    sharplight_cancellation *cancellation;
+    sharplight_generation_callback on_progress;
+    void *user_data;
+    uint64_t seed;                 /* with SHARPLIGHT_GENERATE_SEED */
+    double frames_per_second;      /* of the input; 0 = 24 */
+    int32_t width;                 /* output size; only one of width / height keeps the input's aspect ratio; neither = input size * scale */
+    int32_t height;
+    float scale;                   /* upscaling factor when width / height are 0; 0 = the model's default */
+    int32_t frames_per_batch;      /* frames restored at once (memory vs. temporal consistency); 0 = the default */
+    int32_t color_correction;      /* SHARPLIGHT_COLOR_CORRECTION_* */
+    uint32_t reserved;             /* 0 */
+} sharplight_video_enhancement_options;
+
+#define SHARPLIGHT_VIDEO_ENHANCEMENT_OPTIONS_INIT \
+    { (uint32_t)sizeof(sharplight_video_enhancement_options), 0, NULL, NULL, NULL, 0, 0.0, 0, 0, 0.0f, 0, 0, 0 }
+
+/* What a video enhancement model does by default and supports; one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_video_enhancement_info {
+    uint32_t struct_size;
+    int32_t color_correction;     /* the default, SHARPLIGHT_COLOR_CORRECTION_* */
+    float scale;                  /* default upscaling factor */
+    int32_t frames_per_batch;     /* default frames per batch */
+    int32_t size_multiple;        /* the network works on multiples of it (other sizes are padded and cropped back) */
+    int32_t frame_multiple;       /* frame counts are padded to 1 + a multiple of it */
+} sharplight_video_enhancement_info;
+
+/* The defaults and capabilities of a loaded video enhancement model (task "video-enhancement"). */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_get_video_enhancement_info(sharplight_model *model,
+                                                                                            sharplight_video_enhancement_info **info,
+                                                                                            char **error);
+
+/*
+ * Restores and upscales `frame_count` frames (a video, or one image; all of one size; an array of sharplight_image with struct_size set,
+ * copied during the call) on a loaded video enhancement model (created with task "video-enhancement": SeedVR2, ...;
+ * SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). Blocks until every
+ * frame is restored; `on_progress` reports encoding, restoring and decoding on the calling thread. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_enhance_video(sharplight_model *model, const sharplight_image *frames,
+                                                                                size_t frame_count,
+                                                                                const sharplight_video_enhancement_options *options,
+                                                                                sharplight_video_result **result, char **error);
+
+/* ---- 3D generation (docs/c-api.md, "3D generation") ------------------------------------------------------------------------ */
+
+/* Which side of the object a view shows (sharplight_mesh_view.side). */
+enum {
+    SHARPLIGHT_SIDE_UNKNOWN = 0,
+    SHARPLIGHT_SIDE_FRONT = 1,
+    SHARPLIGHT_SIDE_LEFT = 2,
+    SHARPLIGHT_SIDE_BACK = 3,
+    SHARPLIGHT_SIDE_RIGHT = 4
+};
+
+/* One input view of a 3D generation. Read only fields below struct_size. */
+typedef struct sharplight_mesh_view {
+    uint32_t struct_size;               /* sizeof(sharplight_mesh_view) */
+    int32_t side;                       /* SHARPLIGHT_SIDE_* (multi-view models) */
+    const sharplight_image *image;      /* the photo of the object; required */
+    /* The object's mask (255 = object), the size of `image`: GRAY8, or the alpha of RGBA8 / BGRA8; NULL = the model removes the
+       background itself (or the image's own alpha when it is RGBA8 / BGRA8). */
+    const sharplight_image *foreground;
+} sharplight_mesh_view;
+
+#define SHARPLIGHT_MESH_VIEW_INIT { (uint32_t)sizeof(sharplight_mesh_view), 0, NULL, NULL }
+
+/* Flags of sharplight_mesh_generation_options (besides SHARPLIGHT_GENERATE_SEED). */
+enum {
+    SHARPLIGHT_MESH_REMOVE_BACKGROUND = 2u,     /* force the background removal on ... */
+    SHARPLIGHT_MESH_KEEP_BACKGROUND = 4u,       /* ... or off; neither = the model's default */
+    SHARPLIGHT_MESH_GLB = 8u                    /* also write the mesh as binary glTF (result.glb) */
+};
+
+/* Options of sharplight_model_generate_mesh(). Initialize with SHARPLIGHT_MESH_GENERATION_OPTIONS_INIT; 0 / NULL = the model's default. */
+typedef struct sharplight_mesh_generation_options {
+    uint32_t struct_size;          /* sizeof(sharplight_mesh_generation_options) */
+    uint32_t flags;                /* SHARPLIGHT_GENERATE_SEED, SHARPLIGHT_MESH_* */
+    const char *prompt;            /* text-to-3D models (info flags); NULL = none */
+    sharplight_cancellation *cancellation;
+    sharplight_generation_callback on_progress; /* phase SHARPLIGHT_GENERATION_WORKING, `fraction` only */
+    void *user_data;
+    uint64_t seed;                 /* with SHARPLIGHT_GENERATE_SEED (diffusion models) */
+    int32_t resolution;            /* marching-cubes grid resolution; 0 = the model's default */
+    int32_t steps;                 /* diffusion steps (diffusion models) */
+    float guidance_scale;          /* diffusion guidance (diffusion models) */
+    float foreground_ratio;        /* how much of the image the object fills after cropping, 0..1; 0 = the model's default */
+} sharplight_mesh_generation_options;
+
+#define SHARPLIGHT_MESH_GENERATION_OPTIONS_INIT \
+    { (uint32_t)sizeof(sharplight_mesh_generation_options), 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0.0f, 0.0f }
+
+/* The result of sharplight_model_generate_mesh(); one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_mesh_result {
+    uint32_t struct_size;
+    uint32_t flags;                /* SHARPLIGHT_MESH_GENERATION_POINT_CLOUD when there are no triangles */
+    size_t vertex_count;
+    size_t triangle_count;
+    uint64_t seed;
+    double total_ms;               /* the whole call */
+    const float *positions;        /* vertex_count * 3: x, y, z */
+    const float *normals;          /* vertex_count * 3, or NULL */
+    const uint8_t *colors;         /* vertex_count * 3: r, g, b, or NULL */
+    const int32_t *indices;        /* triangle_count * 3 vertex indices (counter-clockwise), NULL for a point cloud */
+    const uint8_t *glb;            /* with SHARPLIGHT_MESH_GLB: the mesh as a .glb file; else NULL */
+    size_t glb_size;
+} sharplight_mesh_result;
+
+/* Flags of sharplight_mesh_result and capability flags of sharplight_mesh_generation_info. */
+enum {
+    SHARPLIGHT_MESH_GENERATION_POINT_CLOUD = 1u, /* a coloured point cloud, not a triangle mesh */
+    SHARPLIGHT_MESH_GENERATION_IMAGE = 2u,       /* info: takes images */
+    SHARPLIGHT_MESH_GENERATION_PROMPT = 4u,      /* info: takes a prompt */
+    SHARPLIGHT_MESH_GENERATION_COLORS = 8u,      /* info: vertices have colours */
+    SHARPLIGHT_MESH_GENERATION_DIFFUSION = 16u   /* info: a diffusion model (steps, guidance_scale, seed) */
+};
+
+/* What a 3D generation model does by default and supports; one sharplight_free() releases it. Read only fields below struct_size. */
+typedef struct sharplight_mesh_generation_info {
+    uint32_t struct_size;
+    uint32_t flags;          /* SHARPLIGHT_MESH_GENERATION_* (POINT_CLOUD: its output) */
+    int32_t max_images;      /* views per call */
+    int32_t steps;           /* defaults; 0 = not applicable */
+    float guidance_scale;
+    int32_t resolution;
+} sharplight_mesh_generation_info;
+
+/* The defaults and capabilities of a loaded 3D generation model (task "3d-generation"). */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_get_mesh_generation_info(sharplight_model *model,
+                                                                                          sharplight_mesh_generation_info **info,
+                                                                                          char **error);
+
+/*
+ * Generates a 3D object from `view_count` views (photos; NULL / 0 for text-to-3D models) on a loaded 3D generation model (created with
+ * task "3d-generation": TripoSR, Hunyuan3D, ...; SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for
+ * another kind of model). Blocks until the mesh is complete; `on_progress` reports on the calling thread. `options` may be NULL.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_generate_mesh(sharplight_model *model, const sharplight_mesh_view *views,
+                                                                                size_t view_count,
+                                                                                const sharplight_mesh_generation_options *options,
+                                                                                sharplight_mesh_result **result, char **error);
 
 /* ---- Embeddings (docs/c-api.md, "Embeddings") ------------------------------------------------------------------------------ */
 
