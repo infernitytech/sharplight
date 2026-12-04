@@ -407,6 +407,18 @@ internal sealed partial class GraphLowerer
         var weightB = Ref(bNode.Inputs[1]);
         long N = weightA.Shape[0];
         long K = weightA.Shape[1];
+        // Batch-invariant FP8 pairs (#1472): the hand-written dual FP8 GEMM serves every row count (no fused matvec / skinny GEMM for few
+        // rows); a pair it cannot take runs as two batch-invariant products and the group.
+        bool fp8AllRows = BatchInvariantFp8(weightA.Type, N, K);
+        if (fp8AllRows && (weightB.Type != weightA.Type || weightB.Shape[0] != N || !DiagnosticSwitches.Fp8DualGemm
+                           || DualEpilogueCudaSource(a, bNode, group, output) is null))
+        {
+            LowerMatMul(a);
+            LowerMatMul(bNode);
+            LowerElementwise(group, [output]);
+            return;
+        }
+
         x = PrepareMatMulInput(x, "matmul", out long xStride, out long rowsPerLead);
         var y = Produce(output);
         int format = WeightFormat(weightA.Type) ?? throw new NotSupportedException($"MatMul weight type {weightA.Type}");
@@ -420,7 +432,7 @@ internal sealed partial class GraphLowerer
         // NVFP4 pairs whose every row count the dual FP4 GEMM serves (#1110): no fused matvec for few rows.
         bool fp4AllRows = weightB.Type == weightA.Type && NativeFp4TakesAllRows(a, weightA.Type, K) && UseNativeFp4Gemm(a, weightA.Type, N, K, xStride, N)
                           && DualEpilogueCudaSource(a, bNode, group, output) is not null;
-        long fusedMaxRows = fp4AllRows ? 0 : MatvecMaxRows;
+        long fusedMaxRows = fp4AllRows || fp8AllRows ? 0 : MatvecMaxRows;
         if (UseIntDotMatvec(a, weightA.Type, K))
         {
             fusedMaxRows = Math.Max(MatvecMaxRows, IntDotMaxRows(weightA.Type, K, N));
@@ -453,7 +465,7 @@ internal sealed partial class GraphLowerer
             }
         }
 
-        if (kquantDual is null && DiagnosticSwitches.SkinnyGemm && CoopUsable(a, weightA.Type, K) && SkinnyMaxRowsFor(N, weightA) >= dualSkinnyMin)
+        if (kquantDual is null && !fp8AllRows && DiagnosticSwitches.SkinnyGemm && CoopUsable(a, weightA.Type, K) && SkinnyMaxRowsFor(N, weightA) >= dualSkinnyMin)
         {
             // Up to 16 rows (above the int-dot range for formats with one): both matrices on the skinny GEMM with the group as
             // its epilogue.
@@ -469,7 +481,7 @@ internal sealed partial class GraphLowerer
         CompiledKernel DualLib(string entry, Dictionary<string, string> entryMacros)
             => _compiler.Compile("matmul_dual.slang", source, entry, _opt.Target,
                 new Dictionary<string, string>(entryMacros) { ["KERNEL_" + entry.ToUpperInvariant()] = "1" }, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
-        if (!fp4AllRows)
+        if (!fp4AllRows && !fp8AllRows)
         {
             var dualVariants = MatvecVariants(DualLib, macros, N, K, rows, weightA.Type);
             if (UseWideFewRowMma(K, x.Shape[0] * rowsPerLead) && fusedMaxRows == MatvecMaxRows)
@@ -560,7 +572,8 @@ internal sealed partial class GraphLowerer
         var outer = _launchCondition;
         // Single rows on matvec_nr (#1104) take the matmul's own launch and the Add, as its row-invariant buckets do.
         bool singleRowMatvec = K % 8 == 0 && K >= 1024 && (!UseIntDotMatvec(matmul, w.Type, K) || IntDotMinRows(w.Type) > 1)
-                               && !UseRowsPerSubgroupMatvec(w.Type, K) && !NativeFp4TakesAllRows(matmul, w.Type, K) && !BatchInvariantMatMul(matmul);
+                               && !UseRowsPerSubgroupMatvec(w.Type, K) && !NativeFp4TakesAllRows(matmul, w.Type, K) && !BatchInvariantMatMul(matmul)
+                               && !BatchInvariantFp8(w.Type, N, K);
         if (singleRowMatvec)
         {
             var x = PrepareMatMulInput(Ref(matmul.Inputs[0]), "matmul", out long xStride, out long rowsPerLead);

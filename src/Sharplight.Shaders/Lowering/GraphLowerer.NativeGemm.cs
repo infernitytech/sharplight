@@ -356,7 +356,7 @@ internal sealed partial class GraphLowerer
     /// 85 → 66, Qwen3.8-27B [5120 → 2 x 17408] 135 → 114; benchmarks.md §345). <c>SHARPLIGHT_FP8_DECODE_KERNEL=0</c> keeps
     /// <c>gemm_fp8_native.cu</c>.
     /// </summary>
-    private static bool UseFp8DecodeKernel(long n, long k) => (DiagnosticSwitches.Fp8DecodeKernel ?? true) && n % 128 == 0 && k % 512 == 0;
+    private bool UseFp8DecodeKernel(long n, long k) => !BatchInvariantGemmForms && (DiagnosticSwitches.Fp8DecodeKernel ?? true) && n % 128 == 0 && k % 512 == 0;
 
     /// <summary>
     /// The configuration of <c>gemm_fp8_decode.cu</c> for [<paramref name="n"/>, <paramref name="k"/>] weights (<paramref name="dual"/>:
@@ -456,7 +456,7 @@ internal sealed partial class GraphLowerer
     /// Blackwell, benchmarks.md section 57). Disabling <c>tensor_copies</c> or <c>SHARPLIGHT_FP8_TMA=0</c> keeps
     /// <c>gemm_fp8_native.cu</c>.
     /// </summary>
-    private bool NativeFp8TensorCopies => DiagnosticSwitches.NativeFp8Tma && _opt.Has(DeviceFeatures.TensorCopies) && _opt.MaxSharedMemory >= NativeFp8TmaSharedBytes;
+    private bool NativeFp8TensorCopies => DiagnosticSwitches.NativeFp8Tma && !BatchInvariantGemmForms && _opt.Has(DeviceFeatures.TensorCopies) && _opt.MaxSharedMemory >= NativeFp8TmaSharedBytes;
 
     /// <summary>Rows from which the dual FP8 GEMM stores E4M3 rows (<see cref="Fp8StoreMinRows"/>) unless <c>SHARPLIGHT_FP8_QSTORE_MIN_ROWS</c> says otherwise.</summary>
     private const long DefaultFp8StoreMinRows = 256;

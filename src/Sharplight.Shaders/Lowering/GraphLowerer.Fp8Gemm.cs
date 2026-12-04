@@ -26,7 +26,7 @@ internal sealed partial class GraphLowerer
         (tileRows, split) => Lib("gemm_fp8.slang", "gemm_fp8", Fp8GemmMacros(p.W.Type, p.N, p.K, tileRows, split)), tokenTilesFirst: true,
         native: UseNativeFp8Gemm(p.W.Type, p.N, p.K) ? (quantized, min, max) => DenseScaleCapacityOf(quantized) is > 0 and var xcap
             ? NativeFp8MemberVariants(p, quantized, xcap, min, max) : null : null,
-        nativeMinRows: NativeFp8MinRows(!_multiGemmOf.ContainsKey(p.Node)),
+        nativeMinRows: BatchInvariantFp8(p.W.Type, p.N, p.K) ? 1 : NativeFp8MinRows(!_multiGemmOf.ContainsKey(p.Node)),
         fusedKernel: !Fp8FusedSplitK ? null : (tileRows, split) =>
         {
             var macros = new Dictionary<string, string>(Fp8GemmMacros(p.W.Type, p.N, p.K, tileRows, split)) { ["SPLITK_FUSED"] = "1" };
@@ -128,12 +128,24 @@ internal sealed partial class GraphLowerer
             return false;
         }
 
+        // Batch-invariant serving (#1472): only the hand-written dual GEMM, from one row (LowerDualMatMul checked that it applies).
+        bool invariant = BatchInvariantFp8(weightA.Type, n, k);
+        if (invariant && (cudaEpilogue is null || weightB.Type != weightA.Type))
+        {
+            return false;
+        }
+
         var quantized = QuantizedActivations(label, nodes, source, x, xStride, rowsPerLead, k, minRows, rowsMax, ActivationCode.Fp8);
         Func<Bindings, long> rows = b => Rows(b, x) * rowsPerLead;
         // From NativeGemmMinRows rows the hand-written dual GEMM serves every batch (no K split needed at that size).
         long xcap = DenseScaleCapacityOf(quantized);
         long nativeMin = cudaEpilogue is not null && UseNativeFp8Gemm(weightA.Type, n, k) && weightB.Type == weightA.Type && xcap > 0
-            ? Math.Max(minRows, NativeFp8MinRows(decode: true)) : long.MaxValue;
+            ? Math.Max(minRows, invariant ? 1 : NativeFp8MinRows(decode: true)) : long.MaxValue;
+        if (invariant && nativeMin == long.MaxValue)
+        {
+            // No dense activation scales: the two products serve the pair (LowerDualMatMul), each batch-invariant.
+            return false;
+        }
         bool Generated(long r) => r < nativeMin && DualFp8Serves(r, weightA.Type, n, k);
         serves = r => r >= nativeMin || Generated(r);
         bool tall = DiagnosticSwitches.Fp8DualGemmTall && rowsMax > DualFp8AlwaysMaxRows && MmqLayout(128)[3] % 2 == 0;

@@ -102,7 +102,7 @@ internal sealed partial class GraphLowerer
     /// 12.91-12.95; 8 unchanged), with the activations quantized to E4M3 as from 17 rows.
     /// </summary>
     private long Fp8GemmMinRows(DataType type, long n, long k)
-        => DiagnosticSwitches.Fp8GemmMinRows ?? (NativeFp8DecodeColumns != NativeFp8Tile && UseNativeFp8Gemm(type, n, k) ? NativeFp8DecodeMinRows : 17);
+        => BatchInvariantFp8(type, n, k) ? 1 : DiagnosticSwitches.Fp8GemmMinRows ?? (NativeFp8DecodeColumns != NativeFp8Tile && UseNativeFp8Gemm(type, n, k) ? NativeFp8DecodeMinRows : 17);
 
     /// <summary>First row count served by the 8-bit GEMM of <paramref name="p"/> with activations encoded as <paramref name="code"/>.</summary>
     private long QuantizedGemmMinRows(MatMulPlan p, ActivationCode code) => code == ActivationCode.Fp8 ? Fp8GemmMinRows(p.W.Type, p.N, p.K) : MmqMinRowsFor(p.W.Type, p.N, p.K);
