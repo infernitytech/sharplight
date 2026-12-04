@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1036" height="612" viewBox="0 0 1036 612" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<title>Qwen3.8-27B (dense), 8-bit: Reading the prompt</title>
+<rect width="1036" height="612" rx="8" fill="#ffffff" stroke="#d8d8d8"/>
+<text x="16" y="24" font-size="15" font-weight="700" fill="#191919">Qwen3.8-27B (dense), 8-bit: Reading the prompt</text>
+<text x="16" y="43" fill="#666666">tokens/sec of prompt processing for a prompt of N (x axis) tokens.</text>
+<line x1="16" y1="64" x2="42" y2="64" stroke="#257de0" stroke-width="2.5"/><circle cx="29.0" cy="64.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><text x="48" y="68" fill="#191919">Sharplight</text>
+<line x1="150" y1="64" x2="176" y2="64" stroke="#f47230" stroke-width="2.5"/><rect x="159.0" y="60.0" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/><text x="182" y="68" fill="#191919">llama.cpp</text>
+<line x1="276" y1="64" x2="302" y2="64" stroke="#00b894" stroke-width="2.5"/><path d="M289.0 58.5L294.5 64.0L289.0 69.5L283.5 64.0Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/><text x="308" y="68" fill="#191919">vLLM</text>
+<line x1="372" y1="64" x2="402" y2="64" stroke="#555555" stroke-width="2.5" stroke-linecap="round"/><text x="408" y="68" fill="#191919">CUDA</text>
+<line x1="458" y1="64" x2="488" y2="64" stroke="#555555" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="7 4"/><text x="494" y="68" fill="#191919">Vulkan</text>
+<line x1="560" y1="64" x2="590" y2="64" stroke="#555555" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="0.1 5"/><text x="596" y="68" fill="#191919">Metal</text>
+<text x="16" y="88" font-size="11" fill="#666666">Higher is better. Each panel compares engines on the same file and the same GPU; both panels of a backend share their scale.</text>
+<text x="175.0" y="114" text-anchor="middle" font-size="13" font-weight="700" fill="#191919">CUDA · RTX PRO 6000</text>
+<text x="60" y="142" font-size="12" font-weight="600" fill="#333333">GGUF: Sharplight vs llama.cpp</text>
+<line x1="60" y1="322.0" x2="290" y2="322.0" stroke="#bbbbbb"/><text x="54" y="326.0" text-anchor="end" font-size="10.5" fill="#666666">0</text>
+<line x1="60" y1="279.5" x2="290" y2="279.5" stroke="#ececec"/><text x="54" y="283.5" text-anchor="end" font-size="10.5" fill="#666666">2.5K</text>
+<line x1="60" y1="237.0" x2="290" y2="237.0" stroke="#ececec"/><text x="54" y="241.0" text-anchor="end" font-size="10.5" fill="#666666">5K</text>
+<line x1="60" y1="194.5" x2="290" y2="194.5" stroke="#ececec"/><text x="54" y="198.5" text-anchor="end" font-size="10.5" fill="#666666">7.5K</text>
+<line x1="60" y1="152.0" x2="290" y2="152.0" stroke="#ececec"/><text x="54" y="156.0" text-anchor="end" font-size="10.5" fill="#666666">10K</text>
+<text x="54" y="142" text-anchor="end" font-size="10" fill="#666666">tok/s</text>
+<text x="74.0" y="337" text-anchor="middle" font-size="10.5" fill="#666666">512</text>
+<text x="141.3" y="337" text-anchor="middle" font-size="10.5" fill="#666666">4K</text>
+<text x="208.7" y="337" text-anchor="middle" font-size="10.5" fill="#666666">16K</text>
+<text x="276.0" y="337" text-anchor="middle" font-size="10.5" fill="#666666">32K</text>
+<text x="175.0" y="351" text-anchor="middle" font-size="10" fill="#666666">context (tokens)</text>
+<polyline points="74.0,264.1 141.3,261.2 208.7,264.7 276.0,269.7" fill="none" stroke="#f47230" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><rect x="70.0" y="260.1" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/><title>llama.cpp (GGUF Q8_0), 512: 3,404 tok/s</title></g>
+<g><rect x="137.3" y="257.2" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/><title>llama.cpp (GGUF Q8_0), 4K: 3,579 tok/s</title></g>
+<g><rect x="204.7" y="260.7" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/><title>llama.cpp (GGUF Q8_0), 16K: 3,370 tok/s</title></g>
+<g><rect x="272.0" y="265.7" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/><title>llama.cpp (GGUF Q8_0), 32K: 3,077 tok/s</title></g>
+<polyline points="74.0,252.6 141.3,250.6 208.7,255.5 276.0,261.0" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><circle cx="74.0" cy="252.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (GGUF Q8_0), 512: 4,084 tok/s</title></g>
+<g><circle cx="141.3" cy="250.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (GGUF Q8_0), 4K: 4,203 tok/s</title></g>
+<g><circle cx="208.7" cy="255.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (GGUF Q8_0), 16K: 3,914 tok/s</title></g>
+<g><circle cx="276.0" cy="261.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (GGUF Q8_0), 32K: 3,591 tok/s</title></g>
+<text x="284.0" y="265.0" font-size="11" font-weight="600" fill="#191919">3.59K</text>
+<text x="284.0" y="278.0" font-size="11" font-weight="600" fill="#191919">3.08K</text>
+<text x="66" y="165" font-size="10" fill="#666666">Sharplight at 26244d75d</text>
+<text x="60" y="386" font-size="12" font-weight="600" fill="#333333">safetensors: Sharplight vs vLLM</text>
+<line x1="60" y1="566.0" x2="290" y2="566.0" stroke="#bbbbbb"/><text x="54" y="570.0" text-anchor="end" font-size="10.5" fill="#666666">0</text>
+<line x1="60" y1="523.5" x2="290" y2="523.5" stroke="#ececec"/><text x="54" y="527.5" text-anchor="end" font-size="10.5" fill="#666666">2.5K</text>
+<line x1="60" y1="481.0" x2="290" y2="481.0" stroke="#ececec"/><text x="54" y="485.0" text-anchor="end" font-size="10.5" fill="#666666">5K</text>
+<line x1="60" y1="438.5" x2="290" y2="438.5" stroke="#ececec"/><text x="54" y="442.5" text-anchor="end" font-size="10.5" fill="#666666">7.5K</text>
+<line x1="60" y1="396.0" x2="290" y2="396.0" stroke="#ececec"/><text x="54" y="400.0" text-anchor="end" font-size="10.5" fill="#666666">10K</text>
+<text x="54" y="386" text-anchor="end" font-size="10" fill="#666666">tok/s</text>
+<text x="74.0" y="581" text-anchor="middle" font-size="10.5" fill="#666666">512</text>
+<text x="141.3" y="581" text-anchor="middle" font-size="10.5" fill="#666666">4K</text>
+<text x="208.7" y="581" text-anchor="middle" font-size="10.5" fill="#666666">16K</text>
+<text x="276.0" y="581" text-anchor="middle" font-size="10.5" fill="#666666">32K</text>
+<text x="175.0" y="595" text-anchor="middle" font-size="10" fill="#666666">context (tokens)</text>
+<polyline points="74.0,459.1 141.3,446.8 208.7,458.5 276.0,471.0" fill="none" stroke="#00b894" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><path d="M74.0 453.6L79.5 459.1L74.0 464.6L68.5 459.1Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/><title>vLLM (safetensors FP8), 512: 6,287 tok/s</title></g>
+<g><path d="M141.3 441.3L146.8 446.8L141.3 452.3L135.8 446.8Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/><title>vLLM (safetensors FP8), 4K: 7,009 tok/s</title></g>
+<g><path d="M208.7 453.0L214.2 458.5L208.7 464.0L203.2 458.5Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/><title>vLLM (safetensors FP8), 16K: 6,323 tok/s</title></g>
+<g><path d="M276.0 465.5L281.5 471.0L276.0 476.5L270.5 471.0Z" fill="#00b894" stroke="#ffffff" stroke-width="1.5"/><title>vLLM (safetensors FP8), 32K: 5,589 tok/s</title></g>
+<polyline points="74.0,450.4 141.3,444.1 208.7,455.1 276.0,467.8" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<g><circle cx="74.0" cy="450.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (safetensors FP8), 512: 6,802 tok/s</title></g>
+<g><circle cx="141.3" cy="444.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (safetensors FP8), 4K: 7,168 tok/s</title></g>
+<g><circle cx="208.7" cy="455.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (safetensors FP8), 16K: 6,524 tok/s</title></g>
+<g><circle cx="276.0" cy="467.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (safetensors FP8), 32K: 5,775 tok/s</title></g>
+<text x="284.0" y="471.8" font-size="11" font-weight="600" fill="#191919">5.77K</text>
+<text x="284.0" y="484.8" font-size="11" font-weight="600" fill="#191919">5.59K</text>
+<text x="66" y="409" font-size="10" fill="#666666">Sharplight at 26244d75d</text>
+<text x="515.0" y="114" text-anchor="middle" font-size="13" font-weight="700" fill="#191919">Vulkan · RTX PRO 6000</text>
+<text x="400" y="142" font-size="12" font-weight="600" fill="#333333">GGUF: Sharplight vs llama.cpp</text>
+<line x1="400" y1="322.0" x2="630" y2="322.0" stroke="#bbbbbb"/><text x="394" y="326.0" text-anchor="end" font-size="10.5" fill="#666666">0</text>
+<line x1="400" y1="279.5" x2="630" y2="279.5" stroke="#ececec"/><text x="394" y="283.5" text-anchor="end" font-size="10.5" fill="#666666">1.5K</text>
+<line x1="400" y1="237.0" x2="630" y2="237.0" stroke="#ececec"/><text x="394" y="241.0" text-anchor="end" font-size="10.5" fill="#666666">3K</text>
+<line x1="400" y1="194.5" x2="630" y2="194.5" stroke="#ececec"/><text x="394" y="198.5" text-anchor="end" font-size="10.5" fill="#666666">4.5K</text>
+<line x1="400" y1="152.0" x2="630" y2="152.0" stroke="#ececec"/><text x="394" y="156.0" text-anchor="end" font-size="10.5" fill="#666666">6K</text>
+<text x="394" y="142" text-anchor="end" font-size="10" fill="#666666">tok/s</text>
+<text x="414.0" y="337" text-anchor="middle" font-size="10.5" fill="#666666">512</text>
+<text x="481.3" y="337" text-anchor="middle" font-size="10.5" fill="#666666">4K</text>
+<text x="548.7" y="337" text-anchor="middle" font-size="10.5" fill="#666666">16K</text>
+<text x="616.0" y="337" text-anchor="middle" font-size="10.5" fill="#666666">32K</text>
+<text x="515.0" y="351" text-anchor="middle" font-size="10" fill="#666666">context (tokens)</text>
+<polyline points="414.0,244.2 481.3,235.5 548.7,240.6 616.0,246.8" fill="none" stroke="#f47230" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 4"/>
+<g><rect x="410.0" y="240.2" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/><title>llama.cpp (GGUF Q8_0), 512: 2,747 tok/s</title></g>
+<g><rect x="477.3" y="231.5" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/><title>llama.cpp (GGUF Q8_0), 4K: 3,052 tok/s</title></g>
+<g><rect x="544.7" y="236.6" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/><title>llama.cpp (GGUF Q8_0), 16K: 2,873 tok/s</title></g>
+<g><rect x="612.0" y="242.8" width="8" height="8" fill="#f47230" stroke="#ffffff" stroke-width="1.5"/><title>llama.cpp (GGUF Q8_0), 32K: 2,654 tok/s</title></g>
+<polyline points="414.0,237.5 481.3,232.2 548.7,240.0 616.0,246.8" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 4"/>
+<g><circle cx="414.0" cy="237.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (GGUF Q8_0), 512: 2,981 tok/s</title></g>
+<g><circle cx="481.3" cy="232.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (GGUF Q8_0), 4K: 3,171 tok/s</title></g>
+<g><circle cx="548.7" cy="240.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (GGUF Q8_0), 16K: 2,896 tok/s</title></g>
+<g><circle cx="616.0" cy="246.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (GGUF Q8_0), 32K: 2,653 tok/s</title></g>
+<text x="624.0" y="250.8" font-size="11" font-weight="600" fill="#191919">2.65K</text>
+<text x="624.0" y="263.8" font-size="11" font-weight="600" fill="#191919">2.65K</text>
+<text x="406" y="165" font-size="10" fill="#666666">Sharplight at 26244d75d, predates #1332</text>
+<text x="400" y="386" font-size="12" font-weight="600" fill="#333333">safetensors: Sharplight vs vLLM</text>
+<line x1="400" y1="566.0" x2="630" y2="566.0" stroke="#bbbbbb"/><text x="394" y="570.0" text-anchor="end" font-size="10.5" fill="#666666">0</text>
+<line x1="400" y1="523.5" x2="630" y2="523.5" stroke="#ececec"/><text x="394" y="527.5" text-anchor="end" font-size="10.5" fill="#666666">1.5K</text>
+<line x1="400" y1="481.0" x2="630" y2="481.0" stroke="#ececec"/><text x="394" y="485.0" text-anchor="end" font-size="10.5" fill="#666666">3K</text>
+<line x1="400" y1="438.5" x2="630" y2="438.5" stroke="#ececec"/><text x="394" y="442.5" text-anchor="end" font-size="10.5" fill="#666666">4.5K</text>
+<line x1="400" y1="396.0" x2="630" y2="396.0" stroke="#ececec"/><text x="394" y="400.0" text-anchor="end" font-size="10.5" fill="#666666">6K</text>
+<text x="394" y="386" text-anchor="end" font-size="10" fill="#666666">tok/s</text>
+<text x="414.0" y="581" text-anchor="middle" font-size="10.5" fill="#666666">512</text>
+<text x="481.3" y="581" text-anchor="middle" font-size="10.5" fill="#666666">4K</text>
+<text x="548.7" y="581" text-anchor="middle" font-size="10.5" fill="#666666">16K</text>
+<text x="616.0" y="581" text-anchor="middle" font-size="10.5" fill="#666666">32K</text>
+<text x="515.0" y="595" text-anchor="middle" font-size="10" fill="#666666">context (tokens)</text>
+<polyline points="414.0,445.5 481.3,439.0 548.7,453.3 616.0,466.9" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 4"/>
+<g><circle cx="414.0" cy="445.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (safetensors FP8), 512: 4,252 tok/s</title></g>
+<g><circle cx="481.3" cy="439.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (safetensors FP8), 4K: 4,482 tok/s</title></g>
+<g><circle cx="548.7" cy="453.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (safetensors FP8), 16K: 3,977 tok/s</title></g>
+<g><circle cx="616.0" cy="466.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="1.5"/><title>Sharplight (safetensors FP8), 32K: 3,499 tok/s</title></g>
+<text x="624.0" y="470.9" font-size="11" font-weight="600" fill="#191919">3.50K</text>
+<text x="406" y="409" font-size="10" fill="#666666">vLLM: not available (no Vulkan backend)</text>
+<text x="406" y="422" font-size="10" fill="#666666">Sharplight at 26244d75d, predates #1332</text>
+<text x="855.0" y="114" text-anchor="middle" font-size="13" font-weight="700" fill="#191919">Metal</text>
+<rect x="740" y="152" width="230" height="414" rx="6" fill="#f4f4f4"/><text x="855.0" y="363.0" text-anchor="middle" fill="#666666" font-style="italic">not measured: 27B doesn&#x27;t fit a 16 GB Mac</text>
+</svg>
