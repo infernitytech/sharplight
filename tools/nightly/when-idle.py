@@ -108,14 +108,24 @@ def nvidia_gpus(visible, query=run_text):
     return wanted
 
 
-def nvidia_probe(visible=None, query=run_text):
+def app_name(line):
+    """process_name of a `gpu_uuid, pid, process_name, used_memory` row (the name, e.g. a browser's command line, may hold commas)."""
+    fields = line.split(",")
+    return ",".join(fields[2:-1]).strip() if len(fields) >= 4 else ""
+
+
+def nvidia_probe(visible=None, query=run_text, ignore=None):
+    """ignore: a regex (re.search on the process name) of compute apps that never count as busy, e.g. a desktop's compositor and
+    browser GPU processes on a workstation (SHARPLIGHT_NIGHTLY_IGNORE_APPS, #1365)."""
     try:
         gpus = nvidia_gpus(visible, query)
         apps = query(["nvidia-smi", "--query-compute-apps=gpu_uuid,pid,process_name,used_memory", "--format=csv,noheader"])
     except (OSError, subprocess.SubprocessError) as error:
         return True, f"nvidia-smi failed ({error})"
+    pattern = re.compile(ignore) if ignore else None
     busy = [line.strip() for line in apps.splitlines()
-            if line.strip() and line.split(",")[0].strip().lower() in gpus]
+            if line.strip() and line.split(",")[0].strip().lower() in gpus
+            and not (pattern and pattern.search(app_name(line)))]
     return (True, "compute apps: " + "; ".join(busy)) if busy else (False, "no compute apps")
 
 
@@ -178,7 +188,7 @@ def metal_probe(query=run_text, own_pid=None, pgrep=pgrep_tests):
 
 def probe_for(kind):
     if kind == "nvidia":
-        return lambda: nvidia_probe(os.environ.get("CUDA_VISIBLE_DEVICES"))
+        return lambda: nvidia_probe(os.environ.get("CUDA_VISIBLE_DEVICES"), ignore=os.environ.get("SHARPLIGHT_NIGHTLY_IGNORE_APPS"))
     if kind == "metal":
         return metal_probe
     return lambda: (False, "no GPU to wait for")

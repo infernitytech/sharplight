@@ -94,6 +94,15 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   #878: speculators' YaRN drafter for Mistral Small 4 (shanjiaz/dspark-mistral-small-119b: `DSparkDraftModel`, qwen3 layer config, 5 sliding
   layers, YaRN 128) goes through `DflashHfMapping`, which sets `rope.attention_scale` for YaRN as the GGUF path does; tiny copy + llama.cpp conversion
   `tests/Sharplight.Families.Tests/tools/mk_tiny_dspark_speculators_yarn.py`, artifact `models/tiny-dspark-speculators-yarn-issue-878.tar.gz` (into `~/models`).
+  #923: its real run on Mistral Small 4 119B (bartowski Q4_K_M in `~/models/gguf/Mistral-Small-4-119B-2603-Q4_K_M/`, drafter
+  `~/models/hf/dspark-mistral-small-119b` and its llama.cpp bf16 GGUF `~/models/gguf/dspark-mistral-small-119b-bf16.gguf`, target tokenizer
+  files in `~/models/hf/Mistral-Small-4-119B-2603-tokenizer`, all on 9031898e6dc8): docs/benchmarks/923.md. Acceptance matches llama.cpp's.
+  `latent_decoder` takes DFlash drafters (`LatentDecoderGraphBuilder` taps, no hyper-connections / attention residuals); tiny case
+  `DflashDrafter_OnLatentDecoderTarget_*` (tiny Mistral Large 4 + `tools/mk_tiny_dspark_latent_target.py`, artifact
+  `models/tiny-dspark-latent-target-issue-923.tar.gz` into `~/models`). The real-checkpoint test takes `SHARPLIGHT_TEST_DFLASH_TOKENS` /
+  `_PROMPT`, always adds a CPU fallback, and judges a divergence by a prompt pass over the shared prefix. llama.cpp HEAD 72a780e needs two
+  local patches for this target (converter `impl`, deepseek2 `t_layer_inp`; docs/benchmarks/923.md #923.2, patch file in artifact
+  `reports/issue-923-dspark-mistral-small4-acceptance.tar.gz`).
   Kolibri 1.1 (#192, docs/model-support.md section 37): the reference is transformers main's native `kolibri1_1` (venv `~/venvs/kolibri11` on
   68a2a82ba96a) and llama.cpp PR 32891 (CPU build in `~/scratch/llama.cpp-k11`). Run `llamacpp_greedy` with `LLAMA_GREEDY_FA=0`: CPU flash
   attention rounds the queries to f16, which the NVFP4 key / value rounding amplifies. The sparse layers' `IndexerTopK` rows are
