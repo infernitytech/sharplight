@@ -6,6 +6,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Cpu.Tests;
 
 /// <summary>Throughput measurements; run with SHARPLIGHT_BENCH=1 (results go to stderr and $SHARPLIGHT_BENCH_OUT if set).</summary>
+[Collection(CpuThreadsCollection.Name)]
 public class BenchTests
 {
     private static void Report(string s)

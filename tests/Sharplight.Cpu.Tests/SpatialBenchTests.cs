@@ -4,6 +4,7 @@ using Sharplight.Graph;
 namespace Sharplight.Cpu.Tests;
 
 /// <summary>Synthetic ResNet-50 (random weights, BN folded into conv bias) throughput; run with SHARPLIGHT_BENCH=1.</summary>
+[Collection(CpuThreadsCollection.Name)]
 public class SpatialBenchTests
 {
     private static void Report(string s)

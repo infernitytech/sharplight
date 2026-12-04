@@ -4,6 +4,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Cpu.Tests;
 
 /// <summary>The provider shape shared by all four providers (#1091): one constructor, a name constant, capability queries through the Core interface.</summary>
+[Collection(CpuThreadsCollection.Name)]
 public sealed class CpuProviderShapeTests
 {
     [Fact]
