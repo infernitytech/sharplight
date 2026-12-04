@@ -1,0 +1,4 @@
+gemma12b r=1 d=4096 NEW=1 load 1.13: prefill 4096 tok: best 5897 ms = 694.5 tok/s | decode: best 19.08, median 19.00, mean 18.94 tok/s | GPU ms/step: best 52.04, median 52.35, wall best 52.40
+gemma12b r=1 d=4096 SHARPLIGHT_ATTN_DECODE_CFG=1024,128,64,2 load 0.82: prefill 4096 tok: best 5930 ms = 690.8 tok/s | decode: best 18.27, median 16.33, mean 16.19 tok/s | GPU ms/step: best 53.79, median 55.43, wall best 54.72
+gemma12b r=2 d=4096 NEW=1 load 4.01: prefill 4096 tok: best 6393 ms = 640.7 tok/s | decode: best 19.14, median 19.09, mean 19.05 tok/s | GPU ms/step: best 52.02, median 52.10, wall best 52.25
+gemma12b r=2 d=4096 SHARPLIGHT_ATTN_DECODE_CFG=1024,128,64,2 load 4.85: prefill 4096 tok: best 6296 ms = 650.5 tok/s | decode: best 18.87, median 18.83, mean 18.78 tok/s | GPU ms/step: best 52.76, median 52.82, wall best 52.99
