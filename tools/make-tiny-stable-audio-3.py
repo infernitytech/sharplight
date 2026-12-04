@@ -100,9 +100,15 @@ def build_text_encoder(folder, tokenizer):
             if name.endswith("norm.weight"):
                 p.copy_(torch.randn_like(p) * 0.2)
     model.to(torch.bfloat16).save_pretrained(folder)
-    for f in ["tokenizer.json", "tokenizer.model", "tokenizer_config.json", "special_tokens_map.json"]:
-        if os.path.exists(os.path.join(tokenizer, f)):
-            shutil.copy(os.path.join(tokenizer, f), folder)
+    if os.path.isdir(tokenizer):
+        for f in ["tokenizer.json", "tokenizer.model", "tokenizer_config.json", "special_tokens_map.json"]:
+            if os.path.exists(os.path.join(tokenizer, f)):
+                shutil.copy(os.path.join(tokenizer, f), folder)
+    else:
+        # A hub id: save the fast tokenizer (tokenizer.json; Sharplight reads no SentencePiece-only folder).
+        from transformers import AutoTokenizer
+
+        AutoTokenizer.from_pretrained(tokenizer).save_pretrained(folder)
 
 
 def build(out, variant, tokenizer):

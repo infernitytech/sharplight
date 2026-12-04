@@ -62,7 +62,7 @@ internal sealed class MetalDeviceProperties
 
     /// <summary>
     /// GPU cores (the <c>gpu-core-count</c> of the device's IORegistry entry; Metal itself does not report it), 0 when unknown. Sizes the
-    /// key ranges of the few-row decode attention (<see cref="Sharplight.Shaders.Lowering.LoweringOptions.GpuCores"/>).
+    /// key ranges of the decode attention (<see cref="Sharplight.Shaders.Lowering.LoweringOptions.GpuCores"/>).
     /// </summary>
     public int GpuCores { get; private init; }
 
