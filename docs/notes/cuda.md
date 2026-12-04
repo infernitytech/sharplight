@@ -1,7 +1,7 @@
 # CUDA provider
 
 Agent notes moved from CLAUDE.md (#1065). CUDA C++ / NVRTC kernels (prompt GEMMs, int-dot matvec, attention), cuBLASLt, CUDA-only fusions, device loss. User-facing docs: docs/cuda.md. Lowering shared with Vulkan: gpu-common.md.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - cuBLASLt library GEMMs (`CudaBlas`, only with `native_gemm_f16` disabled: the hand-written f16 GEMM wins wherever both exist) use a
   32 MB workspace that no launch's `Writes` lists: in a captured graph a barrier batch's library GEMMs run on one stream
@@ -168,7 +168,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   the Q4_K row rules too (before: gemm_cm2 on f16-decoded weights): codes 0..15 as int8, the zero point as the minimum term
   (m_w = z * d, exact in f32). Q4Z_G32 runs the raw ring (a step's four 20-byte blocks are 80 contiguous, 16-byte aligned bytes per row
   = Q4_K's weight stage; unswizzled 80-byte rows are conflict-free for the B words; one word gives b0 / b1 as low / high nibbles);
-  Q4Z_G128's 68-byte blocks are only 4-byte aligned, so it stays staged. `mmq.slang` takes both too (33-95 rows on Blackwell).
+  Q4Z_G128 (#1345, benchmarks.md#issue-1345) too: its 68-byte blocks are only 4-byte aligned (rows multiples of 136 bytes), so the ring copies the five
+  16-byte chunks around a step's block (as Q6_K's ql chunks) and readers add the block's offset m = (row address + 68 s) & 15 (0 / 4 /
+  8 / 12; B words stay aligned); rows of one m are conflict-free, K % 512 == 256 alternates m by 8 (2-way conflicts, measured within
+  2 % of Q4_K). The copies read at most 12 bytes past a row's end, inside its last 16-byte chunk. `mmq.slang` takes both too (33-95 rows on Blackwell).
   The dual gate / up form writes the down projection's q8_1 rows itself (`MQN_Y8`, `ProducerQ8Copy`; f32 rows only when another node
   reads the product; #216 §187, `SHARPLIGHT_NATIVE_MMQ_DUAL_Q8=0` off). `bench/s216_mmq/bench_mmq.cu` times and checks the kernel
   standalone with nvcc (no dotnet round trip; usage in the file; it prints SM cycles per block, which do not move with the boost clock —

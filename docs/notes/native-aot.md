@@ -1,7 +1,7 @@
 # NativeAOT, the C API and Android
 
 Agent notes moved from CLAUDE.md (#1065). AOT compatibility rules, the C API (`src/Sharplight.Native`) and its distribution, ICU-free text handling, Android. User-facing docs: docs/native-aot.md, docs/c-api.md, docs/android.md.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - Android (#32, docs/android.md): `OperatingSystem.IsLinux()` is false on Android; code reading `/proc` / `/sys` or calling Linux
   syscalls must test `CpuTopology.HasLinuxKernel` (or `IsLinux() || IsAndroid()`). On Arm64 big.LITTLE hosts the CPU default thread count is

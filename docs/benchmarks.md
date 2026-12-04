@@ -3,6 +3,17 @@
 Baseline measured on 2026-11-13. Measurement only: nothing under `src/` or `tests/` was modified. All scripts and raw results
 (JSON/JSONL/text, GPU snapshots, server logs) live in [`bench/`](../bench) and [`bench/results/`](../bench/results).
 
+**Section numbering (#1356).** §1-§405 keep their numbers (other docs link them). Every newer section is keyed by its issue number
+and appended at the end of the file, so parallel branches never take the same number:
+
+```
+<a id="issue-1330"></a>
+## #1330: <what was measured, the result> (<hardware>, <provider>) (<date>)
+### #1330.1 <subsection>
+```
+
+Link it as `benchmarks.md#issue-1330` ("benchmarks #1330" in notes); a second section of the same issue uses `issue-1330-2`.
+
 ## 1. Setup and conditions
 
 | | |
@@ -39854,7 +39865,7 @@ since the measurement and the issue that owns the remainder. Ratios are Sharplig
 | Qwen3.8-27B-FP8 CUDA prefill 0.97-0.98x vLLM at 8K, serving 0.96x at 64 streams | §395 / §397 | #1149 (residual stream), #1148 (output gate), #1347 |
 | Qwen3.8-27B-FP8 serving TTFT p50 137 → 297 ms (16 streams) since 66b88c3e | §395 | #1284 |
 | Qwen3-30B-A3B-NVFP4 PPL 9.3491 → 9.4182 at ≥ 1,024-row steps (router on the narrow f16 form) | §389 | #1349 |
-| CUDA Q4Z_G128 (GPTQ / AWQ g128) prompt GEMM ~25 % slower than Q4Z_G32's raw ring | §399 | #1345 |
+| CUDA Q4Z_G128 (GPTQ / AWQ g128) prompt GEMM ~25 % slower than Q4Z_G32's raw ring | §399 | [#1345](#issue-1345) (raw ring, level with Q4Z_G32 / Q4_K on the RTX 4090) |
 | Metal f32 per-layer-embedding projections (77 ms of a 2,048-row E4B pass) | §381 | #1318 (§404: 45.5 → 34.5 ms after #1317's pruning; the x split, 6.85 ms, is #1352) |
 | Metal IQ2_XXS / IQ2_S matvecs at 95-112 GB/s vs 133-144 GB/s for IQ3 / IQ4 | §364.7 | #1298 |
 | AQLM prompts 0.86x (CUDA) / 0.81x (Vulkan) of dense: the panel decode | §382 | #1321 (backlog) |
@@ -40070,3 +40081,38 @@ bench/results/s1275/tile512.sh                                     # 32 vs 128-r
 bench/results/s1275/vs_vllm.sh                                     # s234_gate.sh serve / gap (LIMIT=10) and the NATURAL=1 serve pass
 bench/results/s1275/bisect.sh                                      # git bisect run script (PPL at 1,024-row steps; run in a worktree)
 ```
+
+<a id="issue-1345"></a>
+
+## #1345: Q4Z_G128 (GPTQ / AWQ group 128) on the raw ring of the int8 MMA GEMM (#1345, #1330 follow-up of §399): the five 16-byte chunks around each 4-byte aligned 68-byte block, read at the block's offset — 2,048-row prompt GEMMs 10-18 % faster than the staged form and level with Q4Z_G32 / Q4_K (within 2 %), bit-identical (RTX 4090, CUDA) (2026-12-04)
+
+§399 put Q4Z_G128 on `gemm_mmq_native` in its staged form: a group-128 block `{f16 d; f16 z; u8 qs[64]}` is 68 bytes, so blocks are
+4-byte and rows (K % 256 == 0: multiples of 136 bytes) 8-byte aligned, and the raw ring's 16-byte `cp.async` could not take a block as
+it is. The raw ring for `MQN_FMT == 62` now copies the five aligned 16-byte chunks around the step's block (as Q6_K's ql chunks, §196)
+into the row's 80 bytes of the weight stage (Q4_K's / Q4Z_G32's stage size, so the same shared memory), and every reader adds the
+block's offset m = (row address + 68 s) & 15 (0 / 4 / 8 / 12): the B words stay aligned 32-bit loads (one gives b0 / b1 as low / high
+nibbles, as for Q4Z_G32), and the (d, -z d) table entry is the same for the step's four 32-value runs. Rows with one m are
+bank-conflict-free; K % 512 == 256 (e.g. 11008) alternates m by 8 between rows, a 2-way conflict on the B words that costs nothing
+measurable below. The copies read at most 12 bytes past a row's last block, inside the 16-byte chunk holding its last byte.
+
+**Kernels** (`BenchTests.MatMulPrefill`, `SHARPLIGHT_BENCH=1 SHARPLIGHT_BENCH_TYPES=q4z_g32,q4z_g128,q4_k SHARPLIGHT_BENCH_ROWS=2048
+SHARPLIGHT_BENCH_SHAPES="5120,17408;17408,5120;5120,6144;4096,11008;11008,4096" SHARPLIGHT_TEST_PROVIDER=cuda`, Vulkan.Tests on the CUDA
+provider, ms; staged = `SHARPLIGHT_NATIVE_MMQ_MACROS=MQN_RAW=0`, which also puts Q4Z_G32 and Q4_K on their staged forms):
+
+| shape @2048 rows | q4z_g128 staged | q4z_g128 raw ring | change | q4z_g32 raw | q4_k raw |
+|---|---:|---:|---:|---:|---:|
+| 5120→17408 | 1.710 | 1.484 | −13 % | 1.453 | 1.479 |
+| 17408→5120 | 1.785 | 1.595 | −11 % | 1.562 | 1.587 |
+| 5120→6144 | 0.614 | 0.568 | −7 % | 0.558 | 0.566 |
+| 4096→11008 | 0.957 | 0.788 | −18 % | 0.773 | 0.785 |
+| 11008→4096 (K % 512 == 256) | 0.970 | 0.856 | −12 % | 0.838 | 0.850 |
+
+On the RTX 4090 the staged form was 15-24 % behind Q4Z_G32's raw ring (the issue's RTX 5090 numbers: 28-29 %); the raw ring closes it to
+1-2 %, which is the 68 vs 80 bytes of the step's weights per row being copied the same way. Correctness: the raw ring's outputs are
+byte-identical to the staged form's over 9 shapes (single, split-K, the dual gate / up form; K = 256 / 768 / 1,280 with rows alternating m,
+and K = 512-4,096 with one m; a throwaway dump test run under both macro settings, `cmp`), MmqTests / DualGemmTests (192 cases) and
+CudaCodeTests (127) pass on the CUDA provider.
+
+Not measured: a group-128 AWQ checkpoint's prefill (Qwen/Qwen3-8B-AWQ could not be downloaded on fedora-ws in this session; the Hub's
+CDN sent no data). The prompt GEMMs above are the whole difference, so a Qwen3 AWQ prefill should gain what Q4Z_G32 gained over its staged
+form in §399's model rows; the #1292 matrix re-run (#1351) measures the AWQ-INT4 rows.

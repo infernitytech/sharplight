@@ -1,7 +1,7 @@
 # Packages, compilation artifacts and precompilation
 
 Agent notes moved from CLAUDE.md (#1065). Compile-only segments, the package format and providers, stale artifacts, offline precompilation for absent GPUs, package rebuilds. User-facing docs: docs/model-format.md.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - Package operations (#1094): they live on the `PackageTools` service (convert, optimize, quantize, rebuild, precompile, add / remove artifact sets, strip,
   compact; no static helpers), report through `IProgress<PackageProgress>` (no `Log` callbacks), and precompile targets come from the `PrecompileTarget`
