@@ -95,8 +95,17 @@ internal sealed class MoshiAdapter : IModelAdapter
     /// </summary>
     public const string StreamWindowKey = "streamWindowRows";
 
+    /// <summary>
+    /// The <see cref="AdapterOptions.Dimensions"/> entry of the frames one <see cref="MimiGraph.DecodeStepGraph"/> run decodes (default 1; the built and stored graph). Above 1,
+    /// a run may also decode fewer (#1435; <see cref="MimiStream.FrameMaskInput"/>): Kyutai TTS decodes whole <see cref="MoshiSpeechSynthesizer.StreamFrames"/> chunks per run.
+    /// </summary>
+    public const string MimiStepFramesDimension = "mimiStepFrames";
+
     /// <inheritdoc/>
     public string Name => "Moshi";
+
+    // The frames of a decode step run (MimiStepFramesDimension).
+    private static int DecodeStepFrames(AdapterOptions options) => (int)Math.Clamp(options.Dimensions.GetValueOrDefault(MimiStepFramesDimension, 1), 1, CodecMaxFrames);
 
     /// <inheritdoc/>
     public IReadOnlyList<string> Architectures => [Architecture];
@@ -157,7 +166,7 @@ internal sealed class MoshiAdapter : IModelAdapter
         if (depth is not null)
         {
             graphs[AudioCodecGraphs.DecodeGraph] = MimiGraph.BuildDecoder(mimi, n => weights.GetValueOrDefault(CodecPrefix + n));
-            graphs[MimiGraph.DecodeStepGraph] = MimiGraph.BuildDecoderStep(mimi, n => weights.GetValueOrDefault(CodecPrefix + n), 1, out var decodeStates);
+            graphs[MimiGraph.DecodeStepGraph] = MimiGraph.BuildDecoderStep(mimi, n => weights.GetValueOrDefault(CodecPrefix + n), DecodeStepFrames(options), out var decodeStates);
             states.AddRange(decodeStates);
         }
 
@@ -309,7 +318,7 @@ internal sealed class MoshiAdapter : IModelAdapter
             Path = src.Path,
         });
         graphs[AudioCodecGraphs.DecodeGraph] = MimiGraph.BuildDecoder(mimi, n => weights.GetValueOrDefault(CodecPrefix + n));
-        graphs[MimiGraph.DecodeStepGraph] = MimiGraph.BuildDecoderStep(mimi, n => weights.GetValueOrDefault(CodecPrefix + n), 1, out var decodeStates);
+        graphs[MimiGraph.DecodeStepGraph] = MimiGraph.BuildDecoderStep(mimi, n => weights.GetValueOrDefault(CodecPrefix + n), DecodeStepFrames(options), out var decodeStates);
         var allStates = new List<StateDefinition>(states);
         allStates.AddRange(decodeStates);
         if (!p.CrossAttention)
