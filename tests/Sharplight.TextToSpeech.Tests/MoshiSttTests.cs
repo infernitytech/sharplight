@@ -272,4 +272,90 @@ public class MoshiSttTests
             }
         }
     }
+
+    /// <summary>
+    /// The codec's cost per live frame (#1429): the clip streamed at real time in one-frame updates, with the windowed encode (<c>SHARPLIGHT_MOSHI_WINDOWED_CODEC=1</c>: each
+    /// update re-encodes up to 128 frames of context) and with the streaming encoder (one frame per run). Both give the whole clip's words and times; the time per frame is
+    /// the encode and the temporal step of each update (the recognizer's <c>ObserveLiveStep</c>), after a warm-up stream that compiles the graphs.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Live_transcription_codec_cost_per_frame(bool gpu)
+    {
+        RequireFiles();
+        using var model = TtsModels.Load(TtsModels.Open(gpu), TtsModels.MoshiStt);
+        using var recognizer = (MoshiSpeechRecognizer)TtsModels.Recognizer(model);
+        var samples = Floats("input.f32");
+        var whole = await recognizer.TranscribeAsync(new AudioBuffer(samples, 24000), new SpeechRecognitionOptions { Timestamps = TimestampGranularity.Word },
+            TestContext.Current.CancellationToken);
+        var expected = whole.Segments.SelectMany(s => s.Words).ToList();
+        var options = new SpeechRecognitionOptions { Live = new LiveTranscriptionOptions { UpdateInterval = TimeSpan.FromMilliseconds(80), PartialResults = false } };
+
+        async Task<(double PerFrame, int Updates, List<WordTiming> Words)> Run(bool windowed)
+        {
+            recognizer.WindowedCodec = windowed;
+            try
+            {
+                await foreach (var _ in recognizer.TranscribeLiveAsync(Chunks(samples.AsMemory(0, 24000), paced: false), options, TestContext.Current.CancellationToken))
+                {
+                    // Compiles the graphs.
+                }
+
+                var time = TimeSpan.Zero;
+                int frames = 0;
+                int steps = 0;
+                recognizer.ObserveLiveStep = (count, elapsed) =>
+                {
+                    frames += count;
+                    steps++;
+                    time += elapsed;
+                };
+                var words = new List<WordTiming>();
+                await foreach (var update in recognizer.TranscribeLiveAsync(Chunks(samples, paced: true), options, TestContext.Current.CancellationToken))
+                {
+                    words.AddRange(update.Words);
+                }
+
+                recognizer.ObserveLiveStep = null;
+                return (time.TotalMilliseconds / frames, steps, words);
+            }
+            finally
+            {
+                recognizer.WindowedCodec = null;
+            }
+        }
+
+        var windowed = await Run(windowed: true);
+        var streamed = await Run(windowed: false);
+        ParityReport.Write($"Moshi STT live codec {(gpu ? "gpu" : "cpu")}: windowed {windowed.PerFrame:F1} ms per frame ({windowed.Updates} updates), streaming "
+            + $"{streamed.PerFrame:F1} ms per frame ({streamed.Updates} updates)");
+        foreach (var words in new[] { windowed.Words, streamed.Words })
+        {
+            Assert.Equal(expected.Select(w => w.Text), words.Select(w => w.Text));
+            for (int i = 0; i < words.Count; i++)
+            {
+                Assert.Equal(expected[i].Start.TotalSeconds, words[i].Start.TotalSeconds, 1e-6);
+                Assert.Equal(expected[i].End.TotalSeconds, words[i].End.TotalSeconds, 1e-6);
+            }
+        }
+
+        static async IAsyncEnumerable<AudioBuffer> Chunks(ReadOnlyMemory<float> samples, bool paced)
+        {
+            // One 80 ms frame per buffer, at real time when paced.
+            for (int at = 0; at < samples.Length; at += 1920)
+            {
+                if (paced)
+                {
+                    await Task.Delay(80);
+                }
+                else
+                {
+                    await Task.Yield();
+                }
+
+                yield return new AudioBuffer(samples.Slice(at, Math.Min(1920, samples.Length - at)), 24000);
+            }
+        }
+    }
 }

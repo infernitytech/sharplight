@@ -7203,9 +7203,18 @@ frame the user's codes go into their streams at `offset + delay`, the 17 streams
 summed on the host, the temporal transformer gives the text logits and its output (after `out_norm`), the depformer the 8 codes one after the other (each step fed the
 previous token, the text token first), and Moshi's frame is read back undelayed one step later (the first step yields nothing). Sampling defaults are the package's
 (audio: temperature 0.8, top-k 250; text: 0.7, top-k 25; `SpeechConversationOptions.AudioSampling` / `TextSampling`). Text tokens 0 and 3 are padding and are not
-decoded. The codec graphs see windows, not streaming state: the user's audio is encoded with up to 128 frames of earlier audio (`EncodeContextFrames`; Mimi's encoder
-transformer looks 250 rows = 125 frames back; with 48 frames 4 of 60 streamed frames had other codes), Moshi's frames are decoded with 32 frames of context
-(`DecodeContextFrames`); a streaming Mimi (conv and transformer state, one frame per run) is #955. Conversations have no length limit (#872): the package's attention
+decoded. The codec runs as a streaming Mimi (#955, the package's `mimi.streaming()`): `MimiGraph.BuildEncoderStep` / `BuildDecoderStep` (graphs `audio_encode_step` /
+`audio_decode_step` of the codec components) take one frame (1920 samples / one frame of codes) per run, and every causal operation continues from f32 graph states
+(`MimiStream`): each causal SEANet convolution keeps its last `(kernel - 1) · dilation + 1 - stride` input rows (zeros after a reset = the package's left zero padding), the
+replicate-padded downsampling convolution starts its state as copies of its first input row (input `fresh` 1 in a stream's first run), the transposed convolutions (upsample,
+decoder) carry their overlap-add tail (`kernel - stride` rows, the package's `partial`) to the next frame, and the encoder / decoder transformers keep their last 249 rows'
+keys and values (rotary positions go on over the stream; host-set spans limit each row to its 250-key window and to the stream). A state is written back by a `CacheWrite`
+at row 0 of rows sliced from the window it was read into, so the write depends on its readers. `MimiStepper` runs a step graph frame by frame; `MoshiConversation` resets
+both at `Start`, and `RespondAsync` as well as `RespondStreamingAsync` encode, step and decode frame by frame, so a streamed conversation is the whole recording's
+conversation exactly. Streamed codes equal the package's streaming encode (= its whole encode) and the streamed decode its streaming decode (relative RMS ~1e-6; the
+earlier windowed decode with 32 frames of context was 1.2e-1 off on the tiny LM's random codes, the package's own windowed decode 8.9e-2). Packages from before #955
+(no step graphs) and `SHARPLIGHT_MOSHI_WINDOWED_CODEC=1` (A/B) keep the windowed runs: encode with up to 128 frames of earlier audio (`EncodeContextFrames`; Mimi's encoder
+transformer looks 250 rows = 125 frames back), decode with 32 frames of context (`DecodeContextFrames`). Kyutai STT live transcription encodes with the streaming encoder (one stream per window, `MoshiSpeechRecognizer.LiveStream`) and Kyutai TTS decodes with the streaming decoder (`audio_decode_step` in the TTS adapter branch, one stream per generation from the audio delay on, as the package decodes; #1429, benchmarks/1429.md); whole-clip STT and TTS voice-prefix encodes keep the batched windowed encode. Conversations have no length limit (#872): the package's attention
 `context` (3000) is a sliding window (`RingKVCache`: keys with `0 <= pos_q - pos_k < 3000`, i.e. the frame itself and 2999 before it), which the importer writes as
 `decoder.attention.sliding_window` 3000. `LlmModel.CreateUnboundedSession` compiles the temporal transformer's one-slot paged form with window-sized rings
 (`SessionKvLayout.WindowOnly`: every cache is read by window attention only; ring = window + one pass's rows, whole 16-row blocks = 3024 rows) over a block table
@@ -7224,13 +7233,16 @@ tokenizer. `MoshiTests` (Sharplight.TextToSpeech.Tests; `~/models/s2s/{moshiko-p
 |---|---|---|---|
 | Mimi codes, whole clip / streamed frame by frame (60 frames x 8) | 0 / 0 differ | 0 / 0 differ | 0 / 0 differ |
 | Mimi decode of the reference codes, relative RMS | 2.6e-6 | 2.1e-6 | 2.0e-6 |
+| streaming Mimi (#955; 60 frames x 8, RTX 5090 for CUDA): codes vs the package's streaming encode, decode vs its streaming decode (relative RMS) | 0 differ, 2.2e-6 | 0 differ, 1.9e-6 | |
+| streaming Mimi over 160 frames (320 transformer rows, past the 250-row window) vs the whole-window graph, and after a reset (#955) | 0 / 0 differ | 0 / 0 differ (RTX 5090) | |
 | teacher forced over 60 steps: input tokens, text / depformer argmax disagreements | identical, 0 / 0 | identical, 0 / 0 | identical, 0 / 0 |
 | worst top text / depformer logit error | 4.7e-3 / 8.3e-3 | 5.5e-3 / 1.4e-2 | 4.3e-3 / 1.4e-2 |
 | temporal transformer output, relative RMS | 2.1e-3 | 3.7e-3 | 2.5e-3 |
 | tiny random model (40 steps): text / depformer logit error, output relative RMS | 6.8e-4 / 2.1e-3, 3.6e-4 | 6.8e-4 / 2.4e-3, 4.7e-4 | 6.8e-4 / 2.2e-3, 3.6e-4 |
 | greedy run (`RespondAsync`) vs the reference's frames | | 59 of 59 identical, text "Hey what's up?" | 59 of 59 identical, text "Hey what's up?" |
-| streamed (`RespondStreamingAsync`, 1000-sample input buffers, 3-frame chunks) vs `RespondAsync`, seeded sampling | | same text, audio relative RMS 9.8e-5 | same text, audio relative RMS 9.8e-5 |
-| speed (`RespondAsync`, encode + steps + decode) | | 23.5 ms per 80 ms frame; 14.5 ms on an RTX PRO 6000 with the ring session (#872) | 18.2-18.6 ms per 80 ms frame (CUDA on the same RTX 4090: 18.3-18.4 ms) |
+| streamed (`RespondStreamingAsync`, 1000-sample input buffers, 3-frame chunks) vs `RespondAsync`, seeded sampling | | same text, audio relative RMS 9.8e-5; identical with the streaming Mimi (#955, RTX 5090) | same text, audio relative RMS 9.8e-5 |
+| speed (`RespondAsync`, encode + steps + decode) | | 23.5 ms per 80 ms frame; 14.5 ms on an RTX PRO 6000 with the ring session (#872); RTX 5090: 11.7-11.9 ms windowed, 12.9-13.2 ms streaming Mimi (#955) | 18.2-18.6 ms per 80 ms frame (CUDA on the same RTX 4090: 18.3-18.4 ms) |
+| speed streamed one frame per chunk (`ChunkFrames` 1, #955, RTX 5090) | | 24.9-25.3 ms per frame windowed, 13.5-13.7 ms streaming Mimi ([benchmarks/955.md](benchmarks/955.md)) | |
 | past the context (#872): tiny model teacher forced along LMGen's 9600 greedy steps (two ring wraps), text / depformer disagreements, output relative RMS | 0 / 0, 8.8e-5 (3.6e-4 before frame 3000) | 0 / 0, 1.4e-4 (4.8e-4 before; RTX PRO 6000) | 0 / 0, 9.3e-5 (3.6e-4 before; 0.73 ms per step) |
 
 The undelayed frames of the teacher-forced run equal `LMGen.step`'s outputs; the tiny model's `.slm` round trip gives the same conversation (text and audio).

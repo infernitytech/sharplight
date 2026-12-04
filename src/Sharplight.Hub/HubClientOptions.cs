@@ -9,6 +9,18 @@ public sealed class HubClientOptions
     /// <summary>Environment variable read by <see cref="FromEnvironment"/> for another Hub endpoint (a mirror).</summary>
     public const string EndpointVariable = "HF_ENDPOINT";
 
+    /// <summary>
+    /// Feature toggle (<c>Sharplight.Runtime.FeatureToggles</c>: environment variable or set from code) that overrides
+    /// <see cref="DownloadConnections"/> for the whole process: a positive number, 1 downloads every file over a single connection.
+    /// </summary>
+    public const string DownloadConnectionsVariable = "SHARPLIGHT_DOWNLOAD_CONNECTIONS";
+
+    /// <summary>Default of <see cref="DownloadConnections"/>.</summary>
+    public const int DefaultDownloadConnections = 16;
+
+    /// <summary>Default of <see cref="DownloadSegmentSize"/>: 64 MiB.</summary>
+    public const long DefaultDownloadSegmentSize = 64L << 20;
+
     /// <summary>The public Hugging Face Hub.</summary>
     public static readonly Uri DefaultEndpoint = new("https://huggingface.co");
 
@@ -33,6 +45,19 @@ public sealed class HubClientOptions
     /// <summary>Retry behaviour for transient failures.</summary>
     public RetryOptions Retry { get; set; } = new();
 
+    /// <summary>
+    /// Concurrent HTTP range requests per file larger than <see cref="DownloadSegmentSize"/>. The Hub's CDN serves one connection
+    /// at a few MB/s but many in parallel at the line rate; 1 downloads every file over a single connection. The toggle
+    /// <see cref="DownloadConnectionsVariable"/> overrides it.
+    /// </summary>
+    public int DownloadConnections { get; set; } = DefaultDownloadConnections;
+
+    /// <summary>
+    /// Size of the segments a large file is downloaded in (each one range request, resumed per segment after an interruption).
+    /// Files up to this size are downloaded over a single connection.
+    /// </summary>
+    public long DownloadSegmentSize { get; set; } = DefaultDownloadSegmentSize;
+
     /// <summary>Options with the token from <c>HF_TOKEN</c> and the endpoint from <c>HF_ENDPOINT</c> when they are set.</summary>
     public static HubClientOptions FromEnvironment()
     {
@@ -43,6 +68,12 @@ public sealed class HubClientOptions
             Token = string.IsNullOrWhiteSpace(token) ? null : token.Trim(),
             Endpoint = Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) ? uri : DefaultEndpoint,
         };
+    }
+
+    /// <summary>The connections per file in effect: the <see cref="DownloadConnectionsVariable"/> toggle, else <see cref="DownloadConnections"/> (at least 1).</summary>
+    internal int EffectiveDownloadConnections()
+    {
+        return Sharplight.Runtime.FeatureToggles.ReadInt(DownloadConnectionsVariable) is > 0 and var connections ? connections : Math.Max(1, DownloadConnections);
     }
 
     /// <summary>

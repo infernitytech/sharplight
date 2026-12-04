@@ -34,6 +34,8 @@ namespace Sharplight.Llm;
 /// process, overriding <see cref="Tasks.TaskLoadOptions.DisabledFeatures"/> for <see cref="DeviceFeatures.BlockScaledFp8"/>.</item>
 /// <item><c>SHARPLIGHT_PRUNE_ROWS=0</c>: token decode graphs compute every row in all layers, also in the last layers that write no state
 /// (Gemma 4's KV-shared layers; by default they compute only the output rows, #1317). Read whenever a model's graphs are built.</item>
+/// <item><c>SHARPLIGHT_MOSHI_WINDOWED_CODEC=1</c>: Moshi conversations encode and decode with the windowed Mimi graphs (up to 128 frames of encoder context per
+/// chunk) instead of the streaming ones (#955), for A/B measurements. Read when a conversation starts.</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
@@ -43,6 +45,13 @@ internal static class DiagnosticSwitches
     /// build, not recorded as read, so tests can build a reference without pruning (<see cref="FeatureToggles.Set"/>) next to pruned models.
     /// </summary>
     public static bool PruneRows => FeatureToggles.ParseBool(FeatureToggles.Peek("SHARPLIGHT_PRUNE_ROWS")) is not false;
+
+    /// <summary>
+    /// True when Moshi conversations (#955), Kyutai STT live transcriptions and Kyutai TTS decodes (#1429) use the windowed Mimi graphs instead of the streaming ones
+    /// (<c>SHARPLIGHT_MOSHI_WINDOWED_CODEC=1</c>); peeked when a conversation or live transcription starts and at every TTS decode, so a test can measure both in one process
+    /// (<see cref="FeatureToggles.Set"/>).
+    /// </summary>
+    public static bool MoshiWindowedCodec => FeatureToggles.ParseBool(FeatureToggles.Peek("SHARPLIGHT_MOSHI_WINDOWED_CODEC")) is true;
 
     /// <summary>The device reserve forced for the process in bytes, or null (<c>SHARPLIGHT_DEVICE_RESERVE_MIB</c>).</summary>
     public static long? DeviceReserve { get; } = FeatureToggles.ReadLong("SHARPLIGHT_DEVICE_RESERVE_MIB") is { } mib && mib >= 0 ? mib << 20 : null;

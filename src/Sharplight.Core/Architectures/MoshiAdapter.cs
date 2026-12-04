@@ -89,6 +89,12 @@ internal sealed class MoshiAdapter : IModelAdapter
     /// <summary>The frames one codec run covers at most (context included).</summary>
     public const int CodecMaxFrames = 250;
 
+    /// <summary>
+    /// The codec components' configuration key of the transformer rows the streaming graphs (<see cref="MimiGraph.EncodeStepGraph"/>, <see cref="MimiGraph.DecodeStepGraph"/>)
+    /// keep (<see cref="MimiGraph.StreamWindowRows"/>); absent in packages from before them.
+    /// </summary>
+    public const string StreamWindowKey = "streamWindowRows";
+
     /// <inheritdoc/>
     public string Name => "Moshi";
 
@@ -145,9 +151,14 @@ internal sealed class MoshiAdapter : IModelAdapter
         };
         var mimi = MimiParameters.From(codecSource);
         graphs[AudioCodecGraphs.EncodeGraph] = MimiGraph.BuildEncoder(mimi, n => weights.GetValueOrDefault(CodecPrefix + n));
+        graphs[MimiGraph.EncodeStepGraph] = MimiGraph.BuildEncoderStep(mimi, n => weights.GetValueOrDefault(CodecPrefix + n), 1, out var encodeStates);
+        var states = new List<StateDefinition>(temporal.States);
+        states.AddRange(encodeStates);
         if (depth is not null)
         {
             graphs[AudioCodecGraphs.DecodeGraph] = MimiGraph.BuildDecoder(mimi, n => weights.GetValueOrDefault(CodecPrefix + n));
+            graphs[MimiGraph.DecodeStepGraph] = MimiGraph.BuildDecoderStep(mimi, n => weights.GetValueOrDefault(CodecPrefix + n), 1, out var decodeStates);
+            states.AddRange(decodeStates);
         }
 
         var config = StreamConfig(src, steps);
@@ -191,9 +202,10 @@ internal sealed class MoshiAdapter : IModelAdapter
         components.Add(new ModelComponent
         {
             Role = CodecEncoderRole,
-            Graphs = [AudioCodecGraphs.EncodeGraph],
+            Graphs = [AudioCodecGraphs.EncodeGraph, MimiGraph.EncodeStepGraph],
             WeightPrefixes = [CodecPrefix + "encoder", CodecPrefix + "downsample.", CodecPrefix + "quantizer."],
-            Config = ComponentConfig.Of([.. common, (AudioCodecGraphs.PositionsNumeratorKey, 1), (AudioCodecGraphs.PositionsDenominatorKey, (int)mimi.SamplesPerConvFrame)]),
+            Config = ComponentConfig.Of([.. common, (AudioCodecGraphs.PositionsNumeratorKey, 1), (AudioCodecGraphs.PositionsDenominatorKey, (int)mimi.SamplesPerConvFrame),
+                (StreamWindowKey, MimiGraph.StreamWindowRows(mimi))]),
             SymbolBounds = new Dictionary<string, long> { [WellKnown.TokenSymbol] = CodecMaxFrames * mimi.SamplesPerFrame },
         });
         if (depth is not null)
@@ -201,9 +213,10 @@ internal sealed class MoshiAdapter : IModelAdapter
             components.Add(new ModelComponent
             {
                 Role = CodecDecoderRole,
-                Graphs = [AudioCodecGraphs.DecodeGraph],
+                Graphs = [AudioCodecGraphs.DecodeGraph, MimiGraph.DecodeStepGraph],
                 WeightPrefixes = [CodecPrefix + "decoder", CodecPrefix + "upsample.", CodecPrefix + "quantizer."],
-                Config = ComponentConfig.Of([.. common, (AudioCodecGraphs.PositionsNumeratorKey, (int)mimi.LatentStride), (AudioCodecGraphs.PositionsDenominatorKey, 1)]),
+                Config = ComponentConfig.Of([.. common, (AudioCodecGraphs.PositionsNumeratorKey, (int)mimi.LatentStride), (AudioCodecGraphs.PositionsDenominatorKey, 1),
+                    (StreamWindowKey, MimiGraph.StreamWindowRows(mimi))]),
                 SymbolBounds = new Dictionary<string, long> { [WellKnown.TokenSymbol] = CodecMaxFrames },
             });
         }
@@ -220,7 +233,7 @@ internal sealed class MoshiAdapter : IModelAdapter
             Name = temporal.Name,
             Weights = weights,
             Graphs = graphs,
-            States = temporal.States,
+            States = states,
             Properties = temporal.Properties,
             SourceMetadata = temporal.SourceMetadata,
             Description = description,
@@ -296,6 +309,9 @@ internal sealed class MoshiAdapter : IModelAdapter
             Path = src.Path,
         });
         graphs[AudioCodecGraphs.DecodeGraph] = MimiGraph.BuildDecoder(mimi, n => weights.GetValueOrDefault(CodecPrefix + n));
+        graphs[MimiGraph.DecodeStepGraph] = MimiGraph.BuildDecoderStep(mimi, n => weights.GetValueOrDefault(CodecPrefix + n), 1, out var decodeStates);
+        var allStates = new List<StateDefinition>(states);
+        allStates.AddRange(decodeStates);
         if (!p.CrossAttention)
         {
             graphs[AudioCodecGraphs.EncodeGraph] = MimiGraph.BuildEncoder(mimi, n => weights.GetValueOrDefault(CodecPrefix + n));
@@ -330,7 +346,8 @@ internal sealed class MoshiAdapter : IModelAdapter
         };
         var codecConfig = ComponentConfig.Of((AudioCodecGraphs.SampleRateKey, mimi.SampleRate), (AudioCodecGraphs.SamplesPerFrameKey, (int)mimi.SamplesPerFrame),
             (AudioCodecGraphs.CodebooksKey, mimi.Codebooks), (AudioCodecGraphs.DefaultCodebooksKey, mimi.DefaultCodebooks), (AudioCodecGraphs.CodebookSizeKey, mimi.CodebookSize),
-            (AudioCodecGraphs.PositionsNumeratorKey, (int)mimi.LatentStride), (AudioCodecGraphs.PositionsDenominatorKey, 1));
+            (AudioCodecGraphs.PositionsNumeratorKey, (int)mimi.LatentStride), (AudioCodecGraphs.PositionsDenominatorKey, 1),
+            (StreamWindowKey, MimiGraph.StreamWindowRows(mimi)));
         var description = new ModelDescription
         {
             Kind = ModelKinds.SpeechSynthesis,
@@ -359,7 +376,7 @@ internal sealed class MoshiAdapter : IModelAdapter
                 new ModelComponent
                 {
                     Role = CodecDecoderRole,
-                    Graphs = [AudioCodecGraphs.DecodeGraph],
+                    Graphs = [AudioCodecGraphs.DecodeGraph, MimiGraph.DecodeStepGraph],
                     WeightPrefixes = [CodecPrefix + "decoder", CodecPrefix + "upsample.", CodecPrefix + "quantizer."],
                     Config = codecConfig,
                     SymbolBounds = new Dictionary<string, long> { [WellKnown.TokenSymbol] = CodecMaxFrames },
@@ -395,7 +412,7 @@ internal sealed class MoshiAdapter : IModelAdapter
             Name = src.Get(CanonicalKeys.Name, Architecture),
             Weights = weights,
             Graphs = graphs,
-            States = [.. states],
+            States = allStates,
             SourceMetadata = src.Metadata,
             Description = description,
             Attachments = src.Attachments,
