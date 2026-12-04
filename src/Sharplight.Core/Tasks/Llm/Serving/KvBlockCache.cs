@@ -556,6 +556,26 @@ internal sealed class KvBlockCache
         return true;
     }
 
+    /// <summary>
+    /// Whether a speculative snapshot would get a row now (<see cref="TakeRow"/>): a snapshot row that is not reserved and is free or holds
+    /// another speculative snapshot.
+    /// </summary>
+    public bool SpeculativeSnapshotRoom
+    {
+        get
+        {
+            for (int r = 0; r < SnapshotCapacity; r++)
+            {
+                if (!_snapReserved[r] && (!_snapUsed[r] || _snapSpeculative[r]))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
     /// <summary>Frees a row reserved by <see cref="ReserveSnapshot"/> that holds no wanted state.</summary>
     public void ReleaseSnapshot(int stateRow)
     {

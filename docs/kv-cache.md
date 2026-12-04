@@ -390,7 +390,9 @@ Models with recurrent state (gated delta nets, Mamba, Mamba-2, RWKV, short convo
     inside a chunk, so with in-step snapshots the branch boundary is kept inside and the chunk is cut at the other one (a pass unless the
     budget cuts it there anyway); without, the chunk is cut at the branch boundary first when the other one still pays from there. Their
     expected use is the learnt rate at which branch snapshots were restored, and they are kept as speculative snapshots (replaced only
-    by other speculative ones, `SequenceInput.SpeculativeSnapshot` for in-step ones), so they never push out a shared-prefix or prompt-end one.
+    by other speculative ones, `SequenceInput.SpeculativeSnapshot` for in-step ones), so they never push out a shared-prefix or prompt-end one. A chunk is planned
+    around one only while a speculative snapshot would get a row, and the rate counts every planned one, stored or not (#1284: with
+    the rows full of prompt-end snapshots, every prompt of a serving run otherwise took one more pass, TTFT p50 2x).
   Prefixes too short to pay off (a one-block system prompt) are not snapshotted, and a waiting prompt whose rows are cheap recomputes them.
 - Capacity: `ChatModelOptions.KvStateSnapshots` / `stateSnapshots` / `sharplight serve --kv-snapshots` (default
   `LlmModel.DefaultStateSnapshots`: as many as fit in half the KV pool's memory or 512 MiB, whichever is more, at least 2 and
