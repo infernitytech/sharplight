@@ -117,7 +117,7 @@ internal sealed unsafe class RelativeAttentionOp : CpuOp
                 }
             }
 
-            float inverse = (float)(1 / sum);
+            float inverse = sum > 0 ? (float)(1 / sum) : 0f;
             float* output = y + (i * valueStride) + (h * valueDim);
             for (int d = 0; d < valueDim; d++)
             {

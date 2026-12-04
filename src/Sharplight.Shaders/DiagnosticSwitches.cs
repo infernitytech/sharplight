@@ -967,6 +967,13 @@ internal static class DiagnosticSwitches
     public static bool AttentionDisentangledFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_DIS_FLASH");
 
     /// <summary>
+    /// True (default) when RelativeAttention (conformer encoders' Transformer-XL relative positions) runs on the tiled flash kernel
+    /// (64 query rows per workgroup, shared q / k / position tiles; #1123); <c>SHARPLIGHT_RELATTN_TILED=0</c> keeps one workgroup per
+    /// (query row, head).
+    /// </summary>
+    public static bool RelativeAttentionTiled { get; } = IsNotZero("SHARPLIGHT_RELATTN_TILED");
+
+    /// <summary>
     /// True (default) when flash attention over f32 K/V may run in the split-f16 form under strict precision (two f16 parts per
     /// value, three tensor-core products); <c>SHARPLIGHT_ATTN_SPLIT_F16=0</c> leaves those to the f32 scalar kernel.
     /// </summary>
