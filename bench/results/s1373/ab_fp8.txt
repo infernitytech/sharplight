@@ -1,0 +1,12 @@
+N=4096 round=1 f32: best 521 ms = 7858.7 tok/s per run: prefill 7788.7 ± 44.4 
+N=4096 round=1 bf16: best 517 ms = 7929.7 tok/s per run: prefill 7905.7 ± 21.6 
+N=4096 round=2 f32: best 520 ms = 7872.9 tok/s per run: prefill 7835.6 ± 26.7 
+N=4096 round=2 bf16: best 522 ms = 7853.1 tok/s per run: prefill 7816.8 ± 26.2 
+N=4096 round=3 f32: best 527 ms = 7778.8 tok/s per run: prefill 7763.7 ± 14.2 
+N=4096 round=3 bf16: best 524 ms = 7811.7 tok/s per run: prefill 7793.8 ± 13.2 
+N=32768 round=1 f32: best 5097 ms = 6429.5 tok/s per run: prefill 6363.6 ± 45.0 
+N=32768 round=1 bf16: best 5143 ms = 6371.0 tok/s per run: prefill 6319.8 ± 42.6 
+N=32768 round=2 f32: best 5164 ms = 6345.3 tok/s per run: prefill 6287.4 ± 47.9 
+N=32768 round=2 bf16: best 5139 ms = 6376.5 tok/s per run: prefill 6311.6 ± 50.3 
+N=32768 round=3 f32: best 5168 ms = 6341.1 tok/s per run: prefill 6283.8 ± 46.7 
+N=32768 round=3 bf16: best 5132 ms = 6385.6 tok/s per run: prefill 6313.1 ± 54.1 

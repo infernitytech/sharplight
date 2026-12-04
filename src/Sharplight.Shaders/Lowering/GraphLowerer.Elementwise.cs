@@ -155,7 +155,14 @@ internal sealed partial class GraphLowerer
             return;
         }
 
-        EmitElementwiseKernel($"fused[{label}]", group, shape, shapeValue.Symbol, inputs, outs, statements, loads);
+        // Inputs a matmul stores as bf16 planes at prefill sizes (#1373): their own loads, in a launch of its own (p.n tells the step).
+        var bf16Loads = ElementwiseBf16Loads(group, inputs, inputIndex, shape);
+        foreach (var (i, load) in bf16Loads)
+        {
+            loads[i] = load;
+        }
+
+        EmitElementwiseKernel($"fused[{label}]", group, shape, shapeValue.Symbol, inputs, outs, statements, loads, batchable: bf16Loads.Count == 0);
     }
 
     /// <summary>
@@ -378,7 +385,8 @@ internal sealed partial class GraphLowerer
     // loads: optional per-input load expressions replacing the elementwise load; a null expression means the input is only
     // addressed by other expressions (no load of its own).
     private void EmitElementwiseKernel(string name, IEnumerable<Node> nodes, long[] shape, string? symbol,
-        List<TensorRef> inputs, List<(TensorRef Ref, string Expr)> outputs, List<string> stmts, IReadOnlyDictionary<int, string?>? loads = null)
+        List<TensorRef> inputs, List<(TensorRef Ref, string Expr)> outputs, List<string> stmts, IReadOnlyDictionary<int, string?>? loads = null,
+        bool batchable = true)
     {
         if (shape.Any(d => d == 0))
         {
@@ -414,7 +422,7 @@ internal sealed partial class GraphLowerer
         TensorRef[] outRefs = [.. outputs.Select(o => o.Ref)];
         var part = new LaunchPart(name, nodeList, shape, symbol, inputs, outRefs, [.. inputs.Select(r => ElementwiseCodegen.PointerType(r.Type))],
             [.. outRefs.Select(r => ElementwiseCodegen.PointerType(r.Type))], body.ToString(), [], inputs, outRefs, EmitAlone);
-        if (!TryBatch(part))
+        if (!batchable || !TryBatch(part))
         {
             EmitAlone();
         }

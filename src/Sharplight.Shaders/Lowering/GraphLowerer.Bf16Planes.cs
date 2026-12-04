@@ -34,6 +34,12 @@ internal sealed partial class GraphLowerer
 
         /// <summary>The writer's step rows (with <see cref="Writer"/>).</summary>
         public Func<Bindings, long>? Rows { get; init; }
+
+        /// <summary>
+        /// The reading nodes that have yet to load the plane as bf16, when every one of them must (#1373, <see cref="AttentionInputBf16Readers"/>):
+        /// each removes itself when it does; any left over after lowering is a planning error.
+        /// </summary>
+        public HashSet<Node>? Readers { get; init; }
     }
 
     /// <summary>Kernels that store their output as bf16 from the step rows of the plane they write (<see cref="Bf16Plane.MinRows"/>, #1247).</summary>
@@ -47,6 +53,11 @@ internal sealed partial class GraphLowerer
             if (unit.NormHead is { } norm)
             {
                 _normHeadUnits[norm] = unit;
+            }
+
+            foreach (var node in unit.Fused ?? [])
+            {
+                _fusedUnitOf[node] = unit;
             }
         }
     }
@@ -124,7 +135,11 @@ internal sealed partial class GraphLowerer
     /// that writes the output is checked not to run at those steps (<see cref="GuardBf16Writers"/>). Also (#1305, under
     /// <see cref="MatrixPrecision.Reduced"/>) when the output's only reader is a causal conv1d reading it as its input x (the gated DeltaNet
     /// layer's q / k / v in-projection), from <paramref name="storeMin"/> rows on: every conv kernel loads it so (<see cref="ConvInputBf16"/>).
-    /// <c>SHARPLIGHT_GEMM_OUT_BF16=0</c> disables both, <c>SHARPLIGHT_CONV_IN_BF16=0</c> the conv input.
+    /// Also (#1373, CUDA, under <see cref="MatrixPrecision.Reduced"/> by default) when an attention layer's merged q / k norm + rope + cache
+    /// write and plain elementwise groups are its only readers (a gated attention layer's q / k / v projections), from
+    /// <paramref name="storeMin"/> rows on (<see cref="AttentionInputBf16Readers"/>).
+    /// <c>SHARPLIGHT_GEMM_OUT_BF16=0</c> disables all three, <c>SHARPLIGHT_CONV_IN_BF16=0</c> the conv input, <c>SHARPLIGHT_QKV_OUT_BF16=0</c> the
+    /// attention inputs.
     /// </summary>
     private long GemmOutputBf16MinRows(MatMulPlan p, long storeMin)
     {
@@ -148,6 +163,19 @@ internal sealed partial class GraphLowerer
 
             _bf16Planes[y] = new Bf16Plane { Ref = p.Y, MinRows = storeMin, Writer = p.Node, Rows = p.RowCount };
             _convInputPlanes[conv] = y;
+            return storeMin;
+        }
+
+        // An attention layer's q / k / v (#1373): from the rows the caller's kernels store bf16 on, read by its rope_qkv launch and plain
+        // elementwise groups (the output gate).
+        if (AttentionInputBf16Readers(y) is { } attentionReaders)
+        {
+            if (storeMin > p.X.Shape[0] * p.RowsPerLead)
+            {
+                return 0;
+            }
+
+            _bf16Planes[y] = new Bf16Plane { Ref = p.Y, MinRows = storeMin, Writer = p.Node, Rows = p.RowCount, Readers = attentionReaders };
             return storeMin;
         }
 
@@ -279,6 +307,11 @@ internal sealed partial class GraphLowerer
             if (!plane.Read)
             {
                 throw new InvalidOperationException($"{value.Name}: its writer stores bf16 at prefill sizes, but no reader loads it so.");
+            }
+
+            if (plane.Readers is { Count: > 0 } left)
+            {
+                throw new InvalidOperationException($"{value.Name}: its writer stores bf16 at prefill sizes, but {string.Join(", ", left.Select(n => n.Output.Name))} read it as f32.");
             }
         }
     }
