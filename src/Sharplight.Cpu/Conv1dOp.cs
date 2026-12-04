@@ -8,6 +8,10 @@ namespace Sharplight.Cpu;
 /// zero padding handled by clipping the taps. Ungrouped with a static weight and at least <see cref="GemmMinOutputs"/> outputs, an im2col GEMM (#1433): blocks of output
 /// positions are packed as rows of their taps' input rows (<see cref="Gemm.PackA"/> layout, zeros for padding) and multiplied by the weight repacked once as the row-major
 /// matrix <c>[K·C, O]</c> (<see cref="Gemm.Tile"/>, parallel over row panels × column chunks); otherwise a gather per output position (parallel over output positions).
+/// An <see cref="OutputEpilogue"/> (residual Add, activation; #1439) runs on each task's outputs while they are in cache: the SEANet residual blocks' Conv1d → Elu and
+/// Conv1d → Add are one pass instead of three. The GEMM path also takes an input activation (#1439, the SEANet Elu before each convolution whose input has other readers):
+/// before a block is packed, the input rows its taps read are activated once into a scratch the size of the block (cache resident), so the activation costs one evaluation
+/// per input value and no round trip of a whole activated tensor through memory; padding stays zeros (the activated tensor's padding).
 /// </summary>
 internal sealed unsafe class Conv1dOp : CpuOp
 {
@@ -21,6 +25,10 @@ internal sealed unsafe class Conv1dOp : CpuOp
     private readonly int _groups;
     private readonly bool _reflect;
     private readonly int _maxPad;
+    private readonly OutputEpilogue? _epilogue;
+    private readonly UnaryKind? _inputActivation;
+    private readonly float _inputScale;
+    private readonly float _inputBias;
     /// <summary>The fewest outputs of the GEMM path (fewer waste most of a tile's columns).</summary>
     private const long GemmMinOutputs = 8;
 
@@ -47,6 +55,15 @@ internal sealed unsafe class Conv1dOp : CpuOp
     private int _tilesPerTask;
     private int _colTasks;
 
+    // The input activation: the activated rows [_actFirst, ...) of the current block (owned, grown on demand), the rows the pack reads (x or the activated rows' base).
+    private readonly Action<int> _activateBody;
+    private float* _act;
+    private long _actFloats;
+    private long _actFirst;
+    private long _actCount;
+    private long _actPer;
+    private float* _src;
+
     /// <summary>Creates the op.</summary>
     /// <param name="x">The input <c>[T, C]</c>.</param>
     /// <param name="w">The weight <c>[O, C/groups, K]</c>.</param>
@@ -59,9 +76,25 @@ internal sealed unsafe class Conv1dOp : CpuOp
     /// <param name="reflect">Reflect padding instead of zeros.</param>
     /// <param name="padRight">The padding after the signal.</param>
     /// <param name="weightIsStatic">The weight is a weight or constant (the same values in every run), so it can be repacked once.</param>
-    public Conv1dOp(TRef x, TRef w, TRef? bias, TRef y, int stride, int padLeft, int dilation, int groups, bool reflect = false, int padRight = 0, bool weightIsStatic = false)
+    /// <param name="epilogue">Elementwise ops applied to the outputs after the bias, or <see langword="null"/>.</param>
+    /// <param name="inputActivation">A unary activation of <paramref name="x"/> the convolution reads instead of <paramref name="x"/> (only where
+    /// <see cref="TakesInputActivation"/>), or <see langword="null"/>.</param>
+    /// <param name="inputScale">The input activation's first parameter (as <see cref="UnaryOp"/>'s).</param>
+    /// <param name="inputBias">The input activation's second parameter.</param>
+    public Conv1dOp(TRef x, TRef w, TRef? bias, TRef y, int stride, int padLeft, int dilation, int groups, bool reflect = false, int padRight = 0, bool weightIsStatic = false,
+        OutputEpilogue? epilogue = null, UnaryKind? inputActivation = null, float inputScale = 1, float inputBias = 0)
     {
+        _epilogue = epilogue;
         _gemm = weightIsStatic && groups == 1 && w.Dims[0] >= GemmMinOutputs;
+        if (inputActivation is not null && !TakesInputActivation(weightIsStatic, groups, w.Dims[0], reflect))
+        {
+            throw new ArgumentException("An input activation needs the GEMM path with zero padding.", nameof(inputActivation));
+        }
+
+        _inputActivation = inputActivation;
+        _inputScale = inputScale;
+        _inputBias = inputBias;
+        _activateBody = ActivateBody;
         _packBody = PackBody;
         _gemmBody = GemmBody;
         _reflect = reflect;
@@ -77,7 +110,14 @@ internal sealed unsafe class Conv1dOp : CpuOp
         _body = Body;
     }
 
-    public override string Name => "Conv1d";
+    public override string Name => "Conv1d" + (_inputActivation is { } a ? "(" + a + ")" : "") + _epilogue?.Label;
+
+    /// <summary>
+    /// Whether a convolution of <paramref name="outputs"/> outputs takes an input activation: the GEMM path (a static weight, ungrouped, at least
+    /// <see cref="GemmMinOutputs"/> outputs) with zero padding.
+    /// </summary>
+    public static bool TakesInputActivation(bool weightIsStatic, long groups, long outputs, bool reflect)
+        => weightIsStatic && groups == 1 && outputs >= GemmMinOutputs && !reflect;
 
     public override void Run(RunParameters p)
     {
@@ -104,6 +144,9 @@ internal sealed unsafe class Conv1dOp : CpuOp
     {
         Mem.Free((byte*)_wpack);
         _wpack = null;
+        Mem.Free((byte*)_act);
+        _act = null;
+        _actFloats = 0;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -127,6 +170,12 @@ internal sealed unsafe class Conv1dOp : CpuOp
         {
             _rows = Math.Min(_blockRows, _tout - _t0);
             _panels = (int)((_rows + mr - 1) / mr);
+            _src = (float*)_x.P;
+            if (_inputActivation is not null)
+            {
+                ActivateBlock();
+            }
+
             CpuParallel.For(_panels, _packBody);
 
             // Enough tasks to keep every thread busy, each a run of column tiles of one row panel.
@@ -134,6 +183,45 @@ internal sealed unsafe class Conv1dOp : CpuOp
             _tilesPerTask = (int)Math.Max(1, Math.Min(_colTiles, (_colTiles * (long)_panels) / target));
             _colTasks = (_colTiles + _tilesPerTask - 1) / _tilesPerTask;
             CpuParallel.For(_panels * _colTasks, _gemmBody);
+        }
+    }
+
+    // Activates the input rows the block's taps read ([first, last] clipped to the signal) into _act and points _src at them.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void ActivateBlock()
+    {
+        long channels = _w.Dims[1];
+        long first = Math.Max(0, (_t0 * _stride) - _padLeft);
+        long end = Math.Min(_tin, ((_t0 + _rows - 1) * _stride) - _padLeft + ((_w.Dims[2] - 1) * _dilation) + 1);
+        if (end <= first)
+        {
+            return;
+        }
+
+        long floats = (end - first) * channels;
+        if (floats > _actFloats)
+        {
+            Mem.Free((byte*)_act);
+            _act = (float*)Mem.Alloc(floats * 4, false);
+            _actFloats = floats;
+        }
+
+        _actFirst = first * channels;
+        _actCount = floats;
+        int chunks = CpuParallel.Chunks(floats, 32768);
+        _actPer = (floats + chunks - 1) / chunks;
+        CpuParallel.For(chunks, _activateBody);
+        _src = _act - _actFirst;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void ActivateBody(int chunk)
+    {
+        long s = chunk * _actPer;
+        long e = Math.Min(_actCount, s + _actPer);
+        if (s < e)
+        {
+            ScalarMath.Unary(_inputActivation!.Value, (float*)_x.P + _actFirst + s, _act + s, e - s, _inputScale, _inputBias);
         }
     }
 
@@ -173,7 +261,7 @@ internal sealed unsafe class Conv1dOp : CpuOp
         long channels = _w.Dims[1];
         long taps = _w.Dims[2];
         long depth = channels * taps;
-        float* x = (float*)_x.P;
+        float* x = _src;
         float* dst = _apack + (panel * depth * mr);
         long first = _t0 + ((long)panel * mr);
         int rows = (int)Math.Min(mr, _t0 + _rows - first);
@@ -235,22 +323,22 @@ internal sealed unsafe class Conv1dOp : CpuOp
             }
         }
 
-        if (_bias is null)
-        {
-            return;
-        }
-
-        float* bias = (float*)_bias.P;
         long c0 = (long)firstTile * nr;
         long c1 = Math.Min(outputs, (long)lastTile * nr);
-        for (int i = 0; i < rows; i++)
+        if (_bias is not null)
         {
-            float* yr = y + (i * outputs);
-            for (long o = c0; o < c1; o++)
+            float* bias = (float*)_bias.P;
+            for (int i = 0; i < rows; i++)
             {
-                yr[o] += bias[o];
+                float* yr = y + (i * outputs);
+                for (long o = c0; o < c1; o++)
+                {
+                    yr[o] += bias[o];
+                }
             }
         }
+
+        _epilogue?.ApplyTile(y + c0, outputs, (row0 * outputs) + c0, rows, (int)(c1 - c0));
     }
 
     // The input row of output position t at tap k, or -1 for a padding zero.
@@ -314,6 +402,8 @@ internal sealed unsafe class Conv1dOp : CpuOp
 
                 y[(t * outputs) + o] = acc;
             }
+
+            _epilogue?.Apply(y + (t * outputs), t * outputs, outputs);
         }
     }
 

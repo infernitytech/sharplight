@@ -20,8 +20,49 @@ internal sealed unsafe partial class CpuCompiledSegment
     /// <summary>The value the last <see cref="AbsorbEpilogue"/> call's op finally writes (its last absorbed node's output, or its own output).</summary>
     private Value? _epilogueEnd;
 
-    /// <summary>Nodes computed by the epilogue of an earlier op; lowering skips them.</summary>
+    /// <summary>Nodes computed by the epilogue of an earlier op or as the input activation of a later one; lowering skips them.</summary>
     private readonly HashSet<Node> _absorbed = [];
+
+    /// <summary>Conv1d nodes that read their input through the activation node producing it (planned before lowering, #1439).</summary>
+    private readonly Dictionary<Node, Node> _inputActivations = [];
+
+    /// <summary>
+    /// Plans the Conv1d input activations (#1439): a Conv1d whose input is the sole use of an epilogue-kind activation (Elu, Relu, ...) of an f32 tensor of the same shape,
+    /// and which runs the GEMM path with zero padding (<see cref="Conv1dOp.TakesInputActivation"/>), activates the rows it packs instead (the SEANet Elu before every
+    /// convolution). Only where no producer epilogue can take the activation: its input has other readers too (the residual blocks' first Elu reads the block's input,
+    /// which the residual Add reads as well), or is a Concat (a streaming convolution's state window).
+    /// </summary>
+    private void PlanConvInputActivations()
+    {
+        if (DiagnosticSwitches.NoFusion)
+        {
+            return;
+        }
+
+        HashSet<Node> nodes = [.. _segment.Nodes];
+        foreach (var n in _segment.Nodes)
+        {
+            if (n.Op.Name != "Conv1d" || n.Inputs.Length < 2 || n.Inputs[0].Producer is not { } act || !nodes.Contains(act) || act.Inputs.Length != 1
+                || ActivationKind(act.Op.Name) is null || SoleConsumer(n.Inputs[0]) != n)
+            {
+                continue;
+            }
+
+            var source = act.Inputs[0];
+            var w = n.Inputs[1];
+            var a = n.Attributes;
+            bool epilogueCandidate = SoleConsumer(source) == act && source.Producer is not { Op.Name: "Concat" };
+            if (epilogueCandidate || source.Type != Tensors.DataType.F32 || n.Inputs[0].Type != Tensors.DataType.F32 || !source.Shape.Equals(act.Output.Shape)
+                || w.Shape.Rank != 3 || w.Shape[0].IsSymbolic
+                || !Conv1dOp.TakesInputActivation(IsStatic(w), a.Get("groups", 1L), w.Shape[0].Fixed, a.Get("pad_mode", "zeros") == "reflect"))
+            {
+                continue;
+            }
+
+            _inputActivations[n] = act;
+            _absorbed.Add(act);
+        }
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void IndexConsumers()
@@ -97,7 +138,7 @@ internal sealed unsafe partial class CpuCompiledSegment
         UnaryKind? activation = null;
         float scale = 1;
         float bias = 0;
-        if (SoleConsumer(current) is { } act && ActivationKind(act.Op.Name) is { } kind && act.Output.Shape.Equals(output.Shape))
+        if (SoleConsumer(current) is { } act && !_absorbed.Contains(act) && ActivationKind(act.Op.Name) is { } kind && act.Output.Shape.Equals(output.Shape))
         {
             activation = kind;
             (scale, bias) = UnaryParameters(kind, act.Attributes);
