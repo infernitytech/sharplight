@@ -240,7 +240,7 @@ public partial class SpeculativeDecodingTests
         var ct = TestContext.Current.CancellationToken;
         // #950: the context pass takes the target's features on the device where both models share it (CUDA); deviceFeatures false reads
         // them back and uploads them.
-        async Task<(int[][] Outputs, List<(int[] Context, int[] Drafts)> Proposals)> Run(bool usesContextPass, bool deviceFeatures)
+        async Task<(int[][] Outputs, List<(int[] Context, int[] Drafts)> Proposals, Llm.Serving.TokenAlternative[][][] Alternatives)> Run(bool usesContextPass, bool deviceFeatures)
         {
             var decoder = model.CreateBatchDecoder(Slots, maxLogitsRows: Slots * (Drafts + 1), draftTokens: Drafts);
             var speculator = Assert.IsType<Llm.Serving.Speculative.BlockDraftSpeculator>(model.CreateMtpSpeculator(Slots, Drafts));
@@ -248,21 +248,33 @@ public partial class SpeculativeDecodingTests
             speculator.UsesContextPass = usesContextPass;
             speculator.DeviceFeatures = deviceFeatures;
             var recorder = new RecordingSpeculator(speculator);
-            var outputs = await Generate(model, decoder, recorder, prompts, SamplingOptions.Greedy, ct);
+            var (outputs, _, alternatives) = await GenerateWithMetrics(model, decoder, recorder, prompts, SamplingOptions.Greedy, ct, topLogprobs: 2);
             if (deviceFeatures && vulkan && Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == Cuda.CudaProvider.ProviderName)
             {
                 Assert.True(speculator.DeviceFeatures, "the CUDA context pass fell back to the host path");
                 Assert.True(speculator.DeviceFeatureRows > 0, $"{speculator.DeviceFeatureRows} rows copied on the device");
             }
 
-            return (outputs, recorder.Proposals);
+            return (outputs, recorder.Proposals, alternatives);
         }
 
-        var (expectedOutputs, expectedProposals) = await Run(false, false);
+        var (expectedOutputs, expectedProposals, expectedAlternatives) = await Run(false, false);
         int compared = 0;
         foreach (bool deviceFeatures in new[] { true, false })
         {
-            var (outputs, proposals) = await Run(true, deviceFeatures);
+            var (outputs, proposals, alternatives) = await Run(true, deviceFeatures);
+            for (int i = 0; i < prompts.Length; i++)
+            {
+                // Both runs verify the same drafts in steps of the same shapes, so a difference is no near tie to tolerate: report the step.
+                int diverged = Enumerable.Range(0, Math.Min(expectedOutputs[i].Length, outputs[i].Length)).FirstOrDefault(k => expectedOutputs[i][k] != outputs[i][k], -1);
+                if (diverged >= 0)
+                {
+                    static string Top(Llm.Serving.TokenAlternative[] top) => string.Join(", ", top.Select(a => $"{a.Id} {a.Logprob:G6}"));
+                    TestContext.Current.SendDiagnosticMessage(
+                        $"prompt {i} diverged at step {diverged} (deviceFeatures {deviceFeatures}): without the context pass {Top(expectedAlternatives[i][diverged])}, with it {Top(alternatives[i][diverged])}");
+                }
+            }
+
             Assert.Equal(expectedOutputs, outputs);
             foreach (var (context, drafts) in expectedProposals)
             {
