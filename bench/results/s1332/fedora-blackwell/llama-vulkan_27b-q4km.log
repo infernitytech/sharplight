@@ -1,0 +1,32 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 6 %, 3227 MiB, 168.55 W, 2340 MHz, 14001 MHz, 83, P0
+2968, /usr/bin/kwin_wayland, 116 MiB
+615404, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+loadavg: 2.15 3.63 4.23 3/2670 745507
+[N=16384] # gpu util,memused,power,smclk,memclk,temp,pstate: 6 %, 3225 MiB, 168.55 W, 2340 MHz, 14001 MHz, 83, P0
+[N=16384] # 2968, /usr/bin/kwin_wayland, 116 MiB
+[N=16384] # 615404, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+[N=16384] # loadavg: 2.15 3.63 4.23 2/2672 745518
+load_backend: loaded RPC backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+load_backend: loaded Vulkan backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
+load_backend: loaded RPC backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+load_backend: loaded Vulkan backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
+[N=32768] # gpu util,memused,power,smclk,memclk,temp,pstate: 15 %, 3253 MiB, 221.59 W, 2220 MHz, 14001 MHz, 80, P0
+[N=32768] # 2968, /usr/bin/kwin_wayland, 117 MiB
+[N=32768] # 615404, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+[N=32768] # loadavg: 2.34 3.47 4.15 3/2681 745684
+load_backend: loaded RPC backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+load_backend: loaded Vulkan backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
+load_backend: loaded RPC backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+load_backend: loaded Vulkan backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from /home/bglueck/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so

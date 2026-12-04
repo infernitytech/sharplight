@@ -638,8 +638,17 @@ struct CombineParams
     float* part;
     float* o;
     float* sinks;
+#if FE_KCHUNK
+    uint* rt;
+#endif
     uint T;
 };
+
+// FE_KCHUNK (with FE_BR): the partials of `fe`'s adaptive key ranges; a row's block has ceil(L / FE_KCHUNK) of them (at most SPLITS),
+// rows of one-range blocks were written directly.
+#ifndef FE_KCHUNK
+#define FE_KCHUNK 0
+#endif
 
 #ifndef WG
 #define WG 128
@@ -650,9 +659,19 @@ struct CombineParams
 void combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform CombineParams p)
 {
     uint h = gid.x, t = gid.y;
+#if FE_KCHUNK
+    uint L = p.rt[RT_N_PAST] + min(p.T, t / FE_BR * FE_BR + FE_BR);
+    uint ranges = min(uint(SPLITS), (L + FE_KCHUNK - 1) / FE_KCHUNK);
+    if (ranges <= 1)
+    {
+        return;
+    }
+#else
+    const uint ranges = SPLITS;
+#endif
     float wgt[SPLITS];
     float M = -1e30;
-    [ForceUnroll] for (uint s = 0; s < SPLITS; s++) M = max(M, p.part[((uint64_t(s) * p.T + t) * HQ + h) * (DV + 2) + DV]);
+    [ForceUnroll] for (uint s = 0; s < SPLITS; s++) if (s < ranges) M = max(M, p.part[((uint64_t(s) * p.T + t) * HQ + h) * (DV + 2) + DV]);
     float den = 0;
 #if HAS_SINKS
     float sk = p.sinks[h];
@@ -661,16 +680,20 @@ void combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Comb
 #endif
     [ForceUnroll] for (uint s = 0; s < SPLITS; s++)
     {
-        float* ps = p.part + ((uint64_t(s) * p.T + t) * HQ + h) * (DV + 2);
-        wgt[s] = exp(ps[DV] - M);
-        den += wgt[s] * ps[DV + 1];
+        wgt[s] = 0;
+        if (s < ranges)
+        {
+            float* ps = p.part + ((uint64_t(s) * p.T + t) * HQ + h) * (DV + 2);
+            wgt[s] = exp(ps[DV] - M);
+            den += wgt[s] * ps[DV + 1];
+        }
     }
     float inv = 1.0 / den;
     float* orow = p.o + (uint64_t(t) * HQ + h) * DV;
     for (uint d = ltid.x; d < DV; d += WG)
     {
         float num = 0;
-        [ForceUnroll] for (uint s = 0; s < SPLITS; s++) num += wgt[s] * p.part[((uint64_t(s) * p.T + t) * HQ + h) * (DV + 2) + d];
+        [ForceUnroll] for (uint s = 0; s < SPLITS; s++) if (s < ranges) num += wgt[s] * p.part[((uint64_t(s) * p.T + t) * HQ + h) * (DV + 2) + d];
         orow[d] = num * inv;
     }
 }
@@ -2523,6 +2546,18 @@ using namespace linalg;
 #error "FE_DS needs head sizes split into whole fragments"
 #endif
 #define FE_P_SCALE 4096.0
+// FE_KCHUNK > 0 (FE_CAUSAL, one sequence, FA_KSPLIT > 1; no WINDOW, LOOKAHEAD or sinks): adaptive key ranges. A block whose last query
+// sees L keys splits them into ceil(L / FE_KCHUNK) ranges (at most FA_KSPLIT, equal whole tiles), one workgroup each (grid z = range;
+// the others exit) writing unnormalized partials for `combine` (same FE_KCHUNK, FE_BR), which merges the rows of split blocks only;
+// a block of one range writes its output directly. At long contexts every block of a pass reads nearly the same keys, so a grid of
+// few waves (Qwen3.8-27B, 2,048 rows: 24 heads x 32 blocks on 2 x 188 workgroup slots of the RTX PRO 6000) leaves most of the GPU
+// idle in its last wave; ranges of about FE_KCHUNK keys fill it (#1332).
+#ifndef FE_KCHUNK
+#define FE_KCHUNK 0
+#endif
+#if FE_KCHUNK && (!FE_CAUSAL || MULTI_SEQ || WINDOW || LOOKAHEAD || HAS_SINKS || FA_KSPLIT < 2)
+#error "FE_KCHUNK takes the single-sequence causal form with key ranges, without windows, lookahead or sinks"
+#endif
 #if SPANS && (FE_CAUSAL || SEQ_ROWS || CROSS_ATTN || CAUSAL || WINDOW || FA_KSPLIT > 1)
 #error "fe takes SPANS in the bidirectional self-attention form without key splits"
 #endif
@@ -2932,7 +2967,17 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     L += uint(p.look[qRow0 + min(qT, t0 + FE_BR) - 1]);   // the block's last row has the largest limit (see LOOKAHEAD)
 #endif
     uint ksplit = gid.z % FA_KSPLIT;
+#if FE_KCHUNK
+    // Adaptive key ranges (see FE_KCHUNK): the block's L keys in ceil(L / FE_KCHUNK) ranges, at most FA_KSPLIT; workgroups past
+    // them exit, and a block of one range writes its output directly.
+    uint ranges = min(uint(FA_KSPLIT), (L + FE_KCHUNK - 1) / FE_KCHUNK);
+    if (ksplit >= ranges) return;
+    bool toPart = ranges > 1;
+    uint kPer = ((L + ranges - 1) / ranges + FE_BC - 1) / FE_BC * FE_BC;
+#else
+    const bool toPart = FA_KSPLIT > 1;
     uint kPer = ((L + FA_KSPLIT - 1) / FA_KSPLIT + FE_BC - 1) / FE_BC * FE_BC;
+#endif
     uint jStart = min(L, ksplit * kPer), jStop = min(L, jStart + kPer);
 #if FE_CAUSAL && WINDOW
     // Sliding window: the block's keys start at its first query's window (whole tiles, so the tiles match the unwindowed form's).
@@ -3294,14 +3339,14 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
             l2 = l2 * cs + float2(exp(sk - mf.x), exp(sk - mf.y));
         }
 #endif
-        float2 f2 = float2(FA_KSPLIT > 1 ? 1.0 : (l2.x > 0 ? cs.x / l2.x : 0.0), FA_KSPLIT > 1 ? 1.0 : (l2.y > 0 ? cs.y / l2.y : 0.0)) * (1.0 / FE_P_SCALE);
+        float2 f2 = float2(toPart ? 1.0 : (l2.x > 0 ? cs.x / l2.x : 0.0), toPart ? 1.0 : (l2.y > 0 ? cs.y / l2.y : 0.0)) * (1.0 / FE_P_SCALE);
         if (!layoutOk)
         {
             f2 = float2(asfloat(0x7FC00000u));
         }
         uint c2 = 2 * (lane % 4);
 #if FA_KSPLIT > 1
-        if (lane % 4 == 0)
+        if (toPart && lane % 4 == 0)
         {
             [ForceUnroll]
             for (uint hr = 0; hr < 2; hr++)
@@ -3327,10 +3372,15 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
                 {
                     float v = o[i][e] * (e < 4 ? f2.x : f2.y);
 #if FA_KSPLIT > 1
-                    p.part[((uint64_t(ksplit) * p.T + qRow0 + t) * HQ + h) * (DV + 2) + d] = v;
-#else
-                    p.o[(uint64_t(qRow0 + t) * HQ + h) * DV + d] = v;
+                    if (toPart)
+                    {
+                        p.part[((uint64_t(ksplit) * p.T + qRow0 + t) * HQ + h) * (DV + 2) + d] = v;
+                    }
+                    else
 #endif
+                    {
+                        p.o[(uint64_t(qRow0 + t) * HQ + h) * DV + d] = v;
+                    }
                 }
             }
         }
@@ -3346,10 +3396,10 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
         l = l * cs + exp(sk - mf);
     }
 #endif
-    float f = (FA_KSPLIT > 1 ? 1.0 : (l > 0 ? cs / l : 0.0)) * (1.0 / FE_P_SCALE);
+    float f = (toPart ? 1.0 : (l > 0 ? cs / l : 0.0)) * (1.0 / FE_P_SCALE);
     [ForceUnroll] for (uint e = 0; e < 8; e++) feC[cBase + row * 16 + (lane % 2) * 8 + ((e + row / 2) & 7)] = f;
 #if FA_KSPLIT > 1
-    if (rowValid && lane % 2 == 0)
+    if (toPart && rowValid && lane % 2 == 0)
     {
         float* pr = p.part + ((uint64_t(ksplit) * p.T + qRow0 + tq) * HQ + h) * (DV + 2);
         pr[DV] = m;
@@ -3371,10 +3421,15 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
             if (t < qT && d < DV)
             {
 #if FA_KSPLIT > 1
-                p.part[((uint64_t(ksplit) * p.T + qRow0 + t) * HQ + h) * (DV + 2) + d] = feS[sBase + idx];
-#else
-                p.o[(uint64_t(qRow0 + t) * HQ + h) * DV + d] = feS[sBase + idx];
+                if (toPart)
+                {
+                    p.part[((uint64_t(ksplit) * p.T + qRow0 + t) * HQ + h) * (DV + 2) + d] = feS[sBase + idx];
+                }
+                else
 #endif
+                {
+                    p.o[(uint64_t(qRow0 + t) * HQ + h) * DV + d] = feS[sBase + idx];
+                }
             }
         }
         GroupMemoryBarrierWithWaveSync();
