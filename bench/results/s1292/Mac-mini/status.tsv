@@ -4,7 +4,7 @@ e4b-mlx-4bit	vllm-metal	ok	4/4
 e4b-w4a16	sharplight-metal	ok	4/4	
 e4b-q8_0	sharplight-metal	ok	4/4	
 e4b-q8_0	llama-metal	ok	4/4	
-e4b-fp8	sharplight-metal	partial	2/4	16K: killed by wired-guard.sh at 13.1 GB wired (11.2 GB of weights); 32K: Unhandled exception: System.InsufficientMemoryException: Model does not fit: needs 10.99 GiB, group 'layers.40' (0.09 GiB) has no room and no fallback device is configured.
+e4b-fp8	sharplight-metal	ok	4/4	
 e4b-nvfp4	sharplight-metal	ok	4/4	
 e4b-nvfp4-gguf	sharplight-metal	ok	4/4	
 e4b-nvfp4-gguf	llama-metal	ok	4/4	
