@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="996" height="792" viewBox="0 0 996 792" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+<title>Gemma 4 E4B-it, NVFP4 (4-bit floating point): Writing the answer</title>
+<rect width="996" height="792" rx="8" fill="#ffffff" stroke="#d8d8d8"/>
+<text x="16" y="24" font-size="15" font-weight="700" fill="#191919">Gemma 4 E4B-it, NVFP4 (4-bit floating point): Writing the answer</text>
+<text x="16" y="43" fill="#666666">Tokens/sec generated, with N tokens already in the context, one chart per context size N.</text>
+<rect x="16" y="58" width="14" height="10" rx="2" fill="#257de0"/><text x="36" y="67" fill="#191919">Sharplight</text>
+<rect x="134" y="58" width="14" height="10" rx="2" fill="#f47230"/><text x="154" y="67" fill="#191919">llama.cpp</text>
+<rect x="244" y="58" width="14" height="10" rx="2" fill="#00b894"/><text x="264" y="67" fill="#191919">vLLM</text>
+<text x="322" y="67" font-size="11" fill="#666666">Longer bar = faster. Bold value = fastest on its backend.</text>
+<text x="16" y="106" font-size="13" font-weight="700" fill="#191919">512 tokens of context</text>
+<line x1="108.0" y1="118" x2="108.0" y2="392" stroke="#bbbbbb"/><text x="108.0" y="406" text-anchor="middle" font-size="10.5" fill="#666666">0</text>
+<line x1="189.5" y1="118" x2="189.5" y2="392" stroke="#ececec"/><text x="189.5" y="406" text-anchor="middle" font-size="10.5" fill="#666666">80</text>
+<line x1="271.0" y1="118" x2="271.0" y2="392" stroke="#ececec"/><text x="271.0" y="406" text-anchor="middle" font-size="10.5" fill="#666666">160</text>
+<line x1="352.5" y1="118" x2="352.5" y2="392" stroke="#ececec"/><text x="352.5" y="406" text-anchor="middle" font-size="10.5" fill="#666666">240</text>
+<line x1="434.0" y1="118" x2="434.0" y2="392" stroke="#ececec"/><text x="434.0" y="406" text-anchor="middle" font-size="10.5" fill="#666666">320</text>
+<text x="271.0" y="419" text-anchor="middle" font-size="10" fill="#666666">tokens/sec</text>
+<text x="16" y="136" font-size="12" font-weight="700" fill="#333333" stroke="#ffffff" stroke-width="4" paint-order="stroke">CUDA<tspan font-weight="400" fill="#666666"> · RTX PRO 6000</tspan></text>
+<text x="100" y="158" text-anchor="end" fill="#191919">Sharplight</text>
+<g><path d="M108.0 147.0H360.1Q364.1 147.0 364.1 151.0V157.0Q364.1 161.0 360.1 161.0H108.0Z" fill="#257de0"/><title>Sharplight, CUDA (RTX PRO 6000), 512: 251 tok/s</title></g>
+<text x="369.1" y="158" font-size="11" font-weight="700" fill="#191919">251</text>
+<text x="100" y="178" text-anchor="end" fill="#191919">llama.cpp</text>
+<g><path d="M108.0 167.0H323.9Q327.9 167.0 327.9 171.0V177.0Q327.9 181.0 323.9 181.0H108.0Z" fill="#f47230"/><title>llama.cpp, CUDA (RTX PRO 6000), 512: 216 tok/s</title></g>
+<text x="332.9" y="178" font-size="11" font-weight="400" fill="#191919">216</text>
+<text x="100" y="198" text-anchor="end" fill="#191919">vLLM</text>
+<g><path d="M108.0 187.0H308.2Q312.2 187.0 312.2 191.0V197.0Q312.2 201.0 308.2 201.0H108.0Z" fill="#00b894"/><title>vLLM, CUDA (RTX PRO 6000), 512: 200 tok/s</title></g>
+<text x="317.2" y="198" font-size="11" font-weight="400" fill="#191919">200</text>
+<text x="16" y="226" font-size="12" font-weight="700" fill="#333333" stroke="#ffffff" stroke-width="4" paint-order="stroke">Vulkan<tspan font-weight="400" fill="#666666"> · RTX PRO 6000</tspan></text>
+<text x="100" y="248" text-anchor="end" fill="#191919">Sharplight</text>
+<g><path d="M108.0 237.0H340.8Q344.8 237.0 344.8 241.0V247.0Q344.8 251.0 340.8 251.0H108.0Z" fill="#257de0"/><title>Sharplight, Vulkan (RTX PRO 6000), 512: 232 tok/s</title></g>
+<text x="349.8" y="248" font-size="11" font-weight="700" fill="#191919">232</text>
+<text x="100" y="268" text-anchor="end" fill="#191919">llama.cpp</text>
+<g><path d="M108.0 257.0H282.1Q286.1 257.0 286.1 261.0V267.0Q286.1 271.0 282.1 271.0H108.0Z" fill="#f47230"/><title>llama.cpp, Vulkan (RTX PRO 6000), 512: 175 tok/s</title></g>
+<text x="291.1" y="268" font-size="11" font-weight="400" fill="#191919">175</text>
+<text x="100" y="288" text-anchor="end" fill="#191919">vLLM</text>
+<text x="112" y="288" font-size="11" font-style="italic" fill="#666666">not available (no Vulkan backend)</text>
+<text x="16" y="316" font-size="12" font-weight="700" fill="#333333" stroke="#ffffff" stroke-width="4" paint-order="stroke">Metal<tspan font-weight="400" fill="#666666"> · Apple M6</tspan></text>
+<text x="100" y="338" text-anchor="end" fill="#191919">Sharplight</text>
+<g><path d="M108.0 327.0H149.7Q153.7 327.0 153.7 331.0V337.0Q153.7 341.0 149.7 341.0H108.0Z" fill="#257de0"/><title>Sharplight, Metal (Apple M6), 512: 44.8 tok/s</title></g>
+<text x="158.7" y="338" font-size="11" font-weight="700" fill="#191919">44.8</text>
+<text x="100" y="358" text-anchor="end" fill="#191919">llama.cpp</text>
+<g><path d="M108.0 347.0H148.9Q152.9 347.0 152.9 351.0V357.0Q152.9 361.0 148.9 361.0H108.0Z" fill="#f47230"/><title>llama.cpp, Metal (Apple M6), 512: 44.1 tok/s</title></g>
+<text x="157.9" y="358" font-size="11" font-weight="400" fill="#191919">44.1</text>
+<text x="100" y="378" text-anchor="end" fill="#191919">vLLM</text>
+<g><path d="M108.0 367.0H147.0Q151.0 367.0 151.0 371.0V377.0Q151.0 381.0 147.0 381.0H108.0Z" fill="#00b894"/><title>vLLM, Metal (Apple M6), 512: 42.2 tok/s</title></g>
+<text x="156.0" y="378" font-size="11" font-weight="400" fill="#191919">42.2</text>
+<text x="510" y="106" font-size="13" font-weight="700" fill="#191919">4K tokens of context</text>
+<line x1="602.0" y1="118" x2="602.0" y2="392" stroke="#bbbbbb"/><text x="602.0" y="406" text-anchor="middle" font-size="10.5" fill="#666666">0</text>
+<line x1="683.5" y1="118" x2="683.5" y2="392" stroke="#ececec"/><text x="683.5" y="406" text-anchor="middle" font-size="10.5" fill="#666666">80</text>
+<line x1="765.0" y1="118" x2="765.0" y2="392" stroke="#ececec"/><text x="765.0" y="406" text-anchor="middle" font-size="10.5" fill="#666666">160</text>
+<line x1="846.5" y1="118" x2="846.5" y2="392" stroke="#ececec"/><text x="846.5" y="406" text-anchor="middle" font-size="10.5" fill="#666666">240</text>
+<line x1="928.0" y1="118" x2="928.0" y2="392" stroke="#ececec"/><text x="928.0" y="406" text-anchor="middle" font-size="10.5" fill="#666666">320</text>
+<text x="765.0" y="419" text-anchor="middle" font-size="10" fill="#666666">tokens/sec</text>
+<text x="510" y="136" font-size="12" font-weight="700" fill="#333333" stroke="#ffffff" stroke-width="4" paint-order="stroke">CUDA<tspan font-weight="400" fill="#666666"> · RTX PRO 6000</tspan></text>
+<text x="594" y="158" text-anchor="end" fill="#191919">Sharplight</text>
+<g><path d="M602.0 147.0H847.2Q851.2 147.0 851.2 151.0V157.0Q851.2 161.0 847.2 161.0H602.0Z" fill="#257de0"/><title>Sharplight, CUDA (RTX PRO 6000), 4K: 245 tok/s</title></g>
+<text x="856.2" y="158" font-size="11" font-weight="700" fill="#191919">245</text>
+<text x="594" y="178" text-anchor="end" fill="#191919">llama.cpp</text>
+<g><path d="M602.0 167.0H812.4Q816.4 167.0 816.4 171.0V177.0Q816.4 181.0 812.4 181.0H602.0Z" fill="#f47230"/><title>llama.cpp, CUDA (RTX PRO 6000), 4K: 211 tok/s</title></g>
+<text x="821.4" y="178" font-size="11" font-weight="400" fill="#191919">211</text>
+<text x="594" y="198" text-anchor="end" fill="#191919">vLLM</text>
+<g><path d="M602.0 187.0H801.5Q805.5 187.0 805.5 191.0V197.0Q805.5 201.0 801.5 201.0H602.0Z" fill="#00b894"/><title>vLLM, CUDA (RTX PRO 6000), 4K: 200 tok/s</title></g>
+<text x="810.5" y="198" font-size="11" font-weight="400" fill="#191919">200</text>
+<text x="510" y="226" font-size="12" font-weight="700" fill="#333333" stroke="#ffffff" stroke-width="4" paint-order="stroke">Vulkan<tspan font-weight="400" fill="#666666"> · RTX PRO 6000</tspan></text>
+<text x="594" y="248" text-anchor="end" fill="#191919">Sharplight</text>
+<g><path d="M602.0 237.0H829.3Q833.3 237.0 833.3 241.0V247.0Q833.3 251.0 829.3 251.0H602.0Z" fill="#257de0"/><title>Sharplight, Vulkan (RTX PRO 6000), 4K: 227 tok/s</title></g>
+<text x="838.3" y="248" font-size="11" font-weight="700" fill="#191919">227</text>
+<text x="594" y="268" text-anchor="end" fill="#191919">llama.cpp</text>
+<g><path d="M602.0 257.0H771.5Q775.5 257.0 775.5 261.0V267.0Q775.5 271.0 771.5 271.0H602.0Z" fill="#f47230"/><title>llama.cpp, Vulkan (RTX PRO 6000), 4K: 170 tok/s</title></g>
+<text x="780.5" y="268" font-size="11" font-weight="400" fill="#191919">170</text>
+<text x="594" y="288" text-anchor="end" fill="#191919">vLLM</text>
+<text x="606" y="288" font-size="11" font-style="italic" fill="#666666">not available (no Vulkan backend)</text>
+<text x="510" y="316" font-size="12" font-weight="700" fill="#333333" stroke="#ffffff" stroke-width="4" paint-order="stroke">Metal<tspan font-weight="400" fill="#666666"> · Apple M6</tspan></text>
+<text x="594" y="338" text-anchor="end" fill="#191919">Sharplight</text>
+<g><path d="M602.0 327.0H642.1Q646.1 327.0 646.1 331.0V337.0Q646.1 341.0 642.1 341.0H602.0Z" fill="#257de0"/><title>Sharplight, Metal (Apple M6), 4K: 43.3 tok/s</title></g>
+<text x="651.1" y="338" font-size="11" font-weight="700" fill="#191919">43.3</text>
+<text x="594" y="358" text-anchor="end" fill="#191919">llama.cpp</text>
+<g><path d="M602.0 347.0H640.9Q644.9 347.0 644.9 351.0V357.0Q644.9 361.0 640.9 361.0H602.0Z" fill="#f47230"/><title>llama.cpp, Metal (Apple M6), 4K: 42.1 tok/s</title></g>
+<text x="649.9" y="358" font-size="11" font-weight="400" fill="#191919">42.1</text>
+<text x="594" y="378" text-anchor="end" fill="#191919">vLLM</text>
+<g><path d="M602.0 367.0H638.2Q642.2 367.0 642.2 371.0V377.0Q642.2 381.0 638.2 381.0H602.0Z" fill="#00b894"/><title>vLLM, Metal (Apple M6), 4K: 39.5 tok/s</title></g>
+<text x="647.2" y="378" font-size="11" font-weight="400" fill="#191919">39.5</text>
+<text x="16" y="454" font-size="13" font-weight="700" fill="#191919">16K tokens of context</text>
+<line x1="108.0" y1="466" x2="108.0" y2="740" stroke="#bbbbbb"/><text x="108.0" y="754" text-anchor="middle" font-size="10.5" fill="#666666">0</text>
+<line x1="189.5" y1="466" x2="189.5" y2="740" stroke="#ececec"/><text x="189.5" y="754" text-anchor="middle" font-size="10.5" fill="#666666">80</text>
+<line x1="271.0" y1="466" x2="271.0" y2="740" stroke="#ececec"/><text x="271.0" y="754" text-anchor="middle" font-size="10.5" fill="#666666">160</text>
+<line x1="352.5" y1="466" x2="352.5" y2="740" stroke="#ececec"/><text x="352.5" y="754" text-anchor="middle" font-size="10.5" fill="#666666">240</text>
+<line x1="434.0" y1="466" x2="434.0" y2="740" stroke="#ececec"/><text x="434.0" y="754" text-anchor="middle" font-size="10.5" fill="#666666">320</text>
+<text x="271.0" y="767" text-anchor="middle" font-size="10" fill="#666666">tokens/sec</text>
+<text x="16" y="484" font-size="12" font-weight="700" fill="#333333" stroke="#ffffff" stroke-width="4" paint-order="stroke">CUDA<tspan font-weight="400" fill="#666666"> · RTX PRO 6000</tspan></text>
+<text x="100" y="506" text-anchor="end" fill="#191919">Sharplight</text>
+<g><path d="M108.0 495.0H337.4Q341.4 495.0 341.4 499.0V505.0Q341.4 509.0 337.4 509.0H108.0Z" fill="#257de0"/><title>Sharplight, CUDA (RTX PRO 6000), 16K: 229 tok/s</title></g>
+<text x="346.4" y="506" font-size="11" font-weight="700" fill="#191919">229</text>
+<text x="100" y="526" text-anchor="end" fill="#191919">llama.cpp</text>
+<g><path d="M108.0 515.0H304.6Q308.6 515.0 308.6 519.0V525.0Q308.6 529.0 304.6 529.0H108.0Z" fill="#f47230"/><title>llama.cpp, CUDA (RTX PRO 6000), 16K: 197 tok/s</title></g>
+<text x="313.6" y="526" font-size="11" font-weight="400" fill="#191919">197</text>
+<text x="100" y="546" text-anchor="end" fill="#191919">vLLM</text>
+<g><path d="M108.0 535.0H299.9Q303.9 535.0 303.9 539.0V545.0Q303.9 549.0 299.9 549.0H108.0Z" fill="#00b894"/><title>vLLM, CUDA (RTX PRO 6000), 16K: 192 tok/s</title></g>
+<text x="308.9" y="546" font-size="11" font-weight="400" fill="#191919">192</text>
+<text x="16" y="574" font-size="12" font-weight="700" fill="#333333" stroke="#ffffff" stroke-width="4" paint-order="stroke">Vulkan<tspan font-weight="400" fill="#666666"> · RTX PRO 6000</tspan></text>
+<text x="100" y="596" text-anchor="end" fill="#191919">Sharplight</text>
+<g><path d="M108.0 585.0H321.5Q325.5 585.0 325.5 589.0V595.0Q325.5 599.0 321.5 599.0H108.0Z" fill="#257de0"/><title>Sharplight, Vulkan (RTX PRO 6000), 16K: 213 tok/s</title></g>
+<text x="330.5" y="596" font-size="11" font-weight="700" fill="#191919">213</text>
+<text x="100" y="616" text-anchor="end" fill="#191919">llama.cpp</text>
+<g><path d="M108.0 605.0H271.0Q275.0 605.0 275.0 609.0V615.0Q275.0 619.0 271.0 619.0H108.0Z" fill="#f47230"/><title>llama.cpp, Vulkan (RTX PRO 6000), 16K: 164 tok/s</title></g>
+<text x="280.0" y="616" font-size="11" font-weight="400" fill="#191919">164</text>
+<text x="100" y="636" text-anchor="end" fill="#191919">vLLM</text>
+<text x="112" y="636" font-size="11" font-style="italic" fill="#666666">not available (no Vulkan backend)</text>
+<text x="16" y="664" font-size="12" font-weight="700" fill="#333333" stroke="#ffffff" stroke-width="4" paint-order="stroke">Metal<tspan font-weight="400" fill="#666666"> · Apple M6</tspan></text>
+<text x="100" y="686" text-anchor="end" fill="#191919">Sharplight</text>
+<g><path d="M108.0 675.0H143.6Q147.6 675.0 147.6 679.0V685.0Q147.6 689.0 143.6 689.0H108.0Z" fill="#257de0"/><title>Sharplight, Metal (Apple M6), 16K: 38.9 tok/s</title></g>
+<text x="152.6" y="686" font-size="11" font-weight="700" fill="#191919">38.9</text>
+<text x="100" y="706" text-anchor="end" fill="#191919">llama.cpp</text>
+<g><path d="M108.0 695.0H142.4Q146.4 695.0 146.4 699.0V705.0Q146.4 709.0 142.4 709.0H108.0Z" fill="#f47230"/><title>llama.cpp, Metal (Apple M6), 16K: 37.7 tok/s</title></g>
+<text x="151.4" y="706" font-size="11" font-weight="400" fill="#191919">37.7</text>
+<text x="100" y="726" text-anchor="end" fill="#191919">vLLM</text>
+<g><path d="M108.0 715.0H132.4Q136.4 715.0 136.4 719.0V725.0Q136.4 729.0 132.4 729.0H108.0Z" fill="#00b894"/><title>vLLM, Metal (Apple M6), 16K: 27.9 tok/s</title></g>
+<text x="141.4" y="726" font-size="11" font-weight="400" fill="#191919">27.9</text>
+<text x="510" y="454" font-size="13" font-weight="700" fill="#191919">32K tokens of context</text>
+<line x1="602.0" y1="466" x2="602.0" y2="740" stroke="#bbbbbb"/><text x="602.0" y="754" text-anchor="middle" font-size="10.5" fill="#666666">0</text>
+<line x1="683.5" y1="466" x2="683.5" y2="740" stroke="#ececec"/><text x="683.5" y="754" text-anchor="middle" font-size="10.5" fill="#666666">80</text>
+<line x1="765.0" y1="466" x2="765.0" y2="740" stroke="#ececec"/><text x="765.0" y="754" text-anchor="middle" font-size="10.5" fill="#666666">160</text>
+<line x1="846.5" y1="466" x2="846.5" y2="740" stroke="#ececec"/><text x="846.5" y="754" text-anchor="middle" font-size="10.5" fill="#666666">240</text>
+<line x1="928.0" y1="466" x2="928.0" y2="740" stroke="#ececec"/><text x="928.0" y="754" text-anchor="middle" font-size="10.5" fill="#666666">320</text>
+<text x="765.0" y="767" text-anchor="middle" font-size="10" fill="#666666">tokens/sec</text>
+<text x="510" y="484" font-size="12" font-weight="700" fill="#333333" stroke="#ffffff" stroke-width="4" paint-order="stroke">CUDA<tspan font-weight="400" fill="#666666"> · RTX PRO 6000</tspan></text>
+<text x="594" y="506" text-anchor="end" fill="#191919">Sharplight</text>
+<g><path d="M602.0 495.0H810.6Q814.6 495.0 814.6 499.0V505.0Q814.6 509.0 810.6 509.0H602.0Z" fill="#257de0"/><title>Sharplight, CUDA (RTX PRO 6000), 32K: 209 tok/s</title></g>
+<text x="819.6" y="506" font-size="11" font-weight="700" fill="#191919">209</text>
+<text x="594" y="526" text-anchor="end" fill="#191919">llama.cpp</text>
+<g><path d="M602.0 515.0H787.3Q791.3 515.0 791.3 519.0V525.0Q791.3 529.0 787.3 529.0H602.0Z" fill="#f47230"/><title>llama.cpp, CUDA (RTX PRO 6000), 32K: 186 tok/s</title></g>
+<text x="796.3" y="526" font-size="11" font-weight="400" fill="#191919">186</text>
+<text x="594" y="546" text-anchor="end" fill="#191919">vLLM</text>
+<g><path d="M602.0 535.0H786.3Q790.3 535.0 790.3 539.0V545.0Q790.3 549.0 786.3 549.0H602.0Z" fill="#00b894"/><title>vLLM, CUDA (RTX PRO 6000), 32K: 185 tok/s</title></g>
+<text x="795.3" y="546" font-size="11" font-weight="400" fill="#191919">185</text>
+<text x="510" y="574" font-size="12" font-weight="700" fill="#333333" stroke="#ffffff" stroke-width="4" paint-order="stroke">Vulkan<tspan font-weight="400" fill="#666666"> · RTX PRO 6000</tspan></text>
+<text x="594" y="596" text-anchor="end" fill="#191919">Sharplight</text>
+<g><path d="M602.0 585.0H803.0Q807.0 585.0 807.0 589.0V595.0Q807.0 599.0 803.0 599.0H602.0Z" fill="#257de0"/><title>Sharplight, Vulkan (RTX PRO 6000), 32K: 201 tok/s</title></g>
+<text x="812.0" y="596" font-size="11" font-weight="700" fill="#191919">201</text>
+<text x="594" y="616" text-anchor="end" fill="#191919">llama.cpp</text>
+<g><path d="M602.0 605.0H755.5Q759.5 605.0 759.5 609.0V615.0Q759.5 619.0 755.5 619.0H602.0Z" fill="#f47230"/><title>llama.cpp, Vulkan (RTX PRO 6000), 32K: 155 tok/s</title></g>
+<text x="764.5" y="616" font-size="11" font-weight="400" fill="#191919">155</text>
+<text x="594" y="636" text-anchor="end" fill="#191919">vLLM</text>
+<text x="606" y="636" font-size="11" font-style="italic" fill="#666666">not available (no Vulkan backend)</text>
+<text x="510" y="664" font-size="12" font-weight="700" fill="#333333" stroke="#ffffff" stroke-width="4" paint-order="stroke">Metal<tspan font-weight="400" fill="#666666"> · Apple M6</tspan></text>
+<text x="594" y="686" text-anchor="end" fill="#191919">Sharplight</text>
+<g><path d="M602.0 675.0H633.0Q637.0 675.0 637.0 679.0V685.0Q637.0 689.0 633.0 689.0H602.0Z" fill="#257de0"/><title>Sharplight, Metal (Apple M6), 32K: 34.3 tok/s</title></g>
+<text x="642.0" y="686" font-size="11" font-weight="700" fill="#191919">34.3</text>
+<text x="594" y="706" text-anchor="end" fill="#191919">llama.cpp</text>
+<g><path d="M602.0 695.0H631.3Q635.3 695.0 635.3 699.0V705.0Q635.3 709.0 631.3 709.0H602.0Z" fill="#f47230"/><title>llama.cpp, Metal (Apple M6), 32K: 32.7 tok/s</title></g>
+<text x="640.3" y="706" font-size="11" font-weight="400" fill="#191919">32.7</text>
+<text x="594" y="726" text-anchor="end" fill="#191919">vLLM</text>
+<g><path d="M602.0 715.0H618.5Q622.5 715.0 622.5 719.0V725.0Q622.5 729.0 618.5 729.0H602.0Z" fill="#00b894"/><title>vLLM, Metal (Apple M6), 32K: 20.1 tok/s</title></g>
+<text x="627.5" y="726" font-size="11" font-weight="400" fill="#191919">20.1</text>
+</svg>
