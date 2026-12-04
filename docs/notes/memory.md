@@ -74,6 +74,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   experts weigh 2x, counts halve), copying only newcomers. Any `Stream` into the memory (a prompt pass) empties the tier; the next decode pass
   refills it (~0.1-0.4 s for ~250 experts of Qwen3.6-35B-A3B). Predictions skip experts a device holds (`DiskExpertTensor.OnDevice`). Off:
   `SHARPLIGHT_SPARSE_EXPERT_ROWS=0` (turns every decode split off). Not on Vulkan yet (#1309). Decode text differs from the CPU-only run only at near-ties.
+- Split decode reproducibility (#1411): `RunSplit`'s GPU share comes from `SplitBalance` (wall-clock pass times, a neighbor share probed every 8
+  passes), and the GPU's sparse products round differently from the CPU's int-dot products, so resident-expert decode with CPU experts is not
+  reproducible run to run (Mistral Small 4 119B Q4_K_M on the 5090: top-1 logprobs move by up to 0.25 nats, greedy text diverges at near ties).
+  Every fixed share is reproducible: `ExpertOptions.ReproducibleDecode` (k / 2 slots) or `SHARPLIGHT_SPARSE_GPU_SLOTS=n`. Tests that compare a
+  plain decode run with another run (speculative, a second process) on a CPU-offloaded MoE must set one of them. Bisect toggles that were clean
+  there: `SHARPLIGHT_SPLIT_EXPERTS=0`, CPU only, the GPU alone; `DeviceOptions.Threads = 1` did not help (the CPU kernels are deterministic).
+  Separately, the first prompt pass of a process with shared segment I/O differs slightly from later ones (`SHARPLIGHT_SHARED_SEGMENT_IO=0`
+  makes it equal; deterministic, #1422).
 
 - Mapped weights (#472, §266; Linux, `MappedMemory` = madvise): `TableReadAhead` queues the rows gathered from a mapped table ≥ 64 MiB
   (a fault reads around itself: 25 GB for 2.5 MB of n-gram rows on btrfs; `SHARPLIGHT_TABLE_READ_AHEAD=0`), `MappedWeightWarmup` reads the CPU segments'

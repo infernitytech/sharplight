@@ -1735,7 +1735,7 @@ foreach (var set in store?.ArtifactSets ?? [])
   `SHARPLIGHT_STEP_TILE_AWARE`, `SHARPLIGHT_STEP_SHAPE_BUCKETS`). The overrides are read in one internal place (`ProcessOverrides`) when a load resolves
   its settings or `CompiledModel.Compile` runs, never in option initializers.
   Where loads are configured (#497, #1081): hosting JSON `defaults` / `models` entries `matrixPrecision` (`strict` / `fast` / `full` /
-  `reduced`), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserve`, `splitFromLayers`, ...),
+  `reduced`), `experts` (`readDepth`, `predictionLayers`, `reader`, `cachePolicy`, `hostReserve`, `splitFromLayers`, `reproducibleDecode`, ...),
   `audioFeatureExtraction` (`auto` / `host` / `graph`, #819), `ownVoice` (`ChatModelOptions.OwnVoice`, #1187) and the host-wide
   `cpuThreads`; the CLIs' `--matrix-precision`, `--expert-read-depth`,
   `--expert-predict 0|1|2`, `--threads`, `--segment-timing`, `--audio-features` (also `sharplight-transcribe`; `serve --model` keys `precision`,

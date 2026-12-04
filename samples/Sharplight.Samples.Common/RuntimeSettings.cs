@@ -38,6 +38,8 @@ namespace Sharplight.Samples;
 /// <param name="FragmentationCheck"><c>TaskLoadOptions.FragmentationCheck</c>, or null for the default (true).</param>
 /// <param name="AudioFeatureExtraction">Where speech recognizers compute their log-mel features (<c>TaskLoadOptions.AudioFeatureExtraction</c>),
 /// or null for the default (<c>auto</c>).</param>
+/// <param name="ReproducibleDecode">Decode passes split experts between CPU and GPU at a fixed share (<c>ExpertOptions.ReproducibleDecode</c>), or
+/// null for the default (false).</param>
 public sealed record RuntimeSettings(
     bool UseCpu,
     int? DeviceIndex,
@@ -65,4 +67,5 @@ public sealed record RuntimeSettings(
     bool LoadTiming = false,
     bool? WeightWarmup = null,
     bool? FragmentationCheck = null,
-    Tasks.AudioFeatureExtraction? AudioFeatureExtraction = null);
+    Tasks.AudioFeatureExtraction? AudioFeatureExtraction = null,
+    bool? ReproducibleDecode = null);

@@ -69,6 +69,13 @@ public sealed record PlacementOptions
     /// </summary>
     public bool SplitExperts { get; init; } = true;
     /// <summary>
+    /// With routed experts on a CPU <see cref="Fallback"/>: whether the passes that split a layer's experts between the CPU and the GPU (decode,
+    /// up to <c>SHARPLIGHT_SPARSE_EXPERT_ROWS</c> rows) give the GPU a fixed half of each row's slots instead of the share the measured pass
+    /// times choose, so their results do not depend on the timing (the devices round their products differently). Default false. Loads take
+    /// <see cref="Tasks.ExpertOptions.ReproducibleDecode"/>; <c>SHARPLIGHT_SPARSE_GPU_SLOTS</c> fixes the share for the whole process.
+    /// </summary>
+    public bool ReproducibleSplitDecode { get; init; }
+    /// <summary>
     /// With <see cref="SplitExperts"/> and a CPU fallback: from this many rows per forward pass (prefill) the routed experts that the
     /// placement put on the CPU run on the GPU before them instead, their weights copied in for each pass
     /// (<see cref="CompileOptions.StreamWeights"/>; the GPU keeps room for one layer's experts). 0 turns streaming off. Default 32.

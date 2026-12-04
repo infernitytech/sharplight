@@ -75,6 +75,35 @@ public sealed class TypedLoadOptionTests
         Assert.ThrowsAny<Exception>(() => ModelHostingJson.Parse("""{ "defaults": { "packageGraphs": "sometimes" } }"""));
     }
 
+    /// <summary><see cref="ExpertOptions.ReproducibleDecode"/> (#1411): hosting JSON <c>experts.reproducibleDecode</c> and <c>--reproducible-decode on|off</c>.</summary>
+    [Fact]
+    public void ReproducibleDecode_ReadFromHostingJsonAndTheCommandLine()
+    {
+        Assert.False(HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelTuning()).Experts.ReproducibleDecode);
+        var options = ModelHostingJson.Parse("""
+            {
+              "defaults": { "experts": { "reproducibleDecode": true } },
+              "models": [
+                { "name": "a", "path": "/a.slm" },
+                { "name": "b", "path": "/b.slm", "experts": { "reproducibleDecode": false } },
+              ],
+            }
+            """);
+        Assert.True(HostedModelSettings.Resolve(options.Models[0], options.Defaults).Experts.ReproducibleDecode);
+        Assert.False(HostedModelSettings.Resolve(options.Models[1], options.Defaults).Experts.ReproducibleDecode);
+        var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
+        Assert.True(again.Defaults.Experts!.ReproducibleDecode);
+        Assert.False(again.Models[1].Experts!.ReproducibleDecode);
+
+        var (on, onResult) = Parse("--reproducible-decode", "on");
+        Assert.Empty(onResult.Errors);
+        Assert.True(on.Read(onResult).ReproducibleDecode);
+        var (off, offResult) = Parse("--reproducible-decode", "off");
+        Assert.False(off.Read(offResult).ReproducibleDecode);
+        var (unset, unsetResult) = Parse();
+        Assert.Null(unset.Read(unsetResult).ReproducibleDecode);
+    }
+
     [Theory]
     [InlineData("readDepth", 0)]
     [InlineData("predictionLayers", 3)]

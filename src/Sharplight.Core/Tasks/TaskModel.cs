@@ -510,6 +510,7 @@ public sealed class TaskModel : IDisposable
             DeviceReserveBytes = Options.DeviceReserveBytes ?? PlacementOptions.DefaultReserveFor(Options.Devices),
             SegmentReserveBytes = Options.PlacementSegmentReserveBytes(),
             SplitExperts = Options.PlacementSplitExperts(),
+            ReproducibleSplitDecode = Options.Experts.ReproducibleDecode,
             Compile = new CompileOptions
             {
                 MaxTokens = maxTokens ?? Options.MaxBatchTokens,

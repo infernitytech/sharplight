@@ -14,6 +14,12 @@ public sealed class HostedExpertOptions
     public bool? SplitFromLayers { get; set; }
 
     /// <summary>
+    /// With experts on the CPU and a CUDA GPU: decode passes give the GPU a fixed half of the experts they split between the devices, so greedy
+    /// output is the same from run to run (<see cref="ExpertOptions.ReproducibleDecode"/>, default false: the share follows the measured pass times).
+    /// </summary>
+    public bool? ReproducibleDecode { get; set; }
+
+    /// <summary>
     /// With CPU offload: leave routed experts that fit neither the GPU nor host memory on disk and read them on demand (MoE models larger than
     /// RAM + VRAM, decode at the disk's speed; <see cref="ExpertOptions.OnDisk"/>, default false).
     /// </summary>
@@ -64,6 +70,7 @@ public sealed class HostedExpertOptions
         var resolved = new ExpertOptions
         {
             SplitFromLayers = model?.SplitFromLayers ?? defaults?.SplitFromLayers ?? engine.SplitFromLayers,
+            ReproducibleDecode = model?.ReproducibleDecode ?? defaults?.ReproducibleDecode ?? engine.ReproducibleDecode,
             OnDisk = model?.OnDisk ?? defaults?.OnDisk ?? engine.OnDisk,
             CacheBytes = (model?.CacheBytes ?? defaults?.CacheBytes) is long cache && cache > 0 ? cache : null,
             HostReserveBytes = (model?.HostReserveBytes ?? defaults?.HostReserveBytes) is long reserve && reserve >= 0 ? reserve : null,
