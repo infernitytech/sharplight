@@ -29,6 +29,7 @@ namespace Sharplight.Llm.Serving.Chat;
 public sealed class ModelService
 {
     private readonly ChatTemplate? _template;
+    private readonly ChatTemplate? _audioTemplate;
     private readonly IReadOnlyList<IToolCallFormat> _formats;
     private readonly string? _bos;
     /// <summary>The template can emit a <c>&lt;think&gt;</c> block (structured output leaves it free).</summary>
@@ -99,6 +100,12 @@ public sealed class ModelService
             _template = new ChatTemplate(src, _bos, Tok(engine.Tokenizer.EosId));
         }
 
+        // A model whose prompts with audio render with their own template (MiniCPM-o 2.6, #847); an explicit template override wins.
+        if (Options.ChatTemplate is null && audio?.ChatTemplate is { } audioTemplate)
+        {
+            _audioTemplate = new ChatTemplate(audioTemplate, _bos, Tok(engine.Tokenizer.EosId));
+        }
+
         _templateSource = src;
         _harmony = ChatOutputParser.IsHarmonyTemplate(src);
         _formats = Options.ToolFormats ?? (_harmony ? [ToolCallFormats.Hermes] : ToolCallFormats.ForTemplate(src));
@@ -122,8 +129,8 @@ public sealed class ModelService
             throw new EngineException("Audio inputs are not supported by this serving configuration.", "invalid_request");
         }
 
-        // A spoken answer may render with its own template (MiniCPM-o 2.6's TTS template, #1162).
-        var chatTemplate = r.Speech?.Template ?? _template;
+        // A spoken answer may render with its own template (MiniCPM-o 2.6's TTS template, #1162), and so may a prompt with audio (the same template, #847).
+        var chatTemplate = r.Speech?.Template ?? (recordings.Count > 0 ? _audioTemplate : null) ?? _template;
         var videos = r.Messages.SelectMany(m => m.Parts ?? []).Where(p => p.Type == "video").ToList();
         if (videos.Count > 0 && (!SupportsVideo || chatTemplate?.TakesImageParts != true))
         {

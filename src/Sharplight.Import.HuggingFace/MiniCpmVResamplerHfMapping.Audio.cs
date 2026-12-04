@@ -12,7 +12,11 @@ namespace Sharplight.Import.HuggingFace;
 /// the same tower <c>MiniCpmoAudioGgufMapping</c> gives for 4.5's audio GGUF (openbmb publishes none for 2.6): <c>get_audio_embedding</c> with the
 /// <c>config.audio_chunk_length</c> (1 s = 50 rows) chunk mask, projector, then an average pool of <c>config.audio_pool_step</c> rows (2 for 2.6), and
 /// <c>WhisperFeatureExtractor</c>'s front end (80 Slaney bins, n_fft 400, hop 160, 30-s windows at 16 kHz). <c>DecoderAdapter</c> adds it
-/// as the model's chat audio tower (<c>LlmModel.CreateAudioPrompts</c>, #777; 2.6's chat prompt is not checked against its remote code yet).
+/// as the model's chat audio tower (<c>LlmModel.CreateAudioPrompts</c>, #777). 2.6's <c>chat</c> (checked against its remote code, #847) writes one
+/// <c>&lt;|audio_start|&gt;</c> <c>&lt;unk&gt;</c> × rows <c>&lt;|audio_end|&gt;</c> group per second of audio (<c>chunk_input=True</c>, 25 rows) and renders
+/// prompts with audio with its built-in <c>default_tts_chat_template</c> (no system prompt, generation prompt ending in <c>&lt;|tts_bos|&gt;</c>), not
+/// with the tokenizer's template: keys <c>audio.chat.chunked</c> and <c>audio.chat.template</c>. 4.5's tokenizer template has <c>use_tts_template</c> and
+/// its <c>chat</c> one group per recording, the layout's default.
 /// </summary>
 internal sealed partial class MiniCpmVResamplerHfMapping
 {
@@ -47,7 +51,7 @@ internal sealed partial class MiniCpmVResamplerHfMapping
         // One second is 100 mel frames, 50 rows after the stride-2 convolution.
         int chunkRows = (int)Math.Round(chunkSeconds * AudioSampleRate / AudioHopLength / 2);
         string a = architecture + ".audio.";
-        return new Dictionary<string, object>(StringComparer.Ordinal)
+        var keys = new Dictionary<string, object>(StringComparer.Ordinal)
         {
             [a + "tower"] = AudioTowerParameters.PooledWhisper,
             [a + "layer_count"] = Int("encoder_layers", 32),
@@ -64,6 +68,14 @@ internal sealed partial class MiniCpmVResamplerHfMapping
             [a + "hop_length"] = AudioHopLength,
             [a + "chunk_samples"] = AudioWindowSamples,
         };
+        // MiniCPM-o 2.6's chat(): chunk_input=True and default_tts_chat_template for prompts with audio (#847); 4.5's keeps the layout's defaults.
+        if (Release(c) is { TextModelType: "qwen2" })
+        {
+            keys[a + "chat.chunked"] = true;
+            keys[a + "chat.template"] = MiniCpmo26ChatSpeech.TtsChatTemplate;
+        }
+
+        return keys;
     }
 
     /// <summary>The front end's filter bank (<c>WhisperFeatureExtractor</c>: Slaney mel scale and normalization, 0-8 kHz).</summary>
