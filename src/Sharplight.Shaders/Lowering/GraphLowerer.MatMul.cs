@@ -932,23 +932,27 @@ internal sealed partial class GraphLowerer
             epilogue = null;
         }
 
+        // The epilogue the other launches apply (bias, activation, residual of an f32-weight group); none with residualNorm: there only the
+        // prompt GEMMs above add the residual (at decode sizes the residual read costs the GEMM more than the norm saves, #1149).
+        var generic = residualNorm ? null : epilogue;
+
         // The split-f16 GEMM applies the epilogue in its store; the f16 tensor-core path in its split-K reduction (the bias / residual of
         // projections at 9-256 rows, whose grids split K), the group's own launch covering the other row counts.
         // Epilogues over int-dot weights (folded for the int-dot matvec's store) run as their own launch on the other paths; f16 / bf16
         // weights keep theirs in the split-K reduction (the biases of gpt-oss's projections).
         bool intDot = UseIntDotMatvec(n, plan.W.Type, plan.K);
         bool gemmEpilogue = n.Inputs[1].Type == DataType.F32 || !intDot;
-        bool reduceEpilogue = epilogue is not null && gemmEpilogue && !plan.SplitHalf && plan.Coop && !plan.WorkgroupMatrix && DiagnosticSwitches.Gemm2
+        bool reduceEpilogue = generic is not null && gemmEpilogue && !plan.SplitHalf && plan.Coop && !plan.WorkgroupMatrix && DiagnosticSwitches.Gemm2
                               && DiagnosticSwitches.GemmHalfActivations && DiagnosticSwitches.SplitKReduceEpilogue;
-        var epilogueCode = epilogue is not null && gemmEpilogue && (plan.SplitHalf || reduceEpilogue) ? MatMulEpilogueSource(n, epilogue) : null;
+        var epilogueCode = generic is not null && gemmEpilogue && (plan.SplitHalf || reduceEpilogue) ? MatMulEpilogueSource(n, generic) : null;
         Func<Bindings, bool> intDotEpilogue = _ => false;
         Func<Bindings, bool> residualServed = _ => false;
-        bool nativeBias = !mmq && !fp8Gemm && !fp4Gemm && UseNativeBiasGemm(plan, epilogue);
+        bool nativeBias = !mmq && !fp8Gemm && !fp4Gemm && UseNativeBiasGemm(plan, generic);
         bool library = !mmq && !fp8Gemm && !fp4Gemm && (UseLibraryGemm(plan, epilogue is not null && !residualF16) || nativeBias);
         // Metal: rows 9-16 on the two-tile few-row MMA kernel (#907), the launches below (no skinny GEMM) from 17.
         long wideMmaRows = WideFewRowMmaRows(plan);
         bool skinny = UseSkinnyGemm(plan) && wideMmaRows == MatvecMaxRows;
-        long skinnyMin = intDot ? IntDotSkinnyMinRows(plan.W, plan.K, plan.N) : SkinnyMinRowsFor(plan.W.Type, plan.K, dual: false, epilogue is not null);
+        long skinnyMin = intDot ? IntDotSkinnyMinRows(plan.W, plan.K, plan.N) : SkinnyMinRowsFor(plan.W.Type, plan.K, dual: false, generic is not null);
         bool skinnyHere = skinny && SkinnyMaxRowsFor(plan.N, plan.W) >= skinnyMin;
         // A split weight's product planned in its columns (#759) on a path not known to store through Y_STRIDE: computed densely and
         // copied into the columns below, as the concatenation would have.
@@ -963,15 +967,15 @@ internal sealed partial class GraphLowerer
 
         // One f16 copy of x for every f16 tensor-core launch of this matmul (skinny GEMM, gemm_cm2), emitted under the outer
         // condition so that the matmuls reading the same rows (Q/K/V, gate/up, ...) share it.
-        var half = SharedHalfActivations(plan, intDot, skinny && !intDot, epilogue is not null, mmq ? MmqMinRowsFor(plan.W.Type, plan.N, plan.K) : fp8Gemm ? Fp8GemmMinRows(plan.W.Type, plan.N, plan.K) : fp4Gemm ? NativeFp4MinRows : null);
+        var half = SharedHalfActivations(plan, intDot, skinny && !intDot, generic is not null, mmq ? MmqMinRowsFor(plan.W.Type, plan.N, plan.K) : fp8Gemm ? Fp8GemmMinRows(plan.W.Type, plan.N, plan.K) : fp4Gemm ? NativeFp4MinRows : null);
         if (intDot)
         {
             var outsideIntDot = OutsideIntDotRange(plan.X, plan.RowsPerLead, plan.W.Type, plan.K, plan.N);
-            if (epilogue is not null && plan.Y.IsDense && plan.RowsPerLead == 1)
+            if (generic is not null && plan.Y.IsDense && plan.RowsPerLead == 1)
             {
                 // The group in the matvec's store: it writes the group's output for the int-dot rows.
-                var code = MatMulEpilogueSource(n, epilogue, "mmvq.slang");
-                EmitIntDotMatvec(MatMulLabel(plan) + code.Label, [n, .. epilogue.Group], n.Inputs[0], plan.X, plan.XStride, plan.RowsPerLead, [plan.W], code.Output,
+                var code = MatMulEpilogueSource(n, generic, "mmvq.slang");
+                EmitIntDotMatvec(MatMulLabel(plan) + code.Label, [n, .. generic.Group], n.Inputs[0], plan.X, plan.XStride, plan.RowsPerLead, [plan.W], code.Output,
                     plan.N, plan.K, macros => MatMulEpilogueKernel(code, "mmvq", macros, "mmvq_epi.slang"), code.Args);
                 intDotEpilogue = b => !outsideIntDot(b);
             }
@@ -1009,7 +1013,7 @@ internal sealed partial class GraphLowerer
             // Emitted under the outer condition only, so that matmuls reading the same rows (q / k / v) share the FP4 activations.
             var beforeFp4 = _launchCondition;
             _launchCondition = outer;
-            EmitNativeFp4Gemm(plan, epilogue is not null);
+            EmitNativeFp4Gemm(plan, generic is not null);
             _launchCondition = b => (beforeFp4?.Invoke(b) ?? true) && plan.RowCount(b) < NativeFp4MinRows;
         }
         else if (library)
@@ -1053,9 +1057,9 @@ internal sealed partial class GraphLowerer
             // keep single rows (matvec) and larger batches (gemm_cm2). The epilogue (a projection's bias, a residual add) goes into
             // its store where the product is dense rows of N.
             var beforeSkinny = _launchCondition;
-            var skinnyCode = epilogue is not null && gemmEpilogue && !plan.SplitHalf && plan.RowsPerLead == 1 && plan.Y.IsDense
+            var skinnyCode = generic is not null && gemmEpilogue && !plan.SplitHalf && plan.RowsPerLead == 1 && plan.Y.IsDense
                              && plan.Macros["Y_STRIDE"] == plan.N.ToString(CultureInfo.InvariantCulture) && DiagnosticSwitches.SkinnyEpilogue
-                ? epilogueCode ?? MatMulEpilogueSource(n, epilogue)
+                ? epilogueCode ?? MatMulEpilogueSource(n, generic)
                 : null;
             EmitSkinnyGemm(skinnyMin, MatMulLabel(plan), [n], n.Inputs[0], plan.X, plan.XStride, plan.RowsPerLead, [plan.W], plan.Y, plan.N, plan.K, plan.Macros,
                 macros => Lib("matmul.slang", "gemm_sk", macros), half, skinnyCode);
@@ -1069,9 +1073,9 @@ internal sealed partial class GraphLowerer
 
         // A lone bias add over int-dot weights (its own launch on the GEMM paths): the multi-output GEMM of the q / k / v group adds it
         // in its store for the batches it serves, as for f16 weights.
-        var multiBias = epilogue is not null && epilogueCode is null && !gemmEpilogue && !DiagnosticSwitches.NoIntDotMultiBias
-                        && _multiGemmOf.ContainsKey(n) && epilogue.Group is [{ Op.Name: "Add" }]
-            ? MatMulEpilogueSource(n, epilogue)
+        var multiBias = generic is not null && epilogueCode is null && !gemmEpilogue && !DiagnosticSwitches.NoIntDotMultiBias
+                        && _multiGemmOf.ContainsKey(n) && generic.Group is [{ Op.Name: "Add" }]
+            ? MatMulEpilogueSource(n, generic)
             : null;
         if (EpilogueBias(multiBias) is null)
         {

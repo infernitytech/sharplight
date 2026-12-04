@@ -190,14 +190,15 @@ internal sealed partial class GraphLowerer
     /// <paramref name="dualEpilogue"/>) reading activation rows whose dense scale copy has <paramref name="xcap"/> rows, for batches of
     /// <paramref name="minRows"/> to <paramref name="maxRows"/> rows: one per token tile height (<see cref="NativeFp8TileRows"/>).
     /// </summary>
-    /// <paramref name="residual"/> (#1149): every form adds the residual rows (the argument after y) in its store (<c>F8N_RES</c>, <c>F8D_RES</c>).
+    /// <paramref name="residual"/> (#1149): the prompt tiles add the residual rows (the argument after y) in their store (<c>F8N_RES</c>); only
+    /// for launches above the decode forms' rows.
     private KernelVariant[] NativeFp8Variants(long n, long k, string? dualEpilogue, long xcap, long minRows, long maxRows, Func<Bindings, long> rows,
         bool uniformScales = false, bool? streamK = null, long y16Min = 0, bool residual = false)
     {
         bool dual = dualEpilogue is not null;
-        if (residual && (dual || y16Min > 0))
+        if (residual && (dual || y16Min > 0 || minRows <= NativeFp8DecodeFormMaxRows))
         {
-            throw new InvalidOperationException("The FP8 GEMMs add residual rows only in their single-matrix f32 form.");
+            throw new InvalidOperationException("The FP8 GEMMs add residual rows only in the single-matrix f32 form of their prompt tiles.");
         }
 
         Dictionary<string, string>? tileRes = residual ? new() { ["F8N_RES"] = "1" } : null;
@@ -232,16 +233,14 @@ internal sealed partial class GraphLowerer
         }).ToList();
         if (decodeForm && streamK is not true)
         {
-            variants.Add(NativeFp8Variant(n, k, dualEpilogue, xcap, 64, decodeColumns, b => rows(b) >= minRows && Decode(rows(b)) && rows(b) > NativeFp8ShortTileMaxRows, rows,
-                tileRes));
+            variants.Add(NativeFp8Variant(n, k, dualEpilogue, xcap, 64, decodeColumns, b => rows(b) >= minRows && Decode(rows(b)) && rows(b) > NativeFp8ShortTileMaxRows, rows));
             bool streaming = UseFp8DecodeKernel(n, k);
             bool Streams(long r) => streaming && r <= Fp8DecodeKernelMaxRows;
             variants.Add(NativeFp8Variant(n, k, dualEpilogue, xcap, 32, decodeColumns,
-                b => rows(b) >= minRows && Decode(rows(b)) && rows(b) <= NativeFp8ShortTileMaxRows && !Streams(rows(b)), rows, tileRes));
+                b => rows(b) >= minRows && Decode(rows(b)) && rows(b) <= NativeFp8ShortTileMaxRows && !Streams(rows(b)), rows));
             if (streaming)
             {
-                variants.AddRange(Fp8DecodeVariants(n, k, dualEpilogue, b => rows(b) >= minRows && Decode(rows(b)) && Streams(rows(b)), rows,
-                    residual ? new Dictionary<string, string> { ["F8D_RES"] = "1" } : null));
+                variants.AddRange(Fp8DecodeVariants(n, k, dualEpilogue, b => rows(b) >= minRows && Decode(rows(b)) && Streams(rows(b)), rows));
             }
         }
 

@@ -24,7 +24,8 @@ internal sealed partial class GraphLowerer
     /// <summary>
     /// Emits the E4M3 activation quantization and the fp8 GEMM launches of a planned matmul (see <see cref="UseFp8Gemm"/>). With
     /// <paramref name="residual"/> (#1149; the hand-written GEMM must serve, <see cref="UseNativeFp8Gemm"/>) its launches add the
-    /// residual rows of the Add in their store and write the Add's output; returns the batches they serve (null: none).
+    /// residual rows of the Add in their store and write the Add's output from the prompt tiles' rows on; returns the batches they serve
+    /// (null: none).
     /// </summary>
     private Func<Bindings, bool>? EmitFp8Gemm(MatMulPlan p, MatMulEpilogue? residual = null)
     {
@@ -40,8 +41,21 @@ internal sealed partial class GraphLowerer
                     return false;
                 }
 
-                EmitNativeFp8Residual(p, residual, quantized, xcap, min, max);
-                served = b => p.RowCount(b) >= min;
+                    // The decode forms (at most 64 rows) store the product as before: there the residual read costs the GEMM more than the norm
+                // saves (RTX 4090, Qwen3-14B-FP8 at 16 rows: o / down +2-3 µs each, the norm unchanged; #1149).
+                long residualMin = Math.Max(min, NativeFp8DecodeFormMaxRows + 1);
+                if (min < residualMin)
+                {
+                    Emit($"{MatMulLabel(p)} fp8 native", [p.Node], NativeFp8MemberVariants(p, quantized, xcap, min, Math.Min(max, residualMin - 1)),
+                        [Pointer(quantized), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)], [quantized, p.W], [p.Y]);
+                }
+
+                if (max >= residualMin)
+                {
+                    EmitNativeFp8Residual(p, residual, quantized, xcap, residualMin, max);
+                    served = b => p.RowCount(b) >= residualMin;
+                }
+
                 return true;
             },
             nativeMinRows: NativeFp8MinRows(!_multiGemmOf.ContainsKey(p.Node)),
@@ -56,8 +70,8 @@ internal sealed partial class GraphLowerer
 
     /// <summary>
     /// The hand-written FP8 GEMM's launches of <paramref name="p"/> for batches of <paramref name="min"/> to <paramref name="max"/> rows with
-    /// the residual Add <paramref name="residual"/> in their store (#1149): every form (decode tiles, streaming decode kernel, prompt tiles,
-    /// tensor-copy tiles and their stream-K walk) reads the residual rows after y and writes the Add's output.
+    /// the residual Add <paramref name="residual"/> in their store (#1149): every prompt form (tiles, tensor-copy tiles and their stream-K walk;
+    /// <paramref name="min"/> above the decode forms' rows) reads the residual rows after y and writes the Add's output.
     /// </summary>
     private void EmitNativeFp8Residual(MatMulPlan p, MatMulEpilogue residual, TensorRef quantized, long xcap, long min, long max)
     {

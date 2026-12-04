@@ -8,7 +8,7 @@ namespace Sharplight.Cuda.Tests;
 
 /// <summary>
 /// The residual add of a fused <c>[Add]+RmsNorm</c> in the producing GEMM's store (#1149), lowered for CUDA through NVRTC without a device
-/// (which compiles every kernel, the residual forms of <c>gemm_f16_native.cu</c>, <c>gemm_fp8_native.cu</c>, <c>gemm_fp8_decode.cu</c> and, for
+/// (which compiles every kernel, the residual forms of <c>gemm_f16_native.cu</c>, <c>gemm_fp8_native.cu</c> and, for
 /// compute capability 12.0, <c>gemm_fp8_tma.cu</c> and the f16 GEMM's tensor-copy forms): both projections of two chained sublayers run as
 /// "+residual" launches, and their norms stay one launch each. Bit-identity with the plain form on a device: <c>ResidualGemmTests</c>.
 /// </summary>

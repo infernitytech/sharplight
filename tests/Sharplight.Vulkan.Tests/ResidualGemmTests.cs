@@ -9,8 +9,9 @@ namespace Sharplight.Vulkan.Tests;
 /// <summary>
 /// The residual add of a fused <c>[Add]+RmsNorm</c> in the producing GEMM's store (#1149, <c>SHARPLIGHT_RESIDUAL_GEMM</c>): two transformer-style
 /// sublayers (a projection added to the residual stream, then the row norm a second projection reads; its product added again and normalized)
-/// over bf16, f16 and block-scaled E4M3 weights. Checked against the CPU at step sizes every GEMM form serves (matvec, skinny GEMM, split-K,
-/// the decode and prompt tiles; a K for which the prompt tiles run stream-K) and, in child runs with the switch on and off, bit for bit: the
+/// over bf16, f16 and block-scaled E4M3 weights (the prompt GEMMs add the residual from 65 rows, smaller steps keep the norm's add). Checked
+/// against the CPU at step sizes every GEMM form serves (matvec, skinny GEMM, split-K, the decode and prompt tiles; a K for which the prompt
+/// tiles run stream-K) and, in child runs with the switch on and off, bit for bit: the
 /// GEMM's store computes the same f32 add the norm's launch did. On devices without the hand-written GEMMs (not CUDA) nothing changes.
 /// </summary>
 public sealed class ResidualGemmTests
