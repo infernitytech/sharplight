@@ -60,4 +60,11 @@ public interface ISpeechRecognizer : ITaskClient
     public IAsyncEnumerable<SpeechRecognitionUpdate> TranscribeLiveAsync(IAsyncEnumerable<AudioBuffer> audio, SpeechRecognitionOptions? options = null,
         CancellationToken cancellationToken = default)
         => LiveTranscription.ReDecodeAsync(this, audio, options, cancellationToken);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The default transcribes one second of silence with the default options (<see cref="SpeechRecognizerWarmUp"/>), which compiles every
+    /// graph a request runs (front end, encoder, decoder) and runs the host code paths once.
+    /// </remarks>
+    Task ITaskClient.PrepareAsync(CancellationToken cancellationToken) => SpeechRecognizerWarmUp.RunAsync(this, cancellationToken);
 }

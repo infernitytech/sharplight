@@ -279,6 +279,19 @@ public class TaskLoadOptions
     public bool WeightWarmup { get; set; } = true;
 
     /// <summary>
+    /// Prepare the clients created over the model as part of the load (default true; #1463): compile the graphs a request runs and run one
+    /// short silent request through them (<see cref="ITaskClient.PrepareAsync"/>), so the first request after loading runs at warm speed
+    /// instead of compiling (a speech recognizer's first request on Metal took seconds, a warm one tens of milliseconds). Hosts apply it
+    /// where they create clients: the hosted task-model loader (hosting, Studio, the C API) and <see cref="TaskClientProvider.CreateAsync{TClient}"/>;
+    /// <see cref="TaskClientProvider.Create{TClient}"/> never prepares. False leaves the work to the first request (the load returns
+    /// sooner). The feature toggle <c>SHARPLIGHT_TASK_WARMUP=0|1</c> overrides it.
+    /// </summary>
+    public bool WarmUp { get; set; } = true;
+
+    /// <summary>Whether hosts prepare this load's clients: <see cref="WarmUp"/> unless <c>SHARPLIGHT_TASK_WARMUP</c> overrides it.</summary>
+    internal bool EffectiveWarmUp() => ProcessOverrides.TaskWarmUp ?? WarmUp;
+
+    /// <summary>
     /// Check the model files for fragmentation on a background thread and warn through <see cref="Log"/> about files that lie in many small
     /// pieces and so load slowly (default true; once per file and process). The feature toggle <c>SHARPLIGHT_FRAGMENTATION_CHECK=0|1</c>
     /// overrides it.
