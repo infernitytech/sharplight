@@ -36,7 +36,8 @@ public sealed record CompileOptions
     /// holds 22-23 significant bits of every value, and the error against an f64 reference is at or below that of the f32
     /// SIMT GEMM. Set to false to keep f32 matmuls on the SIMT GEMM. A kernel choice inside <see cref="Runtime.MatrixPrecision.Strict"/> (and
     /// <see cref="Runtime.MatrixPrecision.Full"/>): ignored at <see cref="Runtime.MatrixPrecision.Fast"/> and <see cref="Runtime.MatrixPrecision.Reduced"/>,
-    /// which use one f16 product, and on devices without f16 matrix products (<see cref="DeviceFeatures.MatrixF16"/>). Not a load option.
+    /// which use one f16 product, and on devices without f16 matrix products (<see cref="DeviceFeatures.MatrixF16"/>) other than Apple GPUs
+    /// with Metal 4 tensor operations (<see cref="DeviceFeatures.MatrixTensorOps"/>), where f32 weights take the split form too. Not a load option.
     /// </summary>
     public bool SplitHalfMatMul { get; init; } = true;
 

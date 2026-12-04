@@ -108,11 +108,14 @@ internal static class TtsModels
     /// </summary>
     public static string PocketTtsCloning => Path.Combine(s_root, "pocket-tts-cloning", "languages", "english_2026-01");
 
-    /// <summary>Kyutai's Moshi as released for the moshi package (<c>kyutai/moshiko-pytorch-bf16</c>, in <c>~/models/s2s</c>).</summary>
-    public static string Moshi => Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "moshiko-pytorch-bf16");
+    /// <summary>
+    /// Kyutai's Moshi as released for the moshi package (<c>kyutai/moshiko-pytorch-bf16</c>, in <c>~/models/s2s</c>; <c>SHARPLIGHT_MOSHI</c> names another release of the
+    /// same layout, e.g. <c>moshika-pytorch-bf16</c>, with its references in <c>SHARPLIGHT_MOSHI_REF</c>).
+    /// </summary>
+    public static string Moshi => Environment.GetEnvironmentVariable("SHARPLIGHT_MOSHI") ?? Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "moshiko-pytorch-bf16");
 
     /// <summary>Reference codes, tokens and logits of the moshi package (raw arrays, see <c>MoshiTests</c>, <c>tools/make_moshi_reference.py</c>).</summary>
-    public static string MoshiReference => Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "moshiko-ref");
+    public static string MoshiReference => Environment.GetEnvironmentVariable("SHARPLIGHT_MOSHI_REF") ?? Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "moshiko-ref");
 
     /// <summary>A tiny random Moshi LM with the real Mimi codec (<c>tools/make-tiny-moshi.py</c>, in <c>~/models/s2s</c>).</summary>
     public static string TinyMoshi => Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "tiny-moshi");

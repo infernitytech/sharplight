@@ -186,9 +186,11 @@ internal sealed partial class GraphLowerer
     /// The plain matmul <paramref name="p"/>'s rows served by the two-tile <c>matvec_mma</c> (#907): <see cref="MatvecMaxRows"/> + 1 to
     /// <see cref="FewRowMmaMaxRows"/> where <see cref="UseWideFewRowMma"/> holds and the plan reads f32 x and whole weights (not the split-f16
     /// form, codebook decodes or split weight parts), else none (<see cref="MatvecMaxRows"/>). The GEMM launches and their f16 copy of x start above.
+    /// The split-f16 form on tensor operations (<see cref="MatMulPlan.TensorOpsSplit"/>, #1318) keeps these rows on the f32 kernel too: its
+    /// split-K GEMM took 0.14 ms for [256→2560] at 16 rows on the M6, the two-tile kernel 0.02 ms.
     /// </summary>
     private long WideFewRowMmaRows(MatMulPlan p)
-        => !p.SplitHalf && !p.GemmOnly && p.WeightParts is null && UseWideFewRowMma(p.K, p.X.Shape[0] * p.RowsPerLead) ? FewRowMmaMaxRows : MatvecMaxRows;
+        => (p.TensorOpsSplit || (!p.SplitHalf && p.WeightParts is null)) && !p.GemmOnly && UseWideFewRowMma(p.K, p.X.Shape[0] * p.RowsPerLead) ? FewRowMmaMaxRows : MatvecMaxRows;
 
     /// <summary>
     /// The few-row MMA variant: SIMD-groups per workgroup (K split) as llama.cpp's <c>kernel_mul_mv_mma</c> picks them: 8 above 6144 weight
@@ -932,7 +934,7 @@ internal sealed partial class GraphLowerer
         {
             // Its own launch on f32 x; a fused epilogue runs as the group's own launch for these rows (LowerSeparateEpilogue below).
             Emit(MatMulLabel(plan) + " mma", [n],
-                [FewRowMma((entry, macros) => Lib("matmul.slang", entry, macros), plan.Macros, plan.N, plan.K, plan.RowCount, dual: false, plan.W.Type, xTiles: 2)],
+                [FewRowMma((entry, macros) => Lib("matmul.slang", entry, macros), plan.SplitHalf ? WithoutSplit(plan.Macros) : plan.Macros, plan.N, plan.K, plan.RowCount, dual: false, plan.W.Type, xTiles: 2)],
                 [Pointer(plan.X), Pointer(plan.W), Pointer(plan.Y), TokenArg(plan.X, plan.RowsPerLead)],
                 [plan.X, plan.W], [plan.Y]);
             var beforeMma = _launchCondition;
@@ -993,6 +995,11 @@ internal sealed partial class GraphLowerer
         {
             LowerSeparateEpilogue(n, epilogue, b => (outer?.Invoke(b) ?? true) && !(nativeBias && plan.RowCount(b) >= NativeBiasGemmMinRows) && !intDotEpilogue(b)
                 && !skinnyEpilogue(b));
+        }
+        else if (epilogue is not null && plan.SplitHalf && wideMmaRows > MatvecMaxRows)
+        {
+            // The two-tile few-row rows of the split-f16 form on tensor operations: the group's own launch (the GEMM applies it above them).
+            LowerSeparateEpilogue(n, epilogue, b => (outer?.Invoke(b) ?? true) && plan.RowCount(b) > MatvecMaxRows && plan.RowCount(b) <= wideMmaRows);
         }
         else if (epilogue is not null && !plan.SplitHalf)
         {
@@ -1135,7 +1142,17 @@ internal sealed partial class GraphLowerer
         Func<Dictionary<string, string>, CompiledKernel>? compile = epilogue is null ? null : macros => MatMulEpilogueKernel(epilogue, "gemm_cm2", macros);
         Func<Bindings, bool> gemmRows = b => p.RowCount(b) > MatvecMaxRows;
         List<KernelVariant> variants;
-        if (blockStore is { } store)
+        if (p.TensorOpsSplit)
+        {
+            if (blockStore is not null || p.Macros.ContainsKey("X_BLOCKS"))
+            {
+                throw new InvalidOperationException("the tensor-operation split-f16 gemm_sg has no block-split rows");
+            }
+
+            var tile = SmallMatrixTiles[0];
+            variants = [new KernelVariant(b => gemmRows(b) && p.Split(b) == 1, TensorOpsSplitKernel(p, 1, epilogue), b => SmallMatrixGrid(p, b, 1, tile))];
+        }
+        else if (blockStore is { } store)
         {
             variants = [.. Gemm2Variants(p, store.With(p.Macros, 1), b => gemmRows(b) && !store.SplitOnly(), compile),
                         .. Gemm2Variants(p, store.With(p.Macros, 2), b => gemmRows(b) && store.SplitOnly(), compile)];
@@ -1170,6 +1187,8 @@ internal sealed partial class GraphLowerer
         copy.Remove("SPLIT_W16");
         copy.Remove("X_BLOCKS");
         copy.Remove("GEMM_FRAG8");
+        copy.Remove("GEMM_TM");
+        copy.Remove("SG_TM2_K");
         return copy;
     }
 
@@ -1307,7 +1326,8 @@ internal sealed partial class GraphLowerer
         bool splitActivations = false;
         // The single-product form of fast matrix precision beats the SIMT GEMM on small grids too (convnext-tiny b1 1.17 -> 0.97 ms,
         // bert-base b8 2.39 -> 2.27 ms of GPU time).
-        if (!coop && SplitHalfGemmUsable(n, w.Type, K) && (FastMatrixProducts || !SmallCoopGrid(N, K, rowsBound, splitHalf: true, SplitHalfFrag8)))
+        bool tensorOpsSplit = !coop && w.Type == DataType.F32 && SplitHalfTensorOps && SplitHalfGemmUsable(n, w.Type, K) && rowsBound > MatvecMaxRows;
+        if (tensorOpsSplit || (!coop && SplitHalfGemmUsable(n, w.Type, K) && (FastMatrixProducts || !SmallCoopGrid(N, K, rowsBound, splitHalf: true, SplitHalfFrag8))))
         {
             splitActivations = F32AccurateHalfWeights(n, w.Type);
             splitWeights = splitActivations ? null : SplitWeights(n.Inputs[1], w);
@@ -1328,7 +1348,13 @@ internal sealed partial class GraphLowerer
                 macros["SPLIT_PARTS"] = "1";
             }
 
-            if (SplitHalfFrag8)
+            if (splitWeights is not null && tensorOpsSplit)
+            {
+                // Metal 4 tensor operations (#1318): gemm_sg's 128 x 64 tile, three matmul2d per K step.
+                macros["GEMM_TM"] = "2";
+                macros["SG_TM2_K"] = SmallMatrixTm2Step(K).ToString(CultureInfo.InvariantCulture);
+            }
+            else if (SplitHalfFrag8)
             {
                 macros["GEMM_FRAG8"] = "1";
             }
@@ -1340,7 +1366,7 @@ internal sealed partial class GraphLowerer
         // Devices with only 8x8 subgroup matrices (Apple GPUs): the gemm_sg tile for the rows beyond the matvecs, split over K
         // when its grid would leave the GPU idle.
         bool smallMatrix = !coop && SmallMatrixGemmUsable(n, w.Type, K);
-        Func<long, int> splitRows = smallMatrix ? rows => ChooseSmallMatrixSplit(N, K, rows) : workgroupMatrix
+        Func<long, int> splitRows = smallMatrix || macros.ContainsKey("GEMM_TM") ? rows => ChooseSmallMatrixSplit(N, K, rows) : workgroupMatrix
             ? rows => ChooseSplit(N, K, rows, NvTileTokens, NvTileColumns, NvTileK, GemmWaveTiles)
             : coop
                 ? rows =>
@@ -1394,7 +1420,7 @@ internal sealed partial class GraphLowerer
     /// </summary>
     private bool SplitHalfGemmUsable(Node n, DataType type, long k)
         => (type == DataType.F32 || F32AccurateHalfWeights(n, type)) && _opt.Compile.SplitHalfMatMul && !HalfActivations && DiagnosticSwitches.GemmSplitHalf
-           && DiagnosticSwitches.Gemm2 && SplitHalfGemmDevice && _opt.Has(DeviceFeatures.Float16) && _opt.SubgroupSize == 32
+           && DiagnosticSwitches.Gemm2 && (SplitHalfGemmDevice || (type == DataType.F32 && SplitHalfTensorOps)) && _opt.Has(DeviceFeatures.Float16) && _opt.SubgroupSize == 32
            && k % 32 == 0 && n.Op.Name == "MatMul";
 
     /// <summary>
@@ -1412,6 +1438,15 @@ internal sealed partial class GraphLowerer
     private bool SplitHalfGemmDevice
         => _opt.Has(DeviceFeatures.MatrixF16)
            || (SplitHalfFrag8 && DiagnosticSwitches.GemmSplitFrag8 != "0" && (FastMatrixProducts || DiagnosticSwitches.GemmSplitFrag8 == "1"));
+
+    /// <summary>
+    /// True when f32 weights under strict (or full) precision take the split-f16 form on Metal 4 tensor operations (<c>gemm_sg</c>
+    /// <c>GEMM_TM</c> 2 with <c>GEMM_SPLIT</c>, #1318): Apple GPUs with <see cref="DeviceFeatures.MatrixTensorOps"/> running the
+    /// tensor-operation form 2, for every row count above the matvecs (K split as for <c>gemm_sg</c>). Fast matrix precision keeps its
+    /// single-product 8x8-fragment form. <c>SHARPLIGHT_GEMM_SPLIT_TM=0</c> keeps such matmuls on the f32 SIMT GEMM.
+    /// </summary>
+    private bool SplitHalfTensorOps
+        => SplitHalfFrag8 && TensorOpsGemm && DiagnosticSwitches.TensorOpsGemmForm == 2 && !FastMatrixProducts && DiagnosticSwitches.GemmSplitTensorOps;
 
     /// <summary>
     /// True when the gemm_cm2 grid for <paramref name="rows"/> rows (tiles times K splits) stays under
@@ -1599,7 +1634,7 @@ internal sealed partial class GraphLowerer
             if (split > 1)
             {
                 splits.Add(split);
-                tiledSplits.Add((p.WorkgroupMatrix ? NvTileTokens : Gemm2TileRowsFor(p, rows), split));
+                tiledSplits.Add((p.WorkgroupMatrix ? NvTileTokens : p.TensorOpsSplit ? (int)SmallMatrixTiles[0].Rows : Gemm2TileRowsFor(p, rows), split));
                 scratchBytes = Math.Max(scratchBytes, split * rows * N * 4);
             }
         }
@@ -1651,7 +1686,10 @@ internal sealed partial class GraphLowerer
             return b => (fusedCondition?.Invoke(b) ?? true) && p.RowCount(b) > MatvecMaxRows && p.Split(b) > 1;
         }
 
-        var partialVariants = tiledSplits.Select(ts => p.WorkgroupMatrix
+        var partialVariants = tiledSplits.Select(ts => p.TensorOpsSplit
+            ? new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split,
+                TensorOpsSplitKernel(p, ts.Split, null), b => SmallMatrixGrid(p, b, (uint)ts.Split, SmallMatrixTiles[0]))
+            : p.WorkgroupMatrix
             ? new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split,
                 Lib("matmul.slang", "gemm_nv2", partialMacros(splitMacros(ts.Split))),
                 b => new Grid(Grid.Div(N, NvTileColumns), Grid.Div(p.RowCount(b), NvTileTokens), (uint)ts.Split))

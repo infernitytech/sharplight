@@ -39855,7 +39855,7 @@ since the measurement and the issue that owns the remainder. Ratios are Sharplig
 | Qwen3.8-27B-FP8 serving TTFT p50 137 → 297 ms (16 streams) since 66b88c3e | §395 | #1284 |
 | Qwen3-30B-A3B-NVFP4 PPL 9.3491 → 9.4182 at ≥ 1,024-row steps (router on the narrow f16 form) | §389 | #1349 |
 | CUDA Q4Z_G128 (GPTQ / AWQ g128) prompt GEMM ~25 % slower than Q4Z_G32's raw ring | §399 | #1345 |
-| Metal f32 per-layer-embedding projections (77 ms of a 2,048-row E4B pass) | §381 | #1318 (in progress) |
+| Metal f32 per-layer-embedding projections (77 ms of a 2,048-row E4B pass) | §381 | #1318 (§404: 45.5 → 34.5 ms after #1317's pruning; the x split, 6.85 ms, is #1352) |
 | Metal IQ2_XXS / IQ2_S matvecs at 95-112 GB/s vs 133-144 GB/s for IQ3 / IQ4 | §364.7 | #1298 |
 | AQLM prompts 0.86x (CUDA) / 0.81x (Vulkan) of dense: the panel decode | §382 | #1321 (backlog) |
 | multimodal graph text-only steps upload a zero embedding input (2-3.5 % of an E4B prompt step) | §391 | #1336 |
@@ -39913,4 +39913,160 @@ for v in new "bs0 SHARPLIGHT_FP8_BLOCK_SCALED=0"; do set -- $v
   MODEL=$M TEXT=~/data/wikitext2_test.txt PPL_ARGS="--tokens 1000000" LOG=full_$1.log bench/s1329/ppl.sh "$@"; done
 python3 bench/s1329/paired.py full_bs0.log full_new.log      # raw logs: bench/results/s1339/9031898e6dc8/
 SHARPLIGHT_BENCH_DECODE_RUNS=1 samples/Sharplight.Cli/bin/Release/net11.0/sharplight $M --provider cuda --bench 4096 --ctx 4224 --batch 2048
+```
+
+## 404. Strict f32 matmuls on Metal 4 tensor operations (#1318, follow-up of §381): `gemm_sg` form 2 with the split-f16 form (three `matmul2d` per K step) instead of the f32 SIMT GEMM — as accurate (error against f64 at or below the SIMT GEMM's), 1.4-2x faster from 128 rows; Gemma 4 E4B's per-layer-embedding projections 45.5 → 34.5 ms of a 2,048-row pass, the pass 739 → 727.5 GPU ms (Apple M6, Metal) (2026-12-04)
+
+§381 left Gemma 4 E4B's per-layer-embedding (PLE) projections on the f32 SIMT GEMM: f32 weights under the default
+`MatrixPrecision.Strict` (llama.cpp rounds them to f16). The split-f16 form other GPUs use for strict f32 products (gemm_cm2
+`GEMM_SPLIT`: row-scaled hi / lo f16 parts, hi·hi + hi·lo + lo·hi) ran on the M6's 8x8 simdgroup matrices at 0.5-0.75x the SIMT GEMM
+(#263), so it was off there. TF32-class products are `MatrixPrecision.Fast`, not Strict, so the form has to keep all three products.
+
+### 404.1 What changed
+
+- **`gemm_sg` `GEMM_TM 2` + `GEMM_SPLIT`** (`matmul.slang`, `MatMulPlan.TensorOpsSplit`; `SHARPLIGHT_GEMM_SPLIT_TM=0` keeps the SIMT GEMM):
+  the 128-token x 64-row tile of §381 reads split_rows' hi / lo x rows from device memory and stages the host-split hi and lo W tiles;
+  each K step runs lo·hi, hi·lo, hi·hi as three `matmul2d` on the f32 accumulators, and the store undoes both row scales (and applies
+  the fused epilogue). K splits as for `gemm_sg`, reduced by `splitk_reduce`. Devices with Metal 4 tensor operations, f32 weights,
+  strict or full precision; fast precision keeps its single-product 8x8 form.
+- **One helper for the three products was 3x slower**: running them in one prelude function into a destination started from zero and
+  added to the accumulators after the step took 9.3 ms on [4096→4096] at 512 rows, three separate calls 2.9 ms (same results).
+- **Rows 9-16 stay on the f32 two-tile `matvec_mma`** (all-f32, so strict): the split form's split-K GEMM took 0.14 ms for [256→2560] at
+  16 rows, `matvec_mma` 0.02 ms.
+
+### 404.2 Results
+
+Accuracy (`SplitHalfTensorOpsGemmTests`: rows of x and W scaled 2^-12 .. 2^12, mean per-row relative RMS error against float64):
+
+| shape | split-f16 tensor ops | f32 SIMT GEMM |
+|---|---|---|
+| [2560→256] at 2,048 rows | 7.75e-7 | 8.97e-7 |
+| [256→2560] at 512 / 64 / 40 rows | 2.40e-7 / 1.64e-7 / 1.62e-7 | 2.87e-7 / 2.05e-7 / 2.03e-7 |
+| [1024→200] at 200 rows (partial tiles) | 1.74e-7 | 2.85e-7 |
+| [1024→512] at 300 rows, bias + GELU in the store | 2.47e-7 | 4.05e-7 |
+
+GPU time per launch (`GemmThroughputTests`, `SHARPLIGHT_MTL_PROFILE=1`, ms; split form = GEMM + split-K reduction, the x split listed
+separately):
+
+| shape, rows | SIMT GEMM | split-f16 tensor ops | x split |
+|---|---|---|---|
+| [2560→256], 2,048 | 0.93 | 0.54 | 0.26 |
+| [256→2560], 2,048 | 0.87 | 0.52-0.61 | 0.02 |
+| [2560→256], 512 | 0.26 | 0.165 | 0.03 |
+| [256→2560], 512 | 0.22 | 0.14 | 0.005 |
+| [2560→256] / [256→2560], 128 | 0.143 / 0.130 | 0.049 / 0.064 | 0.008 / 0.003 |
+| [2560→256] / [256→2560], 64 | 0.044 / 0.044 | 0.046 / 0.054 | 0.005 / 0.002 |
+| [4096→4096], 512 | 5.74 | 2.88 | 0.09 |
+
+Gemma 4 E4B Q4_K_M, one 2,048-row pass (`bench/results/s1310/profile.sh`, two runs each, identical to 0.2 ms): GPU time 739.0 →
+727.5 ms. The PLE launches go from 45.5 ms (gate 23.3, projection 21.4, GeluTanh · mul 0.8) to 34.5 ms (gate with GeluTanh · mul in
+its store 13.6, projection 12.7, x splits 7.1, the dense copy of the epilogue's strided per-layer input 0.7, few-row layers 0.3).
+`ctx.sh` pp512 2,743-2,757 → 2,782-2,795 tok/s; at 4K / 16K the run-to-run spread (±3 %) is larger than the change. Decode is
+unchanged (42.3 tok/s).
+
+Correctness (`logits.sh` / `cmp.py`, last-token logits of the 1,700-word prompt): against `SHARPLIGHT_GEMM_TM=0` the new default is
+0.0043 RMS away, the SIMT-GEMM PLE path 0.0044 (logit RMS 12.06), same top 5. The CPU provider is 0.186 / 0.183 away.
+
+### 404.3 What is left
+
+- The gate's x (the layer output, written by the post-FFN norm + residual add) has no producer-written split rows, so `split_rows`
+  takes 6.85 ms per pass (24 x 0.29 ms, memory-bound): #1352.
+
+## 405. Qwen3-30B-A3B-NVFP4 on the RTX PRO 6000 after the 128-row MoE tile fix (#1275, re-measure of §346 after §359): the fixed 2,048-row prompt step is 43.8-44.5 ms GPU (§346's 44.2 ms skipped half the tile's rows; other changes since make up the difference), the 128-row routing tile 1.12x / 1.23x faster than the 32-row one at 64 / 128 items per expert. Prefill 1.04-1.11x of vLLM 0.33 CUTLASS, serving 1.51x / 1.32x at 16 / 64 streams with natural prompts (1.52x / 1.21x on random words). PPL 9.4182 at 2,048-row steps, as on the RTX 5090 (§389) (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-04)
+
+Issue #1275. Machine fedora-blackwell: RTX PRO 6000 Blackwell Max-Q (96 GB, sm_120, 300 W), main at 6025d13c8, the setup of §346 (vLLM 0.33
+with `--linear-backend cutlass --moe-backend cutlass`, `RedHatAI/Qwen3-30B-A3B-NVFP4` from its Hugging Face folder). Raw data and scripts:
+[`bench/results/s1275/`](../bench/results/s1275). Step numbers are BatchBench's GPU-time minimum of the free-running steps, as in §346 / §359.
+
+**Why.** §359 (#1160) found that the grouped FP4 MoE GEMM's 128-row routing tile computed only rows 0-63 since #1107. So every §346 prompt
+step at 512 rows or more, its 128-row tile sweep, and its prefill and serving comparison with vLLM were measured with half the expert work missing.
+
+**Quality** (`ppl.sh`, wikitext-2, `--seq 2048 --tokens 8192`):
+
+| steps of | rule | `SHARPLIGHT_NATIVE_FP4_MOE_TILE=32` | `SHARPLIGHT_NATIVE_F16_NARROW=0` | #1160's merge (88a807a26) |
+|---|---:|---:|---:|---:|
+| 2,048 rows | 9.4182 | 9.4182 | 9.3491 | 9.3491 |
+| 1,024 rows | 9.4182 | | | 9.3491 |
+| 512 rows | 9.3491 | 9.3491 | 9.4182 (`=1`) | |
+
+The routing tile no longer changes the result (the same NLL at 32 and 128 rows). The issue expected 9.35. The 9.4182 is #1283's narrow f16 form
+for the router `[2048 → 128]`, which takes over from 1,024 rows (`git bisect --first-parent`: 545d47863, the merge of #1283; `bisect.log`). §389
+(#1308) already explained this shift on the RTX 5090 as rounding-level, not a precision loss, and the RTX PRO 6000 gives the same two values
+bit for bit. #1349, filed here before §389 was found, is a duplicate of that finding.
+
+**Prompt steps** (GPU ms, 8 slots, two runs; `steps.sh` / `steps.log`, raw profiles in `steps/`; §346 used 64 slots, which gives
+44.32 / 44.51 ms at 2,048 rows here, the same within noise):
+
+| prompt step (items per expert) | §346 (128-row tile broken) | now | RTX 5090 (§359) |
+|---|---:|---:|---:|
+| 8 x 32 (16) | 14.14 | 11.52 / 11.51 | 10.94 |
+| 8 x 48 (24) | 17.84 | 13.74 / 13.79 | 12.59-12.77 |
+| 8 x 64 (32) | 20.23 | 16.08 / 16.11 | 14.40-14.43 |
+| 8 x 128 (64) | 28.09 | 23.89 / 23.82 | 20.83-20.89 |
+| 4 x 256 (64) | 28.35 | 24.24 / 24.30 | |
+| 8 x 256 (128) | 44.23 | 43.94 / 44.18 | 35.19-35.77 |
+
+Every fixed step is at or below §346's broken one. The 128-row tile now does all its rows (2,048 rows: experts 19.4 → 22.4 ms per step in the
+profile, gate/up 12.6 + down 9.9). Other changes since §346 more than paid for that: the dense FP4 GEMMs on the packed NVFP4_GS form
+(`nvfp4p_gs`: q/k/v 78.2 → 57.7 µs, o 66.6 → 50.4 µs per layer) and #1160's persistent 16- / 32-row tiles (8 x 32: 14.14 → 11.52 ms). The
+profile's sum is 44.5-44.7 ms per 2,048-row step against vLLM's 40.95 ms for 1,792 rows (~46.8 per 2,048, §346's vLLM profile, not re-taken).
+Kernel for kernel, the grouped expert GEMMs remain behind CUTLASS (22.4 against ~17.6 ms per 2,048 rows).
+
+**The routing tile on this GPU** (forced by `SHARPLIGHT_NATIVE_FP4_MOE_TILE`; `steps.log`, and `tile512.log` with three interleaved rounds):
+
+| prompt step (items per expert) | 32-row tile | 128-row tile | rule |
+|---|---:|---:|---|
+| 8 x 48 (24) | 13.80-15.67 (profile 15.73-15.79) | 14.52-16.80 (profile 16.87-17.12) | 32 |
+| 8 x 64 (32) | 15.96 / 16.17 (profile 17.59-17.63) | 16.03 / 16.16 (profile 17.95-18.08) | 128 |
+| 8 x 128 (64) | 26.81 | 23.99 | 128 |
+| 8 x 256 (128) | 53.89 | 43.79 | 128 |
+
+The rule holds. At 32 items per expert the two tiles are equal free-running, with the 32-row tile 0.4 ms ahead in the serialized profile
+(within the free-running noise, so no change). From 64 items the 128-row tile wins by 12 % and 23 %.
+
+**Prefill and serving against vLLM** (`vs_vllm.sh`: `bench/s234_gate.sh gap|serve` with §346.2's arguments, then a `NATURAL=1` serve pass):
+
+| | Sharplight | vLLM | ratio | §346 (broken) |
+|---|---|---|---:|---:|
+| pp512 | 22547 | 20342 | **1.11** | 1.08 |
+| pp2048 | 34073 | 32710 | **1.04** | 1.11 |
+| pp8192 | 23946 | 23067 | **1.04** | 1.07 |
+| tg after 512 / at depth 16 | 294 | 125 | 2.35 | 2.36 |
+| tg at depth 8192 | 248 | 118 | 2.09 | 2.10 |
+| serving 16 streams, random words | 2258 / 2142 / 2303 | 1489 / 1488 / 1466 | **1.52** | 1.04 |
+| serving 64 streams, random words | 4586 / 4462 / 4275 | 3668 / 3763 / 3673 | **1.21** | 0.93 |
+| serving 16 streams, natural prompts | 1978 / 1928 / 1959 | 1318 / 1281 / 1300 | **1.51** | |
+| serving 64 streams, natural prompts | 5279 / 5246 / 5293 | 4002 / 3940 / 4028 | **1.32** | |
+
+TTFT p50 / ITL p50 / p99 (ms): random words 46 / 6.0 / 24.0 (16 streams) and 116 / 11.1 / 57.1 (64), vLLM 118 / 9.9 / 11.2 and 302 / 14.2 /
+18.4. Natural prompts: 29 / 8.1 / 9.2 and 61 / 11.6 / 15.6, vLLM 47 / 12.1 / 13.6 and 85 / 15.3 / 19.8. Output diversity
+(`out_distinct_chunks_mean`): 72-75 on both engines with natural prompts, so that pass compares like with like (§343). On random words
+Sharplight's 16-stream rounds have 2.4-9.0 against vLLM's 5.6-7.8, so the 1.52x there is partly routing concentration. vLLM's text check
+failed again (as in §333 / §346); Sharplight's passed.
+
+**Conditions.** The desktop session on this GPU (the compositor, a browser's GPU process) used 6-13 % of the SMs during these runs, so the gate ran with
+`LIMIT=10` instead of 6 (vLLM's random-word serve needed four tries; the fourth, at 5.8 %, is the one in the table). Both engines' absolute
+numbers are ~13-15 % below §346's (vLLM pp2048 37,741 → 32,710, tg 145 → 125; Sharplight tg 342 → 294). The best decode step time is the
+same as in §346 (2.84 ms), but the median rose from 2.85 to 3.23 ms, so the steps were time-sliced with the desktop, not slower kernels.
+The ratios were taken under the same conditions. A first prompt-step pass (`steps_disturbed.log`) ran 49-52 ms at 2,048 rows against a
+43.5 ms profile sum. Feature switches did not explain it (`freerun.log`). Later interleaved runs (`abab.log`) gave 43.9-44.6 ms, at the
+profile sum, and the #1160 merge build 46.5-46.7 ms. So the step table above is the quiet second pass, and the first pass is discarded.
+
+**§346's conclusions, corrected.**
+* The 128-row routing tile from 32 items per expert is right, now on correct numbers (12-23 % ahead from 64 items). §346's "70.9 → 43.3 ms" at
+  2,048 rows did not hold with all rows computed. The #1160 merge build (fixed tile, before the later dense-GEMM work) measures
+  46.5-46.7 ms here (`abab.log`). The 44 ms of main is #1107 plus #1160 plus later work.
+* Prefill against vLLM is 1.04-1.11x, not 1.07-1.11x: at 2,048 tokens the lead is 1.04x, not 1.11x.
+* Serving is ahead of vLLM at both stream counts (1.51x / 1.32x with natural prompts), not 1.04x / 0.93x. The random-word 64-stream point moved
+  0.93x → 1.21x on the same benchmark. §346's serving rows were taken with the broken tile: wrong prefill numerics, and so a different routing.
+* The kernel-level gap stays: grouped FP4 expert GEMMs 22.4 ms per 2,048-row step against CUTLASS's ~17.6.
+
+### 405.1 Reproduce
+
+```bash
+bench/results/s1275/steps.sh > bench/results/s1275/steps.log      # PPL at 2,048-row steps + prompt steps + tile override sweep
+bench/results/s1275/ppl.sh                                         # PPL by step size, tile and router form
+bench/results/s1275/tile512.sh                                     # 32 vs 128-row tile at 24 / 32 items per expert, interleaved
+bench/results/s1275/vs_vllm.sh                                     # s234_gate.sh serve / gap (LIMIT=10) and the NATURAL=1 serve pass
+bench/results/s1275/bisect.sh                                      # git bisect run script (PPL at 1,024-row steps; run in a worktree)
 ```

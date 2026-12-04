@@ -41,7 +41,7 @@ internal sealed partial class GraphLowerer
 
             long n = weight.Shape.Dims[0].Fixed;
             if (!CoopUsable(node, type, k) && SplitHalfGemmUsable(node, type, k)
-                && (FastMatrixProducts || !SmallCoopGrid(n, k, rowsBound, splitHalf: true, SplitHalfFrag8)))
+                && ((SplitHalfTensorOps && rowsBound > MatvecMaxRows) || FastMatrixProducts || !SmallCoopGrid(n, k, rowsBound, splitHalf: true, SplitHalfFrag8)))
             {
                 any = true;
             }
@@ -175,7 +175,7 @@ internal sealed partial class GraphLowerer
     {
         var root = RootOf(p.Node.Inputs[0]);
         var code = BlockCodeOf(p.Macros.ContainsKey("SPLIT_PARTS"));
-        return p.WeightScales is not null && !p.Macros.ContainsKey("GEMM_FRAG8") && _splitCopies.TryGetValue(root, out var copy)
+        return p.WeightScales is not null && !p.Macros.ContainsKey("GEMM_FRAG8") && !p.Macros.ContainsKey("GEMM_TM") && _splitCopies.TryGetValue(root, out var copy)
                && copy.Code == code && NormSplitCopy(root, p.X, p.XStride, p.K, code) is not null;
     }
 

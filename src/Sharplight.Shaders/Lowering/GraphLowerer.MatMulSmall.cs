@@ -99,6 +99,27 @@ internal sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// The split-f16 <c>gemm_sg</c> on tensor operations (<see cref="MatMulPlan.TensorOpsSplit"/>, #1318) with K split
+    /// <paramref name="split"/> (partial slices of dense rows of N, reduced by <c>splitk_reduce</c>) and, unsplit,
+    /// <paramref name="epilogue"/> in its store.
+    /// </summary>
+    private CompiledKernel TensorOpsSplitKernel(MatMulPlan p, int split, MatMulEpilogueCode? epilogue)
+    {
+        var macros = new Dictionary<string, string>(p.Macros) { ["GEMM_SPLITK"] = split.ToString(CultureInfo.InvariantCulture) };
+        if (split > 1)
+        {
+            macros["Y_STRIDE"] = p.N.ToString(CultureInfo.InvariantCulture);
+        }
+
+        foreach (var (name, value) in DiagnosticSwitches.SmallMatrixGemmExtraMacros)
+        {
+            macros[name] = value;
+        }
+
+        return epilogue is null || split > 1 ? Lib("matmul.slang", "gemm_sg", macros) : MatMulEpilogueKernel(epilogue, "gemm_sg", macros);
+    }
+
+    /// <summary>
     /// True when the simdgroup form of <c>gemm_sg</c> stages through two buffers (<c>SG_DB</c>, one barrier per K step): only on devices
     /// with <see cref="Runtime.DeviceFeatures.MatrixTensorOps"/> (Apple GPU family 10), which run it only with <c>SHARPLIGHT_GEMM_TM=0</c>
     /// and where it is 9-12 % faster (M6, #788). Without tensor operations it is off (#915): on the CI M1 VM the second buffer costs
