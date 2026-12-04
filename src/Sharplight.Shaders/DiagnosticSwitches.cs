@@ -1047,8 +1047,8 @@ internal static class DiagnosticSwitches
     /// Which f32 matmuls take the split-f16 GEMM on 8x8 fragments (gemm_cm2 <c>GEMM_FRAG8</c>, devices with only small subgroup matrices:
     /// Apple GPUs; #263). Unset: fast matrix precision only (its one product per multiply-add beats the f32 SIMT GEMM, 1.2-1.4x on the
     /// M6); strict precision's three products and full precision's two run at 0.5-0.75x the SIMT GEMM there, so they stay on it (on GPUs
-    /// with Metal 4 tensor operations, f32 weights under strict precision take <c>gemm_sg</c>'s split form instead, see
-    /// <see cref="GemmSplitTensorOps"/>).
+    /// with Metal 4 tensor operations, f32 weights under strict precision and f16 / bf16 weights under full precision take
+    /// <c>gemm_sg</c>'s split form instead, see <see cref="GemmSplitTensorOps"/>).
     /// <c>SHARPLIGHT_GEMM_SPLIT_FRAG8=1</c> takes every form (accuracy before speed: 1.8e-7 against the SIMT GEMM's 5e-7 relative RMS);
     /// <c>=0</c> none.
     /// </summary>
@@ -1056,7 +1056,8 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// False (<c>SHARPLIGHT_GEMM_SPLIT_TM=0</c>) when f32 matmuls under strict precision stay on the f32 SIMT GEMM on Apple GPUs with Metal 4
-    /// tensor operations instead of the split-f16 <c>gemm_sg</c> form (three <c>matmul2d</c> products per K step, #1318).
+    /// tensor operations instead of the split-f16 <c>gemm_sg</c> form (three <c>matmul2d</c> products per K step, #1318), and f16 / bf16
+    /// weights under full precision instead of its two-product form on the whole weights (<c>SPLIT_W16</c>, #999).
     /// </summary>
     public static bool GemmSplitTensorOps { get; } = ReadBool("SHARPLIGHT_GEMM_SPLIT_TM") is not false;
 

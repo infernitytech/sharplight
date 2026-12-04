@@ -690,7 +690,9 @@ public sealed class ModelService
                 calls is not null && _reasoning.EndsAtToolCall && callFormat!.StartMarker is { } start && start != _reasoning.End
                     ? b.UntilAny([(_reasoning.End, afterEnd), (start, ToolCallGrammar.Calls(b, callFormat, tools, afterStartMarker: true)!)])
                     : GrammarExpr.Seq(b.Until(_reasoning.End), afterEnd);
-            var afterReasoning = GrammarExpr.Seq(JsonSchemaCompiler.Whitespace(), body);
+            // Templates such as Qwen's write "\n\n" after the end marker; any other blank lets a model that would rather write prose
+            // stall before the forced answer (#987: Gemma 4 12B spent 80 blanks of the former JSON whitespace allowance).
+            var afterReasoning = GrammarExpr.Seq(GrammarExpr.Repeat(GrammarExpr.Literal("\n"), 0, 2), body);
             if (prompt.StartsInReasoning)
             {
                 return Reasoning(afterReasoning);
