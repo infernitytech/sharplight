@@ -94,6 +94,12 @@ public sealed class ChatSpokenAnswer : IHiddenStateSink, IDisposable
     internal string? SystemPrompt { get; }
 
     /// <summary>
+    /// The chat template a spoken answer's prompt is rendered with instead of the model's, or <see langword="null"/> for the model's (MiniCPM-o 2.6's
+    /// <c>default_tts_chat_template</c>, whose generation prompt ends in <c>&lt;|spk_bos|&gt;&lt;|spk|&gt;&lt;|spk_eos|&gt;&lt;|tts_bos|&gt;</c>, #1162).
+    /// </summary>
+    internal Templating.ChatTemplate? Template { get; init; }
+
+    /// <summary>
     /// The tokens whose hidden states arrived so far: the answer's generated tokens (the text the model speaks), preceded by the prompt's with
     /// <see cref="IncludesPrompt"/>.
     /// </summary>
