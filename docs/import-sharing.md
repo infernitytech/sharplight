@@ -58,8 +58,17 @@ Left as small file-local wrappers on purpose (different semantics): required val
 Inkling2 DSpark, Mistral3 `VisionInt`), first-present-of-several-keys reads (Kimi, Inkling2, `HfInspector.Int` which also skips
 non-positive values), int lists with a fallback (Qwen2.5-Omni token2wav, Qwen3-TTS).
 
-Verification: weights, attachments, paired models and metadata of 64 models hashed through `ModelImporterCatalog` with the `main` build
-and with the branch: HASHRESULT
+Verification: weights, attachments, paired models and metadata of 63 imports hashed through `ModelImporterCatalog` with the `main` build
+(79362e170) and with the branch (after merging #1532) were identical. HF: Qwen3-TTS 0.6B, Moonshine tiny, SAM 2.1 tiny, ColPali 1.3,
+tiny Mistral3-VL / InternVL (+RMS) / MiniCPM-V 2.5 + 4.6 / Kimi-VL + K2.5 / LFM2-VL / LFM3-VL / Inkling2 small / Qwen2-VL + Qwen2.5-VL /
+Gemma 3 VL / DeepSeek-V4 / Zaya1 / DSpark target / Nemotron 3.5 ASR / Voxtral Realtime / Qwen2.5-Omni speech, ColModernVBert, Voxtral Mini 3B,
+Parakeet ultra + CTC 0.6B, Canary 1B v2, GigaAM v3 CTC / RNNT / v4, MusicGen small, Chronos T5 tiny / Chronos-2 / Chronos-Bolt tiny,
+MiniCPM-o 2.6 ChatTTS, GLiNER (3 tiny), answerai-colbert-small, GTE-ModernColBERT, Whisper tiny, BiRefNet, TripoSR; quantized: torchao
+float8wo / int4-f8dyn / intx-4bit / int8wo, AQLM TinyLlama, EXL3 DeepSeek-V4-Flash cut, Qwen3-8B NVFP4 / FP8, Gemma 4 E4B w4a16
+compressed-tensors, Qwen3.8-27B AWQ; Diffusers: tiny Flux schnell + ControlNet, Flux 2, SD3, SD 1.5, Z-Image, CogVideoX 2b / 5b, Wan.
+Families without a local checkpoint (Bart, Cohere ASR, CSM, Qwen3-ASR, Florence-2, DA3, ConvNeXt, ResNet, MbConv, GLM-4V, PaddleOCR-VL,
+CogVLM, HunyuanVL, GOT-OCR2, DeepSeek-OCR, Eagle3, DFlash, Dia, VoxCPM, Stable Audio, Krea2, Qwen-Image, Chroma, LTX, Mochi, HunyuanVideo)
+were checked by an independent diff review for valid-input equivalence.
 
 ## Open (follow-up issues)
 
