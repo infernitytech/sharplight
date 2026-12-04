@@ -294,6 +294,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   Plain causal steps (all runs together) below `FlashRowsFor`'s rows stay on split-K decoding too (#546, §292: 16 x compute units / (3 (2 HKV + HQ)),
   above 8 only; on CUDA only where the hand-written decode kernel runs — since #679 (§294) it also takes the narrow groups the fused-combine `decode` had, `SHARPLIGHT_ATTN_DECODE_FUSED_NATIVE=1` restores that); `SHARPLIGHT_ATTN_FLASH_ROWS=n` (0 = 8 rows per run, as before)
   for A/Bs; `bench/VerifyStep ... plain <runs>` + `bench/results/s546/run.sh` time such steps.
+  Sessions follow the one-run rule (#885): flash from `max(FlashRows, RunFlashRows = 8)` rows, and without flash attention (subgroups other than
+  32 lanes: RADV iGPUs' 64, llvmpipe's 8) split-K decoding up to `min(DecodeMaxSequenceRows, sliceRows)` rows as in multi-sequence compiles; before,
+  a session's 5-64-row prompt chunks took flash or the per-(head, query) kernel there while the one-slot decoder took `decode`.
   The same holds between a kernel's single-sequence, multi-sequence and rollback compiles: NVRTC contracted `conv1d_tokens`' plain tap sum
   differently in each (#438: session vs decoder prompt logits of the 27B), so recurrent kernels' sums of products need explicit `fma`;
   `RecurrentFormInvarianceTests` compares the forms bit for bit (add new recurrent ops to it). AQLM `codebook_matmul` (1-8 rows per tile) likewise multiplies each

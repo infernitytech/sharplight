@@ -35,6 +35,13 @@ internal sealed partial class GraphLowerer
     private const long MixedFlashMinRunRows = 16;
 
     /// <summary>
+    /// Causal rows of one run from which flash attention takes the launch under the general rule (<see cref="FlashWhen"/>), in single-sequence
+    /// compiles as in multi-sequence ones: a session's prompt of 5-7 rows ran flash attention while the one-slot multi-sequence decoder ran
+    /// split-K decoding, so their logits differed on devices without a compute-unit count or with few units (llvmpipe, RADV iGPU, #885).
+    /// </summary>
+    private const long RunFlashRows = 8;
+
+    /// <summary>
     /// Mean rows per run below which a multi-sequence step beyond the decode kernel's rows takes the mixed form (split-K decoding for
     /// the short runs, flash attention for the long ones; see <see cref="MixedAttention"/>). Flash attention gives each decode row
     /// a whole query tile per head group: RTX PRO 4500, Qwen3-8B-FP8, 64 decode rows next to 6 prompts of 250 rows, the flash launch
@@ -1502,10 +1509,11 @@ internal sealed partial class GraphLowerer
         long flashRows = plan.FlashRows;
         if (runs is null)
         {
-            return b => Rows(b, q) > fewRows && Rows(b, q) >= flashRows;
+            long from = plan.Full ? flashRows : Math.Max(flashRows, RunFlashRows);
+            return b => Rows(b, q) > fewRows && Rows(b, q) >= from;
         }
 
-        return b => DiagnosticSwitches.AttentionSequenceFlash && Rows(b, q) > fewRows && Rows(b, q) >= 8 * Rows(b, runs)
+        return b => DiagnosticSwitches.AttentionSequenceFlash && Rows(b, q) > fewRows && Rows(b, q) >= RunFlashRows * Rows(b, runs)
                     && Rows(b, q) >= flashRows;
     }
 
@@ -1644,7 +1652,10 @@ internal sealed partial class GraphLowerer
 
         var q = plan.Q;
         plan.FlashRows = flash ? FlashRowsFor(plan, headsPerGroup) : 0;
-        long maxRows = plan.Seq is null ? Math.Max(SplitRows, plan.FlashRows - 1) : Math.Min(DecodeMaxSequenceRows, sliceRows);
+        // A session's rows go to flash attention from where a one-run multi-sequence step's do (FlashWhen); without flash attention (subgroups
+        // other than 32 lanes: RADV's 64, llvmpipe's 8) split-K decoding serves as many rows as in multi-sequence compiles, so the session's
+        // prompt chunks of up to 64 rows compute the one-slot decoder's logits (#885; they took the per-(head, query) kernel above 4 rows).
+        long maxRows = plan.Seq is null && flash ? Math.Max(SplitRows, Math.Max(plan.FlashRows, RunFlashRows) - 1) : Math.Min(DecodeMaxSequenceRows, sliceRows);
         // Sliding-window layers whose window fits one key range never split (decode_split_keys: a range has DEC_MIN_KEYS keys at least).
         long window = SplitWindow(plan);
         var flashWhen = flash ? FlashWhen(plan) : null;
