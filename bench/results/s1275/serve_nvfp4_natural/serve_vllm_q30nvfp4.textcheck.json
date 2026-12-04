@@ -1,0 +1,734 @@
+{
+ "url": "http://127.0.0.1:18080",
+ "max_tokens": 48,
+ "prompts": 8,
+ "waves": [
+  {
+   "requests": 16,
+   "identical": 0,
+   "early": 4,
+   "garbage": 2,
+   "ok": false,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": " The essay should be around 1000 words. The essay should be written in English. The essay should be written in a formal academic style. The essay should be written in a formal academic style. The essay should be written in"
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain how the teacher could help the student understand the problem, and how the teacher could help the student find the solution. Additionally, explain how the teacher could help the student learn from the problem, and how the teacher could help the"
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": " The story should have a beginning, middle, and end. The story should be written in the third person. The story should be written in a narrative style, with a clear plot and character development. The story should be written in English."
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " Also, write a short paragraph on the importance of a healthy lifestyle. Additionally, write a paragraph on the importance of a healthy environment, and a paragraph on the importance of a healthy diet. Finally, write a paragraph on the importance of a"
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century with the invention of the printing press by Johannes Gutenberg. This invention revolutionized the way information was disseminated, making books more accessible and paving the way for the spread of knowledge across Europe. However, the journey"
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " plants use sunlight to convert carbon dioxide and water into glucose and oxygen. The glucose is then used for energy and growth, and the oxygen is released as a byproduct. The process occurs in the chloroplasts of plant cells, which contain"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 6,
+     "identical": false,
+     "flags": [
+      "script:LATIN"
+     ],
+     "text": " 1. 2. 3.\nA:\n\nA: 1. Enhances cognitive abilities and memory. 2. Opens up new cultural and travel opportunities. 3. Increases job prospects and career opportunities. A: 1"
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Use descriptive language and include at least one specific memory. Dear [Friend's Name],\n\nI hope this letter finds you well and that you're enjoying the warmer weather in your part of the world. I wanted to share with you the incredible experience"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": " The essay should be written in English, and the length should be around 1000 words. The essay should be structured as follows: Introduction, History, Examples, Open Questions, Conclusion. The essay should be written in English,"
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain how a teacher could help a student who is struggling with a particular concept. Additionally, explain how a teacher could help a student who is not motivated to do their homework. Finally, explain how a teacher could help a student who"
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": " The story should have a beginning, middle, and end. The story should be written in the third person. The story should be written in a narrative style, not a script. The story should be written in English. The story should be"
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " Also, write a paragraph on the importance of the environment in the spread of disease. Additionally, explain the role of the World Health Organization (WHO) in the control of communicable diseases. Finally, explain the difference between a communicable and"
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century with the invention of the printing press by Johannes Gutenberg. This invention revolutionized the way information was disseminated, making books more accessible and paving the way for the spread of knowledge across Europe. However, the journey"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " plants use sunlight, water, and carbon dioxide to make their own food. The process of photosynthesis is the way that plants convert light energy into chemical energy. The chemical energy is stored in the form of glucose, which is a type of"
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 6,
+     "identical": false,
+     "flags": [
+      "script:LATIN"
+     ],
+     "text": " 1. 2. 3. \n\nPlease fill in the blanks with three reasons.\nAnswer: 1. Enhances cognitive abilities 2. Improves career opportunities 3. Facilitates cultural understanding\n\nOkay, the user"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Use descriptive language and include specific details about the landscape, weather, and activities you did. Also, mention how the experience made you feel. Use a friendly and conversational tone. Make sure to include a personal anecdote or story to add"
+    }
+   ]
+  },
+  {
+   "requests": 64,
+   "identical": 1,
+   "early": 16,
+   "garbage": 7,
+   "ok": false,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 31,
+     "identical": false,
+     "flags": [],
+     "text": " The essay should be around 1000 words. The essay should be written in English, and the tone should be academic. The essay should have a clear structure with introduction, body paragraphs, and conclusion. The essay should be written"
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain how a teacher could help a student who is struggling with a particular subject, like math, and how a teacher could help a student who is not motivated to do their homework. Additionally, explain how a teacher can help a student"
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": " The story should have a beginning, middle, and end. The story should be written in a narrative style, with a focus on the girl's emotions and thoughts. The story should be written in the third person. The story should be written"
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 12,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain the role of a doctor in the community.\n\nCompare cities and villages from the point of view of a doctor. List advantages, disadvantages and a final recommendation. Also, explain the role of a doctor in the community.\n\nOkay,"
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century with the invention of the movable type printing press by Johannes Gutenberg. This invention revolutionized the way information was disseminated, making books more accessible and paving the way for the spread of knowledge during the Renaissance and the"
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " plants use sunlight, water, and carbon dioxide to make their own food. They take in carbon dioxide through their leaves and water through their roots. The sunlight helps them turn these into sugars and oxygen. The sugars are used for energy and growth"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 32,
+     "identical": true,
+     "flags": [],
+     "text": " 1. 2. 3. 1. 2. 3. 1. 2. 3. 1. 2. 3. 1. 2. 3. 1."
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 7,
+     "identical": false,
+     "flags": [],
+     "text": " Use descriptive language to convey the beauty of the snow-covered landscape and the sense of peace and solitude that comes with being in such a place. Also, include a personal reflection on how the experience has affected you. The letter should be in a"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": " The essay should be written in English, and the length should be around 1000 words. The essay should be structured as follows: Introduction, History of Water and Power, Examples of Water and Power, Open Questions, and Conclusion"
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain how the teacher can help the student understand the problem, and how the teacher can help the student solve the problem. Additionally, explain how the teacher can help the student learn from the problem, and how the teacher can help the"
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": " The story should have a happy ending. The story should be written in the first person. The story should be written in the style of a fairy tale. The story should be written in the style of a fairy tale. The story should be"
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " Also, write a short paragraph on the importance of the role of a doctor in the community. Additionally, write a paragraph on the importance of the role of a doctor in the community. Then, write a paragraph on the importance of the role"
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century with the invention of the printing press by Johannes Gutenberg. This invention revolutionized the way information was disseminated, making books more accessible and paving the way for the spread of knowledge. The printing press allowed for the"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " plants use sunlight to convert carbon dioxide and water into glucose and oxygen. The glucose is used for energy and growth, and the oxygen is released as a byproduct. The process occurs in the chloroplasts of plant cells, and the green"
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 12,
+     "identical": false,
+     "flags": [
+      "script:LATIN"
+     ],
+     "text": " 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 7,
+     "identical": false,
+     "flags": [],
+     "text": " Use descriptive language to convey the beauty of the snow-covered landscape and the sense of peace and solitude that comes with being in such a place. Also, include a personal anecdote that highlights the unique experience of being in the mountains during the winter"
+    },
+    {
+     "i": 16,
+     "prompt": 0,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": " The essay should be written in English, with a clear structure, and with a minimum of 1000 words. The essay should be written in English, with a clear structure, and with a minimum of 1000"
+    },
+    {
+     "i": 17,
+     "prompt": 1,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain how the teacher could help the student learn to solve similar problems independently in the future. Additionally, explain how the teacher could help the student understand the importance of the problem and its relevance to the student's life. Finally, explain"
+    },
+    {
+     "i": 18,
+     "prompt": 2,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be written in a third-person narrative. The story should be written in a way that is engaging and descriptive, with a focus on the girl's emotions and the"
+    },
+    {
+     "i": 19,
+     "prompt": 3,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " Also, write a short paragraph on the importance of a healthy lifestyle. Additionally, write a letter to the editor about the importance of education, and write a letter to the editor about the importance of a healthy lifestyle. Finally, write a letter"
+    },
+    {
+     "i": 20,
+     "prompt": 4,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century with the invention of the printing press by Johannes Gutenberg. This invention revolutionized the way information was disseminated, making books more accessible and affordable. The printing press allowed for the mass production of texts, which led"
+    },
+    {
+     "i": 21,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " plants use sunlight to convert carbon dioxide and water into glucose and oxygen. The glucose is used for energy and growth, and the oxygen is released as a byproduct. The process occurs in the chloroplasts of plant cells, which contain the"
+    },
+    {
+     "i": 22,
+     "prompt": 6,
+     "same_words": 6,
+     "identical": false,
+     "flags": [
+      "script:LATIN"
+     ],
+     "text": " 1. 2. 3.\nA: 1. Enhances cognitive abilities 2. Improves career opportunities 3. Allows for better communication with others\n\nWhat is the difference between a second language and a foreign language?\n"
+    },
+    {
+     "i": 23,
+     "prompt": 7,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Use descriptive language and include specific details about the landscape, the weather, and the activities you did. Also, mention how the experience made you feel. The letter should be in a friendly and conversational tone, and should be between 3"
+    },
+    {
+     "i": 24,
+     "prompt": 0,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": " The essay should be written in English, and the length should be around 1000 words. The essay should be written in a formal academic style, with a clear introduction, body, and conclusion. The essay should be written in"
+    },
+    {
+     "i": 25,
+     "prompt": 1,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain how a teacher could help a student who is struggling with a particular subject. Additionally, explain how a teacher could help a student who is not motivated to learn. Finally, explain how a teacher could help a student who is not"
+    },
+    {
+     "i": 26,
+     "prompt": 2,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": " The story should have a beginning, middle, and end. The story should have a moral. The story should be written in the third person. The story should be written in a narrative style. The story should be written in English. The"
+    },
+    {
+     "i": 27,
+     "prompt": 3,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " Also, write a short story about a doctor who moves from a city to a village and how he deals with the challenges. Additionally, write a short story about a doctor who moves from a village to a city and how he deals with the"
+    },
+    {
+     "i": 28,
+     "prompt": 4,
+     "same_words": 7,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century, when the first movable type printing was invented by the German Johannes Gutenberg. The invention of the printing press was a major turning point in the history of the world, as it allowed the mass production of books and"
+    },
+    {
+     "i": 29,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " plants use sunlight to convert carbon dioxide and water into glucose and oxygen. The glucose is used for energy and growth, and the oxygen is released as a byproduct. The process occurs in the chloroplasts of plant cells, which contain the"
+    },
+    {
+     "i": 30,
+     "prompt": 6,
+     "same_words": 6,
+     "identical": false,
+     "flags": [
+      "script:LATIN"
+     ],
+     "text": " 1. 2. 3.\nA:\nOkay, so I need to come up with three good reasons to learn a second language. Let me think. First, I remember that learning another language can improve cognitive abilities. Like,"
+    },
+    {
+     "i": 31,
+     "prompt": 7,
+     "same_words": 7,
+     "identical": false,
+     "flags": [],
+     "text": " Use descriptive language to convey the beauty of the snow-covered landscape and the sense of peace and solitude you felt. Also, include a personal anecdote about a memorable experience during the trip. The letter should be in a warm and conversational tone"
+    },
+    {
+     "i": 32,
+     "prompt": 0,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": " The essay should be 1000 words. Please write in English.\n\nThe role of water and power in modern history is a complex and multifaceted topic that has shaped the development of societies, economies, and political structures around the"
+    },
+    {
+     "i": 33,
+     "prompt": 1,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain how the teacher could help the student understand the problem, and how the teacher could help the student solve the problem. Additionally, explain how the teacher could help the student learn from the experience, and how the teacher could help the"
+    },
+    {
+     "i": 34,
+     "prompt": 2,
+     "same_words": 28,
+     "identical": false,
+     "flags": [],
+     "text": " The story should have a happy ending. The story should be written in the style of a fairy tale. The story should be written in the first person. The story should be written in the style of a fairy tale. The story should be"
+    },
+    {
+     "i": 35,
+     "prompt": 3,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " Also, write a short paragraph on the importance of the environment in the context of public health. Additionally, explain the role of the World Health Organization (WHO) in the context of public health. Finally, explain the concept of health promotion and"
+    },
+    {
+     "i": 36,
+     "prompt": 4,
+     "same_words": 7,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century, when the first movable type printing press was invented in China. The invention of the printing press was a major breakthrough in the history of human civilization, which made the spread of knowledge and culture more efficient and widespread"
+    },
+    {
+     "i": 37,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " plants use sunlight, water, and carbon dioxide to make glucose and oxygen. The process happens in the chloroplasts of plant cells. The glucose is used for energy and growth, and the oxygen is released as a byproduct. The overall"
+    },
+    {
+     "i": 38,
+     "prompt": 6,
+     "same_words": 12,
+     "identical": false,
+     "flags": [
+      "script:LATIN"
+     ],
+     "text": " 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3. 1. 2. 3.\nA: 1. 2. 3"
+    },
+    {
+     "i": 39,
+     "prompt": 7,
+     "same_words": 7,
+     "identical": false,
+     "flags": [],
+     "text": " Use descriptive language to convey the beauty of the snow-covered landscape and the sense of peace and solitude that comes with being in such a place. Also, include a personal reflection on how the experience has changed your perspective on life. The letter should"
+    },
+    {
+     "i": 40,
+     "prompt": 0,
+     "same_words": 15,
+     "identical": false,
+     "flags": [],
+     "text": " The essay should be around 1000 words. The essay should be written in English. The essay should be written in a formal tone. The essay should be written in the style of a research paper. The essay should be written"
+    },
+    {
+     "i": 41,
+     "prompt": 1,
+     "same_words": 6,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain the importance of the teacher's role in this process. Additionally, explain the difference between a teacher's role in a traditional classroom and a modern classroom, and how the teacher's role has changed over time. Finally, explain the"
+    },
+    {
+     "i": 42,
+     "prompt": 2,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should have a moral or lesson. The story should be written in a narrative style, with a third-person point of view. The story should be written in English."
+    },
+    {
+     "i": 43,
+     "prompt": 3,
+     "same_words": 13,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain the role of a doctor in the community. (200 words)\n\nFrom a doctor's perspective, cities and villages each have unique pros and cons. Cities offer better healthcare infrastructure, specialists, and advanced technology, ensuring timely"
+    },
+    {
+     "i": 44,
+     "prompt": 4,
+     "same_words": 1,
+     "identical": false,
+     "flags": [
+      "early:1"
+     ],
+     "text": " the 11th century with the invention of the first printing press in China. The first known printing press was the woodblock printing, which was used to print texts and images on paper. This was a major breakthrough in the dissemination of"
+    },
+    {
+     "i": 45,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " plants use sunlight to convert carbon dioxide and water into glucose and oxygen. The process occurs in the chloroplasts of plant cells, and the green pigment chlorophyll is essential for capturing the sunlight. The overall chemical equation for photosynthesis is"
+    },
+    {
+     "i": 46,
+     "prompt": 6,
+     "same_words": 12,
+     "identical": false,
+     "flags": [
+      "script:LATIN"
+     ],
+     "text": " 1. 2. 3. 1. 2. 3.\nAnswer: 1. 2. 3.\nAnswer: 1. 2. 3.\nAnswer: 1. 2."
+    },
+    {
+     "i": 47,
+     "prompt": 7,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Use descriptive language and include at least one metaphor or simile. Also, include a personal anecdote about a moment that made the trip special. The letter should be in a friendly, conversational tone. Make sure to include a closing that"
+    },
+    {
+     "i": 48,
+     "prompt": 0,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": " The essay should be 1000 words. Please write in English.\n\nOkay, I need to write a 1000-word essay on the role of water and power in modern history. Let me start by breaking down the"
+    },
+    {
+     "i": 49,
+     "prompt": 1,
+     "same_words": 6,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain the importance of each step. Additionally, explain the difference between a teacher's role as a facilitator and as an instructor. How can a teacher be both? Finally, explain the importance of a teacher's role in the development"
+    },
+    {
+     "i": 50,
+     "prompt": 2,
+     "same_words": 20,
+     "identical": false,
+     "flags": [],
+     "text": " The story should have a happy ending. The story should be written in the style of a fairy tale, with a magical element. The story should be written in the first person. The story should be written in the style of a fairy tale"
+    },
+    {
+     "i": 51,
+     "prompt": 3,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " Also, write a short paragraph on the importance of the environment in the spread of diseases. Additionally, explain the role of the media in the spread of diseases, and discuss the role of the government in the spread of diseases. Finally, explain"
+    },
+    {
+     "i": 52,
+     "prompt": 4,
+     "same_words": 1,
+     "identical": false,
+     "flags": [
+      "early:1"
+     ],
+     "text": " the 11th century with the invention of the woodblock printing in China. The first known printed books were made in China in the 9th century. The first known printed book in the world is the \"Diamond Sutra\""
+    },
+    {
+     "i": 53,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " plants use sunlight to convert carbon dioxide and water into glucose and oxygen. The glucose is used for energy and growth, and the oxygen is released as a byproduct. The process occurs in the chloroplasts of plant cells, which contain the"
+    },
+    {
+     "i": 54,
+     "prompt": 6,
+     "same_words": 6,
+     "identical": false,
+     "flags": [
+      "script:LATIN"
+     ],
+     "text": " 1. 2. 3. \n\nPlease write a 1-paragraph answer. Use the numbers 1, 2, 3 in order. Do not use markdown. Do not use any other formatting. Do not use"
+    },
+    {
+     "i": 55,
+     "prompt": 7,
+     "same_words": 1,
+     "identical": false,
+     "flags": [
+      "early:1"
+     ],
+     "text": " Use vivid imagery and sensory details to bring the scene to life. Include a personal reflection on the experience. The letter should be between 500-700 words. Use a friendly and conversational tone. Avoid clich\u00e9s and"
+    },
+    {
+     "i": 56,
+     "prompt": 0,
+     "same_words": 11,
+     "identical": false,
+     "flags": [],
+     "text": " The essay should be around 1000 words.\nThe essay should have an introduction, a body with 3 paragraphs, and a conclusion. The introduction should be 100 words, the body 800 words,"
+    },
+    {
+     "i": 57,
+     "prompt": 1,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain how a teacher could help a student who is struggling with a particular subject, like math, and how a teacher could help a student who is not motivated to do their homework. Additionally, explain how a teacher could help a student"
+    },
+    {
+     "i": 58,
+     "prompt": 2,
+     "same_words": 5,
+     "identical": false,
+     "flags": [],
+     "text": " The story should have a clear beginning, middle, and end. The story should be written in a narrative style, with a third-person perspective. The story should be written in a way that is engaging and descriptive, with a focus on the"
+    },
+    {
+     "i": 59,
+     "prompt": 3,
+     "same_words": 12,
+     "identical": false,
+     "flags": [],
+     "text": " Also, explain the role of a doctor in the community. Additionally, explain the role of a doctor in the community, the importance of a doctor in the community, and the role of a doctor in the community. Also, explain the role"
+    },
+    {
+     "i": 60,
+     "prompt": 4,
+     "same_words": 4,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century, but the first known printing press was invented in China. The Chinese invented the printing press in the 11th century, and the first known printed book was the Diamond Sutra, printed in 8"
+    },
+    {
+     "i": 61,
+     "prompt": 5,
+     "same_words": 2,
+     "identical": false,
+     "flags": [
+      "early:2"
+     ],
+     "text": " plants use sunlight to convert carbon dioxide and water into glucose and oxygen. The process can be summarized as 6CO2 + 6H2O + light \u2192 C6H12O6 + 6O2. The process"
+    },
+    {
+     "i": 62,
+     "prompt": 6,
+     "same_words": 6,
+     "identical": false,
+     "flags": [
+      "script:LATIN"
+     ],
+     "text": " 1. 2. 3.\nA:\n\nA: 1. Enhances cognitive abilities and memory. 2. Improves career opportunities and salary potential. 3. Facilitates better communication and cultural understanding. A:"
+    },
+    {
+     "i": 63,
+     "prompt": 7,
+     "same_words": 3,
+     "identical": false,
+     "flags": [],
+     "text": " Use descriptive language and include specific details about the landscape, weather, and activities you did. Also, mention how the experience made you feel. The letter should be in a friendly, conversational tone. Dear [Friend's Name],\n\nI hope"
+    }
+   ]
+  }
+ ],
+ "ok": false,
+ "references": [
+  " The essay should be around 1000 words. The essay should be written in English, and the tone should be academic. The essay should have a clear structure with an introduction, body paragraphs, and a conclusion. The essay should",
+  " Also, explain the importance of a teacher's role in a student's learning process. Additionally, explain the importance of a teacher's role in a student's social development. Finally, explain the importance of a teacher's role in a student's",
+  " The story should have a happy ending. The story should be written in the style of a fairy tale. The story should be written in the third person. The story should be written in the style of a fairy tale. The story should be",
+  " Also, explain the role of a doctor in the community. (2000 words)\nThe role of a doctor in the community is multifaceted, encompassing not only medical care but also public health advocacy, education, and community",
+  " the 15th century, when the first known printing press was developed in Europe. The printing press was a revolutionary invention that allowed for the mass production of books and other printed materials. This led to a significant increase in the availability of",
+  " plants use the energy from sunlight to convert water and carbon dioxide into glucose and oxygen. The glucose is used for energy and growth, and the oxygen is released as a waste product. The overall chemical equation for photosynthesis is 6CO2",
+  " 1. 2. 3. 1. 2. 3. 1. 2. 3. 1. 2. 3. 1. 2. 3. 1.",
+  " Use descriptive language to convey the beauty and serenity of the landscape, and include a personal reflection on the experience. Make sure to keep the tone warm and conversational, and avoid any markdown formatting. \n\nAlso, write a letter to a"
+ ]
+}

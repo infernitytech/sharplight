@@ -22,25 +22,30 @@ Branches: `main` is the unstable integration branch (`0.X-alpha`; its pushes pub
 prerelease NuGet feed (GitHub Packages; daily `0.X.0-alpha.<height>` on nuget.org, #1061), the verified catalog and the model feed); `release/vX.Y` carries each stable line. The old
 `develop` branch was merged into `main` and retired (#47) — never target it.
 
-## Test policy (#1064)
+One file per issue, never append to shared docs (#1359; the server's `git merge-tree` conflicts on parallel appends): changelog →
+`changelog.d/<issue>.md`, migration breaks → `docs/migration.d/<issue>.md`, benchmarks → `docs/benchmarks/<issue>.md`, new model-support
+sections → `docs/model-support/<issue>.md` (formats: `tools/changelog/assemble.py`; CI runs `tools/changelog/check-shared-docs.py`).
+
+## Test policy (#1064, #1356)
 
 Machine time and GPU slots belong to new work, not to repeated runs. Complete suites run once a night per machine class
-(docs/nightly-tests.md), so a single issue runs only what its change can break.
+(docs/nightly-tests.md), so a single issue runs only what its change can break, and each test runs once per issue.
 
-- **Start with `python3 tools/affected-tests.py`.** It reads the diff against origin/main (working tree included) and prints the build
-  of the affected test projects (never `Sharplight.slnx`, unless a `Directory.*` file changed), the suites with `-class` / `-method`
-  filters, the checks and a time estimate; `--run` runs them. Add the tests you wrote. Docs / CHANGELOG / comment-only changes need no tests.
-- **Worker:** build the affected projects; run the affected tests and the new ones. A whole suite only when a shared layer changed
-  (Core IR `Graph/`, `Runtime/`, `Tensors/`, the shader compiler and lowering in `Sharplight.Shaders`): then Core.Tests + Cpu.Tests whole
-  and the GPU smoke filter, never every provider suite. GPU suites only when GPU code changed, and only on that provider
-  (`SHARPLIGHT_TEST_PROVIDER`). In `complete_work`, list the commands you ran, the commit and the counts (passed / failed / skipped).
-- **Reviewer:** read the diff and the worker's verification. Build, and run only the new or changed tests
-  (`tools/affected-tests.py --head origin/issue-<n>` lists them). Run more only when the evidence is missing, doesn't match the
-  diff or looks wrong. Never repeat a full suite the worker reported green on the same commit.
-- **No follow-up issue just to re-run existing tests on another GPU or machine:** the nightly runs do that. File a hardware issue
-  only for work the nightly can't do: a new reference, a benchmark, or a model the nightly machine doesn't have.
+- **Worker: run what `python3 tools/affected-tests.py` prints, nothing more** (plus the tests you wrote; `--run` runs the plan). It
+  builds the affected test projects (never `Sharplight.slnx` unless a `Directory.*` file changed) and filters suites by `-class` / `-method`.
+  Never a whole GPU suite per issue (Vulkan / Cuda / Metal kernel suites, Families, Vision): the planner filters them to one provider
+  and caps a GPU plan at ~10 min, printing what it left to the nightly runs. Docs / CHANGELOG / comment-only changes need no tests.
+  In `complete_work`, list the commands, the commit, the counts (passed / failed / skipped) and what the planner left to the nightly.
+- **Reviewer: build, then run only tests the worker did not run** — the new tests the worker skipped, or a single test when the worker's
+  evidence is missing, contradicts the diff or was taken on a different commit (`tools/affected-tests.py --head origin/issue-<n>` shows
+  the plan). Re-running the worker's green tests is not review work; reading the diff is.
+- **No "run X on GPU Y" / "re-measure after #N" follow-up issues.** Name the untested hardware or the stale measurement in
+  `complete_work`; the nightly runs or a human decide. A hardware issue only for work the nightly can't do: a new reference, a new
+  benchmark the issue itself asks for, or a model the nightly machine doesn't have.
 - Skipped tests are no evidence: a GPU case without a GPU, or a model case without its assets, skips. Say so instead of
   reporting it green.
+- Benchmarks (#1356, #1359): a new measurement is its own file `docs/benchmarks/<issue>.md` (first line `# #1330: <title> (<hardware>)
+  (<date>)`, subsections `## #1330.1 ...`, a second one `1330-2.md`), linked as `benchmarks/1330.md`; §1-§405 stay in docs/benchmarks.md.
 
 ## Build and test
 
@@ -102,7 +107,7 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
 
 - API breaks are allowed until 1.0 and wanted when they lead to the final API (human decision, 2026-12-02): remove or rename
   instead of keeping legacy overloads, `[Obsolete]` forwarders or compatibility shims. Every break still goes through
-  `tools/api-compat/suppress.sh` plus an old → new entry in docs/migration.md (below). 0.5 is skipped; the API baseline stays 0.3.3.
+  `tools/api-compat/suppress.sh` plus an old → new entry in docs/migration.d/<issue>.md (below). 0.5 is skipped; the API baseline stays 0.3.3.
 - Fixes are generic: no model-name special cases where a structural rule works, and no new module dependencies (a new package
   reference or project reference across layers) without a reason in the issue.
 - Feature toggles (#491): read every `SHARPLIGHT_*` switch through the internal `FeatureToggles.Read` / `ReadBool` / `ReadInt` / `ReadDouble`
@@ -143,7 +148,7 @@ Machine time and GPU slots belong to new work, not to repeated runs. Complete su
 - Public API breaks (#658, docs/releasing.md "API compatibility"): `dotnet pack` compares every package with the last nuget.org version
   (`api/ApiCompat.props`) and fails on an unlisted break, including renamed parameters and added parameters with defaults (binary
   breaks). For an intended break run `tools/api-compat/suppress.sh` (rewrites `api/suppressions/*.xml`) and add old → new to the newest
-  section of docs/migration.md (`tools/api-compat/check.py` must pass); changed defaults / behavior go there by hand.
+  section of docs/migration.md as `docs/migration.d/<issue>.md` (`tools/api-compat/check.py` must pass); changed defaults / behavior go there by hand.
   Until 1.0, prefer the right API over compatibility (#1062, docs/releasing.md "Breaking changes until 1.0"): remove legacy overloads,
   compatibility shims, `[Obsolete]` forwarders, duplicate entry points and old option / JSON names instead of keeping them, but never
   silently (suppression + migration.md entry). Open API work for 0.6: docs/api-review-0.6.md.
@@ -195,4 +200,4 @@ Read the note of every area your change touches before you start:
 | [packages.md](docs/notes/packages.md) | `.slm` packages, compilation artifacts, precompilation, rebuilds |
 
 User-facing docs stay in `docs/` (cuda.md, macos.md, kv-cache.md, model-format.md, native-aot.md, c-api.md, hosting.md, ...);
-measurements go into docs/benchmarks.md, model coverage into docs/model-support.md.
+measurements go into docs/benchmarks/<issue>.md (see "Test policy"), model coverage into docs/model-support.md (new sections: docs/model-support/<issue>.md).

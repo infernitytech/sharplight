@@ -1,7 +1,7 @@
 # Other task models: vision, time series, 3D, retrieval, classification
 
 Agent notes moved from CLAUDE.md (#1065). Vision task models, time-series models, 3D generation, retrieval (ColBERT, rerankers), DeBERTa, text / token classification, GLiNER. Coverage: docs/model-support.md.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - Vision task models (#20, docs/model-support.md section 14): references from `tools/vision-reference.py <dir> <image>` (68a2a82ba96a: venv `~/venvs/internvl`,
   transformers 5.24 + scipy; checkpoints in `~/models/vision`). Fixed-canvas models whose output is sensitive to input noise (Mask2Former: transformers itself

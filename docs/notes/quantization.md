@@ -1,7 +1,7 @@
 # Quantization formats
 
 Agent notes moved from CLAUDE.md (#1065). Codebook formats (AQLM), HF quantized formats decoded at import (HIGGS, VPTQ, EXL2/3, FP-Quant, SpQR, Marlin, AWQ), re-quantizing packages.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - AQLM stays codebook-quantized (#186, benchmarks §243): `WeightInfo.Codebook` (codes / codebooks / scales) next to the dense fallback bytes;
   `GraphBuilder.MatMul` emits `CodebookMatMul` for such weights (CPU `CodebookMatMulOp`, GPU `codebook.slang`: one kernel per tile of 1-8 rows, no branch per row, rows byte-equal to single-row products, #518 §243.4; from 9 rows `codebook_decode` writes the dense f16 weight into arena scratch for the dense GEMMs (`MatMulPlan.GemmOnly`), CPU from 24 rows panels through `MatMulOp`'s `WeightRowDecoder`, #519 §243.5; the panels take the dense path's fused forms, #635 §382: codebook products of one x form `MultiGemmGroup`s (q / k / v; a member's panel lives until the group's GEMM, `MultiGemmGroup.Panels`), gate / up pairs `LowerDualCodebookMatMul`, `PrefillCopyCode` counts them as f16 readers, and on CUDA `PlanCodebookPanelSlots` puts consecutive uses' panels in two alternating slots; 5-8-row panels do not pay. Never round through `f16tof32(f32tof16(v))` in a kernel: RADV drops it, use `cb_round`). Views that change the shape,

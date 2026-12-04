@@ -1776,7 +1776,8 @@ internal sealed partial class GraphLowerer
 
         if (narrowForm)
         {
-            variants.Add(NativeF16DecodeVariant(p.N, p.K, narrow, p.RowCount, bias is not null, rangeScales, columns: NativeF16NarrowColumns));
+            variants.Add(NativeF16DecodeVariant(p.N, p.K, narrow, p.RowCount, bias is not null, rangeScales, columns: NativeF16NarrowColumns,
+                kChunk: NativeF16NarrowKChunk));
         }
 
         KernelArg[] biasArgs = bias is null ? [] : [Pointer(bias)];

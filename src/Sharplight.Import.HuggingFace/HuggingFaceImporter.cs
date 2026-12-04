@@ -68,6 +68,27 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
         return HfArchitectureMappings.Find(config)?.FindCompanions(dir) ?? new Dictionary<string, string>();
     }
 
+    /// <inheritdoc/>
+    /// <remarks>The paired models the checkpoint's architecture mapping finds in its folder (Qwen2.5-Omni's talker and token2wav, #1029).</remarks>
+    public IReadOnlyDictionary<string, string> FindPairedModels(string path)
+    {
+        try
+        {
+            string? dir = ResolveDirectory(path);
+            if (dir is null || !File.Exists(Path.Combine(dir, "config.json")) || IsMistralForm(path, dir))
+            {
+                return new Dictionary<string, string>();
+            }
+
+            using var config = HfConfig.Load(dir);
+            return HfArchitectureMappings.Find(config)?.FindPairedModels(dir) ?? new Dictionary<string, string>();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            return new Dictionary<string, string>();
+        }
+    }
+
     private static string? ResolveDirectory(string path)
     {
         if (Directory.Exists(path))

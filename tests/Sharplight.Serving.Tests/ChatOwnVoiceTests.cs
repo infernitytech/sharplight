@@ -64,6 +64,53 @@ public sealed class ChatOwnVoiceTests
         Assert.Equal("abc", Encoding.UTF8.GetString([.. sink.Tokens.Take(3).Select(t => (byte)t)]));
     }
 
+    /// <summary>
+    /// A sink that wants the prompt (#1029, Qwen2.5-Omni's talker) gets every row from the start of the prompt; through the chat service the prompt gets the
+    /// voice's system prompt (unless the conversation has one), is computed in full and its tokens, positions and media rows come with the answer's rows.
+    /// </summary>
+    [Fact]
+    public async Task Prompt_rows_reach_a_voice_that_reads_the_whole_turn()
+    {
+        var d = new FakeBatchDecoder(1) { HiddenSize = Width };
+        d.Script("ok");
+        using (var e = new InferenceEngine(d, new FakeTokenizer()))
+        {
+            var sink = new RecordingSink { IncludesPrompt = true };
+            await e.Submit(new GenerationRequest { PromptTokens = T.Prompt("hi"), MaxTokens = 100, Sampling = SamplingOptions.Greedy, HiddenStates = sink, BypassPrefixCache = true },
+                TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+            Assert.Equal((FinishReason.Stop, 2), sink.End);
+            Assert.Equal(Enumerable.Range(0, 5).Select(p => (float)p), sink.Positions.Take(5));   // the 3 prompt rows, then "ok"
+            Assert.Equal("ok", Encoding.UTF8.GetString([.. sink.Tokens.Skip(3).Take(2).Select(t => (byte)t)]));
+        }
+
+        var voice = new FakeChatSpeechOutput { IncludesPrompt = true };
+        await using var h = await Create(voice);
+        h.Decoder.Script("Yes.");
+        using var answer = await voice.BeginAnswerAsync(cancellationToken: TestContext.Current.CancellationToken);
+        var request = new ChatRequest { Messages = [new ChatTurn("user", "hi")], Speech = answer, Sampling = SamplingOptions.Greedy };
+        var prompt = h.Model.BuildPrompt(request);
+        Assert.Contains("Speak.", prompt.Text);
+        Assert.DoesNotContain("Speak.", h.Model.BuildPrompt(request with { Messages = [new ChatTurn("system", "Mine."), new ChatTurn("user", "hi")] }).Text);
+        await h.Model.Submit(request, TestContext.Current.CancellationToken).CompleteAsync(TestContext.Current.CancellationToken);
+        await foreach (var _ in answer.ReadAudioAsync(TestContext.Current.CancellationToken))
+        {
+        }
+
+        var rows = Assert.Single(voice.Rows);
+        Assert.Equal(prompt.Tokens.Length, rows.PromptRows);
+        Assert.Equal(prompt.Tokens.ToArray(), rows.Tokens[..rows.PromptRows]);
+        Assert.Equal("Yes.", Encoding.UTF8.GetString([.. rows.Tokens[rows.PromptRows..].Select(t => (byte)t)]));
+        Assert.Equal(Enumerable.Range(0, rows.PromptRows), rows.PromptPositions);
+        Assert.Equal(rows.PromptRows, rows.NextPosition);
+        Assert.Equal(1, rows.PositionAxes);
+        Assert.All(rows.MediaRows, Assert.False);
+        for (int i = 0; i < rows.Tokens.Length; i++)
+        {
+            Assert.Equal(rows.Tokens[i], rows.Hidden[i * Width]);
+            Assert.Equal(i, rows.Hidden[i * Width + 1]);   // the fake decoder's position of the row
+        }
+    }
+
     [Fact]
     public void Engine_refuses_a_sink_on_a_decoder_without_hidden_states()
     {
@@ -82,6 +129,44 @@ public sealed class ChatOwnVoiceTests
         Assert.Contains("<tts>", h.Model.BuildPrompt(request).Text);
         Assert.DoesNotContain("<tts>", h.Model.BuildPrompt(request with { Speech = null }).Text);
         Assert.Throws<EngineException>(() => h.Model.Submit(request with { N = 2 }, TestContext.Current.CancellationToken));
+    }
+
+    /// <summary>
+    /// MiniCPM-o 2.6 (#1162): a voice with its own chat template (the release's <c>default_tts_chat_template</c>) renders the spoken prompt with it instead of the
+    /// model's template; the prompt ends in the speaker and TTS spans and gets no default system prompt.
+    /// </summary>
+    [Fact]
+    public async Task A_voice_with_its_own_template_renders_the_spoken_prompt_with_it()
+    {
+        var voice = new FakeChatSpeechOutput { Template = Architectures.MiniCpmo26ChatSpeech.TtsChatTemplate };
+        await using var h = await Create(voice);
+        using var answer = await voice.BeginAnswerAsync(cancellationToken: TestContext.Current.CancellationToken);
+        var request = new ChatRequest { Messages = [new ChatTurn("user", "hi")], Speech = answer };
+        Assert.Equal("<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n<|spk_bos|><|spk|><|spk_eos|><|tts_bos|>", h.Model.BuildPrompt(request).Text);
+        Assert.DoesNotContain("<|spk|>", h.Model.BuildPrompt(request with { Speech = null }).Text);
+    }
+
+    /// <summary>
+    /// MiniCPM-o 2.6's speaker row is the final hidden state of the prompt's last <c>&lt;|spk|&gt;</c> (<c>_get_last_spk_embeds</c>), and the spoken text the answer
+    /// up to <c>&lt;|tts_eos|&gt;</c> (#1162).
+    /// </summary>
+    [Fact]
+    public void MiniCpmo26_speaks_the_answer_text_with_the_speaker_row_of_the_prompt()
+    {
+        const int Spk = 300;
+        int[] prompt = [1, Spk, 2, Spk, 3];
+        int[] answer = [.. Encoding.UTF8.GetBytes(" Hello there.<|tts_eos|>").Select(b => (int)b)];
+        int[] tokens = [.. prompt, .. answer];
+        var hidden = new float[tokens.Length * Width];
+        for (int i = 0; i < tokens.Length; i++)
+        {
+            hidden[i * Width] = i;
+        }
+
+        var rows = new ChatAnswerRows(tokens, hidden, Width, prompt.Length);
+        Assert.Equal([3f, 0, 0, 0], Architectures.MiniCpmo26ChatSpeech.SpeakerRow(rows, Spk));
+        Assert.Equal("Hello there.", Architectures.MiniCpmo26ChatSpeech.SpokenText(new FakeTokenizer(), rows));
+        Assert.Throws<InvalidOperationException>(() => Architectures.MiniCpmo26ChatSpeech.SpeakerRow(rows with { PromptRows = 1 }, Spk));
     }
 
     [Theory]
@@ -155,6 +240,8 @@ public sealed class ChatOwnVoiceTests
 
     private sealed class RecordingSink : IHiddenStateSink
     {
+        public bool IncludesPrompt { get; init; }
+
         public List<int> Tokens { get; } = [];
 
         public List<float> Positions { get; } = [];

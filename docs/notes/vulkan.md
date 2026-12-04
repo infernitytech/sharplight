@@ -1,7 +1,7 @@
 # Vulkan provider
 
 Agent notes moved from CLAUDE.md (#1065). NVIDIA / RADV driver pitfalls (division accuracy, barriers, vector loads, large tables, memory import), Vulkan GEMM / attention variants, timing warm-up. Lowering shared with CUDA: gpu-common.md.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - NVIDIA Vulkan timings (#629, benchmarks §288): after ~3 s idle (a compile) the GPU is at P3 and the first ~0.2 s of steps run up to 1.7x slower; CUDA is not affected. `--bench` warms up
   for 1 s (`SHARPLIGHT_BENCH_WARMUP_MS`); other tools need enough warm-up. `SHARPLIGHT_BENCH_STEPS=1` prints the GPU time of every decode step.
@@ -72,6 +72,14 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks
   caches too: one clipped tensor load per page; clip coordinates are matrix coordinates and move the slice origin) but is 3.3x (f16) /
   4.0x (q8_0) slower than `fe` on driver 610.57: even without its softmax, the driver's workgroup-scope loads and products cost 2.5x `fe`.
   Re-measure on new NVIDIA drivers before building on workgroup-scope matrices.
+
+- Causal prompt attention on `fe` at long contexts (#1332, docs/benchmarks/1332.md): grids of few waves lose their last one when every block
+  reads nearly the same keys (head size 256: 255 registers + 48.6 KB shared = 2 workgroups per SM; Qwen3.8-27B's 2,048-row pass is 768
+  workgroups on 376 slots of the RTX PRO 6000). `FE_KCHUNK` (`CausalKeyRanges`) splits a block's keys into ranges of ~4,096 from n_past on
+  the device (at most 4; `SHARPLIGHT_ATTN_FE_KCHUNK=0` off), and `combine` with `FE_KCHUNK` merges only the split blocks' rows. Single
+  sequences only: the batch decoder's runs and mixed steps keep one workgroup per block (#1362), so past 4,096 keys a prompt's rows round
+  slightly differently in the session and the batch decoder. Check occupancy with `SHARPLIGHT_VK_PIPELINE_STATS=1` before reading a
+  long-context gap as a kernel-speed gap: llama.cpp's FA (`GGML_VK_PERF_LOGGER=1`) was slower than `fe` at depth 0.
 
 - NVIDIA Vulkan (610.57): after a refused host-memory import the next large `vkAllocateMemory` calls fail although memory is free, until a small one
   succeeds (#488, `MemoryAllocator.ClearRefusedImport`, `HostMemoryImportTests`). File mappings on btrfs are refused on fedora-blackwell, so an

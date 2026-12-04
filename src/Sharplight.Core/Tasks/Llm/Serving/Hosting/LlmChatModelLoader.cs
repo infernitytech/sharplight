@@ -195,13 +195,13 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             {
                 var serviceOptions = owner._chat.Service.Copy();
                 serviceOptions.ModelName = owner.ModelName;
-                var voice = serviceOptions.SpeechOutput is null && speech is not null ? owner.CreateSpeechOutput(speech, lifetime) : null;
+                var voice = serviceOptions.SpeechOutput is null && speech is not null ? owner.CreateSpeechOutput(speech, model, lifetime) : null;
                 serviceOptions.SpeechOutput ??= voice;
                 var service = new ModelService(engine, serviceOptions);
                 _consumed = true;   // the instance owns the model now
                 long head = speculator?.DeviceMemoryBytes ?? 0;
                 return new ChatModelInstance(model, engine, service,
-                    decoders.Sum(d => d.DeviceMemoryBytes) + head + (engine.Images?.DeviceMemoryBytes ?? 0) + (engine.Audio?.DeviceMemoryBytes ?? 0)) { Speech = voice };
+                    decoders.Sum(d => d.DeviceMemoryBytes) + head + (engine.Images?.DeviceMemoryBytes ?? 0) + (engine.Audio?.DeviceMemoryBytes ?? 0)) { Speech = voice as IDisposable };
             }
             catch
             {
@@ -260,28 +260,44 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     }
 
     /// <summary>
-    /// The model's own voice when its speech models lie beside it (<see cref="ModelImporterCatalog.FindPairedModels"/>: MiniCPM-o 4.5's TTS GGUF and token2wav set,
-    /// #1058). They load on the first spoken answer, on the device <see cref="ChatSpeechModels.PickDevice"/> picks then; their memory is part of the
-    /// primary device's requirement (#1187).
+    /// The model's own voice when its speech models lie beside it (<see cref="ModelImporterCatalog.FindPairedModels"/>): MiniCPM-o 4.5's TTS GGUF and token2wav
+    /// set (#1058), or Qwen2.5-Omni's talker and token2wav (#1029, a thinker marked by <see cref="Architectures.Qwen25OmniChatSpeech.Speaks"/>), or MiniCPM-o 2.6's
+    /// TTS folder alone (#1162, a generator without a decoder, for a vocabulary with <c>&lt;|spk|&gt;</c>; else null). They load on the first spoken answer, on
+    /// the device <see cref="ChatSpeechModels.PickDevice"/> picks then; their memory is part of the primary device's requirement (#1187).
     /// </summary>
-    private Architectures.MiniCpmoChatSpeech CreateSpeechOutput(ChatSpeechModels speech, CancellationToken lifetime)
+    private IChatSpeechOutput? CreateSpeechOutput(ChatSpeechModels speech, LlmModel model, CancellationToken lifetime)
     {
-        string generator = speech.Generator, decoder = speech.Decoder;
+        string generator = speech.Generator;
+        if (speech.Decoder is not { } decoder)
+        {
+            if (!Architectures.MiniCpmo26ChatSpeech.Speaks(model.Tokenizer))
+            {
+                return null;
+            }
+
+            load.Log?.Invoke($"Speech output: {generator}, {speech.Footprint} (loaded on the first spoken answer).");
+            return new Architectures.MiniCpmo26ChatSpeech(model.Tokenizer, token => Tasks.TaskModel.Load(loader, generator, PairedLoadOptions(speech), token), lifetime);
+        }
+
         load.Log?.Invoke($"Speech output: {generator} and {decoder}, {speech.Footprint} (loaded on the first spoken answer).");
-        return new Architectures.MiniCpmoChatSpeech(token =>
+        (Tasks.TaskModel, Tasks.TaskModel) Load(CancellationToken token)
         {
             var options = PairedLoadOptions(speech);
-            var tts = Tasks.TaskModel.Load(loader, generator, options, token);
+            var first = Tasks.TaskModel.Load(loader, generator, options, token);
             try
             {
-                return (tts, Tasks.TaskModel.Load(loader, decoder, options, token));
+                return (first, Tasks.TaskModel.Load(loader, decoder, options, token));
             }
             catch
             {
-                tts.Dispose();
+                first.Dispose();
                 throw;
             }
-        }, lifetime, _chat.VoiceLibrary);
+        }
+
+        return Architectures.Qwen25OmniChatSpeech.Speaks(model.Definition)
+            ? new Architectures.Qwen25OmniChatSpeech(model.Definition, Load, lifetime)
+            : new Architectures.MiniCpmoChatSpeech(Load, lifetime, _chat.VoiceLibrary);
     }
 
     private Tasks.TaskLoadOptions PairedLoadOptions(ChatSpeechModels speech) => new()

@@ -78,4 +78,11 @@ internal interface IHfArchitectureMapping
     /// </summary>
     /// <param name="directory">The checkpoint directory.</param>
     public IReadOnlyDictionary<string, string> FindCompanions(string directory) => new Dictionary<string, string>();
+
+    /// <summary>
+    /// The separate models that belong to the checkpoint by role (<see cref="HuggingFaceImporter.FindPairedModels"/>: Qwen2.5-Omni's talker and token2wav, its own
+    /// voice). Default: none.
+    /// </summary>
+    /// <param name="directory">The checkpoint directory.</param>
+    public IReadOnlyDictionary<string, string> FindPairedModels(string directory) => new Dictionary<string, string>();
 }

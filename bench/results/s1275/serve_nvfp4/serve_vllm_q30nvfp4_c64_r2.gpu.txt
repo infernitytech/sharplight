@@ -1,0 +1,5 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 100 %, 62405 MiB, 300.33 W, 2190 MHz, 13365 MHz, 84, P1
+2968, other, 116 MiB
+615404, other
+646121, sharplight-studio, 150 MiB
+706619, VLLM::EngineCore, 59378 MiB

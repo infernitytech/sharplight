@@ -1,0 +1,8 @@
+cur1: GPU min  44.61 ms, profile 44.215 ms per step
+old1: GPU min  46.70 ms, profile 46.824 ms per step
+cur2: GPU min  44.08 ms, profile 44.51 ms per step
+old2: GPU min  46.54 ms, profile 47.084 ms per step
+cur3: GPU min  43.85 ms, profile 44.623 ms per step
+old3: GPU min  46.70 ms, profile 47.161 ms per step
+cur4: GPU min  44.01 ms, profile 44.399 ms per step
+old4: GPU min  46.67 ms, profile 47.086 ms per step

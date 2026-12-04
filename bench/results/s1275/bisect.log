@@ -1,0 +1,6 @@
+b4426bb04 4 sequences of 2048 tokens (8192 tokens of text), steps of 1024 rows: 8188 predictions, mean NLL 2.24265, PPL 9.4182
+a5345cf92 4 sequences of 2048 tokens (8192 tokens of text), steps of 1024 rows: 8188 predictions, mean NLL 2.23528, PPL 9.3491
+80ffa2793 4 sequences of 2048 tokens (8192 tokens of text), steps of 1024 rows: 8188 predictions, mean NLL 2.24265, PPL 9.4182
+26244d75d 4 sequences of 2048 tokens (8192 tokens of text), steps of 1024 rows: 8188 predictions, mean NLL 2.24265, PPL 9.4182
+545d47863 4 sequences of 2048 tokens (8192 tokens of text), steps of 1024 rows: 8188 predictions, mean NLL 2.24265, PPL 9.4182
+bdb50c629 4 sequences of 2048 tokens (8192 tokens of text), steps of 1024 rows: 8188 predictions, mean NLL 2.23528, PPL 9.3491

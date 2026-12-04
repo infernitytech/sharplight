@@ -4,7 +4,8 @@ using Sharplight.Runtime;
 namespace Sharplight.Llm.Serving.Hosting;
 
 /// <summary>
-/// The separate speech models of a chat model's own voice (#1058, #1187: MiniCPM-o 4.5's TTS GGUF and token2wav set beside the text GGUF,
+/// The separate speech models of a chat model's own voice (#1058, #1187: MiniCPM-o 4.5's TTS GGUF and token2wav set beside the text GGUF, or
+/// MiniCPM-o 2.6's TTS folder alone, #1162,
 /// <see cref="ModelImporterCatalog.FindPairedModels"/>), with the device memory they take once loaded: their weights read from the files'
 /// starts (<see cref="IModelImporter.OpenHeader"/>) plus a quarter of that and a fixed margin per model for their activations and state.
 /// </summary>
@@ -16,7 +17,7 @@ internal sealed class ChatSpeechModels
     /// <summary>Fixed activation and state bytes per speech model.</summary>
     private const long ActivationMargin = 256L << 20;
 
-    private ChatSpeechModels(string generator, string decoder, ModelFootprint footprint)
+    private ChatSpeechModels(string generator, string? decoder, ModelFootprint footprint)
     {
         Generator = generator;
         Decoder = decoder;
@@ -26,8 +27,8 @@ internal sealed class ChatSpeechModels
     /// <summary>The speech generator (<see cref="Vision.AuxiliaryRoles.SpeechGenerator"/>: the TTS model).</summary>
     public string Generator { get; }
 
-    /// <summary>The speech decoder (<see cref="Vision.AuxiliaryRoles.SpeechDecoder"/>: token2wav).</summary>
-    public string Decoder { get; }
+    /// <summary>The speech decoder (<see cref="Vision.AuxiliaryRoles.SpeechDecoder"/>: token2wav), or null when the generator makes audio itself (MiniCPM-o 2.6's TTS, #1162).</summary>
+    public string? Decoder { get; }
 
     /// <summary>The device memory of both models once loaded.</summary>
     public ModelFootprint Footprint { get; }
@@ -49,13 +50,15 @@ internal sealed class ChatSpeechModels
         }
 
         var paired = importers.FindPairedModels(path);
-        if (!paired.TryGetValue(Vision.AuxiliaryRoles.SpeechGenerator, out var generator) || !paired.TryGetValue(Vision.AuxiliaryRoles.SpeechDecoder, out var decoder))
+        if (!paired.TryGetValue(Vision.AuxiliaryRoles.SpeechGenerator, out var generator))
         {
             return null;
         }
 
-        long weights = WeightBytes(importers, generator) + WeightBytes(importers, decoder);
-        return new ChatSpeechModels(generator, decoder, new ModelFootprint(weights, 0, (long)(weights * ActivationFactor) + (2 * ActivationMargin)));
+        string? decoder = paired.TryGetValue(Vision.AuxiliaryRoles.SpeechDecoder, out var d) ? d : null;
+        long weights = WeightBytes(importers, generator) + (decoder is null ? 0 : WeightBytes(importers, decoder));
+        int models = decoder is null ? 1 : 2;
+        return new ChatSpeechModels(generator, decoder, new ModelFootprint(weights, 0, (long)(weights * ActivationFactor) + (models * ActivationMargin)));
     }
 
     /// <summary>

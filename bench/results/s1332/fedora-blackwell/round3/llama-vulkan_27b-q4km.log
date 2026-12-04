@@ -1,0 +1,32 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 9 %, 3082 MiB, 192.35 W, 2332 MHz, 14001 MHz, 83, P0
+2968, /usr/bin/kwin_wayland, 116 MiB
+615404, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+loadavg: 1.68 1.90 2.71 2/2856 751144
+[N=16384] # gpu util,memused,power,smclk,memclk,temp,pstate: 9 %, 3082 MiB, 192.35 W, 2332 MHz, 14001 MHz, 83, P0
+[N=16384] # 2968, /usr/bin/kwin_wayland, 116 MiB
+[N=16384] # 615404, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+[N=16384] # loadavg: 1.68 1.90 2.71 4/2858 751155
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+load_backend: loaded Vulkan backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+load_backend: loaded Vulkan backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
+[N=32768] # gpu util,memused,power,smclk,memclk,temp,pstate: 99 %, 3083 MiB, 243.31 W, 2332 MHz, 14001 MHz, 81, P0
+[N=32768] # 2968, /usr/bin/kwin_wayland, 116 MiB
+[N=32768] # 615404, /opt/google/chrome/chrome --type=gpu-process --ozone-platform=wayland --render-node-override=/dev/dri/
+[N=32768] # loadavg: 1.76 1.90 2.67 8/2839 751318
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+load_backend: loaded Vulkan backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
+load_backend: loaded RPC backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-rpc.so
+ggml_vulkan: Found 1 Vulkan devices:
+ggml_vulkan: 0 = NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (NVIDIA) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: NV_coopmat2
+load_backend: loaded Vulkan backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-vulkan.so
+load_backend: loaded CPU backend from ~/llama-ref/b12948/runtime.llama-b12948-vulkan/libggml-cpu-zen4.so
