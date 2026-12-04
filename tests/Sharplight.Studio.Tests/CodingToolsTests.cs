@@ -186,6 +186,51 @@ public sealed class CodingToolsTests : IDisposable
     }
 
     [Fact]
+    public void ContextLength_TellsEachToolTheModelsWindow_AndAnOutputBudget()
+    {
+        var codex = Write(".codex/config.toml", "[profiles.fast]\nmodel = \"m\"\n");
+        var service = Service();
+        var endpoint = s_endpoint with { ContextLength = 40960 };
+
+        service.Connect("claude-code", endpoint);
+        service.Connect("codex", endpoint);
+        service.Connect("opencode", endpoint);
+
+        var env = JsonNode.Parse(File.ReadAllText(Path.Combine(Home, ".claude", "settings.json")))!["env"]!;
+        Assert.Equal("40960", (string?)env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]);
+        Assert.Equal("5120", (string?)env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"]);
+        var text = File.ReadAllText(codex);
+        Assert.Contains("model_context_window = 40960", text, StringComparison.Ordinal);
+        Assert.True(text.IndexOf("model_context_window", StringComparison.Ordinal) < text.IndexOf('[', StringComparison.Ordinal));
+        var limit = JsonNode.Parse(File.ReadAllText(Path.Combine(Home, ".config", "opencode", "opencode.json")))!["provider"]!["sharplight-studio"]!["models"]!["qwen3-8b"]!["limit"]!;
+        Assert.Equal(40960, (int)limit["context"]!);
+        Assert.Equal(5120, (int)limit["output"]!);
+
+        service.ResetAll();
+
+        Assert.Equal("[profiles.fast]\nmodel = \"m\"\n", File.ReadAllText(codex));
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(32768, 4096)]
+    [InlineData(131072, 16384)]
+    [InlineData(1048576, 32000)]
+    public void MaxOutputTokens_IsAnEighthOfTheContext_Bounded(int context, int expected)
+        => Assert.Equal(expected, (s_endpoint with { ContextLength = context }).MaxOutputTokens);
+
+    [Fact]
+    public void WithoutAContextLength_NoWindowKeysAreWritten()
+    {
+        var service = Service();
+        service.Connect("claude-code", s_endpoint);
+        service.Connect("codex", s_endpoint);
+
+        Assert.Null(JsonNode.Parse(File.ReadAllText(Path.Combine(Home, ".claude", "settings.json")))!["env"]!["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]);
+        Assert.DoesNotContain("model_context_window", File.ReadAllText(Path.Combine(Home, ".codex", "config.toml")), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void OpenCode_AddsAProviderAndTheModel()
     {
         var path = Write(".config/opencode/opencode.json", """{"$schema":"https://opencode.ai/config.json","provider":{"mine":{"name":"Mine"}}}""");

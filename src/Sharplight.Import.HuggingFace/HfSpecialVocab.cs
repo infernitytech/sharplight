@@ -55,6 +55,7 @@ internal sealed class HfSpecialVocab
         vocab.ReadConfigJsonIds(config);
         vocab.WriteTo(md);
         AddStripIds(md, addedTokens);
+        HfGenerationConfig.AddSampling(md, dir);
         // TODO: normalizer flags (NFC/lowercase/strip_accents), clean_up_tokenization_spaces and metaspace prepend scheme
         // are not part of the canonical vocabulary yet, so they are not emitted.
     }

@@ -1264,6 +1264,21 @@ internal sealed partial class GraphLowerer
     private bool FastMatrixProducts => _opt.Compile.MatrixPrecision == MatrixPrecision.Fast && !HalfActivations;
 
     /// <summary>
+    /// True when reduced precision with f16 activations (<see cref="HalfActivations"/>) runs f32-weight matmuls on the split-f16
+    /// GEMM's single scaled product, the form of <see cref="FastMatrixProducts"/> (#905): on devices with f16 matrix products, where
+    /// gemm_cm2 over f32 weights converted on load ran at a third of its speed (convnext-tiny b1 [384→1536] 28.7 vs 11.3 µs, RTX 4090)
+    /// and lost its epilogue fusion. The products are those of fast precision; reduced precision allows at least that loss.
+    /// <c>SHARPLIGHT_GEMM_REDUCED_SCALED=0</c> off.
+    /// </summary>
+    private bool ReducedScaledProducts => HalfActivations && DiagnosticSwitches.GemmReducedScaled && _opt.Has(DeviceFeatures.MatrixF16);
+
+    /// <summary>
+    /// True when the split-f16 GEMM of f32 weights takes one scaled f16 product (<c>SPLIT_PARTS</c> 1, the weights' hi parts only):
+    /// <see cref="FastMatrixProducts"/> or <see cref="ReducedScaledProducts"/>.
+    /// </summary>
+    private bool ScaledMatrixProducts => FastMatrixProducts || ReducedScaledProducts;
+
+    /// <summary>
     /// True when products on weights of <paramref name="type"/> (f16 / bf16) keep f32-accurate activations
     /// (<see cref="MatrixPrecision.Full"/>): they run the split-f16 GEMM on split activations or the f32 kernels, never a kernel reading a
     /// plain f16 copy of x. Reduced precision, where allowed, takes precedence.
@@ -1323,8 +1338,8 @@ internal sealed partial class GraphLowerer
 
         byte[] Source() => taps > 1 ? TapMajor(Original(), rows, k / taps, taps) : Original();
 
-        // Fast matrix precision: the hi parts only (one product per multiply-add).
-        bool hiOnly = FastMatrixProducts;
+        // Fast matrix precision (and reduced precision's matmuls): the hi parts only (one product per multiply-add).
+        bool hiOnly = ScaledMatrixProducts;
         long halves = hiOnly ? 1 : 2;
         (WeightInfo Parts, WeightInfo Scales) Create()
             => (Transient(weight.Name + (hiOnly ? ":scaled-f16" : ":split-f16") + (taps > 1 ? ":tap-major" : ""), DataType.F16, new Shape(rows, halves * k), () => SplitScaleTable.Split(Source(), rows, k, hiOnly)),
@@ -1376,8 +1391,15 @@ internal sealed partial class GraphLowerer
         var macros = AlignMatMulLoads(Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", OutputRowStride(n, y, N)),
             ("ROW_BYTES", w.Type.ByteSize(K) + "ull")), w.Type);
 
+        long rowsBound = (x.Symbol is null ? x.Shape[0] : _opt.Compile.Bound(x.Symbol)) * rowsPerLead;
         bool coop = CoopUsable(n, w.Type, K);
-        if (coop && w.Type == DataType.F32 && SmallCoopGrid(N, K, (x.Symbol is null ? x.Shape[0] : _opt.Compile.Bound(x.Symbol)) * rowsPerLead))
+        // f32 weights under reduced precision: the scaled single-product split form below where it applies (#905).
+        bool reducedScaled = coop && w.Type == DataType.F32 && SplitHalfGemmUsable(n, w.Type, K);
+        if (reducedScaled)
+        {
+            coop = false;
+        }
+        else if (coop && w.Type == DataType.F32 && SmallCoopGrid(N, K, rowsBound))
         {
             // f32 weights under reduced precision: a tensor-core grid that cannot fill the device (a few hundred rows, short K,
             // so no split either) is slower than the f32 SIMT GEMM, which tiles finer and splits K further.
@@ -1386,19 +1408,24 @@ internal sealed partial class GraphLowerer
 
         // f32 weights under strict precision: the split-f16 tensor-core GEMM when allowed (CompileOptions.SplitHalfMatMul), on
         // grids large enough for tensor cores to beat the f32 SIMT GEMM.
-        long rowsBound = (x.Symbol is null ? x.Shape[0] : _opt.Compile.Bound(x.Symbol)) * rowsPerLead;
         (TensorRef Parts, TensorRef Scales)? splitWeights = null;
         bool splitActivations = false;
         // The single-product form of fast matrix precision beats the SIMT GEMM on small grids too (convnext-tiny b1 1.17 -> 0.97 ms,
         // bert-base b8 2.39 -> 2.27 ms of GPU time).
         bool tensorOpsSplit = !coop && SplitHalfTensorOps && SplitHalfGemmUsable(n, w.Type, K) && rowsBound > MatvecMaxRows;
-        if (tensorOpsSplit || (!coop && SplitHalfGemmUsable(n, w.Type, K) && (FastMatrixProducts || !SmallCoopGrid(N, K, rowsBound, splitHalf: true, SplitHalfFrag8))))
+        if (tensorOpsSplit || (!coop && SplitHalfGemmUsable(n, w.Type, K) && (ScaledMatrixProducts || !SmallCoopGrid(N, K, rowsBound, splitHalf: true, SplitHalfFrag8))))
         {
             splitActivations = F32AccurateHalfWeights(n, w.Type);
             splitWeights = splitActivations ? null : SplitWeights(n.Inputs[1], w);
         }
 
         bool splitHalf = splitActivations || splitWeights is not null;
+        if (reducedScaled && !splitHalf)
+        {
+            // Weights the host cannot split (not a graph constant): gemm_cm2 on f32 weights as before.
+            coop = !SmallCoopGrid(N, K, rowsBound);
+        }
+
         if (splitHalf)
         {
             coop = true;
@@ -1408,7 +1435,7 @@ internal sealed partial class GraphLowerer
                 macros["SPLIT_W16"] = "1";
             }
 
-            if (FastMatrixProducts)
+            if (ScaledMatrixProducts)
             {
                 macros["SPLIT_PARTS"] = "1";
             }
@@ -1438,7 +1465,7 @@ internal sealed partial class GraphLowerer
                 ? rows =>
                 {
                     int tileRows = Gemm2TileRowsFor(rows, splitHalf ? N : 0, splitHalf && SplitHalfFrag8);
-                    bool wideK = (!splitHalf || FastMatrixProducts || (splitActivations && tileRows < Gemm2TileRows && !SplitHalfFrag8))
+                    bool wideK = (!splitHalf || ScaledMatrixProducts || (splitActivations && tileRows < Gemm2TileRows && !SplitHalfFrag8))
                                  && DiagnosticSwitches.GemmBlockK == 64 && K % 64 == 0;
                     long wave = !splitHalf && Gemm2PartTile(rows, tileRows) && Gemm2SkipTile(tileRows, macros) ? PartTileWaveFactor * GemmWaveTiles : GemmWaveTiles;
                     return NativeKQuantPlanSplit(w.Type, N, K, rows, splitHalf,
@@ -1481,12 +1508,14 @@ internal sealed partial class GraphLowerer
     /// True when matmul <paramref name="n"/> with f32 weights (or f16 / bf16 weights that keep f32-accurate activations,
     /// <see cref="F32AccurateHalfWeights"/>: <see cref="MatrixPrecision.Full"/> or a node marked
     /// <see cref="StandardOps.F32ActivationsAttribute"/>; they are not split) may run on the split-f16 tensor-core GEMM (gemm_cm2 with GEMM_SPLIT):
-    /// allowed by <see cref="CompileOptions.SplitHalfMatMul"/> (the default), not needed because reduced precision is allowed, on
+    /// allowed by <see cref="CompileOptions.SplitHalfMatMul"/> (the default; under reduced precision with f16 activations only f32 weights
+    /// with <see cref="ReducedScaledProducts"/>, whatever that option says), on
     /// devices with f16 matrix products and 32-wide subgroups, K in 32-value blocks; <c>SHARPLIGHT_GEMM_SPLIT_F16=0</c> disables
     /// it. f32 weights must also be graph constants (<see cref="SplitWeights"/>).
     /// </summary>
     private bool SplitHalfGemmUsable(Node n, DataType type, long k)
-        => (type == DataType.F32 || F32AccurateHalfWeights(n, type)) && _opt.Compile.SplitHalfMatMul && !HalfActivations && DiagnosticSwitches.GemmSplitHalf
+        => (type == DataType.F32 || F32AccurateHalfWeights(n, type))
+           && (HalfActivations ? type == DataType.F32 && ReducedScaledProducts : _opt.Compile.SplitHalfMatMul) && DiagnosticSwitches.GemmSplitHalf
            && DiagnosticSwitches.Gemm2 && (SplitHalfGemmDevice || SplitHalfTensorOps) && _opt.Has(DeviceFeatures.Float16) && _opt.SubgroupSize == 32
            && k % 32 == 0 && n.Op.Name == "MatMul";
 

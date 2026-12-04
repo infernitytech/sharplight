@@ -393,7 +393,9 @@ internal static class ResponsesApi
         var req = ParseRequest(b, ctx, http);
         bool stream = b.Bool("stream") ?? false;
         using var lease = await ctx.AcquireAsync(http, b.Str("model"));   // held until the response is complete
-        var run = SharplightServerContext.ChatOf(lease).Submit(req, http.RequestAborted);
+        var service = SharplightServerContext.ChatOf(lease);
+        req = req with { Sampling = OpenAiApi.ParseSampling(b, ctx.DefaultSampling(http, service)) };   // the fields the request leaves out from the model's recommended sampling
+        var run = service.Submit(ctx.Submit(req), http.RequestAborted);
         string id = "resp_" + Guid.NewGuid().ToString("N");
         long createdAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         string model = SharplightServerContext.ResponseName(http, lease);

@@ -24,8 +24,18 @@ public sealed class SharplightServerOptions
     public int MaxChoices { get; set; } = 8;
     /// <summary>Total time budget per request (queue + generation); null = none.</summary>
     public TimeSpan? RequestTimeout { get; set; }
-    /// <summary>Applied when a request leaves a sampling parameter out.</summary>
-    public SamplingOptions DefaultSampling { get; set; } = new();
+    /// <summary>
+    /// Applied when a request leaves a sampling parameter out, for every model. Null (default): each model's recommended sampling
+    /// (<see cref="Llm.Serving.Chat.ModelService.RecommendedSampling"/>: <c>generation_config.json</c>, GGUF <c>general.sampling.*</c>), its missing
+    /// fields from <see cref="SamplingDefaults.Fallback"/> (llama.cpp's top-k 40, top-p 0.95, min-p 0.05, temperature 0.8). A request context's
+    /// <see cref="SharplightRequestDefaults.Sampling"/> wins over both.
+    /// </summary>
+    public SamplingOptions? DefaultSampling { get; set; }
+    /// <summary>
+    /// Fields that replace the defaults above (<see cref="DefaultSampling"/>, else the model's recommended sampling) for requests that leave them out,
+    /// e.g. <c>sharplight serve --temp</c>; null = none. Not applied over a request context's <see cref="SharplightRequestDefaults.Sampling"/>.
+    /// </summary>
+    public SamplingDefaults? SamplingOverrides { get; set; }
     /// <summary>
     /// Default of the requests' <c>response_format_hint</c>: false leaves the JSON instruction of <c>response_format</c> /
     /// <c>output_format</c> out of the system prompt (the grammar still enforces the format); null = each model's

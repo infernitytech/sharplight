@@ -35,6 +35,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   are written into their channel ranges. A staging launch (`conv_cl_stage`) per conv cost reduced precision ~20 % on NVIDIA Vulkan. A new
   producer kernel of such inputs takes the `YS` macros (conv_epilogue.slang / conv_ys.slang); `SHARPLIGHT_CONV_CL_SHARED=0` /
   `SHARPLIGHT_CONV_CL_SCALED_SHARED=0` stage per conv for A/B.
+- conv_cl tiles (#906, benchmarks/906.md): the plain form shrinks its tile while the grid stays under `TargetWorkgroups` (64 → 32
+  pixels, then 2 → 1 subgroup rows) and takes 32-value K steps below a quarter of it, so K splits (the 64-value steps need K >= 512
+  to split at all). The scaled form keeps its own rule (FragN / WarpsM whole). `SHARPLIGHT_CONV_CL_TILE` overrides both for sweeps
+  (`bench/results/s906/sweep.sh` prints per-launch times side by side); `SHARPLIGHT_CONV_CL_SMALL_TILES=0` restores the old tiles.
 
 - 16-bit recurrent states (`AdapterOptions.RecurrentStateType`, `MatrixPrecision.Reduced` (`--matrix-precision reduced`) → bf16): `GatedDeltaRule`, `SelectiveScan` and
   `Wkv6/7` keep f32 math and round the state after every token (`state16.slang` on the GPU, `RecurrentState16` on the CPU; the
@@ -169,6 +173,10 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   gemm_cm2 verifies that order once per workgroup through the A tile (`ACC_PROBE`) and stores NaN where it differs.
   Fast precision (#835, §330) does the same with block-scaled hi parts (`ActivationCode.ScaledF16Blocks`, `Y_SPLIT_PARTS 1`; the reader sums
   each 32-value block from zero and multiplies it by the block scales, `XB_ACC_ADD`); `SHARPLIGHT_GEMM_SCALED_COPY=0` off for fast only.
+  Reduced precision (f16 activations) takes the same single-product form for constant f32 weights on `MatrixF16` devices (#905,
+  benchmarks/905.md; `ReducedScaledProducts` / `ScaledMatrixProducts`, `SHARPLIGHT_GEMM_REDUCED_SCALED=0` off). Before, it ran gemm_cm2 on f32
+  weights converted on load: 3x slower per launch, with a `to_f16_ranged` and `f16_range_unscale` pass and no epilogue fusion. Matmul
+  rules that ask "fast?" for the split form must ask `ScaledMatrixProducts`; conv / attention rules keep `FastMatrixProducts`.
 
 - GPU concatenation slices (#424, benchmarks §226): 2-D conv outputs may be batch-strided slices of a channel concatenation, so every
   conv store kernel adds `n * Y_GAP` (conv_epilogue.slang) to its y index while residual / split-K workspace indices stay dense; a new

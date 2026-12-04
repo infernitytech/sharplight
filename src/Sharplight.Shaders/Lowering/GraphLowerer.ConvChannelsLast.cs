@@ -217,12 +217,35 @@ internal sealed partial class GraphLowerer
         }
 
         int warpsM = outputsPerGroup >= 2 * ConvMatrixWarpRows ? 2 : 1;
+        long Tiles(int tileWarpsM, int fragN) => (columns + fragN * 32 - 1) / (fragN * 32)
+            * ((outputsPerGroup + tileWarpsM * ConvMatrixWarpRows - 1) / (tileWarpsM * ConvMatrixWarpRows)) * groups;
         // 128-pixel tiles, or 64 when those would not fill the device (small maps at batch 1).
-        long wideTiles = (columns + 127) / 128 * ((outputsPerGroup + warpsM * ConvMatrixWarpRows - 1) / (warpsM * ConvMatrixWarpRows)) * groups;
-        var form = new ConvChannelsLastForm(type, warpsM, 2, wideTiles < TargetWorkgroups ? 2 : 4, ConvChannelsLastTileK, scaled);
+        var form = new ConvChannelsLastForm(type, warpsM, 2, Tiles(warpsM, 4) < TargetWorkgroups ? 2 : 4, ConvChannelsLastTileK, scaled);
         if (scaled)
         {
             form = form with { TileK = ConvChannelsLastScaledTileK(form, channelsPerGroup * w.Shape[2].Fixed * w.Shape[3].Fixed) };
+        }
+        else if (DiagnosticSwitches.ConvChannelsLastSmallTiles)
+        {
+            // Plain form, grids that still would not fill the device (#906): 32-pixel tiles of one subgroup row, and where fewer than
+            // a quarter of the target remain, 32-value K steps (double-buffered), which split K at a quarter of the 64-value steps' K
+            // (ChooseConvMatrixSplit wants 4 steps per part) and pad short reductions less. mobilenetv2 / yolov10n / resnet50 at
+            // batch 1 on the RTX 4090 (Vulkan): 22-30 % faster; the 32-value steps cost resnet50 at batch 8 4 % on its 208-tile
+            // 7x7 maps (benchmarks/906.md).
+            if (Tiles(form.WarpsM, form.FragN) < TargetWorkgroups)
+            {
+                form = form with { FragN = 1 };
+            }
+
+            if (Tiles(form.WarpsM, form.FragN) < TargetWorkgroups)
+            {
+                form = form with { WarpsM = 1 };
+            }
+
+            if (Tiles(form.WarpsM, form.FragN) < TargetWorkgroups / 4)
+            {
+                form = form with { TileK = 32 };
+            }
         }
 
         if (DiagnosticSwitches.ConvChannelsLastTile is [int tileWarpsM, int tileWarpsN, int tileFragN, ..] tile)

@@ -13,6 +13,8 @@ public sealed class ConvChannelsLastCodeTests
 {
     [Theory]
     [InlineData(false, 1, 2, 4, 32)]
+    [InlineData(false, 1, 2, 1, 32)]   // the plain form's small-grid tile (#906)
+    [InlineData(false, 1, 2, 1, 64)]
     [InlineData(true, 1, 2, 4, 32)]   // four blocks per subgroup
     [InlineData(true, 2, 2, 2, 32)]   // one block per subgroup
     [InlineData(true, 1, 2, 2, 64)]   // the Vulkan default K step (CL_SINGLE)

@@ -136,6 +136,25 @@ public sealed class PagedAttentionTests
     }
 
     /// <summary>
+    /// Decode rows of a GQA group of 7 heads (Qwen2.5's 14 / 2 at head size 64, here one KV head) over ~1,000-key contexts: on Metal launches of up
+    /// to 16 rows take the decode attention's few-row form (one head per workgroup, 128-key ranges), larger ones the whole group with
+    /// 512-key ranges (#1005); 18 rows (the full form, two ranges per row), 12 and 1 (the few-row form, several ranges per row).
+    /// </summary>
+    [Theory]
+    [InlineData("f16")]
+    [InlineData("q8_0")]
+    public void SevenHeadGroupDecode(string cacheType)
+    {
+        const int slots = 18;
+        var prompt = Enumerable.Range(0, slots).Select(s => (s, 500 + s % 3 * 20)).ToArray();
+        var decode = Enumerable.Range(0, slots).Select(s => (s, 1)).ToArray();
+        var twelve = Enumerable.Range(0, 12).Select(s => (s, 1)).ToArray();
+        var one = new[] { (slots - 1, 1) };
+        var script = new List<(int Slot, int Tokens)[]> { prompt, prompt, decode, twelve, one, decode };
+        Check(cacheType, 64, 64, 7, 1, slots, 1152, slots * 1152 / BlockSize, script, resetStep: -1, maxTokens: slots * 540);
+    }
+
+    /// <summary>
     /// Prompt runs of several sequences against long caches (#1362): from n_past 4,096 on, <c>fe</c>'s causal blocks of each run split
     /// their keys into ranges of about 4,096 (FE_KCHUNK, grid z = runs x ranges), merged by the combine, which finds each row's block in
     /// the runs table and skips the rows of one-range blocks; runs of different lengths and contexts in one step (slot 0 up to 3 ranges,

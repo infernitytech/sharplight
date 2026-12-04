@@ -1,5 +1,6 @@
 using Sharplight.Samples.Hub;
 using Sharplight.Samples;
+using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 
 namespace Sharplight.Cli;
@@ -28,7 +29,7 @@ namespace Sharplight.Cli;
 /// <param name="SpeculationMaxBatch">Speculate only while at most this many sequences decode.</param>
 /// <param name="MmprojPath">Default vision projector.</param>
 /// <param name="ChatTemplatePath">Chat template file replacing the models' own.</param>
-/// <param name="DefaultTemperature">Temperature for requests that give none.</param>
+/// <param name="SamplingOverrides">Sampling for requests that leave fields out, over each model's recommended sampling (<c>--temp</c>, <c>--top-k</c>, <c>--top-p</c>, <c>--min-p</c>; unset fields: the model's, else llama.cpp's defaults).</param>
 /// <param name="VramReserveBytes">Device memory kept free; null defers to the config file, then the built-in default.</param>
 /// <param name="VramBudgetBytes">Total device memory cap; null defers to the config file.</param>
 /// <param name="MaxLoadedModels">Resident model limit; null defers to the config file.</param>
@@ -67,7 +68,7 @@ internal sealed record ServeSettings(
     int SpeculationMaxBatch,
     string? MmprojPath,
     string? ChatTemplatePath,
-    float DefaultTemperature,
+    SamplingDefaults SamplingOverrides,
     long? VramReserveBytes,
     long? VramBudgetBytes,
     int? MaxLoadedModels,

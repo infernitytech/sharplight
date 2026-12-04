@@ -1050,6 +1050,14 @@ internal static class DiagnosticSwitches
     public static bool GemmSplitHalf { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_F16");
 
     /// <summary>
+    /// True (default) when f32-weight matmuls under reduced precision with f16 activations take the split-f16 GEMM's single scaled
+    /// product (fast matrix precision's form: host-scaled f16 weights, row-scaled f16 activations, fused epilogues; #905) on devices
+    /// with f16 matrix products; <c>SHARPLIGHT_GEMM_REDUCED_SCALED=0</c> keeps them on gemm_cm2 over f32 weights converted on load
+    /// (the f32 SIMT GEMM on grids under 96 workgroups).
+    /// </summary>
+    public static bool GemmReducedScaled { get; } = IsNotZero("SHARPLIGHT_GEMM_REDUCED_SCALED");
+
+    /// <summary>
     /// Which f32 matmuls take the split-f16 GEMM on 8x8 fragments (gemm_cm2 <c>GEMM_FRAG8</c>, devices with only small subgroup matrices:
     /// Apple GPUs; #263). Unset: fast matrix precision only (its one product per multiply-add beats the f32 SIMT GEMM, 1.2-1.4x on the
     /// M6); strict precision's three products and full precision's two run at 0.5-0.75x the SIMT GEMM there, so they stay on it (on GPUs
@@ -1111,6 +1119,18 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH</c>: largest merged width (heads per workgroup x DV) of the fused decode combine, or null for the default.</summary>
     public static long? AttentionDecodeFusedWidth { get; } = ReadLong("SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_DECODE_HPW=n</c>: most query heads of a GQA group that one workgroup of the split-K decode attention takes
+    /// (<c>HPW</c>; the largest divisor of the group size up to n), or null for the default (8).
+    /// </summary>
+    public static int? AttentionDecodeHeadsPerGroup { get; } = ReadInt("SHARPLIGHT_ATTN_DECODE_HPW");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_DECODE_FEW=0</c>: no few-row form of the split-K decode attention on Metal (fewer query heads per workgroup for
+    /// launches of up to 16 rows where a GQA group has more than 4 heads; #1005).
+    /// </summary>
+    public static bool AttentionDecodeFewRows { get; } = IsNotZero("SHARPLIGHT_ATTN_DECODE_FEW");
 
     /// <summary>Split-K decode tuning: target workgroups, minimum keys per split, maximum splits, [rows per lane group and batch].</summary>
     public static int[] AttentionDecodeConfig { get; } = (Read("SHARPLIGHT_ATTN_DECODE_CFG") ?? "1024,128,64").Split(',').Select(int.Parse).ToArray();
@@ -1817,6 +1837,12 @@ internal static class DiagnosticSwitches
     /// 16-pixel fragments per subgroup, K per step: 32 double-buffered or 64 single-buffered); unset, the lowering chooses.
     /// </summary>
     public static int[]? ConvChannelsLastTile { get; } = Read("SHARPLIGHT_CONV_CL_TILE")?.Split(',').Select(v => int.Parse(v, CultureInfo.InvariantCulture)).ToArray();
+
+    /// <summary>
+    /// Small tiles for plain conv_cl grids that would not fill the device (#906): <c>SHARPLIGHT_CONV_CL_SMALL_TILES=0</c> keeps the
+    /// 64-pixel tiles and the target's K step there (as before).
+    /// </summary>
+    public static bool ConvChannelsLastSmallTiles { get; } = IsNotZero("SHARPLIGHT_CONV_CL_SMALL_TILES");
 
     /// <summary>
     /// K per step of conv_cl's scaled form: <c>SHARPLIGHT_CONV_CL_SCALED_TBK=32|64</c> (32 double-buffered or 64 single-buffered); unset,

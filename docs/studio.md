@@ -529,6 +529,9 @@ Anthropic endpoints switched on or off separately.
   every model in *Served models* shows its own endpoints; the other kinds (vision, video, audio) are marked as not served over HTTP.
   A model of another kind than the endpoint's is refused with its name, an unknown or switched-off one is a 404.
 - Turning a model off hides it from the API immediately.
+- Requests that send no sampling fields (Claude Code, Codex CLI, OpenCode) get the model's recommended sampling (`generation_config.json`,
+  GGUF `general.sampling.*`), else llama.cpp's defaults (temperature 0.8, top-k 40, top-p 0.95, min-p 0.05), never the whole
+  vocabulary (#1407, docs/hosting.md "Sampling of requests that give none"). The chat page's own sampling settings do not apply to the API.
 - With *Load library models on demand*, a request for a library model that is not resident loads it first. Idle models are
   unloaded after the configured time, and the least recently used one is evicted when memory runs out (pinned models excepted).
 - The page shows a ready-to-paste `curl` request and a log of the requests.
@@ -602,9 +605,15 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
 
   | Tool | File edited | What is set |
   |---|---|---|
-  | Claude Code | `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR`) | `env`: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` (the server's key, or a placeholder), `ANTHROPIC_MODEL` and the opus / sonnet / haiku / small-fast / subagent model variables; an `ANTHROPIC_API_KEY` there is removed while connected |
-  | Codex CLI | `~/.codex/config.toml` (`$CODEX_HOME`) | `model`, `model_provider = "sharplight-studio"` and `[model_providers.sharplight-studio]` (`base_url` …`/v1`, `wire_api = "responses"` (the Responses API, `/v1/responses`), an `Authorization` header when the server has a key) |
-  | OpenCode | `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME`) | `model = "sharplight-studio/<id>"` and `provider.sharplight-studio` (`@ai-sdk/openai-compatible`) |
+  | Claude Code | `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR`) | `env`: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` (the server's key, or a placeholder), `ANTHROPIC_MODEL` and the opus / sonnet / haiku / small-fast / subagent model variables, `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (the model's context) and `CLAUDE_CODE_MAX_OUTPUT_TOKENS`; an `ANTHROPIC_API_KEY` there is removed while connected |
+  | Codex CLI | `~/.codex/config.toml` (`$CODEX_HOME`) | `model`, `model_provider = "sharplight-studio"`, `model_context_window` (the model's context) and `[model_providers.sharplight-studio]` (`base_url` …`/v1`, `wire_api = "responses"` (the Responses API, `/v1/responses`), an `Authorization` header when the server has a key) |
+  | OpenCode | `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME`) | `model = "sharplight-studio/<id>"` and `provider.sharplight-studio` (`@ai-sdk/openai-compatible`, the model with `limit.context` / `limit.output`) |
+
+  The tools assume a cloud model's window for a model they do not know (Claude Code: 1M tokens) and would never compact before the
+  server's limit, so they are told the context the model is loaded with, and an output budget of an eighth of it (4,096 to 32,000 tokens;
+  their default of 32,000 would fill a 32k context). Verified end to end (#1006, Claude Code 2.1, Codex CLI 0.174, OpenCode 1.19, Qwen3-4B
+  on Metal): tool calls round-trip over streaming `/v1/messages` (Claude Code's `anthropic-beta` headers and `?beta=true` are ignored),
+  `/v1/responses` (Codex) and `/v1/chat/completions` (OpenCode).
 
   Only those keys are touched; everything else in the files stays (TOML is edited line by line; JSON files with comments are refused).
   The values found before the first connection are recorded in `coding-tools.json` in Studio's data folder before a file is changed, and
