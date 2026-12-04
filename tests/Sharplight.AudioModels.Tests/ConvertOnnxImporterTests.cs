@@ -23,7 +23,7 @@ public class ConvertOnnxImporterTests
             var output = new StringWriter();
             using var runtime = new SampleRuntime();
             new ConvertRunner(runtime, output).Run(new ConvertSettings(source, package, Optimize: true, KvCacheType: null, ContextLength: 0,
-                MmprojPath: null, InputShapes: new Dictionary<string, long[]>(), KeepArtifacts: true));
+                MmprojPath: null, InputShapes: new Dictionary<string, long[]>(), KeepArtifacts: true, PairedModels: false));
 
             Assert.True(File.Exists(package), output.ToString());
             Assert.Contains("from silero-vad", output.ToString(), StringComparison.Ordinal);
@@ -43,7 +43,7 @@ public class ConvertOnnxImporterTests
             using var runtime = new SampleRuntime();
             var error = Assert.Throws<SampleException>(() => new ConvertRunner(runtime, TextWriter.Null).Run(new ConvertSettings(directory,
                 Path.Combine(directory, "out.slm"), Optimize: true, KvCacheType: null, ContextLength: 0, MmprojPath: null,
-                InputShapes: new Dictionary<string, long[]> { ["x"] = [-1, 3] }, KeepArtifacts: true)));
+                InputShapes: new Dictionary<string, long[]> { ["x"] = [-1, 3] }, KeepArtifacts: true, PairedModels: false)));
             Assert.Contains("--shape", error.Message, StringComparison.Ordinal);
         }
         finally
