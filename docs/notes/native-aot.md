@@ -68,7 +68,12 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   `GLIBC_MAX` is 2.34 (Slang's floor; without the sysroot ubuntu-24.04 needs 2.38 for `fmod` / `fmodf`, #696). First run (#706): both Linux packages `GLIBC_2.34`; the `floor` job runs the linux-x64 package's smoke test in `almalinux:9` / `ubuntu:22.04` containers; the ubuntu-24.04-arm image needs `libvulkan1` installed for lavapipe. First CI run (#696): Windows'
   import library comes from `bin/.../native/` via the csproj's `PublishImportLibrary` (Slang's `libslang-glslang` is no longer published, #1112);
   passing package steps put their report into the `aot-step` notice;
-  samples in `samples/c-api` (C, Rust without crates). ABI 2 (#1090, 0.6): names `sharplight_<object>_<verb>` / `_get_<what>`, booleans as
+  samples in `samples/c-api` (C, Rust without crates). CUDA (#1120): `NativeCuda` in the csproj (linux-x64 / win-x64, or a RID-less x64
+  build) references Sharplight.Cuda + Sharplight.Cuda.Runtime (`CudaTargetRid=$(RuntimeIdentifier)`, else CI without a driver fetches
+  nothing) and defines `NATIVE_CUDA`; `cuda` sits after `vulkan` in `s_providers`, NVRTC is taken from next to the library
+  (`NativeLibraries.CudaRuntimeDirectory` → `CudaProviderOptions.RuntimeDirectory`, unless `SHARPLIGHT_CUDA_RUNTIME_DIR`); package.sh lists
+  NVRTC + the six fp headers and copies NVIDIA's license from `src/Sharplight.Cuda.Runtime/obj/cuda-redist/*/<rid>/`; the NuGet package excludes
+  them (size limit). Checked with `SHARPLIGHT_SMOKE_DEVICES="cuda cpu"` from the package on an RTX 4090. ABI 2 (#1090, 0.6): names `sharplight_<object>_<verb>` / `_get_<what>`, booleans as
   `flags` bits, `reserved` padding only last (or right after `struct_size`); the engine options' process-wide fields (`vulkan_library`,
   `vulkan_devices`, `device_memory_limit`, `max_allocation`, `feature_toggles`) become `FeatureToggles.Apply` in `NativeEngine`'s constructor
   (`InvalidOperationException` → `INVALID_STATE`); every C API rename goes into migration.md "C API (ABI 2)" by hand (no ApiCompat); live transcription (#959, c-api.md "Live transcription"): `sharplight_model_options.task`

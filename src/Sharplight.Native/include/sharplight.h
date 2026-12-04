@@ -90,7 +90,9 @@ typedef struct sharplight_engine_options {
        The environment (SHARPLIGHT_HOME, SHARPLIGHT_COMPILATION_CACHE) and the settings of other Sharplight installations do not
        change it. */
     const char *storage_root;
-    /* Names of the providers to register ("metal", "vulkan", "cpu"); NULL with count 0 = all of them. */
+    /* Names of the providers to register ("metal", "vulkan", "cuda", "cpu"; "cuda" only in the linux-x64 and win-x64 libraries, with
+       NVRTC next to the library); NULL with count 0 = all of them. Registered in that order: "auto" prefers Vulkan over CUDA on NVIDIA
+       GPUs, select "cuda:N" for CUDA. */
     const char *const *providers;
     size_t provider_count;
     /* NULL = messages go to stderr. With a callback the engine writes nothing to stderr (drivers may). */
@@ -197,6 +199,7 @@ typedef struct sharplight_restart_required {
 /*
  * Whether the engine saw a device loss that needs a process restart. Once set it stays set for the engine. Cheap and opens nothing:
  * call it after SHARPLIGHT_ERROR_DEVICE_LOST to choose between reloading the model and restarting the process (docs/c-api.md, "Device loss").
+ * The CUDA provider sets it when a sticky CUDA error (illegal address, trap, ...) survives the reopen of the device after the loss.
  */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_engine_get_restart_required(sharplight_engine *engine,
                                                                                         sharplight_restart_required **result, char **error);

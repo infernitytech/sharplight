@@ -22,6 +22,12 @@ internal sealed class NativeEngine : IDisposable
     {
         ["metal"] = services => services.AddMetalProvider(),
         ["vulkan"] = services => services.AddVulkanProvider(),
+#if NATIVE_CUDA
+        // After Vulkan, as in the CLI and Studio (docs/cuda.md, "Provider selection"): Vulkan stays the default GPU provider on NVIDIA
+        // GPUs, CUDA runs when the host selects a cuda:N device or registers it without Vulkan (#1120). NVRTC comes from next to the
+        // library unless SHARPLIGHT_CUDA_RUNTIME_DIR names another folder.
+        ["cuda"] = services => services.AddCudaProvider(options => options.RuntimeDirectory ??= NativeLibraries.CudaRuntimeDirectory),
+#endif
         ["cpu"] = services => services.AddCpuProvider(),
     };
 
