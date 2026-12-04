@@ -4375,7 +4375,8 @@ Design notes:
     folder whose transformer has the same layout (`CogVideoXCompanionAdapter`), else from the release configs (1.0: 90 × 60 × 49, 1.5:
     170 × 96 × 81 at 16 fps). Image-to-video files need an image-to-video folder's VAE (the encoder). There are no real CogVideoX GGUFs on the
     Hub (2026-12): Kijai's `CogVideoX_GGUF` repository holds safetensors files with a custom Q4_0 packing (`*.Q4_0_qweight`, F8_E4M3 elsewhere),
-    which is not read; his CogVideoX-comfy bf16 single files (1.0 I2V, 1.5 T2V / I2V) are diffusers-named and load.
+    which is not read; his CogVideoX-comfy bf16 single files (1.0 I2V, 1.5 T2V / I2V) are diffusers-named and load (1.5 T2V checked against its
+    diffusers folder in #1071).
   - Dynamic guidance (`VideoGenerationOptions.DynamicGuidance`, model default `VideoConfigKeys.DynamicGuidance`, off as in diffusers; CLI
     `--dynamic-cfg`): the original (SAT) ramp 1 + s (1 − cos(π ((n − i) / n)^5)) / 2 over the step index i. diffusers' `use_dynamic_cfg` evaluates the
     formula at the timestep t instead of i (`num_inference_steps - t.item()`), which makes the scale jump between 1 and 1 + s from step to step;
@@ -4495,8 +4496,20 @@ tools/make-cogvideox-references.py, tools/make-tiny-mochi.py, tools/make-mochi-r
   on Vulkan, the same GPU, 5B, `--sampler cogvideox-dpm --dynamic-cfg true --seed 42`, the model's 50 steps, 477 s): a clean, temporally
   stable panda in a red jacket playing a guitar on a wooden stool (on a plain red background instead of the bamboo forest), no
   over-saturation or collapse; the tiled decode peaks at 14.1 GiB on Vulkan too. Not run: the Vulkan cases of `CogVideoXTests` (on a
-  machine with two GPUs the test fixture's Vulkan device is the first one, not the session's) and #767's optional real single file
-  (Kijai's CogVideoX 1.5 bf16 file with the CogVideoX1.5-5B folder).
+  machine with two GPUs the test fixture's Vulkan device is the first one, not the session's); #767's real single file followed in #1071
+  (next item).
+- #1071, #767's transformer-only loading on a real file: Kijai/CogVideoX-comfy `CogVideoX_1_5_5b_T2V_bf16.safetensors` (diffusers names)
+  with zai-org/CogVideoX1.5-5B (formerly THUDM) as companion against that folder alone. The file's 1024 tensors (all bf16, 5.57 B values)
+  are byte-identical to the folder's three transformer shards: same names, dtypes and shapes, and the same SHA-256 per tensor (both streamed
+  from the Hub and hashed tensor by tensor). The two model definitions, built through `ModelLoader.Open` / `Build` with no device on
+  skeletons of both checkpoints (real safetensors headers and configs, holes in place of the data), are identical. They match in
+  the description, the 77 `cogvideox.*` metadata values (42 layers, 48 heads of 64, rotary, temporal patch 2, the 170 × 96 × 81 latent
+  grid, SNR shift 1 with zero-terminal SNR, defaults 1360 × 768 × 81 at 16 fps, 50 steps, guidance 6), all 1551 weights (name, type,
+  shape, source kind) and the full dumps of the four graphs (`text_encode`, `denoise`, `vae_decode_first`, `vae_decode_next`). The file
+  only changes where the bytes are read from. A fixed-noise run therefore gives the folder's frames exactly, so the run was not repeated.
+  The Mac mini that took the issue could not hold it anyway: 16 GB of memory, 18 GB of free disk, and the folder's f32 T5-XXL alone is
+  19 GB. For this release the shapes alone already give the right configuration: the file's own fallbacks (1.5: 170 × 96 × 81, SNR shift 1
+  for the rotary 5B) agree with the companion's values.
 - Tiny random Mochi pipeline (`~/models/video/tiny-random-mochi`, tools/make-tiny-mochi.py with genmo's tokenizer folder, `TinyMochiTests`):
   tokenizer ids, masked T5 states (2.7e-7), transformer with a 7-token and an empty prompt mask (2.8e-6), the VAE decode of 3 latent frames
   streamed one latent frame per call against diffusers' one-shot decode (1.2e-6 relative RMS), and 4-step text-to-video with guidance 4.5

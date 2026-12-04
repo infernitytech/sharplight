@@ -127,19 +127,26 @@ internal sealed class SharplightServerContext
     /// <summary>
     /// Sampling defaults of the request (#1407): the request context's <see cref="SharplightRequestDefaults.Sampling"/>, else
     /// <see cref="SharplightServerOptions.SamplingOverrides"/> over <see cref="SharplightServerOptions.DefaultSampling"/>, else over the model's
-    /// recommended sampling (<see cref="ModelService.RecommendedSampling"/>) over <see cref="SamplingDefaults.Fallback"/>.
+    /// recommended sampling (<see cref="ModelService.RecommendedSampling"/>) over <see cref="SamplingDefaults.Fallback"/>; the request context's
+    /// <see cref="SharplightRequestDefaults.SamplingOverrides"/> replace fields of either (#1409).
     /// </summary>
     /// <param name="http">The request.</param>
     /// <param name="model">The model that serves it, or null when unknown (then only the fallback stands for the model's values).</param>
     public SamplingOptions DefaultSampling(HttpContext http, ModelService? model = null)
     {
-        if (Defaults(http)?.Sampling is { } own)
+        var defaults = Defaults(http);
+        SamplingOptions sampling;
+        if (defaults?.Sampling is { } own)
         {
-            return own;
+            sampling = own;
+        }
+        else
+        {
+            sampling = Options.DefaultSampling ?? model?.RecommendedSampling?.Over(SamplingDefaults.Fallback) ?? SamplingDefaults.Fallback;
+            sampling = Options.SamplingOverrides?.Over(sampling) ?? sampling;
         }
 
-        var sampling = Options.DefaultSampling ?? model?.RecommendedSampling?.Over(SamplingDefaults.Fallback) ?? SamplingDefaults.Fallback;
-        return Options.SamplingOverrides?.Over(sampling) ?? sampling;
+        return defaults?.SamplingOverrides?.Over(sampling) ?? sampling;
     }
 
     /// <summary>Test hook: sees every generation request just before the endpoints submit it.</summary>

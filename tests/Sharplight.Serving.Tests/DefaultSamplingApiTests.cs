@@ -22,9 +22,11 @@ public class DefaultSamplingApiTests
         ("/v1/messages", """{"model":"m","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}""", Anthropic),
     ];
 
-    private static async Task<(ApiHost Host, List<SamplingOptions> Seen)> Create(SamplingDefaults? recommended, Action<SharplightServerOptions>? configure = null)
+    private static async Task<(ApiHost Host, List<SamplingOptions> Seen)> Create(SamplingDefaults? recommended, Action<SharplightServerOptions>? configure = null,
+        SharplightRequestContext? context = null)
     {
-        var h = await ApiHost.Create(configure, mo: new ModelServiceOptions { ModelName = "fake-model", DefaultMaxTokens = 16, RecommendedSampling = recommended });
+        var h = await ApiHost.Create(configure, mo: new ModelServiceOptions { ModelName = "fake-model", DefaultMaxTokens = 16, RecommendedSampling = recommended },
+            endpoint: context is null ? null : e => e.Resolver = new ScopeResolver(context));
         var seen = new List<SamplingOptions>();
         h.App.Services.GetRequiredService<SharplightServerContext>().Submitting = request =>
         {
@@ -93,5 +95,43 @@ public class DefaultSamplingApiTests
         var (h, seen) = await Create(new SamplingDefaults { Temperature = 0.6f, TopK = 20 }, o => o.DefaultSampling = fixedDefaults);
         await using var _ = h;
         Assert.Equal(fixedDefaults, await Post(h, seen, Bare[0].Path, Bare[0].Body, []));
+    }
+
+    [Fact]
+    public async Task PartialRequestContextDefaults_KeepTheOtherFields()
+    {
+        // #1409: an endpoint / alias default with only a temperature (the enterprise server's admin defaults) keeps the model's recommended
+        // top-k / top-p and the fallback's min-p instead of sampling the whole vocabulary.
+        var context = new SharplightRequestContext
+        {
+            Defaults = new SharplightRequestDefaults { SamplingOverrides = new SamplingDefaults { Temperature = 0.2f, TopP = 0.9f } },
+            ModelDefaults = new Dictionary<string, SharplightRequestDefaults>
+            {
+                ["m"] = new() { SamplingOverrides = new SamplingDefaults { Temperature = 0.4f } },
+            },
+        };
+        var (h, seen) = await Create(new SamplingDefaults { Temperature = 0.6f, TopK = 20, TopP = 0.95f }, context: context);
+        await using var _ = h;
+        foreach (var (path, body, headers) in Bare)
+        {
+            var sampling = await Post(h, seen, path, body, headers);
+            Assert.Equal((0.4f, 20, 0.9f, 0.05f), (sampling.Temperature, sampling.TopK, sampling.TopP, sampling.MinP));
+        }
+
+        var own = await Post(h, seen, "/v1/chat/completions", """{"model":"m","messages":[{"role":"user","content":"hi"}],"temperature":1,"top_k":5}""", []);
+        Assert.Equal((1f, 5, 0.9f, 0.05f), (own.Temperature, own.TopK, own.TopP, own.MinP));
+    }
+
+    [Fact]
+    public async Task PartialRequestContextDefaults_OverTheFallback_WhenTheModelRecommendsNone()
+    {
+        var context = new SharplightRequestContext { Defaults = new SharplightRequestDefaults { SamplingOverrides = new SamplingDefaults { Temperature = 0.2f } } };
+        var (h, seen) = await Create(recommended: null, context: context);
+        await using var _ = h;
+        foreach (var (path, body, headers) in Bare)
+        {
+            var sampling = await Post(h, seen, path, body, headers);
+            Assert.Equal((0.2f, 40, 0.95f, 0.05f), (sampling.Temperature, sampling.TopK, sampling.TopP, sampling.MinP));
+        }
     }
 }
