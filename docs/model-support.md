@@ -3071,6 +3071,20 @@ the next partial) and `Final` (confirmed text, appended; texts carry their leadi
   is final once the next word-start token arrives (or the audio ends), the word in progress is the partial text. The rows equal `encode`'s over the whole
   recording (max abs 1.9e-5 of 25 on a random 3-layer model, 369 rows), so the words and times equal `TranscribeAsync`'s for recordings up to its 30 s window
   (longer recordings stream as one, while `TranscribeAsync` cuts windows). Compute per update is the new chunks only.
+  Real checkpoint (#1044, `NemotronAsrLiveTests`): the streamed rows equal `encode`'s within 5.1e-6 / 8.9e-6 (jfk / LibriSpeech clip, max abs 2.5) on the
+  CPU, 6.4e-6 / 8.4e-5 on CUDA (RTX 5090) and 6.3e-6 / 1.1e-5 on Vulkan (RTX PRO 6000, nightly); live words and times equal `TranscribeAsync`'s on all
+  three. Per update (`LongRecordingUpdateLatency`, a 121.5 s LibriSpeech test-clean chapter fed in real time in 320 ms buffers, `UpdateInterval` 320 ms,
+  RTX 5090 host / EPYC 7543):
+
+  | Device | Path | Delay after the audio arrives (median / p90 / max) | Final text trails the audio (median / p90) | First final word | WER (offline 1.40 %) |
+  |---|---|---|---|---|---|
+  | CPU | native stream | 133 / 190 / 260 ms | 0.32 / 0.64 s | 0.16 s | 1.12 % |
+  | CPU | re-decoding (`LiveTranscription.ReDecodeAsync`) | 572 / 1,034 / 1,354 ms (passes longer than the interval) | 1.14 / 1.36 s | 1.08 s | 2.51 % |
+  | CUDA | native stream | 10 / 12 / 24 ms | 0.32 / 0.64 s | 0.16 s | 1.12 % |
+  | CUDA | re-decoding | 48 / 83 / 102 ms | 1.14 / 1.33 s | 1.08 s | 1.40 % |
+
+  "Trails" is `Received - End` of each final update (audio time: a word is final once the next one starts), "first final word" the same for the first
+  word; add the delay for wall-clock latency. The native stream's cost does not grow with the pending audio, and it never revises text.
 - **Every other recognizer** (Whisper, Parakeet / Canary / the transducers, Moonshine, audio language models, VibeVoice, ...) gets the default implementation
   (`LiveTranscription`, `LiveTranscriptionState`): the input is read on its own task, and every `UpdateInterval` of new audio one `TranscribeAsync` pass decodes
   the pending audio (everything after the last cut); the words that the last `AgreementPasses` hypotheses agree on (compared without case and punctuation)
