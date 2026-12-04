@@ -135,10 +135,14 @@ internal sealed class TextRecognizerClient : ITextRecognizer
 
     private TextRecognitionResult Recognize(RgbImage image, TextRecognitionOptions options, CancellationToken cancellationToken)
     {
-        var processed = _processor.Process(image);
+        using var processed = _processor.Process(image, _model.BufferPool);
         if (_promptTokens is null)
         {
-            _encoder.SetInput<float>(_patches!, processed.Patchify(_patchSize));
+            using (var patches = processed.Patchify(_patchSize, _model.BufferPool))
+            {
+                _encoder.SetInput<float>(_patches!, patches.Span);
+            }
+
             _encoder.Run(new RunParameters());
             _encoder.GetOutput<float>(WellKnown.EncoderOutput, _encoded);
             _promptRows = _sourceRows;

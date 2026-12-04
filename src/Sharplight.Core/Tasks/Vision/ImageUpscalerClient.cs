@@ -254,10 +254,11 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
         return result;
     }
 
-    private static RgbImage ToImage(float[] planes, int width, int height)
+    private RgbImage ToImage(float[] planes, int width, int height)
     {
         int count = width * height;
-        var rgb = new byte[3 * count];
+        var buffer = _model.BufferPool.Rent<byte>(3 * count);
+        var rgb = buffer.Span;
         for (int i = 0; i < count; i++)
         {
             for (int c = 0; c < 3; c++)
@@ -266,6 +267,6 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
             }
         }
 
-        return new RgbImage(width, height, rgb);
+        return new RgbImage(width, height, buffer);
     }
 }

@@ -55,7 +55,8 @@ public sealed class VideoDecoderCatalog
         var frames = new List<RgbImage>();
         await foreach (VideoFrame frame in decoder.ReadFramesAsync(path, settings, cancellationToken).ConfigureAwait(false))
         {
-            frames.Add(frame.ToImage());
+            // The frame's pooled pixels move into the clip's image (#1514): disposing the clip returns them.
+            frames.Add(frame.DetachImage());
         }
 
         if (frames.Count == 0)

@@ -26,40 +26,69 @@ public sealed class ImageProcessor(ImageProcessorConfig config)
 
     /// <summary>Resizes, crops and normalizes an image.</summary>
     /// <param name="image">The image.</param>
+    /// <param name="pool">The pool to rent the planes (and the resized intermediate) from (<see langword="null"/>: <see cref="BufferPool.Shared"/>).</param>
+    /// <returns>The processed image; it owns pooled planes, so dispose it.</returns>
     /// <exception cref="ArgumentException">The image is invalid.</exception>
-    public ProcessedImage Process(RgbImage image)
+    public ProcessedImage Process(RgbImage image, BufferPool? pool = null)
     {
         ArgumentNullException.ThrowIfNull(image);
         image.Validate();
+        pool ??= BufferPool.Shared;
         var (rw, rh) = ResizedSize(image.Width, image.Height);
-        byte[] rgb = rw == image.Width && rh == image.Height ? image.Rgb.AsArray() : Resize(image, rw, rh);
-        int cw = Config.CropWidth > 0 ? Config.CropWidth : rw;
-        int ch = Config.CropHeight > 0 ? Config.CropHeight : rh;
-        // Hugging Face's center_crop offset is (size - crop) / 2 rounded toward zero, torchvision's the nearest integer (ties to even); images smaller than the crop are zero padded.
-        int left = CropOffset(rw - cw);
-        int top = CropOffset(rh - ch);
-        var planes = new float[3L * cw * ch];
-        int plane = cw * ch;
-        for (int c = 0; c < 3; c++)
+        PooledBuffer<byte>? resized = null;
+        PooledBuffer<float>? planesBuffer = null;
+        try
         {
-            float mean = Config.Mean.Count == 3 ? Config.Mean[c] : 0f;
-            float std = Config.Std.Count == 3 ? Config.Std[c] : 1f;
-            float scale = Config.Rescale / std;
-            float bias = -mean / std;
-            float pad = Config.PadColor * scale + bias;
-            for (int y = 0; y < ch; y++)
+            byte[] rgb;
+            if (rw == image.Width && rh == image.Height)
             {
-                int sy = y + top;
-                for (int x = 0; x < cw; x++)
+                rgb = MemoryArrays.Indexable(image.Rgb);
+            }
+            else
+            {
+                resized = pool.Rent<byte>(checked(3 * rw * rh));
+                rgb = MemoryArrays.Indexable(resized.Memory);
+                Resize(image, rw, rh, rgb);
+            }
+
+            int cw = Config.CropWidth > 0 ? Config.CropWidth : rw;
+            int ch = Config.CropHeight > 0 ? Config.CropHeight : rh;
+            // Hugging Face's center_crop offset is (size - crop) / 2 rounded toward zero, torchvision's the nearest integer (ties to even); images smaller than the crop are zero padded.
+            int left = CropOffset(rw - cw);
+            int top = CropOffset(rh - ch);
+            planesBuffer = pool.Rent<float>(checked(3 * cw * ch));
+            var planes = planesBuffer.Span;
+            int plane = cw * ch;
+            for (int c = 0; c < 3; c++)
+            {
+                float mean = Config.Mean.Count == 3 ? Config.Mean[c] : 0f;
+                float std = Config.Std.Count == 3 ? Config.Std[c] : 1f;
+                float scale = Config.Rescale / std;
+                float bias = -mean / std;
+                float pad = Config.PadColor * scale + bias;
+                for (int y = 0; y < ch; y++)
                 {
-                    int sx = x + left;
-                    bool inside = sy >= 0 && sy < rh && sx >= 0 && sx < rw;
-                    planes[c * plane + y * cw + x] = inside ? rgb[(sy * rw + sx) * 3 + c] * scale + bias : pad;
+                    int sy = y + top;
+                    for (int x = 0; x < cw; x++)
+                    {
+                        int sx = x + left;
+                        bool inside = sy >= 0 && sy < rh && sx >= 0 && sx < rw;
+                        planes[c * plane + y * cw + x] = inside ? rgb[(sy * rw + sx) * 3 + c] * scale + bias : pad;
+                    }
                 }
             }
-        }
 
-        return new ProcessedImage(planes, cw, ch, image.Width, image.Height, (float)rw / image.Width, (float)rh / image.Height, left, top);
+            return new ProcessedImage(planesBuffer, cw, ch, image.Width, image.Height, (float)rw / image.Width, (float)rh / image.Height, left, top);
+        }
+        catch
+        {
+            planesBuffer?.Dispose();
+            throw;
+        }
+        finally
+        {
+            resized?.Dispose();
+        }
     }
 
     private int CropOffset(int excess) => Config.CropOffsetNearest ? (int)Math.Round(excess / 2.0, MidpointRounding.ToEven) : excess / 2;
@@ -97,24 +126,23 @@ public sealed class ImageProcessor(ImageProcessorConfig config)
         }
     }
 
-    private byte[] Resize(RgbImage image, int dw, int dh)
+    private void Resize(RgbImage image, int dw, int dh, byte[] dst)
     {
+        byte[] src = MemoryArrays.Indexable(image.Rgb);
         if (Config.Filter != ImageResampleFilter.Nearest)
         {
-            return VisionPreprocessor.Resize(image.Rgb.AsArray(), image.Width, image.Height, dw, dh, Config.Filter);
+            VisionPreprocessor.ResizeInto(src, image.Width, image.Height, dw, dh, Config.Filter, dst);
+            return;
         }
 
-        var dst = new byte[3L * dw * dh];
         for (int y = 0; y < dh; y++)
         {
             int sy = Math.Min((int)((y + 0.5) * image.Height / dh), image.Height - 1);
             for (int x = 0; x < dw; x++)
             {
                 int sx = Math.Min((int)((x + 0.5) * image.Width / dw), image.Width - 1);
-                Array.Copy(image.Rgb.AsArray(), (sy * image.Width + sx) * 3, dst, (y * dw + x) * 3, 3);
+                Array.Copy(src, (sy * image.Width + sx) * 3, dst, (y * dw + x) * 3, 3);
             }
         }
-
-        return dst;
     }
 }

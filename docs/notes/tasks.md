@@ -18,7 +18,9 @@ Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" 
   certificate). `tools/make-tiny-mask2former-dinat.py` writes the random Mask2Former-on-DiNAT checkpoint; refs: artifact `refs/dinat-refs-issue-971.tar.gz` (into `~/models/vision`).
   The attention is the op `NeighborhoodAttention2D` (#1280; CPU `NeighborhoodAttentionOp`, GPU `GraphLowerer.NeighborhoodAttention.cs`): window rules only in
   `Sharplight.Graph.NeighborhoodWindows` (NATTEN's starts, checked by `NeighborhoodWindowsTests`). Grids smaller than kernel × dilation are padded by the caller
-  (`DinatBackbone.Block`), and the op rejects them. Op tests: Cpu.Tests and Vulkan.Tests `NeighborhoodAttentionTests`.
+  (`DinatBackbone.Block`), and the op rejects them. Op tests: Cpu.Tests and Vulkan.Tests `NeighborhoodAttentionTests`. The GPU form is query tiles (#1152,
+  `natten_tiled`: a residue class's tile streams its window union through shared memory row by row; the per-query kernel only for head sizes not a multiple
+  of 4); op timing at DiNAT-L's shapes: Vulkan.Tests `BenchTests.NeighborhoodAttention` (`SHARPLIGHT_BENCH=1`).
   OneFormer (#970, `OneFormerHfMapping` → canonical `oneformer`, built by `Mask2FormerAdapter`): the task token's 77 CLIP ids are tokenized at import (needs the repo's
   `vocab.json` + `merges.txt`); `segment_semantic` bakes in the semantic token, `segment_queries` takes input `task` (ids per task in the encoder's component config
   `taskInputs`, set by `UniversalSegmenterClient`). Its processor post-processes from the mask resolution (no resample to the input size) and its instances are

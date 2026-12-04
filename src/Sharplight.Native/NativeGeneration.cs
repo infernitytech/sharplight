@@ -39,8 +39,9 @@ internal static unsafe class NativeGeneration
             });
         }
 
-        return (nint)NativeGenerationResults.Images(result ?? throw new InvalidOperationException("The image generation ended without a result."),
-            Stopwatch.GetElapsedTime(started), output);
+        // The images own pooled pixels: copied into the native block, then returned to the pool (#1514).
+        using var owned = result ?? throw new InvalidOperationException("The image generation ended without a result.");
+        return (nint)NativeGenerationResults.Images(owned, Stopwatch.GetElapsedTime(started), output);
     });
 
     /// <summary>Generates a video.</summary>
@@ -76,7 +77,8 @@ internal static unsafe class NativeGeneration
             throw new InvalidOperationException("The video generation ended without a result.");
         }
 
-        return (nint)NativeGenerationResults.Video(result.Video, result.Seed, Stopwatch.GetElapsedTime(started), output);
+        using var owned = result;
+        return (nint)NativeGenerationResults.Video(owned.Video, owned.Seed, Stopwatch.GetElapsedTime(started), output);
     });
 
     /// <summary>Restores and upscales frames.</summary>
@@ -112,7 +114,8 @@ internal static unsafe class NativeGeneration
             throw new InvalidOperationException("The video enhancement ended without a result.");
         }
 
-        return (nint)NativeGenerationResults.Video(result.Video, result.Seed, Stopwatch.GetElapsedTime(started), output);
+        using var owned = result;
+        return (nint)NativeGenerationResults.Video(owned.Video, owned.Seed, Stopwatch.GetElapsedTime(started), output);
     });
 
     /// <summary>Generates a 3D object; the client's progress (any thread) reaches the host on the calling thread.</summary>
@@ -131,7 +134,8 @@ internal static unsafe class NativeGeneration
             result = queue.Drain(work, progress.Report);
         }
 
-        return (nint)NativeGenerationResults.Mesh(result.Mesh, result.Seed, glb, Stopwatch.GetElapsedTime(started));
+        using var owned = result;
+        return (nint)NativeGenerationResults.Mesh(owned.Mesh, owned.Seed, glb, Stopwatch.GetElapsedTime(started));
     });
 
     /// <summary>Enumerates <paramref name="updates"/> on the calling thread; <paramref name="take"/> reports each and returns its result, if any.</summary>

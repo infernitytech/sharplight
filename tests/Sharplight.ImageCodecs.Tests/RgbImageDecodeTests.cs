@@ -13,7 +13,7 @@ public sealed class RgbImageDecodeTests
     public void Png_DecodesToTheEncodedRgb()
     {
         var image = Gradient(5, 3);
-        var decoded = ImageCodec.Decode(PngCodec.Encode(image));
+        var decoded = ImageCodec.Decode(PngCodec.Encode(image).ToArray());
         Assert.Equal((5, 3), (decoded.Width, decoded.Height));
         Assert.Equal(image.Rgb.ToArray(), decoded.Rgb.ToArray());
     }
@@ -23,11 +23,11 @@ public sealed class RgbImageDecodeTests
     {
         var image = Gradient(4, 2);
         byte[] alpha = [255, 255, 255, 255, 0, 64, 128, 255];
-        var decoded = ImageCodec.Decode(PngCodec.EncodeRgba(image, alpha), out byte[]? plane);
+        var decoded = ImageCodec.Decode(PngCodec.EncodeRgba(image, alpha).ToArray(), out byte[]? plane);
         Assert.Equal(image.Rgb.ToArray(), decoded.Rgb.ToArray());
         Assert.Equal(alpha, plane);
 
-        ImageCodec.Decode(PngCodec.EncodeRgba(image, [.. Enumerable.Repeat((byte)255, 8)]), out byte[]? opaque);
+        ImageCodec.Decode(PngCodec.EncodeRgba(image, [.. Enumerable.Repeat((byte)255, 8)]).ToArray(), out byte[]? opaque);
         Assert.Null(opaque);
     }
 

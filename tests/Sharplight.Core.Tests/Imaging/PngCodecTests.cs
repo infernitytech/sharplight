@@ -15,7 +15,7 @@ public class PngCodecTests
     public void EncodeDecodeRoundTrip(int width, int height)
     {
         var image = RandomImage(width, height, seed: width * 31 + height);
-        var png = PngCodec.Encode(image);
+        var png = PngCodec.Encode(image).ToArray();
         var decoded = PngCodec.Decode(png);
         Assert.Equal((width, height), (decoded.Width, decoded.Height));
         Assert.Equal(image.Rgb, decoded.Rgb);
@@ -94,7 +94,7 @@ public class PngCodecTests
 
         // The round trip of EncodeRgba.
         var rgb = new RgbImage(2, 1, new byte[] { 10, 20, 30, 40, 50, 60 });
-        image = PngCodec.Decode(PngCodec.EncodeRgba(rgb, [0, 200]), out alpha);
+        image = PngCodec.Decode(PngCodec.EncodeRgba(rgb, [0, 200]).Span, out alpha);
         Assert.Equal(rgb.Rgb, image.Rgb);
         Assert.Equal(new byte[] { 0, 200 }, alpha);
     }
@@ -102,7 +102,7 @@ public class PngCodecTests
     [Fact]
     public void RejectsDamagedAndUnsupportedFiles()
     {
-        var png = PngCodec.Encode(RandomImage(4, 4, seed: 1));
+        var png = PngCodec.Encode(RandomImage(4, 4, seed: 1)).ToArray();
         var damaged = (byte[])png.Clone();
         damaged[^20] ^= 0xFF;
         Assert.Throws<InvalidDataException>(() => PngCodec.Decode(damaged));
@@ -115,7 +115,7 @@ public class PngCodecTests
     [Fact]
     public void EncodedFileStartsWithSignatureAndHeader()
     {
-        var png = PngCodec.Encode(RandomImage(3, 2, seed: 9));
+        var png = PngCodec.Encode(RandomImage(3, 2, seed: 9)).ToArray();
         Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, png[..8]);
         Assert.Equal("IHDR"u8.ToArray(), png[12..16]);
         Assert.Equal(3, BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16)));
