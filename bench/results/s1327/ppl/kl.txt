@@ -1,0 +1,12 @@
+== z0 vs bf16
+2048 rows: KL mean 7.118E-003 median 2.739E-003 99% 6.931E-002 max 2.970E-001, top-1 agreement 1976/2048 (96.48 %), max |logit diff| 18.2559
+== z1 vs bf16
+2048 rows: KL mean 7.217E-003 median 2.473E-003 99% 7.531E-002 max 7.331E-001, top-1 agreement 1982/2048 (96.78 %), max |logit diff| 18.7539
+== red_conv0 vs bf16
+2048 rows: KL mean 7.211E-003 median 2.514E-003 99% 6.917E-002 max 1.502E+000, top-1 agreement 1983/2048 (96.83 %), max |logit diff| 17.7305
+== red_conv1 vs bf16
+2048 rows: KL mean 7.893E-003 median 2.552E-003 99% 9.780E-002 max 6.730E-001, top-1 agreement 1981/2048 (96.73 %), max |logit diff| 17.6777
+== z0 vs z1
+2048 rows: KL mean 5.701E-003 median 2.062E-003 99% 7.771E-002 max 2.358E-001, top-1 agreement 1985/2048 (96.92 %), max |logit diff| 15.3223
+== red_conv0 vs red_conv1
+2048 rows: KL mean 4.909E-003 median 1.757E-003 99% 5.617E-002 max 2.073E-001, top-1 agreement 1987/2048 (97.02 %), max |logit diff| 17.1328

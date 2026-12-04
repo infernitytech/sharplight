@@ -1,0 +1,38 @@
+toggle: SHARPLIGHT_MATRIX_PRECISION=reduced
+toggle: SHARPLIGHT_CONV_IN_BF16=1
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+sequence 0: 2047 tokens, mean NLL 1.59597, PPL 4.9331
+sequence 1: 2047 tokens, mean NLL 2.00757, PPL 7.4452
+sequence 2: 2047 tokens, mean NLL 2.18670, PPL 8.9058
+sequence 3: 2047 tokens, mean NLL 1.94395, PPL 6.9863
+sequence 4: 2047 tokens, mean NLL 1.78280, PPL 5.9465
+sequence 5: 2047 tokens, mean NLL 1.29252, PPL 3.6419
+sequence 6: 2047 tokens, mean NLL 1.16084, PPL 3.1926
+sequence 7: 2047 tokens, mean NLL 1.63620, PPL 5.1356
+sequence 8: 2047 tokens, mean NLL 1.90126, PPL 6.6943
+sequence 9: 2047 tokens, mean NLL 2.06011, PPL 7.8469
+sequence 10: 2047 tokens, mean NLL 1.87626, PPL 6.5290
+sequence 11: 2047 tokens, mean NLL 1.99434, PPL 7.3473
+sequence 12: 2047 tokens, mean NLL 1.89939, PPL 6.6818
+sequence 13: 2047 tokens, mean NLL 2.08642, PPL 8.0560
+sequence 14: 2047 tokens, mean NLL 1.93982, PPL 6.9575
+sequence 15: 2047 tokens, mean NLL 2.18952, PPL 8.9309
+sequence 16: 2047 tokens, mean NLL 2.24006, PPL 9.3939
+sequence 17: 2047 tokens, mean NLL 2.04437, PPL 7.7243
+sequence 18: 2047 tokens, mean NLL 1.90702, PPL 6.7330
+sequence 19: 2047 tokens, mean NLL 1.61569, PPL 5.0313
+sequence 20: 2047 tokens, mean NLL 1.82417, PPL 6.1977
+sequence 21: 2047 tokens, mean NLL 2.04548, PPL 7.7329
+sequence 22: 2047 tokens, mean NLL 1.83243, PPL 6.2491
+sequence 23: 2047 tokens, mean NLL 1.96432, PPL 7.1301
+sequence 24: 2047 tokens, mean NLL 1.93945, PPL 6.9549
+sequence 25: 2047 tokens, mean NLL 1.95712, PPL 7.0789
+sequence 26: 2047 tokens, mean NLL 2.22645, PPL 9.2669
+sequence 27: 2047 tokens, mean NLL 2.33209, PPL 10.2994
+sequence 28: 2047 tokens, mean NLL 2.12686, PPL 8.3885
+sequence 29: 2047 tokens, mean NLL 1.81584, PPL 6.1462
+sequence 30: 2047 tokens, mean NLL 1.68613, PPL 5.3986
+sequence 31: 2047 tokens, mean NLL 1.50951, PPL 4.5245
+32 sequences of 2048 tokens (65536 tokens of text), steps of 2048 rows: 65504 predictions, mean NLL 1.89440, PPL 6.6485
+step ms (mean over sequences 2..32, by depth): 419.0; sum 419.0 ms
+argmax hash 2982a8a1676db60c
