@@ -10,17 +10,21 @@ the change:
     classes that use the type; a suite runs whole only when nothing narrower exists for the changed project's own suite;
   - a shared layer (Core IR / graph optimization, Core runtime, the shader compiler and lowering) runs the CPU suites
     (Core, Cpu) in full plus one GPU smoke filter on one provider, never every provider suite;
-  - GPU provider code (Vulkan, CUDA, Metal) runs the kernel suite on that provider only; everything else runs CPU-only.
+  - GPU provider code (Vulkan, CUDA, Metal) runs the kernel suite on that provider only; everything else runs CPU-only;
+  - a GPU suite never runs whole (#1356), and the GPU runs of one plan are capped at ~10 min (--gpu-cap): the classes beyond the
+    cap are printed as left to the nightly runs (docs/nightly-tests.md).
 It prints the commands, the reason for each, and an estimate of the time (full-suite times measured on fedora-ws, scaled by the
 share of the suite's test classes a filter selects).
 
-usage: python3 tools/affected-tests.py [--base REF] [--head REF] [--committed] [--provider vulkan|cuda|metal] [--max-classes N] [--run]
+usage: python3 tools/affected-tests.py [--base REF] [--head REF] [--committed] [--provider vulkan|cuda|metal] [--max-classes N]
+                                      [--gpu-cap MINUTES] [--run]
   --base REF      compare with REF (default origin/main; the merge base with the head is used)
   --head REF      the change's last commit (default HEAD); another ref implies --committed (e.g. a reviewer's origin/issue-N)
   --committed     only committed changes (what a reviewer sees), not the working tree
   --provider P    GPU provider for the smoke / kernel runs when the change does not name one (default vulkan; cuda when only
                   CUDA code changed, metal on macOS)
   --max-classes N most test classes one changed type may select in a suite before it falls back to its named test class (12)
+  --gpu-cap M     most estimated minutes of GPU test runs in one plan (10); the rest is left to the nightly runs
   --run           run the printed commands one after another, stopping at the first failure
 """
 
@@ -93,6 +97,8 @@ FALLBACK_SUITE_MAX_MINUTES = 5
 # Most suites one change runs; beyond it only the changed projects' own suites, the suites of changed test files and the shared-layer /
 # kernel suites stay (a change that touches types used everywhere is what the nightly full run is for).
 MAX_SUITES = 6
+# Most estimated minutes of GPU runs (SHARPLIGHT_TEST_PROVIDER set) one plan prints (#1356); --gpu-cap overrides it.
+GPU_CAP_MINUTES = 10
 
 # The provider-neutral kernel suite (graphs against the CPU oracle on SHARPLIGHT_TEST_PROVIDER) and its smoke classes.
 KERNEL_SUITE = "Sharplight.Vulkan.Tests"
@@ -289,6 +295,7 @@ class Plan:
         self.reasons = []
         self.priority = set()  # suites kept when the plan is wider than MAX_SUITES
         self.reached = set()  # every test project the change reaches (for the comparison with whole-suite runs)
+        self.deferred = []  # (suite, provider, [classes / methods]) the GPU cap left to the nightly runs
 
     def run(self, suite, provider=None, classes=(), methods=(), whole=False):
         entry = self.runs.setdefault(suite, {"classes": set(), "methods": set(), "whole": False, "provider": None})
@@ -320,6 +327,7 @@ def main():
     parser.add_argument("--committed", action="store_true")
     parser.add_argument("--provider", choices=("vulkan", "cuda", "metal"))
     parser.add_argument("--max-classes", type=int, default=12)
+    parser.add_argument("--gpu-cap", type=float, default=GPU_CAP_MINUTES)
     parser.add_argument("--run", action="store_true")
     options = parser.parse_args()
     options.committed |= options.head != "HEAD"
@@ -363,14 +371,15 @@ def main():
                 plan.run(suite, provider=gpu_provider, classes=chosen)
                 plan.build.add(suite)
                 found = True
-        if not found and own_suite and own_suite in test_files \
+        if not found and own_suite and own_suite in test_files and not gpu_provider \
                 and SUITE_MINUTES.get(own_suite, DEFAULT_SUITE_MINUTES) <= FALLBACK_SUITE_MAX_MINUTES:
             plan.run(own_suite, provider=gpu_provider, whole=True)
             plan.build.add(own_suite)
             plan.note(f"no test class names or uses {name}: running its project's suite {own_suite} whole")
             found = True
         if not found:
-            plan.note(f"no test class names or uses {name}; the nightly full run covers it (add a test if the change is behavioural)")
+            plan.note(f"no test class names or uses {name}; the nightly full run covers it (add a test if the change is behavioural)"
+                      + (f"; GPU suites never run whole per issue (#1356)" if gpu_provider and own_suite else ""))
         return found
 
     for path in files:
@@ -524,11 +533,68 @@ def main():
         else:  # a method filter inside a class that runs whole is redundant
             entry["methods"] = {m for m in entry["methods"] if m.rsplit(".", 1)[0] not in entry["classes"]}
 
+    cap_gpu_runs(plan, test_classes, options.gpu_cap)
     report(options, merge_base, files, plan, test_classes)
 
 
 def suite_path(name):
     return f"tests/{name}"
+
+
+def full_minutes(suite, entry):
+    """Minutes of a whole run of suite as entry runs it (GPU runs of a mixed suite take GPU_FACTOR times the CPU-only figure)."""
+    return SUITE_MINUTES.get(suite, DEFAULT_SUITE_MINUTES) * (GPU_FACTOR if entry["provider"] and suite != KERNEL_SUITE else 1)
+
+
+def class_share_minutes(suite, entry, test_classes, count):
+    """Estimated minutes of a run of `count` classes of suite (startup excluded)."""
+    total = max(len(test_classes.get(suite, ())), 1)
+    return full_minutes(suite, entry) * min(1.0, count / total * 1.5)
+
+
+def method_run_minutes(suite, entry, test_classes):
+    total = max(len(test_classes.get(suite, ())), 1)
+    return STARTUP_MINUTES + full_minutes(suite, entry) * min(1.0, 0.3 / total * 1.5)
+
+
+def cap_gpu_runs(plan, test_classes, cap):
+    """Trims the GPU runs to about `cap` estimated minutes (#1356): changed test methods first, then the closest suites' classes in
+    order; what does not fit goes to plan.deferred (the nightly runs cover it). The first GPU run always stays, so a GPU change keeps
+    some evidence. A whole run (a cheap CPU fallback that GPU classes joined) runs CPU-only instead."""
+    gpu = [s for s in plan.runs if plan.runs[s]["provider"]]
+    gpu.sort(key=lambda s: (s not in plan.priority, s != KERNEL_SUITE, s))
+    budget, kept_any = cap, False
+    for suite in gpu:
+        entry = plan.runs[suite]
+        if entry["whole"]:
+            # A whole run comes from a CPU fallback (a cheap suite, never a GPU suite: select_for_type) that a GPU type's classes
+            # joined: run it whole CPU-only and leave its GPU cases to the nightly runs.
+            plan.note(f"{suite} runs whole CPU-only here; its GPU cases on {entry['provider']}: the nightly runs")
+            entry["provider"] = None
+            continue
+        left = []
+        if entry["methods"]:
+            cost = method_run_minutes(suite, entry, test_classes)
+            if cost <= budget or not kept_any:
+                budget -= cost
+                kept_any = True
+            else:
+                left += sorted(entry["methods"])
+                entry["methods"] = set()
+        kept = []
+        for cls in sorted(entry["classes"]):
+            cost = class_share_minutes(suite, entry, test_classes, 1) + (0 if kept else STARTUP_MINUTES)
+            if cost <= budget or not kept_any:
+                budget -= cost
+                kept.append(cls)
+                kept_any = True
+            else:
+                left.append(cls)
+        entry["classes"] = set(kept)
+        if left:
+            plan.deferred.append((suite, entry["provider"], left))
+        if not entry["classes"] and not entry["methods"]:
+            del plan.runs[suite]  # its build stays: the project still has to compile
 
 
 def commands(plan, test_classes):
@@ -545,7 +611,7 @@ def commands(plan, test_classes):
     linux = platform.system() == "Linux"
     for suite in sorted(plan.runs):
         entry = plan.runs[suite]
-        full = SUITE_MINUTES.get(suite, DEFAULT_SUITE_MINUTES) * (GPU_FACTOR if entry["provider"] and suite != KERNEL_SUITE else 1)
+        full = full_minutes(suite, entry)
         filters = [f'-class "{c}"' for c in sorted(entry["classes"])]
         # xunit ORs filters of one kind but ANDs -class with -method: run methods in a command of their own.
         method_filters = [f'-method "{m}"' for m in sorted(entry["methods"])]
@@ -588,11 +654,19 @@ def report(options, merge_base, files, plan, test_classes):
         print("\nChecks (seconds each):")
         for command in plan.checks:
             print(f"  {command}")
+    if plan.deferred:
+        print(f"\nLeft to the nightly GPU runs (GPU plan capped at ~{options.gpu_cap:g} min, #1356; docs/nightly-tests.md):")
+        for suite, provider, items in plan.deferred:
+            names = [i.removeprefix(f"{suite}.") for i in items]
+            shown = ", ".join(names[:12]) + (f", +{len(names) - 12} more" if len(names) > 12 else "")
+            print(f"  {suite} on {provider}: {shown}")
     if plan.notes:
         print("\nNotes:")
         for note in plan.notes:
             print(f"  - {note}")
-    print(f"\nEstimated time: ~{build_minutes + test_minutes:.0f} min (build {build_minutes:.0f}, tests {test_minutes:.0f}; "
+    gpu_minutes = sum(m for _, env, m in runs if env.get("SHARPLIGHT_TEST_PROVIDER"))
+    print(f"\nEstimated time: ~{build_minutes + test_minutes:.0f} min (build {build_minutes:.0f}, tests {test_minutes:.0f}"
+          f"{f' of which GPU {gpu_minutes:.0f}' if gpu_minutes else ''}; "
           "fedora-ws full-suite times scaled by the selected share of test classes)")
     if plan.reached:
         whole = sum(SUITE_MINUTES.get(s, DEFAULT_SUITE_MINUTES) for s in plan.reached)

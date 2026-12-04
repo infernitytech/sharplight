@@ -3,6 +3,17 @@
 Baseline measured on 2026-11-13. Measurement only: nothing under `src/` or `tests/` was modified. All scripts and raw results
 (JSON/JSONL/text, GPU snapshots, server logs) live in [`bench/`](../bench) and [`bench/results/`](../bench/results).
 
+**Section numbering (#1356).** §1-§405 keep their numbers (other docs link them). Every newer section is keyed by its issue number
+and appended at the end of the file, so parallel branches never take the same number:
+
+```
+<a id="issue-1330"></a>
+## #1330: <what was measured, the result> (<hardware>, <provider>) (<date>)
+### #1330.1 <subsection>
+```
+
+Link it as `benchmarks.md#issue-1330` ("benchmarks #1330" in notes); a second section of the same issue uses `issue-1330-2`.
+
 ## 1. Setup and conditions
 
 | | |

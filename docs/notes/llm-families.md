@@ -1,7 +1,7 @@
 # LLM families and multimodal LLMs
 
 Agent notes moved from CLAUDE.md (#1065). Architecture bring-up (tiny remote-code checkpoints, llama.cpp references), importer rules, vision towers (mmproj) of multimodal LLMs, header-only sizing. Coverage: docs/model-support.md, docs/bringup-brief.md.
-Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" / "benchmarks #N" (sections keyed by issue, #1356) to docs/benchmarks.md.
 
 - LLM architecture bring-up: tiny remote-code checkpoints come from `tests/Sharplight.Families.Tests/tools/mk_tiny_remote_code.py`
   (references: `hf_greedy_reference.py`); architectures llama.cpp added after the 8ca5a80 pin go in `LlamaCppAdditionsFamilyCases.cs`
