@@ -36,26 +36,22 @@ internal static class HttpJson
             f.MaxRequestBodySize = maxBytes;
         }
 
-        using var ms = new MemoryStream();
-        var buf = new byte[81920];
-        int n;
-        while ((n = await http.Request.Body.ReadAsync(buf, http.RequestAborted)) > 0)
-        {
-            ms.Write(buf, 0, n);
-            if (ms.Length > maxBytes)
-            {
-                throw new ApiException(413, "request_too_large", $"The request body exceeds the limit of {maxBytes} bytes.");
-            }
-        }
+        JsonDocument? doc = null;
         try
         {
-            var doc = JsonDocument.Parse(ms.ToArray());
+            // Parsed from the body through a pooled buffer (returned when the caller disposes the document), no copy of the body (#1517).
+            doc = await JsonDocument.ParseAsync(new LimitedReadStream(http.Request.Body, maxBytes), default, http.RequestAborted);
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
                 throw ApiException.BadRequest("The request body must be a JSON object.");
             }
 
             return doc;
+        }
+        catch (ApiException) when (doc is not null)
+        {
+            doc.Dispose();
+            throw;
         }
         catch (JsonException ex)
         {
